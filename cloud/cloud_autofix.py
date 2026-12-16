@@ -248,7 +248,7 @@ def escalate_board(summary, detail):
         else:
             # status "todo", not "needsyou": the board refuses an untyped needsyou
             # (needsyou_requires_ask_type) and this caller has no typed human ask —
-            # the condition is work for whoever owns it, not a question for Ethan.
+            # the condition is work for whoever owns it, not a question for the owner.
             # The 09-01 FROZEN escalation was silently refused on exactly this.
             out = subprocess.run(["curl", "-sk", "-X", "POST", "-H", "Content-Type: application/json",
                                   "-H", "X-Amux-Session:%s" % os.environ.get("AMUX_SESSION", "cloud-autofix"),

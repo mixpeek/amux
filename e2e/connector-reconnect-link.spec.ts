@@ -1,4 +1,4 @@
-// The link in a connector alert (Ethan, 2026-11-08: "an owner alert with a
+// The link in a connector alert (owner, 2026-11-08: "an owner alert with a
 // one-tap re-consent link the moment one cannot be refreshed"). Opening
 // /#reconnect=<family>:<account> lands on Connectors and asks once; Reconnect
 // starts that account's grant, Cancel starts nothing. Every project, the

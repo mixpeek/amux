@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The tab bar's + opens a tab on the worker list (Ethan, 2026-10-22: "when i
+"""The tab bar's + opens a tab on the worker list (owner, 2026-10-22: "when i
 press new tab here it should open a new tab with the worker list view").
 
     desktop/test/new-tab-e2e.py [path/to/Amux.app]

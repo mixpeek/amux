@@ -2,7 +2,7 @@
 # test-land-fast-gate.sh [amux]: with `git config amux.landFastGate true` the
 # push runs the hook in land-precheck mode (LAND_PRECHECK=1, judge only), so a
 # slow leg below the hook's stop point does not run; without it, the full hook
-# runs (Ethan, 2026-10-03, for the goal-spec-12 build).
+# runs (owner, 2026-10-03, for the goal-spec-12 build).
 set -uo pipefail
 AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 AM="$(cd "$(dirname "$AM")" && pwd)/$(basename "$AM")"

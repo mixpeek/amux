@@ -177,7 +177,7 @@ test('Map > Location history overview: mode switches, period, distances, top pla
   await expect(dist.locator('.map-loc-dist-row').filter({hasText: 'Walk'})).toContainText('12.5 mi');
   await expect(dist.locator('.map-loc-dist-row').filter({hasText: 'Bike'})).toContainText('none');
   // On a phone the first screen holds the period, the distances and the top of
-  // Top Places: six mode rows once filled it (Ethan: conservative real estate).
+  // Top Places: six mode rows once filled it (owner: conservative real estate).
   if ((page.viewportSize()?.width || 1200) <= 600) {
     const fit = await page.evaluate(() => {
       const ov = document.getElementById('map-loc-overview')!; ov.scrollTop = 0;

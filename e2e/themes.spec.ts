@@ -2,7 +2,7 @@ import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-// Ethan, 2026-10-26: one design system with a theme engine. "changing a theme
+// The owner, 2026-10-26: one design system with a theme engine. "changing a theme
 // updates the entire UI immediately; users can create, upload, preview,
 // activate, and export themes". These run the real dashboard against the e2e
 // server and look at what a person sees: computed colors on every surface.

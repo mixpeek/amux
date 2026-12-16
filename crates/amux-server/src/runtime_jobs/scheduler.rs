@@ -95,7 +95,7 @@ pub fn firing_from(v: Option<&str>) -> bool {
 ///
 /// `schedule_runs.status` was a free `&str` and both rust fire paths passed the
 /// literal `"ok"` — run-now included, which delivered nothing whatsoever and
-/// said so in its own comment while writing the success row anyway. Ethan
+/// said so in its own comment while writing the success row anyway. The owner
 /// pressed Run now, the dashboard toasted "Ran · no output", and the command
 /// never reached the session (ethos rule 6: an audit trail that asserts what it
 /// cannot evidence).
@@ -191,7 +191,7 @@ impl RunOutcome {
 
     /// The human-readable note stored on the row and shown in the run history
     /// and the run-now toast. Never empty for a non-delivery: "it did not
-    /// happen" without a reason is what sent Ethan pressing the button again.
+    /// happen" without a reason is what sent the owner pressing the button again.
     pub fn note(&self) -> Option<String> {
         match self {
             RunOutcome::Delivered { detail, .. } | RunOutcome::Queued { detail, .. } => {
@@ -1892,8 +1892,8 @@ const SHELL_STARTUP_FILES: &[&str] = &[
 /// Is this line a shell-startup complaint rather than the command's output?
 ///
 /// SCHED-494's command is `bash -lc "..."`, so a login shell sources
-/// ~/.bash_profile first and prints "/Users/ethan/.bash_profile: line 32:
-/// /Users/ethan/google-cloud-sdk/path.bash.inc: No such file or directory" to
+/// ~/.bash_profile first and prints "/Users/owner/.bash_profile: line 32:
+/// /Users/owner/google-cloud-sdk/path.bash.inc: No such file or directory" to
 /// stderr on EVERY run. The note kept stderr's head, so three hours of preflight
 /// failures all read as that one line (AMUX-5241). The command owns `-l`, so
 /// the spawn cannot drop it; the fix is to recognise the noise.
@@ -2506,7 +2506,7 @@ impl LiveDeliverer {
                 .and_then(|v| v.as_object().cloned())
                 .unwrap_or_default();
 
-        // OUTPUT IS STREAMED TO A FILE AS IT IS PRODUCED (Ethan 2026-09-25:
+        // OUTPUT IS STREAMED TO A FILE AS IT IS PRODUCED (The owner 2026-09-25:
         // "i need to be able to see it ... maybe there should be a shell tab
         // assigned to each worker"). Each run's stdout and stderr are copied,
         // redacted, to ~/.amux/shell-runs/<schedule>/<start_ms>.log, which the
@@ -2939,7 +2939,7 @@ pub fn schedule_message_origin(title: &str, id: &str, source: &str) -> String {
 ///
 /// Extracted so the rule is testable without a live usage probe — `deliver`
 /// asks the network, this asks the string, and the string is the whole
-/// decision (Ethan, 2026-08-26: "if i manually send a scheduler to run now it
+/// decision (owner, 2026-08-26: "if i manually send a scheduler to run now it
 /// should override this").
 ///
 /// `manual:` WITH THE PREFIX. `run_now` builds `format!("manual:{by}")` so the
@@ -2971,7 +2971,7 @@ impl Deliverer for LiveDeliverer {
             // AMUX-3546's cadence note both draw.
             return self.run_shell(sched).await;
         }
-        // THE BACKGROUND RESERVE (AMUX-3545). Ethan's call: 30%, so a tmux
+        // THE BACKGROUND RESERVE (AMUX-3545). The owner's call: 30%, so a tmux
         // schedule stops firing once the plan window is 70% used.
         //
         // PAUSE, NOT THROTTLE. A throttle spreads the same total spend over more
@@ -2981,7 +2981,7 @@ impl Deliverer for LiveDeliverer {
         //
         // Refused, not Err: nothing is broken, and a failure count would make a
         // working reserve look like an outage.
-        // A MANUAL RUN-NOW IS NOT BACKGROUND WORK (Ethan, 2026-08-26: "if i
+        // A MANUAL RUN-NOW IS NOT BACKGROUND WORK (owner, 2026-08-26: "if i
         // manually send a scheduler to run now it should override this").
         //
         // The reserve protects the human's plan window FROM AUTOMATION — its own
@@ -4229,7 +4229,7 @@ mod shell_output_tests {
     use super::*;
 
     /// The exact stderr SCHED-494 stored as its whole run record on 2026-09-26.
-    const BASH_PROFILE_NOISE: &str = "/Users/ethan/.bash_profile: line 32: /Users/ethan/google-cloud-sdk/path.bash.inc: No such file or directory\n/Users/ethan/.bash_profile: line 33: /Users/ethan/google-cloud-sdk/completion.bash.inc: No such file or directory\n";
+    const BASH_PROFILE_NOISE: &str = "/Users/owner/.bash_profile: line 32: /Users/owner/google-cloud-sdk/path.bash.inc: No such file or directory\n/Users/owner/.bash_profile: line 33: /Users/owner/google-cloud-sdk/completion.bash.inc: No such file or directory\n";
 
     #[test]
     fn startup_noise_is_recognised_narrowly() {
@@ -4328,7 +4328,7 @@ mod tests {
         let owner = Principal { actor: "owner".into(), claimed: None, on_behalf_of: None, authority: "owner_credential".into() };
         // Assembled at runtime so the source holds no key-shaped literal.
         let secret = format!("export CLERK_SECRET_KEY={}{}", "sk_li", "ve_abcdefghijklmnop1234567890");
-        super::insert_audit_as(&conn, "SCHED-7", "command", "old cmd", &secret, "api-patch", "ethan", Some(&owner)).unwrap();
+        super::insert_audit_as(&conn, "SCHED-7", "command", "old cmd", &secret, "api-patch", "owner", Some(&owner)).unwrap();
 
         let rows: Vec<(i64, String, String)> = conn
             .prepare("SELECT id, field, COALESCE(new_value,'') FROM schedule_audit WHERE schedule_id='SCHED-7' ORDER BY id")
@@ -5009,7 +5009,7 @@ mod tests {
     #[test]
     fn a_manual_run_now_is_exempt_from_the_reserve_but_cron_is_not() {
         // The exact string run_now builds.
-        assert!(!reserve_applies_to("manual:esteininger"));
+        assert!(!reserve_applies_to("manual:owner-gh"));
         assert!(!reserve_applies_to("manual:amux"));
         // The exact strings the cron path passes. These MUST stay gated —
         // nobody typed them, and exempting them would delete the reserve.
@@ -7106,7 +7106,7 @@ mod tests {
             assert!(!o.landed(), "{o:?} did not land anywhere");
             assert!(
                 o.note().is_some(),
-                "{o:?} must carry a reason — silence is what sent Ethan pressing again"
+                "{o:?} must carry a reason — silence is what sent the owner pressing again"
             );
         }
         // Queued is PENDING, and the trap is that it feels like success.
@@ -7503,8 +7503,8 @@ mod tests {
         assert_eq!(delivered_text("do the thing", "cron-rs"), "do the thing");
         assert_eq!(delivered_text("do the thing", "cron"), "do the thing");
 
-        let manual = delivered_text("do the thing", "manual:ethan");
-        assert!(manual.contains("Run-now, triggered by ethan"), "{manual}");
+        let manual = delivered_text("do the thing", "manual:owner");
+        assert!(manual.contains("Run-now, triggered by owner"), "{manual}");
         assert!(manual.ends_with("do the thing"), "{manual}");
         let trig = delivered_text("do the thing", "trigger:board");
         assert!(trig.contains("Off-cadence fire (trigger:board)"), "{trig}");
@@ -7517,8 +7517,8 @@ mod tests {
             "[SCHED-9] Nightly sync"
         );
         assert_eq!(
-            schedule_message_origin("Nightly sync", "SCHED-9", "manual:ethan"),
-            "[SCHED-9] [manual:ethan] Nightly sync"
+            schedule_message_origin("Nightly sync", "SCHED-9", "manual:owner"),
+            "[SCHED-9] [manual:owner] Nightly sync"
         );
         assert_eq!(
             schedule_message_origin("", "SCHED-9", "cron-rs"),

@@ -1,6 +1,6 @@
 // Can every window be scrolled to its last line? (AMUX-4684)
 //
-// Ethan, 2026-09-15, screenshotting a markdown preview whose final table row
+// The owner, 2026-09-15, screenshotting a markdown preview whose final table row
 // was cut off: "make sure these windows can be scrolled down to the bottom
 // test every window".
 //

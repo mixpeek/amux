@@ -123,7 +123,7 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 /// finishing beside a saved tmux-stall evidence file at load 45-70 on 28 cores.
 const LIVE_CAPTURE_TIMEOUT: Duration = Duration::from_millis(2500);
 /// `git worktree add` checks out the WHOLE tree into a new directory --
-/// tens of thousands of files on this repo (Ethan, 2026-09-18: "the ephemeral
+/// tens of thousands of files on this repo (owner, 2026-09-18: "the ephemeral
 /// worker was expired again"). OP_TIMEOUT (5s) is sized for a quick metadata
 /// query, not a full checkout under real box contention (measured this
 /// session: 47,223 files; other lanes' cargo builds have SIGKILLed under the
@@ -157,7 +157,7 @@ pub(crate) fn home() -> PathBuf {
 /// harness routing vars (suppressed for an isolated worker), and the Claude
 /// OAuth/API-key rule. One definition of "a worker's environment", so scope
 /// settings and connectors reach every worker type identically.
-/// WORKSPACE ISOLATION (celery-retirement for Ethan, 2026-09-29). One scoped
+/// WORKSPACE ISOLATION (celery-retirement for the owner, 2026-09-29). One scoped
 /// switch, AMUX_WORKSPACE_ISOLATION=1 at worker, group or global scope,
 /// default off. When on, the worker gets its own durable worktree at
 /// origin/main (see start), its own TMPDIR, and AMUX_PUSH_STRATEGY=rebase,
@@ -1068,7 +1068,7 @@ pub(crate) fn with_env_memo<T>(f: impl FnOnce() -> T) -> T {
 ///
 /// That is ethos rule 1's exact shape: a view that does not share the predicate
 /// of the mechanism it describes. The mechanism is fixed here rather than the
-/// view narrowed, because the scoped view is what Ethan asked for.
+/// view narrowed, because the scoped view is what the owner asked for.
 ///
 /// GLOBAL is the amux.env that lane shells already source at startup, so this
 /// does not introduce a new file or a new spelling — it makes the gates read
@@ -2104,7 +2104,7 @@ fn trim_live_overlap(transcript: &str, live: &str) -> String {
     }
     if found.len() >= 3 {
         // ANCHOR AT THE TRANSCRIPT'S END, not at any line it ever contained
-        // (Ethan, 2026-10-07, amux-helper: "the amux ui peek is still not
+        // (owner, 2026-10-07, amux-helper: "the amux ui peek is still not
         // parity"). A lane whose tool output once quoted Claude Code's own
         // chrome ("✔ Update installed · Restart to update", a peek of a peer)
         // made that chrome line, live in its OWN frame below the spinner,
@@ -2378,7 +2378,7 @@ fn at_shell_prompt(clean_output: &str) -> bool {
 ///     human's, set once via `rate_limit_action`, not a decision per occurrence).
 ///
 /// Conflating them is a PERMANENT DEADLOCK, observed live on mvs-infra
-/// 2026-08-10: two of Ethan's messages queued 400s+ behind a menu that nothing
+/// 2026-08-10: two of the owner's messages queued 400s+ behind a menu that nothing
 /// would ever answer, because the send path parked on the selector and no other
 /// code path dismisses one. Pressing Enter in the dashboard just queued another
 /// message behind the same menu.
@@ -2400,7 +2400,7 @@ pub(crate) fn is_rate_limit_menu(raw: &str) -> bool {
 }
 
 /// Claude's "you have hit your usage limit, continuing on usage credits" BANNER.
-/// This is the state Ethan sees ("workers with a rate limit") that the menu misses:
+/// This is the state the owner sees ("workers with a rate limit") that the menu misses:
 /// a lane past the menu, still working but ON CREDITS (2026-08-16, general-canvas-
 /// apps / backend / sherpa showed it while amux's menu-only detection reported 0).
 ///
@@ -2470,7 +2470,7 @@ pub(crate) fn is_weekly_limit(pane: &str, reset_at: i64, now: i64) -> bool {
 /// Code's synthetic 429 (`error: "rate_limit"`, `isApiErrorMessage`,
 /// `quotaLimits.status: "rejected"`). Returns the reset epoch (0 when absent).
 ///
-/// WHY (Ethan, 2026-09-24: mvs-infra hit "You've hit your session limit" and
+/// WHY (owner, 2026-09-24: mvs-infra hit "You've hit your session limit" and
 /// read `idle`, so "continue all limited" skipped it). The screen check only
 /// sees the last 8 lines, and a "Remote Control disconnected" notice printed
 /// under the limit message pushed it out of that window. The transcript says
@@ -2480,7 +2480,7 @@ pub(crate) fn is_weekly_limit(pane: &str, reset_at: i64, now: i64) -> bool {
 /// ("API Error: The response stopped arriving", 529 Overloaded, ...): an
 /// assistant record with `isApiErrorMessage`. Returns its `error` kind.
 ///
-/// WHY (Ethan, 2026-09-24: amux-chat-worker ended a turn on "The response
+/// WHY (owner, 2026-09-24: amux-chat-worker ended a turn on "The response
 /// stopped arriving" and read `idle`). The screen check only knows
 /// "API Error: 5xx" and only looks at the last 8 lines; this message has no
 /// status code. Usage limits are `transcript_rate_limit`'s, not this.
@@ -2895,7 +2895,7 @@ pub(crate) fn rate_limit_action() -> String {
 // 2026-09-26: celery-retirement, mvs-infra and mixpeek-frustrations hit the
 // weekly limit at ~15:11Z ("Goal paused · usage limit reached · send a message
 // after it resets to continue") and nothing moved for ~80 minutes, until
-// Ethan typed "continue" at 16:32Z right after the machine's signed-in Claude
+// The owner typed "continue" at 16:32Z right after the machine's signed-in Claude
 // account changed. mac-ops died on "API Error: The response stopped arriving"
 // the same day and sat idle until a human continue.
 //
@@ -3206,7 +3206,7 @@ pub(crate) fn observe_claude_account_change(now: i64) -> i64 {
 /// Shown by `claude --resume` on old/large sessions — which is every lane after
 /// a machine reboot (the 2026-08-19 panic restart parked a third of the fleet
 /// on this exact selector). Like the rate-limit menu it is INFRASTRUCTURE, not
-/// a question anyone needs to weigh per-occurrence: Ethan set the policy once
+/// a question anyone needs to weigh per-occurrence: The owner set the policy once
 /// (2026-08-19, "resume from summary; it should work across different models").
 ///
 /// Matched on the two numbered option LINES (line-anchored, optional highlight
@@ -3234,7 +3234,7 @@ pub(crate) fn is_resume_mode_prompt(raw: &str) -> bool {
 /// this prompt exists to protect) or "Don't ask me again" (a persistent
 /// config change amux must never make by accident — ethos rule 8).
 ///
-/// SCOPE (Ethan, 2026-08-19): this menu and the rate-limit menu are the ONLY
+/// SCOPE (owner, 2026-08-19): this menu and the rate-limit menu are the ONLY
 /// prompts amux auto-answers (yolo's own permission flags aside). Do not
 /// generalize this mechanism to other selectors. Third and last addition,
 /// by owner request 2026-12-09: the account-switch dialog
@@ -3350,7 +3350,7 @@ pub(crate) async fn answer_account_switch_prompt(
 /// — the lane is currently STUCK on it (a retry would help), not merely that a
 /// 529 happened earlier and the lane moved on. Anchored on the marker line
 /// (`API Error: 5xx`) and tail-only (last ~8 non-empty lines), so a lane that
-/// recovered and produced newer output does not read as errored. Ethan
+/// recovered and produced newer output does not read as errored. The owner
 /// 2026-08-18: capture this as its own status (tested on @backend, which had a
 /// 529 Overloaded and read as `idle`).
 pub(crate) fn has_current_api_error(raw_output: &str) -> bool {
@@ -4714,7 +4714,7 @@ pub(crate) fn conversation_claims() -> std::collections::BTreeMap<String, String
 /// here. Before this there were four spellings and three of them read the
 /// FIRST line — reintroducing the staleness AMUX-2612 fixed, which is how the
 /// `amux` lane's subagents, tokens and model were all being attributed to
-/// `amux-rust`, its pre-rename name (Ethan, 2026-08-11: "ensure they're
+/// `amux-rust`, its pre-rename name (owner, 2026-08-11: "ensure they're
 /// always in sync").
 pub(crate) fn conversation_owner(
     conv: &Path,
@@ -5783,7 +5783,7 @@ fn md_render_table(block: &[&str], max_width: usize) -> String {
 }
 
 thread_local! {
-    /// Columns the READER can see, for laying out markdown tables (Ethan
+    /// Columns the READER can see, for laying out markdown tables (The owner
     /// 2026-09-24: "render peek view to be optimized for the screen, tables,
     /// wrapping ... but do not hide / delete shit"). Tables used to be laid
     /// out 100 wide whatever the screen, so a phone got a sideways-scrolling
@@ -5874,7 +5874,7 @@ fn tool_brief(inp: &Value) -> String {
         "old_string",
     ] {
         if let Some(v) = obj.get(k).and_then(|v| v.as_str()) {
-            // IN FULL (Ethan 2026-09-24: "do not hide / delete shit"). This cut
+            // IN FULL (The owner 2026-09-24: "do not hide / delete shit"). This cut
             // every command to 90 characters plus an ellipsis, so the history
             // could not show what a worker actually ran. Continuation lines are
             // indented under the call; the reader's screen does the wrapping.
@@ -5910,7 +5910,7 @@ fn tool_result_text(content: &Value) -> String {
 
 /// py:5833 _render_session_transcript — clean ANSI render of the JSONL tail.
 /// The worker's most recent FULL assistant message, text only — no tool calls,
-/// no thinking blocks, no UI chrome. This is what read-aloud sends (Ethan:
+/// no thinking blocks, no UI chrome. This is what read-aloud sends (owner:
 /// "read the most recent full message from the worker ... be intelligent about
 /// what to send"): the last assistant turn that actually SAID something, taken
 /// from the STRUCTURED transcript rather than a scrape of the rendered pane
@@ -6022,7 +6022,7 @@ fn render_session_transcript_inner(name: &str, max_chars: usize) -> String {
         return String::new();
     };
     let max_read = std::cmp::max(max_chars * 5, 5_000_000) as u64;
-    // COLLAPSED, LIKE THE TERMINAL (Ethan, 2026-10-08: "the copy is more
+    // COLLAPSED, LIKE THE TERMINAL (owner, 2026-10-08: "the copy is more
     // verbose in amux peek", "our peek output is still convoluted"). Claude
     // Code draws a tool run as one "Ran N shell commands" line and never shows
     // reasoning; for an alternate-screen pane this re-render is the peek's
@@ -6063,7 +6063,7 @@ fn flush_tool_run(out: &mut Vec<String>, run: &mut usize, names: &mut Vec<String
 /// run of tool calls into "Ran 2 shell commands" and shows every prose message.
 /// This renderer printed the tool name, its argument and up to six output lines
 /// per call, so the same window held the bash detail and far less conversation.
-/// Ethan, comparing the two: "looks like our amux has different content than
+/// The owner, comparing the two: "looks like our amux has different content than
 /// amux raw in terminal ... we should only classify messages and color code
 /// based on message type."
 ///
@@ -6095,7 +6095,7 @@ fn strip_harness_envelopes(text: &str) -> String {
     // A message delivered as a paste (amux pastes whenever the worker is
     // mid-turn) is recorded by Claude Code wrapped in <pasted_content id="..">
     // ... </pasted_content id="..">. The wrapper is transport, not what was
-    // sent, so the tags go and the text stays (Ethan, 2026-10-09: "we still
+    // sent, so the tags go and the text stays (owner, 2026-10-09: "we still
     // have this pasted content thing"; 3f8b8961 fixed only the dashboard's
     // live highlighter, not this transcript render).
     let paste_tag = cached_re!(r"</?pasted_content\b[^>]*>");
@@ -6144,7 +6144,7 @@ mod conversation_claims_cache {
 
 #[cfg(test)]
 mod peek_history_is_verbatim {
-    //! Ethan, 2026-09-24: "i dont want all the text parsing of output i want
+    //! The owner, 2026-09-24: "i dont want all the text parsing of output i want
     //! amux to display everything". Peek's history is a re-render of the
     //! provider transcript, and it was dropping or synthesizing content in six
     //! places. Measured across 12 recent transcripts before this change:
@@ -6376,7 +6376,7 @@ fn render_transcript_records(
                 }
                 // TOOL ACTIVITY IS COUNTED, NOT TRANSCRIBED (AMUX-5017).
                 //
-                // Ethan, comparing peek against the same lane's terminal:
+                // The owner, comparing peek against the same lane's terminal:
                 // "looks like our amux has different content than amux raw in
                 // terminal ... we should only classify messages and color code
                 // based on message type."
@@ -6412,7 +6412,7 @@ fn render_transcript_records(
                 }
                 "tool_result" => {
                     // AN EDIT IS SHOWN AS ITS DIFF, the way Claude Code draws it
-                    // (Ethan 2026-09-24, with a screenshot of numbered red/green
+                    // (The owner 2026-09-24, with a screenshot of numbered red/green
                     // rows). The transcript records every Edit's exact hunks in
                     // `toolUseResult.structuredPatch`, and a Write's content, so
                     // this is the same information the terminal had, coloured by
@@ -6442,7 +6442,7 @@ fn render_transcript_records(
                     // EVERY LINE, FULL WIDTH. This used to keep six lines of at
                     // most 200 characters and print `… +N more lines`, so peek
                     // showed less than the tool produced. Verbatim history
-                    // (Ethan, 2026-09-24) means nothing is dropped.
+                    // (owner, 2026-09-24) means nothing is dropped.
                     for (k, ln) in rlines.iter().enumerate() {
                         let prefix = if k == 0 { "  \u{23bf}  " } else { "     " };
                         out.push(format!("\x1b[38;5;246m{prefix}{ln}\x1b[0m"));
@@ -6453,7 +6453,7 @@ fn render_transcript_records(
                 // to be here. Classified and dimmed so it reads as reasoning,
                 // never as something the assistant said.
                 // The terminal never shows reasoning; the peek's dense mode
-                // matches it (Ethan, 2026-10-08: "our peek output is still
+                // matches it (owner, 2026-10-08: "our peek output is still
                 // convoluted"). Detail views keep it.
                 "thinking" if collapse_tools => {}
                 "thinking" => {
@@ -6871,9 +6871,9 @@ fn strip_provider_yolo_flags(flags: &str) -> String {
         .join(" ")
 }
 
-/// Standing order (Ethan 2026-08-11: "whenever idle, take care of any
+/// Standing order (The owner 2026-08-11: "whenever idle, take care of any
 /// non-terminal board task"): the board-drive continue-nudge is ON by
-/// DEFAULT OFF. CC_AUTO_CONTINUE=1 opts a lane in. Ethan, 2026-09-24:
+/// DEFAULT OFF. CC_AUTO_CONTINUE=1 opts a lane in. The owner, 2026-09-24:
 /// "all new workers should have every board toggle disabled by default
 /// except decompose onto board." Standing orders, auto-pickup and
 /// auto-continue are all off unless explicitly enabled.
@@ -6891,7 +6891,7 @@ pub(crate) fn auto_continue_on(val: Option<&str>) -> bool {
 /// Is a standing order live for this lane? Scoped worker > group > global,
 /// with `CC_STANDING_ORDERS` as the master off-switch (AMUX-2930).
 ///
-/// Ethan, 2026-08-11: "I should be able to shut off standing orders like 'Hey
+/// The owner, 2026-08-11: "I should be able to shut off standing orders like 'Hey
 /// you have stuff in your to-do. Keep going.' … on the group, global, or
 /// individual worker level … configurable but also obviously have defaults."
 ///
@@ -6902,7 +6902,7 @@ pub(crate) fn auto_continue_on(val: Option<&str>) -> bool {
 /// A third spelling would be a second way to express the same thing, which is
 /// how the board keeps growing predicates that disagree.
 ///
-/// DEFAULT IS OFF, at every level. Ethan, 2026-09-24: "all new workers should
+/// DEFAULT IS OFF, at every level. The owner, 2026-09-24: "all new workers should
 /// have every board toggle disabled by default except decompose onto board."
 /// A worker opts in with CC_STANDING_ORDERS=1 at any scope.
 pub fn standing_orders_on(lane: &str, key: &str) -> bool {
@@ -8713,10 +8713,10 @@ pub(crate) fn mint_capture_card(
     // only when it carries a genuine ask. Workers narrate status to each other
     // constantly ("LANDED <sha>", "verified on origin", "read and recorded",
     // "all three landed") and each was carding a `code` task on the recipient's
-    // board (Ethan, 2026-09-14: "workers are populating their board with bogus
+    // board (owner, 2026-09-14: "workers are populating their board with bogus
     // ... be better about amux task creation"; 82% of 200 recent peer capture
     // cards carried no ask). Human/schedule prompts never reach here with
-    // from_peer=true, so Ethan's own instructions are unaffected, and a peer
+    // from_peer=true, so the owner's own instructions are unaffected, and a peer
     // message naming a card the recipient already owns was already linked by the
     // reuse path above this call. Surface it (two-fixes rule): grep
     // "ledger: peer message without an ask not carded".
@@ -9077,7 +9077,7 @@ pub(crate) async fn cmd_hist_record_full(
 }
 
 /// A worker card's task line, written by a small model the way Claude Code titles
-/// its own conversations (Ethan, 2026-10-14: "the tasks are still not updated on
+/// its own conversations (owner, 2026-10-14: "the tasks are still not updated on
 /// the card, its still just the last message that was sent"). Claude Code writes
 /// an `ai-title` only for an unnamed conversation, and amux names every worker
 /// (`custom-title`), so the card fell back to the owner's last message. One
@@ -9085,7 +9085,7 @@ pub(crate) async fn cmd_hist_record_full(
 /// current title. `runtime_jobs::task_titles` refreshes it from the worker's own
 /// recent conversation as the work moves on.
 ///
-/// Isolated workers are titled too (Ethan, 2026-10-15: "it still shows the last
+/// Isolated workers are titled too (owner, 2026-10-15: "it still shows the last
 /// message ... test against each active worker"): the title is a display label
 /// written to amux's own meta from text amux already holds, and nothing reaches
 /// the worker.
@@ -9180,7 +9180,7 @@ pub(crate) async fn generate_task_title(session: &str, input: TitleInput<'_>) ->
 /// 24h rule as `summary_fresh` in sessions_legacy). A stale or hand-set summary
 /// offered as "current" made the model answer KEEP to every new prompt, so the
 /// card never got a title (amux's own meta held one from months earlier;
-/// Ethan, 2026-10-14: "we still dont have the claude task name in the card").
+/// The owner, 2026-10-14: "we still dont have the claude task name in the card").
 fn current_task_title(summary: &str, ts: i64, now: i64) -> String {
     if summary.trim().is_empty() || ts <= 0 || now - ts > 86_400 {
         String::new()
@@ -9336,7 +9336,7 @@ pub(crate) async fn cmd_hist_record_with_id(
     });
     let now_ms = now_i64() * 1000;
 
-    // DUPLICATE-DELIVERY DETECTOR (Ethan's standing rule, 2026-08-11: fix the
+    // DUPLICATE-DELIVERY DETECTOR (The owner's standing rule, 2026-08-11: fix the
     // bug AND make the next one surface in the logs).
     //
     // send_dedup only catches a retry carrying the SAME msg_id, its rows are
@@ -9958,7 +9958,7 @@ async fn attach_prompt_qualifier(
 /// An owner message held back for the board (delivery='board', force adherence)
 /// whose intake ends WITHOUT a plan goes to its worker after all. Before this,
 /// capture turned off (or the lane turned isolated) between the hold and intake,
-/// so the row was cleared, no card was made, and the worker never saw it (Ethan,
+/// so the row was cleared, no card was made, and the worker never saw it (owner,
 /// 2026-10-16: "inbound messages ... just go directly to the board (making it
 /// seem like the worker never received it)"; MSG-89740 to mixpeek-seo).
 /// Idempotent: the delivery id is keyed on the row, and only a cardless 'board'
@@ -10046,7 +10046,7 @@ pub(crate) async fn capture_recorded_message(state: &AppState, row_id: i64) {
         return;
     }
     // "Decompose onto board" off means the owner's messages stay messages
-    // (Ethan, 2026-10-14: "we have all the board toggles off yet tasks
+    // (owner, 2026-10-14: "we have all the board toggles off yet tasks
     // accumulate and its not an isolated worker"). Raw prompt capture used to
     // ignore that switch and card every prompt anyway.
     if !super::board_lifecycle::enabled(&cap_session) {
@@ -10713,7 +10713,7 @@ async fn steer_enqueue_precond_with_id(
         ask_owner_for_refused_message(sender, name, &refusal);
         return Err(refusal.code);
     }
-    // ZERO AMUX HARNESS INTO AN ISOLATED LANE (Ethan, 2026-08-26: "isolated =
+    // ZERO AMUX HARNESS INTO AN ISOLATED LANE (owner, 2026-08-26: "isolated =
     // zero amux harness, just raw LLM pass through"), gated at the CHOKEPOINT
     // for the same reason AF-188 put the archived refusal here.
     //
@@ -10744,7 +10744,7 @@ async fn steer_enqueue_precond_with_id(
             verdict = "isolated_input_from_chat", "chat or admin-group input delivered to an isolated worker as owner input");
     }
     let automation = !chat_input && !guard.is_empty();
-    // SCHEDULES REACH ISOLATED WORKERS (Ethan, 2026-09-26: "isolated workers
+    // SCHEDULES REACH ISOLATED WORKERS (owner, 2026-09-26: "isolated workers
     // can still have schedulers they should"). A schedule is standing
     // configuration of that worker, not amux steering it, so it is exempt
     // here; board nudges, callbacks and peer relays still are not.
@@ -11346,7 +11346,7 @@ fn stranded_answer(body: Value) -> Response {
 /// (AMUX-4594). Before this a reservation left by a dropped request answered
 /// `accepted:false` forever, and the dashboard showed "checking automatically"
 /// for as long as the tab stayed open: 64 such rows across 26 lanes on
-/// 2026-09-14, the oldest from 09-10, one of them Ethan's 3:17 PM "continue"
+/// 2026-09-14, the oldest from 09-10, one of them the owner's 3:17 PM "continue"
 /// to mixpeek-homepage-claude, which never reached the worker.
 ///
 /// No live send may own the reservation. Positive, hash-bound transcript proof
@@ -11615,7 +11615,7 @@ pub(crate) fn stuck_rows_matching(prompt: &str, candidates: &[(i64, String)]) ->
 /// message, which isolated lanes preserve too. Returns rows reconciled.
 ///
 /// A row recorded `queued` that went in by another path is the same case
-/// (Ethan, 2026-10-14, "these are getting lost"): MSG-89451/89452 were sent
+/// (owner, 2026-10-14, "these are getting lost"): MSG-89451/89452 were sent
 /// while `random` was booting, recorded queued, then submitted by the direct
 /// send once it came up. The transcript has them; the Messages tab showed them
 /// queued forever because nothing stamped the row.
@@ -11932,7 +11932,7 @@ async fn running_measured(name: &str) -> Option<bool> {
 /// IS UP, and delivering it afterwards is worse than dropping it — it becomes an
 /// instruction the model tries to obey.
 ///
-/// Live specimen: Ethan typed "1. Stop and wait for limit to reset" at a
+/// Live specimen: The owner typed "1. Stop and wait for limit to reset" at a
 /// rate-limit menu. It queued (selector guard), the menu was dismissed before it
 /// drained, and the queue then typed the literal string into an empty prompt.
 /// mvs-infra spent 1m41s reasoning about it.
@@ -12557,7 +12557,7 @@ mod composer_absorbs_non_composer_lines {
                 "[1]+  Stopped                 claude --model claude-haiku-4-5 --effort low",
             ),
             ("bash job control, Done", "[2]-  Done                    sleep 30"),
-            ("a shell prompt after the agent exited", "ethan@desktop ~/Dev/amux %"),
+            ("a shell prompt after the agent exited", "owner@desktop ~/Dev/amux %"),
             ("a stray log line", "2026-09-24T06:05:11Z  INFO  worker reconnected"),
             ("plain shell output", "total 48"),
         ];
@@ -12588,7 +12588,7 @@ mod composer_absorbs_non_composer_lines {
     /// destroys send verification for the whole fleet.
     #[test]
     fn a_real_draft_is_still_read_as_pending_text() {
-        let typed = "\x1b[39m❯\u{a0}[10:20 PM] look at @/Users/ethan/README.md please";
+        let typed = "\x1b[39m❯\u{a0}[10:20 PM] look at @/Users/owner/README.md please";
         match composer_state(typed) {
             ComposerState::Typed(t) => assert!(
                 t.contains("README"),
@@ -13866,7 +13866,7 @@ async fn verify_submitted(
                             "four Cleared reads confirm submission; JSONL has no \
                              record yet (lag or session without transcript)"
                         );
-                        // AND KEEP WATCHING (Ethan 2026-09-24 12:26, amux-helper:
+                        // AND KEEP WATCHING (The owner 2026-09-24 12:26, amux-helper:
                         // "i just sent something ... and its in unsubmitted text").
                         // Every trailing-@-mention send that day ended here, and
                         // Claude Code put the text back AFTER these reads, so the
@@ -14056,7 +14056,7 @@ pub(crate) fn session_send_lock(name: &str) -> std::sync::Arc<tokio::sync::Mutex
 /// `opencode::structured::StructuredCliProtocol` runs `claude --print` — one
 /// prompt, one child process, no stdin session — so its own
 /// `deliver_message` returns `Rejected` for exactly the mid-turn case that
-/// dropped Ethan's message on 2026-08-09. It hosts orchestrator WORKERS, not
+/// dropped the owner's message on 2026-08-09. It hosts orchestrator WORKERS, not
 /// the `~/.amux/sessions/*.env` fleet the send verb addresses, and on this
 /// machine at the time of writing `_amux_sessions` held 0 live rows.
 ///
@@ -14457,7 +14457,7 @@ pub(crate) fn is_schedule_guard(guard: &str) -> bool {
 
 /// Guards for deliveries that carry the OWNER's own standing configuration
 /// rather than amux steering: a schedule (`sched:`) and the goal keeper
-/// continuing an owner-set /goal (`goal:`, Ethan 2026-09-26: "this needs to
+/// continuing an owner-set /goal (`goal:`, the owner 2026-09-26: "this needs to
 /// have been continued automatically on the harness level. especially since
 /// its a /goal"). Both reach isolated workers, as owner input.
 pub(crate) fn is_owner_configured_guard(guard: &str) -> bool {
@@ -14505,7 +14505,7 @@ pub(crate) async fn deliver_automated(
     // the single place they are written, so `schedule.target_can_receive` cannot
     // drift from what actually refuses.
     //
-    // A schedule must never be a wake path for an ARCHIVED lane (Ethan,
+    // A schedule must never be a wake path for an ARCHIVED lane (owner,
     // 2026-08-02). The send path would refuse anyway, but refusing here keeps
     // the reason in the run row instead of surfacing as a nightly `error`
     // forever. Unarchiving is a human's call (ethos rule 8). AMUX-4574 added
@@ -14563,7 +14563,7 @@ pub(crate) async fn deliver_automated(
         // turn that started between the gate and the send. A lost race then
         // falls through to the queue below instead of being reported as failed.
         //
-        // NOT `SendMode::drained()` (Ethan, 2026-09-17: "do it" — closing the
+        // NOT `SendMode::drained()` (owner, 2026-09-17: "do it" — closing the
         // scheduler's isolation exemption). `drained()`'s `origin: Owner` is
         // correct for an ACTUAL queue drain (`steer_enqueue`'s isolation gate
         // already ran when the row was enqueued, so re-checking would be
@@ -14684,7 +14684,7 @@ impl SendMode {
 /// `submit_verdict` still reading `confirmed`, because the keystrokes really
 /// were delivered.
 ///
-/// Measured on this lane, 2026-09-10 (Ethan: "i just sent a message to this
+/// Measured on this lane, 2026-09-10 (owner: "i just sent a message to this
 /// worker but it disapeared"):
 ///   11:53:05  DIRECT-SEND  "recreate the board task details page ..."  LOST
 ///   11:53:10  QUEUE-DRAIN  "figure oput why this keeps appearing ..."  LOST
@@ -15260,7 +15260,7 @@ async fn send_text_inner_bound_body(
             );
         }
         // ENTER MEANS "SUBMIT WHAT IS IN THE BOX", AND THE BOX HAS TWO SHAPES
-        // (Ethan 2026-09-24: "pressing enter should send this", a dim
+        // (The owner 2026-09-24: "pressing enter should send this", a dim
         // "\u{276f} do G4GM-49 and the idle capacity stuff" sitting unsent).
         // Read the RAW frame, because stripping ANSI makes a dim suggestion and
         // real typed text the same string (a_dim_suggestion_is_not_pending_input).
@@ -15274,7 +15274,7 @@ async fn send_text_inner_bound_body(
                 // 2026-10-24 18:30:22: an empty send from the desktop app found
                 // the owner's 18:27 message (delivered, and being worked on) read
                 // as typed in amux-cloud's input box, pressed Enter, and the lane
-                // received it a second time mid-turn. Ethan: "not sure why that
+                // received it a second time mid-turn. The owner: "not sure why that
                 // was retried thats a bug". Whatever put the text there (Claude
                 // Code restoring it, or the transcript's echo read as the
                 // composer), Enter on it can only produce a duplicate.
@@ -15388,7 +15388,7 @@ async fn send_text_inner_bound_body(
                 }
                 if !suggested.is_empty() {
                     // A NUMBERED OPTION IS A PICKER, NOT A SUGGESTION
-                    // (AMUX-2952, Ethan live: "i keep sending enter when it
+                    // (AMUX-2952, the owner live: "i keep sending enter when it
                     // needs input and its not doing anything").
                     //
                     // At an AskUserQuestion selector the ❯ line reads
@@ -15478,7 +15478,7 @@ async fn send_text_inner_bound_body(
     if waiting && !session_is_isolated(name) {
         let pane = tmux_capture_live_frame(name).await;
         // The resume-mode selector is amux's to answer, same as the rate-limit
-        // menu below (D2; policy set once by Ethan 2026-08-19). Answering here
+        // menu below (D2; policy set once by the owner 2026-08-19). Answering here
         // unblocks THIS send instead of parking it behind a selector the sweep
         // would only clear on its next pass.
         if resume_mode_action() != "off" && is_resume_mode_prompt(&pane) {
@@ -15658,7 +15658,7 @@ async fn send_text_inner_bound_body(
     // banner's cancel key. See `rate_limit_delivery_hold`.
     if let Some(hold) = rate_limit_hold_for(name, &tmux_capture_live_frame(name).await) {
         // The OWNER's direct send is always delivered. It was only slash
-        // commands (`/login`, `/extra-usage`, `/model`) until Ethan's
+        // commands (`/login`, `/extra-usage`, `/model`) until the owner's
         // "continue" to mixpeek-frustrations sat queued five days out, behind
         // a weekly limit, with the dashboard showing nothing happening
         // (2026-10-20: "sending continue to mixpeek-frustrations doesnt work
@@ -15790,7 +15790,7 @@ async fn send_text_inner_bound_body(
             }
         }
     }
-    // A GENERATING LANE ALWAYS GETS THE PASTE PATH (AMUX-2909). Ethan's report:
+    // A GENERATING LANE ALWAYS GETS THE PASTE PATH (AMUX-2909). The owner's report:
     // a message typed into a lane that is visibly working. The delivery MODE is
     // the whole defect — the measurement recorded a few lines above is amux's
     // own, on a live pane: typed mid-turn, the text was LOST 1/1 (the composer
@@ -15892,7 +15892,7 @@ async fn send_text_inner_bound_body(
             );
         }
     }
-    // A TRAILING @-MENTION OPENS THE FILE PICKER EVEN THROUGH A PASTE (Ethan,
+    // A TRAILING @-MENTION OPENS THE FILE PICKER EVEN THROUGH A PASTE (owner,
     // 2026-09-24, MSG-68711 "i dont see it @/Users/.../x.png"): the cursor ends
     // on the mention, Claude Code offers the completion, and the Enter below
     // accepts it instead of submitting. The owner had to press Enter again.
@@ -15903,7 +15903,7 @@ async fn send_text_inner_bound_body(
         tracing::info!(session = %name, verdict = "trailing_mention_closed",
             "message ends in an @-mention; staged a trailing space so Enter submits");
     }
-    // A SLASH COMMAND MUST STAY THE FIRST TOKEN (Ethan, 2026-10-08, mxp-gs12):
+    // A SLASH COMMAND MUST STAY THE FIRST TOKEN (owner, 2026-10-08, mxp-gs12):
     // a 1,396-char `/goal ...` went in as one paste, Claude Code recorded it as
     // `<pasted_content id="bf0b">/goal ...</pasted_content>`, and /goal never
     // ran. A paste is collapsed and wrapped whether bracketed or not (measured
@@ -16003,7 +16003,7 @@ async fn send_text_inner_bound_body(
     // also use bare Enter: picker-shaped input was pasted, so Escape would only
     // risk interrupting a newly accepted turn.
     // ------------------------------------------------------------------
-    // A SLASH COMMAND GETS EXACTLY ONE ENTER (Ethan 2026-09-25: "i tried to do
+    // A SLASH COMMAND GETS EXACTLY ONE ENTER (The owner 2026-09-25: "i tried to do
     // a /btw command it didnt work"). Many slash commands open a panel or a
     // picker in place of the composer: Claude Code's /btw answer panel, /model,
     // /status, /context; codex's /model and /approvals. There a second Enter is
@@ -16072,7 +16072,7 @@ async fn send_text_inner_bound_body(
         send_key(name, "Enter").await;
         let (second, _) = verify_submitted(name, &text, sent_at, false).await;
         if second == Submission::Stuck {
-            // THE ROOT OF "UNSUBMITTED TEXT" (Ethan 2026-09-24: "figure out why
+            // THE ROOT OF "UNSUBMITTED TEXT" (The owner 2026-09-24: "figure out why
             // we so often have this unsubmitted text status"). Of the stamps in
             // 36h of log, 7 of 9 were the owner's own direct messages, pasted
             // while the worker was mid-turn, whose Enter Claude Code did not
@@ -17800,7 +17800,7 @@ pub(crate) async fn start_session(
                 "HEAD"
             }
         };
-        // ON THE REQUESTED BRANCH (Ethan, 2026-09-24: tested the create modal's
+        // ON THE REQUESTED BRANCH (owner, 2026-09-24: tested the create modal's
         // "Use worktree" box). The branch used to be created by a pre-start
         // `git checkout -b` in the MAIN checkout, which switched a shared
         // checkout's branch and left this worktree detached. Create it here
@@ -19993,7 +19993,7 @@ fn structured_resume_prompt(context: &StructuredResumeContext, reason: &str) -> 
 // for the shell, hard-kill on timeout. tmux stays alive.
 // ---------------------------------------------------------------------------
 
-// SPARSE WORKTREES (AMUX-5341, asked by mixpeek-cicd for Ethan). A repo that
+// SPARSE WORKTREES (AMUX-5341, asked by mixpeek-cicd for the owner). A repo that
 // ships `scripts/worktree.sh` names folder profiles in `.worktree-profiles`,
 // and a full Mixpeek worktree is ~3.6G where most lanes need a fraction. When
 // the repo has the script, a worker's worktree is created through it, with
@@ -20219,7 +20219,7 @@ pub(crate) async fn reclaim_worktree(repo: &str, wt_path: &str) -> bool {
         WORKTREE_ADD_TIMEOUT,
     )
     .await;
-    // PRUNE TOO, not just remove (Ethan, 2026-09-18: "the ephemeral worker was
+    // PRUNE TOO, not just remove (owner, 2026-09-18: "the ephemeral worker was
     // expired again"). Confirmed live on the exact worktree that report was
     // about: `git worktree add` killed mid-checkout by the too-short
     // WORKTREE_ADD_TIMEOUT this same fix widens can leave a registration whose
@@ -20478,7 +20478,7 @@ async fn kill_tmux_session(name: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// A CHAT WORKER'S TERMINAL TAB (Ethan, 2026-12-07: "I noticed intent based
+// A CHAT WORKER'S TERMINAL TAB (owner, 2026-12-07: "I noticed intent based
 // workers have no terminal tab, fix that."). The policy (when it may open,
 // who writes to the conversation while it is open) is in chat_worker.rs;
 // these are the tmux mechanics, on the SAME session name (`amux-<name>`) and
@@ -21192,7 +21192,7 @@ async fn wake_session(state: &AppState, name: &str) -> (bool, String) {
     // WAKE BRINGS A WORKER BACK, INCLUDING FROM A PAUSE. Archiving usually
     // happens to a paused worker, so CC_PAUSED rides along into the archive,
     // and start_session then refused the woken worker with "worker is paused;
-    // resume it first" (Ethan, 2026-10-01). Resume through the same lifecycle
+    // resume it first" (owner, 2026-10-01). Resume through the same lifecycle
     // path the Resume button uses, which clears the pause and starts it.
     if was_paused {
         let resp = crate::api::workers::resume_worker(
@@ -22233,7 +22233,7 @@ fn parse_pane_geometry(raw: &str) -> Option<(i64, i64)> {
     Some((cols, rows))
 }
 
-/// THE PEEK'S SERVER-SIDE STEPS, in one list (Ethan, 2026-10-11: "make the
+/// THE PEEK'S SERVER-SIDE STEPS, in one list (owner, 2026-10-11: "make the
 /// list of peek transformations consolidated/easy to understand/audit").
 /// Every peek response carries `render: {path, steps}` naming the source it
 /// read and the steps below that it applied, in order. The dashboard shows it
@@ -22332,7 +22332,7 @@ async fn peek_response_at(name: &str, lines: i64, table_cols: usize) -> Value {
     };
     let is_alt = tmux_alt_screen(name).await;
     let has_codex_history = matches!(provider.as_str(), "codex" | "ollama");
-    // THIN PASS-THROUGH (Ethan, 2026-10-08: "how we display shit should be
+    // THIN PASS-THROUGH (owner, 2026-10-08: "how we display shit should be
     // extremely thin pass through"). A Claude pane on the NORMAL screen
     // (CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1) keeps its real scrollback in
     // tmux, so the peek shows exactly what the terminal drew: history is the
@@ -22657,7 +22657,7 @@ const FLEET_ROSTER_HEADER: &str = "\n## Workers you can reach (auto-generated, d
 
 /// The fleet roster every worker gets, regenerated on each write.
 ///
-/// Ethan: "make sure all workers are always aware of each others: name, groups,
+/// The owner: "make sure all workers are always aware of each others: name, groups,
 /// and descriptions so they can auto discover". Narrowed 2026-10-31 ("workers
 /// shouldnt even be aware of workers outside their group/peer right?"): each
 /// worker now sees the workers it can reach (reachable_roster).
@@ -22677,7 +22677,7 @@ const FLEET_ROSTER_HEADER: &str = "\n## Workers you can reach (auto-generated, d
 ///
 /// THE SHAPE OF THE PROBLEM WAS DELIVERY, NOT DETECTION. The signal fired 5
 /// times in one day against a 0.77/day baseline, and every specimen arrived
-/// MID-TASK: Ethan's own words were "we always forget to add permissions to the
+/// MID-TASK: the owner's own words were "we always forget to add permissions to the
 /// right place". Credential-shaped cards were 13% of `needsyou`, all of them
 /// work that had already started. Meanwhile GET /api/connectors already computed
 /// exactly the right answer, key by key, with `set` per key. Nobody queried it
@@ -23669,7 +23669,7 @@ pub(crate) fn hdr_worker(headers: &HeaderMap) -> String {
 // OUT except an explicit user cancel or a session delete, and `send_text_inner`
 // carries a `from_steering` parameter that NOTHING passed `true`. So a message
 // queued to a busy lane was stored perfectly and never delivered: amux-rust sat
-// IDLE with 9 QUEUED, the oldest 2h6m old, all of them Ethan's.
+// IDLE with 9 QUEUED, the oldest 2h6m old, all of them the owner's.
 //
 // This is the same shape as the pickup outage (AMUX-2616) — the cutover carried
 // the API surface across and left the background loops behind. Both present as
@@ -23748,7 +23748,7 @@ pub(crate) fn lane_block_reason_from(
     if !running {
         return Some("not-running");
     }
-    // HOLD A SEND FOR A RATE-LIMITED LANE (AMUX-2238, Ethan 2026-08-03:
+    // HOLD A SEND FOR A RATE-LIMITED LANE (AMUX-2238, the owner 2026-08-03:
     // "commands sent to a rate-limited session must queue and deliver only
     // after the limit is confirmed released").
     //
@@ -24096,7 +24096,7 @@ pub(crate) fn lane_is_archived(name: &str) -> bool {
 /// flag `/api/sessions` reads (`CC_PAUSED=1`, see `lifecycle_label`). Paused is
 /// not permanent (resume clears it), so a held row waits rather than being
 /// dead-lettered, but no AUTOMATION is queued for, typed into, or woken in a
-/// paused lane: only active workers do work (Ethan, 2026-09-14).
+/// paused lane: only active workers do work (owner, 2026-09-14).
 pub(crate) fn lane_is_paused(name: &str) -> bool {
     env_path(name).exists() && parse_env(name).get("CC_PAUSED") == Some("1")
 }
@@ -24759,7 +24759,7 @@ pub(crate) fn steer_no_signal_max_age_s() -> f64 {
 /// studio-plg three rows for 51, both `running=true` with `status='idle'` on
 /// /api/sessions. `queue.has_live_consumer` had been red on it for 22578s and
 /// the STALLED warning fired every two minutes — the condition was fully
-/// observed and nothing acted on it, which is what Ethan asked to change.
+/// observed and nothing acted on it, which is what the owner asked to change.
 /// When each lane last used the no-signal escape, so it is attempted ONCE per
 /// grace period instead of on every sweep.
 static NO_SIGNAL_LAST: std::sync::OnceLock<
@@ -24814,7 +24814,7 @@ fn steer_no_signal(name: &str, age_s: f64, why: &'static str) -> SteerDelivery {
 /// overdue forcing and stall alarms until then, and afterwards it behaves like
 /// a message queued at that moment: it waits for the next turn boundary.
 ///
-/// This replaced `delay_after_idle_s` (Ethan, 2026-10-15: "test when I sent a
+/// This replaced `delay_after_idle_s` (owner, 2026-10-15: "test when I sent a
 /// queued message and delay it by x hours"). That gate measured idle time from
 /// `session.working`/`session.idle` events, and nothing has written either
 /// since the Python server was deleted on 2026-08-09, so a delayed message to
@@ -25855,14 +25855,14 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
         // on generating-AND-picker-text; a plain message to a merely GENERATING
         // lane falls straight through and delivers. Python never relied on that
         // — its tick computed the state and only called _steer_try_deliver at a
-        // boundary. Shipping without this gate delivered Ethan's queued message
+        // boundary. Shipping without this gate delivered the owner's queued message
         // into a working lane within minutes ("i sent as a queue but it looks
         // like it was sent directly even though this worker was still
         // working"), which defeats the entire point of queueing.
         // VOID A STALE PICKER ANSWER rather than typing it as prose
         // (AMUX-2823). A keypress is only meaningful while its picker is up;
         // once it is gone the same characters become an instruction the model
-        // will try to obey. Ethan's "1. Stop and wait for limit to reset"
+        // will try to obey. The owner's "1. Stop and wait for limit to reset"
         // delivered into an empty prompt and cost mvs-infra 1m41s.
         if guard == "selector-answer" {
             let pane = tmux_capture(&session, 30).await;
@@ -26016,7 +26016,7 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
         }
         // Delivered — move the row to history under the SAME contract the
         // manual deliver path uses (redacted text, queued_at preserved).
-        // COLUMN THE WRITERS FORGOT (Ethan, 2026-08-29: "why are you sending
+        // COLUMN THE WRITERS FORGOT (owner, 2026-08-29: "why are you sending
         // unsubmitted text?"). `outcome` has existed on this table since it was
         // created and 5 of its 6 writers omitted it, so 10,957 of 10,989 rows
         // carry a blank verdict. That is why nobody noticed a lane holding an
@@ -26844,7 +26844,7 @@ pub async fn steer_deliver_for_session(state: &AppState, session: &str) -> bool 
     }
     let Some((msg, age)) = sent else { return false };
     clear_steer_skip(session);
-    // COLUMN THE WRITERS FORGOT (Ethan, 2026-08-29: "why are you sending
+    // COLUMN THE WRITERS FORGOT (owner, 2026-08-29: "why are you sending
     // unsubmitted text?"). `outcome` has existed on this table since it was
     // created and 5 of its 6 writers omitted it, so 10,957 of 10,989 rows
     // carry a blank verdict. That is why nobody noticed a lane holding an
@@ -27385,7 +27385,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         }
         let pane = tmux_capture_live_frame(name).await;
 
-        // RESUME-MODE SELECTOR: amux's to answer (D2; policy set once by Ethan
+        // RESUME-MODE SELECTOR: amux's to answer (D2; policy set once by the owner
         // 2026-08-19 — "resume from summary", fleet-wide, model-agnostic). The
         // send path also answers it, but only when somebody happens to be
         // sending; after a machine reboot a third of the fleet parks here with
@@ -27427,7 +27427,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
             };
         }
 
-        // YOLO LANE ON CLAUDE CODE'S rm SAFETY PROMPT (Ethan, AMUX-5850): the
+        // YOLO LANE ON CLAUDE CODE'S rm SAFETY PROMPT (owner, AMUX-5850): the
         // lane already approved every command, and this prompt auto-denies in
         // two minutes. Press 1 (Yes) and log the command. Non-yolo lanes and
         // every other prompt are untouched; AMUX_YOLO_AUTO_YES=0 turns it off.
@@ -27523,7 +27523,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         let send_in_flight = lane_send_lock(name).try_lock().is_err();
         // AGENTS-LIVE GRACE (2026-10-01). An orchestrator almost always has
         // background agents, so the agents_live exemption meant a draft in its
-        // composer was NEVER stamped: Ethan's "raise shared-spot to 6 including
+        // composer was NEVER stamped: the owner's "raise shared-spot to 6 including
         // the ci slot" sat unsent in mixpeek-override while MO-3992 waited on
         // him. Text typed while GENERATING is still exempt (the bar check). With
         // agents live but the parent idle, the same text unchanged for
@@ -28618,7 +28618,7 @@ fn subagent_silent_after_s() -> i64 {
 /// Newer Claude Code ends a subagent with a `SubagentHandback` tool call
 /// ("Report delivered to your caller"), so its transcript ends on a tool
 /// result. That is a finish too; reading it as waiting on the model listed
-/// every finished subagent of an idle worker as silent (Ethan, 2026-10-27:
+/// every finished subagent of an idle worker as silent (owner, 2026-10-27:
 /// "there's no sub agents", mtp-demo showing 7 silent).
 fn subagent_state(tail: &[Value], silent_s: i64, silent_after_s: i64) -> (Option<&'static str>, Option<String>) {
     let handed_back = tail
@@ -28723,14 +28723,14 @@ fn json_str_after(blob: &str, key: &str) -> Option<String> {
 /// GET /api/debug/needsyou-digest — the fleet-wide needs:you queue, oldest
 /// first, capped.
 ///
-/// AF-510: 506 needs:you cards named Ethan as the blocker and nothing told
+/// AF-510: 506 needs:you cards named the owner as the blocker and nothing told
 /// him — the only reminder that exists (`needsyou.renag` in board_drive.rs)
 /// nags the LANE that filed the ask, never the human who owes the answer.
 /// This is the PRODUCER half of the fix: what the digest would say, computed
 /// and testable, independent of which channel eventually carries it to him.
 ///
 /// DELIBERATELY NOT WIRED TO A DELIVERY CHANNEL. Which channel — email,
-/// dashboard, push once it is repaired — is Ethan's call (ethos rule 8), and
+/// dashboard, push once it is repaired — is the owner's call (ethos rule 8), and
 /// per CLAUDE.md both urgent channels are currently degraded, so the choice
 /// is not a detail to default past. This endpoint is read-only and pull-based
 /// on purpose: it changes nothing about what reaches him until that decision
@@ -28798,7 +28798,7 @@ async fn debug_needsyou_digest(State(state): State<AppState>, RawQuery(q): RawQu
                      less than `n_considered` when `truncated` is true -- that is the cap \
                      working, not the count being wrong (autofix.rs: a prior digest emitted 92 \
                      cards in one SMS). No delivery channel is wired to this endpoint; which one \
-                     to use is Ethan's call, still open on AF-510.",
+                     to use is the owner's call, still open on AF-510.",
         }),
         total,
     ))
@@ -29036,7 +29036,7 @@ async fn get_dispatch(
         }
         "peek" => peek_verb(state, name, qs).await,
         "transcript" => {
-            // Codex/Ollama run a native TUI whose raw mirror is what Ethan saw
+            // Codex/Ollama run a native TUI whose raw mirror is what the owner saw
             // looked nothing like Claude (AMUX-3201). They also write a
             // structured rollout to disk, so return that as the uniform
             // TranscriptEvent model and let the client render it Claude-like;
@@ -29867,7 +29867,7 @@ impl ConvAdopt {
 /// a `foreign` row at all, so its files land in `unclaimed`.
 ///
 /// Measured over 8h51m on 2026-08-15: 321 blind-cotenant warnings on
-/// /Users/ethan/Dev/mixpeek, from 29 distinct committing lanes, and 304 of them
+/// /Users/owner/Dev/mixpeek, from 29 distinct committing lanes, and 304 of them
 /// name ONE lane — `mixpeek-general`, which is RUNNING. Its meta has
 /// `cc_conversation_id: ""`, so `session_jsonl_path` falls through to the title
 /// match and the single-unclaimed fallback, finds 4 unclaimed transcripts in a
@@ -30110,7 +30110,7 @@ pub(crate) fn tracked_files_mutate(name: &str, method: &Method, body: &Value) ->
 /// Was this queue row enqueued by AMUX ITSELF (board-drive, a schedule,
 /// commit-nudge, auto-compact, status-request…) rather than by a human?
 ///
-/// Ethan 2026-08-11, on a scheduler board-push sitting in tubescience's
+/// The owner 2026-08-11, on a scheduler board-push sitting in tubescience's
 /// user-facing queue as "1 queued": "board pushes should be system level not
 /// queues". The delivery mechanism is the same (turn-boundary steering); the
 /// SURFACE must not be — a system push counted with human messages reads as
@@ -30484,7 +30484,7 @@ pub(crate) async fn steer_mutate(
         if msg_id.is_empty() {
             return jresp(StatusCode::BAD_REQUEST, json!({"error": "missing 'id'"}));
         }
-        // {id, text}: edit a queued message before it is delivered (Ethan,
+        // {id, text}: edit a queued message before it is delivered (owner,
         // 2026-10-25: "make it so i can edit steering/queued messages").
         if body.get("text").is_some() {
             return steer_edit_response(state, name, &msg_id, &body_str(body, "text")).await;
@@ -30913,7 +30913,7 @@ pub(crate) fn templates_dir() -> Option<PathBuf> {
 }
 
 // ---------------------------------------------------------------------------
-// Group scoping for worker-to-worker sends (Ethan, 2026-08-11)
+// Group scoping for worker-to-worker sends (owner, 2026-08-11)
 // ---------------------------------------------------------------------------
 
 /// Whether a per-worker env value is switched ON (`1`/`true`/`yes`, quotes and
@@ -30940,7 +30940,7 @@ pub(crate) fn env_flag_on(v: Option<&str>) -> bool {
 /// transport receipts and ordinary message history are retained.
 ///
 /// AND WHAT GETS TYPED INTO ITS PANE, which that list did not cover for two
-/// months (Ethan, 2026-08-26: "we have an isolated worker but it still has amux
+/// months (owner, 2026-08-26: "we have an isolated worker but it still has amux
 /// shit", naming gtm-research). Every consumer above is about what the worker is
 /// TOLD ABOUT or DISCOVERABLE BY. Measured that day: ZERO of the 15
 /// `runtime_jobs` consulted this function, and three of them steer text into
@@ -30951,7 +30951,7 @@ pub(crate) fn env_flag_on(v: Option<&str>) -> bool {
 ///   send. Gating delivery would let auto-pickup CLAIM a card for a lane it then
 ///   cannot reach, stranding it in `doing`, which is worse than the bug.
 ///
-/// THE SCHEDULER USED TO BE DELIBERATELY NOT FILTERED — Ethan reversed that
+/// THE SCHEDULER USED TO BE DELIBERATELY NOT FILTERED — the owner reversed that
 /// call on 2026-09-17 ("do it", after I asked): isolated now means isolated
 /// from a schedule too, not just from amux's own board/commit automation.
 /// This paragraph used to argue the opposite ("a schedule is a standing
@@ -31104,7 +31104,7 @@ pub(crate) fn target_refusal_from_state(
 /// hand-rolled lifecycle and isolation and allowed a PAUSED target, reasoning
 /// that a card waits where a message cannot. That reasoning contradicted an
 /// owner decision the resolver already carries: "ACTIVE WORKERS INTERACT ONLY
-/// WITH ACTIVE WORKERS (Ethan, 2026-09-14 14:32, AMUX-4566). A paused or
+/// WITH ACTIVE WORKERS (owner, 2026-09-14 14:32, AMUX-4566). A paused or
 /// archived lane is out of the fleet: it does not message, request or route to
 /// peers, and no peer reaches it." The resolver's own comment names this exact
 /// caller: "the one resolver every peer path shares, so a direct send, a board
@@ -31165,7 +31165,7 @@ pub(crate) fn lane_lifecycle(name: &str) -> &'static str {
     )
 }
 
-/// ACTIVE WORKERS INTERACT ONLY WITH ACTIVE WORKERS (Ethan, 2026-09-14 14:32,
+/// ACTIVE WORKERS INTERACT ONLY WITH ACTIVE WORKERS (owner, 2026-09-14 14:32,
 /// AMUX-4566). A paused or archived lane is out of the fleet: it does not
 /// message, request or route to peers, and no peer reaches it. Pure over the
 /// two lifecycles so every combination is testable without env files. The
@@ -31208,7 +31208,7 @@ pub(crate) fn approval_card_ref(text: &str) -> Option<String> {
 /// quote, or None when nothing is missing. Pure: the caller reads the card.
 ///
 /// MG-2017, 2026-10-10: the approval reached mxp-gs12 as "Approved (MG-2017):
-/// May I land 3eed662 ... ? Proceed." while Ethan's condition, "it must never
+/// May I land 3eed662 ... ? Proceed." while the owner's condition, "it must never
 /// delete a TubeScience organization or namespace", sat on the card. The DSAR
 /// executor landed without the exclusion (274a2ec1e96). Attaching here, at the
 /// one owner send path, covers every client, including a cached dashboard.
@@ -31294,7 +31294,7 @@ pub(crate) fn no_reply_path_stamp(origin: &str, is_isolated: bool) -> Option<Str
         return None;
     }
     Some(format!(
-        "\n\n[no reply path: `{origin}` is an isolated (raw-agent) worker. A peer send back to it is REFUSED — it is reachable only by its owner from the dashboard. If this message asks you something, answer via Ethan or relay through a lane that is not isolated; do not write a reply you cannot deliver.]"
+        "\n\n[no reply path: `{origin}` is an isolated (raw-agent) worker. A peer send back to it is REFUSED — it is reachable only by its owner from the dashboard. If this message asks you something, answer via the owner or relay through a lane that is not isolated; do not write a reply you cannot deliver.]"
     ))
 }
 
@@ -31684,7 +31684,7 @@ async fn put_board_drain_config(headers: HeaderMap, body: Option<Json<Value>>) -
     }))
 }
 
-/// The message id a send answers with (Ethan 2026-08-11: "we should have all
+/// The message id a send answers with (The owner 2026-08-11: "we should have all
 /// messages with an idempotent id"). DERIVED from the caller's msg_id when
 /// one is supplied — not stored — so the original send and every deduped
 /// retry of it answer the SAME id with no lookup and no row to expire.
@@ -31916,7 +31916,7 @@ async fn lifecycle_peer_gate(
                 }),
             ))
         }
-        // STOPPED is a THIRD state `lane_lifecycle` cannot see (Ethan,
+        // STOPPED is a THIRD state `lane_lifecycle` cannot see (owner,
         // 2026-09-15): it reads only CC_ARCHIVED/CC_PAUSED from the env file,
         // so a lane that crashed or was killed outside amux still reads
         // "active". Reached only with queueing switched off; otherwise the
@@ -32003,7 +32003,7 @@ pub(crate) fn chat_tab_of(origin: &str, target: &str) -> bool {
 }
 
 /// A chat speaks for the owner, so its input reaches any worker the owner's
-/// would, isolated ones included (Ethan, 2026-10-10: "chats should be able to
+/// would, isolated ones included (owner, 2026-10-10: "chats should be able to
 /// interact with a worker, write, read, interact etc even if its isolated").
 /// A chat is a worker's Chat tab or a worker whose type is `chat`; both are
 /// conversations only the owner starts. Widens AMUX-5350's own-tab exception,
@@ -32014,7 +32014,7 @@ pub(crate) fn chat_speaks_for_owner(origin: &str) -> bool {
             || crate::api::worker_exec::worker_type_of(origin).as_str() == "chat")
 }
 
-/// ADMIN GROUP (Ethan, 2026-10-17: "workers in the group called admin should
+/// ADMIN GROUP (owner, 2026-10-17: "workers in the group called admin should
 /// have the ability to do anything. meaning even if its isolated work with
 /// other workers"; later the same day: "admin workers should be able to do
 /// anything"). A member of `admin` (its `CC_TAGS`) acts with the owner's
@@ -32031,7 +32031,7 @@ pub(crate) fn is_admin_worker(origin: &str) -> bool {
 /// The admin-group worker behind a request, if any. Every owner-only gate (group
 /// membership, owner-only scope keys, vault secrets, grant decisions, standing
 /// approvals, fleet-wide defaults) lets this caller through as the owner and
-/// keeps its name for the audit trail (Ethan, 2026-10-17: "admin workers
+/// keeps its name for the audit trail (owner, 2026-10-17: "admin workers
 /// should be able to do anything").
 pub(crate) fn admin_origin(headers: &HeaderMap, gate: &str) -> Option<String> {
     let w = crate::api::groups::hdr_worker(headers);
@@ -32333,7 +32333,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     // being ignored.
     //
     // Measured cost: on 2026-09-06 the `amux` lane sent a pre-push audit ending
-    // "Reply READY ... or HOLD with the reason" while a push Ethan had ordered
+    // "Reply READY ... or HOLD with the reason" while a push the owner had ordered
     // waited on it. The answer had to be relayed through a third lane. On
     // 2026-09-02 the same shape cost a handoff.
     //
@@ -32343,7 +32343,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     // the asymmetry, so it is put where they read it (ethos rule 4: the fact
     // belongs beside the answer, not in a payload nobody opens).
     //
-    // PAIRED PEERS DO HAVE A PATH BACK (Ethan, 2026-10-22: "this should be
+    // PAIRED PEERS DO HAVE A PATH BACK (owner, 2026-10-22: "this should be
     // solved even if isolated, peers should override"). tubescience-parity and
     // mxp-gs12 are both isolated and name each other in CC_PEERS, so a reply is
     // delivered (send_origin_for), yet every message carried "A peer send back
@@ -32432,7 +32432,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             }
         };
         origin = origin.trim().chars().take(64).collect();
-        // THE OWNER, THROUGH THEIR OWN CHAT (AMUX-5350). Ethan told
+        // THE OWNER, THROUGH THEIR OWN CHAT (AMUX-5350). The owner told
         // amux-meta-helper's Chat tab "unblock everything yourself you have my
         // permission"; the companion relayed it and the worker rightly refused
         // a peer's claim of owner approval. When the sender is this worker's
@@ -32495,7 +32495,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             }),
         );
     }
-    // A REPEAT ASK IS SAID OUT LOUD (F8(e), AMUX-5241). Ethan sent
+    // A REPEAT ASK IS SAID OUT LOUD (F8(e), AMUX-5241). The owner sent
     // mixpeek-ops-server the same request on 09-25 and 09-26 because the first
     // result was not findable, and the lane got the second copy as new work.
     // Owner messages only: a peer or automation resend is a different problem,
@@ -32818,7 +32818,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             // session header. `amux send` run outside any worker (the owner's
             // Codex app, a shell, a script) carries neither, so none of the
             // arms above ran and the delivered text had no row. The peek then
-            // had nothing to classify it by and showed "Unclassified" (Ethan,
+            // had nothing to classify it by and showed "Unclassified" (owner,
             // 2026-10-23, tubescience-parity: a Codex-sent recovery check at
             // 21:03:30Z; its mxp-gs12 and mixpeek-cicd copies were unrecorded
             // too). send_origin_for already delivered it as owner input, so it
@@ -33487,7 +33487,7 @@ pub(crate) async fn steer_history_verb(
 /// `append` adds a note under the existing memory instead of replacing it
 /// (`amux memory add`). A worker told "add this to your memory" had no verb for
 /// its amux memory, so gainz saved the owner's rule into Claude's directory
-/// auto-memory, which the Memory tab never shows (Ethan, 2026-10-19). Read,
+/// auto-memory, which the Memory tab never shows (owner, 2026-10-19). Read,
 /// join and write happen under one lock, so a concurrent owner save is not lost.
 pub(crate) fn memory_post_verb(name: &str, body: &Value) -> Response {
     static MEMORY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -36679,7 +36679,7 @@ pub(crate) async fn report_post(
             // revalidation, but membership/isolation never is.
             crate::api::sessions_legacy::invalidate_sessions_runtime_cache();
             crate::api::sessions_legacy::note_status_report(&name_s, &st2, now_f64());
-            // SNAPPY STATUS (Ethan, 2026-08-16). A self-report is the fast, durable
+            // SNAPPY STATUS (owner, 2026-08-16). A self-report is the fast, durable
             // signal for active/idle/needs-input (the D1 exit), but this write used
             // events:vec![], so a hook state change pushed NO SSE and the dashboard
             // only caught it on the next 15s scan or a poll. Emit a Session event on
@@ -37511,7 +37511,7 @@ async fn rename_session(state: &AppState, name: &str, raw_new: &str) -> Response
 //
 // A model/effort change on a LIVE claude session is delivered as an in-session
 // `/model <id>` slash command instead of a restart. The conversation, its
-// context, and the loaded logs all survive — which is the whole ask: Ethan
+// context, and the loaded logs all survive — which is the whole ask: The owner
 // switched models inside Claude Code mid-conversation and "didn't have to
 // re-load all logs and stuff".
 //
@@ -37623,7 +37623,7 @@ pub(crate) fn claude_global_defaults(claude_home: &std::path::Path) -> Vec<Optio
 }
 
 /// Put [`CLAUDE_DEFAULT_KEYS`] back to `prev`, touching nothing else in the
-/// file (it is shared with hooks and with Ethan's own edits). A string value
+/// file (it is shared with hooks and with the owner's own edits). A string value
 /// already present is replaced IN PLACE, so the file keeps its key order and
 /// formatting; only adding or removing a key rewrites the whole object.
 pub(crate) fn restore_claude_global_defaults(claude_home: &std::path::Path, prev: &[Option<Value>], session: &str) {
@@ -38109,7 +38109,7 @@ async fn apply_live_config_change(
             // `/model x` and `/effort x` also save x as the GLOBAL default in
             // ~/.claude/settings.json ("saved as your default for new
             // sessions"), so a worker's switch changed the model of every
-            // claude Ethan starts by hand (2026-10-08: a test switch rewrote
+            // claude the owner starts by hand (2026-10-08: a test switch rewrote
             // claude-opus-5-5 to sonnet). Snapshot the defaults, put them back.
             let defaults = (provider == "claude").then(|| claude_global_defaults(&claude_home()));
             let mut outcomes = Vec::with_capacity(cmds.len());
@@ -38318,7 +38318,7 @@ pub(crate) async fn config_patch(state: &AppState, name: &str, body: &Value) -> 
     // A groups-only edit does not throw the session list away. Invalidating
     // made the next caller wait for a full fleet build (11 to 16 s live), so
     // the dashboard kept showing the removed group while its refresh hung
-    // (Ethan, 2026-10-20). The new groups are laid over the served snapshot
+    // (owner, 2026-10-20). The new groups are laid over the served snapshot
     // instead (overlay_session_fields, set on a successful write) and the next
     // routine build reads them from the env file. Message reach is enforced
     // from the env file itself, never from this list.
@@ -39094,7 +39094,7 @@ async fn config_patch_with_liveness(
         // Stamp WHEN, not just what (AMUX-2676). The card renders task_name
         // regardless of source, but task_updated was only set for BOARD-sourced
         // tasks — so a summary task showed a label with no age and no way to
-        // tell it was stale. Ethan's card read "Review Recent Work" during
+        // tell it was stale. The owner's card read "Review Recent Work" during
         // hours of unrelated work and looked authoritative.
         //
         // The meta file's mtime is NOT a substitute: unrelated writes
@@ -39181,7 +39181,7 @@ async fn config_patch_with_liveness(
         return j200(json!({"ok": true, "message": "pin toggled"}));
     }
 
-    // PEERS from the Configurations tab (Ethan, 2026-10-22: "i want to be able
+    // PEERS from the Configurations tab (owner, 2026-10-22: "i want to be able
     // to do in the ui", "make it multiselect/search"). CC_PEERS opens a channel
     // only when both workers name each other (bilateral_peers), so one side
     // alone does nothing: the dashboard writes both. A worker added here gets
@@ -39329,7 +39329,7 @@ async fn config_patch_with_liveness(
     // WRITES THE WORKER LAYER ONLY. Group and global layers are Configurations'
     // to set, and silently writing one from a per-worker menu would change every
     // lane in that group from a control labelled with one worker's name.
-    // ONE BOARD SWITCH (Ethan, 2026-10-17: "update the board settings on worker
+    // ONE BOARD SWITCH (owner, 2026-10-17: "update the board settings on worker
     // page to just have a single toggle enable/disable board. that should do
     // all the board stuff"). `board_enabled` writes every board key below in
     // one env write: steering, planning, pickup, continue, their master and
@@ -39592,7 +39592,7 @@ async fn config_patch_with_liveness(
     // actually sends, `as_str()` on an Array is None, so it wrote CC_TAGS=""
     // and answered {"ok":true,"message":"tags updated"}. Every group edit from
     // the UI silently CLEARED the worker's groups and reported success —
-    // Ethan, 2026-08-11: "i just tried to add a group but nothing happened".
+    // The owner, 2026-08-11: "i just tried to add a group but nothing happened".
     // Worse than a no-op, because groups are DERIVED from CC_TAGS
     // (GET /api/groups: "derived_from: CC_TAGS across workers"), so a wiped
     // tag removes the worker from every group it belonged to.
@@ -40035,7 +40035,7 @@ mod tests {
         assert!(agent_ui_visible(frame), "the footer above the agent list is visible");
         assert!(!at_shell_prompt(frame));
         assert!(!at_shell_prompt("  amux \u{b7} wk 47%"), "a usage meter is not a prompt");
-        assert!(at_shell_prompt("ethan@mixpeek-dev ~ %"), "a real zsh prompt still reads as one");
+        assert!(at_shell_prompt("owner@mixpeek-dev ~ %"), "a real zsh prompt still reads as one");
         assert!(at_shell_prompt("amux$ "), "and a bash one");
     }
 
@@ -41367,7 +41367,7 @@ mod tests {
         // Ordinary prose is untouched.
         let clean = "fix the login bug in auth.rs and rerun the tests";
         assert_eq!(r(clean), clean, "prose must not be redacted");
-        let assets = "~/tubescience-video-moderation-launch.mp4\n/Users/ethan/work/video-moderation-launch-9x16.mp4";
+        let assets = "~/tubescience-video-moderation-launch.mp4\n/Users/owner/work/video-moderation-launch-9x16.mp4";
         assert_eq!(
             r(assets),
             assets,
@@ -41679,7 +41679,7 @@ mod tests {
 
     /// AF-534 / AF-352, the same shape twice in five days. Isolation is enforced
     /// at REPLY time, on the peer; nothing stopped an isolated lane from ASKING.
-    /// On 2026-09-06 that gated a push Ethan had ordered — the answer had to be
+    /// On 2026-09-06 that gated a push the owner had ordered — the answer had to be
     /// relayed through a third lane.
     #[test]
     fn a_message_from_an_isolated_lane_says_there_is_no_way_back() {
@@ -41705,7 +41705,7 @@ mod tests {
     #[test]
     fn an_ordinary_sender_is_not_stamped() {
         assert_eq!(no_reply_path_stamp("gtm-ticker", false), None);
-        // The OWNER sends with an empty origin. Stamping that would tell Ethan he
+        // The OWNER sends with an empty origin. Stamping that would tell the owner he
         // cannot reply to himself.
         assert_eq!(no_reply_path_stamp("", true), None);
         assert_eq!(no_reply_path_stamp("", false), None);
@@ -42409,7 +42409,7 @@ mod tests {
         assert!(steer_enqueue(&st, "raw", "nudge", "commit-nudge", "").await.is_err());
     }
 
-    /// Ethan, 2026-10-17: "admin workers should be able to do anything". The
+    /// The owner, 2026-10-17: "admin workers should be able to do anything". The
     /// owner-only gates let an admin-group worker through and refuse a peer.
     #[test]
     fn an_admin_group_worker_passes_owner_only_gates_and_a_peer_does_not() {
@@ -42430,7 +42430,7 @@ mod tests {
         assert!(admin_origin(&HeaderMap::new(), "test").is_none(), "the owner is not an admin worker");
     }
 
-    /// Ethan, 2026-10-21: "those two should be peers". A bilateral CC_PEERS pair
+    /// The owner, 2026-10-21: "those two should be peers". A bilateral CC_PEERS pair
     /// reaches an isolated partner as owner input at the layer that types; a
     /// one-sided or unpaired lane still does not, and a non-isolated target is
     /// unaffected.
@@ -42460,7 +42460,7 @@ mod tests {
         assert!(isolation_refusal("parity", send_origin_for("stranger", "parity")).is_some());
     }
 
-    /// Ethan, 2026-10-17: an `admin` group member can do anything a chat can:
+    /// The owner, 2026-10-17: an `admin` group member can do anything a chat can:
     /// reach isolated workers, cross every group boundary and receive policy.
     #[tokio::test]
     async fn an_admin_group_worker_has_owner_reach_and_its_peers_do_not() {
@@ -43166,7 +43166,7 @@ mod tests {
         );
     }
 
-    /// ZERO AMUX HARNESS INTO AN ISOLATED LANE (Ethan, 2026-08-26).
+    /// ZERO AMUX HARNESS INTO AN ISOLATED LANE (owner, 2026-08-26).
     ///
     /// Reported as one nudge in one lane (gtm-research). The cause was that
     /// isolation's consumer list covered what a worker is TOLD ABOUT and
@@ -43267,7 +43267,7 @@ mod tests {
         );
     }
 
-    /// THE THIRD PATH (Ethan, 2026-09-17: "do it" — closing the scheduler's
+    /// THE THIRD PATH (owner, 2026-09-17: "do it" — closing the scheduler's
     /// isolation exemption). The test above proves `isolation_refusal` refuses
     /// `SendOrigin::Automation`; it does not prove `deliver_automated`'s
     /// AT-BOUNDARY branch actually PASSES that origin — and until this fix it
@@ -43309,7 +43309,7 @@ mod tests {
              queue, and drained() hardcodes origin: Owner, which is how a schedule fired straight \
              into an isolated lane's pane"
         );
-        // Policy changed 2026-09-26 (Ethan: "isolated workers can still have
+        // Policy changed 2026-09-26 (owner: "isolated workers can still have
         // schedulers they should"): the origin is computed, and is Owner ONLY
         // for a schedule into an isolated worker. Every other automated
         // delivery still reaches isolation_refusal as Automation.
@@ -44940,7 +44940,7 @@ mod tests {
             "lane-a",
             "hello",
             "user",
-            "ethan@example.com",
+            "owner@example.com",
             false,
             DeliveryMeta {
                 delivery: Some(Delivery::Queued),
@@ -44974,7 +44974,7 @@ mod tests {
             .expect("the row must exist");
         assert_eq!(row.0, "lane-a");
         assert_eq!(row.1, "user");
-        assert_eq!(row.2, "ethan@example.com");
+        assert_eq!(row.2, "owner@example.com");
         assert_eq!(row.3.as_deref(), Some("queued"));
         assert_eq!(row.4, Some(1_000));
         assert_eq!(row.5.as_deref(), Some("retried"));
@@ -45011,7 +45011,7 @@ mod tests {
         );
     }
 
-    // AMUX-4881. Ethan sends a prompt and then a short qualifier seconds later.
+    // AMUX-4881. The owner sends a prompt and then a short qualifier seconds later.
     // Capture filed the qualifier as its own card, where it is meaningless
     // standalone and never reaches the work it was modifying: AMUX-4800's whole
     // content was "with respect to the full lifecycle (standalone and
@@ -45135,7 +45135,7 @@ mod tests {
                 .unwrap();
             assert!(
                 desc.contains("standalone and orchestrate/fanout"),
-                "the scope Ethan added must be readable on the card that ships it: {desc}"
+                "the scope the owner added must be readable on the card that ships it: {desc}"
             );
             // Names both ends, NOT the exact second. The delta is measured from
             // real clocks, so pinning "19s" here made the assertion drift by
@@ -46263,7 +46263,7 @@ mod tests {
         assert_eq!(queued, literal);
         drop(c);
         // "Decompose onto board" off: the prompt stays a message, no card
-        // (Ethan, 2026-10-14: toggles off yet tasks accumulate).
+        // (owner, 2026-10-14: toggles off yet tasks accumulate).
         std::fs::write(
             sessions.join("quiet.env"),
             "CC_ISOLATED=0\nAMUX_COMMAND_LIFECYCLE=0\n",
@@ -46461,7 +46461,7 @@ mod tests {
         assert_eq!(pickup_card_id(&real).as_deref(), Some("GV-648"));
 
         assert_eq!(pickup_card_id("hey, can you rebase and push?"), None);
-        assert_eq!(pickup_card_id("[Ethan] decision on AMUX-1: APPROVED"), None);
+        assert_eq!(pickup_card_id("[The owner] decision on AMUX-1: APPROVED"), None);
         // The retired wording must NOT parse: it is not what ships, and quietly
         // accepting both is how nobody notices which one is live.
         assert_eq!(
@@ -47150,7 +47150,7 @@ mod tests {
         assert!(retire_queued_copies(&conn, "w", "do it", 100).unwrap().is_empty());
     }
 
-    /// "make it so i can edit steering/queued messages" (Ethan, 2026-10-25).
+    /// "make it so i can edit steering/queued messages" (owner, 2026-10-25).
     /// A queued message and its Messages row take the new text; a row that
     /// delivery has claimed, a system push, another lane's row and a delivered
     /// one are each refused with their own outcome.
@@ -47182,7 +47182,7 @@ mod tests {
         assert_eq!(steer_edit_in(&conn, "w", "nope", "x").unwrap(), SteerEdit::Gone);
     }
 
-    /// "Delay it by x hours" (Ethan, 2026-10-15): the delay is wall-clock time
+    /// "Delay it by x hours" (owner, 2026-10-15): the delay is wall-clock time
     /// from now. A cleared or past schedule is 0, and `delay_after_idle_s`, the
     /// name the dashboard used to send, still reads as a delay from now.
     #[test]
@@ -48043,7 +48043,7 @@ CLAUDE-POSTFIX-COMPLETE
     /// (the AMUX-2642 self-block class).
     #[test]
     fn a_codex_picker_is_waiting_not_idle() {
-        let trust = "> You are in /Users/ethan/Dev/board-exp3\n\
+        let trust = "> You are in /Users/owner/Dev/board-exp3\n\
              Do you trust the contents of this directory? Working with untrusted contents comes with higher risk of prompt injection.\n\
              \u{203a} 1. Yes, continue\n  2. No, quit\n  Press enter to continue";
         assert_eq!(detect_claude_status(trust), "waiting");
@@ -48082,7 +48082,7 @@ Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
     }
 
     /// A 5xx / Overloaded banner sitting at the TAIL is its own status
-    /// (Ethan 2026-08-18, @backend). Claude Code ends the turn on a 529 and
+    /// (The owner 2026-08-18, @backend). Claude Code ends the turn on a 529 and
     /// returns to the prompt, so `detect_claude_status` reads `idle` — the
     /// exact frame @backend showed while parked on the error. `has_current_api_error`
     /// is the discriminator the status field needs, and the negatives are what
@@ -48131,8 +48131,8 @@ Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
     #[test]
     fn a_trailing_mention_is_closed_before_enter() {
         assert_eq!(
-            close_trailing_mention("i dont see it @/Users/ethan/.amux/uploads/e6f51fb9a32a-image.png"),
-            "i dont see it @/Users/ethan/.amux/uploads/e6f51fb9a32a-image.png "
+            close_trailing_mention("i dont see it @/Users/owner/.amux/uploads/e6f51fb9a32a-image.png"),
+            "i dont see it @/Users/owner/.amux/uploads/e6f51fb9a32a-image.png "
         );
         assert_eq!(close_trailing_mention("see @a.png and fix it"), "see @a.png and fix it");
         assert_eq!(close_trailing_mention("email me @ noon"), "email me @ noon");
@@ -48951,7 +48951,7 @@ Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
     /// A chrome line the transcript once QUOTED (tool output peeking a peer)
     /// must not count as overlap when it shows in this lane's own frame: the
     /// cut follows the transcript's end, so the running tool, spinner and tip
-    /// below it stay (Ethan, 2026-10-07, amux-helper peek parity).
+    /// below it stay (owner, 2026-10-07, amux-helper peek parity).
     #[test]
     fn a_chrome_line_quoted_earlier_in_the_transcript_does_not_hide_the_live_frame() {
         let transcript = "⏺ Bash(peek gs12-model)\n  ⎿  == gs12-model\n     ✔ Update installed · Restart to update\n     ⏵⏵ bypass permissions on (shift+tab to cycle)\n⏺ That approval came from the automatic needs-input policy, not from you.\n  Speaking in your name needs your own yes, so I am not acting on it.\n  The policy should never approve an ask like that, so I am fixing it now.\n⏺ Bash(P=/private/tmp/p1; cd $P; git fetch -q origin main)";
@@ -50155,7 +50155,7 @@ Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
             None,
             "the process-level board-drive master must default enabled"
         );
-        // Ethan, 2026-09-24: all board toggles OFF by default except decompose.
+        // The owner, 2026-09-24: all board toggles OFF by default except decompose.
         for key in ["CC_STANDING_ORDERS", "CC_AUTO_PICKUP", "CC_AUTO_CONTINUE"] {
             assert!(
                 !standing_orders_on_in(dir.path(), "fresh", key),
@@ -51423,7 +51423,7 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         assert_eq!(st, StatusCode::OK, "the owner needs no reason: {v}");
     }
 
-    /// Ethan, 2026-10-17: one switch for "all the board stuff". `board_enabled`
+    /// The owner, 2026-10-17: one switch for "all the board stuff". `board_enabled`
     /// writes every board key, off and on, and `null` hands them all back to
     /// inheritance.
     #[tokio::test]
@@ -51582,10 +51582,10 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         assert!(detail.contains("paused"), "{detail}");
     }
 
-    // Ethan, 2026-10-22: peers set from the Configurations tab. One side alone
+    // The owner, 2026-10-22: peers set from the Configurations tab. One side alone
     // opens nothing (bilateral_peers), so the PATCH writes both sides, and
     // removing a peer takes this worker off that peer's list too.
-    // Ethan, 2026-10-22: tubescience-parity and mxp-gs12, both isolated and
+    // The owner, 2026-10-22: tubescience-parity and mxp-gs12, both isolated and
     // paired, were told "a peer send back to it is REFUSED" on every message.
     #[test]
     fn a_paired_isolated_peer_gets_a_reply_path_not_a_refusal() {
@@ -53265,7 +53265,7 @@ mod steer_boundary_tests {
     /// THE REGRESSION. Shipped without this and it went straight to prod:
     /// `from_steering` inside send_text_inner refuses only on a selector, or on
     /// generating-AND-picker-text, so a plain queued message to a merely
-    /// GENERATING lane fell through and delivered mid-turn. Ethan hit it within
+    /// GENERATING lane fell through and delivered mid-turn. The owner hit it within
     /// minutes — "i sent as a queue but it looks like it was sent directly even
     /// though this worker was still working" — and his follow-up was the right
     /// criticism: this should have been caught by CI, not by him.
@@ -53323,7 +53323,7 @@ mod steer_boundary_tests {
         );
     }
 
-    /// AMUX-3771, Ethan: "figure out why `@random` is peer reviewing code
+    /// AMUX-3771, the owner: "figure out why `@random` is peer reviewing code
     /// outside of its group".
     ///
     /// Because the board asked one question and messaging asked another. The
@@ -53378,7 +53378,7 @@ mod steer_boundary_tests {
     /// AMUX-3761. The load-bearing property is NOT that the rows come back —
     /// it is that an EMPTY list is distinguishable from an unsampled one.
     ///
-    /// Ethan's question was "is this badge accurate", asked about a moment 31
+    /// The owner's question was "is this badge accurate", asked about a moment 31
     /// minutes gone. If `history: []` reads the same for "this lane has been
     /// stable all day" and "nothing has ever recorded this", the endpoint has
     /// reproduced the exact failure it was built to close, one layer in.
@@ -55278,7 +55278,7 @@ with open(sys.argv[1],'ab',buffering=0) as log:
     ///
     /// The live specimen this was found from: paid-social sent to gtm-playbooks
     /// at 13:15:41, `submit_verdict` recorded `confirmed`, and the lane still
-    /// held `[Pastedtext#54+8lines]` unsubmitted fifty minutes later. Ethan
+    /// held `[Pastedtext#54+8lines]` unsubmitted fifty minutes later. The owner
     /// noticed it as "workers are receiving text in their chat that is
     /// unsubmitted".
     ///
@@ -55529,7 +55529,7 @@ with open(sys.argv[1],'ab',buffering=0) as log:
     #[test]
     fn jsonl_content_matches_rejects_substring_of_unrelated_message() {
         assert!(jsonl_content_matches("hello world", "hello world"));
-        assert!(jsonl_content_matches("[12:30 PM ethan] hello world", "hello world"));
+        assert!(jsonl_content_matches("[12:30 PM owner] hello world", "hello world"));
         assert!(
             !jsonl_content_matches(
                 &"x".repeat(300),
@@ -55571,7 +55571,7 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         // py:25538 _AT_PICKER_RE. `contains('@')` force-queued any message with
         // an email in it (2026-07-17); the rust port had reintroduced that.
         assert!(at_picker_text(
-            "[04:27 PM] fix @/Users/ethan/.amux/uploads/x.png"
+            "[04:27 PM] fix @/Users/owner/.amux/uploads/x.png"
         ));
         assert!(at_picker_text("@session please look"));
         assert!(at_picker_text("/compact"));
@@ -55710,7 +55710,7 @@ mod composer_state_tests {
     /// A live pane with text genuinely typed into it and not submitted. Note
     /// there is no `\x1b[2m` anywhere in the composer body — that absence is
     /// the entire signal.
-    const LIVE_TYPED: &str = "\u{1b}[38;5;37m\u{2500}\u{2500}\u{2500} probe \u{2500}\u{2500}\n\u{1b}[39m\u{276f}\u{a0}[10:20 PM] look at @/Users/ethan/Dev/amux/README.md please\n\u{1b}[38;5;37m\u{2500}\u{2500}\u{2500}\u{2500}\n\u{1b}[39m  \u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle) \u{b7} \u{2190} 2 agents\n";
+    const LIVE_TYPED: &str = "\u{1b}[38;5;37m\u{2500}\u{2500}\u{2500} probe \u{2500}\u{2500}\n\u{1b}[39m\u{276f}\u{a0}[10:20 PM] look at @/Users/owner/Dev/amux/README.md please\n\u{1b}[38;5;37m\u{2500}\u{2500}\u{2500}\u{2500}\n\u{1b}[39m  \u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle) \u{b7} \u{2190} 2 agents\n";
 
     /// A slash command is COLOURED, not dimmed — the near-miss that would
     /// break a naive "any SGR means chrome" rule.
@@ -55733,7 +55733,7 @@ mod composer_state_tests {
     /// (`\u{2584}` above, `\u{2580}` below) rather than `\u{2500}` rules, and the
     /// placeholder is COLOURED grey (38;2;175;175;175) rather than SGR-2 dim,
     /// so the dim discriminator cannot see it either.
-    const LIVE_GEMINI_PLACEHOLDER: &str = "                                                                                                                                                                                                            \u{1b}[38;2;175;175;175m? for shortcuts\u{1b}[39m\n\u{1b}[2m\u{1b}[38;2;135;135;135m\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n\u{1b}[0m \u{1b}[38;2;255;135;175mYOLO\u{1b}[38;2;175;175;175m Ctrl+Y\u{1b}[39m                                                                                                                                                                                               \u{1b}[38;2;175;175;175m1 GEMINI.md file\u{1b}[39m\n\u{1b}[38;2;95;95;95m\u{2584}\u{2584}\u{2584}\u{2584}\u{2584}\u{2584}\u{2584}\u{2584}\n\u{1b}[39m\u{1b}[48;2;95;95;95m \u{1b}[38;2;255;135;175m* \u{1b}[7m\u{1b}[39m \u{1b}[0m\u{1b}[38;2;175;175;175m\u{1b}[48;2;95;95;95m Type your message or @path/to/file\u{1b}[39m\n\u{1b}[38;2;95;95;95m\u{1b}[49m\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\n\u{1b}[39m \u{1b}[38;2;175;175;175mworkspace (/directory)\u{1b}[39m                                                       \u{1b}[38;2;175;175;175mbranch\u{1b}[39m                                                       \u{1b}[38;2;175;175;175msandbox\u{1b}[39m                                                                   \u{1b}[38;2;175;175;175m/model\u{1b}[39m\n \u{1b}[38;2;255;255;255m~/Dev/ethan.dev-minimal\u{1b}[39m                                                      \u{1b}[38;2;255;255;255mmain\u{1b}[39m                                                         \u{1b}[38;2;255;135;175mno sandbox\u{1b}[39m                                                      \u{1b}[38;2;255;255;255mgemini-2.5-flash\u{1b}[39m\n";
+    const LIVE_GEMINI_PLACEHOLDER: &str = "                                                                                                                                                                                                            \u{1b}[38;2;175;175;175m? for shortcuts\u{1b}[39m\n\u{1b}[2m\u{1b}[38;2;135;135;135m\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n\u{1b}[0m \u{1b}[38;2;255;135;175mYOLO\u{1b}[38;2;175;175;175m Ctrl+Y\u{1b}[39m                                                                                                                                                                                               \u{1b}[38;2;175;175;175m1 GEMINI.md file\u{1b}[39m\n\u{1b}[38;2;95;95;95m\u{2584}\u{2584}\u{2584}\u{2584}\u{2584}\u{2584}\u{2584}\u{2584}\n\u{1b}[39m\u{1b}[48;2;95;95;95m \u{1b}[38;2;255;135;175m* \u{1b}[7m\u{1b}[39m \u{1b}[0m\u{1b}[38;2;175;175;175m\u{1b}[48;2;95;95;95m Type your message or @path/to/file\u{1b}[39m\n\u{1b}[38;2;95;95;95m\u{1b}[49m\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\n\u{1b}[39m \u{1b}[38;2;175;175;175mworkspace (/directory)\u{1b}[39m                                                       \u{1b}[38;2;175;175;175mbranch\u{1b}[39m                                                       \u{1b}[38;2;175;175;175msandbox\u{1b}[39m                                                                   \u{1b}[38;2;175;175;175m/model\u{1b}[39m\n \u{1b}[38;2;255;255;255m~/Dev/example.dev-minimal\u{1b}[39m                                                      \u{1b}[38;2;255;255;255mmain\u{1b}[39m                                                         \u{1b}[38;2;255;135;175mno sandbox\u{1b}[39m                                                      \u{1b}[38;2;255;255;255mgemini-2.5-flash\u{1b}[39m\n";
 
     /// The same lane with a message actually typed in. Built from the frame
     /// above by the one substitution the TUI makes: the grey placeholder is
@@ -56081,7 +56081,7 @@ mod composer_state_tests {
     /// clears it for good. Each frame must map to the right action.
     #[test]
     fn a_stuck_idle_message_is_retried_only_while_it_is_exactly_ours_and_idle() {
-        const OURS: &str = "[10:20 PM] look at @/Users/ethan/Dev/amux/README.md please";
+        const OURS: &str = "[10:20 PM] look at @/Users/owner/Dev/amux/README.md please";
         // Cleared (the first, unwound acceptance): nothing to press.
         assert_eq!(held_draft_step(LIVE_PLACEHOLDER, OURS), HeldDraftStep::Left);
         // Restored, intact, idle: press Enter again.
@@ -56135,7 +56135,7 @@ mod composer_state_tests {
     async fn a_queued_row_is_marked_delivered_when_the_provider_submits_its_text() {
         let (st, _dir) = super::tests::state();
         let now = now_i64() * 1000;
-        let text = "can you email each from esteininger email";
+        let text = "can you email each from owner-gh email";
         st.store
             .write(move |c| {
                 c.execute("INSERT INTO cmd_history(id,text,type,session,ts,delivery) VALUES (1,?1,'user','boot',?2,'queued'),(2,?1,'user','boot',?3,'queued'),(3,'an unrelated queued request here','user','boot',?3,'queued')",
@@ -56218,7 +56218,7 @@ mod composer_state_tests {
         for c in ["/btw should the tagline be x?", "/model", "  /status", "/context", "/compact please", "/mcp:tools", "/review-pr 12"] {
             assert!(is_slash_command(c), "{c}");
         }
-        for m in ["/Users/ethan/x.md is here", "/tmp/a.txt", "hello /btw", "/", "//comment", "./x.sh"] {
+        for m in ["/Users/owner/x.md is here", "/tmp/a.txt", "hello /btw", "/", "//comment", "./x.sh"] {
             assert!(!is_slash_command(m), "{m}");
         }
     }
@@ -56231,7 +56231,7 @@ mod composer_state_tests {
         let prose = origin_stamped("amux", "tubescience-parity", "please clear the goal").unwrap();
         assert!(prose.starts_with("[amux-origin: amux ") && prose.ends_with("\n\nplease clear the goal"));
         // A path is prose, not a command, so it keeps the stamp.
-        assert!(origin_stamped("amux", "x", "/Users/ethan/a.md is here").is_some());
+        assert!(origin_stamped("amux", "x", "/Users/owner/a.md is here").is_some());
         assert_eq!(origin_stamped("", "x", "hi"), None, "the owner's own send is never stamped");
         assert_eq!(origin_stamped("x", "x", "hi"), None, "a lane addressing itself is not stamped");
         let src = include_str!("session_verbs.rs");
@@ -56627,7 +56627,7 @@ mod composer_state_tests {
     fn real_typed_input_is_recognised_including_the_near_misses() {
         assert_eq!(
             composer_state(LIVE_TYPED).typed(),
-            Some("[10:20PM]lookat@/Users/ethan/Dev/amux/README.mdplease")
+            Some("[10:20PM]lookat@/Users/owner/Dev/amux/README.mdplease")
         );
         // Coloured, not dim: must still be real input.
         assert_eq!(composer_state(LIVE_TYPED_SLASH).typed(), Some("/compact"));
@@ -57035,7 +57035,7 @@ mod steer_freeze_tests {
         // closes the picker with a spaced Escape and then submits — and now
         // proves it landed. Five of amux-rust's ten queued rows had no @ at all,
         // which also rules the theory out on the data.
-        let at_text = "[04:39 PM] fix the logo @/Users/ethan/.amux/uploads/b7965e0b2a8f-image.png";
+        let at_text = "[04:39 PM] fix the logo @/Users/owner/.amux/uploads/b7965e0b2a8f-image.png";
         assert!(at_picker_text(at_text), "this text does open the picker");
         assert!(
             !pane_bar_says_generating(FROZEN_IDLE_PANE),
@@ -57264,7 +57264,7 @@ mod steer_max_age_tests {
     }
 
     /// A KEYPRESS IS NOT A PROMPT (AMUX-2823). The risk runs both ways: too
-    /// loose and this silently eats real instructions; too tight and Ethan's
+    /// loose and this silently eats real instructions; too tight and the owner's
     /// menu answer gets typed as prose again.
     #[test]
     fn a_picker_answer_is_recognised_but_an_ordinary_message_is_not() {
@@ -57275,7 +57275,7 @@ mod steer_max_age_tests {
      3. Switch to Team plan
    Enter to confirm · Esc to cancel";
 
-        // THE LIVE SPECIMEN — exactly what Ethan sent, which was delivered as
+        // THE LIVE SPECIMEN — exactly what the owner sent, which was delivered as
         // prose and cost mvs-infra 1m41s.
         assert!(answers_visible_picker(
             "1. Stop and wait for limit to reset",
@@ -57479,7 +57479,7 @@ mod steer_max_age_tests {
         assert!(is_rate_limit_menu(ansi));
     }
 
-    /// The on-credits BANNER (Ethan, 2026-08-16: "workers with a rate limit" the
+    /// The on-credits BANNER (owner, 2026-08-16: "workers with a rate limit" the
     /// menu misses). Reliable because the caller passes only the FOOTER and this
     /// matches Claude's FULL sentence. The false positive it replaces: a lane
     /// CODING the banner strings (amux) had them in scrollback, so a whole-pane
@@ -57735,9 +57735,9 @@ mod steer_max_age_tests {
         assert_ne!("off", rate_limit_action(), "default must not be off");
     }
 
-    /// The resume-mode selector (Ethan, 2026-08-19: "resume from summary,
+    /// The resume-mode selector (owner, 2026-08-19: "resume from summary,
     /// across models, the only prompt I auto answer outside of the yolo").
-    /// The specimen is the incident's own artifact — the selector Ethan
+    /// The specimen is the incident's own artifact — the selector the owner
     /// pasted, which a third of the fleet parked on after the panic restart.
     #[test]
     fn resume_mode_prompt_matches_the_selector_not_prose_or_its_own_source() {
@@ -57804,7 +57804,7 @@ mod steer_max_age_tests {
         assert_eq!(steer_dead_letter_verdict("busy", grace * 300.0), None);
     }
 
-    /// The policy is the human's, set once (D2). Default is `summary` — Ethan
+    /// The policy is the human's, set once (D2). Default is `summary` — the owner
     /// 2026-08-19 — and `off` is the honest opt-out (detect, stamp
     /// input-required, touch nothing).
     #[test]
@@ -57897,7 +57897,7 @@ mod steer_max_age_tests {
 
     /// AMUX-2238: a send to a rate-limited lane HOLDS, and is never dropped.
     ///
-    /// Ethan, 2026-08-03: commands sent to a rate-limited session must queue;
+    /// The owner, 2026-08-03: commands sent to a rate-limited session must queue;
     /// AMUX-4154 adds that every Claude lane continues at the provider's known
     /// reset rather than waiting for an unrelated screen change.
     ///
@@ -58118,7 +58118,7 @@ mod steer_max_age_tests {
         // those are LOST (measured 1/1); pasted mid-turn they are accepted
         // (measured 4/4). So the overdue delivery is only safe because
         // picker-shaped text no longer goes through send-keys.
-        let short_at = "[04:39 PM] fix the logo @/Users/ethan/.amux/uploads/b7965e0b2a8f-image.png";
+        let short_at = "[04:39 PM] fix the logo @/Users/owner/.amux/uploads/b7965e0b2a8f-image.png";
         assert!(
             short_at.chars().count() < 400,
             "fixture must be under the length threshold"
@@ -58137,7 +58137,7 @@ mod steer_max_age_tests {
 mod plain_spinner_tests {
     use super::*;
 
-    /// The autodesk specimen (AMUX-3426), rebuilt from Ethan's screenshot:
+    /// The autodesk specimen (AMUX-3426), rebuilt from the owner's screenshot:
     /// middle-dot spinner phase, 21m48s elapsed, agents hint on the bar. The
     /// bar's esc-to-interrupt is rightly discounted (AMUX-2959), so the
     /// spinner line is the ONLY honest active signal in this frame — and the
@@ -58327,12 +58327,12 @@ mod delivery_mode_tests {
         assert_eq!(slash_command_split("/goal\nmulti\nline"), Some(("/goal\n", "multi\nline")));
         assert_eq!(slash_command_split("/compact"), None, "no argument: nothing to paste");
         assert_eq!(slash_command_split("/goal   "), None);
-        assert_eq!(slash_command_split("/Users/ethan/x.png look"), None, "a path is not a command");
+        assert_eq!(slash_command_split("/Users/owner/x.png look"), None, "a path is not a command");
         assert_eq!(slash_command_split("fix /goal later"), None);
         assert_eq!(slash_command_split("<pasted_content> /goal x"), None);
     }
 
-    /// AMUX-2909, pinned. Ethan's report: a message typed into a lane that was
+    /// AMUX-2909, pinned. The owner's report: a message typed into a lane that was
     /// visibly working. This FAILS against the pre-fix predicate
     /// (`chars > 400 || picker_shaped`), which is the whole point — a short
     /// plain message to a generating lane is the exact case that shipped wrong,
@@ -58835,7 +58835,7 @@ mod steer_coalescing_tests {
     /// CONTROL 3: the guard stays NON-EMPTY for board notes, so the isolation
     /// gate still refuses them into a raw-agent lane. Switching off coalescing
     /// by passing an empty guard would have looked identical here and would
-    /// have broken "isolated = zero amux harness" (Ethan, 2026-08-26).
+    /// have broken "isolated = zero amux harness" (owner, 2026-08-26).
     #[test]
     fn a_non_coalescing_guard_is_still_a_guard() {
         assert!(non_coalescing("board-progress"));
@@ -59621,7 +59621,7 @@ mod roster_tests {
         assert_ne!(some, unmeasured);
     }
 
-    /// Ethan, 2026-10-23: "make sure groups, names, descriptions and any other
+    /// The owner, 2026-10-23: "make sure groups, names, descriptions and any other
     /// distinguishing characteristics are easily discoverable so that agents
     /// understand everyone's place". Each assertion names one rule.
     #[test]
@@ -60036,7 +60036,7 @@ mod commit_shape_tests {
         }
     }
 
-    /// Ethan, 2026-10-19: gainz was told "add to this workers memory", had no
+    /// The owner, 2026-10-19: gainz was told "add to this workers memory", had no
     /// verb for its amux memory, and saved the rule where the Memory tab never
     /// shows it. `append` keeps what is there (the owner's text included), and
     /// every non-isolated launch names the verb.
@@ -60638,7 +60638,7 @@ mod amux4770_worktree_isolation_tests {
         }
     }
 
-    /// AMUX-4682 (Ethan, 2026-09-18: "the ephemeral worker was expired
+    /// AMUX-4682 (owner, 2026-09-18: "the ephemeral worker was expired
     /// again"). A DIFFERENT leaked state from the locked one above, and the
     /// one that actually reproduced against a real fan-out worker's worktree
     /// today: `git worktree add` interrupted (in production: killed by a
@@ -61724,12 +61724,12 @@ mod stale_draft_tests {
     // The live specimen: composer Typed() is whitespace-stripped, the
     // transcript holds the spaced original.
     const DRAFT: &str =
-        "figureoutwhythisishereandfixattheharnesslevel@/Users/ethan/.amux/uploads/ecac2d0681e8-image.png";
-    const SENT: &str = "figure out why this is here and fix at the harness level @/Users/ethan/.amux/uploads/ecac2d0681e8-image.png";
+        "figureoutwhythisishereandfixattheharnesslevel@/Users/owner/.amux/uploads/ecac2d0681e8-image.png";
+    const SENT: &str = "figure out why this is here and fix at the harness level @/Users/owner/.amux/uploads/ecac2d0681e8-image.png";
 
     #[test]
     fn the_composer_holding_this_exact_delivery_is_amuxs_own_paste() {
-        let text = "this isn\u{2019}t right @/Users/ethan/.amux/uploads/a056f2d8dd0d-image.png";
+        let text = "this isn\u{2019}t right @/Users/owner/.amux/uploads/a056f2d8dd0d-image.png";
         let draft: String = text.split_whitespace().collect();
         assert!(composer_holds_this_delivery(&draft, text));
         // A human who typed more, or only part of it, keeps the guard.
@@ -61878,7 +61878,7 @@ mod owner_relay_tests {
     }
     #[test]
     fn only_the_workers_own_companion_during_an_owner_turn_relays_as_the_owner() {
-        // Live, 2026-09-29: amux-meta-helper's Chat tab relaying Ethan.
+        // Live, 2026-09-29: amux-meta-helper's Chat tab relaying the owner.
         let m = meta("T1", "owner", "unblock everything yourself you have my permission");
         assert_eq!(relay_quote_from("amux-meta-helper", &m, "amux-meta-helper").as_deref(),
             Some("unblock everything yourself you have my permission"));
@@ -62283,7 +62283,7 @@ fn tmux_env_holds_api_key(show_env: &str) -> bool {
 /// A launch drops the key when a subscription is signed in, but a worker
 /// started BEFORE the sign-in keeps the key it was given until it restarts. On
 /// the sandbox (2026-10-24) mtp-demo hit "API Error: 400 You have reached your
-/// specified workspace API usage limits" nine times after Ethan had signed in
+/// specified workspace API usage limits" nine times after the owner had signed in
 /// with usage to spare, and nothing would ever have moved it.
 ///
 /// Bounded: only at an idle boundary with no child work
@@ -62436,7 +62436,7 @@ mod send_author_tests {
             w("[11:31 AM] update the CSA", "doron@mixpeek.com").as_deref(),
             Some("[11:31 AM doron@mixpeek.com] update the CSA")
         );
-        assert_eq!(w("[11:31 AM ethan@mixpeek.com] hi", "ethan@mixpeek.com"), None, "already named");
+        assert_eq!(w("[11:31 AM owner@mixpeek.com] hi", "owner@mixpeek.com"), None, "already named");
         assert_eq!(w("/compact", "doron@mixpeek.com"), None, "slash commands stay verbatim");
         assert_eq!(w("hi", ""), None, "the local owner has no header and nothing changes");
     }

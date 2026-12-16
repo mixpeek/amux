@@ -1,4 +1,4 @@
-// A message the server acknowledged is never put back in the outbox. Ethan,
+// A message the server acknowledged is never put back in the outbox. The owner,
 // 2026-12-12 1:15 PM: two copies of one message to random kept reading
 // "waiting to sync" after the server accepted it; the window that queued it
 // restored it each time another window's settled record was late, the copy

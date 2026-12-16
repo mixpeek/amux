@@ -1,4 +1,4 @@
-// A right-click menu opens where the pointer is (Ethan, 2026-10-24, Mac app
+// A right-click menu opens where the pointer is (owner, 2026-10-24, Mac app
 // screenshot: the file-link menu opened far below and right of the click).
 // The terminal output carries its own CSS zoom (its text size), and WebKit
 // scales a click's coordinates by it. Run on desktop (Chromium) and ios-safari

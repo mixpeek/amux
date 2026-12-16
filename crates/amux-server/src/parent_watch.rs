@@ -108,7 +108,7 @@ mod tests {
             arm_reason(4242, Path::new("/private/tmp/claude-501/x/scratchpad/mdamux"), t, None),
             Some("amux_home_under_temp")
         );
-        assert_eq!(arm_reason(4242, Path::new("/Users/ethan/.amux"), t, None), None);
+        assert_eq!(arm_reason(4242, Path::new("/Users/owner/.amux"), t, None), None);
     }
 
     #[test]

@@ -87,7 +87,7 @@ for (const modelFamily of ['sonnet', 'haiku']) {
         message: 'the create-time prompt must be durably attributed to this worker',
         timeout: 30_000,
       }).toContain(prompt);
-      // ── NO BOARD UNTIL SOMEONE TURNS IT ON (Ethan, 2026-11-02: "the board
+      // ── NO BOARD UNTIL SOMEONE TURNS IT ON (owner, 2026-11-02: "the board
       // is just getting in the models way") ─────────────────────────────────
       // A new worker gets its prompt as plain text. Nothing files it as a card,
       // its own board calls are refused, and its Board switch reads Off.

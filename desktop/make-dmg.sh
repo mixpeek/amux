@@ -1,6 +1,6 @@
 #!/bin/bash
 # Package Amux.app as a disk image a person double-clicks: it opens a window
-# with the app and an Applications shortcut to drag it onto (Ethan,
+# with the app and an Applications shortcut to drag it onto (owner,
 # 2026-10-26: "make an app that users can double click as a .dmg").
 #
 #   desktop/make-dmg.sh [path/to/Amux.app] [out.dmg]

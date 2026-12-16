@@ -1,6 +1,6 @@
 // A worker's Queued list showed messages saved on this device as "Needs review"
 // or "Awaiting server" with Send now and ✕ both disabled, so a stuck message
-// could be neither retried nor removed (Ethan, 2026-10-23: "buggy", one row
+// could be neither retried nor removed (owner, 2026-10-23: "buggy", one row
 // queued 4h). They now carry the Messages tab's wording and its two actions.
 // The worker and its steer route are fakes: nothing reaches a real worker.
 import { test, expect, Page } from './fixtures';

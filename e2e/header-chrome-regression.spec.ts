@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures';
 
-// AMUX-4475 / AMUX-4476. On 2026-09-12 Ethan sent five screenshots of the top
+// AMUX-4475 / AMUX-4476. On 2026-09-12 the owner sent five screenshots of the top
 // chrome: the interaction-feedback "Actions/Confirmed" hub orphaned at the header's
 // right edge, a cramped mobile header, and "weird blue highlighting" on the nav
 // tabs; plus "messages ... its too slow". This spec pins the fixes, and because

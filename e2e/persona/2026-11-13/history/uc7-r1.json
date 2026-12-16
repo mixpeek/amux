@@ -34,7 +34,7 @@
     "steps_like_chatgpt": 5,
     "trust": 4
   },
-  "jargon_seen": ["Workers", "Board", "Groups", "Scheduler", "Usage", "chat", "high", "claude-opus-5-5", "/Users/ethan/.amux/tmp/amux-intent-feature/household/chat/family-meals", "amux", "Live", "Subscribe", "Calendars"],
+  "jargon_seen": ["Workers", "Board", "Groups", "Scheduler", "Usage", "chat", "high", "claude-opus-5-5", "/Users/owner/.amux/tmp/amux-intent-feature/household/chat/family-meals", "amux", "Live", "Subscribe", "Calendars"],
   "used_change": false,
   "stumbles": [
     "About a minute of 'Working on it' with three dots; fine, like ChatGPT thinking.",

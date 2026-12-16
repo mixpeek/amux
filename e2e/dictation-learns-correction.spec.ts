@@ -1,4 +1,4 @@
-// A corrected dictation teaches the dictionary (Ethan, 2026-11-17: "if I have
+// A corrected dictation teaches the dictionary (owner, 2026-11-17: "if I have
 // to change or modify or edit or retype a word, it should prompt me to ask if
 // that change should be added to the dictionary"; 2026-12-12: do it the way
 // Wispr Flow and Athena do). A real fix is learned at once and a toast says
@@ -44,15 +44,15 @@ test('the word pairs a correction yields', async ({ page }) => {
   await setup(page, false);  // pure function: no dictionary request to stub
   const c = (d: string, b: string, a: string) => page.evaluate(([d, b, a]) => (window as any)._dictCorrections(d, b, a), [d, b, a]);
   expect(await c('ping mix peak about pricing', 'ping mix peak about pricing', 'ping Mixpeek about pricing')).toEqual([{ from: 'mix peak', to: 'Mixpeek' }]);
-  expect(await c('call ethan', 'Hi, call ethan.', 'Hi, call Ethan.')).toEqual([{ from: 'ethan', to: 'Ethan' }]);
+  expect(await c('call alex', 'Hi, call alex.', 'Hi, call Alex.')).toEqual([{ from: 'alex', to: 'Alex' }]);
   expect(await c('send it now', 'send it now', 'send now'), 'a deletion is not a misheard word').toEqual([]);
   expect(await c('send it', 'send it', 'send it today'), 'an addition is not a misheard word').toEqual([]);
   expect(await c('hello there', 'typed words hello there', 'changed words hello there'), 'words the person typed are not offered').toEqual([]);
   expect(await c('send it please', 'send it please', 'typed words'), 'replacing the whole text is not a fix').toEqual([]);
-  expect(await c('ethan', 'ethan', 'Ethan'), 'a one-word dictation can be fixed').toEqual([{ from: 'ethan', to: 'Ethan' }]);
+  expect(await c('alex', 'alex', 'Alex'), 'a one-word dictation can be fixed').toEqual([{ from: 'alex', to: 'Alex' }]);
   const taught = (f: string, t: string) => page.evaluate(([f, t]) => (window as any)._dictTaught(f, t), [f, t]);
   expect(await taught('mix peak', 'Mixpeek'), 'a name that sounds alike').toBe(true);
-  expect(await taught('ethan', 'Ethan'), 'a casing').toBe(true);
+  expect(await taught('alex', 'Alex'), 'a casing').toBe(true);
   expect(await taught('cooper netties', 'Kubernetes'), 'a term that sounds alike').toBe(true);
   expect(await taught('hours', 'ours'), 'an everyday word').toBe(false);
   expect(await taught('budget', 'Thursday'), 'a different word is a rewrite').toBe(false);

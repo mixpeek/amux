@@ -1,6 +1,6 @@
 # Recursive self-improvement from usage
 
-Asked by Ethan, 2026-08-23: "figure out how to make amux recursively self improve as a
+Asked by the owner, 2026-08-23: "figure out how to make amux recursively self improve as a
 harness based on usage (messages and board items)".
 
 The short answer is that the loop already runs, it ran hard today, and exactly one of its

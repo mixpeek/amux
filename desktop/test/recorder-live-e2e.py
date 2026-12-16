@@ -48,7 +48,7 @@ SCRIPT = [
     "The code word for this test is pelican.",
     "Second topic. Meeting notes need a short summary, the decisions, and the action items.",
     "We decided to ship the record hotkey this week.",
-    "Action item: Ethan reviews the recorder on Friday.",
+    "Action item: The owner reviews the recorder on Friday.",
     "Third topic. The meeting should be filed with the amux recorder worker automatically.",
     "Fourth topic. Two hour recordings must never drop a segment, and a crash must keep everything said so far.",
     "Fifth topic. The calendar event names the meeting and lists who was there, so the notes know the participants.",
@@ -115,7 +115,7 @@ cat <<'EOF'
 Here are the notes.
 {{"title": "Weekly recorder planning", "summary": "The team planned live transcripts, meeting notes and the record hotkey.",
  "notes_md": "## Live transcript\\n- Must appear while talking.\\n\\n## Notes\\n- Summary, decisions, action items.",
- "decisions": ["Ship the record hotkey this week"], "action_items": ["Ethan reviews the recorder on Friday"],
+ "decisions": ["Ship the record hotkey this week"], "action_items": ["The owner reviews the recorder on Friday"],
  "workers": ["recorder-lead", "a-worker-that-does-not-exist"], "groups": ["recorder-team", "no-such-group"], "why": "It is about the recorder."}}
 EOF
 """)

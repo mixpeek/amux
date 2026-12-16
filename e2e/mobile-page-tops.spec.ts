@@ -1,4 +1,4 @@
-// Phone tops for Email, Connectors, Scheduler and Board (Ethan, 2026-10-14:
+// Phone tops for Email, Connectors, Scheduler and Board (owner, 2026-10-14:
 // "do the same for the other mobile pages"): at phone width the explanations
 // fold away, long button labels shorten, nothing overflows sideways; on a
 // desktop width all of it is still there.
@@ -43,7 +43,7 @@ test('phone width folds explanations and shortens labels; desktop keeps them', a
   expect(await shown(page, '.sx-new-text')).toBe(true);
 });
 
-// Ethan, 2026-12-06: "maximize usable screen real estate ... eliminate
+// The owner, 2026-12-06: "maximize usable screen real estate ... eliminate
 // redundant headers". On a phone the Board has no second title (the tab says
 // Board) and its + rides in the control row; the columns open on the first
 // open column instead of on the collapsed Backlog and To Do stubs.

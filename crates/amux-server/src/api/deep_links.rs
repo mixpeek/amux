@@ -1,5 +1,5 @@
 //! Links to a file or a worker that open where the person is: the browser, or
-//! the amux iOS app with it open (Ethan, 2026-10-26).
+//! the amux iOS app with it open (owner, 2026-10-26).
 //!
 //! A copied file link is `https://<this amux>/f/<path>`, a worker link
 //! `https://<this amux>/w/<worker>`. In a browser they redirect to

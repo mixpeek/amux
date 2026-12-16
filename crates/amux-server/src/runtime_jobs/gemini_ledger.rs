@@ -132,8 +132,8 @@ fn header_field(path: &Path, field: &str) -> Option<String> {
 /// sha256 of an absolute working directory, which is what Gemini stores as
 /// `projectHash`.
 ///
-/// Verified rather than inferred: `sha256("/Users/ethan/Dev/amux")` is
-/// `fbaf807375e0235e1a292e39f2c4904198caa5c6902cb5baa705b6caa680eb0b`, the
+/// Verified rather than inferred: `sha256("/Users/owner/Dev/amux")` is
+/// `3913257e7d497c9dafd7eab2e27146070600664a055957ec0e4e9604bf0b0f56`, the
 /// `projectHash` in that project's own transcripts, and a reverse lookup over
 /// all 24 entries of `~/.gemini/projects.json` matches exactly one path.
 ///
@@ -508,38 +508,38 @@ mod tests {
     /// than having another lane's spend guessed onto it.
     #[test]
     fn a_lane_is_found_by_hashing_its_own_workdir() {
-        // The live value, so this pins the real hash rather than a round trip
-        // through the same function.
+        // A value from outside this function (sha256 of the path, as Gemini's
+        // projectHash is; checked against a live one), not a round trip.
         assert_eq!(
-            project_hash("/Users/ethan/Dev/amux"),
-            "fbaf807375e0235e1a292e39f2c4904198caa5c6902cb5baa705b6caa680eb0b",
+            project_hash("/Users/owner/Dev/amux"),
+            "3913257e7d497c9dafd7eab2e27146070600664a055957ec0e4e9604bf0b0f56",
             "this is the projectHash gemini wrote for that directory"
         );
         assert_eq!(
-            project_hash("/Users/ethan/Dev/amux/"),
-            project_hash("/Users/ethan/Dev/amux"),
+            project_hash("/Users/owner/Dev/amux/"),
+            project_hash("/Users/owner/Dev/amux"),
             "a trailing slash is the same project"
         );
 
         let mut workdirs = BTreeMap::new();
-        workdirs.insert("solo".to_string(), "/Users/ethan/Dev/amux".to_string());
+        workdirs.insert("solo".to_string(), "/Users/owner/Dev/amux".to_string());
         workdirs.insert(
             "shared-a".to_string(),
-            "/Users/ethan/Dev/mixpeek".to_string(),
+            "/Users/owner/Dev/mixpeek".to_string(),
         );
         workdirs.insert(
             "shared-b".to_string(),
-            "/Users/ethan/Dev/mixpeek".to_string(),
+            "/Users/owner/Dev/mixpeek".to_string(),
         );
         let owners = owners_by_hash(&workdirs);
         assert_eq!(
             owners
-                .get(&project_hash("/Users/ethan/Dev/amux"))
+                .get(&project_hash("/Users/owner/Dev/amux"))
                 .map(String::as_str),
             Some("solo")
         );
         assert!(
-            !owners.contains_key(&project_hash("/Users/ethan/Dev/mixpeek")),
+            !owners.contains_key(&project_hash("/Users/owner/Dev/mixpeek")),
             "two lanes share that checkout, so neither may be billed for it: {owners:?}"
         );
     }

@@ -15,8 +15,8 @@ done and verified tell @social-media."
 |---|---|---|---|
 | YouTube | built | built | `google-youtube` connector (API) |
 | dev.to | built | built | `devto` connector (API key) |
-| LinkedIn | built | page posts, 14 days | the signed-in `ethan` browser profile |
-| X | built | none | the signed-in `ethan` browser profile |
+| LinkedIn | built | page posts, 14 days | the signed-in `owner` browser profile |
+| X | built | none | the signed-in `owner` browser profile |
 | Instagram | not built | not built | |
 | TikTok | not built | not built | |
 
@@ -50,7 +50,7 @@ The reply says which backend ran.
 
 **Guards.**
 - Every outward action (post, comment, reply, DM) goes through the existing approval
-  rules: `AMUX_SOCIAL_PUBLIC=1`, and the per-account sign-off for Ethan's own profiles.
+  rules: `AMUX_SOCIAL_PUBLIC=1`, and the per-account sign-off for the owner's own profiles.
 - Likes, follows and reads run without approval, as `AMUX_CRM_AUTO_ACTIONS` does for CRM
   touches.
 

@@ -1,9 +1,9 @@
-// Ethan, 2026-10-18: "On the plus button make it so that there is an easy way
+// The owner, 2026-10-18: "On the plus button make it so that there is an easy way
 // to have users describe what they want to build ... a single input box ...
 // below there are settings or constraints ... an accordion ... not expanded by
 // default ... it spins up the worker ... flags to the user when it's finished
 // and it should keep going until it's finished, maybe via a /goal."
-// Ethan, 2026-10-29: it named a CRM worker `need-worker-behave-crm`, started it
+// The owner, 2026-10-29: it named a CRM worker `need-worker-behave-crm`, started it
 // in /home/amux, and "it shouldn't create a goal". The server now plans the
 // name, directory and groups from the text and attachments; no /goal.
 import { test, expect, Page } from './fixtures';

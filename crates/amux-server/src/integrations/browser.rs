@@ -1383,7 +1383,7 @@ async fn adopt_one(home: &Path, v: &serde_json::Value) -> bool {
 /// later ones show the user "Something went wrong when opening your profile.
 /// Some features may be unavailable."
 ///
-/// Measured 2026-08-24 from Ethan's report: FIVE live Chromes on
+/// Measured 2026-08-24 from the owner's report: FIVE live Chromes on
 /// `playwright-auth/profile`, ports 58242, 63713, 53913, 53402 and 60005, plus
 /// a sixth on `profiles/netsuite`. The state file named one of them.
 ///
@@ -1425,7 +1425,7 @@ pub fn route_chrome_root(home: &Path) -> PathBuf {
 /// that is worse than a leak: the headless process still checks in with
 /// LaunchServices as `com.google.Chrome`, so while the human's own Chrome is
 /// closed every link clicked in any app opens in it. Measured 2026-10-13: one
-/// left idle for 9 hours took Ethan's link clicks into a blank window.
+/// left idle for 9 hours took the owner's link clicks into a blank window.
 ///
 /// Scoped like `live_chromes_on_dir`: only a dir under the routing root,
 /// matched by the exact flag, so the user's own Chrome is never a candidate.
@@ -1606,7 +1606,7 @@ async fn reconcile_orphan_before_launch(home: &Path, target_dir: &Path) {
     }
 }
 
-/// EVERY RUNNING BROWSER, KEYED BY PROFILE (AMUX-3828; Ethan: "multiple
+/// EVERY RUNNING BROWSER, KEYED BY PROFILE (AMUX-3828; the owner: "multiple
 /// browsers shouldnt be an issue").
 ///
 /// One slot per PROFILE, not per machine and not per session, because the
@@ -1883,7 +1883,7 @@ fn chrome_launch_args(
         "--no-default-browser-check".to_string(),
         // --test-type: the SPKI pin below is on Chrome's kBadFlags list, so every
         // launch opened with the "unsupported command-line flag" infobar across
-        // the window (Ethan's screenshot, 2026-08-24, MR-38). Chrome skips ALL of
+        // the window (The owner's screenshot, 2026-08-24, MR-38). Chrome skips ALL of
         // its startup infobars for a launch that declares itself a test harness:
         // chrome/browser/ui/startup/infobar_utils.cc returns before
         // ShowBadFlagsPrompt when `kTestType || IsAutomationEnabled()`.
@@ -4609,7 +4609,7 @@ pub async fn leave_joined(session: &str) -> Option<(String, Option<String>)> {
 /// 4. Otherwise None. With several browsers and no claim on any of them, a
 ///    guess would drive somebody else's page; the caller must name a profile.
 ///
-/// Ethan's requirement is BOTH shapes: workers on DIFFERENT browsers are served
+/// The owner's requirement is BOTH shapes: workers on DIFFERENT browsers are served
 /// by (1), and workers SHARING one are served by (2) — the second worker did
 /// not start it, exactly one is up, so it drives the same browser rather than
 /// being refused.
@@ -4667,7 +4667,7 @@ pub fn all_ports() -> Vec<u16> {
 mod multi_browser_tests {
     use super::*;
 
-    /// ETHAN'S ACCEPTANCE CRITERION, 2026-08-28 12:50: "make sure multiple
+    /// OWNER'S ACCEPTANCE CRITERION, 2026-08-28 12:50: "make sure multiple
     /// workers can use same and different browsers in amux that should be a
     /// test verified criteria."
     ///
@@ -5963,7 +5963,7 @@ pub async fn window_state(c: &mut CdpClient) -> Option<(u64, String)> {
     Some((id, state))
 }
 
-/// AMUX-4357 (Ethan, 2026-09-10: "when using amux browser, the browser keeps
+/// AMUX-4357 (owner, 2026-09-10: "when using amux browser, the browser keeps
 /// overriding the screen on my macbook — make it minimized by default").
 /// Chrome activates its window on launch, and a fleet that starts browsers
 /// all day keeps taking the human's screen. Minimising over CDP needs no
@@ -6206,7 +6206,7 @@ pub fn delete_profile(home: &Path, name: &str) -> Result<Value, (u16, Value)> {
 //
 // AF-496. amux launches Chrome into its OWN --user-data-dir, so the window it
 // opens is a second, visually identical Chrome beside the human's. Nothing in
-// it says so. Measured in a live onboarding session (Doron + Ethan, 2026-09-04):
+// it says so. Measured in a live onboarding session (Doron + the owner, 2026-09-04):
 // the user signed into HubSpot in the WRONG window, was corrected three times
 // ("that browser was already open", "go into the browser window that was
 // CREATED when it's trying to configure the profile"), and asked the question
@@ -6419,7 +6419,7 @@ mod identify_tests {
     /// The banner has to say the thing that DISCRIMINATES, not just "amux".
     /// A bar reading "amux browser" on one window still leaves the human
     /// wondering what the other window is; the sentence about an unlabelled
-    /// window is what closes it, and it is the sentence Ethan had to say out
+    /// window is what closes it, and it is the sentence the owner had to say out
     /// loud three times.
     #[test]
     fn the_banner_names_the_profile_and_says_what_an_unlabelled_window_means() {
@@ -6954,7 +6954,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// AMUX-3674, from Ethan's report and the live `ps` output that explained
+    /// AMUX-3674, from the owner's report and the live `ps` output that explained
     /// it. Five Chromes were sharing one `--user-data-dir`, which is
     /// single-instance in Chrome, so all but the lock holder showed
     /// "Something went wrong when opening your profile."
@@ -7082,7 +7082,7 @@ mod tests {
     fn chrome_profile_import_is_atomic_isolated_and_cache_free() {
         let home = fake_home();
         let chrome = home.path().join("fake-chrome-udd");
-        let source = chrome.join("ethan-tubescience");
+        let source = chrome.join("owner-tubescience");
         std::fs::create_dir_all(source.join("Network")).unwrap();
         std::fs::create_dir_all(source.join("Cache")).unwrap();
         std::fs::write(source.join("Network/Cookies"), b"logged-in").unwrap();
@@ -7091,16 +7091,16 @@ mod tests {
         std::fs::write(source.join("LOCK"), b"held").unwrap();
         std::fs::write(
             chrome.join("Local State"),
-            r#"{"os_crypt":{"encrypted_key":"keep-me"},"profile":{"last_used":"ethan-tubescience","last_active_profiles":["ethan-tubescience"],"info_cache":{"ethan-tubescience":{"name":"TubeScience"},"Other":{"name":"Other"}}}}"#,
+            r#"{"os_crypt":{"encrypted_key":"keep-me"},"profile":{"last_used":"owner-tubescience","last_active_profiles":["owner-tubescience"],"info_cache":{"owner-tubescience":{"name":"TubeScience"},"Other":{"name":"Other"}}}}"#,
         )
         .unwrap();
 
-        let imported = import_chrome_profile(home.path(), &chrome, "ethan-tubescience")
+        let imported = import_chrome_profile(home.path(), &chrome, "owner-tubescience")
             .unwrap()
             .expect("first use imports the Chrome profile");
         let dest = home
             .path()
-            .join("playwright-auth/profiles/ethan-tubescience");
+            .join("playwright-auth/profiles/owner-tubescience");
         assert_eq!(imported.source, source);
         assert_eq!(imported.destination, dest);
         assert_eq!(
@@ -7131,7 +7131,7 @@ mod tests {
         );
         assert!(state["profile"]["info_cache"].get("Other").is_none());
 
-        let target = launch_target(home.path(), &chrome, "ethan-tubescience");
+        let target = launch_target(home.path(), &chrome, "owner-tubescience");
         assert_eq!(target.user_data_dir, dest);
         assert!(is_amux_owned(home.path(), &target.user_data_dir));
         assert_eq!(target.profile_directory, None);
@@ -7139,11 +7139,11 @@ mod tests {
         assert!(
             inventory
                 .iter()
-                .any(|p| p.name == "ethan-tubescience" && p.registered),
+                .any(|p| p.name == "owner-tubescience" && p.registered),
             "imported login state must be exempt from scratch-profile TTL cleanup"
         );
         assert!(
-            import_chrome_profile(home.path(), &chrome, "ethan-tubescience")
+            import_chrome_profile(home.path(), &chrome, "owner-tubescience")
                 .unwrap()
                 .is_none(),
             "later starts reuse the durable isolated copy"
@@ -7293,10 +7293,10 @@ mod tests {
         let lock = human_chrome.join("SingletonLock");
 
         // SPECIMEN: the real lock on the incident machine was
-        // `ethan-m1-4.local-97230`; dashes in the hostname must not confuse
+        // `owner-m1-4.local-97230`; dashes in the hostname must not confuse
         // the pid parser.
         let me = std::process::id();
-        std::os::unix::fs::symlink(format!("ethan-m1-4.local-{me}"), &lock).unwrap();
+        std::os::unix::fs::symlink(format!("owner-m1-4.local-{me}"), &lock).unwrap();
         assert_eq!(singleton_lock_owner_pid(&human_chrome), Some(me));
         assert_eq!(
             unmanaged_live_lock_owner(home.path(), &human_chrome),

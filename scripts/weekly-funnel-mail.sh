@@ -6,8 +6,8 @@
 # shows the run as failed instead of silently skipping a week.
 set -euo pipefail
 REPO="${AMUX_REPO:-$HOME/Dev/amux}"
-TO="${FUNNEL_MAIL_TO:-ethan@mixpeek.com}"
-FROM="${FUNNEL_MAIL_FROM:-ethan@mixpeek.com}"
+TO="${FUNNEL_MAIL_TO:-owner@mixpeek.com}"
+FROM="${FUNNEL_MAIL_FROM:-owner@mixpeek.com}"
 AMUX_BIN="${AMUX_BIN:-$(command -v amux || echo "$HOME/.local/bin/amux")}"
 U="$("$AMUX_BIN" url)"
 WORK="$(mktemp -d -t funnel.XXXXXX)"; trap 'rm -rf "$WORK"' EXIT

@@ -1,6 +1,6 @@
 import {test, expect} from './fixtures';
 
-// Ethan, 2026-10-21, two screenshots of amux-homepage: "put the demos link in
+// The owner, 2026-10-21, two screenshots of amux-homepage: "put the demos link in
 // the header and footer too" sat in Steering as "1 queued" while the peek's
 // footer said "Delivered while the worker was busy. Claude Code took it into
 // the running turn". A queued send writes its history row when it is queued,
@@ -34,7 +34,7 @@ test('a message still in the queue is not shown as delivered while busy', async 
   await expect(banner).not.toContainText(queued);
 });
 
-// Ethan, 2026-10-22 11:47 (mixpeek-ops-server): the terminal printed the prompt
+// The owner, 2026-10-22 11:47 (mixpeek-ops-server): the terminal printed the prompt
 // "[11:46 AM] can you tell @mixpeek-cicd" while the recorded text wrapped the
 // mention in backticks. The match on raw characters missed it, and a message
 // that was printed was listed as taken without a prompt.
@@ -63,7 +63,7 @@ test('a printed prompt whose record differs only in markup is not listed as unpr
   await expect(banner).not.toContainText('can you tell');
 });
 
-// Ethan, 2026-10-22 16:41, "this weirdness is still happening": the block sat
+// The owner, 2026-10-22 16:41, "this weirdness is still happening": the block sat
 // under the input box and the status line, so a delivered message read as an
 // unsent draft, and it kept listing a message from an earlier turn under a
 // newer printed prompt. It is drawn as a ❯ prompt above the input box, and
@@ -101,7 +101,7 @@ test('a message taken mid-turn is drawn above the input box, for the current tur
   expect(order).toBe(true);
 });
 
-// Ethan, 2026-10-25, "this is still stuck": tubescience-parity's 6:21 PM
+// The owner, 2026-10-25, "this is still stuck": tubescience-parity's 6:21 PM
 // message stayed above the input box as "taken mid-turn" under a turn that
 // printed "done 7:33 PM", because no newer printed prompt came from the ledger.
 // A message sent before the newest finished turn went to a turn that is over.

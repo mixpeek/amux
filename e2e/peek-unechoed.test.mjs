@@ -1,5 +1,5 @@
 // "Delivered while the worker was busy" lists only what THIS process took.
-// Ethan, 2026-10-21 11:08 ("this is buggy too"): after the 10:54 fleet kill,
+// The owner, 2026-10-21 11:08 ("this is buggy too"): after the 10:54 fleet kill,
 // amux-helper was relaunched at 10:55 and the panel listed five messages from
 // 10:26-10:35 that the dead process had taken. The pane's scrollback still
 // held the old output, so an old prompt served as the anchor.
@@ -44,7 +44,7 @@ test('messages sent before the relaunch are not listed as taken by the new proce
   assert.ok(html.includes('pgvector counts'), 'a message the CURRENT process took mid-turn is still listed: ' + html);
 });
 
-// Ethan, 2026-10-22 16:41: rows taken during an EARLIER turn piled up under
+// The owner, 2026-10-22 16:41: rows taken during an EARLIER turn piled up under
 // later prompts, out of order. The anchor is the newest printed prompt, so only
 // the turn it started is listed, with or without a relaunch.
 test('without a relaunch only the current turn is listed: an earlier turn\'s unprinted rows are not', () => {
@@ -59,7 +59,7 @@ test('a session with no session_created still lists the current turn after the n
   assert.ok(html.includes('pgvector counts'), html);
 });
 
-// Ethan, 2026-11-28 11:04 ("In red is a bug"): a Gemini worker listed three
+// The owner, 2026-11-28 11:04 ("In red is a bug"): a Gemini worker listed three
 // delivered messages as "taken mid-turn" under its status line. The list is
 // about Claude Code, so another provider shows none.
 test('a Gemini worker lists nothing; a Claude Code worker still does', () => {

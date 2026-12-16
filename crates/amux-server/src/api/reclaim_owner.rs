@@ -142,7 +142,7 @@ pub(crate) async fn refusal(p: &Path, o: &Owners) -> Option<Refusal> {
 /// outright, and a worktree needs no uncommitted change and no unpushed
 /// commit. Tiering moves: rsync, verify, then a link at the same path, so
 /// nothing is lost, uncommitted work included, and only a running worker's
-/// worktree is refused. Ethan, 2026-11-02, "do all": 120 idle gs12 clones
+/// worktree is refused. The owner, 2026-11-02, "do all": 120 idle gs12 clones
 /// with one stray change or a local commit held about 300 GB on the Mac.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Purpose {
@@ -155,7 +155,7 @@ enum Purpose {
 /// running worker's scratch may move (the caller still requires it to be idle
 /// and closed). The worker's own folder still refuses. A whole checkout may
 /// move, uncommitted and unpushed work included (`Purpose::Move`); a running
-/// worker's worktree and tracked files inside a repo still refuse. Ethan, 2026-10-29: "Yes, idle subfolders"; 2026-10-30:
+/// worker's worktree and tracked files inside a repo still refuse. The owner, 2026-10-29: "Yes, idle subfolders"; 2026-10-30:
 /// "we need more shit offloaded". Disk Cleanup keeps `refusal`.
 pub(crate) async fn refusal_for_tiering(p: &Path, o: &Owners) -> (Option<Refusal>, bool) {
     let p = resolved(p);

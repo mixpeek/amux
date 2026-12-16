@@ -82,7 +82,7 @@ use std::sync::Arc;
 /// SNI resolver: the REAL Tailscale Let's Encrypt cert for the tailnet
 /// hostname, the self-signed fallback for localhost/IPs — byte-for-byte the
 /// Python server's `_sni_cb` behavior (amux-server.py:77931), so
-/// https://desktop.tail5ce8f5.ts.net:8824 carries a browser-trusted cert
+/// https://desktop.tailnet-example.ts.net:8824 carries a browser-trusted cert
 /// and the service worker can register.
 #[derive(Debug)]
 pub struct SniCerts {
@@ -222,7 +222,7 @@ fn prepare_server_config(dir: &Path) -> anyhow::Result<(rustls::ServerConfig, Ac
 
 /// Build the 301 for a plain-HTTP request that arrived on the TLS port.
 /// Without this, `http://host:8824/` receives raw TLS bytes and the browser
-/// shows ERR_INVALID_HTTP_RESPONSE (Ethan hit exactly this). Pure so it is
+/// shows ERR_INVALID_HTTP_RESPONSE (The owner hit exactly this). Pure so it is
 /// testable: parses the request head for Host + path, falls back to the
 /// listener's own address when absent.
 pub fn http_redirect_response(head: &[u8], fallback_host: &str) -> Vec<u8> {
@@ -276,10 +276,10 @@ mod redirect_tests {
 
     #[test]
     fn redirects_preserve_host_and_path() {
-        let head = b"GET /board?x=1 HTTP/1.1\r\nHost: desktop.tail5ce8f5.ts.net:8824\r\nAccept: */*\r\n\r\n";
+        let head = b"GET /board?x=1 HTTP/1.1\r\nHost: desktop.tailnet-example.ts.net:8824\r\nAccept: */*\r\n\r\n";
         let resp = String::from_utf8(http_redirect_response(head, "fallback:1")).unwrap();
         assert!(resp.starts_with("HTTP/1.1 301"));
-        assert!(resp.contains("Location: https://desktop.tail5ce8f5.ts.net:8824/board?x=1"));
+        assert!(resp.contains("Location: https://desktop.tailnet-example.ts.net:8824/board?x=1"));
     }
 
     #[test]

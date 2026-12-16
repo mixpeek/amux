@@ -1,4 +1,4 @@
-// Delay a queued message by N hours (Ethan, 2026-10-15: "test when I sent a
+// Delay a queued message by N hours (owner, 2026-10-15: "test when I sent a
 // queued message and delay it by x hours"). The dialog shows the clock time it
 // will go, the row says "Delivers <time>" as soon as it is set and after a
 // re-render, and the tag clears the delay. The server half (the drain holds

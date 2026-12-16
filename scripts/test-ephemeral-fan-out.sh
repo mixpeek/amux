@@ -67,7 +67,7 @@ echo "--- setup: create test parent session ---"
 mkdir -p "$HOME/.amux/sessions"
 cat > "$HOME/.amux/sessions/test-fanout-parent.env" <<'ENVEOF'
 # updated: test
-CC_DIR="/Users/ethan/Dev/amux"
+CC_DIR="/Users/owner/Dev/amux"
 CC_FLAGS="--model claude-opus-5 --dangerously-skip-permissions"
 CC_PROVIDER="claude"
 ENVEOF

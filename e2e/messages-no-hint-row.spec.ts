@@ -1,4 +1,4 @@
-// The Messages composer is the last row of a conversation (Ethan, 2026-10-30:
+// The Messages composer is the last row of a conversation (owner, 2026-10-30:
 // "get rid of this row at the bottom"). A hint row under the box ("@person to
 // notify a teammate ...") wrapped to two lines on a narrow window and to four
 // beside an open thread. The placeholder already says what @ does.

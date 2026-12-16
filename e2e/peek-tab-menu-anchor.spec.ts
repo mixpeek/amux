@@ -1,5 +1,5 @@
 import { test, expect, devices } from '@playwright/test';
-// Ethan's screenshot is a WIDE viewport (menu was right-pinned, button far left),
+// The owner's screenshot is a WIDE viewport (menu was right-pinned, button far left),
 // so assert the anchor on a tablet-width viewport too, not just the phone.
 for (const vp of [{name:'phone', w:375, h:812}, {name:'tablet', w:834, h:1112}]) {
   test(`peek customizer anchors under its button @${vp.name}`, async ({ browser }) => {

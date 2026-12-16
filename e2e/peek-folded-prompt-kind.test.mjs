@@ -1,4 +1,4 @@
-// A prompt Claude Code folds on redraw ("… +5 lines") keeps its sender. Ethan,
+// A prompt Claude Code folds on redraw ("… +5 lines") keeps its sender. The owner,
 // 2026-12-12 1:00 PM: a queued message read Human in peek and Unclassified
 // after `amux attach` redrew the pane at another width.
 import { readFileSync } from 'node:fs';

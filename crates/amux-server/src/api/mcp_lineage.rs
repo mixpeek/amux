@@ -321,6 +321,6 @@ mod tests {
         assert_eq!((t.as_str(), o.as_str()), ("mcp", "mcp:Muse"));
         let (t, o) = scoped("Muse".into(), async { history_stamp("session", "amux".into()) }).await;
         assert_eq!((t.as_str(), o.as_str()), ("session", "amux"), "a worker's own send stays the worker's");
-        assert_eq!(scoped("Muse".into(), async { post_author_name("Ethan".into()) }).await, "Muse via MCP");
+        assert_eq!(scoped("Muse".into(), async { post_author_name("Owner".into()) }).await, "Muse via MCP");
     }
 }

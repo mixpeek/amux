@@ -1,5 +1,5 @@
 //! Tab layout presets are scoped (0133): `global` is the homepage tab bar and
-//! `peek` the worker view's tabs (Ethan, 2026-10-24: the worker tab list should
+//! `peek` the worker view's tabs (owner, 2026-10-24: the worker tab list should
 //! save presets server side like the homepage one does).
 //!
 //! The name used to be the whole key, so the two lists could not share it.

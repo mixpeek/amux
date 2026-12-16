@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lock down a dedicated amux host. Run as root by bootstrap.sh and by update.sh on every update, so
-# it is idempotent and a re-run refreshes Cloudflare's address list. Ethan, 2026-10-31: "they should
+# it is idempotent and a re-run refreshes Cloudflare's address list. The owner, 2026-10-31: "they should
 # all be behind cloudflare ... and have standard security stuff so nobody can get in".
 #
 # Always:

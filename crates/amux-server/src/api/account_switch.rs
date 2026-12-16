@@ -271,16 +271,16 @@ pub fn next_step(p: &Prompt, action: Action) -> Step {
 mod tests {
     use super::*;
 
-    const A: &str = "ethan@usemixpeek.com";
-    const B: &str = "ethan@mixpeekvectors.com";
+    const A: &str = "owner@usemixpeek.com";
+    const B: &str = "owner@mixpeekvectors.com";
 
     /// The menu as gainz rendered it on 2026-12-09, highlight on Exit.
     fn choose(order: &[(&str, bool)]) -> String {
         let mut s = String::from(
             "  ⎿  Updated workout/progress.md +1 -1\n\n\
              This session belongs to another account\n\
-             Started as ethan@usemixpeek.com\n\
-             Logged in as ethan@mixpeekvectors.com\n\n",
+             Started as owner@usemixpeek.com\n\
+             Logged in as owner@mixpeekvectors.com\n\n",
         );
         for (row, hl) in order {
             s.push_str(if *hl { "❯ " } else { "  " });
@@ -293,9 +293,9 @@ mod tests {
 
     const EXIT: &str = "Exit Claude Code";
     const LOGIN: &str = "Change login";
-    const COPY: &str = "Copy to ethan@mixpeekvectors.com and continue";
+    const COPY: &str = "Copy to owner@mixpeekvectors.com and continue";
     const CONT: &str =
-        "Continue, and don't ask again for ethan@usemixpeek.com → ethan@mixpeekvectors.com";
+        "Continue, and don't ask again for owner@usemixpeek.com → owner@mixpeekvectors.com";
 
     fn confirm(header: &str, continue_hl: bool) -> String {
         format!(

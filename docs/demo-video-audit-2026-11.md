@@ -4,7 +4,7 @@ Shipped, user-facing amux features with no demo clip on /demos/, ranked by how m
 
 ## Current set, 2026-11-09
 
-Ethan asked for /demos/ to show amux features only, no use cases. It now has 11 clips, one feature each:
+The owner asked for /demos/ to show amux features only, no use cases. It now has 11 clips, one feature each:
 
 | Area | Demo | Page |
 |---|---|---|

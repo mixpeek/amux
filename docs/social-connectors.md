@@ -14,7 +14,7 @@ the CLI.
 | 1 | YouTube | built (AA-42) | Admin console delegation (below). Uploads stay private until Google's API audit passes |
 | 2 | Instagram | not built (AA-43) | @amux_io as a Business account linked to a Facebook Page, and a Meta app with publishing approved |
 | 3 | TikTok | not built (AA-44) | Content Posting API. Posts are visible only to the account until TikTok audits the app |
-| 4 | X | not built (AA-45) | API v2 posting needs a paid tier. Pricing and sign-up are Ethan's |
+| 4 | X | not built (AA-45) | API v2 posting needs a paid tier. Pricing and sign-up are the owner's |
 | 5 | LinkedIn | not built (AA-46) | Community Management API approval and an amux company page |
 | 6 | dev.to | built | A dev.to API key in the `devto` connector. Articles stay drafts until `AMUX_SOCIAL_PUBLIC=1` |
 
@@ -99,7 +99,7 @@ figure.
 A Google user grant for hello@amux.io expires within hours under the amux.io
 session policy, so YouTube uses domain-wide delegation, like Cloud mail.
 
-## Ethan's steps for YouTube
+## The owner's steps for YouTube
 
 1. **Delegate the YouTube scopes** (two minutes). admin.google.com for amux.io,
    Security, API controls, Domain-wide delegation. Edit client

@@ -1,4 +1,4 @@
-// Ethan, 2026-10-20: "make sure i can actually do disk cleanup from the disk
+// The owner, 2026-10-20: "make sure i can actually do disk cleanup from the disk
 // cleanup tab in amux, also there should be easy ways of cleaning up host in
 // safe ways". The reclaim API is stubbed: a real scan or quarantine here would
 // walk and move the developer's own home directory.

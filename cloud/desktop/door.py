@@ -533,7 +533,7 @@ def note_failure(ip, now=None, user=""):
         log(event="throttle", ip=ip, user=user, bucket=bucket, window_s=FAIL_WINDOW_S, verdict="door_signin_throttled")
 
 
-# ── Address allowlist (Ethan, 2026-10-31: "whitelist only the ips that have previously connected so
+# ── Address allowlist (owner, 2026-10-31: "whitelist only the ips that have previously connected so
 # that any other ips get blocked"; "for the first signup/signin users can whitelist their ip").
 # Off until someone turns it on: the owner at their first sign-in (a checkbox), a signup that asked
 # for it (AMUX_IP_ALLOWLIST, written by bootstrap.sh), the owner's page at /_door/allowlist, or
@@ -712,7 +712,7 @@ def _send_refused_alert(user, ip):
         log(event="allowlist", user=user, ip=ip, verdict="door_allowlist_alert_failed", reason=str(e)[:120])
 
 
-# ── A refused sign-in is a request the owner answers (Ethan, 2026-11-05, after Doron was locked out
+# ── A refused sign-in is a request the owner answers (owner, 2026-11-05, after Doron was locked out
 # by a new address and the alert above reached no channel: "add alerts here so i receive it. should
 # be a needs you"; "it just needs to be more flexible ... but still secure"). Only code past the
 # credential check gets here, so a guess files nothing. The request is kept in the allowlist file
@@ -1026,7 +1026,7 @@ def basic_user(header, ip=None):
     return None
 
 
-# ── Trusted devices (Ethan, 2026-11-06: "doron is stuck again, maybe we need a better approach?").
+# ── Trusted devices (owner, 2026-11-06: "doron is stuck again, maybe we need a better approach?").
 # Doron was refused three more times overnight, each from a new cellular IPv6 address
 # (2605:59ca:..., 2600:382:...): a phone's address changes with the network, so a list of addresses
 # cannot hold it. A browser or app that signed in where the allowlist let it (a listed address, a

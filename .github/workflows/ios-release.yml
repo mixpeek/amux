@@ -5,7 +5,7 @@ name: iOS — submit to the App Store
 # sends the app to Apple review and, on approval, publishes to every user with
 # no further human gate. That is not a thing to leave on a cron.
 #
-# WHY IT EXISTS (AMUX-4952, Ethan 2026-09-23: "i still dont see ... an updated
+# WHY IT EXISTS (AMUX-4952, the owner 2026-09-23: "i still dont see ... an updated
 # version in app store"). The `release` lane has been in ios/fastlane/Fastfile
 # the whole time and NOTHING invoked it: ios.yml runs `beta`, which uploads to
 # TestFlight only. So every build since 1.0 shipped in March reached TestFlight

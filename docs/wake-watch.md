@@ -6,7 +6,7 @@ your lane exactly one message when it fires, and tells you if it expires first.
 
 ```bash
 # A file appears (glob allowed)
-amux watch add file --path '/Users/ethan/.amux/tmp/mxp-gs12/handoffs/ledger-*.md' --when exists
+amux watch add file --path '/Users/owner/.amux/tmp/mxp-gs12/handoffs/ledger-*.md' --when exists
 
 # A line matching a regex is appended (lines already in the file do not count)
 amux watch add file --path /path/run.log --regex 'gRPC server listening' --expires 3h \
@@ -41,7 +41,7 @@ conclude, or a new run in five workflows, polling `gh` every 60 s from inside
 one lane. The same intent, with no loop in the lane:
 
 ```bash
-amux watch add file --path '/Users/ethan/.amux/tmp/mxp-gs12/handoffs/ledger-*.md' --when changed --expires 3h
+amux watch add file --path '/Users/owner/.amux/tmp/mxp-gs12/handoffs/ledger-*.md' --when changed --expires 3h
 amux watch add ci --repo mixpeek/mixpeek --run 40217171871 --expires 3h
 for wf in zb-platform-pipeline.yml ephemeral-plane.yml standalone-proof-stack.yml mvs-tests.yml; do
   amux watch add ci --repo mixpeek/mixpeek --workflow "$wf" --expires 3h

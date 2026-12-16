@@ -1,4 +1,4 @@
-// Ethan, 2026-11-29: "The name of the worker is cut off". In a worker view on
+// The owner, 2026-11-29: "The name of the worker is cut off". In a worker view on
 // a wide desktop, a worker that was asking a question showed its name as "m."
 // beside NEEDS INPUT, the model chip, the ask and the toolbar: the ask and the
 // toolbar took their full width, and in the name's row the status and model

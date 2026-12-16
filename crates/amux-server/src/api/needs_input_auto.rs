@@ -1,6 +1,6 @@
 //! Automatic approval of needs-input items as they arrive (AMUX-5301).
 //!
-//! Ethan, 2026-09-27 15:20: "there should also be some kind of mechanism to
+//! The owner, 2026-09-27 15:20: "there should also be some kind of mechanism to
 //! automatically approve all needs input as they come in". 15:27: "you should
 //! enable 4 for now across all the active workers" and "approve all should be
 //! a configuration on the worker level".
@@ -336,7 +336,7 @@ fn ask_text(item: &Value) -> String {
 /// policy neither approves it nor returns it down the access ladder: on
 /// 2026-10-28 AF-981 (approve a scripts/land_gate.py change) was approved by
 /// policy once and sent back twice as an access ask telling the worker to
-/// approve it through Ethan's browser (AF-987).
+/// approve it through the owner's browser (AF-987).
 fn is_owner_tier_guard_approval(item: &Value) -> bool {
     let text = format!("{} {}", ask_text(item), item["context"].as_str().unwrap_or(""))
         .to_ascii_lowercase();
@@ -363,7 +363,7 @@ fn requires_explicit_approval(item: &Value) -> bool {
 }
 
 /// Why an ask can never be auto-approved, if it cannot. `None` = the policy
-/// decides. Measured 2026-09-27 (Ethan: "auto is on but its not continuing
+/// decides. Measured 2026-09-27 (owner: "auto is on but its not continuing
 /// each"): the sweep approved 0 of 74, skipping most as credential_or_access on
 /// loose words: "Sign off (or amend) the MP-106 PITR API design" read as a
 /// sign-in, "reachable without an API key" and "a sandbox or demo API key" as
@@ -451,8 +451,8 @@ pub fn never_reason(item: &Value) -> Option<&'static str> {
     if owner_act.iter().any(|re| regex::Regex::new(re).map(|r| r.is_match(&t)).unwrap_or(false)) {
         return Some("owner_must_act");
     }
-    // A CALL THE TEXT RESERVES FOR THE OWNER ("your call", "Ethan's call").
-    // 2026-10-01: AH-296, a goal-spec scope choice for Ethan, was approved
+    // A CALL THE TEXT RESERVES FOR THE OWNER ("your call", "The owner's call").
+    // 2026-10-01: AH-296, a goal-spec scope choice for the owner, was approved
     // automatically minutes after he had questioned that very scope cut. An
     // either/or alone is NOT enough: the policy deliberately approves "now, or
     // wait for gs-4?" as the worker's call; the lane has to SAY the choice is
@@ -571,7 +571,7 @@ pub enum Decision {
     SkipCategory(String),
     /// Money: over the cap, or no figure to compare (None).
     /// Return it to the worker: the work is the worker's to do through the
-    /// access ladder (Ethan, 2026-09-27 20:23: "63 is unacceptable it needs
+    /// access ladder (owner, 2026-09-27 20:23: "63 is unacceptable it needs
     /// to push the workers to do them on their own").
     SendBack(&'static str),
 }
@@ -1181,7 +1181,7 @@ async fn approve_item(acts: &dyn Actions, state: &AppState, item: &Value, dk: &s
             ""
         };
         let text = format!(
-            "[amux policy, not the owner] Approved by policy{r}: {q}. Proceed.{rec} Ethan has not seen this ask; \
+            "[amux policy, not the owner] Approved by policy{r}: {q}. Proceed.{rec} the owner has not seen this ask; \
              this answer covers it only, and anything he must weigh stays a needsyou card. \
              (Approved automatically under the owner's needs-input policy.)"
         );
@@ -1219,9 +1219,9 @@ async fn send_or_paused(acts: &dyn Actions, state: &AppState, worker: &str, text
 pub fn send_back_text(card: &str, q: &str) -> String {
     let r = if card.is_empty() { String::new() } else { format!(" ({card})") };
     format!(
-        "Sent back{r}: \"{q}\". This is yours to do; Ethan's needs-input policy returns key, sign-in, grant \
+        "Sent back{r}: \"{q}\". This is yours to do; the owner's needs-input policy returns key, sign-in, grant \
          and rotation asks to the worker. Reach it yourself down the ladder: 1) amux browser with a saved \
-         profile, 2) CDP into Ethan's Chrome (/chrome-cdp, his sign-ins are live), 3) CUA (`amux computer`). \
+         profile, 2) CDP into the owner's Chrome (/chrome-cdp, his sign-ins are live), 3) CUA (`amux computer`). \
          Mint keys in the UI you reach and store them where the ask says; never print a secret. Rotate by \
          replacement: create the new one, move every consumer, verify, then revoke the old. Stop and re-file \
          needsyou only if all three rungs fail, or the step spends money, reaches someone outside, or \

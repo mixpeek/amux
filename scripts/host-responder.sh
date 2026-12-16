@@ -2,17 +2,17 @@
 # host-responder.sh — hand a host trip to the host-health worker first, and page
 # the owner only when a worker cannot help.
 #
-# WHY THIS EXISTS. On 2026-10-30 the memory tripwire paged Ethan URGENT for a
+# WHY THIS EXISTS. On 2026-10-30 the memory tripwire paged the owner URGENT for a
 # reading that was wrong (swap "0 free of 0 total" with 72% of RAM free). He
 # forwarded it to the host-health worker, which diagnosed and fixed it in
 # minutes. Every step after the page was work a worker can do unasked, and the
-# page itself was the one step that needed a human for nothing. Ethan: "this
+# page itself was the one step that needed a human for nothing. The owner: "this
 # worker and/or amux core needs to be proactive with these things".
 #
 # So a trip goes to the RESPONDER first: a tmux schedule whose title starts
 # with "Host tripwire responder" (found by title, so nothing has to be wired by
 # id). Running it wakes that worker with the trip file below; the worker
-# verifies, remedies inside the 24/7 rule, and pages only if it needs Ethan.
+# verifies, remedies inside the 24/7 rule, and pages only if it needs the owner.
 #
 # This script still pages directly in three cases, because a worker cannot
 # help in them:

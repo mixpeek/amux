@@ -1,5 +1,5 @@
 // A worker's Schedules tab selects rows and acts on them in bulk, like the
-// Scheduler page (Ethan, 2026-10-30: "make it so i can do multiselect on a
+// Scheduler page (owner, 2026-10-30: "make it so i can do multiselect on a
 // workers' schedules like bulk delete"). The tab hid the checkboxes and had no
 // bulk bar. Workers and schedules are fakes; DELETE is answered here and
 // recorded, so nothing real is deleted.

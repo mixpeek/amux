@@ -8,7 +8,7 @@ the next 1,000 sessions will lose time, and where to put the fix.
 | Source | Size | Window |
 |---|---|---|
 | `cmd_history` (SQLite, direct) | 1,000 rows | 2026-08-28 07:28 → 2026-08-29 17:56 (34.5h) |
-| Ethan's own prompts inside that | 163 | same |
+| The owner's own prompts inside that | 163 | same |
 | Session-to-session sends | 254 | same |
 | `board_drive` nudges | 496 | same |
 | `frustrations.md` | 83 entries, 42 open | 2026-08-08 → 2026-08-28 |
@@ -37,7 +37,7 @@ ledgers, which cover three weeks.
 are agent-owned; `type: code` is 1,244 of them.
 
 **Mechanism.** Every status is a place a card can rest indefinitely. No status has a
-TTL, a WIP limit, or a forced disposition. Ethan named it on 08-29 10:25: "some
+TTL, a WIP limit, or a forced disposition. The owner named it on 08-29 10:25: "some
 workers have an infinite # of growing backlogs and todo then they go idle." The
 ethos file already has the rule (rule 5: "If it becomes a log, it needed to split,
 not append"). The board is the thing violating it.
@@ -71,7 +71,7 @@ title and description:
 
 **Mechanism.** `needsyou` is the only status that costs a worker nothing and stops
 the nudge. So it collects everything a worker decided to stop doing, and the twenty
-or so items that genuinely need Ethan are indistinguishable inside 445 rows that
+or so items that genuinely need the owner are indistinguishable inside 445 rows that
 mostly do not.
 
 **Where to fix.** Board status gate, `crates/amux-server/src/api/board*`.
@@ -81,7 +81,7 @@ Make `needsyou` a typed ask. Moving a card there requires:
 - one sentence stating the question
 - one sentence stating what unblocks it
 
-Untyped move is refused with the four types printed. Then give Ethan one view:
+Untyped move is refused with the four types printed. Then give the owner one view:
 `needsyou` sorted by age × blast radius, capped at 10, everything else invisible
 until those 10 clear. A queue no human can drain is the same as no queue.
 
@@ -132,10 +132,10 @@ problem. Fleet-wide volume is unbounded because card count is unbounded.
 
 ---
 
-## Theme 4: verification is something Ethan has to demand, every single time
+## Theme 4: verification is something the owner has to demand, every single time
 
 **Measured.** 82 verification mentions across 254 session-to-session messages. In
-Ethan's own 163 prompts, verbatim:
+The owner's own 163 prompts, verbatim:
 
 - "make sure u verify test etc"
 - "did you verify every single thing we did in the integration md against their studio ui and verify it all e2e"
@@ -150,7 +150,7 @@ Ethan's own 163 prompts, verbatim:
 evidence, so `done` is where work stops. The rule and the mechanism disagree, and
 the mechanism wins. Board state confirms it: 48 `done` against 33 `verified`.
 
-Every one of Ethan's demands above also names *how* to verify that specific surface,
+Every one of the owner's demands above also names *how* to verify that specific surface,
 which is knowledge the worker should not need him to supply.
 
 **Where to fix.** Two places.
@@ -161,7 +161,7 @@ which is knowledge the worker should not need him to supply.
 2. **A `VERIFY.md` per repo surface**, named in that repo's `CLAUDE.md`. One heading
    per surface, and under it the literal command or UI path that constitutes proof:
    Studio UI flows, the retriever e2e battery, the docs render check, the browser
-   screenshot check. Ethan has now dictated these individually at least seven times
+   screenshot check. The owner has now dictated these individually at least seven times
    in 34 hours. Written down once, they reach every lane by default, which is ethos
    rule 1.
 
@@ -173,10 +173,10 @@ which is knowledge the worker should not need him to supply.
 
 - `ai-video-editor` → `general-canvas-apps`, 08-29 17:21: "Same result on my end,
   cfat_ token has no purge scope. Both of us are blocked by the same CF access gap.
-  Escalating to Ethan now."
+  Escalating to the owner now."
 - `mixpeek-cicd` → `backend`, 08-29 05:18: "One command with your staging SSH would
   settle MC-1424's last blocker."
-- `tubescience`, three separate 403 pastes from Ethan on 08-28, plus "u shouldnt need
+- `tubescience`, three separate 403 pastes from the owner on 08-28, plus "u shouldnt need
   to be an admin to see usage".
 
 Two lanes independently burned time discovering the same missing Cloudflare scope.
@@ -267,7 +267,7 @@ remedy rather than a better detector.
 
 ## Theme 8: workers ask for authority they already have
 
-**Measured.** In 34 hours Ethan wrote, to five different lanes:
+**Measured.** In 34 hours the owner wrote, to five different lanes:
 
 - "you do it you have my authority" (`mixpeek-cicd`)
 - "do whatever you think is best you dont need me. for BACKE-3654" (`backend`)
@@ -285,7 +285,7 @@ endpoint? make sure our vision/md/mclaude file rules ensure any new endpoints ha
 explicit human approval."
 
 **Mechanism.** No lane has a written boundary, so each one guesses, and the guess is
-conservative. The result is 445 `needsyou` cards and Ethan hand-granting authority
+conservative. The result is 445 `needsyou` cards and the owner hand-granting authority
 several times a day, while the one thing he actually wanted gated (a new API
 primitive) shipped without asking.
 
@@ -300,12 +300,12 @@ the boundary, proceed and report. The boundary is a named list, and it is short:
 - anything irreversible whose blast radius exceeds one lane
 
 Everything else: act, then report. This converts a per-task negotiation into a
-one-time rule, and it is the change that most directly reduces Ethan's per-day
+one-time rule, and it is the change that most directly reduces the owner's per-day
 message count.
 
 ---
 
-## Theme 9: Ethan is the fleet's status poller
+## Theme 9: The owner is the fleet's status poller
 
 **Measured.** "where are we at with all of the items from the ingestion MD?" sent
 verbatim three times in twelve hours (08-28 23:32, 08-29 10:00, 08-29 10:14). Also
@@ -319,7 +319,7 @@ through the plan are we", so the human asks, repeatedly.
 
 **Where to fix.** Bind plan documents to cards. A card gets `plan_ref: <path>#<heading>`;
 the worker page renders progress against the document's own headings. Then a
-scheduled digest pushes that to Ethan rather than him pulling it three times a night.
+scheduled digest pushes that to the owner rather than him pulling it three times a night.
 The board export he asked for twice on 08-29 (10:00 and 12:07, then "where is the
 board export button" at 14:55) is the same need showing up as a feature request; that
 one appears to have shipped in `d714512e` / `a8b5bffe`.
@@ -329,7 +329,7 @@ one appears to have shipped in `d714512e` / `a8b5bffe`.
 ## Theme 10: the message bus cannot say whether a message landed
 
 **Measured.** Of the 1,000 rows, `submit_verdict` is `confirmed` on 366, `retried` on
-5, and **null on 629**. Ethan, twice in one day:
+5, and **null on 629**. The owner, twice in one day:
 
 - 08-29 12:06: "why are you sending unsubmitted text? figure out why and fix. look at `@amux-cloud` as an example"
 - 08-29 14:04: "workers are still receiving text in their chat that is unsubmitted... it shouldn't be the case if it's coming from another amux worker"
@@ -344,7 +344,7 @@ as cards MS-1224, MS-1226, MS-1229 and being marked **discarded**.
 
 **Mechanism.** This is Theme 6 aimed at the message bus. 63% of traffic has no
 verdict at all, so "did it land" is unanswerable for most messages, and the failure
-mode Ethan is reporting is invisible in the data that would diagnose it.
+mode the owner is reporting is invisible in the data that would diagnose it.
 
 **Where to fix.** Give every send a terminal verdict. `confirmed`, `retried`,
 `failed`, or `unknown` explicitly recorded rather than left null, and surface the
@@ -355,7 +355,7 @@ work of three different outcomes.
 
 ## Already fixed, noted so nobody re-files it
 
-**Browser as a singleton.** Ethan hit this three times on 08-28 ("the brwoser shit
+**Browser as a singleton.** the owner hit this three times on 08-28 ("the brwoser shit
 needs to be more intuitive", "multiple browsers shouldnt be an issue, but it should
 clean up automatically afte ridle use", "make sure amux browser closes when the
 worker is done with it"). `crates/amux-server/src/runtime_jobs/browser_reaper.rs`

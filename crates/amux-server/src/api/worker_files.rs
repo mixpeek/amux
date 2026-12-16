@@ -1,5 +1,5 @@
 //! `GET /api/sessions/{name}/files-written`: the files one worker created or
-//! edited, for the worker's Files tab toggle (Ethan, 2026-11-27: "show
+//! edited, for the worker's Files tab toggle (owner, 2026-11-27: "show
 //! exclusively the files that were created and modified by the particular
 //! worker").
 //!

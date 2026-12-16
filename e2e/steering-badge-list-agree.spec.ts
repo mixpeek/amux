@@ -1,4 +1,4 @@
-// The Steering tab's badge and its list must say the same thing. Ethan's
+// The Steering tab's badge and its list must say the same thing. The owner's
 // screenshot (2026-10-24): the badge read 1 while the list read "No queued
 // messages". The message left the outbox (it was sent) while another tab was
 // showing; nothing repainted the badge, and opening Steering drew the list

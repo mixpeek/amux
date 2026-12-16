@@ -1,6 +1,6 @@
 //! A chat turn outlives a server restart and its reply still arrives.
 //!
-//! Ethan, 2026-10-01, on "The amux server restarted during this turn, so the
+//! The owner, 2026-10-01, on "The amux server restarted during this turn, so the
 //! reply was lost. Send the message again to retry.": "this needs to be better
 //! like terminal auto". A terminal worker keeps running through a restart
 //! because tmux owns it. A chat turn now runs detached (its own process group,

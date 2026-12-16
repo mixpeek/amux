@@ -1,6 +1,6 @@
 # Keeping the Mac on main: CI/CD reliability plan
 
-Owner request (Ethan, 2026-10-24): "the mac needs to stay on main", then
+Owner request (owner, 2026-10-24): "the mac needs to stay on main", then
 "come up with a plan to fix this and /iterate score by speed of cicd, ability
 to catch issues, and kiss".
 

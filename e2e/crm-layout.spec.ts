@@ -84,7 +84,7 @@ test('every CRM section fits and reads cleanly at every width, in both themes, w
   }
   // A campaign holding the sequence, so Campaigns and the Funnel's default grouping have one.
   const camp = await api(page, 'POST', '/campaigns', { name: 'IP check: rights on media libraries, a long campaign name ' + R, goal: 'Book IP check demos with media teams',
-    use_case: 'ip-check', icp: 'Media libraries with licensing exposure', asset_url: 'https://apps.example/ip', mailboxes: 'ethan@trymixpeek.com, ethan@getmixpeek.com', starts: '2026-12-01', ends: '2026-12-31' });
+    use_case: 'ip-check', icp: 'Media libraries with licensing exposure', asset_url: 'https://apps.example/ip', mailboxes: 'owner@trymixpeek.com, owner@getmixpeek.com', starts: '2026-12-01', ends: '2026-12-31' });
   expect(camp.status).toBe(201);
   expect((await api(page, 'PATCH', '/sequences/' + seq.body.id, { campaign_id: camp.body.id })).status).toBe(200);
   // Six of them enrolled, in a cohort, so the Funnel has something to draw.

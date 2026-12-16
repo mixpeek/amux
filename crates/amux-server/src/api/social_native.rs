@@ -1234,7 +1234,7 @@ mod tests {
                     ("GET", "/x/2/tweets/1890") => reply(200, json!({"data": {"id": "1890",
                         "public_metrics": {"retweet_count": 3, "reply_count": 2, "like_count": 10, "quote_count": 1, "bookmark_count": 4, "impression_count": 500},
                         "non_public_metrics": {"impression_count": 512, "url_link_clicks": 7, "user_profile_clicks": 5}}})),
-                    ("GET", "/linkedin/v2/userinfo") => reply(200, json!({"sub": "abc123", "name": "Ethan"})),
+                    ("GET", "/linkedin/v2/userinfo") => reply(200, json!({"sub": "abc123", "name": "Owner"})),
                     ("POST", "/linkedin/rest/images") => reply(200, json!({"value": {"uploadUrl": format!("{org}/li-upload/img1"), "image": "urn:li:image:I1"}})),
                     ("PUT", "/li-upload/img1") => reply(201, Value::Null),
                     ("POST", "/linkedin/rest/posts") => {

@@ -1,4 +1,4 @@
-// Ethan, 2026-10-23: on the worker page, everything between the folder line and
+// The owner, 2026-10-23: on the worker page, everything between the folder line and
 // a tab's content is ONE row. Notices and explanations live behind an info
 // button at the end of that row (.row-note) and open over the content.
 import { test, expect } from './fixtures';

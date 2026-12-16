@@ -188,7 +188,7 @@ mod tests {
 
     fn human() -> Actor {
         Actor::Human {
-            name: "ethan".into(),
+            name: "owner".into(),
         }
     }
 

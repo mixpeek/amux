@@ -1,5 +1,5 @@
 // The worker that queued a held email can edit it before it is approved
-// (Ethan, 2026-12-02). The banner says the worker edited the draft, and Approve
+// (owner, 2026-12-02). The banner says the worker edited the draft, and Approve
 // sends back the revision it is showing, so a draft edited after the banner
 // painted is refused (409) rather than sent unseen, and the banner repaints
 // with the new words.

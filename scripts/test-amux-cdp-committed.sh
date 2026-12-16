@@ -1,7 +1,7 @@
 #!/bin/bash
 # `amux cdp` runs the chrome-cdp helper's COMMITTED bytes (origin/main), never a
 # stale working-tree copy. The shared checkout's copy lacked the never-copy-
-# Google guard (3baba214f) and signed Ethan's Chrome out of Google, 2026-10-18.
+# Google guard (3baba214f) and signed the owner's Chrome out of Google, 2026-10-18.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 AMUX="$HERE/amux"

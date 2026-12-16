@@ -1,4 +1,4 @@
-//! Waking an archived worker that was also paused (Ethan, 2026-10-01: Wake on
+//! Waking an archived worker that was also paused (owner, 2026-10-01: Wake on
 //! an archived worker answered "409: worker is paused; resume it first").
 //! Archiving usually happens to a paused worker, so CC_PAUSED rides into the
 //! archive; Wake must clear both, through the same resume path as Resume.

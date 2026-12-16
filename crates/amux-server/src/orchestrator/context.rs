@@ -658,7 +658,7 @@ mod tests {
             "Fix the login redirect loop",
             amux_core::board::ItemType::Code,
             Actor::Human {
-                name: "ethan".into(),
+                name: "owner".into(),
             },
             "2026-08-01T00:00:00Z".parse().unwrap(),
         );

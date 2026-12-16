@@ -1,6 +1,6 @@
 # Submitting amux to the ChatGPT app directory
 
-What is built and what only Ethan can do. Tracking card: AMUX-5397.
+What is built and what only the owner can do. Tracking card: AMUX-5397.
 
 ## Built and working
 
@@ -24,7 +24,7 @@ cloud.amux.io has no host. Its GCP VM (`amux-dev`) is deleted for good and amux
 cloud is moving to Hetzner. The front door runs inside the cloud gateway, so the
 listing cannot go live until the gateway runs on the new host.
 
-## Ethan-only steps, in order
+## The owner-only steps, in order
 
 1. **Host for cloud.amux.io (money).** Bootstrap the Hetzner host with
    `cloud/setup-cloud.sh`, then point the repo variable `CLOUD_HOST` and the

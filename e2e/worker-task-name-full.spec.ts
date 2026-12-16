@@ -1,5 +1,5 @@
 // A worker's full task name is visible on its card and details page, and its
-// task-name changes are recorded and listed (Ethan, 2026-10-16: "make sure i
+// task-name changes are recorded and listed (owner, 2026-10-16: "make sure i
 // can see the full task name of a worker on the card and details page"; "make
 // sure we're storing the list of task changes per worker").
 import { test, expect } from './fixtures';
@@ -38,7 +38,7 @@ test('full task name on the card and details page, and its changes are recorded'
     await expect(label).toContainText(second);
     await expect(label, 'the task line is on screen, phones included').toBeVisible();
     expect(await label.evaluate(e => getComputedStyle(e).whiteSpace)).toBe('normal');
-    // The header's History button was removed (Ethan, 2026-10-17: "you can
+    // The header's History button was removed (owner, 2026-10-17: "you can
     // remove the history button ... since we have a tasks tab"); the recorded
     // changes are asserted through the API above.
     await expect(page.locator('#peek-task-history-btn')).toHaveCount(0);

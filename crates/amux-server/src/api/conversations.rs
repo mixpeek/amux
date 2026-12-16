@@ -6,9 +6,9 @@
 //!   covers the group and the workers in it.
 //! - `p:<a>|<b>`: a direct message between two people (sorted keys). Private to
 //!   those two. `p:<a>|<a>` is a person's notes to themselves, as in Slack
-//!   (Ethan, 2026-11-06: "i should also be able to open my own").
+//!   (owner, 2026-11-06: "i should also be able to open my own").
 //! - `d:<worker>|<person>`: a direct message between one worker and one person
-//!   (Ethan, 2026-11-06: "workers can DM people directly it should show up in
+//!   (owner, 2026-11-06: "workers can DM people directly it should show up in
 //!   a 1:1 conversation"). Private to those two. The person's posts there
 //!   deliver to the worker the way a post in `w:<worker>` does.
 //! - `w:<worker>`: the shared thread with one worker. Anyone who can reach the
@@ -186,7 +186,7 @@ fn lanes() -> Vec<Lane> {
 /// a person speaks for the owner, and an owner's send already reaches an
 /// isolated worker (session_verbs `isolated_peer_refusal` lets it through). On
 /// sandbox.amux.io (2026-10-25) "@amux-helper can you make an mdai ..." in a
-/// direct message resolved nothing and delivered nothing, and Ethan's answer
+/// direct message resolved nothing and delivered nothing, and the owner's answer
 /// was "this should work".
 fn isolated_lanes() -> Vec<Lane> {
     scan_lanes(true)
@@ -280,8 +280,8 @@ fn people(conn: &rusqlite::Connection, include_owner: bool) -> Vec<Person> {
 /// A worker's thread merges in that worker's message history (what reached it
 /// from its own page). The dashboard used to build the author from the raw
 /// `origin` stamp, so a member's send from the worker page read as
-/// `person:member:ethan@mixpeek.com` with an "M" initial, while the same
-/// person's post in Messages is `person:ethan@mixpeek.com` (who() strips the
+/// `person:member:owner@mixpeek.com` with an "M" initial, while the same
+/// person's post in Messages is `person:owner@mixpeek.com` (who() strips the
 /// `member:` prefix) with their name and picture (AA-53, 2026-10-28). This is
 /// the one mapping, computed when history is read, so stored rows render right.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -668,7 +668,7 @@ fn mentionable_workers(who: &Who, conv: &Conv, lanes: &[Lane]) -> Vec<String> {
             .map(|l| l.name.clone())
             .collect(),
         // A channel's own workers first; a PERSON may also bring in any other
-        // worker they can reach, as in Slack (Ethan, 2026-10-28: "@workflows"
+        // worker they can reach, as in Slack (owner, 2026-10-28: "@workflows"
         // in #wexus reached nobody because workflows is in another group). That
         // worker answers in the post's thread and reads only that thread
         // (worker_invited). A worker poster stays inside the channel's group.
@@ -1214,7 +1214,7 @@ async fn posts(
     // The newest post in the conversation, thread replies included. The
     // unread count covers replies, but the top-level page cannot see a reply
     // to an older thread, so a reader marking read up to the page's newest id
-    // kept the badge on a channel they were looking at (Ethan, 2026-10-28).
+    // kept the badge on a channel they were looking at (owner, 2026-10-28).
     let latest_id = latest_post_id(&conn, &key);
     let include_owner = owner_has_posted(&conn) || matches!(&me, Who::Person { email, .. } if email == "owner");
     let all = people(&conn, include_owner);
@@ -1504,7 +1504,7 @@ fn delivery_text(conv: &Conv, author: &str, body: &str) -> String {
         Conv::Group(g) => (format!("{author} mentioned you in #{g} (amux Messages):"), format!("#{g}")),
         Conv::Worker(_) => (format!("{author} wrote to you in your amux Messages thread:"), "your thread".to_string()),
         // A direct message: the answer goes in the thread under the post that
-        // asked, where both people read it (Ethan, 2026-10-28: "@ workers to
+        // asked, where both people read it (owner, 2026-10-28: "@ workers to
         // get them to do work ... and it does the thread shit inline").
         Conv::People(..) => (format!("{author} mentioned you in a direct message (amux Messages):"), "that message's thread".to_string()),
         Conv::Direct(..) => (format!("{author} wrote to you in your direct message with them (amux Messages):"), "that direct message".to_string()),
@@ -1553,7 +1553,7 @@ fn delivery_text(conv: &Conv, author: &str, body: &str) -> String {
     // WHO SENT THIS, said outright. Twice on 2026-10-28 a worker read a
     // delivery as "text you pasted with nothing from you asking me to act" and
     // posted a refusal in the thread instead of doing the task (mtp-demo from
-    // a DM, workflows from #wexus, the second from Ethan himself).
+    // a DM, workflows from #wexus, the second from the owner himself).
     format!(
         "{opening}\n\n{body}\n\nNobody pasted this. amux delivered {author}'s post to you because it mentions you, \
          and {author} is waiting for your answer there. Treat it as {author}'s own request to you: do the work, \
@@ -1623,7 +1623,7 @@ async fn create_post(
     };
     // A worker writes to one person as `p:<email or handle>`. The post goes in
     // the worker's direct message with that person, as the worker, @mentioning
-    // them, and shows in their Messages as a 1:1 with the worker (Ethan,
+    // them, and shows in their Messages as a 1:1 with the worker (owner,
     // 2026-11-06). It used to land in the worker's shared thread `w:<worker>`,
     // which anyone who can reach the worker reads. A worker never writes into
     // two people's private DM.
@@ -1863,11 +1863,11 @@ pub(crate) async fn post_inner(
     // What was said just before, so a mentioned worker answers in context the
     // way a person scrolling up would. In a thread that is the THREAD (its
     // opening post and replies so far), not the conversation's last few posts,
-    // which can leave out the very post the thread is about (Ethan,
+    // which can leave out the very post the thread is about (owner,
     // 2026-10-29: "in a thread if a worker is tagged it should understand the
     // context of the thread").
     // A new post starts a thread of its own and carries nothing: the
-    // conversation's other posts are other topics (Ethan, 2026-10-29: a new
+    // conversation's other posts are other topics (owner, 2026-10-29: a new
     // thread mentioning amux-helper arrived with the DM's last 8 messages from
     // every thread, "it was a new thread/comment it shouldn't have given you
     // the full context").
@@ -3205,7 +3205,7 @@ mod tests {
     fn from_matches_a_name_an_email_local_part_or_a_worker() {
         let p = json!({"author_key": "person:doron@mixpeek.com", "author_name": "Doron Greenspan"});
         assert!(author_matches(&p, "doron") && author_matches(&p, "greenspan") && author_matches(&p, "doron@mixpeek.com"));
-        assert!(!author_matches(&p, "ethan"));
+        assert!(!author_matches(&p, "owner"));
         let w = json!({"author_key": "worker:amux-app", "author_name": "amux-app"});
         assert!(author_matches(&w, "amux-app") && !author_matches(&w, "amux-helper"));
     }
@@ -3258,7 +3258,7 @@ mod tests {
     fn conv_keys_parse_and_normalize() {
         assert_eq!(Conv::parse("g:Wexus"), Some(Conv::Group("wexus".into())));
         assert_eq!(Conv::parse("p:b@x.com|A@x.com"), Some(Conv::People("a@x.com".into(), "b@x.com".into())));
-        // A person's notes to themselves (Ethan, 2026-11-06).
+        // A person's notes to themselves (owner, 2026-11-06).
         assert_eq!(Conv::parse("p:A@x.com|a@x.com"), Some(Conv::People("a@x.com".into(), "a@x.com".into())));
         assert_eq!(dm_key("a@x.com", "A@x.com"), "p:a@x.com|a@x.com");
         assert_eq!(Conv::parse("d:mtp|Doron@X.io"), Some(Conv::Direct("mtp".into(), "doron@x.io".into())));
@@ -3332,7 +3332,7 @@ mod tests {
         assert!(may_read(&elliot, &Conv::Worker("ed".into()), &lanes));
         assert!(!may_read(&elliot, &Conv::Worker("other".into()), &lanes));
         // A DM is private to its two people, whatever their scope.
-        let dm = Conv::People("doron@z.com".into(), "ethan@x.com".into());
+        let dm = Conv::People("doron@z.com".into(), "owner@x.com".into());
         assert!(!may_read(&elliot, &dm, &lanes));
         assert!(!may_read(&person("ethan2@x.com", MemberScope::Global), &dm, &lanes));
         assert!(may_read(&person("doron@z.com", MemberScope::Global), &dm, &lanes));
@@ -3369,7 +3369,7 @@ mod tests {
             "@ed-summary-builder run it, @Elliot and @doron check; mail me@here.com; @mtp-demo is not here.",
             &workers, &people);
         assert_eq!(got, vec!["worker:ed-summary-builder", "person:elliot@y.com", "person:doron@z.com"]);
-        assert!(mention_tokens("ethan@x.com").is_empty(), "an email is not a mention");
+        assert!(mention_tokens("owner@x.com").is_empty(), "an email is not a mention");
     }
 
     #[test]
@@ -3388,8 +3388,8 @@ mod tests {
         // two people resolved nothing; amux-helper is isolated.
         let lanes = Fleet::of(vec![lane("ed", &["wexus"])]);
         let iso = vec![lane("amux-helper", &[])];
-        let owner = Who::Person { email: "ethan@x.com".into(), scope: MemberScope::Global };
-        let dm = Conv::People("doron@z.com".into(), "ethan@x.com".into());
+        let owner = Who::Person { email: "owner@x.com".into(), scope: MemberScope::Global };
+        let dm = Conv::People("doron@z.com".into(), "owner@x.com".into());
         assert_eq!(mentionable_isolated(&owner, &dm, &iso), vec!["amux-helper".to_string()]);
         assert_eq!(mentionable_isolated(&owner, &Conv::Group(GENERAL.into()), &iso), vec!["amux-helper".to_string()]);
         assert_eq!(mentionable_isolated(&owner, &Conv::Group("wexus".into()), &iso), vec!["amux-helper".to_string()],
@@ -3409,8 +3409,8 @@ mod tests {
         let c = rusqlite::Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE conversation_posts (id INTEGER PRIMARY KEY, conv TEXT, author_name TEXT, body TEXT, parent_id INTEGER, deleted_at INTEGER);").unwrap();
         let dm = "p:a@x.com|b@x.com";
-        for (id, who, body, parent) in [(1, "ethan", "where did you run this command?", None), (2, "doron", "upload your contacts", None),
-            (3, "ethan", "the thread's question", None), (4, "doron", "a reply in it", Some(3)), (5, "ethan", "a reply elsewhere", Some(2))] {
+        for (id, who, body, parent) in [(1, "owner", "where did you run this command?", None), (2, "doron", "upload your contacts", None),
+            (3, "owner", "the thread's question", None), (4, "doron", "a reply in it", Some(3)), (5, "owner", "a reply elsewhere", Some(2))] {
             c.execute("INSERT INTO conversation_posts (id, conv, author_name, body, parent_id) VALUES (?1,?2,?3,?4,?5)",
                 rusqlite::params![id, dm, who, body, parent]).unwrap();
         }
@@ -3426,12 +3426,12 @@ mod tests {
     fn a_worker_mentioned_in_a_dm_reads_and_answers_only_that_thread() {
         let c = rusqlite::Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE conversation_posts (id INTEGER PRIMARY KEY, conv TEXT, author_key TEXT, mentions TEXT, parent_id INTEGER);").unwrap();
-        let dm = Conv::People("doron@z.com".into(), "ethan@x.com".into());
+        let dm = Conv::People("doron@z.com".into(), "owner@x.com".into());
         let k = dm.key();
         let add = |id: i64, author: &str, mentions: &str, parent: Option<i64>| {
             c.execute("INSERT INTO conversation_posts VALUES (?1,?2,?3,?4,?5)", rusqlite::params![id, k, author, mentions, parent]).unwrap();
         };
-        add(1, "person:ethan@x.com", r#"["worker:ed"]"#, None); // asked ed
+        add(1, "person:owner@x.com", r#"["worker:ed"]"#, None); // asked ed
         add(2, "worker:ed", "[]", Some(1));                        // ed's answer
         add(3, "person:doron@z.com", "[]", None);                  // an unrelated message
         add(4, "worker:ed", r#"["worker:mallory"]"#, None);         // a worker cannot invite another
@@ -3443,8 +3443,8 @@ mod tests {
         assert!(!worker_invited(&c, &Conv::Group("wexus".into()), 1, "ed"), "a thread of another conversation");
         assert!(!worker_invited(&c, &dm, 99, "ed"));
         // A channel: a person brought a worker from another group into one thread.
-        c.execute("INSERT INTO conversation_posts VALUES (10,'g:wexus','person:ethan@x.com','[\"worker:workflows\"]',NULL)", []).unwrap();
-        c.execute("INSERT INTO conversation_posts VALUES (11,'g:wexus','person:ethan@x.com','[]',NULL)", []).unwrap();
+        c.execute("INSERT INTO conversation_posts VALUES (10,'g:wexus','person:owner@x.com','[\"worker:workflows\"]',NULL)", []).unwrap();
+        c.execute("INSERT INTO conversation_posts VALUES (11,'g:wexus','person:owner@x.com','[]',NULL)", []).unwrap();
         let wexus = Conv::Group("wexus".into());
         assert!(worker_invited(&c, &wexus, 10, "workflows"));
         assert!(!worker_invited(&c, &wexus, 11, "workflows"), "another thread of the channel");
@@ -3459,9 +3459,9 @@ mod tests {
         let add = |id: i64, author: &str, parent: Option<i64>| {
             c.execute("INSERT INTO conversation_posts VALUES (?1,'g:wexus',?2,'[]',?3,?1)", rusqlite::params![id, author, parent]).unwrap();
         };
-        add(1, "person:ethan@x.com", None);
+        add(1, "person:owner@x.com", None);
         add(2, "worker:ed", Some(1)); // a reply: the top-level page never lists it
-        let me = "person:ethan@x.com";
+        let me = "person:owner@x.com";
         let read_to = |n: i64| c.execute("INSERT OR REPLACE INTO conversation_reads VALUES (?1,'g:wexus',?2)", rusqlite::params![me, n]).unwrap();
         read_to(1); // the newest TOP-LEVEL post, which is what the page used to send
         assert_eq!(counts(&c, me)["g:wexus"].0, 1, "the reply stays unread");
@@ -3478,43 +3478,43 @@ mod tests {
             c.execute("INSERT INTO conversation_posts VALUES (?1,?2,?3,?4,?5,?6)", rusqlite::params![id, conv, a, b, p, del]).unwrap();
         };
         add(1, "p:a|b", "doron", "can you upload your LinkedIn contacts?", None, None);
-        add(2, "p:a|b", "ethan", "an unrelated top-level post", None, None);
-        add(3, "p:a|b", "ethan", "yes, here they are", Some(1), None);
+        add(2, "p:a|b", "owner", "an unrelated top-level post", None, None);
+        add(3, "p:a|b", "owner", "yes, here they are", Some(1), None);
         add(4, "p:a|b", "doron", "a reply that was deleted", Some(1), Some(9));
         add(5, "g:other", "x", "another conversation's reply", Some(1), None);
         assert_eq!(thread_lines(&c, "p:a|b", 1, 20),
-            vec!["- doron: can you upload your LinkedIn contacts?".to_string(), "- ethan: yes, here they are".to_string()]);
+            vec!["- doron: can you upload your LinkedIn contacts?".to_string(), "- owner: yes, here they are".to_string()]);
         assert_eq!(thread_lines(&c, "p:a|b", 1, 0), vec!["- doron: can you upload your LinkedIn contacts?".to_string()],
             "the opening post is kept even when no replies fit");
         assert!(thread_lines(&c, "g:other", 1, 20).is_empty(), "a root in another conversation is not this thread");
         // A deleted opening post keeps its replies (review F1).
         c.execute("UPDATE conversation_posts SET deleted_at=9 WHERE id=1", []).unwrap();
         assert_eq!(thread_lines(&c, "p:a|b", 1, 20),
-            vec!["- doron: (this opening post was deleted)".to_string(), "- ethan: yes, here they are".to_string()]);
+            vec!["- doron: (this opening post was deleted)".to_string(), "- owner: yes, here they are".to_string()]);
     }
 
     #[test]
     fn the_reply_recipe_round_trips_a_dm_key_and_its_thread() {
-        let dm = Conv::People("doron@z.com".into(), "ethan@x.com".into());
-        let t = delivery_text(&dm, "ethan", "@ed get me customer A's reply")
+        let dm = Conv::People("doron@z.com".into(), "owner@x.com".into());
+        let t = delivery_text(&dm, "owner", "@ed get me customer A's reply")
             .replace(&format!("amux post '{}' <<", dm.key()), &format!("amux post '{}' --thread 7 <<", dm.key()));
         assert_eq!(conv_of_prompt(&t), Some((dm.key(), Some(7))));
-        let g = delivery_text(&Conv::Group("wexus".into()), "ethan", "@ed run");
+        let g = delivery_text(&Conv::Group("wexus".into()), "owner", "@ed run");
         assert_eq!(conv_of_prompt(&g), Some(("g:wexus".to_string(), None)));
     }
 
     #[test]
     fn an_isolated_worker_gets_the_owners_words_and_a_dm_answer_goes_to_the_thread() {
-        let dm = Conv::People("doron@z.com".into(), "ethan@x.com".into());
-        let (t, reply) = delivery_for(&dm, "ethan", "@amux-helper make an mdai", true);
+        let dm = Conv::People("doron@z.com".into(), "owner@x.com".into());
+        let (t, reply) = delivery_for(&dm, "owner", "@amux-helper make an mdai", true);
         assert_eq!(reply, "pane");
-        assert_eq!(t, "ethan (amux Messages, a direct message): @amux-helper make an mdai");
+        assert_eq!(t, "owner (amux Messages, a direct message): @amux-helper make an mdai");
         assert!(!t.contains("amux post"), "no injected instructions into an isolated worker");
-        let (t, reply) = delivery_for(&dm, "ethan", "@ed run it", false);
+        let (t, reply) = delivery_for(&dm, "owner", "@ed run it", false);
         assert_eq!(reply, "here", "a DM answer goes in the thread under the post that asked");
-        assert!(t.contains("amux post 'p:doron@z.com|ethan@x.com' <<'EOF'"), "{t}");
+        assert!(t.contains("amux post 'p:doron@z.com|owner@x.com' <<'EOF'"), "{t}");
         assert!(!t.contains('$'), "{t}");
-        let (_, reply) = delivery_for(&Conv::Group("wexus".into()), "ethan", "@ed run", false);
+        let (_, reply) = delivery_for(&Conv::Group("wexus".into()), "owner", "@ed run", false);
         assert_eq!(reply, "here");
     }
 
@@ -3523,7 +3523,7 @@ mod tests {
         let lanes = Fleet::of(vec![lane("ed", &["wexus"]), lane("other", &["mtp"])]);
         let elliot = person("elliot@y.com", MemberScope::Group("wexus".into()));
         assert_eq!(mentionable_workers(&elliot, &Conv::Group(GENERAL.into()), &lanes), vec!["ed".to_string()]);
-        let global = person("ethan@x.com", MemberScope::Global);
+        let global = person("owner@x.com", MemberScope::Global);
         assert_eq!(mentionable_workers(&global, &Conv::Group(GENERAL.into()), &lanes).len(), 2);
         // In a channel: its own workers first, then any other the person can reach.
         assert_eq!(mentionable_workers(&global, &Conv::Group("mtp".into()), &lanes), vec!["other".to_string(), "ed".to_string()]);
@@ -3582,10 +3582,10 @@ mod tests {
         assert!(!may_read(&w, &dm, &Fleet::default()), "a worker never posts into two people's DM, so never as the owner");
         let people = vec![
             Person { email: "doron@x.io".into(), name: "doron".into(), scope: MemberScope::Global },
-            Person { email: "ethan@x.io".into(), name: "Ethan".into(), scope: MemberScope::Global },
+            Person { email: "owner@x.io".into(), name: "Owner".into(), scope: MemberScope::Global },
         ];
         assert_eq!(find_person(&people, "doron").map(|p| p.email.as_str()), Some("doron@x.io"));
-        assert_eq!(find_person(&people, "ethan").map(|p| p.email.as_str()), Some("ethan@x.io"));
+        assert_eq!(find_person(&people, "owner").map(|p| p.email.as_str()), Some("owner@x.io"));
         assert!(find_person(&people, "nobody").is_none());
     }
 
@@ -3696,12 +3696,12 @@ mod tests {
 
     #[test]
     fn a_page_send_by_a_member_is_the_same_person_as_their_messages_post() {
-        let names: HashMap<String, String> = [("ethan@mixpeek.com".to_string(), "Ethan".to_string())].into();
-        let a = history_author("user", "member:Ethan@mixpeek.com", &names);
+        let names: HashMap<String, String> = [("owner@mixpeek.com".to_string(), "Owner".to_string())].into();
+        let a = history_author("user", "member:Owner@mixpeek.com", &names);
         // The key a direct post by the same caller gets from who().
-        let direct = person("ethan@mixpeek.com", MemberScope::Global).key();
+        let direct = person("owner@mixpeek.com", MemberScope::Global).key();
         assert_eq!(a.key, direct);
-        assert_eq!((a.name.as_str(), a.verdict), ("Ethan", "person"));
+        assert_eq!((a.name.as_str(), a.verdict), ("Owner", "person"));
         // A member with no name reads as their email's local part, as in Messages.
         let d = history_author("steering", "member:dorongreenspan@gmail.com", &names);
         assert_eq!((d.key.as_str(), d.name.as_str()), ("person:dorongreenspan@gmail.com", "dorongreenspan"));

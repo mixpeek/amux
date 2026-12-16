@@ -1,4 +1,4 @@
-// UI font picker (Ethan, 2026-10-14: "allow me to swap between: Geist, inter and
+// UI font picker (owner, 2026-10-14: "allow me to swap between: Geist, inter and
 // IBM plex sans"). IBM Plex Sans became amux's default face with the brand
 // (amux.io/brand, 2026-12-12), so the picker's first option is Plex and System
 // joined Geist and Inter as choices. Settings > Device > Appearance > Font. The

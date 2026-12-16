@@ -10,7 +10,7 @@ import { test, expect } from './fixtures';
 const TOKENS = {
   measured: true, n_considered: 3, refreshed: false,
   tokens: [
-    { platform: 'x', account: 'ethan', key: 'X_ACCESS_TOKEN_ETHAN', expires_at: null, days_left: 0.1, refreshable: true, result: 'not_checked' },
+    { platform: 'x', account: 'owner', key: 'X_ACCESS_TOKEN_OWNER', expires_at: null, days_left: 0.1, refreshable: true, result: 'not_checked' },
     { platform: 'x', account: 'mixpeek', key: 'X_ACCESS_TOKEN_MIXPEEK', expires_at: null, days_left: 0.1, refreshable: true, result: 'not_checked' },
     { platform: 'linkedin', account: 'mixpeek', key: 'LINKEDIN_ACCESS_TOKEN_MIXPEEK', expires_at: null, days_left: 3, refreshable: false, result: 'not_checked' },
   ],
@@ -34,7 +34,7 @@ test('social cards list every account with its state, and Connect starts that ac
   await expect(ig).toContainText('mixpeek', { timeout: 15_000 });
   await expect(ig).toContainText('Not connected');
   const x = page.locator('.cx-card').filter({ has: page.getByText('X', { exact: true }) }).first();
-  await expect(x).toContainText('ethan');
+  await expect(x).toContainText('owner');
   await expect(x).toContainText('Active');
   // A LinkedIn token with no refresh token and 3 days left needs the owner.
   const li = page.locator('.cx-card').filter({ hasText: 'LinkedIn' }).first();

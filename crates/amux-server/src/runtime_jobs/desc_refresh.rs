@@ -1,5 +1,5 @@
 //! Keep worker descriptions current with how each worker is actually used
-//! (Ethan, 2026-11-11: "worker descriptions should keep up with how a worker is
+//! (owner, 2026-11-11: "worker descriptions should keep up with how a worker is
 //! actually used"). Peers route work by `CC_DESC` through the fleet roster, and
 //! it only changed on a hand edit, so a lane whose job had moved kept
 //! advertising the old one and work went to the wrong worker.

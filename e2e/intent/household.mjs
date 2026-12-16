@@ -1,5 +1,5 @@
 // A seeded household for the intent-first acceptance set
-// (docs/design/intent-first.md). Ethan's real inbox has no kids, camp or
+// (docs/design/intent-first.md). The owner's real inbox has no kids, camp or
 // school mail, so the nine use cases run on this family instead: Dana, three
 // kids (Rafi, Ezra, Noa), a camp waitlist, a school application, conferences,
 // a car rental split with Tova, and open enrollment. Dates are relative to

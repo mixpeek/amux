@@ -882,7 +882,7 @@ pub(crate) mod tests {
     // -- Claude Code 2.1.226 (REAL captures) --------------------------------
 
     // REAL: `claude --print "say hi" --output-format stream-json --verbose`
-    pub(crate) const CLAUDE_INIT: &str = r#"{"type":"system","subtype":"init","cwd":"/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fixtures","session_id":"b7e8023e-530b-47ac-8515-a4e181bb7d58","tools":["Task","Bash","Edit","Read","Write"],"mcp_servers":[],"model":"claude-fable-5","permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.226","output_style":"default","uuid":"a00ba2ea-82a7-4bd8-a03e-76f94b5c259a","fast_mode_state":"off","fast_mode_disabled_reason":"sdk_opt_in_required"}"#;
+    pub(crate) const CLAUDE_INIT: &str = r#"{"type":"system","subtype":"init","cwd":"/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fixtures","session_id":"b7e8023e-530b-47ac-8515-a4e181bb7d58","tools":["Task","Bash","Edit","Read","Write"],"mcp_servers":[],"model":"claude-fable-5","permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.226","output_style":"default","uuid":"a00ba2ea-82a7-4bd8-a03e-76f94b5c259a","fast_mode_state":"off","fast_mode_disabled_reason":"sdk_opt_in_required"}"#;
     // ^ REAL line with the tools/slash_commands/plugins arrays shortened for
     //   readability — the translator reads only type/subtype.
 
@@ -1267,19 +1267,19 @@ pub(crate) mod tests {
     // fields exercised below.
 
     // REAL shape, shortened: only `cwd` is read from session_meta.
-    const RO_META: &str = r#"{"timestamp":"2026-05-02T21:41:12.719Z","type":"session_meta","payload":{"id":"019deaa2-8e13-7843-9f9c-dbb54b8cd961","cwd":"/Users/ethan/Dev/mixpeek/server/mvs","cli_version":"0.58.0","model_provider":"openai"}}"#;
+    const RO_META: &str = r#"{"timestamp":"2026-05-02T21:41:12.719Z","type":"session_meta","payload":{"id":"019deaa2-8e13-7843-9f9c-dbb54b8cd961","cwd":"/Users/owner/Dev/mixpeek/server/mvs","cli_version":"0.58.0","model_provider":"openai"}}"#;
     // REAL, verbatim: real user prompt with a leading "[05:41 PM]" time tag.
     const RO_USER: &str = r#"{"timestamp":"2026-05-02T21:41:12.719Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"[05:41 PM] take a look at the progress of mvs, where we're at and whats remaining for pre-production, then come up with a plan to get us there"}]}}"#;
     // SYNTHETIC (shape is REAL): the opening environment_context user message,
     // pure harness chrome, must render to nothing.
-    const RO_ENV: &str = r#"{"timestamp":"2026-05-02T21:41:12.700Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/Users/ethan/Dev/mixpeek/server/mvs</cwd>\n  <shell>bash</shell>\n</environment_context>"}]}}"#;
+    const RO_ENV: &str = r#"{"timestamp":"2026-05-02T21:41:12.700Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/Users/owner/Dev/mixpeek/server/mvs</cwd>\n  <shell>bash</shell>\n</environment_context>"}]}}"#;
     // REAL, verbatim: reasoning WITH plaintext summary (older build).
     const RO_REASONING: &str = r#"{"timestamp":"2025-11-02T19:15:22.395Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"**Checking RESOURCES.md file**"}],"content":null,"encrypted_content":"gAAAAABpB63I"}}"#;
     // REAL, verbatim: reasoning with NO plaintext (newer, encrypted build):
     // must produce no event, not an empty one.
     const RO_REASONING_ENC: &str = r#"{"timestamp":"2026-05-02T21:41:18.194Z","type":"response_item","payload":{"type":"reasoning","summary":[],"content":null,"encrypted_content":"gAAAAABp9m9-bKAY"}}"#;
     // REAL, verbatim: an exec tool call...
-    const RO_EXEC: &str = r#"{"timestamp":"2026-05-02T21:41:21.666Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"git status --short --branch\",\"workdir\":\"/Users/ethan/Dev/mixpeek/server/mvs\",\"yield_time_ms\":1000,\"max_output_tokens\":4000}","call_id":"call_oOWSsoiERNccts8M61EX61l6"}}"#;
+    const RO_EXEC: &str = r#"{"timestamp":"2026-05-02T21:41:21.666Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"git status --short --branch\",\"workdir\":\"/Users/owner/Dev/mixpeek/server/mvs\",\"yield_time_ms\":1000,\"max_output_tokens\":4000}","call_id":"call_oOWSsoiERNccts8M61EX61l6"}}"#;
     // REAL shape, shortened: ...and its output, carrying Codex's metadata
     // preamble that clean_tool_output must strip.
     const RO_EXEC_OUT: &str = r#"{"timestamp":"2026-05-02T21:41:22.036Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_oOWSsoiERNccts8M61EX61l6","output":"Chunk ID: c15eb7\nWall time: 0.2054 seconds\nProcess exited with code 0\nOriginal token count: 2358\nOutput:\n## main...origin/main\n D scenes.json"}}"#;

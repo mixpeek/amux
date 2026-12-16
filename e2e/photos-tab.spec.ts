@@ -1,4 +1,4 @@
-// The Photos tab (Ethan, 2026-11-08: "Create a new amux tab called Photos").
+// The Photos tab (owner, 2026-11-08: "Create a new amux tab called Photos").
 // Welcome and BYO Mixpeek connection, the sample library's grid at 10,000
 // items, search with suggestions and filters, Explore collections, the viewer
 // with its Info panel, and returning to the exact place. Every project, the

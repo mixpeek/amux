@@ -65,7 +65,7 @@ use crate::provider::claude::{probe_usage_raw, UsageProbe};
 
 /// The share of the plan window reserved for the human, as a percent.
 ///
-/// Ethan's call, 2026-08-25: **30**. Background work pauses once the session
+/// The owner's call, 2026-08-25: **30**. Background work pauses once the session
 /// window is 70% used, so roughly a third of every window is still there when he
 /// sits down.
 ///
@@ -1797,13 +1797,13 @@ mod tests {
     /// AMUX-3545: the reserve decision, and the property that matters most is
     /// that it FAILS OPEN.
     ///
-    /// Ethan's call, 2026-08-25: 30%, so background pauses at 70% window use.
+    /// The owner's call, 2026-08-25: 30%, so background pauses at 70% window use.
     /// The measurement behind the question, from the 5h window that day: 2,270
     /// turns, 82.1% background — 1,059 peer-message, 552 schedule, 50 pickup,
     /// against 505 of his own.
     #[test]
     fn the_reserve_pauses_at_the_threshold_and_fails_open_on_an_unknown() {
-        // Ethan's 30: pause at 70 and above, run below it.
+        // The owner's 30: pause at 70 and above, run below it.
         assert!(!super::background_should_pause(Some(69), 30));
         assert!(
             super::background_should_pause(Some(70), 30),
@@ -3081,7 +3081,7 @@ mod usage_report_tests {
 
     fn typed_prompt(conn: &rusqlite::Connection, session: &str, ts_secs: i64, kind: &str) {
         conn.execute(
-            "INSERT INTO cmd_history (text, type, session, ts, origin) VALUES ('do the thing', ?1, ?2, ?3, 'ethan')",
+            "INSERT INTO cmd_history (text, type, session, ts, origin) VALUES ('do the thing', ?1, ?2, ?3, 'owner')",
             rusqlite::params![kind, session, ts_secs * 1000],
         )
         .unwrap();

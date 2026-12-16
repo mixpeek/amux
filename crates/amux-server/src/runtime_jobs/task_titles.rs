@@ -1,4 +1,4 @@
-//! Keep every running worker's card title current (Ethan, 2026-10-15: "we
+//! Keep every running worker's card title current (owner, 2026-10-15: "we
 //! still don't have the LLM's native task naming on the card, it still shows
 //! the last message ... make sure it's always up to date and test against each
 //! active worker").

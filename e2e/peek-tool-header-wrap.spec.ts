@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// Ethan, 2026-09-27, with a screenshot of a Bash call in peek: "fix the
+// The owner, 2026-09-27, with a screenshot of a Bash call in peek: "fix the
 // formatting of how u show peek shit". The tool name read "B / a / s / h", one
 // letter per line, and the linked log path sat in its own narrow column in the
 // middle of the command.
@@ -20,7 +20,7 @@ import { test, expect } from '@playwright/test';
 // The path is long on purpose: a flex row only starves the tool name when an
 // unbreakable neighbor wants the width. The first draft used a 40-character
 // path and passed against the flex header it exists to catch.
-const LONG = '/private/tmp/claude-501/-Users-ethan-Dev-mixpeek-studio/6d5ab9f5-f0f3-443e-9301-a9c3e6077bcb/scratchpad/signups_c4c.out';
+const LONG = '/private/tmp/claude-501/-Users-owner-Dev-mixpeek-studio/6d5ab9f5-f0f3-443e-9301-a9c3e6077bcb/scratchpad/signups_c4c.out';
 const RAW = '\x1b[32m⏺\x1b[39m \x1b[1mBash\x1b[22m(F=' + LONG + '; git fetch -q origin main; '
   + 'tail -2 ' + LONG + ' | cut -c1-170; '
   + 'launchctl print gui/501/com.amux.server-rs-builder | grep -E "state =|runs =" | head -2)\n'

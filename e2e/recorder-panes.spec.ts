@@ -34,10 +34,10 @@ function seed(dir: string, id: string) {
     transcript: { status: 'done', engine: 'whisper.cpp', live: true, md: `${base}.md`, segments_file: `${base}.transcript.json`, words: 30, excerpt: 'Thanks everyone' },
     notes: { status: 'done', md: `${base}.notes.md`, title: 'AMUX Product Sync', summary: 'The team reviewed the recorder and planned worker integration.',
       key_points: ['macOS recording is stable', 'Workers can be tagged'], decisions: ['Ship the hotkey'],
-      action_items: [{ text: 'Finish worker tagging UI', owner: 'Sarah', done: false }, { text: 'Prepare beta plan', owner: 'Ethan', done: false }] },
+      action_items: [{ text: 'Finish worker tagging UI', owner: 'Sarah', done: false }, { text: 'Prepare beta plan', owner: 'Owner', done: false }] },
     about: { title: 'AMUX Product Sync', workers: ['rec-panes-w'], groups: [], why: 'It is about the recorder.' },
     meeting: { source: 'google', title: 'AMUX Product Sync', start: '2026-10-28T10:00:00-04:00', end: '2026-10-28T11:00:00-04:00',
-      attendees: ['ethan@example.com', 'sarah@example.com', 'james@example.com', 'maria@example.com', 'dan@example.com', 'lee@example.com'],
+      attendees: ['owner@example.com', 'sarah@example.com', 'james@example.com', 'maria@example.com', 'dan@example.com', 'lee@example.com'],
       meeting_url: 'https://zoom.us/j/1' },
     user_notes: '[04:12] worker integration matters',
   };

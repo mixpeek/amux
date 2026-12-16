@@ -2,7 +2,7 @@
 // saved profile, so the next worker reaches the site on the first rung of the
 // access ladder (amux browser) instead of borrowing the real Chrome again.
 //
-// Ethan, 2026-09-28: "if im giving credentials, or overriding with context to
+// The owner, 2026-09-28: "if im giving credentials, or overriding with context to
 // CDP ... it should save the profile and or append to existing amux profiles
 // so we have a more native approach next time."
 //
@@ -61,7 +61,7 @@ export const isSessionBound = (site) => {
 // token revokes the whole session (Supabase "refresh token reuse detection",
 // Auth0 rotation, MSAL, Okta). Two browsers holding one copy race to refresh:
 // the loser's reuse signs out BOTH. Measured 2026-10-20: tubescience-parity
-// copied Ethan's flawless-footage.ts.app sign-in (Supabase sb-*-auth-token) from
+// copied the owner's flawless-footage.ts.app sign-in (Supabase sb-*-auth-token) from
 // his Chrome into the amux profile 'ethan-tubescience'; hours later his Chrome
 // read signed out and the copy landed on /auth, so he was asked to sign in again.
 // The durable shape is one session per browser: sign in once inside the amux
@@ -315,7 +315,7 @@ export async function syncSite(CDPClass, cdp, sessionId, { profile: explicit = '
   const reg = api('POST', '/api/browser/save-profile', {
     name: profile,
     host: cap.site,
-    label: had?.label ? '' : `Logins for ${cap.site}, saved from Ethan's Chrome over CDP on ${new Date().toISOString().slice(0, 10)}.`,
+    label: had?.label ? '' : `Logins for ${cap.site}, saved from the owner's Chrome over CDP on ${new Date().toISOString().slice(0, 10)}.`,
   });
   const out = {
     profile, site: cap.site, appended_to_existing: !!had, reason, ...res,

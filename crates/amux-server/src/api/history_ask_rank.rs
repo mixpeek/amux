@@ -2,7 +2,7 @@
 //!
 //! Ask used to send the newest messages that fit, about 300 of the ~11,700 in
 //! a 14-day window, so it answered about the last day and a half whatever the
-//! question was. Ethan asked "did we have a message around using the hiking
+//! question was. The owner asked "did we have a message around using the hiking
 //! video to validate e2e using mixpeek local image to iterate on a ns
 //! manifest?" and got "I don't see a message": MSG-103447 (backend, 11-02,
 //! "iterating entirely using the mixpeek image ... ns manifest") was in the

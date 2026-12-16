@@ -1,4 +1,4 @@
-// Ethan, 2026-10-03: "be more conservative with real estate, accordion in the
+// The owner, 2026-10-03: "be more conservative with real estate, accordion in the
 // settings at the bottom; also remove the settings from device settings, it
 // should be here". The recorder controls and export sit in a collapsed
 // Settings section at the bottom of Map > Location history; its summary keeps

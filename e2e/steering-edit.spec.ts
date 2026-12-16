@@ -1,4 +1,4 @@
-// Edit a queued message before it goes out (Ethan, 2026-10-25: "make it so i
+// Edit a queued message before it goes out (owner, 2026-10-25: "make it so i
 // can edit steering/queued messages"). A real server and a real queued row on
 // a stopped fixture worker (so nothing is delivered): the Steering tab's edit
 // dialog saves, the row and the server's queue both carry the new text, and it

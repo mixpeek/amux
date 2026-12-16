@@ -30,7 +30,7 @@ single-origin result is the tell that coverage regressed.
 exist because the old shape of these steps — pull 2000 raw rows, group them,
 compute percentiles, then grep mod.rs and read handlers to explain a 404/405 —
 was a model burning tokens on pure computation (a real 405 diagnosis cost a
-grep-the-router session; Ethan: "we need deterministic tools in the api").
+grep-the-router session; the owner: "we need deterministic tools in the api").
 Ethos rule 2: spend the model on JUDGING the numbers, never on producing them.
 The raw `/api/logs` queries in steps 3-5 and below remain the deep-dive
 fallback when a finding needs row-level inspection.

@@ -1,6 +1,6 @@
 # Map pins: storage, status, visits, places, lists
 
-2026-10-20. Ethan asked for eight improvements to managing pins and locations in
+2026-10-20. The owner asked for eight improvements to managing pins and locations in
 the Map tab ("do em all and verify e2e"). This is how they are built.
 
 ## Storage

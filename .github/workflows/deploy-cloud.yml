@@ -17,7 +17,7 @@ name: Deploy to cloud.amux.io
 # push's (ethos rule 8).
 
 # AUTO-DEPLOY ON GREEN CI — but ONLY the half that cannot take a customer down.
-# Ethan's call, 2026-08-12 ("cloud automatically gets every update as it passes
+# The owner's call, 2026-08-12 ("cloud automatically gets every update as it passes
 # CI"), reversing the manual-only stance below for the SAFE path and keeping it
 # for the dangerous one. Both halves of that reversal matter, so both are here.
 #

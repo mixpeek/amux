@@ -230,7 +230,7 @@ try:
     check("a second click ends it with the words", hit >= 1 and len(words(st.get("text", ""))) >= len(want) - 2 and not st.get("running"), st)
     # What a correction in another app teaches (the rules app.js uses too).
     for d, b, a, want in (("ping mix peak about pricing", "ping mix peak about pricing", "ping Mixpeek about pricing", "mix peak->Mixpeek"),
-                          ("call ethan", "Hi, call ethan.", "Hi, call Ethan.", "ethan->Ethan"),
+                          ("call ethan", "Hi, call ethan.", "Hi, call the owner.", "ethan->the owner"),
                           ("meet with hours team", "meet with hours team", "meet with ours team", "untaught:hours->ours"),
                           ("send it now", "send it now", "send now", "none"),
                           ("ping mixpeek", "ping mixpeek", "ping Mixpeek's", "untaught:mixpeek->Mixpeek's"),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""View > Zoom In applies to every window with Zoom All Windows on (Ethan,
+"""View > Zoom In applies to every window with Zoom All Windows on (owner,
 2026-10-28: "apply a zoom in/zoom out to all windows").
 
     desktop/test/zoom-all-e2e.py [path/to/Amux.app]
@@ -101,7 +101,7 @@ try:
     z = levels()
     check("the option reads off", z["all"] is False, str(z))
     check("only one window changed", sorted(z["levels"]) == [95, 100], str(z))
-    # Reset reaches every window even with the option off (Ethan, 2026-11-28).
+    # Reset reaches every window even with the option off (owner, 2026-11-28).
     send("zoom?op=reset")
     z = until(lambda z: z["levels"] == [100, 100])
     check("Actual Size with the option off puts both windows at 100%", z["levels"] == [100, 100], str(z))

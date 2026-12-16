@@ -1,4 +1,4 @@
-//! Sends held outbound email at the time its approver scheduled (Ethan,
+//! Sends held outbound email at the time its approver scheduled (owner,
 //! 2026-11-08: "when i approve outbound email there should be another button
 //! to schedule for a date/time").
 //!

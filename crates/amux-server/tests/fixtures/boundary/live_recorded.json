@@ -1,11 +1,11 @@
 {
- "root": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+ "root": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
  "cases": {
   "fs_list_ok": {
-   "url": "/api/fs/list?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+   "url": "/api/fs/list?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
    "status": 200,
    "body": {
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
     "count": 6,
     "entries": [
      {
@@ -46,19 +46,19 @@
    }
   },
   "fs_list_file": {
-   "url": "/api/fs/list?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
+   "url": "/api/fs/list?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
    "status": 400,
    "body": {
     "error": "not a directory — use /api/fs/read",
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt"
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt"
    }
   },
   "fs_list_missing": {
-   "url": "/api/fs/list?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope",
+   "url": "/api/fs/list?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope",
    "status": 404,
    "body": {
     "error": "not found",
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope"
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope"
    }
   },
   "fs_list_nopath": {
@@ -69,10 +69,10 @@
    }
   },
   "fs_read_utf8": {
-   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
+   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
    "status": 200,
    "body": {
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
     "size": 41,
     "returned": 41,
     "truncated": false,
@@ -82,10 +82,10 @@
    }
   },
   "fs_read_binary": {
-   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/bin.dat",
+   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/bin.dat",
    "status": 200,
    "body": {
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/bin.dat",
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/bin.dat",
     "size": 18,
     "returned": 18,
     "truncated": false,
@@ -95,10 +95,10 @@
    }
   },
   "fs_read_trunc": {
-   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/utf8.txt&max_bytes=4",
+   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/utf8.txt&max_bytes=4",
    "status": 200,
    "body": {
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/utf8.txt",
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/utf8.txt",
     "size": 6,
     "returned": 4,
     "truncated": true,
@@ -108,23 +108,23 @@
    }
   },
   "fs_read_dir": {
-   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
    "status": 400,
    "body": {
     "error": "is a directory — use /api/fs/list",
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree"
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree"
    }
   },
   "fs_read_missing": {
-   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope.txt",
+   "url": "/api/fs/read?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope.txt",
    "status": 404,
    "body": {
     "error": "not found",
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope.txt"
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope.txt"
    }
   },
   "fs_read_denied": {
-   "url": "/api/fs/read?path=/Users/ethan/.ssh/config",
+   "url": "/api/fs/read?path=/Users/owner/.ssh/config",
    "status": 403,
    "body": {
     "error": "access denied"
@@ -138,16 +138,16 @@
    }
   },
   "fs_search_literal": {
-   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=needle",
+   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=needle",
    "status": 200,
    "body": {
     "query": "needle",
-    "root": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+    "root": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
     "engine": "ripgrep",
     "results": [
      {
       "path": "sub/nested.md",
-      "abs": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/nested.md",
+      "abs": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/nested.md",
       "line": 1,
       "text": "needle in sub",
       "spans": [
@@ -159,7 +159,7 @@
      },
      {
       "path": "a.txt",
-      "abs": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
+      "abs": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
       "line": 2,
       "text": "second line with needle here",
       "spans": [
@@ -181,16 +181,16 @@
    }
   },
   "fs_search_limit": {
-   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=needle&limit=1",
+   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=needle&limit=1",
    "status": 200,
    "body": {
     "query": "needle",
-    "root": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+    "root": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
     "engine": "ripgrep",
     "results": [
      {
       "path": "a.txt",
-      "abs": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
+      "abs": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
       "line": 2,
       "text": "second line with needle here",
       "spans": [
@@ -212,16 +212,16 @@
    }
   },
   "fs_search_hidden": {
-   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=needle&ignored=1",
+   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=needle&ignored=1",
    "status": 200,
    "body": {
     "query": "needle",
-    "root": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+    "root": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
     "engine": "ripgrep",
     "results": [
      {
       "path": ".hidden.txt",
-      "abs": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/.hidden.txt",
+      "abs": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/.hidden.txt",
       "line": 1,
       "text": "ignored needle",
       "spans": [
@@ -233,7 +233,7 @@
      },
      {
       "path": "sub/nested.md",
-      "abs": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/nested.md",
+      "abs": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/nested.md",
       "line": 1,
       "text": "needle in sub",
       "spans": [
@@ -245,7 +245,7 @@
      },
      {
       "path": "a.txt",
-      "abs": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
+      "abs": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
       "line": 2,
       "text": "second line with needle here",
       "spans": [
@@ -267,16 +267,16 @@
    }
   },
   "fs_search_glob": {
-   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=needle&glob=*.md",
+   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=needle&glob=*.md",
    "status": 200,
    "body": {
     "query": "needle",
-    "root": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+    "root": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
     "engine": "ripgrep",
     "results": [
      {
       "path": "sub/nested.md",
-      "abs": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/nested.md",
+      "abs": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/nested.md",
       "line": 1,
       "text": "needle in sub",
       "spans": [
@@ -298,16 +298,16 @@
    }
   },
   "fs_search_regex": {
-   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=ne.dle&literal=0",
+   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=ne.dle&literal=0",
    "status": 200,
    "body": {
     "query": "ne.dle",
-    "root": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+    "root": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
     "engine": "ripgrep",
     "results": [
      {
       "path": "a.txt",
-      "abs": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
+      "abs": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/a.txt",
       "line": 2,
       "text": "second line with needle here",
       "spans": [
@@ -319,7 +319,7 @@
      },
      {
       "path": "sub/nested.md",
-      "abs": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/nested.md",
+      "abs": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/nested.md",
       "line": 1,
       "text": "needle in sub",
       "spans": [
@@ -341,11 +341,11 @@
    }
   },
   "fs_search_case": {
-   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=NEEDLE&case=sensitive",
+   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree&q=NEEDLE&case=sensitive",
    "status": 200,
    "body": {
     "query": "NEEDLE",
-    "root": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+    "root": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
     "engine": "ripgrep",
     "results": [],
     "files": 0,
@@ -360,7 +360,7 @@
    }
   },
   "fs_search_noq": {
-   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
    "status": 400,
    "body": {
     "query": "",
@@ -377,7 +377,7 @@
    }
   },
   "fs_search_badroot": {
-   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope&q=x",
+   "url": "/api/fs/search?path=/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/nope&q=x",
    "status": 200,
    "body": {
     "query": "x",
@@ -699,11 +699,11 @@
    }
   },
   "ls_ok": {
-   "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-ethan-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree",
+   "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-owner-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree",
    "status": 200,
    "body": {
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
-    "parent": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad",
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+    "parent": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad",
     "entries": [
      {
       "name": "sub",
@@ -733,11 +733,11 @@
    }
   },
   "ls_hidden": {
-   "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-ethan-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree&hidden=1",
+   "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-owner-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree&hidden=1",
    "status": 200,
    "body": {
-    "path": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
-    "parent": "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad",
+    "path": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree",
+    "parent": "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad",
     "entries": [
      {
       "name": "sub",
@@ -773,14 +773,14 @@
    }
   },
   "ls_file": {
-   "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-ethan-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2Fa.txt",
+   "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-owner-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2Fa.txt",
    "status": 400,
    "body": {
     "error": "not a directory"
    }
   },
   "ls_missing": {
-   "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-ethan-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2Fnope",
+   "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-owner-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2Fnope",
    "status": 400,
    "body": {
     "error": "not a directory"
@@ -801,17 +801,17 @@
    }
   },
   "autocomplete_dir": {
-   "url": "/api/autocomplete/dir?q=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-ethan-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2Fs",
+   "url": "/api/autocomplete/dir?q=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-owner-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2Fs",
    "status": 200,
    "body": [
-    "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/"
+    "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/"
    ]
   },
   "autocomplete_slash": {
-   "url": "/api/autocomplete/dir?q=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-ethan-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2F",
+   "url": "/api/autocomplete/dir?q=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-owner-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2F",
    "status": 200,
    "body": [
-    "/private/tmp/claude-501/-Users-ethan-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/"
+    "/private/tmp/claude-501/-Users-owner-Dev-amux/c70e7c50-636b-4d3c-94b2-bc27d073f6e6/scratchpad/fstree/sub/"
    ]
   },
   "autocomplete_empty": {

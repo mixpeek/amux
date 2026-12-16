@@ -1,4 +1,4 @@
-// The worker view is compact on desktop (Ethan, 2026-10-23: "too large a % of
+// The worker view is compact on desktop (owner, 2026-10-23: "too large a % of
 // the overall screen on worker views"). With a mouse, the title and task share
 // one band with the toolbar, and "Send command" sits on the status line. Every
 // control stays shown and keeps its size. Phones keep the stacked header.
@@ -32,7 +32,7 @@ test('the worker view header is one band on desktop and stacked on a phone', asy
   }
 });
 
-// A Mac app pane is its own page, about 640px wide (Ethan, 2026-10-24
+// A Mac app pane is its own page, about 640px wide (owner, 2026-10-24
 // screenshot: two panes, the task "Update brand reconfiguration plan
 // post-launch" one letter per line down the whole pane). The one-band header
 // put the toolbar beside the title, leaving the title a letter's width. Where

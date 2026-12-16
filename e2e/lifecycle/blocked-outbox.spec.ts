@@ -25,7 +25,7 @@ test('LC-BLOCKED-OUTBOX: offline failed changes stay distinct from retryable edi
     await context.setOffline(true);
     await page.evaluate(() => window.dispatchEvent(new Event('offline')));
     // Failed changes live in the status badge and its modal; the homepage
-    // banner was retired (07b42586, Ethan 2026-09-24: "the failed ops thing
+    // banner was retired (07b42586, the owner 2026-09-24: "the failed ops thing
     // should just be in the status modal thing").
     const badge = page.locator('#conn-status').first();
     const banner = page.locator('#offline-banner');

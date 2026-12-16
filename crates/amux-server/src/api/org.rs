@@ -46,7 +46,7 @@ const MEMBER_TEAM_ID_HEADER: &str = "x-amux-local-member-team-id";
 const MEMBER_TEAM_NAME_B64_HEADER: &str = "x-amux-local-member-team-name-b64";
 /// A verified member whose stored role is `admin` (and whose scope is global):
 /// set only by [`local_member_identity`] from the database, stripped from every
-/// inbound request with the other markers. Ethan, 2026-10-26: the people he
+/// inbound request with the other markers. The owner, 2026-10-26: the people he
 /// invites to run a server with him must manage its vault without signing in
 /// as the anonymous host owner.
 const MEMBER_ADMIN_HEADER: &str = "x-amux-local-member-admin";
@@ -63,7 +63,7 @@ const MEMBER_SESSION_MFA_HEADER: &str = "x-amux-local-member-session-mfa";
 /// the member markers, so only server code can produce it. Before it existed
 /// the policy's board writes carried no header and logged as `api-anonymous`,
 /// the same name an owner's dashboard click gets on a box with no auth token:
-/// 87 of 201 needsyou exits on GS-12 cards could not say whether Ethan or the
+/// 87 of 201 needsyou exits on GS-12 cards could not say whether the owner or the
 /// policy decided (MG-2029, a customer price change, was the policy).
 const POLICY_ACTOR_HEADER: &str = "x-amux-internal-policy-actor";
 
@@ -463,7 +463,7 @@ pub(crate) fn authorize_local_member_request(
     }
     // READ access to files under the working directories of the workers the
     // grant covers (AC-482): a group member ("Elliot sees everything in the
-    // wexus group", Ethan 2026-10-07) needs the group's documents, not only
+    // wexus group", the owner 2026-10-07) needs the group's documents, not only
     // its workers and cards. GET only; uploads, renames and deletes stay
     // denied below. The path is canonicalized, so ".." cannot climb out.
     if *method == Method::GET {
@@ -2338,7 +2338,7 @@ mod tests {
         let (st, h2) = send(
             &app,
             "GET",
-            "https://desktop.tail5ce8f5.ts.net:8824/api/org/invites",
+            "https://desktop.tailnet-example.ts.net:8824/api/org/invites",
             None,
             &[],
         )
@@ -2346,7 +2346,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK, "{h2}");
         assert_eq!(
             h2[0]["url"],
-            json!("https://desktop.tail5ce8f5.ts.net:8824/invite/livetokenlivetokenlivetoken00001")
+            json!("https://desktop.tailnet-example.ts.net:8824/invite/livetokenlivetokenlivetoken00001")
         );
 
         // Default host/scheme when the headers are absent.
@@ -2802,8 +2802,8 @@ mod tests {
         assert_eq!(admin, StatusCode::FORBIDDEN);
     }
 
-    /// An admin member manages the vault as themselves (Ethan, 2026-10-26: "make
-    /// sure ethan and doron are admins i need to be able to create VAULT keys").
+    /// An admin member manages the vault as themselves (owner, 2026-10-26: "make
+    /// sure owner and doron are admins i need to be able to create VAULT keys").
     /// Only the owner sets the role; a forged marker, a plain member and a
     /// group-scoped "admin" stay refused.
     #[tokio::test]
@@ -2842,7 +2842,7 @@ mod tests {
                 h[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string()
             }
         };
-        let ethan = join("admin-e@example.com", "global").await;
+        let owner = join("admin-e@example.com", "global").await;
         let grouped = join("admin-g@example.com", "one-worker").await;
         let vault = |cookie: String, extra: Option<(&'static str, &'static str)>| {
             let app = app.clone();
@@ -2853,9 +2853,9 @@ mod tests {
             }
         };
         let refused = |st: StatusCode, b: &str| st == StatusCode::FORBIDDEN && b.contains("only the owner");
-        let (st, _, b) = vault(ethan.clone(), None).await;
+        let (st, _, b) = vault(owner.clone(), None).await;
         assert!(refused(st, &b), "a plain member managed the vault: {st} {b}");
-        let (st, _, b) = vault(ethan.clone(), Some(("x-amux-local-member-admin", "1"))).await;
+        let (st, _, b) = vault(owner.clone(), Some(("x-amux-local-member-admin", "1"))).await;
         assert!(refused(st, &b), "a forged admin marker was trusted: {st} {b}");
 
         // A member cannot make themselves an admin; the owner can.
@@ -2865,7 +2865,7 @@ mod tests {
         };
         let (eid, gid) = (id_of("admin-e@example.com"), id_of("admin-g@example.com"));
         let (st, _, _) = raw_send(&app, "PATCH", &format!("/api/org/members/{eid}"), r#"{"role":"admin"}"#,
-            &[("content-type", "application/json"), ("cookie", ethan.as_str())]).await;
+            &[("content-type", "application/json"), ("cookie", owner.as_str())]).await;
         assert_eq!(st, StatusCode::FORBIDDEN, "a member set their own role");
         let (st, _, b) = raw_send(&app, "PATCH", &format!("/api/org/members/{eid}"), r#"{"role":"root"}"#,
             &[("content-type", "application/json")]).await;
@@ -2875,7 +2875,7 @@ mod tests {
                 &[("content-type", "application/json")]).await;
             assert_eq!(st, StatusCode::OK, "{b}");
         }
-        let (st, _, b) = vault(ethan.clone(), None).await;
+        let (st, _, b) = vault(owner.clone(), None).await;
         assert!(!refused(st, &b), "an admin member was refused the vault: {st} {b}");
         let (st, _, b) = vault(grouped, None).await;
         // Refused before the vault even looks (the scope guard), which is the point.
@@ -2884,7 +2884,7 @@ mod tests {
         // Taken back by the owner, refused again.
         raw_send(&app, "PATCH", &format!("/api/org/members/{eid}"), r#"{"role":"member"}"#,
             &[("content-type", "application/json")]).await;
-        let (st, _, b) = vault(ethan, None).await;
+        let (st, _, b) = vault(owner, None).await;
         assert!(refused(st, &b), "a former admin kept the vault: {st} {b}");
     }
 

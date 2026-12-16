@@ -65,7 +65,7 @@ CARDS: <ids, or none>
 EVIDENCE: <the measurement, with its number>
 ```
 
-`SCOPE: both` is the field that answers Ethan's actual question. A theme with
+`SCOPE: both` is the field that answers the owner's actual question. A theme with
 evidence in both codebases belongs in `~/.claude/CLAUDE.md`, where every lane
 reads it. One-repo themes belong in that repo's own file. The scan computes
 which, per theme, so it is not a judgement call made from memory.
@@ -145,7 +145,7 @@ FIX_SITE: board status gate (`needsyou` requires a typed `--ask`) AND an owner-s
 producer — nothing on either board tells the human he is the blocker
 CARDS: AF-318, AF-510
 EVIDENCE: 445 cards in `needsyou`, median 15d, and 51% match no ask-shape at all.
-Their titles are plain engineering work. The twenty that genuinely need Ethan
+Their titles are plain engineering work. The twenty that genuinely need the owner
 are indistinguishable inside them.
 Re-measured 2026-08-31: the scanner read Mixpeek `needsyou` at 300 against a 215
 baseline seven days ago. CORRECTED same day by mixpeek-frustrations, who counted
@@ -192,7 +192,7 @@ same). So the queue has two independent leaks — a gate that lets untyped asks 
 and no channel that lets real ones out — and the file previously only tracked the
 first. AF-510 carries the second.
 
-What made this visible: Ethan sent "whats the status?" five times in three days to
+What made this visible: The owner sent "whats the status?" five times in three days to
 primis and tubescience. primis had 8 of 9 non-terminal cards in `needsyou` aged
 40-120h; tubescience 42 non-terminal, mostly blocked/needsyou at 70-259h. The
 answer to his question was "it is waiting on you", and asking a lane was the only
@@ -205,7 +205,7 @@ median 34.9d, +7. Both signals carry `growing: true`.
 
 On the amux side the same shape is visible from inside: 36 of this lane's 42
 non-terminal cards are `needsyou`, and one of them (AF-510) is literally "506
-needs:you cards name Ethan as the blocker and nothing tells him". A queue whose
+needs:you cards name the owner as the blocker and nothing tells him". A queue whose
 own backlog contains the card describing the queue is the accumulation this theme
 names.
 
@@ -230,7 +230,7 @@ Re-measured 2026-08-31: `rule-restatement:idle-stall` fired 10 times in one day
 against a 1.23/day trailing baseline, EIGHT TIMES the baseline and the largest
 excursion of any signal this pass. Spans both repos (2 amux / 6 mixpeek / 2
 other). The prose already exists in three places (amux CLAUDE.md, the frustrations
-rule, mixpeek CLAUDE.md) and Ethan is still writing "keep going until theyre all
+rule, mixpeek CLAUDE.md) and the owner is still writing "keep going until theyre all
 verified at scale you dont need me" and "continue todo and everything until
 they're all verified". Prose in three files losing to the mechanism eight times in
 a day is the argument that AF-319 is a mechanism fix, not a wording fix.
@@ -275,7 +275,7 @@ lanes at once IS the theme: nudging is the channel, and when the loop does not
 move the queue the correction available to a human is to send the same sentence
 to everybody. `nudge-no-movement` did not fire this pass.
 
-## Verification is something Ethan has to demand, every single time
+## Verification is something the owner has to demand, every single time
 SCOPE: both
 STATUS: open
 FIRST_SEEN: 2026-08-29
@@ -298,7 +298,7 @@ TIMES it, the highest reading this file has recorded for any class, and it went 
 AFTER absorption. 10 of 16 Mixpeek, 3 amux, 3 other, so it is not one repo's gap.
 The file's own warning about `absorbed` ("nine of the ten themes existed as correct
 prose BEFORE they were measured, and the prose lost") is now measured on itself.
-WHAT THE EVIDENCE SAYS THE MECHANISM IS. Ethan names it himself in MSG-37657:
+WHAT THE EVIDENCE SAYS THE MECHANISM IS. The owner names it himself in MSG-37657:
 "figure out why this wasn't automatically verified as part of the board gate". The
 gate is not the missing piece and adding prose is not either. Measured across the
 fleet the same day: 2260 cards are `verified`, so the gate is satisfiable at scale,
@@ -306,7 +306,7 @@ and tubescience runs 95% verified across 619 of them. The distribution is bimoda
 not low: amux-cloud 75%, amux-gtm 64%, amux-homepage 39%, amux-frustrations 16%,
 amux 3%, all under the SAME group gate. The lanes with huge `done` piles are the
 ones that never ASK a peer, and nothing in the system asks for them. Verification
-is pull-only; every hit above is Ethan doing the routing by hand.
+is pull-only; every hit above is the owner doing the routing by hand.
 Confirmed from the inside on 2026-09-01: this lane sent two verification requests
 carrying the reproduce command, the expected output and a mutation to run. Six
 cards cleared in one round trip, by amux-cloud and amux-homepage, both of whom had
@@ -365,7 +365,7 @@ OCCURRENCES: 3
 SIGNALS: rule-restatement:permissions, ledger-cluster:auth-secrets
 FIX_SITE: a preflight that names required credentials before a lane starts
 CARDS: AF-372
-EVIDENCE: this is the class Ethan named by hand in MSG-35488 ("we always forget
+EVIDENCE: this is the class the owner named by hand in MSG-35488 ("we always forget
 to add permissions to the right place"). Credential-shaped cards are 13% of
 `needsyou`, and every one of them is a task that had already started.
 Re-measured 2026-08-31: `rule-restatement:permissions` fired 5 times in one day
@@ -381,7 +381,7 @@ Re-measured 2026-09-01: `rule-restatement:permissions` fired 4 times against a
 specimen is mid-task again, and two of the four are the SAME session asking twice
 in 54 minutes (MSG-37628 07:34, MSG-37678 08:28), the second one asking for the
 list to be written into a README so a human can enable them up front. That is the
-preflight this theme has been asking for, requested by Ethan in his own words.
+preflight this theme has been asking for, requested by the owner in his own words.
 
 Re-measured 2026-09-04: `rule-restatement:permissions` n=4 against a 1.08/day
 baseline, 3.7x, and ALL FOUR are the same lane (tubescience) on the same day.
@@ -583,11 +583,11 @@ OCCURRENCES: 1
 SIGNALS: rule-restatement:autonomy
 FIX_SITE: the standing-authority section of `~/.claude/CLAUDE.md`
 CARDS: AF-322
-EVIDENCE: Ethan granted authority by hand to five lanes in one 34-hour window,
+EVIDENCE: The owner granted authority by hand to five lanes in one 34-hour window,
 plus eleven bare "continue" messages. The boundary list is now written down;
 whether it reaches lanes is what the signal measures.
 
-## Ethan is the fleet's status poller
+## The owner is the fleet's status poller
 SCOPE: both
 STATUS: open
 FIRST_SEEN: 2026-08-29
@@ -606,7 +606,7 @@ nothing else, one asking to add public datasets to a table and the other asking
 for MVS throughput metrics, and the signal called them the same instruction sent
 to two lanes. Fixed in e1ad6c4e; `instruction_of` now cuts at the first `[amux: `.
 CORRECTED READING: n=10, not 14. That is the number this theme is incremented on.
-This signal is this theme's ONLY evidence, and its claim is that Ethan has to
+This signal is this theme's ONLY evidence, and its claim is that the owner has to
 repeat himself, so 29% of the evidence being the harness's own text is a defect
 in the argument rather than in a count. Recorded here because the next run's
 comparison is against 10.
@@ -638,7 +638,7 @@ Half-completed, visibly. AF-362.
 (2) An mdai run was captured by the offline outbox and handed a synthetic 202, so
 the panel reported a COMPLETED RUN that never left the browser and the op sat in
 the outbox as `Syncing 0/1`. Reported as success, which is the worst of the three.
-Ethan hit this one twice and reported it as two separate bugs. AF-371.
+The owner hit this one twice and reported it as two separate bugs. AF-371.
 (3) `amux board add` returned rc=7 and printed NOTHING at all. Silent. Caught only
 because the caller checked the exit code of a command it expected to print an id.
 The three failure modes are honest-partial, false-success, and silent, from one
@@ -748,7 +748,7 @@ cannot pass. What is missing is type-AWARENESS in the scoped tiers, or letting a
 explicit retype outrank a scoped gate. No sentence in any prompt file can absorb
 this; a lane that reads the rule and agrees with it still cannot close the card.
 
-NOT COUNTED as a `rule-restatement` signal: nothing here came from Ethan
+NOT COUNTED as a `rule-restatement` signal: nothing here came from the owner
 restating anything. It came from the ledger cluster and from a peer lane
 reporting its own blocked closes, which is the source this theme should be read
 from.

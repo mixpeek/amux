@@ -2,7 +2,7 @@ import Cocoa
 import WebKit
 
 // Panes: a tab dragged from the tab bar into an amux window splits THAT window
-// into a grid, and the tab becomes a pane in it (Ethan, 2026-10-23: "i want it
+// into a grid, and the tab becomes a pane in it (owner, 2026-10-23: "i want it
 // to be all within the same amux window rather than the mac desktop"). Desktop
 // snap zones (amux-snapzones.swift) still place a tab dropped outside every
 // window.
@@ -13,7 +13,7 @@ import WebKit
 // host. Dividers resize. The layout is amux-panegrid.swift's tree, saved with
 // the workspace.
 //
-// EACH PANE IS ITS OWN SET OF TABS (Ethan, 2026-10-24: "my thing remains
+// EACH PANE IS ITS OWN SET OF TABS (owner, 2026-10-24: "my thing remains
 // standalone relative to the other one im next to but my thing can have its
 // own tabs and the others can have their own tabs and i can do up to 4 panes
 // per view"). A window's native tabs are its views; a view holds up to
@@ -588,7 +588,7 @@ extension AppDelegate {
     /// - every layer above amux's own windows: the system draws overlays there
     ///   that cover the whole screen. The Dock keeps a full-screen window at
     ///   layer 20, the thumbnail AppKit draws under the pointer during a tab
-    ///   drag sits at the dragging layer (Ethan's recording, 2026-10-24 07:39),
+    ///   drag sits at the dragging layer (The owner's recording, 2026-10-24 07:39),
     ///   and a locked display puts a "Display Shield" on top (2026-10-23). Each
     ///   answered for every point. Another app's ordinary window over amux
     ///   still blocks;
@@ -1143,7 +1143,7 @@ extension AppDelegate {
         let alone = group.filter { w in controllers.contains { $0.window === w } && w.isVisible && (w.tabbedWindows?.count ?? 1) == 1 }
         // The window the tab became, when AppKit tore it off. Dropped on a
         // window's own page AppKit cancels the drag instead and the tab stays
-        // in the bar (Ethan, 2026-10-24 08:07: zone=pane, then
+        // in the bar (owner, 2026-10-24 08:07: zone=pane, then
         // tab_drag_not_torn_off, five times): then the pressed tab is the one.
         let tornOff = alone.first(where: { abs($0.frame.minX - source.minX) > 1 || abs($0.frame.maxY - source.maxY) > 1 })
         guard let tw = tornOff ?? pressed, let torn = controllers.first(where: { $0.window === tw }) else {
@@ -1197,7 +1197,7 @@ extension AppDelegate {
         let hostTabs = strip.filter { $0 !== c }.compactMap(tab)
         guard hostTabs.count == strip.count - 1 else { return nil }
         let hostActive = strip.firstIndex { $0 === g.members[hostLeaf] } ?? 0
-        // A page twice in one window (Ethan's 2026-10-25 screenshot: one worker
+        // A page twice in one window (The owner's 2026-10-25 screenshot: one worker
         // in both panes) is saved as it is, but said, so the next one is traceable.
         let urls = [c.savedURL()].compactMap { $0 } + hostTabs.map { $0.url } + panes.flatMap { [$0.url] + ($0.tabs ?? []).map { $0.url } }
         let dups = Set(urls.filter { u in urls.filter { $0 == u }.count > 1 })

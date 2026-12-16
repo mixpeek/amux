@@ -76,7 +76,7 @@
   "direct delivery verdicts survive scanner SQL and output (AF-889)": 0.3,
   "every test harness fails a cell that never ran (AF-561)": 0.4,
   "friction theme scanner reads BOTH repos, or says it could not (AF-341)": 0.7,
-  "frustration scanner classifies Ethan's words, not what he pasted (AF-255)": 0.8,
+  "frustration scanner classifies the owner's words, not what he pasted (AF-255)": 0.8,
   "frustrations audit can actually fail (AEAB-19)": 1.9,
   "frustrations retirement removes exactly one entry (AF-243)": 17.0,
   "frustrations.md structure (AF-28)": 0.1,

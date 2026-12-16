@@ -62,7 +62,7 @@ reported unmeasured.
 
 ## Boundaries
 
-Ethan's global boundary applies: no spending, nothing sent outside the
+The owner's global boundary applies: no spending, nothing sent outside the
 company, no deleting or migrating customer or production data, and no
 restarts of shared services without warning. Reading anything is fine.
 Never paste a credential value into a card, commit or message.

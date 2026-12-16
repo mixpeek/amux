@@ -1,4 +1,4 @@
-//! The Photos tab's BYO Mixpeek connection (Ethan, 2026-11-08: "Implement
+//! The Photos tab's BYO Mixpeek connection (owner, 2026-11-08: "Implement
 //! Bring Your Own Mixpeek ... connection scaffolding and onboarding UX").
 //!
 //! One Mixpeek namespace is one media library. The owner connects an existing

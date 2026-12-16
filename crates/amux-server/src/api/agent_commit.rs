@@ -1,10 +1,10 @@
 //! Who an agent's commit says made it (governance PR 15).
 //!
-//! Agent lanes committed as the human ("Ethan <ethan@mixpeek.com>"), and the
+//! Agent lanes committed as the human ("The owner <owner@mixpeek.com>"), and the
 //! one field that did name the lane, `Amux-Session`, names a lane but not a
 //! host. On 2026-11-10 this sandbox's deploy-wake told its `amux-helper` that
 //! three commits "of yours" had gone live; all three were made by a different
-//! lane, also called `amux-helper`, on Ethan's Mac (`Amux-Agent: pid=94822`).
+//! lane, also called `amux-helper`, on the owner's Mac (`Amux-Agent: pid=94822`).
 //!
 //! Three facts fix it, each from one source:
 //! - **Author:** a per-worker bot identity, `<worker> (amux)
@@ -196,7 +196,7 @@ mod tests {
         let human = launch_env(home.path(), "w", Mode::Human, None);
         assert!(human.iter().all(|(k, _)| !k.starts_with("GIT_")), "{human:?}");
         assert!(human.iter().any(|(k, _)| k == HOST_ENV));
-        let kept = launch_env(home.path(), "w", Mode::Bot, Some("Ethan"));
+        let kept = launch_env(home.path(), "w", Mode::Bot, Some("Owner"));
         assert!(kept.iter().all(|(k, _)| !k.starts_with("GIT_")), "{kept:?}");
     }
 

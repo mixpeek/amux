@@ -5,7 +5,7 @@ lens on it, not a new surface. They all solve the same problem from a different 
 *I sent work to a worker — what happened to it?* None is batch-specific; each is a
 standing view you can open any time.
 
-**Org model (Ethan's framing, and it is exactly the primitives):** groups = teams ·
+**Org model (The owner's framing, and it is exactly the primitives):** groups = teams ·
 workers = employees · the board = shared work · gates = the review pipeline. Left→right
 on the board is increasing confidence — a card moves right only as it clears review
 (peer review inside the group, CI/CD, prod verification). The further right, the more

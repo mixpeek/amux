@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Move a VALIDATED frustrations.md entry into frustrations-archive.md.
 
-Ethan, 2026-08-24: "its only verified when the originating session validates and
+The owner, 2026-08-24: "its only verified when the originating session validates and
 agrees its complete. once its complete delete from this md."
 
 Deleting is the instruction; this is where the bytes go, and it exists because
@@ -12,7 +12,7 @@ restore/remove cycle run three times before anyone noticed. So the archive is no
 sentiment: it is the thing that makes "was this lost or was it finished?"
 answerable by a grep instead of by reading git history.
 
-Every archived entry names the actual verifier and evidence. Ethan's 2026-09-11
+Every archived entry names the actual verifier and evidence. The owner's 2026-09-11
 RETIRE ON EVIDENCE decision (AF-352) permits independent verification of objective
 claims from gone or isolated authors. Subjective claims still need their author;
 board status alone is never evidence. This supersedes the original author-only
@@ -49,7 +49,7 @@ ARCHIVE_HEADER = """# amux frustrations: archive
 
 Entries retired from [`frustrations.md`](frustrations.md). The originating session
 validates the claim, or an independent verifier checks an objective claim from a
-gone/isolated author under Ethan’s AF-352 decision (2026-09-11). `VALIDATED:` names
+gone/isolated author under the owner’s AF-352 decision (2026-09-11). `VALIDATED:` names
 the actual verifier and evidence; `SUPERSEDED:` preserves a disproven mechanism.
 Subjective claims remain open without their author’s validation.
 

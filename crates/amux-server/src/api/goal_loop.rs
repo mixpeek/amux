@@ -13,7 +13,7 @@
 //! `ethan-tubescience` Chrome profile." The transcript holds 2,271 `goal_status`
 //! records with `met: false`; one run lasted 27 minutes and 61.6k tokens, and
 //! one turn (by its `turn_duration` record) lasted 83 minutes. amux showed the
-//! lane `active` with no waiting reason, which is what Ethan asked about:
+//! lane `active` with no waiting reason, which is what the owner asked about:
 //! "amux should've understood this and intervened or indicated via status".
 //! gs-4-gke-minimization showed the same shape the day before.
 //!
@@ -719,8 +719,8 @@ mod tests {
 
     use super::*;
 
-    const TP37: &str = "The results still don't match production. The only thing left is TP-37: sign in once at https://semantic-search-tawny.vercel.app in the `ethan-tubescience` Chrome profile.";
-    const TP37_LONG: &str = "The results still don't match production. I checked again and the semantic-search token still returns 401.\n\nThe only thing left is TP-37: sign in once at https://semantic-search-tawny.vercel.app in the `ethan-tubescience` Chrome profile.";
+    const TP37: &str = "The results still don't match production. The only thing left is TP-37: sign in once at https://semantic-search-tawny.vercel.app in the `owner-tubescience` Chrome profile.";
+    const TP37_LONG: &str = "The results still don't match production. I checked again and the semantic-search token still returns 401.\n\nThe only thing left is TP-37: sign in once at https://semantic-search-tawny.vercel.app in the `owner-tubescience` Chrome profile.";
 
     fn asst(ts: &str, mid: &str, text: &str) -> Value {
         json!({"type":"assistant","timestamp":ts,"uuid":format!("u-{mid}"),"message":{"id":mid,"content":[{"type":"text","text":text}]}})

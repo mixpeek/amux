@@ -46,7 +46,7 @@ const fixtureQueue = [
   { key: 'email:apr_fixture00000001', kind: 'email', approval_id: 'apr_fixture00000001', card: '', worker: 'gtm-ticker',
     status: 'pending approval', question: 'Send this email to nathan@example.com? "welcome to Mixpeek"',
     unblocks: 'The email is sent exactly as drafted. Decline discards it; nothing is sent.', context: 'Hi Nathan,\n\nSaw Noctrl just set up Mixpeek. Welcome.',
-    email: { to: 'nathan@example.com', cc: '', from: 'ethan@mixpeek.com', subject: 'welcome to Mixpeek', endpoint: 'send' },
+    email: { to: 'nathan@example.com', cc: '', from: 'owner@mixpeek.com', subject: 'welcome to Mixpeek', endpoint: 'send' },
     category: 'outbound', rank: 0, since: now - 3600, chips: [], standing_category: 'customer_outbound' },
 ];
 

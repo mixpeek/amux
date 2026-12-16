@@ -1,7 +1,7 @@
 # Review rubric for gated changes
 
 Every independent review and gate verdict in the fleet loads this file and checks
-each item. A change that fails an item fails the review. Owner rule, Ethan
+each item. A change that fails an item fails the review. Owner rule, the owner
 2026-10-27 08:53: "can we ensure the code that's being written is profiled, has
 metrics, instruments for inspection granular, are kiss etc best practice".
 

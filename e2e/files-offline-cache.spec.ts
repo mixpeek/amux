@@ -1,4 +1,4 @@
-// Ethan, 2026-10-04, on a phone with the server unreachable: the Files tab sat
+// The owner, 2026-10-04, on a phone with the server unreachable: the Files tab sat
 // on "Loading..." for a folder it had shown before ("this should load offline
 // cached locally"), a file marked saved-offline did the same in the preview,
 // and the preview filled only the top half of the screen ("this view is a

@@ -1,4 +1,4 @@
-// Creating a worker opens it (Ethan, 2026-10-31: "i just tried to make a
+// Creating a worker opens it (owner, 2026-10-31: "i just tried to make a
 // worker nothing happened"). The create had succeeded and the worker was
 // running, but the dialog only closed and scrolled to the new card when the
 // card was on screen, so from a worker view, a filtered list or another group

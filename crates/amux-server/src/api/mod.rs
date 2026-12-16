@@ -750,7 +750,7 @@ pub fn router_with_connector_transport(
         // phone, every payload discarded. The numbers these beacons exist to
         // carry (the rect the menu ACTUALLY landed at, visualViewport offset,
         // innerHeight) never survived the receiver, so the one instrument built
-        // to answer "why does this render off-screen on Ethan's iPhone but not
+        // to answer "why does this render off-screen on the owner's iPhone but not
         // in any simulator" could not answer it. A beacon whose payload is
         // dropped is the same as no beacon, and it costs more, because it
         // reads as covered (ethos rule 4).

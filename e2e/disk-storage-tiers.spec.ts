@@ -1,4 +1,4 @@
-// Ethan, 2026-10-29: "folders that we watch and migrate them to and from our
+// The owner, 2026-10-29: "folders that we watch and migrate them to and from our
 // selected hdd to local mac drive based on access patterns ... configurable in
 // the disk amux tab". Nothing here is stubbed: the real server moves real
 // files. The folders are throwaway trees made by this spec, and the cold root

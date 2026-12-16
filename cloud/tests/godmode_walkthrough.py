@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """God-mode walkthrough: sign in as hello@amux.io and evidence every customer env.
 
-WHY THIS EXISTS. Ethan's gate for `verified` on the cloud environment cards is not
+WHY THIS EXISTS. The owner's gate for `verified` on the cloud environment cards is not
 "the API says the workers are there" — it is a PEER signing into god mode, moving
 between every customer environment, and confirming the workers exist with LOGS and
 FILES that demonstrate the workflow. This script does the tedious half (auth, org
@@ -107,7 +107,7 @@ def sign_in():
     INSTANCE-level config, not per-user MFA. Plain username/password is reachable
     by a Clerk config change; this path does not need it either way.
     """
-    # hello@amux.io is the god-mode identity Ethan named, so mint the ticket for
+    # hello@amux.io is the god-mode identity the owner named, so mint the ticket for
     # THAT user rather than the pre-existing qa-godmode account. Both are in
     # ADMIN_EMAILS and either would work; using the named one keeps the evidence
     # this rig produces attributable to the account a reviewer expects to see.
@@ -232,7 +232,7 @@ def walk(cookie, org, label):
             print(f"    [{'ON ' if s.get('enabled') else 'off'}] {(s.get('title') or '')[:42]:44s}"
                   f" -> {s.get('session','?')}")
 
-    # BOARD ISSUES. Ethan named this dimension explicitly — "board issues all have
+    # BOARD ISSUES. The owner named this dimension explicitly — "board issues all have
     # intuitive named" — and the rig did not report it at all, so the one instrument
     # a reviewer uses to satisfy that gate criterion could not express it. A gate whose
     # evidence cannot be produced is the ethos rule-4 shape: the reviewer would have had

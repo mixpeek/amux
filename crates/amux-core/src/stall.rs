@@ -143,7 +143,7 @@ mod tests {
             },
             WaitingFor::TreeConflict {
                 holder: WorkerId::from_ulid(fixed_ulid("TEST")),
-                path: "/Users/ethan/Dev/amux".into(),
+                path: "/Users/owner/Dev/amux".into(),
             },
         ]
     }

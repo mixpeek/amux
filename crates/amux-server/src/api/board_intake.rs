@@ -577,7 +577,7 @@ fn completed_hint_window_days() -> i64 {
 /// Recently-closed cards resembling this request, ACROSS ALL SESSIONS.
 ///
 /// CROSS-SESSION ON PURPOSE, and the card asked for that decision explicitly.
-/// The motivating case is exactly the cross-lane one: Ethan asked for a weekly
+/// The motivating case is exactly the cross-lane one: The owner asked for a weekly
 /// simplification scan on the `amux` lane 17 hours after `amux-frustrations`
 /// had built it and its scheduler had already fired once. A same-session-only
 /// hint would have stayed silent on the incident that produced this feature.
@@ -1205,7 +1205,7 @@ mod intake_deadline_tests {
     /// AMUX-4880. THE INCIDENT, REPLAYED WITH THE REAL TITLES.
     ///
     /// 2026-09-17 17:32 AF-916 closed, having built the weekly scan and its
-    /// scheduler. 2026-09-18 10:39 Ethan asked for exactly that, and it was
+    /// scheduler. 2026-09-18 10:39 the owner asked for exactly that, and it was
     /// captured as AMUX-4799 with nothing saying it already existed. The
     /// capture could not have been flagged for two independent reasons: AF-916
     /// was `done` (excluded by status) and sat on another lane (excluded by

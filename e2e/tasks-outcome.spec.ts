@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures';
 
 /**
- * Ethan, 2026-12-10, on a task in the Tasks tab: "These tasks need to have a
+ * The owner, 2026-12-10, on a task in the Tasks tab: "These tasks need to have a
  * sense of exactly what was created, done, answered etc." A task's detail now
  * opens with "What came of it": what the owner asked, what the worker answered,
  * what it landed or closed, and the cards and schedules it created. A part that
@@ -11,7 +11,7 @@ test('a task says what was asked, answered, done and created', async ({ page }, 
   const worker = 'e2e-outcome-' + info.project.name;
   const now = Date.now() / 1000;
   const ask = 'Whats the status on the alternative email connections';
-  const reply = 'Only usemixpeek is connected. The other five forward to ethan@ and need a sign-in.';
+  const reply = 'Only usemixpeek is connected. The other five forward to owner@ and need a sign-in.';
   await page.route('**/api/task-history?**', route => {
     const u = new URL(route.request().url());
     if (u.searchParams.get('session') !== worker) return route.continue();

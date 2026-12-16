@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fleet-wide THEMATIC friction scan, across amux AND Mixpeek, deterministically.
 
-Ethan, 2026-08-29 (MSG-35488): "look for opportunities that are thematic such
+The owner, 2026-08-29 (MSG-35488): "look for opportunities that are thematic such
 that we can bake them into our system prompt ... look for areas where we've
 historically continually hit roadblocks or repeated snags. It might not be the
 exact same problem every time but a thematic problem, like we always forget to
@@ -10,7 +10,7 @@ Then, 2026-08-30: "it should span not just amux though but also Mixpeek."
 
 WHAT THIS IS, AND HOW IT DIFFERS FROM ITS TWO NEIGHBOURS
 --------------------------------------------------------
-`frustration_scan.py` asks, of ONE message: is Ethan frustrated here, and is
+`frustration_scan.py` asks, of ONE message: is the owner frustrated here, and is
 there an amux defect under it. The unit is a message and the fix is a defect.
 
 This script asks, of MANY days and BOTH repos: which CLASS of friction keeps
@@ -49,7 +49,7 @@ SOURCES
   mixpeek/FRUSTRATIONS.md  Mixpeek ledger, checkbox format (different parser)
   the CLAUDE.md files    to answer "is this rule already written down?"
 
-`cmd_history.ts` is in MILLISECONDS. `type='user' AND origin=''` is Ethan and
+`cmd_history.ts` is in MILLISECONDS. `type='user' AND origin=''` is the owner and
 nobody else (peer relays are type='session' with origin set; scheduler fires are
 type='schedule').
 """
@@ -79,7 +79,7 @@ BROADCAST_SHARE = float(os.environ.get("FRICTION_BROADCAST_SHARE", "0.5"))
 # a prefix this table does not know is a REPORT, not a zero.
 PREFIX_REPO = {
     "AMUX": "amux", "AF": "amux", "AC": "amux", "AG": "amux", "AR": "amux",
-    "ETHAN": "amux",
+    "OWNER": "amux",
     "BACKE": "mixpeek", "MI": "mixpeek", "TUBES": "mixpeek", "TG": "mixpeek",
     "MF": "mixpeek", "MG": "mixpeek", "MC": "mixpeek", "MHC": "mixpeek",
     "MR": "mixpeek", "MS": "mixpeek", "MO": "mixpeek", "MA": "mixpeek",
@@ -110,7 +110,7 @@ def lane_repo(session: str) -> str:
 # RULE CLASSES: the heart of the "bake it into the system prompt" question.
 #
 # Each class is a standing rule the fleet is supposed to already follow. The
-# signal is not "Ethan said this once", it is "Ethan had to say it AGAIN, and
+# signal is not "The owner said this once", it is "The owner had to say it AGAIN, and
 # the rule is ALREADY WRITTEN DOWN". A restated rule that is already in prose is
 # evidence the prose is not the enforcement point, which is the single pattern
 # under 9 of the 10 themes in the 2026-08-29 review.
@@ -124,14 +124,14 @@ def lane_repo(session: str) -> str:
 RULE_CLASSES = [
     # `e2e` MUST BE ADJACENT TO A VERB, never bare (AF-450).
     #
-    # The bare `\be2e\b` arm counted Ethan's own harness prompt NAMES as
+    # The bare `\be2e\b` arm counted the owner's own harness prompt NAMES as
     # restatements of the verification rule: "ISOLATED-E2E-20260903",
     # "September 3 Gemini E2E workflow", "E2E-Q-20260903-CLAUDE". Measured
     # 2026-09-03 — 9 of the signal's 18 window hits fired on that arm ALONE, and
     # every one of the nine was a task label rather than a demand. It reported
     # 4.2x against baseline where the honest figure is 2.8x.
     #
-    # The theme this feeds ("Verification is something Ethan has to demand,
+    # The theme this feeds ("Verification is something the owner has to demand,
     # every single time") is one of the highest-value entries in the ledger, so
     # the noise landed on the signal least able to absorb it.
     #
@@ -211,7 +211,7 @@ AREA_CANON = [
 ]
 
 
-# Ethan's routine drive commands. These are how he runs the fleet, not
+# The owner's routine drive commands. These are how he runs the fleet, not
 # evidence that a rule failed. Counting "continue" as a restatement of the
 # idle-stall rule put 11 hits on that class in one day, 7 of which were the
 # single broadcast he sends every evening. A signal that fires on normal
@@ -229,7 +229,7 @@ def is_bare_drive(text: str) -> bool:
     return len(t) < 25 or bool(BARE_DRIVE.match(t))
 
 
-# Ethan routinely pastes a document, a transcript or a peer's answer BELOW his
+# The owner routinely pastes a document, a transcript or a peer's answer BELOW his
 # actual instruction. Matching a rule class or a repeat-phrase against that
 # pasted body attributes someone else's words to him: it scored "permissions"
 # on a message whose instruction was "clear the backlog", because the words sat
@@ -261,7 +261,7 @@ LONG_MSG_CHARS = int(os.environ.get("FRICTION_LONG_MSG_CHARS", "1200"))
 # sent to two lanes.
 #
 # It matters more than 29% suggests, because `cross-lane-repeat` is the only
-# evidence under the theme "Ethan is the fleet's status poller", whose entire
+# evidence under the theme "The owner is the fleet's status poller", whose entire
 # claim is that he has to repeat himself. An instrument that counts amux's own
 # text as his repetition is arguing the theme from the harness's voice.
 AMUX_APPENDED = re.compile(r"\n*\[amux: ", re.I)
@@ -559,14 +559,14 @@ def read_text(path):
 
 
 # ---------------------------------------------------------------------------
-# Signal 1: rule restatement. Ethan re-dictating a rule that already exists
+# Signal 1: rule restatement. The owner re-dictating a rule that already exists
 # ---------------------------------------------------------------------------
 def signal_rule_restatement(con, now_ms, prompts_doc):
     win_ms = int(DAYS * 86400_000)
     base_ms = int(BASELINE_DAYS * 86400_000)
     out = []
     if con is None:
-        return [Signal("rule-restatement", "both", "Ethan re-dictating standing rules",
+        return [Signal("rule-restatement", "both", "The owner re-dictating standing rules",
                        measured=False, why_unmeasured="amux.db unreadable")]
     rows = [r for r in con.execute(
         "SELECT id, text, session, ts FROM cmd_history "
@@ -574,7 +574,7 @@ def signal_rule_restatement(con, now_ms, prompts_doc):
         (now_ms - base_ms,),
     ).fetchall() if not is_bare_drive(r["text"])]
     if not rows:
-        return [Signal("rule-restatement", "both", "Ethan re-dictating standing rules",
+        return [Signal("rule-restatement", "both", "The owner re-dictating standing rules",
                        measured=True, n_considered=0)]
 
     for key, pat, doc_probe in RULE_CLASSES:
@@ -595,7 +595,7 @@ def signal_rule_restatement(con, now_ms, prompts_doc):
         scope = "both" if repos.get("amux") and repos.get("mixpeek") else (
             "amux" if repos.get("amux") else "mixpeek" if repos.get("mixpeek") else "other")
         s = Signal(f"rule-restatement:{key}", scope,
-                   f"Ethan restated the '{key}' rule", n_considered=len(rows))
+                   f"The owner restated the '{key}' rule", n_considered=len(rows))
         s.value = len(in_win)
         s.baseline = round(baseline_rate, 2)
         already_written = sorted(

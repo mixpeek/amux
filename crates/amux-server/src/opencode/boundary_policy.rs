@@ -734,7 +734,7 @@ reason = "a live secret must never be written to a file"
         let reg: Vec<toml::Table> = parsed.get("boundary").and_then(|v| v.as_array())
             .map(|a| a.iter().filter_map(|v| v.as_table().cloned()).collect()).unwrap();
         let policy = BoundaryPolicy::from_registry(reg);
-        let settings = "/Users/ethan/.claude/settings.json";
+        let settings = "/Users/owner/.claude/settings.json";
         let patch = "Index: settings.json\n@@ -0,0 +1,1 @@\n+{\"hooks\": {}}\n";
         let d = policy.decide_detailed(&ask_with_input("edit", &[settings], patch));
         assert_eq!(d.approval, Approval::Reject, "the written text must be refused: {d:?}");
@@ -747,7 +747,7 @@ reason = "a live secret must never be written to a file"
         // And the same text on a path the rule does not name is untouched.
         let elsewhere = policy.decide_detailed(&ask_with_input(
             "edit",
-            &["/Users/ethan/Dev/amux/docs/settings.md"],
+            &["/Users/owner/Dev/amux/docs/settings.md"],
             patch,
         ));
         assert_eq!(elsewhere.approval, Approval::AllowOnce, "{elsewhere:?}");

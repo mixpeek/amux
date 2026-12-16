@@ -1,4 +1,4 @@
-// Reset on the Workers page also collapses every expanded card (Ethan,
+// Reset on the Workers page also collapses every expanded card (owner,
 // 2026-10-13: "when I click reset, on worker list page it should also un
 // expand all the worker cards"). The Reset pill also shows when the only
 // thing to reset is an expanded card.

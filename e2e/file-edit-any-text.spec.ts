@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { cleanup } from './teardown';
 
-// Ethan, 2026-10-26: "make sure we have a file editor for every file, i cannot
+// The owner, 2026-10-26: "make sure we have a file editor for every file, i cannot
 // edit html files". The viewer offered Edit only for markdown; every text file
 // opens in the same editor now, and saves through the same PUT /api/file.
 

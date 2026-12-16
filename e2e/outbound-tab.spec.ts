@@ -1,5 +1,5 @@
 // The Outbound tab (api/outbound_feed.rs): every message a worker wants to send
-// outside, on every channel, waiting for the owner (Ethan, 2026-11-26: "Make a
+// outside, on every channel, waiting for the owner (owner, 2026-11-26: "Make a
 // dedicated tab in amux for outbound comms approval flow. It should rely on the
 // connectors too. Some can be executed via browser if there is no direct api").
 //
@@ -56,7 +56,7 @@ test('Outbound tab: list every channel, approve one, discard one, edit and sched
       if (!released) {
         real.items.unshift({
           ref: emailRef, kind: 'email', id: emailId, channel: 'email', state: 'needs', worker, created: Date.now() / 1000 - 3 * 86400,
-          text: 'Max, the metadata of all 96 files is below.', action: 'reply all', account: 'ethan@example.com',
+          text: 'Max, the metadata of all 96 files is below.', action: 'reply all', account: 'owner@example.com',
           to: 'max@example.org, denise@example.org', subject: 'Re: where each asset is live', reason: 'Max asked before the call',
           parent: { author: 'Max', text: 'Where is each asset live?' }, via: 'api', connector: 'google-gmail', connector_label: 'Gmail',
           decidable: true, editable: true, attachments: [], crm: null, card: null,

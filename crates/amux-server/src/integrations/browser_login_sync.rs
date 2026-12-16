@@ -6,7 +6,7 @@
 //! Logins were saved by hand (a CDP capture of one tab) and then decayed:
 //! session cookies were dropped when the profile's browser closed, so 9 of 25
 //! "Logins for X" profiles held nothing, and the rest expired on their own
-//! clock. Ethan: "they should always have the logins active if they're saved",
+//! clock. The owner: "they should always have the logins active if they're saved",
 //! and it must be automatic within the harness.
 //!
 //! # How
@@ -14,7 +14,7 @@
 //! A registry entry (`playwright-auth/profiles.json`) opts in with
 //!
 //! ```json
-//! "ethan": { "sync": { "from": "chrome", "chrome_identity": "ethan@mixpeek.com",
+//! "ethan": { "sync": { "from": "chrome", "chrome_identity": "owner@mixpeek.com",
 //!                      "sites": ["github.com", "cloudflare.com", ...] } }
 //! ```
 //!
@@ -157,8 +157,8 @@ pub struct ProfileSyncReport {
 ///
 /// Google revokes a session when its cookies show up in another client: Chrome
 /// binds Google sessions to the device (DBSC), and the copy reads as a stolen
-/// session. Measured 2026-10-14/15 (long-form-videos, Ethan): every Google
-/// account in Ethan's real Chrome went "Signed out" three times, each right
+/// session. Measured 2026-10-14/15 (long-form-videos, the owner): every Google
+/// account in the owner's real Chrome went "Signed out" three times, each right
 /// after google.com cookies were copied into the amux `ethan` profile (CDP
 /// sync log: syncs every 1-2 min 03:02-03:32Z, and 11:49Z, two minutes after
 /// his 07:47 sign-in); with the copy off, his next sign-in held. Copying the
@@ -451,7 +451,7 @@ mod tests {
     #[test]
     fn specs_come_only_from_entries_that_opt_in() {
         let reg: serde_json::Map<String, serde_json::Value> = serde_json::from_value(serde_json::json!({
-            "ethan": {"sync": {"from": "chrome", "chrome_identity": "ethan@mixpeek.com", "sites": ["dash.cloudflare.com", "github.com"]}},
+            "owner": {"sync": {"from": "chrome", "chrome_identity": "owner@mixpeek.com", "sites": ["dash.cloudflare.com", "github.com"]}},
             "old": {"domains": ["x.com"]},
             "weird": {"sync": {"from": "somewhere-else", "sites": ["a.com"]}},
         })).unwrap();
@@ -464,11 +464,11 @@ mod tests {
     fn the_source_profile_is_found_by_the_signed_in_account() {
         let t = tempfile::tempdir().unwrap();
         std::fs::write(t.path().join("Local State"), serde_json::json!({"profile": {"info_cache": {
-            "Profile 11": {"user_name": "esteininger21@gmail.com", "active_time": 5.0},
-            "Profile 14": {"user_name": "ethan@mixpeek.com", "active_time": 9.0},
-            "Profile 8": {"user_name": "Ethan@Mixpeek.com", "active_time": 1.0},
+            "Profile 11": {"user_name": "personal@example.com", "active_time": 5.0},
+            "Profile 14": {"user_name": "owner@mixpeek.com", "active_time": 9.0},
+            "Profile 8": {"user_name": "Owner@Mixpeek.com", "active_time": 1.0},
         }}}).to_string()).unwrap();
-        assert_eq!(chrome_profile_for_identity(t.path(), "ethan@mixpeek.com").as_deref(), Some("Profile 14"),
+        assert_eq!(chrome_profile_for_identity(t.path(), "owner@mixpeek.com").as_deref(), Some("Profile 14"),
             "the most recently used of two matching profiles");
         assert_eq!(chrome_profile_for_identity(t.path(), "nobody@x.com"), None);
     }

@@ -121,7 +121,7 @@ fn plain_session(name: &str) -> bool {
 /// A worker, or a worker's Chat companion (`<worker>@chat`). The Chat tab's
 /// composer pings typing for the companion, and refusing that name answered 400
 /// to every keystroke, which the dashboard showed as "Message the worker:
-/// invalid session name" (Ethan, 2026-10-12).
+/// invalid session name" (owner, 2026-10-12).
 fn valid_session(name: &str) -> bool {
     plain_session(name)
         || super::chat_worker::companion_parent(name).is_some_and(|w| w.len() + super::chat_worker::COMPANION_SUFFIX.len() <= 128)

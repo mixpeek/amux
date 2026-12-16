@@ -4,7 +4,7 @@
 //! `exec`s it in place (AMUX-3458). Before this module the old image closed the
 //! listener on exec and the new one bound it again after booting, so for about
 //! a second every connect was REFUSED and the dashboard and desktop app showed
-//! "disconnected" on every change to amux (Ethan, 2026-10-05).
+//! "disconnected" on every change to amux (owner, 2026-10-05).
 //!
 //! Now the listener fd survives the exec. Connections that arrive while the new
 //! image boots wait in the kernel backlog and are accepted once it serves, so a

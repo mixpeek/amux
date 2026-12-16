@@ -1,5 +1,5 @@
 // Right-click a file link in worker output to open it or open it in a new
-// window (Ethan, 2026-10-24, screenshot of the browser's own menu on a path in
+// window (owner, 2026-10-24, screenshot of the browser's own menu on a path in
 // the Mac app). "Open in split pane" is the Mac app's and is covered by
 // split-pane.spec.ts; a browser has no panes, so it is not offered here. The
 // link is rendered by the shipped pipeline (_peekHtml) and the menu is opened

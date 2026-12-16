@@ -1,4 +1,4 @@
-// Ethan, 2026-12-14: "Add a way to enter a file path in file viewer like type
+// The owner, 2026-12-14: "Add a way to enter a file path in file viewer like type
 // one." The breadcrumb's pencil turns it into a path field: Enter opens a
 // folder in the listing and a file in the viewer, a relative path is read from
 // the folder on screen, and Escape puts the breadcrumb back.

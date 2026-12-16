@@ -279,7 +279,7 @@ test('a blocked send with no server answer is retried, then says it never reache
  capped.run('_outboxSettleDecisions(offlineQueue)');
  assert.equal(capped.queue[0].needs_decision,'unreached');assert.match(capped.queue[0].error,/Never reached the server: Fetch is aborted/);
 });
-// Ethan, 2026-11-28 ("anything that weren't sent, upon connection to server
+// The owner, 2026-11-28 ("anything that weren't sent, upon connection to server
 // are automatically resent"): while the server answers this page, a capped
 // send that never reached it is re-armed with a fresh count, not left waiting
 // for a Retry click. The delivery pass gives up at 5 attempts without sending,

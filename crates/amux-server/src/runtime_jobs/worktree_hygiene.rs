@@ -277,10 +277,10 @@ mod tests {
 
     #[test]
     fn only_old_orphaned_push_processes_are_candidates() {
-        let ps = "92498 1 28:05 bash /Users/ethan/Dev/mixpeek/.githooks/pre-push origin https://github.com/mixpeek/mixpeek.git\n\
+        let ps = "92498 1 28:05 bash /Users/owner/Dev/mixpeek/.githooks/pre-push origin https://github.com/mixpeek/mixpeek.git\n\
                   91989 1 26:55 /usr/local/Cellar/git/2.39.0/libexec/git-core/git remote-https origin https://github.com/x.git\n\
-                  12681 11945 06:44 bash /Users/ethan/Dev/mixpeek/.githooks/pre-push origin https://github.com/x.git\n\
-                  555 1 00:30 bash /Users/ethan/Dev/mixpeek/.githooks/pre-push origin x\n\
+                  12681 11945 06:44 bash /Users/owner/Dev/mixpeek/.githooks/pre-push origin https://github.com/x.git\n\
+                  555 1 00:30 bash /Users/owner/Dev/mixpeek/.githooks/pre-push origin x\n\
                   777 1 50:00 /usr/sbin/cron\n";
         assert_eq!(orphan_push_pids(ps, 120), vec![92498, 91989],
             "live-parent hooks, young orphans and unrelated PPID-1 processes are left alone");
@@ -299,8 +299,8 @@ mod tests {
     #[test]
     fn a_hook_or_a_push_marks_the_worktree_busy() {
         let ps = "100 99 01:00 git push origin HEAD:main\n\
-                  101 100 01:00 bash /Users/ethan/Dev/mixpeek/.githooks/pre-push origin x\n\
-                  102 1 01:00 bash /Users/ethan/Dev/mixpeek/.githooks/pre-push origin x\n\
+                  101 100 01:00 bash /Users/owner/Dev/mixpeek/.githooks/pre-push origin x\n\
+                  102 1 01:00 bash /Users/owner/Dev/mixpeek/.githooks/pre-push origin x\n\
                   103 1 01:00 /usr/sbin/cron\n";
         assert_eq!(push_in_flight_pids(ps), vec![100, 101, 102]);
     }

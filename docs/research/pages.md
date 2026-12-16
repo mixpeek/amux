@@ -2,13 +2,13 @@
 
 Status: built (v1), 2026-10-21. See [What v1 built](#what-v1-built) below.
 
-Renamed 2026-10-29: the dashboard tab is now **Apps** (Ethan: it holds apps
+Renamed 2026-10-29: the dashboard tab is now **Apps** (owner: it holds apps
 with a backend, inside amux or public, and files shared outside amux, used only
 when asked for). Its address is `#view=apps`; `#view=pages` still opens it. The
 API paths (`/api/pages`, `/api/page-links`, `/pages/<name>`, `/pub/<id>`) and the
 internal view id `pages` are unchanged.
 
-Asked by Ethan: a global **Pages** tab, "like apps
+Asked by the owner: a global **Pages** tab, "like apps
 but powered by an LLM (worker?) + db (amux db) and maybe anything else", scored
 against three tests:
 
@@ -251,7 +251,7 @@ These are the owner's calls:
 
 ## What v1 built
 
-Asked by Ethan the same day: build it, with a real proposal page as the
+Asked by the owner the same day: build it, with a real proposal page as the
 criteria, in the Apps tab and at `<amux_url>/pages/<name>`, behind whatever
 sign-in the server has.
 

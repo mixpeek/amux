@@ -14,7 +14,7 @@ const GEMINI_SETTINGS = '{"security":{"auth":{"selectedType":"oauth-personal"}}}
 export const CLI_LOGINS = {
   claude: {
     label: 'Claude',
-    // The same sign-in as /login on a laptop (Ethan, 2026-10-23: the cloud should have
+    // The same sign-in as /login on a laptop (owner, 2026-10-23: the cloud should have
     // "the same usage login stuff as local"). It stores a refreshable login in
     // ~/.claude/.credentials.json whose scopes include user:profile, so Settings can
     // show plan usage. `claude setup-token`, used before, printed an inference-only

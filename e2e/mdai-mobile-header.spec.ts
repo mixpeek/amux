@@ -1,4 +1,4 @@
-// The .mdai node view on a phone (Ethan, 2026-10-14: "fix and test this on
+// The .mdai node view on a phone (owner, 2026-10-14: "fix and test this on
 // mobile ... all of the real estate at the top and everything is clean"). The
 // header and its button row used to take 129px at 390px wide, the tab counts ran
 // into their icons, and the preview was a card inside a card. Phone widths only;

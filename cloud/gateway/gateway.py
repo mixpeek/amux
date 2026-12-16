@@ -2899,7 +2899,7 @@ class Handler(BaseHTTPRequestHandler):
             # personal workspace), so the switcher rendered a single entry and
             # god mode had nothing to switch TO.
             #
-            # Reported by Ethan with a screenshot: signed in on cloud.amux.io as
+            # Reported by the owner with a screenshot: signed in on cloud.amux.io as
             # hello@amux.io and seeing only `hello-world` at /root/dev, with no
             # customer environments reachable. The switcher UI was present and
             # working the whole time (_switchOrg is in the served bundle); it was
@@ -3521,7 +3521,7 @@ class Handler(BaseHTTPRequestHandler):
                     "LEFT JOIN users u ON u.id = m.user_id WHERE m.org_id=?", (r["id"],)).fetchall()]
                 # Who is this workspace FOR. owner_email cannot answer that: an
                 # admin-provisioned org is owned by the acting admin, so every
-                # prospect workspace reads ethan@mixpeek.com and the one field
+                # prospect workspace reads owner@mixpeek.com and the one field
                 # that distinguishes them sat in org_invites, which no endpoint
                 # returned. A session trying to map orgs to prospects had to
                 # hand-write SQL through /admin/query to find it.

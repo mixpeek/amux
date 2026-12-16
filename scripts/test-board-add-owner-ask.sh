@@ -69,24 +69,24 @@ run_add() {  # run_add <create|fold> <args...> -> RC, OUT, POSTS (count), LAST (
 field() { printf '%s' "$LAST" | python3 -c "import json,sys; print(json.load(sys.stdin).get(sys.argv[1],''))" "$1"; }
 
 echo "owner ask in one write"
-run_add create "Expiry rule for cold tier" --actor Ethan --ask decision \
+run_add create "Expiry rule for cold tier" --actor the owner --ask decision \
   --question "Apply the 180-day expiry to the cold tier?" --unblocks "The rule ships or is dropped."
 [ "$RC" = 0 ] && ok "exit 0" || bad "exit 0" "rc=$RC out=$OUT"
 [ "$POSTS" = 1 ] && ok "exactly one POST" || bad "exactly one POST" "posts=$POSTS"
 [ "$(field status)" = needsyou ] && ok "created in needsyou" || bad "created in needsyou" "$LAST"
-[ "$(field ask_actor)" = Ethan ] && [ "$(field ask_type)" = decision ] \
+[ "$(field ask_actor)" = the owner ] && [ "$(field ask_type)" = decision ] \
   && [ "$(field ask_question)" = "Apply the 180-day expiry to the cold tier?" ] \
   && [ "$(field ask_unblocks)" = "The rule ships or is dropped." ] \
   && ok "all four ask fields in the create body" || bad "all four ask fields in the create body" "$LAST"
 
 echo "partial ask refused before any request"
-run_add create "Half an ask" --actor Ethan --question "Ship it?"
+run_add create "Half an ask" --actor the owner --question "Ship it?"
 [ "$RC" != 0 ] && ok "non-zero exit" || bad "non-zero exit" "$OUT"
 [ "$POSTS" = 0 ] && ok "no POST" || bad "no POST" "posts=$POSTS"
 case "$OUT" in *"all four"*) ok "names the four flags" ;; *) bad "names the four flags" "$OUT" ;; esac
 
 echo "a blank question is refused, not filed as a plain todo"
-run_add create "Blank ask" --actor Ethan --ask decision --question "   " --unblocks "x"
+run_add create "Blank ask" --actor the owner --ask decision --question "   " --unblocks "x"
 [ "$RC" != 0 ] && [ "$POSTS" = 0 ] && ok "refused before any POST" || bad "refused before any POST" "rc=$RC posts=$POSTS $LAST"
 
 echo "a folded create says so"

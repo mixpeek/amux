@@ -4,7 +4,7 @@ import XCTest
 /// Owner, 2026-11-12, in airplane mode: the app showed "Can't reach server"
 /// over a dashboard it had loaded many times.
 final class OfflineCopyTests: XCTestCase {
-    let server = URL(string: "https://desktop.tail5ce8f5.ts.net:8824/")!
+    let server = URL(string: "https://desktop.tailnet-example.ts.net:8824/")!
     let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)
 
     private func freshDefaults() -> UserDefaults {
@@ -76,11 +76,11 @@ final class OfflineCopyTests: XCTestCase {
         OfflineCopy.recordOnlineLoad(server: server, at: when, defaults: d)
         XCTAssertEqual(OfflineCopy.savedAt(server: server, defaults: d), when)
         // The same server however its URL was written: a deep link, no slash.
-        XCTAssertEqual(OfflineCopy.savedAt(server: URL(string: "https://desktop.tail5ce8f5.ts.net:8824/#peek=amux")!, defaults: d), when)
-        XCTAssertEqual(OfflineCopy.savedAt(server: URL(string: "https://desktop.tail5ce8f5.ts.net:8824")!, defaults: d), when)
+        XCTAssertEqual(OfflineCopy.savedAt(server: URL(string: "https://desktop.tailnet-example.ts.net:8824/#peek=amux")!, defaults: d), when)
+        XCTAssertEqual(OfflineCopy.savedAt(server: URL(string: "https://desktop.tailnet-example.ts.net:8824")!, defaults: d), when)
         // Another server, or another port on this one, has its own.
         XCTAssertNil(OfflineCopy.savedAt(server: URL(string: "https://cloud.amux.io/")!, defaults: d))
-        XCTAssertNil(OfflineCopy.savedAt(server: URL(string: "https://desktop.tail5ce8f5.ts.net:8825/")!, defaults: d))
+        XCTAssertNil(OfflineCopy.savedAt(server: URL(string: "https://desktop.tailnet-example.ts.net:8825/")!, defaults: d))
         OfflineCopy.forget(server: server, defaults: d)
         XCTAssertNil(OfflineCopy.savedAt(server: server, defaults: d))
     }
@@ -88,9 +88,9 @@ final class OfflineCopyTests: XCTestCase {
     func testTheCacheIsAskedForTheCleanDashboardWithTheViewKept() {
         XCTAssertEqual(OfflineCopy.cachedURL(for: URL(string: "https://h.ts.net:8824/?_token=abc#peek=amux")!,
                                              server: server).absoluteString,
-                       "https://desktop.tail5ce8f5.ts.net:8824/#peek=amux")
+                       "https://desktop.tailnet-example.ts.net:8824/#peek=amux")
         XCTAssertEqual(OfflineCopy.cachedURL(for: server, server: server).absoluteString,
-                       "https://desktop.tail5ce8f5.ts.net:8824/")
+                       "https://desktop.tailnet-example.ts.net:8824/")
     }
 
     func testTheBadgeSaysWhenTheCopyWasSaved() {

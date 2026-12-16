@@ -48,7 +48,7 @@ test('separate Codex/Claude blocks, multiline origin matching, and late scoped h
 });
 
 test('a table pasted into a message stays inside it, and the message closes before the reply', async ({ page }) => {
-  // Ethan, 2026-10-18 ("why is this all blue"): the message ended between the
+  // The owner, 2026-10-18 ("why is this all blue"): the message ended between the
   // table's top border and its first row, the box wrapper straddled the
   // message's closing tag, and the blue message tint ran to the end.
   const result = await page.evaluate(() => {
@@ -821,10 +821,10 @@ test('provider prompts are Harness even with a Human row, owner uploads are Huma
       w._classifyPromptKind(resume),
       w._classifyPromptKind('[Request interrupted by user for tool use]'),
       w._classifyPromptKind('Goal check-in: «Use the orchestrate skill on research/goal-specs/12-unified-platform-MIGRATION-PLAN.md»'),
-      w._classifyPromptKind('Base directory for this skill: /Users/ethan/.claude/skills/chrome-cdp # chrome-cdp'),
-      w._classifyPromptKind('add these to my cal @/Users/ethan/.amux/uploads/ed317bd75485-upload'),
-      w._classifyPromptKind('@/Users/ethan/.amux/uploads/e80cf4ea8cfe-upload'),
-      w._classifyPromptKind('[amux-origin: gs12-mvs — server-verified] see @/Users/ethan/.amux/uploads/a.png'),
+      w._classifyPromptKind('Base directory for this skill: /Users/owner/.claude/skills/chrome-cdp # chrome-cdp'),
+      w._classifyPromptKind('add these to my cal @/Users/owner/.amux/uploads/ed317bd75485-upload'),
+      w._classifyPromptKind('@/Users/owner/.amux/uploads/e80cf4ea8cfe-upload'),
+      w._classifyPromptKind('[amux-origin: gs12-mvs — server-verified] see @/Users/owner/.amux/uploads/a.png'),
       w._classifyPromptKind('now it says this worker is blocked'),
     ];
     w.eval('_cmdHistory').pop();

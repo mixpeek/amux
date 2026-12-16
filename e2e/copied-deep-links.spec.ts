@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {cleanup} from './teardown';
 
-// Ethan, 2026-10-26: a link copied from an open file is a deep link that opens
+// The owner, 2026-10-26: a link copied from an open file is a deep link that opens
 // in the browser or the amux app, and so is a worker's. The copied link is a
 // real path (/f/<file>, /w/<worker>, api/deep_links.rs) because iOS matches
 // paths for universal links and the sign-in door keeps a path through sign-in;

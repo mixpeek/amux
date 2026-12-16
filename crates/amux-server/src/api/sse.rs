@@ -230,7 +230,7 @@ pub async fn events(
         // mismatch (rate-limited, SW-nudged), which is how clients adopt a
         // new build without a human clicking anything — the server restarts
         // on deploy, the next ping carries the new version, every open
-        // window follows. Ethan 2026-08-09: clients restart like the Python
+        // window follows. The owner 2026-08-09: clients restart like the Python
         // server's, not behind a banner.
         // .event(data), NOT .text(): KeepAlive::text() is literally
         // Event::default().comment(t), and an SSE COMMENT never reaches

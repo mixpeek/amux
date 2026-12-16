@@ -2,8 +2,8 @@
 # Copy this machine's amux vault secrets to another amux host you reach over SSH. Run it in your
 # own terminal: reading a vault value is owner-only by design, so a worker cannot run it.
 #
-#   bash cloud/desktop/vault-copy.sh ethan@1.2.3.4            # dry run: lists what would copy
-#   bash cloud/desktop/vault-copy.sh ethan@1.2.3.4 --apply    # copies
+#   bash cloud/desktop/vault-copy.sh owner@1.2.3.4            # dry run: lists what would copy
+#   bash cloud/desktop/vault-copy.sh owner@1.2.3.4 --apply    # copies
 #
 # Values go local amux (reveal, audited) -> this process -> the host's loopback through an SSH
 # tunnel (so the host sees an owner request) and are never printed or written to disk.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The Split button splits the window into panes, the page again on the right
-half, as a tab dropped on a pane's right edge does (Ethan, 2026-10-26: "make it
+half, as a tab dropped on a pane's right edge does (owner, 2026-10-26: "make it
 a quick button which takes the current pressed active window and splits it").
 The new pane opens on the same deep link and signed in ("make sure u test deep
 linking and it opening up with logged in session").

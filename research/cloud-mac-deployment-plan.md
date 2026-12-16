@@ -1,6 +1,6 @@
 # Cloud Mac deployment plan
 
-Source: MSG-70893 (card AMUX-5363), plus Ethan's follow-up on 2026-09-30.
+Source: MSG-70893 (card AMUX-5363), plus the owner's follow-up on 2026-09-30.
 Written 2026-09-30 by amux-cloud. Prices checked the same day.
 
 ## Goal
@@ -16,7 +16,7 @@ Get a customer live on amux in one day with no hardware purchase:
 
 ## Deployment model
 
-In Ethan's words (2026-09-30): we dogfood the experience ourselves first, then
+In the owner's words (2026-09-30): we dogfood the experience ourselves first, then
 deploy it for the customer the same way.
 
 1. **We go first.** We rent the Mac, set up amux and the workflows, and invite
@@ -128,7 +128,7 @@ Target: about 4 hours of our time, most of it waiting on the provider.
   nobody able to reach it. Scaleway and MacStadium both provide that access.
 - Disable automatic macOS updates. Updates get scheduled and applied by us.
 - Set energy settings: never sleep, restart after power failure.
-- Create one macOS user per person (`ethan`, `customer-name`). Separate
+- Create one macOS user per person (`owner`, `customer-name`). Separate
   accounts are what make attribution work at the OS level (see below).
 
 ### 3. Tailscale (20 min)
@@ -608,7 +608,7 @@ yet kept.
 | Backblaze B2 | under $1 |
 | **Total** | **about $200 to $230** |
 
-## Decisions needed from Ethan
+## Decisions needed from the owner
 
 - **Spending:** approve the first rental (about $200/month) and which provider,
   once the customer's region is known.

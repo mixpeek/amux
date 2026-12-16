@@ -1,5 +1,5 @@
 // Peek rendering is one named list per provider, and ⋮ → Rendering steps shows
-// what ran on the frame on screen (Ethan, 2026-10-11). The peek endpoint is
+// what ran on the frame on screen (owner, 2026-10-11). The peek endpoint is
 // stubbed with a frame the server would send, including its `render` stamp, so
 // the dashboard half runs for real against a known input.
 import { test, expect, Page } from './fixtures';

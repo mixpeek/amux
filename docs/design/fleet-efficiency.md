@@ -100,7 +100,7 @@ write, commit, land, push, send or API write before its next delivery: the
     (RCA 20261205-113606; mixpeek-cicd's 11d93de615d, 13b20521c9a and
     a79f00ea970 keep those trees).
   - Rosetta launch checking (Intel Homebrew under /usr/local): about 1.5 to
-    1.9 cores in ecosystemd, ecosystemanalyticsd and oahd. Ethan's call.
+    1.9 cores in ecosystemd, ecosystemanalyticsd and oahd. The owner's call.
   - Lane jobs in working hours (mxp-decomp, mxp-brand-a-day); each moved
     itself to off-hours after a message, which every new lane must relearn.
 - The worker view's peek route ran p95 813 ms and up to 208 s under that load

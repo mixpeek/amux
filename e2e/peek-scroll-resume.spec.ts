@@ -1,4 +1,4 @@
-// Ethan, 2026-10-02: "i cant scroll down all the way". A worker's question
+// The owner, 2026-10-02: "i cant scroll down all the way". A worker's question
 // (an AskUserQuestion picker) arrived while the terminal view was paused by a
 // small upward wheel. The frame was buffered, scrolling back to the bottom
 // resumed following without painting it, and every later poll saw "no change",

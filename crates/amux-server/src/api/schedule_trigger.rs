@@ -1,4 +1,4 @@
-//! A schedule that fires on an event (AMUX-2756; Ethan, 2026-12-08: "Make
+//! A schedule that fires on an event (AMUX-2756; the owner, 2026-12-08: "Make
 //! sure we can subscribe to linkedin activity in amux schedulers").
 //!
 //! `trigger_on` is an event type glob (`linkedin.*`,

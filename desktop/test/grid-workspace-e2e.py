@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A grid of windows saved as a workspace keeps each window's tab names and
-its zone (Ethan, 2026-10-21: "that grid that i have should be the layout that
+its zone (owner, 2026-10-21: "that grid that i have should be the layout that
 can be saved, with the state of each, with the tab names for each").
 
     desktop/test/grid-workspace-e2e.py [path/to/Amux.app]

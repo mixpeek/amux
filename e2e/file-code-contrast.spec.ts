@@ -1,4 +1,4 @@
-// Code in the file viewer is readable in light mode too (Ethan, 2026-11-08:
+// Code in the file viewer is readable in light mode too (owner, 2026-11-08:
 // "Fix how code is rendered"). The code body stays dark in light mode, and
 // plain tokens (identifiers, numbers, operators) took the PAGE text colour,
 // dark grey on #1c2128, while keywords and strings stood out. Renders real

@@ -598,7 +598,7 @@ mod tests {
             token_count(2, "2026-09-15T10:00:02.000Z", 58880, 57344, 0, 390),
             token_count(3, "2026-09-15T10:00:03.000Z", 0, 0, 0, 0),
         );
-        let p = rollout(dir.path(), "/Users/ethan/Dev/amux", &body);
+        let p = rollout(dir.path(), "/Users/owner/Dev/amux", &body);
 
         let (off, turns) = parse_codex_from(&p, 0);
         assert_eq!(
@@ -633,17 +633,17 @@ mod tests {
     #[test]
     fn a_shared_working_directory_is_left_unattributed() {
         let mut dirs = BTreeMap::new();
-        dirs.insert("alpha".to_string(), "/Users/ethan/Dev/amux".to_string());
-        dirs.insert("beta".to_string(), "/Users/ethan/Dev/amux/".to_string()); // same dir, trailing slash
-        dirs.insert("solo".to_string(), "/Users/ethan/Dev/solo".to_string());
+        dirs.insert("alpha".to_string(), "/Users/owner/Dev/amux".to_string());
+        dirs.insert("beta".to_string(), "/Users/owner/Dev/amux/".to_string()); // same dir, trailing slash
+        dirs.insert("solo".to_string(), "/Users/owner/Dev/solo".to_string());
         dirs.insert("nowhere".to_string(), String::new());
         let owners = unambiguous_owners(&dirs);
         assert_eq!(
-            owners.get("/Users/ethan/Dev/solo"),
+            owners.get("/Users/owner/Dev/solo"),
             Some(&"solo".to_string())
         );
         assert!(
-            !owners.contains_key("/Users/ethan/Dev/amux"),
+            !owners.contains_key("/Users/owner/Dev/amux"),
             "two lanes, no owner: {owners:?}"
         );
         assert!(!owners.contains_key(""), "an empty workdir owns nothing");
@@ -661,11 +661,11 @@ mod tests {
             token_count(2, "2026-09-15T10:00:02.000Z", 1000, 400, 0, 50),
             token_count(4, "2026-09-15T10:00:04.000Z", 2000, 0, 0, 70),
         );
-        rollout(sessions.path(), "/Users/ethan/Dev/amux", &body);
+        rollout(sessions.path(), "/Users/owner/Dev/amux", &body);
         let mut workdirs = BTreeMap::new();
         workdirs.insert(
             "amux-research".to_string(),
-            "/Users/ethan/Dev/amux".to_string(),
+            "/Users/owner/Dev/amux".to_string(),
         );
 
         let st = store();

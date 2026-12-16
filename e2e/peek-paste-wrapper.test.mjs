@@ -1,5 +1,5 @@
 // A pasted prompt's <pasted_content id="..."> wrapper is transport, not what
-// the person typed: the peek drops both tags (Ethan, 2026-10-08, screenshot of
+// the person typed: the peek drops both tags (owner, 2026-10-08, screenshot of
 // "</pasted_content id=\"bf0b\">" under a /goal prompt).
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';

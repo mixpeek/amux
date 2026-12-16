@@ -1,6 +1,6 @@
 // A worker's Schedules tab on a phone: with 2 active and 18 paused schedules the
 // long Inactive group squeezed Daily Routines below its own header, so the
-// active schedules could not be seen (Ethan, 2026-10-12, mixpeek-finances).
+// active schedules could not be seen (owner, 2026-10-12, mixpeek-finances).
 // Schedules are created on the e2e server for a stubbed worker.
 import {test, expect} from './fixtures';
 

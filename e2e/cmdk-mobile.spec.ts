@@ -1,9 +1,9 @@
-// Cmd+K on a phone (Ethan, 2026-12-11). A phone has no Cmd+K, so the palette
+// Cmd+K on a phone (owner, 2026-12-11). A phone has no Cmd+K, so the palette
 // opens from the 🔍 in the top bar (still one row), from a pull down on the top
 // bar, and from holding +. It is a full-screen sheet with the search box at the
 // bottom, results stacking up above it, rows at least 44px with their kind,
 // recent items before typing, a mic, and a swipe down closes it. Desktop keeps
-// the centred palette and no 🔍 (Ethan, 2026-10-20).
+// the centred palette and no 🔍 (owner, 2026-10-20).
 import { test, expect, Page } from './fixtures';
 
 const box = (page: Page, sel: string) => page.locator(sel).first().boundingBox();

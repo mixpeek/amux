@@ -1790,7 +1790,7 @@ async fn screen_event(body: axum::body::Bytes) -> Response {
         "saved" => Some("screen_recording_saved"),
         "failed" => Some("screen_recording_failed"),
         // The capture paused under a recording that is still running: the
-        // window was minimized or hidden (Ethan, 2026-12-14).
+        // window was minimized or hidden (owner, 2026-12-14).
         "interrupted" => Some("screen_recording_interrupted"),
         _ => None,
     }) else {

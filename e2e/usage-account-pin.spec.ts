@@ -7,7 +7,7 @@ import { test, expect, Page } from './fixtures';
 import { cleanup } from './teardown';
 
 const report = { cache_age_s: 0, cache_ttl_s: 60, providers: [
-  { id: 'claude', label: 'Claude', available: true, metered: true, account: 'ethan@mixpeek.com',
+  { id: 'claude', label: 'Claude', available: true, metered: true, account: 'owner@mixpeek.com',
     windows: [{ label: 'Weekly · all models', remaining_percent: 0, used_percent: 100 }],
     spend: { enabled: true, used: { amount_minor: 31482, exponent: 2, currency: 'USD' }, cap: { credits: { amount_minor: 4000, exponent: 2 }, money: null } } },
 ] };
@@ -36,7 +36,7 @@ test('the Claude account can be kept, so the rotator does not switch away', asyn
 
     await keep.click();
     await expect(card.locator('.usage-pin')).toHaveText('Kept · let it rotate');
-    expect(await pinned(page), 'the pin the rotator reads').toBe('ethan@mixpeek.com');
+    expect(await pinned(page), 'the pin the rotator reads').toBe('owner@mixpeek.com');
 
     await card.locator('.usage-pin').click();
     await expect(card.locator('.usage-pin')).toHaveText('Keep this account');

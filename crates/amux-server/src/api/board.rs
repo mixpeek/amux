@@ -137,7 +137,7 @@ fn note_board_off_refusal(worker: &str, path: &str) -> Option<u64> {
     board_off_warn_at(*n).then_some(*n)
 }
 
-/// An ISOLATED worker has no board (Ethan, 2026-10-10: "isolated = no
+/// An ISOLATED worker has no board (owner, 2026-10-10: "isolated = no
 /// understanding of board").
 ///
 /// Isolation already stopped the board from reaching the lane: no prompt
@@ -150,7 +150,7 @@ fn note_board_off_refusal(worker: &str, path: &str) -> Option<u64> {
 ///
 /// The caller is named by `X-Amux-Worker` / `X-Amux-Session`, the attribution
 /// every board write already uses. The owner (a verified local member, i.e. the
-/// dashboard) is never refused, so Ethan can still put a card on an isolated
+/// dashboard) is never refused, so the owner can still put a card on an isolated
 /// lane's board by hand.
 async fn refuse_isolated_caller(
     req: axum::extract::Request,
@@ -159,7 +159,7 @@ async fn refuse_isolated_caller(
     let headers = req.headers();
     if super::org::local_member_actor(headers).is_none() {
         let name = crate::api::groups::hdr_worker(headers);
-        // An admin-group worker keeps the board even when isolated (Ethan, 2026-10-17).
+        // An admin-group worker keeps the board even when isolated (owner, 2026-10-17).
         // A worker with every Board tab switch off has no board either (same day:
         // "if all these are off, the board is not used").
         let unused = !name.is_empty() && !crate::api::session_verbs::session_is_isolated(&name)
@@ -1109,7 +1109,7 @@ fn unanimous_gate(considered: usize, moved: usize, refused: &[Value]) -> Option<
 
 /// POST /api/board/bulk-migrate — move every live card out of one column.
 ///
-/// Ethan, 2026-09-02: an ellipsis on a board column, "migrate all ... for
+/// The owner, 2026-09-02: an ellipsis on a board column, "migrate all ... for
 /// example in backlog to discarded".
 ///
 /// A GATED TARGET IS REFUSED OUTRIGHT, and that is the design rather than a
@@ -1620,7 +1620,7 @@ async fn get_contract(
         },
         "card_effective_gates": card_gates,
         "frozen_contract": frozen_contract,
-        // Global done constraint (Ethan). Applies to EVERY type on top of the
+        // Global done constraint (owner). Applies to EVERY type on top of the
         // per-type gate above, and unlike those criteria it is machine-checked
         // against the card text, so gate_ack / --checked cannot satisfy it.
         "done_requires_asset_link": {
@@ -1660,7 +1660,7 @@ async fn get_contract(
             "not_retroactive": "the 445 existing cards are untouched — the gate is on the transition. They drain by being re-asked, not by a sweep guessing on their behalf",
             "owner_view": "GET /api/board/needsyou — ranked by age x blast radius, capped at 10, ?all=1 for the remainder",
         },
-        // Global `verified` constraint (Ethan, 2026-08-29). Published HERE and
+        // Global `verified` constraint (owner, 2026-08-29). Published HERE and
         // not only in the 409, because a gate you can only learn by tripping it
         // is the AF-112 shape — the reader who most needs it is the one about
         // to be refused.
@@ -2038,7 +2038,7 @@ async fn patch_session_gates(State(state): State<AppState>, Json(body): Json<Val
 // ---- board status (column) mutations -------------------------------------
 //
 // Python parity, amux-server.py:69484-69560 + 69209 (reorder). The PATCH was
-// the live 405 Ethan hit editing a column (request_log target
+// the live 405 the owner hit editing a column (request_log target
 // /api/board/statuses/review, 2026-08-09) — GET was ported for AMUX-2596 and
 // the mutation verbs were not.
 
@@ -2589,7 +2589,7 @@ fn actor_from_headers(headers: &HeaderMap) -> (Actor, String) {
 /// [`IssueRow::snapshot`] — the SAME serialization the event journal records
 /// as each mutation's payload (RR-0111a), so API body, journal payload, and
 /// replay verification can never drift apart.
-/// Designate a card whose owning lane is ISOLATED (AMUX-3713, Ethan: "the card
+/// Designate a card whose owning lane is ISOLATED (AMUX-3713, the owner: "the card
 /// should have a designation that it is").
 ///
 /// An isolated worker is a raw agent with the harness stripped: hidden from the
@@ -3943,9 +3943,9 @@ pub fn list_body_known(row: &IssueRow, slim: bool, stale: bool, isolated: Option
                 let low = l.to_lowercase();
                 // EVERY SPELLING THE CLIENT REGEX ACCEPTS, or the two disagree
                 // about the same card. app.js's _focusAsk uses
-                // /NEEDS[- ]?(?:YOU|ETHAN|HUMAN):/i, which admits the space and
-                // no-separator forms for ETHAN and HUMAN too — this list had
-                // only the hyphenated ones, so a card marked "NEEDS ETHAN:"
+                // /NEEDS[- ]?(?:YOU|OWNER|HUMAN):/i, which admits the space and
+                // no-separator forms for OWNER and HUMAN too — this list had
+                // only the hyphenated ones, so a card marked "NEEDS OWNER:"
                 // produced a note in the client and none here. Under slim the
                 // client reads THIS field, so the divergence would have shown
                 // up as the marker silently ceasing to work for those spellings
@@ -5451,7 +5451,7 @@ fn needsyou_policy_refusal(session: Option<&str>, how: &str) -> Value {
 /// 423 untyped (86%), untyped median age 16 days, oldest 59. Still leaking at
 /// the time of measurement — 13 untyped created in 24h against 15 typed, 40 in
 /// 72h, 106 in 7d — across every lane (backend 53, amux 53, ts-gke 41,
-/// gtm-engine 39, ETHAN 33), which is what makes it the API and not a habit.
+/// gtm-engine 39, OWNER 33), which is what makes it the API and not a habit.
 ///
 /// ONE BUILDER, TWO CALLERS, on purpose. A second copy of this vocabulary would
 /// drift from the first, and the caller must learn the SAME contract at whichever
@@ -5472,7 +5472,7 @@ fn needsyou_ask_refusal(verdict: bs::AskVerdict, id: &str, session: Option<&str>
             "needsyou_requires_specific_actor",
         ),
         bs::AskVerdict::NoQuestion => (
-            "`ask_question` has to be an actual question, in a sentence. \"Blocked on Ethan\" with no question is not an ask — that phrasing is most of what is sitting in this queue today.",
+            "`ask_question` has to be an actual question, in a sentence. \"Blocked on the owner\" with no question is not an ask — that phrasing is most of what is sitting in this queue today.",
             "needsyou_ask_has_no_question",
         ),
         bs::AskVerdict::NotAQuestion => (
@@ -9593,7 +9593,7 @@ mod overlap_reconciliation_tests {
         assert_eq!(permit["allowed"], true);
     }
 
-    /// Ethan, 2026-10-10: "isolated = no understanding of board". An isolated
+    /// The owner, 2026-10-10: "isolated = no understanding of board". An isolated
     /// worker is refused on every board verb, an ordinary worker and the owner
     /// are not. Both directions, so a guard that refused everyone, or no one,
     /// fails here.
@@ -11479,7 +11479,7 @@ pub async fn patch_item(
         );
     }
     let force_actor = actor_name.clone();
-    // AF-701: a VERIFIED local member (Ethan, from the dashboard) is always
+    // AF-701: a VERIFIED local member (owner, from the dashboard) is always
     // allowed and stays exempt from the cross-lane archive guard below —
     // captured separately from `caller_lane` so the exemption survives while
     // the next comment's bug does not.
@@ -11740,7 +11740,7 @@ pub async fn patch_item(
                 // registered worker owns stays theirs.
                 let orphan_rescue = requested_owner.as_deref().is_some_and(|to| {
                     let from = row.session.as_deref().unwrap_or("").trim();
-                    // The owner's board (ETHAN) has no worker registration
+                    // The owner's board (OWNER) has no worker registration
                     // either, and holds the asks waiting on the owner: never
                     // orphaned, and neither is a card a human owns.
                     !from.is_empty()
@@ -12525,7 +12525,7 @@ pub async fn patch_item(
                         .map(str::trim)
                         .unwrap_or("");
                     // AF-701: `is_local_member` outranks the identity check — a
-                    // verified local member (Ethan) is always allowed, same as
+                    // verified local member (owner) is always allowed, same as
                     // before. What changed is that a caller who is NEITHER named
                     // NOR the local member (a truly anonymous request) no longer
                     // gets waved through just because `caller_lane` reads "".
@@ -13143,7 +13143,7 @@ pub async fn patch_item(
                 // human still owes an answer; every other transition stays open
                 // so board-drive, promotion and reassignment keep working
                 // unchanged. The exemptions match the archive guard exactly: the
-                // owning lane, and a verified local member (Ethan, from the
+                // owning lane, and a verified local member (owner, from the
                 // dashboard). `authorized_by` is the truthful path for a lane
                 // that legitimately answers another team's ask (ethos rule 3),
                 // and it is the same key, so there is one thing to learn.
@@ -13709,7 +13709,7 @@ pub async fn patch_item(
                         }
                     }
 
-                    // Global done-link constraint (Ethan, 2026-08-17): a card
+                    // Global done-link constraint (owner, 2026-08-17): a card
                     // cannot enter `done` without pointing at the artifact it
                     // produced. It sits ALONGSIDE the ack gate, not inside it, so
                     // it is MACHINE-VALIDATED against the card text here and a
@@ -13967,7 +13967,7 @@ pub async fn patch_item(
 
                     // AF-317 (a): A LANE'S `todo` IS A DISPATCH QUEUE, NOT A PILE.
                     //
-                    // Ethan, 2026-08-29: "some workers have an infinite # of
+                    // The owner, 2026-08-29: "some workers have an infinite # of
                     // growing backlogs and todo then they go idle."
                     //
                     // AF-317's "median age 28.8 days" counted ARCHIVED cards and
@@ -14262,7 +14262,7 @@ pub async fn patch_item(
                                     "needsyou_requires_specific_actor",
                                 ),
                                 bs::AskVerdict::NoQuestion => (
-                                    "`ask_question` has to be an actual question, in a sentence. \"Blocked on Ethan\" with no question is not an ask — that phrasing is most of what is sitting in this queue today.",
+                                    "`ask_question` has to be an actual question, in a sentence. \"Blocked on the owner\" with no question is not an ask — that phrasing is most of what is sitting in this queue today.",
                                     "needsyou_ask_has_no_question",
                                 ),
                                 bs::AskVerdict::NotAQuestion => (
@@ -14445,7 +14445,7 @@ pub async fn patch_item(
                             ack_via = Some(format!("gate_checked ({}/{})", gc.len(), eff_gate.len()));
                         } else if map.get("gate_ack").and_then(Value::as_bool).unwrap_or(false) {
                             // ONE BOOLEAN CANNOT STAND FOR FOUR CLAIMS AT
-                            // `verified` (Ethan, 2026-08-29: "i thought our
+                            // `verified` (owner, 2026-08-29: "i thought our
                             // gates per status were clear, maybe make them
                             // stronger enforced").
                             //
@@ -14839,7 +14839,7 @@ pub async fn patch_item(
                                 format!("{actor_name}: {from_raw} -> {target_raw}{authz}")
                             };
                             next.log = Some(bs::append_log(next.log.as_deref(), &stamp, &line));
-                            // AMUX-3607, Ethan's 2026-08-05 directive: every
+                            // AMUX-3607, the owner's 2026-08-05 directive: every
                             // action a worker takes is logged WITH the
                             // permission scope that allowed it, each layer
                             // individually. Written on EVERY transition,
@@ -14913,7 +14913,7 @@ pub async fn patch_item(
                             next.version = i64::try_from(updated.version).unwrap_or(next.version + 1);
 
                             // REVISIT DATE ON THE TWO STATUSES NOTHING DRAINS
-                            // (Ethan, 2026-08-29: "some workers have an
+                            // (owner, 2026-08-29: "some workers have an
                             // infinite # of growing backlogs and todo then they
                             // go idle"). `backlog` and `needsyou` are the only
                             // statuses with no gate AND no exit an automated
@@ -15090,7 +15090,7 @@ pub async fn patch_item(
                 );
             }
 
-            // THE CARD IS THE SOURCE OF TRUTH FOR ITS OWN HISTORY (Ethan,
+            // THE CARD IS THE SOURCE OF TRUTH FOR ITS OWN HISTORY (owner,
             // 2026-08-10: "make sure that board tasks maintain as the source of
             // truth (updates, history, changes, etc.) all go into that board
             // task as history — this should be amux wide").
@@ -16328,7 +16328,7 @@ mod af701_archive_guard_tests {
                         ask_type: Some("decision".into()),
                         ask_question: Some("is this ok?".into()),
                         ask_unblocks: Some("the fixture proceeds".into()),
-                        ask_actor: Some("ethan".into()),
+                        ask_actor: Some("owner".into()),
                         source: Some("test".into()),
                         requested_by: None,
                         callback_session: None,
@@ -16440,11 +16440,11 @@ mod af701_archive_guard_tests {
         status
     }
 
-    // Ethan, 2026-09-28: "whenever we approve it needs to be saved across the harness".
+    // The owner, 2026-09-28: "whenever we approve it needs to be saved across the harness".
     #[tokio::test]
     async fn an_owner_approval_through_the_route_is_learned_once_and_a_workers_is_not() {
         let (state, store) = fixture();
-        let q = "Can you mint a new Ethan Personal org API key in Studio and store it as GTM_MIXPEEK_API_KEY in mixpeek repo secrets?";
+        let q = "Can you mint a new the owner Personal org API key in Studio and store it as GTM_MIXPEEK_API_KEY in mixpeek repo secrets?";
         let owner_card = seed(&store, "mxp-marketing", "needsyou");
         set_ask(&store, &owner_card, "credential", q);
         assert_eq!(route(&state, &owner_card, HeaderMap::new(), json!({"status": "todo", "authorized_by": "owner (needs-input triage)", "desc_append": "[Sep 28] Approved by owner in needs-input triage."})).await, StatusCode::OK);
@@ -16790,7 +16790,7 @@ mod af701_archive_guard_tests {
         let _g = crate::api::settings::test_env::set_home(h);
         std::fs::write(h.join("sessions/spoke.env"), "AMUX_CONTRACT_DONE=1\nAMUX_CONTRACT_HUB=hub\n").unwrap();
         let ask = seed(&store, "spoke", "needsyou");
-        let body = json!({"status": "todo", "authorized_by": "ethan"});
+        let body = json!({"status": "todo", "authorized_by": "owner"});
         assert_eq!(route(&state, &ask, owner_headers("peer"), body.clone()).await, StatusCode::FORBIDDEN, "a peer's authorized_by is not a clearance");
         assert_eq!(current(&store, &ask).status, "needsyou");
         let blocked = seed(&store, "spoke", "blocked");
@@ -17330,7 +17330,7 @@ mod af701_archive_guard_tests {
         assert_eq!(row(&new_frozen).0, None, "a fresh frozen check is left to run");
     }
 
-    /// Ethan, 2026-10-07 (acceleration item 1): a proof card entering doing
+    /// The owner, 2026-10-07 (acceleration item 1): a proof card entering doing
     /// gets one pre-run review of its plan, and its gaps reach the lane and
     /// the card before the expensive run. A non-proof card gets none, and the
     /// same plan is never pre-reviewed twice.
@@ -17465,7 +17465,7 @@ mod af701_archive_guard_tests {
             &state,
             &id,
             HeaderMap::new(),
-            json!({"archived": true, "authorized_by": "ethan", "archive_outcome": "no longer needed"}),
+            json!({"archived": true, "authorized_by": "owner", "archive_outcome": "no longer needed"}),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -17475,7 +17475,7 @@ mod af701_archive_guard_tests {
     #[tokio::test]
     async fn a_verified_local_member_can_still_archive_any_lanes_card_unauthorized() {
         // Regression control: the human-from-the-dashboard exemption must
-        // survive closing the anonymous hole, or archiving breaks for Ethan.
+        // survive closing the anonymous hole, or archiving breaks for the owner.
         let (state, store) = fixture();
         let id = seed(&store, "some-lane", "todo");
         let (status, _body) = patch_as(
@@ -18145,7 +18145,7 @@ mod af930_waiting_on_tests {
         let (state, store) = fixture();
         let id = seed(&store, None);
         let ask = json!({
-            "actor": "Ethan",
+            "actor": "Owner",
             "type": "decision",
             "question": "is this ok?",
             "unblocks": "either answer moves it",
@@ -18193,7 +18193,7 @@ mod af930_waiting_on_tests {
     async fn a_mixed_field_patch_does_not_lose_waiting_on() {
         let (state, store) = fixture();
         let id = seed(&store, None);
-        let ask = json!({"actor": "Ethan", "type": "decision", "question": "q", "unblocks": "u"});
+        let ask = json!({"actor": "Owner", "type": "decision", "question": "q", "unblocks": "u"});
         let (status, body) = patch_as(
             &state,
             &id,
@@ -18211,7 +18211,7 @@ mod af930_waiting_on_tests {
     async fn an_invalid_shape_is_rejected_and_does_not_clear_an_existing_value() {
         let (state, store) = fixture();
         let existing =
-            json!({"actor": "Ethan", "type": "decision", "question": "q", "unblocks": "u"});
+            json!({"actor": "Owner", "type": "decision", "question": "q", "unblocks": "u"});
         let id = seed(&store, Some(&serde_json::to_string(&existing).unwrap()));
         let (status, body) = patch_as(&state, &id, json!({"waiting_on": 5})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -18227,7 +18227,7 @@ mod af930_waiting_on_tests {
     async fn an_explicit_null_still_clears_it() {
         let (state, store) = fixture();
         let existing =
-            json!({"actor": "Ethan", "type": "decision", "question": "q", "unblocks": "u"});
+            json!({"actor": "Owner", "type": "decision", "question": "q", "unblocks": "u"});
         let id = seed(&store, Some(&serde_json::to_string(&existing).unwrap()));
         let (status, body) = patch_as(&state, &id, json!({"waiting_on": null})).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -18260,7 +18260,7 @@ mod af930_waiting_on_tests {
     async fn a_pre_encoded_object_string_is_rejected_not_double_encoded() {
         let (state, store) = fixture();
         let id = seed(&store, None);
-        let ask = json!({"actor": "Ethan", "type": "decision", "question": "q", "unblocks": "u"});
+        let ask = json!({"actor": "Owner", "type": "decision", "question": "q", "unblocks": "u"});
         let pre_encoded = serde_json::to_string(&ask).unwrap();
         let (status, body) = patch_as(&state, &id, json!({"waiting_on": pre_encoded})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -18789,7 +18789,7 @@ async fn status_request(
         headers
             .get("X-Amux-User-Email")
             .and_then(|v| v.to_str().ok())
-            .unwrap_or("Ethan")
+            .unwrap_or("Owner")
             .to_string()
     } else {
         requester
@@ -19942,7 +19942,7 @@ mod isolation_designation_tests {
     /// AMUX-3713: a card whose owning lane is ISOLATED says so, and an ordinary
     /// one does not.
     ///
-    /// Ethan asked for this after the verification: isolated mode works — the
+    /// The owner asked for this after the verification: isolated mode works — the
     /// peer fleet list hides those workers and a peer send is refused 403 — but
     /// their CARDS were exempt from all of it. `desktop` owns 25 board cards and
     /// not one carried any indication that the owning lane is undiscoverable and
@@ -20514,9 +20514,9 @@ mod slim_tests {
             .is_none());
     }
 
-    /// Every spelling app.js's /NEEDS[- ]?(?:YOU|ETHAN|HUMAN):/i accepts must
+    /// Every spelling app.js's /NEEDS[- ]?(?:YOU|OWNER|HUMAN):/i accepts must
     /// produce a note here, or the slim client and the full client disagree
-    /// about the same card. The three ETHAN/HUMAN space and no-separator forms
+    /// about the same card. The three OWNER/HUMAN space and no-separator forms
     /// were missing until 2026-08-11.
     #[test]
     fn needsyou_matches_every_spelling_the_client_regex_accepts() {
@@ -21301,7 +21301,7 @@ mod standing_approval_door_tests {
     fn park(extra: Value) -> Value {
         let mut v = json!({
             "status": "needsyou",
-            "ask_actor": "ethan",
+            "ask_actor": "owner",
             "ask_type": "decision",
             "ask_question": "Can I go ahead with this?",
             "ask_unblocks": "the owner answers go or no-go",

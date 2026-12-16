@@ -4,7 +4,7 @@ Date: 2026-07-29. Audited: `cloud/gateway/gateway.py` (2592 lines), `amux-server
 
 ## Goal
 
-Provision an isolated amux cloud environment on behalf of a prospect by email. They receive an email invitation, create an account, and land in a dedicated workspace. The POC has a 7-day expiration and a $5 Claude Code budget. Exceeding either shows an upgrade path (Stripe: platform fee + subscription). Ethan has god mode: create accounts, access any workspace, act inside it, with per-user attribution and real-time bidirectional visibility.
+Provision an isolated amux cloud environment on behalf of a prospect by email. They receive an email invitation, create an account, and land in a dedicated workspace. The POC has a 7-day expiration and a $5 Claude Code budget. Exceeding either shows an upgrade path (Stripe: platform fee + subscription). The owner has god mode: create accounts, access any workspace, act inside it, with per-user attribution and real-time bidirectional visibility.
 
 ## What already exists (verified)
 
@@ -25,7 +25,7 @@ Provision an isolated amux cloud environment on behalf of a prospect by email. T
 ## Gaps
 
 1. **No provision-by-email.** No endpoint creates a workspace for someone who has not signed up. `org_invites` are link-tokens shown in the UI; no email is ever sent.
-2. **No admin god mode into workspaces.** Admin endpoints are read-only ops. Ethan cannot open or act inside another user's workspace unless he is an org member. No impersonation or auto-membership.
+2. **No admin god mode into workspaces.** Admin endpoints are read-only ops. The owner cannot open or act inside another user's workspace unless he is an org member. No impersonation or auto-membership.
 3. **No budget enforcement.** Cost data exists per container but the gateway never reads it. No budget column, no gate, no shutdown of running workers when the cap is hit (a running agent keeps burning tokens even if the user never loads the page again).
 4. **No budget-exceeded modal / platform-fee checkout.** The upgrade page covers trial expiry only, subscription-only pricing. No one-time platform fee line item, no POC-specific copy (production-grade workers, dedicated machine, support, workflow buildout).
 5. **Attribution not universal.** Board creator and message history record the acting email, but other mutations (worker create/stop, notes, schedules, files) do not consistently record which human did it. No visible "who did this" in most UI surfaces, no presence indicator.
@@ -45,7 +45,7 @@ Build:
 
 Test: unit-less gateway, so test in prod-like: provision a test email (mailbox we control), assert Clerk invitation created, invite accept joins the right org, admin sees and can enter the workspace.
 
-Verify in prod: provision a real throwaway email end to end, both Ethan and the invited account in the same workspace, then admin cleanup.
+Verify in prod: provision a real throwaway email end to end, both the owner and the invited account in the same workspace, then admin cleanup.
 
 ### Phase 2: Budget metering + enforcement
 
@@ -75,9 +75,9 @@ Verify in prod: real checkout worker created (can cancel before paying), confirm
 Build (amux-server.py, single codebase):
 - Record `X-Amux-User-Email` on every mutating endpoint that currently skips it: worker create/stop/send, notes writes, schedule mutations, file ops. Store in the existing audit/history structures (board already does this).
 - Surface it: board card creator chip already exists; add actor email to worker history entries and the activity feed so "who did this" is visible to both parties in real time.
-- Presence (optional, if time allows): SSE-driven "Ethan is viewing" indicator using the identity already injected into the page.
+- Presence (optional, if time allows): SSE-driven "The owner is viewing" indicator using the identity already injected into the page.
 
-Test: two browsers (Ethan + POC user) against one workspace; actions from each side appear on the other within ~2s with correct attribution. Extend `e2e_poc.py` to assert attribution fields via API.
+Test: two browsers (The owner + POC user) against one workspace; actions from each side appear on the other within ~2s with correct attribution. Extend `e2e_poc.py` to assert attribution fields via API.
 
 Verify in prod: live two-account worker in the provisioned workspace.
 
@@ -85,7 +85,7 @@ Verify in prod: live two-account worker in the provisioned workspace.
 
 1 → 2 → 3 can ship independently behind admin-only surface area; 4 is server-side and rides the normal deploy. The E2E suite gains `e2e_poc.py` run on the same daily schedule (SCHED-161 companion) so provisioning, budget gate, and attribution stay verified continuously.
 
-## Open items needing Ethan
+## Open items needing the owner
 
 - `ADMIN_EMAILS` value in `/etc/amux/gateway.env` could not be verified remotely (SSH unreachable from this worker; Tailscale needs re-auth). Confirm it contains your email before Phase 1 verification.
 - Stripe: create the one-time platform fee price and pick the amount; confirm POC subscription price ($20/mo current Pro, or a distinct POC-upgrade price).

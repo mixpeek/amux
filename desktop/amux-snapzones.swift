@@ -1,7 +1,7 @@
 import Cocoa
 
 // Snap zones: where a dragged window or tab lands when the cursor reaches an
-// edge of a display (Ethan, 2026-10-21: "drag a tab into a snap to grid window
+// edge of a display (owner, 2026-10-21: "drag a tab into a snap to grid window
 // with different sizes/positions"). Away from the edges a drag keeps the grid
 // snap in amux-workspace.swift; these give the sizes.
 //

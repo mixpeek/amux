@@ -48,17 +48,17 @@ async fn the_owner_pins_the_claude_account_and_a_worker_cannot() {
     let (s, v) = call(&app, "GET", None, None).await;
     assert_eq!((s, v["pinned"].clone()), (StatusCode::OK, Value::Null), "nothing pinned yet: {v}");
 
-    let (s, v) = call(&app, "POST", None, Some(json!({"email": "Ethan@Mixpeek.com"}))).await;
+    let (s, v) = call(&app, "POST", None, Some(json!({"email": "Owner@Mixpeek.com"}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(std::fs::read_to_string(rotate.join("pinned")).unwrap(), "ethan@mixpeek.com\n", "the file the rotator reads");
+    assert_eq!(std::fs::read_to_string(rotate.join("pinned")).unwrap(), "owner@mixpeek.com\n", "the file the rotator reads");
     let (_, v) = call(&app, "GET", None, None).await;
-    assert_eq!(v["pinned"], "ethan@mixpeek.com");
+    assert_eq!(v["pinned"], "owner@mixpeek.com");
 
     let (s, v) = call(&app, "POST", Some("w1"), Some(json!({"email": "other@x.com"}))).await;
     assert_eq!((s, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("owner_only")));
     let (s, _) = call(&app, "POST", None, Some(json!({"email": "not an email"}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert_eq!(std::fs::read_to_string(rotate.join("pinned")).unwrap(), "ethan@mixpeek.com\n", "a refused write changes nothing");
+    assert_eq!(std::fs::read_to_string(rotate.join("pinned")).unwrap(), "owner@mixpeek.com\n", "a refused write changes nothing");
 
     let (s, v) = call(&app, "POST", None, Some(json!({"email": null}))).await;
     assert_eq!((s, v["pinned"].clone()), (StatusCode::OK, Value::Null), "{v}");

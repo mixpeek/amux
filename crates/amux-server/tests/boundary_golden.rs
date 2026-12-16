@@ -137,7 +137,7 @@ async fn native_output_matches_recorded_python_fixtures() {
         .to_string_lossy()
         .into_owned();
     // Recorded deny cases point at the recording machine's home.
-    let recorded_home = "/Users/ethan";
+    let recorded_home = "/Users/owner";
     let local_home = std::env::var("HOME").unwrap();
 
     let td = tempfile::tempdir().unwrap();

@@ -3,7 +3,7 @@
 //!
 //! # The question this exists to answer
 //!
-//! Ethan screenshotted a lane reading WORKING + AGENTS with "Last interaction
+//! The owner screenshotted a lane reading WORKING + AGENTS with "Last interaction
 //! 31m ago", over a pane whose visible text was the agent saying it had no task
 //! queued and "Worked for 9s" — a finished turn — and asked whether that was
 //! accurate. By the time the screenshot arrived the badge read `idle`,

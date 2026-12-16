@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What the Mac app costs, measured on the built app (Ethan, 2026-10-25:
+"""What the Mac app costs, measured on the built app (owner, 2026-10-25:
 "improve speed, reduce footprint, make it all faster, with zero degradation").
 
     desktop/test/perf-bench.py [path/to/Amux.app] [--idle 60] [--json out.json]

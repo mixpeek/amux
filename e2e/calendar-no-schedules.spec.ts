@@ -1,4 +1,4 @@
-// The amux calendar shows no schedules (Ethan, 2026-10-24: "i dont want
+// The amux calendar shows no schedules (owner, 2026-10-24: "i dont want
 // schedulers on the amux calendar - its too bloated"). Every enabled
 // schedule's next run used to be drawn as an event; they live in the
 // Scheduler tab, and the calendar has no layer or toggle for them.

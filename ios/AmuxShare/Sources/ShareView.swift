@@ -3,7 +3,7 @@ import UIKit
 
 /// Pick one or more workers, add an optional note, send.
 ///
-/// Layout (Ethan, 2026-09-30): search by name at the top, then Filter and Sort
+/// Layout (owner, 2026-09-30): search by name at the top, then Filter and Sort
 /// on one row under it, then the worker list (tap to select, several allowed),
 /// then the note in a bar at the bottom. Cancel and Send live in the navigation
 /// bar and never leave it: Send turns into a spinner while sending instead of
@@ -13,14 +13,14 @@ import UIKit
 /// refreshes behind it, from the server's light `view=picker` list.
 struct ShareView: View {
     /// What was shared. Filled in the background: the picker opens at once and
-    /// the list loads while photos or videos are still being copied (Ethan,
+    /// the list loads while photos or videos are still being copied (owner,
     /// 2026-10-01: "make the workers load faster").
     @ObservedObject var input: ShareInput
     /// workers, note, progress(step text), done(sent / queued / failed)
     let onSend: ([String], String, @escaping (String) -> Void, @escaping (ShareOutcome) -> Void) -> Void
     let onCancel: () -> Void
 
-    /// THE CACHED LIST IS IN THE FIRST FRAME (Ethan, 2026-10-03: "loading
+    /// THE CACHED LIST IS IN THE FIRST FRAME (owner, 2026-10-03: "loading
     /// workers should be instant"). It used to be read in `.task`, after the
     /// first render, so every open showed a spinner frame before the rows.
     init(input: ShareInput,
@@ -71,21 +71,21 @@ struct ShareView: View {
     /// Send was tapped with no worker picked: say so instead of ignoring it.
     @State private var pickHint = false
     /// Sent: the card shows a check for a moment before the sheet closes, so a
-    /// fast send is still visibly a send (Ethan, 2026-10-01).
+    /// fast send is still visibly a send (owner, 2026-10-01).
     @State private var sent = false
     /// The network failed: the share is in the outbox and will go when online.
     @State private var queuedNote: String?
     @State private var sendStep = ""
     @FocusState private var focused: Field?
     enum Field { case search, note }
-    /// ACTIVE ONLY, BY DEFAULT (Ethan, 2026-09-23; AMUX-5015).
+    /// ACTIVE ONLY, BY DEFAULT (owner, 2026-09-23; AMUX-5015).
     ///
     /// LIFECYCLE, NOT `running`. A send to a stopped-but-active lane queues and
     /// delivers when it starts; a send to a PAUSED lane parks indefinitely
     /// (AMUX-5006). `@State`, so it resets to active for every share.
     @State private var activeOnly = true
 
-    /// RECENTLY SHARED IS THE DEFAULT (Ethan, 2026-09-30: "sort by last shared
+    /// RECENTLY SHARED IS THE DEFAULT (owner, 2026-09-30: "sort by last shared
     /// should be default"), then volume. Both are counted on this device from
     /// successful sends (AmuxStore.recordShare). Activity and Name stay.
     enum SortOrder: String, CaseIterable, Identifiable {
@@ -402,7 +402,7 @@ struct ShareView: View {
     }
 
     /// What happens after Send, step by step: uploads can take a while and the
-    /// sheet used to sit still until it closed (Ethan, 2026-09-29: "when i hit
+    /// sheet used to sit still until it closed (owner, 2026-09-29: "when i hit
     /// send indicate its sending").
     private var sendingCard: some View {
         VStack(spacing: 10) {
@@ -443,7 +443,7 @@ struct ShareView: View {
 
     private func send() {
         guard !sending else { return }
-        // EVERY TAP ANSWERS (Ethan, 2026-10-02: "i click send nothing
+        // EVERY TAP ANSWERS (owner, 2026-10-02: "i click send nothing
         // happens"). With no worker picked the button used to be disabled, and
         // a disabled button gives nothing back to a tap.
         if selected.isEmpty {

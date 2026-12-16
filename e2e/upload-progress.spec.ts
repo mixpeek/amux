@@ -1,4 +1,4 @@
-// AMUX-5504 (Ethan, 2026-10-02): a 40 MB video from the iPhone app sat at
+// AMUX-5504 (owner, 2026-10-02): a 40 MB video from the iPhone app sat at
 // "Uploading 0%". upload/start answered three times; no chunk ever reached the
 // server. Each case below is one rule of the fix, driven through the real
 // composer with routed upload endpoints (no real worker is involved).

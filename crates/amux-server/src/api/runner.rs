@@ -553,7 +553,7 @@ fn dependency_component(conn: &Connection, hub: &str, root: &str, cap: usize) ->
 }
 
 /// Move a blocking hub card and its dependency component to `lane` as one
-/// unit (Ethan, 2026-10-07: the blocking plan items and the proof cards that
+/// unit (owner, 2026-10-07: the blocking plan items and the proof cards that
 /// depend on them all sat on the orchestrator's board, and the same-board
 /// rule refused moving any one of them alone). All or nothing in one
 /// savepoint: ownership of every member changes together (validated as a
@@ -1329,7 +1329,7 @@ mod tests {
             "A-HIGH unblocks P1 directly and P2, P3 through A-MID: 3, against A-LOW's 1");
         assert_eq!((card("A-HIGH").session.as_deref(), card("A-HIGH").status.as_str()), (Some("ub-a"), "todo"));
         // HUB-DEP cannot leave the hub alone while P5 depends on it there; it
-        // moves with its dependency group (Ethan, 2026-10-07).
+        // moves with its dependency group (owner, 2026-10-07).
         assert_eq!(pull_from_pool(&store, "ub-c").await, PoolPull::Assigned { card: "HUB-DEP".into(), hub: "hub".into() });
         assert_eq!((card("HUB-DEP").session.as_deref(), card("HUB-DEP").status.as_str()), (Some("ub-c"), "todo"));
         assert_eq!((card("P5").session.as_deref(), card("P5").status.as_str()), (Some("ub-c"), "backlog"),

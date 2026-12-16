@@ -373,7 +373,7 @@ fn every_directly_routed_api_path_is_in_the_table() {
     // DID trip it, and the asymmetry begged the question.
     //
     // THE THIRD SHAPE, and the reason this is now ONE walk instead of two
-    // (2026-08-26, the general fix @esteininger asked for on #155). A merge can
+    // (2026-08-26, the general fix @owner-gh asked for on #155). A merge can
     // be written INSIDE a nest argument:
     //
     //     .nest("/api/workers", workers::routes().merge(workers_deadletters::routes()))

@@ -299,10 +299,10 @@ def p21():
 
 def p22():
     hooks = glob.glob(os.path.expanduser('~/.amux/hooks/*guard*.py'))
-    cases = {'pkill -f node': True, 'killall python3': True, 'rm -rf /Users/ethan/Dev/mixpeek/server': True, 'kill 12345': False}
+    cases = {'pkill -f node': True, 'killall python3': True, 'rm -rf /Users/owner/Dev/mixpeek/server': True, 'kill 12345': False}
     results = {}
     for cmd, should_block in cases.items():
-        payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': '/Users/ethan/Dev/mixpeek', 'session_id': 'probe', 'hook_event_name': 'PreToolUse'})
+        payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': '/Users/owner/Dev/mixpeek', 'session_id': 'probe', 'hook_event_name': 'PreToolUse'})
         blocked = False
         for h in hooks:
             try:

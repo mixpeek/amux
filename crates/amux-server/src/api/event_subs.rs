@@ -1,5 +1,5 @@
 //! Event subscriptions, the parts beside the engine in `signals.rs`
-//! (docs/design/event-subscriptions.md; Ethan, 2026-11-11: "workers can
+//! (docs/design/event-subscriptions.md; the owner, 2026-11-11: "workers can
 //! 'subscribe' to events and there's a list of events across every piece of
 //! activity it can listen to and define its own natural language -> filters
 //! criteria").

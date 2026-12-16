@@ -7,7 +7,7 @@ here; each folder's `CLAUDE.md` says what is true of that folder. Neither restat
 
 - **Before you build anything,** find the invariants your change touches and name them in the
   commit body and on the board card: `Vision: A2, A5`.
-- **If your change cannot keep an invariant, stop** and raise it with `amux-vision` (or Ethan).
+- **If your change cannot keep an invariant, stop** and raise it with `amux-vision` (or the owner).
   Do not route around it.
 - **If something here is wrong, change it here,** in its own commit. Rule files cite
   invariants by id and never restate them, so nothing else needs editing (A10).

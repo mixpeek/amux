@@ -65,7 +65,7 @@ pub fn count(conn: &Connection) -> rusqlite::Result<i64> {
 }
 
 /// Does this worker already have a PRIVATE Telegram chat linked to it? The
-/// eligibility gate for linking a GROUP to it (Ethan, 2026-09-02): pointing a
+/// eligibility gate for linking a GROUP to it (owner, 2026-09-02): pointing a
 /// group at a worker first requires controlling a private line to it. Asks
 /// "does ANY private link exist", not "is the newest link private".
 pub fn has_private_link(conn: &Connection, session: &str) -> rusqlite::Result<bool> {

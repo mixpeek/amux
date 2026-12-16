@@ -293,9 +293,9 @@ mod unsubscribe_tests {
         assert!(b.ends_with("quick question.\n\nReply unsubscribe to stop these emails"), "{b}");
         assert_eq!(with_unsubscribe_footer(&b), b, "added once");
         assert_eq!(
-            unsubscribe_headers("touch-1", "ethan@mixpeek.com"),
-            vec![("List-Unsubscribe".to_string(), "<mailto:ethan@mixpeek.com?subject=unsubscribe>".to_string())]
+            unsubscribe_headers("touch-1", "owner@mixpeek.com"),
+            vec![("List-Unsubscribe".to_string(), "<mailto:owner@mixpeek.com?subject=unsubscribe>".to_string())]
         );
-        assert!(unsubscribe_headers("", "ethan@mixpeek.com").is_empty(), "ordinary email gets no header");
+        assert!(unsubscribe_headers("", "owner@mixpeek.com").is_empty(), "ordinary email gets no header");
     }
 }

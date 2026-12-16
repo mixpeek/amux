@@ -671,7 +671,7 @@ impl FleetSignals {
         // Conflating them costs the normal amux flow: a lane ends a turn
         // (stop-hook -> idle) and immediately starts another (auto-continue,
         // standing orders, input queued at the boundary), then reads IDLE until
-        // 60s pass or its first tool call fires a tool-hook. Ethan, 22:54
+        // 60s pass or its first tool call fires a tool-hook. The owner, 22:54
         // 2026-08-29: "tubescience worker says idle but its not". The specimen
         // is in that lane's own status-explain history — status=idle,
         // decided_by=report, report age 8.8s, over pane detect=active with 20
@@ -782,7 +782,7 @@ impl FleetSignals {
         // sitting at an input-required selector kept reading `idle` — measured
         // live on tubescience 2026-08-11: the pane showed AskUserQuestion's
         // "Ready to submit your answers?" while the header said IDLE, and
-        // Ethan pressed Enter into a lane nothing had flagged as waiting.
+        // The owner pressed Enter into a lane nothing had flagged as waiting.
         // `waiting` is the one state whose whole purpose is to summon a human;
         // mislabelling it idle is strictly worse than mislabelling work,
         // because nothing and nobody is coming.
@@ -805,7 +805,7 @@ impl FleetSignals {
         // the pane contradiction above": same `idle_report_age >
         // contradiction_window` gate, same admissible evidence, still only ever
         // idle -> active. The gate was MISSING here while the comment above
-        // claimed sameness (Ethan, 2026-08-13: "says working but it appears
+        // claimed sameness (owner, 2026-08-13: "says working but it appears
         // done", over a "✻ Crunched for 1m 7s" idle prompt with a ~30s-old
         // stop-hook idle report and 2 background agents). A stopped main turn is
         // a stop-hook idle report, and a stopped main turn means its FOREGROUND
@@ -827,7 +827,7 @@ impl FleetSignals {
         // hook fires, the report is fresh, and the gate holds the correction
         // shut for a full minute while the lane sits there working.
         //
-        // Ethan, 2026-08-30, tubescience: header IDLE over a pane reading
+        // The owner, 2026-08-30, tubescience: header IDLE over a pane reading
         // "Waiting for 1 background agent to finish". Its status-explain history
         // flapped idle -> active -> idle on a ~30s cycle, every idle row
         // `decided_by: report`, because each new report restarted the window.
@@ -989,7 +989,7 @@ impl FleetSignals {
             status = "waiting".into();
             decided = "provider_picker";
         }
-        // API-ERROR (5xx / Overloaded) is its own status (Ethan 2026-08-18).
+        // API-ERROR (5xx / Overloaded) is its own status (The owner 2026-08-18).
         // Claude Code ENDS the turn on a 529 and returns to the prompt, so its
         // Stop hook reports `idle` and the scrape reads `idle` too — which is
         // exactly what @backend showed while its pane sat on
@@ -1021,7 +1021,7 @@ impl FleetSignals {
             decided = "provider_auto_resume_quota";
         }
         let mut projection = self.status_projection(name, &status, decided, &ex);
-        // WHY, IN THE PROVIDER'S OWN WORDS (Ethan 2026-09-27: "this should be
+        // WHY, IN THE PROVIDER'S OWN WORDS (The owner 2026-09-27: "this should be
         // something I can actually use to figure out why is it working, idle,
         // rate limited"). Claude's footer says when a request failed and it is
         // waiting to retry; that worker read "working" while it was stuck.

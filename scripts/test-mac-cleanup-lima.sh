@@ -50,9 +50,9 @@ out=$(lima_disks_report "$LR" 1)               # show threshold tiny: stopped on
 check "over the show threshold a stopped disk is listed as stopped" "yes" "$(printf '%s' "$out" | grep -q 'colima-stop stopped' && echo yes || echo no)"
 
 echo "3. instance names come out of a real-shaped hostagent command line"
-LINE='/Users/ethan/x/bin/limactl hostagent --pidfile /Users/ethan/.colima/_lima/colima-gs7-e/ha.pid --socket /Users/ethan/.colima/_lima/colima-gs7-e/ha.sock colima-gs7-e'
+LINE='/Users/owner/x/bin/limactl hostagent --pidfile /Users/owner/.colima/_lima/colima-gs7-e/ha.pid --socket /Users/owner/.colima/_lima/colima-gs7-e/ha.sock colima-gs7-e'
 check "hostagent line yields the instance name" "colima-gs7-e" "$(printf '%s\n' "$LINE" | lima_names_from_ps)"
-check "a usernet line is not an instance"       ""             "$(printf '%s\n' '/x/limactl usernet -p /Users/ethan/.colima/_lima/_networks/user-v2/usernet_user-v2.pid' | lima_names_from_ps)"
+check "a usernet line is not an instance"       ""             "$(printf '%s\n' '/x/limactl usernet -p /Users/owner/.colima/_lima/_networks/user-v2/usernet_user-v2.pid' | lima_names_from_ps)"
 
 echo "4. the report deletes nothing"
 lima_disks_report "$LR" 1 >/dev/null

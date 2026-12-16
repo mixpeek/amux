@@ -1,6 +1,6 @@
 # Worker-powered apps
 
-Status: design, 2026-10-06. Owner: `amux` lane. Asked by Ethan, 16:03 the same day.
+Status: design, 2026-10-06. Owner: `amux` lane. Asked by the owner, 16:03 the same day.
 
 ## The idea
 

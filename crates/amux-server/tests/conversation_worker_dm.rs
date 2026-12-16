@@ -1,5 +1,5 @@
 //! A worker's direct message with one person, and a person's notes to
-//! themselves (Ethan, 2026-11-06: "can you make it so workers can DM people
+//! themselves (owner, 2026-11-06: "can you make it so workers can DM people
 //! directly it should show up in a 1:1 conversation. i shoudl also be able to
 //! open my own").
 //!

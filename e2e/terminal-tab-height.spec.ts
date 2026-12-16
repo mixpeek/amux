@@ -1,4 +1,4 @@
-// The Terminal tab keeps one height (Ethan, 2026-10-21: "it still does this
+// The Terminal tab keeps one height (owner, 2026-10-21: "it still does this
 // weird infinite height thing"). The view was shown as display:block, so the
 // container's flex:1 never applied and xterm's fit read back its own content
 // height; and _termLayout sized from the viewport top, which shrinks as the

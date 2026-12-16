@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn instantly_history_comes_in_once_and_keeps_its_people_out_of_new_sequences() {
         let c = db();
-        let camp = json!({ "id": "cmp-1", "name": "nab-2026-preshow", "status": 3, "daily_limit": 50, "email_list": ["ethan@usemixpeek.com"],
+        let camp = json!({ "id": "cmp-1", "name": "nab-2026-preshow", "status": 3, "daily_limit": 50, "email_list": ["owner@usemixpeek.com"],
             "campaign_schedule": { "schedules": [{ "timing": { "from": "09:00", "to": "16:00" }, "days": { "1": true, "2": true, "3": true, "4": true, "5": true }, "timezone": "America/Detroit" }] },
             "sequences": [{ "steps": [
                 { "type": "email", "delay": 0, "variants": [{ "subject": "quick one", "body": "<p>Hi {{firstName}},</p><p>a note &amp; a link</p>" }] },
@@ -299,7 +299,7 @@ mod tests {
         let sent = |id: &str, email: &str, status: i64, replies: i64| json!({ "id": id, "email": email, "first_name": "Ada", "last_name": "L", "company_name": "Acme",
             "campaign": "cmp-1", "status": status, "email_reply_count": replies, "timestamp_created": "2026-04-01T10:00:00Z",
             "timestamp_updated": "2026-04-05T10:00:00Z", "timestamp_last_contact": "2026-04-02T15:00:00Z", "timestamp_last_reply": "2026-04-03T09:00:00Z",
-            "status_summary": { "lastStep": { "from": "ethan@usemixpeek.com", "stepID": "0_1_0" } } });
+            "status_summary": { "lastStep": { "from": "owner@usemixpeek.com", "stepID": "0_1_0" } } });
         let leads = vec![
             sent("l1", "ada@acme.io", 3, 0),
             sent("l2", "bo@acme.io", 1, 1),
@@ -322,9 +322,9 @@ mod tests {
         // Each person keeps the inbox that wrote to them, and the send is on record.
         let ada: String = c.query_row("SELECT id FROM crm_contacts WHERE email='ada@acme.io'", [], |r| r.get(0)).unwrap();
         let ext: String = c.query_row("SELECT external FROM crm_contacts WHERE id=?1", [&ada], |r| r.get(0)).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&ext).unwrap()["mailbox"], json!("ethan@usemixpeek.com"));
+        assert_eq!(serde_json::from_str::<Value>(&ext).unwrap()["mailbox"], json!("owner@usemixpeek.com"));
         let (mb, step): (String, i64) = c.query_row("SELECT mailbox, step FROM crm_touches WHERE contact_id=?1 AND status='done'", [&ada], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-        assert_eq!((mb.as_str(), step), ("ethan@usemixpeek.com", 2));
+        assert_eq!((mb.as_str(), step), ("owner@usemixpeek.com", 2));
         // Finished, replied and bounced are never enrolled again; the uncontacted one can be.
         let who = |e: &str| -> String { c.query_row("SELECT id FROM crm_contacts WHERE email=?1", [e], |r| r.get(0)).unwrap() };
         assert_eq!(crate::api::crm_outbound::done_with(&c, &ada).map(|x| x.0), Some("crm_enroll_refused_exhausted"));

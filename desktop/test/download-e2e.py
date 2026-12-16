@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A file a page saves lands in Downloads (Ethan, 2026-10-26: the file viewer's
+"""A file a page saves lands in Downloads (owner, 2026-10-26: the file viewer's
 Download asked macOS for an app to open "blob:https://sandbox.amux.io/...").
 
     desktop/test/download-e2e.py [path/to/Amux.app]

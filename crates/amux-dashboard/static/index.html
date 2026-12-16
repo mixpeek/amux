@@ -130,7 +130,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
 </div>
 <script>
-// A SLOW BOOT IS NOT A FAILED ONE (Ethan, 2026-10-25, the iPhone app over 5G
+// A SLOW BOOT IS NOT A FAILED ONE (owner, 2026-10-25, the iPhone app over 5G
 // right after "clear caches and reload": "Failed to load" after 8s, nothing
 // from the page for 70s, then a manual Reload loaded it at once). At 8s this
 // says it is still loading; "Failed" only after a script error. At 20s a page
@@ -248,7 +248,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div class="header-row">
   <div class="header-brand" style="display:flex;gap:var(--space-2);align-items:center;">
     <button id="nav-back-btn" class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
-    <!-- Hidden on desktop (Ethan, 2026-10-20: "hide the magnifying glass at the top"), where Cmd-K opens search; shown on phones (Ethan, 2026-12-11), which have no Cmd-K, in the slot the brand "a" (About) held there: the phone bar was full. About stays in Settings and in search. app.css .header-search-btn. -->
+    <!-- Hidden on desktop (owner, 2026-10-20: "hide the magnifying glass at the top"), where Cmd-K opens search; shown on phones (owner, 2026-12-11), which have no Cmd-K, in the slot the brand "a" (About) held there: the phone bar was full. About stays in Settings and in search. app.css .header-search-btn. -->
     <button class="btn header-search-btn" id="cmdk-btn" onclick="event.stopPropagation();_cmdkOpenFrom('button')" aria-label="Search amux (Cmd-K)" title="Search amux (⌘K)">&#x1F50D;</button>
     <h1 role="button" tabindex="0" aria-label="About amux" title="About amux" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openAbout()}" id="brand-header" style="margin:0;cursor:pointer;display:flex;align-items:center;gap:var(--space-1-5);" onclick="openAbout()"><span id="brand-icon-header"></span><span id="brand-name-header">amux</span></h1>
     <span role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_connPillClick()}" id="conn-status" class="conn-status online" title="Connection and sync status. Tap for pending changes or disconnection history" onclick="_connPillClick()"></span>
@@ -264,7 +264,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
             <button onclick="_notifToggleNative()" id="notif-native-btn" style="background:none;border:none;cursor:pointer;font-size:var(--fs-sm);" title="Toggle native (background/lock-screen) notifications">&#x1F50A;</button>
           </div>
         </div>
-        <!-- Needs You lives inside the alert panel (Ethan, 2026-09-24): the
+        <!-- Needs You lives inside the alert panel (owner, 2026-09-24): the
              blocking asks sit above the notification feed, and their count is
              folded into the bell badge. -->
         <div class="notif-panel-header needsyou-section-header">
@@ -630,7 +630,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div id="transcription-status" class="ui-help" aria-live="polite">Loading…</div>
         </section>
         </div>
-        <!-- Moved out of Settings > Connect (Ethan, 2026-10-14: "remove vault and secrets (this will be in a
+        <!-- Moved out of Settings > Connect (owner, 2026-10-14: "remove vault and secrets (this will be in a
              separate vault tab) remove chatgpt connector, api keys"). Kept hidden, not deleted: their scripts
              look these ids up, and the Vault tab will host them. -->
         <div id="settings-moved-out" hidden>
@@ -1871,7 +1871,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button type="button" class="map-tab" id="map-tab-history" role="tab" aria-selected="false" onclick="_mapSidebarTab('history')">Location history</button>
     </div>
     <div class="map-loc-pane" id="map-history-pane" hidden>
-      <!-- Overview (Ethan's mockup, 2026-10-03): mode switches that filter the
+      <!-- Overview (The owner's mockup, 2026-10-03): mode switches that filter the
            stats and the heatmap, a period control, distance per mode, and the
            areas visited most. The day timeline is one tap away. -->
       <div class="map-loc-overview" id="map-loc-overview">
@@ -1911,7 +1911,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="map-loc-summary" id="map-loc-summary"></div>
       <div class="map-loc-list" id="map-loc-list"></div>
       </div>
-      <!-- Recorder controls and export, collapsed at the bottom (Ethan, 2026-10-03:
+      <!-- Recorder controls and export, collapsed at the bottom (owner, 2026-10-03:
            "be more conservative with real estate, accordion in the settings at the
            bottom"). The summary keeps the recording state visible while closed. -->
       <details class="map-loc-settings" id="map-loc-settings">
@@ -2480,7 +2480,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="cv-posts" class="cv-posts" aria-live="polite" onscroll="_cvOnScroll(this)"></div>
     <div id="cv-typing" class="cv-typing"></div>
     <div class="peek-attach-bar card-attach-bar cv-attach-bar" id="card-attach-__messages__"></div>
-    <!-- THE WORKER INPUT'S COMPONENTS (Ethan, 2026-10-28: "the input should be the
+    <!-- THE WORKER INPUT'S COMPONENTS (owner, 2026-10-28: "the input should be the
          same input components as here worker input"): the same .send-input box
          with its resize grip, the same ⋮ menu (attach, dictate) and a Send
          button, plus Messages' @ picker and voice notes. -->
@@ -2536,7 +2536,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </aside>
   <div id="msgs-log-pane">
   <!-- One wrapper for every control above the list. On a phone it is ONE row
-       that scrolls sideways (Ethan, 2026-10-21: "only 1 row at bottom and one
+       that scrolls sideways (owner, 2026-10-21: "only 1 row at bottom and one
        on top"); on wider screens its rows lay out as before. -->
   <div id="msgs-topbar">
   <div id="msgs-modes" style="display:flex;gap:var(--space-1-5);margin-bottom:var(--space-2-5);flex-shrink:0;">
@@ -2556,10 +2556,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <input class="search-input" id="msgs-search" type="text" placeholder="Search messages… (Enter searches ALL history)" autocomplete="off" oninput="if(!this.value&&_msgsDeepQ){_msgsDeepQ='';_messagesLoad(true);}else{_messagesRender()}" onkeydown="if(event.key==='Enter'){event.preventDefault();_msgsDeepQ=this.value.trim();_messagesLoad(true);}">
       <div id="msgs-selbar" style="display:none;"></div>
     </div>
-    <!-- Which workers: several workers and groups, searchable (Ethan,
+    <!-- Which workers: several workers and groups, searchable (owner,
          2026-10-25). Opens _msgsScopeOpen; the label says what is picked. -->
     <button type="button" id="msgs-session-filter" aria-haspopup="dialog" aria-expanded="false" onclick="_msgsScopeOpen(this)" style="max-width:190px;font-size:var(--fs-md);padding:var(--space-1-5) var(--space-2);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;">All workers</button>
-    <!-- Who SENT it (Ethan 2026-10-11). Options come from the server's
+    <!-- Who SENT it (The owner 2026-10-11). Options come from the server's
          senders facet, so it only offers names that select something. -->
     <select id="msgs-sender-filter" aria-label="Filter by sender" title="Who sent the message" onchange="_msgsSetSender(this.value)" style="max-width:190px;font-size:var(--fs-md);padding:var(--space-1-5) var(--space-2);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);">
       <option value="">From anyone</option>
@@ -3576,7 +3576,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
            But the first fix used `flex: 1 1 auto`, which also lets the name
            GROW — so on a wide desktop it expanded to fill and shoved the
            badges to the far edge, leaving a metre of white space between the
-           name and the status (Ethan, 2026-08-11: "these can be centered").
+           name and the status (owner, 2026-08-11: "these can be centered").
            Growing was never needed; only shrinking was. With 0 1 auto plus
            justify-content:center the group centres on a wide screen and still
            ellipsises on a narrow one — the two requirements are not in
@@ -3591,7 +3591,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <span id="peek-session-status" style="flex-shrink:0;display:flex;align-items:center;gap:var(--space-1);"></span>
       <span id="peek-model-badge" style="font-size:var(--fs-sm);padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-pill);background:color-mix(in srgb, var(--on-solid) 6%, transparent);color:var(--dim);border:1px solid var(--border);white-space:nowrap;flex-shrink:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;"></span>
     </div>
-    <!-- Needs-input ask, full width under the title (Ethan, 2026-10-01). Filled by updatePeekStatus. -->
+    <!-- Needs-input ask, full width under the title (owner, 2026-10-01). Filled by updatePeekStatus. -->
     <div id="peek-needs-input-row" class="peek-needs-input-row" hidden></div>
     <div id="peek-task-row" style="display:none;align-items:center;justify-content:center;gap:var(--space-1-5);min-width:0;max-width:100%;">
       <span style="font-size:var(--fs-xs);color:var(--dim);flex-shrink:0;">Task:</span>
@@ -3834,7 +3834,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- Steering queue panel -->
   <div id="peek-chat-panel" class="peek-tasks-panel"></div>
   <div id="peek-steering-panel" class="peek-tasks-panel">
-    <!-- ONE control row (Ethan, 2026-10-23). Standing instructions used to be a
+    <!-- ONE control row (owner, 2026-10-23). Standing instructions used to be a
          row of its own above the queue bar; it is now a toggle in that bar and
          its editor opens below it. -->
     <div class="peek-tasks-add" style="gap:var(--space-2-5);align-items:center;">
@@ -3874,7 +3874,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
   <!-- Issues panel (board issues for this session) -->
   <div id="peek-issues-panel" class="peek-tasks-panel row-note-host">
-    <!-- ONE toolbar row (Ethan, 2026-08-09). Was two: controls above, filter +
+    <!-- ONE toolbar row (owner, 2026-08-09). Was two: controls above, filter +
          search below, costing a whole row of vertical space on a panel whose
          job is showing cards. The search input is the only elastic member
          (flex:1); everything else is flex:0 0 auto so nothing collapses as the
@@ -3892,7 +3892,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
            board is not what a per-worker button should ever do. -->
       <button id="piv-clear-board" class="btn danger" style="flex:0 0 auto;font-size:var(--fs-xs);padding:var(--space-1) var(--space-2);" onclick="clearPeekBoard()" title="Move every card on this worker's board to Discarded">Clear board</button>
       <span id="peek-issues-count" style="flex:0 0 auto;font-size:var(--fs-base);color:var(--dim);align-self:center;white-space:nowrap;"></span>
-      <!-- This worker's Board switch, in the row (Ethan, 2026-10-23: one control
+      <!-- This worker's Board switch, in the row (owner, 2026-10-23: one control
            row per tab). Its description and any isolation note open from the
            info button beside it. -->
       <span id="peek-board-config" class="peek-board-config" style="display:none;flex:0 0 auto;"></span>
@@ -3972,7 +3972,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         style="font-size:var(--fs-base);padding:var(--space-1) var(--space-2-5);flex:0 0 auto;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Ask</button>
       <button class="btn pm-wide" onclick="_exportMessageHistory()" title="Export full message history as JSON"
         style="font-size:var(--fs-base);padding:var(--space-1) var(--space-2-5);flex:0 0 auto;">Export</button>
-      <!-- Phone: Ask and Export fold into an ellipsis so search keeps the row (Ethan, 2026-10-01). -->
+      <!-- Phone: Ask and Export fold into an ellipsis so search keeps the row (owner, 2026-10-01). -->
       <details class="worker-group-menu pm-more" id="peek-msgs-more">
         <summary aria-label="More message actions" title="More">&#x22EF;</summary>
         <div class="worker-group-dropdown">
@@ -4024,7 +4024,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div id="dict-body" class="dict-body"></div>
   </div>
   <!-- Simple: a plain-English summary of what this worker just did, regenerated
-       on idle via the fast/cheap helper (AMUX-3056, Ethan 2026-08-13). -->
+       on idle via the fast/cheap helper (AMUX-3056, the owner 2026-08-13). -->
   <div id="peek-simple-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div class="peek-tasks-add" style="gap:var(--space-2);padding:var(--space-2) var(--space-2-5);align-items:center;position:relative;">
       <span style="flex:1;font-size:var(--fs-base);color:var(--dim);">Plain-English summaries of this worker's work since your last message.</span>
@@ -4035,10 +4035,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="peek-simple-body" style="padding:var(--space-4);line-height:1.6;color:var(--text);"></div>
   </div>
   <!-- Converse: hands-free voice conversations with the worker, a replayable
-       log of each, expired after AMUX_CONVERSE_RETENTION_DAYS (Ethan 2026-10-11).
+       log of each, expired after AMUX_CONVERSE_RETENTION_DAYS (The owner 2026-10-11).
        Rendered by _vxRender in app.js; stored by api/converse.rs. -->
   <div id="peek-converse-panel" class="peek-tasks-panel vx-panel"></div>
-  <!-- Past read-alouds: replay any clip; auto-flushes after 30 days (Ethan 2026-08-13). -->
+  <!-- Past read-alouds: replay any clip; auto-flushes after 30 days (The owner 2026-08-13). -->
   <!-- Intent: the conversations from Intent routed to this worker (owner,
        2026-11-19: "These should be in a separate intent tab"). -->
   <!-- A worker's own Outbound tab: the Outbound tab's renderer with where='peek' (app.js _ob*). -->
@@ -4157,7 +4157,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="peek-shell-list"></div>
   </div>
   <div id="peek-schedules-panel" class="peek-tasks-panel" style="padding:0;gap:0;">
-    <!-- ONE control row (Ethan, 2026-10-23): search, the counts and + New.
+    <!-- ONE control row (owner, 2026-10-23): search, the counts and + New.
          The "Scheduler" title repeated the tab's own name. -->
     <div style="padding:var(--space-2) var(--space-3);display:flex;align-items:center;gap:var(--space-2);border-bottom:1px solid var(--border);flex-shrink:0;flex-wrap:nowrap;overflow-x:auto;">
       <div class="search-wrap" id="peek-sched-search-wrap" style="flex:1 1 200px;min-width:160px;">

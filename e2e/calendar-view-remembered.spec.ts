@@ -1,6 +1,6 @@
 import {test, expect} from './fixtures';
 
-// Ethan, 2026-10-26: "make sure whatever view i last used is saved local. for
+// The owner, 2026-10-26: "make sure whatever view i last used is saved local. for
 // cal". Every calendar view comes back on reload, on desktop and phone, and
 // so does the date being looked at.
 const VIEWS = ['dayGridMonth', 'timeGridWeek', 'timeGridDay', 'timeGrid3Day', 'listWeek'];

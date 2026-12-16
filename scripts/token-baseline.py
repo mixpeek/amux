@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Token-utilisation baseline: the before/after harness for AMUX-3559.
 
-Ethan, 2026-08-23: *"audit system level prompt injections/commands etc sent by
+The owner, 2026-08-23: *"audit system level prompt injections/commands etc sent by
 amux automatically like board shit ... we should also have documented e2e/eval
 shit run them all and use them to squeeze out improved token utilization
 iterate until its acceptable and were not wasting tokens."*

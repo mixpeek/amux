@@ -1,7 +1,7 @@
 //! Storage tiers: watched folders move between this Mac's internal disk and a
 //! chosen cold drive by how recently they were used.
 //!
-//! Ethan, 2026-10-29: "folders that we watch and migrate them to and from our
+//! The owner, 2026-10-29: "folders that we watch and migrate them to and from our
 //! selected hdd to local mac drive based on access patterns using whatever is
 //! the native approach for doing so and its configurable in the disk amux tab".
 //!
@@ -832,7 +832,7 @@ async fn gate_to_hdd(f: &Folder, cold_root: &Path, owners: &reclaim_owner::Owner
     }
     if live_sub {
         // A running worker's scratch: only a subfolder idle for its full limit,
-        // whoever asks (Ethan, 2026-10-29: "Yes, idle subfolders").
+        // whoever asks (owner, 2026-10-29: "Yes, idle subfolders").
         let idle_ok = f.stats.as_ref().is_some_and(|s| s.complete && now_secs() - s.last_used >= i64::from(f.idle_days) * 86_400);
         if !idle_ok {
             return Some((

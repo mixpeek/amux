@@ -45,7 +45,7 @@ This file says how to work here. Each folder's `CLAUDE.md` says what is true of 
 
 ## Landing a change (A6)
 
-- **Everything on main: no branches, no forks** (Ethan, 2026-10-24). Work in a detached worktree
+- **Everything on main: no branches, no forks** (owner, 2026-10-24). Work in a detached worktree
   at `origin/main`, commit, then `git fetch origin main && git rebase origin/main && git push
   origin HEAD:main`, retrying a lost race. The pre-commit hook refuses a commit on a branch that
   forked from `origin/main`.

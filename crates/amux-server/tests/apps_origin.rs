@@ -172,7 +172,7 @@ async fn an_app_opens_on_its_own_origin_only_from_pages_and_only_itself() {
     }
 }
 
-/// `/proxy/<port>/` was removed (Ethan, 2026-10-25: "remove the proxies"): the
+/// `/proxy/<port>/` was removed (owner, 2026-10-25: "remove the proxies"): the
 /// dashboard answers it like any unknown path, never by relaying an app.
 #[tokio::test]
 async fn the_dashboard_no_longer_serves_proxy_links() {
@@ -191,7 +191,7 @@ async fn the_dashboard_no_longer_serves_proxy_links() {
 /// folder with `python3 -m http.server` to show one deck (sandbox rothco,
 /// 2026-10-26), which listed its build scripts beside it.
 ///
-/// A worker may not put a file for the owner in the Apps tab (Ethan, 2026-10-28: "it
+/// A worker may not put a file for the owner in the Apps tab (owner, 2026-10-28: "it
 /// is making page apps for just files"): it is refused with the file's link in
 /// amux's file viewer, which is what it should hand over instead.
 #[tokio::test]

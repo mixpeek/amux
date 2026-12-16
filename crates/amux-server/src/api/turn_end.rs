@@ -92,7 +92,7 @@ pub(crate) fn enabled(lane: &str, key: &str) -> bool {
 /// Whether amux may type a turn-end nudge into this lane. These nudges are the
 /// board steering the worker, so they follow "Board steers this worker"
 /// (AMUX_BOARD_FORCE_ADHERENCE), the one switch whose note promises to stop
-/// nudges and reminders. Ethan, 2026-10-17, on an owner-ask reminder that
+/// nudges and reminders. The owner, 2026-10-17, on an owner-ask reminder that
 /// reached a worker with every board switch off: "got this automated message
 /// despite everything being disabled in the board".
 pub(crate) fn nudges_wanted(lane: &str, what: &str) -> bool {
@@ -424,7 +424,7 @@ pub(crate) fn boundary_of(context: &str) -> Option<Boundary> {
     // turn ended "That's when to decide between cutting scope and moving the
     // date, which is your call, not the orchestrator's", the steer answered
     // "proceed ... take your recommended one", and the lane sent goal spec 12's
-    // orchestrator a scope cut Ethan had not made ("wait hang on ur limiting
+    // orchestrator a scope cut the owner had not made ("wait hang on ur limiting
     // the scope of GS-12?"). It fired again on the apology that explained it.
     // When the lane itself says a choice is the owner's, "proceed" decides it
     // in his name; a card asks him instead.
@@ -1566,7 +1566,7 @@ mod tests {
 
     /// No turn-end nudge is typed into a lane unless the board may steer it:
     /// "Board steers this worker" on AND AMUX_BOARD_STEERS on. A Board switch
-    /// that is on (force adherence) alone only records (Ethan, 2026-11-03:
+    /// that is on (force adherence) alone only records (owner, 2026-11-03:
     /// "board tasks even if enabled shouldnt intervene").
     #[test]
     fn turn_end_nudges_follow_board_steering() {
@@ -1879,10 +1879,10 @@ mod tests {
     /// type is OwnerOnly, so it becomes a card and is never steered.
     #[test]
     fn tp37_sign_in_at_a_url_is_an_owner_only_ask() {
-        let tp37 = "The results still don't match production. The only thing left is TP-37: sign in once at https://semantic-search-tawny.vercel.app in the `ethan-tubescience` Chrome profile.";
+        let tp37 = "The results still don't match production. The only thing left is TP-37: sign in once at https://semantic-search-tawny.vercel.app in the `owner-tubescience` Chrome profile.";
         assert_eq!(boundary(tp37), Some(Boundary::OwnerOnly));
         let listed = "The results still don't match production. The semantic-search token still returns 401, and TP-37 is still waiting on you.\n\n\
-            1. **TP-37:** sign in at https://semantic-search-tawny.vercel.app in the `ethan-tubescience` Chrome profile.\n\
+            1. **TP-37:** sign in at https://semantic-search-tawny.vercel.app in the `owner-tubescience` Chrome profile.\n\
             2. **gs-3:** decide what happens to commit 804e1a5 on TubeScience's GitHub: push it, rebase it, or close it.";
         assert_eq!(boundary(listed), Some(Boundary::OwnerOnly));
         // First person is a plan, not an ask.

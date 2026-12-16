@@ -1,5 +1,5 @@
 {
-  "_comment": "Elliot Daniel / The Wexus Group AR reconciliation trial. Built from amux-GTM ef29e04 session packages. notify:false \u2014 Elliot is NOT emailed; reviewers are Doron + Ethan (both ADMIN_EMAILS).",
+  "_comment": "Elliot Daniel / The Wexus Group AR reconciliation trial. Built from amux-GTM ef29e04 session packages. notify:false \u2014 Elliot is NOT emailed; reviewers are Doron + the owner (both ADMIN_EMAILS).",
   "org": {
     "email": "ejdaniel@wexusllc.com",
     "name": "Wexus Group - AR Reconciliation (trial)",
@@ -77,7 +77,7 @@
     },
     {
       "path": "/root/wexus/7.25.xlsx",
-      "content_file": "/Users/ethan/Dev/amux-GTM/leads/accounting/elliot-daniel/7.25.xlsx"
+      "content_file": "/Users/owner/Dev/amux-GTM/leads/accounting/elliot-daniel/7.25.xlsx"
     }
   ],
   "sessions": [

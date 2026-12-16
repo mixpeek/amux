@@ -130,7 +130,7 @@ class DoorToken(unittest.TestCase):
 
     def test_0b_a_copied_link_survives_cloud_sign_in(self):
         # Signed out, a copied file link goes to cloud.amux.io to sign in; the door keeps
-        # where it was going and /_door/enter lands there (deep_links.rs, Ethan 2026-10-26).
+        # where it was going and /_door/enter lands there (deep_links.rs, the owner 2026-10-26).
         dest = "/f/home/amux/deck%20v2.html"
         c = http.client.HTTPConnection("127.0.0.1", self.door_port, timeout=10)
         c.request("GET", "/_door/check", headers={"Accept": "text/html", "X-Forwarded-Method": "GET", "X-Forwarded-Uri": dest})

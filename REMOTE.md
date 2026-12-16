@@ -26,10 +26,10 @@ and SSHes in for `attach`.
 On your **laptop** (the client), create `~/.amux/remote.env`:
 
 ```bash
-AMUX_URL=https://desktop.tail5ce8f5.ts.net:8824   # server: HTTPS, port 8824
+AMUX_URL=https://desktop.tailnet-example.ts.net:8824   # server: HTTPS, port 8824
 AMUX_TOKEN=<contents of the server's ~/.amux/auth_token>
-AMUX_SSH_HOST=desktop.tail5ce8f5.ts.net            # SSH target for `attach`
-# AMUX_SSH_USER=ethan                              # default: $USER
+AMUX_SSH_HOST=desktop.tailnet-example.ts.net            # SSH target for `attach`
+# AMUX_SSH_USER=owner                              # default: $USER
 # AMUX_CC=1                                         # force native attach everywhere
 ```
 
@@ -52,7 +52,7 @@ Read from the environment, or from `~/.amux/remote.env` (process env always wins
 
 | Var | Required | Meaning |
 |-----|----------|---------|
-| `AMUX_URL` | yes | Base URL of the remote server, e.g. `https://desktop.tail5ce8f5.ts.net:8824` |
+| `AMUX_URL` | yes | Base URL of the remote server, e.g. `https://desktop.tailnet-example.ts.net:8824` |
 | `AMUX_TOKEN` | yes | Auth token — copy from the server's `~/.amux/auth_token` |
 | `AMUX_SSH_HOST` | for `attach` | SSH hostname (defaults to the host parsed from `AMUX_URL`) |
 | `AMUX_SSH_USER` | no | SSH user for `attach` (default: `$USER`) |
@@ -126,8 +126,8 @@ Tip: add a host alias so you don't type the full name:
 ```
 # ~/.ssh/config
 Host desktop
-    HostName desktop.tail5ce8f5.ts.net
-    User ethan
+    HostName desktop.tailnet-example.ts.net
+    User owner
 ```
 
 ---

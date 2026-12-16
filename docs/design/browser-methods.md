@@ -71,7 +71,7 @@ there. That decision belongs to the owner.
 Measured on 2026-10-17 from two days of server logs: all 13 CDP routes
 followed one cause. The amux backend answered 409 because another session
 already ran the same profile (12 of 13 times `mixpeek-general` holding
-`ethan`). The ladder then dropped to the CDP rung, which is not the human's
+`owner`). The ladder then dropped to the CDP rung, which is not the human's
 live Chrome. It is a headless copy of the Chrome profile, made once (Oct 8 on
 this machine) and never refreshed, so its sign-ins age.
 
@@ -84,7 +84,7 @@ to CDP only if joining fails, or when a caller passes `"join": false`.
 
 A second finding came from replaying real commands. A route started without a
 profile always opened the saved default. `amux browser for` named
-`ethan-tubescience` for the TubeScience app, yet the route opened `ethan` and
+`owner-tubescience` for the TubeScience app, yet the route opened `owner` and
 landed on a sign-in page. Now a start with no profile uses the same selector
 as `amux browser for` (`site_choice` in `api/browser.rs`), and the receipt
 records `profile_chosen_by` (`named`, `site` or `default`).

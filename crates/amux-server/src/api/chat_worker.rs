@@ -59,7 +59,7 @@ const SOURCE: &str = "chat-adapter";
 // ---------------------------------------------------------------------------
 // COMPANION LANES: a worker's Chat tab.
 //
-// Ethan, 2026-09-30, on a screenshot of `mixpeek-override-chat`: "looks like u
+// The owner, 2026-09-30, on a screenshot of `mixpeek-override-chat`: "looks like u
 // make a dedicated worker for the chat - this isn't correct." AMUX-5350 made
 // the Chat tab a whole companion worker, `<worker>-chat`, so it showed up in
 // the fleet with its own board, schedules, steering and messages, its first
@@ -130,7 +130,7 @@ fn companion_meta_path_for(key: &str) -> Option<std::path::PathBuf> {
 
 /// A chat lane's settings. A companion's are derived from its worker: the
 /// worker's directory, provider, and model, so the Chat tab answers on the
-/// same model the worker runs (Ethan, 2026-10-08). Order: the worker's
+/// same model the worker runs (owner, 2026-10-08). Order: the worker's
 /// `AMUX_CHAT_MODEL` scope setting, then the worker's own `--model` in
 /// CC_FLAGS (either form, via model_flag), then its CC_MODEL. With none, the
 /// Claude passes no --model to keep its CLI default. Codex's turn_args uses
@@ -152,7 +152,7 @@ fn parse_env(name: &str) -> super::session_verbs::EnvFile {
         .or_else(|| Some(parent.get_or("CC_MODEL", "").trim().to_string()).filter(|m| !m.is_empty()));
     let provider = parent.get_or("CC_PROVIDER", "claude").to_string();
     env.set("CC_PROVIDER", &provider);
-    // THE WORKER'S OWN LAUNCH FLAGS, with the chat's model (Ethan, 2026-12-09:
+    // THE WORKER'S OWN LAUNCH FLAGS, with the chat's model (owner, 2026-12-09:
     // "chat should be separate from terminal but it should have access to all
     // the same things as terminal"). Only the model was kept here, so a
     // --dangerously-skip-permissions worker's Chat tab was held to the amux
@@ -260,7 +260,7 @@ pub(crate) async fn companion_route(
     // WHO IS ASKING (AMUX-5432, found 2026-10-01): a send carrying a lane's
     // session header is that lane, not the owner. Every Chat-tab send used to
     // be recorded as the owner's, so a helper's test message drew an
-    // "[amux accountability] ... no board card" nudge as if Ethan had asked.
+    // "[amux accountability] ... no board card" nudge as if the owner had asked.
     // The dashboard sends with no session header and stays the owner's.
     //
     // A PERSON IS NOT A LANE (sandbox, 2026-10-25). On a cloud server every
@@ -275,7 +275,7 @@ pub(crate) async fn companion_route(
         tracing::info!(session = %key, caller, verdict = "chat_companion_send_from_member",
             "a signed-in member sent to a Chat tab; treated as a person");
     } else if !from_owner {
-        // NOTHING COMES INTO THE CHAT BUT THE OWNER (Ethan, 2026-12-09: "just
+        // NOTHING COMES INTO THE CHAT BUT THE OWNER (owner, 2026-12-09: "just
         // like terminal, only difference is nothing comes into chat"). A lane's
         // send goes to the worker; the Chat tab is the owner's conversation.
         // Results of jobs the chat itself started (deliver_delegate_result)
@@ -971,7 +971,7 @@ fn turn_args(provider: &str, flags: &str, cc_model: &str, conv: &str, fresh: boo
     // answering the accountability nudge). Only the harness CLI is allowed;
     // every other tool keeps the worker's own permission setting.
     a.extend(["--allowedTools".into(), "Bash(amux:*)".into()]);
-    // READ-ONLY TOOLS TOO (Ethan, 2026-10-07, mixpeek-override's chat: "what
+    // READ-ONLY TOOLS TOO (owner, 2026-10-07, mixpeek-override's chat: "what
     // is the progress of gs12?" got "I couldn't pull a fresher pace reading").
     // With only Bash(amux:*) a pipe through grep and any read of a log was
     // refused, so the companion could not look things up. Reading cannot
@@ -1218,7 +1218,7 @@ async fn finish_turn(
     crate::api::sessions_legacy::invalidate_sessions_cache();
 }
 
-/// What a companion is told before the owner's message (AMUX-5350, Ethan
+/// What a companion is told before the owner's message (AMUX-5350, the owner
 /// 2026-09-29: "a chat with core context from the worker (not the full logs
 /// but anything that u think would be valuable)"; "I want to be able to ask in
 /// plain text the status of work ... still be able to direct work"). Computed,
@@ -1420,7 +1420,7 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
     let isolated = super::session_verbs::env_flag_on(wenv.get("CC_ISOLATED"));
     tracing::info!(worker, isolated, fresh, measured = true, n_considered = 1,
         verdict = "chat_companion_context", "Chat context includes the worker directory and isolation state");
-    // Ethan, 2026-10-19: "even if a worker is isolated, its chat should be able
+    // The owner, 2026-10-19: "even if a worker is isolated, its chat should be able
     // to interact/access it". The old line ("do not ... automate the terminal")
     // read as "do not send", and a Chat tab sat 45 minutes on an approved owner
     // decision. Isolation keeps amux automation out of the terminal; the chat
@@ -1543,7 +1543,7 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
     tracing::info!(worker, fresh, owner_words = owner_said.len(), carried = carried.len(),
         behind = behind.map(|n| n as i64).unwrap_or(-1), measured = true, n_considered = 1,
         verdict = "chat_companion_grounding", "Chat context carries the owner's words and the accuracy rule");
-    // THE ESCALATION LADDER (AMUX-5432, Ethan 2026-10-01). Sent every turn,
+    // THE ESCALATION LADDER (AMUX-5432, the owner 2026-10-01). Sent every turn,
     // not only on a fresh conversation, so existing Chats learn it too.
     out.push_str(&format!(
         "- when the question is about this worker's work (its output, data, results, a lookup it ran, why it \
@@ -1673,7 +1673,7 @@ async fn touched_cards(
 
 /// For a hub (other lanes name it AMUX_CONTRACT_HUB, as every GS-12 lane names
 /// mixpeek-override), the lanes reporting to it and the plan's last pace
-/// line, computed (Ethan, 2026-10-07: chat "should have the ability to review
+/// line, computed (owner, 2026-10-07: chat "should have the ability to review
 /// all worker stuff asking the orchestrator of progress"). None for a worker
 /// nobody reports to.
 async fn hub_fleet_section(state: &AppState, worker: &str) -> Option<String> {
@@ -1823,7 +1823,7 @@ async fn execute(
     };
     // A Chat tab's conversation is bounded (mxp-gs12@chat, 2026-10-19: one
     // conversation ran 304 turns and 8 compactions since 10-08, and an answer
-    // Ethan corrected at 18:54 came back at 00:26 from the compacted summary).
+    // The owner corrected at 18:54 came back at 00:26 from the compacted summary).
     // Past the bound the next turn starts fresh; the context block carries the
     // owner's words and the last exchanges over.
     let (conv, fresh) = if provider != "codex" && !fresh && companion_parent(name).is_some() {
@@ -1920,7 +1920,7 @@ async fn execute(
 }
 
 // ---------------------------------------------------------------------------
-// DETACHED TURNS (Ethan, 2026-10-01, on "The amux server restarted during this
+// DETACHED TURNS (owner, 2026-10-01, on "The amux server restarted during this
 // turn, so the reply was lost": "this needs to be better like terminal auto").
 //
 // A terminal worker survives a server restart because tmux owns its process.
@@ -2462,7 +2462,7 @@ pub async fn recover_all(state: &AppState) -> (usize, usize, usize) {
 }
 
 // ---------------------------------------------------------------------------
-// TERMINAL TAB (Ethan, 2026-12-07: "I noticed intent based workers have no
+// TERMINAL TAB (owner, 2026-12-07: "I noticed intent based workers have no
 // terminal tab, fix that."). The mirror image of COMPANION LANES: a coding
 // worker gets a Chat tab, a chat worker gets a Terminal tab.
 //
@@ -3110,7 +3110,7 @@ mod tests {
 
     #[test]
     fn chat_tab_key_belongs_to_its_worker_and_no_worker_can_own_it() {
-        // Ethan 2026-09-30: the Chat tab is part of the worker, not a worker.
+        // The owner 2026-09-30: the Chat tab is part of the worker, not a worker.
         // Its key must round-trip to the worker and be a name no real worker
         // can have, or the chat and a worker could collide.
         let key = companion_key("mixpeek-override");
@@ -3130,7 +3130,7 @@ mod tests {
         assert_eq!(companion_parent("../x@chat"), None);
     }
 
-    /// Ethan, 2026-10-08: "make sure a chat in a worker uses the same model
+    /// The owner, 2026-10-08: "make sure a chat in a worker uses the same model
     /// that the worker has".
     #[test]
     fn a_chat_tab_runs_its_workers_model() {
@@ -3321,7 +3321,7 @@ mod tests {
 mod companion_tests {
     use super::*;
 
-    /// Ethan, 2026-10-07: an orchestrator's chat sees the lanes reporting to
+    /// The owner, 2026-10-07: an orchestrator's chat sees the lanes reporting to
     /// it and the plan's last pace line, computed; a worker nobody reports to
     /// gets no section.
     #[tokio::test]
@@ -3460,9 +3460,9 @@ mod companion_tests {
     #[test]
     fn only_the_verified_member_actor_is_a_person() {
         let mut h = axum::http::HeaderMap::new();
-        assert!(!caller_is_person(&h, "member:ethan@x.com"), "a header alone, with no verified member, is a lane");
-        crate::api::org::stamp_member_headers(&mut h, "ethan@x.com", &crate::api::org::MemberScope::Global);
-        assert!(caller_is_person(&h, "member:ethan@x.com"));
+        assert!(!caller_is_person(&h, "member:owner@x.com"), "a header alone, with no verified member, is a lane");
+        crate::api::org::stamp_member_headers(&mut h, "owner@x.com", &crate::api::org::MemberScope::Global);
+        assert!(caller_is_person(&h, "member:owner@x.com"));
         assert!(!caller_is_person(&h, "some-helper"), "a lane's own session header is still the lane");
         assert!(!caller_is_person(&h, "member:other@x.com"), "only the verified member's own actor");
         assert!(!caller_is_person(&h, ""));
@@ -3492,10 +3492,10 @@ mod companion_tests {
         let r = companion_route(&state, &companion_key(w), true, "send", None, &body, "some-helper", false).await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN, "a lane cannot send into a Chat tab at all");
         assert!(!running(&key));
-        let r = companion_route(&state, &companion_key(w), true, "send", None, &body, "member:ethan@x.com", true).await;
+        let r = companion_route(&state, &companion_key(w), true, "send", None, &body, "member:owner@x.com", true).await;
         assert_eq!(r.status(), StatusCode::OK, "a signed-in member is a person and starts it");
         assert!(running(&key), "the Chat tab is running after the member's send");
-        let r = companion_route(&state, &companion_key(w), true, "send", None, &body, "member:ethan@x.com", true).await;
+        let r = companion_route(&state, &companion_key(w), true, "send", None, &body, "member:owner@x.com", true).await;
         let b = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["deduped"], true, "a retry of the same msg_id runs nothing twice");
     }

@@ -209,13 +209,13 @@ mod tests {
     #[test]
     fn a_captcha_on_the_page_is_a_blocked_event() {
         let demo = serde_json::json!({"ok":true,"url":"https://www.google.com/recaptcha/api2/demo","title":"ReCAPTCHA demo",
-            "text":"Sample Form with ReCAPTCHA","route":{"profile":"ethan"},
+            "text":"Sample Form with ReCAPTCHA","route":{"profile":"owner"},
             "elements":[{"role":"textbox","label":"Jane","name":"First Name"},
                 {"role":"checkbox","tag":"span","label":"recaptcha-anchor","name":"I'm not a robot","frame":"a-hswjpj1ka9xi"}]});
         assert_eq!(super::captcha_check(&demo), Some("recaptcha"));
         let e = super::blocked_event(&demo, None, "amux", "state").unwrap();
         assert_eq!((e["reason"].as_str(), e["provider"].as_str(), e["profile"].as_str(), e["worker"].as_str()),
-            (Some("captcha"), Some("recaptcha"), Some("ethan"), Some("amux")));
+            (Some("captcha"), Some("recaptcha"), Some("owner"), Some("amux")));
         let cf = serde_json::json!({"ok":true,"state":{"url":"https://platform.openai.com/apps","title":"Just a moment..."}});
         let check = super::bot_check(&cf);
         assert_eq!(super::blocked_event(&cf, check.as_ref(), "w", "start").unwrap()["reason"], "bot_check");

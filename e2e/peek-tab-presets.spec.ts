@@ -1,4 +1,4 @@
-// The worker view's tab menu (Ethan, 2026-10-24, Mac app screenshot):
+// The worker view's tab menu (owner, 2026-10-24, Mac app screenshot):
 // 1. it hangs from the ⊞ that was clicked. The Mac app's WebKit reported the
 //    sticky ⊞'s box far left of where it paints it, so the menu opened ~200px
 //    left of the button. A click outside the reported box now places the menu.
@@ -87,7 +87,7 @@ test('a worker tab preset is saved on the server, loads back, and stays out of t
   }
 });
 
-// Ethan, 2026-10-27: "make it easier to drag the tab order". A row drags from
+// The owner, 2026-10-27: "make it easier to drag the tab order". A row drags from
 // anywhere on it, not only the small handle, and the drop does not toggle it.
 test('a tab row drags from its label, not only its handle', async ({ page }) => {
   test.skip((page.viewportSize()?.width || 0) <= 600, 'phones get the bottom sheet; the drag is covered on desktop');
@@ -126,7 +126,7 @@ test('a tab row drags from its label, not only its handle', async ({ page }) => 
   }
 });
 
-// Ethan, 2026-10-25, the Mac app: "drag & tab not working or draggable". The
+// The owner, 2026-10-25, the Mac app: "drag & tab not working or draggable". The
 // menu's rows are dragged by the pointer, so this drags with the mouse the way
 // a person does and checks the tab bar, the saved order and the checkbox.
 test('dragging a row in the worker tab menu reorders the worker tabs, and says so', async ({ page }) => {

@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-// The layout of a window split into panes (Ethan, 2026-10-23: "me dragging a
+// The layout of a window split into panes (owner, 2026-10-23: "me dragging a
 // tab into a section in the amux mac os app window should create the grid").
 // A binary tree: each split puts two parts side by side (row) or one above the
 // other (column); each leaf is one pane, named by an id the window assigns.
@@ -12,7 +12,7 @@ import CoreGraphics
 let maxPanes = 4
 
 // center: the dropped tab joins the pane's own tabs instead of splitting it
-// (Ethan, 2026-10-24: "my thing can have its own tabs and the others can have
+// (owner, 2026-10-24: "my thing can have its own tabs and the others can have
 // their own tabs").
 enum PaneEdge: String { case left, right, top, bottom, center }
 

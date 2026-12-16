@@ -25,7 +25,7 @@ test('LC-SYNC-PROGRESS: reconnect checks off only acknowledged changes and keeps
     await context.setOffline(false); await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await expect.poll(()=>Boolean(releases[0])).toBe(true);
     // A reconnect with a backlog opens the checklist on the home page, and the
-    // pill carries the same progress (Ethan, 2026-09-24).
+    // pill carries the same progress (owner, 2026-09-24).
     await expect(page.locator('#sync-banner')).toHaveClass(/active/);
     await expect(page.locator('#conn-status')).toHaveText(/Syncing 0\/3/);
     await expect(page.locator('#toast')).not.toHaveClass(/visible/);

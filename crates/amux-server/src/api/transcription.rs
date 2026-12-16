@@ -1,7 +1,7 @@
 //! One transcription setting for every place amux turns speech into text:
 //! Dictate (`/api/dictate`) and Recordings (the `recordings-transcribe` job).
 //!
-//! Ethan, 2026-10-25, looking at a sandbox recording that read "No local
+//! The owner, 2026-10-25, looking at a sandbox recording that read "No local
 //! transcriber: whisper-cli is not installed (brew install whisper-cpp)" while
 //! Dictate on the same server transcribed fine through Gemini: "this should be
 //! the same as dictate whatever is used there. we should have a centralized

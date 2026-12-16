@@ -1,4 +1,4 @@
-// Ethan, 2026-10-20: "when i click pending it should show me the modal thing in
+// The owner, 2026-10-20: "when i click pending it should show me the modal thing in
 // addition to the thing in the bottom", and "when i get a notification it
 // should click into it in the board".
 import {test, expect} from './fixtures';

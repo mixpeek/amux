@@ -2725,7 +2725,7 @@ it is allowed to access.
 
 ```
 PATCH /api/workers/:id/config
-{ "cwd": "/Users/ethan/code/mixpeek", "base_rev": 17 }
+{ "cwd": "/Users/owner/code/mixpeek", "base_rev": 17 }
 
 Response:
 { "applied": "session_restart", "session_replaced": true, ... }

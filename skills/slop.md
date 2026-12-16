@@ -48,7 +48,7 @@ Before delivering prose:
 - Opens by narrating the reader's own job back to them ("Your team does X")? Cut it. Say why you are writing, or ask the question.
 - Read it aloud: does every sentence sing? List the ones that don't (see **Read It Aloud**).
 
-## Read It Aloud (mandatory last pass, Ethan 2026-12-09)
+## Read It Aloud (mandatory last pass, the owner 2026-12-09)
 
 "Read it out aloud, make sure every sentence sings. Tell me where it doesn't."
 
@@ -144,7 +144,7 @@ the banned use.
 Do not open by describing what the reader's team does, in their own terms, as if
 reporting it to them. "Your X does Y" is the research dossier pasted into the
 message. The reader knows what their team does, so the line tells them only that a
-model read their job post. Ethan flagged it on 2026-10-27:
+model read their job post. The owner flagged it on 2026-10-27:
 
 > "Your performance content pod cuts paid social for Live Conscious, 1MD and
 > Essential Elements, with assets and editor feedback living in iconik."

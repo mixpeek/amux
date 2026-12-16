@@ -171,7 +171,7 @@ pub enum ItemType {
     Tripwire,
     Watch,
     /// A grouping container: other cards roll up under it via `issues.epic`
-    /// (AMUX-2992, Ethan 2026-08-12 — "epic = a card, children link up"). Not a
+    /// (AMUX-2992, the owner 2026-08-12 — "epic = a card, children link up"). Not a
     /// dormant type; its gate is the non-code default ("Outcome recorded"), an
     /// epic being done when its work is accounted for.
     Epic,
@@ -186,7 +186,7 @@ pub enum ItemType {
     /// AMUX-2479, and 24% of `needsyou` has this shape (AF-318). Every one of
     /// those fell through `core_item_type` to `Code` — the STRICTEST gate — so
     /// closing them demanded "Implemented and merged" for a card whose entire
-    /// output is a sentence from Ethan. That is ethos rule 3: a constraint with
+    /// output is a sentence from the owner. That is ethos rule 3: a constraint with
     /// no truthful path in a legitimate state.
     ///
     /// Adding the type is what repairs those five cards. Retyping them is not
@@ -1925,7 +1925,7 @@ pub fn is_conversational_ack(text: &str) -> bool {
 /// acks, CI/status updates and fleet announcements on every recipient's board:
 /// measured 2026-09-13, 2,691 auto-captured cards discarded fleet-wide and a
 /// single broadcast ("start all non-archived workers") minted on 55 boards at
-/// once (Ethan: "some of these tasks are a) not tasks for that worker and b)
+/// once (owner: "some of these tasks are a) not tasks for that worker and b)
 /// not really tasks ... be better about amux task creation").
 ///
 /// Returning true means "do not mint a board WORK card"; the message still lands
@@ -2136,14 +2136,14 @@ fn report_has_task_request(lower: &str) -> bool {
 /// Provenance is the reliable discriminator the capture path was missing.
 /// Workers talk to each other constantly ("LANDED <sha>", "verified on origin",
 /// "read and recorded", "correcting myself", "all three landed"), and every such
-/// message was minting a `code` work card on the RECIPIENT's board (Ethan,
+/// message was minting a `code` work card on the RECIPIENT's board (owner,
 /// 2026-09-14: "workers are populating their board with bogus [tasks] ... be
 /// better about amux task creation"). Measured on 200 recent peer capture cards:
 /// 82% carried no ask.
 ///
 /// Used to gate the MINT path for peer-origin messages only: a peer message with
 /// no ask stays in Messages and mints no card. HUMAN and SCHEDULE prompts never
-/// pass through this gate, so Ethan's own instructions are unaffected. A peer
+/// pass through this gate, so the owner's own instructions are unaffected. A peer
 /// message that references a card the recipient already owns is still linked by
 /// `associate_capture_card`'s reuse path, which runs before the mint.
 ///
@@ -2230,7 +2230,7 @@ pub fn peer_message_wants_action(text: &str) -> bool {
 /// rule 2). A peer relay that also asks something is still real work and
 /// stays `code`: this only retypes a relay that is a REPLY, not a request.
 ///
-/// Ethan's own prompts never carry this stamp and are unaffected -- exactly
+/// The owner's own prompts never carry this stamp and are unaffected -- exactly
 /// the population the report asked to leave alone.
 pub fn item_type_for_capture(body: &str) -> &'static str {
     let mut t = body.trim_start();
@@ -2705,7 +2705,7 @@ mod capture_tests {
             "Contract verified on origin; add a regression test for the rename path",
             "main is green again; ship the 0.9 release",
             "verified on origin — please add a regression test for the rename path",
-            // Ethan's own genuine tasks from this session.
+            // The owner's own genuine tasks from this session.
             "make an MDAI file that checks a free public weather API every time I open it",
             "go back to the old icon aesthetic in the toolbar",
             "thanks for the context, now build the connectors tab and ship it",
@@ -2767,7 +2767,7 @@ mod capture_tests {
         // Genuine peer requests / delegations — must still card.
         for s in [
             "Push window request: one AEO fix, 08fa4653b9, +12/-0, homepage only.",
-            "mvs-pitr: REQUEST, under Ethan's rule of 2026-09-10, pick up MO-3344.",
+            "mvs-pitr: REQUEST, under the owner's rule of 2026-09-10, pick up MO-3344.",
             "slot? mixpeek-frustrations sweep-test-isolation-hardening code",
             "Two of your commits are at risk from a local commit; you have to rebase.",
             "Please attach the exact hardened test candidate path plus sha256 now.",
@@ -2912,7 +2912,7 @@ mod tests {
             &t,
             BoardTransition::RequestReview {
                 reviewer: Actor::Human {
-                    name: "ethan".into(),
+                    name: "owner".into(),
                 },
             },
             &worker_actor("BBBB"),
@@ -3152,7 +3152,7 @@ mod tests {
             holder_guard(
                 &doing,
                 &Actor::Human {
-                    name: "ethan".into()
+                    name: "owner".into()
                 }
             )
             .is_ok(),

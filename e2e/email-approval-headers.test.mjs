@@ -8,9 +8,9 @@ for (let k = app.indexOf('{', i); k < app.length; k++) { if (app[k] === '{') d++
 const headers = new Function('esc', app.slice(i, end) + '\nreturn _apprHeaders;')(s => String(s));
 const text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 test('a reply shows the full recipient, cc and the thread subject', () => {
-  const t = text(headers({ endpoint: 'reply', reply_all: true, from: 'ethan@mixpeek.com',
+  const t = text(headers({ endpoint: 'reply', reply_all: true, from: 'owner@mixpeek.com',
     to: 'very.long.name@some-customer-domain.example', cc: 'a@x.example, b@y.example', subject: 'Re: Pricing for the pilot' }));
-  assert.match(t, /From ethan@mixpeek\.com/);
+  assert.match(t, /From owner@mixpeek\.com/);
   assert.match(t, /To very\.long\.name@some-customer-domain\.example/);
   assert.match(t, /Cc a@x\.example, b@y\.example/);
   assert.match(t, /Subject Re: Pricing for the pilot/);

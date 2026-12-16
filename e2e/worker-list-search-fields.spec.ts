@@ -1,5 +1,5 @@
 // The worker-list search matches a worker by its name, its description, AND its
-// active task (task name + board card id) — Ethan, 2026-10-17: "make sure search
+// active task (task name + board card id) — the owner, 2026-10-17: "make sure search
 // workers on the list workers page searchers: name, description, active tasks".
 // Three workers are injected so each field is the ONLY thing that can match a
 // given query; a hit on the right card and a miss on the others proves the field

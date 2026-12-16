@@ -1,12 +1,12 @@
 # October 15 to 16: Claude account rotation stalled on sign-in links filed as spam (two outages)
 
-`scripts/claude-rotate.py` switches the machine's Claude login to another subscription before the current one runs out. A switch signs in through the browser with a one-time link that Claude emails to the target account; every account forwards to ethan@mixpeek.com, and the script reads the link through `/api/email/search` and `/api/email/message`.
+`scripts/claude-rotate.py` switches the machine's Claude login to another subscription before the current one runs out. A switch signs in through the browser with a one-time link that Claude emails to the target account; every account forwards to owner@mixpeek.com, and the script reads the link through `/api/email/search` and `/api/email/message`.
 
 ## Impact
 
-- **Oct 15, about 21:40 to 23:03 EDT (about 80 minutes): the fleet was rate limited.** ethan@getmixpeek.com reached 100% of its 5-hour and weekly limits at about 21:40. The switch to ethan@runmixpeek.com failed 40 times in a row and only landed at 23:03.
+- **Oct 15, about 21:40 to 23:03 EDT (about 80 minutes): the fleet was rate limited.** owner@getmixpeek.com reached 100% of its 5-hour and weekly limits at about 21:40. The switch to owner@runmixpeek.com failed 40 times in a row and only landed at 23:03.
 - **Oct 16, about 12:17 to 12:25 EDT: the fleet ran out again** until the owner switched to mixpeekvectors by hand. Details under "Second outage".
-- **Oct 16, 01:09 to 10:03 EDT: 75 failed switches to ethan@mixpeekvectors.com.** No outage, because the current accounts still had room and later switches to other accounts worked (03:04 and 08:04). Each failed attempt still held the switch lock for up to about 4 minutes.
+- **Oct 16, 01:09 to 10:03 EDT: 75 failed switches to owner@mixpeekvectors.com.** No outage, because the current accounts still had room and later switches to other accounts worked (03:04 and 08:04). Each failed attempt still held the switch lock for up to about 4 minutes.
 
 ## Timeline (EDT)
 
@@ -23,8 +23,8 @@
 | 10:53 | `3067a22da` pushed; its `rust` run fails on a flaky e2e shard |
 | 11:13 | Deploy gate saves `red` for 3067a22da |
 | 11:36 | 3067a22da's `rust` re-run passes; the gate keeps using its saved `red` |
-| 11:45 | joinmixpeek (5h 86%) preempts to ethan@mixpeek.com (5h 81%) |
-| 12:05 | ethan@mixpeek.com (5h 85%) preempts back to joinmixpeek; both 5h windows reset at 13:00 |
+| 11:45 | joinmixpeek (5h 86%) preempts to owner@mixpeek.com (5h 81%) |
+| 12:05 | owner@mixpeek.com (5h 85%) preempts back to joinmixpeek; both 5h windows reset at 13:00 |
 | 12:17 | joinmixpeek at 98%; the only target left is mixpeekvectors; `link_unreadable`, then the switch waits 259 s and fails |
 | about 12:22 | Owner switches to mixpeekvectors by hand |
 | 12:27 | Stale `red` cleared by hand; gate deploys 3067a22da with the root fix; the spam link reads in 3.1 s |
@@ -61,7 +61,7 @@ Every attempt logs a `claude_rotate_switch_failed` line with its `steps` to `~/.
 
 ## Open
 
-- Gmail still files these emails as spam. A Gmail filter on ethan@mixpeek.com (subject "Your secure link to Claude", never send to spam) would remove the cause entirely. That changes the owner's mailbox settings, so it is left to the owner.
+- Gmail still files these emails as spam. A Gmail filter on owner@mixpeek.com (subject "Your secure link to Claude", never send to spam) would remove the cause entirely. That changes the owner's mailbox settings, so it is left to the owner.
 
 ## Verification (Oct 16, live)
 

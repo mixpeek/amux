@@ -3,7 +3,7 @@ import {test,expect,Page} from './fixtures';
 // Offline mode being unavailable is CONNECTION STATE, so it lives on the
 // connection badge and in the Connection modal. It used to be a fixed red bar at
 // z-index 9999 that sat on top of modal action rows (AMUX-2584, and the Create
-// Worker modal's Create button on 2026-09-24). Ethan: "we already have a status
+// Worker modal's Create button on 2026-09-24). The owner: "we already have a status
 // thing in the top left. we need to be more conservative about real estate."
 test.use({viewport:{width:375,height:667},serviceWorkers:'block'});
 

@@ -447,7 +447,7 @@ async fn link_chat(
     }
     let is_group = chat_type == "group" || chat_type == "supergroup";
     if is_group {
-        // Eligibility gate (Ethan, 2026-09-02): a group may only link to a
+        // Eligibility gate (owner, 2026-09-02): a group may only link to a
         // session that already has a private link — proves whoever is
         // linking the group already controls a private line to that
         // session, before it becomes reachable from everyone else in the

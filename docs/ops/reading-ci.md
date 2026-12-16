@@ -1,7 +1,7 @@
 <!-- Moved verbatim from root CLAUDE.md on 2026-10-30 (VISION.md A10). -->
 ## Reading CI: use the App token, and CHECK that you got it
 
-`gh` here defaults to the user identity (`esteininger`, id 15973166) on a **5000/hr**
+`gh` here defaults to the user identity (`owner-gh`, id 15973166) on a **5000/hr**
 budget shared by every amux lane. A GitHub App is already provisioned on this box
 and sits on its own larger budget:
 

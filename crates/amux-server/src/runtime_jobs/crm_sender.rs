@@ -308,7 +308,7 @@ async fn send_cold(state: &AppState, gmail: &crate::integrations::email::GmailCl
         let body = crate::api::crm_email::with_unsubscribe_footer(&s.body);
         // A follow-up threads for the RECIPIENT through In-Reply-To and
         // References (mxp-brand-a-day, 12-08: SEQ-32's follow-up landed in its
-        // own thread at ethan@mixpeek.com; the threadId threads only the
+        // own thread at owner@mixpeek.com; the threadId threads only the
         // sending inbox). Unreadable, it still goes, unthreaded, and says so.
         let (in_reply_to, references) = if s.thread.is_empty() {
             (String::new(), String::new())

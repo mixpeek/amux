@@ -1,4 +1,4 @@
-# amux Cloud servers follow main as it lands (Ethan, 2026-10-27: "make sure all
+# amux Cloud servers follow main as it lands (owner, 2026-10-27: "make sure all
 # amux cloud instances always immediately get the latest as they come out from
 # main"). Every push to main builds the same image deploy-cloud.yml builds and
 # tags it :main; each standalone server checks for a new :main every two

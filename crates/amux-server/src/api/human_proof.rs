@@ -280,8 +280,8 @@ mod tests {
     fn nothing_but_a_server_stamped_marker_is_proof() {
         assert_eq!(proven(&HeaderMap::new()), None, "an absence is not a human");
         let mut named = HeaderMap::new();
-        named.insert("x-amux-approver", HeaderValue::from_static("Ethan"));
-        named.insert("x-amux-user-email", HeaderValue::from_static("ethan@mixpeek.com"));
+        named.insert("x-amux-approver", HeaderValue::from_static("Owner"));
+        named.insert("x-amux-user-email", HeaderValue::from_static("owner@mixpeek.com"));
         assert_eq!(proven(&named), None, "a name the client chose is not proof");
         assert_eq!(proven(&owner()), Some(Proven::Owner));
         assert_eq!(proven(&super::super::org::policy_headers("policy:test")), Some(Proven::Policy("policy:test".into())));

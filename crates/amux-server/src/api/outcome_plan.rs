@@ -3,7 +3,7 @@
 //! The dialog used to compute everything from the first words of the text:
 //! "I need a worker to behave like a CRM that tracks my outreach" became a
 //! worker named `need-worker-behave-crm`, started in the remembered default
-//! directory (`/home/amux`), as a `/goal` (Ethan, 2026-10-29). Picking a name
+//! directory (`/home/amux`), as a `/goal` (owner, 2026-10-29). Picking a name
 //! and the place the work lives is judgment, so the helper model makes it,
 //! from the text, any attached audio or files, and the directories and groups
 //! the fleet already works in. It can only pick a directory or group that

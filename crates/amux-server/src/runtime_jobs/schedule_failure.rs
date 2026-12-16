@@ -1,5 +1,5 @@
 //! Tell a schedule's owning worker that its schedule failed, and ask it to fix
-//! the cause (Ethan, 2026-10-13: "if a scheduler is failing the worker should
+//! the cause (owner, 2026-10-13: "if a scheduler is failing the worker should
 //! know and fix").
 //!
 //! # What existed before
@@ -66,7 +66,7 @@ pub const WHEN_BROKEN_AFTER: i64 = 6;
 /// Consecutive failures after which a schedule whose worker is gone is paused.
 pub const PAUSE_ORPHAN_AFTER: i64 = 3;
 
-/// THE HARNESS FIXES WHAT NOBODY ELSE CAN (Ethan, 2026-10-15: "if a scheduler
+/// THE HARNESS FIXES WHAT NOBODY ELSE CAN (owner, 2026-10-15: "if a scheduler
 /// fails, amux harness should try to fix"). A schedule whose worker is
 /// archived or no longer registered has no one left to repair it, and it kept
 /// firing: SCHED-640 failed 572 times in a row against a deleted VM, SCHED-583
@@ -598,7 +598,7 @@ async fn handle(
     }
     // A pass answers any open "keeps failing" ask: the harness closes its own
     // card rather than leaving the owner a question about a schedule that is
-    // fine (Ethan, 2026-10-26: SCHED-754 passed every run for six days while
+    // fine (owner, 2026-10-26: SCHED-754 passed every run for six days while
     // AMUX-6257 still asked whether to fix, move or disable it). Checked on
     // every pass, not only at the streak reset, so a card left open by an
     // earlier build is answered too.

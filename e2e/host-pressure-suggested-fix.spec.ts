@@ -1,4 +1,4 @@
-// The Host strained dialog says what to do about it (Ethan, MSG-90406: "this
+// The Host strained dialog says what to do about it (owner, MSG-90406: "this
 // should give me a suggested action to run to fix it"): the biggest consumers
 // first, a Pause button for a worker, a command to copy for anything amux does
 // not own.

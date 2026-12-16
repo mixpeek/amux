@@ -38,7 +38,7 @@ set -e
 ROOT="$(git rev-parse --show-toplevel)"
 STAGED=$(git diff --cached --name-only --diff-filter=ACM)
 
-# EVERYTHING ON MAIN: refuse a commit onto a fork (Ethan, 2026-10-24: "no
+# EVERYTHING ON MAIN: refuse a commit onto a fork (owner, 2026-10-24: "no
 # branches, no forks, everything main"). The shared checkout's main forked from
 # origin on 2026-10-07 and took ~90 commits over two weeks, 1300 behind origin,
 # none pushable and none reaching anyone; a server hand-built from it then ran

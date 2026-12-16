@@ -1,10 +1,10 @@
-// A held outbound email can be scheduled instead of sent now (Ethan,
+// A held outbound email can be scheduled instead of sent now (owner,
 // 2026-11-08: "when i approve outbound email there should be another button to
 // schedule for a date/time in the approval flow test e2e including mobile").
 // The banner's Schedule opens a date and time row, Schedule send posts the time
 // with the approver marker. A scheduled draft is no longer a decision, so it
 // leaves the banner and is listed in the Email tab's Scheduled folder with Send
-// now, Reschedule and Discard (Ethan, 2026-11-09: "When an email is approved ->
+// now, Reschedule and Discard (owner, 2026-11-09: "When an email is approved ->
 // scheduled it shouldnt be in the scheduled thing anymore but we should be able
 // to see the scheduled list of emails being sent somewhere (maybe the email
 // tab)"). Runs in every project, the 375px phone included.

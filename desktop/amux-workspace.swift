@@ -490,7 +490,7 @@ enum Pointer {
     static var location: NSPoint { testOverride?.at ?? NSEvent.mouseLocation }
     // The window server's own button state as well as AppKit's: during AppKit's
     // tab drag session the app receives no mouse events, and a real tab drag
-    // (Ethan's recording, 2026-10-22 10:48) never got a preview or a zone.
+    // (The owner's recording, 2026-10-22 10:48) never got a preview or a zone.
     static var buttonDown: Bool {
         testOverride.map { $0.down }
             ?? (NSEvent.pressedMouseButtons & 1 != 0 || CGEventSource.buttonState(.combinedSessionState, button: .left))
@@ -843,7 +843,7 @@ extension AppDelegate {
             if !Pointer.buttonDown, !sawDown {
                 // The tear was seen only after the drop: AppKit's tab drag gives
                 // the app no events, and the press monitor missed the press
-                // (Ethan, 2026-10-23 21:00: "im dragging tabs nothing is
+                // (owner, 2026-10-23 21:00: "im dragging tabs nothing is
                 // happening"). The pointer is where the tab was dropped, and
                 // AppKit puts the window the tab became with its title bar under
                 // it. A tab moved by the menu or a shortcut lands elsewhere and
@@ -928,7 +928,7 @@ extension AppDelegate {
             guard out, !free else { return }
             // AppKit splits the tab off at the drop, so the watcher sees the
             // split just after this release: it must not place the window a
-            // second time (11:24, Ethan's drag: right half, then grid).
+            // second time (11:24, the owner's drag: right half, then grid).
             self.lastTabPlaced = Date()
             // AppKit makes the window the tab became key once the drop lands.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
@@ -939,7 +939,7 @@ extension AppDelegate {
         tabDragTimer = t
     }
 
-    /// A right-click on a tab: its own menu, with Rename Tab (Ethan,
+    /// A right-click on a tab: its own menu, with Rename Tab (owner,
     /// 2026-10-25: "right click a tab and name it"). AppKit offers no way to add
     /// to the tab bar's menu, so this replaces it, keeping the items it had
     /// that matter: move to a new window, close, close the others.

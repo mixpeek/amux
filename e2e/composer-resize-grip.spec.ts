@@ -1,7 +1,7 @@
 // The peek's message box can be made bigger by dragging its corner grip
-// (Ethan, 2026-10-20: "drag this input box by a corner and manually make it
+// (owner, 2026-10-20: "drag this input box by a corner and manually make it
 // bigger"). It grows as you type; a dragged size, up or down, holds for that
-// draft (Ethan, 2026-11-07: "expand vertically as i type but i can also
+// draft (owner, 2026-11-07: "expand vertically as i type but i can also
 // collapse it if i drag"). An emptied box or a double-click sizes by content.
 import { test, expect, Page } from './fixtures';
 import { cleanup } from './teardown';

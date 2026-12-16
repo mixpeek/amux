@@ -1,4 +1,4 @@
-// Ethan, 2026-10-03: "make these entire lists an accordion not expanded by
+// The owner, 2026-10-03: "make these entire lists an accordion not expanded by
 // default" (the Connection modal's interruption history and the About panel's
 // token Breakdown). Both render collapsed with a count in the summary.
 import { test, expect } from './fixtures';

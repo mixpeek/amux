@@ -81,7 +81,7 @@ names the backend, the profile, how it was chosen and every attempt. After a han
 again before acting; uncertain actions are never replayed. Scope refusals remain refusals.
 Login-cookie evidence is not live auth proof. `amux browser route goal '{"task":"..."}'` hands a
 whole task to an agent method from `browser-methods.toml`. Raw CDP is a fallback only when a
-route cannot do the job (Ethan, 2026-10-27): `cdp_port` is withheld unless the caller passes
+route cannot do the job (owner, 2026-10-27): `cdp_port` is withheld unless the caller passes
 `cdp_reason`, and what it gets is a logging proxy (`api/cdp_proxy.rs`), so the grant and every
 page-acting command land in `amux audit <worker>`.
 

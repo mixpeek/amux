@@ -18,20 +18,20 @@ intended worker, or move to backlog, and never bulk-assign into one queue.
 - **Discard**: a test fixture, a chat capture that was answered in its chat, or a
   card whose own title says "no action needed".
 - **Owner**: the card is an ask of the owner and dispatch should not reach it
-  (see the `ETHAN` note at the end).
+  (see the `OWNER` note at the end).
 
 ## By former worker
 
-### ETHAN (12): the owner's queue
+### OWNER (12): the owner's queue
 
 | card | type | title | recommendation |
 |---|---|---|---|
-| ETHAN-75 | escalation | Set MIXPEEK_PRIVATE_TOKEN as a GitHub repo secret | Owner |
-| ETHAN-76 | code | DECISION: do pushdown Phases 2 and 3 still happen? | Owner (retype `decision`) |
-| ETHAN-77 | code | kubectl apply the stateless-guard RBAC | Owner (retype `ops`) |
-| ETHAN-79 | escalation | logo detection is marketed, 0 of 12 extractors ship it | Owner |
-| ETHAN-83 | chore | 5 cards in ETHAN's todo are no longer dispatched | Discard once this report is read: it describes this same fault |
-| ETHAN-84 | escalation | grant amux-ops logging.configWriter | Owner |
+| OWNER-75 | escalation | Set MIXPEEK_PRIVATE_TOKEN as a GitHub repo secret | Owner |
+| OWNER-76 | code | DECISION: do pushdown Phases 2 and 3 still happen? | Owner (retype `decision`) |
+| OWNER-77 | code | kubectl apply the stateless-guard RBAC | Owner (retype `ops`) |
+| OWNER-79 | escalation | logo detection is marketed, 0 of 12 extractors ship it | Owner |
+| OWNER-83 | chore | 5 cards in OWNER's todo are no longer dispatched | Discard once this report is read: it describes this same fault |
+| OWNER-84 | escalation | grant amux-ops logging.configWriter | Owner |
 | MF-725 | escalation | TEAM_INVITE_ENABLED live on the worker, absent from the chart | Owner |
 | MF-727 | escalation | Free-tier activation stopped on 2026-07-21 | Owner |
 | AMUX-3463 | code | owner SMS/iMessage sends still fail | Reassign → amux |
@@ -101,14 +101,14 @@ intended worker, or move to backlog, and never bulk-assign into one queue.
 | Backlog | 1 |
 | total | 49 |
 
-## The `ETHAN` question
+## The `OWNER` question
 
-The invariant counts `ETHAN` as an unregistered worker, so the owner's own
+The invariant counts `OWNER` as an unregistered worker, so the owner's own
 queue reads as stranded work. Seven of those 12 cards are asks of the owner,
 which dispatch should never hand a worker. Four (AMUX-3463, BACKE-3377, MR-28,
-MR-6) are worker code that landed in the owner's queue, and one (ETHAN-83) is a
-stale report of this same fault. Excluding `ETHAN` wholesale would hide the
-four. Recommended: keep counting `ETHAN` cards whose type is `code`, and retype
-ETHAN-76 and ETHAN-77, which are owner asks filed as `code`, so the check sees
+MR-6) are worker code that landed in the owner's queue, and one (OWNER-83) is a
+stale report of this same fault. Excluding `OWNER` wholesale would hide the
+four. Recommended: keep counting `OWNER` cards whose type is `code`, and retype
+OWNER-76 and OWNER-77, which are owner asks filed as `code`, so the check sees
 them correctly. Asks and escalations waiting on the owner are the queue working
 as intended.

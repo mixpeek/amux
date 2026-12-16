@@ -1,4 +1,4 @@
-// Pin a message from a worker's Messages tab (Ethan, 2026-11-01). The pin lives
+// Pin a message from a worker's Messages tab (owner, 2026-11-01). The pin lives
 // on the server, shows on the row and in the 📌 list, and survives a reload.
 import { test, expect } from './fixtures';
 

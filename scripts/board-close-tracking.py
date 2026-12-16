@@ -14,7 +14,7 @@ Its evidence is the lane cards' evidence under a stamp naming them
 ("auto-verified from GX-1, GY-2 at <utc>"), and each id closed is posted on
 --log-card so the orchestrator can queue its plan line.
 
-Written 2026-10-05 for goal spec 12 (Ethan's 21:01 ET "ok do all 3": lanes
+Written 2026-10-05 for goal spec 12 (The owner's 21:01 ET "ok do all 3": lanes
 verify their own cards; mixpeek-override asked for the roll-up of its tracking
 cards with these three conditions). Dry run unless --apply.
 """

@@ -106,7 +106,7 @@ mod tests {
         let h = d.path();
         let one = vec!["new@acme.io".to_string()];
         assert_eq!(check(h, "ops", "info@mixpeek.com", "new@acme.io", &one, 1000), Ok("new@acme.io".into()));
-        assert!(check(h, "ops", "ethan@mixpeek.com", "new@acme.io", &one, 1000).unwrap_err().contains("is not info@mixpeek.com"));
+        assert!(check(h, "ops", "owner@mixpeek.com", "new@acme.io", &one, 1000).unwrap_err().contains("is not info@mixpeek.com"));
         assert!(check(h, "ops", "info@mixpeek.com", "new@acme.io, b@x.io", &["new@acme.io".into(), "b@x.io".into()], 1000).is_err());
         let off = home_with("");
         assert!(check(off.path(), "ops", "info@mixpeek.com", "new@acme.io", &one, 1000).unwrap_err().contains("is not 1"));

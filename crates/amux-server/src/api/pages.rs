@@ -1,5 +1,5 @@
 //! Pages: an HTML app whose backend is a worker and a SQLite file
-//! (docs/research/pages.md, Ethan 2026-10-21).
+//! (docs/research/pages.md, the owner 2026-10-21).
 //!
 //! A page is a folder under `~/.amux/pages/<name>/`:
 //!

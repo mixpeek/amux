@@ -1,6 +1,6 @@
 // Google revokes a session whose cookies show up in a second browser, so the
 // CDP login sync must never copy google.com or youtube.com (2026-10-15: three
-// sign-outs of every Google account in Ethan's Chrome, each right after a sync).
+// sign-outs of every Google account in the owner's Chrome, each right after a sync).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

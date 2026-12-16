@@ -1,4 +1,4 @@
-// Draw tab (Ethan, 2026-10-12): freehand diagrams on Excalidraw, autosaved as
+// Draw tab (owner, 2026-10-12): freehand diagrams on Excalidraw, autosaved as
 // standard .excalidraw files in a chosen folder, a shared component library on
 // disk, snap toggles, export, live reload from disk and Send to worker.
 //
@@ -284,7 +284,7 @@ test('Draw tab fits a phone: no horizontal overflow, library and actions reachab
   }
 });
 
-// Draw tab (Ethan, 2026-10-13): "in draw when I click one it should open it,
+// Draw tab (owner, 2026-10-13): "in draw when I click one it should open it,
 // live mode should be zen mode and it should be full but it should still show
 // the amux harness".
 //
@@ -561,7 +561,7 @@ test('Draw: live mode is zen mode inside the amux shell, and every exit restores
   });
 });
 
-// "looks like its stuck" (Ethan, 2026-10-13): the page behind the Draw view had
+// "looks like its stuck" (owner, 2026-10-13): the page behind the Draw view had
 // scrolled, so the Draw header and the editor toolbar were off screen and the
 // canvas sat under the snap bar. <html> is overflow:hidden, which stops a user
 // scrolling back but not a focus() inside the editor or a header that grew
@@ -681,7 +681,7 @@ test('snap settings are stored in click order even when an early save is slow', 
   expect(sent.length).toBe(3);
 });
 
-// Draw tab: a stroke landed far from the cursor (Ethan, 2026-10-12). The editor
+// Draw tab: a stroke landed far from the cursor (owner, 2026-10-12). The editor
 // caches where its canvas sits and re-measures only on its own resize and on
 // scroll, so a canvas that MOVES without resizing left every stroke offset by
 // the distance it moved. Reads the canvas pixels under the pointer.
@@ -728,7 +728,7 @@ test('a stroke lands under the cursor after the canvas moves without resizing', 
 
 // The amux UI zoom (Settings, e.g. 130%) is CSS zoom on <html>. Excalidraw maps
 // pointer coordinates for an unzoomed page, so under it a stroke landed
-// 100-200px from the cursor (Ethan, 2026-10-13). The truth is the rendered
+// 100-200px from the cursor (owner, 2026-10-13). The truth is the rendered
 // screenshot: dark pixels must lie along the pointer's path. (Coordinates read
 // from getBoundingClientRect cannot show it: they agree with the editor's cache
 // while the ink is elsewhere.) The root drops CSS zoom while Draw is open and
@@ -823,7 +823,7 @@ test('Draw: saving recents keeps entries another tab wrote', async ({ page, requ
   });
 });
 
-// Library management (Ethan, 2026-10-18): rename and delete drawings and
+// Library management (owner, 2026-10-18): rename and delete drawings and
 // components from the library, open the folder in Files, and pick the folder
 // new drawings go to. Every check reads the disk or the stored pref.
 const exists = (p: string) => access(p).then(() => true, () => false);

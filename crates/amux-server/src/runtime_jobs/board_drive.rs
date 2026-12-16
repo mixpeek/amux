@@ -16,7 +16,7 @@
 //! **why it declined** — because a skip that leaves no trace is
 //! indistinguishable from a loop that is not running, which is exactly the state
 //! the fleet was in for hours (ethos rule 4; Python learned the same thing at
-//! py:14208, `_pickup_skip`, after Ethan had to read source to answer "why is
+//! py:14208, `_pickup_skip`, after the owner had to read source to answer "why is
 //! this idle lane sitting on 4 todos?").
 //!
 //! # LEVEL-triggered, never edge-triggered
@@ -215,7 +215,7 @@ pub(crate) fn fresh_source_ref_trigger(row: &bs::IssueRow, now: i64) -> bool {
 /// completion" case (a lane holding only backlog sits idle forever because
 /// board_drive dispatches `todo`, not `backlog`).
 ///
-/// A flat 2h drained big idle backlogs far too slowly (Ethan 2026-08-13: backend
+/// A flat 2h drained big idle backlogs far too slowly (The owner 2026-08-13: backend
 /// 207, mvs-infra 127 "just sit"). A lane idle on 200 un-worked cards should be
 /// re-nudged far more often than one idle on 5, so the cadence scales with the
 /// drainable backlog: base 2h for a small one, down to a 20m floor for a large
@@ -865,7 +865,7 @@ pub trait Fleet: Send + Sync {
     }
     /// When a session runs out of todo cards but still has blocked/done work,
     /// keep nudging it to re-assess and continue. ON BY DEFAULT since
-    /// 2026-08-11 (Ethan: "standing order whenever idle to take care of any
+    /// 2026-08-11 (owner: "standing order whenever idle to take care of any
     /// non-terminal board task"); CC_AUTO_CONTINUE=0 opts a lane out. The
     /// explicit =1 additionally implies YOLO (is_yolo_enabled); the default
     /// deliberately does not.
@@ -947,7 +947,7 @@ pub struct LiveFleet {
 
 impl Fleet for LiveFleet {
     fn lanes(&self) -> Vec<String> {
-        // ISOLATED LANES ARE NOT DRIVEN (Ethan, 2026-08-26: "we have an isolated
+        // ISOLATED LANES ARE NOT DRIVEN (owner, 2026-08-26: "we have an isolated
         // worker but it still has amux shit", naming gtm-research, which had
         // CC_ISOLATED=1 and was being auto-picked-up and nudged).
         //
@@ -1794,7 +1794,7 @@ fn dispatchable_where() -> String {
 /// already delivered to the worker. The worker has the request verbatim, so the
 /// card documents the work; dispatching it again sent a ~250-word
 /// "[amux auto-pickup] Claimed X -- work it now" prompt about work already in
-/// hand (Ethan, 2026-09-24: decomposition "should be a background/async thing
+/// hand (owner, 2026-09-24: decomposition "should be a background/async thing
 /// so doesnt impact worker"; seen live on ATE-139 from MSG-68664).
 ///
 /// No force-adherence lookup is needed: under force-adherence the message is
@@ -1822,7 +1822,7 @@ const DELIVERED_MESSAGE_CARD_SQL: &str = "SELECT h.card_id FROM cmd_history h \
 /// [`DISPATCHABLE_WHERE`]. Per-card refusals (junk shells, structured deps) still
 /// happen inside the loop and surface as `all-candidates-refused` — an honest
 /// difference, since those are judgments about a card, not queue membership.
-// ISOLATED LANES' CARDS GO TO A LANE THAT CAN WORK THEM (Ethan, 2026-10-07:
+// ISOLATED LANES' CARDS GO TO A LANE THAT CAN WORK THEM (owner, 2026-10-07:
 // "when a worker is isolated it logs tasks on the board ... but these task
 // items never get picked up because its isolated"). amux-helper filed AH-395
 // to AH-399 for itself; dispatch skips an isolated lane before any claim
@@ -2231,7 +2231,7 @@ fn self_owned_backlog_blockers(
 /// An abandoned `doing` card holding a lane's only WIP slot (AMUX-4042).
 ///
 /// THIS IS THE ONE PLACE amux CHANGES A CARD'S STATUS WITHOUT THE OWNER, and
-/// Ethan chose it deliberately on 2026-09-02 over escalating to `needsyou`, so
+/// The owner chose it deliberately on 2026-09-02 over escalating to `needsyou`, so
 /// the guards are the argument for why it is safe.
 ///
 /// The stall it ends: byo-ray held BR-51 in `doing` for 42 hours with no
@@ -2289,7 +2289,7 @@ fn reclaim_stale_doing(
 /// Scope key for backlog dispatch (AMUX-4055).
 pub const DISPATCH_BACKLOG_KEY: &str = "AMUX_DISPATCH_BACKLOG_WHEN_IDLE";
 
-/// Scope key for the done-WIP cap (Ethan, 2026-10-04 15:31 ET, harness
+/// Scope key for the done-WIP cap (owner, 2026-10-04 15:31 ET, harness
 /// efficiency). With N > 0, a lane holding N or more cards at `done` is not
 /// handed new work; it is handed its OLDEST done card to take to production
 /// (read, proof, evidence) instead. On 2026-10-04 160 cards sat at done for a
@@ -2327,7 +2327,7 @@ pub(crate) fn lane_done_cards(conn: &Connection, session: &str) -> Vec<(String, 
 
 /// May this lane pull from `backlog` when it has no `todo` left?
 ///
-/// DEFAULT OFF. Ethan, 2026-09-24: "all new workers should have every board
+/// DEFAULT OFF. The owner, 2026-09-24: "all new workers should have every board
 /// toggle disabled by default except decompose onto board." A worker opts in
 /// with AMUX_DISPATCH_BACKLOG_WHEN_IDLE=1 at any scope.
 ///
@@ -2748,7 +2748,7 @@ fn backlog_drain_pickup(
 /// moment the cap freed, its todo cards were still blocked, pickup found
 /// nothing, and the lane went idle holding a full backlog.
 ///
-/// Ethan, 2026-09-02, rtsp-connection: "it has tons of todo and backlog it
+/// The owner, 2026-09-02, rtsp-connection: "it has tons of todo and backlog it
 /// should've kept going". 13 todo cards, every one blocked, `ready: []`,
 /// `blocked_by_deps: 12`. The whole queue hung off ONE edge — RC-67 depends on
 /// RC-66, which sits in `backlog` and is owned by that same lane, which is
@@ -4646,11 +4646,11 @@ pub fn select_pickup_with(
 ) -> Pickup {
     // WIP cap (py:14449). Pickup claimed via raw UPDATE, bypassing the limit the
     // PATCH path enforces — one session accumulated TWELVE doing cards, a lie
-    // every other session reads. Archived cards do NOT hold WIP (Ethan, primis
+    // every other session reads. Archived cards do NOT hold WIP (owner, primis
     // 2026-08-04: an archived `doing` card consumed a lane's entire WIP-1 budget
     // forever while the board hid it), and neither do dormant types — an armed
     // tripwire can never be completed by working it — and neither do `doing`
-    // cards tagged needs:you (Ethan/backend 2026-08-11: BACKE-3249 sat
+    // cards tagged needs:you (The owner/backend 2026-08-11: BACKE-3249 sat
     // needs:you for 31 HOURS holding the lane's whole WIP-1 budget while 28
     // eligible todos waited behind it; "there should be no reason any of these
     // stop"). A card blocked on a human is parked, not in progress — idling
@@ -4665,7 +4665,7 @@ pub fn select_pickup_with(
     // dispose of it.
     //
     // Counting it against WIP-1 made the act of TYPING AT A LANE disable that
-    // lane's auto-pickup. Ethan, 2026-08-26: "why do i need to push
+    // lane's auto-pickup. The owner, 2026-08-26: "why do i need to push
     // @tubescience to continue despite it having so many tasks in its
     // backlog". tubescience was holding TUBES-2225, titled "Why are you
     // stopping" — his own complaint about the lane stopping, captured as a
@@ -4832,7 +4832,7 @@ pub fn select_pickup_with(
         //
         // Without this the trace says `no-eligible-card` and never mentions that
         // a drain was considered and declined, so "I turned auto-drain on and
-        // nothing happened" has no answer anywhere in the product. Ethan asked
+        // nothing happened" has no answer anywhere in the product. The owner asked
         // three times in one morning; the third time the answer was that all 20
         // of tubescience's backlog cards sat inside the 24h parked-trigger
         // window, the oldest by 2.3 hours. That is a fine answer and it was
@@ -5410,7 +5410,7 @@ fn backlog_drain_text(cards: &[(String, String, i64)], drainable: i64) -> String
     // `drainable` is the DRAINABLE count (source_ref-parked, dormant and epic
     // cards already excluded — same predicate as the list), NOT the raw backlog.
     // Ask for a batch proportional to it: a lane idle on 200 cards should pull a
-    // real handful, not one (Ethan: "backlog across EVERY worker turns into
+    // real handful, not one (owner: "backlog across EVERY worker turns into
     // work"). Bounded 3..10 so the worker is never asked to bite off more than it
     // can honestly triage.
     let batch = (drainable / 10).clamp(3, 10);
@@ -5498,7 +5498,7 @@ const DEPENDS_ON_MAX_DEPTH: usize = 12;
 /// AMUX-3775, reported by mixpeek-general after the SAME seven cards were
 /// surfaced four times in one session. The nudge asks a lane to "re-assess each
 /// blocker", the lane does, nothing has moved because the root is waiting on
-/// Ethan, and the nudge fires again identically. Complying buys nothing, which
+/// The owner, and the nudge fires again identically. Complying buys nothing, which
 /// selects against complying, and then a card that genuinely DID unblock goes
 /// unnoticed. The relationship was already in the data; nothing walked it.
 ///
@@ -5508,7 +5508,7 @@ const DEPENDS_ON_MAX_DEPTH: usize = 12;
 /// A DANGLING OR CYCLIC CHAIN IS NOT HUMAN-BLOCKED. Both return `None`, which
 /// leaves the card in the ordinary nudge — the honest default, since a chain
 /// this cannot follow is a chain it has learned nothing about. Treating an
-/// unresolvable id as "waiting on Ethan" would silence a card nobody is waiting
+/// unresolvable id as "waiting on the owner" would silence a card nobody is waiting
 /// on, which is the failure this fix exists to avoid in the other direction.
 fn human_blocked_root(
     start: &str,
@@ -5806,7 +5806,7 @@ pub(crate) const PICKUP_ANCHOR: &str = "[amux auto-pickup] Claimed ";
 /// inter-session message — the 2026-07-23 phantom, where a replayed desc got
 /// attributed to a session as a fresh send.
 /// The exit for "I genuinely cannot do this, and it is neither another lane's
-/// work nor an Ethan decision" (AF-579).
+/// work nor an the owner decision" (AF-579).
 ///
 /// The pickup prompt named three exits and this was not among them, so a lane in
 /// exactly that state had no sentence to follow. The obvious move, a bare
@@ -5926,7 +5926,7 @@ fn pickup_prompt(conn: &Connection, session: &str, row: &bs::IssueRow) -> String
     // The delivery boundary parses the card id back out of this template to void
     // a stale pickup (AMUX-3052). It reads the token right after PICKUP_ANCHOR,
     // which is why the id must stay the FIRST thing after it.
-    // THE LANE'S TREND, TO THE MODEL THAT CAN ACT ON IT (Ethan, 2026-09-29:
+    // THE LANE'S TREND, TO THE MODEL THAT CAN ACT ON IT (owner, 2026-09-29:
     // "are we ensuring that we allow the model to do whats best and just are a
     // harness"). /api/board/drain and the board-drive WARN inform a reader;
     // this informs the worker, at pickup, that its board grows faster than it
@@ -6062,7 +6062,7 @@ fn resume_prompt(conn: &Connection, session: &str, row: &bs::IssueRow) -> String
 /// text amux already had in hand costs ~300k input tokens, to save ~1k of
 /// prompt.
 ///
-/// It showed up as Ethan's "theres also way too much tokens used for some
+/// It showed up as the owner's "theres also way too much tokens used for some
 /// reason in between tasks". An auto-pickup turn takes a MEDIAN OF 22 TOOL
 /// STEPS where a human-prompted turn takes 3, because the human supplies the
 /// task inline and the pickup supplies an ID plus a 500-char stub. Measured on
@@ -6169,7 +6169,7 @@ pub fn select_advance_with(
     let capture_cleanup = unnudged_capture_cleanup(conn, session);
 
     // PER-SESSION COOLDOWN, with PROGRESS YIELDING IT (py:13346, AMUX-2500).
-    // Ethan: "all issues should always continue driving; a worker should NOT go
+    // The owner: "all issues should always continue driving; a worker should NOT go
     // idle until all issues are either blocked or complete verified." The
     // cooldown bounds REPETITION — the token audit found 182 advance wakes in
     // 24h, one card nudged nine times and then discarded, nine model turns spent
@@ -6416,7 +6416,7 @@ fn advance_card(
                 detail: format!("{card_id} is a capture shell ({why}); already asked for a split"),
             };
         }
-        // SHORT, AND EVERY COMMAND IN IT EXISTS (AMUX-3707, Ethan: "when its a
+        // SHORT, AND EVERY COMMAND IN IT EXISTS (AMUX-3707, the owner: "when its a
         // question and doesnt produce work we get these, i feel like its
         // wasteful of tokens").
         //
@@ -6715,7 +6715,7 @@ fn advance_card(
         // NAMED and WARNed rather than silently skipped, because a nudge that
         // goes nowhere is indistinguishable from a reviewer who is merely slow,
         // and the card looks healthy in `review` either way (ethos rule 4).
-        // REACHABLE, NOT MERELY REGISTERED (AMUX-3771, Ethan: "figure out why
+        // REACHABLE, NOT MERELY REGISTERED (AMUX-3771, the owner: "figure out why
         // `@random` is peer reviewing code outside of its group").
         //
         // This gate used to ask only "is `rev` a registered worker", which is
@@ -6866,7 +6866,7 @@ fn advance_card(
     // HOW MANY OF THOSE PICKUP WOULD REFUSE (AMUX-4748 follow-up).
     //
     // `queued` is a raw COUNT with no reachability filter, so 14 workable cards
-    // and 14 unclaimable ones produce the same number. That is the number Ethan
+    // and 14 unclaimable ones produce the same number. That is the number the owner
     // read on 2026-09-17 while this lane sat idle: the nudge said "14 more
     // card(s) queued" and every one of the 14 was being refused by the
     // continuation gate for a missing `next_action`. A count that invites you
@@ -7908,7 +7908,7 @@ fn publish_lane(trace: LaneTrace) {
 /// decompose asks, advance nudges, needs:you re-nags and review routing. All
 /// of them are the board steering the worker, which is what force-adherence
 /// means; with it off (the default) the board documents and the worker is
-/// left alone (Ethan, 2026-09-24: decomposition "should be a background/async
+/// left alone (owner, 2026-09-24: decomposition "should be a background/async
 /// thing so doesnt impact worker"; then, on an MI-4404 needs:you re-nag, "i
 /// thought we got rid of these injections when board adherence is disabled").
 /// Dispatch of real todo work is a separate switch (auto-pickup).
@@ -8199,7 +8199,7 @@ async fn drive_lane<F: Fleet>(state: &AppState, fleet: &F, lane: &str) -> LaneTr
         )
         .with_counts(eligible, open);
     }
-    // FORCE-ADHERENCE OFF MEANS THE BOARD DOES NOT STEER THIS WORKER (Ethan,
+    // FORCE-ADHERENCE OFF MEANS THE BOARD DOES NOT STEER THIS WORKER (owner,
     // 2026-09-24, after a needs:you re-nag and then an auto-pickup were pasted
     // into mvs-infra between two /clears: "i thought we got rid of these
     // injections when board adherence is disabled"). The board still records
@@ -9408,7 +9408,7 @@ async fn drive_lane<F: Fleet>(state: &AppState, fleet: &F, lane: &str) -> LaneTr
                     // TWO shapes of the same "backlog isn't moving" problem:
                     //  * STALE TRIAGE: 10+ cards over 14 days old — archive cruft /
                     //    promote the still-actionable ones (72h cooldown).
-                    //  * IDLE DRAIN (Ethan 2026-08-12, the "board doesn't drive to
+                    //  * IDLE DRAIN (The owner 2026-08-12, the "board doesn't drive to
                     //    completion" bug): the lane is doing NOTHING, has no
                     //    dispatchable todo (`eligible == 0`), and holds DRAINABLE
                     //    backlog of any age. board-drive dispatches `todo`, never
@@ -10318,7 +10318,7 @@ pub async fn debug_board_drive(
 /// The SHAPE of the fleet's open work, beside the loop that consumes it
 /// (AMUX-3758).
 ///
-/// Ethan, 2026-08-26: "we need to rethink how we do amux because this isn't
+/// The owner, 2026-08-26: "we need to rethink how we do amux because this isn't
 /// working." Chasing that per-lane finds a different local cause every time —
 /// wip-cap here, needsyou-renag-deduped there, dep-other-lane somewhere else —
 /// and each one reads like a small bug. The fleet number is the argument the
@@ -10394,7 +10394,7 @@ fn fleet_queue_shape(conn: &Connection) -> Value {
 
 /// What the capture-shell nudge is costing, in one call.
 ///
-/// AMUX-3707. Ethan flagged these as wasteful ("when its a question and doesnt
+/// AMUX-3707. The owner flagged these as wasteful ("when its a question and doesnt
 /// produce work we get these"), and answering *how* wasteful took hand-written
 /// SQL joining `session_events` to `issues` — which is the tell that the number
 /// nobody can reach is the number nobody watches. The nudge is emitted once per
@@ -10538,7 +10538,7 @@ fn nudges_effective(home: &std::path::Path) -> (usize, usize) {
 /// GET /api/board/nudges — explicit CC_STANDING_ORDERS at every scope, and how
 /// many workers actually get continue-nudges.
 ///
-/// DEFAULT OFF since 0d2a0757 (Ethan, 2026-09-24: every board toggle off by
+/// DEFAULT OFF since 0d2a0757 (owner, 2026-09-24: every board toggle off by
 /// default except decompose). An absent key is OFF. A nudge fires only when
 /// the master (CC_STANDING_ORDERS) and the class (CC_AUTO_CONTINUE) both
 /// resolve on, so `effective_on` is the number the panel should believe.
@@ -10778,7 +10778,7 @@ mod reviewer_renag_tests {
     ///
     /// - AF-203 (above): reviewer LEFT review. The new edge fires, the old one
     ///   does not, because the card is no longer in `review`.
-    /// - AMUX-3057: card STAYS in review naming `ethan`, who is not a worker.
+    /// - AMUX-3057: card STAYS in review naming `owner`, who is not a worker.
     ///   The old edge fires (reviewer-unreachable); the new one must NOT, or a
     ///   single card gets nudged by both.
     ///
@@ -10792,12 +10792,12 @@ mod reviewer_renag_tests {
 `09:46` commit f6a80ece — fix(build): say when the builder log cannot see the range
 `10:07` commit b64236e6 — fix(guard): the OUTDATED HOOK remedy names a path its audience can run";
         assert!(
-            !reviewer_left_review(STUCK_IN_REVIEW, "ethan"),
+            !reviewer_left_review(STUCK_IN_REVIEW, "owner"),
             "nobody left review — this card is the OTHER edge's, and firing both \
              would nudge one card twice"
         );
         assert!(
-            !reviewer_acted_since_review(STUCK_IN_REVIEW, "ethan"),
+            !reviewer_acted_since_review(STUCK_IN_REVIEW, "owner"),
             "and the reviewer has not acted either, which is why it parked"
         );
         // THE CONTROL: the AF-203 shape must classify the opposite way on both
@@ -11135,7 +11135,7 @@ mod tests {
     /// fact, from one promoted by the original arm? If both write the same
     /// shape, the first 'why did this move?' is unanswerable."
     ///
-    /// The card's own log is where that question gets asked (Ethan: the board
+    /// The card's own log is where that question gets asked (owner: the board
     /// task is the source of truth for its own history), so the two arms must
     /// write DIFFERENT lines there — not merely differ in a counter the card
     /// does not carry.
@@ -11232,7 +11232,7 @@ mod tests {
         select_advance_with(conn, session, tags, now, &|_, _| None)
     }
 
-    /// The drain cadence must SCALE to the backlog (Ethan 2026-08-13: big idle
+    /// The drain cadence must SCALE to the backlog (The owner 2026-08-13: big idle
     /// backlogs drained too slowly at a flat 2h). Pure math, no env.
     #[test]
     fn drain_cooldown_shortens_as_the_backlog_grows() {
@@ -11461,7 +11461,7 @@ mod tests {
 
     /// AMUX-3775, through `outstanding_work` — the shipped path, on the shape
     /// mixpeek-general reported: several blocked cards chaining to one card
-    /// waiting on Ethan, plus one genuinely actionable.
+    /// waiting on the owner, plus one genuinely actionable.
     #[test]
     fn blocked_on_a_human_root_is_excluded_from_the_count_and_still_named() {
         let conn = board_db();
@@ -13003,7 +13003,7 @@ mod tests {
         assert_eq!(on.delivered.lock().unwrap().len(), 1, "{trace:?}");
     }
 
-    /// Ethan, 2026-09-24: decomposition is a background job and must not
+    /// The owner, 2026-09-24: decomposition is a background job and must not
     /// interrupt the worker. The "is a capture shell" nudge pasted board
     /// bureaucracy into mixpeek-general as a user turn (MG-1918). It reaches a
     /// lane only where the owner turned on force-adherence to the board.
@@ -14937,7 +14937,7 @@ mod tests {
                 "T-1",
                 "lane",
                 "todo",
-                "Ask Ethan about pricing",
+                "Ask the owner about pricing",
                 "SCOPE: x\n- [ ] y",
             );
             tag(&conn, "T-1", t, now_f64());
@@ -14954,7 +14954,7 @@ mod tests {
         }
     }
 
-    /// AMUX-3006 (Ethan: "fix the backlog thing so it drives on its own"). A lane
+    /// AMUX-3006 (owner: "fix the backlog thing so it drives on its own"). A lane
     /// holding ONLY backlog with nothing dispatchable in todo is the idle-drain
     /// case — board-drive dispatches `todo`, so that queue never moves on its own.
     /// The discriminator is the drain INPUTS: backlog candidates exist AND
@@ -15891,7 +15891,7 @@ mod tests {
             "N-1",
             "lane",
             "needsyou",
-            "Ask Ethan about pricing",
+            "Ask the owner about pricing",
             "SCOPE: x",
         );
         // No tag(): status alone, which is the whole point of the case.
@@ -15924,7 +15924,7 @@ mod tests {
             "N-1",
             "lane",
             "needsyou",
-            "Ask Ethan about pricing",
+            "Ask the owner about pricing",
             "SCOPE: x",
         );
         let recent = (now - 3600.0) as i64;
@@ -15956,7 +15956,7 @@ mod tests {
             "N-1",
             "lane",
             "todo",
-            "Ask Ethan about pricing",
+            "Ask the owner about pricing",
             "SCOPE: x",
         );
         tag(&conn, "N-1", "needs:you", now - 5.0 * 86400.0);
@@ -16372,7 +16372,7 @@ mod tests {
 
     /// AMUX-4040. A lane AT THE CAP must still repair its own queue.
     ///
-    /// Ethan, 2026-09-02, rtsp-connection: "it has tons of todo and backlog it
+    /// The owner, 2026-09-02, rtsp-connection: "it has tons of todo and backlog it
     /// should've kept going". 13 todo cards, `ready: []`, every one blocked, and
     /// the entire queue hung off a single edge — RC-67 depends on RC-66, a
     /// `backlog` card owned by that same lane, which is exactly the
@@ -16405,7 +16405,7 @@ mod tests {
     /// not convert the other two into failures that hide their own result.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// Backlog dispatch is OFF by default since 0d2a0757 (Ethan, 2026-09-24:
+    /// Backlog dispatch is OFF by default since 0d2a0757 (owner, 2026-09-24:
     /// "every board toggle disabled by default except decompose onto board").
     /// A test that exercises the drain opts its lane in at WORKER scope inside
     /// its own temp home, which is how a real worker turns it on, rather than
@@ -16432,7 +16432,7 @@ mod tests {
         writeln!(f, "{DISPATCH_BACKLOG_KEY}=1").unwrap();
     }
 
-    /// Backlog dispatch is OFF unless the lane opts in (0d2a0757, Ethan
+    /// Backlog dispatch is OFF unless the lane opts in (0d2a0757, the owner
     /// 2026-09-24: "all new workers should have every board toggle disabled by
     /// default except decompose onto board"). This used to pin default-ON.
     /// Scope files only: the process env is the operator override and is
@@ -16480,7 +16480,7 @@ mod tests {
 
     /// The trace must SAY why a drain declined (AMUX-4055 follow-up).
     ///
-    /// Ethan asked "why hasn't it drained" three times in one morning. The
+    /// The owner asked "why hasn't it drained" three times in one morning. The
     /// answer was good — all 20 of tubescience's backlog cards sat inside the
     /// 24h parked-trigger window, the oldest by 2.3 hours — and it existed
     /// nowhere in the product. The trace said `no-eligible-card` and never
@@ -16670,7 +16670,7 @@ mod tests {
         }
     }
 
-    /// AMUX-4042. Ethan chose auto-reclaim over escalation for the case the
+    /// AMUX-4042. The owner chose auto-reclaim over escalation for the case the
     /// drive had already given up on: byo-ray held BR-51 in `doing` for 42h
     /// with no `next_action` while 5 todos sat unclaimable, and the trace read
     /// "advance: budget-spent (all 1 candidate(s) have spent their 3-nudge 24h
@@ -16795,7 +16795,7 @@ mod tests {
         }
     }
 
-    /// Ethan/primis 2026-08-04: an ARCHIVED `doing` card consumed a lane's whole
+    /// The owner/primis 2026-08-04: an ARCHIVED `doing` card consumed a lane's whole
     /// WIP-1 budget forever while the board hid it — the lane rendered
     /// "IN PROGRESS 0" while being structurally unable to take work. Archiving
     /// means CLEARED; a cleared card cannot be in progress.
@@ -16812,7 +16812,7 @@ mod tests {
         );
     }
 
-    /// AMUX-3757, Ethan 2026-08-26: "why do i need to push @tubescience to
+    /// AMUX-3757, the owner 2026-08-26: "why do i need to push @tubescience to
     /// continue despite it having so many tasks in its backlog".
     ///
     /// Because typing at a lane disabled its auto-pickup. Every prompt is
@@ -16929,7 +16929,7 @@ mod tests {
             "backlog",
             "ASK: pick up MF-1165",
             concat!(
-                "**Prompt:** ASK (Ethan, resumed you for this): pick up MF-1165 on the finances ",
+                "**Prompt:** ASK (owner, resumed you for this): pick up MF-1165 on the finances ",
                 "board, WS5 of epic MF-1168.\nCard has full scope + acceptance."
             ),
         );
@@ -17169,7 +17169,7 @@ mod tests {
         assert!(e["needsyou_median_age_d"].is_null(), "no pile, no age: {e}");
     }
 
-    /// AMUX-3759, Ethan: "theres also way too much tokens used for some reason
+    /// AMUX-3759, the owner: "theres also way too much tokens used for some reason
     /// in between tasks".
     ///
     /// The pickup handed the lane a card ID and 500 characters, so the lane
@@ -17428,7 +17428,7 @@ mod tests {
             assert!(prompt.contains(&gate));
         }
         assert!(prompt.contains("--checked"));
-        assert!(!prompt.contains("decision only Ethan can make"));
+        assert!(!prompt.contains("decision only the owner can make"));
         assert_eq!(
             crate::api::session_verbs::pickup_card_id(&prompt).as_deref(),
             Some("BRIEF-1")
@@ -17604,7 +17604,7 @@ mod tests {
         );
     }
 
-    /// Ethan/backend 2026-08-11: BACKE-3249 sat `doing` + needs:you for 31
+    /// The owner/backend 2026-08-11: BACKE-3249 sat `doing` + needs:you for 31
     /// hours, holding the lane's whole WIP-1 budget while 28 eligible todos
     /// waited behind it. A card blocked on a HUMAN is parked, not in
     /// progress — idling the lane does not answer the human faster. The
@@ -17620,7 +17620,7 @@ mod tests {
             "D-1",
             "lane",
             "doing",
-            "waiting on Ethan",
+            "waiting on the owner",
             "SCOPE: x",
         );
         tag(&conn, "D-1", "needs:you", now - 31.0 * 3600.0);
@@ -17685,7 +17685,7 @@ mod tests {
             "H-1",
             "lane",
             "todo",
-            "Ethan: call the bank",
+            "The owner: call the bank",
             "SCOPE: x\n- [ ] y",
         );
         conn.execute("UPDATE issues SET owner_type='human' WHERE id='H-1'", [])
@@ -18065,7 +18065,7 @@ mod tests {
     #[test]
     fn a_fresh_needs_you_card_is_quiet_not_nudged() {
         let conn = board_db();
-        add_card(&conn, "D-1", "lane", "doing", "asked Ethan", "SCOPE: x");
+        add_card(&conn, "D-1", "lane", "doing", "asked the owner", "SCOPE: x");
         tag(&conn, "D-1", "needs:you", now_f64() - 3600.0);
         match select_advance(&conn, "lane", &[], now_f64()) {
             Advance::None { reason, .. } => assert_eq!(reason, "needsyou"),
@@ -18076,7 +18076,7 @@ mod tests {
     #[test]
     fn a_stale_needs_you_ask_gets_exactly_one_renag_per_window() {
         let conn = board_db();
-        add_card(&conn, "D-1", "lane", "doing", "asked Ethan", "SCOPE: x");
+        add_card(&conn, "D-1", "lane", "doing", "asked the owner", "SCOPE: x");
         let asked = now_f64() - 10.0 * 86400.0;
         tag(&conn, "D-1", "needs:you", asked);
         conn.execute(
@@ -18121,7 +18121,7 @@ mod tests {
     #[test]
     fn an_archived_needs_you_nudge_names_the_unarchive_step_it_requires() {
         let conn = board_db();
-        add_card(&conn, "D-2", "lane", "doing", "asked Ethan", "SCOPE: x");
+        add_card(&conn, "D-2", "lane", "doing", "asked the owner", "SCOPE: x");
         tag(&conn, "D-2", "needs:you", now_f64() - 10.0 * 86400.0);
 
         let arch = needsyou_renag_text(&conn, "lane", "D-2", "t", 10.0 * 86400.0, 1, now_f64())
@@ -18151,7 +18151,7 @@ mod tests {
     #[test]
     fn re_stating_a_needs_you_card_no_longer_silences_the_renag() {
         let conn = board_db();
-        add_card(&conn, "D-1", "lane", "doing", "asked Ethan", "SCOPE: x");
+        add_card(&conn, "D-1", "lane", "doing", "asked the owner", "SCOPE: x");
         tag(&conn, "D-1", "needs:you", now_f64() - 10.0 * 86400.0);
         // Last re-nag was a full window+ ago (cooldown expired), then the card was
         // re-stated one minute after that fire.
@@ -18465,7 +18465,7 @@ mod tests {
             "B-1",
             "lane",
             "needsyou",
-            "waiting on Ethan",
+            "waiting on the owner",
             "SCOPE: x",
         );
         add_card(&conn, "D-1", "lane", "doing", "dependent", "SCOPE: x");
@@ -18672,7 +18672,7 @@ mod tests {
     /// A board-drive message must never be the thing that wedges a lane's queue.
     /// Built from the live specimen: amux-rust had 10 steering messages stuck 4
     /// hours behind a head-of-line message carrying
-    /// `@/Users/ethan/.amux/uploads/x.png`. The send path's refusal is another
+    /// `@/Users/owner/.amux/uploads/x.png`. The send path's refusal is another
     /// lane's fix; not QUOTING a card's @-mention into a prompt is this one's.
     #[test]
     fn a_card_whose_text_opens_the_picker_is_pointed_at_not_quoted() {
@@ -18683,7 +18683,7 @@ mod tests {
             "lane",
             "todo",
             "Fix the logo",
-            "SCOPE: real work\n- [ ] see @/Users/ethan/.amux/uploads/b7965e0b2a8f-image.png",
+            "SCOPE: real work\n- [ ] see @/Users/owner/.amux/uploads/b7965e0b2a8f-image.png",
         );
         let Pickup::Claim { prompt, .. } = select_pickup_with(&conn, "lane", now_f64(), false)
         else {
@@ -18858,7 +18858,7 @@ mod tests {
                 }
                 assert_cli_verbs_exist(&text);
                 // And it must stay SHORT. The old text was ~250 words re-argued
-                // on every one of ~42 daily firings; the cost Ethan flagged is
+                // on every one of ~42 daily firings; the cost the owner flagged is
                 // the woken turn, but a lane that can act in one command does not
                 // spend a turn working out how. 120 is slack over the current ~85,
                 // not a target to grow into.
@@ -19502,7 +19502,7 @@ mod tests {
     /// THE PROSE THAT DOCUMENTS THIS FLAG MUST NAME THE REAL KEY (AF-449).
     ///
     /// AMUX-4055 shipped this switch on 2026-09-02 at 22:00, default off, named
-    /// in no prompt, no doc and no nudge text. Within eleven hours Ethan asked
+    /// in no prompt, no doc and no nudge text. Within eleven hours the owner asked
     /// for it 23 times across BOTH repos — "there should be an environment
     /// variable in the scope" — for a switch that already existed. The friction
     /// sweep measured that at n=23 against a 0.54/day baseline with
@@ -19539,7 +19539,7 @@ mod tests {
             "~/.claude/CLAUDE.md documents backlog dispatch but does not name {DISPATCH_BACKLOG_KEY}. \
              Either the key was renamed and the prose now points at a variable nothing reads, or the \
              paragraph was dropped — both leave the capability unnameable, which is the state \
-             AMUX-4055 was in for eleven hours while Ethan asked for it 23 times."
+             AMUX-4055 was in for eleven hours while the owner asked for it 23 times."
         );
         // The CONTROL. Asserting only "the key appears" would pass on a file
         // that mentions it in passing, so require the sentence that makes it
@@ -19567,7 +19567,7 @@ mod af579_decline_exit_tests {
     use super::*;
 
     /// AF-579. The pickup prompt named three exits: hand it to another lane, ask
-    /// Ethan, and NOT review. A lane that can do none of those had no sentence to
+    /// The owner, and NOT review. A lane that can do none of those had no sentence to
     /// follow, and the obvious move is the backlog drain's own input.
     ///
     /// PINS BOTH ARMS. Testing only the drain arm would pass on a function that

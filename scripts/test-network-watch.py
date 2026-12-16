@@ -137,7 +137,7 @@ check("an app bundle is exempt from egress alerts",
       and nw.is_app_bundle("/System/Library/PrivateFrameworks/IDS.framework/identityservicesd.app/Contents/MacOS/identityservicesd"))
 check("command-line tools still alert on egress",
       not any(nw.is_app_bundle(p) for p in ["/usr/bin/curl", "/usr/local/bin/restic",
-              "/Applications/evil", "/Users/ethan/.local/bin/x", "/tmp/payload"]))
+              "/Applications/evil", "/Users/owner/.local/bin/x", "/tmp/payload"]))
 shell_snap = {**snap, "egress": {"bash": {"140.82.114.4", "203.0.113.5", "198.51.100.2"}}}
 shell_rows = [r for r in nw.evaluate(shell_snap, {**base, "egress": ["claude", "bash"]}, reqs)
               if r["kind"] == "NEW-EGRESS"]

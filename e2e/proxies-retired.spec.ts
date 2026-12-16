@@ -27,7 +27,7 @@ test('the Proxies tab is gone and its links land on Apps', async ({ page }) => {
   expect(api.body.use).toBe('/#view=apps');
 });
 
-// The Pages tab was renamed Apps (Ethan, 2026-10-29). #view=apps is its address
+// The Pages tab was renamed Apps (owner, 2026-10-29). #view=apps is its address
 // now; #view=pages is kept as an alias because workers and messages already
 // carry those links. Both land on the same tab, and the address bar then reads
 // the canonical #view=apps.

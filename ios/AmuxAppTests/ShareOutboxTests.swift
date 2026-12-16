@@ -1,6 +1,6 @@
 import XCTest
 
-/// The share outbox (Ethan, 2026-10-03: "make the send do the same offline
+/// The share outbox (owner, 2026-10-03: "make the send do the same offline
 /// queue thing"). These drive the real ShareOutbox against a temp root with
 /// injected upload and send, so no server and no App Group are needed.
 final class ShareOutboxTests: XCTestCase {

@@ -1,14 +1,14 @@
-# Connectors E2E: gaps + the setup checklist only Ethan can do
+# Connectors E2E: gaps + the setup checklist only the owner can do
 
 Companion to `connectors.md` (the design). This is the actionable plan to get a
 working, scoped (global / group / worker) connectors platform with the first
 five connectors live and verified: **Granola, Gmail, Google Calendar, Google
 Drive, Google Admin**. It separates cleanly into two columns: **what amux
-builds** (me) and **what only Ethan can do** (OAuth apps, GCP, keys, admin
-consent). Work the Ethan column one item at a time; each connector is then
+builds** (me) and **what only the owner can do** (OAuth apps, GCP, keys, admin
+consent). Work the the owner column one item at a time; each connector is then
 verifiable end to end.
 
-Status legend: [have] exists today · [build] amux work · [ethan] only Ethan can do.
+Status legend: [have] exists today · [build] amux work · [owner] only the owner can do.
 
 ---
 
@@ -20,7 +20,7 @@ Status legend: [have] exists today · [build] amux work · [ethan] only Ethan ca
   `client_id` present, same project). One OAuth client can
   serve ALL the Google connectors by adding scopes, so we reuse this one.
 - [have] **Working Gmail OAuth** for 4 accounts
-  (`~/.amux/gmail-tokens/*.json`: esteininger21@gmail.com, ethan@mixpeek.com,
+  (`~/.amux/gmail-tokens/*.json`: personal@example.com, owner@mixpeek.com,
   hello@amux.io, info@mixpeek.com) via the existing `/api/gmail/auth` +
   `gmail_auth.rs`. This is the precedent the broker generalizes.
 - [have] The **`connectors` scope capability** data model (`scope.rs`):
@@ -30,15 +30,15 @@ Status legend: [have] exists today · [build] amux work · [ethan] only Ethan ca
 - [have] **Calendar id** `AMUX_GCAL_ID` (the iCal feed) and Drive access via the
   Drive REST API + ADC (see `memory/gdrive.md`).
 
-The one broken thing in the existing setup, which Ethan must fix (see below):
+The one broken thing in the existing setup, which the owner must fix (see below):
 the OAuth client's redirect is pinned to the **retired 8822 port**
 (`http://localhost:8822/api/gmail/callback`).
 
 ---
 
-## 2. What amux builds (the technical gaps) — no Ethan input needed to START
+## 2. What amux builds (the technical gaps) — no the owner input needed to START
 
-Ordered; each is a card. None of these need Ethan, so I can build them while he
+Ordered; each is a card. None of these need the owner, so I can build them while he
 works the setup column in parallel.
 
 1. **Scope-resolution-at-launch** (the foundation). Today only the global env
@@ -53,7 +53,7 @@ works the setup column in parallel.
 3. **Provider registry** — a small in-tree const table: per provider, its OAuth
    endpoints, default scopes, token-store shape, and MCP-server template. **This
    is the "trivial to add another connector" mechanism** — adding one is adding
-   a registry row plus Ethan supplying that provider's client/key.
+   a registry row plus the owner supplying that provider's client/key.
 4. **Token store** — `~/.amux/connectors/<provider>/<account>.json`, chmod 600,
    generalizing `~/.amux/gmail-tokens/`. Refresh owned by the broker.
 5. **Connectors tab** (frontend) — global + worker level, per connector:
@@ -70,7 +70,7 @@ works the setup column in parallel.
 
 ---
 
-## 3. What ONLY Ethan can do — the setup checklist
+## 3. What ONLY the owner can do — the setup checklist
 
 This is the column to work one item at a time. Credential VALUES go into
 `~/.amux/server.env` (never the repo); I inventory them by name in
@@ -81,15 +81,15 @@ This is the column to work one item at a time. Credential VALUES go into
 All four Google connectors share ONE GCP project and ONE OAuth client; the
 difference is which APIs are enabled and which scopes are consented.
 
-- [ethan] **Pick the project.** Reuse the existing project, or create a
+- [owner] **Pick the project.** Reuse the existing project, or create a
   dedicated `amux-connectors` project (cleaner blast radius). Tell me which.
-- [ethan] **Enable the APIs** in that project (APIs & Services → Enable):
+- [owner] **Enable the APIs** in that project (APIs & Services → Enable):
   - Gmail API
   - Google Calendar API
   - Google Drive API
   - **Admin SDK API** (for Google Admin)
   - (optional, commonly needed) People API
-- [ethan] **OAuth consent screen** (APIs & Services → OAuth consent screen):
+- [owner] **OAuth consent screen** (APIs & Services → OAuth consent screen):
   - App name, support email.
   - **User type:** Internal if every account is under a Google Workspace you own
     (simplest — no verification, no test-user cap); External otherwise (then add
@@ -97,24 +97,24 @@ difference is which APIs are enabled and which scopes are consented.
   - Add the scopes for the connectors you want (I'll give the exact scope
     strings per connector; e.g. `gmail.modify`, `calendar`, `drive`,
     `admin.directory.user.readonly`).
-- [ethan] **Fix the OAuth client's redirect URIs** (Credentials → the OAuth 2.0
+- [owner] **Fix the OAuth client's redirect URIs** (Credentials → the OAuth 2.0
   Client): REMOVE `http://localhost:8822/...` and ADD the broker callback
   `https://localhost:8824/api/connectors/google/callback` (and the cloud one,
   `https://cloud.amux.io/api/connectors/google/callback`, if you want it in the
   cloud too). This is the single most likely thing to silently break the flow.
-- [ethan] **Provide the client credentials** to `~/.amux/server.env` as
+- [owner] **Provide the client credentials** to `~/.amux/server.env` as
   `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` (or confirm I should
   read the existing `gmail-oauth-client.json`). I never see the value if you
   paste it via the dashboard Settings → API Keys field.
-- [ethan] **Run the OAuth grant** (in-browser, once per account you want
+- [owner] **Run the OAuth grant** (in-browser, once per account you want
   connected) when the broker is up — the Connect button drives it.
 
 ### 3b. Google **Admin** — the extra step (admin-only)
 
 Google Admin (directory/users/groups) needs more than a normal OAuth grant:
 
-- [ethan] You must be a **Workspace super admin** on the domain.
-- [ethan] Choose ONE:
+- [owner] You must be a **Workspace super admin** on the domain.
+- [owner] Choose ONE:
   - **Admin-consented OAuth**: grant the `admin.directory.*` scopes on the
     consent screen as the super admin (read-only to start:
     `admin.directory.user.readonly`, `admin.directory.group.readonly`), OR
@@ -132,12 +132,12 @@ API-key auth, no OAuth. ("Lightfield" is a separate AI-CRM company that ships a
 Granola MCP connector, which is why the names pair up — the source system is
 Granola.)
 
-- [ethan] **Be on a Granola Business ($14/user/mo) or Enterprise plan** — the
+- [owner] **Be on a Granola Business ($14/user/mo) or Enterprise plan** — the
   free plan cannot mint an API key. This is the only gate.
-- [ethan] In the **Granola desktop app → Settings → Connectors → API keys**,
+- [owner] In the **Granola desktop app → Settings → Connectors → API keys**,
   create a key (scope: Personal notes, and Public notes if you want workspace
   notes). It looks like `grn_...`.
-- [ethan] **Provide the key** as `GRANOLA_API_KEY` in `~/.amux/server.env`.
+- [owner] **Provide the key** as `GRANOLA_API_KEY` in `~/.amux/server.env`.
 - [build] amux calls `https://public-api.granola.ai/v1/notes` and
   `/notes/{id}?include=transcript` with `Authorization: Bearer grn_...` (rate
   limit ~5 req/s). No OAuth broker needed — Granola is a **key-only connector**,
@@ -152,7 +152,7 @@ is no clean no-upgrade path; the API key is the recommendation.
 Given the fleet, these are the connectors that keep coming up and are worth
 adding to the same tab now while the mechanism is fresh:
 
-- **Slack** (already an Ethan card, AMUX-3104) — OAuth via browser; you create a
+- **Slack** (already an the owner card, AMUX-3104) — OAuth via browser; you create a
   Slack app + provide `SLACK_CLIENT_ID`/`SLACK_CLIENT_SECRET`.
 - **GitHub** — the fleet already uses `gh`; a GitHub App or PAT would make
   issues/PRs/CI a first-class connector.
@@ -165,12 +165,12 @@ adding to the same tab now while the mechanism is fresh:
 ## 4. The connector list, and "trivial to add another"
 
 The whole point of the provider registry (§2.3) is that a new connector = a
-registry row (endpoints, scopes, MCP template) + Ethan providing its client/key.
+registry row (endpoints, scopes, MCP template) + the owner providing its client/key.
 No new subsystem per connector. Adding "Notion" later is: one registry entry,
 one `NOTION_CLIENT_ID/SECRET` in server.env, one OAuth grant. The tab renders it
 automatically from the registry.
 
-| Connector | Auth | Ethan provides | amux builds |
+| Connector | Auth | the owner provides | amux builds |
 |---|---|---|---|
 | Gmail | OAuth (have) | scopes + redirect fix | read/send (guarded) |
 | Google Calendar | OAuth (shared client) | enable API + scopes | read/write events |

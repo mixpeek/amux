@@ -317,7 +317,7 @@ pub const SPECS: &[SweepSpec] = &[
         env: "AMUX_SESSION_EVENTS_RETAIN_DAYS",
         default_days: 90.0,
     },
-    // The session.* status rows of the same table, kept 30 days (Ethan's yes on
+    // The session.* status rows of the same table, kept 30 days (The owner's yes on
     // AMUX-6067/AMUX-6016, 2026-10-16). session.native_status alone was 354K rows
     // and 2.7GB, ~7.7KB/row; message.* and task.* rows keep the 90 days above.
     // Listed AFTER the 90-day spec: the chat.message test finds the first one.
@@ -1576,7 +1576,7 @@ pub async fn storage_tick(state: &AppState, home: &Path) -> StorageReport {
     )
     .await;
     rep.memory_entries_removed = crate::api::session_verbs::sweep_transcript_evidence();
-    // Scratchpad expiry (Ethan, 2026-10-09: "everything should expire after 1
+    // Scratchpad expiry (owner, 2026-10-09: "everything should expire after 1
     // week, configurable in the scratchpad tab"). It moves, so it frees nothing.
     (rep.scratchpad_moved, rep.scratchpad_moved_bytes) = crate::api::scratchpad::sweep(home);
 
@@ -1925,7 +1925,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         aged_file(dir.path(), "referenced.png", 10 * 86_400);
         aged_file(dir.path(), "orphan.png", 10 * 86_400);
-        let conn = board(&[("AMUX-1", "see /Users/ethan/.amux/uploads/referenced.png", 0)]);
+        let conn = board(&[("AMUX-1", "see /Users/owner/.amux/uploads/referenced.png", 0)]);
         let keep = card_referenced_uploads(&conn, dir.path()).unwrap();
         assert!(
             keep.contains("referenced.png"),
@@ -1959,9 +1959,9 @@ mod tests {
             aged_file(dir.path(), name, 0);
         }
         let conn = board(&[
-            ("DISC-1", "/Users/ethan/.amux/uploads/discarded.png", 0),
-            ("AMUX-2", "/Users/ethan/.amux/uploads/archived.png", 1),
-            ("AMUX-3", "/Users/ethan/.amux/uploads/live.png", 0),
+            ("DISC-1", "/Users/owner/.amux/uploads/discarded.png", 0),
+            ("AMUX-2", "/Users/owner/.amux/uploads/archived.png", 1),
+            ("AMUX-3", "/Users/owner/.amux/uploads/live.png", 0),
         ]);
         let keep = card_referenced_uploads(&conn, dir.path()).unwrap();
         assert!(
@@ -1991,7 +1991,7 @@ mod tests {
         let conn = board(&[
             (
                 "A",
-                "make it automatic @/Users/ethan/.amux/uploads/at-form.png",
+                "make it automatic @/Users/owner/.amux/uploads/at-form.png",
                 0,
             ),
             ("B", "screenshot: /api/uploads/url-form.png", 0),

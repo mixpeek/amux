@@ -37,7 +37,7 @@ Asks permission, performs a destructive mutation, then says NOTHING on success �
 the list just quietly re-renders. The gap between "it asked me" and "did it
 work?" is exactly where trust erodes:
 
-- `deleteSchedule` — Ethan's reported example. **Fixed: success toast + row animates out.**
+- `deleteSchedule` — the owner's reported example. **Fixed: success toast + row animates out.**
 - `deleteEvent` (calendar) — **fixed, toast.**
 - `_jrnlDelete` (journal entry) — **fixed, toast.**
 - `deleteLayoutPreset` (workspace preset) — **fixed, toast.**
@@ -87,7 +87,7 @@ as `window.Motion`; the `_anim()` helper no-ops when the CDN is unreachable
 
 - **Toasts** slide up + fade in, fade out on dismiss (highest-traffic feedback surface).
 - **Schedule row** collapses out on delete, before the list re-renders.
-- **Group scope panel** body fades/slides on expand (the accordion Ethan uses most).
+- **Group scope panel** body fades/slides on expand (the accordion the owner uses most).
 
 Not applied to: view switches (full-viewport fades tax LCP on mobile for zero
 information), the board (drag interactions own that surface), terminal panes.

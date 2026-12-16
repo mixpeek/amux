@@ -58,7 +58,7 @@ enum AmuxStore {
         set { defaults.set(newValue, forKey: lastWorkerKey) }
     }
 
-    // SHARE SHEET MEMORY (Ethan, 2026-09-29: "default sort by the most commonly
+    // SHARE SHEET MEMORY (owner, 2026-09-29: "default sort by the most commonly
     // shared", "cache workers so it doesn't take a while").
 
     /// The last worker list the share sheet loaded, encoded by the extension.

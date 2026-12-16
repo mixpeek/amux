@@ -1,6 +1,6 @@
 # Intent-first goal brief
 
-The /goal condition points here. Read /Users/ethan/Dev/amux/docs/design/intent-first.md first.
+The /goal condition points here. Read /Users/owner/Dev/amux/docs/design/intent-first.md first.
 
 ## What to build (the design doc's phase order)
 
@@ -50,7 +50,7 @@ Save each run's transcript, screenshots and scores to e2e/persona/<date>/<case>.
 
 ## Boundaries
 
-- Reading Ethan's real email, calendar and messages is allowed.
+- Reading the owner's real email, calendar and messages is allowed.
 - Nothing goes to anyone outside the company. Every email, text or message stays a draft, and the specs assert no send happened (GET /api/email/log shows no new send from these runs).
 - No spending money. No changes to customer or production data. Do not edit the boundary guard files.
-- If a case needs something only Ethan can provide (a sign-in, an approval), file one needsyou card with the question and what unblocks it, and keep working on the other cases.
+- If a case needs something only the owner can provide (a sign-in, an approval), file one needsyou card with the question and what unblocks it, and keep working on the other cases.

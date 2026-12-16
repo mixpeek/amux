@@ -411,7 +411,7 @@ def main():
     # check pinning the wrong layer is as green as one pinning the right layer.
     # Inputs are raw command strings, so the operand regex, shlex, the `--` split
     # and the redirection strip are all under test together.
-    D = "/Users/ethan/Dev/mixpeek"
+    D = "/Users/owner/Dev/mixpeek"
     redir_cases = [
         # The reported specimen. `2>&1` is truncated to a bare `2>` by the operand
         # regex (it stops at `&`), and that `2>` was reaching the path list and

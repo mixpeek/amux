@@ -1,6 +1,6 @@
 # Voice-driven amux — feasibility (AMUX-2980)
 
-Ethan 09:16 ("dope AM idea"): a Bluetooth audio recorder that syncs to the amux
+The owner 09:16 ("dope AM idea"): a Bluetooth audio recorder that syncs to the amux
 app; use the iOS native integration (amux is in the App Store); every voice
 entry point runs onboard STT then an LLM that knows the whole amux API and all
 your workers + their descriptions + groups.

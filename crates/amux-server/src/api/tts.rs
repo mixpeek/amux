@@ -8,7 +8,7 @@
 //! `/api/tts` as a caller with no route.
 //!
 //! MODEL-AGNOSTIC via `AMUX_TTS_ENGINE` (`say` | `piper` | `auto`, default
-//! `auto`). Local-first and OSS-spirit, per Ethan's ask ("best oss ... model,
+//! `auto`). Local-first and OSS-spirit, per the owner's ask ("best oss ... model,
 //! model agnostic"): macOS `say` (built in, free, instant — ideal for one-click
 //! read-aloud) is the default where present; Piper (`AMUX_TTS_PIPER_BIN` +
 //! `AMUX_TTS_PIPER_VOICE`, a real cross-platform OSS TTS model, and the path the

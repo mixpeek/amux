@@ -714,7 +714,7 @@ async fn async_main() {
             }
         });
     }
-    // Automatic accountability (AMUX-2990, Ethan: "the accountability shit needs
+    // Automatic accountability (AMUX-2990, the owner: "the accountability shit needs
     // to be automatic"). Sweeps for lanes with human messages but no board card
     // and steers each to open one — server-side, so it reaches any group. One
     // nudge per lane per 24h. Held like board-drive so the loop is not dropped.
@@ -1330,7 +1330,7 @@ async fn async_main() {
         });
     }
 
-    // RELEASE IDLE BROWSERS (AMUX-3829, Ethan: "it should clean up
+    // RELEASE IDLE BROWSERS (AMUX-3829, the owner: "it should clean up
     // automatically after idle use"). Nothing reaped one before, which is how a
     // browser sat 18.1h with zero tabs and blocked him.
     boot_watch::step("reapers");
@@ -1379,7 +1379,7 @@ async fn async_main() {
         }
     });
 
-    // THE LEGACY 8822 BIND IS GONE (Ethan, 2026-08-11: "no more 8822 just rust").
+    // THE LEGACY 8822 BIND IS GONE (owner, 2026-08-11: "no more 8822 just rust").
     //
     // It existed because the python retirement stranded every running lane:
     // AMUX_URL was baked into live process envs that cannot be rotated, so the

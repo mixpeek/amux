@@ -375,8 +375,8 @@ const BLOCKED_SYSTEM_PREFIXES: &[&str] = &[
 /// Workers print paths relative to whatever root THEY think in — the vault
 /// root, the repo root — not necessarily their cwd. The dashboard's blind
 /// `cwd + rel` join turned `NYC/Events/Galas.md` printed from
-/// `/Users/ethan/Vault/NYC` into `.../Vault/NYC/NYC/Events/...` and the
-/// Files browser answered "not a directory" (Ethan's 08-22 screenshots).
+/// `/Users/owner/Vault/NYC` into `.../Vault/NYC/NYC/Events/...` and the
+/// Files browser answered "not a directory" (The owner's 08-22 screenshots).
 /// The server can do what the client cannot: CHECK. Candidates are cwd/rel
 /// and each ancestor/rel up to four levels; first that exists wins. Nothing
 /// existing returns the blind join with `exists:false` — the caller still
@@ -467,7 +467,7 @@ async fn resolve_rel(method: Method, RawQuery(q): RawQuery) -> Response {
             }
         }
     }
-    // AMUX-4661 (Ethan's screenshots, jobs.py "does not exist here"): the
+    // AMUX-4661 (The owner's screenshots, jobs.py "does not exist here"): the
     // ancestor walk above only ever climbs — it cannot find a session
     // registered at a SCAFFOLD directory one level above where the worker
     // actually works (dir=ai-for-smbs, real repo at
@@ -487,7 +487,7 @@ async fn resolve_rel(method: Method, RawQuery(q): RawQuery) -> Response {
             return Json(json!({ "resolved": s, "exists": true, "tried": tried })).into_response();
         }
     }
-    // SIBLING SUBTREES (Ethan, 2026-09-27, mxp-marketing): a worker in
+    // SIBLING SUBTREES (owner, 2026-09-27, mxp-marketing): a worker in
     // gtm/playbooks printed `nbcuni/nbcuni-story.mp4` relative to
     // gtm/launch-videos/prospect-videos, a directory it had named two lines
     // earlier. The ascent tries ancestor/rel and the descent searches below
@@ -517,7 +517,7 @@ async fn resolve_rel(method: Method, RawQuery(q): RawQuery) -> Response {
         }
     }
     // Git fallback: the file may exist on origin/main even though it is not
-    // on disk (shared checkout behind origin, graft-push workflows). Ethan's
+    // on disk (shared checkout behind origin, graft-push workflows). The owner's
     // screenshots 2026-09-16: gtm-engine committed a file, pushed it, and the
     // link said "does not exist here" because the mixpeek checkout was 4957
     // commits behind origin/main. The ancestor walk found the correct path but
@@ -989,7 +989,7 @@ pub(crate) fn resolve_rel_candidates(
     }
     // NOTHING EXISTS YET: most often a file the worker says it is about to write
     // ("When the results are in, I'll write research/mvs/community-stack/RESULTS-ROUND2.md",
-    // printed from /Users/ethan/Dev/mixpeek/research). The blind cwd join doubled `research` into
+    // printed from /Users/owner/Dev/mixpeek/research). The blind cwd join doubled `research` into
     // a folder that does not exist, and the viewer showed that path. The file will land in a folder
     // that exists, so the first candidate whose parent exists is the honest guess (owner, 2026-12-15:
     // "Often gets these paths wrong").
@@ -1181,7 +1181,7 @@ async fn mkdir(req: Request) -> Response {
 /// Only the server can answer this, and the client had been guessing. `app.js`
 /// tested `location.hostname !== 'localhost' && !== '127.0.0.1' && !endsWith('.local')`
 /// and called anything else REMOTE — so reaching your own desktop by its
-/// Tailscale name (`desktop.tail5ce8f5.ts.net`) classified as remote, and the
+/// Tailscale name (`desktop.tailnet-example.ts.net`) classified as remote, and the
 /// "open in Finder" button emitted `sftp://<host><path>`. Chrome handed that to
 /// whatever registered the scheme (VLC, here) and it failed; macOS Finder has no
 /// `sftp://` handler either, so that branch was broken for genuinely-remote too.
@@ -1262,7 +1262,7 @@ fn browser_is_on_this_machine_checked(
 /// address, which no hermetic test can produce from the real resolver — so a
 /// cell written against it would have had to assert something weaker than the
 /// bug. Injecting the lookup lets the test pin the ACTUAL scenario: peer
-/// 100.108.219.90 reaching `desktop.tail5ce8f5.ts.net`, which is the pair that
+/// 100.108.219.90 reaching `desktop.tailnet-example.ts.net`, which is the pair that
 /// classified as REMOTE and produced the `sftp://` link.
 fn browser_is_on_this_machine_with(
     peer: Option<std::net::IpAddr>,
@@ -2666,7 +2666,7 @@ fn name_search_roots() -> Vec<PathBuf> {
 /// (2026-09-04): the user knew the repo's NAME and not its path, typed it, got
 /// nothing, could not find it in Finder either, and said "I should be able to
 /// do this without you" — three minutes of a one-hour call spent hunting for a
-/// string the machine could have produced. Ethan's reply was "this is table
+/// string the machine could have produced. The owner's reply was "this is table
 /// stakes".
 ///
 /// Two extra sources are deliberately NOT here: the dirs of existing workers
@@ -3704,46 +3704,46 @@ mod tests {
 
     // ---- output-path resolution (AMUX-3511) ----
 
-    /// Rebuilt from Ethan's 08-22 screenshots: worker in /Users/ethan/Vault/NYC
+    /// Rebuilt from the owner's 08-22 screenshots: worker in /Users/owner/Vault/NYC
     /// printed vault-root-relative links (NYC/Events/Galas.md); the blind join
     /// produced .../Vault/NYC/NYC/Events and "not a directory". The ancestor
     /// walk must find the real file one level up — and must NOT walk when the
     /// cwd-join already exists (a genuine NYC/NYC nesting stays reachable).
     #[test]
     fn output_path_resolution_walks_ancestors_only_when_the_cwd_join_is_absent() {
-        let vault = "/Users/ethan/Vault";
-        let cwd = "/Users/ethan/Vault/NYC";
+        let vault = "/Users/owner/Vault";
+        let cwd = "/Users/owner/Vault/NYC";
         // The specimen: only the vault-rooted spelling exists.
-        let exists = |p: &Path| p == Path::new("/Users/ethan/Vault/NYC/Events/Galas.md");
+        let exists = |p: &Path| p == Path::new("/Users/owner/Vault/NYC/Events/Galas.md");
         let (resolved, ok, tried) = resolve_rel_candidates(cwd, "NYC/Events/Galas.md", &exists);
         assert!(ok);
         assert_eq!(resolved, format!("{vault}/NYC/Events/Galas.md"));
         assert_eq!(
-            tried[0], "/Users/ethan/Vault/NYC/NYC/Events/Galas.md",
+            tried[0], "/Users/owner/Vault/NYC/NYC/Events/Galas.md",
             "the blind join was ruled out first"
         );
 
         // CONTROL — a genuinely nested NYC/NYC: the cwd join exists and WINS;
         // walking anyway would hijack real nesting.
         let both = |p: &Path| {
-            p == Path::new("/Users/ethan/Vault/NYC/NYC/Events/Galas.md")
-                || p == Path::new("/Users/ethan/Vault/NYC/Events/Galas.md")
+            p == Path::new("/Users/owner/Vault/NYC/NYC/Events/Galas.md")
+                || p == Path::new("/Users/owner/Vault/NYC/Events/Galas.md")
         };
         let (resolved, ok, _) = resolve_rel_candidates(cwd, "NYC/Events/Galas.md", &both);
         assert!(ok);
-        assert_eq!(resolved, "/Users/ethan/Vault/NYC/NYC/Events/Galas.md");
+        assert_eq!(resolved, "/Users/owner/Vault/NYC/NYC/Events/Galas.md");
 
         // Plain cwd-relative (./ included) resolves at level zero.
-        let plain = |p: &Path| p == Path::new("/Users/ethan/Vault/NYC/Events/x.md");
+        let plain = |p: &Path| p == Path::new("/Users/owner/Vault/NYC/Events/x.md");
         let (r, ok, _) = resolve_rel_candidates(cwd, "./Events/x.md", &plain);
         assert!(ok);
-        assert_eq!(r, "/Users/ethan/Vault/NYC/Events/x.md");
+        assert_eq!(r, "/Users/owner/Vault/NYC/Events/x.md");
 
         // Nothing exists anywhere: the blind join comes back, honestly flagged,
         // with the whole walk on the record.
         let (r, ok, tried) = resolve_rel_candidates(cwd, "no/such.md", &|_| false);
         assert!(!ok);
-        assert_eq!(r, "/Users/ethan/Vault/NYC/no/such.md");
+        assert_eq!(r, "/Users/owner/Vault/NYC/no/such.md");
         assert!(
             tried.len() >= 4,
             "the ancestor walk must have actually walked: {tried:?}"
@@ -3765,11 +3765,11 @@ mod tests {
     /// findable at all.
     #[test]
     fn a_leading_slash_that_does_not_exist_literally_falls_through_to_the_ancestor_walk() {
-        let cwd = "/Users/ethan/Dev/mixpeek/homepage";
+        let cwd = "/Users/owner/Dev/mixpeek/homepage";
         // Only the cwd-relative, slash-stripped spelling exists — the literal
         // filesystem-root interpretation never does, and never will.
         let exists = |p: &Path| {
-            p == Path::new("/Users/ethan/Dev/mixpeek/homepage/public/templates/ux-session-analysis/session.webp")
+            p == Path::new("/Users/owner/Dev/mixpeek/homepage/public/templates/ux-session-analysis/session.webp")
         };
         let (resolved, ok, tried) = resolve_rel_candidates(
             cwd,
@@ -3782,7 +3782,7 @@ mod tests {
         );
         assert_eq!(
             resolved,
-            "/Users/ethan/Dev/mixpeek/homepage/public/templates/ux-session-analysis/session.webp"
+            "/Users/owner/Dev/mixpeek/homepage/public/templates/ux-session-analysis/session.webp"
         );
         assert_eq!(
             tried[0], "/public/templates/ux-session-analysis/session.webp",
@@ -3808,7 +3808,7 @@ mod tests {
     /// AMUX-4661: the mirror-image case the ancestor walk cannot reach by
     /// construction — a session registered at a SCAFFOLD directory
     /// (ai-for-smbs) one level above where the worker actually works
-    /// (ai-for-smbs/smb-workspace). Rebuilt from Ethan's screenshots: the
+    /// (ai-for-smbs/smb-workspace). Rebuilt from the owner's screenshots: the
     /// file overlay said jobs.py "does not exist here" for a file the same
     /// terminal pane had just shown being edited.
     /// mxp-marketing, 2026-09-27: the cwd is gtm/playbooks and the file is in
@@ -3871,7 +3871,7 @@ mod tests {
 
     #[test]
     fn descend_finds_a_nested_workspace_the_ascent_cannot_reach() {
-        let root = Path::new("/Users/ethan/Dev/ai-for-smbs");
+        let root = Path::new("/Users/owner/Dev/ai-for-smbs");
         let real = root.join("smb-workspace/backend/connectors/jobs.py");
         let exists = |p: &Path| p == real;
         let list_dirs = |d: &Path| -> Vec<PathBuf> {
@@ -4388,10 +4388,10 @@ mod open_native_locality_tests {
         s.parse().unwrap()
     }
 
-    /// THE INCIDENT, 2026-08-28. Ethan opened a folder from the dashboard he
-    /// reaches at `desktop.tail5ce8f5.ts.net` — his OWN machine — and got
+    /// THE INCIDENT, 2026-08-28. The owner opened a folder from the dashboard he
+    /// reaches at `desktop.tailnet-example.ts.net` — his OWN machine — and got
     /// "Open VLC?" followed by "VLC is unable to open the MRL
-    /// 'sftp://desktop.tail5ce8f5.ts.net/Users/ethan/Dev/mixpeek/research/...'".
+    /// 'sftp://desktop.tailnet-example.ts.net/Users/owner/Dev/mixpeek/research/...'".
     ///
     /// The old client-side test was `hostname !== 'localhost' && !== '127.0.0.1'
     /// && !endsWith('.local')`, so a Tailscale name classified as REMOTE on a
@@ -4433,7 +4433,7 @@ mod open_native_locality_tests {
     #[test]
     fn a_tailscale_name_for_your_own_machine_is_local_and_another_node_is_not() {
         let own = ip("100.108.219.90"); // this host's tailnet address
-        let host = Some("desktop.tail5ce8f5.ts.net:8824");
+        let host = Some("desktop.tailnet-example.ts.net:8824");
         let dns = |_h: &str| vec![own];
 
         assert!(
@@ -4466,18 +4466,18 @@ mod open_native_locality_tests {
         // HTTP/1.1: authority in the Host header, URI is origin-form.
         let h1 = HttpRequest::builder()
             .uri("/api/fs/open")
-            .header("host", "desktop.tail5ce8f5.ts.net:8824")
+            .header("host", "desktop.tailnet-example.ts.net:8824")
             .body(axum::body::Body::empty())
             .unwrap();
         assert_eq!(
             super::request_authority(&h1).as_deref(),
-            Some("desktop.tail5ce8f5.ts.net:8824"),
+            Some("desktop.tailnet-example.ts.net:8824"),
             "HTTP/1.1 puts it in the Host header"
         );
 
         // HTTP/2: no Host header at all; :authority lands on the URI.
         let h2 = HttpRequest::builder()
-            .uri("https://desktop.tail5ce8f5.ts.net:8824/api/fs/open")
+            .uri("https://desktop.tailnet-example.ts.net:8824/api/fs/open")
             .body(axum::body::Body::empty())
             .unwrap();
         assert!(
@@ -4486,7 +4486,7 @@ mod open_native_locality_tests {
         );
         assert_eq!(
             super::request_authority(&h2).as_deref(),
-            Some("desktop.tail5ce8f5.ts.net:8824"),
+            Some("desktop.tailnet-example.ts.net:8824"),
             "h2 carries it as :authority on the URI — reading the header alone refuses \
              every browser request as remote"
         );
@@ -4552,12 +4552,12 @@ mod open_native_locality_tests {
         };
         assert!(browser_is_on_this_machine_with(
             Some(own),
-            Some("desktop.tail5ce8f5.ts.net:8824"),
+            Some("desktop.tailnet-example.ts.net:8824"),
             spy
         ));
         assert_eq!(
             seen.borrow().as_str(),
-            "desktop.tail5ce8f5.ts.net",
+            "desktop.tailnet-example.ts.net",
             "port stripped"
         );
         assert!(browser_is_on_this_machine_with(

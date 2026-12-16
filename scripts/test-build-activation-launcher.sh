@@ -112,7 +112,7 @@ expect grep -q "repo=$WORK sha=$NEXT" "$TRACE"
 expect test "$(git -C "$WORK" rev-parse HEAD)" = "$NEXT"
 expect test "$(git -C "$STALE" rev-parse HEAD)" = "$STALE_SHA"
 
-# CI GATE (Ethan, 2026-10-15: "make sure all the amux shit goes thru cicd").
+# CI GATE (owner, 2026-10-15: "make sure all the amux shit goes thru cicd").
 # A pending tip while the live image IS the newest green: the pending tip is
 # never handed to the builder (it re-elects the green one, which it skips).
 GREEN=$NEXT

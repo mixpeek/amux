@@ -15,7 +15,7 @@ example.test {
     }
     log_append door_user {http.request.header.X-Door-User}
     map {http.request.header.X-Door-User} {amux_member} {
-    ethan "ETHAN-TOKEN"
+    owner "OWNER-TOKEN"
     dana@example.com "MAP-TOKEN"
       default ""
     }

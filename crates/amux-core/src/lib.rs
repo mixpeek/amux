@@ -22,7 +22,7 @@
 //! - `provider_fleet` RR-0044b (Invariants 20, 22)
 //! - `criteria`      RR-0028i (Invariant 50)
 //!
-//! Deleted 2026-08-11 (AMUX-2906, Ethan: "you don't need me for any of these
+//! Deleted 2026-08-11 (AMUX-2906, the owner: "you don't need me for any of these
 //! just do it"): `capability`, `group`, `mention`, `isolation` — port-era
 //! scaffolding with zero references from any crate for the life of the Rust
 //! server. If the AgentRuntime seam (ethos D6 exit) wants them back, git

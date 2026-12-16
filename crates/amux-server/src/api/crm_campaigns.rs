@@ -477,7 +477,7 @@ mod tests {
         let (st, _) = call(&app, "POST", "/campaigns", &OWNER, Some(json!({"name": "IP check", "mailboxes": ["not-an-address"]}))).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "a mailbox is an address");
         let (st, c) = call(&app, "POST", "/campaigns", &OWNER, Some(json!({"name": "IP check Q1", "goal": "book IP check demos", "use_case": "ip-check",
-            "icp": "media libraries with licensing exposure", "asset_url": "https://apps.example/ip-check", "mailboxes": "Ethan@trymixpeek.com, ethan@getmixpeek.com"}))).await;
+            "icp": "media libraries with licensing exposure", "asset_url": "https://apps.example/ip-check", "mailboxes": "Owner@trymixpeek.com, owner@getmixpeek.com"}))).await;
         assert_eq!(st, StatusCode::CREATED);
         let cid = c["id"].as_str().unwrap().to_string();
 
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!((g["name"].as_str(), g["enrolled"].as_i64()), (Some("IP check Q1"), Some(2)));
         let (_, v) = call(&app, "GET", &format!("/campaigns/{cid}"), &OWNER, None).await;
         assert_eq!((v["sequences"].as_i64(), v["enrolled"].as_i64(), v["sequence_list"].as_array().map(Vec::len)), (Some(2), Some(2), Some(2)));
-        assert_eq!(v["mailboxes"], json!(["ethan@trymixpeek.com", "ethan@getmixpeek.com"]));
+        assert_eq!(v["mailboxes"], json!(["owner@trymixpeek.com", "owner@getmixpeek.com"]));
 
         // A deal opened from its sequence belongs to it; the brief lists it.
         let (_, ix) = call(&app, "POST", &format!("/contacts/{ada}/interactions"), &W, Some(json!({"type": "email", "direction": "in", "notes": "interested"}))).await;

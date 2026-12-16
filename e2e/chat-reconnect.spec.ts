@@ -1,4 +1,4 @@
-// Ethan, 2026-11-27, over a worker's Chat tab stuck on "Stream disconnected.
+// The owner, 2026-11-27, over a worker's Chat tab stuck on "Stream disconnected.
 // Reconnect": "We need better handling of intermittent data connectivity".
 // A dropped chat stream retried once; when the network was still down that
 // retry failed and nothing tried again. These run against the real server's

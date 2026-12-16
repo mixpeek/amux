@@ -5,7 +5,7 @@
 //! prefix, redirects stay inside it, and amux's cookies and the owner's bearer
 //! never reach the app, nor may the app set amux's cookies.
 //!
-//! This replaced `/proxy/<port>/` (removed 2026-10-25, Ethan: "remove the
+//! This replaced `/proxy/<port>/` (removed 2026-10-25, the owner: "remove the
 //! proxies"): an app is opened from the Apps tab, on its own origin.
 use axum::body::Body;
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn the_host_keeps_its_name_and_drops_its_port() {
-        assert_eq!(host_only("desktop.tail5ce8f5.ts.net:8824"), "desktop.tail5ce8f5.ts.net");
+        assert_eq!(host_only("desktop.tailnet-example.ts.net:8824"), "desktop.tailnet-example.ts.net");
         assert_eq!(host_only("localhost"), "localhost");
         assert_eq!(host_only("[fd7a:115c:a1e0::1]:8824"), "[fd7a:115c:a1e0::1]");
     }

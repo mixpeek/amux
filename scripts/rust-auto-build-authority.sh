@@ -67,7 +67,7 @@ fi
 tip=$(git -C "$REPO" rev-parse --verify -q "${REF}^{commit}" 2>/dev/null) \
   || refuse "cannot resolve $REF in $REPO; refusing an unmeasured activation"
 
-# ONLY CI-GREEN COMMITS GO LIVE (Ethan, 2026-10-15: "make sure all the amux
+# ONLY CI-GREEN COMMITS GO LIVE (owner, 2026-10-15: "make sure all the amux
 # shit goes thru cicd"). Until then this activated $REF's tip about a minute
 # after any push, while its CI was still running or already red. Now the target
 # is the newest first-parent commit of $REF whose required push workflows
@@ -208,7 +208,7 @@ if r: print(int(min(dt.datetime.fromisoformat(x["created_at"].replace("Z","+00:0
   echo "$v"
 }
 
-# THE GATE WITHOUT THE QUEUE (Ethan, 2026-11-12: "iterate until full amux cicd is
+# THE GATE WITHOUT THE QUEUE (owner, 2026-11-12: "iterate until full amux cicd is
 # less than 2 mins"). gate.yml takes about 20 s to run but waits for one of the
 # repo's 20 concurrent runners behind the ~75 jobs every push starts: 137 s at
 # p90, 1269 s at worst. When the gate is the only required workflow and GitHub

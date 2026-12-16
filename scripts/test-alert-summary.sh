@@ -49,7 +49,7 @@ def ok(cond, msg):
 
 # 1. Every channel delivered: the clean line, exit 0.
 code, out = run({"delivered_any": True,
-                 "channels": {"email": "email via ethan@mixpeek.com", "push": "sent", "sms": "imessage"}})
+                 "channels": {"email": "email via owner@mixpeek.com", "push": "sent", "sms": "imessage"}})
 ok(code == 0 and "alert delivered" in out and "PARTLY" not in out,
    "all channels delivered -> a clean 'alert delivered', exit 0")
 
@@ -70,7 +70,7 @@ ok(code == 3 and "ALERT FAILED" in out,
 # 4. CONTROL. A clean delivery must not be reported as partial, or the warning
 #    becomes noise on every alert and stops being read, which is the defect one
 #    layer along.
-code, out = run({"delivered_any": True, "channels": {"email": "email via ethan@mixpeek.com"}})
+code, out = run({"delivered_any": True, "channels": {"email": "email via owner@mixpeek.com"}})
 ok(code == 0 and "PARTLY" not in out and "AMUX_OWNER_EMAIL" not in out,
    "a single clean channel is NOT partial and NOT unpinned")
 

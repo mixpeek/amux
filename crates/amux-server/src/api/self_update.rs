@@ -42,7 +42,7 @@ pub fn routes() -> Router<AppState> {
 
 // ---- deploy status: what this server runs, against main -----------------
 //
-// Ethan, 2026-10-24: "i should easily keep the mac server up to date". The
+// The owner, 2026-10-24: "i should easily keep the mac server up to date". The
 // button used to report the shared checkout's `git pull` ("Already up to
 // date") while the server ran a hand build of a fork two weeks behind main,
 // and while the CI gate held every deploy. Neither fact reached the Settings
@@ -75,7 +75,7 @@ pub(crate) fn gate_state() -> Option<serde_json::Value> {
 
 /// Push-to-live over the last deploys, from the builder's
 /// ~/.amux/deploy-latency.jsonl (one line per activation, seconds from the
-/// push). Ethan, 2026-11-12: "full amux cicd ... less than 2 mins ... metrics".
+/// push). The owner, 2026-11-12: "full amux cicd ... less than 2 mins ... metrics".
 /// `unmeasured` counts deploys whose push time was not known, so an empty
 /// percentile is never read as a fast one.
 pub(crate) fn push_to_live(raw: &str, last: usize) -> serde_json::Value {
@@ -947,16 +947,16 @@ mod tests {
     #[test]
     fn ssh_remotes_convert_and_junk_does_not() {
         assert_eq!(
-            https_equiv("git@github.com:ethan/amux.git").as_deref(),
-            Some("https://github.com/ethan/amux")
+            https_equiv("git@github.com:owner/amux.git").as_deref(),
+            Some("https://github.com/owner/amux")
         );
         assert_eq!(
-            https_equiv("ssh://git@github.com/ethan/amux").as_deref(),
-            Some("https://github.com/ethan/amux")
+            https_equiv("ssh://git@github.com/owner/amux").as_deref(),
+            Some("https://github.com/owner/amux")
         );
         assert_eq!(
-            https_equiv("https://github.com/ethan/amux").as_deref(),
-            Some("https://github.com/ethan/amux")
+            https_equiv("https://github.com/owner/amux").as_deref(),
+            Some("https://github.com/owner/amux")
         );
         // The controls that matter: an unrecognised remote must yield None, not
         // a half-built string. Handing `git pull` a malformed URL is how an

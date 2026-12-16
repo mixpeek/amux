@@ -220,7 +220,7 @@ test('golden_offline_queue_and_replay', async ({ page, request }, testInfo) => {
   }
   // Failed reads outrank the pending count in the pill. Neither legitimate
   // state says Live. Offline with nothing FAILED takes no banner: the pill is
-  // the whole indicator (Ethan 2026-09-24, real estate).
+  // the whole indicator (The owner 2026-09-24, real estate).
   await expect(page.locator('#conn-status').first()).toHaveText(/^(3 pending|Sync error)$/);
   await expect(page.locator('#offline-banner')).not.toHaveClass(/active/);
   const offlineEvidence = {

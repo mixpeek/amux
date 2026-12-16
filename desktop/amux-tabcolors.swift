@@ -1,4 +1,4 @@
-// Which color each server's tabs get (Ethan, 2026-10-31: "each different amux server should be
+// Which color each server's tabs get (owner, 2026-10-31: "each different amux server should be
 // a different color in the tabs"). Before, every *.amux.io server was blue, so sandbox and
 // mixpeek-dev tabs looked the same. This Mac stays green; every other server takes the first
 // color no other server holds, the first time it is seen, and keeps it: the assignment is saved,

@@ -1,4 +1,4 @@
-// Scratchpad must not drop what was typed (Ethan, 2026-10-16: "scratchpad is
+// Scratchpad must not drop what was typed (owner, 2026-10-16: "scratchpad is
 // dropping data"). A new note opens in the file editor with a manual Save;
 // closing it (X) used to discard the text silently. The quick-capture box also
 // lost typed text on a reload.

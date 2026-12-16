@@ -1,5 +1,5 @@
 // A search hit names a line of a worker's terminal log, usually far older than
-// the loaded scrollback. Tapping it must open the log AT that line (Ethan,
+// the loaded scrollback. Tapping it must open the log AT that line (owner,
 // 2026-10-18: "these should go to that location in the terminal/log"), from
 // both places hits appear: the worker card's log-search matches and the peek
 // find bar's "all logs" results.

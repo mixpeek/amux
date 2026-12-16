@@ -1,4 +1,4 @@
-// Ethan, 2026-10-03: "i need a way to try these again or evict them from my
+// The owner, 2026-10-03: "i need a way to try these again or evict them from my
 // client". Every pending message row offers Send again and Remove; an attempted
 // one asks before removal; Send again reuses the same msg_id. The worker and
 // its send route are fakes: nothing reaches a real worker.

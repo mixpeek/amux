@@ -1,6 +1,6 @@
 name: rust-flake-rerun
 
-# The Mac stays on main (Ethan, 2026-10-24). The builder only activates a main
+# The Mac stays on main (owner, 2026-10-24). The builder only activates a main
 # commit whose `rust` and `checks` runs passed, and it already re-reads a red
 # commit's verdict in case a re-run turned it green
 # (scripts/rust-auto-build-authority.sh). Nothing ever re-ran one, so a single

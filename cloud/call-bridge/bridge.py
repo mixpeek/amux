@@ -50,7 +50,7 @@ END_CALL_TOOL = {
     "parameters": {
         "type": "object",
         "properties": {
-            "outcome": {"type": "string", "description": "One line: what was achieved, e.g. 'Booked: table for 2, Fri 7pm, under Ethan'."},
+            "outcome": {"type": "string", "description": "One line: what was achieved, e.g. 'Booked: table for 2, Fri 7pm, under the owner'."},
             "summary": {"type": "string", "description": "Two or three sentences on how the call went and anything the worker must follow up."},
         },
         "required": ["outcome"],

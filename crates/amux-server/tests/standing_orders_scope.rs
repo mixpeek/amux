@@ -1,5 +1,5 @@
 //! Standing orders must be switchable at GLOBAL, GROUP and WORKER scope
-//! (AMUX-2930), and default to OFF (Ethan, 2026-09-24: "all new workers
+//! (AMUX-2930), and default to OFF (owner, 2026-09-24: "all new workers
 //! should have every board toggle disabled by default except decompose
 //! onto board").
 //!
@@ -55,7 +55,7 @@ fn default_is_off_at_every_level() {
     h.worker("so-default", "CC_DIR=/tmp\n");
     assert!(
         !h.on("so-default", "CC_AUTO_PICKUP"),
-        "default must be OFF (Ethan 2026-09-24: all toggles off except decompose)"
+        "default must be OFF (The owner 2026-09-24: all toggles off except decompose)"
     );
     assert!(!h.on("so-default", "CC_AUTO_CONTINUE"));
     assert!(!h.on("so-nonexistent-lane", "CC_AUTO_PICKUP"));

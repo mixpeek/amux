@@ -1,7 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { cleanup } from './teardown';
 
-// Ethan, 2026-08-11: "on the sched row in the card view of worker list page
+// The owner, 2026-08-11: "on the sched row in the card view of worker list page
 // homepage put # of board items (total)".
 //
 // Seeds its own worker + cards: the e2e server starts with an empty board, and

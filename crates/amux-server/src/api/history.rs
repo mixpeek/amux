@@ -13,7 +13,7 @@
 //!   reasoning is about VISIBILITY and it is sound; the conclusion does not
 //!   follow, because `human` is not the only visible bucket. That default
 //!   silently attributed 355 machine-generated `pickup` nudges to a person, and
-//!   Ethan caught it from a screenshot rather than from anything here. Unknown
+//!   The owner caught it from a screenshot rather than from anything here. Unknown
 //!   types now read as `unknown`: just as visible, and honest about what it
 //!   does not know. Kept as a note rather than deleted, because a stale
 //!   rationale is what made the default look considered.
@@ -279,7 +279,7 @@ fn collapse_space(s: &str) -> String {
 }
 
 /// Find `message` in a Claude Code transcript and return what the worker said
-/// by the end of that turn (MSG-103434, Ethan, 2026-11-02: "wgat was the answer
+/// by the end of that turn (MSG-103434, the owner, 2026-11-02: "wgat was the answer
 /// to this MSG-103328"). The turn's FIRST `end_turn` is the boundary, because
 /// the last text in the file can be anything: MSG-103328's answer was followed
 /// by a run of "Still unmet. I'm waiting on your decision." from /goal.
@@ -438,7 +438,7 @@ async fn message_reply(
 /// GET /api/history/{id} — look up ONE message by its id, accepting either a
 /// bare integer or the `MSG-<id>` form the UI shows and people paste.
 ///
-/// Ethan 2026-08-13: "msg api isn't obvious to workers" — a worker told to look
+/// The owner 2026-08-13: "msg api isn't obvious to workers" — a worker told to look
 /// at MSG-28003 had NO endpoint to fetch it. The `MSG-<n>` id it sees is a
 /// `cmd_history` ROW id with a display prefix, and this is the lookup that
 /// matches what the id actually is. (`/api/messages/{id}` read a different
@@ -687,7 +687,7 @@ pub(crate) const UNSTAMPED_TYPES: [&str; 1] = ["raw-tmux-fallback"];
 
 /// Canonical kind for a stored type.
 ///
-/// THE UNKNOWN ARM IS THE POINT (AMUX-3737). Ethan: "youre confusing human vs
+/// THE UNKNOWN ARM IS THE POINT (AMUX-3737). The owner: "youre confusing human vs
 /// session messages", over a screenshot of `[amux] You went idle holding
 /// RC-53...` wearing a blue `Human` badge. That row already carried
 /// `origin: board-drive` and `type: pickup`; the classifier read TYPE, did not
@@ -717,12 +717,12 @@ pub(crate) fn msg_kind(mtype: &str) -> &'static str {
         // A message typed into a worker's Chat tab (chat_worker::companion_route
         // records it as type "chat"). Its own kind, so the Messages tab can
         // show and filter Chat apart from the terminal; it read "Unclassified"
-        // until 2026-10-14 (Ethan: "make sure chat messages are captured and
+        // until 2026-10-14 (owner: "make sure chat messages are captured and
         // searchable in messages and they're classified as chat").
         "chat" => "chat",
         // An MCP client (Muse, ChatGPT, an IDE) driving amux with the owner's
         // credential (mcp_lineage.rs). Its own kind, never `human`: the owner
-        // did not type it (Ethan, 2026-12-09).
+        // did not type it (owner, 2026-12-09).
         "mcp" => "mcp",
         // Machine-authored. `pickup` is board-drive's auto-pickup prompt.
         _ if AMUX_TYPES.contains(&t.as_str()) => "amux",
@@ -734,7 +734,7 @@ pub(crate) fn msg_kind(mtype: &str) -> &'static str {
 
 /// WHO SENT a message, as one SQL expression over the stored row.
 ///
-/// Ethan, 2026-10-11: "messages list should also show WHO sent it not just
+/// The owner, 2026-10-11: "messages list should also show WHO sent it not just
 /// that its human". The kind says Human; the person was never on screen.
 ///
 /// NOTHING NEW IS RECORDED HERE, because the send path already stamps it.
@@ -1123,7 +1123,7 @@ async fn list_history(State(state): State<AppState>, Query(p): Query<ListParams>
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0);
             // Which workers' messages: `session` and `group` each take a
-            // comma-separated list, and together they are a union (Ethan,
+            // comma-separated list, and together they are a union (owner,
             // 2026-10-25: "multiselect/search for workers + groups" in the
             // Messages tab). None = every worker.
             let scope = message_scope(&amux_home(), p.session.as_deref(), p.group.as_deref());
@@ -1352,7 +1352,7 @@ async fn list_history(State(state): State<AppState>, Query(p): Query<ListParams>
             if let Some(pred) = kind_predicate(p.kind.as_deref(), &mut params) {
                 where_cl.push(pred);
             }
-            // WHO SENT IT (Ethan, 2026-10-11). Exact match on the same
+            // WHO SENT IT (owner, 2026-10-11). Exact match on the same
             // expression the row's `sender` field is read from.
             let sender_f = p.sender.as_deref().unwrap_or("").trim().to_string();
             if !sender_f.is_empty() {
@@ -2431,7 +2431,7 @@ mod tests {
         assert_eq!(seen, 7, "5 seeded + 2 unclassified, each counted once");
     }
 
-    /// AMUX-3737. Ethan: "youre confusing human vs session messages", over a
+    /// AMUX-3737. The owner: "youre confusing human vs session messages", over a
     /// screenshot of `[amux] You went idle holding RC-53...` wearing a blue
     /// `Human` badge.
     ///
@@ -2460,7 +2460,7 @@ mod tests {
         // verified) and not `amux` (a person probably did type it).
         assert_eq!(msg_kind("raw-tmux-fallback"), "unstamped");
         assert_eq!(msg_kind("chat"), "chat", "a Chat tab message is its own kind, not Unclassified");
-        // THE SPECIMEN: the type on MSG-33250, the row in Ethan's screenshot.
+        // THE SPECIMEN: the type on MSG-33250, the row in the owner's screenshot.
         assert_eq!(
             msg_kind("pickup"),
             "amux",
@@ -2852,7 +2852,7 @@ mod tests {
         assert_eq!(texts(&mini), vec!["from the mac mini"]);
     }
 
-    /// WHO SENT IT (Ethan, 2026-10-11): each row names its sender, `?sender=`
+    /// WHO SENT IT (owner, 2026-10-11): each row names its sender, `?sender=`
     /// narrows to one, and the facet lists every sender with its count, all
     /// from the one `sender_sql` expression.
     #[tokio::test]
@@ -2930,8 +2930,8 @@ mod tests {
         state
             .store
             .write_async(|conn| {
-                conn.execute("INSERT INTO org_members (id,email,name,role,joined_at) VALUES ('m1','ethan@mixpeek.com','Ethan','member',1)", [])?;
-                conn.execute("INSERT INTO cmd_history (text, type, session, ts, origin) VALUES ('page send','user','w',1000,'member:ethan@mixpeek.com')", [])?;
+                conn.execute("INSERT INTO org_members (id,email,name,role,joined_at) VALUES ('m1','owner@mixpeek.com','Owner','member',1)", [])?;
+                conn.execute("INSERT INTO cmd_history (text, type, session, ts, origin) VALUES ('page send','user','w',1000,'member:owner@mixpeek.com')", [])?;
                 conn.execute("INSERT INTO cmd_history (text, type, session, ts, origin) VALUES ('typed in pane','user','w',1001,'pane')", [])?;
                 Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
             })
@@ -2940,14 +2940,14 @@ mod tests {
         let (_, all) = send(&app, "GET", "/api/history", None).await;
         let rows = all.as_array().unwrap();
         let page = rows.iter().find(|r| r["text"] == "page send").expect("page send row");
-        assert_eq!(page["author_key"], json!("person:ethan@mixpeek.com"));
-        assert_eq!(page["author_name"], json!("Ethan"));
+        assert_eq!(page["author_key"], json!("person:owner@mixpeek.com"));
+        assert_eq!(page["author_name"], json!("Owner"));
         assert_eq!(page["author_verdict"], json!("person"));
         let pane = rows.iter().find(|r| r["text"] == "typed in pane").expect("pane row");
         assert_eq!(pane["author_verdict"], json!("unresolved"), "an unknown stamp says so");
         let id = page["id"].as_i64().unwrap();
         let (_, one) = send(&app, "GET", &format!("/api/history/{id}"), None).await;
-        assert_eq!(one["author_key"], json!("person:ethan@mixpeek.com"), "the single lookup agrees");
+        assert_eq!(one["author_key"], json!("person:owner@mixpeek.com"), "the single lookup agrees");
     }
 
     /// The filter's options come from the DATA, so the UI can only offer a
@@ -3036,7 +3036,7 @@ mod tests {
         );
     }
 
-    /// MCP lineage (Ethan, 2026-12-09: "make sure these services have lineage
+    /// MCP lineage (owner, 2026-12-09: "make sure these services have lineage
     /// so that they appear correctly in messages ... rather than assuming
     /// they're all human"). A row the MCP server's hop pushed, and a send its
     /// call delivered, are the client's own kind with its name; a plain request
@@ -3408,7 +3408,7 @@ mod tests {
 
     /// AMUX-4590. The linked-cards join must look children up through
     /// idx_issues_epic. Without it the plan scans every issue once per message
-    /// card, which cost 9.8 s on a 500-row page and 30 to 99 s on Ethan's phone.
+    /// card, which cost 9.8 s on a 500-row page and 30 to 99 s on the owner's phone.
     #[tokio::test]
     async fn linked_cards_lineage_uses_the_epic_index_instead_of_scanning_issues() {
         let (_app, state, _dir) = app_with_state();

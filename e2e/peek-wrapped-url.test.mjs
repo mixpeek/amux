@@ -17,7 +17,7 @@ const detect = plain => JSON.parse(JSON.stringify(ctx.detect(plain)));   // plai
 const urls = plain => detect(plain).filter(l => l.type === 'url').map(l => l.value);
 
 const ID = 'd37f4cd27adc4a10ce990200680f2321';
-const HOST = 'https://desktop.tail5ce8f5.ts.net:8824/#view=apps&open=';
+const HOST = 'https://desktop.tailnet-example.ts.net:8824/#view=apps&open=';
 
 test('a link the terminal wrapped mid-id is one link with the whole id', () => {
   const plain = 'Local server: a production build is running at\n' + HOST + ID.slice(0, 18) + '\n'
@@ -49,7 +49,7 @@ test('prose after a link at a line end is not swallowed', () => {
 // indented the rest; the head linked alone as a folder (data-dir), so the link
 // opened the folder and its menu offered no split.
 const files = plain => detect(plain).filter(l => l.type === 'file' || l.type === 'dir');
-const HEAD = '/Users/ethan/.amux/tmp/mxp-tubescience/wt-save/customers/tubescience/stratrat/';
+const HEAD = '/Users/owner/.amux/tmp/mxp-tubescience/wt-save/customers/tubescience/stratrat/';
 
 test('wrapped path joins: a folder head and an indented file name are one file link', () => {
   const plain = '  Saved to\n  ' + HEAD + '\n  BACKEND-GAP-2026-12-10.md\n\n  Next step.';
@@ -61,11 +61,11 @@ test('wrapped path joins: a folder head and an indented file name are one file l
 });
 
 test('wrapped path joins mid-name on a long line, across two breaks', () => {
-  const head = 'see /Users/ethan/Dev/amux/crates/amux-dashboard/sta';
+  const head = 'see /Users/owner/Dev/amux/crates/amux-dashboard/sta';
   const mid = 'tic/generated/very/deep/folder/tree/for/the/app-split';
   const links = files(head + '\n' + mid + '\n-pane.js for the change');
   assert.deepEqual(links.map(l => [l.type, l.value]),
-    [['file', '/Users/ethan/Dev/amux/crates/amux-dashboard/static/generated/very/deep/folder/tree/for/the/app-split-pane.js']]);
+    [['file', '/Users/owner/Dev/amux/crates/amux-dashboard/static/generated/very/deep/folder/tree/for/the/app-split-pane.js']]);
 });
 
 test('wrapped path does not join prose, an empty line, or a short mid-name line', () => {

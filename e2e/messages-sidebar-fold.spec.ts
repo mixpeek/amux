@@ -1,4 +1,4 @@
-// Messages sidebar folds (Ethan, 2026-10-13: "this in messages tab contents
+// Messages sidebar folds (owner, 2026-10-13: "this in messages tab contents
 // should be collapsible?"). Section headers fold their list and keep the open
 // conversation and unread ones; on wider screens the whole sidebar folds to a
 // rail. Both survive a reload.

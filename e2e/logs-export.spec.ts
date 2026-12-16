@@ -1,4 +1,4 @@
-// Ethan, 2026-10-22: "allow me to export logs from the logs page". Export
+// The owner, 2026-10-22: "allow me to export logs from the logs page". Export
 // downloads what the open tab shows: Raw Logs as a .log file (up to the
 // server's 5,000-line tail, with the line filter applied), Activity as JSON.
 import { test, expect } from './fixtures';

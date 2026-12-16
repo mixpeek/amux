@@ -29,7 +29,7 @@ struct Connection: Codable {
     var url: String
 }
 
-/// Which server a page is on, as a color for its tab (Ethan, 2026-10-25: "put
+/// Which server a page is on, as a color for its tab (owner, 2026-10-25: "put
 /// a color code based on the location/connection (so if its localhost/desktop
 /// vs sandbox, etc.) in the tabs"). This Mac is green, and every other server has
 /// a color of its own (amux-tabcolors.swift), saved so it never changes between
@@ -512,7 +512,7 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             cfg.websiteDataStore = .default()
             cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
             cfg.mediaTypesRequiringUserActionForPlayback = []
-            // The word suggestions macOS shows as you type (Ethan, 2026-11-07:
+            // The word suggestions macOS shows as you type (owner, 2026-11-07:
             // "add spellcheck/autocorrect/ suggestions into the inputs").
             if #available(macOS 14.0, *) { cfg.allowsInlinePredictions = true }
         }
@@ -718,7 +718,7 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     }
 
     /// The page's own name ("mixpeek-general", "Board").
-    /// A name the owner gave this tab (Ethan, 2026-10-25: "right click a tab
+    /// A name the owner gave this tab (owner, 2026-10-25: "right click a tab
     /// and name it"). It wins over the page's own name until cleared, and is
     /// saved with the window and its workspace.
     var customName: String?
@@ -889,7 +889,7 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         memoryKillPending = false
         // Any amux server this tab shows, not only the default connection: a tab on
         // sandbox.amux.io must remember sandbox, or its new tabs and its saved place
-        // fall back to the default server (Ethan, 2026-10-26).
+        // fall back to the default server (owner, 2026-10-26).
         if let u = webView.url, u.scheme == "https" || u.scheme == "http" { lastServerURL = u }
         app?.loadNextDeferred(after: self)
         applyFreeze()
@@ -978,7 +978,7 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // data: URL, as the file viewer's Download does) is not a link to
         // another site. Checked after the link rule, a blob: URL is not a server
         // URL, so it went to macOS, which offered to find an app for
-        // "blob:https://..." (Ethan, 2026-10-26 screenshot).
+        // "blob:https://..." (owner, 2026-10-26 screenshot).
         if navigationAction.shouldPerformDownload {
             dlog("verdict=download_started url_scheme=\(url.scheme ?? "-")")
             decisionHandler(.download)
@@ -1348,10 +1348,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         return key.frame.offsetBy(dx: 28, dy: -28)
     }
 
-    /// A new tab opens on the worker list (Ethan, 2026-10-22). The bare server
+    /// A new tab opens on the worker list (owner, 2026-10-22). The bare server
     /// address restores the page's last view, which is usually the worker the
     /// tab beside it already shows.
-    /// A new tab opens on the server of the tab it was opened from (Ethan,
+    /// A new tab opens on the server of the tab it was opened from (owner,
     /// 2026-10-26: "if i open a new tab from an active one that has a certain
     /// connection (like sandbox) it should open the tab in that"); only a tab on
     /// no server falls back to the default connection.
@@ -1545,7 +1545,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         }
     }
 
-    // ── Resource report (Ethan, 2026-10-23: "macos app is still so much slower
+    // ── Resource report (owner, 2026-10-23: "macos app is still so much slower
     // than browser") ──
     // Every native tab is its own WebKit process running the whole dashboard,
     // and the page cannot see its own memory in WebKit. So the app measures
@@ -1582,7 +1582,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             && (c.paneHost == nil || c.webView.window != nil)
     }
 
-    // ── Memory guard (Ethan, 2026-10-25: "reduce footprint ... with zero
+    // ── Memory guard (owner, 2026-10-25: "reduce footprint ... with zero
     // degradation of capability") ──
     // A page normally settles at 150-500 MB, but the desktop-resources reports
     // show single tabs at 1.8, 3.2 and 6.3 GB. A page that has been out of
@@ -2304,16 +2304,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
     // Zoom goes through the dashboard's own zoom (root font size on WebKit).
     // WKWebView.pageZoom shrank the page's CSS viewport without the dashboard
     // re-measuring it, so the file viewer kept its old height and its bottom
-    // ran off the window at 130% (Ethan, 2026-10-19: "cant scroll to the
+    // ran off the window at 130% (owner, 2026-10-19: "cant scroll to the
     // bottom without zooming out"). pageZoom is only the fallback for a page
     // without the dashboard's zoom, such as the connect page.
     //
     // With View > Zoom All Windows on, every other window, tab and pane takes
-    // the new level too (Ethan, 2026-10-28). The page's own zoom controls
+    // the new level too (owner, 2026-10-28). The page's own zoom controls
     // report theirs through amuxZoom (app.js _zoomShare).
     //
     // Actual Size resets every window and tab whatever that switch says; with it
-    // off, Zoom In and Zoom Out change only the tab you are in (Ethan, 2026-11-28:
+    // off, Zoom In and Zoom Out change only the tab you are in (owner, 2026-11-28:
     // "zoom -> reset should do so for all windows/tabs. But I can optionally zoom
     // in/out a particular tab/window").
     func zoom(_ fn: String, fallback: @escaping (WKWebView) -> Void) {
@@ -2407,7 +2407,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
     /// A zoom from the Settings window (its + and −, or Reset; app.js _zoomShare).
     /// Settings belongs to the amux window you were in, the one Arrange acts on:
     /// every tab and pane of that window takes the level whatever View > Zoom All
-    /// Windows says (Ethan, 2026-12-09: "when I change zoom/reset it should change
+    /// Windows says (owner, 2026-12-09: "when I change zoom/reset it should change
     /// it for all tabs for that window"). Other windows follow as a zoom from a
     /// tab does: Reset always, + and − with Zoom All Windows on.
     func zoomFromSettings(level: Int, reset: Bool) {
@@ -2498,7 +2498,7 @@ extension Config {
 }
 
 // ── Standard menu bar ──
-/// Spelling in every text box (Ethan, 2026-11-07: "add spellcheck/autocorrect/
+/// Spelling in every text box (owner, 2026-11-07: "add spellcheck/autocorrect/
 /// suggestions into the inputs"). The page asks for it (spellcheck="true",
 /// autocorrect="on"), but in a WKWebView the app decides: WebKit reads these
 /// keys from the app's defaults, and none were set, so nothing was checked or

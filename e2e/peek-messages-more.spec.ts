@@ -1,5 +1,5 @@
 // Worker Messages tab: Ask and Export fold into an ellipsis menu on a phone
-// (Ethan, 2026-10-01: "make ask and export ellipse on mobile").
+// (owner, 2026-10-01: "make ask and export ellipse on mobile").
 import { test, expect } from './fixtures';
 
 test('Messages tab: Ask and Export sit in the row on wide screens and in a ⋯ menu on a phone', async ({ page }) => {

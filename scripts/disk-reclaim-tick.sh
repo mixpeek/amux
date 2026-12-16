@@ -25,7 +25,7 @@
 #      simulators, docker build cache and dangling images). Each tool knows
 #      what is still referenced; rm does not.
 #
-# STALE DATA (Ethan 2026-10-21: "regular cleanups of data that has not been
+# STALE DATA (The owner 2026-10-21: "regular cleanups of data that has not been
 # accessed in a while across the MacBook"). A second class, separate knobs:
 # big files under $HOME that nobody has opened in RECLAIM_STALE_DAYS. That is
 # user data, so it gets a long restore window (RECLAIM_STALE_RETAIN_D) under

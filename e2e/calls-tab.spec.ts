@@ -47,7 +47,7 @@ test('Calls tab: list, approve a held call, read the transcript, one row on a ph
     for (const goal of ['Book a table for two on Friday', 'Ask the pharmacy about the refill']) {
       const r = await request.post('/api/calls', {
         headers: { ...auth, 'X-Amux-Session': worker },
-        data: { to: '+1 555 010 ' + String(2000 + ids.length), goal, context: 'Name: Steininger' },
+        data: { to: '+1 555 010 ' + String(2000 + ids.length), goal, context: 'Name: Owner' },
       });
       expect(r.status(), await r.text()).toBe(202);
       ids.push((await r.json()).id);
@@ -100,7 +100,7 @@ test('Calls tab: list, approve a held call, read the transcript, one row on a ph
       data: {
         status: 'completed', outcome: 'booked for Friday 7pm', summary: 'Table for two confirmed.', duration_s: 42,
         transcript: [
-          { who: 'agent', text: 'Hi, this is an AI assistant calling on behalf of Ethan.', t: 0.4 },
+          { who: 'agent', text: 'Hi, this is an AI assistant calling on behalf of the owner.', t: 0.4 },
           { who: 'callee', text: 'Friday at seven works, see you then.', t: 5.1 },
         ],
       },

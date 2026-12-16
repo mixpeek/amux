@@ -1,4 +1,4 @@
-//! The scratchpad's settings and expiry (Ethan, 2026-10-09: "everything should
+//! The scratchpad's settings and expiry (owner, 2026-10-09: "everything should
 //! expire after 1 week, it should be configurable in the scratchpad tab").
 //!
 //! The scratchpad is a paste-and-forget dumping ground (default folder

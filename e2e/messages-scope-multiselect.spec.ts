@@ -1,5 +1,5 @@
 // Global Messages: pick several workers and groups at once, with search
-// (Ethan, 2026-10-25: "i want to have multiselect/search for workers + groups
+// (owner, 2026-10-25: "i want to have multiselect/search for workers + groups
 // here in global messages tab"). Against the real server: three workers, two
 // in one group, a message each. Picking the group shows its two workers'
 // messages; adding the third worker shows all three; search narrows the

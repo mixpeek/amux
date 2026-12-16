@@ -1,6 +1,6 @@
 //! Syntax highlighting for peek history, rendered to ANSI on the server.
 //!
-//! Ethan 2026-09-24: "we should have proper syntax highlighting ... whatever is
+//! The owner 2026-09-24: "we should have proper syntax highlighting ... whatever is
 //! the fastest/low latency approach ... see claude code". The dashboard already
 //! turns ANSI SGR (including 24-bit `38;2`/`48;2`) into coloured spans, so
 //! colouring here costs the phone nothing: no highlighter to download, no

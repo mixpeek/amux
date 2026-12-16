@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { cleanup } from './teardown';
 
-// Ethan, 2026-10-26: "when i close and re-open it doesnt open the file that
+// The owner, 2026-10-26: "when i close and re-open it doesnt open the file that
 // was open". Only folders were ever written to the address, and a deep-linked
 // file was overwritten by its folder as the listing behind it loaded, so the
 // next reload of the page (a new dashboard version reloads every page, and the

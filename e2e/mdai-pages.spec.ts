@@ -1,4 +1,4 @@
-// MDAI pages, end to end (Ethan, 2026-10-14: "re-create the mdai pages (list,
+// MDAI pages, end to end (owner, 2026-10-14: "re-create the mdai pages (list,
 // details, create, edit) ... the ability to create this mdai and see it via
 // browser", and "it also needs to be viewable/editable entirely in the ui").
 //
@@ -366,7 +366,7 @@ test('MDAI: create and configure a node entirely in the UI, every field round-tr
 });
 
 // The MDAI tab lists its folder through the Files tab's file view, not a
-// parallel table (Ethan, 2026-10-16: "this should be the same file directory /
+// parallel table (owner, 2026-10-16: "this should be the same file directory /
 // file view as any other file view"). The same folder is opened in both tabs
 // and the markup is compared: breadcrumb, header cells, row structure, parent
 // row and status bar come from the same builders, sorting is one state, and a
@@ -411,7 +411,7 @@ test('MDAI: the folder list is the Files file view (same breadcrumb, rows, heade
     const mdaiFileShape = await rowShape(page, '#mdai-fe-body .fe-row:not(.fe-dir)');
     const mdaiHeaders = await page.locator('#mdai-view .fe-col-headers > div').evaluateAll(els => els.map(e => e.className.replace(/\s*sorted/, '') + ':' + (e as HTMLElement).dataset.sortCol));
 
-    // Its own sort, most recently opened first by default (Ethan, 2026-10-16);
+    // Its own sort, most recently opened first by default (owner, 2026-10-16);
     // a header click here sorts this list and leaves the Files tab's sort alone.
     await expect(page.locator('#mdai-view [data-sort-col=opened]')).toHaveClass(/sorted/);
     await page.locator('#mdai-view [data-sort-col=name]').click();
@@ -449,7 +449,7 @@ test('MDAI: the folder list is the Files file view (same breadcrumb, rows, heade
   }
 });
 
-// "Opened" column (Ethan, 2026-10-16): every file table shows when a file was
+// "Opened" column (owner, 2026-10-16): every file table shows when a file was
 // last opened, the MDAI list sorts by it by default, and Escape goes back from
 // an MDAI page the way it does from any file.
 test('MDAI: last opened sorts the list, shows in Files, and Escape goes back', async ({ page, request }, info) => {
@@ -526,7 +526,7 @@ test('MDAI: last opened sorts the list, shows in Files, and Escape goes back', a
 // In this file, not its own, for the reason above: these tests point the
 // server-wide mdai_root pref at their own folder too, and a separate file ran
 // beside the tests above in another worker and swapped the folder under them.
-// MDAI chat (Ethan, 2026-10-17: "in mdai full view add the ability to talk to it
+// MDAI chat (owner, 2026-10-17: "in mdai full view add the ability to talk to it
 // and add to it via chat ... I want to be able to say 'look at the messages
 // responsible for lifecycle work, and include that in the table'").
 //
@@ -666,7 +666,7 @@ test('MDAI chat: the page shows the exchange and the changed lines, runs again, 
 // dashboard bounds an ordinary write at 15s and queues it offline when the
 // bound trips, so a slow chat used to read "The server could not be reached"
 // while the server applied the edit, and the outbox then sent the same message
-// a second time (Ethan's screenshot, 2026-10-18).
+// a second time (The owner's screenshot, 2026-10-18).
 test('MDAI chat: a reply slower than the 15s write bound still lands, once, with no offline queue', async ({ page, request }, info) => {
   test.setTimeout(90_000);
   const s = await setup(page, request, 'amux-mdai-chat-slow-');
@@ -701,7 +701,7 @@ test('MDAI chat: a reply slower than the 15s write bound still lands, once, with
 });
 
 // A chat queued before the fix stays in the outbox, and its replay is refused
-// 409 forever (Ethan's screenshot: "POST /api/mdai/chat 409: This node
+// 409 forever (The owner's screenshot: "POST /api/mdai/chat 409: This node
 // changed on disk"). The page drops such entries at load and keeps the rest.
 test('MDAI chat: a stuck chat in the offline outbox is dropped at load, other pending work is kept', async ({ page }) => {
   await page.goto('/');

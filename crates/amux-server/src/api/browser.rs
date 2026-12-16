@@ -821,7 +821,7 @@ mod launch_latency_tests {
 
 #[cfg(test)]
 mod idle_takeover_tests {
-    /// The auto-takeover predicate, as a table (Ethan, 2026-08-28).
+    /// The auto-takeover predicate, as a table (owner, 2026-08-28).
     ///
     /// He hit the refusal twice in twenty minutes on a browser held 18h with
     /// ZERO tabs. "Nothing to lose" must not be a conflict — but every other
@@ -832,7 +832,7 @@ mod idle_takeover_tests {
 
     #[test]
     fn only_an_idle_browser_with_no_real_pages_is_taken_without_asking() {
-        // Ethan's case: 18.4h, zero real pages, CDP answered.
+        // The owner's case: 18.4h, zero real pages, CDP answered.
         assert!(auto_takes(true, true, 66_240, 600));
 
         // CONTROL 1 — a single real page is STATE. The refusal's own history is
@@ -869,13 +869,13 @@ mod idle_takeover_tests {
 mod takeover_wording_tests {
     use super::*;
 
-    /// The refusal must not claim something the code cannot do (Ethan, 2026-08-28).
+    /// The refusal must not claim something the code cannot do (owner, 2026-08-28).
     ///
     /// It used to say a start "would DESTROY its state (staged logins
     /// included)". A completed staged login lives on disk under
     /// `playwright-auth/profiles/<name>/` and survives both a stop (SIGTERM, so
     /// storage flushes) and a takeover — the only `remove_dir_all` on a profile
-    /// is the explicit `delete_profile` verb. Ethan hit that sentence on a
+    /// is the explicit `delete_profile` verb. The owner hit that sentence on a
     /// browser held 18.1h with ZERO tabs, which is how a guard teaches people to
     /// stop reading guards.
     #[test]
@@ -1019,7 +1019,7 @@ fn takeover_refusal(
         // supports no decision, and reads identically whether the holder is a
         // script on this box or a person signed in from another host.
         //
-        // NAMES WHAT IS ACTUALLY AT RISK (Ethan, 2026-08-28). This used to say
+        // NAMES WHAT IS ACTUALLY AT RISK (owner, 2026-08-28). This used to say
         // "would DESTROY its state (staged logins included)", which is wrong on
         // its most alarming term and fired regardless of the evidence below it.
         // A COMPLETED staged login lives on disk in
@@ -1032,7 +1032,7 @@ fn takeover_refusal(
         // What a takeover does destroy is open tabs and an auth flow that has
         // not persisted a cookie yet, which is exactly what the `idle` sentence
         // already says correctly. The headline overstating it is how a guard
-        // trains people to ignore guards: Ethan hit this on a browser held 18.1h
+        // trains people to ignore guards: The owner hit this on a browser held 18.1h
         // with ZERO tabs and was told staged logins were at stake.
         //
         // The refusal itself is UNCHANGED and still fires. Only the claim is
@@ -1403,7 +1403,7 @@ async fn start_inner(
         return denied.response();
     }
     // NEVER ON THE OWNER'S SCREEN BY DEFAULT (owner, 12-11: "worker clicks
-    // and typing never land on the screen Ethan is using"). A worker's start
+    // and typing never land on the screen the owner is using"). A worker's start
     // is headless unless it asks for a window; asking is refused unless that
     // worker is switched on with AMUX_BROWSER_OWNER_SCREEN=1. The owner's own
     // starts (no worker attribution) are unchanged.
@@ -1509,7 +1509,7 @@ async fn start_inner(
                 .and_then(|v| v.as_array())
                 .map(|a| summarize_pages(a))
                 .unwrap_or_default();
-            // NOTHING TO LOSE IS NOT A CONFLICT (Ethan, 2026-08-28 12:39: "the
+            // NOTHING TO LOSE IS NOT A CONFLICT (owner, 2026-08-28 12:39: "the
             // browser shit needs to be more intuitive"). He hit this refusal
             // TWICE in twenty minutes against a browser held 18+ hours with
             // ZERO tabs, and the second time the wording was already accurate.
@@ -2579,7 +2579,7 @@ struct ProfilesQuery {
 
 /// What a profile actually HOLDS, read from its own cookie jar.
 ///
-/// Ethan, 2026-09-11: "the problem is the profiles are hard to know which to
+/// The owner, 2026-09-11: "the problem is the profiles are hard to know which to
 /// use and how to use which". Measured that day: of 27 profiles, 7 had a label
 /// and 6 had domains. Everything else was a bare name, so the only way to learn
 /// what a profile was for was to launch it and look — which is also the one
@@ -2707,7 +2707,7 @@ pub(crate) fn site_choice(
 /// Registered profiles that match an explicit identity or role but hold no
 /// browser data on this machine, so `site_choice` cannot offer them. Without
 /// this the refusal said nothing matched while the registry named the exact
-/// identity (esteininger21@gmail.com -> ethan-personal, 2026-10-18).
+/// identity (personal@example.com -> ethan-personal, 2026-10-18).
 fn unsynced_matches(list: &[chrome::BrowserProfile], identity: Option<&str>, role: Option<&str>) -> Vec<String> {
     if identity.is_none() && role.is_none() {
         return Vec::new();
@@ -5160,14 +5160,14 @@ mod unsynced_tests {
     #[test]
     fn a_registered_identity_with_no_data_on_disk_is_named_rather_than_reported_missing() {
         let list = vec![
-            profile("ethan", "ethan@mixpeek.com", "primary", true),
-            profile("ethan-personal", "esteininger21@gmail.com", "personal", false),
-            profile("ethan-money", "ethan@mixpeek.com", "restricted", false),
+            profile("owner", "owner@mixpeek.com", "primary", true),
+            profile("owner-personal", "personal@example.com", "personal", false),
+            profile("owner-money", "owner@mixpeek.com", "restricted", false),
         ];
-        assert_eq!(unsynced_matches(&list, Some("ESTEININGER21@gmail.com"), None), vec!["ethan-personal"]);
-        assert_eq!(unsynced_matches(&list, Some("ethan@mixpeek.com"), Some("restricted")), vec!["ethan-money"]);
+        assert_eq!(unsynced_matches(&list, Some("personal@example.com"), None), vec!["owner-personal"]);
+        assert_eq!(unsynced_matches(&list, Some("owner@mixpeek.com"), Some("restricted")), vec!["owner-money"]);
         assert!(unsynced_matches(&list, Some("nobody@example.com"), None).is_empty(), "an unknown identity is still a plain miss");
-        assert!(unsynced_matches(&list, Some("ethan@mixpeek.com"), Some("primary")).is_empty(), "a profile on disk is not unsynced");
+        assert!(unsynced_matches(&list, Some("owner@mixpeek.com"), Some("primary")).is_empty(), "a profile on disk is not unsynced");
         assert!(unsynced_matches(&list, None, None).is_empty(), "no filter, nothing to explain");
     }
 }
@@ -5371,7 +5371,7 @@ mod tests {
         (status, v, proxied)
     }
 
-    /// Ethan 2026-10-02 ("make amux browser more robust"): the verb routes
+    /// The owner 2026-10-02 ("make amux browser more robust"): the verb routes
     /// agents guess reach the action handler instead of the 404 catalog, and the
     /// guessed list route answers.
     #[tokio::test]
@@ -5487,7 +5487,7 @@ mod tests {
         std::fs::write(h.join("sessions/w1.env"), "CC_TAGS=gtm\n").unwrap();
         std::fs::create_dir_all(h.join("env")).unwrap();
         std::fs::write(h.join("env/gtm.env"), "AMUX_BROWSER_PROFILES_ALLOW=persona-*\n").unwrap();
-        for p in ["netsuite", "persona-a", "ethan-tubescience"] {
+        for p in ["netsuite", "persona-a", "owner-tubescience"] {
             std::fs::create_dir_all(h.join("playwright-auth/profiles").join(p)).unwrap();
         }
         let app = app();
@@ -5526,7 +5526,7 @@ mod tests {
             &app,
             "POST",
             "/api/browser/profile/create",
-            Some(r#"{"name":"ethan-new","session":"w1"}"#),
+            Some(r#"{"name":"owner-new","session":"w1"}"#),
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{v}");
@@ -6102,8 +6102,8 @@ mod tests {
         // agent's retry watcher from turning one locked profile into dozens of
         // user-visible tabs.
         let external = anyhow::Error::new(chrome::ExternalProfileInUse {
-            profile: "ethan-tubescience".into(),
-            user_data_dir: "/Users/ethan/Library/Application Support/Google/Chrome".into(),
+            profile: "owner-tubescience".into(),
+            user_data_dir: "/Users/owner/Library/Application Support/Google/Chrome".into(),
             owner_pid: 97230,
         });
         let (status, body) = start_failure(&external);
@@ -6112,7 +6112,7 @@ mod tests {
         assert_eq!(body["retryable"], false);
         assert_eq!(body["spawned"], false);
         assert_eq!(body["lock_owner_pid"], 97230);
-        assert_eq!(body["profile"], "ethan-tubescience");
+        assert_eq!(body["profile"], "owner-tubescience");
         assert!(body["use_instead"]["live_browser"]
             .as_str()
             .unwrap()
@@ -6149,13 +6149,13 @@ mod tests {
             "{message}"
         );
         // GitHub #468: the refusal names the profiles that do exist.
-        std::fs::create_dir_all(home.path().join("playwright-auth/profiles/ethan")).unwrap();
+        std::fs::create_dir_all(home.path().join("playwright-auth/profiles/owner")).unwrap();
         let (status, body) = start_failure_in(&missing, home.path());
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["error_code"], "browser_profile_missing");
         assert_eq!(body["retryable"], false);
         assert_eq!(body["profile"], "no-such-profile");
-        assert_eq!(body["profiles"], json!(["ethan"]));
+        assert_eq!(body["profiles"], json!(["owner"]));
         let wrapped = chrome::import_chrome_profile(home.path(), &chrome_dir, "no-such-profile")
             .unwrap_err()
             .context("while starting the browser");
@@ -6344,7 +6344,7 @@ mod tests {
     /// AMUX-3711: the refusal must name WHAT is open, because the counts pointed
     /// the wrong way.
     ///
-    /// THE SPECIMEN IS THE FIXTURE, exactly as Ethan hit it on 2026-08-25. The
+    /// THE SPECIMEN IS THE FIXTURE, exactly as the owner hit it on 2026-08-25. The
     /// refusal said "held 0.0h with 4 tab(s) open" while GET /api/browser/status
     /// showed those four targets were two `browser_ui` omnibox popups, one
     /// `iframe`, and ONE page: a live Google sign-in on the
@@ -6704,7 +6704,7 @@ mod tests {
         // stopped it, so every `cargo test -p amux-server` on a machine with
         // Chrome installed left one live browser and an ~87 MB profile behind.
         // Measured 2026-08-31: 66 leaked profile dirs, 5.5 GB, oldest a day old,
-        // and a dock full of empty windows that Ethan reported twice.
+        // and a dock full of empty windows that the owner reported twice.
         //
         // IT IS HERMETIC ON CI AND NOT ON A LAPTOP, which is why it survived.
         // `chrome_binary()` probes two fixed macOS paths and then PATH; on a

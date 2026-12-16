@@ -33,11 +33,11 @@ account, for a named list of sites only.
 
 | Profile | Role | Mirrors (owner's Chrome) | Who may use it |
 |---|---|---|---|
-| `ethan` | primary | ethan@mixpeek.com | every worker; the default |
-| `ethan-money` | restricted | ethan@mixpeek.com, money sites only | the finance lane |
-| `ethan-personal` | personal | esteininger21@gmail.com, events and social only | social-activities |
-| `mixpeek-studio-ethan`, `mixpeek-studio-info` | | Studio test logins | every worker |
-| `ethan-tubescience` | customer | TubeScience environment | customer lanes |
+| `owner` | primary | owner@mixpeek.com | every worker; the default |
+| `owner-money` | restricted | owner@mixpeek.com, money sites only | the finance lane |
+| `owner-personal` | personal | personal@example.com, events and social only | social-activities |
+| `mixpeek-studio-owner`, `mixpeek-studio-info` | | Studio test logins | every worker |
+| `owner-tubescience` | customer | TubeScience environment | customer lanes |
 | `persona-*` | test | synthetic Studio users | tests |
 | everything else | deprecated | | still usable, ranked last |
 

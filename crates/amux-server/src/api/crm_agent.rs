@@ -1205,7 +1205,7 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
             }
             let addr = d.get("from_address").and_then(Value::as_str).unwrap_or("").to_lowercase();
             // Our own mail is no reply (AF-1693, gtm-engine 12-08): a GTM digest
-            // from info@ to ethan@ fired crm.contact.replied on the info@
+            // from info@ to owner@ fired crm.contact.replied on the info@
             // contact. Mail from the receiving inbox's own domain, or from one
             // of the CRM's sending inboxes, is internal and attaches to no one.
             let inbox = d.get("account").and_then(Value::as_str).unwrap_or("").to_lowercase();
@@ -1223,7 +1223,7 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
                 continue;
             }
             let Some((cid, name)) = conn.query_row("SELECT id,name FROM crm_contacts WHERE lower(email)=?1 AND deleted IS NULL", [&addr], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok() else { continue };
-            // Gmail's snippet is HTML-escaped (`we&#39;re`, `&lt;ethan@...&gt;`).
+            // Gmail's snippet is HTML-escaped (`we&#39;re`, `&lt;owner@...&gt;`).
             (cid, name, "email", unescape_html(d.get("subject").and_then(Value::as_str).unwrap_or("")),
                 unescape_html(d.get("snippet").and_then(Value::as_str).unwrap_or("")), d.get("message_id").and_then(Value::as_str).unwrap_or("").to_string())
         } else {
@@ -1268,8 +1268,8 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
 /// The sending inbox a bounce belongs to: the inbox it landed in when that
 /// is one of the CRM's sending inboxes, else the sending inbox it is addressed
 /// to. A pool inbox that is an alias delivers into another inbox (live,
-/// 2026-12-09: mail to ethan@trymixpeek.com and five more arrives in
-/// ethan@mixpeek.com), so reading only the receiving account charged its
+/// 2026-12-09: mail to owner@trymixpeek.com and five more arrives in
+/// owner@mixpeek.com), so reading only the receiving account charged its
 /// bounces to no sending inbox and the bounce-rate pause could never fire.
 pub(crate) fn bounced_inbox(conn: &rusqlite::Connection, d: &Value) -> String {
     let account = d.get("account").and_then(Value::as_str).unwrap_or("").to_lowercase();
@@ -1292,8 +1292,8 @@ pub(crate) fn bounced_inbox(conn: &rusqlite::Connection, d: &Value) -> String {
 /// Mail sent by us: from the inbox that received it, from another address on
 /// that inbox's domain, or from one of the CRM's own sending inboxes (they sit
 /// on other domains, so the domain test alone misses them), or from any mailbox
-/// connected to amux (`own`). 12-09: a probe from ethan@mixpeek.com to the pool
-/// inbox ethan@runmixpeek.com fired crm.contact.replied on Ethan's own contact,
+/// connected to amux (`own`). 12-09: a probe from owner@mixpeek.com to the pool
+/// inbox owner@runmixpeek.com fired crm.contact.replied on the owner's own contact,
 /// as amux's connection checks from hello@amux.io had on PPL-5754 all week.
 fn internal_mail(conn: &rusqlite::Connection, from: &str, inbox: &str, own: &[String]) -> bool {
     let domain = |a: &str| a.rsplit_once('@').map(|(_, d)| d.to_string()).filter(|d| !d.is_empty());
@@ -1459,17 +1459,17 @@ mod tests {
     fn a_bounce_that_landed_in_another_inbox_is_charged_to_the_pool_inbox_it_names() {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrate::apply_all(&mut conn).unwrap();
-        conn.execute("INSERT INTO crm_mailboxes (address,domain,status,created,updated) VALUES ('ethan@trymixpeek.com','trymixpeek.com','active',1,1)", []).unwrap();
-        conn.execute("INSERT INTO crm_mailboxes (address,domain,status,created,updated) VALUES ('ethan@usemixpeek.com','usemixpeek.com','active',1,1)", []).unwrap();
+        conn.execute("INSERT INTO crm_mailboxes (address,domain,status,created,updated) VALUES ('owner@trymixpeek.com','trymixpeek.com','active',1,1)", []).unwrap();
+        conn.execute("INSERT INTO crm_mailboxes (address,domain,status,created,updated) VALUES ('owner@usemixpeek.com','usemixpeek.com','active',1,1)", []).unwrap();
         // Delivered into the alias's host inbox: charged to the alias it is addressed to.
-        let fwd = json!({"account": "ethan@mixpeek.com", "to": "Ethan <ETHAN@trymixpeek.com>"});
-        assert_eq!(bounced_inbox(&conn, &fwd), "ethan@trymixpeek.com");
+        let fwd = json!({"account": "owner@mixpeek.com", "to": "The owner <OWNER@trymixpeek.com>"});
+        assert_eq!(bounced_inbox(&conn, &fwd), "owner@trymixpeek.com");
         // Landed in a pool inbox's own mailbox: that inbox, whatever the To says.
-        let own = json!({"account": "ethan@usemixpeek.com", "to": "ethan@trymixpeek.com"});
-        assert_eq!(bounced_inbox(&conn, &own), "ethan@usemixpeek.com");
+        let own = json!({"account": "owner@usemixpeek.com", "to": "owner@trymixpeek.com"});
+        assert_eq!(bounced_inbox(&conn, &own), "owner@usemixpeek.com");
         // Neither: the receiving account, as before.
-        let other = json!({"account": "ethan@mixpeek.com", "to": "someone@else.com"});
-        assert_eq!(bounced_inbox(&conn, &other), "ethan@mixpeek.com");
+        let other = json!({"account": "owner@mixpeek.com", "to": "someone@else.com"});
+        assert_eq!(bounced_inbox(&conn, &other), "owner@mixpeek.com");
     }
 
     #[test]
@@ -1677,14 +1677,14 @@ mod tests {
         assert_eq!(capture_events(&conn).unwrap(), (0, vec![]), "a worker cannot make a contact reply");
 
         // AF-1693: our own mail is no reply. A digest from info@ (a contact by
-        // accident) to ethan@ on the same domain, and mail from a CRM sending
+        // accident) to owner@ on the same domain, and mail from a CRM sending
         // inbox on another domain, attach to no one and emit nothing.
         conn.execute("INSERT INTO crm_contacts (id,name,email,created,updated) VALUES ('PPL-9','info','info@mixpeek.com',?1,?1)", [now]).unwrap();
-        conn.execute("INSERT INTO crm_contacts (id,name,email,created,updated) VALUES ('PPL-10','ethan','ethan@runmixpeek.com',?1,?1)", [now]).unwrap();
-        conn.execute("INSERT INTO crm_mailboxes (address,domain,created,updated) VALUES ('ethan@runmixpeek.com','runmixpeek.com',?1,?1)", [now]).unwrap();
+        conn.execute("INSERT INTO crm_contacts (id,name,email,created,updated) VALUES ('PPL-10','owner','owner@runmixpeek.com',?1,?1)", [now]).unwrap();
+        conn.execute("INSERT INTO crm_mailboxes (address,domain,created,updated) VALUES ('owner@runmixpeek.com','runmixpeek.com',?1,?1)", [now]).unwrap();
         for data in [
-            json!({"account": "ethan@mixpeek.com", "from_address": "info@mixpeek.com", "subject": "GTM cockpit", "snippet": "digest", "message_id": "<i1>"}),
-            json!({"account": "ethan@mixpeek.com", "from_address": "ethan@runmixpeek.com", "subject": "warmup", "snippet": "hi", "message_id": "<i2>"}),
+            json!({"account": "owner@mixpeek.com", "from_address": "info@mixpeek.com", "subject": "GTM cockpit", "snippet": "digest", "message_id": "<i1>"}),
+            json!({"account": "owner@mixpeek.com", "from_address": "owner@runmixpeek.com", "subject": "warmup", "snippet": "hi", "message_id": "<i2>"}),
         ] {
             conn.execute("INSERT INTO session_events (ts,type,data,source) VALUES (?1,'email.received',?2,'x')", rusqlite::params![now as f64, data.to_string()]).unwrap();
         }
@@ -1692,14 +1692,14 @@ mod tests {
         assert_eq!((n_int, replied_int.len()), (0, 0), "internal mail is no contact's reply");
         let ours: i64 = conn.query_row("SELECT COUNT(*) FROM crm_interactions WHERE contact_id IN ('PPL-9','PPL-10')", [], |r| r.get(0)).unwrap();
         assert_eq!(ours, 0);
-        assert!(!internal_mail(&conn, "ada@acme.io", "ethan@mixpeek.com", &[]), "an outside sender is not internal");
-        let own = vec!["ethan@mixpeek.com".to_string(), "hello@amux.io".to_string()];
-        assert!(internal_mail(&conn, "hello@amux.io", "ethan@runmixpeek.com", &own), "a connected mailbox writing to another of ours is internal");
-        assert!(internal_mail(&conn, "Ethan@Mixpeek.com", "ethan@runmixpeek.com", &own));
-        assert!(!internal_mail(&conn, "ada@acme.io", "ethan@runmixpeek.com", &own), "a person stays a person");
+        assert!(!internal_mail(&conn, "ada@acme.io", "owner@mixpeek.com", &[]), "an outside sender is not internal");
+        let own = vec!["owner@mixpeek.com".to_string(), "hello@amux.io".to_string()];
+        assert!(internal_mail(&conn, "hello@amux.io", "owner@runmixpeek.com", &own), "a connected mailbox writing to another of ours is internal");
+        assert!(internal_mail(&conn, "Owner@Mixpeek.com", "owner@runmixpeek.com", &own));
+        assert!(!internal_mail(&conn, "ada@acme.io", "owner@runmixpeek.com", &own), "a person stays a person");
         conn.execute("INSERT INTO crm_contacts (id,name,company,email,created,updated) VALUES ('PPL-11','notifications','Calendly','notifications@calendly.com',?1,?1)", [now]).unwrap();
         conn.execute("INSERT INTO session_events (ts,type,data,source) VALUES (?1,'email.received',?2,'x')", rusqlite::params![now as f64,
-            json!({"account": "ethan@mixpeek.com", "from_address": "notifications@calendly.com", "subject": "New Event: Demo", "snippet": "booked", "message_id": "<c1>"}).to_string()]).unwrap();
+            json!({"account": "owner@mixpeek.com", "from_address": "notifications@calendly.com", "subject": "New Event: Demo", "snippet": "booked", "message_id": "<c1>"}).to_string()]).unwrap();
         assert_eq!(capture_events(&conn).unwrap().0, 0, "a Calendly notice is no reply");
         for (a, want) in [("no.reply+x@vendor.io", true), ("mailer-daemon@googlemail.com", true), ("ada@acme.io", false), ("info-team@acme.io", false), ("notify-me@acme.io", false)] {
             assert_eq!(automated_sender(a), want, "{a}");

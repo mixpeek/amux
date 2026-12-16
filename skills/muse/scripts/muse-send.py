@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""muse-send — queue a command for Ethan's Muse (main chat).
+"""muse-send — queue a command for the owner's Muse (main chat).
 
 Appends one JSON line to ~/.muse-cli/inbox.jsonl on this Mac.
 Muse polls that file every ~5 minutes from its side (via the paired

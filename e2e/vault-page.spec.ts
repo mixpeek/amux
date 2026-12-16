@@ -101,7 +101,7 @@ test('Vault page: the full secret lifecycle without leaking a value', async ({ p
     await expect(page.locator('.vault-row', { hasText: K })).toContainText(wb);
 
     // One secret, two groups: it reaches a worker in either one, and the row
-    // names both (Ethan, 2026-10-17: "make sure we can add multiple groups").
+    // names both (owner, 2026-10-17: "make sure we can add multiple groups").
     const M = `VP_MULTI_${suffix.toUpperCase()}`;
     await page.locator('#vault-add-btn').click();
     await page.fill('#vault-e-key', M);
@@ -267,7 +267,7 @@ test('Vault page: the full secret lifecycle without leaking a value', async ({ p
   }
 });
 
-// Every Vault row shows its id and copies it on click (Ethan, 2026-10-16: "in
+// Every Vault row shows its id and copies it on click (owner, 2026-10-16: "in
 // vault list make sure each has an id I can copy"). Both lists: a secret
 // (sec_…) and a payment method (vlt_…). The clipboard is captured in the page,
 // so the check is the same on every browser project, and it re-checks after a
@@ -335,7 +335,7 @@ test('Vault: each secret and payment method shows a copyable id', async ({ page,
 });
 
 // Payment methods with spending limits, and API keys, both added through the
-// UI (Ethan, 2026-10-18: "payment methods i should be able to add new ones,
+// UI (owner, 2026-10-18: "payment methods i should be able to add new ones,
 // and each one have a spending limit (monthly, daily, yearly) ... api keys i
 // should able to create api keys (key value pair)"). The limits are then
 // checked where money moves, /api/browser/complete-order. The API key is added

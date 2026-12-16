@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// AMUX-3663. Ethan, with a screenshot of these exact links in the Terminal tab:
+// AMUX-3663. The owner, with a screenshot of these exact links in the Terminal tab:
 // "make sure i can click the links and they work / open the files".
 //
 // They worked, and they opened the containing FOLDER. Clicking a path ending in

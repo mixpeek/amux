@@ -1,4 +1,4 @@
-// A sync pass that never settles must not freeze the outbox (Ethan, 2026-10-21,
+// A sync pass that never settles must not freeze the outbox (owner, 2026-10-21,
 // the Mac app: a message sat "Saved on this device · waiting to sync" for 9 to
 // 67 minutes and went out only when he sent another). Each await a pass can
 // hang on is made to hang here: the cross-window replay lock held by another
@@ -50,7 +50,7 @@ test('another window holding the replay lock does not hold the message, and a sh
   await page.evaluate(() => (window as any).eval('_syncFlight = null'));
   await seedAndSync(page);
   // A shown window steals the lock after a short wait instead of waiting out
-  // the 20s stall bound (Ethan, 2026-10-23: the Mac app was slower than the
+  // the 20s stall bound (owner, 2026-10-23: the Mac app was slower than the
   // browser because a frozen background tab held this lock).
   const t0 = Date.now();
   await expect.poll(() => posts.includes('m-stall'), { timeout: 15_000 }).toBe(true);

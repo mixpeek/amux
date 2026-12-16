@@ -154,7 +154,7 @@ for _ in range(120):
     time.sleep(0.5)
 
 
-def wa_hook(frm, text, mid, group=None, name="Ethan", secret=APP_SECRET):
+def wa_hook(frm, text, mid, group=None, name="Owner", secret=APP_SECRET):
     msg = {"from": frm, "id": mid, "type": "text", "text": {"body": text}}
     if group:
         msg["group_id"] = group

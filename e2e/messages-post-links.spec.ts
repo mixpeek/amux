@@ -1,4 +1,4 @@
-// Messages posts render like worker Chat (Ethan, 2026-10-11: "make sure chat
+// Messages posts render like worker Chat (owner, 2026-10-11: "make sure chat
 // has the same rendering stuff", screenshot of an `@/Users/.../uploads/x.png`
 // post in #amux shown as dead text). A post body goes through the shared
 // markdown renderer and _linkifyPaths, so an @upload ref and a plain absolute
@@ -10,7 +10,7 @@ const LIST = { measured: true, n_considered: 1, me: ME,
   channels: [{ conv: 'g:amux', name: 'amux', unread: 0, mentions: 0, last_ts: 0 }],
   people: [{ conv: 'p:owner|owner', email: 'owner', name: 'owner', me: true, online: true, unread: 0, mentions: 0 }],
   workers: [] };
-const UPLOAD = '/Users/ethan/.amux/uploads/72900fd7bf3b-image.png';
+const UPLOAD = '/Users/owner/.amux/uploads/72900fd7bf3b-image.png';
 const PLAIN = '/tmp/amux-e2e/report.csv';
 const BODY = '@' + UPLOAD + '\nsee ' + PLAIN + ' and **bold**';
 

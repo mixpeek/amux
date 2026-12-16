@@ -1,4 +1,4 @@
-// Rebuildable IndexedDB caches are coalesced (Ethan, 2026-10-23: the Mac app
+// Rebuildable IndexedDB caches are coalesced (owner, 2026-10-23: the Mac app
 // was "so much slower than browser"). Every tab wrote the whole sessions list
 // on each change, and in WebKit those writes queued ahead of the outbox's read
 // of pending uploads. A cache key is written at most once per 30s, its latest

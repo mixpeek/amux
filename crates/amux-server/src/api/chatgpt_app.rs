@@ -1,4 +1,4 @@
-//! The amux ChatGPT app (AMUX-5396, Ethan 2026-09-30: "make and publish an
+//! The amux ChatGPT app (AMUX-5396, the owner 2026-09-30: "make and publish an
 //! amux chatgpt plugin").
 //!
 //! ChatGPT apps are remote MCP servers. This module is that server: a

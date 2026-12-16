@@ -19,7 +19,7 @@
 # Every check writes one line to ~/.amux/logs/worker-stall-watch.log; a stall also
 # writes a WARN line, so a log sweep finds it.
 #
-# RECOVERY LADDER (Ethan 2026-10-27, MSG-98201/MSG-98259: "i don't want a human in
+# RECOVERY LADDER (The owner 2026-10-27, MSG-98201/MSG-98259: "i don't want a human in
 # the loop"). Paging the owner at once left a blocked worker blocked until he woke.
 # Now a stalled running turn climbs one rung per run (the schedule fires every 5
 # min), and a rung is verified before the next one fires:

@@ -128,7 +128,7 @@ export function installFeedback(interactions, ui, diagnostic = () => {}, registr
       node.querySelectorAll(selectors).forEach(declare);
     }
   }).observe(document.body, {childList:true, subtree:true});
-  // PRESS CONTRACT (AMUX-5417, Ethan 2026-10-01: "audit every button press and
+  // PRESS CONTRACT (AMUX-5417, the owner 2026-10-01: "audit every button press and
   // make sure theres progress indicators/feedback"). Every press on a control
   // whose handler reaches a request gets, from this one place:
   //   1. busy: aria-busy + a bar on its bottom edge while running, and

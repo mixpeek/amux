@@ -1,5 +1,5 @@
 //! Pass/fail schedules: a schedule may carry a pass condition, and a sweep
-//! re-runs a failing one until the condition holds (Ethan, 2026-10-26: "a sweep
+//! re-runs a failing one until the condition holds (owner, 2026-10-26: "a sweep
 //! that goes through all of the failed scheduled tasks and reconciles them until
 //! they pass ... there should be a condition that's specified and easy to
 //! measure").

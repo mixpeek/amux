@@ -1,6 +1,6 @@
 import {test, expect} from './fixtures';
 
-// Ethan, 2026-09-16, with a screenshot of the peek Board tab on a phone:
+// The owner, 2026-09-16, with a screenshot of the peek Board tab on a phone:
 // "I should be able to scroll this down. It should not be fixed."
 //
 // The worker-activity banner ("Working · task link missing or out of date")

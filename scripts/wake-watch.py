@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """wake-watch: wake a lane once when a file arrives or a CI run concludes.
 
-Why (Ethan 2026-10-27, MSG-98201/98207/98259). Lanes hand-rolled watcher loops
+Why (The owner 2026-10-27, MSG-98201/98207/98259). Lanes hand-rolled watcher loops
 (ci_watch.sh, rb_boot_watch.sh, chain_done_notify*.sh, ...) under their scratch
 dirs: untested, known to one lane, and several died or polled `gh` per lane on
 the day this was written. This replaces the pattern with two primitives amux

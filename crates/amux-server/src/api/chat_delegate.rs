@@ -2,7 +2,7 @@
 //! worker's Chat tab can answer questions its own narrower tools cannot
 //! (AMUX-5432, design in docs/design/chat-delegate.md).
 //!
-//! Ethan, 2026-10-01: the `social-activities` Chat could not answer "what is
+//! The owner, 2026-10-01: the `social-activities` Chat could not answer "what is
 //! the dress code for the brownstone today?" (WebFetch denied) while its
 //! terminal worker could have fetched the page in one step. "It needs to be
 //! able to use the workers regular terminal coding agent thing to do work in a

@@ -1,5 +1,5 @@
 // A message sent while the SERVER is unreachable goes out on its own once the
-// server answers again (Ethan, 2026-11-28 12:42: "make sure messages and
+// server answers again (owner, 2026-11-28 12:42: "make sure messages and
 // anything that weren't sent, upon connection to server are automatically
 // resent; go thru different invariants to confirm this").
 //

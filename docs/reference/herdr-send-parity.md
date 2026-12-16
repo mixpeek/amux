@@ -76,7 +76,7 @@ it), or **unknowable** (cannot be decided until the daemon runs).
 | 13 | Auto-wake: start, then deliver once ready | 8949-8958 | **absent** | parity with py:25463 |
 | 14 | Empty send at a selector -> press Enter | 8959-9003 | **absent** | AMUX-3054, generalising AMUX-2952: re-typing the label into a key-reading UI is swallowed whole while the response still says "sent" |
 | 15 | Footer bail-out ("to navigate" / "enter to select") | 9004-9015 | **absent** | *none recorded* |
-| 16 | `❯` suggestion extraction, numbered-picker Enter fallback | 9016-9074 | **absent** | AMUX-2952: Ethan live: "i keep sending enter when it needs input and its not doing anything" |
+| 16 | `❯` suggestion extraction, numbered-picker Enter fallback | 9016-9074 | **absent** | AMUX-2952: The owner live: "i keep sending enter when it needs input and its not doing anything" |
 | 17 | Structured turn-boundary gate for steering | 9075-9082 | **absent** | a derived idle is usable only with positive evidence |
 | 18 | Three-way (generating, waiting) determination | 9083-9090 | **absent** | D1 exit: reported state outranks the scrape |
 | 19 | Resume-mode selector auto-answer (digit `1`) | 9096-9120 | **absent** | the 2026-08-19 panic restart parked a third of the fleet on this selector |

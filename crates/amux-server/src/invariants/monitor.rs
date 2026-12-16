@@ -582,7 +582,7 @@ pub async fn evaluate_all(state: &AppState) -> Vec<InvariantResult> {
     // half; AF-503 shipped the half that reaches the blocked lane.
     out.extend(
         git_index_lock_check(std::path::Path::new(
-            &std::env::var("AMUX_REPO_ROOT").unwrap_or_else(|_| "/Users/ethan/Dev/amux".into()),
+            &std::env::var("AMUX_REPO_ROOT").unwrap_or_else(|_| "/Users/owner/Dev/amux".into()),
         ))
         .await,
     );
@@ -3970,7 +3970,7 @@ async fn todo_reachable_check(state: &AppState) -> Vec<InvariantResult> {
         .filter(|(lane, _)| {
             !lane.is_empty()
                 && !crate::api::session_verbs::session_is_isolated(lane)
-                // The owner's board (ETHAN) has no worker registration and is
+                // The owner's board (OWNER) has no worker registration and is
                 // not dispatched: its cards wait on the owner, not on a lane.
                 && !lane.eq_ignore_ascii_case(crate::api::turn_end::owner_name().trim())
         })
@@ -5841,7 +5841,7 @@ mod cadence_seconds_tests {
     /// the guesswork back one layer down where no test would see it.
     #[test]
     fn an_unparseable_expression_yields_no_deadline() {
-        assert_eq!(cadence_seconds("whenever ethan says so"), None);
+        assert_eq!(cadence_seconds("whenever owner says so"), None);
         assert_eq!(cadence_seconds(""), None);
     }
 }

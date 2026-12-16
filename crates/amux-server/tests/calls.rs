@@ -43,10 +43,10 @@ async fn fake_bridge_calls(State(b): State<Bridge>, Json(body): Json<Value>) -> 
             .json(&json!({
                 "status": "completed",
                 "outcome": "booked: table for two at 7pm Friday",
-                "summary": "The host confirmed a table for two on Friday at 7pm under Steininger.",
+                "summary": "The host confirmed a table for two on Friday at 7pm under Owner.",
                 "duration_s": 74.4,
                 "transcript": [
-                    {"who": "agent", "text": "Hi, I'm an AI assistant calling on behalf of Ethan Steininger.", "t": 0.5},
+                    {"who": "agent", "text": "Hi, I'm an AI assistant calling on behalf of Alex Owner.", "t": 0.5},
                     {"who": "callee", "text": "Sure, how can I help?", "t": 4.0},
                     {"who": "agent", "text": "I'd like a table for two this Friday at 7pm.", "t": 6.2},
                     {"who": "callee", "text": "Done, see you Friday.", "t": 12.9}
@@ -119,7 +119,7 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
     let r = http
         .post(format!("{amux}/api/calls"))
         .header("X-Amux-Session", "test-caller")
-        .json(&json!({"to": "555-010-2030", "goal": "Book a table for two this Friday at 7pm", "context": "Name: Steininger", "max_minutes": 5}))
+        .json(&json!({"to": "555-010-2030", "goal": "Book a table for two this Friday at 7pm", "context": "Name: Owner", "max_minutes": 5}))
         .send()
         .await
         .unwrap();
@@ -160,7 +160,7 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
         "the disclosure is the first sentence: {instructions}"
     );
     assert!(instructions.contains("Book a table for two"));
-    assert!(instructions.contains("Name: Steininger"));
+    assert!(instructions.contains("Name: Owner"));
     assert_eq!(sent["result_url"], format!("{amux}/api/calls/{id}/result").as_str());
     let token = sent["result_token"].as_str().unwrap().to_string();
     assert_eq!(token.len(), 64);

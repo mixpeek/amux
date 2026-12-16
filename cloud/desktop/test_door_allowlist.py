@@ -1,7 +1,7 @@
 """The door's address allowlist: off until turned on; when on, an address not on the list reaches
 nothing behind the door, signed in or not, except an account's first sign-in, which adds its
 address; the owner edits the list at /_door/allowlist; `door.py allowlist seed` lists the addresses
-that signed in before (Ethan, 2026-10-31).
+that signed in before (owner, 2026-10-31).
 
   python3 -m unittest cloud/desktop/test_door_allowlist.py
 """
@@ -151,7 +151,7 @@ class DoorAllowlist(unittest.TestCase):
         return "; ".join(c for c in cookie.split("; ") if c.startswith("amux_door_device="))
 
     def test_a_device_that_signed_in_on_a_listed_address_works_from_any_address(self):
-        # Ethan, 2026-11-06: "doron is stuck again, maybe we need a better approach?" Doron's phone
+        # The owner, 2026-11-06: "doron is stuck again, maybe we need a better approach?" Doron's phone
         # was refused from three new cellular IPv6 addresses overnight.
         self.on((HOME, OWNER), (MATE_IP, MATE))
         cookie = self.cookie(MATE_IP, MATE, MATE_PW)
@@ -297,7 +297,7 @@ class DoorAllowlist(unittest.TestCase):
         return [c for c in self.cards if ip in c["title"]]
 
     def test_a_valid_sign_in_refused_becomes_one_needs_you_card_and_a_guess_files_none(self):
-        # Ethan, 2026-11-05: "add alerts here so i receive it. should be a needs you".
+        # The owner, 2026-11-05: "add alerts here so i receive it. should be a needs you".
         self.on((HOME, OWNER))
         ip, guess = "203.0.113.90", "203.0.113.91"
         self.login(ip)
@@ -441,8 +441,8 @@ class DoorAllowlist(unittest.TestCase):
 
     def test_seed_lists_only_addresses_that_signed_in(self):
         logf = os.path.join(self.tmp, "access.log")
-        rows = [("198.51.100.5", "ethan", 200), ("198.51.100.5", "ethan", 200), ("198.51.100.6", "", 200),
-                ("198.51.100.7", "ethan", 401), ("173.245.48.9", "ethan", 200), ("2001:db8::5", "doron", 200)]
+        rows = [("198.51.100.5", "owner", 200), ("198.51.100.5", "owner", 200), ("198.51.100.6", "", 200),
+                ("198.51.100.7", "owner", 401), ("173.245.48.9", "owner", 200), ("2001:db8::5", "doron", 200)]
         with open(logf, "w") as f:
             for ip, user, st in rows:
                 f.write(json.dumps({"request": {"client_ip": ip}, "door_user": user, "status": st}) + "\n")

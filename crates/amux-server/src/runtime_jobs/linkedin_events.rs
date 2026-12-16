@@ -1,5 +1,5 @@
 //! LinkedIn activity as events, so a subscription or an event-triggered
-//! schedule can act when something happens on the owner's LinkedIn (Ethan,
+//! schedule can act when something happens on the owner's LinkedIn (owner,
 //! 2026-11-15: "can you add linkedin messages to the event subscription";
 //! 2026-12-08: "Make sure we can subscribe to linkedin activity in amux
 //! schedulers"). LinkedIn sends no notification email to any connected inbox,

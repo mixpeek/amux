@@ -107,7 +107,7 @@ final class AmuxClientLiveTests: XCTestCase {
     /// THE WHOLE SHARE, END TO END, and the only test that proves a share
     /// ARRIVES rather than merely being accepted.
     ///
-    /// Ethan asked for exactly this: "confirm the share + note gets delivered
+    /// The owner asked for exactly this: "confirm the share + note gets delivered
     /// to a worker". So it uploads a file, sends the message the Share
     /// Extension would compose (note + shared text + the host-absolute
     /// attachment path), and then reads the RECIPIENT'S OWN history back until

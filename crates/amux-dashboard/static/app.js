@@ -1,4 +1,4 @@
-// ── A tab hidden for a minute goes dormant (Ethan, 2026-12-09: "tabs should be
+// ── A tab hidden for a minute goes dormant (owner, 2026-12-09: "tabs should be
 // more light weight") ─────────────────────────────────────────────────────
 // One Mac app ran ~29 copies of this page (tabs, Workspace tiles, split panes),
 // and a tab out of sight still ran every periodic timer and held its event
@@ -439,7 +439,7 @@ function _icon(name, cls, label) {
 }
 
 // ── Theme ──
-// One theme engine (Ethan, 2026-10-26: "unify the entire Amux UI around a
+// One theme engine (owner, 2026-10-26: "unify the entire Amux UI around a
 // single, extensible design system"). A theme is a versioned JSON document
 // (schema "amux-theme", version 1) naming a base (dark or light) and colors
 // for the semantic tokens in app.css's :root. Activating one writes those
@@ -820,7 +820,7 @@ function toggleTheme(checked) {
 })();
 
 // The highlight.js theme is ALWAYS the dark one, because its only consumer is
-// always dark (Ethan, 2026-08-25: "when i open a python file it's just dark i
+// always dark (owner, 2026-08-25: "when i open a python file it's just dark i
 // cant read it").
 //
 // This used to swap to `github.min.css` in light mode, to "match amux's
@@ -914,7 +914,7 @@ async function toggleAutofix(checked) {
   } catch (e) {}
 })();
 
-// ── YOLO by default for new workers (Ethan 2026-08-19) ──
+// ── YOLO by default for new workers (The owner 2026-08-19) ──
 // A global pref like the toggles above. The create flow reads _yoloDefault and,
 // when on, enables YOLO on the freshly-created worker via the SAME toggle_yolo
 // the manual switch uses — which ADDS the provider yolo flag to CC_FLAGS without
@@ -1282,7 +1282,7 @@ function _workerStatus(s) {
 }
 function _sessStatusKey(s) { return _workerStatus(s).group; }
 let filterModels = new Set();      // typed model family/capability from /api/models
-// Group pills HIDE as well as filter (Ethan, 2026-09-24: "press a pill/group
+// Group pills HIDE as well as filter (owner, 2026-09-24: "press a pill/group
 // and that will hide them from the list"). A tap cycles neutral -> only this
 // group -> hidden -> neutral, so the existing one-tap filter is unchanged.
 let hiddenTags = new Set();
@@ -1343,7 +1343,7 @@ const _listViewTabId = _chromeTabWho.id;
 // So a page keeps its own view in sessionStorage (per browser tab or webview,
 // survives a reload), and the localStorage record is only the last view used,
 // read by a page that has none of its own AND finds no other amux page open:
-// the app reopened, or a phone PWA the OS evicted (Ethan, 2026-09-24: views
+// the app reopened, or a phone PWA the OS evicted (owner, 2026-09-24: views
 // "saved for that client"). With another page open, a new page starts clean.
 const _LIST_VIEW_PAGE_KEY = 'amux_list_view_v1:page';
 const _LIST_VIEW_ALIVE_PREFIX = 'amux_page_alive:';
@@ -1815,8 +1815,8 @@ function _isAppleWebKit() {
   return /Amux-Desktop/.test(ua) || (/AppleWebKit/.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|Android/.test(ua));
 }
 // Canvas editors map the pointer for an unzoomed page, so under the root's CSS
-// zoom a click lands on the wrong place: Draw's strokes 100-200px off (Ethan,
-// 2026-10-13), and the spreadsheet editor's clicks on the wrong cell (Ethan,
+// zoom a click lands on the wrong place: Draw's strokes 100-200px off (owner,
+// 2026-10-13), and the spreadsheet editor's clicks on the wrong cell (owner,
 // 2026-10-26: "i click somewhere the cell clicked is wrong"; measured in
 // Chromium at 125%, a click on row 20 selected row 13). While either is open
 // the root zooms by font size instead, which leaves canvases at scale 1.
@@ -1834,12 +1834,12 @@ function _applyZoom() {
   //
   // The Draw tab takes the same font-size path on every device. Excalidraw maps
   // pointer coordinates for an unzoomed page, so under CSS zoom a stroke landed
-  // 100-200px from the cursor (Ethan, 2026-10-13, at 130%). Un-zooming only the
+  // 100-200px from the cursor (owner, 2026-10-13, at 130%). Un-zooming only the
   // canvas fixed Chromium but not WebKit (the macOS app), measured from
   // screenshot pixels, so the root carries no CSS zoom while Draw is open.
   //
   // Safari and the macOS app (any WebKit that is not Chromium) take the same
-  // path (Ethan, 2026-10-14, the Mac app at 130%: the worker view ended 725px
+  // path (owner, 2026-10-14, the Mac app at 130%: the worker view ended 725px
   // above the window bottom, its own report reading overlay bottom 968 of
   // innerHeight 1259, which is 1259/1.30). Safari 26 lays a fixed overlay out in
   // unzoomed units under root zoom; headless WebKit does not, so this is keyed
@@ -1882,11 +1882,11 @@ function resetZoom() { _zoomLevel = 100; _applyZoom(); }
 // Windows). The app's menu zoom shares natively, and the app applies a level
 // through _applyZoom, which does not share, so nothing echoes.
 // A reset (`all`) reaches every window and tab even with that switch off, so
-// one tab can be zoomed alone and Reset still puts them all back (Ethan,
+// one tab can be zoomed alone and Reset still puts them all back (owner,
 // 2026-11-28). An app without amuxZoomAll gets the plain share.
 // The Settings window sends the same two: the app puts every tab of the amux
 // window Settings belongs to at the level, and other windows follow the rule
-// above (Ethan, 2026-12-09: "when I change zoom/reset it should change it for
+// above (owner, 2026-12-09: "when I change zoom/reset it should change it for
 // all tabs for that window"; amux-desktop.swift zoomFromSettings).
 function _zoomShare(all) {
   const h = window.webkit && window.webkit.messageHandlers;
@@ -1968,7 +1968,7 @@ function _readQueue() {
   if (!Array.isArray(value)) throw new Error('Pending changes need recovery: invalid queue');
   return value;
 }
-// A HOLDER WHOSE LOCK IS STOLEN IS NOT A FAILURE (Ethan, 2026-10-25: "keep
+// A HOLDER WHOSE LOCK IS STOLEN IS NOT A FAILURE (owner, 2026-10-25: "keep
 // getting 'lock was stolen by another request'"). The outbox steals a lock from
 // a frozen holder (a background Mac app tab) on purpose, 161 times by then. The
 // holder's work keeps running, but WebKit rejects its lock request with that
@@ -1977,7 +1977,7 @@ function _readQueue() {
 // whose own lock could be stolen in turn. A request granted and then stolen
 // now resolves with its own work's result; only a request that never ran
 // still rejects. Beaconed as verdict=outbox_lock_stolen_while_held.
-// A REQUEST STOLEN BEFORE ITS WORK STARTED waits its turn once (Ethan,
+// A REQUEST STOLEN BEFORE ITS WORK STARTED waits its turn once (owner,
 // 2026-10-25, "still" after the fix above). With several Mac app windows
 // shown, each steals the replay lock from the others, and WebKit grants a
 // lock before it calls the callback, so a steal landing in that gap rejected
@@ -2015,14 +2015,14 @@ function _outboxLock(name, work) {
 // web locks, and WebKit suspends a hidden or minimized window's script. A
 // window suspended mid-delivery kept amux-outbox-delivery:<id> forever, so the
 // visible window's message read "Awaiting server" until the app restarted
-// (Ethan, 2026-10-23: "specific to mac app - i try in browser and it works").
+// (owner, 2026-10-23: "specific to mac app - i try in browser and it works").
 // A delivery is bounded at 15s (_boundedMutationFetch), so a visible window
 // that has waited _DELIVERY_STEAL_MS takes the lock over (steal releases the
 // stalled holder). If that holder ever wakes it re-sends the same msg_id, which
 // the server de-duplicates (send_dedup). A hidden window never steals: it may be
 // the stalled one.
 const _DELIVERY_STEAL_MS = 30000;
-// The storage lock, taken over the same way and much sooner (Ethan, 2026-10-29:
+// The storage lock, taken over the same way and much sooner (owner, 2026-10-29:
 // the Send button stayed greyed with a message typed, Mac app). Its work is one
 // synchronous read-modify-write of localStorage, so a wait past
 // _STORAGE_STEAL_MS means the holder was suspended after the lock was granted.
@@ -2070,7 +2070,7 @@ function _localStorageBytes() {
 }
 /// The sync banner, recorded (AMUX-4682).
 ///
-/// Ethan screenshotted "Syncing 0/2" over two messages the server had already
+/// The owner screenshotted "Syncing 0/2" over two messages the server had already
 /// delivered, and read the worker as stuck. When I went to find out which two
 /// operations it was counting, the answer was that NOTHING recorded it: the
 /// client beacons a composer accept and a display join, and says nothing when
@@ -2117,7 +2117,7 @@ function _syncBannerBeacon(phase, items) {
   } catch (e) {}
 }
 
-// REPEAT BEACONS ARE COUNTED, NOT EACH SENT (Ethan, 2026-12-09: the Mac app
+// REPEAT BEACONS ARE COUNTED, NOT EACH SENT (owner, 2026-12-09: the Mac app
 // "is slow" next to amux attach). One Mac app posted 2,400 diagnostics in ten
 // minutes, the same few verdicts over and over (a hidden window's outbox lock
 // wait, a muted notification), and each POST waited on a busy web view for
@@ -2178,7 +2178,7 @@ function _writeUserStorage(key, value) {
   // Re-throw the browser's real failure after exhausting disposable data.
   localStorage.setItem(key, value);
 }
-// A WINDOW'S STALE QUEUE MUST NOT ERASE ANOTHER WINDOW'S MESSAGE (Ethan,
+// A WINDOW'S STALE QUEUE MUST NOT ERASE ANOTHER WINDOW'S MESSAGE (owner,
 // 2026-10-28: "these messages arent going thru"). Four messages to
 // mixpeek-meta-worker were accepted in one Mac app window and never attempted,
 // and the queue was then empty. That app's WebKit storage was wedged
@@ -2196,7 +2196,7 @@ function _writeUserStorage(key, value) {
 // window delivered it and its settled record has not arrived, the replay
 // carries the same msg_id and the server answers deduped.
 const _outboxOwned = new Map();
-// DELIVERED IS DELIVERED (Ethan, 2026-12-12 1:15 PM, "Bug": two copies of one
+// DELIVERED IS DELIVERED (owner, 2026-12-12 1:15 PM, "Bug": two copies of one
 // message to random sat "Saved on this device · waiting to sync" after the
 // server accepted it once at 13:15:24). Under outbox lock contention a
 // window's settled record arrives late or is lost to another window's write,
@@ -2273,7 +2273,7 @@ async function _mutateQueue(change) {
 // Every view that reads the outbox, repainted together whenever it changes,
 // here or in another window. The Steering list and its tab badge both read it
 // but only Messages was repainted, so the badge kept a sent message's count
-// while the list, drawn fresh when the tab opened, was empty (Ethan,
+// while the list, drawn fresh when the tab opened, was empty (owner,
 // 2026-10-24: "theres race conditions all over the app").
 function _outboxViewsRefresh() {
   try { _peekMessagesBadge(); } catch (_) {}
@@ -2300,7 +2300,7 @@ let _connEvents = [];
 try { _connEvents = JSON.parse(localStorage.getItem('amux_conn_events') || '[]'); } catch(e) { _connEvents = []; }
 const _CONN_SESSION_START = Date.now();
 // AMUX-3917. `hid` records whether the PAGE WAS HIDDEN at the transition.
-// Without it a backgrounded phone and a server outage are the same row: Ethan's
+// Without it a backgrounded phone and a server outage are the same row: the owner's
 // panel showed "Disconnected (offline) 4h 16m, 9:38 PM → 1:55 AM", which was an
 // iPhone asleep overnight, rendered as the largest incident on the screen. The
 // browser fires the same offline transition for both, so no amount of reading
@@ -2339,7 +2339,7 @@ function _connEpisodes() {
 
 // A momentary fallback to polling that recovered on its own is the reconnect
 // logic WORKING. Ten of them listed as incidents is what made the panel read as
-// a wall of outages; six of the ten rows on Ethan's screen were 0s or 1s.
+// a wall of outages; six of the ten rows on the owner's screen were 0s or 1s.
 const _CONN_BLIP_MS = 5000;
 
 // What a row IS, separated from how it renders so it can be reasoned about (and
@@ -2469,7 +2469,7 @@ function showConnHistory() {
         + '<div style="color:var(--dim);font-size:var(--fs-sm);">' + when + '</div>' + note + '</div>'
         + '<span style="color:var(--dim);flex-shrink:0;font-variant-numeric:tabular-nums;">' + dur + '</span></div>';
     }).join('');
-    // Collapsed by default (Ethan, 2026-10-03: "make these entire lists an
+    // Collapsed by default (owner, 2026-10-03: "make these entire lists an
     // accordion not expanded by default"). The summary keeps the count and the
     // latest one visible, so the state still reads without opening it.
     const latest = shown[0];
@@ -2487,7 +2487,7 @@ function showConnHistory() {
     : '';
   const pending = offlineQueue.length + drafts.length + _dictPendingN;
   // Render pending outbox items inline in the connection modal so the user
-  // can see what "N pending" means without opening a second modal (Ethan
+  // can see what "N pending" means without opening a second modal (The owner
   // 2026-09-14: "this should be in the 1 pending modal").
   let pendingHtml = '';
   if (pending) {
@@ -3556,7 +3556,7 @@ function _getDeviceName() {
 
 // ═══════ SEND CONTEXT — what a message was composed in (AMUX-4693) ═══════
 //
-// Ethan, 2026-09-15: "all messages, carrying Meta data such as EXIF data like
+// The owner, 2026-09-15: "all messages, carrying Meta data such as EXIF data like
 // location for where the message is sent from as well as other things like
 // times".
 //
@@ -3608,7 +3608,7 @@ function _sendContext() {
 // The geolocation `timeout` option only starts AFTER permission is granted, so
 // an unanswered permission request waits forever. In an amux iPhone app build
 // without a location usage description iOS never shows the prompt at all, and
-// Settings sat at "Asking this device for permission…" (Ethan, 2026-10-03,
+// Settings sat at "Asking this device for permission…" (owner, 2026-10-03,
 // build 6261). This bound covers the whole request, prompt included.
 const _GEO_PERMISSION_WAIT_MS = 20_000;
 function _geoPermissionStuckHint() {
@@ -4122,7 +4122,7 @@ function _modalLayoutCheck() {
 /// `#file-overlay` is the 40px header. So a window could hold text nobody could
 /// reach and the only thing this diagnostic would report is the id.
 ///
-/// Ethan, 2026-09-15, screenshotting a markdown file whose last table row was
+/// The owner, 2026-09-15, screenshotting a markdown file whose last table row was
 /// cut off: "make sure these windows can be scrolled down to the bottom test
 /// every window". This is that question, asked of every open dialog, on every
 /// mutation, in whatever browser the reader is actually using.
@@ -4528,7 +4528,7 @@ async function _runWorkerActionNames(key, names, note) {
   closeBulkActions();
   const list = names.length > 8 ? names.slice(0, 8).join(', ') + ' and ' + (names.length - 8) + ' more' : names.join(', ');
   if (!await showConfirm(a.label + ' ' + names.length + ' worker' + (names.length === 1 ? '' : 's') + '?\n\n' + list + (note ? '\n\n' + note : ''), a.label, !!a.danger)) return null;
-  // THE TYPED COUNT ONLY FOR A REAL SWEEP, AND NEVER AS A PLACEHOLDER (Ethan,
+  // THE TYPED COUNT ONLY FOR A REAL SWEEP, AND NEVER AS A PLACEHOLDER (owner,
   // 2026-09-24: "i try to delete via all shown ... but it says delete
   // canceled"). The count sat grey inside the box, which reads as prefilled,
   // so OK submitted an empty box and every delete was refused.
@@ -4564,7 +4564,7 @@ const _workerGroupActions = {
   expired: ['resume','archive'],
   archived: ['wake','delete']
 };
-// THE LIST'S FILTERS, AS ONE PREDICATE (Ethan 2026-09-26: "when i click a
+// THE LIST'S FILTERS, AS ONE PREDICATE (The owner 2026-09-26: "when i click a
 // group tab, the paused, expired, archived etc. workers in the accordion should
 // reflect the filters"). The main list applied the group pill, hidden groups
 // and the provider/model facets inline, and every accordion section built its
@@ -4622,7 +4622,7 @@ function _workerGroupMenu(kind) {
   return '<details class="worker-group-menu"'+(_workerGroupMenuOpen.get(kind)?' open':'')+' ontoggle="_workerGroupMenuOpen.set(\''+kind+'\',this.open)"><summary aria-label="Actions for '+esc(kind)+' workers" title="Actions for this group">⋯</summary><div class="worker-group-dropdown">'+(items||'<span>No available actions</span>')+'</div></details>';
 }
 // The whole population of a section, before the worker-list filters (group
-// pill, hidden groups, provider, model) and the search. Ethan, 2026-10-01: "i
+// pill, hidden groups, provider, model) and the search. The owner, 2026-10-01: "i
 // see only 3 paused workers and 9 archived, there should be many many more" —
 // the amux group pill was selected, so the sections showed that group only
 // (22 paused and 138 archived fleet-wide) and nothing on screen said so.
@@ -4658,7 +4658,7 @@ function _workerGroupFooter(kind,label,expanded,onclick) {
   const box=members.length?'<label class="wsel" onclick="event.stopPropagation()" title="'+(all?'Clear':'Select')+' every worker in this group"><input type="checkbox"'+(all?' checked':'')+' onchange="_wselGroup(\''+kind+'\',this.checked)" aria-label="Select all '+esc(kind)+' workers"></label>':'';
   return '<div class="'+kind+'-footer worker-group-footer">'+box+'<button type="button" class="worker-group-toggle" aria-expanded="'+expanded+'" onclick="'+onclick+'()"><span class="'+kind+'-chevron'+(expanded?' open':'')+'">&#x25B6;</span> '+label+'</button>'+_workerGroupMenu(kind)+'</div>';
 }
-// Checked workers across every group (Ethan 2026-09-26: "add a way to bulk
+// Checked workers across every group (The owner 2026-09-26: "add a way to bulk
 // delete for each accordion group and let me do checkboxes to do multiple
 // across all"). Rows and group headers toggle names here; the bar at the
 // bottom acts on the whole set with the same runner and confirmations.
@@ -4943,7 +4943,7 @@ function _outboxNeedsAttention(q) {
 function _outboxAgeMs(q) { return Date.now() - (q.timestamp || 0); }
 // AN OP THAT HAS BEEN "SENDING" FOR HOURS IS NOT SENDING.
 //
-// Ethan, 2026-09-11 ("this is not ok terrible ux"): the banner read
+// The owner, 2026-09-11 ("this is not ok terrible ux"): the banner read
 // "1 sending, 1 failed" over ops timestamped 215m ago, and offered "Retry now"
 // — for a 409 that says "previous message acceptance is uncertain; inspect the
 // worker terminal before sending a new message", which no amount of retrying
@@ -5037,7 +5037,7 @@ function updateConnectionStatus() {
   }
   const writeNotice = document.getElementById('conn-modal-write-notice');
   if (writeNotice) writeNotice.innerHTML = _localWriteNotice();
-  // Failed ops live in the status modal (Ethan 2026-09-24: "the failed ops
+  // Failed ops live in the status modal (The owner 2026-09-24: "the failed ops
   // thing should just be in the status modal thing, it takes up too much real
   // estate on the homepage"). The connection modal already renders every
   // blocked op with dismiss buttons, so the homepage banner is fully redundant.
@@ -5249,7 +5249,7 @@ function setOnline(val) {
     setTimeout(() => _outboxServerBack('online'), 0);
     // The visible sync checklist is the receipt; a toast would cover its rows.
     if (!offlineQueue.length && !drafts.length) showToast('Reconnected');
-    // A RECONNECT WITH A BACKLOG SHOWS THE CHECKLIST (Ethan, 2026-09-24: "when
+    // A RECONNECT WITH A BACKLOG SHOWS THE CHECKLIST (owner, 2026-09-24: "when
     // reconnecting and there's a backlog of tasks to sync ... bring the
     // animation up that goes thru each one by one with check boxes ... on the
     // homepage visible"). Routine retries stay in the pill (his earlier "it's
@@ -5275,7 +5275,7 @@ function setOnline(val) {
 // forever with the network perfectly healthy — measured 2026-09-10, a queued
 // send survived reconnection and a healthy server and still read 1 of 1
 // pending until the user pressed Retry. That is the opposite of fire and
-// forget (Ethan: "it should just queue and send").
+// forget (owner: "it should just queue and send").
 //
 // A send attempt IS the connectivity probe, and it is cheap. So attempt
 // unconditionally and let the result drive the interval: fast while it is
@@ -5284,7 +5284,7 @@ function setOnline(val) {
 let _syncBackoffMs = 0;
 const _SYNC_MIN_MS = 2000, _SYNC_MAX_MS = 60000;
 function _syncBackoffReset() { _syncBackoffMs = 0; }
-// THE SERVER ANSWERING AGAIN IS THE SIGNAL TO RESEND (Ethan, 2026-11-28 12:42:
+// THE SERVER ANSWERING AGAIN IS THE SIGNAL TO RESEND (owner, 2026-11-28 12:42:
 // "make sure messages and anything that weren't sent, upon connection to
 // server are automatically resent"). A server restart or a dropped tunnel
 // leaves the browser online: no `online` event, and one failed send does not
@@ -5332,7 +5332,7 @@ function _scheduleSyncRetry() {
   _syncBackoffMs = _syncBackoffMs ? Math.min(_syncBackoffMs * 2, _SYNC_MAX_MS) : _SYNC_MIN_MS;
   _syncRetryTimer = setTimeout(() => { runSyncBanner(true); }, _syncBackoffMs);
 }
-// A SYNC PASS THAT NEVER SETTLES FREEZES THE OUTBOX (Ethan, 2026-10-21, the
+// A SYNC PASS THAT NEVER SETTLES FREEZES THE OUTBOX (owner, 2026-10-21, the
 // Mac app: a message sat "Saved on this device · waiting to sync" for 9 to 67
 // minutes and went out only when he sent another). Every retry tick returned
 // the same pending _syncFlight, and nothing said which await it was on: the
@@ -5431,7 +5431,7 @@ function _upqListBounded(ms) {
     }; timer = setTimeout(fire, ms); }),
   ]).finally(() => clearTimeout(timer));
 }
-// A FROZEN HOLDER IS PRE-EMPTED, NOT WAITED OUT (Ethan, 2026-10-23: the Mac
+// A FROZEN HOLDER IS PRE-EMPTED, NOT WAITED OUT (owner, 2026-10-23: the Mac
 // app is "so much slower than browser"). macOS freezes the JavaScript of a
 // native tab that is not in front, so a background tab that took this lock
 // keeps it for as long as it stays in the back. On 2026-10-23 a shown Mac app
@@ -5561,7 +5561,7 @@ function _connPillClick() {
   if (failed || !pending) return showConnHistory();
   // Pending work opens BOTH: the status modal (what is queued, connection
   // history, retry) and the checklist at the bottom. 0ccc6e06c (09-24) made a
-  // pending tap open only the checklist; Ethan 2026-10-20: "it should show me
+  // pending tap open only the checklist; the owner 2026-10-20: "it should show me
   // the modal thing in addition to the thing in the bottom".
   _syncBannerRequested = true;
   const banner = document.getElementById('sync-banner');
@@ -5607,7 +5607,7 @@ async function _runSyncBanner(quiet = false, token = null) {
     if (q.state === 'blocked' && !_outboxUncertainMessage(q)) blockedResources.add(q.url);
     // Uncertain sends STAY IN REPLAY (AMUX-4594). This list is what the loop
     // below re-checks, so filtering them here (d69efdef) meant a stuck send
-    // was never re-read and never timed out. Ethan's point about that change
+    // was never re-read and never timed out. The owner's point about that change
     // still holds ("this shouldn't be appearing when I send, too invasive"),
     // so they are left out of the decision to SHOW the checklist instead.
     return !blockedResources.has(q.url) && !_outboxActive.has(q.id);
@@ -5662,7 +5662,7 @@ async function _runSyncBanner(quiet = false, token = null) {
   }
 
   renderBanner();
-  // THE CHECKLIST NO LONGER POPS UP ON ITS OWN (Ethan, 2026-09-24: "this keeps
+  // THE CHECKLIST NO LONGER POPS UP ON ITS OWN (owner, 2026-09-24: "this keeps
   // popping up its fine but its in the way just keep it in the pending/live
   // status at the top"). Progress shows in the connection pill ("Syncing 1/3");
   // tapping the pill opens this list. `_syncBannerRequested` is that tap.
@@ -5828,7 +5828,7 @@ async function _runSyncBanner(quiet = false, token = null) {
   for (const item of items.filter(i => i.type === 'upload' && i.replay !== false)) {
     item.status = 'running'; renderBanner();
     // A 100 MB upload sat behind a bare spinner with "Syncing 0/1" for minutes
-    // (Ethan, 2026-10-11). The uploader already counts bytes per chunk; show it
+    // (owner, 2026-10-11). The uploader already counts bytes per chunk; show it
     // on the row and in the pill, repainted at most once a frame.
     let raf = 0;
     const progress = f => {
@@ -6055,7 +6055,7 @@ async function _outboxConfirmMessage(q, opts) {
   throw Object.assign(new Error('Awaiting confirmation — checking automatically'), {outboxUncertain:true});
 }
 
-// NEEDS A DECISION (Ethan, 2026-10-03: "i need a way to try these again or
+// NEEDS A DECISION (owner, 2026-10-03: "i need a way to try these again or
 // evict them from my client"). A message to a worker that was refused, or whose
 // delivery could not be confirmed within _OUTBOX_DECIDE_AFTER_MS, or that sat
 // unsent for longer than _OUTBOX_STALE_SEND_MS, stops being retried or
@@ -6538,7 +6538,7 @@ const _origFetch = window.fetch.bind(window);
 //
 // This is reachable on the ORDINARY path here, not on a real outage: the
 // auto-builder restarts the server on every commit, so any run straddling a
-// deploy has its fetch fail, get queued, and report success. Ethan saw the two
+// deploy has its fetch fail, get queued, and report success. The owner saw the two
 // halves separately — "mdai files are stuck at running", and a banner reading
 // `Syncing 0/1 · POST /api/files/mdai/run` that never cleared.
 //
@@ -6547,7 +6547,7 @@ const _origFetch = window.fetch.bind(window);
 // aborted it, said "The server could not be reached" while the server went on
 // to APPLY the edit, and the outbox then replayed the same message, which the
 // server refused as stale. One message, two model calls, and an error for the
-// one that worked (Workstream Resumption.mdai, Ethan's screenshot).
+// one that worked (Workstream Resumption.mdai, the owner's screenshot).
 // `connectors/<id>/(auth|token|test)` joined for the same ANSWER-NEEDED-NOW
 // reason (2026-10-10): a Google reconnect pressed while the server restarted
 // got the synthetic 202, which has no authorize_url, so the button said
@@ -6601,7 +6601,7 @@ function _outboxAccepted() {
 // An mdai run or chat queued before it joined the skip list above stays in the
 // outbox, and the replay can never succeed: a chat comes back 409 (the first
 // copy already changed the node) and sits under Pending operations for good
-// (Ethan's screenshot, 2026-10-18). Its change either landed or is one press
+// (The owner's screenshot, 2026-10-18). Its change either landed or is one press
 // away, so the entries are dropped once at load, and the count is reported.
 // A worker delete queued before it joined the skip list is dropped the same
 // way: replayed days later it would remove a worker nobody is looking at, and
@@ -6777,7 +6777,7 @@ function _outboxBoardAcknowledged(card) {
     _boardDraftsPersist();
   }
 }
-// AMUX-4661 (Ethan's screenshot, "Send to self ... [Stopped]"): this used to
+// AMUX-4661 (The owner's screenshot, "Send to self ... [Stopped]"): this used to
 // throw `new DOMException('Stopped', 'AbortError')` on both exits below. That
 // name is what `_STATUS_LABELS`/several `e.name === 'AbortError'` checks
 // elsewhere in this file rely on, so it stays — but the MESSAGE ("Stopped")
@@ -6963,7 +6963,7 @@ window.fetch = async function(input, init) {
   // The dashboard's own bookkeeping reads (interaction status, effects, sync)
   // are never part of a press. A status poll that fired during a tap became
   // that tap's receipt, and its 404 toasted "<button>: Interaction not found"
-  // (Ethan, 2026-10-01: "keep getting error interaction not found").
+  // (owner, 2026-10-01: "keep getting error interaction not found").
   const _internalRead = url.pathname.startsWith('/api/interactions/') || url.pathname === '/api/sync';
   if (url.origin === location.origin && url.pathname.startsWith('/api/') && method === 'GET' && !_internalRead && _stateFeedback.source()) {
     const receipt = _interactionAccept(url.href, init);
@@ -7162,7 +7162,7 @@ function _notifUpdateBadge() {
 // banners, the press layer's success toast ('toast'), and native notifications.
 // The header switches (speech bubble = in-app pop-ups, speaker = native) are the
 // configuration; every emitter asks here instead of reading the flags itself, so
-// a new emitter cannot forget one (Ethan, 2026-10-01: "these should respect the
+// a new emitter cannot forget one (owner, 2026-10-01: "these should respect the
 // notifications configuration", after a "…: done" toast appeared with in-app
 // pop-ups switched off). A suppression is reported once a minute per kind as
 // verdict notification_suppressed. Failure feedback is NOT routed here: an
@@ -7671,7 +7671,7 @@ document.addEventListener('click', (e) => {
 let _needsYouData = null;
 
 // Needs You is a section of the alert (bell) panel now; there is no separate
-// header button (Ethan, 2026-09-24). Existing callers close/open that panel.
+// header button (owner, 2026-09-24). Existing callers close/open that panel.
 function toggleNeedsYouPanel() { toggleNotifPanel(); }
 
 async function _needsYouFetch(forceRender) {
@@ -7986,7 +7986,7 @@ function _scheduleSessionReadRetry() {
 // `invalidate:['sessions']` push that the client answers with fetchSessions
 // (AMUX-3503), and fetchSessions only re-rendered the LIST — so a status or
 // queue change showed there while the open detail view stayed stale until its
-// own slower poll tick or a manual refresh (Ethan, 2026-09-12: "there's a delay
+// own slower poll tick or a manual refresh (owner, 2026-09-12: "there's a delay
 // and i have to refresh page to see it"). The peek-refresh that DID exist lived
 // only in the now-unused direct-payload SSE branch. One helper, called from both
 // the fetch path and that branch, so the two never drift again (ethos rule 1).
@@ -8164,7 +8164,7 @@ function _waitingLabel(s) {
   if (wr === 'user_input') return 'needs input';
   return 'waiting';
 }
-// NEEDS INPUT (AMUX-5277). Ethan, 2026-09-27: "there should've been a status
+// NEEDS INPUT (AMUX-5277). The owner, 2026-09-27: "there should've been a status
 // indicator so i can see clearly". tubescience-parity read "working" for 27
 // minutes while every turn ended on "The only thing left is TP-37: sign in
 // once...". Its own colour, the card id, the one-line ask, and tapping it opens
@@ -8179,7 +8179,7 @@ function _needsInputBadge(s, opts) {
   const card = b.card || '';
   const ask = String(b.ask || '').replace(/\s+/g, ' ').trim();
   // From the peek header the chip opens the card WITH its answer box focused
-  // (Ethan, 2026-10-01: "when i click that i should be able to answer it in the
+  // (owner, 2026-10-01: "when i click that i should be able to answer it in the
   // card ui modal"); elsewhere it opens the card as before.
   const open = card
     ? (opts && opts.answer ? '_bdOpenAnswer(\'' + escJs(card) + '\',\'' + escJs(s.name) + '\')' : 'openBoardDetail(\'' + escJs(card) + '\')')
@@ -8216,7 +8216,7 @@ function updateNeedsInputPill() {
 function openFirstNeedsInput() { openNeedsInput(); }
 
 // ═══════ NEEDS INPUT TRIAGE (AMUX-5286) ═══════
-// Ethan, 2026-09-27, pointing at the orange "17" pill: "this should open a
+// The owner, 2026-09-27, pointing at the orange "17" pill: "this should open a
 // modal where i can go thru one by one quickly. the entire point of amux is to
 // set this shit up to be set and forget and then very quickly or automatically
 // plow thru blockers".
@@ -8255,7 +8255,7 @@ else document.addEventListener('DOMContentLoaded', _niBoot);
 
 // The merged, ordered queue. Before the first fetch it degrades to exactly the
 // AMUX-5277 behaviour: the workers blocked on the owner.
-// "99 need input" (Ethan, 2026-09-27 14:39: "this is unacceptable"): 63 of the
+// "99 need input" (owner, 2026-09-27 14:39: "this is unacceptable"): 63 of the
 // 99 were older than 14 days or belonged to workers that are not running. The
 // count and the default queue are what can move NOW; the rest stays one tap
 // away behind "Show older", never gone.
@@ -8279,7 +8279,7 @@ function _niItems(includeOlder) {
       since: b.since || now, chips: [], standing_category: 'decision', category: 'other', blocked_worker: s.name });
     if (b.card) byCard.set(b.card, items[items.length - 1]);
   }
-  // WHAT CAN MOVE NOW COMES FIRST (Ethan, 2026-09-27: "optimized for auto
+  // WHAT CAN MOVE NOW COMES FIRST (owner, 2026-09-27: "optimized for auto
   // pushing"; the live queue opened on a 27-day-old ask from a STOPPED lane,
   // 1 of 99). Tier: a worker blocked right now on this card, then any running
   // worker's ask, then a stopped worker's recent ask, then anything older than
@@ -8291,7 +8291,7 @@ function _niItems(includeOlder) {
   const t = Date.now();
   const all = items.filter(i => !((_niHandled.get(i.key) || 0) > t))
     .sort((a, b) => (tier(a) - tier(b)) || (a.rank - b.rank) || ((b.since || 0) - (a.since || 0)) || String(a.key).localeCompare(String(b.key)));
-  // THE BAR (Ethan, 2026-09-27 14:42: "the bar for needs input just needs to
+  // THE BAR (owner, 2026-09-27 14:42: "the bar for needs input just needs to
   // be much higher, the goal of amux is to make everything set and forget").
   // Only what a worker cannot do without him: spend, outbound to outside
   // people, production data, or a credential/access only he holds. Design
@@ -8616,7 +8616,7 @@ function _niDone(it) {
 }
 
 // THE ONE ANSWER PATH (needs-input triage AND the card modal's answer box,
-// Ethan 2026-10-01: "when i click that i should be able to answer it in the card
+// The owner 2026-10-01: "when i click that i should be able to answer it in the card
 // ui modal"). Owner message to the asking worker (deduped by msg_id) plus a
 // marked note on the card that moves it out of needsyou, read back. Returns what
 // was done and what was refused; the caller owns busy state and the toast.
@@ -8660,7 +8660,7 @@ async function _niApply(it, action, typed, rule, surface = 'needs-input triage')
       let text;
       if (action === 'approve' && _niOwnerMustAct(it)) text = 'Done' + ref + ': ' + q + ' I have provided it. Verify it works, then continue.' + (typed ? ' ' + typed : '');
       else if (action === 'approve' || action === 'approve_always') text = 'Approved' + ref + ': ' + q + '. Proceed.' + (typed ? ' ' + typed : '');
-      // DISMISS SENDS NOTHING (Ethan, 2026-10-21: "when i press X here it
+      // DISMISS SENDS NOTHING (owner, 2026-10-21: "when i press X here it
       // shuld just dismiss it and it shouldnt send anything to the worker").
       // It is a note on the card and a permanent server-side snooze below.
       else if (action === 'dismiss') text = '';
@@ -8757,7 +8757,7 @@ async function _niAct(action) {
   _niDone(it);
 }
 
-// APPROVE ALL (Ethan, 2026-09-27 15:07: "maybe add an approve all button").
+// APPROVE ALL (owner, 2026-09-27 15:07: "maybe add an approve all button").
 // Two taps: the first shows exactly what it will do (how many outbound sends,
 // how much spend), the second runs it. It walks the queue through _niAct, the
 // same path as one tap on Approve, so every send is deduped, every card note
@@ -8847,7 +8847,7 @@ function _niOpenTarget() {
   if (it.worker && sessions.some(s => s.name === it.worker)) openPeek(it.worker);
   else if (it.card) openBoardDetail(it.card);
 }
-// AUTO-APPROVE (AMUX-5301). Ethan, 2026-09-27: "there should also be some
+// AUTO-APPROVE (AMUX-5301). The owner, 2026-09-27: "there should also be some
 // kind of mechanism to automatically approve all needs input as they come in",
 // then "approve all should be a configuration on the worker level". The server
 // job does the approving (GET/PUT /api/needs-input/auto); this is the switch
@@ -9003,7 +9003,7 @@ function _agentsChip(s) {
 // ═══════ RENDERING ═══════
 // EXECUTION IDLE AND WORK IDLE ARE DIFFERENT QUESTIONS (AMUX-4029).
 //
-// Ethan, 2026-09-02: "byo-ray is idle despite having todo and backlog". The
+// The owner, 2026-09-02: "byo-ray is idle despite having todo and backlog". The
 // header badge is derived from terminal and model activity, and the board's
 // column counts are card counts. Neither answers "could this lane pick anything
 // up", so a lane at its WIP cap and a lane with genuinely nothing to do render
@@ -9180,7 +9180,7 @@ function _stalledChip(s) {
     + w.ready + ' ready</span>';
 }
 
-// WHY THIS STATUS, IN PLAIN WORDS (Ethan 2026-09-27: "when I click the
+// WHY THIS STATUS, IN PLAIN WORDS (The owner 2026-09-27: "when I click the
 // status it doesnt tell me anything useful this should be something I can
 // actually use to figure out why is it working, idle, rate limited etc").
 // Three lines: what it is doing, how amux knows, and what to do if anything.
@@ -9348,7 +9348,7 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
     // A status name and the job's age (MSG-99658: "idle" for 16 minutes while
     // etl_rest2.sh ran for 1h02m). The badge never shows the job's command: a
     // label is the whole command line ("cd /Users/... && AMUX_RESOURCES_ACK=..."),
-    // which read as a status name in capitals (Ethan, 2026-10-28: "these status
+    // which read as a status name in capitals (owner, 2026-10-28: "these status
     // names are wrong"). The tooltip and the status detail name every job.
     const jobs = (s.background_jobs || []).filter(j => !j.waiting);
     const lead = jobs[0];
@@ -9383,7 +9383,7 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   // The worker-details header makes the pill itself the entry to this
   // evidence (updatePeekStatus), so it asks for no change here.
   if (opts && opts.inspect === false) return badge;
-  // THE PILL IS THE BUTTON (Ethan, 2026-09-27: "make the status indicator
+  // THE PILL IS THE BUTTON (owner, 2026-09-27: "make the status indicator
   // pill thing what u click to show what the (i) shows and remove the (i)
   // button"). A plain pill becomes a button that opens the status detail,
   // like the worker-details header; pills that were already buttons (error,
@@ -9411,7 +9411,7 @@ function updatePeekStatus() {
   _renderPeekWorkerActions(s);
   let badge = '';
   const runtimeBoard = _runtimeBoardPresentation(s);
-  // NAME · STATUS · MODEL, and nothing else (Ethan, 2026-08-11: "top we only
+  // NAME · STATUS · MODEL, and nothing else (owner, 2026-08-11: "top we only
   // need the task name, status and model"). `_liveWorkLine` used to append the
   // worker's current progress line — "Perusing… (4m 11s · ↓ 5.4k tokens)" — up
   // to 60 chars of it, ALWAYS present while a worker is active. At 375px that
@@ -9424,7 +9424,7 @@ function updatePeekStatus() {
   // already on screen. amux is mobile-first — when the phone and a nice-to-have
   // trade off, the phone wins.
   badge = _workerExecutionBadge(s, runtimeBoard, { inspect: false });
-  // NEEDS INPUT GETS ITS OWN ROW (Ethan, 2026-10-01, iPhone: the chip was
+  // NEEDS INPUT GETS ITS OWN ROW (owner, 2026-10-01, iPhone: the chip was
   // squeezed between the name and the model pill and clipped mid-word). The
   // title row keeps a short status; the full ask sits full-width underneath.
   const _niRow = document.getElementById('peek-needs-input-row');
@@ -9444,7 +9444,7 @@ function updatePeekStatus() {
     badge += `<span class="status-badge rate-limited" style="margin-left:var(--space-1-5);">${_lbl} ${_fmtResetTime(s.rate_limited_until)}</span>`;
   }
   el.innerHTML = badge;
-  // The status pill IS the button (Ethan, 2026-09-24: "make the status pill
+  // The status pill IS the button (owner, 2026-09-24: "make the status pill
   // clickable and remove the info icon"). Buttons inside it (error/blocked)
   // already stopPropagation and open the same panel.
   el.setAttribute('role', 'button');
@@ -9615,10 +9615,10 @@ function _restoreCardFocus(focusedId, savedInputs) {
 }
 
 // _grpScopeHtml, _grpCollapsed removed — scope strip on the Workers tab is gone
-// (Ethan: "get rid of this and global we can do group scopes on the group tab").
+// (owner: "get rid of this and global we can do group scopes on the group tab").
 // Group scopes live in the Groups tab via the same _scopeLoad.
 // At-a-glance group summary in the panel HEADER, visible collapsed or not
-// (Ethan, with a screenshot of the empty collapsed bar: "you can put some kind
+// (owner, with a screenshot of the empty collapsed bar: "you can put some kind
 // of summary of the workers in the group, like # of workers across each status,
 // active schedules, etc."). Built from state the client already holds (sessions,
 // boardItems via SSE) so it costs nothing per render; only the schedules count
@@ -9643,7 +9643,7 @@ function _cardBoardActive(name) {
   });
   return n;
 }
-// OWNER REQUESTS ON THE WORKER CARD (AF-1060). Ethan asked "is it done" by
+// OWNER REQUESTS ON THE WORKER CARD (AF-1060). The owner asked "is it done" by
 // message four times in a day; the requests ledger already knew. The card shows
 // how many of his asks are open and how many are on main but not yet live, from
 // GET /api/task-history/requests (the same rules as `amux requests`). Each
@@ -10090,7 +10090,7 @@ let _peekDecoratedMenuLogged = false;
 function _renderPeekWorkerActions(s) {
   const menu = document.getElementById('peek-more-dropdown');
   if (!menu) return;
-  // Focus mode first (Ethan, 2026-10-20): it was below the whole worker action
+  // Focus mode first (owner, 2026-10-20): it was below the whole worker action
   // list, off-screen on a phone, for the control used most from this menu.
   const html = '<div class="peek-more-item" id="peek-focus-btn" role="menuitem" '
     + 'onclick="event.stopPropagation();_closePeekMore();togglePeekFocus()">'
@@ -10228,7 +10228,7 @@ function _goalTile(g) {
 // #cards in render() goes through here, so the comparison is against what the
 // list actually holds.
 //
-// A changed list is PATCHED, not rewritten (Ethan, 2026-12-09: the app is slow
+// A changed list is PATCHED, not rewritten (owner, 2026-12-09: the app is slow
 // next to amux attach). One worker's status flip rewrote all 235 cards: ~7,400
 // elements re-parsed, re-styled and laid out, 70-200 ms a render in a profile
 // of the live fleet, several times a minute. The new HTML is parsed off-page
@@ -10902,7 +10902,7 @@ function _renderSessionCard(s) {
   // read task_source to dim a STALE BOARD title, so the fallback rendered
   // identically to a live task: same weight, same colour, no badge.
   //
-  // Found by the frustration sweep on its first run. Ethan asked tubescience
+  // Found by the frustration sweep on its first run. The owner asked tubescience
   // "what's the status?" three times in 34 hours; that lane has 652 cards, 0
   // in doing/review, 50 blocked — so the task slot was showing its job
   // description ("The TubeScience customer account: product requirements…"),
@@ -10932,7 +10932,7 @@ function _renderSessionCard(s) {
         ${_steerHumanCount(s) ? `<span class="status-badge steering" title="${_steerHumanCount(s)} steering message${_steerHumanCount(s)>1?'s':''} queued">${_steerHumanCount(s)} queued</span>` : ''}
         ${_lastSeen(s) ? `<span class="last-active">${timeAgo(_lastSeen(s))}</span>` : ''}
         ${(() => {
-          /* Bare numbers, no chips (Ethan: "just numbers no outline ...
+          /* Bare numbers, no chips (owner: "just numbers no outline ...
              conservative with real estate"). Keep runtime status and board
              state separate: "idle · 11 active" called parked/human-blocked
              and even done cards active, making Primis's correctly parked
@@ -11121,7 +11121,7 @@ function render() {
   // Pills FILTER the worker list. Nothing more.
   //
   // The "\u25c9 Global" pill and the group-scope band that used to sit under this
-  // bar are gone (Ethan: "get rid of this - since we can put this group scoping
+  // bar are gone (owner: "get rid of this - since we can put this group scoping
   // functionality in the group tab contents"). They made the pill row do two
   // unrelated jobs at once: filtering the list, and opening a scope editor \u2014
   // so clicking a group both narrowed the workers AND pushed a panel between
@@ -11129,7 +11129,7 @@ function render() {
   // the Groups tab already renders it (_renderGroupsTab / _scopeLoad, the same
   // derivation), so this is a removal, not a reimplementation.
   if (allTags.length || sessions.length) {
-    // RESET FIRST (Ethan, 2026-10-01: "put the reset on the left most side when
+    // RESET FIRST (owner, 2026-10-01: "put the reset on the left most side when
     // it's available ... as opposed to the right").
     tagEl.innerHTML = ((activeTag || hiddenTags.size || expanded.size) ? _resetPillHtml() : '')
       + allTags.map(t =>
@@ -11137,10 +11137,10 @@ function render() {
       + `title="${activeTag === t ? 'Showing only this group. Tap to hide it' : hiddenTags.has(t) ? 'Hidden. Tap to show it again' : 'Tap to show only this group'}" `
       + `onclick="toggleTagFilter('${escJs(t)}')">${hiddenTags.has(t) ? '\u2298 ' : ''}${esc(t)}</span>`
     ).join('')
-      // Act on everything the list is showing right now (Ethan 2026-09-24:
+      // Act on everything the list is showing right now (The owner 2026-09-24:
       // "add a button to apply an action to all visible workers ... maybe on
       // the group pills row"). The count is filled in after the cards render.
-      // RESET THE GROUP VIEW (Ethan 2026-09-24: "add a reset thing on the group
+      // RESET THE GROUP VIEW (The owner 2026-09-24: "add a reset thing on the group
       // row so i can reset the view of groups") is rendered FIRST, above. Only
       // shown when a group is selected or hidden, so the default row is unchanged.
       + '<button type="button" class="tag-filter bulk-visible-btn" id="bulk-visible-btn" '
@@ -11153,14 +11153,14 @@ function render() {
   // The group panel is its OWN band between the pills and the workers. It used
   // to be emitted inside the worker-card template behind a once-per-render
   // flag, so its position depended on which worker happened to sort first and
-  // it scrolled away with the list. Ethan: "the group thing should be
+  // it scrolled away with the list. The owner: "the group thing should be
   // horizontal above the workers below the pills."
   // The groups overview band that lived here moved to its own tab (AMUX-2568);
   // _renderGroupsTab self-guards on activeView, so this is free off-tab.
   _renderGroupsTab();
   const stripEl = document.getElementById('grp-scope-strip');
   if (stripEl && stripEl.innerHTML) { stripEl.innerHTML = ''; stripEl._want = ''; }
-  // OFFLINE SHOWS THE LAST-KNOWN FLEET (Ethan 2026-09-24: "we need to be able
+  // OFFLINE SHOWS THE LAST-KNOWN FLEET (The owner 2026-09-24: "we need to be able
   // to see all the locally stored workers and should be able to open each
   // worker even offline send commands"). This used to replace the whole list
   // with a gate ("Cached workers are hidden so old statuses ... do not look
@@ -11233,7 +11233,7 @@ function render() {
     (s.desc || '').toLowerCase().includes(q) ||
     // Active task: the task name shown on the card and its board card id, so
     // "which worker is on the billing bug" matches by what it is doing, not
-    // only by its name/description (Ethan, 2026-10-17).
+    // only by its name/description (owner, 2026-10-17).
     (s.task_name || '').toLowerCase().includes(q) ||
     _runtimeBoardPresentation(s).cardId.toLowerCase().includes(q) ||
     (s.tags || []).some(t => t.toLowerCase().includes(q)) ||
@@ -11279,7 +11279,7 @@ function render() {
 
   // Group mode: group by session status
   if (layoutMode === 'group' && !activeTag && !q) {
-    // PINNED IS A GROUP, NOT A TIE-BREAK (Ethan, 2026-09-09: "pinned workers
+    // PINNED IS A GROUP, NOT A TIE-BREAK (owner, 2026-09-09: "pinned workers
     // should be pinned to the top"). Pinning used to sort only WITHIN a status
     // bucket, so a pinned idle worker still sat below every working one — the
     // pin moved it a few rows inside a group the reader had to scroll to. The
@@ -11431,7 +11431,7 @@ function _uiZoomFactor() {
 // root UI zoom they are screen pixels while a fixed menu's left/top are CSS
 // pixels, hence /z. Worse, WebKit (the Mac app) scales them by any CSS zoom on
 // the clicked element's ancestors, and the terminal output carries one (its
-// text size): the menu opened far below and right of the click (Ethan,
+// text size): the menu opened far below and right of the click (owner,
 // 2026-10-24 screenshot). Rather than guess per engine, check that the point
 // lands on what was clicked; when it does not, open at the element itself.
 function _placeMenuAtPointer(m, e) {
@@ -11509,7 +11509,7 @@ function _activeTaskLink(worker, cardId, title) {
 }
 
 // The task-name history button was removed from the worker-details header
-// (Ethan, 2026-10-17: "remove the history button ... since we have a tasks
+// (owner, 2026-10-17: "remove the history button ... since we have a tasks
 // tab"). The GET /api/sessions/{name}/task-history endpoint and the Tasks tab
 // remain; only the redundant header control is gone.
 
@@ -11606,7 +11606,7 @@ function _taskStaleAge(s) {
 // AMUX-4879. `idle` is an INSTANTANEOUS between-turn sample, so a lane that
 // closes a card every half hour reads idle on most samples, identically to one
 // that has not moved a card in thirty hours. That ambiguity produced the same
-// wrong conclusion twice, from two different readers: Ethan reported three
+// wrong conclusion twice, from two different readers: The owner reported three
 // fan-out workers as stalled, and the lane triaging that report repeated the
 // error before board_change_log showed 43 transitions in the previous 24h.
 //
@@ -11687,7 +11687,7 @@ function _fmtResetTime(epoch) {
 const _STALL_MINS = 15;
 // "working" with nothing behind it is indistinguishable from wedged.
 //
-// Ethan, 01:54: "this worker says working but is not doing anything." It WAS
+// The owner, 01:54: "this worker says working but is not doing anything." It WAS
 // working — the pane read `· Shenaniganing… (2m 6s · ↓ 5.4k tokens)` at that
 // moment. The problem is that the card could not say so: the badge derives from
 // s.status alone, and every other field that might corroborate it is empty
@@ -12035,7 +12035,7 @@ document.addEventListener('click', e => {
 
 // Derived from the actual nav buttons (.tab-bar > button#tab-<id>) so EVERY tab,
 // including any added later (Connectors, and whatever comes next), is
-// hideable/draggable/reorderable WITHOUT being hand-registered here (Ethan
+// hideable/draggable/reorderable WITHOUT being hand-registered here (The owner
 // 2026-08-18: a new tab must be customizable "just like all other tabs"). A
 // hardcoded universe silently excluded any tab missing from it — Connectors, and
 // Groups before it, shipped un-customizable for exactly this reason. The
@@ -12047,7 +12047,7 @@ document.addEventListener('click', e => {
 const RETIRED_TABS = new Set(['orchestrations']);
 document.querySelectorAll('.tab-bar button[id^="tab-"]').forEach(b => { if (RETIRED_TABS.has(b.id.slice(4))) b.remove(); });
 const ALL_TABS = (function _discoverNavTabs() {
-  // Board is HIDEABLE again (Ethan, 2026-09-26: "board should be hidable"),
+  // Board is HIDEABLE again (owner, 2026-09-26: "board should be hidable"),
   // but only by an explicit uncheck. It was made required on 2026-09-24
   // because a stale saved hidden list removed it without anyone asking; that
   // protection now lives in _honourBoardHide instead of in REQUIRED.
@@ -12080,7 +12080,7 @@ let hiddenTabs = (function() {
   } catch(e) {}
   // Default visible tabs: sessions, files, scheduler, board, workspace, notes, skills, browser, logs
   // Logs was hidden by default and kept disappearing on localStorage eviction
-  // (Ethan 2026-09-14: "logs are still off in the screen"). Main tab visibility
+  // (The owner 2026-09-14: "logs are still off in the screen"). Main tab visibility
   // falls back to this set when localStorage is empty and server-side prefs
   // haven't loaded yet, so anything here is invisible until the user opts in.
   return new Set(['metrics','torrents','terminal']);
@@ -12191,7 +12191,7 @@ function toggleTabCustomizer() {
   }
 }
 
-// AN X CLOSES EITHER TAB LIST (Ethan, 2026-12-12). On a phone the list is a
+// AN X CLOSES EITHER TAB LIST (owner, 2026-12-12). On a phone the list is a
 // bottom sheet that covers the page, and the only way out was the ⊞ that opened
 // it or a tap outside, neither obvious. The X sits beside the filter, which is
 // sticky, so it stays in reach however far the list scrolls.
@@ -12319,7 +12319,7 @@ function _runAfterSortableDrag() {
 }
 ['pointerup', 'mouseup', 'touchend', 'pointercancel'].forEach(t => document.addEventListener(t, () => setTimeout(_runAfterSortableDrag, 0), true));
 
-// ONE DRAG FOR BOTH TAB MENUS, driven by the pointer (Ethan, 2026-10-25, the
+// ONE DRAG FOR BOTH TAB MENUS, driven by the pointer (owner, 2026-10-25, the
 // Mac app's worker-view menu: "drag & tab not working or draggable"). Sortable's
 // default is the browser's native drag and drop, and in the Mac app that is an
 // AppKit drag session in the same window whose tab and pane drags the app
@@ -12337,7 +12337,7 @@ function _tabMenuSortableCreate(menu, which, draggable, onReorder) {
     if (!menu._tabDragNoSortable) { menu._tabDragNoSortable = true; beacon('sortable_missing'); }
     return null;
   }
-  // THE WHOLE ROW IS THE GRIP (Ethan, 2026-10-27: "make it easier to drag the
+  // THE WHOLE ROW IS THE GRIP (owner, 2026-10-27: "make it easier to drag the
   // tab order"). Only the small ⠇ handle used to start a drag. Now a row drags
   // from anywhere on it: at once with a mouse, after a short press on touch so
   // the list still scrolls under a finger. The checkbox stays a checkbox
@@ -12413,7 +12413,7 @@ function _filterPeekTabCustomizer(q) {
 // ~761px strip) and hides its scrollbar for looks (scrollbar-width:none). On a
 // desktop that left it un-scrollable: a vertical mouse-wheel does not move a
 // horizontal overflow, and there is no visible bar to drag — "couldn't get it
-// working" (Ethan, AMUX-2995). Touch already pans via touch-action:pan-x; this
+// working" (owner, AMUX-2995). Touch already pans via touch-action:pan-x; this
 // maps the dominant wheel axis onto scrollLeft so the wheel works too.
 function _peekTabsWheel(e) {
   const strip = e.currentTarget;
@@ -12426,7 +12426,7 @@ function _peekTabsWheel(e) {
 
 // Derived from the actual peek-tab buttons (.peek-tabs > button.peek-tab#peek-tab-<id>)
 // so every WORKER-VIEW tab, including any added later, is hideable/draggable
-// without being hand-registered — the same rule as the global bar (Ethan
+// without being hand-registered — the same rule as the global bar (The owner
 // 2026-08-18). `terminal` is deliberately excluded: it is pinned first by
 // _applyPeekTabVisibility and is not reorderable. The customize button carries a
 // different class (tab-customize-btn, not peek-tab), so it is not picked up. DOM
@@ -12560,7 +12560,7 @@ function _applyPeekTabVisibility() {
     const el = document.getElementById('peek-tab-' + t.id);
     if (el) {
       // Board shows for isolated workers too unless the owner hides it: it only
-      // views the worker's cards, it adds nothing to the raw CLI (Ethan, 2026-09-24).
+      // views the worker's cards, it adds nothing to the raw CLI (owner, 2026-09-24).
       const alwaysShown = PEEK_REQUIRED_TABS.has(t.id);
       // A type with no worktree has no Worktree tab to show.
       // A chat worker's first tab is already its chat, so the companion Chat tab
@@ -12572,14 +12572,14 @@ function _applyPeekTabVisibility() {
         || (t.id === 'cli' && _primaryRenderer !== 'chat')
         || (t.id === 'intent' && !(peekSession && _peekIntentList().length));
       // Schedules are shown for isolated workers too: a schedule is owner
-      // configuration and delivers into them (Ethan, 2026-09-26).
+      // configuration and delivers into them (owner, 2026-09-26).
       el.style.display = !alwaysShown && (peekHiddenTabs.has(t.id) || typeHides) ? 'none' : '';
     }
   });
   _peekIntentTabPaint();
 }
 _loadPeekTabPrefs();
-// Tab-customizer geometry beacon (AF-45). Ethan reported three times that the
+// Tab-customizer geometry beacon (AF-45). The owner reported three times that the
 // tab list does not appear when he taps the box; it renders correctly on
 // desktop Chromium, mobile Chromium at 375px, and WebKit/iPhone-15 under
 // Playwright, with geometry assertions. So the discriminator is not in any
@@ -12638,7 +12638,7 @@ function _peekCustOutside(e) {
   const btn = document.getElementById('peek-tab-customize');
   if (menu && !menu.contains(e.target) && !btn?.contains(e.target)) { _peekTabCustomizerOpen = false; menu.style.display = 'none'; btn?.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', _peekCustOutside, true); }
 }
-// WHERE IT WAS CLICKED (Ethan, 2026-10-24, Mac app: the menu hung ~200px left
+// WHERE IT WAS CLICKED (owner, 2026-10-24, Mac app: the menu hung ~200px left
 // of the ⊞). The ⊞ is position:sticky with margin-left:auto inside the scrolling
 // strip, and the Mac app's WebKit reported its box far from where it paints it
 // (a tabcust-geo beacon at winW 1280 implied a right edge of 879). Chromium and
@@ -12670,7 +12670,7 @@ function togglePeekTabCustomizer(ev) {
     // DISPLAY FIRST, THEN MEASURE, THEN PLACE. The old order positioned the menu
     // while it was still display:none, so it could not measure itself and clamped
     // against a HARDCODED 230px assumed width. The menu is not 230px — it measured
-    // 359px on Ethan's phone (tabcust-geo beacon) and wider on a tablet — so the
+    // 359px on the owner's phone (tabcust-geo beacon) and wider on a tablet — so the
     // right-edge clamp under-reserved by ~130px+ and the menu ran off screen.
     // A guessed width is the bug; offsetWidth is the fix.
     menu.style.visibility = 'hidden';
@@ -12691,7 +12691,7 @@ function togglePeekTabCustomizer(ev) {
   }
 }
 
-// PLACEMENT IS NOT A ONE-SHOT (Ethan, 2026-09-09: "this is way off" — the menu
+// PLACEMENT IS NOT A ONE-SHOT (owner, 2026-09-09: "this is way off" — the menu
 // hung ~145px below its button, over the terminal). Measured: placement is
 // correct at open, and ~3s later the peek header finishes loading its task
 // line and filters, which pushes the tab strip DOWN. The menu is
@@ -12728,7 +12728,7 @@ function _placePeekTabCustomizer() {
   const menu = document.getElementById('peek-tab-customizer-menu');
   const btn = document.getElementById('peek-tab-customize');
   if (!menu || !btn) return;
-  // ZOOM (Ethan, 2026-09-26: "i click this it doesnt appear"). The desktop
+  // ZOOM (owner, 2026-09-26: "i click this it doesnt appear"). The desktop
   // zoom setting puts CSS `zoom` on <html>. Rects come back in SCREEN pixels,
   // but an inline left/top on this fixed menu is multiplied by the zoom when
   // it renders. So at 120% a left of 1111 drew at 1333 in a 1280px window,
@@ -12827,7 +12827,7 @@ function toggleTabVisibility(id, show) {
 
 // ── Layout presets (save/load/share tab configuration) ──
 // Two lists share this code and the server table: `global` is the homepage tab
-// bar, `peek` the worker view's tabs (Ethan, 2026-10-24). Presets live server
+// bar, `peek` the worker view's tabs (owner, 2026-10-24). Presets live server
 // side (/api/layout-presets?scope=), so every device sees the same ones.
 function _layoutPresetSectionHtml(scope) {
   return '<div class="tab-preset-section" onclick="event.stopPropagation()" style="border-top:1px solid var(--border);margin-top:var(--space-1-5);padding:var(--space-1-5) var(--space-3-5) var(--space-1);">'
@@ -12944,7 +12944,7 @@ let _peekEmbedOpened = false;
   };
   if (document.body) apply(); else document.addEventListener('DOMContentLoaded', apply);
 })();
-// SPLIT NEVER NESTS (Ethan, 2026-10-12: Split > Chat showed a whole second
+// SPLIT NEVER NESTS (owner, 2026-10-12: Split > Chat showed a whole second
 // worker view, with its own tab bar and its own split, recursively). The split
 // side panel is one panel: its side pane, divider and Split button are removed
 // from the DOM, so there is no split to restore or toggle, and its tab strip
@@ -12998,7 +12998,7 @@ function _embedFitZoom() {
   if (!body || !body.offsetParent) return;
   // The peek side panel (?peekTab=messages|chat) shows a panel, not a scaled
   // terminal tile: the chat renders into this same body and came out at
-  // tile zoom, unreadably small (Ethan, 2026-10-09, side-panel check).
+  // tile zoom, unreadably small (owner, 2026-10-09, side-panel check).
   // A split-pane TERMINAL is still a terminal: it keeps the fit zoom below.
   const embedTab = new URLSearchParams(location.search).get('peekTab');
   if (embedTab && embedTab !== 'terminal') { body.style.zoom = '1'; return; }
@@ -13427,7 +13427,7 @@ function updateRateLimitPill() {
     pill.classList.remove('show');
     return;
   }
-  // COMPACT CHIP (Ethan, 2026-08-16). The old verbose "N workers hit a model
+  // COMPACT CHIP (owner, 2026-08-16). The old verbose "N workers hit a model
   // limit, switch model" text stretched this chip into a fleet-wide red
   // banner. Now it is just a count: "N limited" (plus the shared reset time when
   // one is known), and tapping it jumps to the first limited worker. The full
@@ -13466,7 +13466,7 @@ async function refreshHostPressure() {
   pill.setAttribute('aria-label', 'Host ' + level + ': ' + (p.reasons || []).join(', '));
   pill.classList.add('show');
 }
-// What to do about it (Ethan, 2026-10-17, MSG-90406: "this should give me a
+// What to do about it (owner, 2026-10-17, MSG-90406: "this should give me a
 // suggested action to run to fix it"). Built from the same sample the dialog
 // shows: the biggest consumers first, each with the one step that addresses
 // it. Workers get a Pause button; anything outside amux gets a command to
@@ -13582,7 +13582,7 @@ function updateTelemetryPill() {
 // A header chip's detail, as the standard dialog (docs/ui-style-guide.md:
 // .modal-overlay > .modal > header / body / footer). A toast was the wrong
 // shape: on a phone it covered the list, vanished, and could not be acted on
-// (Ethan, 2026-09-26: "pressing 1 should open a modal").
+// (owner, 2026-09-26: "pressing 1 should open a modal").
 // opts.returnFocus: the element that opened the dialog; focus goes back to it
 // on every close path (button, Esc, backdrop) so a keyboard reader keeps place.
 function _chipDetailModal(id, title, subtitle, bodyHtml, opts) {
@@ -13713,7 +13713,7 @@ function closeAddMenu() {
   addMenuOpen = false;
 }
 
-// ── Describe what you want (Ethan, 2026-10-18) ──
+// ── Describe what you want (owner, 2026-10-18) ──
 // One box: describe the outcome, and attach a recording or files if the
 // outcome lives in them. Everything else is a default under a closed
 // "Defaults and constraints" section. Saved setups are presets (prefs key
@@ -13724,7 +13724,7 @@ function closeAddMenu() {
 // The server (POST /api/outcome/plan) names the worker and picks the
 // directory and groups the fleet already uses for this work, reading the
 // text and the attachments (a recording is transcribed and the transcript
-// saved beside it). It starts as a plain first prompt, not a /goal (Ethan,
+// saved beside it). It starts as a plain first prompt, not a /goal (owner,
 // 2026-10-29: "it shouldn't create a goal"; `need-worker-behave-crm` in
 // /home/amux was the computed name and the remembered directory).
 const _OUTCOME_DEFAULT_CONSTRAINTS = 'Do not spend money or contact anyone outside the company. '
@@ -15554,7 +15554,7 @@ function editField(session, field, current, provider) {
     sel.style.display = 'block';
     sel.value = current || '';
   } else if (field === 'tags') {
-    // GROUPS ARE A MULTISELECT (Ethan, 2026-10-20: "i can remove groups and
+    // GROUPS ARE A MULTISELECT (owner, 2026-10-20: "i can remove groups and
     // it'll update. also make groups multiselect not just comma separated").
     // Each group is a chip with a remove button; typing filters the existing
     // groups and Enter adds one, existing or new. It replaces the comma field
@@ -15864,7 +15864,7 @@ function _spansLabel(s) {
   return ': ' + esc(scope) + ' (' + esc(source) + ')';
 }
 
-// AUTO-DRAIN BACKLOG (AMUX-4055). Ethan: "the configuration needs to be a
+// AUTO-DRAIN BACKLOG (AMUX-4055). The owner: "the configuration needs to be a
 // button/toggle too". Same worker-level key Configurations writes, so the toggle
 // and the env box are two views of one setting.
 //
@@ -16319,7 +16319,7 @@ function _hasSendTimeStamp(text) {
 /// Prefix `text` with the send time, ONCE.
 ///
 /// Idempotent on purpose. Re-sending a message that already carries a stamp is
-/// ordinary: Ethan re-asks by pasting the text back out of the transcript, and
+/// ordinary: The owner re-asks by pasting the text back out of the transcript, and
 /// the offline queue replays a payload that was already built. Both used to
 /// produce a nested stamp, measured live on MSG-35221, whose stored text is
 ///
@@ -16369,7 +16369,7 @@ async function doSend(name, text, identity = {}) {
     // the replay then met the server's dedup gate, which answers 503 "pending"
     // for two minutes and 409 "uncertain" after that, and the 409 marked the
     // op BLOCKED. That is the whole chain behind "1 message waiting — view
-    // details" sitting over a message the worker had already received (Ethan,
+    // details" sitting over a message the worker had already received (owner,
     // 2026-09-11 22:46, mixpeek-orchestrator and amux-research). 90s is a
     // ceiling for a server that is genuinely hung, not a budget for a slow
     // one; an abort still queues below, exactly like a network error.
@@ -16414,7 +16414,7 @@ async function doSend(name, text, identity = {}) {
 }
 
 // Keys that stop work (Ctrl-C, Escape, Ctrl-X) say where they came from. A
-// Ctrl-C from Ethan's Mac app stopped mxp-gs12's 10 background agents
+// Ctrl-C from the owner's Mac app stopped mxp-gs12's 10 background agents
 // (2026-10-13 16:10:44Z) and the server's keys line could not say whether a
 // chip or a shortcut sent it.
 const _STOP_KEYS = new Set(['C-c', 'Escape', 'C-x']);
@@ -16456,14 +16456,14 @@ function autoGrow(el) {
   el.style.height = 'auto';
   el.style.height = Math.min(el.scrollHeight, parseFloat(getComputedStyle(el).maxHeight) || 999) + 'px';
 }
-// A COMPOSER YOU CAN SIZE BY HAND (Ethan, 2026-10-20: "i want to be able to
+// A COMPOSER YOU CAN SIZE BY HAND (owner, 2026-10-20: "i want to be able to
 // drag this input box by a corner and manually make it bigger"). The box sits
 // on the bottom edge, so the native bottom-right resize handle could only push
 // it off screen; the grip is on its top-left corner and dragging it up raises
 // the box's height. Since 2026-11-06 that height holds in both directions
 // ("i should be able to drag this down even if the text is full"): longer text
 // scrolls inside it instead of holding the box open. Up to 70% of the screen.
-// The hand-set height lasts for the draft (Ethan, 2026-11-07: "the input box
+// The hand-set height lasts for the draft (owner, 2026-11-07: "the input box
 // should expand vertically as i type but i can also collapse it if i drag").
 // Kept per device, it held every later draft at one size and the box stopped
 // growing. Emptying the box (a send, or deleting the text) or a double-click
@@ -16571,7 +16571,7 @@ function _draftSave(session, text) {
 }
 
 // ── Where each person is (server: api/whereabouts.rs) ──
-// Ethan, 2026-10-29: "click a users avatar and know what screen(s)/window(s)
+// The owner, 2026-10-29: "click a users avatar and know what screen(s)/window(s)
 // are active for them ... anytime i can view avatars/users". Each tab reports
 // the screen it shows when it moves and every 30s; clicking any avatar
 // (_cvAvatar marks them data-who) opens one modal listing that person's open
@@ -16908,7 +16908,7 @@ async function sendFromInput(name) {
     // _cancelUpload deletes the IndexedDB upload row; a plain array filter left
     // it behind, so _attachmentRestore re-hydrated every sent file on the next
     // reload/reconnect and the card chips piled up with green ticks despite
-    // having been delivered (Ethan, 2026-09-12: "these files keep accumulating
+    // having been delivered (owner, 2026-09-12: "these files keep accumulating
     // here despite im pretty sure they're being sent"). This is the same clear
     // sendPeekCmd already does; the card path had drifted from it.
     const sent = new Set();
@@ -16939,7 +16939,7 @@ let _transcriptTimer = null;
 
 // ── Uniform provider transcript (AMUX-3201) ──────────────────────────────
 // Codex/Ollama run a native TUI whose raw mirror looks nothing like Claude
-// (Ethan's screenshot: "Updated Plan", "qwen3.8:27b low"). The server projects
+// (The owner's screenshot: "Updated Plan", "qwen3.8:27b low"). The server projects
 // each worker's on-disk rollout into a provider-agnostic TranscriptEvent stream
 // (opencode/events.rs), and this draws it the way Claude's transcript reads:
 // user turns, assistant prose, reasoning, tool calls with output, and the
@@ -17037,7 +17037,7 @@ async function loadPeekTranscript(showLoading) {
 }
 
 // ── Configurations tab: editable values plus the layer that supplies each ──
-// Ethan: "a very easy way in the user experience to understand each of these
+// The owner: "a very easy way in the user experience to understand each of these
 // scoped characteristics." The provenance existed across five API surfaces and
 // nobody opens five surfaces to answer one question.
 //
@@ -17054,12 +17054,12 @@ async function loadPeekTranscript(showLoading) {
 // ── Groups tab (AMUX-2568, successor to the AMUX-2537 overview band) ────────
 // Every group at once, with the summary that already existed per-group and the
 // three entry points you otherwise reach only THROUGH a worker card. Promoted
-// from a collapsible band above the workers list to a top-level tab (Ethan:
+// from a collapsible band above the workers list to a top-level tab (owner:
 // "instead of the group row below the group pills lets make a groups tab") —
 // the band cost every workers-view visit vertical space to answer a question
 // you only sometimes ask, which is the definition of a separate view.
 //
-// The row IS the expand control — no separate Expand button (Ethan's 10:39
+// The row IS the expand control — no separate Expand button (The owner's 10:39
 // screenshot: "the expand thing can be collapsed into the thing above it per
 // row per group"). Built from the existing primitives rather than a new
 // surface — _grpMembers/_grpSummary/_grpSchedFetch are the same functions the
@@ -17166,10 +17166,10 @@ function _scopeRowToggle(key) {
 }
 
 // The view switcher for group/global scope. Every view is the SAME UX over a
-// different data source (Ethan: "same UX obviously it's calling upon different
+// different data source (owner: "same UX obviously it's calling upon different
 // data") \u2014 so they share one entry point, one header and one error path, and a
 // new scope-level view is a case here rather than another toggle.
-// Navigate to the REAL page for this group, filter visible (AMUX-2437, Ethan:
+// Navigate to the REAL page for this group, filter visible (AMUX-2437, the owner:
 // "when I click messages board cost it should go to those pages actually with
 // the filter for those groups visible"). The panel's inline Board/Cost/Messages
 // views were a second implementation of three pages that already exist —
@@ -17214,7 +17214,7 @@ function _grpGoto(g, where) {
 // the group views now, scoped by their own filter controls.
 
 // ── Configuration editor (AMUX-2436) ──────────────────────────────────────
-// Ethan: "when I click memory, environment, board gates in the expandable group
+// The owner: "when I click memory, environment, board gates in the expandable group
 // bar I should be able to see/override/edit group level overrides ... same ux as
 // the actual memory environment and board gates pages."
 //
@@ -17470,7 +17470,7 @@ function _boardSwitchStates(s, pending) {
 }
 const _WORKER_BOARD_CONFIGS = _BOARD_SWITCHES;
 
-// ONE BOARD SWITCH (Ethan, 2026-10-17: "update the board settings on worker
+// ONE BOARD SWITCH (owner, 2026-10-17: "update the board settings on worker
 // page to just have a single toggle enable/disable board. that should do all
 // the board stuff"; 2026-10-24: "we should have had one toggle for
 // enable/disable board where disable by default"). The worker pages show this
@@ -17857,7 +17857,7 @@ async function _scopeLoad(scope, targetId) {
     };
     const chips = (arr) => arr.map(g => '<span class="msg-tag" style="background:color-mix(in srgb, var(--accent) 14%, transparent);color:var(--accent);">' + esc(g) + '</span>').join(' ');
     let detail = '';
-    // Identity and tiles sit side by side on anything with room (Ethan: "the
+    // Identity and tiles sit side by side on anything with room (owner: "the
     // group thing should be horizontal above the workers below the pills"), and
     // stack on a phone. The wrapper classes carry that; the tile row itself was
     // already horizontal.
@@ -17870,7 +17870,7 @@ async function _scopeLoad(scope, targetId) {
               + '<span class="grp-members">: ' + (members.length ? chips(members.slice(0, 8)) : '<i>none</i>') + '</span>' : '')
           + '</div>'
           + '<div class="grp-scope-tiles"><div class="scope-tiles">';
-    // Group/global panel shows ONLY memory, board gates and env (Ethan,
+    // Group/global panel shows ONLY memory, board gates and env (owner,
     // 2026-08-06: "remove rules(binding) from group configs. it should just be
     // memory, board gates and env variables for now"). A DISPLAY trim, not a
     // capability removal: _SCOPE_CAPS, GET/PUT /api/scope and the worker peek
@@ -17907,7 +17907,7 @@ async function _scopeLoad(scope, targetId) {
       }
       c._win = win;   // the detail panel must agree with the tile
       c._src = src;
-      // HORIZONTAL tiles, mobile-first (Ethan: "this should be horizontal below
+      // HORIZONTAL tiles, mobile-first (owner: "this should be horizontal below
       // the group pills and mobile optimized, each one should give me the
       // ability to click into it"). A vertical stack of five full-width cards
       // ate the whole phone screen to show five facts; a scrollable row shows
@@ -18019,7 +18019,7 @@ function _scopeVaultManage(lvl, name) {
 }
 
 // ── Browser profile access editor (AMUX-5307) ────────────────────────────
-// Ethan: "we should have scopes for accessing certain profiles per
+// The owner: "we should have scopes for accessing certain profiles per
 // group/worker/global but by default all workers should be able to discover
 // all profiles." Discovery is untouched; this edits the two scoped keys that
 // decide USE. Reads GET /api/browser/profile-access (raw lists at this level +
@@ -18137,7 +18137,7 @@ async function _scopeBpSave(id) {
 }
 
 // ── Simple tab config (font / size / standing prompt) ──────────────────────
-// Global default + per-worker override (Ethan): resolution merges DEFAULTS, then
+// Global default + per-worker override (owner): resolution merges DEFAULTS, then
 // the global blob, then this worker's overrides. The scope toggle decides which
 // blob a change writes to. All client-side (localStorage) — font/size are pure
 // display; the standing prompt rides to the server as ?prompt= so the summary is
@@ -18167,7 +18167,7 @@ function _simpleCfgRender() {
   const scope = _simpleCfgScope();
   el.innerHTML =
     '<div style="font-size:var(--fs-xs);font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:var(--space-2);">Translate</div>'
-    // The prompt leads (Ethan 2026-08-20: the tab IS the prompt — plain
+    // The prompt leads (The owner 2026-08-20: the tab IS the prompt — plain
     // English is just the default translation).
     + '<label style="display:block;font-size:var(--fs-base);margin-bottom:var(--space-2);">Translation prompt'
     +   '<textarea rows="3" placeholder="Leave blank for the default plain-English prompt" onchange="_simpleCfgSet(\'prompt\',this.value)" style="width:100%;margin-top:var(--space-0-5);font-size:var(--fs-sm);">' + esc(cfg.prompt || '') + '</textarea></label>'
@@ -18209,7 +18209,7 @@ function _simpleCfgOutside(e) {
 
 // Read the current Simple summary aloud in the SHARED fixed-bottom audio player
 // (`_abPlay` — the same bar that plays audio files from the file viewer:
-// play/pause, scrubber, close), via /api/tts. Ethan wanted the identical player.
+// play/pause, scrubber, close), via /api/tts. The owner wanted the identical player.
 // Peek "Simple" tab (AMUX-3056): a LIST of plain-English narratives, each
 // synthesizing the work from the worker's last human-sent message through to
 // now (the request + everything the assistant did in response), stamped with
@@ -18302,13 +18302,13 @@ async function _simpleRender(gen) {
   }
 }
 
-// CHAT TAB (AMUX-5350, Ethan 2026-09-29): off by default per worker. When on,
+// CHAT TAB (AMUX-5350, the owner 2026-09-29): off by default per worker. When on,
 // this worker's own chat renders here with the existing chat UI and the peek
 // composer talks to it. Each of its turns gets a fresh [context] block about
 // this worker from the server (chat_worker::companion_prompt), and it directs
 // the worker with `amux send`.
 //
-// IT IS PART OF THE WORKER, NOT A WORKER (Ethan, 2026-09-30: "looks like u
+// IT IS PART OF THE WORKER, NOT A WORKER (owner, 2026-09-30: "looks like u
 // make a dedicated worker for the chat - this isn't correct"). It used to be a
 // companion worker, `<worker>-chat`, listed in the fleet with its own board,
 // schedules and steering. The chat is now addressed as `<worker>@chat`, a key
@@ -18386,7 +18386,7 @@ function _peekChatPanelRender() {
     + '<p style="color:var(--dim);font-size:var(--fs-lg);line-height:1.5;margin:0 0 var(--space-3-5);">Turn it on to talk about this worker\u2019s work in plain language. The chat knows its current card, what waits on you, its board, git state and last reply, can look deeper with the amux CLI, and can direct the worker for you. Its history is saved like a coding transcript.</p>'
     + '<button class="btn primary" onclick="_peekChatSet(true)">Turn on chat</button></div>';
 }
-// The on/off control lives in the worker's ⋯ menu (Ethan via amux-chat,
+// The on/off control lives in the worker's ⋯ menu (The owner via amux-chat,
 // 2026-09-29: move the inline "Chat about <worker> · Turn off" row there).
 function _peekChatMenuItem(s) {
   if (!s || s.companion_of || _workerRenderer(s.name) === 'chat') return '';
@@ -18588,7 +18588,7 @@ function setPeekTab(tab) {
 // A worker tab's answer belongs to the worker it asked about. Switching
 // workers while a request was out painted worker A's memory, instructions,
 // git state or logs into worker B's tab, and Save or Push then acted on B with
-// A's content (2026-10-24, Ethan: "theres race conditions all over the app").
+// A's content (2026-10-24, the owner: "theres race conditions all over the app").
 // Each loader captures the worker and drops a late answer here, which counts
 // the drop and reports it, so a loader that misses the check shows in the logs.
 const _peekStaleDrops = {};
@@ -18701,7 +18701,7 @@ function _steeringRender() {
   const list = document.getElementById('peek-steering-list');
   // SYSTEM pushes (board-drive, schedules — server-classified by the guard
   // every system enqueuer stamps) are a separate surface from the human
-  // queue (Ethan: "board pushes should be system level not queues"). They
+  // queue (owner: "board pushes should be system level not queues"). They
   // do not count as "queued" — that number is what YOU have pending — and
   // Clear all leaves them alone.
   const human = queue.filter(m => !m.system);
@@ -18729,7 +18729,7 @@ function _steeringRender() {
     const cancelBtn = m.local
       ? `<button class="btn steer-pending-remove" ${dis} onclick="_outboxRemoveMessage('${escJs(m.id)}')" title="Remove from this device" aria-label="Remove from this device">${_icon('x')}</button>`
       : `<button class="btn" ${dis} onclick="_steeringCancel('${m.id}')">${_icon('x')}</button>`;
-    // Edit before it goes out (Ethan, 2026-10-25). System pushes are amux's own
+    // Edit before it goes out (owner, 2026-10-25). System pushes are amux's own
     // prompts; a server row still settling has nothing to edit yet.
     const editBtn = (!m.system && (m.local || !m.pending)) ? `<button class="btn steer-edit" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" onclick="_steeringEdit('${escJs(m.id)}')" title="Edit message" aria-label="Edit message">${_icon('pencil')}</button>` : '';
     const delayBtn = (!m.system && !m.pending && !hasDelay) ? `<button class="btn" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" onclick="_steeringDelayPrompt('${m.id}')" title="Delay delivery" aria-label="Delay delivery">${_icon('timer')}</button>` : '';
@@ -19665,7 +19665,7 @@ function renderPeekIssues() {
   const list = document.getElementById('peek-issues-list');
   if (list) _renderBoardActivity(list, _peekIssuesAllSessions ? '' : peekSession);
 }
-// All board configuration toggles live in the Board tab (Ethan, 2026-09-24:
+// All board configuration toggles live in the Board tab (owner, 2026-09-24:
 // "auto drain backlog should be a toggle on the board page and all board
 // configurations should be toggles on the worker details board tab contents").
 // Renders both the message-routing policy (decompose, force adherence) and the
@@ -19674,7 +19674,7 @@ const _PEEK_BOARD_ALL_CONFIGS = _BOARD_SWITCHES;
 // A toggle being saved keeps the value the owner just set. Every board refresh
 // re-ran this render from `sessions`, which still held the OLD value until the
 // save and the session refetch came back, so an unchecked box flipped back
-// (Ethan, 2026-10-04: "when I uncheck these they revert back").
+// (owner, 2026-10-04: "when I uncheck these they revert back").
 const _pbcPending = {};
 function _peekBoardPolicySync() {
   const el = document.getElementById('peek-board-config');
@@ -19727,7 +19727,7 @@ function _renderPeekIssuesBody() {
   // Don't rebuild mid-drag — a board SSE refresh would destroy the active Sortable.
   if (document.body.classList.contains('board-dragging')) return;
   if (_deferForSortableDrag(_renderPeekIssuesBody, 'peek-board')) return;
-  // NOT LOADED IS NOT EMPTY (Ethan, 2026-08-06 — screenshot of the amux worker's
+  // NOT LOADED IS NOT EMPTY (owner, 2026-08-06 — screenshot of the amux worker's
   // Board tab reading "No issues for this worker yet." while that worker owned 29
   // cards). This panel renders from the global boardItems and never fetched: open
   // a worker peek straight to Board before fetchBoard() has resolved, or after an
@@ -19741,7 +19741,7 @@ function _renderPeekIssuesBody() {
   if (!(boardItems || []).length && !_peekIssuesFetching) {
     _peekIssuesFetching = true;
     // The failure must reach the panel. A swallowed catch left "Loading the
-    // board…" up FOREVER when the fetch hung or died (Ethan hit it three ways
+    // board…" up FOREVER when the fetch hung or died (The owner hit it three ways
     // on 2026-08-08: the AMUX-2562 server hang, airplane mode, and a fresh
     // peek pre-data). The finally re-render paints either the data or the
     // honest failure line; renderBoard's tail hook retries on the next arrival.
@@ -19760,7 +19760,7 @@ function _renderPeekIssuesBody() {
   if (!allScope) _ensureArchived({session: peekSession});
   const scoped = _bqHideDiscarded(_bqHideArchived(
     // Per-session panel shows the FULL record — every column, archived
-    // included (Ethan: "all columns visible when I click each session").
+    // included (owner: "all columns visible when I click each session").
     // The all-sessions scope stays archived-hidden like the global board.
     (boardItems || []).filter(i => !i.deleted && (allScope ? !i.archived : i.session === peekSession)),
     _peekIssuesQuery), _peekIssuesQuery);
@@ -19778,7 +19778,7 @@ function _renderPeekIssuesBody() {
     scopeBtn.classList.toggle('primary', allScope);
   }
   // Tab badge always reflects THIS session's count, regardless of view scope.
-  // Badge = every NON-TERMINAL card (Ethan 2026-08-11: "the board tab for
+  // Badge = every NON-TERMINAL card (The owner 2026-08-11: "the board tab for
   // workers should show the count of all board items not in a terminal
   // state" — supersedes the earlier todo/doing-only instruction). Same
   // predicate as the worker card's active count (_cardBoardActive): one
@@ -19812,7 +19812,7 @@ function _renderPeekIssuesBody() {
               // claim about the WORKER; with an unloaded board the honest claim is
               // about the board, and with a FAILED load the honest claim is about
               // the connection — "Loading…" that never resolves is a lie with a
-              // spinner (Ethan, 3 screenshots on 2026-08-08).
+              // spinner (owner, 3 screenshots on 2026-08-08).
               ? (_peekIssuesFetchFailed
                   ? 'Couldn&#39;t load the board &mdash; offline or server unreachable. Retries on the next update.'
                   : 'Loading the board&hellip;')
@@ -19948,7 +19948,7 @@ function _peekRenderSchedules() {
   });
 }
 // ── Shell tab: this worker's shell schedules, live and past output ──
-// A shell schedule runs on the host, never in the worker (Ethan 2026-09-25:
+// A shell schedule runs on the host, never in the worker (The owner 2026-09-25:
 // "i need to be able to see it ... maybe there should be a shell tab assigned
 // to each worker"). The scheduler tees each run to a log; this tails it.
 let _shellTimer = null;
@@ -20528,7 +20528,7 @@ try { sessionStorage.removeItem('amux_clear_sw_n'); } catch (e) {}
 // and is already reported by _loadModelCatalog.
 _loadModelCatalog().then(() => { if (!_initialLoad) render(); }).catch(() => {});
 
-// ── No silent failures (Ethan, 2026-08-09: "make sure every action has some
+// ── No silent failures (owner, 2026-08-09: "make sure every action has some
 // kind of response in the ui — i just deleted a worker and nothing happened").
 // That delete died on a ReferenceError inside its async handler: no dialog,
 // no request, no error — the rejection vanished. Every UI action runs through
@@ -20900,7 +20900,7 @@ function _workerRenderer(name) {
   return (s && s.renderer) || _workerTypeInfo(s && s.worker_type).renderer || 'terminal';
 }
 
-// ── A chat worker's Terminal tab (Ethan, 2026-12-07: "I noticed intent based
+// ── A chat worker's Terminal tab (owner, 2026-12-07: "I noticed intent based
 // workers have no terminal tab, fix that.") ──
 // The mirror image of a coding worker's Chat tab. Opening it asks the server
 // to start the worker's CLI in a tmux pane on its OWN conversation
@@ -20978,7 +20978,7 @@ const _chat = { name: null, es: null, messages: [], streaming: null, loadedAt: 0
   cursor: '', stick: true, unseen: false, raf: 0, onScroll: null, live: null, offlineNote: '',
   holdUntil: 0, holdCap: 0, held: 0, onRelease: null, downSince: 0, retryTimer: 0, graceTimer: 0, attempts: 0 };
 
-// OFFLINE PARITY WITH CODING WORKERS (Ethan 2026-09-26: "make sure amux chat
+// OFFLINE PARITY WITH CODING WORKERS (The owner 2026-09-26: "make sure amux chat
 // has all the same offline capabilities as coding too"). A coding worker's
 // scrollback is saved to IndexedDB (`peek_<name>`), prefetched for offline,
 // counted against the offline cap and painted instantly on open. A chat
@@ -21141,7 +21141,7 @@ function _chatConnect(name) {
   };
 }
 
-// INTERMITTENT CONNECTIVITY (Ethan, 2026-11-27: "We need better handling of
+// INTERMITTENT CONNECTIVITY (owner, 2026-11-27: "We need better handling of
 // intermittent data connectivity", over a Chat tab stuck on "Stream
 // disconnected. Reconnect"). A dropped stream retried once: that retry
 // reloaded the history, and when the network was still down the failed reload
@@ -21343,7 +21343,7 @@ function _chatReconnect() {
   _chatLoad(name);
 }
 
-// FILE PATHS IN CHAT OPEN LIKE PEEK (Ethan, 2026-10-07: "these should be able
+// FILE PATHS IN CHAT OPEN LIKE PEEK (owner, 2026-10-07: "these should be able
 // to click and link and open files like peek view but in chat"). Same
 // linkifier, click handler and cwd (the chat runs in its worker's peek
 // overlay), so a path behaves the same in both tabs.
@@ -21360,7 +21360,7 @@ function _chatMarkdown(text) {
   return _chatLinkify(renderMarkdown(text, base));
 }
 
-// COPY LIKE OPENAI'S CHAT (Ethan, 2026-10-08): a finished reply copies its raw
+// COPY LIKE OPENAI'S CHAT (owner, 2026-10-08): a finished reply copies its raw
 // text from the meta line, and every code block in it has its own Copy.
 function _chatCodeCopy(html) {
   return html.replace(/<pre(\s[^>]*)?>/g, (m0) => '<div class="chat-code"><button type="button" class="chat-code-copy" onclick="_chatCopy(this)" title="Copy code" aria-label="Copy code">Copy</button>' + m0)
@@ -21383,7 +21383,7 @@ async function _chatCopy(btn) {
   setTimeout(() => { btn.textContent = was; }, 1500);
 }
 
-// READ ALOUD BESIDE COPY (Ethan, 2026-10-13: "in chat next to the Copy button
+// READ ALOUD BESIDE COPY (owner, 2026-10-13: "in chat next to the Copy button
 // per message add a read aloud button"). It goes through _ttsSpeak, the same
 // /api/tts path as every other read-aloud, so the clip plays in the bottom
 // player and lands in the worker's Read alouds tab. The state lives here, keyed
@@ -21608,7 +21608,7 @@ function _chatRender(errorText) {
   // A pending send the server has already recorded is the SAME message: drop
   // it BY msg_id (never by text). The outbox entry outlives the server's copy
   // while its response is in flight or awaiting a receipt, and the Chat tab
-  // showed both (Ethan, 2026-10-01: "chat creates a duplicate message").
+  // showed both (owner, 2026-10-01: "chat creates a duplicate message").
   const recordedIds = new Set(_chat.messages.filter(x => x.role === 'user' && x.msg_id).map(x => x.msg_id));
   // A queued message is on the server too: shown once, as queued.
   for (const q of _chat.queue || []) if (q && q.msg_id) recordedIds.add(q.msg_id);
@@ -22311,7 +22311,7 @@ function _savePeekState() {
   if (window._peekSplitChild) return;
   if (peekSession) {
     const state = { session: peekSession };
-    // "Back to that location" includes WHICH tab (Ethan 2026-08-20): a
+    // "Back to that location" includes WHICH tab (The owner 2026-08-20): a
     // restore that lands on the default tab is the right worker, wrong place.
     if (typeof _peekTab === 'string' && _peekTab) state.tab = _peekTab;
     const wrap = document.getElementById('peek-split-wrap');
@@ -22334,7 +22334,7 @@ function _savePeekState() {
 // inside those handlers, and replacing the hash there made the handler's
 // `location.hash !== hash` check abandon the open (#issue= links landed on the
 // board with no card, 2026-10-23).
-// The Pages tab was renamed Apps (Ethan, 2026-10-29). Its view id stays
+// The Pages tab was renamed Apps (owner, 2026-10-29). Its view id stays
 // 'pages' internally; #view=apps is the canonical address and #view=pages is
 // kept as an alias, because worker messages already carry those links.
 function _viewHashName(view) { return view === 'pages' ? 'apps' : view; }
@@ -22365,17 +22365,17 @@ function _syncUrlHash() {
   } catch (_) {}
 }
 
-// SIDE PANEL CHOICE (Ethan, 2026-10-08: "on non-mobile this button is actually
+// SIDE PANEL CHOICE (owner, 2026-10-08: "on non-mobile this button is actually
 // a split view and i get to choose which split view to do: file directory,
 // messages, chat"). Closed: the button offers the three; open: it closes.
 // Messages and Chat are a real peek of the same worker in an iframe
 // (?peekEmbed=<name>&peekTab=<tab>, the Workspace tile path), so each works
 // exactly as its tab does with no shared state with the terminal beside it.
-// Terminal too (Ethan, 2026-10-21: "add terminal as an option here, so i can
+// Terminal too (owner, 2026-10-21: "add terminal as an option here, so i can
 // have terminal in both sides"): the same embedded peek, opened on its
 // terminal tab, so a second terminal of the worker sits beside the first.
 //
-// 2-4 PANES (Ethan, 2026-10-22: "make split view the ability to have 2-4
+// 2-4 PANES (owner, 2026-10-22: "make split view the ability to have 2-4
 // panes. each pane should just be the worker details page ... each pane should
 // have a dropdown of a particular view"). The main pane is the worker page
 // itself; beside it sit 1-3 more, each the same worker page embedded on one tab
@@ -22466,7 +22466,7 @@ function _peekSplitRenderPanes() {
       if (view !== 'files' && prev.indexOf('peekEmbed=' + encodeURIComponent(peekSession) + '&') >= 0) {
         // The pane's own address follows, or its next reload (a new dashboard
         // version reloads every page) reopens the old tab while this pane's
-        // dropdown names the new one (Ethan, 2026-10-26: Chat over a terminal).
+        // dropdown names the new one (owner, 2026-10-26: Chat over a terminal).
         try { frame.contentWindow.setPeekTab(view); frame.contentWindow.history.replaceState(null, '', src); switched = true; } catch (e) {}
       }
       frame.dataset.src = src;
@@ -22556,7 +22556,7 @@ function _peekSplitClosePane(i) {
 }
 // Place a position:fixed element so its box lands at viewport (x, y) as
 // getBoundingClientRect reports it. On the Mac app the Split menu opened ~500px
-// right of its button (Ethan, 2026-10-14): the style coordinates and the rect
+// right of its button (owner, 2026-10-14): the style coordinates and the rect
 // coordinates disagreed by a scale. Set, measure where it landed, and rescale,
 // so any zoom mismatch corrects itself; a correction beacons its scale.
 function _placeFixedAt(el, x, y, label) {
@@ -22867,7 +22867,7 @@ function togglePeekSplit() {
 
 // ── Per-worker view memory ──
 // "If I have Split View in worker A then return to worker A it should resume
-// that view" (Ethan, 2026-10-12). Each worker keeps its own main tab, split
+// that view" (owner, 2026-10-12). Each worker keeps its own main tab, split
 // on/off, split pill and divider ratio, keyed by worker name, newest
 // _PEEK_VIEW_CAP kept. A worker with no entry opens on the default (Terminal,
 // no split). Embeds never read or write it.
@@ -22975,7 +22975,7 @@ function _peekViewApply(name) {
 }
 
 // --- Split pane drag resize ---
-// Pointer Events + pointer capture (Ethan, 2026-10-10: "the drag middle in
+// Pointer Events + pointer capture (owner, 2026-10-10: "the drag middle in
 // split view is buggy"). The side panel is an iframe for Chat/Messages, and a
 // document mousemove/mouseup listener goes deaf the moment the cursor crosses
 // into it: the drag stalls, and a release over the iframe never arrives, so
@@ -23289,7 +23289,7 @@ function _syncPeekOverlayToVisualViewport() {
   const kbdPossible = ae && ov.contains(ae) &&
     (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT' || ae.isContentEditable);
   if (!kbdPossible) kb = 0;
-  // A DESKTOP HAS NO ON-SCREEN KEYBOARD (Ethan, 2026-10-12: after macOS Split
+  // A DESKTOP HAS NO ON-SCREEN KEYBOARD (owner, 2026-10-12: after macOS Split
   // View, "this area gets stuck"). Leaving Split View resizes the window, and
   // for a moment innerHeight and the visual viewport disagree; with the
   // composer focused that difference was read as a keyboard and pinned as
@@ -23721,7 +23721,7 @@ function _detectTextLinks(plain) {
     // first letter off an http host, so http://localhost:3077 was never a
     // link (owner, 2026-10-17: the port proxy links in the peek were dead).
     if (!/\.[a-z]|localhost|\d+\.\d+\.\d+\.\d+/i.test(v.replace(/^https?:\/\//i, ''))) continue;
-    // A HARD WRAP IS NOT THE END OF A URL (Ethan, 2026-11-07: "this isnt working
+    // A HARD WRAP IS NOT THE END OF A URL (owner, 2026-11-07: "this isnt working
     // this link"). A worker wrapped .../#view=apps&open=<32 hex> after 18 of the
     // id's characters, the link stopped at the newline, and the Apps tab got an
     // id it could not match. A URL that runs to the end of a long line takes the
@@ -24111,7 +24111,7 @@ function _resolveOutputPath(p) {
 // naming a file so you can go LOOK at it and what is around it, and the browser
 // is reachable from a preview while the reverse costs a round trip."
 //
-// Ethan, 2026-08-24 (AMUX-3663, screenshot of these links): "make sure i can
+// The owner, 2026-08-24 (AMUX-3663, screenshot of these links): "make sure i can
 // click the links and they work / open the files."
 //
 // The half of that rationale worth keeping is "see what is around it", and the
@@ -24139,7 +24139,7 @@ async function _resolveLinkedPath(p) {
 }
 
 // Right-click a file link, in worker output or a rendered markdown link, to
-// open it here, beside the worker in the split view, or in a new window (Ethan,
+// open it here, beside the worker in the split view, or in a new window (owner,
 // 2026-10-24). A new window is window.open on the file's #path= link: the Mac
 // app opens that as another amux window, a browser as a tab. The path is
 // resolved when the menu opens, so the click still counts as a user gesture
@@ -24241,7 +24241,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && _fileCtx
 async function _openPathFromOutput(p) {
   if (window.getSelection && String(window.getSelection()) !== '') return;  // a drag-select is not a click
   let full = _resolveOutputPath(p);
-  // FEEDBACK BEFORE THE NETWORK (Ethan, 2026-09-24: "clicking a link to open a
+  // FEEDBACK BEFORE THE NETWORK (owner, 2026-09-24: "clicking a link to open a
   // file from peek is slow"). A relative path awaited /api/fs/resolve before
   // anything moved, so the tap looked dead for a round trip, longer on a phone
   // over the tailnet. Open the viewer now; openFilePreview fills it in.
@@ -24260,7 +24260,7 @@ async function _openPathFromOutput(p) {
       ov.classList.add('active');
     }
   }
-  // AMUX-3511 (Ethan's screenshots): workers print paths relative to the
+  // AMUX-3511 (The owner's screenshots): workers print paths relative to the
   // root THEY think in (vault root, repo root), not necessarily their cwd —
   // the blind join turned NYC/Events/x.md from cwd .../Vault/NYC into
   // .../NYC/NYC/Events and a dead "not a directory". The server can CHECK:
@@ -24339,21 +24339,21 @@ function _linkifyPaths(safeHtml) {
     // break out of the inline onclick below, so such a path is simply not linked
     // rather than linked unsafely.
     // An `@` directly before a path is Claude Code's file-mention marker, not
-    // part of the path (Ethan, 2026-09-24: `@/Users/ethan/.amux/uploads/x.png`
-    // opened /Users/ethan/Dev/amux/@/Users/…). Consumed as its own group and
+    // part of the path (owner, 2026-09-24: `@/Users/owner/.amux/uploads/x.png`
+    // opened /Users/owner/Dev/amux/@/Users/…). Consumed as its own group and
     // re-emitted as plain text, so the link carries the real path.
     const RE = /(^|[\s(\[>"'`,;=])(@?)((?:~\/|\.?\/)?(?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z0-9]{1,8}|(?:~\/|\/)(?:[\w.@-]+\/)+[\w.@-]*)(:\d+)?(?![^<]*>)/gm;
     return String(safeHtml).replace(RE, (m, pre, at, path, line, offset, whole) => {
       // Already a link: ansiToHtml now links paths on the plain text (so a path
       // split by syntax colours still links). Do not wrap it a second time.
       if (/<(?:a\s|span class="(?:file|md)-link")[^>]*>[^<]*$/.test(String(whole).slice(0, offset + pre.length))) return m;
-      // A HARD WRAP IS NOT A PATH BOUNDARY (Ethan, 2026-09-09: "these links
+      // A HARD WRAP IS NOT A PATH BOUNDARY (owner, 2026-09-09: "these links
       // dont work"). tmux breaks a long line at the pane width mid-token, so
       // `/private/tmp/claude-501/…/_lt.txt` arrives as `/private/tmp/c` +
       // newline + `laude-501/…/_lt.txt`. The head has no extension and is not
       // linked. The TAIL matches the relative-path shape perfectly, so it was
       // linked and resolved against the worker's cwd — a blue span pointing at
-      // /Users/ethan/Dev/mixpeek/laude-501/… , which cannot exist. Dead links
+      // /Users/owner/Dev/mixpeek/laude-501/… , which cannot exist. Dead links
       // are worse than plain text: they invite the click.
       //
       // The discriminator is the previous line's last token. If it starts a
@@ -24395,7 +24395,7 @@ function _linkifyPaths(safeHtml) {
 // ONE peek render pipeline. The four call sites each spelled the chain out, so
 // adding a stage meant finding all of them — which is how the path linkifier
 // would have been half-wired.
-// THIN PASS-THROUGH (Ethan, 2026-10-08). When the server serves the peek from
+// THIN PASS-THROUGH (owner, 2026-10-08). When the server serves the peek from
 // tmux's own scrollback (history_source "tmux-scrollback": a Claude pane on the
 // normal screen), the terminal already drew everything, so the peek only turns
 // colour codes into HTML, makes links clickable and draws full-width rules as a
@@ -24406,12 +24406,12 @@ let _peekThin = false;
 // the IndexedDB cache by older code). A mode change repaints even when the raw
 // text is unchanged; otherwise a cached transcript-mode paint survives.
 let _peekModePainted = null;
-// Thin still TAGS each prompt with its source (Ethan, 2026-10-10: the Human
+// Thin still TAGS each prompt with its source (owner, 2026-10-10: the Human
 // filter on momentbench-oss found nothing). Without the tag there is no
 // .peek-prompt element, so every filter and the up/down message keys report
 // "No matching ... messages" over a pane full of them. The tag is the one
 // change peek may make; the text inside stays exactly as drawn.
-// ── PEEK RENDER STEPS: the one list (Ethan, 2026-10-11: "make the list of
+// ── PEEK RENDER STEPS: the one list (owner, 2026-10-11: "make the list of
 // peek transformations consolidated/easy to understand/audit") ──
 //
 // Every change the dashboard makes to a worker's terminal text is a named step
@@ -24434,7 +24434,7 @@ const PEEK_STEPS = {
   'scroll-box-blocks': { what: 'Tables and framed boxes get their own horizontal scroller so their columns stay aligned', fn: s => wrapBoxBlocks(s) },
   'hang-indent': { what: 'A wrapped list or indented line continues under its own text, as the terminal draws it', fn: s => _hangIndent(s) },
 };
-// PER PROVIDER (Ethan, 2026-10-11: "they should of course be model specific
+// PER PROVIDER (owner, 2026-10-11: "they should of course be model specific
 // too since for example claude code spits out different shit than codex").
 // Each CLI draws its own terminal: Claude Code marks tool calls with ⏺ and
 // frames its input box with rules over a ⏵/shift+tab footer; Codex marks
@@ -24445,7 +24445,7 @@ const PEEK_STEPS = {
 // provider's composer is recognised inside tag-prompts, or it has none).
 const _PEEK_FULL = ['ansi-to-html', 'link-paths', 'link-workers', 'tag-prompts', 'collapse-tool-calls', 'fit-rules', 'scroll-box-blocks', 'hang-indent'];
 const _PEEK_FULL_NO_CALLS = _PEEK_FULL.filter(id => id !== 'collapse-tool-calls');
-// Thin keeps tables in their own sideways scroller too (Ethan, 2026-10-11,
+// Thin keeps tables in their own sideways scroller too (owner, 2026-10-11,
 // gtm-engine's 173-column "Inbound audit" table): the peek wraps any line wider
 // than the view, and a wrapped table breaks every border and cell mid-row.
 // Last, after prompt tagging, the same order as the full pipeline.
@@ -24592,7 +24592,7 @@ async function _peekShowRenderSteps() {
 }
 
 const _peekToolCollapsed = {};
-// SELECTABLE HEADERS (Ethan, 2026-09-28: "the accordion expansion thing in
+// SELECTABLE HEADERS (owner, 2026-09-28: "the accordion expansion thing in
 // peek, make sure i can highlight it not just click"). The header text can be
 // selected like the rest of the terminal. The caret always toggles; on the
 // text, a drag-select or a double/triple click (word or line select) never
@@ -24684,7 +24684,7 @@ function _wrapToolCalls(html) {
     }
     const hasBody = end > i + 1;
     // Tool calls ("⏺ Bash(…)", "⏺ Read(…)") start collapsed: their command and
-    // output are detail (Ethan, 2026-10-03: "make these not expanded by
+    // output are detail (owner, 2026-10-03: "make these not expanded by
     // default"). A reply ("⏺ Done. The fix…") stays open, since it is the
     // answer. A block the reader toggled keeps their choice.
     const isToolCall = /^\s*⏺\s+[\w:.-]+(?:\s*\(MCP\))?\(/.test(t);
@@ -24695,7 +24695,7 @@ function _wrapToolCalls(html) {
     }
     i = end;
   }
-  // THE NEWEST BLOCK STAYS OPEN (Ethan, 2026-10-05, fc767cfa, never pushed
+  // THE NEWEST BLOCK STAYS OPEN (owner, 2026-10-05, fc767cfa, never pushed
   // until 2026-10-11): tool calls start collapsed, but the last one is what the
   // worker is doing now, so it renders expanded unless the reader toggled it.
   let last = -1;
@@ -24709,7 +24709,7 @@ function _wrapToolCalls(html) {
       + '<div class="ptc-body">' + b.body + '</div></div>';
   }).join('\n');
 }
-// FORMAT FOR THE SCREEN LIKE A TERMINAL (Ethan, 2026-09-24: "make peek look
+// FORMAT FOR THE SCREEN LIKE A TERMINAL (owner, 2026-09-24: "make peek look
 // like the underlying terminal but format for the screen"). The browser wraps
 // long lines at the viewport, and a wrapped list item restarted at the left
 // edge ("...field under / Working directory.") where Claude Code lines it up
@@ -24725,7 +24725,7 @@ function _hangIndent(html) {
     // A collapsible reply block opens on its FIRST text line and closes on its
     // LAST (_wrapToolCalls joins them), so those two lines carry div markup
     // and used to be skipped: the reply's final line wrapped to the left edge
-    // (Ethan, 2026-09-30, "see the bottom"). Peel that markup off and indent
+    // (owner, 2026-09-30, "see the bottom"). Peel that markup off and indent
     // the text between.
     let pre = '', post = '';
     const bi = line.lastIndexOf(_PTC_BODY_OPEN);
@@ -24757,7 +24757,7 @@ function _draftEchoesSteering(input) {
 // not a delivered message, even when it contains a collapsed paste or a stamp.
 // `taken` is the mid-turn messages block (_peekUnechoedHtml). It goes ABOVE the
 // input box, where Claude Code prints a prompt it took, and never under the
-// footer: drawn there it read as an unsent draft (Ethan, 2026-10-22 16:41).
+// footer: drawn there it read as an unsent draft (owner, 2026-10-22 16:41).
 function _peekLiveHtml(raw, taken = '') {
   const lines = raw.split('\n');
   const plain = lines.map(line => _stripAnsi(line).replace(/\u00a0/g, ' '));
@@ -24782,7 +24782,7 @@ function _peekLiveHtml(raw, taken = '') {
     const end = plain.findIndex((line, n) => n > i && rule(line));
     if (end < 0 || !plain.slice(end + 1).some(line => /⏵|bypass permissions|\/rc failed|shift\+tab/.test(line))) continue;
     const input = plain.slice(i, end).join('\n').replace(/^\s*❯\s?/, '').trim();
-    // Do NOT echo a message that already lives in the Steering tab (Ethan,
+    // Do NOT echo a message that already lives in the Steering tab (owner,
     // 2026-09-12: "this message is in here despite being in steering, it's
     // duplicated"). Two shapes: the provider's "Press up to edit queued
     // messages" hint, and the queued text itself when a steer is mid-delivery.
@@ -24816,7 +24816,7 @@ const _NON_HUMAN_PROMPT_MARKS = [
   ['[Image: original ', 'amux'],
   ['This session is being continued from a previous conversation', 'amux'],
   ['[amux-origin:', 'session'],     // a peer worker, server-verified origin
-  // CLAUDE CODE'S OWN PEER ENVELOPE (Ethan, 2026-09-23, on a screenshot of a
+  // CLAUDE CODE'S OWN PEER ENVELOPE (owner, 2026-09-23, on a screenshot of a
   // peek pane: "we still have shit not working or presenting accurately"). A
   // message from another Claude session arrives as this literal sentence
   // followed by `<cross-session-message from="uds:/tmp/cc-socks/....sock"
@@ -24837,7 +24837,7 @@ const _NON_HUMAN_PROMPT_MARKS = [
   ['[amux ', 'amux'],               // any other bracketed amux subsystem
   ['[Scheduled]', 'schedule'],
   ['/compact Context is at', 'amux'],
-  // AMUX'S OWN NOTICES WERE READING AS "Unclassified" (Ethan, 2026-09-11,
+  // AMUX'S OWN NOTICES WERE READING AS "Unclassified" (owner, 2026-09-11,
   // studio-plg). These are delivered BY the harness, not typed by anyone, and
   // the table simply did not list them — so they fell to the honest-but-useless
   // 'unknown' bucket alongside genuinely unattributable text.
@@ -24883,7 +24883,7 @@ function _peekPromptNormalized(text) {
   return String(text || '').replace(glyph, '')
     .replace(/^\s*<pasted_content\b[^>]*>\s*/i, '').replace(/\s*<\/pasted_content\b[^>]*>\s*$/i, '')
     .replace(/^\[\d{1,2}:\d{2}(?:\s*[AP]M)?\]\s*/i, '').replace(/\s+/g, ' ').trim()
-    // CLAUDE CODE FOLDS A LONG PROMPT when it redraws at another width (Ethan,
+    // CLAUDE CODE FOLDS A LONG PROMPT when it redraws at another width (owner,
     // 2026-12-12 1:00 PM: a queued message read Human in peek and Unclassified
     // after `amux attach`, drawn as its first lines and "… +5 lines"). The
     // marker is not the sender's text; without it the drawn part is a prefix
@@ -24895,7 +24895,7 @@ function _peekPromptNormalized(text) {
 // load that request measured 12-26s against a query that runs in 0.03s — the
 // wait is read-pool contention, not this data. Until it lands, every prompt
 // falls through to marker matching and a human message reads "Unclassified",
-// which is what made a worker with 13 human messages report zero (Ethan,
+// which is what made a worker with 13 human messages report zero (owner,
 // 2026-09-10). This is a small first page fetched on open purely for
 // provenance: 50 rows measured ~3s against the same endpoint, and it is
 // additive — the tab's full page still replaces it.
@@ -24905,15 +24905,15 @@ let _peekKindHintsFor = '';
 // DELIVERED BUT NOT IN THE TERMINAL. Claude Code takes a message that arrives
 // mid-turn as input to the running turn and never prints a ❯ prompt for it,
 // so the peek showed nothing although the ledger said delivered and the
-// worker answered it (Ethan, 2026-10-20: amux-helper, MSG-92352). Anchor on
+// worker answered it (owner, 2026-10-20: amux-helper, MSG-92352). Anchor on
 // the NEWEST recent ledger row the terminal does show; every newer row it
 // does not show was taken by the turn that prompt started. An older unprinted
-// row belonged to an earlier turn and is not listed (Ethan, 2026-10-22 16:41:
+// row belonged to an earlier turn and is not listed (owner, 2026-10-22 16:41:
 // they piled up under later prompts, out of order). With no anchor nothing is
 // claimed. They are drawn as ❯ prompts above the input box, so search, message
 // navigation and the kind colours treat them like any prompt.
 const _PEEK_UNECHOED_GRACE_MS = 8000;   // a prompt sent at idle takes a moment to draw
-// A FINISHED TURN TOOK ITS MESSAGES WITH IT (Ethan, 2026-10-25, "this is still
+// A FINISHED TURN TOOK ITS MESSAGES WITH IT (owner, 2026-10-25, "this is still
 // stuck"): tubescience-parity's 6:21 PM message stayed above the input box
 // under a turn that printed "done 7:33 PM". Its later turns began from input
 // the ledger does not hold as this worker's prompt, so the newest printed
@@ -24936,7 +24936,7 @@ let _peekUnechoedReported = '';
 let _peekUnechoedEndedReported = '';
 function _peekUnechoedHtml(output, historyRaw) {
   if (!peekSession) return '';
-  // CLAUDE CODE ONLY (Ethan, 2026-11-28 11:04, "In red is a bug"): the list
+  // CLAUDE CODE ONLY (owner, 2026-11-28 11:04, "In red is a bug"): the list
   // says Claude Code took a message into its running turn without printing
   // it. Gemini draws its prompts in its own form, so on mixpeek-optimize-gemini
   // three delivered messages from 5:35-8:37 were listed as taken under its
@@ -24945,7 +24945,7 @@ function _peekUnechoedHtml(output, historyRaw) {
   if (wp && wp.provider && wp.provider !== 'claude') return '';
   const canon = t => String(t || '').replace(/^\[\d{1,2}:\d{2}\s*(?:AM|PM)?\]\s*/i, '');
   // Letters and digits only. The recorded text and the drawn prompt differ in
-  // markup: Ethan, 2026-10-22 11:47, mixpeek-ops-server printed "can you tell
+  // markup: The owner, 2026-10-22 11:47, mixpeek-ops-server printed "can you tell
   // @mixpeek-cicd" as its prompt while the record read "can you tell
   // `@mixpeek-cicd`", so a printed message was listed as taken without one.
   const squash = t => String(t || '').replace(/[^\p{L}\p{N}]+/gu, '');
@@ -24957,7 +24957,7 @@ function _peekUnechoedHtml(output, historyRaw) {
     if (row.type && row.type !== 'user') continue;
     rows.push({ text: canon(row.text), ts: Number(row.ts || row.time || 0), kind: row.kind || '' });
   }
-  // ONLY THIS PROCESS'S MESSAGES (Ethan, 2026-10-21 11:08, "this is buggy
+  // ONLY THIS PROCESS'S MESSAGES (owner, 2026-10-21 11:08, "this is buggy
   // too"): after the 10:54 fleet kill amux-helper was relaunched at 10:55, and
   // the pane's scrollback still held the dead process's output. Messages the
   // old process took mid-turn (10:26-10:35) were listed as taken by the new
@@ -24965,7 +24965,7 @@ function _peekUnechoedHtml(output, historyRaw) {
   // a process that no longer exists, so it is neither anchor nor candidate.
   const w = (typeof sessions !== 'undefined' ? sessions : []).find(x => x.name === peekSession);
   const bornMs = w && Number(w.session_created) > 0 ? Number(w.session_created) * 1000 : 0;
-  // STILL QUEUED IS NOT DELIVERED (Ethan, 2026-10-21, amux-homepage: "put
+  // STILL QUEUED IS NOT DELIVERED (owner, 2026-10-21, amux-homepage: "put
   // the demos link in the header and footer too" sat in Steering as 1 queued
   // while this banner said Claude Code had taken it). A queued send writes its
   // ledger row at enqueue, so the row alone cannot say it reached the worker;
@@ -25045,7 +25045,7 @@ async function _peekExtendKindHints(sess) {
   } catch (e) { return false; } finally { _peekKindHintsBusy = false; }
 }
 
-// ASK THE LEDGER ABOUT THE PROMPT, NOT THE NEWEST N ROWS (Ethan, 2026-10-10:
+// ASK THE LEDGER ABOUT THE PROMPT, NOT THE NEWEST N ROWS (owner, 2026-10-10:
 // "analyze from first principles how we classify messages"). The server
 // records who sent every message it delivers; the client loaded only the
 // newest 50-2000 rows and guessed, so an older schedule run or reply read
@@ -25095,7 +25095,7 @@ function _classifyPromptKind(promptText) {
   // A published digest default (decision_digest.rs) is harness text too.
   if (clean.includes('(Applied by digest default, not by the owner.)')) return 'amux';
   // Its send-back (needs_input_auto.rs send_back_text) is harness text too.
-  if (clean.includes("This is yours to do; Ethan's needs-input policy returns")) return 'amux';
+  if (clean.includes("This is yours to do; the owner's needs-input policy returns")) return 'amux';
   // The Messages tab is a fetched snapshot; cmdHistoryAdd is the immediate
   // record of a prompt submitted while this terminal is open. Using the
   // snapshot EXCLUSIVELY made every new prompt "Unclassified" until Messages
@@ -25122,7 +25122,7 @@ function _classifyPromptKind(promptText) {
   for (const [mark, kind] of _NON_HUMAN_PROMPT_MARKS) {
     if (clean.startsWith(mark)) return kind;
   }
-  // A POSITIVE SIGNAL, not an absence (Ethan, 2026-09-23: his own message read
+  // A POSITIVE SIGNAL, not an absence (owner, 2026-09-23: his own message read
   // "Unclassified" in peek — "the only modification of peek should be the
   // user/session/system/peer, etc. classification of messages", so the
   // classification has to be right).
@@ -25143,7 +25143,7 @@ function _classifyPromptKind(promptText) {
   // only by the dashboard composer and the iPhone share sheet; a peer or the
   // harness quoting one carries its own marker and matched above. Before
   // f42b06ff a share wrote no history row, so "add these to my cal
-  // @/Users/ethan/.amux/uploads/..." had no other signal and read Unclassified.
+  // @/Users/owner/.amux/uploads/..." had no other signal and read Unclassified.
   if (/(?:^|\s)@\/\S*\/\.amux\/uploads\//.test(clean)) return 'human';
   // No row, no marker, no stamp: absence from a loaded history window is not
   // evidence of human authorship, and this is the case that genuinely cannot
@@ -25153,7 +25153,7 @@ function _classifyPromptKind(promptText) {
 // Claude Code records a long paste wrapped in <pasted_content id="...">
 // ... </pasted_content id="..."> (the closing tag carries the id too). The
 // wrapper is transport, not what the person typed, so the peek drops both tags
-// and lifts the first pasted line up beside the prompt glyph (Ethan,
+// and lifts the first pasted line up beside the prompt glyph (owner,
 // 2026-10-08: "this saying pasted content doesnt seem right"). Works on the
 // escaped, possibly span-coloured terminal HTML of one prompt block.
 const _PEEK_PASTE_TAG = /&lt;\/?pasted_content\b(?:(?!&gt;).)*&gt;/g;
@@ -25173,7 +25173,7 @@ function _peekUnwrapPaste(blockLines) {
 // highlightPrompts and wrapBoxBlocks so a message boundary never falls inside
 // a box run: wrapBoxBlocks wraps the run in a <div>, and a run that straddled
 // a message's closing tag left that message open to the end of the terminal
-// (Ethan, 2026-10-18: a pasted table turned every later line blue).
+// (owner, 2026-10-18: a pasted table turned every later line blue).
 function _isBoxLine(text) {
   if (!/[\u2500-\u257f]/.test(text)) return false;
   if (/[\u2500\u2501\u2550]/.test(text)) return true;              // a border/rule line
@@ -25291,7 +25291,7 @@ function wrapBoxBlocks(html) {
 let peekSelecting = false;
 let _peekScrollLocked = false;
 let _peekBufferedOutput = false;
-// HOLD REPAINTS WHILE A PRESS IS IN PEEK (Ethan, 2026-10-10: "clicking these
+// HOLD REPAINTS WHILE A PRESS IS IN PEEK (owner, 2026-10-10: "clicking these
 // links nothing happens"). On an active worker the thin view rebuilt its
 // history about every 270 ms (37 node swaps in 10 s, measured on
 // short-form-videos), so a link pressed on one node was released over its
@@ -25418,7 +25418,7 @@ function _showScrollLockBadge(scrollEl, onClickResume, buffered) {
 }
 
 // SHOW IT WHENEVER THERE IS SOMETHING BELOW, NOT ONLY WHEN OUTPUT ARRIVES
-// (Ethan, 2026-09-09: "make sure that we have the scroll to the bottom thing
+// (owner, 2026-09-09: "make sure that we have the scroll to the bottom thing
 // at the bottom of the terminal when there's stuff to scroll down at").
 // The badge was driven solely by _peekScrollLocked, which is set when a frame
 // lands while the reader is scrolled up. On an IDLE worker no frame ever
@@ -25585,7 +25585,7 @@ function _peekTogglePlan() {
 // POST /resize so the capture matched. Removed with the resize-on-peek machine
 // below (workers are a fixed 220 cols, readers scroll). `_peekMeasureCols` and
 // `_peekSizeSent` went with it; nothing else referenced them.
-// RESIZE-ON-PEEK REMOVED (AMUX-2981, Ethan: "what's with all the resize API
+// RESIZE-ON-PEEK REMOVED (AMUX-2981, the owner: "what's with all the resize API
 // calls? … figure out how to remove it"). This used to POST /resize on every
 // peek open, on window resize, and — the real volume — every 30s as a lease
 // heartbeat, to pin the worker's tmux window to the reader's width. But workers
@@ -25628,7 +25628,7 @@ let _peekEarlier = { chunks: [], loadedKb: 0, done: false, hidden: false, loadin
 const _PEEK_LOG_CHUNK_KB = 192;
 // A search hit names a line of the terminal log ("mixpeek-general.log:337458"),
 // usually far older than the loaded scrollback. Opening one shows the lines
-// around it above the live view, scrolled to the hit (Ethan, 2026-10-18:
+// around it above the live view, scrolled to the hit (owner, 2026-10-18:
 // "these should go to that location in the terminal/log").
 let _peekLogAt = null;   // {name, line, rotated, first, last, total, lines}
 function _peekLogAtHTML() {
@@ -25885,7 +25885,7 @@ async function _peekLoadEarlier(options) {
 // block's div markup (_wrapToolCalls joins it onto the line). Replacing the
 // whole line dropped a block's closing </div></div>, so every later block
 // nested inside a collapsed one and the peek looked frozen at an old tool call
-// (Ethan, 2026-10-07, amux-helper: "this isnt right"). The markup is peeled
+// (owner, 2026-10-07, amux-helper: "this isnt right"). The markup is peeled
 // off first, as _hangIndent does, and kept.
 function _fitRules(html) {
   let dropped = 0;
@@ -26030,7 +26030,7 @@ async function _refreshPeekFrame(liveOnly, request) {
     // Alt-screen peeks return history + live SEPARATELY so a poll can re-render just
     // the live frame. A live=1 poll carries no history (keep what we already have);
     // non-alt/legacy shapes send one `output` blob — treat that as the live part.
-    // WRAP AT THE WORKER'S OWN WIDTH, NOT THE VIEWER'S (Ethan, 2026-09-09:
+    // WRAP AT THE WORKER'S OWN WIDTH, NOT THE VIEWER'S (owner, 2026-09-09:
     // "fix why this formatting is off"). The pane's text was laid out by a
     // program running in a terminal of `pane_cols` columns — measured 154 for
     // that worker. `.overlay-body` is pre-wrap, so on a wide desktop the same
@@ -26253,7 +26253,7 @@ function _peekSearchTyped(value) {
   _peekSearchTimer = setTimeout(() => { _peekSearchTimer = 0; _peekSearchTimed(); }, value.trim() ? _peekSearchPause() : 0);
 }
 // A pass on a big page blocks for seconds (3.4 s at 55,000 elements, 6.7 s at
-// 154,000: Ethan, 2026-11-02, "increase the speed of peek search"), so the pause
+// 154,000: The owner, 2026-11-02, "increase the speed of peek search"), so the pause
 // follows what the last pass cost, and a word typed there runs one pass, not one
 // per letter.
 let _peekSearchLastMs = 0;
@@ -26302,7 +26302,7 @@ function applyPeekSearch(keepIndex, doScroll) {
   // Search the rendered text, not serialized HTML. Entities and ANSI/link
   // spans must not turn one visible phrase into missing or duplicate matches.
   // Rebuilding the DOM costs a full relayout plus two prompt reclassifies
-  // (~280ms on a 6,000-line worker, paid per keystroke: Ethan, 2026-10-20,
+  // (~280ms on a 6,000-line worker, paid per keystroke: The owner, 2026-10-20,
   // "very slow to find the terms"). When the body is still the DOM this
   // search built, unwrap the old highlights instead. A busy worker's live
   // frame changes every second (its status timer), so a new frame swaps only
@@ -26682,7 +26682,7 @@ function _peekMsgCount(prompts) {
     // `.peek-prompt` elements in the terminal that is currently loaded, which
     // is a short window; the worker's history holds far more. Reporting a bare
     // "0" over a worker whose history has 13 human messages is the report
-    // Ethan filed (2026-09-10). When the loaded window has none but the
+    // The owner filed (2026-09-10). When the loaded window has none but the
     // fetched provenance says the kind exists, say where they are instead.
     if (scoped && ready && prompts.length === 0) {
       const known = _peekKnownKindCount(_peekMsgNavKind);
@@ -26898,7 +26898,7 @@ async function _peekMsgMove(direction, event) {
 function peekMsgNext(event) { _peekMsgMove(1, event); }
 function peekMsgPrev(event) { _peekMsgMove(-1, event); }
 
-// ── The toolbar on every worker tab (Ethan, 2026-10-24: "the header should
+// ── The toolbar on every worker tab (owner, 2026-10-24: "the header should
 // work on every tab. like schedule i should be able to search across runs") ──
 // The filter, up/down and Find above drive the terminal's prompts. On any
 // other tab they drive that tab's own items: a search highlights the words and
@@ -27066,7 +27066,7 @@ function togglePeekFocus() {
   }
 }
 
-// HEADER GRIP (Ethan, 2026-10-22: "i want to be able to drag this up and down
+// HEADER GRIP (owner, 2026-10-22: "i want to be able to drag this up and down
 // and it reorientates/shrinks/collapses/moves the contents as its
 // expanded/contracted"). A short window gave the terminal one line under the
 // name, the ask, the task, the toolbar, the tabs and the folder bar. Dragging
@@ -27322,7 +27322,7 @@ function _fileIcon(name) {
   return (_icon('paperclip'));
 }
 
-// AN ATTACHMENT PREVIEWS BEFORE IT IS SENT (Ethan, 2026-10-29: "when i
+// AN ATTACHMENT PREVIEWS BEFORE IT IS SENT (owner, 2026-10-29: "when i
 // attach a file i want to be able to click the icon and it shows a preview of
 // it (in a modal thats closable)"). A chip's icon is a button that opens the
 // shared dialog. It shows the device's own copy while the chip still has it,
@@ -27574,7 +27574,7 @@ function _peekFilesRestore(session) {
   renderPeekFiles();
 }
 
-// ── Card-composer attachments (Ethan 2026-08-19: "upload files in card list view
+// ── Card-composer attachments (The owner 2026-08-19: "upload files in card list view
 // just like the worker-details page"). The home list shows many worker cards at
 // once, each with its own composer, so attachments are keyed BY WORKER —
 // `_cardFiles[name]` — not a single global like the peek's `peekFiles`. Same
@@ -27907,7 +27907,7 @@ async function uploadAndAttach(file, sink) {
 // array; since AMUX-3372 added card composers there are now several sinks, and it
 // is the only shape that works.
 const _UPLOAD_ATTEMPTS = 3;
-// PHONE UPLOADS STUCK AT 0% (AMUX-5504, Ethan 2026-10-02: a 40 MB video from the
+// PHONE UPLOADS STUCK AT 0% (AMUX-5504, the owner 2026-10-02: a 40 MB video from the
 // iPhone app sat at "Uploading 0%"). upload/start answered three times and no
 // chunk ever reached the server, over a direct LAN link: one 5 MB fetch() body
 // per chunk, no progress inside it, and a fixed 60 s wall clock, so every
@@ -28826,7 +28826,7 @@ function _fuzzyScore(q, name) {
   return { score, hits: new Set(hits) };
 }
 
-// ── generic @-mention attach (AMUX-3509, Ethan: "the same worker dropdown
+// ── generic @-mention attach (AMUX-3509, the owner: "the same worker dropdown
 // in EVERY input, including the scheduler command editor") ──
 // Wires the existing _atQuery/_atRender machinery onto ANY input/textarea:
 // a dropdown appears under the field while the cursor sits in an @word,
@@ -28917,7 +28917,7 @@ function _atAttach(inp, opts) {
   inp.addEventListener('blur', () => setTimeout(() => dd.classList.remove('open'), 200));
 }
 
-// The status of each lane, in the @-mention list (Ethan, 2026-09-02: "i want
+// The status of each lane, in the @-mention list (owner, 2026-09-02: "i want
 // these to say the status of each when i @ it").
 //
 // The row used to carry a bare filled/hollow dot, which answers "is the process
@@ -28957,7 +28957,7 @@ function _atAgentsChip(s) {
 }
 
 // Populate dropdown with @session matches; returns true if @ mode active.
-// Lists ACTIVE workers only (Ethan, 2026-10-09: "when I @ it should only list
+// Lists ACTIVE workers only (owner, 2026-10-09: "when I @ it should only list
 // active workers"): running and not archived. A query fuzzy-matches + ranks.
 // `filesWorker`: pass the composer's worker ('' for none) to also offer
 // recent files on # (_hashRender). Left undefined, # does nothing: the
@@ -29033,7 +29033,7 @@ function _loadSlashCommands() {
 }
 _loadSlashCommands();
 
-// EXAMPLES IN THE `/` DROPDOWN (Ethan, 2026-10-10: "the example should also be
+// EXAMPLES IN THE `/` DROPDOWN (owner, 2026-10-10: "the example should also be
 // in the dropdown when i type it"). Once the typed text names one command,
 // that skill's example invocations (the same ones its expanded Skills card
 // shows, from /api/skills/<name>/examples) are listed under it, filtered by
@@ -29064,7 +29064,7 @@ function _skillExamplesFor(name, rerender) {
   return null;
 }
 // Built-in commands have no skill file to infer examples from, so the ones
-// that take an argument carry a few here (Ethan, 2026-10-11: "this should have
+// that take an argument carry a few here (owner, 2026-10-11: "this should have
 // examples for each"). Shown only for commands the provider actually lists.
 const _BUILTIN_EXAMPLES = {
   '/model': [['/model opus', 'Switch this worker to Opus'], ['/model sonnet', 'Switch to Sonnet for faster, cheaper turns']],
@@ -29110,7 +29110,7 @@ function _slashAcRow(c) {
 const DEFAULT_CHIPS = [
   { id: 'continue', label: 'Continue', action: 'send', value: 'continue' },
   { id: 'enter', label: 'Enter', action: 'keys', value: 'Enter' },
-  // Ctrl+X, release, then Ctrl+S (Ethan, 2026-10-26). A keys value with spaces
+  // Ctrl+X, release, then Ctrl+S (owner, 2026-10-26). A keys value with spaces
   // is a sequence: each key is pressed and released in turn.
   { id: 'sendnow', label: 'Send Now', action: 'keys', value: 'C-x C-s' },
   { id: 'up', label: '\u2191 Up', action: 'keys', value: 'Up' },
@@ -29188,7 +29188,7 @@ function _loadChips() {
   } catch(e) {}
   return null;
 }
-// AMUX-3499 (Ethan, 2026-08-22): the chip set — which buttons, custom ones,
+// AMUX-3499 (owner, 2026-08-22): the chip set — which buttons, custom ones,
 // and their ORDER — persists on the SERVER (prefs key ui_chips), so the
 // phone PWA and desktop stop diverging. localStorage stays the runtime read
 // path and the offline cache; the server is the sync backbone. Server wins
@@ -29196,7 +29196,7 @@ function _loadChips() {
 // an empty server pref is seeded from the first device that has local
 // customizations, so nobody's existing layout is lost by the migration.
 //
-// SAVED MEANS THE SERVER HAS IT (Ethan, 2026-11-08: "today it doesnt save").
+// SAVED MEANS THE SERVER HAS IT (owner, 2026-11-08: "today it doesnt save").
 // The push used to be fire-and-forget: a refused or dropped POST left the
 // server on the old set, and the next boot, where the server wins, put the old
 // order back. A change is now PENDING (amux_chips_pending) until a POST
@@ -29299,10 +29299,10 @@ async function _approvalsRefresh() {
     const d = await r.json();
     const pending = Array.isArray(d.pending) ? d.pending : [];
     // Approved for a later time: no longer a decision, so not in this banner.
-    // The Email tab's Scheduled folder lists them (Ethan, 2026-11-09).
+    // The Email tab's Scheduled folder lists them (owner, 2026-11-09).
     _emailScheduled = Array.isArray(d.scheduled) ? d.scheduled : [];
     _emailSchedPaint();
-    // PERMISSION GRANTS SHARE THIS BANNER (AMUX-3997). Ethan asked for the email
+    // PERMISSION GRANTS SHARE THIS BANNER (AMUX-3997). The owner asked for the email
     // approval flow to be leveraged for other ad-hoc permissions, and "leverage"
     // has to include the SURFACE: a second banner elsewhere would mean a human
     // has two places to look before knowing whether anything is waiting.
@@ -29312,13 +29312,13 @@ async function _approvalsRefresh() {
       if (gr.ok) { const gd = await gr.json(); grants = Array.isArray(gd.pending) ? gd.pending : []; }
     } catch (e) { /* the email queue still renders if grants are unreachable */ }
     if (!pending.length && !grants.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
-    // DISMISSED WITH ITS X (Ethan, 2026-12-02: "Add an X ... saved in the client
+    // DISMISSED WITH ITS X (owner, 2026-12-02: "Add an X ... saved in the client
     // so it stays hidden"). Saved per device as the ids it was showing, so it
     // stays hidden across reloads for those, and comes back when something new
     // is held: a hidden banner must not hide a send it never showed. The
     // Outbound tab still counts and lists every one.
     if (_apprDismissedCovers(_apprIds(pending, grants))) { el.style.display = 'none'; el.innerHTML = ''; return; }
-    // COLLAPSIBLE (Ethan, 2026-08-25: "i should be able to collapse this").
+    // COLLAPSIBLE (owner, 2026-08-25: "i should be able to collapse this").
     //
     // This is a full-width block at the top of a mobile-first dashboard, and it
     // stays as long as anything is held — which, with a lane probing the gate,
@@ -29332,13 +29332,13 @@ async function _approvalsRefresh() {
     // The preference is per-device (localStorage), because "I have seen these"
     // is a property of the person looking, not of the server's queue.
     //
-    // FOLDED UNTIL OPENED (Ethan, 2026-12-06: "maximize usable screen real
+    // FOLDED UNTIL OPENED (owner, 2026-12-06: "maximize usable screen real
     // estate ... progressive disclosure"). Open by default, one held draft took
     // 45% of an iPhone 13 screen and 44% of a 1440x900 desktop on every view.
     // Folded, it is one 44px line that still names the count; a tap opens the
     // drafts and the device remembers that ('0').
     const collapsed = _apprCollapsed();
-    // COLLAPSING THE ROWS IS NOT COLLAPSING THE BANNER (Ethan: "its still taking
+    // COLLAPSING THE ROWS IS NOT COLLAPSING THE BANNER (owner: "its still taking
     // up space"). The first version folded the CONTENT and left the container's
     // padding and the header's 6px margin, so one line of text still sat in a
     // ~90px red block. The container has to shrink too.
@@ -29394,7 +29394,7 @@ async function _approvalsRefresh() {
     for (const p of pending) {
       const pv = p.preview || {};
       _apprRevs.set(p.id, p.rev || 0);
-      // THE FULL DRAFT, NOT THE PREVIEW (Ethan, 2026-10-12: "did this get cut
+      // THE FULL DRAFT, NOT THE PREVIEW (owner, 2026-10-12: "did this get cut
       // off"). preview.body is capped at 2000 characters server-side, so a
       // 4510-character reply showed its first half and the pricing never
       // appeared; Edit then copied that half into the box and Approve would
@@ -29413,7 +29413,7 @@ async function _approvalsRefresh() {
         : (p.expires_in_s == null)
         ? 'waiting ' + _waited + ((p.requests || 1) > 1 ? ', asked ' + p.requests + 'x' : '')
         : 'expires in ' + Math.max(1, Math.round(p.expires_in_s / 60)) + 'm';
-      // OPEN BY DEFAULT (Ethan: "i should be able to see the draft email").
+      // OPEN BY DEFAULT (owner: "i should be able to see the draft email").
       // The body was behind a second click, so the banner told you a draft
       // existed and made you hunt for what it said — on the one surface whose
       // entire job is letting a human judge the content before it sends.
@@ -29426,13 +29426,13 @@ async function _approvalsRefresh() {
         + '<button onclick="event.preventDefault();_apprApprove(\'' + esc(p.id) + '\',this)" '
         + 'style="background:color-mix(in srgb, var(--green) 84%, var(--shade));color:var(--on-solid);border:none;border-radius:var(--radius-md);'
         + 'padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;min-height:34px;">' + (_sched ? 'Send now' : 'Approve') + '</button>'
-        // SCHEDULE (Ethan, 2026-11-08: "when i approve outbound email there
+        // SCHEDULE (owner, 2026-11-08: "when i approve outbound email there
         // should be another button to schedule for a date/time"). Opens a date
         // and time row under the draft; the server holds the draft and sends
         // it then (runtime_jobs/email_scheduled_send.rs).
         + '<button class="appr-schedule appr-btn-outline" onclick="event.preventDefault();_apprSchedule(\'' + esc(p.id) + '\')">'
         + (_sched ? 'Reschedule' : 'Schedule') + '</button>'
-        // EDIT (Ethan, 2026-09-23: "just make it Approve, Discard and Edit. and
+        // EDIT (owner, 2026-09-23: "just make it Approve, Discard and Edit. and
         // then make edit enter edit mode where i can edit it manually"). The
         // preview becomes a textarea in place; Approve then sends what is in it.
         // Only the BODY is editable — the recipient and subject are what the
@@ -29445,7 +29445,7 @@ async function _approvalsRefresh() {
         + 'min-height:34px;min-width:44px;">Edit</button>'
         // DISCARD (AMUX-3698). Until this existed the only button here was
         // "Approve & send", so a human looking at a draft they did not want had
-        // one move: wait an hour. Ethan hit it directly — two of autodesk's
+        // one move: wait an hour. The owner hit it directly — two of autodesk's
         // example.invalid gate probes sitting in his banner, approve-or-wait.
         // 44x34 keeps it over the mobile touch floor (css-mobile.md).
         + '<button onclick="event.preventDefault();_apprReject(\'' + esc(p.id) + '\',this)" '
@@ -29453,7 +29453,7 @@ async function _approvalsRefresh() {
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;'
         + 'min-height:34px;min-width:44px;">Discard</button>'
         + '</summary>'
-        // FULL ADDRESSES AND THE SUBJECT, REPLIES INCLUDED (Ethan, 2026-09-25:
+        // FULL ADDRESSES AND THE SUBJECT, REPLIES INCLUDED (owner, 2026-09-25:
         // "include their full email and the subject (if its reply etc)"). The
         // one-line summary cut long addresses with an ellipsis and a reply read
         // only "(reply)", while the server already records the resolved thread
@@ -29482,15 +29482,15 @@ async function _approvalsRefresh() {
     el.style.display = 'block';
   } catch (e) {}
 }
-// THE LINKS WERE CHECKED (Ethan, 2026-11-24: "make sure links are always
+// THE LINKS WERE CHECKED (owner, 2026-11-24: "make sure links are always
 // checked"). The server fetched every URL in the draft when it was held
 // (api/email_links.rs) and refused it on a dead one; this line says what it
 // found, so a bot-walled or slow link is seen before Approve.
-// The owner's voice and the /slop pass (Ethan, 2026-11-24: "everything should
+// The owner's voice and the /slop pass (owner, 2026-11-24: "everything should
 // use my founder voice and be run thru anti slop skill"): what the voice check
 // found when the draft was held, the worker's reason if it broke a rule, and
 // whether the drafter attested the /slop pass.
-// The worker that queued the draft changed it after parking it (Ethan,
+// The worker that queued the draft changed it after parking it (owner,
 // 2026-12-02): say so above the body, which already shows the new words.
 function _apprWorkerEditHtml(p) {
   const n = Array.isArray(p.edits) ? p.edits.length : 0;
@@ -29522,7 +29522,7 @@ function _apprLinksHtml(pv) {
     : 'Links not checked (' + (l.why_unmeasured || 'unknown') + ')';
   return '<div class="appr-links' + (warn || l.measured !== true ? ' appr-links-warn' : '') + '">' + esc(text) + '</div>';
 }
-// WHAT ALREADY WENT OUT (Ethan, 2026-11-30: "always check sent emails when
+// WHAT ALREADY WENT OUT (owner, 2026-11-30: "always check sent emails when
 // you draft emails thru the outbound flow"). The server read the send ledger
 // when it held the draft (api/email_prior.rs) and refused a same-thread repeat
 // inside the resend window unless the worker gave a reason; this lists the
@@ -29538,7 +29538,7 @@ function _apprSentBeforeHtml(pv) {
   const why = pv.resend_reason ? '<div>Sending again because: ' + esc(pv.resend_reason) + '</div>' : '';
   return '<div class="appr-links appr-links-warn">Sent before to these recipients (' + list.length + '):' + why + '<ul>' + rows + '</ul></div>';
 }
-// THE FILES GO OUT TOO (Ethan, 2026-11-09: "make sure amux supports
+// THE FILES GO OUT TOO (owner, 2026-11-09: "make sure amux supports
 // attachments too in the approval flow"). Each held attachment is a chip with
 // its name and size; a click previews the bytes that will be sent, in the same
 // dialog the composer's chips use, read from the held draft by
@@ -29912,7 +29912,7 @@ function _chipAction(chip, sessionName, isPeek) {
   }
 }
 
-// A press runs the chip the bar SHOWS (Ethan, 2026-11-02: "when i press these
+// A press runs the chip the bar SHOWS (owner, 2026-11-02: "when i press these
 // it should be send not put in the input"). It used to look up _getChips()[i]
 // at click time, and a list replaced after the render (synced from another
 // device, or a migration) ran whatever chip now sat at that position: Yes and
@@ -29979,7 +29979,7 @@ function renderChips(container, sessionName, isPeek) {
   }
 }
 
-// REORDERING BUTTONS (Ethan, 2026-11-08: "the drag is not intuitive/ordering
+// REORDERING BUTTONS (owner, 2026-11-08: "the drag is not intuitive/ordering
 // isnt saved"). The bar drags with the shared Sortable setup the tab menus use
 // (_tabMenuSortableCreate): pointer driven, so it works in the Mac app where
 // native drag and drop does not, the neighbours make room as a button moves so
@@ -30439,7 +30439,7 @@ function _abPlay(url, title, opts) {
   // URI). Auth-wrapping one appends `?_token=…` to the base64 payload and
   // corrupts it — which is why the Simple-tab read-aloud errored ("Error / 0:00")
   // in this shared player while the inline read-aloud, which sets `audio.src`
-  // directly, plays fine (Ethan, 2026-08-13). Never auth-wrap them, and skip
+  // directly, plays fine (owner, 2026-08-13). Never auth-wrap them, and skip
   // position memory (there is no meaningful resume point, and the URI would be a
   // multi-KB localStorage key).
   const ephemeral = /^(data|blob):/i.test(url);
@@ -30659,7 +30659,7 @@ function _mdToSpeech(md) {
 // the same /api/tts route as the Text-to-Speech dialog below, so it gets
 // Piper (free, local) when installed and ElevenLabs otherwise.
 // A floating "generating audio…" indicator, so EVERY read-aloud trigger has a
-// loading signal — not just the ones with a button to spin (Ethan 2026-08-13).
+// loading signal — not just the ones with a button to spin (The owner 2026-08-13).
 // The button (if any) also spins; this covers the ellipsis-menu actions that
 // pass no button.
 // Legacy boolean callers map onto the mode-based indicator: true -> generating.
@@ -30710,7 +30710,7 @@ async function _ttsSpeak(text, btn) {
   const orig = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = (_icon('hourglass')); }
   _ttsLoading(true);
-  // CLAIM THE USER GESTURE NOW, BEFORE ANY await (Ethan, iOS PWA, 2026-08-14).
+  // CLAIM THE USER GESTURE NOW, BEFORE ANY await (owner, iOS PWA, 2026-08-14).
   //
   // This function used to `new Audio(d.url)` and `play()` AFTER awaiting /api/tts.
   // That request takes 3-11s (measured: 3676ms, 10747ms, 10864ms), and iOS discards
@@ -30740,7 +30740,7 @@ async function _ttsSpeak(text, btn) {
     const d = await r.json().catch(() => ({ error: 'Read aloud failed: HTTP ' + r.status }));
     if (!d.error && !d.url) d.error = 'Read aloud failed: no audio returned';
     if (d.error) { showToast(d.error, 'error'); return { ok: false, error: String(d.error) }; }
-    // Play through the SHARED bottom player (Ethan, 2026-08-15: a read-aloud
+    // Play through the SHARED bottom player (owner, 2026-08-15: a read-aloud
     // "should show the player thing at the bottom like if i were playing an
     // audio file from within the dir viewer"). It was playing on a detached
     // Audio element, so it had no bar, no scrubber, no pause and no speed —
@@ -30754,7 +30754,7 @@ async function _ttsSpeak(text, btn) {
     _ttsPlaying = true;
     _ttsIndicator('playing');
     if (_abAudio) { try { _abAudio.addEventListener('ended', () => _ttsIndicator('off'), { once: true }); } catch (_) {} }
-    // Record for replay (Ethan: a tab of past read-alouds). Fire-and-forget so a
+    // Record for replay (owner: a tab of past read-alouds). Fire-and-forget so a
     // storage hiccup never blocks playback.
     _raRecord(text, d.url, (typeof peekSession !== 'undefined' && peekSession) || '');
     return { ok: true, url: d.url };
@@ -30792,7 +30792,7 @@ async function _ttsSpeak(text, btn) {
 // peek/file caches use, so the list render never pulls megabytes of audio.
 let _raIndex = null;
 const _RA_CAP = 60;                 // keep the most recent N
-const _RA_TTL_MS = 30 * 24 * 3600 * 1000;   // 30-day flush (Ethan)
+const _RA_TTL_MS = 30 * 24 * 3600 * 1000;   // 30-day flush (owner)
 
 async function _raLoadIndex() {
   if (_raIndex) return _raIndex;
@@ -30879,7 +30879,7 @@ async function _raRender() {
   }).join('');
 }
 
-// Worker-ellipsis "read latest message" (Ethan: click the ellipsis on a worker
+// Worker-ellipsis "read latest message" (owner: click the ellipsis on a worker
 // and it reads its most recent full message aloud). The server extracts the last
 // full assistant message from the structured transcript — no spinner/status
 // chrome — so this is "intelligent about what to send" without the client having
@@ -31925,9 +31925,9 @@ function _msgDeliveryChip(e) {
     // delivery path was not recorded. It WAS recorded, and it was the one path
     // that does not deliver the text at all.
     //
-    // Ethan hit exactly this on MSG-68459: the row read `direct?`, he read that
+    // The owner hit exactly this on MSG-68459: the row read `direct?`, he read that
     // as sent, and concluded the message had vanished. It had become AMUX-5008.
-    // The visible label has to carry the fact, not only the tooltip: Ethan
+    // The visible label has to carry the fact, not only the tooltip: The owner
     // read the purple "board" chip as sent (MSG-68617/68625, 2026-09-24).
     // A later conversational hand-off stamps delivered_at, so say that too.
     if (Number(e.delivered_at) > 0) {
@@ -31995,11 +31995,11 @@ function _fmtDur(ms) {
 const _MSG_KIND = {
   human:    { label: 'Human',     color: 'var(--accent)', bg: 'color-mix(in srgb, var(--accent) 14%, transparent)' },
   // Typed into a worker's Chat tab (stored type "chat"), kept apart from the
-  // terminal so the Messages tab can show and filter it (Ethan, 2026-10-14).
+  // terminal so the Messages tab can show and filter it (owner, 2026-10-14).
   chat:     { label: 'Chat',      color: 'var(--pink)', bg: 'color-mix(in srgb, var(--pink) 14%, transparent)' },
   // A send an MCP client made with the owner's credential (mcp_lineage.rs):
   // its sender reads "<client> via MCP", and it is never the owner's Human
-  // (Ethan, 2026-12-09: "rather than assuming they're all human").
+  // (owner, 2026-12-09: "rather than assuming they're all human").
   mcp:      { label: 'MCP',       color: 'var(--cyan)', bg: 'color-mix(in srgb, var(--cyan) 14%, transparent)' },
   session:  { label: 'Session',   color: 'color-mix(in srgb, var(--purple) 88%, var(--shade))', bg: 'color-mix(in srgb, color-mix(in srgb, var(--purple) 88%, var(--shade)) 16%, transparent)' },
   schedule: { label: 'Scheduled', color: 'var(--green)', bg: 'color-mix(in srgb, var(--green) 15%, transparent)' },
@@ -32028,7 +32028,7 @@ function _msgOrigin(e) { return _msgKind(e); }
 // resolve on the live board linkify: the pattern alone would catch
 // UTF-8-shaped tokens, and a link to nothing is worse than plain text.
 function _hlSearch(html, query) {
-  // Search-term highlighting (Ethan 16:20): wrap query terms in <mark> on
+  // Search-term highlighting (The owner 16:20): wrap query terms in <mark> on
   // ALREADY-BUILT html, skipping inside-tag text ((?![^<]*>) guard). Field
   // terms (status:x, -neg) and <2-char terms never highlight.
   if (!html || !query) return html;
@@ -32225,7 +32225,7 @@ function _msgCardChip(cardId, message, linkedCard) {
   const stC = st => st === 'verified' ? 'var(--green)' : st === 'done' ? 'var(--green)'
     : st === 'doing' ? 'var(--yellow)' : st === 'review' ? 'color-mix(in srgb, var(--purple) 78%, var(--on-solid))'
     : st === 'discarded' ? 'var(--dim)' : 'var(--accent)';
-  // AN EPIC'S OWN STATUS IS NOT ITS PROGRESS (Ethan, 2026-09-25: a root read
+  // AN EPIC'S OWN STATUS IS NOT ITS PROGRESS (owner, 2026-09-25: a root read
   // "backlog" beside children that were done and doing). The root closes only
   // when every child is terminal, so until then show where its children are.
   const kids = c && c.type === 'epic' && Array.isArray(boardItems)
@@ -32269,7 +32269,7 @@ function _msgCardChips(message) {
 // shape: the Messages tab holds raw server rows (ts), while command-history and
 // peek rename ts -> time. Same data, different field names, so no renderer could
 // be shared and the three drifted into looking like different content — which is
-// exactly what Ethan reported. Normalize once, at every fetch, and set BOTH names
+// exactly what the owner reported. Normalize once, at every fetch, and set BOTH names
 // so nothing downstream has to know which surface it came from.
 // Pinned messages in a worker's Messages tab. The list opens from the 📌 count
 // in the one control row, the same way a channel's pins do.
@@ -32396,7 +32396,7 @@ function _msgNorm(x) {
 // hand-maintained copies is what made them diverge.
 // Which messages the user has COLLAPSED. Deliberately in-memory and
 // collapse-keyed (not expand-keyed), so the default for anything unknown —
-// every message on every fresh load — is EXPANDED, per Ethan. Persisting this
+// every message on every fresh load — is EXPANDED, per the owner. Persisting this
 // would mean a reload could hide content the user never chose to hide.
 const _msgCollapsed = new Set();
 
@@ -32532,7 +32532,7 @@ function _cmdHistItemHTML(e, ctx) {
   const origin = typeof e === 'string' ? '' : (e.origin || '');
   const ts = typeof e === 'string' ? '' : (e.time ? new Date(e.time).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '');
   const safe = _mentionNoteStrip(text).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  // Highlight the active PEEK message search (Ethan: "all search should have
+  // Highlight the active PEEK message search (owner: "all search should have
   // highlighting to show where it is"). Read from the input rather than a
   // global, because this row builder is shared by the peek list and there is
   // no per-render query argument threaded through it.
@@ -32548,7 +32548,7 @@ function _cmdHistItemHTML(e, ctx) {
   // Badge carries the specific origin: "Session · mvs-infra", "Scheduled · Nightly gate".
   // For a human message the origin is you, so instead we surface the delivery
   // path — "Human · queued" vs plain "Human".
-  // WHO SENT IT (Ethan, 2026-10-11: "show WHO sent it not just that its
+  // WHO SENT IT (owner, 2026-10-11: "show WHO sent it not just that its
   // human"). The server derives `sender` from the stamped origin; when a row
   // carries it, it is shown as "sender → worker" and the badge stops repeating
   // the origin. Rows without it (optimistic local echoes) keep the old badge.
@@ -32564,12 +32564,12 @@ function _cmdHistItemHTML(e, ctx) {
   const tag = _kindIsFilter ? '' : `<span style="display:inline-block;font-size:var(--fs-xs);font-weight:600;padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:${km.bg};color:${km.color};margin-right:var(--space-1-5);">${km.label}${originTxt}</span>`;
   // On the global Messages page the worker name OPENS THAT WORKER and does
   // nothing else; the row's own click inserts the text into its composer, and
-  // a click on the name used to fall through to that (Ethan, 2026-10-11).
+  // a click on the name used to fall through to that (owner, 2026-10-11).
   const sessTag = (!session || _ownTarget) ? '' : ctx.onOpen
     ? `<button type="button" class="msg-sess-link" onclick="event.stopPropagation();openPeek('${escJs(session)}')" title="Open ${esc(session)}">${esc(session)}</button>`
     : `<span style="color:var(--dim);font-size:var(--fs-xs);margin-right:var(--space-1-5);">${session.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</span>`;
   const tsTag = ts ? `<span style="color:var(--dim);font-size:var(--fs-xs);">${ts}</span>` : '';
-  // Copyable message id, matching the scheduler's SCHED-N badge (Ethan
+  // Copyable message id, matching the scheduler's SCHED-N badge (The owner
   // 2026-08-12). Only when the row has a real id — legacy string entries and
   // not-yet-delivered offline sends have none, and a copy chip that yields
   // "undefined" is worse than no chip.
@@ -32652,7 +32652,7 @@ function _pendingSendsFor(session) {
 }
 // One wording for a message saved on this device, wherever it is listed (the
 // Messages tab and the Queued list). Every such row can be sent again or
-// removed (Ethan, 2026-10-03); the Queued list used to say "Needs review" or
+// removed (owner, 2026-10-03); the Queued list used to say "Needs review" or
 // "Awaiting server" and disable both buttons (2026-10-23).
 function _pendingMsgState(p) {
   const [label, note] = p.decision === 'refused' ? ['Not sent', 'the worker did not accept it']
@@ -32786,7 +32786,7 @@ function _peekMessagesRender() {
   const pendingHTML = pending.map(p => {
     const ts = p.ts ? new Date(p.ts).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
     const safe = _hlSearch(p.text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'), q);
-    // Every pending row can be sent again or removed (Ethan, 2026-10-03).
+    // Every pending row can be sent again or removed (owner, 2026-10-03).
     const {label, note, retry: retryLabel} = _pendingMsgState(p);
     const id = escJs(p.id);
     return `<div class="pending-msg" data-pending-id="${esc(p.id)}" data-decision="${esc(p.decision || '')}" style="padding:var(--space-2) var(--space-3);background:color-mix(in srgb, var(--yellow) 7%, transparent);border:1px solid color-mix(in srgb, var(--yellow) 45%, transparent);border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);">
@@ -32819,7 +32819,7 @@ function _peekMessagesRender() {
     const loadingHint = _peekMsgLoading && isFallback ? ' (loading…)' : '';
     cnt.textContent = (pending.length ? pending.length + ' pending · ' : '') + items.length + (items.length === 1 ? ' message' : ' messages') + loadingHint;
   }
-  // Date-group headers (Ethan 2026-08-13: "still has no timestamp thing"): the
+  // Date-group headers (The owner 2026-08-13: "still has no timestamp thing"): the
   // per-worker Messages list never got the review-by-calendar pattern the global
   // Messages tab has. Same helpers, same sticky header, same data-day the picker
   // scrolls to. Rows are newest-first, so each header labels the day below it;
@@ -32870,7 +32870,7 @@ function _peekMessagesRender() {
   // The count line already says "(loading…)" from _peekMsgLoading, but the body
   // asserted the empty state regardless — so this tab rendered "0 messages
   // (loading…)" directly above "No human messages for this worker." on a worker
-  // with a full history (Ethan's screenshot, 2026-09-11). On this host
+  // with a full history (The owner's screenshot, 2026-09-11). On this host
   // /api/history takes 12-26s under read-pool contention (AMUX-4348), so that
   // false statement is what you look at for most of the wait.
   //
@@ -33102,7 +33102,7 @@ async function _peekMessagesLoad(more) {
     if (peekSession !== sess) { _peekMsgLoading = false; _peekStale(sess, 'messages'); return; }
     if (gen !== _peekMsgGen) { _olderAnswerDropped('messages'); return; }
     _peekMsgTotal = rows.total;
-    // AMUX-4661 (Ethan's screenshot, mixpeek-cicd: the filter chips read "2"
+    // AMUX-4661 (The owner's screenshot, mixpeek-cicd: the filter chips read "2"
     // beside a freshly-loaded list of 3). `_peekMsgCountsFor !== sess` only
     // catches a SESSION SWITCH. The SSE `messages` invalidation handler
     // (search this file for `key === 'messages'`) calls this exact function
@@ -34274,7 +34274,7 @@ async function _dictPruneDone() {
 // A send gives up after 120s, so a clip still marked `sending` well past that
 // was cut off (the page reloaded or the tab was closed mid-upload) and nothing
 // owns it. It used to stay `sending` for good: never retried, while Files read
-// "1 recording queued (2.4 MB) - sending..." (Ethan, 2026-10-30).
+// "1 recording queued (2.4 MB) - sending..." (owner, 2026-10-30).
 const _DICT_SENDING_STALE_MS = 150000;
 function _dictSendingStale(it) {
   return it.state === 'sending' && Date.now() - (it.sending_at || 0) > _DICT_SENDING_STALE_MS;
@@ -34471,7 +34471,7 @@ function _dictInsert(text) {
   inp.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-// ── Learn from a corrected dictation (Ethan, 2026-11-17: "if I have to change
+// ── Learn from a corrected dictation (owner, 2026-11-17: "if I have to change
 // or modify or edit or retype a word, it should prompt me to ask if that
 // change should be added to the dictionary so that it knows moving forward") ──
 // When dictated text lands in a field, the field is watched. A pause after an
@@ -35315,7 +35315,7 @@ function _workerVisibleWithHiddenTags(tags, active, hidden) {
   if (active && tags.includes(active)) return true;
   return !tags.some(t => hidden.has(t));
 }
-// Reset also collapses every expanded card (Ethan, 2026-10-13: "when I click
+// Reset also collapses every expanded card (owner, 2026-10-13: "when I click
 // reset, on worker list page it should also un expand all the worker cards").
 function resetGroupView() {
   activeTag = '';
@@ -35845,7 +35845,7 @@ function _fileMenuOutside(e) {
   }
 }
 
-// ── File actions in the viewer (Ethan, 2026-11-08: "make it so i can print
+// ── File actions in the viewer (owner, 2026-11-08: "make it so i can print
 // files have all the file options like i have for any os for files"). The ⋯
 // menu carries what a Finder or Explorer file menu does: open in a new window,
 // show in folder, print, download, share, duplicate, rename, move, get info and
@@ -36536,7 +36536,7 @@ function _fileFormatJson(content, ext) {
 // pretty-printed first. Degrades gracefully: too-large files or a missing hljs
 // (e.g. offline, CDN unreachable) fall back to plain escaped text — JSON is
 // still formatted either way.
-// Load a highlight.js grammar the bundled build does not ship (Ethan, 2026-08-06).
+// Load a highlight.js grammar the bundled build does not ship (owner, 2026-08-06).
 // cdnjs's highlight.min.js is the COMMON build: 36 languages. _HLJS_EXT maps 38,
 // so scala, dockerfile, dart, protobuf, hcl, gradle, groovy, powershell and dos —
 // 10 extensions including Dockerfile and .tf, both common in this fleet — silently
@@ -36686,7 +36686,7 @@ async function _renderPdf(data, body) {
   const current = () => body._pdfRender === owner && body.isConnected && body.classList.contains('file-pdf') && body.getClientRects().length > 0;
   const report = (verdict, pages = 0, total = 0) => fetch(API + '/api/client-debug', {method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({kind:'file-pdf-render',verdict,pages,total_pages:total,viewer:body.id==='file-body'?'overlay':'split',measured:true,n_considered:1,ver:APP_VER})}).catch(()=>{});
-  // NATIVE VIEWER ON DESKTOP (Ethan, 2026-10-11: "we should have a native pdf
+  // NATIVE VIEWER ON DESKTOP (owner, 2026-10-11: "we should have a native pdf
   // viewer"). A desktop browser and the macOS app's WKWebView both render a PDF
   // natively in a frame (search, zoom, selectable text) straight from the
   // Range-capable raw stream, at any size. Touch devices keep pdf.js: iOS shows
@@ -36782,7 +36782,7 @@ async function _renderPdf(data, body) {
   }
 }
 
-// PRESENT MODE (Ethan, 2026-10-25: "amux file view of ppt (or pdf) can be used
+// PRESENT MODE (owner, 2026-10-25: "amux file view of ppt (or pdf) can be used
 // to present full screen to an audience"). One page per screen, letterboxed on
 // black, drawn by pdf.js at the screen's device pixels so the slide is the PDF's
 // own pixels and nothing of the dashboard shows. The native frame viewer can't
@@ -37008,7 +37008,7 @@ function _presentClose() {
 }
 
 // ---------------------------------------------------------------------------
-// OFFICE VIEWERS (Ethan, 2026-10-27): Word and PowerPoint render in the file
+// OFFICE VIEWERS (owner, 2026-10-27): Word and PowerPoint render in the file
 // view, and what makes them Office files stays visible: a document's comments
 // (with replies and resolved state) and tracked changes, a deck's speaker notes
 // and comments. Excel renders in the spreadsheet editor, whose cell notes use
@@ -37465,7 +37465,7 @@ function _fileEbookFrame(data, body) {
   // Load the file from its own URL, not srcdoc. In a srcdoc frame the
   // document is about:srcdoc while links resolve against the DASHBOARD's
   // URL, so an in-page "#plan" or a sibling "page2.html" navigated the frame
-  // to the dashboard (the sign-in page behind a door): Ethan,
+  // to the dashboard (the sign-in page behind a door): The owner,
   // /home/amux/mtp/index.html, 2026-10-07. From /api/file/raw-path/<file>,
   // anchors scroll in place and relative links reach sibling files. The
   // sandbox attribute above and the route's CSP keep it an opaque origin.
@@ -37483,7 +37483,7 @@ function _fileVideoMount(data, body, opts) {
   body.className = 'file-overlay-body file-video';
   const size = data.size ? _fmtBytes(data.size) : '';
   body.innerHTML = '<div class="file-video-wrap">'
-    // src ON THE VIDEO, authed (Ethan, 2026-10-10: "video doesnt play until
+    // src ON THE VIDEO, authed (owner, 2026-10-10: "video doesnt play until
     // i do full screen"). This was an unauthenticated <source> typed by
     // _vpMimeFromUrl, which read the extension of "/api/file/raw" and so
     // declared every file video/mp4. The full-screen player sets
@@ -37802,7 +37802,7 @@ function _renderFileBody(data, mode) {
     return;
   }
   if (data.is_video) {
-    // PLAY IT IN THE FILE VIEWER (Ethan, 2026-09-27: "make sure the links like
+    // PLAY IT IN THE FILE VIEWER (owner, 2026-09-27: "make sure the links like
     // videos when opened open a file viewer with the video player so i can see
     // where it sits in the filesystem"). This used to close the viewer and hand
     // off to the full-screen player, which drops the header: no file name, no
@@ -39442,7 +39442,7 @@ const _LAZY_LIBS = {
     ready: () => typeof L !== 'undefined' },
   fullcalendar: { js: ['https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js'], ready: () => !!window.FullCalendar },
   jszip: { js: ['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'], ready: () => !!window.JSZip },
-  // Word and PowerPoint viewers (Ethan, 2026-10-27: "native sota viewer ...
+  // Word and PowerPoint viewers (owner, 2026-10-27: "native sota viewer ...
   // see inline comments and everything"). JSZip also reads the comments,
   // tracked changes and speaker notes these renderers do not list.
   docx: { js: ['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', 'https://cdn.jsdelivr.net/npm/docx-preview@0.4.1/dist/docx-preview.min.js'],
@@ -40542,7 +40542,7 @@ async function _xlsxRenderReadonly(path, body) {
   try {
     // Primary: SheetJS (the standard xlsx library) parses the raw bytes in the
     // browser and preserves merged cells, number formats and multi-sheet
-    // structure via sheet_to_html (AMUX-3343, Ethan). Falls back to the
+    // structure via sheet_to_html (AMUX-3343, the owner). Falls back to the
     // server-side (calamine) parse if the CDN library is unavailable (offline).
     await _lazyLib('xlsx').catch(() => {});
     if (window.XLSX) {
@@ -40672,7 +40672,7 @@ function _feRecordOpen(path) {
 // (a new dashboard version, a boot retry, the Mac app restoring a tab) reopens
 // it. Before, only folders were written (loadFiles), and a deep-linked file was
 // overwritten by its folder as the listing behind it loaded, so the next reload
-// showed the folder (Ethan, 2026-10-26: "when i close and re-open it doesnt open
+// showed the folder (owner, 2026-10-26: "when i close and re-open it doesnt open
 // the file"). A link to anything else (#peek=, #issue=) is left alone; closing
 // the file puts back the folder, or nothing when the Files view is not showing.
 // A file opened over a worker or a view takes the address too, and closing it
@@ -40716,7 +40716,7 @@ async function openFilePreview(path, options = {}) {
   if (options.readOnly && !/\.(md|json|txt|png|webm)$/i.test(path)) return;
   if (!/\.mdai$/i.test(path || '') || options.raw) _feRecordOpen(path);
   if (!options.readOnly) _navVisit('file', path, String(path || '').split('/').pop());
-  // .mdai files open in the dedicated MDAI viewer (Ethan, AMUX-3317): it shows
+  // .mdai files open in the dedicated MDAI viewer (owner, AMUX-3317): it shows
   // the node's metadata (model / date / cached), lets you scroll the run
   // versions, and RUNS THE CHAIN on open — none of which the generic file body
   // does. Route before touching the file-overlay DOM so a .mdai opened from the
@@ -40771,7 +40771,7 @@ async function openFilePreview(path, options = {}) {
   document.getElementById('file-tab-raw').classList.remove('active');
   document.getElementById('file-download-btn').style.display = 'none'; _presentSetup(null);
   document.getElementById('file-overlay').classList.add('active');
-  // CACHE FIRST, like the Files listing (Ethan, 2026-10-04: a file marked
+  // CACHE FIRST, like the Files listing (owner, 2026-10-04: a file marked
   // saved-offline sat on "Loading..." while the server was unreachable,
   // because a hung request never reached the cache in the catch below).
   const gen = ++_filePreviewGen;
@@ -40793,7 +40793,7 @@ async function openFilePreview(path, options = {}) {
     _fileFresh(null);
     if (data.error) {
       // Say WHAT failed and WHERE, not a bare "Error: file not found" dead end
-      // (Ethan, 2026-09-12: a terminal file link opened to that and nothing
+      // (owner, 2026-09-12: a terminal file link opened to that and nothing
       // else). A missing file is usually one a worker NAMED in its output but
       // never created — make that legible and show the exact path tried, so it
       // reads as "this path is not on disk" rather than "the viewer is broken".
@@ -40803,7 +40803,7 @@ async function openFilePreview(path, options = {}) {
       bodyEl.innerHTML = notFound
         // Inherit the body's colour: in light mode the file body stays dark
         // (#1c2128 on #cdd9e5), so var(--text) drew a near-black heading on
-        // it (Ethan, 2026-10-06 screenshot).
+        // it (owner, 2026-10-06 screenshot).
         ? '<div style="padding:var(--space-4);line-height:1.55;">'
           + '<div style="font-weight:600;margin-bottom:var(--space-2);">This file is not on disk</div>'
           + '<div style="font-family:var(--font-mono);font-size:var(--fs-md);word-break:break-all;'
@@ -40818,7 +40818,7 @@ async function openFilePreview(path, options = {}) {
     _fileData = data;
     _fileData.readOnly = !!options.readOnly;
     if (options.readOnly && !data.is_image && !data.is_video) _fileViewMode = 'raw';
-    // Preview is the default for every file type, markdown included (Ethan,
+    // Preview is the default for every file type, markdown included (owner,
     // 2026-09-15, reversing the 2026-09-14 markdown-opens-to-Raw decision
     // below this comment's old text). _fileViewMode is already 'preview'
     // from the general default set synchronously above; nothing to override
@@ -40833,7 +40833,7 @@ async function openFilePreview(path, options = {}) {
     const isTextFile = !data.is_image && !data.is_pdf && !data.is_video && !data.is_audio && !data.is_binary && !data.is_ebook;
     if (isTextFile) {
       document.getElementById('file-view-tabs').style.display = options.readOnly ? 'none' : '';
-      // Every text file can be edited (Ethan, 2026-10-26: "make sure we have a
+      // Every text file can be edited (owner, 2026-10-26: "make sure we have a
       // file editor for every file, i cannot edit html files"). A file shown
       // truncated cannot be saved without losing its end, so it says why.
       const editTab = document.getElementById('file-tab-edit');
@@ -40877,7 +40877,7 @@ async function openFilePreview(path, options = {}) {
       await _idb.setFile(path, { type: 'file', data });
       _offlineBudgetEnforce();     // throttled FIFO trim to the server-saved cap
     } else if (data.is_image && !data.data_url && data.raw_url) {
-      // A STREAMED IMAGE WAS NEVER SAVED, so it could not open offline (Ethan
+      // A STREAMED IMAGE WAS NEVER SAVED, so it could not open offline (The owner
       // 2026-09-24: "if i want to view a file offline, i should be able to.
       // once i view it, it'll be stored"). Images over the server's inline
       // limit arrive by URL. Fetch the same bytes once more in the background
@@ -40946,7 +40946,7 @@ function _fileVideoFullscreen() {
   _playVideoUrl(v._vpUrl, (_fileData && _fileData.path || '').split('/').pop());
 }
 
-// Unsaved text in the file editor (Ethan, 2026-10-16: "scratchpad is dropping
+// Unsaved text in the file editor (owner, 2026-10-16: "scratchpad is dropping
 // data"). Closing the editor (X, Escape, overlay) discarded typed text with no
 // word, and a new Scratchpad note opens here with only a manual Save button, so
 // a note closed before Save was gone. Only spreadsheets were guarded.
@@ -41974,8 +41974,8 @@ let _explorePath = '';
 let _exploreShowHidden = true;
 let _exploreLastData = null;  // last loaded dir data (for search re-filter)
 let _filesLastData = null;    // last loaded dir data for Files tab
-let _filesSort = { col: 'modified', dir: -1 }; // default: newest first (Ethan 2026-08-20); dirs still lead
-// The MDAI list keeps its own sort, most recently opened first (Ethan,
+let _filesSort = { col: 'modified', dir: -1 }; // default: newest first (The owner 2026-08-20); dirs still lead
+// The MDAI list keeps its own sort, most recently opened first (owner,
 // 2026-10-16: "make that the default for the mdai file list view").
 let _mdaiSort = { col: 'opened', dir: -1 };
 
@@ -42178,7 +42178,7 @@ async function _filesLoadBookmarks() {
   _filesRenderBookmarks();
 }
 
-// SCOPES, like the rest of amux (Ethan, 2026-10-06: "global/per worker, etc."):
+// SCOPES, like the rest of amux (owner, 2026-10-06: "global/per worker, etc."):
 // a worker's file view shows its own shortcuts, then each of its groups', then
 // the global ones. All live server-side in /api/prefs, so every client sees
 // the same lists: global `files_bookmarks`, group `files_bookmarks@group:<g>`,
@@ -42455,7 +42455,7 @@ function _filesAddBookmark() { _filesAddBookmarkPath(_filesPath || '/', 'dir'); 
 
 // "Pin for <scope>" items, nearest scope first: the worker, each of its
 // groups, every worker. On the Files tab there is one scope (every worker),
-// so a single item. Used by the ⋯ menu and the shortcuts row's + (Ethan,
+// so a single item. Used by the ⋯ menu and the shortcuts row's + (owner,
 // 2026-10-29: "update how we pin file shortcuts for workers, groups and
 // global").
 function _filesPinItems(popup, path, type) {
@@ -42801,7 +42801,7 @@ async function loadFiles(path) {
   document.getElementById('files-breadcrumb').innerHTML = _feCrumbsHtml(path, 'loadFiles');
   _filesToolbarCheck();
   if (_filesWorkerOnlyOn()) { _filesLoadWorkerOnly(path, current); return; }
-  // CACHE FIRST (Ethan, 2026-10-04, offline on a phone: "this should load
+  // CACHE FIRST (owner, 2026-10-04, offline on a phone: "this should load
   // offline cached locally"). The saved listing was only read after the
   // request FAILED, and a request to an unreachable server does not fail, it
   // hangs, so the folder sat on "Loading..." with its listing on the device.
@@ -42841,7 +42841,7 @@ function _feHighlight(name, q) {
 // The parts of a directory listing every file view shares: the Files tab, the
 // Split view's file panel and the MDAI tab all render a folder through these
 // and _feBuildRow, so a folder looks and behaves the same wherever it appears
-// (Ethan, 2026-10-16: "this should be the same file directory / file view as
+// (owner, 2026-10-16: "this should be the same file directory / file view as
 // any other file view"). Add a hook here rather than a parallel listing.
 //
 // Breadcrumb: "/ > a > b", each segment calling window[fnName](absPath).
@@ -42853,7 +42853,7 @@ function _feCrumbsHtml(path, fnName) {
     cum += '/' + part;
     html += '<span class="fe-crumb-sep">›</span><span class="fe-crumb" onclick="' + go(cum) + '">' + esc(part) + '</span>';
   }
-  // Type a path instead of clicking down to it (Ethan, 2026-12-14: "Add a way
+  // Type a path instead of clicking down to it (owner, 2026-12-14: "Add a way
   // to enter a file path in file viewer like type one"). In the breadcrumb, so
   // every file view gets it and a phone keeps its one row of controls.
   html += '<button type="button" class="fe-crumb-edit" title="Type a path" aria-label="Type a path"'
@@ -43009,7 +43009,7 @@ function _feTouchDevice() {
 // selection so exactly one row is highlighted, like a desktop file manager.
 function _feSelectRow(row) { _fselClick(row, {}); }
 
-// ── Multi-select for file lists (Ethan, 2026-10-15: "make it so I can select
+// ── Multi-select for file lists (owner, 2026-10-15: "make it so I can select
 // multiple files/dirs and have commands for applying across multiple ...
 // familiar to users"). Finder and Google Drive gestures: click selects one,
 // Cmd/Ctrl-click toggles, Shift-click selects a range, Cmd/Ctrl+A selects all,
@@ -43027,7 +43027,7 @@ const _fsel = { root: null, paths: new Set(), anchor: null, mode: false, suppres
 // A leading selection checkbox for a file/scratchpad row — the one reusable
 // affordance every fe-row list shares (Files, Split view, and the Scratchpad
 // note list). It sits INSIDE the shared `fe-cell-name` cell, so it needs no
-// per-grid column and every list gets it for free (Ethan, 2026-10-17: "add a
+// per-grid column and every list gets it for free (owner, 2026-10-17: "add a
 // checkbox/select all standard thing ... re-usable for all file list views ...
 // same component for both ... and scratchpad list"). The click is stopped from
 // reaching the row's own open/navigate; selection is driven on `change`.
@@ -43402,7 +43402,7 @@ function _filesSearchFilter(q) {
 }
 
 // ── Content search in the Files view (AMUX-2420) ──
-// Ethan: "the FTS search you made a new tab in worker page should be in the
+// The owner: "the FTS search you made a new tab in worker page should be in the
 // file directory, there should be an optional filter for FTS across it all."
 // Name filter stays the instant default; Contents mode runs ripgrep server-side
 // on Enter, scoped to the folder being browsed — or, with "everywhere" checked,
@@ -43529,7 +43529,7 @@ async function _filesNewFile() {
 }
 
 // ═══════ SCRATCHPAD ═══════
-// Ethan, 2026-10-08: the scratchpad's default home is the Vault, beside his
+// The owner, 2026-10-08: the scratchpad's default home is the Vault, beside his
 // other notes. Created on first open. The folder is the `dir` of
 // GET /api/scratchpad/config, read before the first listing; this constant
 // is only the fallback. Hardcoding it meant a configured folder was ignored,
@@ -43612,7 +43612,7 @@ async function _scratchpadLoad() {
     if (gen !== _spLoadGen) return;
     if (data.error) { body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)">' + esc(data.error) + '</div>'; return; }
     _spLastData = { path: _spPath, data };
-    // The folder's REAL path, not the word "Scratchpad" (Ethan, 2026-10-10:
+    // The folder's REAL path, not the word "Scratchpad" (owner, 2026-10-10:
     // "this should be the dir path"). /api/ls answers with the absolute path.
     const dirEl = document.getElementById('sp-dir');
     if (dirEl) { const shown = data.path || _spPath; dirEl.textContent = shown; dirEl.title = shown; }
@@ -43712,7 +43712,7 @@ function _spNav(path) {
   _scratchpadLoad();
 }
 
-// A dumping ground, not a document editor (Ethan, 2026-10-08: "an extremely
+// A dumping ground, not a document editor (owner, 2026-10-08: "an extremely
 // quick and reliable/durable way to paste ... a makeshift clipboard dumping
 // ground ... with a file store"). A paste saves at once under a timestamp
 // name; nothing asks for a name first. PUT /api/file goes through apiCall, so
@@ -43779,13 +43779,13 @@ async function _spCaptureSave(text) {
   return true;
 }
 // Any file (pasted, picked or dropped) is stored as-is in the scratchpad
-// folder (Ethan, 2026-10-09: "scratchpad should support sending files too").
+// folder (owner, 2026-10-09: "scratchpad should support sending files too").
 // A pasted image with no real name gets a timestamp name.
 //
 // Bytes go through the same durable, chunked upload the worker terminal and
 // Files tab use (_uploadOrQueue -> IndexedDB -> /api/upload chunks with
 // retry and resume). A single multipart POST to /api/fs/upload lost a 30 MB
-// file from a phone with no error and no retry (Ethan, 2026-10-09).
+// file from a phone with no error and no retry (owner, 2026-10-09).
 function _spNamed(file) {
   const generic = !file.name || /^image\.(png|jpe?g|gif|webp)$/i.test(file.name);
   if (!generic) return file;
@@ -43824,7 +43824,7 @@ function _spHandlePaste(e, box) {
   const images = items.filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
   const text = e.clipboardData?.getData('text/plain') || '';
   if (box && box.value.trim()) {
-    // Typing: an image goes into the note, saved beside it (Ethan, 2026-11-08).
+    // Typing: an image goes into the note, saved beside it (owner, 2026-11-08).
     // The folder is read only after the config answer (_spLoadRoot), as every
     // other scratchpad write does: a paste made before it went to the fallback
     // folder ("not a directory" on CI, AF-1261; the wrong folder on an install
@@ -43837,7 +43837,7 @@ function _spHandlePaste(e, box) {
   images.forEach(_spSaveImage);
   if (text.trim()) _spCaptureSave(text);
 }
-// PASTING AN IMAGE INTO A NOTE (Ethan, 2026-11-08: "I should be able to paste
+// PASTING AN IMAGE INTO A NOTE (owner, 2026-11-08: "I should be able to paste
 // images in scratchpad"). The image is saved as a file in the note's folder,
 // through the durable chunked upload, and the note gets ![](name) at the
 // cursor; the preview shows it (renderer.image resolves relative paths). The
@@ -43889,7 +43889,7 @@ async function _spCopy(path) {
     showToast('Copied ' + path.split('/').pop());
   } catch (e) { showToast('Could not copy: ' + e.message); }
 }
-// Phone toolbar: the actions fold behind a "⋯" button (Ethan, 2026-10-10).
+// Phone toolbar: the actions fold behind a "⋯" button (owner, 2026-10-10).
 function _spMoreToggle(e) {
   if (e) e.stopPropagation();
   const box = document.getElementById('sp-actions');
@@ -44531,7 +44531,7 @@ function _emailRenderList(msgs) {
   host.innerHTML = html;
 }
 
-// SCHEDULED SENDS (Ethan, 2026-11-09: "we should be able to see the scheduled
+// SCHEDULED SENDS (owner, 2026-11-09: "we should be able to see the scheduled
 // list of emails being sent somewhere (maybe the email tab)"). Outbound drafts a
 // human approved for a later time, soonest first, across every account. The
 // actions are the approval banner's own: Send now, Reschedule, Discard.
@@ -44802,7 +44802,7 @@ function _connAccountsFor(c) {
 
 // The four google-* registry rows share one OAuth client and one grant per
 // account, so the tab shows them as ONE Google connector whose per-service
-// permissions live inside it (Ethan, 2026-10-09).
+// permissions live inside it (owner, 2026-10-09).
 // A test that tried nothing (no test endpoint, status "untested") is not a
 // failure: the server's status_after_test draws the same line.
 function _connTestFailed(t) { return !!t && !t.ok && t.status !== 'untested'; }
@@ -44914,7 +44914,7 @@ function _connSearch(v) { _connQuery = String(v || '').trim(); _connectorsRender
 // `_connAcctsState` keeps "not loaded" apart from "zero accounts": a load that
 // failed (a server restart mid-request) used to leave _connAccts null, which
 // every view read as an empty list, so the Google drawer said "No accounts
-// yet" over five working grants (Ethan, 2026-10-10). A failure now retries
+// yet" over five working grants (owner, 2026-10-10). A failure now retries
 // with backoff and the views say what actually happened.
 let _connAcctsState = 'idle';   // idle | loading | ok | failed
 let _connAcctsRetry = 0;
@@ -45605,7 +45605,7 @@ function _mdaiShowPage(which) {
 }
 function _mdaiListSearch(v) { _mdaiListFilter = v || ''; _mdaiRenderList(); }
 // The list is a directory view of the MDAI folder, the same rows and columns
-// as the Files tab (Ethan, 2026-10-15: "mdai list should just be file view like
+// as the Files tab (owner, 2026-10-15: "mdai list should just be file view like
 // other file viewers"). Only folders that hold a .mdai somewhere below them and
 // the .mdai files themselves are shown, since the folder also holds unrelated
 // files. Folders open in place; a .mdai opens its node page exactly as it does
@@ -45801,7 +45801,7 @@ async function openMdaiNode(path, opts) {
   if (_mdaiHist.length && !_mdaiShown) await _mdaiShowRun(_mdaiHist.find(h => h.status === 'ok') || _mdaiHist[0], true);
   _mdaiRender();
   if (_mdaiActive && _mdaiActive.running) { _mdaiPoll(node); return; }
-  // Opening shows the last result, then refreshes behind it (Ethan, 2026-08-22),
+  // Opening shows the last result, then refreshes behind it (owner, 2026-08-22),
   // unless the node says `refresh: manual`. The server runs one chain per node,
   // so opening a node that is already running joins that run.
   const doc = _mdaiCur.doc;
@@ -46682,12 +46682,12 @@ function _mdaiRenderSide() {
 
 
 // Ellipsis menu on the MDAI viewer: copy / export / read aloud the currently
-// shown version (Ethan, AMUX-3320). Read-aloud reuses _ttsSpeak.
+// shown version (owner, AMUX-3320). Read-aloud reuses _ttsSpeak.
 //
 // "Copy" puts the RENDERED output on the clipboard as text/html with the markdown
 // as text/plain, so pasting into Docs, Mail or Notion keeps headings, lists and
 // tables while a terminal or editor still gets markdown. The export items write
-// the same rendered HTML as a standalone page (Ethan, 2026-09-26: "copy/export
+// the same rendered HTML as a standalone page (owner, 2026-09-26: "copy/export
 // the rendered mdai contents").
 function _mdaiCurrentText() {
   const cur = _mdaiShown;
@@ -47039,13 +47039,13 @@ function openExplore(startPath, session) {
   _filesLoadBookmarks();   // load THIS session's shortcuts (or global if none)
 }
 // "Only this worker's files": the worker's Files tab, filtered to the files
-// the worker created or edited (Ethan, 2026-11-27). The list comes from
+// the worker created or edited (owner, 2026-11-27). The list comes from
 // /api/sessions/<w>/files-written and renders through the same table, so
 // sorting, search, selection and opening work as in any folder. The current
 // folder scopes it: every file the worker wrote below this folder, with its
 // path relative to the folder. The Opened column shows when the worker last
 // wrote the file instead.
-// Off by default and not remembered (Ethan, 11-30: "Why can't I see all of the
+// Off by default and not remembered (owner, 11-30: "Why can't I see all of the
 // files from my desktop? It only needs to be a basic file viewer"): a saved
 // "on" made every later visit to a worker's Files show only what it wrote.
 let _filesWorkerOnly = false;
@@ -47403,7 +47403,7 @@ function _fileLinkUrl(path) {
   const p = String(path || '').split('/').map(encodeURIComponent).join('/');
   return (_deepLinkBase || location.origin) + '/f' + (p.startsWith('/') ? p : '/' + p);
 }
-// A LINK TO THIS AMUX OPENS IN THIS AMUX (Ethan, 2026-10-28: "it should
+// A LINK TO THIS AMUX OPENS IN THIS AMUX (owner, 2026-10-28: "it should
 // recognize links when links are local and use them within the app rather
 // than opening a new browser/window"). A worker's /f/<path> file link, a /w/
 // worker link or a /#... view link opened a new browser tab or Mac app window.
@@ -47428,7 +47428,7 @@ function _ownLinkHash(href) {
 // The absolute path behind a link to a file on THIS amux (/f/<path>), or ''.
 // Such a link is shown as its path, the way amux shows every file: a worker
 // asked for "a link to the plan" wrote https://<this amux>/f/Users/... and the
-// owner read a server URL where a clickable path belonged (Ethan, 2026-11-06).
+// owner read a server URL where a clickable path belonged (owner, 2026-11-06).
 // The href stays, so a plain click opens the file here (_openOwnLink).
 function _ownFilePath(href) {
   const h = _ownLinkHash(href);
@@ -48030,7 +48030,7 @@ function openCreate() {
   const _grokBtn0 = document.getElementById('create-provider-grok');
   if (_grokBtn0) _grokBtn0.classList.remove('selected');
   const _iso0 = document.getElementById('create-isolated');
-  // Isolated by default (Ethan, 2026-10-09: "when creating a new worker make
+  // Isolated by default (owner, 2026-10-09: "when creating a new worker make
   // isolated checked by default"); untick it for a harness-driven worker.
   if (_iso0) { _iso0.checked = true; _toggleIsolated(true); }
   const _ollamaBtn0 = document.getElementById('create-provider-ollama');
@@ -48043,7 +48043,7 @@ function openCreate() {
   document.getElementById('create-name').value = '';
   document.getElementById('create-dir').value = (_filesCwd && _filesCwd !== '/') ? _filesCwd : (window._cloudEmail ? '/root' : '');
   document.getElementById('create-prompt').value = '';
-  // GROUP ON CREATE (Ethan, 2026-09-24: "make sure i can define a group if i
+  // GROUP ON CREATE (owner, 2026-09-24: "make sure i can define a group if i
   // want when i create a worker"). Prefilled with the group pill in view, and
   // offered every existing group; typing a new name makes a new group.
   const _grpEl = document.getElementById('create-group');
@@ -48637,7 +48637,7 @@ async function submitCreate() {
   }
   const _groups = _createGroupsFrom((document.getElementById('create-group') || {}).value);
   if (_groups.length) createBody.tags = _groups;
-  // ISOLATED (Ethan, 2026-08-27). Sent only when true: the server writes
+  // ISOLATED (owner, 2026-08-27). Sent only when true: the server writes
   // CC_ISOLATED=1 and absence already means "not isolated" to every reader, so
   // an explicit false would be a second spelling of the default.
   const _isoEl = document.getElementById('create-isolated');
@@ -48719,7 +48719,7 @@ async function submitCreate() {
   }
   showToast('Starting ' + name + '...');
   await fetchSessions();
-  // OPEN THE NEW WORKER (Ethan, 2026-10-31: "i just tried to make a worker
+  // OPEN THE NEW WORKER (owner, 2026-10-31: "i just tried to make a worker
   // nothing happened"). The create had succeeded (201) and the worker was
   // running, but this only scrolled to its card when the card was on screen:
   // from a worker view, a filtered list or another group, the dialog closed
@@ -48965,7 +48965,7 @@ const _peekScrollBody = document.getElementById('peek-body');
 // wheel or key moving down at the bottom asks for exactly what following
 // already shows. Treating those as "reading history" left the view parked
 // while new output grew under it, then locked it and flashed "New output"
-// (Ethan's recording, 2026-09-14, tubescience). bottom-follow-paused still
+// (The owner's recording, 2026-09-14, tubescience). bottom-follow-paused still
 // reports every real pause with its input and gap.
 _peekScrollBody.addEventListener('wheel', e => { if (e.deltaY < 0) _peekStopFollowing(e); }, {passive: true});
 // The touch half of the same rule the wheel handler above already follows.
@@ -49006,7 +49006,7 @@ document.getElementById('peek-body').addEventListener('scroll', function() {
     // badge does. The buffered frame is already recorded as the last frame,
     // so the next poll sees no change and never paints it: a question that
     // appeared while the reader was scrolled up stayed invisible below the
-    // last painted line (Ethan, 2026-10-02: "i cant scroll down all the way").
+    // last painted line (owner, 2026-10-02: "i cant scroll down all the way").
     if (buffered) {
       applyPeekSearch(false, false);
       this.scrollTop = this.scrollHeight;
@@ -49071,7 +49071,7 @@ function _peekShowSelPopover() {
       if (t) navigator.clipboard?.writeText(t);
       _peekHideSelPopover();
     };
-    // Read aloud the highlighted text (Ethan: "drag and highlight then I can do
+    // Read aloud the highlighted text (owner: "drag and highlight then I can do
     // lookup copy or read aloud"). Same /api/tts path as the one-click button;
     // the audio plays independently, so hiding the popover after kicking it off
     // is fine (_ttsSpeak's button-state restore is harmless on the hidden node).
@@ -49316,7 +49316,7 @@ function _pwaCb(e) {
     // Move focus to the target and let the NATIVE paste land there. It needs
     // no clipboard permission. WebKit (the amux desktop app, Safari) refuses
     // clipboard.readText() from a key handler, so the old path always toasted
-    // "Paste failed" when the terminal output had focus (Ethan, 2026-10-21:
+    // "Paste failed" when the terminal output had focus (owner, 2026-10-21:
     // "i can't copy/paste it gets error"). readText stays as the fallback for
     // a shell that fires no paste event at all.
     target.focus({ preventScroll: true });
@@ -49394,7 +49394,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  // The MDAI view: Escape goes back, as it does from any file (Ethan,
+  // The MDAI view: Escape goes back, as it does from any file (owner,
   // 2026-10-16). A node page closes to the list through closeMdaiNode, which
   // asks before dropping unsaved edits; the New MDAI page cancels. A source
   // picker opened over the node closes first.
@@ -49749,7 +49749,7 @@ function _humanSortSessions(a, b) {
 
 // Status order, then recency within each bucket.
 function _statusSortSessions(a, b) {
-  // PINNED OUTRANKS STATUS (Ethan, 2026-09-09: "pinned workers should be
+  // PINNED OUTRANKS STATUS (owner, 2026-09-09: "pinned workers should be
   // pinned to the top"). This was the only one of the four sorts that ranked
   // status FIRST and pinned second, so a pinned idle worker sat below every
   // working one — and status is the default sort, so it is the ordering most
@@ -49836,7 +49836,7 @@ function _applyWorkersPerRow() {
   }
 }
 
-// UI font (Ethan, 2026-10-14: "allow me to swap between: Geist, inter and IBM
+// UI font (owner, 2026-10-14: "allow me to swap between: Geist, inter and IBM
 // plex sans"). Per device, like zoom. index.html applies it before first paint.
 // IBM Plex Sans is the default (amux.io/brand), so '' means Plex and System is
 // a choice of its own. 'plex' predates that and now means the default.
@@ -50595,7 +50595,7 @@ function _renderBoardArchivedSection(container) {
   container.appendChild(wrap);
 }
 
-// NEVER THE WHOLE ARCHIVE (Ethan, 2026-12-12: "when i scroll to the right on
+// NEVER THE WHOLE ARCHIVE (owner, 2026-12-12: "when i scroll to the right on
 // the board the ios app just breaks"). This fetched every archived card with
 // every description and log, 91 MB of JSON for 11k cards, on every render of
 // a worker's Board panel and on any id search. The iPhone app's page reloaded
@@ -50847,13 +50847,13 @@ function _chromeTabSavedHash(id) {
   return h.charAt(0) === '#' ? h : '';
 }
 // The Mac app has real windows and tabs (Cmd-N, Cmd-T), so the in-page strip
-// is hidden there and the page always shows its own first tab (Ethan,
+// is hidden there and the page always shows its own first tab (owner,
 // 2026-10-19: "this is much cleaner, you can get rid of this now").
 const _nativeTabs = /Amux-Desktop/.test(navigator.userAgent || '');
 if (_nativeTabs) document.body.classList.add('native-tabs');
 // The Mac app splits a window into panes (drag a tab onto a pane's edge). There
 // Split does that in one click: this page, a second time, in a new pane on the
-// right half (Ethan, 2026-10-26: "make it a quick button which takes the
+// right half (owner, 2026-10-26: "make it a quick button which takes the
 // current active window and splits it"). An older app without the bridge, and
 // every browser, keep the in-page split.
 function _nativePaneBridge() {
@@ -51176,7 +51176,7 @@ function _chromeRenameTab(id) {
 
 /// WHERE THE EMPTY BAND ACTUALLY COMES FROM (AMUX-5025).
 ///
-/// Ethan has reported an empty strip above the worker header and below the
+/// The owner has reported an empty strip above the worker header and below the
 /// composer three times. Two real double-counted safe-area insets have been
 /// found and fixed and neither closed it. app.css has twenty rules that add
 /// `env(safe-area-inset-top)`, and reading them cannot say which are live on a
@@ -52379,7 +52379,7 @@ function _crmSteps(steps) {
   return (list || []).map((x, i) => (i ? 'day ' + (x.day || 0) + ' ' : '') + x.channel + ' ' + x.action).join(' · ');
 }
 
-// The voice check of the text (api/crm_voice.rs; Ethan, 2026-11-24: "a voice
+// The voice check of the text (api/crm_voice.rs; the owner, 2026-11-24: "a voice
 // that we're able to capture and adhere to"): what broke, a worker's reason
 // for sending it anyway, and what the link check found.
 function _crmVoiceLine(t) {
@@ -53205,7 +53205,7 @@ function _crmSequenceHtml(q, pool, prog) {
   const rules = (pool && pool.health && pool.health.rules) || {};
   h += '<div class="cx-sec">From emails</div><div class="crm-from-chips">' + (q.mailboxes || []).map(a => '<span class="cx-pill cx-idle crm-chip">' + esc(a)
       + ' <button class="crm-chip-x" aria-label="Remove ' + esc(a) + '" data-id="' + esc(q.id) + '" data-a="' + esc(a) + ('" onclick="_crmSeqMailbox(this.dataset.id,this.dataset.a,false)">' + _icon('x') + '</button></span>')).join('')
-    + '</div><div class="crm-form-row crm-form"><input id="crm-seq-mbox" class="input" type="email" placeholder="ethan@trymixpeek.com" aria-label="From address to add">'
+    + '</div><div class="crm-form-row crm-form"><input id="crm-seq-mbox" class="input" type="email" placeholder="owner@trymixpeek.com" aria-label="From address to add">'
     + '<button class="btn" data-id="' + esc(q.id) + '" onclick="_crmSeqMailbox(this.dataset.id,document.getElementById(\'crm-seq-mbox\').value,true)">Add</button></div>'
     + '<div class="crm-meta crm-wrap">' + esc(((q.mailboxes || []).length ? 'Each cold email goes from the ready address with the fewest sends today, so they share the load; a follow-up stays in its thread.'
       : pl.length ? 'None of its own: it uses its campaign\'s ' + pl.join(', ') + '.' : 'None yet: add the addresses its email goes out from (two per domain, Google inboxes). Your main domain is never used.')
@@ -53506,7 +53506,7 @@ function _crmNew() {
 
 function _crmNewHtml(kind) {
   const f = (id, ph, type = 'text') => '<input id="crm-new-' + id + '" class="input" type="' + type + '" placeholder="' + esc(ph) + '" aria-label="' + esc(ph) + '">';
-  let body = kind === 'sequence' ? f('name', 'Sequence name') + f('goal', 'Goal (book a meeting)') + f('mailboxes', 'From emails, comma separated (ethan@trymixpeek.com, ...)')
+  let body = kind === 'sequence' ? f('name', 'Sequence name') + f('goal', 'Goal (book a meeting)') + f('mailboxes', 'From emails, comma separated (owner@trymixpeek.com, ...)')
     : kind === 'campaign' ? f('name', 'Campaign name') + f('goal', 'Goal (book IP check demos)') + f('use_case', 'Use case (ip-check, creative-dna)')
     : kind === 'company' ? f('name', 'Company name') + f('domain', 'domain.com') + f('industry', 'Industry')
     : kind === 'deal' ? f('title', 'Deal title') + f('account', 'Company name') + f('amount', 'Amount (USD)', 'number')
@@ -53722,7 +53722,7 @@ let _mapView = localStorage.getItem('amux_map_view') === 'table' ? 'table' : 'li
 let _mapSelected = new Set();
 const _MAP_STATUS = { want: 'Want to go', been: 'Been', favorite: 'Favorite', closed: 'Closed' };
 
-// STOPWATCH FOR TIME TRIALS (AMUX-6114; Ethan, 2026-10-16: "add a stopwatch
+// STOPWATCH FOR TIME TRIALS (AMUX-6114; the owner, 2026-10-16: "add a stopwatch
 // thing to the maps tab and that fulfills our time trial use case"). Elapsed
 // time comes from timestamps, not a ticking counter, because iOS suspends the
 // page with the screen off. Distance comes from the phone's GPS points
@@ -54370,7 +54370,7 @@ function _mapSetDefaultView() {
   if (btn) { const o = btn.textContent; btn.textContent = 'Saved!'; setTimeout(function(){btn.textContent=o;},1500); }
 }
 
-// "YOU ARE HERE" (Ethan, 2026-10-11: "there should be a clear pin on where
+// "YOU ARE HERE" (owner, 2026-10-11: "there should be a clear pin on where
 // i am"). Locate Me used to fly the map to the fix and draw nothing there.
 // Now: a blue dot with a white ring and a pulse, inside a circle sized to the
 // fix's accuracy, kept live with watchPosition while the Map tab is open and
@@ -55085,7 +55085,7 @@ let _locSegments = [];
 let _locLayer = null;
 let _locHighlight = null;
 let _locLoading = 0;
-// Colours follow Ethan's mockup (2026-10-03): drive blue, walk green, bike orange.
+// Colours follow the owner's mockup (2026-10-03): drive blue, walk green, bike orange.
 const _LOC_MODE = {
   driving: {label: 'Driving', short: 'Drive', color: 'color-mix(in srgb, var(--accent) 87%, var(--shade))', icon: (_icon('car'))},
   walking: {label: 'Walking', short: 'Walk', color: 'color-mix(in srgb, var(--green) 87%, var(--bg))', icon: (_icon('footprints'))},
@@ -55230,7 +55230,7 @@ function _locRender(d) {
     const m = _LOC_MODE[s.kind === 'stop' || s.kind === 'gap' ? s.kind : (s.mode || 'unknown')] || _LOC_MODE.unknown;
     const title = s.kind === 'stop' ? 'Stop' : m.label + (s.mode_confidence === 'inferred' ? ' (inferred)' : '');
     // A move with nothing to time it has an instant, not a duration: "0 min"
-    // there was a claim the data could not make (Ethan, 2026-10-05).
+    // there was a claim the data could not make (owner, 2026-10-05).
     const untimed = s.kind === 'gap' && s.duration_known === false;
     const meta = (untimed ? 'around ' + _locFmtTime(s.start) + ' · time not recorded' : _locFmtSpan(s.start, s.end) + ' · ' + _locFmtDur(s.duration_s))
       + (s.kind === 'stop' && s.end_inferred ? ' · departure not reported' : '')
@@ -55288,7 +55288,7 @@ function _locFocus(i) {
     setTimeout(function() { if (_map) _map.invalidateSize(); }, 310);
   }
 }
-// OVERVIEW (Ethan, 2026-10-03, with a mockup: "make the amux map location tab
+// OVERVIEW (owner, 2026-10-03, with a mockup: "make the amux map location tab
 // contents look more like this heat map view"). Mode switches filter both the
 // distance totals and a per-mode heatmap; a period control; Top Places are
 // ~5 km areas the server names once and caches. Every figure is from the
@@ -55387,7 +55387,7 @@ function _locRenderOverview() {
   const modesEl = document.getElementById('map-loc-modes'), dist = document.getElementById('map-loc-dist');
   const shown = _locModesShown();
   // Compact chips, three to a row, so the period, distances and places stay on
-  // the first phone screen (Ethan asked for conservative real estate). Each chip
+  // the first phone screen (The owner asked for conservative real estate). Each chip
   // is a 44 px switch; off reads as a hollow, muted chip.
   _locSetHTML(modesEl, shown.map(k => {
     const m = _LOC_MODE[k], on = !_locModesOff.has(k);
@@ -55517,7 +55517,7 @@ async function _locExport(format) {
 // precise, pending, mode, delivered, stored, motion_pending, last_upload, last_error}.
 // Say what is actually missing. Inside an amux app build from before location
 // history there is no bridge at all, so "turn it on in Settings" points at a
-// switch that does not exist (Ethan, 2026-10-03, on build 6261).
+// switch that does not exist (owner, 2026-10-03, on build 6261).
 function _locEmptyHint() {
   const inApp = /AmuxApp/.test(navigator.userAgent || '');
   if (_locNativeAvailable()) return 'Nothing recorded here yet. Open <b>Settings</b> below and tap <b>Turn on</b> under <b>This iPhone</b>, then allow location <b>Always</b> and Motion.';
@@ -56370,7 +56370,7 @@ function _schedAuditRow(r, live) {
 // history lied in the first place.
 // The Run-now toast, from the server's own verdict.
 //
-// This is the line Ethan saw: "Ran · no output", green, over a run-now that
+// This is the line the owner saw: "Ran · no output", green, over a run-now that
 // delivered nothing — the endpoint returned `{"ok":true,"status":"ok","note":""}`
 // while its own comment admitted the runtime had no session delivery. The
 // client was not wrong; it faithfully rendered a lie. So the toast now says
@@ -56382,7 +56382,7 @@ function _schedRunToast(d) {
   // The offline outbox hands back a synthetic 202 {ok,queued,offline} with NO
   // `status`, so this used to fall through to `default` and render a QUEUED run
   // as "Ran · unknown outcome" — a run that has not run, described as if it had.
-  // That is what a Run-now click during a server blip produced (Ethan,
+  // That is what a Run-now click during a server blip produced (owner,
   // 2026-08-13, clicking during a build-swap restart; the POST threw, the
   // interceptor queued it and returned this 202). `offline` is set ONLY by
   // _outboxAccepted — the real server never sets it, and its genuine
@@ -56481,12 +56481,12 @@ function _copySchedId(id) {
   try { navigator.clipboard.writeText(id); } catch(e) {}
   if (typeof showToast === 'function') showToast(id + ' copied');
 }
-// Message-id copy, mirroring _copySchedId (Ethan, 2026-08-12: "each message row
+// Message-id copy, mirroring _copySchedId (owner, 2026-08-12: "each message row
 // has a message ID that I can copy similar to the schedule ID"). The value is
 // the cmd_history row id, rendered as MSG-<id> so a pasted reference is
 // unambiguous (a bare integer could be anything).
 //
-// COPY THE PREFIXED FORM (Ethan, 2026-08-15: "when i copy a message id include
+// COPY THE PREFIXED FORM (owner, 2026-08-15: "when i copy a message id include
 // MSG-"). This used to strip the prefix, on the reasoning that the clipboard
 // should hold "the raw id the API keys on". That premise is no longer true:
 // GET /api/history/{id} accepts BOTH (verified — MSG-28003 -> 200, 28003 -> 200,
@@ -56509,7 +56509,7 @@ function _copyMsgId(id) {
 // both the global scheduler and the worker-details peek, which render through
 // the same renderScheduler). `last_run` arrives either as an epoch int/string or
 // an ISO wall-clock string, so normalise both; the title carries the absolute
-// local time, the label the relative one (Ethan 2026-08-19). The total run
+// local time, the label the relative one (The owner 2026-08-19). The total run
 // count rides beside it, as it did on the old card.
 function _schedLastRunHTML(s) {
   const total = `<span title="Total runs">&#xD7;${s && s.run_count ? s.run_count : 0}</span>`;
@@ -56600,7 +56600,7 @@ function _sxPassCheckState(s) {
   const why = String(s.pass_detail || '').split('\n')[0];
   const st = s.pass_state || '';
   const map = {
-    // A passing check says so in the list too (Ethan, 2026-10-28: "make sure
+    // A passing check says so in the list too (owner, 2026-10-28: "make sure
     // the ux reflects this"), rather than reading as a plain Scheduled.
     pass: { word: 'Passing', tone: 'ok', status: { key: 'passing', label: 'Passing', why: 'The pass check passed: ' + why } },
     fail: { word: 'Failing', tone: 'bad', status: { key: 'failing', label: 'Check failing', why: 'The pass check fails: ' + why } },
@@ -56820,7 +56820,7 @@ function _sxRunDots(runs) {
   return (runs || []).map(r => {
     // The tooltip is where "it ran" stops being the whole story: which path
     // the command took and what Claude Code said about the submission.
-    // A RUNNING SHELL RUN IS ON THIS MACHINE, NOT IN THE WORKER (Ethan,
+    // A RUNNING SHELL RUN IS ON THIS MACHINE, NOT IN THE WORKER (owner,
     // 2026-09-25: "says this but the worker is idle").
     let bits;
     if (r.status === 'running') {
@@ -56955,7 +56955,7 @@ function _sxSelectedIds(session) {
 function _sxRenderBulk() {
   const live = new Set((schedules || []).map(s => s.id));
   for (const id of [..._sxSelected]) if (!live.has(id)) _sxSelected.delete(id);
-  // The Scheduler page's bar and the open worker's (Ethan, 2026-10-30: "make
+  // The Scheduler page's bar and the open worker's (owner, 2026-10-30: "make
   // it so i can do multiselect on a workers' schedules like bulk delete").
   for (const [barId, nId, session] of [['sched-bulk', 'sched-bulk-n', null], ['peek-sched-bulk', 'peek-sched-bulk-n', peekSession || '']]) {
     const bar = document.getElementById(barId);
@@ -57173,7 +57173,7 @@ function _evThen(x) {
 function _evRender(opts) {
   opts = opts || {};
   // In a worker's Schedules tab the section goes INSIDE the scrolling list,
-  // after the schedules: as a sibling box it sat on top of them (Ethan's
+  // after the schedules: as a sibling box it sat on top of them (The owner's
   // screenshot, 2026-11-11, "in the way").
   let el = document.getElementById('scheduler-events');
   if (opts.session) {
@@ -57720,7 +57720,7 @@ const _SYSJOB_STATUS = {
   not_spawned: { cls: 'bad',   label: 'NOT RUNNING', hint: 'nothing started this job — the failure that cost hours' },
 };
 
-// RUN NOW for a system job (Ethan, 2026-09-02: "system schedulers need a run
+// RUN NOW for a system job (owner, 2026-09-02: "system schedulers need a run
 // now btn").
 //
 // This section is deliberately not editable — no edit, no delete, because it is
@@ -57884,7 +57884,7 @@ function _peekRefreshSchedIfActive() {
 
 function runScheduleNow(id) { return _onlyOnce('schedule-run:' + id, () => _runScheduleNowOnce(id)); }
 async function _runScheduleNowOnce(id) {
-  // Ethan pressed Run three times in 63 seconds on SCHED-99 and reported
+  // The owner pressed Run three times in 63 seconds on SCHED-99 and reported
   // "nothing happens". All three RAN and all three succeeded — `exit 0 [noop]
   // quiet: CACHED 0.54s`. The button did its job and said nothing, so a
   // successful no-op was indistinguishable from a dead control, and the only
@@ -57915,7 +57915,7 @@ async function _runScheduleNowOnce(id) {
       // renders through _schedRunToast above, NOT here. Keying on `online` to
       // print "the server did not accept it" was the bug — on the first failed
       // fetch `online` is still true while the op was already queued for replay,
-      // so a queued run read as a rejection and invited a re-click (Ethan,
+      // so a queued run read as a rejection and invited a re-click (owner,
       // 2026-08-13, AMUX-3049). Only the pure-offline path is unspoken-for here.
       if (!online) showToast('Offline — run queued, will fire when reconnected');
     }
@@ -58074,7 +58074,7 @@ async function fetchBoard() {
     const statusesChanged = sj !== lastStatusesJSON;
     if (statusesChanged) {
       lastStatusesJSON = sj;
-      // Only accept a NON-EMPTY array (Ethan, 2026-08-06 — peek Board showing
+      // Only accept a NON-EMPTY array (owner, 2026-08-06 — peek Board showing
       // "30 issues" over a blank panel). boardStatuses ships with 7 sensible
       // defaults, and this line overwrote them with whatever came back. An
       // empty array, an error object or a 5xx body therefore wiped every column
@@ -58102,7 +58102,7 @@ async function fetchBoard() {
       // 100 cards mid-read. Merge the fresh page over the full set by id, and
       // let the next _boardEnsureFull (60s) true it up.
       if (_boardFullTs && boardItems.length > data.length) {
-        // UNION, not update-only (Ethan: "board search doesn't work", searching
+        // UNION, not update-only (owner: "board search doesn't work", searching
         // ac-264 for a card that plainly existed). The guard correctly refuses to
         // let the small default page SHRINK the full set, but it was implemented
         // as boardItems.map(...) — which rewrites cards already present and can
@@ -58156,7 +58156,7 @@ async function fetchBoard() {
 // API token — so unsanitized HTML = stored XSS → RCE. DOMPurify strips
 // scripts, event handlers, and javascript: URLs while keeping normal
 // formatting. If it failed to load, fall back to a conservative strip.
-// MERMAID IN MARKDOWN (Ethan, 2026-10-20: a "Course map" flowchart showed as
+// MERMAID IN MARKDOWN (owner, 2026-10-20: a "Course map" flowchart showed as
 // its source: "this should render"). marked emits ```mermaid fences as
 // <pre><code class="language-mermaid">; one observer finds them wherever
 // markdown is rendered (file viewer, scratchpad, chat, MDAI, cards), loads
@@ -58294,7 +58294,7 @@ new MutationObserver(records => {
 }).observe(document.documentElement, { childList: true, subtree: true });
 
 // Reading progress for the file viewer. iOS draws no scrollbar on a scrolling
-// div, so a long note gave no sense of where you were (Ethan, 2026-10-20). A
+// div, so a long note gave no sense of where you were (owner, 2026-10-20). A
 // thumb sized to the visible fraction tracks the scroll, can be dragged, and a
 // percentage shows while it moves.
 function _fileRailInit() {
@@ -58481,7 +58481,7 @@ function _mdSlug(text) {
     .replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').replace(/-+/g, '-');
 }
 
-// OBSIDIAN WIKILINKS (Ethan, 2026-10-20: a lesson table of [[#Lesson 1 ...|1. ...]]
+// OBSIDIAN WIKILINKS (owner, 2026-10-20: a lesson table of [[#Lesson 1 ...|1. ...]]
 // links showed as text, "these should link"). [[#Heading]] scrolls to that
 // heading in the same note; [[Note]], [[Note|label]] and [[Note#Heading]] open
 // the note beside the current file (".md" added when there is no extension).
@@ -58694,7 +58694,7 @@ function _renderMarkdownInner(raw, basePath) {
         const text = this.parser.parseInline(tokens);
         return '<h' + depth + ' id="' + _mdSlug(text) + '">' + text + '</h' + depth + '>\n';
       };
-      // A link to ANOTHER FILE opens IN the viewer (Ethan 2026-08-13: click a
+      // A link to ANOTHER FILE opens IN the viewer (The owner 2026-08-13: click a
       // link in a .md and go to that file — the tubescience master absorption
       // doc links to many files). Rendered as a data-attr link (onclick is
       // stripped by DOMPurify); a delegated handler (_bindMdFileLinks) does the
@@ -58712,7 +58712,7 @@ function _renderMarkdownInner(raw, basePath) {
                  (isDir ? ' data-dir="1"' : '') + ' title="' + esc(target) + '">' + text + '</a>';
         }
         // A link to a file on THIS amux (/f/<path>) is that file: it opens in
-        // the viewer, and a bare URL reads as its path (Ethan, 2026-11-06).
+        // the viewer, and a bare URL reads as its path (owner, 2026-11-06).
         const own = typeof _ownFilePath === 'function' ? _ownFilePath(href || '') : '';
         if (own) {
           const bare = text.replace(/<[^>]*>/g, '') === (href || '') || text === esc(href || '');
@@ -58978,7 +58978,7 @@ function _tagIdentifierFamilies(items) {
 ///  * overall frequency, as a weak prior so one-off tags sink.
 ///
 /// This is the deterministic floor. Real semantic clustering (embedding the
-/// titles and grouping by similarity) is the follow-up Ethan asked for and
+/// titles and grouping by similarity) is the follow-up the owner asked for and
 /// belongs server-side where embeddings can be cached per card revision —
 /// doing it here would mean an API call per keystroke.
 function _tagSuggestions(prefix, q) {
@@ -59238,7 +59238,7 @@ function _bqIs(item, val, ix) {
   const idleDays = sess && sess.last_activity
     ? (Date.now() / 1000 - sess.last_activity) / 86400 : Infinity;
   switch (val) {
-    case 'open':     return !_BQ_CLOSED.has(st) && !item.archived;   // archived = cleared (Ethan 12:08): an archived card is open in STATUS (restorable) but never counts as open WORK
+    case 'open':     return !_BQ_CLOSED.has(st) && !item.archived;   // archived = cleared (The owner 12:08): an archived card is open in STATUS (restorable) but never counts as open WORK
     case 'closed':   return _BQ_CLOSED.has(st);
     case 'active':   return st === 'doing' || st === 'review';
     case 'stale':    return !!item.stale;
@@ -59325,7 +59325,7 @@ function _bqIs(item, val, ix) {
 
 function _bqMatch(item, ast, ix) {
   for (const { t, neg } of ast.text) {
-    // EVERY field (Ethan, 2026-08-04). This covered 5; a card carries far more
+    // EVERY field (owner, 2026-08-04). This covered 5; a card carries far more
     // that a person searches by — who is reviewing it, who created it, what
     // type it is, what it depends on, and the History, which is where the
     // actual story of a card lives. Cheap: a client-side scan over the loaded
@@ -59409,7 +59409,7 @@ function _bqHideArchived(items, q) {
 }
 
 // Same shape as _bqHideArchived, for the `discarded` STATUS rather than the
-// `archived` FLAG (Ethan, 2026-09-23: "Clear board" moves everything on a
+// `archived` FLAG (owner, 2026-09-23: "Clear board" moves everything on a
 // worker's board to discarded, and a board that is now mostly discarded
 // cards should not bury the few live ones). Hidden by default, revealed by
 // `status:discarded` — the same token the "+ Filter" menu's Status group
@@ -59611,7 +59611,7 @@ function _bqEnsureFullText(items) {
     .finally(() => { _bqFullPending = false; });
 }
 
-// ── BM25 relevance ranking (Ethan 2026-08-18) ───────────────────────────────
+// ── BM25 relevance ranking (The owner 2026-08-18) ───────────────────────────────
 // Board free-text search MATCHES across every field (see _bqMatch's _hay); this
 // RANKS the matches by BM25F so the most relevant card is first rather than
 // whatever pos it happened to carry. Fields are boosted — a term in the title or
@@ -59861,7 +59861,7 @@ function _focusAsk(item) {
   // NEEDS-YOU marker so a re-marked card shows its freshest question. Only
   // then fall back to the desc's first meaningful line, then the title.
   const hay = (item.desc || '') + '\n' + (item.log || '');
-  const ms = [...hay.matchAll(/NEEDS[- ]?(?:YOU|ETHAN|HUMAN):\s*([^\n]+)/ig)];
+  const ms = [...hay.matchAll(/NEEDS[- ]?(?:YOU|OWNER|HUMAN):\s*([^\n]+)/ig)];
   if (ms.length) return ms[ms.length - 1][1].trim().slice(0, 400);
   // desc_head is the slim counterpart of "first meaningful line of desc".
   const d = (item.desc || '').replace(/^\*\*Prompt:\*\*\s*/i, '').split('\n').find(l => l.trim())
@@ -59924,8 +59924,8 @@ async function _focusAnswer() {
     + 'placeholder="Your reply — sent to the owning worker and recorded on the card"></textarea>', 'Send');
   const ans = (document.getElementById('focus-ans') || {}).value || '';
   if (!ok || !ans.trim()) return;
-  if (sess) { try { await _focusSend(sess, '[Ethan, re ' + item.id + '] ' + ans); } catch(e) {} }
-  await _focusPatch(item.id, { desc_append: '`answered` Ethan: ' + ans });
+  if (sess) { try { await _focusSend(sess, '[The owner, re ' + item.id + '] ' + ans); } catch(e) {} }
+  await _focusPatch(item.id, { desc_append: '`answered` The owner: ' + ans });
   await _focusResolveTag(item);
   showToast('Answered ' + item.id);
   _focusRebuild(); if (_focusIdx >= _focusList.length) _focusIdx = _focusList.length - 1;
@@ -59933,8 +59933,8 @@ async function _focusAnswer() {
 }
 async function _focusDecide(verdict) {
   const item = _focusList[_focusIdx]; if (!item) return;
-  await _focusPatch(item.id, { desc_append: '`decision` Ethan ' + verdict.toUpperCase() + ' ' + new Date().toISOString().slice(0,10) });
-  if (item.session) { try { await _focusSend(item.session, '[Ethan decision on ' + item.id + '] ' + verdict.toUpperCase() + ' — proceed accordingly.'); } catch(e) {} }
+  await _focusPatch(item.id, { desc_append: '`decision` The owner ' + verdict.toUpperCase() + ' ' + new Date().toISOString().slice(0,10) });
+  if (item.session) { try { await _focusSend(item.session, '[The owner decision on ' + item.id + '] ' + verdict.toUpperCase() + ' — proceed accordingly.'); } catch(e) {} }
   await _focusResolveTag(item);
   showToast(item.id + ' ' + verdict);
   _focusRebuild(); if (_focusIdx >= _focusList.length) _focusIdx = _focusList.length - 1;
@@ -59944,7 +59944,7 @@ async function _focusNudge() {
   const item = _focusList[_focusIdx]; if (!item) return;
   if (item.session) { await _focusSend(item.session,
     '[amux] Please advance ' + item.id + ' (' + (item.title||'').slice(0,60) + '): work it now, or post a status-update / mark its blocker. It is showing as blocked.'); }
-  await _focusPatch(item.id, { desc_append: '`nudge` Ethan asked ' + (item.session||'?') + ' to advance this' });
+  await _focusPatch(item.id, { desc_append: '`nudge` The owner asked ' + (item.session||'?') + ' to advance this' });
   showToast('Nudged ' + (item.session||'') + ' on ' + item.id);
   _focusRebuild(); if (_focusIdx >= _focusList.length) _focusIdx = _focusList.length - 1;
   _focusNext();
@@ -60004,7 +60004,7 @@ function renderBoardFilters() {
   const el = document.getElementById('board-filters');
   if (!el) return;
   _boardRenderViews();
-  // Curated + query-compiling (Ethan 07:19: chips filtered into an empty set
+  // Curated + query-compiling (The owner 07:19: chips filtered into an empty set
   // and machine tags polluted the row). Two fixes with one design rule:
   // clicking a chip APPENDS tag:x / session:x to the query — the same single
   // mechanism as the + Filter menu, which bypasses the owner toggle, so a
@@ -60033,7 +60033,7 @@ function renderBoardFilters() {
   el.innerHTML = html;
 }
 
-// RIGHT-CLICK ACTIONS ON A BOARD ITEM (Ethan, 2026-09-02: "allow me to right
+// RIGHT-CLICK ACTIONS ON A BOARD ITEM (owner, 2026-09-02: "allow me to right
 // click board items and get a dropdown of actions").
 //
 // Every mutation here goes through `_gateConfirm` + `moveBoardItem`, which is
@@ -60046,7 +60046,7 @@ function renderBoardFilters() {
 // Bound on the shared `_issueRowHTML` as well as the kanban card, because that
 // renderer already exists so the List view and the peek Board tab cannot drift
 // from each other — the same argument its own comment makes.
-// COLUMN ACTIONS (Ethan, 2026-09-02: "add a button on board view at a column
+// COLUMN ACTIONS (owner, 2026-09-02: "add a button on board view at a column
 // make an ellipse button and in that ellipse migrate all then a seperate
 // column, with a confirmation").
 //
@@ -60146,7 +60146,7 @@ async function _colMigrateAll(from, to, lane) {
     showToast('Migrate failed: ' + e.message);
   }
 }
-// "Clear board" (Ethan, 2026-09-23): the per-worker peek Board tab's version
+// "Clear board" (owner, 2026-09-23): the per-worker peek Board tab's version
 // of _colMigrateAll above, generalized to sweep EVERY status this worker has
 // cards in, not just one column. bulk-migrate takes one `from` per call, so
 // this is one call per status that actually has cards — `discarded` itself
@@ -60417,7 +60417,7 @@ function _boardWorkerGroupCollapsed(name, items) {
 // Shared Linear-dense issue row (AMUX-2152): status dot · id · one-line
 // title · owner chip · due · status badge, 44px tap target. ONE renderer for
 // the global List view and the peek Board tab, so the two surfaces cannot
-// drift (Ethan 07:17: same UX on both).
+// drift (The owner 07:17: same UX on both).
 // A status's words. A configured column's label first; then the statuses the
 // server itself sets (needsyou, blocked, armed, quarantined), which have no
 // column on a default board and used to show as a raw id.
@@ -60445,7 +60445,7 @@ function _issueRowHTML(item, opts) {
     '<span class="peek-issue-key">' + _hlSearch(esc(item.id), _rq) + '</span>' +
     // The PEEK query, not the global board query. This read boardSearchQuery,
     // so typing in a session's Board tab highlighted nothing — the search
-    // filtered correctly and looked broken, which is the failure Ethan
+    // filtered correctly and looked broken, which is the failure the owner
     // reported for messages, sitting one tab over.
     '<span class="peek-issue-title">' + owner + _hlSearch(esc(item.title), _rq) + '</span>' +
     '<span class="peek-issue-meta">' + (activity ? '<span class="board-card-live-label">' + (activity.linked ? 'Working now' : 'Last linked') + '</span>' : '') + badge + due + '</span>' +
@@ -60666,7 +60666,7 @@ function _boardCardSort(a, b) {
 // The fallback used to be `cols['todo'].push(item)`, and 51 live cards were
 // sitting in it: 26 needsyou, 17 blocked, 6 with status 'archived', 1 armed,
 // 1 resolved. Every one of them displayed as To Do. Deliberately NOT resolved
-// by adding these to boardStatuses: what the board's statuses are is Ethan's
+// by adding these to boardStatuses: what the board's statuses are is the owner's
 // to decide, not something to infer from stray data (ethos rule 8). A stray
 // column exists only while cards are in it and vanishes when the last one
 // leaves, so this surfaces the decision instead of taking it.
@@ -60851,7 +60851,7 @@ function _renderBoardColumnsInto(host, items, scope) {
       const _sgHas = sessionGates[scope.session] && Array.isArray(sessionGates[scope.session][st]) && sessionGates[scope.session][st].length;
       html += '<button class="col-gate-btn' + (_sgHas ? ' has-gate' : '') + '" onclick="event.stopPropagation();editSessionGate(\'' + escJs(scope.session) + '\',\'' + st + '\')" title="Edit this worker&#39;s gate for ' + esc(stObj.label) + ('">' + _icon('square-check') + '&#xFE0E; Gate</button>');
     }
-    // MIGRATE-ALL, on BOTH boards (Ethan: "the board elipse needs to be on the
+    // MIGRATE-ALL, on BOTH boards (owner: "the board elipse needs to be on the
     // worker board page"). It sits beside Gate because it is the same class of
     // control: it acts on the COLUMN, not on a card (AMUX-4044).
     //
@@ -60889,7 +60889,7 @@ function _renderBoardColumnsInto(host, items, scope) {
         const _g = Array.isArray(stObj.gate) ? stObj.gate : [];
         const _explicit = (stObj.mode || 'implicit') === 'explicit';
         if (_g.length || _explicit) {
-          // FOLDED ON A PHONE (Ethan, 2026-12-12: "fix the ux of board view").
+          // FOLDED ON A PHONE (owner, 2026-12-12: "fix the ux of board view").
           // Open, the box took 130px at the top of every column and pushed the
           // first card ~590px down a 812px screen. A phone shows the one-line
           // summary and opens it on a tap; a wider screen keeps it open.
@@ -61259,7 +61259,7 @@ function exportBoard(fmt) {
   showToast(`Exported ${items.length} issue(s) as ${ext.toUpperCase()}${q.trim() ? ' (filtered)' : ''}`);
 }
 
-// ON A PHONE THE BOARD OPENS ON AN OPEN COLUMN (Ethan, 2026-12-06: "maximize
+// ON A PHONE THE BOARD OPENS ON AN OPEN COLUMN (owner, 2026-12-06: "maximize
 // usable screen real estate"). The collapsed Backlog and To Do stubs lead the
 // column order and took 305 of 358px on an iPhone 13, so the first screen was
 // two labels and a 21px sliver of the first open column. Until the person
@@ -62130,7 +62130,7 @@ async function deleteSchedule(id) {
   if (!ok) return;
   if (_sxDetailId === id) closeSchedDetail();
   // Collapse the row FIRST — an instant repaint swallows the removal and reads
-  // as "where did it go / did I misclick" (Ethan: "deleting a schedule nothing
+  // as "where did it go / did I misclick" (owner: "deleting a schedule nothing
   // is displayed and it just silently works"). Then say it worked.
   const row = document.querySelector('[data-sched-id="' + CSS.escape(id) + '"]')
     || document.getElementById('sched-row-' + id);
@@ -62805,13 +62805,13 @@ async function openBoardDetail(id) {
   document.getElementById('board-detail-overlay').classList.add('active');
 }
 
-// ANSWER IN THE CARD (Ethan, 2026-10-01). A card waiting on the owner shows an
+// ANSWER IN THE CARD (owner, 2026-10-01). A card waiting on the owner shows an
 // answer box at the top; the peek header's needs-input chip opens the card with
 // it focused. Every action goes through _niApply, the same path as the
 // needs-input triage: message to the asking worker (deduped), marked note on the
 // card, card out of needsyou, read back.
 let _bdAnswerCtx = null;   // {card, worker}
-// The X on the answer box dismisses the ASK FOR GOOD, after a confirm (Ethan,
+// The X on the answer box dismisses the ASK FOR GOOD, after a confirm (owner,
 // 2026-10-12: "X should get rid of the needs input thing for good and there
 // should be an are you sure"). It used to only hide the box, so the card stayed
 // in needsyou and the chip, the pill and the re-nag all came back. Dismiss runs
@@ -63857,7 +63857,7 @@ let _fcInstance = null;
 let calEvents = [];
 let gcalEvents = [];
 let _calShowEvents = localStorage.getItem('amux_cal_show_events') !== '0';   // default on
-// No schedules layer (Ethan, 2026-10-24: "i dont want schedulers on the amux
+// No schedules layer (owner, 2026-10-24: "i dont want schedulers on the amux
 // calendar - its too bloated"). Every schedule's next run was drawn as an
 // event; schedules live in the Scheduler tab.
 let _calShowIssues = localStorage.getItem('amux_cal_show_issues') === '1';   // default off (noisy)
@@ -63910,7 +63910,7 @@ async function fetchGcalEvents() {
   if (src && activeView === 'calendar') src.refetch();
 }
 
-// ── Google calendars, Google-Calendar style (Ethan, 2026-10-10: "it should
+// ── Google calendars, Google-Calendar style (owner, 2026-10-10: "it should
 // basically be Google Calendar view but optimized mobile clean aesthetic").
 // Every calendar of every connected account, in its own Google color, with
 // the account's own RSVP shown the way Google shows it, read per visible
@@ -64094,7 +64094,7 @@ function _fcInit() {
   if (_fcInstance) { _fcInstance.destroy(); _fcInstance = null; }
   const isDark = document.documentElement.getAttribute('data-theme') === 'dark' || (!document.body.classList.contains('light'));
   const isMobile = window.innerWidth <= 600;
-  // Reopen on the view last used, on any device (Ethan, 2026-10-26: "make sure
+  // Reopen on the view last used, on any device (owner, 2026-10-26: "make sure
   // whatever view i last used is saved local. for cal"). Desktop used to keep
   // only month/week/day and dropped 3-day and Agenda; phones dropped Week.
   // The date being looked at comes back too while it is fresh (8h), so a
@@ -64395,7 +64395,7 @@ function _evCompose(dateId, timeId, allDay) {
 // then Close, Run tapped twice in Safari where a click does not focus the
 // button) shares the run already in flight instead of starting another: two
 // calendar events, a note saved as "note" and "note-2", a schedule run twice
-// (Ethan, 2026-10-24: "theres race conditions all over the app"). The shared
+// (owner, 2026-10-24: "theres race conditions all over the app"). The shared
 // run is counted and reported as double_submit_joined, so a control that is
 // pressed twice shows in the logs.
 const _onlyOnceRuns = new Map();
@@ -65251,7 +65251,7 @@ function _cacheBoardJSON(j) {
   // back localStorage.getItem('amux_board_cache') after a fetch.
   // SLIM THE CACHE, AND NEVER LET IT EVICT THE SESSION LIST (AMUX-2522).
   //
-  // RCA, 2026-08-07: Ethan could not view workers offline. The board cache is written
+  // RCA, 2026-08-07: The owner could not view workers offline. The board cache is written
   // from ?archived=0, which its own comment records as 129KB when this caching was
   // designed (AMUX-2271). It is 2.74MB today — 21x — because it carries full records
   // and non-archived card DESCRIPTIONS now total 3.22MB across 1241 cards. Against a
@@ -65377,7 +65377,7 @@ const _idb = (() => {
     tx.objectStore('uploads').delete(id);
     tx.objectStore('uploadChunks').delete(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]));
   }));
-  // CACHE WRITES ARE COALESCED (Ethan, 2026-10-23: the Mac app "is still so
+  // CACHE WRITES ARE COALESCED (owner, 2026-10-23: the Mac app "is still so
   // much slower than browser"). Every tab wrote the whole sessions list (~2MB)
   // on each change and a worker's peek history on every poll. WebKit runs an
   // origin's IndexedDB transactions through one storage process, so ten native
@@ -65431,7 +65431,7 @@ const _idb = (() => {
       body: JSON.stringify({kind: 'idb-reopened', verdict: 'idb_connection_reset', reason: String(reason || ''), had_connection: had, measured: true, n_considered: 1})}).catch(() => {}); } catch (_) {}
     return had;
   };
-  // A CACHE READ HAS A DEADLINE (Ethan, 2026-11-07: a worker opened to an empty
+  // A CACHE READ HAS A DEADLINE (owner, 2026-11-07: a worker opened to an empty
   // terminal, "this keeps happening"). A WebKit storage read can hang for hours.
   // The terminal's failed-fetch path awaited its saved copy, so its request
   // never settled, and every later poll for that worker reused the stuck
@@ -65639,7 +65639,7 @@ _offlineCapLoad().catch(() => {});
 _idb.pruneFiles(_FILE_CACHE_TTL_MS).then(n => {
   if (n) console.log('[files] evicted ' + n + ' offline file(s) not opened in 30 days');
 });
-// Read-alouds flush at 30 days (Ethan) + prime the index/badge.
+// Read-alouds flush at 30 days (owner) + prime the index/badge.
 _raPrune().then(() => { _raLoadIndex().then(_raUpdateBadge); });
 
 // IDB fallback: restore statuses from IndexedDB (preserves column order across reloads)
@@ -66349,7 +66349,7 @@ setInterval(() => {
   // "stale" reads healthy, and the badge sits on `Polling` — claiming a
   // fallback that is fetching — while the last render stays on screen.
   //
-  // Reported by Ethan 2026-09-08 over Tailscale: the client "just stores
+  // Reported by the owner 2026-09-08 over Tailscale: the client "just stores
   // everything that's been cached and presents it as if it's new". Measured in
   // e2e/tunnel-blackhole.spec.ts: with every /api/ request accepted and never
   // answered and the open stream severed, the indicator read `Polling` for the
@@ -66443,7 +66443,7 @@ async function _swOfferGoodOrigin() {
                  + 'certificate trust is unmeasured:', info.why);
     return;
   }
-  // THE BADGE CARRIES IT, NOT A FIXED BAR (Ethan 2026-09-24: "we already have
+  // THE BADGE CARRIES IT, NOT A FIXED BAR (The owner 2026-09-24: "we already have
   // a status thing in the top left. we need to be more conservative about real
   // estate"). This used to append a red position:fixed bar at z-index 9999,
   // three or four lines tall at phone width, ABOVE every modal. AMUX-2584 padded
@@ -66674,7 +66674,7 @@ async function pingServer() {
 }
 
 let _skillsData = { db: [], file: [], builtin: [], usage: {}, daily: [], windowDays: 30 };
-// Sort and pins (Ethan, 2026-09-29: "order by name or most frequently used",
+// Sort and pins (owner, 2026-09-29: "order by name or most frequently used",
 // "let me pin skills"). Usage comes from /api/skills/usage (transcripts: the
 // model's Skill calls and typed slash commands), which also returns a per-day
 // series and per-worker counts for the window. A pin IS a slash chip in the
@@ -67691,7 +67691,7 @@ function _offlineSettingsHTML() {
 // integrations/device). Switch the visible panel + active button, remember the
 // last tab, and reset the menu scroll so a new panel opens at the top.
 // ── Vault (vault.rs): cards workers use without reading, each with a limit ──
-// Every vault row shows its id and copies it on click (Ethan, 2026-10-16: "in vault
+// Every vault row shows its id and copies it on click (owner, 2026-10-16: "in vault
 // list make sure each has an id I can copy"). The id is what the API, `amux order`
 // and the audit log key on (sec_… for a secret, vlt_… for a payment method); the
 // env key name is not unique across scopes, so it cannot stand in for it.
@@ -68688,7 +68688,7 @@ function _settingsTab(name) {
 }
 
 // Settings > Connect > Transcription: the one engine setting Dictate and Recordings share
-// (GET/POST /api/transcription). Ethan, 2026-10-25: "we should have a centralized
+// (GET/POST /api/transcription). The owner, 2026-10-25: "we should have a centralized
 // transcription setting/config".
 function _transcriptionUsesText(u) {
   if (!u || !u.available) return 'nothing (' + ((u && u.why_unavailable) || 'no engine') + ')';
@@ -69001,7 +69001,7 @@ async function loadUsage() {
       // "Connect account" used to be a label with nothing behind it (2026-10-21): the row said
       // to connect and offered no way to. Providers with a CLI sign-in get the button here.
       // Every provider with a CLI sign-in offers it on its row, in every state
-      // (Ethan, 2026-10-21: "the same cli login flow for each"): "Sign in" while
+      // (owner, 2026-10-21: "the same cli login flow for each"): "Sign in" while
       // it has no account, "Switch account" once it reports one. Gemini on an
       // API key reads "Not reported" and used to get no button at all.
       const login = window.AmuxState && window.AmuxState.cliLogin && window.AmuxState.cliLogin.CLI_LOGINS[provider.id];
@@ -69101,7 +69101,7 @@ async function loadSpendAttribution() {
         +   esc(x.origin || x.session || '?') + '</span>'
         + '<span style="font-size:var(--fs-xs);color:var(--dim);white-space:nowrap;">' + usd(x.cost_usd) + '</span>'
         + '</div>').join('');
-    // Collapsed by default (Ethan, 2026-10-14); a refresh keeps it open if opened.
+    // Collapsed by default (owner, 2026-10-14); a refresh keeps it open if opened.
     const wasOpen = !!box.querySelector('details.settings-fold[open]');
     box.innerHTML =
         '<details class="settings-fold"' + (wasOpen ? ' open' : '') + '><summary style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:var(--space-1);">'
@@ -70058,7 +70058,7 @@ toggleSettings = function() {
 
 // Deep-link: #path=/some/path (or ?path= for backwards compat)
 // Hash-based routing works in PWA mode — SW never strips fragments, no iOS query-param loss
-// ── Back and forward (Ethan, 2026-10-28) ────────────────────────────────────
+// ── Back and forward (owner, 2026-10-28) ────────────────────────────────────
 // "some kind of back functionality that doesnt take up a lot of real estate".
 // Every URL write in amux used replaceState, so the browser's Back, the
 // phone's swipe and ⌘[ left amux instead of returning to the last place.
@@ -70286,7 +70286,7 @@ async function _handleDeeplink(hash) {
     const m = location.search.match(/[?&]view=([^&]+)/);
     if (m) hash = '#view=' + m[1];
   }
-  // #reconnect=<family>:<account>: the link in a connector alert (Ethan,
+  // #reconnect=<family>:<account>: the link in a connector alert (owner,
   // 2026-11-08: a grant that cannot refresh reaches the owner with one tap to
   // re-consent; runtime_jobs/connector_maintenance.rs builds it). It opens
   // Connectors and asks once, so a stray link never starts a grant unasked.
@@ -70400,7 +70400,7 @@ async function _handleDeeplink(hash) {
     return;
   }
   // #task=<worker>@<unix s> — one worker task, opened in the Tasks view (the
-  // task detail's "Copy link"). Ethan, 2026-10-18: "shareable links to a
+  // task detail's "Copy link"). The owner, 2026-10-18: "shareable links to a
   // single task".
   // #land-approve=<patch-id> — the owner approves one exact change to an
   // owner-gated path (scripts/land_gate.py, scripts/review-tiers.txt). The
@@ -70558,7 +70558,7 @@ async function _handleDeeplink(hash) {
     tryOpen(0);
     return;
   }
-  // #edit=<path> is #path= that lands a markdown file in Edit (Ethan,
+  // #edit=<path> is #path= that lands a markdown file in Edit (owner,
   // 2026-10-26: a texted check-in link opens the note ready to answer).
   let dpath = null, edit = false;
   if (hash && hash.startsWith('#path=')) {
@@ -70801,7 +70801,7 @@ function forceUpdate() {
   });
 }
 
-// What the server runs against main (GET /api/pull). Ethan, 2026-10-24: "i
+// What the server runs against main (GET /api/pull). The owner, 2026-10-24: "i
 // should easily keep the mac server up to date". The sentence is the server's;
 // this only colours it, so the card can never claim more than was measured.
 function _renderServerDeployStatus(d) {
@@ -71647,7 +71647,7 @@ function _askRenderThread(peek, latestHTML) {
 }
 const _ASK_SUGGESTIONS = [
   'What themes came up most?',
-  'What did Ethan ask for that is still not done?',
+  'What did the owner ask for that is still not done?',
   'Where did two lanes disagree?',
   'What keeps getting repeated?',
 ];
@@ -71888,7 +71888,7 @@ function _trendsRender() {
     html += '</div>';
   });
   if (!groups.length) html = '<div style="color:var(--dim);padding:var(--space-6);text-align:center;">No directives in this window.</div>';
-  // LEAD with the recurring weekly task-theme SUMMARY (Ethan: a summary running
+  // LEAD with the recurring weekly task-theme SUMMARY (owner: a summary running
   // every 7 days), with a selector to browse prior weeks; the live theme
   // clustering above is the current-window evidence beneath it.
   const summaryTop = '<div id="trends-summary-wrap" style="margin-bottom:var(--space-4);">'
@@ -73528,11 +73528,11 @@ function _reclaimVolumeNow() {
 }
 
 // The top of the tab: what still holds disk, and the cleanups that are safe in
-// one click. Ethan, 2026-10-20: "make sure i can actually do disk cleanup from
+// one click. The owner, 2026-10-20: "make sure i can actually do disk cleanup from
 // the disk cleanup tab ... there should be easy ways of cleaning up host in safe
 // ways". That day 105 GB sat staged in quarantine, freeing nothing, with the
 // only Purge buttons at the bottom of a 400-row page.
-// The daily disk reclaim (scripts/disk-reclaim-tick.sh, Ethan 2026-10-21:
+// The daily disk reclaim (scripts/disk-reclaim-tick.sh, the owner 2026-10-21:
 // "regular cleanups of data that has not been accessed in a while ... baked
 // into the metrics"). One card per class: its rule, what it holds in
 // quarantine now, and when that is purged. The rules are RECLAIM_* keys in the
@@ -73795,7 +73795,7 @@ function _torrentRender() {
 }
 
 // ── Storage tiers (api/tiering.rs) ─────────────────────────────────────────
-// Ethan, 2026-10-29: watched folders move between this Mac and a chosen cold
+// The owner, 2026-10-29: watched folders move between this Mac and a chosen cold
 // drive by how recently they were used, configured here in the Disk tab. The
 // server owns every decision and every refusal; this panel shows them and
 // queues requests. Polls only while a move or a run is in flight.
@@ -74395,7 +74395,7 @@ function _termLayout() {
   if (!view) return;
   // The view's offset from the top of the DOCUMENT. Its viewport top shrinks
   // as the page scrolls, and sizing from that made each resize taller than the
-  // last: the page grew by ~96px a step (Ethan, 2026-10-21, "weird infinite
+  // last: the page grew by ~96px a step (owner, 2026-10-21, "weird infinite
   // height thing"). The view was also shown as display:block, so the
   // container's flex:1 never applied and xterm's fit read back its own
   // content height; it is a flex column now (the _svViews row above).
@@ -74638,7 +74638,7 @@ window.addEventListener('resize', () => {
 let _msgsData = [];
 let _msgsAllSessions = null;   // store-derived dropdown options (AMUX-2548); null = not fetched
 let _msgsDeepQ = '';   // non-empty = server-side full-history search is active
-// WHICH WORKERS (Ethan, 2026-10-25: "multiselect/search for workers + groups
+// WHICH WORKERS (owner, 2026-10-25: "multiselect/search for workers + groups
 // here in global messages tab"). Several workers and several groups at once,
 // a union, applied by the SERVER (?session=a,b&group=x) so counts and pages
 // cover the whole store. Empty = every worker.
@@ -74871,11 +74871,11 @@ function _msgLocate(session, encText) {
 // which made the two views disagree BY DEFAULT: a message sent by a session,
 // a schedule or the harness existed in the store, showed in the worker's peek
 // Messages tab, and was silently absent from the global tab — including from
-// its Enter deep-search, which inherits the kind filter. Ethan: "make sure the
+// its Enter deep-search, which inherits the kind filter. The owner: "make sure the
 // message tab contents for global amux is the same tab contents as session
 // message, for example I cant locate a message that was sent." The kind chips
 // still narrow; they just no longer narrow SILENTLY as the starting state.
-// Default HUMAN, not all (Ethan, 2026-08-15). The other two message views
+// Default HUMAN, not all (owner, 2026-08-15). The other two message views
 // already opened on human — _cmdHistKind and _peekMsgFilter are both 'human' —
 // so this was the odd one out rather than a considered difference.
 // Safe with the chips because the counts are fetched SEPARATELY and unfiltered
@@ -75116,7 +75116,7 @@ function _messagesRender() {
   // Third copy of the same row markup, now the shared renderer. The burst
   // separator is genuinely this surface's own (it groups a human's rapid
   // sends), so it stays here and wraps the shared row. The DATE-GROUP header
-  // (sticky, one per calendar day) is the review-by-calendar pattern (Ethan):
+  // (sticky, one per calendar day) is the review-by-calendar pattern (owner):
   // rows are newest-first, so each header labels the day of the messages below
   // it; `data-day` lets the date picker scroll straight to a day.
   _msgListWrite(list, rows.map(m => {
@@ -75137,13 +75137,13 @@ function _messagesRender() {
   _msgTaskChipsFill(list);
 }
 
-// Calendar/time review helpers for the Messages timeline (Ethan 2026-08-13).
+// Calendar/time review helpers for the Messages timeline (The owner 2026-08-13).
 // ── Tasks ─────────────────────────────────────────────────────────────────
 // Every task a worker took on: one row per recorded task name (GET
 // /api/task-history, the task.renamed rows the fleet snapshot writes when the
 // "Task:" line on a worker changes). These are the model's own names for its
 // work and NOT board issues; a task links to a board card only when the worker
-// took it from one (Ethan, 2026-10-18: "indicate these aren't board issues").
+// took it from one (owner, 2026-10-18: "indicate these aren't board issues").
 //
 // Two scopes share this code: `main` is the top-bar Tasks view (every worker,
 // oldest first and numbered, with a List and a Timeline) and `peek` is a
@@ -75741,7 +75741,7 @@ function _msgDayLabel(ts) {
 // Jump the timeline to a chosen day. Rows are newest-first and paged; if the day
 // is older than what's loaded, keep loading older pages until it's in range (or
 // the store is exhausted), then scroll its header into view. The date-review
-// jump (Ethan): easily land on any past day without hand-scrolling.
+// jump (owner): easily land on any past day without hand-scrolling.
 /// How many pages the ACTIVE filter has. null total means the server did not
 /// report one (an old build): the pager then offers next/previous only, rather
 /// than inventing a last page.
@@ -76054,7 +76054,7 @@ function _pagesHostReady() {
     document.head.appendChild(s);
   });
 }
-// The Photos tab (Ethan, 2026-11-08) lives in photos.js and photos.css,
+// The Photos tab (owner, 2026-11-08) lives in photos.js and photos.css,
 // loaded the first time the tab opens so the rest of the dashboard does not
 // carry it. window.AmuxPhotos.mount(el) renders it into #photos-view.
 let _photosLoading = null;
@@ -79360,7 +79360,7 @@ async function _bwLoadProfiles() {
     const cur = sel.value;
     // Rebuild: Auto (empty) + registered profiles + real Chrome profiles
     sel.innerHTML = '<option value="">Configured default profile</option>';
-    // SAVED PROFILES FIRST (AMUX-3670, Ethan: "i have saved profiles in amux
+    // SAVED PROFILES FIRST (AMUX-3670, the owner: "i have saved profiles in amux
     // browser… i want it to be simple").
     //
     // This listed every DIRECTORY under playwright-auth/profiles, flat and in
@@ -79729,7 +79729,7 @@ async function _bwScreenshot(retries, silent) {
 // The live view used to fail SILENTLY: after a navigation, if screenshots kept
 // failing (browser closed, tab wedged, CDP capture timed out) the viewport just
 // stayed on the "Enter a URL" placeholder with no error — you could not tell a
-// not-started view from a broken one ("nothing is shown here", Ethan 2026-08-13).
+// not-started view from a broken one ("nothing is shown here", the owner 2026-08-13).
 // Now a failure that happens AFTER we expected a frame, and before any frame has
 // painted, replaces the placeholder with the real reason + a retry. Guarded so a
 // single transient live-tick miss never clobbers a good frame already on screen.
@@ -79743,7 +79743,7 @@ function _bwViewportFail(reason) {
   const attempts = _bwShotFails > 1 ? ' (' + _bwShotFails + ' failed attempts)' : '';
   const render = (running) => {
     // NOT-RUNNING and WEDGED are different states with different fixes, and this
-    // panel used to describe both as the second one (Ethan, 2026-08-15: a
+    // panel used to describe both as the second one (owner, 2026-08-15: a
     // "WebSocket protocol error / the tab may have closed or wedged" panel while
     // GET /api/browser/status said {"running":false}). Retry is _bwScreenshot,
     // which cannot succeed with no browser to screenshot — so the PRIMARY button
@@ -82790,7 +82790,7 @@ let _scrOldAppTold = false;
 // The amux Mac app built before its own screen recorder (2026-12-10) answers
 // no screen ops, so its page fell back to recording through the app's web
 // view, and that capture stops once the window is minimized or hidden
-// (Ethan, 2026-12-14: "When I minimized or did other tasks while a screen
+// (owner, 2026-12-14: "When I minimized or did other tasks while a screen
 // recorder happened it stopped"). Say so before it starts.
 function _scrInOldMacApp() {
   return /Amux-Desktop/.test(navigator.userAgent || '') && _scrKind() === 'browser';
@@ -83022,7 +83022,7 @@ function _openPathInFiles(path) {
   if(!path) return;
   try { closeFilePreview(); } catch(e) {}
   // A file opened from a worker's peek: the Files view loaded UNDER the peek,
-  // so the folder click looked like it did nothing (Ethan, 2026-10-06).
+  // so the folder click looked like it did nothing (owner, 2026-10-06).
   try { if (peekSession) closePeek(); } catch(e) {}
   switchView('files');
   setTimeout(()=>loadFiles(path),0);
@@ -83255,7 +83255,7 @@ function _cvFindName(conv) {
   // Two workers' direct message (`ww:<a>|<b>`): both names.
   if (conv && conv.indexOf('ww:') === 0) return conv.slice(3).split('|').join(' \u2194 ');
   // A direct message the list has not named (not loaded yet, or not in it):
-  // the other person, never the raw id. "p:doron@z.com|ethan@x.com" was the
+  // the other person, never the raw id. "p:doron@z.com|owner@x.com" was the
   // composer's placeholder on a phone and wrapped it to three rows.
   // Not knowing which address is yours (no list yet, no sign-in) names both:
   // guessing the first named the owner (messages-view-retained, 2026-10-28).
@@ -83291,7 +83291,7 @@ function _cvItem(conv, ico, label, u, m, extra) {
     '<span class="cv-lbl">' + esc(label) + '</span>' + (extra || '') +
     (m ? '<span class="cv-badge cv-badge-red">' + m + '</span>' : (u ? '<span class="cv-badge">' + u + '</span>' : '')) + '</button>';
 }
-// NEW MESSAGE (Ethan, 2026-10-28: "i want to be able to create/add messages").
+// NEW MESSAGE (owner, 2026-10-28: "i want to be able to create/add messages").
 // One picker over everything you can write to: channels, people and workers.
 // Picking opens that conversation with whatever you had typed still in the box.
 const _cvNew = { items: [], shown: [], pick: null };
@@ -83350,7 +83350,7 @@ function _cvRenderSide() {
     + (admin ? '<button type="button" class="cv-item" id="cv-manage-channels" onclick="_cvManageChannels()"><span class="cv-ico">+</span><span class="cv-lbl">Manage channels</span></button>' : '');
   const ppl = (L.people || []), dms = (L.direct || []), pairs = (L.pairs || []);
   document.getElementById('cv-people-sec').style.display = ppl.length || dms.length || pairs.length ? '' : 'none';
-  // Your own entry opens your notes to yourself, as in Slack (Ethan,
+  // Your own entry opens your notes to yourself, as in Slack (owner,
   // 2026-11-06: "i should also be able to open my own"). A worker that wrote
   // to you directly is listed here too, as its 1:1 with you.
   document.getElementById('cv-people').innerHTML = ppl.map(p => p.me && !p.conv
@@ -83366,7 +83366,7 @@ function _cvRenderSide() {
   }).join('') || '<div class="cv-empty">No workers you can reach</div>';
   _cvApplyFolds();
 }
-// CHANNEL SETTINGS (AA-52, Ethan 2026-10-28: "only owners/admins can but i
+// CHANNEL SETTINGS (AA-52, the owner 2026-10-28: "only owners/admins can but i
 // want to be able to create new channels, add people, remove people").
 // One dialog on the shared modal: the channel list (with New channel), and a
 // channel's settings (name, private, archive, people). A channel is a group;
@@ -83448,7 +83448,7 @@ async function _cvChMember(email, add) {
     : await _cvChApi('DELETE', '/' + encodeURIComponent(_cvCh.name) + '/members/' + encodeURIComponent(email));
   if (d) _cvChRender();
 }
-// Collapsible sidebar (Ethan, 2026-10-13: "this in messages tab contents
+// Collapsible sidebar (owner, 2026-10-13: "this in messages tab contents
 // should be collapsible?"). A folded section still lists the open
 // conversation and unread ones, so nothing that needs you is hidden. On wider
 // screens the whole sidebar folds to a rail. Both are remembered.
@@ -83484,7 +83484,7 @@ function _cvShowPane(which) {
   document.getElementById('cv-pane').style.display = which === 'conv' ? 'flex' : 'none';
   document.getElementById('msgs-log-pane').style.display = which === 'log' ? 'flex' : 'none';
 }
-// COMING BACK TO MESSAGES KEEPS YOUR PLACE (Ethan, 2026-10-27: "if im
+// COMING BACK TO MESSAGES KEEPS YOUR PLACE (owner, 2026-10-27: "if im
 // messaging someone and switch to worker view it retains the view of the
 // msg"). Leaving the view only hides it, so an open conversation is still in
 // the DOM with its posts, scroll and draft. Re-entering used to re-select it
@@ -83932,8 +83932,8 @@ function _cvRenderHead(sel, d) {
   document.getElementById('cv-head-people').innerHTML = (on ? '<span style="margin-right:var(--space-2)"><span class="cv-dot on" style="display:inline-block;margin-right:var(--space-1)"></span>' + on + ' online</span>' : '') +
     ppl.slice(0, 4).map(p => _cvAvatar(p.name, false, p.key)).join('');
 }
-// A POST RENDERS LIKE CHAT (Ethan, 2026-10-11: "make sure chat has the same
-// rendering stuff", screenshot of `@/Users/ethan/.amux/uploads/x.png` as dead
+// A POST RENDERS LIKE CHAT (owner, 2026-10-11: "make sure chat has the same
+// rendering stuff", screenshot of `@/Users/owner/.amux/uploads/x.png` as dead
 // text in #amux). The body used to be esc() plus its own path regex, which
 // required a space before the slash, so the `@path` every attachment rides on
 // never matched. It now goes through the worker Chat tab's pipeline:
@@ -83967,7 +83967,7 @@ function _cvBodyHtml(p) {
   }
   return h;
 }
-// INLINE IMAGE PREVIEWS, like Slack (Ethan, 2026-11-06: "make sure any image
+// INLINE IMAGE PREVIEWS, like Slack (owner, 2026-11-06: "make sure any image
 // links have an inline preview", screenshot of an `@.../IMG_5708.tiff` post
 // shown as a bare link). A local image path (absolute or ~/, with or without
 // the @ an attachment rides on) previews through /api/file/raw; a web link to
@@ -84007,7 +84007,7 @@ function _cvThumbFailed(img) {
   chip.onclick = () => path ? openFilePreview(path) : window.open(url, '_blank', 'noopener');
   img.replaceWith(chip);
 }
-// PATHS IN A POST ARE LINKS (AA-51, Ethan 2026-10-28). _linkifyPaths needs a
+// PATHS IN A POST ARE LINKS (AA-51, the owner 2026-10-28). _linkifyPaths needs a
 // file extension, so a folder such as /home/amux/wexus/runs/x/for-elliot was
 // plain text, and it stops at a space, so a worker's
 // `/home/.../Coeur Wine Co - AR Reconciliation.xlsx` was not linked at all.
@@ -84476,7 +84476,7 @@ function _cvDayLabel(ts) {
   const s = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   return same(d, today) ? 'Today · ' + s : same(d, y) ? 'Yesterday · ' + s : d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 }
-// A WORKER'S THREAD SHOWS WHAT REACHED IT (Ethan, 2026-10-11: "when i click a
+// A WORKER'S THREAD SHOWS WHAT REACHED IT (owner, 2026-10-11: "when i click a
 // worker i dont see the messages"). Its posts here are only the ones made in
 // this view, so a worker you talk to from its own page read as empty. Its
 // message history (the record All messages shows) is merged in by time, minus
@@ -84534,7 +84534,7 @@ function _cvRenderPosts(scroll) {
   if (scroll || nearBottom) _cvPinTo(box, { bottom: true });
   else if (keep) _cvPinTo(box, keep);
 }
-// WHERE YOU LEFT OFF (Ethan, 2026-10-29: "when i open messages it should scroll
+// WHERE YOU LEFT OFF (owner, 2026-10-29: "when i open messages it should scroll
 // to where i left off"). Opening a conversation goes, in order, to the first
 // message someone else sent since your last read (under a "New" line), else to
 // the post you were reading when you scrolled up and left, else the end. The
@@ -84556,7 +84556,7 @@ function _cvTopPost(box) {
   const el = [...box.querySelectorAll('.cv-post[data-id]')].find(e => e.getBoundingClientRect().bottom > top + 4);
   return el ? { id: el.dataset.id, off: Math.round(el.getBoundingClientRect().top - top) } : null;
 }
-// HELD WHILE IT SETTLES (Ethan, 2026-11-08: "it just scrolls to the bottom and
+// HELD WHILE IT SETTLES (owner, 2026-11-08: "it just scrolls to the bottom and
 // cuts off some shit"). Image previews and link cards get their height after
 // the posts are placed, so a conversation opened at its end showed the last
 // post half hidden behind the composer, and one opened at a saved post
@@ -84819,7 +84819,7 @@ setTimeout(_cvLoadList, 3000);
 setTimeout(_cvLoadProfiles, 3500);
 
 // ── Converse tab: hands-free voice conversations with a worker ──────────────
-// Ethan, 2026-10-11: "create a new tab in the worker details page called
+// The owner, 2026-10-11: "create a new tab in the worker details page called
 // 'converse' ... chat with your worker so I can be hands free ... a log of the
 // interactions and I should be able to replay any ... an expiration". Then:
 // "it needs to be more realtime and it shouldnt interrupt the worker, similar
@@ -84838,7 +84838,7 @@ setTimeout(_cvLoadProfiles, 3500);
 // through the chat companion; tell_worker (the worker's own terminal, only
 // when the owner says so); and amux's MCP tools as amux_*, which this page
 // forwards to POST /api/converse/<worker>/tool, where they run AS the worker
-// (Ethan, 2026-12-10: "worker bound, so as if I'm interacting with the
+// (owner, 2026-12-10: "worker bound, so as if I'm interacting with the
 // worker"). In the iOS app the same engine runs natively (ConverseBridge.swift)
 // so the conversation keeps going with the phone locked; a page's WebRTC mic
 // is suspended on lock. "browser" (free fallback, also used when minting or
@@ -86856,7 +86856,7 @@ function _drawFit() {
 // on its own resize and on scroll. When the canvas MOVES without resizing (the
 // header above it changes height, live mode or full screen ends, the page
 // settles after the editor mounted), the cache goes stale and every stroke
-// lands that far from the cursor (Ethan, 2026-10-12). Compare the cache with
+// lands that far from the cursor (owner, 2026-10-12). Compare the cache with
 // the real box and re-measure on any drift.
 function _drawSyncOffsets(why) {
   const d = _draw;
@@ -86890,7 +86890,7 @@ function _drawSyncOffsetsSoon(why) { requestAnimationFrame(() => _drawSyncOffset
 // user scrolling but not a focus() or scrollIntoView inside the editor; and a
 // header that changes height after the view was measured leaves the view
 // taller than the space. Either way the toolbar and the Draw header end up
-// off screen and the editor looks frozen (Ethan, 2026-10-13: "looks like its
+// off screen and the editor looks frozen (owner, 2026-10-13: "looks like its
 // stuck"). So: put the page back at the top and re-measure, on every scroll
 // and every resize of the shell above the view.
 function _drawPinPage(why) {
@@ -88142,7 +88142,7 @@ async function _drawRememberRecent(force) {
     try {
       const els = d.api.getSceneElements();
       // An empty drawing gets no picture: a thumbnail kept from earlier
-      // content showed strokes on a file that had none (Ethan, 2026-10-13).
+      // content showed strokes on a file that had none (owner, 2026-10-13).
       if (!els.length) entry.thumb = '';
       else {
         d.thumbAt = now;
@@ -89149,13 +89149,13 @@ function _drawRtAfterDiskReload(text, etag) {
 }
 
 // ═══════ COMMAND PALETTE (Cmd/Ctrl-K) ═══════
-// One box that finds any amux thing by name and opens it (Ethan, 2026-10-19:
+// One box that finds any amux thing by name and opens it (owner, 2026-10-19:
 // "cmd + k i can quickly get the worker, group, etc."). Small families are
 // matched here from what the page holds or fetches once per open; board cards
 // and schedules come from /api/palette, a server-side name index, because
 // shipping 28k card titles to every client is the wrong cost.
 //
-// Ranking (Ethan, 2026-10-24) is the server's scale, so both lists merge by
+// Ranking (owner, 2026-10-24) is the server's scale, so both lists merge by
 // score: `tier * 10000 + boost`. The tier is how the text matched (5 exact
 // name or id, 4 prefix or every word at a word start, 3 inside the title,
 // 2 only in the body, 1 fuzzy) and always wins. The boost orders one tier:
@@ -89891,7 +89891,7 @@ document.addEventListener('keydown', e => {
 }, true);
 
 // ── Hotkeys tab ─────────────────────────────────────────────────────────────
-// One place to set every shortcut amux answers (Ethan, 2026-10-26: "a global
+// One place to set every shortcut amux answers (owner, 2026-10-26: "a global
 // tab called hotkeys"). Two kinds of trigger: a key combination, and a text
 // trigger typed into any input (## starts dictation into that input). The
 // list is the `hotkeys` pref, so the browser, the phone and the Mac app share

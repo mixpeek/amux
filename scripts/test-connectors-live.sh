@@ -8,11 +8,11 @@
 # change can fix them. The Google OAuth client is in Testing, so a grant for
 # an account outside its Workspace expires after 7 days (AMUX-5019); the
 # schedule maps 3 to a logged run instead of a failure. Sends mail ONLY between owned accounts (default:
-# ethan@mixpeek.com to itself); nothing leaves the company.
+# owner@mixpeek.com to itself); nothing leaves the company.
 #
-#   scripts/test-connectors-live.sh [--account ethan@mixpeek.com] [--no-send]
+#   scripts/test-connectors-live.sh [--account owner@mixpeek.com] [--no-send]
 set -euo pipefail
-ACCOUNT=ethan@mixpeek.com
+ACCOUNT=owner@mixpeek.com
 SEND=1
 while [ $# -gt 0 ]; do
   case "$1" in

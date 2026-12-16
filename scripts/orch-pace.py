@@ -31,7 +31,7 @@ is ON PACE when rate_6h >= needed and BEHIND otherwise; with no closed_at on
 any card it is UNMEASURED and says so rather than reading as on pace. Proof has a checkpoint of its own, judged by projecting its 6h rate to it: half the completion
 cards verified by 24 hours before the deadline.
 
-Written 2026-10-01 for goal spec 12 (Ethan: "it needs to be finished by
+Written 2026-10-01 for goal spec 12 (owner: "it needs to be finished by
 Sunday and verify that we're on pace continuously until then").
 """
 import argparse, datetime as dt, json, os, ssl, subprocess, sys, urllib.request

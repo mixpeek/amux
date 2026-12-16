@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export a LIVE cloud env to an EnvSpec YAML (amux env_config / AMUX-2977 shape).
 
-The other half of Ethan's "save the env as YAML, rapidly redeploy for similar
+The other half of the owner's "save the env as YAML, rapidly redeploy for similar
 verticals": seed.py + /api/env/apply WRITE an env; this READS a running one back
 into the SAME schema, so you can capture a good env — produced docs and all — as
 a reusable vertical template instead of hand-authoring it.

@@ -80,7 +80,7 @@ try {
   // Persist unfinished work only with this private controller down. These are
   // historical queued rows, not artificial live production inputs.
   await amux.down();
-  db("update issues set status='needsyou',ask_actor='ethan',ask_type='decision',ask_question='Your call: reopen with direction?' where id=?",[reviewId]);
+  db("update issues set status='needsyou',ask_actor='owner',ask_type='decision',ask_question='Your call: reopen with direction?' where id=?",[reviewId]);
   db("insert into card_contracts(card,acceptance,command,hash,frozen_at,state,review_state,review_rounds,review_log) values(?, 'unchanged criteria', '(none: reviewed from evidence)', '', 1, 'frozen', 'escalated', 3, 'retained three failed reviews')",[reviewId]);
   for(const target of [harness,outside])db('insert into steering_queue(id,session,text,queued_at,guard,sender) values(?,?,?,?,?,?)',
     ['old-cross-'+target,target,'old-cross-input-'+target,Date.now()/1000,'message',peer]);

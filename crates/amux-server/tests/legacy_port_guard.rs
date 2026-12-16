@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 /// Files permitted to contain a literal legacy address, each with the reason.
 /// When the bind is finally dropped, most of these disappear with it.
 ///
-/// THE BIND WAS DROPPED 2026-08-11 (Ethan: "no more 8822 just rust"), and
+/// THE BIND WAS DROPPED 2026-08-11 (owner: "no more 8822 just rust"), and
 /// lib.rs's row went with it — exactly as this comment predicted. The mirror
 /// check below is what forced it: it failed with "allowlisted but no longer
 /// contains a legacy address — delete the row so the file is guarded again",
@@ -266,7 +266,7 @@ fn the_detector_can_actually_fail() {
         r#"AMUX_API="${AMUX_API:-https://localhost:8822}""#,
         "curl -sk https://127.0.0.1:8822/api/board",
         "open https://your-server:8822 in Safari",
-        "https://desktop.tail5ce8f5.ts.net:8822/health",
+        "https://desktop.tailnet-example.ts.net:8822/health",
         r#"format!("AMUX_URL={scheme}://localhost:8822")"#,
     ] {
         assert_eq!(

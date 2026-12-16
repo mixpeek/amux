@@ -24,7 +24,7 @@ async function prepare(page: Page) {
 
 // The badge is a status name with the job's age; the job's command line
 // (a label like "cd /Users/... && VAR=... python3 ...") is only in the tooltip
-// (Ethan, 2026-10-28: "these status names are wrong").
+// (owner, 2026-10-28: "these status names are wrong").
 test('a background job shows as a status with its age, and the tooltip names the job', async ({ page }) => {
   await prepare(page);
   const badge = page.locator('#cards .card[data-session="etl-lane"] .status-badge.background');

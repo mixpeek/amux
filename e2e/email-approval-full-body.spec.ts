@@ -1,4 +1,4 @@
-// The held-email card shows the WHOLE draft (Ethan, 2026-10-12: "did this get
+// The held-email card shows the WHOLE draft (owner, 2026-10-12: "did this get
 // cut off"). preview.body is capped at 2000 characters, so a 4510-character
 // reply showed its first half and Edit copied only that half into the box,
 // where Approve would have sent it. The card now renders review.body, the

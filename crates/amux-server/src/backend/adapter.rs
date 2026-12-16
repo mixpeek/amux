@@ -245,7 +245,7 @@ lazy_re!(RE_READING_FILES, r"^Reading \d+ file"); // py 18512
 // This is a working lane that looks exactly like an idle one to every other
 // signal: Claude Code draws the empty composer, and the status bar loses
 // "esc to interrupt" because the main loop is not generating — it is waiting.
-// Ethan, 2026-08-15: gtm-playbooks showed IDLE while its pane read "Waiting for
+// The owner, 2026-08-15: gtm-playbooks showed IDLE while its pane read "Waiting for
 // 9 background agents to finish" with nine subagents at 6-8 minutes each.
 //
 // Matched on the PANE text rather than the status bar's "N agents · ↓ to
@@ -782,7 +782,7 @@ fn claude_tui_state(clean: &str) -> TuiState {
     // because every downstream signal says idle: the composer is empty, the
     // prompt is drawn, and the status bar has dropped "esc to interrupt" since
     // the main loop is not generating. Without this, a lane orchestrating nine
-    // subagents for ten minutes reports IDLE (Ethan, 2026-08-15, gtm-playbooks).
+    // subagents for ten minutes reports IDLE (owner, 2026-08-15, gtm-playbooks).
     //
     // Checked BEFORE the interrupted/permission branches only in the sense of
     // being early — those return states this must not override, so the window is
@@ -2146,7 +2146,7 @@ Running 1 shell command · 5s…
 
     #[test]
     fn blocked_on_background_subagents_is_active_not_idle() {
-        // Ethan, 2026-08-15: gtm-playbooks showed IDLE while orchestrating nine
+        // The owner, 2026-08-15: gtm-playbooks showed IDLE while orchestrating nine
         // subagents. Frame transcribed from his screenshot — note what it does
         // NOT contain: no spinner, no "esc to interrupt", and a bare composer.
         // Every existing Active signal is absent, which is why it fell through
@@ -2314,7 +2314,7 @@ CLAUDE-POSTFIX-COMPLETE
         // codex shows this at startup before the composer; message delivery
         // must see it as a block (AMUX-3159) so the session isn't marked idle.
         let frame = "Welcome to Codex, OpenAI's command-line coding agent\n\n\
-                     > You are in /Users/ethan\n\n\
+                     > You are in /Users/owner\n\n\
                      Do you trust the contents of this directory? Working with untrusted\n\
                      contents comes with higher risk of prompt injection.\n\n\
                      \u{203a} 1. Yes, continue\n\

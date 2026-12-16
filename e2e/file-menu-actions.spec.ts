@@ -1,4 +1,4 @@
-// The file viewer's ⋯ menu carries what an OS file menu does (Ethan,
+// The file viewer's ⋯ menu carries what an OS file menu does (owner,
 // 2026-11-08: "make it so i can print files have all the file options like i
 // have for any os for files ... then test with pdf"): open in a new window,
 // show in folder, print, download, duplicate, rename, move, get info and

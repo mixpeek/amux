@@ -6,7 +6,7 @@
 #   1. Fast-forward the amux checkout (the bash CLI, this script, the unit templates).
 #   2. Compare ghcr.io/mixpeek/amux:main with the digest installed last time. :main is built from
 #      every push to main (.github/workflows/cloud-image-main.yml), so a server is on main's newest
-#      build minutes after it lands (Ethan, 2026-10-27: "all amux cloud instances always immediately
+#      build minutes after it lands (owner, 2026-10-27: "all amux cloud instances always immediately
 #      get the latest as they come out from main"). :latest, built only once all of CI passes
 #      (deploy-cloud.yml), is the fallback, and AMUX_IMAGE_TAG=latest keeps a server on it.
 #   3. New digest: copy its binaries in by rename, restart the server, and require /health to answer

@@ -1,7 +1,7 @@
 # Automations / Robots
 
 **Status:** design proposal (2026-07-03)
-**Owner:** Ethan
+**Owner:** the owner
 **One-liner:** A first-class tab where users define automations as Markdown SOPs and amux executes them by driving a browser (and, locally, the desktop) — intent re-resolved every run, not brittle coordinate replay.
 
 ---

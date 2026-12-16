@@ -1,5 +1,5 @@
 // Cmd+V and Cmd+C in a worker's terminal (the peek) need no clipboard permission.
-// Ethan, 2026-10-21: "i can't copy/paste it gets error". With the terminal output
+// The owner, 2026-10-21: "i can't copy/paste it gets error". With the terminal output
 // focused, Cmd+V called navigator.clipboard.readText(), which WebKit (the amux
 // desktop app, Safari) refuses from a key handler: "Paste failed — clipboard
 // blocked?" and nothing pasted. Now Cmd+V focuses the composer and the native

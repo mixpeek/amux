@@ -1,5 +1,5 @@
 // A ```mermaid block in a markdown file draws as a diagram in the file
-// viewer, rather than showing its source (Ethan, 2026-10-20: a "Course map"
+// viewer, rather than showing its source (owner, 2026-10-20: a "Course map"
 // flowchart, "this should render"). A diagram that does not parse keeps its
 // source and says why.
 import { test, expect } from './fixtures';

@@ -3,7 +3,7 @@
 //!
 //! # The split, and why it is the whole design
 //!
-//! Ethan asked for an inbox scored and ranked by "properties that are important
+//! The owner asked for an inbox scored and ranked by "properties that are important
 //! to the user", where those properties are inferred from the themes of the
 //! messages he sends amux, recomputed periodically, using the Meta-task model
 //! from Settings.

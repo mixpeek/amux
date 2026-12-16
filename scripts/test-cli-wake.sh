@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `amux wake` (Ethan, 2026-10-29: "make sure our amux scheduler has all the
+# `amux wake` (owner, 2026-10-29: "make sure our amux scheduler has all the
 # capabilities as claude loop/wakeup thing").
 #
 # Pinned here: a one-off posts `once` with the prompt's bytes intact (stdin

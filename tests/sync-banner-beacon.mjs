@@ -1,6 +1,6 @@
 // The sync banner records what it claims (AMUX-4682).
 //
-// Ethan screenshotted "Syncing 0/2" over two messages the server had already
+// The owner screenshotted "Syncing 0/2" over two messages the server had already
 // delivered. Finding out which two operations it meant was impossible: the
 // client beacons a composer accept and a display join, and wrote nothing when
 // it told him N operations were unsynced. This pins that it now does, and — the

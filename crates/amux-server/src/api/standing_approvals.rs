@@ -3,7 +3,7 @@
 //!
 //! # Why this exists
 //!
-//! 2026-09-27 04:24, two `amux alert` escalations reached Ethan's phone:
+//! 2026-09-27 04:24, two `amux alert` escalations reached the owner's phone:
 //!
 //! 1. mixpeek-cicd, P0 prod 500 on duplicate uploads: the canary refused a paid
 //!    lifecycle probe (a few cents) and asked for a go. He had ALREADY approved
@@ -1027,7 +1027,7 @@ pub fn routes() -> Router<AppState> {
 // Learned from the owner's own approvals
 // ---------------------------------------------------------------------------
 //
-// Ethan, 2026-09-28 08:55: "this needs to be more systematic. whenever we
+// The owner, 2026-09-28 08:55: "this needs to be more systematic. whenever we
 // approve it needs to be saved across the harness." Until now only "Approve &
 // always" (with a rule he typed) recorded anything; a plain Approve in triage,
 // Approve all, dragging the card on the board or `amux board todo` from his
@@ -1963,7 +1963,7 @@ mod learn_tests {
         let now = 1_790_000_000;
         // Live 2026-09-27/28 specimens.
         let l = learn_from("MM-83", "mxp-marketing", "credential",
-            "Can you mint a new Ethan Personal org API key in Studio and store it as GTM_MIXPEEK_API_KEY?", "", now).unwrap();
+            "Can you mint a new the owner Personal org API key in Studio and store it as GTM_MIXPEEK_API_KEY?", "", now).unwrap();
         assert_eq!((l.category.as_str(), l.scope.as_str()), ("credential", "global"));
         assert!(l.require_terms.len() >= 2 && l.require_terms.iter().all(|t| t.chars().count() >= 5), "{:?}", l.require_terms);
         assert_eq!(l.expires_at, now + LEARNED_TTL_DAYS * 86_400);
@@ -1992,14 +1992,14 @@ mod learn_tests {
     fn a_learned_approval_matches_the_same_ask_again_and_not_an_unrelated_one() {
         let now = 1_790_000_000;
         let l = learn_from("MM-83", "mxp-marketing", "credential",
-            "Can you mint a new Ethan Personal org API key in Studio and store it as GTM_MIXPEEK_API_KEY?", "", now).unwrap();
+            "Can you mint a new the owner Personal org API key in Studio and store it as GTM_MIXPEEK_API_KEY?", "", now).unwrap();
         let a = StandingApproval {
             id: 1, title: l.title, allowed: l.allowed, category: l.category, limits: String::new(),
             max_per_day: l.max_per_day, max_amount_usd: l.max_amount_usd, require_terms: l.require_terms,
             scope: l.scope, granted_by: "owner".into(), granted_at: now, source: l.source,
             expires_at: Some(l.expires_at), revoked: false, revoked_at: None, revoked_by: None,
         };
-        let v = match_ask(std::slice::from_ref(&a), "Can you mint the Ethan Personal org API key in Studio again and store it as GTM_MIXPEEK_API_KEY?",
+        let v = match_ask(std::slice::from_ref(&a), "Can you mint the the owner Personal org API key in Studio again and store it as GTM_MIXPEEK_API_KEY?",
             Some("credential"), "gtm-engine", &[], now, &|_| 0);
         assert!(matches!(v, MatchVerdict::Applied { .. }), "{v:?}");
         let v = match_ask(std::slice::from_ref(&a), "Can you rotate the NPM_TOKEN in the org's GitHub secrets?",
@@ -2023,8 +2023,8 @@ pub(crate) mod tests {
                 "max_per_day": 4,
                 "max_amount_usd": 1.0,
                 "scope": "global",
-                "granted_by": "ethan",
-                "source": "gs-4-gke-minimization decision #7, 2026-09-26 (Ethan answered \"defaults\")",
+                "granted_by": "owner",
+                "source": "gs-4-gke-minimization decision #7, 2026-09-26 (The owner answered \"defaults\")",
             }),
             json!({
                 "title": "P0 remediation with preserved prior state",
@@ -2033,8 +2033,8 @@ pub(crate) mod tests {
                 "limits": "only when the prior state is preserved and recoverable",
                 "require_terms": ["preserved", "recoverable", "snapshot", "lineage", "backup"],
                 "scope": "global",
-                "granted_by": "ethan",
-                "source": "Ethan 2026-09-27 04:24 (\"this shouldn't need my input\")",
+                "granted_by": "owner",
+                "source": "The owner 2026-09-27 04:24 (\"this shouldn't need my input\")",
             }),
         ]
     }
@@ -2081,7 +2081,7 @@ pub(crate) mod tests {
             max_amount_usd: None,
             require_terms: terms.iter().map(|t| t.to_string()).collect(),
             scope: "global".into(),
-            granted_by: "ethan".into(),
+            granted_by: "owner".into(),
             granted_at: 0,
             source: format!("card:X-{id}"),
             expires_at: None,
@@ -2479,7 +2479,7 @@ mod context_mark_tests {
             limits: String::new(),
             max_per_day: None,
             max_amount_usd: None,
-            granted_by: "ethan".into(),
+            granted_by: "owner".into(),
             granted_at: 1_790_000_000,
             source: "card:AMH-18".into(),
             expires_at: None,
@@ -2487,7 +2487,7 @@ mod context_mark_tests {
             revoked_at: None,
             revoked_by: None,
         };
-        let ask = "Atlas API key access list\nWill you sign ethan@mixpeek.com into Google so the Atlas key's IP access list can be edited (password, test, main, live, report)?\nEvery Atlas call";
+        let ask = "Atlas API key access list\nWill you sign owner@mixpeek.com into Google so the Atlas key's IP access list can be edited (password, test, main, live, report)?\nEvery Atlas call";
         let with_ctx = format!("{ask}{CONTEXT_MARK}Worth your attention specifically: a production Anthropic key leaked; test suite red on main.");
         let v = match_ask(std::slice::from_ref(&sa5), &with_ctx, Some("decision"), "gs12-model", &[], 1_800_000_000, &|_| 0);
         assert!(v.applied().is_none(), "require_terms only in the context must not apply SA-5: {v:?}");

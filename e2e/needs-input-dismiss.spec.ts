@@ -1,7 +1,7 @@
 // The X on a card's "Waiting on you" box dismisses the ask for good, after an
-// "are you sure" (Ethan, 2026-10-12). It used to only hide the box, so the card
+// "are you sure" (owner, 2026-10-12). It used to only hide the box, so the card
 // stayed in needsyou and kept flagging. Cancel in the confirm changes nothing.
-// It sends NOTHING to the worker (Ethan, 2026-10-21: "it should just dismiss it
+// It sends NOTHING to the worker (owner, 2026-10-21: "it should just dismiss it
 // and it shouldnt send anything to the worker"): a note on the card, needsyou
 // to backlog (todo would be dispatched back to the worker), and a permanent
 // server-side snooze so it stays gone on every device.

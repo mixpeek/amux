@@ -1,5 +1,5 @@
 // Group pills cycle neutral -> only -> hidden, and the list view survives a
-// reload for that client (Ethan, 2026-09-24).
+// reload for that client (owner, 2026-09-24).
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

@@ -306,7 +306,7 @@ fn lane_dirs() -> Vec<(String, String)> {
 /// own tree (`.../ai-for-smbs/smb-workspace/backend/.venv/bin/python`).
 ///
 /// LONGEST PREFIX WINS, and that is not a detail. Lane CC_DIRs NEST: measured
-/// 2026-09-16 there are 102 distinct ones and `/Users/ethan/Dev` is itself a
+/// 2026-09-16 there are 102 distinct ones and `/Users/owner/Dev` is itself a
 /// lane's CC_DIR, so those ai-for-smbs python processes match three lanes at
 /// once. Reporting the first match would name whichever lane happened to sort
 /// first and blame the wrong owner, which is worse than reporting none: the
@@ -626,7 +626,7 @@ const THROWAWAY_PREFIXES: &[&str] = &[
 /// call returns as though it worked.
 ///
 /// That is not hypothetical. A fixture lane called `client-left-fixture` was
-/// created this way, running Claude Code in /Users/ethan. The server adopted it
+/// created this way, running Claude Code in /Users/owner. The server adopted it
 /// ("re-armed pipe-pane"), the staged guard named it as a committer, and
 /// ba203699 permanently carries `Amux-Committer: client-left-fixture` for a
 /// lane that never existed (AMUX-4602, AMUX-4724).
@@ -717,7 +717,7 @@ mod tests {
         // POSITIVE CONTROL: a real home still spawns. Without this the cell
         // passes for a guard that refuses everything and stops the fleet.
         assert!(
-            spawn_allowed_from(std::path::Path::new("/Users/ethan/.amux"), false).is_ok(),
+            spawn_allowed_from(std::path::Path::new("/Users/owner/.amux"), false).is_ok(),
             "a real AMUX_HOME must still be allowed to spawn"
         );
 
@@ -780,8 +780,8 @@ bogus  1G 1G 1.0 unparseable
 202 1 S 5.0 2097152 /usr/bin/honest
 303 1 S 1.0 921600 /Users/e/Dev/other/bin/tool
 ";
-        // CC_DIRs NEST in reality: measured 2026-09-16, /Users/ethan/Dev is
-        // itself a lane's CC_DIR alongside /Users/ethan/Dev/ai-for-smbs, so a
+        // CC_DIRs NEST in reality: measured 2026-09-16, /Users/owner/Dev is
+        // itself a lane's CC_DIR alongside /Users/owner/Dev/ai-for-smbs, so a
         // lane process matches several. The fixture reproduces that.
         let lanes = vec![
             ("/Users/e/Dev".to_string(), "broad-lane".to_string()),

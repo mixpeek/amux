@@ -9,15 +9,15 @@
 // code and URLs stay as they are.
 import { test, expect, Page } from './fixtures';
 
-const EMAIL = 'ethan@mixpeek.com';
-const ME = { email: EMAIL, key: 'person:' + EMAIL, kind: 'person', name: 'ethan', scope_level: 'global', scope_name: '' };
+const EMAIL = 'owner@mixpeek.com';
+const ME = { email: EMAIL, key: 'person:' + EMAIL, kind: 'person', name: 'owner', scope_level: 'global', scope_name: '' };
 const WORKER = 'aa53-page-worker';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 async function setup(page: Page, conv: string, posts: any[], seed?: () => Promise<void>) {
   const list = { measured: true, n_considered: 1, me: ME,
     channels: [{ conv: 'g:amux', name: 'amux', unread: 0, mentions: 0, last_ts: 0 }],
-    people: [{ conv: 'p:' + EMAIL + '|' + EMAIL, email: EMAIL, name: 'ethan', me: true, online: true, unread: 0, mentions: 0 }],
+    people: [{ conv: 'p:' + EMAIL + '|' + EMAIL, email: EMAIL, name: 'owner', me: true, online: true, unread: 0, mentions: 0 }],
     workers: [{ conv: 'w:' + WORKER, name: WORKER, online: false, unread: 0, mentions: 0, last_ts: 0 }] };
   await page.route(/\/api\/conversations(\?.*)?$/, r => r.fulfill({ json: list }));
   await page.route(/\/api\/conversations\/[^/]+\/posts(\?.*)?$/, r => r.fulfill({ json: {
@@ -35,7 +35,7 @@ test('a member send from the worker page shows the same name and picture as thei
   const text = 'page send ' + Date.now();
   await page.route(/\/api\/avatars$/, r => r.fulfill({ json: { [EMAIL]: 7 } }));
   await page.route(/\/api\/avatars\/[^/?]+\?/, r => r.fulfill({ contentType: 'image/png', body: PNG }));
-  await setup(page, 'w:' + WORKER, [{ id: 1, conv: 'w:' + WORKER, author_key: 'person:' + EMAIL, author_name: 'ethan',
+  await setup(page, 'w:' + WORKER, [{ id: 1, conv: 'w:' + WORKER, author_key: 'person:' + EMAIL, author_name: 'owner',
     body: 'direct post', mentions: [], deliveries: [], ts: Date.now() - 60000 }], async () => {
     // The row a member's send from the worker page writes (origin is the server's stamp).
     const status = await page.evaluate(b => fetch('/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -46,12 +46,12 @@ test('a member send from the worker page shows the same name and picture as thei
   const fromPage = page.locator('.cv-post', { hasText: text });
   await expect(fromPage).toHaveCount(1);
   await expect(fromPage.locator('.cv-post-tag')).toHaveText('sent from its page');
-  await expect(fromPage.locator('.cv-post-who')).toContainText('ethan');
+  await expect(fromPage.locator('.cv-post-who')).toContainText('owner');
   await expect(fromPage.locator('.cv-post-who')).not.toContainText('member:');
   await expect(fromPage.locator('.cv-post-who'), 'the same key as the viewer, so it reads as you').toContainText('(you)');
   const pic = fromPage.locator('img.cv-av');
   await expect(pic, 'their picture, not a letter').toHaveCount(1);
-  await expect(pic).toHaveAttribute('src', /\/api\/avatars\/ethan%40mixpeek\.com/);
+  await expect(pic).toHaveAttribute('src', /\/api\/avatars\/owner%40mixpeek\.com/);
   expect(await pic.getAttribute('src')).toBe(await direct.locator('img.cv-av').getAttribute('src'));
 });
 

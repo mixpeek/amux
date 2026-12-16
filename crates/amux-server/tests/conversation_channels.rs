@@ -195,7 +195,7 @@ fn pin_ids(page: &Value) -> Vec<i64> {
     page["pins"].as_array().map(|a| a.iter().filter_map(|p| p["id"].as_i64()).collect()).unwrap_or_default()
 }
 
-/// Pinning a message inside a channel (Ethan, 2026-10-29): anyone who can read
+/// Pinning a message inside a channel (owner, 2026-10-29): anyone who can read
 /// the channel pins or unpins a post, a reply included; every page of posts
 /// carries the pins, newest pin first, with who pinned; someone who cannot
 /// read the channel can neither pin nor see its pins, and a deleted post drops

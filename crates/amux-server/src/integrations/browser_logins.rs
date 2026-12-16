@@ -433,17 +433,17 @@ mod tests {
         let far = Some(4_000_000_000);
         let jar = summarize(&[row(".google.com", "SID", far), row(".github.com", "user_session", far)], 1_700_000_000);
         let customer = summarize(&[row(".google.com", "SID", far)], 1_700_000_000);
-        let cands = vec![cand("ethan", "primary", &[], true, jar), cand("acme", "customer", &[], true, customer)];
-        let g = resolve_for_site("google.com", &cands, "ethan");
-        assert_eq!(g.profile, "ethan", "cookies do not decide a bound site's pick: the default, not the customer profile");
+        let cands = vec![cand("owner", "primary", &[], true, jar), cand("acme", "customer", &[], true, customer)];
+        let g = resolve_for_site("google.com", &cands, "owner");
+        assert_eq!(g.profile, "owner", "cookies do not decide a bound site's pick: the default, not the customer profile");
         assert!(g.session_bound && !g.signed_in, "{g:?}");
         assert!(g.why.contains("amux cdp open"), "the reason names the route that works: {}", g.why);
-        let accounts = resolve_for_site("accounts.google.com", &cands, "ethan");
+        let accounts = resolve_for_site("accounts.google.com", &cands, "owner");
         assert!(accounts.session_bound && !accounts.signed_in, "a subdomain is bound too");
-        let only_customer = vec![cand("ethan", "primary", &[], true, JarSummary::default()), cands[1].clone()];
-        assert_eq!(resolve_for_site("google.com", &only_customer, "ethan").profile, "ethan",
+        let only_customer = vec![cand("owner", "primary", &[], true, JarSummary::default()), cands[1].clone()];
+        assert_eq!(resolve_for_site("google.com", &only_customer, "owner").profile, "owner",
             "the only profile with google cookies is a customer's; it is still not picked");
-        let gh = resolve_for_site("github.com", &cands, "ethan");
+        let gh = resolve_for_site("github.com", &cands, "owner");
         assert!(gh.signed_in && !gh.session_bound, "{gh:?}");
     }
 
@@ -453,47 +453,47 @@ mod tests {
         let live_brex = summarize(&[row(".brex.com", "session", Some(now + 86_400))], now);
         let dead = summarize(&[row(".brex.com", "__cf_bm", Some(now + 60))], now);
         // The 2026-10-07 shape: `default` lists brex but its session is dead,
-        // `brex` is registered and empty, `ethan-money` holds the live login.
+        // `brex` is registered and empty, `owner-money` holds the live login.
         let cands = vec![
             cand("default", "", &[], true, dead.clone()),
             cand("brex", "deprecated", &["brex.com"], true, JarSummary::default()),
-            cand("ethan-money", "restricted", &["brex.com"], true, live_brex.clone()),
+            cand("owner-money", "restricted", &["brex.com"], true, live_brex.clone()),
         ];
-        let c = resolve_for_site("brex.com", &cands, "ethan");
-        assert_eq!(c.profile, "ethan-money");
+        let c = resolve_for_site("brex.com", &cands, "owner");
+        assert_eq!(c.profile, "owner-money");
         assert!(c.signed_in);
 
         // The same worker without access to the money profile is told the
         // truth: the registered profile, and that it will see a sign-in page.
         let mut denied = cands.clone();
         denied[2].allowed = false;
-        let c = resolve_for_site("brex.com", &denied, "ethan");
+        let c = resolve_for_site("brex.com", &denied, "owner");
         assert_eq!(c.profile, "brex");
         assert!(!c.signed_in);
         assert!(c.why.contains("expect a sign-in page"), "{}", c.why);
 
         // A site nobody covers falls to the default, saying so.
-        let c = resolve_for_site("example.com", &cands, "ethan");
-        assert_eq!((c.profile.as_str(), c.signed_in), ("ethan", false));
+        let c = resolve_for_site("example.com", &cands, "owner");
+        assert_eq!((c.profile.as_str(), c.signed_in), ("owner", false));
 
         // Role breaks a tie between two live logins: primary over deprecated.
         let both = vec![
             cand("old-github", "deprecated", &["github.com"], true,
                  summarize(&[row(".github.com", "user_session", Some(now + 86_400 * 30))], now)),
-            cand("ethan", "primary", &[], true,
+            cand("owner", "primary", &[], true,
                  summarize(&[row(".github.com", "user_session", Some(now + 86_400))], now)),
         ];
-        let c = resolve_for_site("github.com", &both, "ethan");
-        assert_eq!(c.profile, "ethan");
+        let c = resolve_for_site("github.com", &both, "owner");
+        assert_eq!(c.profile, "owner");
         assert_eq!(c.alternatives, vec!["old-github"]);
     }
 
     #[test]
     fn the_default_profile_is_scoped_then_primary_then_default() {
         let reg: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_value(serde_json::json!({"ethan": {"role": "primary"}, "x": {}})).unwrap();
-        assert_eq!(default_profile_for(Some("ethan-personal".into()), &reg).0, "ethan-personal");
-        assert_eq!(default_profile_for(None, &reg).0, "ethan");
+            serde_json::from_value(serde_json::json!({"owner": {"role": "primary"}, "x": {}})).unwrap();
+        assert_eq!(default_profile_for(Some("owner-personal".into()), &reg).0, "owner-personal");
+        assert_eq!(default_profile_for(None, &reg).0, "owner");
         assert_eq!(default_profile_for(Some("  ".into()), &serde_json::Map::new()).0, "default");
     }
 

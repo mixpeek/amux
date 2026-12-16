@@ -1,6 +1,6 @@
 //! /api/needs-input: the owner's triage queue (AMUX-5286).
 //!
-//! Ethan, 2026-09-27, pointing at the orange "17" header pill on his iPhone:
+//! The owner, 2026-09-27, pointing at the orange "17" header pill on his iPhone:
 //! "this should open a modal where i can go thru one by one quickly. the
 //! entire point of amux is to set this shit up to be set and forget and then
 //! very quickly or automatically plow thru blockers".
@@ -62,7 +62,7 @@ pub fn classify(ask_type: &str, text: &str) -> (&'static str, u8) {
     // (2026-09-27 20:40).
     let t = text.to_ascii_lowercase().replace('-', " ");
     let has = |w: &[&str]| w.iter().any(|x| t.contains(x));
-    // A REAL SPEND, not a money-adjacent word (Ethan, 2026-09-27 14:42: "the
+    // A REAL SPEND, not a money-adjacent word (owner, 2026-09-27 14:42: "the
     // bar for needs input just needs to be much higher"). "Should billing
     // /estimate be reachable without an API key", "what are the per-million
     // rates" and "six dead lanes" were all counted as money on the word
@@ -133,7 +133,7 @@ pub fn classify(ask_type: &str, text: &str) -> (&'static str, u8) {
         return ("outbound", 0);
     }
     // A credential ask is a credential ask, whatever else its text mentions
-    // (Ethan, 2026-09-27 19:22: "i dont think the needs input are even
+    // (owner, 2026-09-27 19:22: "i dont think the needs input are even
     // correct"). MF-730 "add two repo secrets ... this is a copy, not a
     // provisioning decision" read as money on "provisioning"; MD-219 "rotate
     // NPM_TOKEN ... publish has been dead" read as outbound on "publish".
@@ -821,7 +821,7 @@ mod tests {
         assert!(!clears_owner_bar("decision", "Want me to go after the Gemini source now, or wait for gs-4 to say whether it's theirs?"));
         assert!(!clears_owner_bar("budget", "May mvs-infra keep 24 hours of MVS restore points (retained snapshot generations)?"));
         // These should.
-        assert!(clears_owner_bar("credential", "Can you mint a new Ethan Personal org API key in Studio?"));
+        assert!(clears_owner_bar("credential", "Can you mint a new the owner Personal org API key in Studio?"));
         assert!(clears_owner_bar("access", "May amux-ops get roles/artifactregistry.admin on the us-east1 repo?"));
         assert!(clears_owner_bar("budget", "Do you approve a TS indexer node (about $90-130/mo spot)?"));
         assert!(clears_owner_bar("external", "Post the 526-character launch tweet natively from X yourself (file gtm/launch-videos/amux-launch.mp4)?"));
@@ -830,7 +830,7 @@ mod tests {
     #[test]
     fn declared_credentials_must_read_like_one_and_risky_prod_counts() {
         assert!(!clears_owner_bar("credential", "Want me to do that pass, or would you rather look at the categories yourself first?"));
-        assert!(clears_owner_bar("credential", "Can you mint a new Ethan Personal org API key in Studio?"));
+        assert!(clears_owner_bar("credential", "Can you mint a new the owner Personal org API key in Studio?"));
         assert!(clears_owner_bar("access", "Two repo secrets, one action each: add GTM_MIXPEEK_API_KEY and MIXPEEK_PROBE_API_KEY"));
         assert!(clears_owner_bar("decision", "May the zero-base pipeline promote MVS to production with ZB_PROMOTE_ACK=MVS-STANDBY-REPLICA and then verify its rollback?"));
         assert!(clears_owner_bar("decision", "May I roll the MVS prod primary without a warm standby?"));
@@ -907,8 +907,8 @@ mod tests {
     #[test]
     fn peer_actor_is_not_the_owner() {
         assert!(actor_is_owner(""));
-        assert!(actor_is_owner("Ethan"));
-        assert!(actor_is_owner("ethan (sign-in)"));
+        assert!(actor_is_owner("Owner"));
+        assert!(actor_is_owner("owner (sign-in)"));
         assert!(!actor_is_owner("mvs-infra"));
     }
 
@@ -1011,7 +1011,7 @@ mod tests {
                 "T-1",
                 "needsyou",
                 "code",
-                "Ethan",
+                "Owner",
                 "decision",
                 "Which option?",
                 300,
@@ -1034,7 +1034,7 @@ mod tests {
         seed(
             &conn,
             (
-                "T-3", "needsyou", "code", "Ethan", "decision", "Old one?", 100, 0,
+                "T-3", "needsyou", "code", "Owner", "decision", "Old one?", 100, 0,
             ),
         );
         seed(
@@ -1043,7 +1043,7 @@ mod tests {
                 "T-4",
                 "needsyou",
                 "code",
-                "Ethan",
+                "Owner",
                 "decision",
                 "Archived?",
                 50,
@@ -1069,7 +1069,7 @@ mod tests {
                 "T-6",
                 "todo",
                 "code",
-                "Ethan",
+                "Owner",
                 "decision",
                 "Not waiting?",
                 70,
@@ -1083,7 +1083,7 @@ mod tests {
                 "T-7",
                 "needsyou",
                 "decision",
-                "Ethan",
+                "Owner",
                 "decision",
                 "Both matchers?",
                 200,

@@ -362,7 +362,7 @@ mod tests {
         let file = env_of(&[("GOOGLE_SA_KEY_FILE_AMUX_IO", "/k/amux.json")]);
         let none = |_: &str| None;
         assert_eq!(domain_key_file(&file, &none, "hello@amux.io").as_deref(), Some("/k/amux.json"));
-        assert_eq!(domain_key_file(&file, &none, "ethan@mixpeek.com"), None, "another domain keeps the default key");
+        assert_eq!(domain_key_file(&file, &none, "owner@mixpeek.com"), None, "another domain keeps the default key");
         let ambient = |k: &str| (k == "GOOGLE_SA_KEY_FILE_AMUX_IO").then(|| "/k/env.json".to_string());
         assert_eq!(domain_key_file(&env_of(&[]), &ambient, "hello@amux.io").as_deref(), Some("/k/env.json"));
         assert_eq!(domain_key_file(&file, &ambient, "hello@amux.io").as_deref(), Some("/k/amux.json"), "server.env wins");
@@ -379,7 +379,7 @@ mod tests {
         std::fs::write(
             &env,
             format!(
-                "GOOGLE_SA_KEY_FILE={}\nGOOGLE_SA_SUBJECT=ethan@mixpeek.com\n",
+                "GOOGLE_SA_KEY_FILE={}\nGOOGLE_SA_SUBJECT=owner@mixpeek.com\n",
                 key.display()
             ),
         )

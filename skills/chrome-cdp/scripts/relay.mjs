@@ -2,7 +2,7 @@
 // cdp relay - hold ONE approved DevTools connection to the real Chrome and
 // share it with every cdp.mjs client.
 //
-// Why (Ethan, 2026-09-28: "make this permanent allow for everything"):
+// Why (owner, 2026-09-28: "make this permanent allow for everything"):
 // Chrome 144+ shows "Allow remote debugging?" for every NEW connection made
 // through chrome://inspect/#remote-debugging, and offers no flag, policy or
 // "remember" option to skip it (ChromeDevTools/chrome-devtools-mcp#825, closed

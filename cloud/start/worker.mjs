@@ -498,7 +498,7 @@ async function finish(env, sub, slug, srv) {
   return srv;
 }
 
-// Every server is behind Cloudflare (Ethan, 2026-10-31: "yes re: ts, and all new cloud instances").
+// Every server is behind Cloudflare (owner, 2026-10-31: "yes re: ts, and all new cloud instances").
 // A proxied record is all a server needs: cloud/desktop/edge-harden.sh, on its next self-update,
 // sees its name resolve to Cloudflare and admits web traffic from Cloudflare only. Let's Encrypt
 // still reaches Caddy, since Cloudflare passes plain-HTTP challenge requests through.

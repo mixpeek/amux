@@ -1,7 +1,7 @@
 //! What each person has open in amux right now: one entry per browser tab or
 //! app window, with the screen it shows (a view, a worker, a conversation).
 //!
-//! Ethan, 2026-10-29: "click a users avatar and know what screen(s)/window(s)
+//! The owner, 2026-10-29: "click a users avatar and know what screen(s)/window(s)
 //! are active for them ... anytime i can view avatars/users". Every dashboard
 //! tab reports where it is (`POST /api/presence/where`) when it moves and every
 //! 30 s; clicking any avatar asks `GET /api/presence/where?key=person:<email>`.

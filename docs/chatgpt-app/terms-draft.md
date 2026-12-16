@@ -1,6 +1,6 @@
 # DRAFT: amux Terms of Service
 
-Status: draft for Ethan's review (AMUX-5397). Not published. When approved,
+Status: draft for the owner's review (AMUX-5397). Not published. When approved,
 it goes to `site/terms/index.html` in the same layout as `site/privacy/`, and
 the footer links to it. Written to match the privacy page's plain style; it is
 not legal advice and should be read by whoever reviews our contracts.

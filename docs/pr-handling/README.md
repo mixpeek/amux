@@ -1,6 +1,6 @@
 # Pull request handling for mixpeek/amux
 
-Ethan asked on 2026-10-26 for a scheduler that looks at the repo's open pull
+The owner asked on 2026-10-26 for a scheduler that looks at the repo's open pull
 requests and handles them, and is allowed to merge. On 2026-10-27 he asked
 for it to be a closed loop: the handler posts its own reviews, so a PR
 moves without him.
@@ -27,13 +27,13 @@ Test: `scripts/test-pr-watch.sh` (in `checks`).
 ## Handler prompt
 
 Handle the open pull requests on mixpeek/amux. The watcher woke you because
-the set changed. Owner authority (Ethan, 2026-10-26 and 2026-10-27): you
+the set changed. Owner authority (owner, 2026-10-26 and 2026-10-27): you
 may merge, and you post your own reviews (closed loop).
 
 1. List them: `gh pr list -R mixpeek/amux --state open`. Read with the App
    token (`eval "$(~/.amux/github-app/get-token.sh)"`, then confirm a limit
    above 5000 with `gh api rate_limit`). Merge and approve as the admin
-   identity: `env -u GH_TOKEN -u GITHUB_TOKEN gh ...` (esteininger). The App
+   identity: `env -u GH_TOKEN -u GITHUB_TOKEN gh ...` (owner-gh). The App
    token cannot.
    Recipe and pitfalls: memory `upstream-pr-landing-recipe`.
 2. Skip an outside contributor's PR whose head commit and comments are
@@ -58,10 +58,10 @@ may merge, and you post your own reviews (closed loop).
      commit or PR that replaces it.
    - **Leave open** with one line saying what it waits on and who owns that.
      A product decision, a paid feature or removal of a user-facing feature
-     is Ethan's: list the options and leave it.
+     is the owner's: list the options and leave it.
    - A PR touching a fleet-wide path (the `amux` CLI, `runtime_jobs`, the
      launch path, `spawn_periodic`) needs your full suite run before merge.
-4. **Your own sandbox PRs** (opened by esteininger from a
+4. **Your own sandbox PRs** (opened by owner-gh from a
    `contrib/amux-sandbox-*` branch through `/amux-contribute`): nobody reads
    their comments, so a comment leaves them open forever (2026-10-28: #395,
    #396 and #397 sat 13 hours on blockers of a few lines each). Fix the
@@ -74,7 +74,7 @@ may merge, and you post your own reviews (closed loop).
    Then push the fixed commit to the PR's own branch (`git push
    --force-with-lease`), so GitHub CI runs it instead of this Mac. The
    watcher wakes you when CI finishes, and you merge it green. Say in the
-   log what you changed. A blocker that needs a design decision is Ethan's:
+   log what you changed. A blocker that needs a design decision is the owner's:
    list it in your final message.
 5. Tell an outside contributor, as the admin identity: `gh pr review N
    --request-changes --body-file F` for a blocker, `gh pr comment N` for a

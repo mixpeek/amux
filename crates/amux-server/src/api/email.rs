@@ -324,13 +324,13 @@ fn gmail_scope_allowed(home: &std::path::Path, lane: &str) -> Option<Vec<String>
     (!list.is_empty()).then_some(list)
 }
 
-/// The UNHAPPY PATH Ethan named as the acceptance test: a lane asking to send as
+/// The UNHAPPY PATH the owner named as the acceptance test: a lane asking to send as
 /// an account it is not scoped to must be DENIED, and told what it may use.
 ///
 /// Returns the refusal body, or `None` to allow. Also resolves the empty-`from`
 /// case: an unscoped lane keeps the historical default, a scoped lane defaults to
 /// its FIRST allowed account rather than to a global default it may not hold —
-/// otherwise "scoped to the personal account" would still send as ethan@ whenever
+/// otherwise "scoped to the personal account" would still send as owner@ whenever
 /// `from` was omitted, which is the same bug wearing a default.
 fn gmail_scope_check(
     home: &std::path::Path,
@@ -579,7 +579,7 @@ fn applescript_not_ported(account: &str) -> Response {
 /// Refuse a SEND/REPLY whose from-address is not a connected Gmail account, AND
 /// record the attempt where a human already looks (GE-621, prevention-a + its
 /// observability half). Refusing was already correct — the Rust server never had
-/// the silent Mail.app fallback that sent 3 replies from Ethan's personal account
+/// the silent Mail.app fallback that sent 3 replies from the owner's personal account
 /// off-ledger. But the refusal wrote NOTHING to /api/email/log or the server log,
 /// so an off-account attempt left no trace: the API did the right thing invisibly.
 /// Now every refused send lands in the audited log (`via: "refused"`, `refused:
@@ -948,7 +948,7 @@ pub async fn send(
                             "body": {
                                 "message_id": cand.get("message_id").cloned().unwrap_or(json!("")),
                                 "body": "...",
-                                "from": if from_acct.is_empty() { "ethan@mixpeek.com".to_string() } else { from_acct.clone() },
+                                "from": if from_acct.is_empty() { "owner@mixpeek.com".to_string() } else { from_acct.clone() },
                             },
                         },
                         "or_force": {
@@ -1529,10 +1529,10 @@ fn approval_required_response(
             "code": "approval_required",
             "approval_id": id,
             "preview": preview,
-            "why": "external recipients + worker origin: Ethan's rule (2026-08-22) — no email \
+            "why": "external recipients + worker origin: the owner's rule (2026-08-22) — no email \
                     to anyone outside the internal domains without explicit per-message human \
                     approval",
-            "what_to_do": "surface the preview to Ethan (board card or your turn output) and \
+            "what_to_do": "surface the preview to the owner (board card or your turn output) and \
                            STOP — do not send it again and do not approve it yourself. To change \
                            the words, edit this draft in place (below); a second send parks nothing new. \
                            A human approves from the dashboard origin: \
@@ -1566,7 +1566,7 @@ fn approval_required_response(
 
 /// POST /api/email/reject/{id} — the human DISCARD (AMUX-3698).
 ///
-/// Reported by autodesk, and Ethan hit the consequence directly: his approvals
+/// Reported by autodesk, and the owner hit the consequence directly: his approvals
 /// banner showed two of autodesk's `example.invalid` gate probes, and the only
 /// button on it was "Approve & send". A human looking at a draft they do not
 /// want has had exactly one move — wait an hour for the TTL — while the copy
@@ -1640,7 +1640,7 @@ pub async fn reject(
     // self-release is the whole loop the gate exists to break. Withdrawing a
     // send you queued is not a bypass; refusing it would leave a worker that
     // notices its own mistake with no way to clean up after itself, which is
-    // what left two probe drafts in Ethan's banner.
+    // what left two probe drafts in the owner's banner.
     match crate::api::email_approval::discard(&home, &id, &by) {
         Some(doc) => {
             let session = doc
@@ -1723,7 +1723,7 @@ pub async fn approve(
     Extension(ctx): Extension<Arc<EmailCtx>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    // OPTIONAL edited body (AMUX-5021). Ethan asked the approval banner for an
+    // OPTIONAL edited body (AMUX-5021). The owner asked the approval banner for an
     // Edit mode: "make edit enter edit mode where i can edit it manually".
     //
     // The frozen payload is a safety property — what the worker drafted is what
@@ -1754,7 +1754,7 @@ pub async fn approve(
             StatusCode::FORBIDDEN,
             json!({
                 "error": "approval must come from a human context — this request carries a \
-                          worker origin. Surface the preview to Ethan instead.",
+                          worker origin. Surface the preview to the owner instead.",
                 "code": "worker_cannot_approve",
             }),
         );
@@ -1791,7 +1791,7 @@ pub async fn approve(
     // set by the member middleware and stripped from inbound requests. Anyone
     // else is a named claim, recorded as such.
     let member = super::org::local_member_actor(&headers).map(str::to_string);
-    // WHO MAY RELEASE MAIL: the existing member roles (Ethan, 2026-11-12: "We
+    // WHO MAY RELEASE MAIL: the existing member roles (owner, 2026-11-12: "We
     // should have existing rbac levels for users in amux"). Any member can see a
     // held draft; releasing one takes an admin, like the vault does.
     if let Some(actor) = member.as_deref() {
@@ -1969,7 +1969,7 @@ pub async fn approve(
             }
         }
     }
-    // SCHEDULE INSTEAD OF SEND (Ethan, 2026-11-08: "when i approve outbound
+    // SCHEDULE INSTEAD OF SEND (owner, 2026-11-08: "when i approve outbound
     // email there should be another button to schedule for a date/time"). The
     // same checks above apply; the draft stays pending with the human's
     // decision on it, and the scheduled-send job releases it through this
@@ -2255,7 +2255,7 @@ fn stale_approval(home: &std::path::Path, id: &str, saw: u64, now: u64, approver
 }
 
 /// POST /api/email/approvals/{id}/edit — the lane that queued a held email
-/// rewrites its body before it is approved (Ethan, 2026-12-02). Body:
+/// rewrites its body before it is approved (owner, 2026-12-02). Body:
 /// `{"body": "<the whole new body>"}`.
 ///
 /// Only that lane may: another worker's draft is not its to change, a
@@ -2408,7 +2408,7 @@ pub async fn withdraw_approval(
 /// human's curl. Previews only; the frozen payload stays server-side.
 ///
 /// `pending` is what still needs a decision. A draft the human approved for a
-/// later time is in `scheduled`, soonest first (Ethan, 2026-11-09: "When an
+/// later time is in `scheduled`, soonest first (owner, 2026-11-09: "When an
 /// email is approved -> scheduled it shouldnt be in the scheduled thing
 /// anymore but we should be able to see the scheduled list").
 pub async fn list_approvals(Extension(ctx): Extension<Arc<EmailCtx>>, headers: HeaderMap) -> Response {
@@ -2641,7 +2641,7 @@ pub async fn message(
     // autodesk: the snippet path truncated bodies and hid attachments).
     //
     // SERVE THE SENT COPY WHEN WE SENT IT (GT-59). A cross-account send
-    // (info@ -> ethan@) stores TWO objects with one Message-ID, and Gmail's
+    // (info@ -> owner@) stores TWO objects with one Message-ID, and Gmail's
     // DELIVERY pipeline rewrites the recipient copy's text/plain part —
     // measured on the 2026-08-20 RB2B digest and reproduced with a controlled
     // probe: the sent copy read 120 lines / 44 blanks, the delivered copy 87
@@ -3092,7 +3092,7 @@ pub(crate) fn resolved_envelope(res: &Value, key: &str, from_payload: &str) -> V
 mod tests {
     // ---- AMUX-3103: the connector-scope eval -----------------------------
     //
-    // Ethan's acceptance for the whole connectors block is "verify/validate
+    // The owner's acceptance for the whole connectors block is "verify/validate
     // access in UNHAPPY paths", so these are written as the acceptance test and
     // not as an afterthought. Each one is a path that must DENY, plus the happy
     // path beside it — a deny-everything bug and a deny-nothing bug look
@@ -3125,10 +3125,10 @@ mod tests {
     #[test]
     fn wrong_account_is_denied_and_told_what_it_may_use() {
         let d = scope_home(&[("worker", "w", "AMUX_GMAIL_ACCOUNTS=personal@gmail.com\n")]);
-        let denial = gmail_scope_check(d.path(), "w", "ethan@mixpeek.com")
-            .expect_err("a lane scoped to personal MUST NOT send as ethan@mixpeek.com");
+        let denial = gmail_scope_check(d.path(), "w", "owner@mixpeek.com")
+            .expect_err("a lane scoped to personal MUST NOT send as owner@mixpeek.com");
         assert_eq!(denial["blocked"], "connector_scope");
-        assert_eq!(denial["requested"], "ethan@mixpeek.com");
+        assert_eq!(denial["requested"], "owner@mixpeek.com");
         // The refusal must be actionable: naming the allowed set is what stops
         // the caller retrying the same thing (the AMUX-2325 lesson).
         assert!(denial["error"]
@@ -3146,16 +3146,16 @@ mod tests {
         let d = scope_home(&[(
             "worker",
             "w",
-            "AMUX_GMAIL_ACCOUNTS=info@mixpeek.com,ethan@mixpeek.com\n",
+            "AMUX_GMAIL_ACCOUNTS=info@mixpeek.com,owner@mixpeek.com\n",
         )]);
         assert!(matches!(
-            gmail_scope_check(d.path(), "w", "ethan@mixpeek.com"),
+            gmail_scope_check(d.path(), "w", "owner@mixpeek.com"),
             Ok(None)
         ));
-        // Addresses are case-insensitive; a scope that rejected Ethan@ would be a
+        // Addresses are case-insensitive; a scope that rejected Owner@ would be a
         // deny-the-right-account bug, which is the failure users report as broken.
         assert!(matches!(
-            gmail_scope_check(d.path(), "w", "Ethan@Mixpeek.com"),
+            gmail_scope_check(d.path(), "w", "Owner@Mixpeek.com"),
             Ok(None)
         ));
     }
@@ -3163,7 +3163,7 @@ mod tests {
     #[test]
     fn omitted_from_defaults_into_scope_not_to_the_global_default() {
         // The subtle one. Without this, a lane scoped to the personal account
-        // still sends as ethan@mixpeek.com whenever `from` is omitted, because
+        // still sends as owner@mixpeek.com whenever `from` is omitted, because
         // the handler's historical default fires — scoped in name only.
         let d = scope_home(&[("worker", "w", "AMUX_GMAIL_ACCOUNTS=personal@gmail.com\n")]);
         match gmail_scope_check(d.path(), "w", "") {
@@ -3174,7 +3174,7 @@ mod tests {
 
     #[test]
     fn worker_scope_overrides_group_scope() {
-        // Ethan's actual layout: the mixpeek GROUP gets the work accounts, one
+        // The owner's actual layout: the mixpeek GROUP gets the work accounts, one
         // worker is moved to the personal account. This is the end-to-end proof
         // that connector scope rides the global->group->worker layers rather
         // than being a second mechanism.
@@ -3183,7 +3183,7 @@ mod tests {
             (
                 "group",
                 "mixpeek",
-                "AMUX_GMAIL_ACCOUNTS=info@mixpeek.com,ethan@mixpeek.com\n",
+                "AMUX_GMAIL_ACCOUNTS=info@mixpeek.com,owner@mixpeek.com\n",
             ),
             (
                 "worker",
@@ -3193,14 +3193,14 @@ mod tests {
             ("worker", "backend", "CC_TAGS=mixpeek\n"),
         ]);
         // worker layer wins for the overridden lane
-        assert!(gmail_scope_check(d.path(), "refresh-house", "ethan@mixpeek.com").is_err());
+        assert!(gmail_scope_check(d.path(), "refresh-house", "owner@mixpeek.com").is_err());
         assert!(matches!(
             gmail_scope_check(d.path(), "refresh-house", "personal@gmail.com"),
             Ok(None)
         ));
         // a lane with no worker override inherits the GROUP layer, not global
         assert!(matches!(
-            gmail_scope_check(d.path(), "backend", "ethan@mixpeek.com"),
+            gmail_scope_check(d.path(), "backend", "owner@mixpeek.com"),
             Ok(None)
         ));
         assert!(gmail_scope_check(d.path(), "backend", "personal@gmail.com").is_err());
@@ -3307,8 +3307,8 @@ mod tests {
     async fn a_send_without_from_is_held_from_the_only_account_or_refused_before_the_hold() {
         const ADMIN: [(&str, &str); 4] = [
             ("x-amux-local-member-verified", "1"),
-            ("x-amux-local-member-actor", "member:ethan@x.com"),
-            ("x-amux-session", "member:ethan@x.com"),
+            ("x-amux-local-member-actor", "member:owner@x.com"),
+            ("x-amux-session", "member:owner@x.com"),
             ("x-amux-local-member-admin", "1"),
         ];
         let draft = json!({ "to": "cto@customer.com", "subject": "Q", "body": "draft",
@@ -3357,8 +3357,8 @@ mod tests {
     async fn a_file_mailbox_holds_a_draft_and_never_sends_it() {
         const ADMIN: [(&str, &str); 4] = [
             ("x-amux-local-member-verified", "1"),
-            ("x-amux-local-member-actor", "member:ethan@x.com"),
-            ("x-amux-session", "member:ethan@x.com"),
+            ("x-amux-local-member-actor", "member:owner@x.com"),
+            ("x-amux-session", "member:owner@x.com"),
             ("x-amux-local-member-admin", "1"),
         ];
         let home = tempfile::tempdir().unwrap();
@@ -4097,7 +4097,7 @@ mod tests {
 
     // ---- AMUX-3510: the external-send approval gate ------------------------
     //
-    // Ethan's acceptance, in his words: "workers can never send emails to
+    // The owner's acceptance, in his words: "workers can never send emails to
     // people without explicit permissions." Each cell is a path that must
     // HOLD the send, next to the paths that must still flow — a
     // gate-everything bug and a gate-nothing bug look identical if only one
@@ -4263,7 +4263,7 @@ mod tests {
         ]);
         let (app, d, _r) = app_with(http.clone(), home.path());
         let db = rusqlite::Connection::open(d.path().join("email-api-test.db")).unwrap();
-        db.execute("INSERT INTO crm_voices (id,sender,name,rules,created,updated) VALUES ('VOX-1','owner','Ethan',?1,1,1)",
+        db.execute("INSERT INTO crm_voices (id,sender,name,rules,created,updated) VALUES ('VOX-1','owner','Owner',?1,1,1)",
             [json!({"banned": ["circling back"], "channels": {"email/email": {"max_words": 40}}}).to_string()]).unwrap();
         let send = |body: Value| send_req(&app, "POST", "/api/email/send", Some(body), &[("x-amux-session", "autodesk")]);
         let draft = json!({ "to": "hilmar.koch@autodesk.com", "subject": "Update", "from": ACCT,
@@ -4337,7 +4337,7 @@ mod tests {
     #[tokio::test]
     async fn a_human_send_and_an_exempt_lane_still_flow() {
         // Human context (no worker origin): external sends flow — the
-        // dashboard composer is Ethan himself.
+        // dashboard composer is the owner himself.
         let home = temp_home();
         let http = MockHttp::new(vec![
             ("GET", "/messages?q=", 200, json!({ "messages": [] })),
@@ -4364,7 +4364,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK, "{res}");
         assert_eq!(res["id"], json!("m9"));
 
-        // Exempt lane (server.env, Ethan's one line): flows with its origin.
+        // Exempt lane (server.env, the owner's one line): flows with its origin.
         let home2 = temp_home();
         std::fs::write(
             home2.path().join("server.env"),
@@ -4432,7 +4432,7 @@ mod tests {
 
     /// AMUX-3698: a human can DISCARD a held draft, and it is recorded.
     ///
-    /// Ethan's screenshot is the specimen: his approvals banner held two of
+    /// The owner's screenshot is the specimen: his approvals banner held two of
     /// autodesk's `example.invalid` gate probes and the only button was
     /// "Approve & send". The available moves were approve a worker's test email
     /// or wait an hour — ethos rule 3 on a human-facing surface.
@@ -5199,7 +5199,7 @@ mod tests {
 
     /// A signed-in member is a person (sandbox, 2026-11-12). The member
     /// middleware stamps `x-amux-session: member:<email>` beside its verified
-    /// marker, and reading that stamp as a lane refused Ethan's own Approve with
+    /// marker, and reading that stamp as a lane refused the owner's own Approve with
     /// `worker_cannot_approve`. This router has no middleware, so the headers
     /// below arrive exactly as the middleware leaves them on a member's request.
     #[tokio::test]
@@ -5211,8 +5211,8 @@ mod tests {
         ];
         const ADMIN: [(&str, &str); 4] = [
             ("x-amux-local-member-verified", "1"),
-            ("x-amux-local-member-actor", "member:ethan@x.com"),
-            ("x-amux-session", "member:ethan@x.com"),
+            ("x-amux-local-member-actor", "member:owner@x.com"),
+            ("x-amux-session", "member:owner@x.com"),
             ("x-amux-local-member-admin", "1"),
         ];
         // A plain member sees the draft but cannot release it, and it stays pending.
@@ -5233,7 +5233,7 @@ mod tests {
             .into_iter()
             .find(|x| x.get("approved") == Some(&json!(true)))
             .expect("the release is in the ledger");
-        assert_eq!(row["approved_by"], json!("member:ethan@x.com"));
+        assert_eq!(row["approved_by"], json!("member:owner@x.com"));
         assert_eq!(row["approver_verified"], json!(true), "proven by the marker, not claimed");
         assert_eq!(row["session"], json!("autodesk"), "the draft stays the worker's");
 
@@ -5244,7 +5244,7 @@ mod tests {
             "POST",
             &format!("/api/email/approve/{id}"),
             None,
-            &[("x-amux-session", "member:ethan@x.com"), ("x-amux-approver", "dashboard")],
+            &[("x-amux-session", "member:owner@x.com"), ("x-amux-approver", "dashboard")],
         )
         .await;
         assert_eq!(st, StatusCode::FORBIDDEN, "{e}");
@@ -5271,7 +5271,7 @@ mod tests {
     }
 
     /// The worker that queued a held email edits it before approval
-    /// (Ethan, 2026-12-02). Only that worker may; an Approve made on the
+    /// (owner, 2026-12-02). Only that worker may; an Approve made on the
     /// earlier words is refused and leaves the draft pending; the release
     /// sends the edited words; a scheduled draft can no longer be edited.
     #[tokio::test]
@@ -5398,7 +5398,7 @@ mod tests {
         assert_eq!(st, StatusCode::NOT_FOUND);
     }
 
-    /// Schedule instead of send (Ethan, 2026-11-08). The human's Schedule keeps
+    /// Schedule instead of send (owner, 2026-11-08). The human's Schedule keeps
     /// the draft pending and sends nothing; the job releases it once, at its
     /// time, with the approver and the edit it was scheduled with.
     #[tokio::test]

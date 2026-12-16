@@ -1,4 +1,4 @@
-//! The owner's own chats as a line into amux Messages (Ethan, 2026-11-09:
+//! The owner's own chats as a line into amux Messages (owner, 2026-11-09:
 //! "I should be able to @ a worker or person/user or # channel in iMessage or
 //! WhatsApp from my phone or email and it'll send that to the messages and
 //! even get it to do the actual work").

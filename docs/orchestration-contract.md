@@ -1,6 +1,6 @@
 # Orchestration contract
 
-Adopted by Ethan on 2026-10-05 ("adopt them all"), after a week of goal spec 12
+Adopted by the owner on 2026-10-05 ("adopt them all"), after a week of goal spec 12
 showed where amux coordinates well and where it does not measure, protect or
 offload. The harness enforces these rules through board transitions, git, launch
 configuration and the steering queue. Prompts may describe a rule; they never
@@ -422,7 +422,7 @@ lane is told. `GET /api/land` lists them under `red`. `AMUX_LAND_RED=0` in
 
 ## Acceptance: measured on goal spec 12
 
-Ethan, 2026-10-05: "make sure you monitor gs12 work as the acceptance criteria
+The owner, 2026-10-05: "make sure you monitor gs12 work as the acceptance criteria
 for these rules". A rule is accepted when GS-12 shows its effect, not when its
 code merges. Rollout per rule: a short dogfood on the `amux` lanes, then the
 `gs12-platform` group, then the fleet. The hourly GS-12 check (SCHED-543)

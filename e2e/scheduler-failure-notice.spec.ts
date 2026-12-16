@@ -1,4 +1,4 @@
-// A failing schedule shows who was told about it (Ethan, 2026-10-13: "if a
+// A failing schedule shows who was told about it (owner, 2026-10-13: "if a
 // scheduler is failing the worker should know and fix").
 //
 // The server records the notice on the schedule as failure_streak and

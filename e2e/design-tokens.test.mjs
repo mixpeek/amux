@@ -1,4 +1,4 @@
-// The design system's contract (Ethan, 2026-10-26): every visual value comes
+// The design system's contract (owner, 2026-10-26): every visual value comes
 // from a token, and themes are versioned JSON that validate before they apply.
 // Runs in CI with the other e2e/*.test.mjs (rust.yml, "Dashboard client unit tests").
 import { test } from 'node:test';

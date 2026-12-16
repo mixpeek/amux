@@ -3198,7 +3198,7 @@ fn warn_outdated_hook(session: &str, dir: &str) {
 /// This used to be the constant `scripts/install-hooks.sh`, which is only
 /// correct for a caller already inside the amux checkout. Measured 2026-08-27 by
 /// amux-frustrations: this checkout emits ZERO of these warnings. All 272 in one
-/// day came from lanes under /Users/ethan/Dev/mixpeek, where
+/// day came from lanes under /Users/owner/Dev/mixpeek, where
 /// `scripts/install-hooks.sh` does not exist at any path — so 100% of recipients
 /// were handed an instruction that cannot resolve. A remedy that cannot be run
 /// is worse than none: it reads as actionable and costs the reader the attempt.
@@ -7513,7 +7513,7 @@ mod tests {
     ///
     /// The old constant `scripts/install-hooks.sh` resolved for nobody who
     /// received it — every one of 272 warnings in a day came from lanes under
-    /// /Users/ethan/Dev/mixpeek, where that path does not exist. The remedy must
+    /// /Users/owner/Dev/mixpeek, where that path does not exist. The remedy must
     /// therefore carry the TARGET DIR (install-hooks.sh's foreign-checkout mode,
     /// which never writes the other repo's pre-commit).
     ///
@@ -7523,14 +7523,14 @@ mod tests {
     /// reader the attempt, which is worse than printing none.
     #[test]
     fn the_outdated_hook_remedy_names_the_target_dir_and_never_fakes_a_path() {
-        let d = "/Users/ethan/Dev/mixpeek/server/mvs";
+        let d = "/Users/owner/Dev/mixpeek/server/mvs";
         // SAFETY: single-threaded unit test, restored below.
         let prev = std::env::var("AMUX_REPO").ok();
-        std::env::set_var("AMUX_REPO", "/Users/ethan/Dev/amux");
+        std::env::set_var("AMUX_REPO", "/Users/owner/Dev/amux");
         let r = super::outdated_hook_remedy(d);
         assert_eq!(
             r,
-            format!("/Users/ethan/Dev/amux/scripts/install-hooks.sh {d}")
+            format!("/Users/owner/Dev/amux/scripts/install-hooks.sh {d}")
         );
         assert!(
             r.contains(d),

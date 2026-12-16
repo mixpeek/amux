@@ -8,7 +8,7 @@ For every lane matching --prefix (plus --orchestrator) over the last --hours:
   done      cards sitting at `done` now (finished, not yet confirmed)
   $/verified  cost / verified ("-" when nothing verified)
 
-Written 2026-10-04 for Ethan ("is there anything on the harness level we can
+Written 2026-10-04 for the owner ("is there anything on the harness level we can
 do to make it more productive/efficient?"): the gs12 lanes spent about 15,900
 dollars of list-price tokens in 24 hours for 22 verified plan items, and no
 view put a lane's spend beside its output.

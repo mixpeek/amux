@@ -1257,7 +1257,7 @@ fi
     # What that looks like from outside: the "amux-server-rs would like to
     # access data from other apps" dialog, forever, several times a day, with
     # clicking Allow having no lasting effect — because the thing that was
-    # allowed no longer exists. Ethan reported it as getting the prompt "a
+    # allowed no longer exists. The owner reported it as getting the prompt "a
     # billion times" and asked to just allow it; the honest answer is that
     # allowing CANNOT stick until the identity is stable, which is this block.
     # (The read that trips it is `~/Library/Application Support/Google/Chrome/

@@ -1,4 +1,4 @@
-// Settings-panel end-to-end suite (Ethan, 2026-08-09: "make sure you update all
+// Settings-panel end-to-end suite (owner, 2026-08-09: "make sure you update all
 // the settings on right settings button — some could not be relevant anymore but
 // they should all be tested e2e and verified").
 //
@@ -762,7 +762,7 @@ test('settings_alerts_config', async ({ page, request }) => {
 
 test('settings_send_test_alert', async ({ request }) => {
   // DELIBERATELY DOES NOT POST. /api/alert/owner is the fire alarm — a POST
-  // sends a real push AND a real iMessage to Ethan's phone. A test suite that
+  // sends a real push AND a real iMessage to the owner's phone. A test suite that
   // pages a human on every run is worse than no test, and CI runs this.
   //
   // So this asserts the property the fixme actually got wrong: that the route
@@ -972,7 +972,7 @@ test('settings_about_branding_editor', async ({ page, request }) => {
   const token = await appToken(page);
   // READ-ONLY on purpose. POST/DELETE here rewrite the workspace's real
   // branding (name, tagline, colour, uploaded logo), and this suite runs
-  // against the live server — a mutation that fails midway leaves Ethan's
+  // against the live server — a mutation that fails midway leaves the owner's
   // dashboard visibly wrong. The fixme's claim was "absent in Rust", and GET
   // returning branding JSON refutes exactly that without touching his data.
   const res = await request.get('/api/branding', { headers: authHeaders(token) });

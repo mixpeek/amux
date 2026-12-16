@@ -1,4 +1,4 @@
-// Ethan, 2026-10-19, screenshot of the worker toolbar: "Split" squeezed against
+// The owner, 2026-10-19, screenshot of the worker toolbar: "Split" squeezed against
 // its caret with no icon. The toolbar's flex 0 0 44px pinned the button at
 // 44px and the icon shrank to zero width. On a phone the same button is the
 // folder icon in an even toolbar cell, which must not change.

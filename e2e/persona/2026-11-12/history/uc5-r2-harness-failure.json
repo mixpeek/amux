@@ -10,7 +10,7 @@
     "tap 'What can I help with?': NOT FOUND (it is a heading, not a button), but the screen was unchanged and the text box was there.",
     "type: asked which teachers to book first based on how Rafi, Ezra and Noa are doing in school; it went into the 'Ask for anything' box.",
     "tap Send: a page opened titled 'Plan kids' parent-teacher conference bookings', 'Your family school helper is on it', with Change and Details links, my question, and 'Working on it...'.",
-    "wait 30: instead of a screen, the tool returned an error that the browser was closed ('CDP port stopped answering', naming profile 'ethan').",
+    "wait 30: instead of a screen, the tool returned an error that the browser was closed ('CDP port stopped answering', naming profile 'owner').",
     "wait 30 again: same browser-closed error.",
     "open (to reopen the app): same browser-closed error.",
     "close then open: close worked, open still failed with the same error.",
@@ -31,7 +31,7 @@
   "jargon_seen": [],
   "used_change": false,
   "stumbles": [
-    "The browser the test runs in died about a minute after I sent the question and would not reopen, so I never saw an answer. The error named profile 'ethan' rather than this run's dana-uc5-r2 profile, which suggests the shared browser was killed by amux's wedged-CDP recovery, not by anything Dana did.",
+    "The browser the test runs in died about a minute after I sent the question and would not reopen, so I never saw an answer. The error named profile 'owner' rather than this run's dana-uc5-r2 profile, which suggests the shared browser was killed by amux's wedged-CDP recovery, not by anything Dana did.",
     "The browser error text (CDP, profile, /api/browser/start) is harness output, not an app screen, so it is not counted as app jargon. A real Dana would just have seen a dead page.",
     "Minor: the 'What can I help with?' heading looks tappable but is not; the text box below it is what you type in."
   ],

@@ -13,9 +13,9 @@
 //! instrument IS the bug). So this module counted hits on the legacy listener
 //! BY LAYER (below), turning the retirement decision into a number.
 //!
-//! # The bind is GONE (Ethan, 2026-08-11: "no more 8822 just rust")
+//! # The bind is GONE (owner, 2026-08-11: "no more 8822 just rust")
 //!
-//! Ethan dropped it ahead of the automatic 7-day-quiet exit; `lib.rs` records
+//! The owner dropped it ahead of the automatic 7-day-quiet exit; `lib.rs` records
 //! why and forbids re-adding it. Two consequences the rest of this file is
 //! shaped by:
 //!
@@ -340,7 +340,7 @@ const RETIRED_PORTS: &[u16] = &[8822];
 /// for "who is stranded", measured by scanning process envs rather than by
 /// counting hits (AMUX-2988, ethos rule 4).
 ///
-/// The hit counter above answers "who is CALLING the retired port". Once Ethan
+/// The hit counter above answers "who is CALLING the retired port". Once the owner
 /// dropped the 8822 bind (2026-08-11, "no more 8822 just rust"), nothing listens
 /// there, so a stranded lane's `curl $AMUX_URL/...` fails at connect and records
 /// NO hit — the hit-based `sessions_still_on_legacy` collapses to `[]` and the
@@ -874,7 +874,7 @@ mod tests {
  6001   ??  Ss   0:03.00 claude AMUX_SESSION=amux AMUX_URL=https://localhost:8824 OK=1
  6002   ??  Ss   0:04.00 claude AMUX_SESSION=backend AMUX_URL=https://localhost:8822
  7000   ??  Ss   0:05.00 some-daemon AMUX_URL=https://localhost:8822
- 7001   ??  Ss   0:06.00 login -pf ethan";
+ 7001   ??  Ss   0:06.00 login -pf owner";
         let got = parse_stranded(ps, &[8822]);
         let names: Vec<&str> = got.iter().filter_map(|r| r["session"].as_str()).collect();
         // ts-gke deduped to one row despite two matching processes; backend

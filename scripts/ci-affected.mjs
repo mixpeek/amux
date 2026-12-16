@@ -286,7 +286,7 @@ export function classify({ event, files, repo, pushBase }) {
   const reasons = { rust: [], e2e: [], spa: [] };
   const allPaths = files.map(f => f.path);
   const verdictBase = { verdict: 'ci_affected', measured: true, event, n_considered: allPaths.length };
-  // A PUSH TO MAIN SCOPES ITS E2E LIKE A PR (Ethan, 2026-11-12: "full amux cicd
+  // A PUSH TO MAIN SCOPES ITS E2E LIKE A PR (owner, 2026-11-12: "full amux cicd
   // less than 2 mins"). Every push ran all 16 e2e shards, about 105 of the 157
   // runner-minutes a push costs on a plan with 20 runners, so main's verdicts
   // queued behind each other. The land gate already ran these specs before the

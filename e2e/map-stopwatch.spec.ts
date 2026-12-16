@@ -1,4 +1,4 @@
-// Maps stopwatch for run time trials (AMUX-6114; Ethan, 2026-10-16: "add a
+// Maps stopwatch for run time trials (AMUX-6114; the owner, 2026-10-16: "add a
 // stopwatch thing to the maps tab and that fulfills our time trial use case").
 // Driven through the real UI; GPS arrives the way the phone sends it, as owner
 // writes to /api/map/location/points.

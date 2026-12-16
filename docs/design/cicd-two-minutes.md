@@ -1,6 +1,6 @@
 # amux CI/CD in under two minutes
 
-Ethan, 2026-11-12: "iterate until full amux cicd is less than 2 mins make sure u exhaust all
+The owner, 2026-11-12: "iterate until full amux cicd is less than 2 mins make sure u exhaust all
 options profiling every step metrics rollback fast checks whatever". The same ask on 2026-11-01
 produced `gate.yml` (the deploy gate) and prebuilds.
 
@@ -56,7 +56,7 @@ hook keepalive test 140 s. rust's: the 2.8 GB nextest archive each shard downloa
 
 **Floor for the full verdict on this plan:** one push needs about 170 runner-minutes; 20
 concurrent runners make that 8.5 min even perfectly packed. Under two minutes for the full suite
-needs more runners or larger ones, which costs money and is Ethan's call.
+needs more runners or larger ones, which costs money and is the owner's call.
 
 ## Plan
 
@@ -109,7 +109,7 @@ Also landed:
 - Pull request CI policy: run PR CI when a PR is ready or labelled, or merge the stacked PRs, so
   PRs stop starving main's verdicts.
 
-## The zero-spend plan (Ethan, 2026-11-12: "a plan without increasing any $ spend until cicd e2e is sub 2 min")
+## The zero-spend plan (owner, 2026-11-12: "a plan without increasing any $ spend until cicd e2e is sub 2 min")
 
 ### The target, defined
 

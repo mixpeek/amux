@@ -490,7 +490,7 @@ fn crm_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out: &m
         m.insert("to_name".into(), json!(who));
         m.insert("target".into(), json!(if target.is_empty() && channel == "linkedin" { linkedin.clone() } else { target.clone() }));
         m.insert("subject".into(), json!(subject));
-        // WHICH INBOX IT GOES FROM (Ethan, 2026-12-08: "these need to say the
+        // WHICH INBOX IT GOES FROM (owner, 2026-12-08: "these need to say the
         // email that is sending it"). A pooled cold email's inbox is assigned
         // when the touch is drafted or approved (crm_mailboxes::pick) and was
         // never read here, so 52 of 55 waiting emails had one and the
@@ -537,7 +537,7 @@ fn crm_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out: &m
             m.insert("result_note".into(), json!(result));
         }
         let mut blocked = if state == "needs" { crm_blocked(unsub, bounced, &cstatus, &voice) } else { String::new() };
-        // SAY IT BEFORE THE CLICK (Ethan, 12-09 screenshot of TCH-1066): an
+        // SAY IT BEFORE THE CLICK (owner, 12-09 screenshot of TCH-1066): an
         // email the CRM would refuse at approval for having no Subject line
         // showed an Approve button, and the reason only after it was pressed.
         // Same test as the approve path (crm_mailboxes::subject_refusal).
@@ -973,8 +973,8 @@ mod tests {
         let mut c = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrate::apply_all(&mut c).unwrap();
         c.execute_batch(
-            "INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p-tpl', 'World', 'ethan+templates@mixpeek.com', 'linkedin.com/in/ethan', 1, 1);
-             INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p-me', 'Ethan', 'ethan@mixpeek.com', 'linkedin.com/in/ethan-steininger', 2, 2);
+            "INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p-tpl', 'World', 'owner+templates@mixpeek.com', 'linkedin.com/in/owner', 1, 1);
+             INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p-me', 'Owner', 'owner@mixpeek.com', 'linkedin.com/in/owner-Owner', 2, 2);
              INSERT INTO crm_enrollments (sequence_id, contact_id, enrolled_by, created, updated, copy) VALUES ('SEQ-32', 'p-me', 'owner', 3, 3, '{\"1\":\"Hi\",\"2\":\"Following up\",\"3\":\"Last one\"}');
              INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
                VALUES ('TCH-952', 'p-me', 'linkedin', 'connect', 'Hi', 'gtm-engine', 'drafted', 'SEQ-32', 1, 4, 4);",
@@ -1035,7 +1035,7 @@ mod tests {
             (Some(2), Some(1), Some(3)), "{}", v["kinds"]);
     }
 
-    // Ethan, 2026-12-08, on the approval list: "these need to say the email
+    // The owner, 2026-12-08, on the approval list: "these need to say the email
     // that is sending it". A pooled email's inbox is on the touch; one not
     // assigned yet names the pool it is picked from; a LinkedIn step has none.
     #[test]
@@ -1048,7 +1048,7 @@ mod tests {
             "INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p1', 'Tiffani I', 'ti@elf.com', 'linkedin.com/in/ti', 1, 1);
              INSERT INTO crm_sequences (id, name, created, updated, mailboxes) VALUES ('SEQ-50', 'brand', 1, 1, '[\"a@mxp.co\",\"b@mxp.co\"]');
              INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, mailbox, created, updated, seq_hold)
-               VALUES ('TCH-120', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 'ethan@usemixpeek.com', 100, 100, 1);
+               VALUES ('TCH-120', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 'owner@usemixpeek.com', 100, 100, 1);
              INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated, seq_hold)
                VALUES ('TCH-121', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 101, 101, 1);
              INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated, seq_hold)
@@ -1059,14 +1059,14 @@ mod tests {
         let items = v["items"].as_array().unwrap();
         let by = |id: &str| items.iter().find(|i| i["kind"] == "crm" && i["id"] == id).cloned().unwrap();
         let assigned = by("TCH-120");
-        assert_eq!(assigned["account"], "ethan@usemixpeek.com", "{assigned}");
-        assert_eq!(assigned["connector_label"], "Gmail, from ethan@usemixpeek.com");
+        assert_eq!(assigned["account"], "owner@usemixpeek.com", "{assigned}");
+        assert_eq!(assigned["connector_label"], "Gmail, from owner@usemixpeek.com");
         assert_eq!(by("TCH-121")["account"], "one of a@mxp.co, b@mxp.co (picked when it sends)");
         assert_eq!(by("TCH-122")["account"], "", "a LinkedIn step sends from no inbox");
         assert_eq!(by("TCH-121")["decidable"], true, "an email with a Subject is approvable");
     }
 
-    // Ethan, 12-09 (TCH-1066): an email the approve path refuses for having no
+    // The owner, 12-09 (TCH-1066): an email the approve path refuses for having no
     // Subject line showed an Approve button and said why only after the click.
     #[test]
     fn an_email_with_no_subject_and_no_thread_says_so_before_approval() {
@@ -1275,8 +1275,8 @@ mod tests {
         ).unwrap();
         let dir = crate::api::email_approval::approvals_dir(tmp.path());
         let doc = |id: &str, touch: &str| json!({"id": id, "session": "gtm", "endpoint": "send", "created": 12.0,
-            "preview": {"to": "james@hatz.ai", "from": "ethan@mixpeek.com", "subject": "the piece"},
-            "payload": {"body": "hi", "from": "ethan@mixpeek.com", "crm_touch_id": touch}});
+            "preview": {"to": "james@hatz.ai", "from": "owner@mixpeek.com", "subject": "the piece"},
+            "payload": {"body": "hi", "from": "owner@mixpeek.com", "crm_touch_id": touch}});
         std::fs::write(dir.join("apr_00000000000000a1.approved.json"), doc("apr_00000000000000a1", "TCH-1").to_string()).unwrap();
         // A held email for the next step is its own decision and stays a row.
         std::fs::write(dir.join("apr_00000000000000a2.json"), doc("apr_00000000000000a2", "TCH-2").to_string()).unwrap();
@@ -1285,7 +1285,7 @@ mod tests {
         assert!(items.iter().all(|i| i["id"] != "apr_00000000000000a1"), "the sent approval is not a second row: {items:?}");
         let t = items.iter().find(|i| i["id"] == "TCH-1").unwrap();
         assert_eq!((t["state"].as_str(), t["email_approval"].as_str(), t["account"].as_str()),
-            (Some("sent"), Some("apr_00000000000000a1"), Some("ethan@mixpeek.com")), "{t}");
+            (Some("sent"), Some("apr_00000000000000a1"), Some("owner@mixpeek.com")), "{t}");
         assert_eq!(v["counts"]["sent"], 1, "one send counts once");
         assert_eq!(v["folded"], 1);
         assert!(items.iter().any(|i| i["id"] == "apr_00000000000000a2" && i["state"] == "needs"), "the held one stays its own decision");
@@ -1317,7 +1317,7 @@ mod tests {
         .unwrap();
         let dir = crate::api::email_approval::approvals_dir(tmp.path());
         let doc = |id: &str, who: &str| json!({"id": id, "session": who, "endpoint": "send", "created": now(),
-            "preview": {"to": "a@b.co", "from": "ethan@mixpeek.com", "subject": "s"}, "payload": {"body": "hi"}});
+            "preview": {"to": "a@b.co", "from": "owner@mixpeek.com", "subject": "s"}, "payload": {"body": "hi"}});
         std::fs::write(dir.join("apr_00000000000000c1.json"), doc("apr_00000000000000c1", "alpha").to_string()).unwrap();
         std::fs::write(dir.join("apr_00000000000000c2.json"), doc("apr_00000000000000c2", "beta").to_string()).unwrap();
         std::fs::write(dir.join("apr_00000000000000c3.rejected.json"), doc("apr_00000000000000c3", "alpha").to_string()).unwrap();
@@ -1359,7 +1359,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = crate::api::email_approval::approvals_dir(tmp.path());
         let doc = json!({"id": "apr_00000000000000aa", "session": "gtm-engine", "endpoint": "reply", "created": now(),
-            "preview": {"to": "max@egym.com", "from": "ethan@mixpeek.com", "subject": "Re: call", "body": "short", "reply_all": true,
+            "preview": {"to": "max@egym.com", "from": "owner@mixpeek.com", "subject": "Re: call", "body": "short", "reply_all": true,
                 "outbound": {"reason": "answering his question", "parent": {"author": "Max", "text": "where is it live?"}}},
             "payload": {"body": "the whole body", "reply_all": true}});
         std::fs::write(dir.join("apr_00000000000000aa.json"), doc.to_string()).unwrap();

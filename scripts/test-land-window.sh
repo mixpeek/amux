@@ -2,7 +2,7 @@
 # test-land-window.sh [amux]: with `git config amux.landMinIntervalS N` a
 # holder whose branch was pushed less than N seconds ago holds the lock until N
 # has passed (so waiters join its batch), and logs it; a --priority holder does
-# not wait (Ethan, 2026-10-04: pushes every 3 to 5 min superseded every 17-min
+# not wait (owner, 2026-10-04: pushes every 3 to 5 min superseded every 17-min
 # Fast Checks run).
 set -uo pipefail
 AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"

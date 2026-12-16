@@ -1,6 +1,6 @@
 # `/api/workers` verb classification (AF-203, epic AF-201)
 
-Ethan's direction call, 2026-08-24: complete `/api/workers`. The legacy per-name
+The owner's direction call, 2026-08-24: complete `/api/workers`. The legacy per-name
 dispatcher is a compatibility surface, not the supported path.
 
 Input: the verb inventory an external contributor posted on
@@ -104,7 +104,7 @@ The original analysis follows.
 ### Why it was blocked: promoting it is what made the defect reachable
 
 Reported by @tsukimiya on [#137](https://github.com/mixpeek/amux/issues/137), re-verified
-on current `main` by @esteininger — every claim holds, only the line numbers moved.
+on current `main` by @owner-gh — every claim holds, only the line numbers moved.
 
 Both `duplicate` and `clone` copy the env file and **never create a store row**.
 `clone_post` then calls `start_session`, so the new session is *running* and unregistered.

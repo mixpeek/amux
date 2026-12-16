@@ -568,13 +568,13 @@ mod tests {
     fn server_probe_envelope_becomes_a_reading() {
         let body = json!({
             "available": true,
-            "account_email": "ethan@example.com",
+            "account_email": "owner@example.com",
             "observed_at": 1_792_504_126,
             "five_hour": {"utilization": 24.0, "resets_at": "2026-10-20T16:59:59.918482+00:00"},
             "seven_day": {"utilization": 7.0, "resets_at": "2026-10-26T22:59:59.918507+00:00"},
         });
         let r = reading_from_usage(&body).unwrap();
-        assert_eq!(r.account, "ethan@example.com");
+        assert_eq!(r.account, "owner@example.com");
         assert_eq!(r.source, "server-probe");
         assert_eq!(r.seven_day_pct, Some(7.0));
         assert_eq!(r.at, Some(1_792_504_126.0));

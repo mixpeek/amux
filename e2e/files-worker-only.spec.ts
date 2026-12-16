@@ -1,4 +1,4 @@
-// Ethan, 2026-11-27: "have a toggle on the Files List tab for Worker Details
+// The owner, 2026-11-27: "have a toggle on the Files List tab for Worker Details
 // page, and that should just show exclusively the files that were created and
 // modified by the particular worker". The worker's history is a real Claude
 // transcript on disk where its server reads it, so the server's own scan
@@ -223,7 +223,7 @@ test('on a phone the Files tab has one row of controls, with the toggle in More'
   }
 });
 
-// Ethan, 2026-11-30: "Why can't I see all of the files from my desktop? It only
+// The owner, 2026-11-30: "Why can't I see all of the files from my desktop? It only
 // needs to be a basic file viewer". The toggle was remembered in localStorage,
 // so every later visit to a worker's Files showed only what that worker wrote.
 // Now each visit opens as the plain folder, and an old saved "on" is ignored.

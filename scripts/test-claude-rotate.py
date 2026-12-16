@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """claude-rotate switches BEFORE the current account hits its limit, and takes
-workers parked on Claude's limit prompt back to work (Ethan, 2026-10-15:
+workers parked on Claude's limit prompt back to work (owner, 2026-10-15:
 "workers shouldn't never be rate limited, u needs to switch login before then";
 amux-app sat on the weekly-limit prompt while three switches failed). Loads the
 shipped script as a module; no network, no CLI."""
@@ -516,7 +516,7 @@ expect(_api["seven_day"]["used_percentage"] == 99.1 and _api["five_hour"]["used_
 _m, _why = rot.merge_window({"used_percentage": 99, "resets_at": "2026-11-13T07:00:00-05:00"}, 0.0,
                             "2026-11-13T07:00:00-05:00", "usage-api", at=_dt.datetime.fromisoformat("2026-11-11T10:00:00-05:00"))
 expect(_m["used_percentage"] == 0.0 and _why == "probe", f"a usage-API 0% replaces a stale 99%, got {(_m, _why)}")
-expect(rot.reset_profile("ethan@getmixpeek.com") == "meta-claude-getmixpeek", "profile name from the domain")
+expect(rot.reset_profile("owner@getmixpeek.com") == "meta-claude-getmixpeek", "profile name from the domain")
 _acc = rot.load(rot.ACCOUNTS, {"accounts": {}})
 _acc["accounts"]["hello@amux.io"] = dict(_acc["accounts"].get("hello@amux.io") or {}, browser_profile="hello-amux-e2e")
 rot.save(rot.ACCOUNTS, _acc)

@@ -23,8 +23,8 @@ lanes=[{"session":"gs12-a","card":None,"reason":"blocker-recovery-unchanged","el
        {"session":"gs12-e","card":None,"reason":"held","eligible_todos":2},
        {"session":"other","card":None,"reason":"no-eligible","eligible_todos":0}]
 json.dump({"last":{"lanes":lanes}},open(f"{T}/drive.json","w"))
-ny=[{"id":f"A-{i}","status":"needsyou","ask_actor":"Ethan","session":"gs12-a","entered_state_at":now-5*3600} for i in range(3)]
-ny+=[{"id":"A-9","status":"needsyou","ask_actor":"Ethan","session":"gs12-a","entered_state_at":now-600},
+ny=[{"id":f"A-{i}","status":"needsyou","ask_actor":"Owner","session":"gs12-a","entered_state_at":now-5*3600} for i in range(3)]
+ny+=[{"id":"A-9","status":"needsyou","ask_actor":"Owner","session":"gs12-a","entered_state_at":now-600},
      {"id":"B-1","status":"needsyou","ask_actor":"someone","session":"gs12-a","entered_state_at":now-9*3600}]
 json.dump(ny,open(f"{T}/ny.json","w"))
 PY

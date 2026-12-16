@@ -1,6 +1,6 @@
 // About > Pull from remote on a server where local amux work goes upstream as a pull
 // request before it is replaced (AMUX_PULL_SENDS_LOCAL_AS_PR, every amux Cloud server).
-// Ethan, 2026-10-25: local changes "need to be a PR complete and PR in the remote branch"
+// The owner, 2026-10-25: local changes "need to be a PR complete and PR in the remote branch"
 // before the pull overrides them.
 //
 // Mocked: POST /api/pull (the real one runs `amux contribute` against GitHub) and the

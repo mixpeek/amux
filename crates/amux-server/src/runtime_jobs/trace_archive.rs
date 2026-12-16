@@ -7,7 +7,7 @@
 //! its tool calls and their results, errors, and the owner's feedback. It is
 //! how cost and latency are understood, how a failure is diagnosed, and the
 //! raw material for improving agents over time ("Agent traces are the new
-//! oil", Sam Z Liu, 2026-09-25, raised by Ethan the next day).
+//! oil", Sam Z Liu, 2026-09-25, raised by the owner the next day).
 //!
 //! amux was keeping none of it. Measured 2026-09-26: Claude Code deletes
 //! sessions after 30 days by default and `cleanupPeriodDays` was unset (the

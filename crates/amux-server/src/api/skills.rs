@@ -377,11 +377,11 @@ pub(crate) fn materialize_missing(
     (created, considered)
 }
 
-/// Skills amux itself ships, from the repo's `skills/` (Ethan, 2026-10-24:
+/// Skills amux itself ships, from the repo's `skills/` (owner, 2026-10-24:
 /// "a skill that is baked into amux which can be used for anybody"). Every
 /// install gets them as Claude Code commands without copying a file by hand.
 ///
-/// Ethan, 2026-10-27: "add these skills to amux core": slop, iterate, codex,
+/// The owner, 2026-10-27: "add these skills to amux core": slop, iterate, codex,
 /// muse, imessage, pr-merge, e2e-test, and the new worker-audit.
 pub(crate) const SHIPPED_COMMANDS: &[(&str, &str)] = &[
     ("amux-contribute", include_str!("../../../../skills/amux-contribute.md")),
@@ -393,23 +393,23 @@ pub(crate) const SHIPPED_COMMANDS: &[(&str, &str)] = &[
     ("pr-merge", include_str!("../../../../skills/pr-merge.md")),
     ("e2e-test", include_str!("../../../../skills/e2e-test.md")),
     ("worker-audit", include_str!("../../../../skills/worker-audit.md")),
-    // Ethan, 2026-11-03: "an amux-wide skill that sets up the scaffolding ...
+    // The owner, 2026-11-03: "an amux-wide skill that sets up the scaffolding ...
     // for any large goal".
     ("big-goal", include_str!("../../../../skills/big-goal.md")),
-    // Ethan, 2026-11-23: the methods that sped up GS-12 and CI/CD, as a skill
+    // The owner, 2026-11-23: the methods that sped up GS-12 and CI/CD, as a skill
     // that senses what holds a goal and adapts.
     ("goal-accelerator", include_str!("../../../../skills/goal-accelerator.md")),
-    // Ethan, 2026-11-05: "amux tools are the default for any sort of
+    // The owner, 2026-11-05: "amux tools are the default for any sort of
     // publishing of apps/pages". A skill reaches isolated workers too, which
     // get no launch rules and so never see worker_links_guide.
     ("amux-publish", include_str!("../../../../skills/amux-publish.md")),
     // Governance PR 21: access reviews, evidence packs and incident timelines
     // from the ledger, traces and commits. Read-only; it recommends.
     ("compliance", include_str!("../../../../skills/compliance.md")),
-    // Ethan, 2026-12-03: "make this an amux skill" (Jane Street's
+    // The owner, 2026-12-03: "make this an amux skill" (Jane Street's
     // socratic-tutor, MIT; the notice is in the file).
     ("socratic-tutor", include_str!("../../../../skills/socratic-tutor.md")),
-    // Ethan, 2026-12-05: "Build and iterate/test a skill in amux called
+    // The owner, 2026-12-05: "Build and iterate/test a skill in amux called
     // /google-notebook ... create a notebook and we should be able to interact
     // with it, download the files locally".
     ("google-notebook", include_str!("../../../../skills/google-notebook.md")),

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 const W = 'md-tag-w';
 const DIR = mkdtempSync(join(tmpdir(), 'amux-e2e-mdw-'));
 const FILE = join(DIR, 'plan.md');
-writeFileSync(FILE, '# Plan\n\nAsk @' + W + ' about the launch.\n\nMail ethan@example.com, not @nobody-here.\n\nIn code: `@' + W + '` stays.\n');
+writeFileSync(FILE, '# Plan\n\nAsk @' + W + ' about the launch.\n\nMail owner@example.com, not @nobody-here.\n\nIn code: `@' + W + '` stays.\n');
 
 const TASK = 'S3 EventBridge notifications';
 const TODO = join(DIR, 'To-Do.md');
@@ -39,7 +39,7 @@ test('a worker tagged in a markdown file is a link in Preview, and opens the wor
   await expect(links).toHaveCount(1);
   await expect(links.first()).toHaveText('@' + W);
   // Not links: an email, an @word that is no worker, a tag inside code.
-  await expect(page.locator('#file-body')).toContainText('ethan@example.com');
+  await expect(page.locator('#file-body')).toContainText('owner@example.com');
   await expect(page.locator('#file-body')).toContainText('@nobody-here');
   await expect(page.locator('#file-body code')).toHaveText('@' + W);
   // A plain click opens the task card (next test); ⌘/Ctrl-click opens the worker.

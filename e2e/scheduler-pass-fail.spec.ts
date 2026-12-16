@@ -1,4 +1,4 @@
-// Pass/fail schedules (Ethan, 2026-10-26): turning pass/fail on requires a
+// Pass/fail schedules (owner, 2026-10-26): turning pass/fail on requires a
 // check, a command whose exit code says whether the work is done. The server
 // re-runs a schedule whose check fails until it passes
 // (runtime_jobs/schedule_check.rs); this spec covers the form and how the

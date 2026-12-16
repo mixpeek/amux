@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// AMUX-3917. Ethan's Connection panel showed "Disconnected (offline) 4h 16m,
+// AMUX-3917. The owner's Connection panel showed "Disconnected (offline) 4h 16m,
 // Aug 29 9:38 PM → 1:55 AM" as its largest incident. That was an iPhone asleep
 // overnight. Six of the other ten rows were 0s or 1s polling fallbacks that had
 // recovered on their own, and the header called all of it "Disconnections".
@@ -22,13 +22,13 @@ test('connection episodes are classified by what they actually were', async ({ p
     const k = (ep: any) => w._connEpisodeKind(ep, now);
     const HOUR = 3600_000;
     return {
-      // Ethan's row: offline, began while the page was hidden.
+      // The owner's row: offline, began while the page was hidden.
       sleep: k({ start: now - 4 * HOUR, end: now - 10_000, worst: 'offline', hid: true }),
       // CONTROL: same shape, page VISIBLE. This is a real outage and must stay one.
       realOutage: k({ start: now - 4 * HOUR, end: now - 10_000, worst: 'offline', hid: false }),
       // The 0s/1s/4s rows: brief polling fallback that recovered itself.
       blip: k({ start: now - 1200, end: now - 200, worst: 'polling', hid: false }),
-      // CONTROL: the same fallback lasting 15 minutes is NOT a blip. Ethan's
+      // CONTROL: the same fallback lasting 15 minutes is NOT a blip. The owner's
       // panel had one of these (1:57 AM → 2:13 AM) and it must survive folding.
       longPolling: k({ start: now - 15 * 60_000, end: now - 10_000, worst: 'polling', hid: false }),
       // CONTROL: an episode still happening cannot be folded as "recovered".

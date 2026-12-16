@@ -236,7 +236,7 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
   }
 });
 
-// Ethan, 2026-10-28: "Not approved: only the owner, signed in to the dashboard,
+// The owner, 2026-10-28: "Not approved: only the owner, signed in to the dashboard,
 // can approve an Apps link" on his own click. A browser on this Mac gets the
 // owner bearer in the page and never the owner-session cookie approval takes,
 // unless it went through ?_token= first (the test above does; the owner does

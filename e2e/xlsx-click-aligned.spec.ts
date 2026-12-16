@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { cleanup } from './teardown';
 
-// Ethan, 2026-10-26: "fix the xlsx file viewer/editor in amux viewer. its off
+// The owner, 2026-10-26: "fix the xlsx file viewer/editor in amux viewer. its off
 // i click somewhere the cell clicked is wrong its not aligned". The editor
 // draws on a canvas and maps the pointer for an unzoomed page; under amux's
 // CSS zoom (Settings > Zoom, 110% on the owner's Mac app) the drawn grid and
@@ -70,7 +70,7 @@ test('the Mac app is recognised as WebKit, so it never takes the CSS-zoom path',
   expect(await webkit('Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0 Safari/537.36')).toBe(false);
 });
 
-// Excel parity (Ethan, 2026-10-26: "iterate until it has full parity with
+// Excel parity (owner, 2026-10-26: "iterate until it has full parity with
 // excel"). Opening, clicking and scrolling a workbook changes nothing in it, so
 // it never asks to save. Escape belongs to the sheet: it cancels a half-typed
 // cell and leaves the workbook open, as in Excel.
@@ -111,7 +111,7 @@ test('opening and clicking is not an edit, and Escape cancels a cell without clo
   }
 });
 
-// Excel's General format (Ethan, 2026-10-26, parity with Excel): a number too
+// Excel's General format (owner, 2026-10-26, parity with Excel): a number too
 // long for its column loses decimal places before it turns scientific.
 // Before, a default-width column showed 96670.39 as 9.7E+04.
 test('a General number in a narrow column rounds like Excel before going scientific', async ({ page }) => {
@@ -135,7 +135,7 @@ test('a General number in a narrow column rounds like Excel before going scienti
   }
 });
 
-// A workbook's filter, data validation and conditional formats (Ethan,
+// A workbook's filter, data validation and conditional formats (owner,
 // 2026-10-26, parity with Excel): shown in the editor from the file, and an
 // edit to them is what gets saved. Before, the editor showed none of them and
 // a rule added in it was lost on save.

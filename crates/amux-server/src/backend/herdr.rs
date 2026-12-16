@@ -651,7 +651,7 @@ mod tests {
     /// exit 1. Captured from the real CLI, not composed — the old code parsed
     /// stdout alone, so this specimen is what made the `server_not_running` arm
     /// in `reconcile` unreachable and put 77 of 95 ERROR/WARN lines in the log.
-    const REAL_STDERR_WHEN_SERVER_DOWN: &str = r#"{"id":"cli:workspace:list","error":{"code":"server_not_running","message":"no herdr server is running at /Users/ethan/.config/herdr/herdr.sock; run `herdr` to start or attach it"}}"#;
+    const REAL_STDERR_WHEN_SERVER_DOWN: &str = r#"{"id":"cli:workspace:list","error":{"code":"server_not_running","message":"no herdr server is running at /Users/owner/.config/herdr/herdr.sock; run `herdr` to start or attach it"}}"#;
 
     #[test]
     fn the_envelope_is_found_on_stderr_when_stdout_is_empty() {

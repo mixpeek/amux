@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily vulnerability watch for this host and its repos (Ethan, 2026-10-26).
+"""Daily vulnerability watch for this host and its repos (owner, 2026-10-26).
 
 Runs as a `kind: shell` schedule, so a quiet day costs no model call. It
 collects findings from sources that can be checked mechanically, keeps the

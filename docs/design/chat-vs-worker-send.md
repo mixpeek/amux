@@ -1,6 +1,6 @@
 # Chat tab vs worker terminal: how a sent message is handled
 
-AMUX-5356, under AMUX-5353 (Ethan, 2026-09-30: "if I send a message via chat, it
+AMUX-5356, under AMUX-5353 (owner, 2026-09-30: "if I send a message via chat, it
 doesn't go away like worker... test all the code worker in variance and compare
 to chat"). Audited against `origin/main` at 457dc4a9 plus the fix in this commit.
 

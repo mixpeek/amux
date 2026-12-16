@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn whatsapp_payloads_parse_to_direct_and_group_messages() {
         let v = json!({"entry": [{"changes": [{"value": {
-            "contacts": [{"wa_id": "15550102030", "profile": {"name": "Ethan"}}],
+            "contacts": [{"wa_id": "15550102030", "profile": {"name": "Owner"}}],
             "messages": [
                 {"from": "15550102030", "id": "wamid.1", "type": "text", "text": {"body": "hi amux"}},
                 {"from": "15550102030", "id": "wamid.2", "type": "text", "group_id": "120363@g.us", "text": {"body": "@amux status"}},
@@ -363,7 +363,7 @@ mod tests {
             ]}}]}]});
         let got = whatsapp_parse(&v);
         assert_eq!(got.len(), 3);
-        assert_eq!((got[0].conversation.as_str(), got[0].is_group, got[0].sender_name.as_str()), ("15550102030", false, "Ethan"));
+        assert_eq!((got[0].conversation.as_str(), got[0].is_group, got[0].sender_name.as_str()), ("15550102030", false, "Owner"));
         assert_eq!((got[1].conversation.as_str(), got[1].is_group), ("120363@g.us", true));
         assert_eq!(got[2].text, "", "a non-text message carries no text (the bridge ignores it)");
     }

@@ -36,8 +36,8 @@ class Attachments(unittest.TestCase):
         return m.signal_cross_lane_repeat(self.db, self.now)[0]
 
     def test_unrelated_screenshot_requests_do_not_become_a_theme(self):
-        s = self.scan(['Annotate homepage templates with extracted labels @/Users/ethan/.amux/uploads/abc123-image.png',
-                       'Correct the overflowing mobile notification drawer @/Users/ethan/.amux/uploads/def456-image.png'])
+        s = self.scan(['Annotate homepage templates with extracted labels @/Users/owner/.amux/uploads/abc123-image.png',
+                       'Correct the overflowing mobile notification drawer @/Users/owner/.amux/uploads/def456-image.png'])
         self.assertTrue(s.measured)
         self.assertEqual(s.n_considered, 2)
         self.assertEqual(s.value, 0)
@@ -50,14 +50,14 @@ class Attachments(unittest.TestCase):
 
     def test_real_instruction_survives_different_screenshots(self):
         ask = 'Review the queued tasks and report the unresolved blockers '
-        s = self.scan([ask+'@/Users/ethan/.amux/uploads/a-image.png', ask+'@/home/ethan/.amux/uploads/b-image.png'])
+        s = self.scan([ask+'@/Users/owner/.amux/uploads/a-image.png', ask+'@/home/owner/.amux/uploads/b-image.png'])
         self.assertGreater(s.value, 0)
         self.assertTrue(s.active)
         self.assertTrue(any(e['cross_repo'] for e in s.evidence))
         self.assertTrue(all('uploads' not in e['phrase'] for e in s.evidence))
 
     def test_image_only_messages_are_not_shared_instructions(self):
-        s = self.scan(['[01:36 PM] @/Users/ethan/.amux/uploads/abc123-image.png', '[02:02 PM] @/Users/ethan/.amux/uploads/abc123-image.png'])
+        s = self.scan(['[01:36 PM] @/Users/owner/.amux/uploads/abc123-image.png', '[02:02 PM] @/Users/owner/.amux/uploads/abc123-image.png'])
         self.assertEqual(s.value, 0)
         self.assertEqual(s.n_considered, 2)
 

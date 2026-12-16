@@ -1,6 +1,6 @@
 //! `GET /api/skin` — the resolved skin for a worker (or the global default).
 //!
-//! Ethan: "a way to add skins (powered by the amux api) so it should be trivial
+//! The owner: "a way to add skins (powered by the amux api) so it should be trivial
 //! to build a new ux… then we create a skin for every vertical (terms, ux,
 //! coloring, etc.)".
 //!

@@ -6,7 +6,7 @@ use axum::{body::Body, http::Request};
 use serde_json::json;
 use tower::ServiceExt;
 
-/// Create starts the worker unless the caller opts out (Ethan 2026-09-24:
+/// Create starts the worker unless the caller opts out (The owner 2026-09-24:
 /// "creating a worker should start it automatically"). Here the home is a temp
 /// dir, so the AMUX-4724 guard must keep it from spawning, and the response
 /// must say so rather than claim a start.

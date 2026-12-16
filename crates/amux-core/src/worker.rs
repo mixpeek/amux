@@ -374,7 +374,7 @@ mod tests {
             worker_type: Default::default(),
             display_name: "backend".into(),
             name_aliases: vec![],
-            cwd: "/Users/ethan/Dev/amux".into(),
+            cwd: "/Users/owner/Dev/amux".into(),
             provider: ProviderId("claude".into()),
             model: Some("fable-5".into()),
             backend: BackendId::herdr(),
@@ -413,7 +413,7 @@ mod tests {
 
         let mut new_cfg = base_config();
         new_cfg.display_name = "rust-backend".into();
-        new_cfg.cwd = "/Users/ethan/Dev/elsewhere".into();
+        new_cfg.cwd = "/Users/owner/Dev/elsewhere".into();
         new_cfg.provider = ProviderId("codex".into());
         new_cfg.model = None;
         new_cfg.backend = BackendId::tmux();

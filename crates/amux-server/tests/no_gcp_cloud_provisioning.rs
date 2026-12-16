@@ -1,5 +1,5 @@
 //! amux cloud runs on Hetzner. The GCP VM `amux-dev` is deleted for good
-//! (Ethan, 2026-10-12), and nothing in the repo may create it again.
+//! (owner, 2026-10-12), and nothing in the repo may create it again.
 //!
 //! The paths that did were a Terraform config (`cloud/main.tf`), its wrapper
 //! (`cloud/deploy.sh`) and a gateway deploy that reached the VM by name through

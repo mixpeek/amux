@@ -1957,7 +1957,7 @@ mod git_index_lock_tests {
     /// destructive direction.
     #[test]
     fn a_held_lock_passes_no_matter_how_old() {
-        let r = one(true, 99_999, 4096, LockHolder::Held("git 123 ethan".into()));
+        let r = one(true, 99_999, 4096, LockHolder::Held("git 123 owner".into()));
         assert_eq!(r.status, Status::Pass);
         assert!(r.observed.contains("held by a live writer"), "{r:?}");
     }
@@ -2524,7 +2524,7 @@ pub fn status_agrees_with_pane(lanes: &[LaneTruth]) -> Vec<InvariantResult> {
 /// "mid-turn with nothing painting": it is amux OVERRIDING the authoritative
 /// self-report, the exact inversion of the D1 rule that a fresh report wins.
 ///
-/// INCIDENT (AMUX-3047, 2026-08-13, Ethan "says working but it appears done"):
+/// INCIDENT (AMUX-3047, 2026-08-13, the owner "says working but it appears done"):
 /// the subagent contradiction in `derive_status` flipped idle->active off a 240s
 /// subagent-mtime window with NO report-age gate, so a lane whose stop-hook had
 /// posted `idle` ~30s earlier read WORKING for up to four minutes. The root fix
@@ -3900,7 +3900,7 @@ pub struct RepeatOfferPair {
 ///
 /// It REPORTS and does not throttle. Whether a repeat should trigger backoff, a
 /// defer marker, or a re-park refresh is an open decision (AF-514) that belongs
-/// to Ethan; publishing the number does not presuppose any of them, and it is
+/// to the owner; publishing the number does not presuppose any of them, and it is
 /// the number all three would need.
 ///
 /// SPLITS RESOLVED FROM LIVE, because the raw count is dominated by history and
@@ -4572,12 +4572,12 @@ mod guard_reach_tests {
     #[test]
     fn the_af410_specimen_names_mixpeek_two_versions_behind() {
         let out = guard_reaches_every_checkout(&[
-            co("/Users/ethan/Dev/mixpeek", 9, 689, 31),
-            co("/Users/ethan/Dev/amux", 11, 165, 8),
+            co("/Users/owner/Dev/mixpeek", 9, 689, 31),
+            co("/Users/owner/Dev/amux", 11, 165, 8),
         ]);
         assert_eq!(out.len(), 1, "one incident, for the one lagging checkout");
         assert_eq!(out[0].status, Status::Fail);
-        assert_eq!(out[0].entity_key, "/Users/ethan/Dev/mixpeek");
+        assert_eq!(out[0].entity_key, "/Users/owner/Dev/mixpeek");
         assert_eq!(ev(&out[0])["versions_behind"], json!(2));
         assert_eq!(ev(&out[0])["runs"], json!(689));
         assert_eq!(ev(&out[0])["lanes"], json!(31));
@@ -4592,17 +4592,17 @@ mod guard_reach_tests {
     #[test]
     fn each_lagging_checkout_is_its_own_incident() {
         let out = guard_reaches_every_checkout(&[
-            co("/Users/ethan/Dev/mixpeek", 9, 689, 31),
-            co("/Users/ethan/Dev/amux-GTM", 10, 1, 1),
-            co("/Users/ethan/Dev/amux", 11, 165, 8),
+            co("/Users/owner/Dev/mixpeek", 9, 689, 31),
+            co("/Users/owner/Dev/amux-GTM", 10, 1, 1),
+            co("/Users/owner/Dev/amux", 11, 165, 8),
         ]);
         assert_eq!(out.len(), 2);
         assert!(out.iter().all(|r| r.status == Status::Fail));
         let keys: Vec<&str> = out.iter().map(|r| r.entity_key.as_str()).collect();
-        assert!(keys.contains(&"/Users/ethan/Dev/mixpeek"));
-        assert!(keys.contains(&"/Users/ethan/Dev/amux-GTM"));
+        assert!(keys.contains(&"/Users/owner/Dev/mixpeek"));
+        assert!(keys.contains(&"/Users/owner/Dev/amux-GTM"));
         // Busiest first: the checkout serving 689 firings outranks the one serving 1.
-        assert_eq!(out[0].entity_key, "/Users/ethan/Dev/mixpeek");
+        assert_eq!(out[0].entity_key, "/Users/owner/Dev/mixpeek");
     }
 
     /// The floor must MOVE. This is the property that stops this check rotting
@@ -7814,7 +7814,7 @@ mod negative_controls {
     fn the_check_shares_the_reaper_and_outage_predicates() {
         let mk = |reason: &str, queued_at: f64| QueuedItem {
             queue: "steering".into(),
-            target: "ETHAN".into(),
+            target: "OWNER".into(),
             queued_at,
             target_idle: false,
             block_reason: Some(reason.into()),
@@ -11403,7 +11403,7 @@ mod disposition_tests {
         let mut dep = row("B-1", "blocked", None);
         dep.has_dependency = true;
         let mut wait = row("B-2", "blocked", None);
-        wait.waiting_on = Some("Ethan's answer to MG-1369".into());
+        wait.waiting_on = Some("The owner's answer to MG-1369".into());
         let mut fires = row("W-1", "armed", None);
         fires.callback_session = Some("ts-gke".into());
         let queued = row("T-1", "todo", None);
@@ -11424,7 +11424,7 @@ mod disposition_tests {
         let mut doing = row("D-1", "doing", None);
         doing.reviewer = Some("amux-testing".into());
         let mut asks_nothing = row("N-2", "needsyou", None);
-        asks_nothing.waiting_on = Some("Ethan".into());
+        asks_nothing.waiting_on = Some("Owner".into());
         let bare_review = row("R-2", "review", None);
         let bare_armed = row("W-2", "armed", None);
         let out = nonterminal_has_disposition(&[doing, asks_nothing, bare_review, bare_armed]);

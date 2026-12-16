@@ -1106,10 +1106,10 @@ mod tests {
 
     #[test]
     fn action_items_read_in_either_shape() {
-        let a = json!({"action_items": ["call Ann", {"text": "ship it", "owner": "Ethan"}, 3]});
+        let a = json!({"action_items": ["call Ann", {"text": "ship it", "owner": "Owner"}, 3]});
         let i = action_items(&a);
         assert_eq!(i.len(), 2);
-        assert_eq!(i[1]["owner"], "Ethan");
+        assert_eq!(i[1]["owner"], "Owner");
         assert_eq!(i[0]["done"], false);
     }
 }

@@ -3,7 +3,7 @@
 #
 # WHY THIS EXISTS. On 2026-09-14 the box sat at kernel memory pressure level 2
 # with swap at 85,639 of 86,016 MB, and the only reason anyone knew was that
-# Ethan happened to look. It cleared on its own within the hour (level 1, swap
+# The owner happened to look. It cleared on its own within the hour (level 1, swap
 # down 18.4 GB, no reboot), so nothing was lost that time. The next one is a
 # coin flip: at level 4 the kernel's jetsam kills largest-first, which on this
 # box is fseventsd and then the claude sessions.
@@ -19,17 +19,17 @@
 #     NOTE, and this is why the reading below is a median: its RSS is extremely
 #     volatile. Samples on 2026-09-14 within fifteen seconds: 2.87, 8.13, 8.48,
 #     8.57, 12.83 GB. Do NOT infer a growth rate from two samples; I did, and
-#     reported "growing several GB per hour" to Ethan on MO-3326, which the very
+#     reported "growing several GB per hour" to the owner on MO-3326, which the very
 #     next sample contradicted. A threshold on a smoothed value is honest here;
 #     a trend line from spot reads is not.
 #   - swap free. The last cushion before the kernel has nowhere to put pages.
 #
 # WHAT IT DOES AND DOES NOT DO. It kills nothing itself, stops no lane and
-# restarts no daemon (those remedies are Ethan's under the 24/7 rule in
+# restarts no daemon (those remedies are the owner's under the 24/7 rule in
 # ~/Dev/CLAUDE.md). It does act early: at the warn level it starts the hourly
 # cleanup pass (SCHED-465) ahead of its slot, which works only inside that
 # pass's own bounded rules. A trip then goes to scripts/host-responder.sh, which
-# wakes the host-health worker first and pages Ethan only at level 4, when no
+# wakes the host-health worker first and pages the owner only at level 4, when no
 # worker can be started, or when the trip outlives the worker's attempt.
 #
 # The alarm is a fire alarm (~/.claude/CLAUDE.md: "USE VERY SPARINGLY"), so it
@@ -44,7 +44,7 @@ set -uo pipefail
 # the pressure level and the swap reading came back empty and two of the three
 # thresholds could never trip (AMUX-4661). Measured on this box: the running
 # amux-server-rs process, which is what executes SCHED-458, carries
-#   PATH=/Users/ethan/.cargo/bin:/Users/ethan/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
+#   PATH=/Users/owner/.cargo/bin:/Users/owner/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
 # with no /usr/sbin, and the script printed `measured=false level=-1
 # swap_free=-1MB swap_used=MB` under it. Its sibling mac-cleanup-tick.sh already
 # exports this for the same reason; host-analysis.sh does too.
@@ -123,7 +123,7 @@ awk_ge "$fse_gb" "$FSEVENTSD_GB" && \
 
 echo "mac-tripwire: measured=$measured level=$level reclaimable=${reclaim_gb}GB free=${free_gb}GB fseventsd=${fse_gb}GB(median of 3) swap_free=${swap_free}MB swap_used=${swap_used}MB swap_total=${swap_total}MB$([ "$swap_none" = 1 ] && echo " swap=none_allocated")"
 
-# ACT BEFORE PAGING (Ethan 2026-10-22: "make sure its proactive"). The page tier
+# ACT BEFORE PAGING (The owner 2026-10-22: "make sure its proactive"). The page tier
 # above waits for level 3, where only a human can help. At the warn level the
 # hourly cleanup (SCHED-465: idle VMs, stale shells, test orphans, build output,
 # renice) can still free memory, so start it now instead of waiting up to an
@@ -153,7 +153,7 @@ if [ "$level" != "-1" ] && awk_ge "$level" "$ACT_PRESSURE" || [ -n "$reasons" ];
   fi
 fi
 
-# HAND OFF BEFORE PAGING (Ethan 2026-10-30: "this worker and/or amux core needs
+# HAND OFF BEFORE PAGING (The owner 2026-10-30: "this worker and/or amux core needs
 # to be proactive with these things"). A trip goes to host-responder.sh, which
 # wakes the host-health worker first and pages only at the critical level, when
 # no worker can be started, or when the trip outlives the worker's attempt.

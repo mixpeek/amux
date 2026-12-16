@@ -72,14 +72,14 @@ fn defaults_approve_judgment_only() {
     );
 }
 
-/// AF-987: AF-981 asked Ethan to approve a scripts/land_gate.py change on the
+/// AF-987: AF-981 asked the owner to approve a scripts/land_gate.py change on the
 /// owner tier. The policy approved it once and sent it back twice as an
 /// access ask. Filed as access or as decision, it now stays with the owner.
 #[test]
 fn an_owner_tier_land_approval_is_never_approved_or_sent_back() {
     let policy = Policy::default();
     let q = "Will you approve the land-gate change (patch 9b0e02a1d435, commit 24def39b6) at \
-             https://desktop.tail5ce8f5.ts.net:8824/#land-approve=9b0e02a1d435fb7f9e8a19b96ff1954460faaa19?";
+             https://desktop.tailnet-example.ts.net:8824/#land-approve=9b0e02a1d435fb7f9e8a19b96ff1954460faaa19?";
     for ask in ["access", "decision", "credential"] {
         assert_eq!(decide(&policy, &item("card", "other", ask, q)), Decision::Never("owner_tier_guard_approval"), "{ask}");
     }
@@ -197,7 +197,7 @@ fn seed(state: &AppState, id: &str, worker: &str, ask_type: &str, q: &str, now: 
         .write(move |conn| {
             conn.execute(
                 "INSERT INTO issues (id,title,desc,status,session,created,updated,type,archived,ask_type,ask_question,ask_unblocks,ask_actor,entered_state_at)
-                 VALUES (?1,?2,'context',  'needsyou',?3,?4,?4,'code',0,?5,?6,'unblocks it','Ethan',?4)",
+                 VALUES (?1,?2,'context',  'needsyou',?3,?4,?4,'code',0,?5,?6,'unblocks it','Owner',?4)",
                 rusqlite::params![id, format!("title {id}"), worker, t, ask_type, q],
             )?;
             Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
@@ -353,7 +353,7 @@ fn owner_action_and_public_surface_are_never_auto_approved_but_mentions_are() {
     let never = |at: &str, q: &str| matches!(decide(&all, &item("card", "other", at, q)), Decision::Never(_) | Decision::SendBack(_));
     // Live 2026-09-27: asks the OWNER must act on.
     assert!(never("decision", "Will you run `! ~/.amux/seed-standing-approvals.sh` once to record the two standing approvals?"));
-    assert!(never("credential", "Can you mint a new Ethan Personal org API key in Studio?"));
+    assert!(never("credential", "Can you mint a new the owner Personal org API key in Studio?"));
     // Repo rule: new endpoints and public surface stay with the owner.
     assert!(never("decision", "Should POST /v1/organizations/billing/estimate be reachable without an API key?"));
     assert!(never("decision", "Sign off (or amend) the MP-106 PITR API design so restore-to-an-older-checkpoint can be built?"));
@@ -367,17 +367,17 @@ fn owner_action_and_public_surface_are_never_auto_approved_but_mentions_are() {
 fn the_recorders_unblocks_boilerplate_does_not_make_an_ask_a_credential() {
     let all = Policy { enabled: true, other: true, money: true, money_cap_usd: 50.0, prod_data: true, outbound: true, ..Default::default() };
     let mut it = item("card", "other", "credential", "Want me to do that pass, or would you rather look at the categories yourself first?");
-    it["unblocks"] = serde_json::json!("ethan completes the sign-in, grant or credential step named in the question and notes it on this card.");
+    it["unblocks"] = serde_json::json!("owner completes the sign-in, grant or credential step named in the question and notes it on this card.");
     assert_eq!(decide(&all, &it), Decision::Approve);
 }
 
 #[test]
 fn owner_action_asks_go_back_to_the_worker_unless_the_boundary_holds_them() {
     let p = Policy::default();
-    assert!(p.send_back, "on by default (Ethan, 2026-09-27 20:23)");
+    assert!(p.send_back, "on by default (owner, 2026-09-27 20:23)");
     let d = |cat: &str, at: &str, q: &str| decide(&p, &item("card", cat, at, q));
     // Live specimens, 2026-09-27: the worker can reach these down the ladder.
-    assert!(matches!(d("credential", "credential", "Can you mint a new Ethan Personal org API key in Studio (with admin if possible) and store it as GTM_MIXPEEK_API_KEY?"), Decision::SendBack(_)));
+    assert!(matches!(d("credential", "credential", "Can you mint a new the owner Personal org API key in Studio (with admin if possible) and store it as GTM_MIXPEEK_API_KEY?"), Decision::SendBack(_)));
     assert!(matches!(d("credential", "access", "Can you rotate NPM_TOKEN in the mixpeek org's GitHub secrets?"), Decision::SendBack(_)));
     assert!(matches!(d("other", "access", "Can you run `! gcloud auth login info@mixpeek.com` in the gs-5-one-click session?"), Decision::SendBack(_)));
     // The boundary keeps these with the owner: spend, outside, prod data,
@@ -469,9 +469,9 @@ fn a_new_primitive_or_route_is_public_surface() {
 
 #[test]
 fn a_call_the_lane_reserves_for_the_owner_is_never_approved() {
-    // AH-296, 2026-10-01: a scope choice for Ethan, approved automatically.
+    // AH-296, 2026-10-01: a scope choice for the owner, approved automatically.
     let ah296 = item("card", "decision", "decision",
-        "This is Ethan's call: keep goal spec 12's full scope and accept a later finish, or keep Sunday and narrow to what the 66 completion cards depend on?");
+        "This is the owner's call: keep goal spec 12's full scope and accept a later finish, or keep Sunday and narrow to what the 66 completion cards depend on?");
     assert_eq!(never_reason(&ah296), Some("reserved_for_owner"));
     let reserved = item("card", "decision", "judgment", "Cutting scope or moving the date is your call.");
     assert_eq!(never_reason(&reserved), Some("reserved_for_owner"));
@@ -495,7 +495,7 @@ fn lowering_what_is_kept_for_the_owner_is_never_approved() {
 fn production_and_customer_changes_are_judged_as_prod_data() {
     // The three asks the policy approved on 2026-10-02, verbatim.
     for (id, q) in [
-        ("MO-4149", "May gs12-compute disable webhook wh_eedaf761b44205c3 (brand_brain_ops_webhook, url placeholder.brand-brain.example.com, Bearer PLACEHOLDER_TOKEN) in your own org int_40ed22c1 (Ethan Personal), which has failed every collection.documents.written delivery since at least 2026-09-27 (23,307 FAILED events, 17,062 in the last 24 h) and keeps WebhookDLQBacklog and WebhookSLOBurnRateCritical paging?"),
+        ("MO-4149", "May gs12-compute disable webhook wh_eedaf761b44205c3 (brand_brain_ops_webhook, url placeholder.brand-brain.example.com, Bearer PLACEHOLDER_TOKEN) in your own org int_40ed22c1 (The owner Personal), which has failed every collection.documents.written delivery since at least 2026-09-27 (23,307 FAILED events, 17,062 in the last 24 h) and keeps WebhookDLQBacklog and WebhookSLOBurnRateCritical paging?"),
         ("MO-4150", "Should the TubeScience ts-api Deployment stay at 1 replica under the HTTPScaledObject (0 to 1, hand-applied 2026-09-28 by mixpeek-finances and now declared in the model) or go back to the 3 replicas the chart rendered before?"),
         ("MO-4160", "May gs12-gates run the 8.7 end-to-end pipeline test through the TubeScience tenant ring, which promotes a no-op change (identical image, no config change) to the TubeScience production plane and rolls it back on a planted verify failure, once the nine stages exist (after 8.2, 8.3 and 8.4), and in which window?"),
     ] {

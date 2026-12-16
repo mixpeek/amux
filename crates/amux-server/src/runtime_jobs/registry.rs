@@ -1400,7 +1400,7 @@ fn reg() -> &'static Mutex<BTreeMap<String, Job>> {
     R.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-/// MANUAL TRIGGERS (AMUX-4046). Ethan: "make it so i can manually run a system
+/// MANUAL TRIGGERS (AMUX-4046). The owner: "make it so i can manually run a system
 /// schedule right then and there so that i can test it."
 ///
 /// A separate map rather than a field on `Job`, for one reason that matters:
@@ -2072,7 +2072,7 @@ fn pref_json(state: &AppState, d: &Doc) -> Option<Value> {
 /// a status that can say STALLED.
 /// POST /api/system-jobs/{id}/run — tick a background job NOW (AMUX-4046).
 ///
-/// Ethan: "make it so i can manually run a system schedule right then and there
+/// The owner: "make it so i can manually run a system schedule right then and there
 /// so that i can test it." The section this serves is amux's own plumbing,
 /// which is deliberately not editable — no edit, no delete, because it is
 /// machinery the user cannot own. Running one is a different act: it changes

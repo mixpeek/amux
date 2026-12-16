@@ -1,10 +1,10 @@
-//! Brex tokenized-card scaffolding (Ethan, 2026-09-12: "can we use brex api to
+//! Brex tokenized-card scaffolding (owner, 2026-09-12: "can we use brex api to
 //! create a tokenized cc for amux with a clear budget daily weekly monthly and
 //! per trx"). DISABLED by default and safe to ship dark.
 //!
 //! WHY THIS SHAPE. A Brex spend limit is ONE recurring period per limit
 //! (Brex exposes weekly/monthly/quarterly/yearly/one-time via its Budgets &
-//! Limits API; daily is not confirmed). The four budgets Ethan asked for
+//! Limits API; daily is not confirmed). The four budgets the owner asked for
 //! (per-transaction, daily, weekly, monthly) do NOT all fit one native Brex
 //! control, so this module owns the fine-grained enforcement: Brex holds the
 //! coarsest native cap, and amux tallies each charge from the transaction

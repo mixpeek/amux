@@ -1,4 +1,4 @@
-// Cmd-K finds files you open (Ethan, 2026-10-30: "cmd k should include files
+// Cmd-K finds files you open (owner, 2026-10-30: "cmd k should include files
 // as well but needs to be intelligent about picking which files should be
 // displayed (ones ive visited frequently/recent etc.)", with his To-Do.md
 // missing when he typed "to-do"). The server records each file the dashboard

@@ -150,7 +150,7 @@ This test did not implement those follow-ups or establish that the controller is
 ready for unattended rollout. AF-904 remains open with the new evidence.
 
 Local raw evidence is in
-`/Users/ethan/Documents/Codex/2026-09-10/for/work/mvs-infra-validation-20260915/`.
+`/Users/owner/Documents/Codex/2026-09-10/for/work/mvs-infra-validation-20260915/`.
 It includes full before/after snapshots, both requests and receipts, retained
 responses, provider usage, driver decisions and settings-restoration proof.
 Raw card prose is kept local rather than copied into this public report.

@@ -60,7 +60,7 @@ that list misses.
   writes to `/tmp` or `~/Downloads`).
 - Live updates over SSE. The tab refreshes when opened.
 
-## Open questions for Ethan
+## Open questions for the owner
 
 1. **Folder attribution is by place, not by author.** A file in a worker's folder counts as
    that worker's artifact even if a peer or the owner put it there. That is what makes Bash

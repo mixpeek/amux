@@ -1,4 +1,4 @@
-// The Chat tab has the terminal's shortcut chips and Send/Queue (Ethan,
+// The Chat tab has the terminal's shortcut chips and Send/Queue (owner,
 // 2026-10-13: "in chat view we should have the same input button shortcuts
 // and send/queue like terminal worker view"). The chips act on the chat the
 // composer sends to: Continue goes to the chat, Esc and Ctrl C stop its reply,

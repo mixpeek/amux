@@ -24,7 +24,7 @@ on an approval card first.
 
 ## Developer apps (set up 2026-12-02 in the owner's Chrome)
 
-- X: developer account on @ethansteininger, app `amux` (pay-per-use plan),
+- X: developer account on @owner-handle, app `amux` (pay-per-use plan),
   OAuth 2.0 confidential client, read and write. Keys in `server.env`
   (`X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_CONSUMER_KEY`, `X_CONSUMER_SECRET`,
   `X_BEARER_TOKEN`). Redirect `https://localhost:8824/api/connectors/x/callback`.

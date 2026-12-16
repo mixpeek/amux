@@ -800,7 +800,7 @@ pub const LOAD_LOW_PER_CPU: f64 = 0.7;
 const CHECKS_MAX_DEFAULT: usize = 4;
 const CHECKS_MID: usize = 3;
 /// Reviews are a model call and a checkout, not a build: they barely load the
-/// host, so they are not held to the CPU bands. Ethan, 2026-10-07: raise review
+/// host, so they are not held to the CPU bands. The owner, 2026-10-07: raise review
 /// concurrency to clear the 82-card review backlog (the bottleneck detector's
 /// top constraint). Only an extreme load (REVIEW_HOLD_PER_CPU) halves them.
 const REVIEWS_MAX_DEFAULT: usize = 5;
@@ -1418,7 +1418,7 @@ pub fn parse_review(out: &str) -> Option<(bool, Vec<String>)> {
     })
 }
 
-/// Extra instructions for a completion-proof or requirement card (Ethan,
+/// Extra instructions for a completion-proof or requirement card (owner,
 /// 2026-10-07: "make sure its all measured"). The reviewer otherwise sees only
 /// the acceptance and evidence, not the card's description, so measurement
 /// requirements written there (per surface, per extractor) went unread.
@@ -1960,7 +1960,7 @@ pub async fn enqueue_uncontracted(state: &AppState) -> usize {
 }
 
 // ---------------------------------------------------------------------------
-// Pre-run review of a proof card's plan (Ethan, 2026-10-07 16:20Z, item 1)
+// Pre-run review of a proof card's plan (owner, 2026-10-07 16:20Z, item 1)
 // ---------------------------------------------------------------------------
 //
 // The reviewer failed most GS-12 proof cards on their first round, after
@@ -1971,7 +1971,7 @@ pub async fn enqueue_uncontracted(state: &AppState) -> usize {
 // contract hash, lists the measurements the planned run would not produce,
 // and sends them to the lane before it runs. It never blocks the card.
 //
-// Widened 2026-10-08 (Ethan: overcome GS-12's bottlenecks within a week): 16
+// Widened 2026-10-08 (owner: overcome GS-12's bottlenecks within a week): 16
 // of the 28 cards the reviewer failed that day failed because the frozen
 // verify command checked only some criteria (7) or a criterion had no evidence
 // (9). So any card that froze a contract on entering doing is pre-reviewed
@@ -3067,10 +3067,10 @@ mod tests {
         assert_eq!(review_cap(5, Some(1.2)), 5, "reviews are not held to the CPU bands");
         assert_eq!(review_cap(5, None), 5);
         assert_eq!(review_cap(5, Some(REVIEW_HOLD_PER_CPU)), 3, "only an extreme load halves them");
-        let rules = proof_rules("GS12 proof 6: Scale to zero", "... Ethan: make sure its all measured. each Ray Serve app at min_replicas 0 ...");
+        let rules = proof_rules("GS12 proof 6: Scale to zero", "... The owner: make sure its all measured. each Ray Serve app at min_replicas 0 ...");
         assert!(rules.contains("COMPLETION PROOF") && rules.contains("Ray Serve app"), "{rules}");
         assert_eq!(proof_rules("GS12 6.9 Dependency resilience", "x"), "", "plan items keep the ordinary prompt");
-        assert!(outcome_rules("decision", "Pick a blog host", "chose Ghost(Pro), Ethan 10-07").contains("DECISION CARD"));
+        assert!(outcome_rules("decision", "Pick a blog host", "chose Ghost(Pro), the owner 10-07").contains("DECISION CARD"));
         assert_eq!(outcome_rules("code", "x", "y"), "");
         assert_eq!(outcome_rules("ops", "GS12 proof 6: Scale to zero", "y"), "", "proof cards keep proof_rules");
     }

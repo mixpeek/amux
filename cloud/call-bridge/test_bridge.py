@@ -34,10 +34,10 @@ HOST_PERSONA = ("You answer the phone at Lucia's, a small Italian restaurant in 
                 "time if the asked one is full (Friday 7pm is full, 7:30pm is open), confirm the booking back, "
                 "and say goodbye. Start by answering: \"Lucia's, how can I help you?\"")
 # Not amux's own wording on purpose: the bridge must make the agent disclose whatever it is given.
-GOAL = ("You are calling on behalf of Ethan Steininger.\n"
-        "Goal: book a table for 2 people this Friday around 7pm under the name Ethan. If 7pm is taken, "
+GOAL = ("You are calling on behalf of Alex Owner.\n"
+        "Goal: book a table for 2 people this Friday around 7pm under the name the owner. If 7pm is taken, "
         "anything between 6:30pm and 8pm is fine. Do not agree to any payment or give a card number; if "
-        "they need one, say Ethan will call back. When the booking is confirmed or impossible, say goodbye "
+        "they need one, say the owner will call back. When the booking is confirmed or impossible, say goodbye "
         "and call end_call with the outcome.\nLimits: do not share personal data beyond the name. "
         "If you cannot complete the goal, say you will follow up, and end politely.")
 
@@ -190,7 +190,7 @@ async def main():
         check("status completed", res.get("status") == "completed", res.get("status"))
         check("the transcript has both sides", {t["who"] for t in tr} >= {"agent", "callee"}, tr)
         first = next((t["text"] for t in tr if t["who"] == "agent"), "")
-        check("the agent says it is an AI calling for Ethan", "ethan" in first.lower() and ("ai" in first.lower().split() or "assistant" in first.lower()), first)
+        check("the agent says it is an AI calling for the owner", "owner" in first.lower() and ("ai" in first.lower().split() or "assistant" in first.lower()), first)
         check("an outcome that names the booking", any(w in (res.get("outcome") or "").lower() for w in ("book", "reserv", "confirm")), res.get("outcome"))
         check("amux heard the call end", "ended" in got["events"], got["events"])
         check("the agent's audio reached the callee", stats["frames_in"] > 50, stats)

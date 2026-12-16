@@ -52,7 +52,7 @@ async fn queue_snooze_and_owner_only() {
             for (id, ask_type, q, t) in [("NI-1", "decision", "Pick one?", 100), ("NI-2", "budget", "Spend $5?", 500)] {
                 c.execute(
                     "INSERT INTO issues (id,title,status,session,created,updated,type,ask_type,ask_question,ask_unblocks,ask_actor,entered_state_at)
-                     VALUES (?1,?1,'needsyou','lane-a',?2,?2,'code',?3,?4,'it moves','Ethan',?2)",
+                     VALUES (?1,?1,'needsyou','lane-a',?2,?2,'code',?3,?4,'it moves','Owner',?2)",
                     rusqlite::params![id, t, ask_type, q],
                 )?;
             }

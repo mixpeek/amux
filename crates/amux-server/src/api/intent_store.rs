@@ -306,7 +306,7 @@ fn summary(o: &OutcomeRow, posts: &[Value]) -> Value {
 // ---- where a request no worker fits goes -----------------------------------
 
 /// The one standing helper a request goes to when no worker fits. Intent
-/// never creates workers (Ethan, 2026-11-16: "Intent shuld not be creating chat
+/// never creates workers (owner, 2026-11-16: "Intent shuld not be creating chat
 /// workers", "I feel like the workers just get overwhelming"): in four days it
 /// had made 12, one per topic, and each drifted. `AMUX_INTENT_HELPER` names it.
 pub(crate) fn intent_helper() -> String {

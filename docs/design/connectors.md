@@ -1,6 +1,6 @@
 # Connectors platform design
 
-Status: proposed (AMUX-3101). Owner: `amux`. Captured from Ethan's 2026-08-14 vision, block 3.
+Status: proposed (AMUX-3101). Owner: `amux`. Captured from the owner's 2026-08-14 vision, block 3.
 
 > **2026-09-24 update (APM-2), found stale while implementing this doc's build order:**
 > - **Step 2 (scope resolution at launch) is DONE**, not the "one real gap" the text
@@ -94,14 +94,14 @@ Google Drive, a Mixpeek API, an MCP tool server. Today these are scattered acros
 bespoke code paths. This doc defines one coherent surface for them, built entirely from
 primitives amux already has, and names the one gap that has to be closed to make it real.
 
-## What Ethan asked for (the cards this serves)
+## What the owner asked for (the cards this serves)
 
 - **AMUX-3101** (this doc): pick the most robust connector platform and scope each
   connector at global / group / worker.
 - **AMUX-3105**: a Connectors tab at both global and worker level, OAuth in-browser.
 - **AMUX-3102**: remove the MCP tab, superseded by Connectors.
 - **AMUX-3103**: Gmail connector, multiple accounts scoped to different workers
-  (`info@`/`ethan@mixpeek.com` for mixpeek workers, personal for refresh.house), with
+  (`info@`/`owner@mixpeek.com` for mixpeek workers, personal for refresh.house), with
   unhappy-path validation.
 - **AMUX-3104**: Slack connector, OAuth via the browser. **Scope note
   (2026-09-04):** must support posting as the authorizing human user (Slack
@@ -260,9 +260,9 @@ not silently no-op:
 - The e2e scenario (block 3, AMUX-3093/3094) exercises each of these against the real UI
   and API.
 
-## Write safety: read broadly, write narrowly (AMUX-3271, Ethan's verify state)
+## Write safety: read broadly, write narrowly (AMUX-3271, the owner's verify state)
 
-Ethan's governing constraint for connectors, stated as the acceptance criteria: a
+The owner's governing constraint for connectors, stated as the acceptance criteria: a
 connector may **read** widely, but its **writes** must never reach a customer. Concretely:
 
 - Slack: read and write our own channels, but **never post in a customer channel**.
@@ -315,7 +315,7 @@ tightens the guard automatically.
    (folds in AMUX-3026 / AMUX-2943).
 5. **Write-safety guard** (AMUX-3271): the resolved `write`/`deny_*` gate on every
    connector write verb, fail-closed, with the logged-refusal signal. Lands with the first
-   writing connector and is asserted by the e2e; it is Ethan's verify state, so no writing
+   writing connector and is asserted by the e2e; it is the owner's verify state, so no writing
    connector ships without it.
 6. **Gmail on the new broker**: multi-account, per-worker scope, unhappy-path eval
    (AMUX-3103), read + guarded send.
@@ -333,7 +333,7 @@ tightens the guard automatically.
    `deny_recipients`).
 9. **Nango re-evaluation gate**: only if provider count crosses ~5.
 
-## Open questions for Ethan
+## Open questions for the owner
 
 - **Write-safety (AMUX-3271) is now folded in as a first-class gate above.** Confirm the
   fail-closed default (a connector with no explicit policy is read-only) and that seeding

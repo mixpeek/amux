@@ -2,11 +2,11 @@
 //!
 //! # Why this exists
 //!
-//! Ethan, 2026-09-01: "some workers that are isolated, even if I explicitly say
+//! The owner, 2026-09-01: "some workers that are isolated, even if I explicitly say
 //! to override the group boundary, are not able to do so. We should leverage the
 //! existing approval process that we have."
 //!
-//! The trigger was a real one. A peer session relayed "Ethan authorizes crossing
+//! The trigger was a real one. A peer session relayed "The owner authorizes crossing
 //! group boundaries" as BODY TEXT. That is not authorization and must never be
 //! treated as such — provenance comes from the server stamp, never the message —
 //! so the correct answer was to refuse. But refusing was ALSO the wrong end
@@ -336,7 +336,7 @@ const UNPROVEN_DECIDER: &str = "unproven (no worker header)";
 /// its own ask. The converse no longer holds: NO worker origin is not proof of
 /// a human, which `human_proof::check` decides from verified credentials.
 fn is_worker_origin(headers: &HeaderMap) -> bool {
-    // An admin-group worker decides grants as the owner (Ethan, 2026-10-17).
+    // An admin-group worker decides grants as the owner (owner, 2026-10-17).
     if super::session_verbs::admin_origin(headers, "grant_decision").is_some() { return false; }
     ["x-amux-session", "x-amux-worker"].iter().any(|h| {
         headers

@@ -27,7 +27,7 @@ pub fn routes() -> Router<AppState> {
 // ---- GET /api/messages/accountability -------------------------------------
 //
 // "Did every human message become executed work accountable by a worker?"
-// (Ethan, 2026-08-12; AMUX-2985/2986/2987). The honest answer needs a JOIN
+// (owner, 2026-08-12; AMUX-2985/2986/2987). The honest answer needs a JOIN
 // nothing exposed: human messages live in `cmd_history` (type='user', empty
 // origin — the [HH:MM] dashboard sends; a scheduler carries origin=<title>, an
 // agent carries origin=<session>), and the work lives on the board (`issues`).
@@ -239,11 +239,11 @@ pub async fn accountability(
 
 // ---- automatic accountability nudge (AMUX-2990) ---------------------------
 //
-// Ethan, 2026-08-12: "the accountability shit needs to be automatic." A server
+// The owner, 2026-08-12: "the accountability shit needs to be automatic." A server
 // background sweep finds unaccounted lanes and STEERS each one directly to open
 // a card and pursue it — server-side delivery reaches any lane regardless of
 // group, which `amux` (a worker) cannot do. Deduped to at most one nudge per
-// lane per cooldown (default 24h, Ethan's chosen cadence) via a persisted
+// lane per cooldown (default 24h, the owner's chosen cadence) via a persisted
 // `accountability_nudged` prefs map, so a standing gap is one nudge/day, not one
 // every tick.
 
@@ -330,7 +330,7 @@ pub(crate) async fn accountability_tick(state: &AppState) {
             continue; // within cooldown — one nudge/day, not one/tick
         }
         let text = format!(
-            "[amux accountability] You have {msgs} message(s) from Ethan in the last {since_h}h with \
+            "[amux accountability] You have {msgs} message(s) from the owner in the last {since_h}h with \
              no board card created or moved — the work isn't tracked yet. Please open a board card \
              for the ask (owned by you) and pursue it. Most recent: \"{snippet}\"",
         );

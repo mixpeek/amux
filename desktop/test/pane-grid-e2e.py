@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A tab dragged into an amux window's content splits THAT window into panes
-(Ethan, 2026-10-23: "me dragging a tab into a section in the amux mac os app
+(owner, 2026-10-23: "me dragging a tab into a section in the amux mac os app
 window should create the grid").
 
     desktop/test/pane-grid-e2e.py [path/to/Amux.app]
@@ -519,7 +519,7 @@ try:
     pages = [w["title"] for w in app.state()["windows"]]
     check("no page is open twice", len(pages) == len(set(pages)), str(pages))
     # Opening the workspace again while its panes are showing (the Workspaces
-    # menu, 2026-10-25 09:54:01 in Ethan's log): the same panes, no page twice.
+    # menu, 2026-10-25 09:54:01 in the owner's log): the same panes, no page twice.
     sh(os.path.join(TMP, "wsctl"), "send", str(app.p.pid), "amux://workspace/pane-ws")
     time.sleep(4)
     st = app.state()
@@ -554,7 +554,7 @@ try:
 finally:
     app.stop()
 
-print("19. an open file, drawing or MDAI node stays open across a relaunch (Ethan, 2026-10-25)")
+print("19. an open file, drawing or MDAI node stays open across a relaunch (owner, 2026-10-25)")
 FILES = os.path.join(os.path.expanduser("~"), ".amux", "tmp", "pane-grid-e2e-files")
 os.makedirs(FILES, exist_ok=True)
 md = os.path.join(FILES, "notes-file.md")

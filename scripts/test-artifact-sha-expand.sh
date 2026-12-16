@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # `amux board artifact <CARD> <sha>` must leave a PATH on the card (AF-493).
 #
-# Ethan, watching Doron fail to find a file a task had produced: "every task
+# The owner, watching Doron fail to find a file a task had produced: "every task
 # should have some kind of output ... Produced asset. So that's just an ID. But
 # in an ideal world that has, like, a path to the actual file that was produced."
 #

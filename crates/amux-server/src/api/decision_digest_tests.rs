@@ -121,7 +121,7 @@ fn seed(state: &AppState, id: &str, ask_type: &str, source: &str, question: &str
     exec(
         state,
         "INSERT INTO issues (id,title,desc,status,session,created,updated,type,archived,ask_type,ask_question,ask_unblocks,ask_actor,entered_state_at,source)
-         VALUES (?1,?1,?2,'needsyou','lane-a',1000,1000,'chore',0,?3,?4,'the worker continues','Ethan',1000,?5)",
+         VALUES (?1,?1,?2,'needsyou','lane-a',1000,1000,'chore',0,?3,?4,'the worker continues','Owner',1000,?5)",
         &[id, desc, ask_type, question, source],
     );
 }
@@ -300,19 +300,19 @@ async fn veto_is_final_attributed_and_outlives_a_new_clock() {
     let (m, a) = (Mail(sent.clone()), Acts::new(home));
     safe_card(&s, "VETO-1");
     publish_twice(&m, &a, &s, home).await;
-    veto(&s, "VETO-1", "ethan", "keep it").await.unwrap();
+    veto(&s, "VETO-1", "owner", "keep it").await.unwrap();
     for (d, h) in [(4, 20), (5, 20), (6, 20)] {
         assert!(tick_with(&m, &a, &s, home, at(d, h)).await.applied.is_empty());
     }
     let row = ledger(&s, "VETO-1");
-    assert_eq!((row.state.as_str(), row.actor.as_str(), row.reason.as_str()), ("vetoed", "ethan", "keep it"));
+    assert_eq!((row.state.as_str(), row.actor.as_str(), row.reason.as_str()), ("vetoed", "owner", "keep it"));
     assert!(a.sends().is_empty());
     assert_eq!(status(&s, "VETO-1"), "needsyou");
     // A worker re-filing the ask does not lift it.
     recommend(&s, "VETO-1", "Sort the sidebar group oldest first", SAFE_SCOPE);
     tick_with(&m, &a, &s, home, at(7, 20)).await;
     assert_eq!(ledger(&s, "VETO-1").state, "vetoed");
-    assert!(sent.lock().unwrap().last().unwrap().2.contains("Vetoed by ethan"));
+    assert!(sent.lock().unwrap().last().unwrap().2.contains("Vetoed by owner"));
 }
 
 #[tokio::test]
@@ -546,7 +546,7 @@ fn boundary_text_finds_each_class_and_clean_text_alone_is_not_safe() {
     let v = View {
         card: "X".into(),
         worker: "w".into(),
-        item: json!({"ask_type": "decision", "ask_actor": "Ethan", "question": SAFE_Q, "title": "x", "category": "other"}),
+        item: json!({"ask_type": "decision", "ask_actor": "Owner", "question": SAFE_Q, "title": "x", "category": "other"}),
         title: "x".into(),
         question: SAFE_Q.into(),
         recommendation: SAFE_REC.into(),

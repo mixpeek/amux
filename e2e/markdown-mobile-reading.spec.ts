@@ -1,4 +1,4 @@
-// A long markdown note reads on a phone (Ethan, 2026-10-20, engine.md
+// A long markdown note reads on a phone (owner, 2026-10-20, engine.md
 // screenshot: table cells wrapped mid-word, "Acqui|re", no scrollbar to show
 // progress, a framed body wasting the edges; Obsidian as the reference).
 // Tables keep whole words and scroll sideways, the viewer draws its own

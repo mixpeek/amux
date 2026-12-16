@@ -1,6 +1,6 @@
 // The worker Board tab's one switch. 2026-10-20: on a phone the buttons
 // squeezed the Board description into a column a few words wide. 2026-10-23
-// (Ethan: one control row per tab): the switch sits in the Board toolbar and
+// (owner: one control row per tab): the switch sits in the Board toolbar and
 // the description opens from the info button beside it, at the panel's width.
 import { test, expect } from './fixtures';
 import { cleanup } from './teardown';

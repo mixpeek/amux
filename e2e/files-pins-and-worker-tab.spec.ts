@@ -1,4 +1,4 @@
-// Ethan, 2026-10-29: pin file shortcuts for a worker, its groups or every
+// The owner, 2026-10-29: pin file shortcuts for a worker, its groups or every
 // worker from the shortcuts row, drop the "<worker>:" label that led the row,
 // and give a worker a Files tab that opens its directory (its path stays).
 import { test, expect } from './fixtures';

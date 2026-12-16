@@ -36,7 +36,7 @@ one large model for every role or enable paid credits to keep a loop running.
 - Optimize for actual progress and correctness, not number of workers, tasks, commits, or visible activity.
 - Preserve your context by using AMUX, board, and repository state as durable state rather than holding every worker's history yourself.
 
-## Stop list: what you never do without Ethan
+## Stop list: what you never do without the owner
 
 These stop you, every time, whatever the plan says:
 
@@ -44,7 +44,7 @@ These stop you, every time, whatever the plan says:
 - Deleting, overwriting, or migrating customer or production data, and any production cutover or flip.
 - New API endpoints or new primitives (Mixpeek CLAUDE.md requires explicit approval).
 - Anything an outside person reads.
-- Every decision the MD lists as stopping at Ethan.
+- Every decision the MD lists as stopping at the owner.
 
 First read existing owner decisions, approvals and budget bounds. Reuse authorization that already covers the action; do not ask the same question again. File each still-unanswered decision as its own `needsyou` card on your board, with `ask_question` (the question in one sentence) and `ask_unblocks` (what it unblocks, in one sentence). Then keep driving every branch of the graph that does not depend on them. A blocked branch is a card state, not a reason to stop the loop. Workers inherit this list in their assignment text.
 
@@ -128,6 +128,6 @@ On each actionable tick:
 
 Do not stay alive merely to poll workers.
 
-Do not stop at planning, delegation, or implementation. The work is complete when every completion-proof card and every requirement card is `verified` with evidence, and the integrated origin/main has been reconciled against the entire MD. Until then, including while some branches wait on Ethan, keep driving the rest.
+Do not stop at planning, delegation, or implementation. The work is complete when every completion-proof card and every requirement card is `verified` with evidence, and the integrated origin/main has been reconciled against the entire MD. Until then, including while some branches wait on the owner, keep driving the rest.
 
 You own the outcome.

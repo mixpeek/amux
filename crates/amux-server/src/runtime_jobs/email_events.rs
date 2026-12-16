@@ -1,5 +1,5 @@
 //! New inbox mail as `email.received` events, so a subscription can wake a
-//! worker when a particular email arrives (Ethan, 2026-11-12: "if I wanna wake
+//! worker when a particular email arrives (owner, 2026-11-12: "if I wanna wake
 //! a worker and do work when a particular activity happens in email").
 //!
 //! Every 15 s, each connected Gmail account's inbox (the last day, newest 25)
@@ -261,10 +261,10 @@ mod tests {
     fn the_event_carries_the_envelope_a_filter_matches_on() {
         // The shape inbox_messages returns (integrations/email.rs), field for field.
         let m = json!({"gmail_id": "g1", "message_id": "<m1@acme.com>", "thread_id": "t1",
-            "from": "Alan Smith <Alan@Acme.com>", "to": "ethan@mixpeek.com", "cc": "",
+            "from": "Alan Smith <Alan@Acme.com>", "to": "owner@mixpeek.com", "cc": "",
             "subject": "Invoice 42", "body": "please pay", "read": false, "date": "Thu",
             "labels": ["INBOX", "UNREAD"], "bulk": false, "internal_date": 5});
-        let d = event_data("ethan@mixpeek.com", &m);
+        let d = event_data("owner@mixpeek.com", &m);
         assert_eq!(d["from_address"], "alan@acme.com");
         assert_eq!(d["from_domain"], "acme.com");
         assert_eq!(d["subject"], "Invoice 42");

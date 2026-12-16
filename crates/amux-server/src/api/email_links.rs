@@ -250,7 +250,7 @@ mod tests {
                  again https://calendly.com/mixpeek and <https://x.io/a?b=1#c>; mailto:a@b.co http://";
         assert_eq!(urls(b), vec!["https://calendly.com/mixpeek", "https://mixpeek.com/demo", "https://x.io/a?b=1#c"]);
         // Bare domains count; an address, "Node.js" and "e.l.f." do not.
-        let bare = "Here it is:\n\nyoutube.com/shorts/XtKeOIXd3b0\n\nEvery video is at elf.mxp.co. Mail ethan@usemixpeek.com; built on Node.js, e.l.f.'s data, e.g. this (see mixpeek.com/demo).";
+        let bare = "Here it is:\n\nyoutube.com/shorts/XtKeOIXd3b0\n\nEvery video is at elf.mxp.co. Mail owner@usemixpeek.com; built on Node.js, e.l.f.'s data, e.g. this (see mixpeek.com/demo).";
         assert_eq!(urls(bare), vec!["https://youtube.com/shorts/XtKeOIXd3b0", "https://elf.mxp.co", "https://mixpeek.com/demo"]);
     }
 

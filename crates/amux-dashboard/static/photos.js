@@ -1,4 +1,4 @@
-// Photos: a media library browsed, searched and rediscovered (Ethan,
+// Photos: a media library browsed, searched and rediscovered (owner,
 // 2026-11-08). Google Photos in shape, Apple Photos in finish: media is the
 // interface, chrome stays out of the way.
 //

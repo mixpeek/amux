@@ -4,7 +4,7 @@ The board refuses `done` without evidence (AF-321). This file is what that
 refusal points at: for each surface, the literal thing you run, and what a pass
 looks like.
 
-It exists because Ethan dictated the how-to-verify individually at least seven
+It exists because the owner dictated the how-to-verify individually at least seven
 times in 34 hours ("make sure u verify test etc", "verify via browser when
 they're done to ensure everything renders properly", "did you verify every
 single thing ... against their studio ui and verify it all e2e"). Written down

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does one page of the Mac app keep growing? (Ethan, 2026-10-25: "fix the
+"""Does one page of the Mac app keep growing? (owner, 2026-10-25: "fix the
 single tab growth too".)
 
     desktop/test/tab-growth.py [path/to/Amux.app] [--minutes 15] [--view '#peek=mixpeek-general&tab=terminal']

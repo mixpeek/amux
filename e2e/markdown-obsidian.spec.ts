@@ -1,4 +1,4 @@
-// The file viewer renders an Obsidian note as Obsidian does (Ethan,
+// The file viewer renders an Obsidian note as Obsidian does (owner,
 // 2026-10-20: "the file view should be on par with obsidian", checked against
 // a 410 KB course note): $ and $$ math with \$ prices left as text, callouts
 // (folding ones too), and a note past the old 200,000-character cut arrives

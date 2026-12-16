@@ -1,7 +1,7 @@
 // A border rule on a collapsible block's first or last line keeps the block's
 // markup. _fitRules used to replace the whole line, dropping the block's
 // closing </div></div>, so every later block nested inside a collapsed tool
-// call and the peek looked frozen (Ethan, 2026-10-07, amux-helper).
+// call and the peek looked frozen (owner, 2026-10-07, amux-helper).
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

@@ -325,7 +325,7 @@ pub(crate) fn establish_owner_session(state: &AppState) -> Response {
 pub async fn clear_sw_landing() -> Response {
     // EVERY STEP IS BOUNDED AND THE PAGE ALWAYS LEAVES (AMUX-5385).
     //
-    // Ethan's iPhone app sat on a black screen with its load bar on
+    // The owner's iPhone app sat on a black screen with its load bar on
     // 2026-09-30: the owner-session exchange redirected it here at 08:29:16,
     // and it made no further request. This page used to `await`
     // serviceWorker.getRegistrations() and caches.keys() unbounded, then
@@ -748,7 +748,7 @@ fn inject_bootstrap(
     // (amux-server.py:65292): every ping carries `v` = the derived asset
     // version, amux_dashboard::asset_version() (see sse.rs::ping_payload) and the SPA self-reloads on mismatch,
     // rate-limited and SW-nudged. The earlier /health-polling banner is
-    // deliberately GONE (Ethan 2026-08-09: "frontend clients should also
+    // deliberately GONE (The owner 2026-08-09: "frontend clients should also
     // restart just like the python server") — a banner on backend-only
     // build changes was noise Python never showed, and the reload it
     // offered is now automatic when it matters (client code changed).

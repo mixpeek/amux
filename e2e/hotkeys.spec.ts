@@ -1,4 +1,4 @@
-// The Hotkeys tab (Ethan, 2026-10-26). Acceptance: typing ## in whatever input
+// The Hotkeys tab (owner, 2026-10-26). Acceptance: typing ## in whatever input
 // is active starts dictation for that input, and the transcript lands there.
 // The microphone is a generated tone (no device in CI) and /api/dictate is
 // answered by the test, because transcription needs a speech engine; the

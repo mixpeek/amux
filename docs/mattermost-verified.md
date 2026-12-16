@@ -4,7 +4,7 @@
 
 This file previously asserted its own review outcome ("✅ Security review: PASSED",
 "✅ CI: APPROVED") and one claim that was checkably false. Corrected per review
-(esteininger, PR #164): a doc records what was run and by whom, it does not certify
+(owner-gh, PR #164): a doc records what was run and by whom, it does not certify
 the review it is requesting.
 
 ## Automated coverage (reproducible by anyone)

@@ -1,4 +1,4 @@
-// One transcription setting for Dictate and Recordings (Ethan, 2026-10-25: "this
+// One transcription setting for Dictate and Recordings (owner, 2026-10-25: "this
 // should be the same as dictate whatever is used there. we should have a
 // centralized transcription setting/config"). Settings > Connect > Transcription
 // picks the engine; a recording that failed is transcribed again through the same

@@ -1,7 +1,7 @@
 //! Flag an owner message that repeats an earlier ask to the same lane (F8(e),
 //! AMUX-5241).
 //!
-//! INCIDENT. Ethan sent mixpeek-ops-server "can you organize the op tasks by
+//! INCIDENT. The owner sent mixpeek-ops-server "can you organize the op tasks by
 //! type like gtm is a category ..." as MSG-68912 on 2026-09-25 00:16Z and
 //! again, byte for byte, as MSG-69179 on 2026-09-26 14:02Z, because the first
 //! result was not findable. The lane received the second copy as a fresh
@@ -21,7 +21,7 @@
 //! Kill switch: `AMUX_REPEAT_ASK_NOTE=0` (process env, then worker > group >
 //! global).
 //!
-//! SENT TO ANOTHER LANE TOO (AF-985). On 2026-10-28 Ethan sent "make the
+//! SENT TO ANOTHER LANE TOO (AF-985). On 2026-10-28 the owner sent "make the
 //! ability in the amux Mac OS app to apply a zoom in/zoom out to all windows"
 //! to amux-frustrations as MSG-99572 and, 88 seconds later, to amux-admin as
 //! MSG-99574. Both lanes held it and one built it (6109d02e1); neither was

@@ -1,4 +1,4 @@
-// A link to a file on this amux reads as the file's path (Ethan, 2026-11-06:
+// A link to a file on this amux reads as the file's path (owner, 2026-11-06:
 // "it should just be a clickable file path"). Asked for "a link to the plan",
 // mixpeek-research wrote https://<this amux>/f/Users/.../PLAN.md, and the
 // worker view, Messages and Chat all showed that server URL. Each renderer now
@@ -13,7 +13,7 @@ test('a /f/ link to this amux shows its path in every renderer; other links stay
     .every(f => typeof (window as any)[f] === 'function'));
   const got = await page.evaluate(() => {
     const w = window as any;
-    const file = '/Users/ethan/Dev/mixpeek/research/agent-search/adaptive-planning/PLAN.md';
+    const file = '/Users/owner/Dev/mixpeek/research/agent-search/adaptive-planning/PLAN.md';
     const own = location.origin + '/f' + file;
     const other = 'https://github.com/mixpeek/mixpeek/blob/main/PLAN.md';
     const text = (html: string) => { const d = document.createElement('div'); d.innerHTML = html; return d.textContent || ''; };
@@ -25,7 +25,7 @@ test('a /f/ link to this amux shows its path in every renderer; other links stay
       term: text(w._linkWrap({ type: 'url', value: own }, own)),
       termOther: text(w._linkWrap({ type: 'url', value: other }, other)),
       md: text(md),
-      mdFileLink: /class="md-file-link"[^>]*data-file="\/Users\/ethan\/Dev\/mixpeek/.test(md),
+      mdFileLink: /class="md-file-link"[^>]*data-file="\/Users\/owner\/Dev\/mixpeek/.test(md),
       file, own, other,
     };
   });

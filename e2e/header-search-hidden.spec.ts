@@ -1,6 +1,6 @@
-// Ethan, 2026-10-20: "hide the magnifying glass at the top". Search stays
+// The owner, 2026-10-20: "hide the magnifying glass at the top". Search stays
 // reachable without a keyboard, from the + menu. On a phone the 🔍 is back in
-// the top bar (Ethan, 2026-12-11; e2e/cmdk-mobile.spec.ts).
+// the top bar (owner, 2026-12-11; e2e/cmdk-mobile.spec.ts).
 import {test, expect} from './fixtures';
 
 test('the header magnifying glass is hidden and the + menu opens search', async ({page}) => {

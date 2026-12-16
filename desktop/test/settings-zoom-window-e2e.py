@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Zoom and Reset in the Settings window reach every tab of the amux window
-Settings belongs to (Ethan, 2026-12-09: "when I change zoom/reset it should
+Settings belongs to (owner, 2026-12-09: "when I change zoom/reset it should
 change it for all tabs for that window. Test it e2e with different tab zoom
 then reset via settings in that window").
 

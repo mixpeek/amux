@@ -114,7 +114,7 @@ takes 8 minutes. I go into my next meeting not confident.
 3. **The invisible bottleneck.** An initiative is stuck but nothing looks stuck.
    Worker A is waiting for Worker B's output. Worker B is waiting for a human
    decision. The human decision is buried in a card description that says
-   "blocked: need Ethan to approve the email draft." Nobody flagged it as
+   "blocked: need the owner to approve the email draft." Nobody flagged it as
    needs:you. I only find it when I ask "why hasn't X shipped?"
 
 4. **The stale backlog.** 200 cards in backlog. Are those real work or are they

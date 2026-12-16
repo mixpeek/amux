@@ -2,7 +2,7 @@
 # RR-0116 / RR-0117b — the CI-runnable perf measurement.
 #
 # `scripts/perf-baseline.sh` measures against a copy of the LIVE database,
-# which exists on Ethan's machine and nowhere else. CI has no such file, so
+# which exists on the owner's machine and nowhere else. CI has no such file, so
 # this wrapper:
 #
 #   1. SEEDS a synthetic database at the plan's stated scale (RR-0110 asks for

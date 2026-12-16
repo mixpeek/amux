@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Find frustration signals in Ethan's own messages — deterministically.
+"""Find frustration signals in the owner's own messages — deterministically.
 
-Ethan, 2026-08-22: "make a sched that goes thru my messages and infers
+The owner, 2026-08-22: "make a sched that goes thru my messages and infers
 frustration for example repetitive messages, frustration etc what ever you
 think but make sure it has the ability to autofix amux shit that is identified
 from messages."
@@ -23,7 +23,7 @@ nothing, that is the correct output and the scheduled session should say so.
 
 THE SIGNALS, strongest first. Each is here because it means something specific:
 
-  repeat-after-done   Ethan asked for something whose card is already done or
+  repeat-after-done   the owner asked for something whose card is already done or
                       verified. The strongest signal in the file: it means a
                       fix shipped and did not reach him, which is a defect in
                       amux even when the code was right.
@@ -39,7 +39,7 @@ THE SIGNALS, strongest first. Each is here because it means something specific:
 
 WHY `type='user' AND origin=''`
 -------------------------------
-That is Ethan and nobody else. Peer relays are type='session' with origin set
+That is the owner and nobody else. Peer relays are type='session' with origin set
 to the sending lane; scheduler fires are type='schedule' with the schedule
 title as origin. Measured 2026-08-22: 509 of his messages in 7 days against
 4,061 lane relays, so getting this filter wrong would drown the signal in the
@@ -70,7 +70,7 @@ MARKERS = [
     (r"\balready\b", 1, "already"),
     (r"\?\?+", 2, "double-question"),
     # NOT bare "shit": measured on the real corpus it fires on "the gsuite shit"
-    # and "amux shit", which is how Ethan says "stuff". A marker that matches a
+    # and "amux shit", which is how the owner says "stuff". A marker that matches a
     # register rather than a mood is noise dressed as signal.
     (r"\bwtf\b|\bfuck|\bgoddamn|\bffs\b", 3, "profanity"),
     (r"\byou did ?n'?t\b|\byou never\b", 3, "you-didnt"),
@@ -80,7 +80,7 @@ MARKERS = [
 #
 # TWO CLASSES, and conflating them made a CONTINUATION read as a chase.
 # `and\?*` matched `^and\b`, so "and send the email with the ns" and "and
-# suggest a call this week" both scored as re-prompts — both were Ethan
+# suggest a call this week" both scored as re-prompts — both were the owner
 # finishing one thought in a second message, 8 and 9 seconds after the first,
 # which is the opposite of "you did not do it". Measured 2026-08-25: 2 of the
 # 3 new candidates that sweep produced, and the reprompt kind's whole meaning
@@ -126,16 +126,16 @@ def normalize(t):
     return WS.sub(" ", t.lower()).strip()
 
 
-# ---- PASTED CONTENT IS NOT ETHAN'S WORDS (AF-255) --------------------------
+# ---- PASTED CONTENT IS NOT OWNER'S WORDS (AF-255) --------------------------
 #
 # `normalize` strips the timestamp and the attachment path and nothing else, so
-# everything Ethan PASTES — a forwarded email, a meeting transcript, a canary's
+# everything the owner PASTES — a forwarded email, a meeting transcript, a canary's
 # output — was scored as though he had written it. Measured on the 2026-08-26
 # run: 4 of 9 candidates were this artifact, including the second-highest
 # scorer, a customer meeting transcript whose "you didn't" / "no response" /
 # "i said" markers were spoken by MEETING PARTICIPANTS. The sweep's own
 # instruction says "do not infer a mood and file it"; the scanner was inferring
-# one from a third party's words and attributing it to Ethan.
+# one from a third party's words and attributing it to the owner.
 PASTE_HEADER = re.compile(
     r"^\s*(meeting title|meeting participants|meeting date|attendees|from|to|subject|sent)\s*:",
     re.I | re.M,
@@ -146,7 +146,7 @@ QUOTED_LINE = re.compile(r"^\s*>.*$", re.M)
 
 
 def own_words(t):
-    """What is left after removing what Ethan quoted rather than wrote.
+    """What is left after removing what the owner quoted rather than wrote.
 
     Conservative on purpose: it removes only regions with an unambiguous paste
     marker. A forwarded body with no marker at all still survives here — that
@@ -178,7 +178,7 @@ def ask_similarity(a, b):
                                  remainders are empty, and the original
                                  similarity stands.
       different asks, one quote -> the shared run is the quote, the remainders
-                                 are Ethan's two different requests, and their
+                                 are the owner's two different requests, and their
                                  similarity is the honest answer.
 
     Returns (similarity, shared_word_count).
@@ -356,7 +356,7 @@ def main():
                 # UNDER A MINUTE IS NOT A HUMAN REPEATING THEMSELVES. Two
                 # byte-identical messages seconds apart is amux delivering one
                 # message twice — a delivery defect, not a mood — and calling it
-                # frustration would send someone to read Ethan's tone when the
+                # frustration would send someone to read the owner's tone when the
                 # bug is in send_dedup. Found on the first run: ids 30451/30452,
                 # identical, same second, consecutive ids.
                 # SAME SESSION OR IT IS NOT A REPEAT, AND THIS GUARD BELONGS
@@ -415,7 +415,7 @@ def main():
                     else:
                         # SAME SESSION OR IT IS NOT A DELIVERY DEFECT. Measured
                         # 2026-08-23: ids 31157/31158 are the SAME text 12s apart to
-                        # nissan and autodesk — Ethan fanning one instruction to two
+                        # nissan and autodesk — the owner fanning one instruction to two
                         # lanes, which is ordinary operation. This branch called it
                         # "a DELIVERY defect, not frustration" and told the reader to
                         # go check send_dedup, which is a confident wrong answer
@@ -493,7 +493,7 @@ def main():
     # 3. MARKERS — additive, never sufficient alone unless strong.
     for m in msgs:
         hits, sc = [], 0
-        # AF-255: markers score what ETHAN wrote, never what he pasted. The
+        # AF-255: markers score what OWNER wrote, never what he pasted. The
         # 2026-08-26 run scored a customer meeting transcript at 13 on
         # "still/again/i-said/already/you-didnt/no-response" — every one of
         # them spoken by a meeting participant.

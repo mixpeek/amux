@@ -1,4 +1,4 @@
-// Ethan, 2026-12-09: "tabs should be more light weight". A tab hidden past
+// The owner, 2026-12-09: "tabs should be more light weight". A tab hidden past
 // _DORMANT_AFTER_MS closes its event stream and its periodic timers skip their
 // ticks; timers marked _amuxWakeful keep running; showing the tab reopens the
 // stream. The delay is shortened through localStorage for the test.

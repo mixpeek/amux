@@ -1,4 +1,4 @@
-// Channel settings in Messages (AA-52, Ethan 2026-10-28: "only owners/admins
+// Channel settings in Messages (AA-52, the owner 2026-10-28: "only owners/admins
 // can but i want to be able to create new channels, add people, remove
 // people"). An owner or admin gets "Manage channels" in the sidebar and a
 // settings button in a channel's header; a member gets neither. The server

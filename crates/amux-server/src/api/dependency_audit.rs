@@ -1,7 +1,7 @@
 //! `GET /api/debug/dependency-audit` (AMUX-4682) — the deterministic answer
 //! to "is a cited blocker still real?"
 //!
-//! Ethan, 2026-09-17: after I explained that a worker's `blocked_on`/
+//! The owner, 2026-09-17: after I explained that a worker's `blocked_on`/
 //! `desc` prose can cite a dependency that has already resolved (tubescience
 //! citing MG-1829/MC-2063 as live blockers a full day after both went
 //! `done`) or cite something that never existed as a board card at all
@@ -56,7 +56,7 @@ pub fn routes() -> Router<AppState> {
 
 /// Board-vocabulary id shape: 2-6 uppercase letters, a hyphen, 1-6 digits.
 /// Matches every prefix actually seen on this board (MI, TUBES, MF, MG, MC,
-/// MOS, SP, BACKE, TG, ETHAN, ...) without hardcoding the list, so a NEW
+/// MOS, SP, BACKE, TG, OWNER, ...) without hardcoding the list, so a NEW
 /// worker's prefix is covered the day it appears. Deliberately loose enough
 /// to also catch a non-board token like "SEC-110" (that is the point of the
 /// off_board_citations bucket) and loose enough to catch some real noise
@@ -251,13 +251,13 @@ mod tests {
 
     #[test]
     fn several_tokens_in_one_blob_are_all_found() {
-        let got = extract_id_tokens("depends on MG-1829, MC-2063 and also ETHAN-77");
+        let got = extract_id_tokens("depends on MG-1829, MC-2063 and also OWNER-77");
         assert_eq!(
             got,
             HashSet::from([
                 "MG-1829".to_string(),
                 "MC-2063".to_string(),
-                "ETHAN-77".to_string()
+                "OWNER-77".to_string()
             ])
         );
     }

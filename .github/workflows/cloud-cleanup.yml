@@ -42,7 +42,7 @@ jobs:
           cat > /tmp/clean.sh <<'SCRIPT'
           set -u
           # Live Clerk accounts as of 2026-07-29 — these MUST survive.
-          # ethan@mixpeek.com, doron@mixpeek.com, brendon@athenaintel.com,
+          # owner@mixpeek.com, doron@mixpeek.com, brendon@athenaintel.com,
           # gnh3466@gmail.com, tal@craftflow.com
           KEEP_IDS="user_3AP4n5hreSZdTsJbhIt22Xv6LDh user_3AXXRfBD8iIUrb9YB4eZHNcButk user_3AdFaFgyotBszajabslluOecZvx user_3ArIreP7oHP27ZH67twCizbLm4p user_3Ax4co7Sa37KwLrcwG6H7vgzUWE"
           for e in $(echo "$EXTRA_KEEP" | tr ',' ' '); do

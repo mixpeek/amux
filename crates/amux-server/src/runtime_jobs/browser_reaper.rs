@@ -1,6 +1,6 @@
 //! Release a browser that has had nothing open for a while (AMUX-3829).
 //!
-//! Ethan, 2026-08-28: "multiple browsers shouldnt be an issue, but it should
+//! The owner, 2026-08-28: "multiple browsers shouldnt be an issue, but it should
 //! clean up automatically after idle use." The prompting incident was a browser
 //! held 18.1 HOURS with ZERO tabs, blocking him, because nothing in amux reaped
 //! one — `runtime_jobs::registry` had no browser job at all.
@@ -82,7 +82,7 @@ pub fn ttl_s() -> u64 {
 /// How long an UNREGISTERED profile may sit unused before it is deleted.
 /// `0` disables this arm entirely. Thirty days by default.
 ///
-/// WHY THIS EXISTS (Ethan, 2026-08-30): "we should have a ttl for the browser
+/// WHY THIS EXISTS (owner, 2026-08-30): "we should have a ttl for the browser
 /// profiles. that way we don't create so many at any point and never use them."
 /// Measured that day: 50 profiles, 5.4 GB. Thirty-two of them had not been
 /// touched in 60+ days and the oldest in 171 — `studio-e2e-test2`,
@@ -1360,7 +1360,7 @@ mod tests {
         assert!(has_real_page(&[page("https://studio.mixpeek.com/x")]));
         // THE CASE THAT PROMPTED THIS: Chrome respawns blanks, so counting them
         // would make a browser permanently unreapable — which is the 18-hour
-        // zombie Ethan hit.
+        // zombie the owner hit.
         assert!(!has_real_page(&[page("about:blank")]));
         assert!(!has_real_page(&[page("chrome://newtab/")]));
         assert!(!has_real_page(&[page("")]));
@@ -1477,7 +1477,7 @@ mod tests {
 mod profile_ttl_tests {
     use super::*;
 
-    /// Ethan, 2026-08-30: "we should have a ttl for the browser profiles. that
+    /// The owner, 2026-08-30: "we should have a ttl for the browser profiles. that
     /// way we don't create so many at any point and never use them."
     ///
     /// The danger in a profile reaper is not failing to delete. It is deleting a
@@ -1534,7 +1534,7 @@ mod profile_ttl_tests {
         assert!(!should_reap_profile("x", false, false, Some(29.9), TTL));
     }
 
-    /// MULTIPLE PROFILES AT ONCE (Ethan's other requirement in the same breath).
+    /// MULTIPLE PROFILES AT ONCE (The owner's other requirement in the same breath).
     /// The reap decision is per profile and keys on THAT profile's own running
     /// flag, so N workers on N browsers is N independent verdicts. A rule that
     /// consulted "is any browser running" would spare everything whenever one
@@ -1550,7 +1550,7 @@ mod profile_ttl_tests {
 }
 
 
-// ── Resume after a release (Ethan, 2026-10-02: "make amux browser more robust
+// ── Resume after a release (owner, 2026-10-02: "make amux browser more robust
 // and reliable"). In 7 days of /api/browser traffic, 93 calls failed with "no
 // amux-launched browser is running", most of them the next verb from a lane
 // whose browser this reaper had just released for being quiet 5 minutes while

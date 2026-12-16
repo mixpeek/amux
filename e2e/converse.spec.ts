@@ -1,4 +1,4 @@
-// Converse tab, end to end (Ethan 2026-10-11: "chat with your worker ... hands
+// Converse tab, end to end (The owner 2026-10-11: "chat with your worker ... hands
 // free ... a log of the interactions ... replay any ... an expiration", then
 // "more realtime and it shouldnt interrupt the worker", and OpenAI Realtime as
 // the default engine).

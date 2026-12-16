@@ -1,6 +1,6 @@
-// Ethan, 2026-11-06: "can you make it so workers can DM people directly it
+// The owner, 2026-11-06: "can you make it so workers can DM people directly it
 // should show up in a 1:1 conversation. i shoudl also be able to open my own
-// (ethan) also make sure any image links have an inline preview (like slack)",
+// (owner) also make sure any image links have an inline preview (like slack)",
 // with a screenshot of an `@.../uploads/...-IMG_5708.tiff` post shown as a
 // bare link. A worker's direct message is listed with people, your own entry
 // opens, and an image link of any common format previews (a format the

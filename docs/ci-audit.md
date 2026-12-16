@@ -36,7 +36,7 @@ So **18 of the 27 total failures are one sick host reported three times.** They
 are not flaky CI; they are a truthful alarm about infrastructure, firing on
 every push because `deploy-cloud.yml` triggers on `amux-server.py`.
 
-**Recommendation (Ethan's call):** these three workflows should fail *once*
+**Recommendation (The owner's call):** these three workflows should fail *once*
 loudly, not on every push. Either gate the deploy on a reachability probe that
 skips-with-notice when the host is down, or pause the workflow until AC-216 is
 closed. Fixing the host closes all three.

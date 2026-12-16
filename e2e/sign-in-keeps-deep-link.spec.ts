@@ -2,7 +2,7 @@ import { test, expect } from './fixtures';
 
 // Signing in lands on /api/_clear_sw, which clears a stale service worker and
 // then loads the dashboard. It used to load "/" and drop the page's own link,
-// so signing in from #peek=worker&tab=chat put you on the home view (Ethan,
+// so signing in from #peek=worker&tab=chat put you on the home view (owner,
 // 2026-10-26: "make sure u test deep linking and it opening up with logged in
 // session"). The desktop half, the real sign-in in the Mac app, is
 // desktop/test/split-button-e2e.py.

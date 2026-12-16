@@ -2,7 +2,7 @@
 
 Entries retired from [`frustrations.md`](frustrations.md). The originating session
 validates the claim, or an independent verifier checks an objective claim from a
-gone/isolated author under Ethan’s AF-352 decision (2026-09-11). `VALIDATED:` names
+gone/isolated author under the owner’s AF-352 decision (2026-09-11). `VALIDATED:` names
 the actual verifier and evidence; `SUPERSEDED:` preserves a disproven mechanism.
 Subjective claims remain open without their author’s validation.
 
@@ -139,7 +139,7 @@ STATUS: open
 DATE: 2026-08-12
 SESSION: amux
 CARD: AMUX-2988
-SYMPTOM: Ethan intentionally dropped the 8822 compat bind 2026-08-11 (lib.rs:527, "no more 8822 just rust"). But 52 of 56 running claude procs still carry AMUX_URL=https://localhost:8822 in their process env, which cannot be rotated on a live process. Every documented `curl $AMUX_URL/api/...` recipe (peek, notes, email, schedules, calendar) returns 000 for those 52 lanes. GET /api/debug/legacy-port reports verdict "CLEAR: no traffic on the retired port", ready_to_retire=true, sessions_still_on_legacy=[] — the exact opposite of the truth — because it counts HITS and a port nothing listens on can record none. The one instrument meant to answer "who is still on 8822" is structurally blind to everyone who is.
+SYMPTOM: The owner intentionally dropped the 8822 compat bind 2026-08-11 (lib.rs:527, "no more 8822 just rust"). But 52 of 56 running claude procs still carry AMUX_URL=https://localhost:8822 in their process env, which cannot be rotated on a live process. Every documented `curl $AMUX_URL/api/...` recipe (peek, notes, email, schedules, calendar) returns 000 for those 52 lanes. GET /api/debug/legacy-port reports verdict "CLEAR: no traffic on the retired port", ready_to_retire=true, sessions_still_on_legacy=[] — the exact opposite of the truth — because it counts HITS and a port nothing listens on can record none. The one instrument meant to answer "who is still on 8822" is structurally blind to everyone who is.
 COST: I burned several tool calls diagnosing why my own `curl $AMUX_URL` returned 000 and initially misread a deliberate owner decision as a fleet-down regression. Any of the 52 lanes following the CLAUDE.md/memory curl recipes silently fails the same way, and nothing surfaces that 52 lanes are running degraded — so no one recycles them. The `amux` CLI masks it (it uses AMUX_API=8824), which is why this went unnoticed.
 FIX: (proposed, AMUX-2988) legacy-port accounting must not measure strandedness by inbound hits after the bind is gone — derive it by scanning running session process envs for a RETIRED_PORTS match (the /api/debug/tmux pattern: discovery from inside the server process), surface the count on /api/debug/legacy-port and an hourly WARN. Recycling the 52 is the owner's call (ethos rule 8, could interrupt in-flight customer work) — the fix only makes the count visible, it does not restart anything.
 
@@ -311,7 +311,7 @@ FIX: shipped on this branch. Two halves, because a fast failure that nothing rec
      what it deletes is exactly what it delivered. The first cut of it did not: it posted the
      newest 200 lines and then cleared the whole file, so a backlog of 250 lost rows 1-50 unsent
      while the truncate reported success — this same class one layer down, caught in review by
-     esteininger. Measured both ways against a local collector: old = server saw 200 of 250 and
+     owner-gh. Measured both ways against a local collector: old = server saw 200 of 250 and
      the file was emptied; new = server saw 250 of 250, and on a non-2xx the snapshot goes back
      with nothing delivered and nothing lost.
 CARD: AEAB-41
@@ -784,7 +784,7 @@ FIX: Derive both from ONE table. A view must share the predicate of the mechanis
   describes, and here the view is the mechanism's own documentation.
   Note which direction the drift runs, because it is the dangerous one: the contract
   advertises a LOWER bar than the gate enforces. The real gate requires peer verification
-  by a different worker who checked it themselves — Ethan's standing rule, encoded. An
+  by a different worker who checked it themselves — the owner's standing rule, encoded. An
   agent reading only the contract would conclude a card can be self-verified on a re-check,
   which is precisely the weaker practice the gate exists to prevent. A stale doc that
   under-states a constraint teaches the wrong habit to everyone who never trips the gate.
@@ -1810,7 +1810,7 @@ FIX: 04721906. The advisory stays advisory — a cross-instance id is not an err
   unresolved, invisibly, until the branch started saying something specific and said it wrongly.
   Two of three predicate mutations survived the first draft of the test suite, which is why the
   roll-up and the empty-session-list controls exist as their own cells.
-  STILL OPEN, and it is Ethan's call, not mine: what actually happens to those 12 entries.
+  STILL OPEN, and it is the owner's call, not mine: what actually happens to those 12 entries.
   Reaching amux-errors-and-bugs, or retiring them with a rationale, is a decision about another
   party's contributions (ethos rule 8). The audit now names them; it does not presume to sweep them.
 
@@ -1917,7 +1917,7 @@ than taking amux-frustrations' account:
 
 Corroborated live the day before by amux-frustrations: pushing 260 commits, the guard
 offered both paths in its refusal output, with per-commit `<sha>:<session>[:owner]` entries
-for the recorded form. AMUX_ALLOW_FOREIGN=1 was the honest one there because Ethan had
+for the recorded form. AMUX_ALLOW_FOREIGN=1 was the honest one there because the owner had
 asked for the whole branch - which is exactly the human case the entry says the wording
 already covered. The gap it records was the absence of a RECORDED, checkable alternative
 for the non-human case, and :358/:396/:453/:483 are it.
@@ -2143,7 +2143,7 @@ FIX: 7607ee46 (gtm-research renamed mine) + a guard in
 
 ## `hook_outdated` reports on the request body, not the hook, and its remedy cannot fix it
 VALIDATED: amux-frustrations | Validated 2026-08-28 by its author. The defect this entry proved is fixed, and the decision
-I had been holding for Ethan turned out not to exist.
+I had been holding for the owner turned out not to exist.
 
 THE DISCRIMINATION SHIPPED. git_guard.rs:1935 no longer treats a missing field as a stale
 file:
@@ -2169,10 +2169,10 @@ against the 2,527 warnings this entry measured, 533 of them naming the amux chec
 
 THE REMEDY I WAS HOLDING FOR A HUMAN DECISION WAS NEVER RUNNABLE, and finding that out is
 the other half. I had been carrying "one command ends this: install-hooks.sh
-/Users/ethan/Dev/mixpeek" as a call for Ethan, on the grounds that it would upgrade a commit
+/Users/owner/Dev/mixpeek" as a call for the owner, on the grounds that it would upgrade a commit
 gate under ~15 committing lanes. Checked properly today:
 
-  - mixpeek's core.hooksPath is /Users/ethan/Dev/mixpeek/.githooks, a TRACKED dir, and
+  - mixpeek's core.hooksPath is /Users/owner/Dev/mixpeek/.githooks, a TRACKED dir, and
     install_guard_only's tracked branch REPORTS divergence and never overwrites - the
     function's own comment says mixpeek's copy is "a deliberate merge carrying local
     additions that a blind install would have destroyed".
@@ -2262,21 +2262,21 @@ NOTE (2026-08-27, amux-frustrations — author). THE OBSERVABLE STILL HAS NOT DR
     2026-08-26 342
     2026-08-27 272
   So the cost this entry records is undiminished. But THIS checkout now emits ZERO of them:
-  all 272 of today's come from lanes whose cwd is under /Users/ethan/Dev/mixpeek/* — nissan,
+  all 272 of today's come from lanes whose cwd is under /Users/owner/Dev/mixpeek/* — nissan,
   mixpeek-docs, social-media, paid-social, mvs-infra, mixpeek-security and ~10 more. The
   amux-side fix works; it simply never reached the population.
   AND THEY ARE NOT FIFTEEN CHECKOUTS. `git rev-parse --show-toplevel` from
-  mixpeek/server/mvs returns /Users/ethan/Dev/mixpeek — one repo, one .git, one hooks dir.
+  mixpeek/server/mvs returns /Users/owner/Dev/mixpeek — one repo, one .git, one hooks dir.
   Every one of those lanes runs the SAME installed file:
-    /Users/ethan/Dev/mixpeek/.git/hooks/amux-staged-guard   23039 bytes, Aug 20 21:28
+    /Users/owner/Dev/mixpeek/.git/hooks/amux-staged-guard   23039 bytes, Aug 20 21:28
     scripts/git-hooks/amux-staged-guard (source)            43611 bytes, Aug 24 19:46
     GUARD_VERSION = 4  vs  GUARD_VERSION = 10
   Six versions behind, and it posts to /api/git/staged-guard only — the source also posts
   /api/git/guard-outcome. guard_version appears 3 times in source and 2 in the installed
   copy, so one POST body omits it, which is this entry's original mechanism verbatim.
   THE REMEDY IS NOT MERELY THEATRE, IT IS UNFOLLOWABLE. git_guard.rs:1853 tells that lane
-  "Reinstall: scripts/install-hooks.sh". From /Users/ethan/Dev/mixpeek that path does not
-  exist — `find /Users/ethan/Dev/mixpeek -maxdepth 3 -name install-hooks.sh` returns nothing.
+  "Reinstall: scripts/install-hooks.sh". From /Users/owner/Dev/mixpeek that path does not
+  exist — `find /Users/owner/Dev/mixpeek -maxdepth 3 -name install-hooks.sh` returns nothing.
   100% of today's recipients are given an instruction they cannot execute. The entry called
   this AMUX-2140's shape (the sanctioned instruction is theatre); it is a step worse, because
   theatre at least runs.
@@ -2284,8 +2284,8 @@ NOTE (2026-08-27, amux-frustrations — author). THE OBSERVABLE STILL HAS NOT DR
   has had a foreign-checkout mode since the python generator was deleted — `install-hooks.sh
   <dir>` installs the guard into another repo and, by its own header, "NEVER writes
   pre-commit" there. So the followable remedy for that warn is
-  `/Users/ethan/Dev/amux/scripts/install-hooks.sh /Users/ethan/Dev/mixpeek` — and the warn
-  line ALREADY PRINTS the directory it would pass ("mvs-infra in /Users/ethan/Dev/mixpeek/
+  `/Users/owner/Dev/amux/scripts/install-hooks.sh /Users/owner/Dev/mixpeek` — and the warn
+  line ALREADY PRINTS the directory it would pass ("mvs-infra in /Users/owner/Dev/mixpeek/
   server/mvs"). The fix is to emit the remedy the server can already compute, rather than a
   constant that is only correct for callers inside the amux checkout. Ethos rule 3: a
   constraint must have a truthful path forward in every legitimate state.
@@ -2511,7 +2511,7 @@ NOTE (2026-08-27, amux-frustrations, card AF-265): OPTION (c) IS DEAD, and two n
   one that deletes is purge, which requires `?confirm=<batch_id>` and only ever removes
   from the quarantine root. So the quarantine ledger is the complete record of anything
   reclaim has relocated. Live: 2 batches, both by session `desktop`, both purged —
-  `/Users/ethan/.cache/huggingface` (41.1GB) and `/Users/ethan/.cache/whisper` (5.5GB).
+  `/Users/owner/.cache/huggingface` (41.1GB) and `/Users/owner/.cache/whisper` (5.5GB).
   Nothing under `rust-build-target`. The ledger is not pruned (the only DELETE in the file
   is on `reclaim_skipped`, :1621/:2421), so the absence is real history, not a short window.
   WHAT THIS LEAVES, and it is now a narrower claim than the entry started with: nothing
@@ -2543,7 +2543,7 @@ DATE: 2026-08-26
 SESSION: amux
 CARD: AMUX-3761
 SYMPTOM: `derive_status_explain` is computed fresh per request and never persisted, and `session_events` records no lane status rows at all (verified against the live DB: zero for gtm-research across the whole window in question). So `status-explain` answers "which rule decided this lane is WORKING right now", while the question anyone actually asks is "why WAS it WORKING when I looked" — and a screenshot always arrives minutes later, by which time the lane has taken another turn and the evidence is gone.
-COST: Ethan sent a screenshot of gtm-research reading WORKING + AGENTS over a pane whose visible text was the agent saying it had no task queued, and asked whether that was accurate. It reads `idle` now, correctly and for a good reason, and which rule fired 31 minutes earlier cannot be recovered. AMUX-3434 built status-explain specifically so a wrong badge would not cost a screenshot investigation; it still does, one layer up.
+COST: The owner sent a screenshot of gtm-research reading WORKING + AGENTS over a pane whose visible text was the agent saying it had no task queued, and asked whether that was accurate. It reads `idle` now, correctly and for a good reason, and which rule fired 31 minutes earlier cannot be recovered. AMUX-3434 built status-explain specifically so a wrong badge would not cost a screenshot investigation; it still does, one layer up.
 FIX: none yet. Record a `session.status_decided` event on CHANGE of status or `decided_by`, and return recent history from status-explain. The natural home is the ScanLoop, and a write-on-change into a 2.2GB SQLite from a 15s loop over 52 lanes needs its row rate measured before it ships.
 
 ## staged-guard named a co-editing session that never edited the file — ownership inferred from API traffic
@@ -2762,8 +2762,8 @@ CARD: AF-323
 SYMPTOM: `amux board add --type decision` returns
   `{"error": "unknown type \"decision\"", "valid_types": [code, escalation, blocker,
   investigation, ops, research, chore, doc, tripwire, watch, epic]}` — while three cards
-  on the live board carry `type: decision` right now (ETHAN-36, MO-3036, MO-3034, all
-  created by mixpeek-orchestrator, all in `todo`, all literal Ethan-decision cards).
+  on the live board carry `type: decision` right now (OWNER-36, MO-3036, MO-3034, all
+  created by mixpeek-orchestrator, all in `todo`, all literal the owner-decision cards).
 COST: One retry and a re-file, ~2 minutes. The larger cost is conceptual: the error text
   explains that the gate is DERIVED from type and an unknown type would silently fall back
   to the strictest gate. That reasoning is right, and it means the three stored cards are
@@ -2789,7 +2789,7 @@ SYMPTOM: The capture-shell nudge ("X is a captured prompt, not a unit of work")
   tells the lane to "discard it" and to "set each child's `epic`". Neither was
   reachable from `amux board`: `discard` dispatches but is absent from help, and
   `epic` had no verb at all, though `epic` is a real PATCH field (board.rs:2142)
-  added by AMUX-2992. Ethan flagged the token cost after seeing one fire on a
+  added by AMUX-2992. The owner flagged the token cost after seeing one fire on a
   question he had already answered inline.
 COST: 540 nudges ever, 296 in the last 7 days. 70.6% of the cards ended
   `discarded`, i.e. the woken turn produced a one-line retirement. The prose is
@@ -3049,7 +3049,7 @@ DATE: 2026-08-26
 SESSION: amux
 CARD: AMUX-3751
 SYMPTOM: The rename cascade migrates `issues.session` and leaves `issues.reviewer` and `issues.shepherd` pointing at the dead name. The card still reads `review`, which looks healthy, while the reviewer nudge is addressed to a session that no longer exists. A nudge going nowhere is indistinguishable from a reviewer who is merely slow.
-COST: 7 open cards parked in `review` on a reviewer that resolves to no registered worker, found only because Ethan asked an unrelated question about reviewer routing. Two name `amux-rust`, renamed to `amux` long ago.
+COST: 7 open cards parked in `review` on a reviewer that resolves to no registered worker, found only because the owner asked an unrelated question about reviewer routing. Two name `amux-rust`, renamed to `amux` long ago.
 FIX: 944f06b5 — the cascade migrates reviewer and shepherd; `session_is_registered()` is the one predicate for "can amux address this name"; the reviewer edge returns reason `reviewer-unreachable` with a WARN instead of nudging into the void.
 
 ## The badge and the drive loop judged the same self-report differently, and a lane could deadlock for 61 hours
@@ -3061,7 +3061,7 @@ DATE: 2026-08-26
 SESSION: amux
 CARD: AMUX-3756
 SYMPTOM: `derive_status` applies a real trust model to a stored self-report — previous life, `stale_active`, trust window — and publishes `applied:false` for one it refuses. `steer_lane_at_boundary`, the gate on auto-pickup, board nudges and steering delivery, read the SAME row and asked only `state == "idle"`. So a lane whose Stop hook never fired kept a stuck `active` report, its dashboard badge correctly read IDLE (`decided_by: activity_fallback`), and the drive loop skipped it as `mid-turn` forever. The two halves of amux disagreed about the same fact, and the correct half was the one nobody acted on.
-COST: 4 of 52 running lanes held out of the work loop, every one with `auto_pickup: true` and eligible cards waiting: creative-dna 61.4h, ai-video-editor 59.5h, mixpeek-autopilot 6.4h, primer 1.0h. Self-perpetuating, because only a turn writes a new report and only a human starts a turn on a lane the loop refuses to touch — so the sole exit was Ethan typing at it, which is exactly what he reported ("why do i need to push @tubescience to continue"), and doing so destroyed the evidence. The `mid-turn` skip reason read identically for a lane genuinely generating and one deadlocked for two and a half days.
+COST: 4 of 52 running lanes held out of the work loop, every one with `auto_pickup: true` and eligible cards waiting: creative-dna 61.4h, ai-video-editor 59.5h, mixpeek-autopilot 6.4h, primer 1.0h. Self-perpetuating, because only a turn writes a new report and only a human starts a turn on a lane the loop refuses to touch — so the sole exit was the owner typing at it, which is exactly what he reported ("why do i need to push @tubescience to continue"), and doing so destroyed the evidence. The `mid-turn` skip reason read identically for a lane genuinely generating and one deadlocked for two and a half days.
 FIX: 7e4682f0 — `report_applies()` is the one predicate, called by the badge and the gate; `lane_report()` is the one read, replacing two unjudged copies. A refused report WARNs `stuck_self_report` once per lane per report ts, and the board-drive trace's `mid-turn` detail now names the report's state, age and verdict.
 
 ## A gate that reads the real filesystem from inside a pure board function turns three unrelated tests red on every host
@@ -3085,7 +3085,7 @@ DATE: 2026-08-26
 SESSION: amux
 CARD: AMUX-3759
 SYMPTOM: `pickup_prompt` built the card's `desc + log` and then wrote `.chars().take(500)`. The lane received an ID and a 500-character stub, and spent tool calls reading back text the function had in hand one line earlier. Measured over 11,117 turns across 67 lane transcripts: an auto-pickup turn takes a MEDIAN OF 22 TOOL STEPS where a human-prompted turn takes 3, at a median resident context of 308,059 tokens per model call (p90 738k, max 966k). The cap saves ~1k tokens of steering text and costs ~308k per avoidable fetch — the wrong resource by three orders of magnitude. Silent, too: a truncated excerpt was indistinguishable from a short card.
-COST: On the live queue it truncated 86% of todo cards (median definition 1,933 chars, p90 6,658) and discarded 108,820 characters of card definition. 43.8% of fleet turns and 49.7% of input tokens are amux-initiated, so this rides the largest single class of spend. Ethan noticed by feel — "theres also way too much tokens used for some reason in between tasks" — because no instrument reported steps-per-turn by what started the turn.
+COST: On the live queue it truncated 86% of todo cards (median definition 1,933 chars, p90 6,658) and discarded 108,820 characters of card definition. 43.8% of fleet turns and 49.7% of input tokens are amux-initiated, so this rides the largest single class of spend. The owner noticed by feel — "theres also way too much tokens used for some reason in between tasks" — because no instrument reported steps-per-turn by what started the turn.
 FIX: ade006c2 — `AMUX_PICKUP_EXCERPT_CHARS`, default 4000, config rather than a constant because this is D4 in the ethos ledger. A cut excerpt now says it was cut and names the read.
 
 ## Fixing a mechanism made its own nudge text false, and the false nudge went to the lane that wrote the fix
@@ -3109,7 +3109,7 @@ DATE: 2026-08-26
 SESSION: amux
 CARD: AMUX-3737
 SYMPTOM: `msg_kind` was a denylist (`session`/`schedule`/`system` matched, everything else fell through to `human`). `pickup` was added later and nobody taught the classifier, so every board-drive auto-pickup nudge rendered with a blue `Human` badge in the Messages view. The row already carried `origin: board-drive`, so the discriminator was present and the classifier did not read it. The same denylist was restated in the SQL kind filter, so the badge and the filter corroborated each other; `_msgKind` in app.js was a third copy with the same default; and `_MSG_KIND[kind] || _MSG_KIND.human` was a fourth, which meant a server-only fix would have changed nothing on screen.
-COST: 359 rows, 4.0% of 8,993 messages, misattributed to a person. Ethan caught it from a screenshot rather than from any instrument, and the misreading is the expensive direction: a fleet that is being auto-driven looks like it is being hand-driven. Also two docs defending the bug — the module header recorded the fallback as a deliberate Python-parity decision, and a test asserted `msg_kind("legacy-weirdness") == "human"` — so the first two things a reader consults both said it was intended.
+COST: 359 rows, 4.0% of 8,993 messages, misattributed to a person. The owner caught it from a screenshot rather than from any instrument, and the misreading is the expensive direction: a fleet that is being auto-driven looks like it is being hand-driven. Also two docs defending the bug — the module header recorded the fallback as a deliberate Python-parity decision, and a test asserted `msg_kind("legacy-weirdness") == "human"` — so the first two things a reader consults both said it was intended.
 FIX: 4239ee08 — an allowlist with an explicit `unknown` kind (selectable as a filter, because a kind nobody can select is a kind nobody goes looking for), the SQL filter built from the same constants, and both client copies aligned. Verified live: MSG-33250 now reads `kind=amux`, and 200 sampled `kind=human` rows carry zero machine origins.
 
 ## AMUX-2670's fix has never executed
@@ -3168,9 +3168,9 @@ STATUS: fixed
 DATE: 2026-08-28
 SESSION: amux
 CARD: AMUX-3839
-SYMPTOM: esteininger21@gmail.com's Gmail token returned `invalid_grant`, breaking SCHED-388. Ethan ran the re-auth flow; the account still failed identically. `social-activities` reported it as a live instance of AMUX-3747 (the Testing-mode 7-day refresh-token expiry), which is a real open problem and fits the symptom exactly. It was not that. No `/api/gmail/callback` had reached the server since 08-24: the mint hands out `http://localhost:8824/...`, the browser upgraded it to `https` (Chrome HTTPS-First; amux sends no HSTS), and 8824's self-signed `CN=amux` cert stopped it at the interstitial. Google had already released the code, so the flow died in the browser AFTER consent with the code sitting in the address bar. Every instrument said "needs_reauth" both before and after a re-auth that never landed, and nothing anywhere could express "your consent did not arrive".
+SYMPTOM: personal@example.com's Gmail token returned `invalid_grant`, breaking SCHED-388. The owner ran the re-auth flow; the account still failed identically. `social-activities` reported it as a live instance of AMUX-3747 (the Testing-mode 7-day refresh-token expiry), which is a real open problem and fits the symptom exactly. It was not that. No `/api/gmail/callback` had reached the server since 08-24: the mint hands out `http://localhost:8824/...`, the browser upgraded it to `https` (Chrome HTTPS-First; amux sends no HSTS), and 8824's self-signed `CN=amux` cert stopped it at the interstitial. Google had already released the code, so the flow died in the browser AFTER consent with the code sitting in the address bar. Every instrument said "needs_reauth" both before and after a re-auth that never landed, and nothing anywhere could express "your consent did not arrive".
 COST: A wrong subsystem owned the diagnosis for hours across two sessions and one owner retry, and the data point was filed onto AMUX-3747 where it argued for urgency on the wrong work. The discriminating facts were BOTH already on disk the whole time (a surviving single-use pending entry, and the token file's mtime); nobody read them because the error did not suggest there was anything to read. The tell that broke it was a negative I could only trust after checking the log could produce a positive: 20 auth rows and 6 callback rows since 08-14, including 400s.
-FIX: f2f028c4 — `/api/gmail/auth` returns `previous_attempt_never_completed` when a URL was minted for that account and no callback consumed it (pending_take is single-use, so a surviving entry IS the signal), present only when there is one so its absence claims nothing, scoped to the account, TTL-expired entries excluded. Verified live on the running binary: absent on a first mint, present on a second with no callback between, absent for a different account. Same commit fixes the adjacent silent bug the investigation exposed: the callback wrote the token to `<requested-account>.json` without checking WHICH Google account consented, so Ethan's `authuser=2` would have connected the wrong identity under the right filename. The transferable shape is the one this file keeps recording: when two states share an error string, the one that is not being reported is the one that costs the day.
+FIX: f2f028c4 — `/api/gmail/auth` returns `previous_attempt_never_completed` when a URL was minted for that account and no callback consumed it (pending_take is single-use, so a surviving entry IS the signal), present only when there is one so its absence claims nothing, scoped to the account, TTL-expired entries excluded. Verified live on the running binary: absent on a first mint, present on a second with no callback between, absent for a different account. Same commit fixes the adjacent silent bug the investigation exposed: the callback wrote the token to `<requested-account>.json` without checking WHICH Google account consented, so the owner's `authuser=2` would have connected the wrong identity under the right filename. The transferable shape is the one this file keeps recording: when two states share an error string, the one that is not being reported is the one that costs the day.
 
 ## A runtime job reported healthy while structurally unable to do its work
 VALIDATED: amux | VALIDATED by the ORIGINATING session (amux, 2026-08-31), with the BASIS RECORDED HONESTLY AT THEIR OWN INSISTENCE and weaker than a re-exercise. Their words: "I wrote the fix, I believe it landed, and I have not exercised it since. Archive with that basis recorded, not as verified." Read this as the author signing that the friction is gone, which is what the retirement rule asks for, and NOT as a re-measurement. They also volunteered two caveats that make their belief weaker than it looks: four entries in this batch have no reference to their card id anywhere in src/ or tests/, so the fix cannot be traced from the card, and only two of the nineteen distinct cards carry a test file naming them, so for the rest nobody can cheaply say whether a shipped check would catch a regression. Three of the untraceable four (AMUX-3887, AMUX-3723, AMUX-3687) were deliberately HELD BACK from this batch and are being exercised for real rather than believed, at the author's offer.
@@ -3279,21 +3279,21 @@ FIX: `ln -sfn`, in both branches of the axis, with the reason stated inline so i
   back onto itself.
 
 ## Every amux-launched Chrome opens with the yellow "unsupported command-line flag" infobar
-VALIDATED: mixpeek-research | VALIDATED by the ORIGINATING session (mixpeek-research, 2026-08-31), re-exercised today rather than read off the card. They started a FRESH amux browser (pid 93701) and its argv carries both the kBadFlags trigger and --test-type on one line, so the suppressor reaches NEW production launches and not only the process measured on 08-30, which is the arm that distinguishes a fix from a one-off observation. Mechanism is source-verified as the ChromeDriver-standard suppression rather than inferred from the absence of the bar. HONEST LIMIT, recorded by them unprompted rather than papered over: the PIXEL layer is still unobservable from any lane because screencapture and accessibility permissions are both ungranted (AMUX-3848, unchanged), so this is validated on verified flag delivery plus the source-verified mechanism, with the pixel layer marked UNOBSERVABLE rather than checked. Their own reopening condition, kept here so it is actionable: if the bar reappears on a window Ethan sees, that sighting re-opens the entry.
+VALIDATED: mixpeek-research | VALIDATED by the ORIGINATING session (mixpeek-research, 2026-08-31), re-exercised today rather than read off the card. They started a FRESH amux browser (pid 93701) and its argv carries both the kBadFlags trigger and --test-type on one line, so the suppressor reaches NEW production launches and not only the process measured on 08-30, which is the arm that distinguishes a fix from a one-off observation. Mechanism is source-verified as the ChromeDriver-standard suppression rather than inferred from the absence of the bar. HONEST LIMIT, recorded by them unprompted rather than papered over: the PIXEL layer is still unobservable from any lane because screencapture and accessibility permissions are both ungranted (AMUX-3848, unchanged), so this is validated on verified flag delivery plus the source-verified mechanism, with the pixel layer marked UNOBSERVABLE rather than checked. Their own reopening condition, kept here so it is actionable: if the bar reappears on a window the owner sees, that sighting re-opens the entry.
 AREA: browser
 SEVERITY: annoys
 STATUS: fixed
 DATE: 2026-08-24
 SESSION: mixpeek-research
 CARD: MR-38
-SYMPTOM: Ethan's screenshot at 15:40: "You are using an unsupported command-line flag:
+SYMPTOM: the owner's screenshot at 15:40: "You are using an unsupported command-line flag:
   --ignore-certificate-errors-spki-list=... Stability and security will suffer." across the top
   of every window the amux browser opens. The SPKI pin is on Chrome's kBadFlags list
   (chrome/browser/ui/startup/bad_flags_prompt.cc:107), so the bar has been on every launch since
   the pin shipped. Nothing in amux could see it: it is browser chrome, not page content, and no
   verb screenshots that, so the only detector was a human looking at the window.
 COST: every human-facing browser session since the pin shipped read as broken or unsafe to the
-  person looking at it, until Ethan screenshotted it. About 90 minutes across two lanes to land,
+  person looking at it, until the owner screenshotted it. About 90 minutes across two lanes to land,
   most of it the shared-checkout dance (the peer's whole-file write dropped two of three edits
   once; see the entry above at "Mutation testing's obvious harness is a whole-file write").
 FIX: 9f4e6971. --test-type on the launch line: chromium infobar_utils.cc:173 returns before
@@ -3302,7 +3302,7 @@ FIX: 9f4e6971. --test-type on the launch line: chromium infobar_utils.cc:173 ret
   bar. Flags extracted into chrome_launch_args() and launch_args_tests pins "bad flag =>
   --test-type" with a control that the pin is really present; mutation-checked red without the
   flag. NOT confirmed on screen from this lane: screencapture is refused for a tmux shell (no
-  Screen Recording grant), so the visual check is Ethan's next launch. Already-running Chromes
+  Screen Recording grant), so the visual check is the owner's next launch. Already-running Chromes
   keep the bar until relaunched.
 
 ## A peer's `git add` swept a migration DELETION into an SEO commit
@@ -3350,7 +3350,7 @@ nobody could notice visible at the moment it happens.
 ---
 
 ## A decision card carried two mechanisms, so the half needing no decision waited 13 days
-VALIDATED: amux-frustrations | VALIDATED by the ORIGINATING session (amux-frustrations authored this entry and shipped the fix, so this is a SELF-SIGNOFF and is labelled as one, not a peer review). Instance fixed in bea51abc (AF-98 split; CC_SEND_ALLOW set on this lane's own env; three entries unstuck after a 13-day stall). The GENERAL mechanism this entry proposed was REFUTED by measurement rather than built: probe 1 returned 0/370 because the board LIST payload carries desc_head and no desc; probe 2 found 32/371 naming an env-var remedy, most legitimately Ethan's; probe 3 got 23/32, non-discriminating because a card names its own owner anyway. The proposed gate would have refused ~30 of 32 correct asks.
+VALIDATED: amux-frustrations | VALIDATED by the ORIGINATING session (amux-frustrations authored this entry and shipped the fix, so this is a SELF-SIGNOFF and is labelled as one, not a peer review). Instance fixed in bea51abc (AF-98 split; CC_SEND_ALLOW set on this lane's own env; three entries unstuck after a 13-day stall). The GENERAL mechanism this entry proposed was REFUTED by measurement rather than built: probe 1 returned 0/370 because the board LIST payload carries desc_head and no desc; probe 2 found 32/371 naming an env-var remedy, most legitimately the owner's; probe 3 got 23/32, non-discriminating because a card names its own owner anyway. The proposed gate would have refused ~30 of 32 correct asks.
 AREA: board
 SEVERITY: slows
 STATUS: fixed
@@ -3358,7 +3358,7 @@ DATE: 2026-08-31
 SESSION: amux-frustrations
 CARD: AF-359
 SYMPTOM: AF-98 sat in `needsyou` from 2026-08-18 titled "Cross-group send blocks the
-  frustrations validation program", asking Ethan for "one-line config, or a deliberate
+  frustrations validation program", asking the owner for "one-line config, or a deliberate
   no". It described TWO different refusals as one problem. Reaching `desktop` is
   refused by the isolated-raw-agent rule, which only the owner can work around and is
   genuinely his call. Reaching `mixpeek-frustrations` and `mixpeek-research` is
@@ -3750,7 +3750,7 @@ FIX: Derive both from ONE table. A view must share the predicate of the mechanis
   describes, and here the view is the mechanism's own documentation.
   Note which direction the drift runs, because it is the dangerous one: the contract
   advertises a LOWER bar than the gate enforces. The real gate requires peer verification
-  by a different worker who checked it themselves — Ethan's standing rule, encoded. An
+  by a different worker who checked it themselves — the owner's standing rule, encoded. An
   agent reading only the contract would conclude a card can be self-verified on a re-check,
   which is precisely the weaker practice the gate exists to prevent. A stale doc that
   under-states a constraint teaches the wrong habit to everyone who never trips the gate.
@@ -4241,9 +4241,9 @@ VALIDATED: amux-frustrations | Self-validated; amux-frustrations is the originat
 
 Verified live, not from the commit: `hooks.guard_reaches_every_checkout` is failing right now and NAMES the stale checkouts with the numbers that make it actionable:
 
-  /Users/ethan/Dev/mixpeek runs GUARD_VERSION 11 (1 behind): 226 firings across 20 lanes were served it
-  /Users/ethan/Dev/ethan.dev-minimal runs GUARD_VERSION 9 (3 behind): 3 firings across 1 lanes
-  /Users/ethan/Dev/amux-GTM runs GUARD_VERSION 10 (2 behind): 1 firings across 1 lanes
+  /Users/owner/Dev/mixpeek runs GUARD_VERSION 11 (1 behind): 226 firings across 20 lanes were served it
+  /Users/owner/Dev/example.dev-minimal runs GUARD_VERSION 9 (3 behind): 3 firings across 1 lanes
+  /Users/owner/Dev/amux-GTM runs GUARD_VERSION 10 (2 behind): 1 firings across 1 lanes
 
 Each verdict carries the version, the lag, the firing count and the lane count, so "nothing says so" is now three named checkouts with a blast radius attached, and the failures minted cards (AMUX-4035/4036/4037). The floor is the fleet MAX rather than a constant, so it cannot go stale as the guard advances; a single versioned checkout returns Unknown rather than passing vacuously, because one checkout compared against itself is not a measurement.
 
@@ -5547,7 +5547,7 @@ note in autofix.rs:6617.
 Fixed in 88f00fbd and cb3e966f (both amux-cloud), 105 board_drive tests green.
 
 Deliberately still open and NOT claimed by this validation: whether a push surface
-to the owner should exist at all is Ethan's call. This entry's claim was that the
+to the owner should exist at all is the owner's call. This entry's claim was that the
 loop advertised a benefit that does not happen; that sentence has stopped being true.
 
 AREA: notices
@@ -5583,7 +5583,7 @@ FIX: 88f00fbd and cb3e966f, both amux-cloud. (1) The `updated > last_ts` silence
  dissolves the first-fire gap. MIN stays as the monotonic clock. (2) The verify-nudge
  now says tagging moves the card to the dashboard needs:you view, that NOTHING pushes
  it to the owner today, and to tag only when a human genuinely owes the next step.
- 105 board_drive tests green. Whether a push surface should EXIST is Ethan's and is
+ 105 board_drive tests green. Whether a push surface should EXIST is the owner's and is
  deliberately still open.
 
 ## A test that extracts a function to avoid copying it inherits that function's dependencies
@@ -5851,8 +5851,8 @@ STATUS: open
 DATE: 2026-08-13
 SESSION: amux-cloud
 CARD: AC-344
-SYMPTOM: Ethan reported "cloud is still behind in versions." A fresh cloud org still booted build 0f2f6e48 (pre-env_config: GET /api/env/schema -> 404, /api/env/apply absent from 213 routes), so the converged seed.py --via-apply 405'd against cloud. Root cause was three layers down: deploy-cloud.yml auto-deploy is gated on GREEN rust.yml (workflow_run), and main CI had been RED for hours on ONE clippy lint (unnecessary_sort_by, messages.rs:585). Every deploy-cloud run showed "skipped" — indistinguishable from "nothing to deploy." Nothing anywhere said "the cloud image is frozen and falling behind main because CI is red."
-COST: Ethan had to notice the version lag by hand. Diagnosing it took several manual steps (fresh provision -> /health build hash -> /api/debug/routes -> gh run list conclusion -> git log timing) to join signals that no single instrument joins. And it is fleet-recurring: ANY lane's red-main break freezes the entire cloud deploy for every customer, invisibly, until a human notices — the busier the fleet, the more often it happens. PREDICTION PROVEN 2026-08-14 (author-verified during a frustrations validation): the "until a human notices" line came true VERBATIM, three times in ONE session, all AFTER this entry was written — 67b44f7 (clippy unnecessary_sort_by), 64fd450 (steering restart_persistence test), 9442f77 (opencode ETXTBSY flake + /api/tts unclaimed in the boundary registry). Each red-mained main, each made deploy-cloud SKIP silently, each froze :latest, and each was caught BY HAND via the freshness tick — never by any instrument. A prediction that recurred 3x on the record is the strongest possible argument for finally building the signal.
+SYMPTOM: The owner reported "cloud is still behind in versions." A fresh cloud org still booted build 0f2f6e48 (pre-env_config: GET /api/env/schema -> 404, /api/env/apply absent from 213 routes), so the converged seed.py --via-apply 405'd against cloud. Root cause was three layers down: deploy-cloud.yml auto-deploy is gated on GREEN rust.yml (workflow_run), and main CI had been RED for hours on ONE clippy lint (unnecessary_sort_by, messages.rs:585). Every deploy-cloud run showed "skipped" — indistinguishable from "nothing to deploy." Nothing anywhere said "the cloud image is frozen and falling behind main because CI is red."
+COST: The owner had to notice the version lag by hand. Diagnosing it took several manual steps (fresh provision -> /health build hash -> /api/debug/routes -> gh run list conclusion -> git log timing) to join signals that no single instrument joins. And it is fleet-recurring: ANY lane's red-main break freezes the entire cloud deploy for every customer, invisibly, until a human notices — the busier the fleet, the more often it happens. PREDICTION PROVEN 2026-08-14 (author-verified during a frustrations validation): the "until a human notices" line came true VERBATIM, three times in ONE session, all AFTER this entry was written — 67b44f7 (clippy unnecessary_sort_by), 64fd450 (steering restart_persistence test), 9442f77 (opencode ETXTBSY flake + /api/tts unclaimed in the boundary registry). Each red-mained main, each made deploy-cloud SKIP silently, each froze :latest, and each was caught BY HAND via the freshness tick — never by any instrument. A prediction that recurred 3x on the record is the strongest possible argument for finally building the signal.
 FIX: AC-344 — a signal that joins live-cloud-build-hash vs latest-green-main and fires when they diverge (commits or hours), OR make deploy-cloud's skip loud (record "skipped because CI red since <sha>/<time>"). Interim: clippy blocker fixed (67b44f7); steering-test blocker handed to amux; cloud auto-catches-up once CI green. Related: AMUX-3013 (pinned toolchain so local clippy == CI clippy — why the red wasn't caught pre-push).
 
 ---
@@ -6034,7 +6034,7 @@ CARD: AF-506
 SYMPTOM: Autonomous backlog triage picked up MI-4155, a card owned by a different
  lane. Every state is a lie or a loop: `backlog` re-feeds the same lane's
  auto-pickup (it came back twice), `todo` re-queues after cooldown, `needsyou`
- reads as blocked on Ethan rather than on a peer, and `review` — which the
+ reads as blocked on the owner rather than on a peer, and `review` — which the
  DISPATCHER's own card text recommends ("if blocked on an owner decision, move to
  review") — gates on acking "Implemented and self-tested" / "Diff / PR is up",
  which a card you are ROUTING AWAY cannot truthfully claim.
@@ -6046,7 +6046,7 @@ COST: A lane cycled a card through two dead ends before finding that PATCHing th
 FIX: AF-506. (b) first — surface "reassign session to the owning lane" in the
  blocked response, the same way it already surfaces the gate-ack CLI. (a) a real
  blocked-on-peer state that does not re-dispatch and is not gated on a
- self-implementation attestation; that is a board-state change and is Ethan's to
+ self-implementation attestation; that is a board-state change and is the owner's to
  approve. Also fix the dispatcher's "move to review" line, which routes people
  into the refusal.
 
@@ -7083,7 +7083,7 @@ CARD: ATE-42
 SYMPTOM: `amux` sat at the empty `Ask Codex to do anything` prompt and its own
  stop hook reported idle, but the dashboard showed WORKING on stale AMUX-4079.
  `status-explain` named `codex_rollout`; the chosen rollout actually belonged to
- active sibling `amux-testing-e2e`, which shares `/Users/ethan/Dev/amux`.
+ active sibling `amux-testing-e2e`, which shares `/Users/owner/Dev/amux`.
 COST: the worker header and Board highlight asserted current execution where
  none existed, while two workers' transcripts and lifecycle signals were
  cross-linked solely because they used the same checkout.
@@ -7289,11 +7289,11 @@ FIX: f999caff replaces the literal ANSWER_ONLY_TAILS list with `tail_is_answer_o
 
 ## MEMORY.md is rebuilt from the server's sources, so the pointer the memory instruction tells you to write is deleted on the next compose
 VALIDATED: amux-frustrations | VALIDATED by amux-frustrations 2026-09-09 (originating session), probed live against the running server at commit 60143873 / build 33dba7a5eef6cd94, with a positive AND a negative arm.
-Setup: appended two pointer lines directly to ~/.claude/projects/-Users-ethan-Dev-amux/memory/MEMORY.md, the volatile half the memory instruction tells a session to write. One targeted every-fix-needs-a-log-signal.md, which EXISTS; the other targeted af578-no-such-file.md, which does not.
+Setup: appended two pointer lines directly to ~/.claude/projects/-Users-owner-Dev-amux/memory/MEMORY.md, the volatile half the memory instruction tells a session to write. One targeted every-fix-needs-a-log-signal.md, which EXISTS; the other targeted af578-no-such-file.md, which does not.
 Trigger: POST /api/workers/amux-frustrations/memory with the source file's own bytes (sha 4204d2832e2d9c99 before and after, so the source was not altered), which is the write_claude_memory compose path.
 Result, read back from the file: the existing-target pointer SURVIVED at line 62, under a preserved-pointer header, with the auto-generated fleet roster starting at line 64. Preserved BEFORE the roster, which is the load-bearing ordering. The missing-target pointer was DROPPED, grep count 0, as the fix intends since the memory rules tell sessions to delete memories that turn out to be wrong.
 The warn published both counts separately, exactly as the entry promised:
-  WARN amux_server::api::session_verbs: memory: compose dropped session-written content it could not carry (AF-578); only `- [Title](file.md)` lines are preserved dir=/Users/ethan/.claude/projects/-Users-ethan-Dev-amux/memory preserved=3 dropped_deleted_target=1 unrecognised_lines=0
+  WARN amux_server::api::session_verbs: memory: compose dropped session-written content it could not carry (AF-578); only `- [Title](file.md)` lines are preserved dir=/Users/owner/.claude/projects/-Users-owner-Dev-amux/memory preserved=3 dropped_deleted_target=1 unrecognised_lines=0
 KNOWN LIMIT restated, not resolved: a lane whose memory source is prose rather than pointer lines preserves nothing and the warn is its only signal.
 AREA: instruments
 SEVERITY: slows
@@ -7306,8 +7306,8 @@ COST: The memory FILES survive, so every write returns success and every .md per
 FIX: `preserved_agent_pointers` turns the destructive rebuild into a merge: any `- [Title](file.md)` line in the existing MEMORY.md whose target file EXISTS and which the sources do not already carry is re-emitted, placed BEFORE the roster so the roster stays last (ts-gke's option 3, free). A pointer whose file is gone is NOT preserved, because the memory rules tell sessions to delete memories that turn out to be wrong and resurrecting one would make deletion impossible. Per ts-gke, the composer now WARNS with what it dropped and could not carry, split into deleted-target and unrecognised-line counts: a destructive rebuild that cannot name what it removed is the same class as a guard that reads green while skipped. KNOWN LIMIT, named in the code because ts-gke found it: lane memory sources are not all pointer-shaped (ts-gke.md is headings and prose with zero pointer lines), so for a lane in that style this preserves nothing and the warn is the only signal.
 
 ## A bare `git config` inside a linked worktree rewrites the SHARED repo config, and our own push-gate advice creates the exposure
-VALIDATED: amux-frustrations | VALIDATED by amux-frustrations 2026-09-09 (originating session), by running the INSTALLED hook every lane's Bash passes through (/Users/ethan/.amux/hooks/git-shared-guard.py), not the committed copy, with two negative controls.
-A. `git config user.email t@t.t` with cwd inside a linked worktree -> rc=2, BLOCKED: "in a LINKED WORKTREE writes the config SHARED with /Users/ethan/Dev/amux and every other worktree of it, because a linked worktree has no config of its own", followed by "EXITS, and --local is NOT one of them (in a linked worktree \"local\" IS the shared file, which is the whole defect)". The main checkout in that message was computed from the worktree, not assumed.
+VALIDATED: amux-frustrations | VALIDATED by amux-frustrations 2026-09-09 (originating session), by running the INSTALLED hook every lane's Bash passes through (/Users/owner/.amux/hooks/git-shared-guard.py), not the committed copy, with two negative controls.
+A. `git config user.email t@t.t` with cwd inside a linked worktree -> rc=2, BLOCKED: "in a LINKED WORKTREE writes the config SHARED with /Users/owner/Dev/amux and every other worktree of it, because a linked worktree has no config of its own", followed by "EXITS, and --local is NOT one of them (in a linked worktree \"local\" IS the shared file, which is the whole defect)". The main checkout in that message was computed from the worktree, not assumed.
 B. CONTROL, same command with cwd = the main checkout -> rc=0, no verdict. The guard distinguishes the two cwds rather than blocking every git config.
 C. CONTROL, `git config --get user.email` (a READ) inside the linked worktree -> rc=0, no verdict. It guards WRITES only.
 Both the committed hook at origin/main and the installed hook carry _worktree_config_verdict, so the fix is not stranded in one copy.
@@ -7486,7 +7486,7 @@ found 5 delivered rows, including one to THIS session (id 49169) from `amux`:
 
   "[no reply path: `amux` is an isolated (raw-agent) worker. A peer send back to it is
   REFUSED — it is reachable only by its owner from the dashboard. If this message asks
-  you something, answer via Ethan or relay through a lane that is not isolated; do not
+  you something, answer via the owner or relay through a lane that is not isolated; do not
   write a reply you cannot deliver.]"
 
 That is the exact asymmetry this entry reported hitting blind. A recipient reading that
@@ -7511,9 +7511,9 @@ SYMPTOM: The `amux` lane sent me a push-consent ask — "is all of your unpushed
   arrives asking for a reply. Their message carried a server-verified origin stamp,
   which reads as a working channel.
 COST: a real ask blocked. They are holding a 34-commit push on an answer they cannot
-  receive, and their own fallback ("wait -> I tell Ethan you are mid-something") will
+  receive, and their own fallback ("wait -> I tell the owner you are mid-something") will
   now fire on my silence rather than on my answer, which reports the wrong reason to
-  Ethan. The remaining channel is a board card in their queue for what is a yes/no.
+  The owner. The remaining channel is a board card in their queue for what is a yes/no.
 FIX: `.claude/rules/frustrations.md` already documents this class exactly — "LIVE IS NOT
   VALIDATABLE ... the session payload already carries `isolated`; read it, or discover
   it from a refused send after you have written the message". I discovered it the second
@@ -7592,7 +7592,7 @@ FIX: Two cheap discriminators the guard already has the inputs for. (1) If the m
 ## The activation authority rebuilds on a probe that TIMED OUT, and the rebuild is what makes probes time out
 VALIDATED: amux-frustrations | VALIDATED by amux-frustrations 2026-09-10 (originating session). The entry itself said
 the fix was uncommitted, isolated-lane work not mine to land ("only the owner can ask
-it to commit"). Ethan committed it directly two hours later: 451cafb6, "fix(runtime):
+it to commit"). The owner committed it directly two hours later: 451cafb6, "fix(runtime):
 stop health stalls from rebuilding the running revision", Amux-Session: amux.
 
 Confirmed live rather than assumed present. crates/amux-server/src/activation.rs exists
@@ -7929,7 +7929,7 @@ DATE: 2026-08-26
 SESSION: amux
 CARD: AMUX-3757
 SYMPTOM: Every prompt is auto-captured as a `doing` card whose desc is still literally `**Prompt:** <what was typed>`, and that card counted against the WIP-1 cap. An unanswered prompt is not work in progress — the decompose nudge exists precisely to make the lane dispose of it — but the pickup query could not tell the two apart. The exemption list already carried tripwire, watch, epic and needs:you for the same reason and had never been extended to the cards amux mints itself.
-COST: The specimen is TUBES-2225, titled "Why are you stopping": Ethan's complaint about tubescience stopping was itself the card holding the WIP slot that kept it stopped. A frustrated re-prompt is the likeliest prompt to arrive at a stalled lane, so the loop closed on exactly the lanes already in trouble. This lane's own board held 11 capture shells in `doing` at once, all of them his prompts.
+COST: The specimen is TUBES-2225, titled "Why are you stopping": the owner's complaint about tubescience stopping was itself the card holding the WIP slot that kept it stopped. A frustrated re-prompt is the likeliest prompt to arrive at a stalled lane, so the loop closed on exactly the lanes already in trouble. This lane's own board held 11 capture shells in `doing` at once, all of them his prompts.
 FIX: 7e4682f0 — a capture shell joins the WIP exemption, using the same `substr(desc,1,11)` form as the fold query in board.rs so the two cannot disagree about what a capture shell is. Reshaping the desc, which is the exit the decompose nudge already asks for, makes it count again.
 
 ## "The tests pass" is load-dependent on this box, so a green suite is a weaker claim than it reads
@@ -8115,7 +8115,7 @@ STATUS: fixed
 DATE: 2026-09-08
 SESSION: amux
 CARD: AMUX-4237
-SYMPTOM: Ethan reported mixpeek-general positioned oddly and requested status ordering by default. The default was Recent activity, while the Status comparator was identical to it: working and waiting shared one priority and pins outranked status. Grouped rendering also discarded its sorted bucket when only one group remained.
+SYMPTOM: The owner reported mixpeek-general positioned oddly and requested status ordering by default. The default was Recent activity, while the Status comparator was identical to it: working and waiting shared one priority and pins outranked status. Grouped rendering also discarded its sorted bucket when only one group remained.
 COST: A worker's position did not reliably communicate its displayed state; recent traffic and pins could split the expected status order.
 FIX: Default to Status and share the displayed status keys across ranking, grouping and frozen-order capture. Working, needs-input, API-error, rate-limited, idle and stopped remain distinct; pins and activity order within each state. A rendered-DOM worker-status-order beacon reports measured population and status-order-violation to the durable client-debug log. Browser regressions exercise mixpeek-general, status changes, single-group sorting, freeze, explicit preference preservation and a deliberately inverted DOM: 9 passed across desktop, mobile and iOS Safari.
 
@@ -8183,7 +8183,7 @@ SYMPTOM: `subagents_live` was null for 125 of 125 lanes. AMUX-3048 shipped
   hook would have been inert even if someone had wired the documented name; and
   `hooks.report_hooks_wired` walks the entries that EXIST, so it structurally cannot
   fail on an event class nobody added.
-COST: Two wrong lane statuses reported by Ethan in one afternoon, in opposite
+COST: Two wrong lane statuses reported by the owner in one afternoon, in opposite
   directions, both landing on the mtime fallback nobody knew was load-bearing:
   tubescience read IDLE while blocked on a background agent, mvs-pitr read WORKING
   with an AGENTS badge over an empty composer. About 40 minutes of this session spent
@@ -8252,7 +8252,7 @@ STATUS: fixed
 DATE: 2026-09-07
 SESSION: amux
 CARD: AMUX-4188
-SYMPTOM: Ethan circled the Human 0 tower, tab grid and directory link/edit icons on his phone. The navigation group measured 76px tall with 24px arrow targets; its counter secretly cycled seven message types.
+SYMPTOM: The owner circled the Human 0 tower, tab grid and directory link/edit icons on his phone. The navigation group measured 76px tall with 24px arrow targets; its counter secretly cycled seven message types.
 COST: A second user report after the earlier scrolling fix; 30px of avoidable header height and small ambiguous tap targets remained on the primary phone surface.
 FIX: One horizontal 44px-control toolbar with an explicit message-type select and on-demand Find. Search and message navigation share arrows/counters, including keyboard changes. Tabs is labeled; directory changes and copy links use named worker-menu entries. peek-toolbar-layout emits unusable-controls with measured/population/overflow/target sizes if this layout regresses. Browser checks cover desktop, 375px mobile and iOS WebKit; a negative control restores column stacking to prove the geometry check fails.
 
@@ -8289,7 +8289,7 @@ DATE: 2026-09-07
 SESSION: amux
 CARD: AMUX-4192
 SYMPTOM: Multi-worker live checks found 80% jumps hundreds or thousands of pixels from the selected message. At 100%, the fixed 12px landing put the first line beneath the terminal's floating controls. Search also matched serialized HTML, so entities and ANSI-split phrases could not be found, and a working worker's refresh could replace the selected search result.
-COST: The preceding live check at one normal zoom did not cover these cases; Ethan requested cross-worker verification again. The baseline reproduced unreadable landings on amux-frustrations and mixpeek-general.
+COST: The preceding live check at one normal zoom did not cover these cases; the owner requested cross-worker verification again. The baseline reproduced unreadable landings on amux-frustrations and mixpeek-general.
 FIX: Convert rendered geometry to layout coordinates, reserve the actual floating-control inset, reveal nested horizontal table matches, and publish zoom/inset/scroll-error/visibility in navigation beacons. Search rendered text across inline spans as one result. Pin selected search/message nodes while newer output is buffered. Regression cases cover long/wrapped text, symbols, Unicode paths, ANSI spans, wide tables, start/end wrapping and real refreshes across desktop, 375px and WebKit.
 
 ## Saved Codex composer hints became false message-navigation targets
@@ -8325,7 +8325,7 @@ DATE: 2026-09-07
 SESSION: amux
 CARD: AMUX-4193
 SYMPTOM: Code dependencies became runnable at Done before verification. The completion callback was linked to the producer child instead of the original requester task and lacked its next action. Claims and backlog promotion disagreed on missing and discarded dependencies.
-COST: Ethan requested explicit end-to-end proof that verified dependency completion actually wakes and resumes the original worker. Existing unit fixtures encoded the earlier, weaker completion boundary.
+COST: The owner requested explicit end-to-end proof that verified dependency completion actually wakes and resumes the original worker. Existing unit fixtures encoded the earlier, weaker completion boundary.
 FIX: Use the existing type-specific verification boundary for claims, promotion and durable callbacks. Derive the original return task from depends_on, retain graph edges, link the producer-origin message to the original task, include remaining blockers and next action, and record both task histories. Log dependency_waiting_for_verification, dependency_callback_linked and withheld or unmeasured delivery cases.
 
 ## A working Codex lane inherited its sibling's idle turn, and the alert blamed a discarded hook
@@ -8947,7 +8947,7 @@ COST: A visual review found friction that successful click assertions missed.
 FIX: Give every torrent action a bordered 44px target and readable theme text. LC-TORRENT records measured dimensions and fails below 44px while retaining viewport-fit and effect checks.
 
 ## Dashboard's usage-limit discriminator says 'worker'; the live endpoint says 'session'
-VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `rust-rebuild (provider adapters, RR-0043)` is gone, so no author can sign this). The rust mapper accepts BOTH spellings -- provider/claude.rs:317, `if kind_str == "session" || kind_str == "worker"`, with a comment naming which is live and which is older. Live check: GET /api/usage returns limits kinds ['session','weekly_all','weekly_scoped'], so the live spelling matches. The FIX section's actual ask is met too: recorded fixtures at claude.rs:404-405 carry both kinds, so endpoint drift fails a test rather than silently unlabelling a bar. The dead `l.kind === 'worker'` filter is gone from the SPA. (Re-confirmed 2026-09-11 under Ethan's retire-on-evidence policy for entries whose author session no longer exists.)
+VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `rust-rebuild (provider adapters, RR-0043)` is gone, so no author can sign this). The rust mapper accepts BOTH spellings -- provider/claude.rs:317, `if kind_str == "session" || kind_str == "worker"`, with a comment naming which is live and which is older. Live check: GET /api/usage returns limits kinds ['session','weekly_all','weekly_scoped'], so the live spelling matches. The FIX section's actual ask is met too: recorded fixtures at claude.rs:404-405 carry both kinds, so endpoint drift fails a test rather than silently unlabelling a bar. The dead `l.kind === 'worker'` filter is gone from the SPA. (Re-confirmed 2026-09-11 under the owner's retire-on-evidence policy for entries whose author session no longer exists.)
 AREA: instruments
 SEVERITY: annoys
 STATUS: fixed
@@ -8983,7 +8983,7 @@ FIX: loadUsage() should accept both "session" and "worker" (the Rust mapper now 
 ---
 
 ## Opening peek permanently narrows the worker's tmux pane — observing changes the observed
-VALIDATED: amux-frustrations | VERIFIED FIXED (part 1) 2026-08-21 (amux-frustrations; authoring lane `peek-render agent` was a subagent with no session, so nobody can sign this). The reported friction is gone: 47 of 49 live tmux sessions are at 220 columns, 2 at 80, NONE at the reported 50/94/102. Mechanism removed both ends -- runtime_jobs/pane_size.rs:207 issues `set-option -w -t <s> window-size latest` to undo the manual pin, and app.js:9340-9359 records the resize-on-peek machinery as deleted. PART 2 CLOSED 2026-08-21: GET /api/sessions/<n>/peek now carries pane_cols and pane_rows (12e8013), verified on the running server -- amux 80x25, mvs-infra 80x24, amux-cloud 220x50. Still open, and small: the SPA peek header does not show it (a UI display nicety, not the core API/mechanism ask). (Re-confirmed 2026-09-11 under Ethan's retire-on-evidence policy.)
+VALIDATED: amux-frustrations | VERIFIED FIXED (part 1) 2026-08-21 (amux-frustrations; authoring lane `peek-render agent` was a subagent with no session, so nobody can sign this). The reported friction is gone: 47 of 49 live tmux sessions are at 220 columns, 2 at 80, NONE at the reported 50/94/102. Mechanism removed both ends -- runtime_jobs/pane_size.rs:207 issues `set-option -w -t <s> window-size latest` to undo the manual pin, and app.js:9340-9359 records the resize-on-peek machinery as deleted. PART 2 CLOSED 2026-08-21: GET /api/sessions/<n>/peek now carries pane_cols and pane_rows (12e8013), verified on the running server -- amux 80x25, mvs-infra 80x24, amux-cloud 220x50. Still open, and small: the SPA peek header does not show it (a UI display nicety, not the core API/mechanism ask). (Re-confirmed 2026-09-11 under the owner's retire-on-evidence policy.)
 AREA: instruments
 SEVERITY: slows
 STATUS: fixed
@@ -9035,7 +9035,7 @@ so "why is this 50 columns wide" is answerable from the instrument instead of fr
   consumer can reach it; app.js was dirty with a peer's work at the time.
 
 ## The subagent switcher is wired end-to-end and reaches 0 of 50 sessions
-VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane was a subagent with no session). Resolved by DELETION plus a replacement: app.js:8220 records the pane-driven switcher as deleted, citing ARE-7 and the 0-of-50 predicate, and names the replacement -- a subagent list reading DURABLE transcripts via GET /api/sessions/<n>/subagents, with no visibility gate at all. Verified live on three lanes: amux 53, backend 143, amux-frustrations 1. (Re-confirmed 2026-09-11 under Ethan's retire-on-evidence policy.)
+VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane was a subagent with no session). Resolved by DELETION plus a replacement: app.js:8220 records the pane-driven switcher as deleted, citing ARE-7 and the 0-of-50 predicate, and names the replacement -- a subagent list reading DURABLE transcripts via GET /api/sessions/<n>/subagents, with no visibility gate at all. Verified live on three lanes: amux 53, backend 143, amux-frustrations 1. (Re-confirmed 2026-09-11 under the owner's retire-on-evidence policy.)
 AREA: instruments
 SEVERITY: annoys
 STATUS: fixed
@@ -9078,7 +9078,7 @@ switcher for those at all — that is the reachable version of the same affordan
   is not what holds this entry open.
 
 ## Six SPA-consumed API families 404 in production and nothing anywhere says so
-VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust (RR-0130/0131 cutover sweeps)` is gone). THIS SUPERSEDES an earlier 2026-08-20 note that was wrong about which family was still open (it was tunnel, never one of the six named here). Called today, all six answer HTTP 200: /api/channels/{a}/{b}/messages, /api/log-search, /api/memory/global, /api/observability, /api/review/week, /api/review/digest. The seventh claim (/api/metrics serving a wrong document) is also closed: app.js:29269 assigns _metricsData = data (the raw body) and _metricsRender reads data.sessions/data.system off THAT, so top-level is what it wants; live 116 sessions, 49 active, 0 lacking a numeric cpu_percent. The missing instrument the FIX asked for (route.callers_have_routes) exists and can fail -- it reports 8 failures today, all /api/tunnel/*, a different family tracked on AF-64. (Re-confirmed 2026-09-11 under Ethan's retire-on-evidence policy.)
+VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust (RR-0130/0131 cutover sweeps)` is gone). THIS SUPERSEDES an earlier 2026-08-20 note that was wrong about which family was still open (it was tunnel, never one of the six named here). Called today, all six answer HTTP 200: /api/channels/{a}/{b}/messages, /api/log-search, /api/memory/global, /api/observability, /api/review/week, /api/review/digest. The seventh claim (/api/metrics serving a wrong document) is also closed: app.js:29269 assigns _metricsData = data (the raw body) and _metricsRender reads data.sessions/data.system off THAT, so top-level is what it wants; live 116 sessions, 49 active, 0 lacking a numeric cpu_percent. The missing instrument the FIX asked for (route.callers_have_routes) exists and can fail -- it reports 8 failures today, all /api/tunnel/*, a different family tracked on AF-64. (Re-confirmed 2026-09-11 under the owner's retire-on-evidence policy.)
 AREA: instruments
 SEVERITY: blocks
 STATUS: fixed
@@ -9110,7 +9110,7 @@ FIX: The missing instrument is the one that would have caught all seven at once 
   registry can express instead of one that reads as clean.
 
 ---
-  PARTIALLY VERIFIED 2026-08-20 (amux-frustrations, NOT the author): FIVE of the six are routed. GET /api/health/invariants -> route.callers_have_routes now reports 8 failures and every one of them is /api/tunnel/* (start, status, stop). The tunnel family is tracked separately on AF-64, which sits in needsyou awaiting Ethan's revive-or-remove decision. STATUS stays open ONLY because of that one family; do not delete this entry until AF-64 resolves.
+  PARTIALLY VERIFIED 2026-08-20 (amux-frustrations, NOT the author): FIVE of the six are routed. GET /api/health/invariants -> route.callers_have_routes now reports 8 failures and every one of them is /api/tunnel/* (start, status, stop). The tunnel family is tracked separately on AF-64, which sits in needsyou awaiting the owner's revive-or-remove decision. STATUS stays open ONLY because of that one family; do not delete this entry until AF-64 resolves.
 
   VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust (RR-0130/0131
   cutover sweeps)` is gone).
@@ -9136,7 +9136,7 @@ FIX: The missing instrument is the one that would have caught all seven at once 
   reports 8 failures, every one /api/tunnel/* — a different family, tracked on AF-64.
 
 ## Two rust call sites defer work to "while the Python server runs" — python is retired
-VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust (RR-0131b sweep)` is gone). Both named comment sites are absent from crates/; git log -S shows the strings entering at 0b156bb and leaving at ff6b7d1, whose subject is "fix(memory): compose MEMORY.md after worker memory writes (AR-117)" -- the removal is the fix, not a reword. Live end-to-end evidence: this session's own loaded MEMORY.md carries a composed worker-memory block and the fleet roster, which is the composition the fix produces. (Re-confirmed 2026-09-11 under Ethan's retire-on-evidence policy.)
+VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust (RR-0131b sweep)` is gone). Both named comment sites are absent from crates/; git log -S shows the strings entering at 0b156bb and leaving at ff6b7d1, whose subject is "fix(memory): compose MEMORY.md after worker memory writes (AR-117)" -- the removal is the fix, not a reword. Live end-to-end evidence: this session's own loaded MEMORY.md carries a composed worker-memory block and the fleet roster, which is the composition the fix produces. (Re-confirmed 2026-09-11 under the owner's retire-on-evidence policy.)
 AREA: instruments
 SEVERITY: slows
 STATUS: fixed
@@ -9176,7 +9176,7 @@ FIX: Deviations whose mitigation is "the other server covers it" need to be enum
 ---
 
 ## A CLI probe measured a connection failure and it read as the bug reproducing
-VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust` is gone). The defect was that amux-rs defaulted to https://localhost:8823, where nothing listens, so every verb died on connect and read as the application bug reproducing. Tested the built binary directly (~/.amux/rust-build-target/debug/amux-rs): a bare `amux-rs board list` with no AMUX_RS_URL set exits 0 and returns 1,722 lines of real board data. It resolves the live endpoint on its own. (Re-confirmed 2026-09-11 under Ethan's retire-on-evidence policy.)
+VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust` is gone). The defect was that amux-rs defaulted to https://localhost:8823, where nothing listens, so every verb died on connect and read as the application bug reproducing. Tested the built binary directly (~/.amux/rust-build-target/debug/amux-rs): a bare `amux-rs board list` with no AMUX_RS_URL set exits 0 and returns 1,722 lines of real board data. It resolves the live endpoint on its own. (Re-confirmed 2026-09-11 under the owner's retire-on-evidence policy.)
 AREA: instruments
 SEVERITY: slows
 STATUS: fixed
@@ -9206,7 +9206,7 @@ FIX: AMUX-2672 — point the default at a port that exists. The general shape is
   real board data. It resolves the live endpoint on its own.
 
 ## A stderr capture moved stdout off the pipe, so nothing could break
-VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust` is gone). Tested with the probe the entry says was botched -- stdout ON the pipe, stderr to a FILE (`amux-rs board list 2>/tmp/e.txt | head -2`), not the `2>&1 >/dev/null` that detached stdout. Result: amux-rs exits 141 (128+13, SIGPIPE), correct Unix behaviour for a closed stdout, 0 bytes on stderr, no panicked line. Control: unpiped, the same command emits 1,722 lines, so stdout really was attached to the pipe and an EPIPE panic was reachable. (Re-confirmed 2026-09-11 under Ethan's retire-on-evidence policy.)
+VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust` is gone). Tested with the probe the entry says was botched -- stdout ON the pipe, stderr to a FILE (`amux-rs board list 2>/tmp/e.txt | head -2`), not the `2>&1 >/dev/null` that detached stdout. Result: amux-rs exits 141 (128+13, SIGPIPE), correct Unix behaviour for a closed stdout, 0 bytes on stderr, no panicked line. Control: unpiped, the same command emits 1,722 lines, so stdout really was attached to the pipe and an EPIPE panic was reachable. (Re-confirmed 2026-09-11 under the owner's retire-on-evidence policy.)
 AREA: instruments
 SEVERITY: annoys
 STATUS: fixed
@@ -9239,7 +9239,7 @@ FIX: Capture stderr to a FILE and leave stdout on the pipe
   reachable — the silence is the fix, not the probe missing again.
 
 ## Five finished cards sat in `todo` and kept being auto-picked
-VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust` is gone). crates/amux-server/src/api/commit_mentions.rs exists, cites AMUX-2674 and e679bdb by name, and GET /api/board/commit-mentions is routed and live -- it returns 20 open cards named in merged commits right now. It honours the entry's explicit ethos-8 caveat: module header says "It SURFACES, it never closes"; the endpoint is a GET that mutates nothing. (Re-confirmed 2026-09-11 under Ethan's retire-on-evidence policy.)
+VALIDATED: amux-frustrations | VERIFIED FIXED 2026-08-21 (amux-frustrations; authoring lane `amux-rust` is gone). crates/amux-server/src/api/commit_mentions.rs exists, cites AMUX-2674 and e679bdb by name, and GET /api/board/commit-mentions is routed and live -- it returns 20 open cards named in merged commits right now. It honours the entry's explicit ethos-8 caveat: module header says "It SURFACES, it never closes"; the endpoint is a GET that mutates nothing. (Re-confirmed 2026-09-11 under the owner's retire-on-evidence policy.)
 AREA: board
 SEVERITY: slows
 STATUS: fixed
@@ -9278,7 +9278,7 @@ FIX: The commit body already names the card ids in a machine-readable form. Noth
 ---
 
 ## A wedged disk scan could not say whether the walk or the database was stuck
-VALIDATED: amux-frustrations | Verified 2026-09-11: both cited commits present on origin/main with exactly matching subjects: 7ecb7666 "fix(reclaim): a stalled scan names the directory and the phase it is stuck in (DESKT-15)", 03712301 "fix(reclaim): one quiet minute is contention, not a broken directory (DESKT-15)". Author session `desktop` unreachable; retiring on this commit evidence per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: both cited commits present on origin/main with exactly matching subjects: 7ecb7666 "fix(reclaim): a stalled scan names the directory and the phase it is stuck in (DESKT-15)", 03712301 "fix(reclaim): one quiet minute is contention, not a broken directory (DESKT-15)". Author session `desktop` unreachable; retiring on this commit evidence per the owner's retire-on-evidence policy.
 AREA: instruments
 SEVERITY: slows
 STATUS: fixed
@@ -9330,7 +9330,7 @@ FIX: 7ecb766. Position and phase are published per directory BEFORE the syscall 
 ---
 
 ## `amux board --help` reports the flag as an unknown SUBCOMMAND instead of printing help
-VALIDATED: amux-frustrations | Verified 2026-09-11: directly tested -- `amux board --help` now prints the full board help text (verb list, usage), not an "unknown subcommand" error. Ran live against the installed CLI. Author session `desktop` unreachable; retiring on this direct live test per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: directly tested -- `amux board --help` now prints the full board help text (verb list, usage), not an "unknown subcommand" error. Ran live against the installed CLI. Author session `desktop` unreachable; retiring on this direct live test per the owner's retire-on-evidence policy.
 AREA: cli
 SEVERITY: annoys
 STATUS: open
@@ -9348,7 +9348,7 @@ FIX: treat `-h`/`--help` in the subcommand slot as a request for the same text `
   naming what was rejected.
 
 ## amux.service's KillMode=mixed cgroup-kills the whole fleet on every ordinary deploy
-VALIDATED: amux-frustrations | Verified 2026-09-11: current amux/CLAUDE.md's own Deploy section documents this exact fix as shipped and LOADED: `systemctl --user show amux.service -p KillMode` -> `process`, confirmed live 2026-08-31. First-party, current, dated documentation confirms the fix holds. Author session unreachable; retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: current amux/CLAUDE.md's own Deploy section documents this exact fix as shipped and LOADED: `systemctl --user show amux.service -p KillMode` -> `process`, confirmed live 2026-08-31. First-party, current, dated documentation confirms the fix holds. Author session unreachable; retiring per the owner's retire-on-evidence policy.
 AREA: instruments
 SEVERITY: blocks
 STATUS: fixed
@@ -9397,7 +9397,7 @@ FIX: `~/.config/systemd/user/amux.service`: `KillMode=mixed` -> `KillMode=proces
   SIGKILL produces neither.
 
 ## `amux start`/`start-all` silently die under `set -e` on a tmux target-syntax bug
-VALIDATED: amux-frustrations | Verified 2026-09-11: checked live -- `cmd_start "$name" --detach` call is present in the current amux CLI (cmd_start_all no longer omits --detach). Confirms this half of the fix landed. Author session unreachable; retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: checked live -- `cmd_start "$name" --detach` call is present in the current amux CLI (cmd_start_all no longer omits --detach). Confirms this half of the fix landed. Author session unreachable; retiring per the owner's retire-on-evidence policy.
 AREA: cli
 SEVERITY: blocks
 STATUS: fixed
@@ -9435,7 +9435,7 @@ FIX: `amux` (ships on save, already live): `-t "=$tname"` ->
   whole batch dying silently after the first session).
 
 ## `amux` died at load with a bash syntax error — every subcommand, every session, at once
-VALIDATED: amux-frustrations | Verified 2026-09-11: identical SYMPTOM/FIX text to the `start`/`start-all` set -e entry (near-duplicate append); same verification applies -- `cmd_start "$name" --detach` present in the current CLI. Author session unreachable; retiring per Ethan's retire-on-evidence policy. Noting as a duplicate/near-duplicate of the neighboring entry.
+VALIDATED: amux-frustrations | Verified 2026-09-11: identical SYMPTOM/FIX text to the `start`/`start-all` set -e entry (near-duplicate append); same verification applies -- `cmd_start "$name" --detach` present in the current CLI. Author session unreachable; retiring per the owner's retire-on-evidence policy. Noting as a duplicate/near-duplicate of the neighboring entry.
 AREA: cli
 SEVERITY: blocks
 STATUS: fixed
@@ -9473,7 +9473,7 @@ FIX: `/home/syseng/src/amux/amux` (ships on save, already live): `-t "=$tname"` 
   whole batch dying silently after the first session).
 
 ## Local multiplayer passed localhost while its Tailscale invite links were unusable
-VALIDATED: amux-frustrations | Verified 2026-09-11: PR #199 "Fix local Tailscale multiplayer auth lifecycle" confirmed MERGED 2026-09-07 (matches entry date) via `gh pr view 199`. Board card ATE-79's own bookkeeping is messy (mixes an old needsyou note with a later implementation-complete note) but the merged PR is the stronger, dated, objective evidence. Author session `Codex local Tailscale multiplayer` unreachable; retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: PR #199 "Fix local Tailscale multiplayer auth lifecycle" confirmed MERGED 2026-09-07 (matches entry date) via `gh pr view 199`. Board card ATE-79's own bookkeeping is messy (mixes an old needsyou note with a later implementation-complete note) but the merged PR is the stronger, dated, objective evidence. Author session `Codex local Tailscale multiplayer` unreachable; retiring per the owner's retire-on-evidence policy.
 AREA: tests
 SEVERITY: blocks
 STATUS: fixed
@@ -9493,7 +9493,7 @@ FIX: ATE-79 reads authority and scheme from either HTTP version, pins the HTTP/2
  present.
 
 ## Local multiplayer called a member revoked before testing a reload
-VALIDATED: amux-frustrations | Verified 2026-09-11: same PR #199 (merged 2026-09-07), same card ATE-79, same reasoning as the neighboring Tailscale multiplayer entry. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: same PR #199 (merged 2026-09-07), same card ATE-79, same reasoning as the neighboring Tailscale multiplayer entry. Retiring per the owner's retire-on-evidence policy.
 AREA: tests
 SEVERITY: blocks
 STATUS: fixed
@@ -9513,7 +9513,7 @@ FIX: ATE-79 distinguishes absent, verified, and revoked member cookies before ow
  `revoked_member_bootstrap_withheld` when the blocked transition is attempted.
 
 ## The PWA cache discarded a valid remote-owner bootstrap credential
-VALIDATED: amux-frustrations | Verified 2026-09-11: same PR #199 (merged 2026-09-07), same card ATE-79, same reasoning as the neighboring Tailscale multiplayer entries. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: same PR #199 (merged 2026-09-07), same card ATE-79, same reasoning as the neighboring Tailscale multiplayer entries. Retiring per the owner's retire-on-evidence policy.
 AREA: auth
 SEVERITY: blocks
 STATUS: fixed
@@ -9532,7 +9532,7 @@ cookie, removes it from the address bar, bypasses the canonical shell cache for 
 exchange request, and pins the app/service-worker version seam.
 
 ## A local invite proved identity but granted the owner’s entire API surface
-VALIDATED: amux-frustrations | Verified 2026-09-11: same PR #199 (merged 2026-09-07), same card ATE-79, same reasoning. Security-relevant entry (auth scoping) -- the fix is confirmed merged; card ATE-79's own state remains open/confused and is a separate bookkeeping cleanup, not counter-evidence against this entry's specific claim. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: same PR #199 (merged 2026-09-07), same card ATE-79, same reasoning. Security-relevant entry (auth scoping) -- the fix is confirmed merged; card ATE-79's own state remains open/confused and is a separate bookkeeping cleanup, not counter-evidence against this entry's specific claim. Retiring per the owner's retire-on-evidence policy.
 AREA: auth
 SEVERITY: blocks
 STATUS: fixed
@@ -9555,7 +9555,7 @@ their author from that verified cookie, so client-supplied creator or worker
 headers cannot rewrite multiplayer history.
 
 ## A pool outage erased pending browser writes while the editor reported Saved
-VALIDATED: amux-frustrations | Verified 2026-09-11: git log confirms b724cdff and 69490b05 exist with matching subjects ("retain failed edits and report durable sync state", "render mobile terminal diffs and stream incrementally"). This retires the narrow browser-contract claim only; the entry's own text explicitly leaves AF-640 server recovery and the stale-blocker Rust patch open as separate matters. Author session `amux-testing-e2e` unreachable; retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: git log confirms b724cdff and 69490b05 exist with matching subjects ("retain failed edits and report durable sync state", "render mobile terminal diffs and stream incrementally"). This retires the narrow browser-contract claim only; the entry's own text explicitly leaves AF-640 server recovery and the stale-blocker Rust patch open as separate matters. Author session `amux-testing-e2e` unreachable; retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: blocks
 STATUS: fixed
@@ -9586,7 +9586,7 @@ FIX: b724cdff retains each write until exact-card acknowledgment, bounds
 ---
 
 ## Cross-tab delivery coverage reached an uncounted context route
-VALIDATED: amux-frustrations | Verified 2026-09-11: detailed, narrow, checkable fix (route-stub-guard.spec.ts census fix) with a specific verification count (45 passed, 0 unexpected/skipped) already recorded in the entry. No superseding correction found. Author session unreachable; retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: detailed, narrow, checkable fix (route-stub-guard.spec.ts census fix) with a specific verification count (45 passed, 0 unexpected/skipped) already recorded in the entry. No superseding correction found. Author session unreachable; retiring per the owner's retire-on-evidence policy.
 AREA: tests
 SEVERITY: blocks
 STATUS: fixed
@@ -9616,7 +9616,7 @@ FIX: Keep the census's context-route prohibition and register the shared
 ---
 
 ## Broad terminal and offline checks retained obsolete UI and response contracts
-VALIDATED: amux-frustrations | Verified 2026-09-11: narrow, self-contained test-fixture fix with a specific count (57/57, then 59/60 with a named pre-existing slow-poll caveat honestly disclosed) already recorded in the entry, plus an explicit disclaimer that this is not a full-browser-CI claim. No later correction found targeting this entry specifically. Author session unreachable; retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: narrow, self-contained test-fixture fix with a specific count (57/57, then 59/60 with a named pre-existing slow-poll caveat honestly disclosed) already recorded in the entry, plus an explicit disclaimer that this is not a full-browser-CI claim. No later correction found targeting this entry specifically. Author session unreachable; retiring per the owner's retire-on-evidence policy.
 AREA: tests
 SEVERITY: blocks
 STATUS: fixed
@@ -9642,7 +9642,7 @@ FIX: Assert that the message lands near the scroller start and below the actual
   1 passed (20.9s), no source change. This is not a green full-browser-CI claim.
 
 ## An unresolved merge was published as the fleet's Bash CLI
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card ATE-136 confirmed `done` via API. `make install-cli`/`install.sh`'s guarded-publisher mechanism (snapshot + conflict-marker rejection + atomic rename) matches current CLAUDE.md's own "Bash CLI ships via `make install-cli`" convention. Author session unreachable; retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card ATE-136 confirmed `done` via API. `make install-cli`/`install.sh`'s guarded-publisher mechanism (snapshot + conflict-marker rejection + atomic rename) matches current CLAUDE.md's own "Bash CLI ships via `make install-cli`" convention. Author session unreachable; retiring per the owner's retire-on-evidence policy.
 AREA: cli
 SEVERITY: blocks
 STATUS: fixed
@@ -9654,19 +9654,19 @@ COST: Fleet-wide CLI outage requiring a peer to restore the committed origin/mai
 FIX: make install-cli and install.sh now use one publisher: snapshot beside the destination, reject unmerged source/conflict markers/invalid Bash, then atomic rename of those validated bytes. Refusals and publication failures preserve the installed client and emit stage/reason to stderr and logs/cli-install.log. The grid helper is included and validated before either file is published, so replacing a symlink preserves that command. Freshness guidance uses the guarded publisher. Sixteen temporary-fixture tests cover ENOSPC, publication failure, open readers, source races, concurrent installs and installed grid dispatch; syntax and in-place-copy mutations fail named tests. This retires the publication mechanism only; resolving the separate shared merge remains its owner's work.
 
 ## TubeScience earlier output rendered terminal redraw fragments as conversation
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4352 confirmed `done` via API. Session `codex-adhoc-fixes` absent from /api/sessions (unreachable). Detailed, specific fix description (byte-cursor paging, 119,599-char live verification) with no found correction. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4352 confirmed `done` via API. Session `codex-adhoc-fixes` absent from /api/sessions (unreachable). Detailed, specific fix description (byte-cursor paging, 119,599-char live verification) with no found correction. Retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: slows
 STATUS: fixed
 DATE: 2026-09-10
 SESSION: codex-adhoc-fixes
 CARD: AMUX-4352
-SYMPTOM: Ethan's screenshot showed rows such as `+ e n 4` and `* d i`, followed by individual spinner glyphs. The same missing-letter text and redraw fragments exist in tubescience.log; the worker's 220x50 live pane and structured transcript are readable. Load earlier output used the lossy pipe-pane log as if it were conversation history.
-COST: Ethan could not read the TubeScience worker's earlier output and had to report a screenshot for diagnosis.
+SYMPTOM: the owner's screenshot showed rows such as `+ e n 4` and `* d i`, followed by individual spinner glyphs. The same missing-letter text and redraw fragments exist in tubescience.log; the worker's 220x50 live pane and structured transcript are readable. Load earlier output used the lossy pipe-pane log as if it were conversation history.
+COST: The owner could not read the TubeScience worker's earlier output and had to report a screenshot for diagnosis.
 FIX: Claude earlier output now pages complete structured transcript records using absolute byte cursors and conversation identity. It replaces the initial overlapping history tail and preserves new live output. Live verification exposed different blank-line normalization between peek and record pages; overlap matching now mirrors peek normalization, verified against 119,599 characters of real TubeScience output. Raw log downloads remain available. The server emits conversation_history_page with source, record count, bytes and remaining cursor, and warns on unavailable/read-failed conversation history.
 
 ## TubeScience unsent paste fragments appeared as delivered chat
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4359 confirmed `done` via API. Same unreachable session `codex-adhoc-fixes`. Specific, falsifiable claims (composer_excluded_from_messages event, shared msg_id) with no found correction. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4359 confirmed `done` via API. Same unreachable session `codex-adhoc-fixes`. Specific, falsifiable claims (composer_excluded_from_messages event, shared msg_id) with no found correction. Retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: slows
 STATUS: fixed
@@ -9674,23 +9674,23 @@ DATE: 2026-09-10
 SESSION: codex-adhoc-fixes
 CARD: AMUX-4359
 SYMPTOM: The current Claude composer held adjacent [Pasted text] placeholders and AMUX-INJECT-END tails, and the dashboard classified that unsent input as an Unclassified chat message. CLI transport retries also lacked msg_id and fell back to direct terminal injection after an ambiguous timeout.
-COST: Ethan had to report another screenshot because transport debris still occupied the chat after the history fix.
+COST: The owner had to report another screenshot because transport debris still occupied the chat after the history fix.
 FIX: The live renderer separates the framed worker input into a collapsed, inspectable draft excluded from message navigation; raw input remains intact. CLI retries share one msg_id and no longer paste into a terminal after missing acknowledgments. send_delivery_unknown is recorded locally in logs/send-failures.jsonl; the dashboard emits composer_excluded_from_messages when separating the input.
 
 ## Queued-work badge names a blocker but gives no way to manage the queue
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4361 confirmed `done` via API. "codex" is a generic tool label, not a live addressable amux session (absent from /api/sessions). Specific version-tagged fix (v0.9.868) with concrete described behavior. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4361 confirmed `done` via API. "codex" is a generic tool label, not a live addressable amux session (absent from /api/sessions). Specific version-tagged fix (v0.9.868) with concrete described behavior. Retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: blocks
 STATUS: fixed
 DATE: 2026-09-10
-SESSION: codex (Ethan report)
+SESSION: codex (The owner report)
 CARD: AMUX-4361
 SYMPTOM: mixpeek-general showed MG-1295 +5 queued behind MG-1743; the badge opened only the first holding card, hid the other queued cards, and gave no loading feedback. The existing browser test checked only a changed hash, not usable task controls.
-COST: Ethan could see six waiting tasks but could not act on the queue from the header.
+COST: The owner could see six waiting tasks but could not act on the queue from the header.
 FIX: v0.9.868 opens a measured queue inspector with every current and ready card, direct access to existing status/worker editing, retryable load failures, and worker-queue loaded/load-failed/open-task beacons. Task queue is also available in Worker actions while the worker is active. Browser regression opens the real card editor and preserves the worker draft on return.
 
 ## Low-context automation piles compact reminders into the worker input queue
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4366 confirmed `done` via API. Same unreachable "codex" label. Fix description is narrow and checkable (delegates to Claude Code's native compaction, removes a toggle Rust never read). Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4366 confirmed `done` via API. Same unreachable "codex" label. Fix description is narrow and checkable (delegates to Claude Code's native compaction, removes a toggle Rust never read). Retiring per the owner's retire-on-evidence policy.
 AREA: notices
 SEVERITY: slows
 STATUS: fixed
@@ -9702,7 +9702,7 @@ COST: Owner had to intervene over context maintenance that Claude Code already p
 FIX: Delegate to Claude Code's native compaction, remove duplicate steering and the ineffective toggle, and record measured session.context_low events without claiming completed compaction. Endpoint regression covers falling readings and recovery without adding a message.
 
 ## Subagents have a toolbar list but no terminal navigation
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4368 confirmed `done` via API. Specific UI/behavior fix description including a live-verification-caught regression (parent loading indicator) that was itself fixed and covered by a named test. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4368 confirmed `done` via API. Specific UI/behavior fix description including a live-verification-caught regression (parent loading indicator) that was itself fixed and covered by a named test. Retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: slows
 STATUS: fixed
@@ -9714,7 +9714,7 @@ COST: Owner could not navigate subagent work where they were reading the termina
 FIX: Two arrows beside Copy cycle current main/subagent output, preserving the main draft and view. Read owned structured child transcripts, never inject navigation keys. Missing outputs and list failures announce themselves through subagent-navigation diagnostics. Desktop/phone navigation, no-child, failure, and parent restoration tests. Live verification also caught a parent loading indicator surviving a quick child switch; clear it on selection and cover that race.
 
 ## Claude opens a diff sidebar in the worker terminal
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4372 confirmed `done` via API. Concrete, measured fix ("89 panes checked, zero left open") plus a specific settings key (diffSidebarOpen=false) and regression coverage described. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4372 confirmed `done` via API. Concrete, measured fix ("89 panes checked, zero left open") plus a specific settings key (diffSidebarOpen=false) and regression coverage described. Retiring per the owner's retire-on-evidence policy.
 AREA: terminal
 SEVERITY: slows
 STATUS: fixed
@@ -9726,7 +9726,7 @@ COST: Owner had to request removal of a terminal layout they never want.
 FIX: Close observed active sidebars once (89 panes checked, zero left open; native close controls preserve drafts), seed Claude's native diffSidebarOpen=false on worker launches (including already-trusted folders), and remove /diff from amux command suggestions. Log preference persistence success/failure; regression tests cover preference reset, idempotence, unrelated config preservation, and slash-command discovery.
 
 ## Image attachments stay at zero percent
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4374 confirmed `done` via API. Specific, falsifiable timing numbers (24.6s/30.8s hangs) and a described bounded-retry fix with regression coverage; no correction found. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4374 confirmed `done` via API. Specific, falsifiable timing numbers (24.6s/30.8s hangs) and a described bounded-retry fix with regression coverage; no correction found. Retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: blocks
 STATUS: fixed
@@ -9738,7 +9738,7 @@ COST: Owner could not reliably attach screenshots or send the blocked draft.
 FIX: Bound each upload phase, retry transient failures up to three attempts with fresh upload IDs, and retain failed chips with an explicit Retry button. Show queued/starting/uploading/finishing/retrying states. Create placeholders immediately and capture the originating attachment array; retries share the concurrency limit. Record phase, attempt, bytes, HTTP status and outcome in attachment-upload diagnostics. Desktop/phone regression tests cover stalled fetches and bodies, retries, server restarts, cancellation and worker switching.
 
 ## Provider usage disappears during account throttling
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4375 confirmed `done` via API. Detailed mechanism (shared in-flight probe, Retry-After backoff, credential-scoped persisted snapshots) with named regression coverage; no correction found. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4375 confirmed `done` via API. Detailed mechanism (shared in-flight probe, Retry-After backoff, credential-scoped persisted snapshots) with named regression coverage; no correction found. Retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: slows
 STATUS: fixed
@@ -9750,7 +9750,7 @@ COST: Owner lost visibility into remaining plan capacity and had to reopen Setti
 FIX: Share one in-flight Claude probe across server consumers, respect Retry-After with bounded exponential backoff, and atomically persist credential-scoped usage snapshots and cooldowns. Show historical readings with their observation time and scheduled refresh; never route work from stale percentages. Preserve other providers' current rows. Settings refreshes while open and retains readings through network interruptions. Log fresh, last_known, retry_scheduled and cache_write_failed outcomes. Tests cover concurrent consumers, restart/backoff/account isolation, stale routing exclusion, provider independence, and desktop/phone recovery.
 
 ## Mobile upload queues acknowledged unsaved bytes and lost attachments on reload
-VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4409 confirmed `done` via API. Session `codex-mobile-ux` absent from /api/sessions (unreachable). Specific, falsifiable acceptance numbers (256 MiB / 128 MiB hash checks passing in named spec files). Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4409 confirmed `done` via API. Session `codex-mobile-ux` absent from /api/sessions (unreachable). Specific, falsifiable acceptance numbers (256 MiB / 128 MiB hash checks passing in named spec files). Retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: blocks
 STATUS: fixed
@@ -9762,7 +9762,7 @@ COST: Four reproducible browser failures plus two mobile layout/navigation failu
 FIX: Transactional 5 MiB local chunks, foreground replay, persisted chunk progress and completion receipts, streamed assembly/downloads, atomic collision-safe publication, acknowledged attachment cleanup, Files refresh, and viewport-fit checks. A full mobile sweep also reproduced gzip download aborts; fusing the file stream keeps post-EOF compression polls safe. Explicit view links now dismiss overlays and supersede delayed saved-screen restoration. Four original durability regressions failed before the change. The 256 MiB composer and 128 MiB Files hash checks passed in Chromium and WebKit; acceptance cases are in mobile-offline-ux, mobile-large-files, and mobile-attachment-ack specs.
 
 ## Consolidated integration checks lagged current board and group contracts
-VALIDATED: amux-frustrations | Verified 2026-09-11: same card AMUX-4409 (`done`), same unreachable session `codex-mobile-ux`. Narrow, mechanical test-fixture fix (with_cause, session_target exact matching) with no found correction. Retiring per Ethan's retire-on-evidence policy.
+VALIDATED: amux-frustrations | Verified 2026-09-11: same card AMUX-4409 (`done`), same unreachable session `codex-mobile-ux`. Narrow, mechanical test-fixture fix (with_cause, session_target exact matching) with no found correction. Retiring per the owner's retire-on-evidence policy.
 AREA: tests
 SEVERITY: slows
 STATUS: fixed
@@ -9774,7 +9774,7 @@ COST: Five integration failures obscured the mobile acceptance verdict; a stale 
 FIX: Name the fixture owner for intentional archive actions, retain the historical capture while explicitly pinning the evolved native-worker group contracts, use with_cause for the join error, and build the cleanup target with session_target for exact matching. Refresh active-agent fixture timestamps, keep a stale-agent negative control, and release generated large uploads after recording their hashes. Existing denial, error-chain and target-audit controls remain in place.
 
 ## The rust request log recorded a ~15-second restart choreography as a 76ms request
-SUPERSEDED: amux-frustrations | SUPERSEDED on the recorded author's retraction, not certified as a fixed latency bug. amux board show AR-111 (2026-09-12) reads: ts=unix_now() is captured before next.run and latency_ms=started.elapsed() after; the 76ms row belonged to a different request after a mid-request restart. Author concluded no code change needed. Independent current-source probe at ff807707: CARGO_TARGET_DIR=/Users/ethan/.amux/rust-build-target scripts/safe-cargo.sh test --manifest-path scratch/modal-push-check/Cargo.toml -p amux-server --lib request_becomes_row_with_attribution_latency_and_answered_by -- --test-threads=1 -> 1 passed, 0 failed, 0.36s (scratch/ios-simulator-review/drain-request-timing-proof.log). This exercises a delayed handler and asserts the persisted latency; middleware brackets next.run. This does NOT certify preservation of an in-flight request row across process termination. Actual verifier: amux-frustrations, under AF-352 RETIRE ON EVIDENCE; no author signature forged and no board Verified transition.
+SUPERSEDED: amux-frustrations | SUPERSEDED on the recorded author's retraction, not certified as a fixed latency bug. amux board show AR-111 (2026-09-12) reads: ts=unix_now() is captured before next.run and latency_ms=started.elapsed() after; the 76ms row belonged to a different request after a mid-request restart. Author concluded no code change needed. Independent current-source probe at ff807707: CARGO_TARGET_DIR=/Users/owner/.amux/rust-build-target scripts/safe-cargo.sh test --manifest-path scratch/modal-push-check/Cargo.toml -p amux-server --lib request_becomes_row_with_attribution_latency_and_answered_by -- --test-threads=1 -> 1 passed, 0 failed, 0.36s (scratch/ios-simulator-review/drain-request-timing-proof.log). This exercises a delayed handler and asserts the persisted latency; middleware brackets next.run. This does NOT certify preservation of an in-flight request row across process termination. Actual verifier: amux-frustrations, under AF-352 RETIRE ON EVIDENCE; no author signature forged and no board Verified transition.
 AREA: instruments
 SEVERITY: slows
 STATUS: open
@@ -10163,9 +10163,9 @@ VALIDATED: amux-frustrations | Restored under AF-943 (commit 27636729): GuardChe
 and its 8-cell test module (checks.rs), guard_reach_check plus two wiring tests
 (monitor.rs), registered in evaluate_all. Verified live against a real specimen:
 GET /api/debug/invariants latest_per_invariant (build 52a096e0a8f67b3f) shows three
-genuine lagging checkouts -- /Users/ethan/Dev/mixpeek (2 behind, 778 firings/28
-lanes), /Users/ethan/Dev/amux-GTM (7 behind, 5 firings/2 lanes),
-/Users/ethan/Dev/ethan.dev-minimal (7 behind, 2 firings/1 lane) -- all three also
+genuine lagging checkouts -- /Users/owner/Dev/mixpeek (2 behind, 778 firings/28
+lanes), /Users/owner/Dev/amux-GTM (7 behind, 5 firings/2 lanes),
+/Users/owner/Dev/example.dev-minimal (7 behind, 2 firings/1 lane) -- all three also
 surfaced in GET /api/health/invariants's failures array. Registration guard
 (the_guard_reach_check_is_registered_in_evaluate_all) mutation-tested with a real
 deletion of the out.extend call via scripts/mutate.sh: reddened correctly, reverted

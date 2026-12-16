@@ -259,7 +259,7 @@
     .cards.manual-order .card-drag-handle::before { content: ''; position: absolute; inset: -12px -14px; }
   }
   .card-header-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); margin-left: var(--space-5); min-width: 0; }
-  /* The sched/doing counts get their OWN row under the status line (Ethan,
+  /* The sched/doing counts get their OWN row under the status line (owner,
      2026-08-09). On one line they were the last item in a row that already
      carries a status badge, a queued badge and a relative timestamp, so on a
      narrow card they ran off the edge and rendered as "8 doi" — clipped, with
@@ -315,7 +315,7 @@
 
   /* Archived sessions */
   #archived-section { padding: 0 var(--space-3) var(--space-3); }
-  /* Paused sits directly above Archived, below the worker cards (Ethan,
+  /* Paused sits directly above Archived, below the worker cards (owner,
      2026-09-14), so it takes Archived's side padding and spaces itself from the
      cards above rather than below. */
   #paused-section { padding: 0 var(--space-3); }
@@ -479,7 +479,7 @@
     background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-2xl);
     padding: var(--space-5); width: 100%; max-width: 380px;
     /* 92dvh, not the full 100dvh-40px, so overflow ENGAGES BEFORE the content
-       reaches the window edge (Ethan, 2026-08-27, screenshot of New worker).
+       reaches the window edge (owner, 2026-08-27, screenshot of New worker).
        The bug is the boundary case, not tall content: measured at 620px of
        content in 634px of room, the box "fits", `overflow-y:auto` never turns
        on, and the box is NOT scrollable — while `.edit-actions` is an 85px
@@ -745,7 +745,7 @@
   /* Mobile hit area: expanded to ~32px, NOT the 44px the css-mobile rule asks
      for, and that is a deliberate deviation rather than an oversight. 44px-tall
      pills would push the task label and preview below the fold on a 375px card,
-     which is the real estate Ethan asked to reclaim in the same breath. Vertical
+     which is the real estate the owner asked to reclaim in the same breath. Vertical
      expansion only — going wider would overlap the neighbouring chip and turn a
      small target into a wrong one. Every destination here is also reachable from
      the Board tab, so a missed tap costs a tap, not the route. */
@@ -923,7 +923,7 @@
   }
   .send-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
 
-  /* Card-composer attachments: no paperclip button on the worker list (Ethan
+  /* Card-composer attachments: no paperclip button on the worker list (The owner
      2026-08-19 — too bulky there); you attach by DRAGGING files onto the
      composer, and the chips bar reuses .peek-attach-bar / .peek-attach-chip.
      Paste still works too. The peek keeps its own paperclip. */
@@ -1112,7 +1112,7 @@
     /* Reserve the scrollbar's width. With pre-wrap text and overflow-y:auto,
        content near the fold made the scrollbar appear, narrowing the body,
        re-wrapping long lines, shrinking the content, hiding the scrollbar:
-       the peek "kept expanding and contracting" (Ethan, 2026-10-06). */
+       the peek "kept expanding and contracting" (owner, 2026-10-06). */
     scrollbar-gutter: stable;
     background: var(--bg-inset); border-radius: var(--radius-lg);
     padding: var(--space-2-5); font-family: var(--font-mono);
@@ -1155,7 +1155,7 @@
      author's line breaks and spacing stop making sense. Falls back to 220, the
      spawn width, when a frame carries no pane_cols. */
   #pk-live { max-width: calc(var(--peek-cols, 220) * 1ch); }
-  /* HISTORY IS FORMATTED FOR THE SCREEN (Ethan 2026-09-25: "shit should be
+  /* HISTORY IS FORMATTED FOR THE SCREEN (The owner 2026-09-25: "shit should be
      formatted for the screen based on the screen resolution", with tables cut
      at 599px on a 1876px desktop). The transcript is not tmux output any more:
      the server lays its tables out at the viewer's measured columns. Prose keeps
@@ -1201,7 +1201,7 @@
     /* Vertical swipes chain to the peek-body. touch-action names the pans the
        browser may perform for a touch that STARTS here, the parent's scroll
        included, so it must allow pan-y: it said `pan-x` alone, and a table
-       filling the peek left nowhere to start a vertical swipe (Ethan,
+       filling the peek left nowhere to start a vertical swipe (owner,
        2026-10-03: "hard to scroll down/up when a table in peek mode is full
        height of peek"; e2e/peek-table-touch-scroll.spec.ts). The old trap,
        iOS keeping a vertical swipe that lands on a box (the ──── rules around
@@ -1219,7 +1219,7 @@
   .overlay-body .peek-box .pemoji { display: inline-block; width: 2ch; text-align: center; overflow: hidden; }
   /* Collapsible tool-call blocks in peek */
   .ptc { margin: var(--space-0-5) 0; }
-  /* A block, never flex (Ethan, 2026-09-27, screenshot of "Bash" wrapped one
+  /* A block, never flex (owner, 2026-09-27, screenshot of "Bash" wrapped one
      letter per line): flex made every color span and linked path in the
      header its own column. The caret hangs in the left gutter and wrapped
      command text lines up under the tool name, as in the terminal. */
@@ -1390,7 +1390,7 @@
      #file-overlay rules near the top), so plain tokens take the TERMINAL text
      colour. They took --text, which light mode makes #1f2328: identifiers,
      numbers and operators were dark grey on #1c2128 while keywords and strings,
-     coloured by the theme, stood out (Ethan, 2026-11-08: "Fix how code is
+     coloured by the theme, stood out (owner, 2026-11-08: "Fix how code is
      rendered"). */
   .file-overlay-body.file-code code.hljs { display: block; background: transparent; padding: 0;
     color: color-mix(in srgb, var(--term-text) 92%, var(--term-dim));
@@ -1400,7 +1400,7 @@
      classes for JSON: hljs-attr, hljs-string, hljs-punctuation. So every brace,
      bracket, colon and comma fell back to the base colour while keys and values
      were coloured — which is why a JSON file read as washed-out structure with
-     bright text floating in it (Ethan's screenshot, 2026-08-06). Verified by
+     bright text floating in it (The owner's screenshot, 2026-08-06). Verified by
      running the shipped 11.9.0 build over real JSON and diffing the emitted
      classes against the theme's selectors.
      Dimmed deliberately rather than brightened: punctuation is scaffolding, so it
@@ -1505,14 +1505,14 @@
     .overlay { top: env(safe-area-inset-top, 0px); }
   }
   @media (max-width: 600px) {
-    /* Peek header title first (AMUX-2241, Ethan's iOS screenshot: the name
+    /* Peek header title first (AMUX-2241, the owner's iOS screenshot: the name
        ellipsized to "mixpeek-…" while WORKING + RATE-LIMITED-UNTIL badges and
        the model chip kept full width). The NAME is what identifies the peek —
        it gets a guaranteed floor and grows; badges/model wrap to a second
        line when the row is tight. Desktop keeps the one-line layout (this
        block is phone-only), and the badges remain fully visible — wrapped,
        never clipped. */
-    /* REVERSED 2026-08-09 on Ethan's call: keep it to ONE row on phones too.
+    /* REVERSED 2026-08-09 on the owner's call: keep it to ONE row on phones too.
        The trade above was deliberate and is now decided the other way — a
        guaranteed 55% floor on the name is what FORCED the model chip onto a
        second line, costing a whole row of a 2436px-tall phone viewport for one
@@ -1527,7 +1527,7 @@
        name gives up its 30%. Nothing wraps; the row stays one line. */
     #peek-title { flex: 1 1 auto; min-width: 30% !important; }
     #peek-session-status { flex: 0 1 auto !important; min-width: 0; overflow: hidden; }
-    /* The model chip yields before the status does. Ethan's 2026-09-11 22:42
+    /* The model chip yields before the status does. The owner's 2026-09-11 22:42
        screenshot: "mixpeek-orchestr" clipped and "RATE LIMITED" half hidden
        behind "claude-fable-5-1", because the row was centred and no chip
        would shrink. The h2 and the chip carry inline styles that outrank a
@@ -1562,7 +1562,7 @@
   mark.md-search-hit.current { background: var(--yellow); color: var(--shade); }
   /* Unified markdown content styling — used everywhere renderMarkdown() output appears */
   /* Rendered markdown is HTML: the raw view's pre-wrap must not reach it, or
-     every newline between blocks paints as a blank line (Ethan, 2026-10-20:
+     every newline between blocks paints as a blank line (owner, 2026-10-20:
      "make the preview mode cleaner", Obsidian beside ours). */
   .md-content { font-family: var(--font-ui); font-size: var(--fs-xl); line-height: 1.6; white-space: normal; }
   .md-content > *:first-child { margin-top: 0 !important; }
@@ -1693,7 +1693,7 @@
   .fe-tb-btn:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
   .fe-tb-btn.active { background: var(--accent); color: var(--on-solid); border-color: var(--accent); }
   /* The labeled action row (Home / New Folder / New File / New .mdai / Upload /
-     Refresh / Set dir) is collapsed into the ⋯ More menu on EVERY width (Ethan
+     Refresh / Set dir) is collapsed into the ⋯ More menu on EVERY width (The owner
      2026-08-19: "these take up too much space make it an ellipse dropdown"). The
      More menu already carries every one of these actions, so nothing is lost —
      the toolbar is just Back / breadcrumb / ⋯ now (Up went 2026-10-30; the
@@ -2566,7 +2566,7 @@
     border-radius: var(--radius-xl); min-width: 260px; z-index: 60;
     box-shadow: var(--shadow-md); overflow-x: hidden; overflow-y: auto;
     max-height: calc(var(--dialog-viewport-height, 100dvh) - 80px);
-    /* CAP THE WIDTH OR THE MENU GROWS OFF THE LEFT EDGE (Ethan, 2026-08-26,
+    /* CAP THE WIDTH OR THE MENU GROWS OFF THE LEFT EDGE (owner, 2026-08-26,
        "fix this on mobile"). Measured at 375px: the menu was 490px wide at
        left:-146, so 146px of it — every row LABEL — was off-screen, while the
        right-hand values stayed visible. That is why the screenshot reads as
@@ -2584,7 +2584,7 @@
   /* MOBILE: the menu must ESCAPE the sticky .header-row stacking context.
      .header-row is position:sticky; z-index:40, which traps an absolutely
      positioned child: on a phone the dropdown painted BEHIND #session-view and
-     the whole menu was invisible (Ethan, 2026-09-12: "when I press the settings
+     the whole menu was invisible (owner, 2026-09-12: "when I press the settings
      button on mobile I don't see anything"). Verified: raising the menu's
      z-index or the header's does nothing; only leaving the context (fixed)
      works. Desktop keeps the absolute anchor, which is fine there. Anchored
@@ -2835,7 +2835,7 @@
        flex:1 in the toolbar. With the caption gone the button still took its
        full share: measured 144px of a 378px toolbar at 390px wide, 38% of the
        row, holding a 17px funnel icon and a count. It read as an empty broken
-       box (Ethan, 2026-09-10) — and emptier still while the count shows the
+       box (owner, 2026-09-10) — and emptier still while the count shows the
        provenance-pending ellipsis.
        Sizing it to its contents and letting the nav shrink puts that width
        back into the row instead of into a blank. */
@@ -2844,10 +2844,10 @@
     .peek-msg-filter { flex:0 0 auto; }
     /* SPREAD, DO NOT PARK. The first version of this shrank the nav and gave
        the reclaimed width to a `margin-right:auto`, which put a dead gap in
-       the middle of the row and read as two disconnected clusters (Ethan,
+       the middle of the row and read as two disconnected clusters (owner,
        2026-09-10: "the toolbar on the top of the worker is wonky"). Even
        distribution uses the same width without inventing a void. */
-    /* ONE STRIP, NOT FOUR BOXES (Ethan, 2026-09-11 22:42, the row circled).
+    /* ONE STRIP, NOT FOUR BOXES (owner, 2026-09-11 22:42, the row circled).
        Three passes moved the same six controls around inside separate
        bordered boxes: a dead gap, then "spread", then still wonky. They are
        now one segmented control: the nav group, Find, ⋮ and Close share a
@@ -2900,7 +2900,7 @@
   /* Messages delivered mid-turn that the terminal never echoed (_peekUnechoedHtml). */
   .peek-unechoed { margin: var(--space-1-5) 0; white-space: normal; font-family: inherit; }
   /* The time goes under the message: beside it, it took a fixed width and
-     squeezed the message into a narrow column on a phone (Ethan, 2026-10-25). */
+     squeezed the message into a narrow column on a phone (owner, 2026-10-25). */
   .peek-unechoed-row { display: flex; flex-direction: column; margin: var(--space-0-5) 0; }
   .peek-unechoed-row .peek-prompt { min-width: 0; white-space: pre-wrap; word-break: break-word; }
   .peek-unechoed-time { align-self: flex-end; font-size: var(--fs-xs); color: var(--dim); }
@@ -2967,7 +2967,7 @@
   #peek-overlay[data-head="3"] .peek-dir-bar { display:none !important; }
   #peek-overlay[data-head="3"] .peek-focus-bar { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-1) var(--space-3); border-bottom:1px solid var(--border); flex-shrink:0; }
   .peek-focus-bar h3 { margin: 0; font-size: var(--fs-lg); font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* WORKER VIEW, COMPACT ON DESKTOP (Ethan, 2026-10-23: "i like the
+  /* WORKER VIEW, COMPACT ON DESKTOP (owner, 2026-10-23: "i like the
      ux/functionality and everything displayed but its too large a % of the
      overall screen on worker views"). Measured at 1440x900: the bands above
      and below the terminal took 368 of 900px. With a mouse, everything stays
@@ -2985,7 +2985,7 @@
       justify-content: flex-start !important; width: auto !important; }
     /* When the row is short the model chip yields first, then the status,
        and the name last. With the ask and the toolbar beside it, the badges
-       kept their width and the name went to "m." (Ethan, 2026-11-29
+       kept their width and the name went to "m." (owner, 2026-11-29
        screenshot). The name does not shrink until the row is narrower than
        the name itself (max-width:100%): proportional shrink weights still took
        under a pixel from it, which is enough for the ellipsis to eat its last
@@ -2994,7 +2994,7 @@
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-title { flex: 0 0 auto !important; max-width: 100%; }
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-session-status { flex: 0 10 auto !important; min-width: 0; overflow: hidden; }
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-model-badge { flex: 0 100 auto !important; min-width: 0; }
-    /* The task wraps: its full name stays readable (Ethan, 2026-10-16). */
+    /* The task wraps: its full name stays readable (owner, 2026-10-16). */
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-task-row,
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-needs-input-row { justify-content: flex-start !important; }
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-needs-input-row { white-space: nowrap; overflow: hidden; }
@@ -3023,7 +3023,7 @@
     /* The band needs room for both the toolbar (about 440px of 44px controls)
        and a readable title. A Mac app pane is its own page about 640px wide,
        past the 601px above, and there the toolbar left the task one letter
-       wide, a column down the whole pane (Ethan, 2026-10-24 screenshot). So
+       wide, a column down the whole pane (owner, 2026-10-24 screenshot). So
        the side-by-side band follows the WORKER VIEW's width, not the window's:
        narrower than 980px, the toolbar goes under the title, still one line. */
     #peek-overlay { container: peekview / inline-size; }
@@ -3034,7 +3034,7 @@
   }
   /* Wide enough: the ask takes the middle of the header band, between the
      worker's name and its toolbar, at the toolbar's own height, so a worker
-     that needs you costs no extra rows (Ethan, 2026-10-23, screenshot of
+     that needs you costs no extra rows (owner, 2026-10-23, screenshot of
      social-activities: "the real estate % per section is not reflective of
      where the focus should be"). */
   @media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
@@ -3065,7 +3065,7 @@
      zone; the installed PWA has no Safari chrome and stays flush. */
   body.safari-tab .peek-cmd-bar { padding-bottom: max(var(--space-8), env(safe-area-inset-bottom)); }
   /* ONE COMPOSER LINE ON THE PHONE: input, ⋮ and Send side by side.
-     Ethan, 2026-09-11 22:42, screenshot with the composer circled: the input
+     The owner, 2026-09-11 22:42, screenshot with the composer circled: the input
      on its own row with the two buttons on a second row is the layout he
      called out. This rule shipped in acbad74e and was deleted nine minutes
      later by 241b92ac ("preserve mobile writing space"), so the phone went
@@ -3267,7 +3267,7 @@
      position:sticky at right:0 of this scrollport, and a right padding is inside
      the scrollable area, so tabs render in that gap and bleed past the pinned
      button. The button carries its own padding, so nothing is lost. */
-  /* RESERVE THE BUTTON'S LANE (Ethan, 2026-09-11: "fix the toolbar at top").
+  /* RESERVE THE BUTTON'S LANE (owner, 2026-09-11: "fix the toolbar at top").
      `.tab-customize-btn` sits at the strip's right end while the strip itself
      scrolls underneath it, so the last tab ends up BEHIND the button: measured
      at 390px, strip scrollWidth 444 vs client 378, the button occupying
@@ -3277,7 +3277,7 @@
      Padding on the scroll box gives the content somewhere to go — the last tab
      can now scroll clear of the button instead of stopping under it. */
   /* right padding 0 so the sticky ⊞ pins to the TRUE right edge, flush like
-     the worker-list tab button (Ethan, 2026-09-12: "make this all the way on
+     the worker-list tab button (owner, 2026-09-12: "make this all the way on
      the right just like the worker list page"). It used to be 68px, which
      parked the button that far in from the edge on desktop. The button carries
      its own background + border-left + shadow, so a tab scrolling under it at
@@ -3497,7 +3497,7 @@
   .peek-terminal-panel { min-width:0; display: flex; flex-direction: column; flex: 1; min-height: 0; }
   /* Mobile: reclaim peek chrome for the terminal logs. The task label is already
      on the session card and the header carries the name/status, so the task row
-     is dropped; the directory row is KEPT (Ethan, 2026-07-18 — wanted it visible
+     is dropped; the directory row is KEPT (owner, 2026-07-18 — wanted it visible
      on the phone) but compacted so it costs minimal height. Focus mode and the
      keyboard-open (vv-compact) state still hide it — those are deliberate
      space-saving modes. */
@@ -3511,13 +3511,13 @@
     /* The overlay starts at top:0 and pushes its CONTENT down by the status-bar
        inset, instead of starting AT the inset. Starting at the inset left the
        carve (0 -> inset) transparent, so the worker list behind bled through at
-       the very top on an iPhone PWA (Ethan, 2026-10-17 screenshot: another
+       the very top on an iPhone PWA (owner, 2026-10-17 screenshot: another
        worker's card above the peek header). Content position is unchanged:
        before, top:inset + padding 6px = inset+6; now top:0 + padding-top
        inset+6 = inset+6. The opaque var(--bg) now covers the carve. */
     #peek-overlay { padding: var(--space-1-5); top: 0; padding-top: calc(var(--space-1-5) + env(safe-area-inset-top, 0px)); }
     #peek-overlay .overlay-header { padding-bottom: 0 !important; gap: var(--space-0-5) !important; margin-bottom: var(--space-0-5); }
-    /* The task row is SHOWN on a phone now, compact and wrapping (Ethan,
+    /* The task row is SHOWN on a phone now, compact and wrapping (owner,
        2026-10-16: "make sure i can see the full task name of a worker on the
        card and details page"); it was dropped here for height since 08-09.
        Focus mode and the keyboard-open state still hide it, like the dir row. */
@@ -3546,7 +3546,7 @@
   /* The divider ratio is an inline flex on the panel and only means something
      beside the side panel. Out of split it would size the HEIGHT: closing a
      split worker left flex 0.57 and the next worker's terminal and composer
-     stopped 57% down the window (Ethan, 2026-10-14). */
+     stopped 57% down the window (owner, 2026-10-14). */
   .peek-split-wrap:not(.split-active) > .peek-terminal-panel { flex: 1 1 0% !important; }
   .peek-split-wrap.split-active > .peek-split-files { display: flex; flex: 1; min-width: 0; flex-direction: column;
     border-left: 1px solid var(--border); background: var(--bg); }
@@ -3732,7 +3732,7 @@
   /* Kanban view of session issues: let the inner .board-columns scroll horizontally */
   .peek-tasks-list.peek-issues-kanban { overflow-y: auto; }
   .peek-tasks-list.peek-issues-kanban .board-columns { flex: 1; min-height: 0; }
-  /* THE ACTIVITY BANNER MUST SCROLL WITH THE BOARD (Ethan, 2026-09-16:
+  /* THE ACTIVITY BANNER MUST SCROLL WITH THE BOARD (owner, 2026-09-16:
      "I should be able to scroll this down. It should not be fixed.").
      `_renderBoardActivity` inserts the strip as a SIBLING BEFORE its host, and
      on this panel the host is `#peek-issues-list`, which is the element that
@@ -3775,7 +3775,7 @@
     margin-top: var(--space-2); padding: 0 var(--space-0-5);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  /* .tn-label removed with the "Task:" prefix (Ethan, 2026-08-10): the line
+  /* .tn-label removed with the "Task:" prefix (owner, 2026-08-10): the line
      under the worker name is obviously the task, and the label cost a third of
      a narrow phone row to say so. */
   .card-preview.task-stale, .card-task-name.task-stale { opacity: 0.6; }
@@ -3909,7 +3909,7 @@
   /* Rendered only on an EXPANDED card, so it shows the whole description:
      wrapped, line breaks kept, long words broken instead of overflowing the
      card. It used to be one ellipsized line, so an expanded card never showed
-     more of the description than the collapsed one (Ethan, 2026-10-10). */
+     more of the description than the collapsed one (owner, 2026-10-10). */
   .card-desc {
     color: var(--text); font-size: var(--fs-md); margin-top: var(--space-1); margin-left: var(--space-5);
     white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4;
@@ -4378,7 +4378,7 @@
      missing one hides the border or leaves a stray button in focus mode. */
   #peek-tab-customize {
     position: sticky; right: 0; z-index: 2;
-    /* FLUSH RIGHT in both regimes (Ethan, 2026-09-12). When the strip does not
+    /* FLUSH RIGHT in both regimes (owner, 2026-09-12). When the strip does not
        overflow (wide desktop), sticky right:0 is inert and the button would sit
        right after the last tab; margin-left:auto eats the free space and pushes
        it to the edge, exactly like the worker-list `.tab-customize-wrap`. When
@@ -4390,7 +4390,7 @@
     box-shadow: -10px 0 10px -8px color-mix(in srgb, var(--shade) 45%, transparent);
     min-width: 44px; min-height: 44px; font-size: var(--fs-3xl); line-height: 1; white-space: nowrap; padding: var(--space-1) var(--space-1-5);
   }
-  /* AF-45. Ethan, three reports: "I click it and nothing happens. It doesn't show."
+  /* AF-45. The owner, three reports: "I click it and nothing happens. It doesn't show."
      Measured on his viewport (screenshot 1125x2436 @3x = 375x812) under WebKit: the
      button's box is 16.5 x 35. The MENU was never the bug — it opens correctly,
      position:fixed, z-index 4000, 15 rows, unclipped, on screen. The TARGET is.
@@ -4451,7 +4451,7 @@
      forces overflow-y to auto, clipping anything dropping below it), and the
      peek one is `position:fixed` at coordinates computed from the button's rect
      (wrong the moment any ancestor has a transform) — rendered to nothing on a
-     phone (Ethan, 2026-08-13: "I can't see anything"). A full-width bottom sheet
+     phone (owner, 2026-08-13: "I can't see anything"). A full-width bottom sheet
      can't be clipped by an overflow ancestor or knocked off-screen; `!important`
      overrides the inline top/left that togglePeekTabCustomizer sets. */
   @media (max-width: 600px) {
@@ -4477,7 +4477,7 @@
   }
   @keyframes simple-spin { to { transform: rotate(360deg); } }
 
-  /* Messages: sticky calendar/day headers for reviewing history by time (Ethan
+  /* Messages: sticky calendar/day headers for reviewing history by time (The owner
      2026-08-13). One header per calendar day sticks to the top of the scroll
      area as you scroll, and the date picker flashes the day it jumps to. */
   .msgs-date-header {
@@ -4784,7 +4784,7 @@
 
   /* Board */
   mark.search-hl { background: color-mix(in srgb, var(--yellow) 45%, transparent); color: inherit; border-radius: var(--radius-sm); padding: 0 1px; }
-  /* ── Message accordion (Ethan: "each message should have an accordion i can
+  /* ── Message accordion (owner: "each message should have an accordion i can
      click to contract it ... all messages should be expanded by default").
      Default is expanded because collapse state lives in an in-memory
      COLLAPSE set — anything unknown renders open. ── */
@@ -4932,7 +4932,7 @@
      Never grows here, in either axis. */
   #peek-issues-panel .board-search-wrap { flex: 0 0 auto !important; }
 
-  /* Board controls at phone width — ONE ROW (Ethan, 2026-08-13: "make all this
+  /* Board controls at phone width — ONE ROW (owner, 2026-08-13: "make all this
      one row on mobile"). The prior fix gave the count AND the "+ New issue"
      button each their own line, so the controls spanned three rows. They fit a
      single row now because the two "+" buttons collapse to their glyph (.pbt-ico,
@@ -4970,7 +4970,7 @@
     }
     #peek-issues-panel .peek-tasks-add > .board-search-wrap .search-input { min-height: 40px; }
   }
-  /* The merged single-row toolbar (Ethan: "put all of these ... on the same
+  /* The merged single-row toolbar (owner: "put all of these ... on the same
      row"). Wrap is what makes the mobile rules above possible without a second
      markup path: same DOM, different layout. */
   .peek-board-toolbar { flex-wrap: wrap; align-items: center; padding: var(--space-2) var(--space-2-5) var(--space-1-5); }
@@ -5478,14 +5478,14 @@
   .grp-scope-title { color:var(--text); font-weight:600; font-size:var(--fs-md);
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   /* The at-a-glance line lives in the header so it reads in BOTH states — the
-     collapsed bar was dead space (Ethan's screenshot). min-width:0 + ellipsis
+     collapsed bar was dead space (The owner's screenshot). min-width:0 + ellipsis
      keeps it from pushing the Expand handle off a 375px screen. */
   .grp-scope-sum { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
     white-space:nowrap; font-size:var(--fs-xs); color:var(--dim); margin:0 var(--space-2-5); }
   .grp-scope-sub { color:var(--dim); font-weight:400; }
   /* NOT float. A float is not contained by a parent whose only other child is
      display:none, so collapsing dropped the button out of the panel and left an
-     empty bordered box (Ethan's screenshot). Flex keeps the handle in the box at
+     empty bordered box (The owner's screenshot). Flex keeps the handle in the box at
      both states. */
   .grp-scope-acc { flex:0 0 auto; background:none; border:1px solid var(--border);
     border-radius:var(--radius-md); color:var(--dim); font-size:var(--fs-3xs); line-height:1;
@@ -5638,7 +5638,7 @@
     line-height: 1.3; letter-spacing: 0.01em;
   }
   @media (max-width: 600px) {
-    /* MOBILE BOARD DENSITY (AMUX-2506, from Ethan's 375px screenshot).
+    /* MOBILE BOARD DENSITY (AMUX-2506, from the owner's 375px screenshot).
        The board stacked EIGHT bands of chrome above the first card — header, tabs,
        search, +Filter, owner toggle + view icons, chips, group, stats — and then
        column headers collided with their own Gate buttons. On a phone the content
@@ -5667,7 +5667,7 @@
     .col-gate-btn::before { content: '\2611\FE0E'; font-size: var(--fs-xl); }
     .board-col-purpose { font-size: var(--fs-4xs); padding: 0 var(--space-0-5) var(--space-1); line-height: 1.25; }
 
-    /* WORKERS TAB DENSITY (Ethan's 12:14 screenshot). The group summary card spent
+    /* WORKERS TAB DENSITY (The owner's 12:14 screenshot). The group summary card spent
        ~600px before the first worker: a THREE-LINE list of member names, three config
        tiles clipped at the right edge, a hint line, and three action buttons on two
        rows. The member list is the worst offender because it is pure duplication —
@@ -7721,7 +7721,7 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 .bd-fanout-status.idle { background:color-mix(in srgb, color-mix(in srgb, var(--card) 52%, var(--term-text)) 15%, transparent); color:var(--dim); }
 .bd-fanout-status.done { background:color-mix(in srgb, color-mix(in srgb, var(--accent) 89%, var(--shade)) 15%, transparent); color:color-mix(in srgb, var(--accent) 89%, var(--shade)); }
 /* Start a paused/archived/expired fan-out worker, inline beside its name
-   (AMUX-4682, Ethan 2026-09-18: "I should be able to start workers that
+   (AMUX-4682, the owner 2026-09-18: "I should be able to start workers that
    have been paused, archived or expired... from the accordions"). */
 .bd-fanout-start-btn { font-size:var(--fs-2xs); padding:var(--space-0-5) var(--space-2); border-radius:var(--radius-lg); border:1px solid var(--border); background:var(--card); color:var(--accent); cursor:pointer; line-height:1.6; }
 .bd-fanout-start-btn:hover { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
@@ -7808,7 +7808,7 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 #board-view .board-page-heading h1{font-size:var(--fs-5xl);line-height:1;margin:0;display:flex;align-items:center;gap:var(--space-2)}
 #board-view .board-page-heading p{margin:0;font-size:var(--fs-base);line-height:1.2;white-space:nowrap;color:var(--dim)}
 #board-view .board-page-heading .btn.compact{min-height:28px;padding:var(--space-0-5) var(--space-2);font-size:var(--fs-base);border-radius:var(--radius-lg)}
-/* No second title on a phone (Ethan, 2026-12-06: "eliminate redundant headers").
+/* No second title on a phone (owner, 2026-12-06: "eliminate redundant headers").
    The tab row already says Board, so the heading's text goes and its + rides at
    the right end of the control row, the one + a phone sees without scrolling
    (the row's own "+ New issue" sits past the right edge). Saves a 58px row.
@@ -8149,7 +8149,7 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 .header-row > .header-actions { margin-left:auto; }
 .header-row > #interaction-feedback { margin-left:0; }
 .header-row #brand-header { font-size:var(--fs-4xl); }
-/* AMUX-4475: toolbar icon buttons get a consistent bordered box (Ethan,
+/* AMUX-4475: toolbar icon buttons get a consistent bordered box (owner,
    2026-09-12: "borders around buttons too" + "make the components all
    consistent"). Every header control now reads as the same boxed button. */
 .header-row #notif-btn { width:44px; height:44px; min-width:44px; display:flex; align-items:center; justify-content:center; color:var(--dim); opacity:1 !important; border:1px solid var(--border); background:var(--card); border-radius:var(--radius-lg); }
@@ -8245,7 +8245,7 @@ details.status-evidence > summary { cursor:pointer; font-weight:600; margin:var(
 .btn:disabled { opacity:.55; cursor:not-allowed; }
 .btn[aria-busy="true"] { cursor:progress; }
 /* A switch looks like one: a track and knob, with On/Off beside it, on every
-   .btn role="switch" (Ethan, 2026-10-21: "make the board toggle a toggle so
+   .btn role="switch" (owner, 2026-10-21: "make the board toggle a toggle so
    its easier to understand"; it read as a button labelled On or Off).
    aria-checked drives it, so the look cannot disagree with the state. */
 .btn[role="switch"] { position:relative; display:inline-flex; align-items:center; gap:var(--space-2); padding-left:var(--space-1-5);
@@ -8640,7 +8640,7 @@ select.input { height:var(--control-height); }
 .cards.workers-stale .status-badge { filter: grayscale(1); opacity: 0.55; }
 
 /* "All shown (N)": acts on every worker the list is currently showing. */
-/* Just after the last group pill, scrolling with the row (Ethan, 2026-09-24:
+/* Just after the last group pill, scrolling with the row (owner, 2026-09-24:
    "it should just be after the right most one"), not pinned to the edge. */
 .tag-filter.bulk-visible-btn { font: inherit; font-size: var(--fs-xs); cursor: pointer; min-height: 32px; border-style: dashed; }
 .tag-filter.bulk-visible-btn:disabled { opacity: 0.5; cursor: default; }
@@ -8831,7 +8831,7 @@ body:not(.light) .vault-chip-worker { color: color-mix(in srgb, var(--green) 61%
 @media (prefers-reduced-motion: reduce) { .sync-item .sync-box { animation: none !important; } }
 
 /* Compact worker-group bars (paused, expired, archived):
-   Ethan, 2026-09-24, "make these narrower". Desktop drops to ~34px; phones
+   The owner, 2026-09-24, "make these narrower". Desktop drops to ~34px; phones
    keep the 44px touch target the mobile rules require. */
 .worker-group-footer { min-height: 34px; padding: var(--space-0-5) var(--space-1-5) var(--space-0-5) var(--space-3); margin-top: var(--space-1-5); }
 .worker-group-menu summary { width: 30px; min-height: 26px; font-size: var(--fs-2xl); border-radius: var(--radius-md); }
@@ -9114,7 +9114,7 @@ body.light .bd-answer-head { color: var(--orange); }
 .list-acc > summary::before { content: '\25B8'; font-size: var(--fs-xs); }
 .list-acc[open] > summary::before { content: '\25BE'; }
 
-/* Location history overview (Ethan's mockup, 2026-10-03): light cards, mode
+/* Location history overview (The owner's mockup, 2026-10-03): light cards, mode
    switches, a segmented period control, distance per mode, Top Places. */
 .map-loc-overview { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) var(--space-2-5) var(--space-1); display: flex; flex-direction: column; gap: var(--space-2); }
 /* Cards keep their height and the panel scrolls. As shrinking flex items on a
@@ -9214,7 +9214,7 @@ body.light .bd-answer-head { color: var(--orange); }
   #scratchpad-view .fe-cell-size { display:none; }
 }
 
-/* Peek side panel (Ethan, 2026-10-08): on desktop the split shows files,
+/* Peek side panel (owner, 2026-10-08): on desktop the split shows files,
    messages or chat beside the terminal. */
 .psp-switch { display:flex; gap:var(--space-1); align-items:center; padding:var(--space-1-5) var(--space-2); border-bottom:1px solid var(--border); flex-shrink:0; }
 .psp-opt { background:none; border:1px solid var(--border); color:var(--dim); border-radius:var(--radius-md); padding:var(--space-0-5) var(--space-2-5); font-size:var(--fs-sm); cursor:pointer; }
@@ -9241,7 +9241,7 @@ body.light .bd-answer-head { color: var(--orange); }
 .psp-menu button { background:none; border:0; color:var(--text); text-align:left; padding:var(--space-2) var(--space-2-5); border-radius:var(--radius-md); font-size:var(--fs-lg); cursor:pointer; }
 .psp-menu button:hover, .psp-menu button:focus { background:var(--card); outline:none; }
 
-/* Chat copy buttons (Ethan, 2026-10-08) and room below a code block for its
+/* Chat copy buttons (owner, 2026-10-08) and room below a code block for its
    scrollbar, which sat on the next paragraph's first line. */
 .chat-code { position:relative; margin:var(--space-1-5) 0 var(--space-3); }
 .chat-code pre { margin:0; padding-bottom:var(--space-3); }
@@ -9262,12 +9262,12 @@ body.light .bd-answer-head { color: var(--orange); }
 .badge.goal.stalled { color:var(--red); border-color:var(--red); }
 .badge.goal.cleared, .badge.goal.none { color:var(--dim); border-color:var(--border); }
 
-/* Scratchpad files and expiry (Ethan, 2026-10-09). */
+/* Scratchpad files and expiry (owner, 2026-10-09). */
 .sp-retain-wrap { display:flex; align-items:center; gap:var(--space-1); font-size:var(--fs-sm); color:var(--dim); }
 .sp-retain { padding:var(--space-0-5) var(--space-1-5); font-size:var(--fs-sm); height:auto; }
 #scratchpad-view.sp-drop { outline:2px dashed var(--accent); outline-offset:-6px; }
 @media (max-width: 600px) { .sp-retain { min-height:44px; } }
-/* The split-view control reads as one on desktop (Ethan, 2026-10-09: "I still
+/* The split-view control reads as one on desktop (owner, 2026-10-09: "I still
    dont see the Split View for chat, and others in place of just folder"); on a
    phone the same button opens the file explorer, so it keeps the folder. */
 #peek-split-toggle { display:inline-flex; align-items:center; gap:var(--space-1); width:auto; padding-left:var(--space-2-5); padding-right:var(--space-2-5); }
@@ -9276,7 +9276,7 @@ body.light .bd-answer-head { color: var(--orange); }
 #peek-split-toggle .psp-ico-folder { display:none; }
 /* The shared toolbar rule pins every button at flex 0 0 44px; width:auto above
    cannot undo a flex-basis, so the icon shrank to nothing and "Split" sat
-   cramped against its caret (Ethan, 2026-10-19 screenshot). */
+   cramped against its caret (owner, 2026-10-19 screenshot). */
 @media (min-width: 601px) { #peek-split-toggle { flex:0 0 auto; } }
 #peek-split-toggle > * { flex-shrink:0; }
 @media (max-width: 600px) {
@@ -9532,7 +9532,7 @@ button.cv-sec:hover { color:var(--text); }
 .cv-dot.on { background:var(--green); }
 .cv-av { width:22px; height:22px; flex:0 0 22px; border-radius:var(--radius-round); display:inline-flex;
   align-items:center; justify-content:center; font-size:var(--fs-xs); font-weight:700; color:var(--on-solid); }
-/* SLACK LAYOUT (Ethan, 2026-10-11): the view is exactly the screen below its
+/* SLACK LAYOUT (owner, 2026-10-11): the view is exactly the screen below its
    own top edge (set by _cvFit), so the sidebar, the posts and the log each
    scroll on their own and the composer stays at the bottom without scrolling
    the page. */
@@ -9602,7 +9602,7 @@ button.cv-sec:hover { color:var(--text); }
 .cv-deliv span.ok { color:var(--green); border-color:color-mix(in srgb, var(--green) 45%, transparent); }
 .cv-deliv span.bad { color:var(--red); border-color:color-mix(in srgb, color-mix(in srgb, var(--red) 93%, var(--card)) 45%, transparent); }
 .cv-typing { min-height:18px; padding:0 var(--space-4); font-size:var(--fs-sm); color:var(--dim); }
-/* No hint row under the box (Ethan, 2026-10-30: "get rid of this row at the
+/* No hint row under the box (owner, 2026-10-30: "get rid of this row at the
    bottom"); the placeholder already says what @ does. */
 .cv-compose { position:relative; display:flex; gap:var(--space-2); align-items:flex-end; padding:var(--space-1-5) var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom)); flex-shrink:0; }
 /* The worker input's box, menu and Send (index.html #cv-compose); only the row layout is Messages'. */
@@ -9648,7 +9648,7 @@ button.cv-sec:hover { color:var(--text); }
      drops its native chrome here and draws its own chevron. */
   #msgs-session-filter, #msgs-sender-filter { min-height:44px; -webkit-appearance:none; appearance:none; padding-right:var(--space-6) !important; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%238b949e'/%3E%3C/svg%3E") !important; background-repeat:no-repeat !important; background-position:right 10px center !important; }
   .cv-attach-bar { padding:0 var(--space-2-5); }
-  /* ONE ROW ABOVE THE LIST AND ONE BELOW (Ethan, 2026-10-21). The back button,
+  /* ONE ROW ABOVE THE LIST AND ONE BELOW (owner, 2026-10-21). The back button,
      the Messages/Trends/Ask switch, search, both filters, the date, the count,
      refresh and the kind chips were six rows over a list that got the bottom
      third of the screen. They are one row now that scrolls sideways; the inner
@@ -9855,7 +9855,7 @@ button.cv-sec:hover { color:var(--text); }
 .sx-group { border:1px solid var(--border); border-radius:var(--radius-dialog); background:var(--card); overflow:hidden;
   /* Never shrink below its content: in the worker tab the list is a fixed-height
      flex column, and a long Inactive group squeezed Daily Routines to less than
-     its own header, hiding the active schedules (Ethan, 2026-10-12). The list
+     its own header, hiding the active schedules (owner, 2026-10-12). The list
      scrolls instead. */
   flex-shrink:0; }
 .sx-group-head { display:flex; align-items:center; gap:var(--space-3); padding:var(--space-3) var(--space-3-5); border-bottom:1px solid var(--border); }
@@ -10344,7 +10344,7 @@ button.cv-sec:hover { color:var(--text); }
 .draw-status-retry[hidden] { display:none; }
 /* Live mode: the canvas fills the Draw tab's area with only the pen bar. The
    view stays where it is in the page, so the amux header and tab bar remain
-   (Ethan, 2026-10-13: "it should be full but it should still show the amux
+   (owner, 2026-10-13: "it should be full but it should still show the amux
    harness"). */
 #draw-view.draw-live { background:var(--bg); }
 #draw-view.draw-live .draw-lib, #draw-view.draw-live .draw-head, #draw-view.draw-live .draw-status,
@@ -10354,7 +10354,7 @@ button.cv-sec:hover { color:var(--text); }
    assumes it owns the top of the screen. Here it sits under amux's header,
    which already clears the status bar, so on an iPhone PWA the inset counted
    twice: the shape toolbar dropped by the status-bar height and its right end
-   slid under the lock/hand column (Ethan, 2026-10-16). Only live mode in real
+   slid under the lock/hand column (owner, 2026-10-16). Only live mode in real
    fullscreen puts the canvas at the screen edge again. */
 .draw-host .excalidraw { --sat:0px; }
 #draw-view.draw-live:fullscreen .draw-host .excalidraw { --sat:env(safe-area-inset-top); }
@@ -10563,7 +10563,7 @@ body.light #mdai-overlay.mdai-detail { background: var(--bg); }
   .mdai-run-h { display: none; }
   .mdai-run > span[data-l]::before { content: attr(data-l) ': '; color: var(--dim); }
   .mdai-prev-nav .btn, .mdai-row-end .btn, .mdai-rrow { min-height: 44px; }
-  /* Compact phone header (Ethan, 2026-10-14: the header and its button row took
+  /* Compact phone header (owner, 2026-10-14: the header and its button row took
      a quarter of the screen). One row: back, title, Run, more. The path and the
      status chips share one small line under the title. "Saved" is a state, so
      the button hides while there is nothing to save and returns as "Save". */
@@ -10653,7 +10653,7 @@ body.light #mdai-overlay.mdai-detail { background: var(--bg); }
   .mdai-fetch > summary { min-height: 44px; display: flex; align-items: center; gap: var(--space-1-5); }
 }
 
-/* Settings folds (Ethan, 2026-10-14): a section label that opens its body.
+/* Settings folds (owner, 2026-10-14): a section label that opens its body.
    Closed by default; the caret says it opens. */
 details.settings-fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: var(--space-1-5); min-height: 32px; }
 details.settings-fold > summary::-webkit-details-marker { display: none; }
@@ -10695,7 +10695,7 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
    circle only on explore rows, which have no checkbox. */
 .fsel-mode .fe-row .fe-cell-name::before { content: none; }
 
-/* Phone tops for Email, Connectors, Scheduler and Board (Ethan, 2026-10-14:
+/* Phone tops for Email, Connectors, Scheduler and Board (owner, 2026-10-14:
    "do the same for the other mobile pages", after the MDAI header): the page's
    content starts on the first screen. Explanations fold behind a control,
    chip rows scroll sideways on one line, text buttons become icons. */
@@ -10731,7 +10731,7 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 }
 
 /* Scheduler on a phone: one row of pills and one row of filters, then the list
-   (Ethan, 2026-12-06: "eliminate redundant headers ... progressive disclosure").
+   (owner, 2026-12-06: "eliminate redundant headers ... progressive disclosure").
    The tab names the view, so the title and its stats line go (the pills carry
    the counts) and the + rides at the right end of the pills row. Search and the
    three filters share one row that scrolls sideways. List top 373 -> 267px on
@@ -10766,13 +10766,13 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 @media (max-width: 600px) { .map-sw-past li .btn { min-height:44px; } }
 
 /* The worker's task name is shown in full: on the card and the details page it
-   wraps instead of being cut with an ellipsis (Ethan, 2026-10-16). */
+   wraps instead of being cut with an ellipsis (owner, 2026-10-16). */
 .card-preview.card-task-full { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
 .task-history-list li { overflow-wrap:anywhere; }
 
-/* Worker Board tab: one board switch (Ethan, 2026-10-17). */
+/* Worker Board tab: one board switch (owner, 2026-10-17). */
 /* Wraps: on a phone the two buttons took most of the row and squeezed the
-   description into a column a few words wide (Ethan, 2026-10-20 screenshot).
+   description into a column a few words wide (owner, 2026-10-20 screenshot).
    The text asks for 16rem; under that, the buttons drop below it, right-aligned. */
 .pbc-one { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2) var(--space-3); justify-content:space-between; }
 .pbc-one .pbc-text { display:flex; flex-direction:column; gap:var(--space-0-5); min-width:0; flex:1 1 16rem; }
@@ -11016,7 +11016,7 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 .file-overlay-body.md-content ul ul { list-style-type: disc; }
 
 /* Tables in a note: cells wrap between words, never inside one ("Acqui|re"
-   in Ethan's 2026-10-20 screenshot came from the body's break-word), and the
+   in the owner's 2026-10-20 screenshot came from the body's break-word), and the
    table scrolls sideways inside its frame instead of squeezing every column.
    _mdFitTables gives prose columns a reading width. */
 .md-content th, .md-content td { word-break: normal; overflow-wrap: normal; hyphens: none; vertical-align: top; }
@@ -11074,7 +11074,7 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 /* Composer resize grip (top-left corner of the peek's message box): drag it
    up or down to set the box's height. A hand-set height IS the height, in
    both directions: it used to be only a floor, so a box full of text could
-   not be dragged smaller than its text (Ethan, 2026-11-06). Longer text
+   not be dragged smaller than its text (owner, 2026-11-06). Longer text
    scrolls inside it; a double-click on the grip returns to sizing by content. */
 .send-input.user-sized,
 #peek-overlay #peek-cmd-input.user-sized {
@@ -11257,10 +11257,10 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
   .pages-row-when { display:none; }
 }
 
-/* Phone real estate per worker tab (Ethan, 2026-10-23: "analyze every tab
+/* Phone real estate per worker tab (owner, 2026-10-23: "analyze every tab
    contents for the most important part"). Each tab's content is what it is
    for; chrome that serves another tab goes. The filter, up/down and Find
-   work on every tab's own items (Ethan, 2026-10-24: "the header should work
+   work on every tab's own items (owner, 2026-10-24: "the header should work
    on every tab"), so they stay. The folder path is context for the terminal, Shell,
    Transcript, Commits and Worktree; the rest show their own content. A tab
    absent from both lists keeps everything, so a new tab is never stripped. */
@@ -11282,7 +11282,7 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
   #peek-overlay[data-peek-tab="logs"] .peek-dir-bar { display: none !important; }
 }
 
-/* ONE CONTROL ROW PER WORKER TAB (Ethan, 2026-10-23: "everything below the dir
+/* ONE CONTROL ROW PER WORKER TAB (owner, 2026-10-23: "everything below the dir
    path and above the contents should be a single row"). A notice or an
    explanation that used to take its own row is a .row-note at the end of the
    row: an info button whose text opens as a panel over the content. The panel
@@ -11418,7 +11418,7 @@ body.native-panes #peek-split-toggle .psp-btn-caret { display: none; }
 .office-panel-list { overflow: auto; flex: 1; padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-2); }
 /* A flex column shrinks its children to fit before it scrolls, so fifteen long
    speaker notes were squeezed to 44px each and their text ran over the next
-   slide (Ethan, 2026-10-28). Items keep their height; the list scrolls. */
+   slide (owner, 2026-10-28). Items keep their height; the list scrolls. */
 .office-panel-list > * { flex-shrink: 0; }
 .office-panel-group { font-size: var(--fs-sm); color: var(--dim); text-transform: uppercase; letter-spacing: .04em; margin-top: var(--space-2); }
 .office-item { text-align: left; display: block; width: 100%; border: 1px solid var(--border); border-left: 3px solid var(--yellow); border-radius: var(--radius-md); background: var(--bg); color: var(--text); padding: var(--space-2) var(--space-2-5); font: inherit; cursor: pointer; min-height: 44px; }
@@ -11524,7 +11524,7 @@ body.native-panes #peek-split-toggle .psp-btn-caret { display: none; }
   .cv-preview img { width:56px; height:56px; flex-basis:56px; }
 }
 
-/* Back (Ethan, 2026-10-28): one small button at the left of the header, shown
+/* Back (owner, 2026-10-28): one small button at the left of the header, shown
    only when there is a previous place; a long press lists the recent places. */
 .nav-back-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; padding: 0 var(--space-1);
   background: none; border: 1px solid transparent; border-radius: var(--radius-md); color: var(--text); font-size: var(--fs-3xl); line-height: 1;
@@ -12461,7 +12461,7 @@ details.ob-section > summary { cursor: pointer; }
 body.view-outbound #email-approvals-banner { display: none !important; }
 .appr-open-outbound { margin-left: auto; }
 /* A phone folds the long words, so the folded banner is one 44px line
-   ("✉️ 6 emails held · Outbound · ✕") instead of two (Ethan, 2026-12-06). */
+   ("✉️ 6 emails held · Outbound · ✕") instead of two (owner, 2026-12-06). */
 @media (max-width: 600px) { #email-approvals-banner .appr-long { display: none; } }
 .appr-dismiss {
   background: transparent; color: var(--on-solid); border: 0; border-radius: var(--radius-md);

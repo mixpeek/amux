@@ -1,4 +1,4 @@
-//! A schedule that fires on an event (Ethan, 2026-12-08: "Make sure we can
+//! A schedule that fires on an event (owner, 2026-12-08: "Make sure we can
 //! subscribe to linkedin activity in amux schedulers").
 //!
 //! One test function, in its own process, because AMUX_HOME is process-global.
@@ -55,7 +55,7 @@ async fn emit(app: &axum::Router, from_name: &str, key: &str) -> Value {
         Some(json!({
             "type": "linkedin.message_received",
             "source": "linkedin",
-            "data": {"account": "ethan", "from_name": from_name, "snippet": "hello", "key": key},
+            "data": {"account": "owner", "from_name": from_name, "snippet": "hello", "key": key},
         })),
     )
     .await;

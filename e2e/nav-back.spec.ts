@@ -8,7 +8,7 @@ declare const activeView: string;
 declare const _HK_IS_MAC: boolean;
 declare let _NAV_MAX: number;
 
-// Ethan, 2026-10-28: "create some kind of back functionality that doesnt take
+// The owner, 2026-10-28: "create some kind of back functionality that doesnt take
 // up a lot of real estate ... so i can go back to a previous page i had in
 // amux some kind of breadcrumbs". One ‹ button at the left of the header,
 // hidden until there is somewhere to go back to; a long press lists the

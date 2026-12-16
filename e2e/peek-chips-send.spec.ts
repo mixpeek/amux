@@ -1,5 +1,5 @@
 // A chip in the peek sends to the worker or presses its key; it never just
-// fills the composer (Ethan, 2026-11-02: "when i press these it should be send
+// fills the composer (owner, 2026-11-02: "when i press these it should be send
 // not put in the input"). Each press must run the chip it shows, even after
 // the saved chip list changed under a rendered bar (another device's sync, a
 // migration): the bar used to look the chip up by position at click time.

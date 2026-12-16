@@ -330,8 +330,8 @@ mod tests {
     fn a_reply_keeps_only_what_the_owner_wrote() {
         assert_eq!(base_subject("Re: RE: @amux x"), ("@amux x".to_string(), true));
         assert_eq!(base_subject("@amux x"), ("@amux x".to_string(), false));
-        assert_eq!(own_words("ship it\r\n\r\nOn Mon, Nov 9, 2026 at 1:00 PM Ethan <e@x.com> wrote:\r\n> amux: done"), "ship it");
-        assert_eq!(addr("Ethan Steininger <Ethan@Mixpeek.com>"), "ethan@mixpeek.com");
+        assert_eq!(own_words("ship it\r\n\r\nOn Mon, Nov 9, 2026 at 1:00 PM the owner <e@x.com> wrote:\r\n> amux: done"), "ship it");
+        assert_eq!(addr("Alex Owner <Owner@Mixpeek.com>"), "owner@mixpeek.com");
     }
 
     #[test]

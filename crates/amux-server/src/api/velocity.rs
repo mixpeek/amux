@@ -1,7 +1,7 @@
 //! /api/velocity — where each worker's time goes, what wastes it, and what a
 //! task is likely to cost, from the worker's own history.
 //!
-//! The reader is the worker first (Ethan, 2026-10-30: "more metrics for a
+//! The reader is the worker first (owner, 2026-10-30: "more metrics for a
 //! worker to be able to overcome its own bottlenecks ... figure out where
 //! there's waste and automatically improve"), the owner second. Everything is
 //! computed from `task_episodes` (one row per attempt at a card: worker,

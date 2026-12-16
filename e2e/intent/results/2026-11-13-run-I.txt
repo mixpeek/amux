@@ -44,8 +44,8 @@ Running 18 tests using 2 workers
       41 |   await expect(page.locator('.home-receipt')).not.toBeEmpty();
       42 | }
       43 |
-        at ask (/Users/ethan/Dev/amux/.worktrees/amux-intent-feature/e2e/intent/lib.ts:40:52)
-        at /Users/ethan/Dev/amux/.worktrees/amux-intent-feature/e2e/intent/uc1-reminder-and-nudge.spec.ts:12:3
+        at ask (/Users/owner/Dev/amux/.worktrees/amux-intent-feature/e2e/intent/lib.ts:40:52)
+        at /Users/owner/Dev/amux/.worktrees/amux-intent-feature/e2e/intent/uc1-reminder-and-nudge.spec.ts:12:3
 
     attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
     test-results/uc1-reminder-and-nudge-a-r-a0920--nudge-from-the-camp-thread-desktop/test-failed-1.png

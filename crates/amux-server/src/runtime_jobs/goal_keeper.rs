@@ -354,7 +354,7 @@ pub struct Resolved {
 /// a clear is a clear, and an ERROR clear is unknown and still continued.
 ///
 /// The footer is read only when the transcript says an uncleared goal is
-/// unmet (Ethan, 2026-10-10: a cleared `/goal` only removes the footer).
+/// unmet (owner, 2026-10-10: a cleared `/goal` only removes the footer).
 pub fn resolve(goal: Option<&Goal>, footer: impl FnOnce() -> Option<bool>, checker: &Value) -> Resolved {
     #[derive(PartialEq)]
     enum Ck {
@@ -435,7 +435,7 @@ pub fn resolved_for(name: &str) -> Resolved {
     }
 }
 
-/// THE BADGE AND THE KEEPER SHARE ONE PREDICATE (Ethan, 2026-10-10: "goal
+/// THE BADGE AND THE KEEPER SHARE ONE PREDICATE (owner, 2026-10-10: "goal
 /// indicator seems wrong"): both go through [`resolve`].
 pub(crate) fn goal_view(goal: Option<Goal>, footer: impl FnOnce() -> Option<bool>, checker: &Value) -> Value {
     let res = resolve(goal.as_ref(), footer, checker);
@@ -1106,7 +1106,7 @@ pub fn met_notice_key(condition: &str) -> String {
 
 /// Tell the owner a worker's goal is met, once per goal. "Describe what you
 /// want" starts a worker on a /goal and promises to say when it finishes
-/// (Ethan, 2026-10-18); the dashboard says so live, this reaches a closed one
+/// (owner, 2026-10-18); the dashboard says so live, this reaches a closed one
 /// by web push. Recorded in lane meta (`goal_met_notified`) so a restart does
 /// not repeat it. Log: verdict=goal_met_notified with the delivery count, so
 /// "no subscriptions" reads as 0 delivered, not as silence.

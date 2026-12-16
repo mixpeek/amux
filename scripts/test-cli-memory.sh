@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `amux memory` (Ethan, 2026-10-19). gainz was told "add to this workers
+# `amux memory` (owner, 2026-10-19). gainz was told "add to this workers
 # memory", found no verb for its amux memory, and saved the rule into Claude's
 # directory auto-memory, which the Memory tab never shows.
 #

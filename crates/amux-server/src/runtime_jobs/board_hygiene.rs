@@ -33,7 +33,7 @@ struct NeedsyouCard {
     /// Non-empty means a TYPED ask naming a specific human (the
     /// `needsyou_requires_typed_ask` gate, AF-318/AMUX-3929). AF-702: this
     /// sweep used to age-out a typed ask exactly like an untyped one, so a
-    /// card correctly waiting on Ethan for 46 days was penalised for HIS
+    /// card correctly waiting on the owner for 46 days was penalised for HIS
     /// response time and discarded with "no resolution" — a sentence that
     /// reads as the lane's failure when the lane did everything it could.
     /// A typed ask is a decision only a human can make; the sweep cannot
@@ -254,7 +254,7 @@ async fn needsyou_sweep(state: &AppState, now_secs: i64) -> (usize, usize) {
         if card.age_days >= NEEDSYOU_DISCARD_DAYS && typed_ask {
             // AF-702: a typed ask names a specific human and the age is HIS
             // response time, not the lane's. GE-408 was auto-discarded at 46
-            // days waiting on Ethan, worded as though the lane had failed to
+            // days waiting on the owner, worded as though the lane had failed to
             // resolve something it had no power to resolve. Falls through to
             // the warn branch below instead — same aging note every other
             // needsyou card gets, deduplicated by strip_prior_auto_aged_lines
@@ -819,7 +819,7 @@ mod tests {
         conn.execute(
             "INSERT INTO issues (id, title, status, created, updated, ask_actor, owner_type) \
              VALUES (?1, ?2, 'needsyou', ?3, ?4, ?5, 'agent')",
-            rusqlite::params!["NY-5", "typed", now - 20 * 86_400, now, "ethan"],
+            rusqlite::params!["NY-5", "typed", now - 20 * 86_400, now, "owner"],
         )
         .unwrap();
         conn.execute(
@@ -830,7 +830,7 @@ mod tests {
         .unwrap();
         let cards = find_needsyou_cards(&conn, now);
         let typed = cards.iter().find(|c| c.id == "NY-5").expect("NY-5 found");
-        assert_eq!(typed.ask_actor, "ethan");
+        assert_eq!(typed.ask_actor, "owner");
         let untyped = cards.iter().find(|c| c.id == "NY-6").expect("NY-6 found");
         assert_eq!(
             untyped.ask_actor, "",
@@ -926,7 +926,7 @@ mod tests {
         let (state, _dir) = hygiene_state();
         LAST_NEEDSYOU_RUN.store(0, std::sync::atomic::Ordering::Relaxed);
         let now = 2_000_000i64;
-        seed_needsyou(&state, "GE-408", 46, Some("ethan"), now);
+        seed_needsyou(&state, "GE-408", 46, Some("owner"), now);
 
         let (warned, discarded) = needsyou_sweep(&state, now).await;
         assert_eq!(
@@ -940,7 +940,7 @@ mod tests {
             "must stay open, not discarded"
         );
         let desc = card_desc(&state, "GE-408");
-        assert!(desc.contains("waiting on ethan"), "{desc}");
+        assert!(desc.contains("waiting on owner"), "{desc}");
         assert!(desc.contains("AF-702"), "{desc}");
         assert!(
             !desc.contains("no resolution"),
@@ -973,7 +973,7 @@ mod tests {
         let (state, _dir) = hygiene_state();
         LAST_NEEDSYOU_RUN.store(0, std::sync::atomic::Ordering::Relaxed);
         let now = 2_000_000i64;
-        seed_needsyou(&state, "NY-7", 20, Some("ethan"), now);
+        seed_needsyou(&state, "NY-7", 20, Some("owner"), now);
 
         let (warned, discarded) = needsyou_sweep(&state, now).await;
         assert_eq!(discarded, 0);

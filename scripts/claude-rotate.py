@@ -97,13 +97,13 @@ STATE = os.path.join(DIR, "state.json")
 LOCK = os.path.join(DIR, "switch.lock")
 LOG = os.environ.get("CLAUDE_ROTATE_LOG", os.path.join(HOME, ".amux", "logs", "claude-rotate.log"))
 CLAUDE_JSON = os.environ.get("CLAUDE_ROTATE_CLAUDE_JSON", os.path.join(HOME, ".claude.json"))
-# SWITCH BY 4% REMAINING (Ethan, 2026-10-17: "make sure the login change
+# SWITCH BY 4% REMAINING (owner, 2026-10-17: "make sure the login change
 # happens [when] we're at 4% remaining"). An account is spent once either
 # window has MIN_HEADROOM or less left under SWITCH_AT, so the current one is
 # left at 96% used at the latest and no target is picked at or above it.
 SWITCH_AT = float(os.environ.get("CLAUDE_SWITCH_AT", "100"))
 MIN_HEADROOM = float(os.environ.get("CLAUDE_MIN_HEADROOM", "4"))
-# SWITCH BEFORE THE LIMIT (Ethan, 2026-10-15: "workers shouldn't never be rate
+# SWITCH BEFORE THE LIMIT (owner, 2026-10-15: "workers shouldn't never be rate
 # limited, u needs to switch login before then"). Switching only once the
 # current account was exhausted (SWITCH_AT) let amux-app hit the weekly limit:
 # getmixpeek ran out at 22:45, three email sign-ins failed (about 4 min each)
@@ -118,7 +118,7 @@ PREEMPT_AT = float(os.environ.get("CLAUDE_PREEMPT_AT", "85"))
 # 13:00, joinmixpeek ran out at 12:17 and the fleet stopped.
 PREEMPT_MARGIN = float(os.environ.get("CLAUDE_PREEMPT_MARGIN", "20"))
 # Past HOT_AT the current account is minutes from the limit, so any usable
-# account with more headroom beats holding. 2026-10-17: ethan@trymixpeek.com
+# account with more headroom beats holding. 2026-10-17: owner@trymixpeek.com
 # reached 97% of its 5h window with "current_is_fine" because no other account
 # was cool() (every weekly window sat at 85% or more).
 HOT_AT = float(os.environ.get("CLAUDE_HOT_AT", "95"))
@@ -259,7 +259,7 @@ def contradicts_probe(acct, key, used, at_s=None):
     """A status-line reading far above a recent /usage probe of the same window.
     A worker's status line repeats its own last API response, so a process that
     hit the limit earlier, or one still on another login, keeps saying 100%.
-    2026-10-17: the probe read ethan@runmixpeek.com at 13% weekly while status
+    2026-10-17: the probe read owner@runmixpeek.com at 13% weekly while status
     lines said 100%; the status lines won, the account was ranked spent, and
     four browser switches away from it failed over 19 minutes. The probe reads
     the account's own /usage screen, so inside PROBE_TRUST_S it wins."""
@@ -532,7 +532,7 @@ def window(w, at, observed=None):
 def held(a, at):
     """An account held off until `hold_until` (`hold <email> <until>`). Two
     machines share some accounts, and each machine's rotator sees only its own
-    readings: 2026-11-04 this Mac moved onto ethan@mixpeekvectors.com, the
+    readings: 2026-11-04 this Mac moved onto owner@mixpeekvectors.com, the
     only account the mixpeek-dev VM could still use, so both drew one weekly
     window. A held account is no target, and holding the current one moves
     this machine off it on the next tick."""
@@ -627,7 +627,7 @@ def dead_mailboxes():
     hello@amux.io grant was ended by the amux.io Workspace session policy, the
     link search answered empty rather than failing, and the policy picked
     hello@amux.io (the only roomy account) on every tick for 4 minutes each
-    while ethan@trymixpeek.com climbed past 92%.
+    while owner@trymixpeek.com climbed past 92%.
     None means the read failed: unknown, and never evidence that a mailbox recovered."""
     try:
         d = amux_get("/api/gmail/accounts") or {}
@@ -713,7 +713,7 @@ def decide(current, rows, state, at=None, unreachable=(), pinned=None):
     skip = (backed_off(state) | dead) - {current}
     marked = [dict(r, usable=False) if r["email"] in skip else r for r in rows]
     # A backoff saves sign-in time; it must never leave the fleet with no
-    # account. 2026-10-17 22:28: ethan@trymixpeek.com at 98% held with
+    # account. 2026-10-17 22:28: owner@trymixpeek.com at 98% held with
     # "no_usable_account" while hello@amux.io (76 points free) sat in a backoff
     # earned during a browser outage. With nothing else usable, a backed-off
     # account is tried again; a dead mailbox still is not.
@@ -1002,10 +1002,10 @@ def heal_stale(current, limit=1):
 
 # ---------------------------------------------------------------- usage API
 
-# THE ACCOUNT'S OWN NUMBERS, BY API (Ethan, 2026-11-11: "make sure its programmatic
+# THE ACCOUNT'S OWN NUMBERS, BY API (owner, 2026-11-11: "make sure its programmatic
 # and optimized"). The /usage screen is read in a tmux session and stayed rate
 # limited for hours at a time (2026-11-07), and status lines repeat each worker's
-# own last response, so on 2026-11-11 ethan@mixpeek.com read 99% here while its
+# own last response, so on 2026-11-11 owner@mixpeek.com read 99% here while its
 # week was at 0%. GET /api/oauth/usage answers for any account whose saved login
 # holds an unexpired access token: no prompt, no quota, no tmux.
 USAGE_API = os.environ.get("CLAUDE_ROTATE_USAGE_API", "https://api.anthropic.com/api/oauth/usage")
@@ -1117,7 +1117,7 @@ def api_read_all(current, state, at_s=None):
 
 # ---------------------------------------------------------------- limit resets
 
-# FREE LIMIT RESETS (Ethan, 2026-11-11: "should we able to reset automatically",
+# FREE LIMIT RESETS (owner, 2026-11-11: "should we able to reset automatically",
 # then "make sure its programmatic and optimized"). claude.ai gives accounts
 # one-use grants ("One full limit reset (November 2026)", a Fable reset at a
 # model launch), each with an expiry. Only a claude.ai web session can read or
@@ -1173,7 +1173,7 @@ def has_profile(email):
 
 def reset_profile(email):
     """The amux browser profile signed in to `email` on claude.ai: accounts.json
-    `browser_profile`, else meta-claude-<domain name> (ethan@getmixpeek.com ->
+    `browser_profile`, else meta-claude-<domain name> (owner@getmixpeek.com ->
     meta-claude-getmixpeek). The page's own email is checked before any use."""
     a = load(ACCOUNTS, {"accounts": {}})["accounts"].get(email) or {}
     return a.get("browser_profile") or "meta-claude-" + email.partition("@")[2].split(".")[0]
@@ -1404,7 +1404,7 @@ ENABLED_FILE = os.path.join(DIR, "enabled")
 
 
 def enabled():
-    """Opt-in, default off (Ethan, 2026-10-18): the env var or the marker file."""
+    """Opt-in, default off (owner, 2026-10-18): the env var or the marker file."""
     env = os.environ.get("CLAUDE_ROTATE_ENABLED")
     if env is not None:
         return env == "1"
@@ -1936,7 +1936,7 @@ _LINK_UNREADABLE_LOGGED = set()
 def magic_link(email, since_epoch):
     unreadable = 0
     # in:anywhere: Gmail files some of these as spam, and a plain search skips spam.
-    # 2026-10-16: every link to ethan@mixpeekvectors.com sat in spam, so 98 of 101
+    # 2026-10-16: every link to owner@mixpeekvectors.com sat in spam, so 98 of 101
     # switches to it waited out the login page and failed.
     # to: as well, because spam piles up: on 2026-10-16 98 of the newest 100
     # links were to mixpeekvectors, so a fresh link to another account could
@@ -1975,7 +1975,7 @@ def magic_link(email, since_epoch):
 
 # ---------------------------------------------------------------- stored logins
 #
-# SWITCH WITHOUT A BROWSER (Ethan, 2026-10-17: "it needs to understand when to
+# SWITCH WITHOUT A BROWSER (owner, 2026-10-17: "it needs to understand when to
 # switch and only switch to accounts to optimize our usage across them all
 # totally using cli"). The browser sign-in failed four times in a row that
 # evening (~4.5 min each, its Chrome tab blank or gone) while the fleet sat on
@@ -2065,7 +2065,7 @@ def _kc_delete(service, account):
 # set. The CLI keeps such a login in the keychain under CRED_SVC plus "-" and
 # the first 8 hex digits of sha256(folder path). 2026-10-20: all seven of
 # ~/.amux/claude-accounts held logins valid to 11-11, and the rotator, reading
-# only STORE_SVC, sent ethan@usemixpeek.com (the one account with weekly
+# only STORE_SVC, sent owner@usemixpeek.com (the one account with weekly
 # capacity left) to the browser 47 times over 4.5 hours while the browser
 # could not be reached.
 ACCOUNTS_DIR = os.environ.get("CLAUDE_ROTATE_ACCOUNTS_DIR", os.path.join(HOME, ".amux", "claude-accounts"))
@@ -2222,7 +2222,7 @@ def trial_login(target, saved):
     left it (the CLI may have refreshed its token), or None when it cannot
     read /usage.
 
-    2026-11-03 23:38-23:49: the rotator retried a switch to ethan@getmixpeek.com
+    2026-11-03 23:38-23:49: the rotator retried a switch to owner@getmixpeek.com
     whose saved login was dead. Each try wrote it into the shared credential,
     probed for about 60 s and wrote the old one back, and mixpeek-meta-worker,
     reading the credential inside that window, was left on the dead login
@@ -2330,7 +2330,7 @@ def stored_switch(target, before, reason, started):
     return None
 
 
-# The browser sign-in drives Ethan's Chrome through the CDP relay, which needs
+# The browser sign-in drives the owner's Chrome through the CDP relay, which needs
 # one "Allow remote debugging?" click per Chrome launch. 2026-10-19 15:42 to
 # 2026-10-20 08:06 the relay had no Chrome connection; every switch still waited
 # out a 6-minute sign-in that ended "no tab appeared", and nobody was told.

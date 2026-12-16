@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # An mdai run must never enter the offline outbox (AF-371).
 #
-# WHAT ETHAN SAW, as two separate reports that turned out to be one bug:
+# WHAT OWNER SAW, as two separate reports that turned out to be one bug:
 #   "mdai files are stuck at running"
 #   a banner reading `Syncing 0/1 · POST /api/files/mdai/run` that never cleared
 #

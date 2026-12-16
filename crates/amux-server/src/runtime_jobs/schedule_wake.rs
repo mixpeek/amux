@@ -336,11 +336,11 @@ mod tests {
     #[test]
     fn the_sched_656_shape_is_a_goal_continuation_and_a_sweep_is_not() {
         assert!(is_goal_continuation(
-            "mxp-gs12: keep working the GS-12 /goal (Ethan 2026-10-09)",
+            "mxp-gs12: keep working the GS-12 /goal (The owner 2026-10-09)",
             "[schedule] Keep going on your /goal: every section 6 proof row passing"
         ));
         assert!(!is_goal_continuation("GS-12 BOTTLENECK SWEEP", "find the slowest row and fix it"));
-        assert!(!is_goal_continuation("daily digest", "summarise /goal progress for Ethan"));
+        assert!(!is_goal_continuation("daily digest", "summarise /goal progress for the owner"));
         // SCHED-2533's shape: a build brief about a /goal loop, "continues" far in.
         let brief = format!("For mixpeek-meta-worker (12-02 ask): Claude Code's own evaluator looped mongo-migrate. {} The /goal keeper sent only 4 continues.", "x ".repeat(120));
         assert!(!is_goal_continuation("goal loop backoff", &brief), "words deep in a brief do not make a goal wake");
@@ -394,7 +394,7 @@ mod tests {
         let b4 = brief(dir.path(), "SCHED-1", "w", &cmd2, "cron-rs", 800);
         assert!(b4.text.starts_with(&cmd2) && b4.text.contains("changed from version"), "{}", b4.text);
         // Run now and short commands are untouched.
-        assert_eq!(brief(dir.path(), "SCHED-1", "w", &cmd, "manual:ethan", 800).text, cmd);
+        assert_eq!(brief(dir.path(), "SCHED-1", "w", &cmd, "manual:owner", 800).text, cmd);
         assert_eq!(brief(dir.path(), "SCHED-1", "w", "short", "cron-rs", 800).text, "short");
     }
 }

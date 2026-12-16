@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report (and optionally prune) remote branches against trunk-based rules.
 
-Owner rule, Ethan 2026-10-27 11:46 ("is it bad to have all these branches?"):
+Owner rule, the owner 2026-10-27 11:46 ("is it bad to have all these branches?"):
 - a branch lives under a day and lands on main behind a default-off flag;
 - a branch is deleted once it is merged;
 - a branch older than --max-age-h with no merge is REPORTED to its owner, who

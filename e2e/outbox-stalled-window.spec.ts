@@ -2,7 +2,7 @@
 // app holds the outbox locks and never lets go. The Mac app's windows share one
 // data store and so one set of web locks, and WebKit suspends a hidden window's
 // script mid-delivery; the visible window's message then read "Awaiting server"
-// for hours (Ethan, 2026-10-23: "specific to mac app - i try in browser and it
+// for hours (owner, 2026-10-23: "specific to mac app - i try in browser and it
 // works"). Two tabs in one context share locks the same way. The steer route is
 // a fake: nothing reaches a real worker.
 import { test, expect, Page, allowUnusedRoute } from './fixtures';

@@ -1,5 +1,5 @@
 // A long file stays scrollable to its last line at a zoomed-in level on
-// WebKit (Ethan, 2026-10-19, the Mac app: "cant scroll to the bottom without
+// WebKit (owner, 2026-10-19, the Mac app: "cant scroll to the bottom without
 // zooming out"). The dashboard zooms WebKit through the root font size, so
 // the file viewer must still end inside the window.
 import { test, expect } from './fixtures';

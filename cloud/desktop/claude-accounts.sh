@@ -3,7 +3,7 @@
 # scripts/claude-rotate.py on that host can switch between them (AMUX_CLAUDE_ROTATE=1 in
 # bootstrap.sh installs the rotation). Run it from a machine with a desktop browser.
 #
-#   bash cloud/desktop/claude-accounts.sh ethan@1.2.3.4 work=me@work.com personal=me@home.com
+#   bash cloud/desktop/claude-accounts.sh owner@1.2.3.4 work=me@work.com personal=me@home.com
 #
 # For each folder=email it starts `claude auth login --email` on the host as the amux user, with
 # CLAUDE_CONFIG_DIR=~/.amux/claude-accounts/<folder>, signs in through a headed browser here

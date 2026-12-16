@@ -8,7 +8,7 @@ import { test, expect, Page } from './fixtures';
 
 const STATE = {
   workspaces: [{ name: 'Morning', summary: '2 windows', shows: ['Board', 'Calendar'], saved: 'Nov 25, 2026 at 9:00 AM', open: true },
-               { name: `Ethan's "desk" <b id=inj>x</b>`, summary: '1 window', shows: ['Board'], saved: 'Nov 24, 2026 at 8:00 AM', open: false }],
+               { name: `The owner's "desk" <b id=inj>x</b>`, summary: '1 window', shows: ['Board'], saved: 'Nov 24, 2026 at 8:00 AM', open: false }],
   launch: 'last', split: 'right',
   toggles: { computerUse: true, quickAsk: true, openAtLogin: true, menuBar: true, notifications: true, dockBadge: true, snapToGrid: true, zoomAllWindows: false },
   computerUseNow: 'on, driver running', openAtLoginNow: 'on', spacesCanMove: true,
@@ -74,10 +74,10 @@ test('inside the app, Settings… opens This Mac, draws the app state, and sends
   expect(sent).toEqual(expect.arrayContaining(['splitDirection::below', 'save:Evening:', 'permission:screen:']));
 
   // A name from another Mac can hold quotes and markup: it shows as text and its buttons send it exactly.
-  await expect(host).toContainText(`Ethan's "desk" <b id=inj>x</b>`);
+  await expect(host).toContainText(`The owner's "desk" <b id=inj>x</b>`);
   expect(await page.locator('#inj').count()).toBe(0);
-  await host.locator('.mac-set-stack', { hasText: 'Ethan' }).getByRole('button', { name: 'Open' }).click();
-  expect(await page.evaluate(() => (window as any).__sent.at(-1))).toEqual({ action: 'open', name: `Ethan's "desk" <b id=inj>x</b>`, value: undefined });
+  await host.locator('.mac-set-stack', { hasText: 'Owner' }).getByRole('button', { name: 'Open' }).click();
+  expect(await page.evaluate(() => (window as any).__sent.at(-1))).toEqual({ action: 'open', name: `The owner's "desk" <b id=inj>x</b>`, value: undefined });
 
   // A re-render from a fresh app answer keeps the tab and its rows.
   await page.evaluate(() => (window as any)._macSettingsSend('state'));

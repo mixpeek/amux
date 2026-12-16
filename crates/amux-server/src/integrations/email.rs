@@ -154,7 +154,7 @@ pub fn sig_html_to_text(sig_html: &str) -> String {
     if sig_html.is_empty() {
         return String::new();
     }
-    // `<br` PLUS ANY ATTRIBUTES (Ethan, 2026-08-24: "formatting wasn't
+    // `<br` PLUS ANY ATTRIBUTES (owner, 2026-08-24: "formatting wasn't
     // retained"). This was `<\s*br\s*/?>`, which matches `<br>` and `<br/>` and
     // NOT `<br style="...">` — and Gmail's signature editor puts an inline style
     // on every single break. Unmatched, they fell through to the generic
@@ -164,7 +164,7 @@ pub fn sig_html_to_text(sig_html: &str) -> String {
     // What the recipient saw, from the primis reply of that evening, read back
     // off the SENT message rather than reasoned about:
     //
-    //   Ethan Steininger
+    //   Alex Owner
     //   Founder & CEO @ Mixpeek LinkedInSchedule time with me
     //   915 Broadway, Suite 1200
     //
@@ -320,7 +320,7 @@ pub fn format_from(display: &str, addr: &str) -> String {
 }
 
 /// The display name in a From header value, when its address is `account`:
-/// `"Ethan Steininger" <ethan@mixpeek.com>` gives `Ethan Steininger`. None for
+/// `"Alex Owner" <owner@mixpeek.com>` gives `Alex Owner`. None for
 /// a bare address, another address, or an RFC 2047 encoded name.
 pub fn display_name_of(from: &str, account: &str) -> Option<String> {
     let (name, rest) = from.rsplit_once('<')?;
@@ -482,7 +482,7 @@ pub fn build_rfc822(spec: &MimeSpec) -> String {
 /// `(plain_full, html_full, signature_included)`.
 pub fn compose_bodies(body: &str, sig_html: &str) -> (String, String, bool) {
     // BOTH `<br>` AND `white-space:pre-wrap`, and the combination is the fix
-    // (Ethan, 2026-08-25, with a rendered screenshot).
+    // (owner, 2026-08-25, with a rendered screenshot).
     //
     // `pre-wrap` ALONE was not enough, and the proof is inside one delivered
     // message. The welcome email to siripuru.v@media.net went out with a correct
@@ -535,7 +535,7 @@ pub struct ReplyPlan {
 }
 
 /// The caller's own `cc` merged into a reply's computed one (gtm-engine,
-/// 2026-10-11: `{"cc":"ethan@mixpeek.com"}` on a reply was silently dropped,
+/// 2026-10-11: `{"cc":"owner@mixpeek.com"}` on a reply was silently dropped,
 /// because the plan always set cc from the thread alone). Order kept, no
 /// duplicates (case-insensitive), and nobody already in To is copied again.
 pub fn merge_reply_cc(computed: &str, extra: &str, to: &str) -> String {
@@ -641,8 +641,8 @@ pub fn derive_reply_plan(
         } else {
             raw_from.join(", ")
         };
-        // A thread whose only party IS the sending account (ethan@ wrote to
-        // ethan@) left nobody, so the opt-in the refusal recommends could
+        // A thread whose only party IS the sending account (owner@ wrote to
+        // owner@) left nobody, so the opt-in the refusal recommends could
         // never succeed (amux connector e2e, 2026-10-08). With the explicit
         // opt-in, the self-test replies to the account itself.
         if to_addr.is_empty() {
@@ -1406,8 +1406,8 @@ impl GmailClient {
     /// The name on mail this account sent from Gmail itself. Gmail leaves the
     /// primary address's send-as `displayName` empty and fills in the Google
     /// Account name only in its own UI, which this token cannot read. Measured
-    /// 2026-11-09 on ethan@mixpeek.com: an empty displayName, and "Ethan
-    /// Steininger <ethan@mixpeek.com>" on every message sent from Gmail.
+    /// 2026-11-09 on owner@mixpeek.com: an empty displayName, and "The owner
+    /// Owner <owner@mixpeek.com>" on every message sent from Gmail.
     /// "" when no recent sent message names the sender; only a completed
     /// lookup is cached, so a failed one is retried on the next send.
     async fn sender_name(&self, account: &str) -> String {
@@ -1515,7 +1515,7 @@ impl GmailClient {
     ) -> Result<Value, String> {
         // The send-as entry carries both the signature and the display name.
         // Without the name the From header is the bare address, and recipients
-        // see "ethan@mixpeek.com" with a blank avatar instead of the person.
+        // see "owner@mixpeek.com" with a blank avatar instead of the person.
         let send_as = if include_signature {
             self.send_as(account).await
         } else {
@@ -1701,7 +1701,7 @@ impl GmailClient {
     }
 
     /// Put each attachment on disk and say where (`path`), so a worker can open
-    /// an image or PDF directly (Ethan, 2026-09-25: "amux is having trouble
+    /// an image or PDF directly (owner, 2026-09-25: "amux is having trouble
     /// seeing attached images in an email"). The list alone named an
     /// attachmentId behind a second endpoint, and the server log showed no
     /// worker ever fetching one: an agent sees an image only as a file it can
@@ -2551,7 +2551,7 @@ pub fn collect_attachments(payload: &Value) -> Vec<Value> {
                 "size": node.pointer("/body/size").and_then(Value::as_i64).unwrap_or(0),
                 "attachment_id": node.pointer("/body/attachmentId").and_then(Value::as_str).unwrap_or(""),
                 "inline": inline,
-                // INLINE IS NOT "IGNORE" (Ethan, 2026-09-25: a customer's
+                // INLINE IS NOT "IGNORE" (owner, 2026-09-25: a customer's
                 // iPhone email carried 9 wheel photos, all inline, and a
                 // worker said it had no images). Phones send photos inline;
                 // what is noise is a small signature graphic. `kind` says which
@@ -2892,13 +2892,13 @@ mod tests {
         let tok = dir.path().join("gmail-tokens");
         std::fs::create_dir_all(&tok).unwrap();
         for a in [
-            "esteininger21@gmail.com",
-            "ethan@mixpeek.com",
+            "home@example.com",
+            "owner@mixpeek.com",
             "info@mixpeek.com",
         ] {
             std::fs::write(tok.join(format!("{a}.json")), "{}").unwrap();
         }
-        // touch -t [[CC]YY]MMDDhhmm: esteininger21 stale (Jul), ethan newest (Aug 16).
+        // touch -t [[CC]YY]MMDDhhmm: home stale (Jul), owner newest (Aug 16).
         let set = |name: &str, stamp: &str| {
             std::process::Command::new("touch")
                 .args([
@@ -2909,19 +2909,19 @@ mod tests {
                 .status()
                 .unwrap();
         };
-        set("esteininger21@gmail.com", "202607160000");
+        set("home@example.com", "202607160000");
         set("info@mixpeek.com", "202608150000");
-        set("ethan@mixpeek.com", "202608161200");
+        set("owner@mixpeek.com", "202608161200");
 
         let order = connected_accounts_by_freshness_in(dir.path());
         assert_eq!(
             order.first().map(String::as_str),
-            Some("ethan@mixpeek.com"),
+            Some("owner@mixpeek.com"),
             "newest first: {order:?}"
         );
         assert_eq!(
             order.last().map(String::as_str),
-            Some("esteininger21@gmail.com"),
+            Some("home@example.com"),
             "stale last: {order:?}"
         );
         // The incident, made explicit: first-alphabetical IS the dead account, and
@@ -2930,7 +2930,7 @@ mod tests {
         alpha.sort();
         assert_eq!(
             alpha.first().map(String::as_str),
-            Some("esteininger21@gmail.com")
+            Some("home@example.com")
         );
         assert_ne!(
             order.first(),
@@ -2975,7 +2975,7 @@ mod tests {
         assert_eq!(sig_html_to_text(sig), "Ethan\nFounder, Mixpeek\nethan&co");
         assert_eq!(sig_html_to_text(""), "");
 
-        // THE REAL SIGNATURE, not a convenient one (Ethan, 2026-08-24:
+        // THE REAL SIGNATURE, not a convenient one (owner, 2026-08-24:
         // "formatting wasn't retained"). Lifted from the sent MIME of the
         // primis reply — Gmail's editor puts an inline style on EVERY break,
         // and the old `<\s*br\s*/?>` matched none of them, so they fell through
@@ -2984,7 +2984,7 @@ mod tests {
         // The bare-`<br>` fixture above passed the whole time. It is convenient
         // precisely because it lacks the property that made the incident.
         let real = concat!(
-            r#"Ethan Steininger<br>Founder &amp; CEO @ "#,
+            r#"Alex Owner<br>Founder &amp; CEO @ "#,
             r#"<a href="https://mixpeek.com/" style="font-size:13px">Mixpeek</a> "#,
             r#"<br style="color:rgb(213,218,222);font-size:13px">"#,
             r#"<br style="color:rgb(213,218,222);font-size:13px">"#,
@@ -3008,7 +3008,7 @@ mod tests {
         // correct and which `lines()` counts. The code was right and the
         // expectation was wrong, so the expectation moved.
         assert_eq!(
-            txt, "Ethan Steininger\nFounder & CEO @ Mixpeek\n\nLinkedIn\nSchedule time with me",
+            txt, "Alex Owner\nFounder & CEO @ Mixpeek\n\nLinkedIn\nSchedule time with me",
             "the whole point is the shape, so assert the shape: {txt:?}"
         );
 
@@ -3032,7 +3032,7 @@ mod tests {
         assert_eq!(parse_addresses(""), Vec::<String>::new());
     }
 
-    /// Structure must survive a client that strips CSS (Ethan, 2026-08-25).
+    /// Structure must survive a client that strips CSS (owner, 2026-08-25).
     ///
     /// THE SPECIMEN: the welcome email to siripuru.v@media.net rendered as a
     /// wall of text — "adtech-platform-docs You work in adtech", breaks lost
@@ -3082,7 +3082,7 @@ mod tests {
         let (plain, html, inc) = compose_bodies("hi <b>\nline2", "<b>Sig</b>");
         assert_eq!(plain, "hi <b>\nline2\n\nSig");
         // pre-wrap AND `<br>`, with the newline REPLACED rather than kept
-        // (Ethan, 2026-08-25). This cell used to demand the opposite — "newline
+        // (owner, 2026-08-25). This cell used to demand the opposite — "newline
         // preserved, not <br>-ified" — and that was a reasonable reading of the
         // 2026-08-13 evidence, which was about `white-space:normal` collapsing
         // indentation. It was overturned by a rendered screenshot: a message
@@ -3210,7 +3210,7 @@ mod tests {
         );
     }
 
-    /// Ethan, 2026-09-25: workers could not see images in emails. Reading a
+    /// The owner, 2026-09-25: workers could not see images in emails. Reading a
     /// message now puts each attachment on disk with a `path` a worker can open,
     /// including small parts Gmail embeds with no attachmentId.
     #[tokio::test]
@@ -3937,8 +3937,8 @@ mod tests {
     #[test]
     fn from_header_names_the_sender_and_falls_back_to_the_address() {
         assert_eq!(
-            format_from("Ethan Steininger", "ethan@mixpeek.com"),
-            "\"Ethan Steininger\" <ethan@mixpeek.com>"
+            format_from("Alex Owner", "owner@mixpeek.com"),
+            "\"Alex Owner\" <owner@mixpeek.com>"
         );
         assert_eq!(format_from("", "a@b.c"), "a@b.c");
         assert_eq!(format_from("  \r\n ", "a@b.c"), "a@b.c");
@@ -3958,25 +3958,25 @@ mod tests {
 
     #[test]
     fn display_name_comes_from_a_named_from_for_this_account_only() {
-        let a = "ethan@mixpeek.com";
+        let a = "owner@mixpeek.com";
         assert_eq!(
-            display_name_of("Ethan Steininger <ethan@mixpeek.com>", a).as_deref(),
-            Some("Ethan Steininger")
+            display_name_of("Alex Owner <owner@mixpeek.com>", a).as_deref(),
+            Some("Alex Owner")
         );
         assert_eq!(
-            display_name_of("\"Ethan \\\"E\\\" S\" <Ethan@Mixpeek.com>", a).as_deref(),
-            Some("Ethan \"E\" S")
+            display_name_of("\"The owner \\\"E\\\" S\" <Owner@Mixpeek.com>", a).as_deref(),
+            Some("The owner \"E\" S")
         );
-        assert_eq!(display_name_of("ethan@mixpeek.com", a), None);
+        assert_eq!(display_name_of("owner@mixpeek.com", a), None);
         assert_eq!(display_name_of("Someone <other@x.com>", a), None);
-        assert_eq!(display_name_of("\"\" <ethan@mixpeek.com>", a), None);
+        assert_eq!(display_name_of("\"\" <owner@mixpeek.com>", a), None);
         assert_eq!(
-            display_name_of("=?utf-8?b?WiI=?= <ethan@mixpeek.com>", a),
+            display_name_of("=?utf-8?b?WiI=?= <owner@mixpeek.com>", a),
             None
         );
     }
 
-    /// The live specimen (2026-11-09): ethan@mixpeek.com's send-as entry has
+    /// The live specimen (2026-11-09): owner@mixpeek.com's send-as entry has
     /// an empty displayName, so the first fix still sent a bare From. The
     /// name comes from the account's own Gmail-sent mail, looked up once.
     #[tokio::test]
@@ -4189,8 +4189,8 @@ mod tests {
     #[test]
     fn a_callers_reply_cc_is_merged_not_dropped() {
         assert_eq!(
-            merge_reply_cc("", "ethan@mixpeek.com", "p@customer.com"),
-            "ethan@mixpeek.com"
+            merge_reply_cc("", "owner@mixpeek.com", "p@customer.com"),
+            "owner@mixpeek.com"
         );
         assert_eq!(
             merge_reply_cc("a@x.com", "b@y.com, A@x.com", "p@customer.com"),
@@ -4241,11 +4241,11 @@ mod tests {
                 false,
                 false,
                 &[],
-                "ethan@mixpeek.com",
+                "owner@mixpeek.com",
             )
             .await
             .unwrap();
-        assert_eq!(res["cc"], json!("ethan@mixpeek.com"));
+        assert_eq!(res["cc"], json!("owner@mixpeek.com"));
         let calls = http.calls.lock().unwrap();
         let (_, _, body) = calls
             .iter()
@@ -4255,7 +4255,7 @@ mod tests {
             base64url_decode(body.as_ref().unwrap()["raw"].as_str().unwrap()).unwrap(),
         )
         .unwrap();
-        assert!(decoded.contains("Cc: ethan@mixpeek.com\r\n"), "{decoded}");
+        assert!(decoded.contains("Cc: owner@mixpeek.com\r\n"), "{decoded}");
     }
 
     #[tokio::test]

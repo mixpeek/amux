@@ -70,7 +70,7 @@ test('a sentence ending in the word is left alone: Esc dismisses, typing on clos
 
 test('a shortcut made in the Shortcuts dialog is saved and works at once', async ({ page }, info) => {
   const trig = ('sig' + info.project.name).replace(/[^a-z0-9]/gi, '').toLowerCase();
-  const text = `Best, Ethan ({ddd})`;
+  const text = `Best, the owner ({ddd})`;
   await open(page, freshFile());
   await caretToTop(page);
   await page.locator('#mdx-tools [data-menu="insert"]').click();
@@ -92,8 +92,8 @@ test('a shortcut made in the Shortcuts dialog is saved and works at once', async
 
   await page.locator('#file-edit-ta').evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(0, 0); });
   await page.keyboard.type(trig);
-  await expect(page.locator('.mdx-menu.mdx-sc')).toContainText('Best, Ethan (');
+  await expect(page.locator('.mdx-menu.mdx-sc')).toContainText('Best, the owner (');
   await page.keyboard.press('Tab');
   const wd = new Date().toLocaleString(undefined, { weekday: 'long' }).slice(0, 3);
-  await expect(page.locator('#file-edit-ta')).toHaveValue(new RegExp(`^Best, Ethan \\(${wd}\\)\\[\\[2026-12-3`));
+  await expect(page.locator('#file-edit-ta')).toHaveValue(new RegExp(`^Best, the owner \\(${wd}\\)\\[\\[2026-12-3`));
 });

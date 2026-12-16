@@ -1,4 +1,4 @@
-// Ethan, 2026-10-22: "i want to be able to drag this up and down and it
+// The owner, 2026-10-22: "i want to be able to drag this up and down and it
 // reorientates/shrinks/collapses/moves the contents as its expanded/
 // contracted", and "make sure everything we do per tab/window/etc. is saved in
 // the state". In a short window the worker page's header (name, ask, task,

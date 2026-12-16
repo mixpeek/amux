@@ -1,4 +1,4 @@
-// Draw's toolbars on a phone (Ethan, 2026-10-16: "on mobile the draw toolbars
+// Draw's toolbars on a phone (owner, 2026-10-16: "on mobile the draw toolbars
 // should be positioned better"). On the iPhone PWA, Excalidraw padded its shape
 // toolbar by the status-bar inset although amux's header already sits under the
 // status bar, so the toolbar dropped about 47px and its right end slid under the

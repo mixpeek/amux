@@ -2,7 +2,7 @@
 // that use it: the composer's `/` dropdown, the command file Claude Code reads,
 // and Claude Code itself. Before the fix a Skills-tab skill lived only in the
 // amux table, so it was missing from the dropdown and Claude Code answered
-// "Unknown command" (Ethan's screenshot of /pr-merge, 2026-10-10).
+// "Unknown command" (The owner's screenshot of /pr-merge, 2026-10-10).
 //
 // The e2e server's CLAUDE_CONFIG_DIR points into its throwaway home
 // (playwright.config.ts), so this never writes the developer's real

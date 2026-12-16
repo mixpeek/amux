@@ -1,5 +1,5 @@
 // A group filter narrows the Paused/Archived sections; the header must say so and
-// give the fleet total (Ethan, 2026-10-01: "i see only 3 paused workers and 9
+// give the fleet total (owner, 2026-10-01: "i see only 3 paused workers and 9
 // archived, there should be many many more").
 //
 // The fleet is served by a routed /api/sessions (the live event stream is cut),

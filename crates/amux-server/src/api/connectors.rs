@@ -5,18 +5,18 @@
 //! primitives do not:
 //!
 //!   1. the PROVIDER REGISTRY ([`REGISTRY`]) — a const table so "add another
-//!      connector" is one row plus Ethan supplying its client/key. This is the
+//!      connector" is one row plus the owner supplying its client/key. This is the
 //!      trivial-to-add mechanism the design promises; the tab renders whatever
 //!      the registry declares, so a new provider needs no new endpoint or UI.
 //!   2. `GET /api/connectors` — every provider with its connection STATUS, the
 //!      env-var NAMES it needs and whether each is SET (masked, never the
 //!      value), the OAuth redirect URI to register, and the human setup note.
-//!   3. `POST /api/connectors/{id}/credentials` — Ethan pastes a key/secret in
+//!   3. `POST /api/connectors/{id}/credentials` — the owner pastes a key/secret in
 //!      the tab; it is written to `~/.amux/server.env` (the ONE place credential
 //!      VALUES live — never the repo, never the DB, never a log) via
 //!      [`crate::api::settings::set_server_env_key`], redacted from logs, and
 //!      only ever echoed back masked.
-//!   4. the OAUTH BROKER (AMUX-3192, Ethan 2026-08-20: "I only need to do it
+//!   4. the OAUTH BROKER (AMUX-3192, the owner 2026-08-20: "I only need to do it
 //!      once for each account") — `auth` starts a grant (state + PKCE +
 //!      pending file), the public `callback` exchanges the code and writes the
 //!      per-account token store (`~/.amux/connectors/<family>/<account>.json`,
@@ -126,7 +126,7 @@ struct Provider {
     label: &'static str,
     category: &'static str,
     auth: Auth,
-    /// One-line note about what Ethan must do out-of-band (a plan tier, admin
+    /// One-line note about what the owner must do out-of-band (a plan tier, admin
     /// consent, an API to enable). Shown in the tab; empty for none.
     setup_note: &'static str,
     /// A docs/console URL the tab links for setup; empty for none.
@@ -137,7 +137,7 @@ struct Provider {
     test_url: &'static str,
 }
 
-/// The registry. Add a connector by adding a row here (plus Ethan supplying its
+/// The registry. Add a connector by adding a row here (plus the owner supplying its
 /// client id/secret or API key). The five in the design plus Slack.
 const REGISTRY: &[Provider] = &[
     Provider {
@@ -430,7 +430,7 @@ fn provider(id: &str) -> Option<&'static Provider> {
 //
 // The registry above is a const table, which the module header calls "one row"
 // to add a connector. That row is a CODE EDIT: it needs a rebuild, a commit and
-// a deploy before Ethan can paste a key. For a connector whose only novelty is
+// a deploy before the owner can paste a key. For a connector whose only novelty is
 // "this vendor wants an API key in this env var", that is the whole cost, and it
 // is why the tab could show six providers and no way to add a seventh.
 //
@@ -455,7 +455,7 @@ fn custom_store_path(home: &std::path::Path) -> PathBuf {
     home.join("connectors").join("custom.json")
 }
 
-/// A connector Ethan declared in the tab.
+/// A connector the owner declared in the tab.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct CustomProvider {
     id: String,
@@ -631,7 +631,7 @@ fn valid_connector_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
-/// An env var name Ethan may declare. Same reasoning: reject, do not rewrite.
+/// An env var name the owner may declare. Same reasoning: reject, do not rewrite.
 fn valid_env_name(k: &str) -> bool {
     !k.is_empty()
         && k.len() <= 128
@@ -803,7 +803,7 @@ fn env_val(file_env: &std::collections::BTreeMap<String, String>, key: &str) -> 
 /// Resolve a connector credential VALUE: server.env / process env first (an
 /// explicit override), then, for GOOGLE connectors, the shared
 /// `gmail-oauth-client.json` that `gmail_auth` already uses — so the four Google
-/// connectors REUSE the one OAuth client Ethan already configured, with no secret
+/// connectors REUSE the one OAuth client the owner already configured, with no secret
 /// copied into server.env by hand (AMUX-3341, and the connectors-setup "reuse
 /// this one" note). The value is for presence/masking and the server's own OAuth
 /// flow only; never emitted raw.
@@ -880,7 +880,7 @@ fn resolve_cred(
 
 // ---- OAuth broker: family model, pending state, token store ----------------
 //
-// The broker exists so Ethan authorizes each ACCOUNT once and every worker
+// The broker exists so the owner authorizes each ACCOUNT once and every worker
 // shares the grant (2026-08-20 ask: "implement the scaffolding so that I only
 // need to do it once for each account"). Three pieces:
 //
@@ -1703,7 +1703,7 @@ async fn delete_connector(Path(id): Path<String>) -> Response {
     .into_response()
 }
 
-/// POST /api/connectors/{id}/credentials — Ethan pastes this provider's
+/// POST /api/connectors/{id}/credentials — the owner pastes this provider's
 /// key(s)/secret(s). Body: `{ "<ENV_NAME>": "<value>", ... }`, restricted to the
 /// env keys THIS provider declares (a paste for one provider can never write an
 /// arbitrary env key). Values go to server.env and are redacted from the log and
@@ -1818,7 +1818,7 @@ async fn set_credentials(Path(id): Path<String>, Json(body): Json<Value>) -> Res
 /// `id` may be a provider (`google-drive`) or the family alias `google` — a
 /// Google grant is family-wide either way (union scopes), so there is exactly
 /// one authorize-once action per account, not one per provider. Google
-/// requires `?account=` (it becomes the `login_hint`, so Ethan's browser picks
+/// requires `?account=` (it becomes the `login_hint`, so the owner's browser picks
 /// the right profile, and it names the token file if the userinfo lookup
 /// cannot). For ApiKey providers there is nothing to authorize.
 async fn begin_auth(
@@ -2055,7 +2055,7 @@ async fn begin_auth(
                 )
             } else if p.category == "Google" {
                 // One grant covers the whole Google family: union scopes, so
-                // Ethan approves ONCE per account (see the broker doc above).
+                // The owner approves ONCE per account (see the broker doc above).
                 // select_account beside consent: the same second-account 400
                 // as the Gmail connect (AF-1691, gmail_auth.rs).
                 let scope = google_union_scopes(p);
@@ -2785,7 +2785,7 @@ pub(crate) fn record_test(home: &std::path::Path, id: &str, result: &Value) {
 }
 
 /// A new grant is a new credential, so a failed live test recorded before it
-/// no longer describes the connector. On 2026-11-08 Ethan connected hello@amux.io
+/// no longer describes the connector. On 2026-11-08 the owner connected hello@amux.io
 /// and Gmail still read "error" from an Oct 31 service-account test until someone
 /// re-ran the test by hand. Drop those receipts for every row the grant covers;
 /// the list then shows the computed status until the next live test.
@@ -3956,7 +3956,7 @@ const CANARY_TARGETS: &[(&str, &str, &str)] = &[
 
 /// Build the per-account rollup: every account amux holds any credential for,
 /// which families cover it, each one's LIVE health, and — when broken — the
-/// ONE reconnect action. This is the view Ethan's "do it once per account"
+/// ONE reconnect action. This is the view the owner's "do it once per account"
 /// resolves through: each row is one approval at most.
 pub(crate) async fn accounts_rollup(
     http: &Arc<dyn HttpTransport>,
@@ -4164,9 +4164,9 @@ pub(crate) async fn accounts_rollup(
 /// This number is the whole point: "needs_reauth" on its own has been true for
 /// these accounts repeatedly and says nothing about the clock they die on.
 /// Measured 2026-09-23 across one OAuth client, five accounts:
-///   ethan@mixpeek.com, info@mixpeek.com   refresh OK
-///   beefinethan@gmail.com, hello@amux.io,
-///   esteininger21@gmail.com               invalid_grant,
+///   owner@mixpeek.com, info@mixpeek.com   refresh OK
+///   family@example.com, hello@amux.io,
+///   personal@example.com               invalid_grant,
 ///                                         "Token has been expired or revoked."
 /// The two that survive are in the same Google Workspace as the Cloud project
 /// that owns the client (the operator's own GCP project). That is the documented
@@ -4536,7 +4536,7 @@ mod declared_connector_tests {
     ///
     /// Before this, the registry was a const table and the module header called
     /// adding a row "trivial" — but it is a code edit, a commit and a deploy
-    /// before Ethan can paste a key. These cells pin the runtime path.
+    /// before the owner can paste a key. These cells pin the runtime path.
     fn home() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
     }
@@ -4931,7 +4931,7 @@ mod tests {
     /// has said anything about this connector for this lane.
     #[test]
     fn entitlement_fails_closed_when_disabled_or_unset() {
-        let effective: Map<String, Value> = json!({"gmail": {"account": "ethan@mixpeek.com"}})
+        let effective: Map<String, Value> = json!({"gmail": {"account": "owner@mixpeek.com"}})
             .as_object()
             .unwrap()
             .clone();
@@ -4946,19 +4946,19 @@ mod tests {
     #[test]
     fn entitlement_pins_the_scoped_account() {
         let effective: Map<String, Value> = json!({
-            "gmail": {"enabled": true, "account": "ethan@mixpeek.com"}
+            "gmail": {"enabled": true, "account": "owner@mixpeek.com"}
         })
         .as_object()
         .unwrap()
         .clone();
         assert_eq!(
             connector_entitlement_decision(&effective, "w1", "gmail", None),
-            Ok(Some("ethan@mixpeek.com".to_string())),
+            Ok(Some("owner@mixpeek.com".to_string())),
             "no explicit request: the scoped account is handed back as the default"
         );
         assert_eq!(
-            connector_entitlement_decision(&effective, "w1", "gmail", Some("ethan@mixpeek.com")),
-            Ok(Some("ethan@mixpeek.com".to_string())),
+            connector_entitlement_decision(&effective, "w1", "gmail", Some("owner@mixpeek.com")),
+            Ok(Some("owner@mixpeek.com".to_string())),
             "matching request: allowed"
         );
         let denial = connector_entitlement_decision(
@@ -4970,7 +4970,7 @@ mod tests {
         .expect_err("a DIFFERENT explicit account must be denied");
         assert_eq!(denial["blocked"], "connector_scope");
         assert_eq!(denial["requested"], "someone-else@mixpeek.com");
-        assert_eq!(denial["allowed"], "ethan@mixpeek.com");
+        assert_eq!(denial["allowed"], "owner@mixpeek.com");
     }
 
     /// Entitled but with no `account` field pinned (e.g. a bot-scoped Slack
@@ -6160,7 +6160,7 @@ mod tests {
     async fn accounts_rollup_flags_needs_reauth_with_one_reconnect_per_account() {
         let home = tempfile::tempdir().unwrap();
         // A gmail-only account whose refresh answers invalid_grant (the
-        // esteininger21 shape), and a healthy family-store account.
+        // personal-gmail shape), and a healthy family-store account.
         let gm = home.path().join("gmail-tokens");
         std::fs::create_dir_all(&gm).unwrap();
         std::fs::write(
@@ -6294,7 +6294,7 @@ mod tests {
         assert!(persisted["checked_at"].as_f64().unwrap() > 0.0);
     }
 
-    /// Review finding (esteininger, PR #164, 2026-08-30): `Auth::LoginPassword`
+    /// Review finding (owner-gh, PR #164, 2026-08-30): `Auth::LoginPassword`
     /// had zero coverage despite the harness for exactly this existing
     /// (`MockHttp`/`app_with`). Exercises `begin_auth`'s LoginPassword branch
     /// end to end: credentials in server.env, a scripted login response WITH

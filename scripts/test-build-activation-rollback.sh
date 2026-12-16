@@ -3,7 +3,7 @@
 # so a build that installs but does not come up healthy must not stay live:
 # with AMUX_ACTIVATION_ROLLBACK on (the default since 2026-10-29, for the Mac too) the builder waits for /api/health to report
 # the new commit, else restores the previous binary and its identity and holds
-# that commit until a newer one (Ethan, 2026-10-27: every cloud instance gets
+# that commit until a newer one (owner, 2026-10-27: every cloud instance gets
 # main as it comes out).
 set -euo pipefail
 # The deploy target directory comes from the environment (server.env reaches

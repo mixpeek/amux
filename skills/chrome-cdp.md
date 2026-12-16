@@ -10,7 +10,7 @@ Control the user's **live Chrome browser** via Chrome DevTools Protocol. Connect
 
 ## Route first, CDP only when a route cannot do it
 
-Ethan, 2026-10-27: "i prefer using amux browser and only cdp if we cannot accomplish".
+The owner, 2026-10-27: "i prefer using amux browser and only cdp if we cannot accomplish".
 `amux browser route start|state|shot|action` covers clicking, typing, reading,
 screenshots, eval and downloads on amux's saved profiles, and every verb is
 audited. Use this CLI only for what a route cannot do, and say so:

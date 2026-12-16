@@ -1,4 +1,4 @@
-// Ethan, 2026-10-03: "make these not expanded by default" (a Bash(...) block in
+// The owner, 2026-10-03: "make these not expanded by default" (a Bash(...) block in
 // peek showing its whole multi-line command). Tool calls start collapsed;
 // replies stay open; a toggle sticks. Real render pipeline (_peekHtml).
 import { test, expect } from './fixtures';
@@ -29,7 +29,7 @@ test('tool calls start collapsed, replies stay open, and a toggle sticks', async
   expect((await state())[0].collapsed).toBe(false);
 });
 
-// fc767cfa (Ethan, 2026-10-05): the NEWEST block is what the worker is doing
+// fc767cfa (owner, 2026-10-05): the NEWEST block is what the worker is doing
 // now, so a tool call at the bottom renders expanded; older calls stay folded,
 // and folding the newest one by hand sticks.
 test('the newest tool call stays expanded while older ones fold', async ({ page }) => {

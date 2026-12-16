@@ -1,6 +1,6 @@
 //! WhatsApp through the owner's own WhatsApp app on this Mac: the owner's
 //! "message yourself" chat is a direct line to amux, with no Meta app, no
-//! business number and no public URL (Ethan, 2026-11-05: "make it so amux can
+//! business number and no public URL (owner, 2026-11-05: "make it so amux can
 //! receive whatsapp messages and execute them via @<worker_name> and receive
 //! responses").
 //!

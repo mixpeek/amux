@@ -5,7 +5,7 @@
 # WHY THIS EXISTS: the hooks used to POST a fixed body with no tokens, so the
 # server never knew any lane's context size. Nothing could emit ContextLow, so
 # orchestrator/compaction.rs's policy was NEVER CALLED and lanes ran to the wall
-# and stopped. Ethan, 2026-08-10: "theres no reason amux should ever stop."
+# and stopped. The owner, 2026-08-10: "theres no reason amux should ever stop."
 #
 # Fails open in every direction: no stdin, no transcript, no python -> report
 # the state anyway with tokens omitted. A liveness report is worth more than a

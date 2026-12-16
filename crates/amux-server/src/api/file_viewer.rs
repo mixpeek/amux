@@ -348,7 +348,7 @@ const EBOOK_DOWNLOAD_ONLY: &[&str] = &[".azw3", ".azw4", ".kfx", ".cbr", ".djvu"
 
 /// The most of a text file /api/file returns, in characters. It was 200,000
 /// (the Python server's limit), which silently cut a 410 KB course note in half
-/// in the viewer: everything after its Lesson 10 was missing (Ethan,
+/// in the viewer: everything after its Lesson 10 was missing (owner,
 /// 2026-10-20). A note that size renders in about half a second, so text now
 /// gets the 5,000,000 CSV files already had, and a cut says so in
 /// `truncated` and `total_chars` as well as in the appended marker.
@@ -430,7 +430,7 @@ fn qpath(qs: &[(String, String)]) -> Result<PathBuf, Box<Response>> {
 /// or a bare relative path from a scaffold directory one level above where
 /// the worker actually works. `qpath` reads the former as a literal
 /// filesystem-absolute path (never exists anywhere) and the latter with no
-/// fallback at all if the single naive join misses. AMUX-4682, live: Ethan's
+/// fallback at all if the single naive join misses. AMUX-4682, live: the owner's
 /// screenshots showed exactly the first shape — mixpeek-homepage-claude
 /// printed `/templates/ux-session-analysis/session.webp`, the literal path
 /// never existed, and the real file sat under cwd's `public/` the whole
@@ -479,7 +479,7 @@ fn tmp_claude_root() -> PathBuf {
 }
 
 /// A file a worker drafted in its Claude Code scratchpad and then named by a
-/// path relative to its draft folder (Ethan, 2026-10-06: mixpeek-general wrote
+/// path relative to its draft folder (owner, 2026-10-06: mixpeek-general wrote
 /// `scratchpad/ideas/research/ideas/iab-tech-lab-defacto.md`, printed
 /// `research/ideas/iab-tech-lab-defacto.md`, and the viewer said "not on
 /// disk" because it only looked under ~/Dev/mixpeek). Searches the
@@ -906,7 +906,7 @@ async fn view_from_git(cwd: &str, fpath: &str) -> Option<Response> {
 /// ("foo.env") — a FILE named ".env" has no suffix and passes the
 /// extensionless branch, exactly as in python.
 /// Formats that are bytes, never text: a text save over one would corrupt it.
-/// Every other file may be saved as text from the viewer (Ethan, 2026-10-26:
+/// Every other file may be saved as text from the viewer (owner, 2026-10-26:
 /// "make sure we have a file editor for every file, i cannot edit html
 /// files"), unless the file on disk is itself not text (`existing_is_text`),
 /// which catches a binary under an extension this list does not name.
@@ -1264,7 +1264,7 @@ pub(crate) fn stream_file(path: PathBuf, start: u64, length: u64) -> Body {
 /// `<base href="/api/file/raw-path/<its dir>/">`. Without a path-shaped URL a
 /// relative link ("page2.html", "img/x.png") resolved against the DASHBOARD's
 /// URL instead: on sandbox.amux.io it landed on the sign-in page, locally on
-/// the SPA (Ethan, /home/amux/mtp/index.html, 2026-10-07). Everything `raw`
+/// the SPA (owner, /home/amux/mtp/index.html, 2026-10-07). Everything `raw`
 /// enforces still applies: this rewrites the request and calls it.
 ///
 /// HTML answers carry `Content-Security-Policy: sandbox ...`, so a page opened
@@ -3281,7 +3281,7 @@ pub(crate) mod tests {
         assert_eq!(v["error"], "file not found");
     }
 
-    /// AMUX-4682, reproducing Ethan's screenshots exactly: a worker's terminal
+    /// AMUX-4682, reproducing the owner's screenshots exactly: a worker's terminal
     /// prints a WEB-ROOT-relative asset reference with a leading slash
     /// (Next.js/most static-site frameworks: `/templates/foo.png` in source
     /// means `public/templates/foo.png` on disk). The naive `path=/x&cwd=Y`

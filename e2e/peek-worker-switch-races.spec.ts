@@ -2,7 +2,7 @@
 // workers while a request was out painted worker A's memory into worker B's
 // editor (and Save then wrote it into B), sent "Send now" cleanup to the wrong
 // worker, and let an older Messages answer replace a newer filter's rows
-// (Ethan, 2026-10-24: "theres race conditions all over the app"). Workers and
+// (owner, 2026-10-24: "theres race conditions all over the app"). Workers and
 // their routes are fakes: nothing reaches a real worker.
 import { test, expect, Page } from './fixtures';
 

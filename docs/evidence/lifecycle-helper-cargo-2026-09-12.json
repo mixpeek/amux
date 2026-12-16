@@ -78,5 +78,5 @@
     "crates/amux-server/build.rs": "64cdc14cb77a5b3b9111d2ffd5073fbd8c2c526704f161df6c960d835f697f26",
     "scripts/test-cargo-worktree-provenance.py": "1b1a13a62d14cf51e5c863d6f9e28f65b04b6a95959d3d29441cef898791ff50"
   },
-  "artifact_directory": "/Users/ethan/Documents/Codex/2026-09-09/go-t/work/helper-failure-20260912"
+  "artifact_directory": "/Users/owner/Documents/Codex/2026-09-09/go-t/work/helper-failure-20260912"
 }

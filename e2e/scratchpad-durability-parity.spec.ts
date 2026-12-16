@@ -1,5 +1,5 @@
 // IRREFUTABLE: a Scratchpad save/edit has the SAME durability as sending a
-// message to a worker (Ethan, 2026-10-17). The worker-send path's guarantee is
+// message to a worker (owner, 2026-10-17). The worker-send path's guarantee is
 // the offline outbox (amux_offline_queue) + replay on reconnect. This proves a
 // scratchpad edit rides the IDENTICAL primitive: offline, both the note PUT and
 // the worker send queue in the one outbox, and both reach their durable store

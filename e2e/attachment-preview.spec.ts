@@ -1,4 +1,4 @@
-// An attachment previews before it is sent (Ethan, 2026-10-29: "when i attach
+// An attachment previews before it is sent (owner, 2026-10-29: "when i attach
 // a file i want to be able to click the icon and it shows a preview of it (in
 // a modal thats closable)"). The chip's icon opens the shared dialog with the
 // device's own copy; Escape and the Close button both close it. Upload

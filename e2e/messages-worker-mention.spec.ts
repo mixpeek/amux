@@ -1,4 +1,4 @@
-// A worker @mention in a direct message (Ethan, 2026-10-25, sandbox.amux.io:
+// A worker @mention in a direct message (owner, 2026-10-25, sandbox.amux.io:
 // "@amux-helper can you make an mdai for @doron ..." in his DM with Doron
 // rendered no mention and reached nobody; "this should work"). The server now
 // offers workers in a DM, isolated ones included for a person, and says where
@@ -6,19 +6,19 @@
 // workers); the server half is pinned by api::conversations unit tests.
 import { test, expect, Page } from './fixtures';
 
-const ME = { email: 'ethan@x.com', key: 'person:ethan@x.com', kind: 'person', name: 'ethan', scope_level: 'global', scope_name: '' };
-const DM = 'p:doron@z.com|ethan@x.com';
+const ME = { email: 'owner@x.com', key: 'person:owner@x.com', kind: 'person', name: 'owner', scope_level: 'global', scope_name: '' };
+const DM = 'p:doron@z.com|owner@x.com';
 const LIST = { measured: true, n_considered: 1, me: ME,
   channels: [{ conv: 'g:general', name: 'general', unread: 0, mentions: 0, last_ts: 0 }],
   people: [{ conv: DM, email: 'doron@z.com', name: 'doron', online: false, unread: 0, mentions: 0 }],
   workers: [] };
 const now = Date.now();
-const POST = { id: 1, conv: DM, author_key: 'person:ethan@x.com', author_name: 'ethan',
+const POST = { id: 1, conv: DM, author_key: 'person:owner@x.com', author_name: 'owner',
   body: '@amux-helper can you make an mdai for @doron that has the weather in Bergenfield NJ',
   mentions: ['worker:amux-helper', 'person:doron@z.com'],
   deliveries: [{ worker: 'amux-helper', ok: true, state: 'delivered', status: 200, detail: 'confirmed', reply: 'pane' }],
   ts: now - 60000 };
-const PEOPLE = [{ key: 'person:ethan@x.com', name: 'ethan', online: true }, { key: 'person:doron@z.com', name: 'doron', online: false }];
+const PEOPLE = [{ key: 'person:owner@x.com', name: 'owner', online: true }, { key: 'person:doron@z.com', name: 'doron', online: false }];
 
 async function open(page: Page, posts: object[]) {
   await page.route(/\/api\/conversations(\?.*)?$/, r => r.fulfill({ json: LIST }));

@@ -42,7 +42,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const ENABLED_ENV: &str = "AMUX_LEDGER";
 pub const RETAIN_ENV: &str = "AMUX_LEDGER_RETAIN_DAYS";
-/// Ethan, 2026-11-09: one year by default.
+/// The owner, 2026-11-09: one year by default.
 pub const DEFAULT_RETAIN_DAYS: f64 = 365.0;
 
 const SEAL_BATCH: i64 = 500;

@@ -1,5 +1,5 @@
 // Links in worker output render clickable, including across syntax colours.
-// Asked by tubescience-parity for Ethan, 2026-09-24.
+// Asked by tubescience-parity for the owner, 2026-09-24.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const source = fs.readFileSync(new URL('../crates/amux-dashboard/static/app.js', import.meta.url), 'utf8');
 const slice = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
 const ctx = vm.createContext({ location: { origin: 'https://h', port: '8824' }, _osc8Resolve: (h) => h });
-vm.runInContext("var peekSessionDir = '/Users/ethan/Dev/mixpeek/customers/tubescience/';", ctx);
+vm.runInContext("var peekSessionDir = '/Users/owner/Dev/mixpeek/customers/tubescience/';", ctx);
 vm.runInContext(slice('function rewriteLocalhostUrls(', '// ═══════ PEEK MODE'), ctx);
 { const a = source.indexOf('const _LINK_TLDS'); const f = source.indexOf('function ansiToHtml(', a);
   vm.runInContext(source.slice(a, source.indexOf('\n}\n', f) + 3), ctx); }
@@ -23,7 +23,7 @@ test('a URL split across colour codes is still one link target', () => {
   assert.equal(h.replace(/<[^>]+>/g, ''), 'see https://flawless-footage.ts.app/flow?x=1 now');
 });
 test('a bare domain on a real TLD links; an email does not', () => {
-  const h = html('Captured on production `flawless-footage.ts.app` as `ethan.mixpeek@tubescience.com`');
+  const h = html('Captured on production `flawless-footage.ts.app` as `owner.mixpeek@tubescience.com`');
   assert.deepEqual(hrefs(h), ['https://flawless-footage.ts.app']);
 });
 test('repo-relative paths and file:line refs link', () => {
@@ -37,7 +37,7 @@ test('a path coloured in pieces still links whole', () => {
   assert.ok(ps.length >= 1 && ps.every(p => p === 'customers/tubescience/parity/MAP.md'), JSON.stringify(ps));
 });
 test('an @-mention links the path without the @', () => {
-  assert.deepEqual(paths(html('look at @/Users/ethan/.amux/uploads/e88f-image.png please')), ['/Users/ethan/.amux/uploads/e88f-image.png']);
+  assert.deepEqual(paths(html('look at @/Users/owner/.amux/uploads/e88f-image.png please')), ['/Users/owner/.amux/uploads/e88f-image.png']);
 });
 test('the tail of a hard-wrapped path is not a link of its own', () => {
   assert.deepEqual(paths(html('saved to /private/tmp/claude-5\n01/scratch/out.txt')), []);
@@ -45,10 +45,10 @@ test('the tail of a hard-wrapped path is not a link of its own', () => {
 test('with no known worker directory, a relative path stays plain', () => {
   vm.runInContext("peekSessionDir = '';", ctx);
   assert.deepEqual(paths(html('see a/b/c.md')), []);
-  vm.runInContext("peekSessionDir = '/Users/ethan/Dev/mixpeek/customers/tubescience/';", ctx);
+  vm.runInContext("peekSessionDir = '/Users/owner/Dev/mixpeek/customers/tubescience/';", ctx);
 });
 test('absolute paths keep working', () => {
-  assert.deepEqual(paths(html('open /Users/ethan/Dev/amux/README.md:3 please')), ['/Users/ethan/Dev/amux/README.md:3']);
+  assert.deepEqual(paths(html('open /Users/owner/Dev/amux/README.md:3 please')), ['/Users/owner/Dev/amux/README.md:3']);
 });
 test('no false links', () => {
   const h = html('app.js and items.json, and/or e.g. v1.2.3 then 3.14 or x/y without ext');
@@ -56,7 +56,7 @@ test('no false links', () => {
   assert.deepEqual(paths(h), []);
 });
 test('no false links from real tubescience-parity output (click test 2026-09-24)', () => {
-  const h = html('UA Mozilla/5.0 Chrome/153.0.8010.54 via /usr/local/Cellar/git/2.39.0 and /Users/ethan/.nvm/versions/node/v22.22.0 took 70s/json.loads(raw) in Google Chrome.app/Contents asyncio.run(main()) and http://127.0.0.1:$PORT\\');
+  const h = html('UA Mozilla/5.0 Chrome/153.0.8010.54 via /usr/local/Cellar/git/2.39.0 and /Users/owner/.nvm/versions/node/v22.22.0 took 70s/json.loads(raw) in Google Chrome.app/Contents asyncio.run(main()) and http://127.0.0.1:$PORT\\');
   assert.deepEqual(paths(h), [], JSON.stringify(paths(h)));
   assert.deepEqual(hrefs(h), [], JSON.stringify(hrefs(h)));
 });

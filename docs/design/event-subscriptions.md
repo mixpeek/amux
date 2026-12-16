@@ -1,6 +1,6 @@
 # Event subscriptions: workers and people subscribe to amux activity
 
-Ethan, 2026-11-11: "workers can 'subscribe' to events and there's a list of
+The owner, 2026-11-11: "workers can 'subscribe' to events and there's a list of
 events across every piece of activity it can listen to and define its own
 natural language -> filters criteria." First use case: get told when a browser
 session hits a CAPTCHA and cannot continue.
@@ -85,9 +85,9 @@ because isolation means no amux routing.
    a challenge page (Cloudflare's "Just a moment", a `/sorry/` interstitial).
    The same event covers `login`, `2fa` and `rate_limit`, which
    `amux browser route advance` already reasons about.
-2. **Subscription.** Ethan types "tell me when any browser hits a captcha". It
+2. **Subscription.** the owner types "tell me when any browser hits a captcha". It
    compiles to `browser.blocked` with `reason = captcha`, action `notify`.
-3. **Fire.** A post in Ethan's Messages thread names the worker, profile and URL
+3. **Fire.** A post in the owner's Messages thread names the worker, profile and URL
    and links the browser view. It is deduped per profile and URL for 10
    minutes. The worker that was driving gets the same event as `send`, so it
    stops retrying.

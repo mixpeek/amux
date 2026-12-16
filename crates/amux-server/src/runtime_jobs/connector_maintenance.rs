@@ -3,7 +3,7 @@
 //! Every pass refreshes each renewable grant that is about to expire
 //! (`api::connectors::maintenance_pass`). A grant that can no longer be
 //! refreshed needs the owner, so the pass then TELLS the owner
-//! ([`reauth_alerts`]): two Gmail grants (esteininger21, beefinethan) died with
+//! ([`reauth_alerts`]): two Gmail grants (personal-gmail, family-gmail) died with
 //! invalid_grant around 2026-10-17 and stayed dead until the owner re-consented
 //! by hand on 2026-11-08, because nothing reached him. The one signal was an
 //! autofix board card.
@@ -397,9 +397,9 @@ mod tests {
             {"platform": "instagram", "account": "mixpeek",
              "problem": "posted 9 times in the last 30 days (last 2026-12-11) with no stored API token",
              "reconnect": "POST /api/connectors/instagram/auth?account=mixpeek"},
-            {"platform": "x", "account": "ethan",
+            {"platform": "x", "account": "owner",
              "problem": "refresh failed: refresh endpoint unreachable: timed out",
-             "reconnect": "POST /api/connectors/x/auth?account=ethan"},
+             "reconnect": "POST /api/connectors/x/auth?account=owner"},
         ]});
         let entries = social_reauth_entries(&social);
         assert_eq!(entries.len(), 1, "{entries:?}");

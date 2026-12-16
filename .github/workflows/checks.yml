@@ -257,8 +257,8 @@ jobs:
       # never wired here, so the classifier the sweep depends on had 6 tests that
       # nobody ran. Its false positives are expensive in a specific way: a wrong
       # candidate spends a session's judgment, and a wrong MARKER attributes a
-      # mood to Ethan from words he did not write.
-      - name: frustration scanner classifies Ethan's words, not what he pasted (AF-255)
+      # mood to the owner from words he did not write.
+      - name: frustration scanner classifies the owner's words, not what he pasted (AF-255)
         run: |
           set -uo pipefail
           ./scripts/test-frustration-scan.sh
@@ -1023,7 +1023,7 @@ jobs:
       # here said the step above reports only its last script. It does not: run
       # blocks execute under bash -e, so that step fails on its first failing
       # script. Corrected under AMUX-4651.)
-      # Branch hygiene (Ethan 2026-10-27): merged branches pruned, unmerged
+      # Branch hygiene (The owner 2026-10-27): merged branches pruned, unmerged
       # past 48h reported. Runs against a throwaway bare remote; no network.
       - name: Branch hygiene report and merged-only prune
         run: ./scripts/test-branch-hygiene.sh

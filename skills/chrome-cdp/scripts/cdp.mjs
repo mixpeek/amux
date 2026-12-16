@@ -10,7 +10,7 @@
 // real Chrome, and Chrome offers no way to remember it. So every connection to
 // the real Chrome goes through relay.mjs, which holds ONE approved connection
 // for as long as Chrome runs and multiplexes every daemon and `list` over it:
-// one click per Chrome launch instead of one per tab (Ethan, 2026-09-28).
+// one click per Chrome launch instead of one per tab (owner, 2026-09-28).
 // CDP_NO_RELAY=1 connects directly. amux saved profiles (AMUX_PROFILE/CDP_PORT)
 // never show the modal and never use the relay.
 
@@ -74,7 +74,7 @@ function sockPath(targetId) {
 
 // DRIVE AN AMUX SAVED PROFILE (AMUX-3674).
 //
-// Ethan, 2026-08-24: "i have saved profiles in amux browser — use those saved
+// The owner, 2026-08-24: "i have saved profiles in amux browser — use those saved
 // profiles to do chrome cdp." They were unreachable from here: this script
 // finds its port through `DevToolsActivePort`, which Chrome writes only when
 // launched with `--remote-debugging-port=0`. amux launches with an EXPLICIT
@@ -100,7 +100,7 @@ function amuxCdpPort() {
   } catch {
     base = (process.env.AMUX_URL || 'https://localhost:8824').trim();
   }
-  // CDP ONLY WHEN A ROUTE CANNOT DO IT (Ethan, 2026-10-27: "i prefer using
+  // CDP ONLY WHEN A ROUTE CANNOT DO IT (owner, 2026-10-27: "i prefer using
   // amux browser and only cdp if we cannot accomplish"). amux withholds the
   // port unless you say why `amux browser route` cannot do this job, and the
   // port it then gives is a logged proxy, so the reason and every command you
@@ -671,7 +671,7 @@ async function loadAllStr(cdp, sid, selector, intervalMs = 1500) {
 // Send a raw CDP command and return the result as JSON
 // ---------------------------------------------------------------------------
 // The outbound hold (owner, 12-11 via mxp-tubescience: "make sure responses go
-// thru the amux outbound approval flow"). A worker posted to Slack as Ethan
+// thru the amux outbound approval flow"). A worker posted to Slack as the owner
 // through `cdp eval` (a fetch to chat.postMessage with the page's token) and
 // nothing held it: the hold covered only the amux browser. Every command that
 // can put words on a page now asks amux first, as the calling worker, with the
@@ -764,11 +764,11 @@ async function runDaemon(targetId) {
     process.exit(1);
   }
 
-  // SAVE LOGINS TO AN AMUX PROFILE (Ethan, 2026-09-28). When a worker drives
+  // SAVE LOGINS TO AN AMUX PROFILE (owner, 2026-09-28). When a worker drives
   // a site in the real Chrome, carry that site's logins into an amux saved
   // profile so the next worker reaches it natively: once if no profile covers
   // the site yet, and again whenever its login cookies change during this
-  // session (Ethan signed in, or handed over credentials). Runs after the
+  // session (The owner signed in, or handed over credentials). Runs after the
   // command has answered, and once more at shutdown. Off for amux profiles
   // themselves (they are already the native path) and with CDP_PROFILE_SYNC=0.
   const AUTO_SYNC = process.env.CDP_PROFILE_SYNC !== '0' && !process.env.CDP_PORT && !process.env.AMUX_PROFILE;
@@ -1243,14 +1243,14 @@ async function main() {
     const cdp = new CDP();
     await cdp.connect(getWsUrl());
     // A worker's tab goes in a new background window. A plain createTarget lands
-    // in whichever window Ethan last used, whatever Chrome profile that is, and
+    // in whichever window the owner last used, whatever Chrome profile that is, and
     // pulls it forward: a social-activities lookup opened inside his Work window
     // with the automation banner on top (2026-10-20). Run by hand (no
     // AMUX_SESSION) it still opens where you are looking.
     const worker = !!process.env.AMUX_SESSION;
     const { targetId } = await cdp.send('Target.createTarget', worker ? { url, newWindow: true, background: true } : { url });
     // OFF THE OWNER'S SCREEN (owner, 12-11: "worker clicks and typing never
-    // land on the screen Ethan is using"). The background window is minimized
+    // land on the screen the owner is using"). The background window is minimized
     // at once, so it never sits in front of him; CDP input and screenshots
     // reach the page without the window being shown.
     let desktop = 'owner Chrome, active window';

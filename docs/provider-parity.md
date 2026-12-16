@@ -1,6 +1,6 @@
 # Provider Parity — success criteria and scored audit
 
-**Goal (Ethan, 2026-08-02):** a worker on any provider has the same capabilities inside amux as a Claude worker. This file is the criteria list and the living scorecard. A capability is MET only with evidence (the ethos rule: verified, not assumed). Re-score when a provider's CLI changes.
+**Goal (owner, 2026-08-02):** a worker on any provider has the same capabilities inside amux as a Claude worker. This file is the criteria list and the living scorecard. A capability is MET only with evidence (the ethos rule: verified, not assumed). Re-score when a provider's CLI changes.
 
 **The bar for "same capabilities":** every row below is something amux gives a Claude lane. For each provider, the row is `MET` / `PARTIAL` / `GAP`, with the evidence or the card that tracks it.
 

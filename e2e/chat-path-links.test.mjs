@@ -1,4 +1,4 @@
-// File paths in a chat reply open like peek's (Ethan, 2026-10-07, AMUX-5670):
+// File paths in a chat reply open like peek's (owner, 2026-10-07, AMUX-5670):
 // the same linkifier, including `~/` paths inside inline code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ const fn = name => {
   for (let k = source.indexOf('{', i); k < source.length; k++) { if (source[k] === '{') d++; else if (source[k] === '}' && --d === 0) return source.slice(i, k + 1); }
 };
 const ctx = vm.createContext({ location: { origin: 'https://h', pathname: '/' } });
-vm.runInContext("var peekSessionDir = '/Users/ethan/Dev/amux';"
+vm.runInContext("var peekSessionDir = '/Users/owner/Dev/amux';"
   + "function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');}"
   + "function escJs(s){return String(s).replace(/\\\\/g,'\\\\\\\\').replace(/'/g,\"\\\\'\");}", ctx);
 vm.runInContext('var _outputHrefCache = new Map();', ctx);
@@ -28,7 +28,7 @@ test('a ~/ path in inline code is a link, and is not joined onto the cwd', () =>
   assert.deepEqual(hrefOf(h), ['https://h/#path=~/.amux/server.env']);
 });
 test('an absolute path in inline code is a link', () => {
-  assert.deepEqual(opens(ctx._chatLinkify('<code>/Users/ethan/.amux/server.env</code>')), ['/Users/ethan/.amux/server.env']);
+  assert.deepEqual(opens(ctx._chatLinkify('<code>/Users/owner/.amux/server.env</code>')), ['/Users/owner/.amux/server.env']);
 });
 test('the four chat render sites go through the linkifier', () => {
   const chat = source.slice(source.indexOf('function _chatBubble('), source.indexOf('function _chatRender('))

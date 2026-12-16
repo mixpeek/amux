@@ -24,7 +24,7 @@ class OwnerProof(unittest.TestCase):
     def setUp(self):
         self.etc = tempfile.mkdtemp()
         with open(os.path.join(self.etc, "users"), "w") as f:
-            f.write("ethan scrypt$x$y\nmate scrypt$x$y\n")
+            f.write("owner scrypt$x$y\nmate scrypt$x$y\n")
         with open(os.path.join(self.etc, "members"), "w") as f:
             f.write("mate MEMBER-TOKEN\n")
         self.door = load_door(self.etc)
@@ -35,9 +35,9 @@ class OwnerProof(unittest.TestCase):
 
     def test_the_owner_gets_the_proof_and_a_member_does_not(self):
         self.write_proof("SECRET-1")
-        owner = dict(self.door.check_headers("ethan", None))
+        owner = dict(self.door.check_headers("owner", None))
         self.assertEqual(owner.get("X-Amux-Front-Door-Owner"), "SECRET-1")
-        self.assertEqual(owner.get("X-Door-User"), "ethan")
+        self.assertEqual(owner.get("X-Door-User"), "owner")
         mate = dict(self.door.check_headers("mate", self.door.members().get("mate")))
         self.assertEqual(mate.get("X-Amux-Member"), "MEMBER-TOKEN")
         self.assertNotIn("X-Amux-Front-Door-Owner", mate)
@@ -47,7 +47,7 @@ class OwnerProof(unittest.TestCase):
         self.assertNotIn("X-Amux-Front-Door-Owner", dict(self.door.check_headers("stranger", None)))
 
     def test_no_secret_yet_means_no_header(self):
-        self.assertNotIn("X-Amux-Front-Door-Owner", dict(self.door.check_headers("ethan", None)))
+        self.assertNotIn("X-Amux-Front-Door-Owner", dict(self.door.check_headers("owner", None)))
 
 
 if __name__ == "__main__":

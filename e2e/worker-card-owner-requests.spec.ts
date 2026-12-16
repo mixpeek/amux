@@ -1,6 +1,6 @@
 import { test, expect, Page } from './fixtures';
 
-// AF-1060: Ethan asked "is it done" by message four times in a day (MSG-100790,
+// AF-1060: The owner asked "is it done" by message four times in a day (MSG-100790,
 // MSG-100871, MSG-100902, MSG-100737) while the requests ledger already knew.
 // The worker card now says how many of his asks are open and on main, on its
 // one meta line, and a tap lists them.

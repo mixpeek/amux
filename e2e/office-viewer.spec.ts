@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 declare const _xlsxEd: any;
 declare const _xlsxSave: any;
 
-// Ethan, 2026-10-27: "for anything like docx or xlsx make sure we maintain
+// The owner, 2026-10-27: "for anything like docx or xlsx make sure we maintain
 // product specific capabilities like comments ... a native sota docx viewer so
 // we can see inline comments and everything, do the same with pptx".
 // Fixtures: e2e/fixtures/office/make-office-fixtures.py.
@@ -136,7 +136,7 @@ test('an Excel cell comment shows as a native note and in the panel, and an edit
   expect(saved).toContain('Revised after the November quote.');
 });
 
-// Ethan, 2026-10-28: "speaker notes in pptx view is fucked". With fifteen long
+// The owner, 2026-10-28: "speaker notes in pptx view is fucked". With fifteen long
 // notes the panel's flex column shrank every item to its 44px floor and the
 // text ran over the next slide's heading. Items keep their height and the
 // list scrolls.

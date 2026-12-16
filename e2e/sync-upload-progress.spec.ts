@@ -1,5 +1,5 @@
 // A queued file upload shows its progress in the sync checklist and the pill
-// (Ethan, 2026-10-11: a 100 MB file sat behind a bare spinner, "Syncing 0/1").
+// (owner, 2026-10-11: a 100 MB file sat behind a bare spinner, "Syncing 0/1").
 // The upload endpoints are routed so the second chunk can be held mid-flight.
 import {test, expect} from './fixtures';
 

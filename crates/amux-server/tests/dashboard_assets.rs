@@ -232,11 +232,11 @@ fn the_app_bundle_still_contains_an_app() {
 /// A WORKER BRANCH IS ISOLATION, NOT DELIVERY (AF-495).
 ///
 /// From the 2026-09-04 Doron session. His worker was off main with nothing
-/// pushed, and Ethan read both facts off the screen while Doron could not:
+/// pushed, and the owner read both facts off the screen while Doron could not:
 ///
-///   Ethan: "First off, your amux worker is in a different branch."
+///   The owner: "First off, your amux worker is in a different branch."
 ///   Doron: "No, I don't know. I don't know why that is."
-///   Ethan (later): "It says it's in a different branch. It says nothing is
+///   The owner (later): "It says it's in a different branch. It says nothing is
 ///                   pushed yet."
 ///   Doron: "Still. No, I think I'm on main again."   (he was not)
 ///
@@ -1367,7 +1367,7 @@ fn worker_configurations_are_editable_from_backlog_through_terminal_states() {
     );
     // The way back to inherited configuration is the Scope tab: removing a
     // worker-level row deletes that key (asserted just above). The Board tab's
-    // own Inherit button was removed on 2026-10-24 (Ethan: "we should have had
+    // own Inherit button was removed on 2026-10-24 (owner: "we should have had
     // one toggle for enable/disable board"), so it must not come back beside
     // the switch.
     assert!(
@@ -1587,7 +1587,7 @@ fn workspace_invites_and_members_are_assigned_through_scoped_teams() {
     );
 }
 
-/// Ethan, 2026-09-11 22:42, phone screenshot with the composer circled: the
+/// The owner, 2026-09-11 22:42, phone screenshot with the composer circled: the
 /// input on its own row and ⋮ + Send on a second row. The one-line rule
 /// shipped in acbad74e and was deleted nine minutes later by 241b92ac, so the
 /// phone went straight back. Two lanes disagreeing in CSS is settled here,
@@ -1598,18 +1598,18 @@ fn the_phone_composer_keeps_input_and_actions_on_one_line() {
     assert!(
         css.contains(".peek-cmd-row .ac-wrap { flex: 1 1 0; min-width: 0; }"),
         "the phone composer input must flex beside ⋮ and Send (one line); \
-         this rule was removed once already (241b92ac) and Ethan asked for it back"
+         this rule was removed once already (241b92ac) and the owner asked for it back"
     );
     assert!(
         !css.contains(".peek-composer-input { flex: 1 0 100%; }"),
         "the full-row input rule is back: it puts ⋮ and Send on their own row, \
-         the layout Ethan circled on 2026-09-11"
+         the layout the owner circled on 2026-09-11"
     );
 }
 
 /// The worker tab customizer is the grid glyph, like the one on the workers
 /// list. It shipped as ⊞ in 020df94b and came back as the word "Tabs ▾" in
-/// fe8cd4d4; Ethan asked for the glyph four separate times that day.
+/// fe8cd4d4; the owner asked for the glyph four separate times that day.
 #[test]
 fn the_worker_tab_customizer_is_the_grid_glyph() {
     let html = asset("index.html");
@@ -1661,7 +1661,7 @@ fn a_slow_send_has_a_bounded_outer_deadline() {
 /// in-memory array. A plain filter left the durable row behind and
 /// _attachmentRestore re-hydrated every sent file on the next reload, so card
 /// attachment chips piled up with green ticks despite having been delivered
-/// (Ethan, 2026-09-12). sendPeekCmd already did this; the card path had drifted.
+/// (owner, 2026-09-12). sendPeekCmd already did this; the card path had drifted.
 #[test]
 fn a_card_send_clears_its_attachments_durably() {
     let js = asset("app.js");
@@ -1680,7 +1680,7 @@ fn a_card_send_clears_its_attachments_durably() {
 /// A session change must refresh the OPEN worker-details view, not just the
 /// list. The server pushes invalidate:['sessions'] and the client answers with
 /// fetchSessions (AMUX-3503); fetchSessions only re-rendered the list, so the
-/// open peek stayed stale until its own poll or a manual reload (Ethan,
+/// open peek stayed stale until its own poll or a manual reload (owner,
 /// 2026-09-12: "there's a delay and i have to refresh page to see it"). Both the
 /// fetch path and the direct-payload SSE branch must route through the one
 /// helper so they cannot drift.
@@ -1705,7 +1705,7 @@ fn a_session_update_refreshes_the_open_details_view() {
 }
 
 /// Reconnecting must show the sync checklist draining item by item — the
-/// checkmark list (Ethan, 2026-09-12: "when reconnecting it should show that
+/// checkmark list (owner, 2026-09-12: "when reconnecting it should show that
 /// list of checkboxes and check marks of different synced things"). The
 /// mechanism (renderBanner's per-item ✔/✘/➤ states) already existed but was
 /// gated behind !quiet, and the reconnect drain ran quiet, so it never showed.
@@ -1741,7 +1741,7 @@ fn reconnect_shows_the_sync_checklist() {
     );
 }
 
-/// The worker-LIST card composer has no "Attach file" button (Ethan,
+/// The worker-LIST card composer has no "Attach file" button (owner,
 /// 2026-09-12: "remove the attach file button we don't need that from worker
 /// list page"). Attaching on a card still works by drag-and-drop and paste; the
 /// standalone 📎 button was the redundant surface. The peek composer keeps its
@@ -1751,14 +1751,14 @@ fn the_worker_list_card_has_no_attach_file_button() {
     let js = asset("app.js");
     assert!(
         !js.contains("card-file-picker"),
-        "the card composer's standalone Attach-file button is back; Ethan removed it \
+        "the card composer's standalone Attach-file button is back; the owner removed it \
          (drag-and-drop + paste still attach)"
     );
 }
 
 /// The settings menu must ESCAPE the sticky .header-row (position:sticky;
 /// z-index:40) on mobile, or its absolutely-positioned dropdown paints behind
-/// #session-view and is invisible (Ethan, 2026-09-12: "when I press the
+/// #session-view and is invisible (owner, 2026-09-12: "when I press the
 /// settings button on mobile I don't see anything"). Only leaving that stacking
 /// context (position:fixed) works; raising z-index does not. Pin the mobile
 /// fixed override so a later refactor cannot silently re-trap it.
@@ -1783,7 +1783,7 @@ fn the_mobile_settings_menu_escapes_the_sticky_header() {
 
 /// AMUX-4475: the interaction-feedback "Actions/Confirmed" hub (state/feedback.mjs
 /// appends it to .header-row) orphaned itself at the header's right edge and left
-/// the toolbar crammed in the corner. Ethan, 2026-09-12: "get rid of this and make
+/// the toolbar crammed in the corner. The owner, 2026-09-12: "get rid of this and make
 /// the toolbar use the real estate we have." It is hidden in CSS (feedback still
 /// surfaces via toasts); pin that so a refactor cannot silently restore the clutter.
 #[test]
@@ -1845,7 +1845,7 @@ fn the_message_tabs_load_a_small_first_page() {
 }
 
 /// AMUX-4475: the toolbar controls must read as one consistent bordered set
-/// (Ethan, 2026-09-12: "borders around buttons too", "make the components all
+/// (owner, 2026-09-12: "borders around buttons too", "make the components all
 /// consistent", flat emoji throughout). The AF-750 header refinement had made
 /// the icon/count buttons borderless (border-color:transparent). Pin the boxed
 /// styling back so a later refactor cannot silently flatten them again.
@@ -1855,7 +1855,7 @@ fn the_toolbar_buttons_are_boxed_not_borderless() {
     // The header override must NOT strip the border to transparent.
     assert!(
         !css.contains("border-color:transparent; background:transparent"),
-        "the header buttons are borderless again (border-color:transparent) — Ethan asked \
+        "the header buttons are borderless again (border-color:transparent) — the owner asked \
          for borders around the toolbar buttons (AMUX-4475)"
     );
     // notif bell must carry a real border in the header.
@@ -1881,7 +1881,7 @@ fn the_toolbar_buttons_are_boxed_not_borderless() {
     );
 }
 
-/// AMUX-4475: flat emoji throughout the toolbar (Ethan's choice). The settings
+/// AMUX-4475: flat emoji throughout the toolbar (The owner's choice). The settings
 /// gear was a monochrome text glyph (U+2699) while the bell was a colour emoji;
 /// the gear now carries VARIATION SELECTOR-16 (U+FE0F) so it renders as an emoji
 /// to match. Also: the bell button must not re-add an inline border:none that
@@ -1998,7 +1998,7 @@ fn the_ui_closed_statuses_match_the_servers_derivation() {
 /// rendered as `direct?` over a tooltip saying the delivery path was not
 /// recorded. It was recorded, and it was the one path that delivers no text.
 ///
-/// Ethan hit exactly that on MSG-68459: the row read `direct?`, he read it as
+/// The owner hit exactly that on MSG-68459: the row read `direct?`, he read it as
 /// sent, and reported the message as vanished. It had become AMUX-5008.
 ///
 /// A source guard rather than a render test because this file is where the
@@ -2007,7 +2007,7 @@ fn the_ui_closed_statuses_match_the_servers_derivation() {
 /// AMUX-5020. A saved profile whose DIRECTORY is gone must not render as a
 /// normal signed-in one.
 ///
-/// The registry keeps `domains` forever, so `⭐ PostHog (ethan-posthog) —
+/// The registry keeps `domains` forever, so `⭐ PostHog (owner-posthog) —
 /// us.posthog.com` is exactly what the picker drew for a profile with nothing
 /// behind it. Choosing it creates an empty directory and the session is logged
 /// out, with every visible field having said otherwise. Measured live: 11
@@ -2018,7 +2018,7 @@ fn the_ui_closed_statuses_match_the_servers_derivation() {
 /// AMUX-5033. A message from another Claude session read "Unclassified" in
 /// peek, directly above a block naming its sender in an attribute.
 ///
-/// Ethan's constraint is that classification is the ONE thing peek may change,
+/// The owner's constraint is that classification is the ONE thing peek may change,
 /// so a classifier that gives up on a message whose sender is written in the
 /// text is the defect. Claude Code delivers a peer message as the literal
 /// sentence "Another Claude session sent a message:" followed by a
@@ -2031,7 +2031,7 @@ fn the_ui_closed_statuses_match_the_servers_derivation() {
 /// The server now writes a `cmd_history` row for `origin == name` (a lane
 /// sending to itself), which previously produced no row at all. That row's type
 /// is `session` deliberately: a new type would fall through `_msgKind`'s
-/// allowlist to `unknown`, which is the badge Ethan reported, so the fix would
+/// allowlist to `unknown`, which is the badge the owner reported, so the fix would
 /// have traded an absent message for an unclassified one.
 #[test]
 fn the_type_a_self_send_is_recorded_under_is_one_the_classifier_knows() {
@@ -2157,7 +2157,7 @@ fn the_delivery_chip_still_handles_a_message_routed_to_the_board() {
     );
 }
 
-/// AMUX-5017. Ethan's own message rendered as "Unclassified" in peek, and his
+/// AMUX-5017. The owner's own message rendered as "Unclassified" in peek, and his
 /// constraint is that classification is the ONLY thing peek may change about
 /// the terminal's content — so it has to be right.
 ///
@@ -2185,7 +2185,7 @@ fn a_stamped_prompt_is_human_and_the_marker_table_still_wins() {
         "the marker table is no longer consulted — every harness notice would read as human",
     );
     let stamp_at = body.find("return 'human';").expect(
-        "a timestamp-stamped prompt no longer classifies as human; Ethan's own messages \
+        "a timestamp-stamped prompt no longer classifies as human; the owner's own messages \
                  would read as Unclassified again",
     );
     assert!(
@@ -2308,7 +2308,7 @@ fn every_inline_handler_in_index_html_calls_a_defined_function() {
 /// The schedule dialog's action row must be INSIDE its box. One stray `</div>`
 /// closed the box early and left Cancel/Save as a sibling of it in the
 /// overlay's row-flex, which on a phone split the screen in half: a 187px
-/// dialog and a detached button block (Ethan, 2026-09-30 screenshot). The
+/// dialog and a detached button block (owner, 2026-09-30 screenshot). The
 /// markup still parses, so nothing else notices.
 #[test]
 fn the_schedule_dialog_keeps_its_action_row_inside_the_box() {

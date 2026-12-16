@@ -1,4 +1,4 @@
-// Ethan, 2026-10-03 23:48: "on mobile its hard to scroll down/up when a table
+// The owner, 2026-10-03 23:48: "on mobile its hard to scroll down/up when a table
 // in peek mode is full height of peek". A box-drawing table (.peek-box) said
 // `touch-action: pan-x`, which forbids a vertical pan that STARTS on it, so a
 // table filling the peek left nothing to grab. It must pan sideways itself and

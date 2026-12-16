@@ -159,7 +159,7 @@ Both are server-side and both were checked against the running rust build:
 
 ## Deploying
 
-`.github/workflows/deploy-cloud.yml`. Two triggers (AMUX-2968, Ethan
+`.github/workflows/deploy-cloud.yml`. Two triggers (AMUX-2968, the owner
 2026-08-12):
 
 - **Automatic** — after the `rust` CI workflow finishes **successfully on

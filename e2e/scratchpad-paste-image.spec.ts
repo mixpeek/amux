@@ -1,4 +1,4 @@
-// Pasting an image into a scratchpad note (Ethan, 2026-11-08: "I should be able
+// Pasting an image into a scratchpad note (owner, 2026-11-08: "I should be able
 // to paste images in scratchpad"). The image is saved beside the note and the
 // note gets ![](name) at the cursor; the preview shows the picture. Covered for
 // the note editor and for the quick-capture box while it holds typing (an empty

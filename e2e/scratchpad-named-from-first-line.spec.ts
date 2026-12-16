@@ -1,5 +1,5 @@
 // Scratchpad .md files are named from their own contents — the first non-empty
-// line, no LLM (Ethan, 2026-10-17: "make sure the scratchpad md files are named
+// line, no LLM (owner, 2026-10-17: "make sure the scratchpad md files are named
 // according to the contents (first line, no llm needed)"). Both creation paths
 // are covered: the quick-capture box (_spCaptureSave) and the editor new-note
 // (_scratchpadNewNote -> _fileSave rename). A markdown heading marker is

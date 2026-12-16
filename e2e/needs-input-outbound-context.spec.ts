@@ -19,10 +19,10 @@ test('a held outbound message shows its full context and is decided by its appro
     context: 'the clipped card description', chips: [],
     approval: { ref: 'outbound:OUT-1', kind: 'outbound', id: 'OUT-1', remember: false, expires_at: null },
     outbound: {
-      channel: 'x', action: 'reply', account: '@ethansteininger', to: '@jane', target_url: 'https://x.com/jane/status/9',
+      channel: 'x', action: 'reply', account: '@owner-handle', to: '@jane', target_url: 'https://x.com/jane/status/9',
       text: long, worker: w.name, reason: 'she asked how we index video',
       parent: { author: '@jane', text: 'How do you index video?', url: 'https://x.com/jane/status/9', ts: '2026-11-25' },
-      thread: [{ author: '@jane', text: 'first message' }, { author: '@ethansteininger', text: 'second message' }],
+      thread: [{ author: '@jane', text: 'first message' }, { author: '@owner-handle', text: 'second message' }],
     },
   }];
   await page.route('**/api/needs-input', r => r.fulfill({ json: { items: queue, count: queue.length, snoozed: [], measured: true, n_considered: queue.length } }));
@@ -45,7 +45,7 @@ test('a held outbound message shows its full context and is decided by its appro
   await page.evaluate(async () => { await (window as any)._niFetch(); await (window as any).openNeedsInput(); });
 
   const card = page.locator('.ni-outbound');
-  await expect(card).toContainText('x reply, as @ethansteininger');
+  await expect(card).toContainText('x reply, as @owner-handle');
   await expect(card).toContainText('@jane');
   await expect(card).toContainText('she asked how we index video');
   const contexts = page.locator('.ni-context');

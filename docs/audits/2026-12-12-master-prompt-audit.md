@@ -1,6 +1,6 @@
 # amux through the "master prompt" (2026-12-12)
 
-Ethan asked (MSG, 12-12 08:52): "run the report and make suggestions", about
+The owner asked (MSG, 12-12 08:52): "run the report and make suggestions", about
 @gabriel1's master prompt (x.com/gabriel1/status/2130749150522114306). This
 report applies it to amux. It changes nothing; every number below says how it
 was measured.

@@ -186,7 +186,7 @@ pub fn card_ids(subject: &str) -> Vec<String> {
 ///
 /// A commit whose `Amux-Host` names another server is nobody's here, whatever
 /// its lane is called: on 2026-11-10 this server's `amux-helper` was told three
-/// commits "of yours" had gone live that a same-named lane on Ethan's Mac made.
+/// commits "of yours" had gone live that a same-named lane on the owner's Mac made.
 /// A commit with no `Amux-Host` (made before governance PR 15) still matches by
 /// name, and the wake says it was matched by name only.
 pub fn plan_wakes(commits: &[DeployedCommit], this_host: &str) -> BTreeMap<String, LaneWake> {

@@ -1184,7 +1184,7 @@ pub enum DetectorKind {
     /// That refusal was the end of the line: `report.chips` was counted, one WARN
     /// fired, a badge appeared, and NOTHING filed. The escalation the sweep's own
     /// comment asks for — "make it loud and let a person or the sender decide" —
-    /// went as far as a log. Ethan's 2026-08-29 screenshot is what that looks
+    /// went as far as a log. The owner's 2026-08-29 screenshot is what that looks
     /// like after a while: eight lanes carrying UNSUBMITTED TEXT at 1d, 1d, 1d,
     /// 2d, 3d, 5d and 6d. Six days is a notice reaching nobody (AMUX-3885).
     StuckComposer,
@@ -3898,7 +3898,7 @@ fn steering_fan_out(
              card closes itself. The work is only real if the queues are STILL full after \
              the reset, which points at the drain loop rather than at the limit. A credit \
              cap has no reset clock at all, and then the question is whether the fleet \
-             should be running this many lanes on one subscription, which is Ethan's call \
+             should be running this many lanes on one subscription, which is the owner's call \
              and not a per-sender fix."
                 .to_string()
         } else if reason == "not-running" {
@@ -6373,7 +6373,7 @@ fn disk_candidates(home: &std::path::Path) -> Vec<std::path::PathBuf> {
     // CHECKOUT — and a checkout is in none of the roots above.
     //
     // Measured 2026-08-24, on the report that motivated this: 23 GB sat in
-    // /Users/ethan/Dev/amux/target while the ranking listed 47 GB of ~/.amux
+    // /Users/owner/Dev/amux/target while the ranking listed 47 GB of ~/.amux
     // and named nothing bigger. It is gitignored, so `git status` cannot show
     // it either. The largest single reclaimable thing on the volume was
     // unrankable BY CONSTRUCTION — not skipped for budget, not skipped for
@@ -6776,7 +6776,7 @@ fn stuck_composer_card_after_s() -> f64 {
 ///
 /// Before it existed, "loud" ended at one WARN and a dashboard badge, and
 /// nothing filed. That is how eight lanes came to be holding unsubmitted text at
-/// 1d, 1d, 1d, 2d, 3d, 5d, 5d and 6d when Ethan screenshotted the dashboard on
+/// 1d, 1d, 1d, 2d, 3d, 5d, 5d and 6d when the owner screenshotted the dashboard on
 /// 2026-08-29. Six days is not an alert that was insufficiently urgent; it is
 /// one that reached nobody.
 ///
@@ -6886,7 +6886,7 @@ fn stuck_composer_findings(lanes: &[(String, i64)], now: f64) -> (Vec<Finding>, 
             // the stuck lane would make the escalation SUBMIT the very content
             // amux deliberately does not submit, by side effect. Whether amux may
             // press Enter on content it cannot read is the open half of
-            // AMUX-3885 and Ethan's call; arriving there through a nudge is
+            // AMUX-3885 and the owner's call; arriving there through a nudge is
             // taking it without asking. `None` routes to AMUX_AUTOFIX_SESSION,
             // which is a lane that can look at the pane and escalate to a human.
             owner: None,
@@ -7299,7 +7299,7 @@ pub fn connector_findings_from_rollup(rollup: &serde_json::Value, now: f64) -> V
             let http_st = leg.get("http").and_then(|v| v.as_u64()).unwrap_or(0);
             // A 5xx is the PROVIDER failing, not it rejecting the token, so it
             // files nothing, like `unreachable` (AF-1085: Google Calendar
-            // answered 503 "Backend Error" for esteininger21@gmail.com, the card
+            // answered 503 "Backend Error" for personal@example.com, the card
             // said the token was rejected, and the next canary read 200). A 4xx
             // is the API refusing this credential or grant, which is the rot.
             if http_st >= 500 {
@@ -9059,7 +9059,7 @@ async fn autofix_tick_with_inputs(
     // whose cost compounds silently — every commit after the first looks shipped
     // and is not.
     //
-    // Routed through the OWNER ALERT, which is Ethan's own configured channel
+    // Routed through the OWNER ALERT, which is the owner's own configured channel
     // set, so this does not decide how to reach him — he already did, and
     // `urgent_alert_decision` supplies the 60s dedupe and the storm mute.
     //
@@ -10483,9 +10483,9 @@ mod tests {
         );
 
         // EVERY source shape the writer can emit, against the same predicate.
-        // `manual:<who>` produces '[SCHED-9] [manual:ethan] Nightly sync', a
+        // `manual:<who>` produces '[SCHED-9] [manual:owner] Nightly sync', a
         // form no hand-written fixture in this file had ever contained.
-        for source in ["cron-rs", "manual:ethan", "trigger"] {
+        for source in ["cron-rs", "manual:owner", "trigger"] {
             let conn = schedule_health_conn();
             conn.execute(
                 "INSERT INTO schedule_runs(schedule_id,ran_at,status,note,source) VALUES('SCHED-9',?1,'delivered','confirmed',?2)",
@@ -11107,7 +11107,7 @@ mod tests {
     /// queued card's owner, a nudge is a send, and a send into a collapsed paste
     /// answers with Escape+Enter (AMUX-3880) — so owning it with the stuck lane
     /// makes the escalation submit the unreadable content by side effect, which
-    /// is the half of AMUX-3885 that is Ethan's call, taken without asking.
+    /// is the half of AMUX-3885 that is the owner's call, taken without asking.
     #[test]
     fn the_card_is_not_routed_back_into_the_lane_it_would_press_enter_in() {
         std::env::remove_var("AMUX_STUCK_COMPOSER_CARD_MIN");

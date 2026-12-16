@@ -1,6 +1,6 @@
 //! A rename must carry every table keyed by a session name (AMUX-4033).
 //!
-//! Ethan, 2026-09-02: "I tried to rename a worker and it doesnt work ... make
+//! The owner, 2026-09-02: "I tried to rename a worker and it doesnt work ... make
 //! sure renames dont change anything under the hood."
 //!
 //! The rename cascade carried two hand-maintained arrays of table names. A

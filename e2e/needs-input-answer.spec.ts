@@ -1,4 +1,4 @@
-// Ethan, 2026-10-01 (iPhone): the peek header's NEEDS INPUT chip was squeezed
+// The owner, 2026-10-01 (iPhone): the peek header's NEEDS INPUT chip was squeezed
 // between the worker name and the model pill and clipped mid-word; tapping it
 // must open the card with somewhere to answer. And the group row's Reset goes
 // first. No real data changes: the worker, card and every write are fakes.
@@ -65,7 +65,7 @@ test('needs-input chip has its own row, is not clipped, and opens the card with 
     const tb = document.querySelector('#peek-overlay .peek-toolbar')!.getBoundingClientRect();
     return { rowTop: r.top, titleBottom: t.bottom, titleRight: t.right, toolbarLeft: tb.left, left: cr.left, right: cr.right, vw: innerWidth, h: cr.height,
       // A wide desktop puts the ask in the header band, between the name and
-      // the toolbar (Ethan, 2026-10-23); everywhere else it is its own row.
+      // the toolbar (owner, 2026-10-23); everywhere else it is its own row.
       wide: matchMedia('(min-width: 1100px) and (hover: hover) and (pointer: fine)').matches,
       titleHasChip: !!document.querySelector('#peek-title-row .status-badge.needs-input') };
   });

@@ -1,6 +1,6 @@
 # Competitor landing pages, 2026-11-03
 
-Why this exists: Ethan asked for a homepage that is succinct, quiet and demo-led,
+Why this exists: The owner asked for a homepage that is succinct, quiet and demo-led,
 with the four calls to action kept (the apps, Star on GitHub, Cloud, the install
 command). This is what the competitors' first screens do, measured in a real
 browser at 1440x900 on 2026-11-03, and what the amux homepage borrowed.

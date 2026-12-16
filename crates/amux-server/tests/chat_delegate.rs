@@ -124,7 +124,7 @@ async fn a_chat_delegate_reads_the_live_worker_without_ever_touching_it() {
     let app = router(state.clone());
 
     // A delegate is a background job on the EXISTING worker, never a worker of
-    // its own (Ethan, 2026-10-01: "it should be a background task on the
+    // its own (owner, 2026-10-01: "it should be a background task on the
     // existing chats worker"). The worker list must not change around a job.
     let worker_names = |v: &Value| -> Vec<String> {
         let mut n: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|s| s["name"].as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -200,7 +200,7 @@ async fn a_chat_delegate_reads_the_live_worker_without_ever_touching_it() {
     assert!(!home.join("sessions").read_dir().unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("delegate")),
         "no session file is written for a delegate");
 
-    // 1b. Nothing but the owner comes into a Chat tab (Ethan, 2026-12-09): a
+    // 1b. Nothing but the owner comes into a Chat tab (owner, 2026-12-09): a
     // LANE posting to it is refused and pointed at the worker.
     let (code, r) = call(&app, "POST", "/api/sessions/social@chat/send", "some-helper",
         Some(json!({"text": "probe from a helper"}))).await;

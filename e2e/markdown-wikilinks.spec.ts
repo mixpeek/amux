@@ -1,4 +1,4 @@
-// Obsidian wikilinks link (Ethan, 2026-10-20: a lesson table of
+// Obsidian wikilinks link (owner, 2026-10-20: a lesson table of
 // [[#Lesson 1 ...|1. ...]] showed as text, "these should link"): a heading link
 // scrolls to its heading, a note link opens the note (at its heading).
 import { test, expect } from './fixtures';

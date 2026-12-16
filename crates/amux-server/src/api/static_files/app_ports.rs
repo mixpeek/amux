@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn the_handoff_keeps_the_host_and_takes_the_apps_port() {
-        assert_eq!(on_port("https://desktop.tail5ce8f5.ts.net:8825", 8826), "https://desktop.tail5ce8f5.ts.net:8826");
+        assert_eq!(on_port("https://desktop.tailnet-example.ts.net:8825", 8826), "https://desktop.tailnet-example.ts.net:8826");
         assert_eq!(on_port("https://[::1]:8825", 8830), "https://[::1]:8830");
         assert_eq!(on_port("https://localhost", 8830), "https://localhost:8830");
     }

@@ -1,6 +1,6 @@
 // A worker's groups are a multiselect in the edit modal: each group is a chip
 // that can be removed, existing groups are offered to add, a new name can be
-// typed, and Save updates the worker at once (Ethan, 2026-10-20: "i can remove
+// typed, and Save updates the worker at once (owner, 2026-10-20: "i can remove
 // groups and it'll update. also make groups multiselect not just comma
 // separated").
 import { test, expect, Page } from './fixtures';

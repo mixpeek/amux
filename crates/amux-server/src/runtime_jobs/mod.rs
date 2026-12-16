@@ -362,7 +362,7 @@ where
         // with a rapid-fire catch-up volley (the spin-catcher lesson — a
         // detector/maintainer must not amplify the load it exists to manage).
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        // MANUAL TRIGGER (AMUX-4046). Ethan: "make it so i can manually run a
+        // MANUAL TRIGGER (AMUX-4046). The owner: "make it so i can manually run a
         // system schedule right then and there so that i can test it."
         //
         // ONE seam for all 31 jobs. Because this is the only constructor of a

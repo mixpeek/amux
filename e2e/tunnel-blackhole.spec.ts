@@ -2,7 +2,7 @@ import { test, expect } from './fixtures';
 
 // A DEAD TUNNEL HANGS; IT DOES NOT REFUSE.
 //
-// Reported by Ethan 2026-09-08: a client reaching amux over Tailscale "is
+// Reported by the owner 2026-09-08: a client reaching amux over Tailscale "is
 // unable to send or receive anything new. it just stores everything that's
 // been cached and presents it as if it's new."
 //

@@ -1,4 +1,4 @@
-// Races outside the worker tabs (Ethan, 2026-10-24: "theres race conditions
+// Races outside the worker tabs (owner, 2026-10-24: "theres race conditions
 // all over the app"): a second press while the first is in flight, a reply to
 // an older action landing over a newer one, a slow load wiping edits made
 // while it was out, and a badge refreshed on a different clock than the data

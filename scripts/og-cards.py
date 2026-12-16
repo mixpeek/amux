@@ -182,7 +182,7 @@ def card_text(path, src, head):
 # software they already use, not the coding agents a developer page names. The
 # hand-made concierge card that used to cover all of them said "Dental, Skilled
 # nursing" on every industry page and "HIPAA-compliant", a claim the site does
-# not make (Ethan, 2026-12-07: "fix all preview images across every page").
+# not make (owner, 2026-12-07: "fix all preview images across every page").
 DEV_TAGS = ["Claude Code", "Codex", "Gemini CLI"]
 BUSINESS_TAGS = ["Done for you", "Your own logins", "You approve"]
 

@@ -1,5 +1,5 @@
 // Expanding a skill in the Skills tab shows example invocations inferred from
-// its markdown (Ethan, 2026-10-10). Written examples (lines in the file that
+// its markdown (owner, 2026-10-10). Written examples (lines in the file that
 // already invoke the skill) come from the real server; inferred ones come from
 // the meta-task model, which CI does not have, so those cases stub only the
 // examples endpoint and keep everything else real.

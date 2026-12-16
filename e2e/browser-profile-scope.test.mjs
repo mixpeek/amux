@@ -22,7 +22,7 @@ const end = app.indexOf('// ── Simple tab config', start);
 assert.ok(start > 0 && end > start, 'editor block found in app.js');
 const snippet = app.slice(start, end);
 
-const PROFILES = ['default', 'consolidated', 'ethan-tubescience', 'dz-local-test',
+const PROFILES = ['default', 'consolidated', 'owner-tubescience', 'dz-local-test',
   'persona-alex-a1', 'persona-alex-a2', 'persona-sam-c3', 'persona-sam-c4', 'netsuite'];
 
 function fixture(allow, deny) {
@@ -84,7 +84,7 @@ async function run(width) {
   await page.screenshot({path: path.join(shotDir, `browser-profile-scope-${width}-initial.png`), fullPage: true});
 
   // Tap a profile to add it to Allow, switch to Deny and type a glob.
-  await page.locator('.scope-bp-prof', {hasText: 'ethan-tubescience'}).click();
+  await page.locator('.scope-bp-prof', {hasText: 'owner-tubescience'}).click();
   await page.locator('.scope-bp-seg button', {hasText: 'Add to Deny'}).click();
   await page.fill('.scope-bp-input', 'persona-sam-*');
   await page.locator('.scope-bp-add .btn').click();
@@ -96,7 +96,7 @@ async function run(width) {
   await page.waitForFunction(() => document.querySelector('.scope-bp-save')?.disabled === true);
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0], {level: 'group', name: 'gtm', capability: 'env', value: {
-    AMUX_BROWSER_PROFILES_ALLOW: 'persona-*,ethan-tubescience',
+    AMUX_BROWSER_PROFILES_ALLOW: 'persona-*,owner-tubescience',
     AMUX_BROWSER_PROFILES_DENY: 'netsuite,persona-sam-*'}});
   assert.match(await page.locator('.scope-bp-count').innerText(), /3 of 9 usable/);
 

@@ -2764,7 +2764,7 @@ ${CTA}`,
 <h2>Session Naming Conventions</h2>
 <p>Clear naming conventions make fleet management much easier:</p>
 <pre><code># Format: [owner]-[domain]-[task-type]
-eh-auth-feature      # Ethan, auth domain, feature work
+eh-auth-feature      # the owner, auth domain, feature work
 jd-payments-tests    # Jordan, payments domain, test writing
 team-infra-deploy    # Shared, infrastructure, deployment
 

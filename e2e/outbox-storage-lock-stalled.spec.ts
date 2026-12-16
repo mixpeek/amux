@@ -2,7 +2,7 @@
 // disabled until it is. The save takes the outbox storage lock, which every
 // window of the Mac app shares; WebKit suspends a hidden window, and one
 // suspended after the lock was granted held it for good. Send then stayed
-// greyed with the message still typed (Ethan, 2026-10-29). A visible window
+// greyed with the message still typed (owner, 2026-10-29). A visible window
 // now takes that lock over after a short wait. The send route is a fake:
 // nothing reaches a real worker.
 import { test, expect, Page } from './fixtures';

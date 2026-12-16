@@ -14,7 +14,7 @@ import XCTest
 ///     iOS never showed it in the sheet.
 ///   - the row reading "AmuxApp" rather than "amux", because the share sheet
 ///     labels an extension with its CONTAINING APP's name and the app had no
-///     `CFBundleDisplayName`. Found 2026-09-23 when Ethan went looking for
+///     `CFBundleDisplayName`. Found 2026-09-23 when the owner went looking for
 ///     "amux" in the sheet's app list and did not find it.
 ///
 /// The CI guard added for the first one checks the appex is EMBEDDED, which is
@@ -295,7 +295,7 @@ final class ShareSheetUITests: XCTestCase {
         // about the sheet.
     }
 
-    /// OWNER FEEDBACK CHECKLIST (Ethan, 2026-09-23 .. 2026-10-01), one test that
+    /// OWNER FEEDBACK CHECKLIST (owner, 2026-09-23 .. 2026-10-01), one test that
     /// walks every point he raised about this sheet and leaves a named
     /// screenshot per point in SHOT_DIR. Sends ONLY to throwaway workers named in
     /// SHARE_TARGETS (created stopped by the caller and removed after), and
@@ -454,7 +454,7 @@ final class ShareSheetUITests: XCTestCase {
         }
     }
 
-    /// SEND MATRIX (Ethan, 2026-10-02: "make sure the share works with files
+    /// SEND MATRIX (owner, 2026-10-02: "make sure the share works with files
     /// too, also it should have feedback i click send nothing happens"). One
     /// case per run, chosen by CASE, so the host can switch the server proxy
     /// (normal, slow, fail) between cases:
@@ -608,7 +608,7 @@ final class ShareSheetUITests: XCTestCase {
         if let feedbackAt { XCTAssertLessThan(feedbackAt, 2.0, "feedback took \(feedbackAt)s") }
     }
 
-    /// Ethan, 2026-10-03: cached workers load instantly, Send queues offline
+    /// The owner, 2026-10-03: cached workers load instantly, Send queues offline
     /// with feedback, last shared sorts first. One CASE per run, because the
     /// runner changes the App Group server URL between cases:
     ///   warm      real server: open, measure open-to-first-row, cancel (fills the cache)

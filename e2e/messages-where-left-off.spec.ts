@@ -1,11 +1,11 @@
-// Opening a conversation goes back to where you left off (Ethan, 2026-10-29:
+// Opening a conversation goes back to where you left off (owner, 2026-10-29:
 // "when i open messages it should scroll to where i left off"): the first
 // message someone else sent since your last read, under a "New" line, else the
 // post you were reading when you left. The API is stubbed, like the other
 // Messages specs.
 import { test, expect, Page } from './fixtures';
 
-const ME = { email: 'ethan@x.com', key: 'person:ethan@x.com', kind: 'person', name: 'ethan', scope_level: 'global', scope_name: '' };
+const ME = { email: 'owner@x.com', key: 'person:owner@x.com', kind: 'person', name: 'owner', scope_level: 'global', scope_name: '' };
 const A = 'g:general', B = 'g:other';
 const LIST = { measured: true, n_considered: 2, me: ME,
   channels: [{ conv: A, name: 'general', unread: 20, mentions: 0, last_ts: 0 }, { conv: B, name: 'other', unread: 0, mentions: 0, last_ts: 0 }],

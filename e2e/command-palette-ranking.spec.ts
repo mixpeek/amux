@@ -1,4 +1,4 @@
-// Cmd-K ranking (Ethan, 2026-10-24): exact names and ids first, then prefix
+// Cmd-K ranking (owner, 2026-10-24): exact names and ids first, then prefix
 // and word matches, then fuzzy; titles over bodies; active work over old
 // completed work; archived and discarded only when asked; 8 rows first;
 // recent places when the box is empty; and the highlighted row holds still

@@ -1,4 +1,4 @@
-// Ethan, 2026-10-27: "make sure when i have a tab content open like a
+// The owner, 2026-10-27: "make sure when i have a tab content open like a
 // particular message in global message view like if im messaging someone and
 // switch to worker view it retains the view of the msg".
 // Conversations are stubbed (the test server has no workers or people).

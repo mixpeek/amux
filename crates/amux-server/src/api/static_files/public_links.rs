@@ -1,6 +1,6 @@
 //! What the Apps tab (formerly Pages; internal id `pages`) provisions besides
 //! worker-backed HTML apps (api/pages.rs), one store, three
-//! kinds (Ethan, 2026-10-25: "pages = internal apps, external apps, external
+//! kinds (owner, 2026-10-25: "pages = internal apps, external apps, external
 //! facing files", proxies consolidated into it):
 //!
 //! - `internal`: an app on a port, for the signed-in owner only. Opened inside
@@ -62,7 +62,7 @@ pub(crate) struct Link {
     pub created_at: i64,
     /// The person who approved a public link. Empty means pending: a link a
     /// worker asked for is served to nobody until the owner approves it in
-    /// Pages (Ethan, 2026-10-25: exposure is opt in). A link saved before this
+    /// Pages (owner, 2026-10-25: exposure is opt in). A link saved before this
     /// field existed reads as pending too, so an upgrade fails closed.
     #[serde(default)]
     pub approved_by: String,
@@ -97,7 +97,7 @@ pub(crate) struct Link {
 impl Link {
     /// The worker this app belongs to: the one the owner assigned, else the
     /// worker that published it. Empty for an app a person added in Apps and
-    /// never assigned, which Apps shows as "No worker" (Ethan, 2026-12-14:
+    /// never assigned, which Apps shows as "No worker" (owner, 2026-12-14:
     /// a worker's detail view lists its apps, so every app needs a worker).
     pub(crate) fn worker_of(&self) -> &str {
         if !self.worker.is_empty() {
@@ -555,7 +555,7 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
                 tracing::warn!(kind = %kind, measured = true, n_considered = 1, verdict = "public_link_refused", why, "file link refused");
                 return bad(StatusCode::BAD_REQUEST, why);
             }
-            // A FILE FOR THE OWNER IS NOT A PAGE (Ethan, 2026-10-28: "it is
+            // A FILE FOR THE OWNER IS NOT A PAGE (owner, 2026-10-28: "it is
             // making page apps for just files. pages apps should only be used
             // if we're being explicitly asked"). A worker showed three
             // workbooks and a rules doc as four Pages, each waiting for
@@ -1257,7 +1257,7 @@ mod tests {
         assert!(g.contains("goes into the app itself"), "password and feedback live in the app: {g}");
     }
 
-    /// Ethan, 2026-12-14: a worker's detail view has an Apps tab, so every app
+    /// The owner, 2026-12-14: a worker's detail view has an Apps tab, so every app
     /// names its worker. The publisher is the default; a person's assignment
     /// wins; an app a person added has none until assigned; "" goes back.
     #[test]
@@ -1317,7 +1317,7 @@ mod tests {
         let mut l = Link { id: new_id().unwrap(), kind: "file".into(), port: 0, path: "/x".into(), title: String::new(), aliases: Vec::new(),
             created_by: "mtp-demo".into(), created_at: 0, approved_by: String::new(), ..Default::default() };
         assert!(!l.is_live(), "asked for by a worker: pending, served to nobody");
-        l.approved_by = "member:ethan@mixpeek.com".into();
+        l.approved_by = "member:owner@mixpeek.com".into();
         assert!(l.is_live());
         l.kind = "internal".into();
         assert!(!l.is_live(), "an internal app is never public");
@@ -1417,8 +1417,8 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert("host", "sandbox.amux.io".parse().unwrap());
         assert_eq!(origin_of(&h).as_deref(), Some("https://sandbox.amux.io"));
-        h.insert("host", "desktop.tail5ce8f5.ts.net:8824".parse().unwrap());
-        assert_eq!(origin_of(&h).as_deref(), Some("https://desktop.tail5ce8f5.ts.net:8824"));
+        h.insert("host", "desktop.tailnet-example.ts.net:8824".parse().unwrap());
+        assert_eq!(origin_of(&h).as_deref(), Some("https://desktop.tailnet-example.ts.net:8824"));
         for lo in ["localhost:8824", "127.0.0.1:8824", "[::1]:8824", "0.0.0.0"] {
             h.insert("host", lo.parse().unwrap());
             assert_eq!(origin_of(&h), None, "{lo}");

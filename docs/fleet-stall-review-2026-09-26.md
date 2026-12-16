@@ -9,29 +9,29 @@ Method: for the 24 running workers with owner messages in the history window (Se
 | Worker | State | Why not complete |
 |---|---|---|
 | celery-retirement | In progress | Real work left (lifecycle matrix 7/17 failing, load round 2, prod roll). Lost ~80 min to the weekly limit, 15:11Z to 16:32Z. |
-| gs-4-gke-minimization | In progress | Grant #1 (actAs on node SA) still unrun by Ethan. Said "last lever I can pull alone", opened AskUserQuestion that sat ~19 min, then found more levers it could pull alone. |
+| gs-4-gke-minimization | In progress | Grant #1 (actAs on node SA) still unrun by the owner. Said "last lever I can pull alone", opened AskUserQuestion that sat ~19 min, then found more levers it could pull alone. |
 | mvs-infra | Idle, watchers armed | Incident work was legitimate. Deferred auto-fix canary with "unless you want it sooner" despite authority. Lost ~76 min to the weekly limit. SCHED-494 preflight output unreadable. |
-| mixpeek-frustrations | In progress | Holds ~145 touchpoint cards on MF-2226 for Ethan. Correction: this review first said mixpeek-general had approved them; MF-2226 records its entry as "SORT ONLY, NOT AN APPROVAL", and new public surfaces need Ethan by name, so holding them is correct. Lost ~81 min to the weekly limit. |
+| mixpeek-frustrations | In progress | Holds ~145 touchpoint cards on MF-2226 for the owner. Correction: this review first said mixpeek-general had approved them; MF-2226 records its entry as "SORT ONLY, NOT AN APPROVAL", and new public surfaces need the owner by name, so holding them is correct. Lost ~81 min to the weekly limit. |
 | gs-3-bucket-objects | In progress | Waiting on mvs-infra clearance, watched by regex over mvs-infra's pane (fired a false positive). Promotions failed canary under load; retry scheduled. |
-| gs-10-zero-base-cicd | In progress, partly blocked | Two asks for Ethan live only in its STATUS.md as BLOCKED-ASK lines (roll MVS prod primary without warm standby; enable paid Staging E2E). None became needsyou cards. |
-| tubescience-parity | In progress | Bandwidth-bound vector backfill (1,200/3,310). Needs a semantic-search sign-in from Ethan, stated only in prose. TP-35/TP-36 stale in todo. |
-| mac-ops | Done | Said a Monitor would notify it but none was armed; next turn died on "API Error: The response stopped arriving" and sat idle until Ethan's continue at 13:14. |
-| gtm-engine | Done, waiting on Ethan | 192 emails rewritten and loaded. Needs "go" on Programmatic I/O and the $749 AW pass. Cost one round trip asking "say go" for an in-boundary rewrite. |
-| launch-videos | Done, waiting on Ethan | Publish approvals and a music sync licence are Ethan's. LV-109 epic reads Closed but status is backlog; 7+ LV needsyou cards, oldest 08-15. |
-| mixpeek-ops-server | Mostly done | Category catalog exists (MOS-219) but runtime enable/disable 503s in prod (MOS-20) and it did not pick that up. Ethan asked the same thing twice. |
+| gs-10-zero-base-cicd | In progress, partly blocked | Two asks for the owner live only in its STATUS.md as BLOCKED-ASK lines (roll MVS prod primary without warm standby; enable paid Staging E2E). None became needsyou cards. |
+| tubescience-parity | In progress | Bandwidth-bound vector backfill (1,200/3,310). Needs a semantic-search sign-in from the owner, stated only in prose. TP-35/TP-36 stale in todo. |
+| mac-ops | Done | Said a Monitor would notify it but none was armed; next turn died on "API Error: The response stopped arriving" and sat idle until the owner's continue at 13:14. |
+| gtm-engine | Done, waiting on the owner | 192 emails rewritten and loaded. Needs "go" on Programmatic I/O and the $749 AW pass. Cost one round trip asking "say go" for an in-boundary rewrite. |
+| launch-videos | Done, waiting on the owner | Publish approvals and a music sync licence are the owner's. LV-109 epic reads Closed but status is backlog; 7+ LV needsyou cards, oldest 08-15. |
+| mixpeek-ops-server | Mostly done | Category catalog exists (MOS-219) but runtime enable/disable 503s in prod (MOS-20) and it did not pick that up. The owner asked the same thing twice. |
 | random | Done | Nothing outstanding. |
 | mixpeek-cicd | Answered, fixes parked | Ends turns with "awaiting your word" on MC-2092/2094/2096, all in-boundary code fixes. |
 | mixpeek-general | Audit done, follow-ups stuck | Owning lanes (mixpeek-observability, backend) are paused, sends refused, so it left their items instead of owning them. Board writes returned 000 five times. |
 | mixpeek-finances | Done | Correctly refused to pay (money). Left 2025 amounts "unknown" though the source was already found; offered to draft an email instead of queuing it. |
 | gtm-videos | Idle after /clear | Nothing pending. Remote Control "account changed" banner on all panes. |
 | desktop | Done | First scoring round failed because amux silently refuses automated sends into an isolated lane. |
-| amux-frustrations | Done, waiting on Ethan | Outward PR replies drafted for Ethan. The instruction that started the work was typed in the pane and never reached history. |
+| amux-frustrations | Done, waiting on the owner | Outward PR replies drafted for the owner. The instruction that started the work was typed in the pane and never reached history. |
 | amux-helper | Done, unverified in UI | Everything pushed; UI checks deferred until the build deploys, and nothing wakes it when it does. |
-| gtm-ticker | Waiting on Ethan | Email approvals expire after an hour and get re-requested every fire; four have expired twice. A push-retry loop swallowed a guard's error text for hours. |
+| gtm-ticker | Waiting on the owner | Email approvals expire after an hour and get re-requested every fire; four have expired twice. A push-retry loop swallowed a guard's error text for hours. |
 | mixpeek-homepage-claude | Done | Latest asks live and verified on prod. 11 auto-captured intake cards left in todo for shipped work. |
-| mvs-research | Partly blocked, partly stalled | MVS build/deploy workflows off since 9/21 and MP-106 needs sign-off (Ethan). MR-288: said "Next I'll build the streaming loader" and never did; card sits in doing. |
-| social-activities | Blocked on Ethan | Gmail reauth needs the OAuth app published to Production. The diagnosis was appended to an archived card for another account, so nobody owns it. |
-| primis | Done, waiting on Ethan | Draft to an external contact delivered. Six capture cards open; a send-pipeline test probe was injected into this customer pane. |
+| mvs-research | Partly blocked, partly stalled | MVS build/deploy workflows off since 9/21 and MP-106 needs sign-off (owner). MR-288: said "Next I'll build the streaming loader" and never did; card sits in doing. |
+| social-activities | Blocked on the owner | Gmail reauth needs the OAuth app published to Production. The diagnosis was appended to an archived card for another account, so nobody owns it. |
+| primis | Done, waiting on the owner | Draft to an external contact delivered. Six capture cards open; a send-pipeline test probe was injected into this customer pane. |
 
 ## Harness fixes, grouped by root cause
 
@@ -46,7 +46,7 @@ Ordered by how many workers each would have helped.
 7. **Approvals that expire faster than the owner reads them (gtm-ticker).** Keep an email approval pending until acted on; send one daily digest instead of re-requesting on every fire.
 8. **Observability gaps (mvs-infra, amux-frustrations, desktop, primis, mixpeek-ops-server).** Store stdout tail and exit code for shell schedules without .bash_profile noise. Record prompts typed directly into a pane as history rows. Return a distinct 403 isolated_target for automated sends to isolated lanes, and warn at schedule creation. Keep delivery probes out of real worker panes. Flag a near-duplicate owner message as a repeat and attach the earlier result.
 
-## Waiting on Ethan
+## Waiting on the owner
 
 - gs-10: may it roll the MVS prod primary without a warm standby; enable paid Staging E2E.
 - gs-4: run grant #1 (actAs on the node service account).

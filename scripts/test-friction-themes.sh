@@ -10,7 +10,7 @@
 #     report still prints, still says "measured", and Mixpeek reads as clean.
 #     That is the exact shape of the failure this fleet has 41 ledger entries
 #     about, so cell C is the most important one in the file.
-#   - `continue` is how Ethan drives the fleet every evening. Counting it as a
+#   - `continue` is how the owner drives the fleet every evening. Counting it as a
 #     restatement of the idle-stall rule fired that class on normal operation
 #     (11 hits in one window, 7 of them one broadcast). Cell D pins the filter.
 #   - He pastes documents under his instructions. Matching rule classes against
@@ -241,7 +241,7 @@ fi
 # ---------------------------------------------------------------------------
 # Cell H: "attribution" in the MARKETING sense must not score the session class
 # (AF-392). Cell E covers a word appearing only in PASTED CONTEXT; this is the
-# other miss, where Ethan writes the word himself in a different domain. Three of
+# other miss, where the owner writes the word himself in a different domain. Three of
 # three hits on 2026-09-01 were GTM measurement attribution, and n=3 against a
 # 0.15/day baseline read as a 20x spike that was entirely noise.
 #
@@ -433,7 +433,7 @@ assert not perms, (
 "; then
   ok "E: pasted context below an instruction does not score a rule class"
 else
-  bad "E: rule classes are matching text Ethan pasted, not text he wrote"
+  bad "E: rule classes are matching text the owner pasted, not text he wrote"
 fi
 
 # ---------------------------------------------------------------------------
@@ -480,7 +480,7 @@ fi
 
 # H. AF-450: `e2e` as a task LABEL is not a restatement of the verification rule.
 #
-# The bare \be2e\b arm counted Ethan's own harness prompt names — measured
+# The bare \be2e\b arm counted the owner's own harness prompt names — measured
 # 2026-09-03, 9 of the signal's 18 window hits fired on that arm alone and every
 # one was a label. THE CONTROL IS THE SECOND HALF: a real demand mentioning e2e
 # must still match, or the fix has deleted the signal rather than sharpened it.

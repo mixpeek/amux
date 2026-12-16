@@ -6339,7 +6339,7 @@
       "reply",
       "threading"
     ],
-    "description": "Reply routing now excludes all connected accounts and owned domains from the recipient set, so replying to a message you sent no longer emails yourself. reply_all targets all external participants; single reply targets the external From (or To if you were the sender). Fail-closed: if no external recipient is found, the reply is refused rather than silently emailing yourself. Cross-account threading is also fixed — a thread on info@ can now be replied to from ethan@ with correct In-Reply-To / References headers."
+    "description": "Reply routing now excludes all connected accounts and owned domains from the recipient set, so replying to a message you sent no longer emails yourself. reply_all targets all external participants; single reply targets the external From (or To if you were the sender). Fail-closed: if no external recipient is found, the reply is refused rather than silently emailing yourself. Cross-account threading is also fixed — a thread on info@ can now be replied to from owner@ with correct In-Reply-To / References headers."
   },
   {
     "hash": "e20de17c8644a9d7d21572c38c6f8907493f7795",
@@ -6404,7 +6404,7 @@
       "gmail",
       "messaging"
     ],
-    "description": "The /api/email/send endpoint now accepts comma-separated addresses in both the 'to' and 'cc' fields — e.g. 'alice@co.com, bob@co.com'. Previously, only a single address per field was accepted. Works with both Gmail API accounts (ethan@mixpeek.com, info@mixpeek.com) and Mail.app fallback accounts."
+    "description": "The /api/email/send endpoint now accepts comma-separated addresses in both the 'to' and 'cc' fields — e.g. 'alice@co.com, bob@co.com'. Previously, only a single address per field was accepted. Works with both Gmail API accounts (owner@mixpeek.com, info@mixpeek.com) and Mail.app fallback accounts."
   },
   {
     "hash": "cee5a7f3d8b14e9a7c012f34567890abcdef1234",
@@ -7098,7 +7098,7 @@
       "gmail",
       "integration"
     ],
-    "description": "The /api/email/send and /api/email/reply endpoints now route through the Gmail API for connected Google Workspace accounts (ethan@mixpeek.com, info@mixpeek.com). Replies thread correctly via In-Reply-To/References headers, the account's real Gmail signature is auto-appended, and every send is audit-logged to email-sent.jsonl. Mail.app/AppleScript is retained as fallback for non-Gmail accounts. Connect a new Gmail account via GET /api/gmail/auth?account=<email>."
+    "description": "The /api/email/send and /api/email/reply endpoints now route through the Gmail API for connected Google Workspace accounts (owner@mixpeek.com, info@mixpeek.com). Replies thread correctly via In-Reply-To/References headers, the account's real Gmail signature is auto-appended, and every send is audit-logged to email-sent.jsonl. Mail.app/AppleScript is retained as fallback for non-Gmail accounts. Connect a new Gmail account via GET /api/gmail/auth?account=<email>."
   },
   {
     "hash": "1cde9780",

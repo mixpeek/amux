@@ -4,14 +4,14 @@ Card AMUX-5432. Owner request, 2026-10-01 10:00 and 10:02.
 
 ## Why
 
-Ethan asked the `social-activities` Chat "what is the dress code for the
+The owner asked the `social-activities` Chat "what is the dress code for the
 brownstone today?". The terminal worker could have fetched the event page in
 one step. The Chat could not: its tools are narrower than the worker's
-(WebFetch was denied), so it told Ethan to look it up himself.
+(WebFetch was denied), so it told the owner to look it up himself.
 
 His rules for the fix:
 
-- Chat stays a Q&A surface. Ethan can still talk to the worker terminal.
+- Chat stays a Q&A surface. The owner can still talk to the worker terminal.
 - Chat may do real work through the worker's own coding agent, read-only.
 - It must not interfere with the worker, whether the worker is busy or idle.
 - It must be model agnostic: claude, codex, gemini, whatever the worker runs.

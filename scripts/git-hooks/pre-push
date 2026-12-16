@@ -1042,7 +1042,7 @@ def main():
                 malformed.append(tok)
                 continue
             # THREE FIELDS = OWNER CONSENT ON BEHALF OF AN UNREACHABLE WORKER
-            # (Ethan, 2026-08-23). An ISOLATED raw-agent worker has the amux
+            # (owner, 2026-08-23). An ISOLATED raw-agent worker has the amux
             # harness stripped and is reachable only by the owner from the
             # dashboard, so `amux send <them>` is REFUSED by construction. That
             # made two of the guard's three exits unwalkable for their commits:
@@ -1386,7 +1386,7 @@ def main():
                 # finally name the blocker instead of describing a hole. Before,
                 # a human's own commit and a hook-bypassing graft both arrived
                 # as absence and got the same "NO lane can claim them" text —
-                # which reads as corruption when the real answer is "Ethan
+                # which reads as corruption when the real answer is "The owner
                 # committed something; ask him".
                 w("  BLOCKING RUN: the %d commit(s) at the bottom were committed by a\n"
                   "  HUMAN (Amux-Session: (human)) — not by any lane. No session can\n"

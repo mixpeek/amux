@@ -1,6 +1,6 @@
 # Location history
 
-Ethan, 2026-10-01: "make it so that the amux app tracks my location in the most
+The owner, 2026-10-01: "make it so that the amux app tracks my location in the most
 accurate best-practice way, using the iOS native capability ... my goal is to
 store my full location history (walking, driving, biking, train riding, etc.)
 so I can track where I am at any given point and associate it with different
@@ -20,7 +20,7 @@ details page there should be a Location history tab in maps."
 - **Stops and trips have stable ids.** Other things (a board card, a calendar
   event, a note) can point at "where I was then".
 
-The data is Ethan's and stays on his amux server. It is never sent to a third
+The data is the owner's and stays on his amux server. It is never sent to a third
 party, never fed to analytics, and nothing outside the server and the phone
 reads it.
 
@@ -41,7 +41,7 @@ classifier then improves every past day for free, and nothing has to be
 migrated when the rules change (ethos rule: the feature gets better as the
 inputs do, instead of freezing an old guess into rows).
 
-## Raw capture first (Ethan, 2026-10-01 22:35)
+## Raw capture first (owner, 2026-10-01 22:35)
 
 "The point of location history is to be able to plot out everywhere I've been
 and routes and do fun analytics/statistics, so it needs to have raw granular
@@ -219,7 +219,7 @@ function, so a better clustering can replace it without touching storage.
   they already do for pins. Viewing a day tells the tile server which map
   squares you looked at, not your points or times.
 
-## Ethan: App Store
+## The owner: App Store
 
 TestFlight internal testing needs no App Review, so the build that ships with
 this goes straight to TestFlight. If the app is later submitted to the App

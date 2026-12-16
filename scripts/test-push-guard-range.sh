@@ -254,7 +254,7 @@ else
 fi
 
 
-# ── J/K. OWNER CONSENT for an ISOLATED worker (Ethan, 2026-08-23) ───────────
+# ── J/K. OWNER CONSENT for an ISOLATED worker (owner, 2026-08-23) ───────────
 # An isolated raw-agent worker has the harness stripped and refuses peer sends,
 # so its consent CANNOT be obtained: "ask that session to push" is unaskable and
 # the two-field consent form needs a yes nobody can give. `:owner` is the exit,

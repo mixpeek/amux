@@ -1,4 +1,4 @@
-//! A chat worker's Terminal tab (Ethan, 2026-12-07: "I noticed intent based
+//! A chat worker's Terminal tab (owner, 2026-12-07: "I noticed intent based
 //! workers have no terminal tab, fix that."), through the real router, a real
 //! tmux server and a fake provider CLI.
 //!

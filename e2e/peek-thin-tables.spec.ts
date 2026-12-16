@@ -1,5 +1,5 @@
 // A wide table in a THIN peek (Claude on the normal screen, tmux scrollback)
-// keeps its rows intact (Ethan, 2026-10-11, gtm-engine's "Inbound audit"
+// keeps its rows intact (owner, 2026-10-11, gtm-engine's "Inbound audit"
 // table). The thin pipeline had no table scroller, so a 173-column table in a
 // view about 170 columns wide wrapped every row: borders broke two characters
 // from the end and cells spilled onto the next line. The frame below is that

@@ -5,7 +5,7 @@ this machine. This file documents NAMES ONLY and is safe to commit. Never paste 
 here.**
 
 This inventory exists because of a failure that is cheap to repeat: on 2026-08-06 a
-session spent a round trip asking Ethan to create a Clerk account and to choose whether
+session spent a round trip asking the owner to create a Clerk account and to choose whether
 to hand over a `sk_live_` key — while `E2E_CLERK_SECRET_KEY` (an `sk_live_` key) and a
 full `AMUX_QA_*` god-mode login were already sitting in `server.env`, in the same file
 that session had been reading `E2E_COOKIE_SECRET` from all day. A credential you cannot
@@ -89,7 +89,7 @@ happened here:
 
 Tracked as AC-160 (unredacted prompt capture).
 
-ROTATION: recommended for AC-239, AC-214, AC-156 and `AMUX_GODMODE_PASSWORD`, and DECLINED by the owner — Ethan, 2026-08-06 14:52: "no need to rotate just continue." Recorded so this reads as a weighed decision by the party entitled to make it rather than an outstanding action nobody picked up. The exposures themselves are unchanged and still described on those cards.
+ROTATION: recommended for AC-239, AC-214, AC-156 and `AMUX_GODMODE_PASSWORD`, and DECLINED by the owner — the owner, 2026-08-06 14:52: "no need to rotate just continue." Recorded so this reads as a weighed decision by the party entitled to make it rather than an outstanding action nobody picked up. The exposures themselves are unchanged and still described on those cards.
 
 ## Verifying nothing is committed
 

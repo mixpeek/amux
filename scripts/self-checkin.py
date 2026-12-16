@@ -7,13 +7,13 @@ does not deliver tmux prompts into it, and a `kind: shell` schedule wakes no
 model turn and spends none of the owner's plan window. The question sets are
 curated here rather than composed at fire time, so the recurring send costs
 nothing. Folding answers into the wiki and resetting the clock is a model task
-that happens when Ethan actually answers, not on the fire.
+that happens when the owner actually answers, not on the fire.
 
 Modes (argv[1]):
   guard    (default) daily: open a check-in if due, else nudge/escalate an open one
   preview  render the current cycle's file to disk and print it; no text, no state change
   arm      flip armed=true (first live send is gated on the owner's go-ahead)
-  answered record that Ethan answered: reset the 14-day clock, advance the cycle
+  answered record that the owner answered: reset the 14-day clock, advance the cycle
 
 Env knobs for testing: CHECKIN_FORCE_TODAY=YYYY-MM-DD, CHECKIN_DRY_RUN=1,
 CHECKIN_DEEPLINK_FMT (e.g. 'amux://file?path={path}') once amux ships the deep link.
@@ -26,7 +26,7 @@ import sys
 import datetime
 from pathlib import Path
 
-CHECKIN_DIR = Path("/Users/ethan/Vault/Self/Check-ins")
+CHECKIN_DIR = Path("/Users/owner/Vault/Self/Check-ins")
 STATE = CHECKIN_DIR / "state.json"
 PHONE = os.environ.get("AMUX_OWNER_PHONE", "").strip()
 TODAY = os.environ.get("CHECKIN_FORCE_TODAY") or datetime.date.today().isoformat()

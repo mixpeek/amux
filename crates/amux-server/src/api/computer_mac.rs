@@ -372,7 +372,7 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     // worker allowed the foreground (AMUX_MAC_FOREGROUND=1): otherwise the
     // owner's own app comes back, so a worker's app never stays in front of
     // him (owner, 12-11: "worker clicks and typing never land on the screen
-    // Ethan is using").
+    // The owner is using").
     let keeps_front = policy.foreground && matches!(tool.as_str(), "launch_app" | "bring_to_front");
     let mut front_given_back = None;
     if acting && !keeps_front {

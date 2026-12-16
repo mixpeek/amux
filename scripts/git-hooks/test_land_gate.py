@@ -249,7 +249,7 @@ def main():
               sorted(Approvals.requests[-1]["files"]) == want, True)
 
         # AMUX_LAND_OWNER_APPROVAL: the owner turns his approval off at global
-        # or group scope (Ethan, 2026-11-13: "I dont want to approve PRs").
+        # or group scope (owner, 2026-11-13: "I dont want to approve PRs").
         # The scope directory comes from the account, never from $HOME, so
         # these call the gate's own functions with SCOPE_HOME pointed here.
         run(work, "checkout", "-q", "-B", "main", "origin/main")

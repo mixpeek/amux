@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A new tab opens on the server of the tab it was opened from (Ethan,
+"""A new tab opens on the server of the tab it was opened from (owner,
 2026-10-26: "if i open a new tab from an active one that has a certain
 connection (like sandbox) it should open the tab in that").
 

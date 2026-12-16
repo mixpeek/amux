@@ -1,6 +1,6 @@
 import {test, expect} from './fixtures';
 
-// Ethan, 2026-09-14: "put the paused accordion immediately above the archived
+// The owner, 2026-09-14: "put the paused accordion immediately above the archived
 // accordion". Checked in the real page with the render the dashboard ships: the
 // Paused footer must be the element directly before Archived in the sidebar,
 // below the worker cards, and visually stacked on top of it at every width.
@@ -27,7 +27,7 @@ test('the Paused accordion renders immediately above the Archived accordion, bel
   // "Nothing visible" rather than "nextElementSibling is archived-section"
   // (AMUX-4869). a2dbd758 added `#expired-section` between them, and
   // `_renderExpiredSection` writes `el.innerHTML = ''` when there are no
-  // ephemeral workers to show, which is this fixture. So the requirement Ethan
+  // ephemeral workers to show, which is this fixture. So the requirement the owner
   // stated is still met on screen while the adjacency check was red, and a
   // guard that fails on an empty structural sibling fails on the refactor
   // rather than on the regression.

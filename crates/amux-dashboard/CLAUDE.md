@@ -20,12 +20,12 @@ folder is the file view (`_feCrumbsHtml`, `_feBuildRow`, `_feParentRow`, `_feEmp
 `_feStatusText`), a prompt is `showConfirm` / `showPrompt`, a dialog is
 `.modal-overlay > .modal`. If it lacks a hook you need (a root, an open callback, a filter),
 add the hook to the shared one. Specimen, 2026-10-16: the MDAI tab grew its own folder table,
-breadcrumb and "Folder" line beside the Files tab, and Ethan asked for it to be "the same file
+breadcrumb and "Folder" line beside the Files tab, and the owner asked for it to be "the same file
 directory / file view as any other file view". Catalogue: `docs/ui-style-guide.md`.
 
 ## Every UX change: test it on desktop and on a phone
 
-Ethan, 2026-11-19: "whenever you introduce something that changes amux ux you test it on
+The owner, 2026-11-19: "whenever you introduce something that changes amux ux you test it on
 desktop and mobile to ensure it doesnt disrupt real estate." A UX change is anything a person
 sees or touches: a control, a view, a list, a banner, a row of cards, CSS, or JS that adds or
 moves markup. Before calling it done:
@@ -50,7 +50,7 @@ moves markup. Before calling it done:
   44x44 on mobile. `env(safe-area-inset-*)` for anything at a screen edge (iOS PWA notch); the
   viewport uses `viewport-fit=cover`, so fixed overlays extend to the physical edges. Flex
   containers must not overflow a 375px screen.
-- **One row of controls above the content and one below, on a phone** (Ethan, 2026-10-21). A
+- **One row of controls above the content and one below, on a phone** (owner, 2026-10-21). A
   new control joins that row: it scrolls sideways (`flex-wrap:nowrap; overflow-x:auto`) or goes
   behind a `⋯` menu. Never a second row, never a new bar. `e2e/messages-mobile-one-row.spec.ts`
   is the pattern for pinning it. Screenshot at 375px and count the rows before calling a UI

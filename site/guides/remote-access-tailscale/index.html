@@ -86,7 +86,7 @@
 
 <h2>Setup</h2>
 <h3 id="step-1">1. Install Tailscale on the server and your devices</h3>
-<p>Install Tailscale on the machine that runs amux and on every device you want to use: iPhone, iPad, laptop. Sign in to the same tailnet on each one. Note the server's MagicDNS name. It has the form <code>&lt;host&gt;.&lt;tailnet&gt;.ts.net</code>, for example <code>desktop.tail5ce8f5.ts.net</code>. You can read it in the Tailscale app, in the admin console's Machines page, or on the server with:</p>
+<p>Install Tailscale on the machine that runs amux and on every device you want to use: iPhone, iPad, laptop. Sign in to the same tailnet on each one. Note the server's MagicDNS name. It has the form <code>&lt;host&gt;.&lt;tailnet&gt;.ts.net</code>, for example <code>desktop.tailnet-example.ts.net</code>. You can read it in the Tailscale app, in the admin console's Machines page, or on the server with:</p>
 <pre><code>tailscale status --json | grep DNSName</code></pre>
 
 <h3 id="step-2">2. Enable HTTPS certificates in the Tailscale admin console</h3>
@@ -173,7 +173,7 @@ curl -sk -X POST -H 'Content-Type: application/json' https://localhost:8824/api/
 <h3>The name does not resolve on my phone</h3>
 <ul>
 <li>Check that Tailscale is connected on the phone and that it is signed in to the same tailnet as the server.</li>
-<li>Use the exact name from <code>tailscale status</code>. The tailnet part (for example <code>tail5ce8f5</code>) is specific to your tailnet.</li>
+<li>Use the exact name from <code>tailscale status</code>. The tailnet part (for example <code>tailnet-example</code>) is specific to your tailnet.</li>
 </ul>
 
 <h2>FAQ</h2>

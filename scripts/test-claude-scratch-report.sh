@@ -78,7 +78,7 @@ cell absent_is_not_dead NO-TRANSCRIPT "$(klass 'notx-one')"
 # owner cannot be told about these bytes right now and the report must say so.
 # The 2026-09-14 list hardcoded two UUIDs as owner-held; both lanes are running
 # again as of today, so a pinned rule would still be routing their 58.8 GB to
-# Ethan while the owners sat there able to act.
+# The owner while the owners sat there able to act.
 cell down_lane_unreachable UNREACHABLE-lane-down "$(reachof 'fresh-one')"
 
 # Prior escalation is recorded ALONGSIDE live reachability, never instead of it.

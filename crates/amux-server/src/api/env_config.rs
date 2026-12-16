@@ -1,4 +1,4 @@
-//! /api/env — declarative environment config (AMUX-2977, Ethan's centerpiece).
+//! /api/env — declarative environment config (AMUX-2977, the owner's centerpiece).
 //!
 //! One YAML that CREATES an amux environment by configuring the existing
 //! primitives — this is a loader OVER the primitives (groups, workers,
@@ -50,7 +50,7 @@ struct EnvSpec {
     #[serde(default)]
     files: Vec<FileSpec>,
     // `schedules` is APPLIED (AMUX-2977 phase 2): one per (worker,title),
-    // enabled:false honored HARD (never auto-run — Ethan's rule), created via
+    // enabled:false honored HARD (never auto-run — the owner's rule), created via
     // the SAME path a hand-made schedule uses so `expr`/next_run match exactly.
     #[serde(default)]
     schedules: Vec<ScheduleSpec>,
@@ -60,7 +60,7 @@ struct EnvSpec {
     #[serde(default)]
     cards: Vec<CardSpec>,
     // `messages` (seeded inbox — a vertical's kickoff/coordination messages) is
-    // APPLIED (AC-352, Ethan's "entirely via YAML"): each is a Messages post
+    // APPLIED (AC-352, the owner's "entirely via YAML"): each is a Messages post
     // where its recipient reads it, delivered by the ordinary Messages path
     // (conversations::seed_post); a group fans out to each member.
     #[serde(default)]

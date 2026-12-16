@@ -1,4 +1,4 @@
-// Pinning a message inside a channel or DM (Ethan, 2026-10-29: "be able to pin
+// Pinning a message inside a channel or DM (owner, 2026-10-29: "be able to pin
 // individual messages to inside a channel or dm"). The real server: a post is
 // pinned from its actions, shows as pinned, the header's 📌 count lists it and
 // goes to it, and unpinning takes it out. The count sits in the header's one

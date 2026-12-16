@@ -13,11 +13,11 @@
 //! `AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT>=<page id>|<page name>` adds a company
 //! page the `ethan` login administers, driven like the amux page.
 //!
-//! Two built-in accounts. `ethan` posts on Ethan Steininger's own profile from the feed
+//! Two built-in accounts. `ethan` posts on the owner's own profile from the feed
 //! composer; `amux` posts as the amux company page (id 146906104, which the
 //! `ethan` login administers) from the page's admin composer, and the
 //! composer's identity is checked to read "amux" before anything is typed.
-//! Ethan approved the page for automatic posting; his own profile needs his
+//! The owner approved the page for automatic posting; his own profile needs his
 //! sign-off per post (amux-gtm, 2026-10-30).
 //!
 //! The composers are found by role and text, never LinkedIn's generated class
@@ -125,7 +125,7 @@ fn is_draft(d: &Draft) -> bool {
 
 /// Posting as a person is named, never a default: with the public switch on
 /// for every platform, a caller asking for "linkedin" could expect a company
-/// page and post on Ethan's own profile instead.
+/// page and post on the owner's own profile instead.
 fn account_ok(account: &str) -> bool {
     target(account).is_some()
 }
@@ -151,7 +151,8 @@ struct Target {
 
 const PERSONAL: Target = Target {
     account: "ethan",
-    who: "Ethan Steininger",
+    // Set per install by personal_target(): the name LinkedIn shows for the owner.
+    who: "your own profile",
     // The composer opens by URL. LinkedIn's 2026-12 feed draws "Start a post"
     // as a div whose click() opens nothing, so #8 failed twice on 12-10 with
     // "the LinkedIn composer did not open" while the button was on screen.
@@ -160,7 +161,8 @@ const PERSONAL: Target = Target {
     open_js: "",
     editor: "div[role=textbox].ProseMirror, div.tiptap.ProseMirror[contenteditable=true]",
     // The composer names who it posts as on its first button.
-    identity_js: "[...document.querySelectorAll('button,[role=button]')].some(b=>/^\\s*Ethan Steininger\\s*$/.test(b.getAttribute('aria-label')||b.innerText||''))",
+    // Fails closed until AMUX_SOCIAL_LINKEDIN_PERSONAL_NAME names the profile.
+    identity_js: "false",
     media_label: "Media",
     // The feed is full of other people's posts: a new one there is not ours.
     list_url: "",
@@ -183,7 +185,37 @@ const PAGE: Target = Target {
 
 fn target(account: &str) -> Option<&'static Target> {
     let account = account.trim();
-    [&PERSONAL, &PAGE].into_iter().find(|t| t.account == account).or_else(|| env_page(account))
+    if account == PERSONAL.account {
+        return Some(personal_target());
+    }
+    [&PAGE].into_iter().find(|t| t.account == account).or_else(|| env_page(account))
+}
+
+/// The owner's own profile, checked to post as the name LinkedIn shows on the
+/// composer: AMUX_SOCIAL_LINKEDIN_PERSONAL_NAME. Unset, the identity check
+/// refuses, so nothing is posted on a profile amux could not confirm.
+fn personal_target() -> &'static Target {
+    static BUILT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static Target>>> = std::sync::OnceLock::new();
+    let name = std::env::var("AMUX_SOCIAL_LINKEDIN_PERSONAL_NAME").unwrap_or_default().trim().to_string();
+    let mut built = BUILT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    built.entry(name.clone()).or_insert_with(|| Box::leak(Box::new(personal_for(&name))))
+}
+
+fn personal_for(name: &str) -> Target {
+    if name.is_empty() {
+        tracing::warn!(platform = "linkedin", verdict = "social_linkedin_personal_name_unset", measured = true, n_considered = 0,
+            "AMUX_SOCIAL_LINKEDIN_PERSONAL_NAME is unset: posts to the owner's own profile are refused");
+        return Target { who: "your own profile (set AMUX_SOCIAL_LINKEDIN_PERSONAL_NAME to the name LinkedIn shows)", ..PERSONAL };
+    }
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let name_re: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' { c.to_string() } else { format!("\\{c}") }).collect();
+    Target {
+        who: leak(name.to_string()),
+        identity_js: leak(format!(
+            "[...document.querySelectorAll('button,[role=button]')].some(b=>/^\\s*{name_re}\\s*$/.test(b.getAttribute('aria-label')||b.innerText||''))"
+        )),
+        ..PERSONAL
+    }
 }
 
 /// `AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT>` as (page id, page name): digits, a
@@ -395,7 +427,7 @@ impl Publisher for LinkedIn {
             return Err(Failure::refused(
                 StatusCode::BAD_REQUEST,
                 format!(
-                    "name the LinkedIn account: \"amux\" posts as the amux company page, \"ethan\" on Ethan Steininger's own profile (his sign-off per post); {:?} is neither",
+                    "name the LinkedIn account: \"amux\" posts as the amux company page, \"ethan\" on the owner's own profile (his sign-off per post); {:?} is neither",
                     d.account
                 ),
             ));
@@ -610,7 +642,8 @@ mod tests {
     fn the_personal_composer_opens_by_url() {
         assert_eq!((PERSONAL.url, PERSONAL.open_js), (COMPOSE, ""));
         assert!(PERSONAL.ready_js.contains("ProseMirror"), "ready means the editor is there");
-        assert!(PERSONAL.identity_js.contains("Ethan Steininger"), "the composer is checked to post as Ethan");
+        assert!(personal_for("Alex Owner").identity_js.contains("Alex Owner"), "the composer is checked to post as the owner");
+        assert_eq!(personal_for("").identity_js, "false", "no name set: nothing posts on an unconfirmed profile");
     }
 
     #[test]
@@ -705,7 +738,7 @@ mod tests {
 // ── X ──────────────────────────────────────────────────────────────────────
 
 /// X (Twitter) through a signed-in browser profile, one per account:
-/// - "ethan": the `ethan` profile, signed in as @ethansteininger, Ethan's own
+/// - "ethan": the `ethan` profile, signed in as @ethansteininger, the owner's own
 ///   account (amux-gtm, 2026-10-30);
 /// - "amux": the company account, in its own profile (`AMUX_X_AMUX_PROFILE`,
 ///   default `amux-x`) as the handle `AMUX_X_AMUX_HANDLE` names (owner,

@@ -1,4 +1,4 @@
-// Global Messages page (Ethan, 2026-10-11):
+// Global Messages page (owner, 2026-10-11):
 // - the composer stays at the bottom without scrolling the page; the posts and
 //   the sidebar each scroll on their own, like Slack;
 // - clicking a worker shows its messages (its history, not only posts made here);

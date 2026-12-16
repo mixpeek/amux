@@ -1,5 +1,5 @@
 // Files read "1 recording queued (2.4 MB) - sending..." over a dictation clip
-// nothing was sending (Ethan, 2026-10-30: "figure out what this is and fix on
+// nothing was sending (owner, 2026-10-30: "figure out what this is and fix on
 // the files view"). A clip is marked `sending` before its upload, and a reload
 // mid-upload left it there for good: never retried, never shown as stuck. The
 // clips here are fakes in this browser's IndexedDB and /api/dictate is

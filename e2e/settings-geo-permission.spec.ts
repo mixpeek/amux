@@ -1,4 +1,4 @@
-// Ethan, 2026-10-03: "it's stuck here" at "Asking this device for permission…".
+// The owner, 2026-10-03: "it's stuck here" at "Asking this device for permission…".
 // getCurrentPosition's own timeout does not run while the permission request is
 // unanswered; the dashboard bounds the whole request. Here the request never
 // answers (stubbed), and the clock is fast-forwarded past the bound.

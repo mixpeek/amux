@@ -1,6 +1,6 @@
 //! `POST /api/lookup` — "explain this selection" from the peek view.
 //!
-//! Ethan selected text in a pane, hit Look up, and got:
+//! The owner selected text in a pane, hit Look up, and got:
 //!
 //! ```text
 //! Lookup failed: Failed to execute 'json' on 'Response': Unexpected end of JSON input
@@ -181,7 +181,7 @@ fn ollama_keep_alive() -> String {
 /// The cheapest, fastest Claude model, used as the DEFAULT for every quick meta
 /// task (Look Up, the Orchestrate router, the plain-English worker summary). A
 /// bare alias, not a dated id, so it tracks the latest haiku as the CLI improves
-/// (D3: never pin a weak model). Ethan (2026-08-17): these tasks used to fall to
+/// (D3: never pin a weak model). The owner (2026-08-17): these tasks used to fall to
 /// the smallest resident ollama model, which was often qwen and "isn't always
 /// available"; the default is now Claude.
 const DEFAULT_HELPER_MODEL: &str = "haiku";
@@ -400,7 +400,7 @@ pub(crate) async fn helper_answer(prompt: &str) -> Result<(String, String), (Sta
     // Prefer the Anthropic Messages API when a key is present (AMUX-3301). The
     // `claude` CLI boots a full process and auths per call, so its latency is
     // unbounded — measured 17-45s under fleet contention, hitting the 45s
-    // timeout, which is the Orchestrate "Routing..." hang Ethan reported. A
+    // timeout, which is the Orchestrate "Routing..." hang the owner reported. A
     // direct /v1/messages call to haiku answers in ~1-2s. Falls through to the
     // CLI if the key is absent or the call errors, so nothing regresses without
     // a key.

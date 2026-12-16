@@ -1,4 +1,4 @@
-// Replays Ethan's real browser requests (MSG-90417/90429) against the LIVE
+// Replays the owner's real browser requests (MSG-90417/90429) against the LIVE
 // profile chooser and the route ladder, read-only: nothing is opened or signed
 // in. Each case is a message he sent, the site it needs, and the identity or
 // role a worker should pass (`amux browser for <url> --identity/--role`).
@@ -16,24 +16,24 @@ const base = process.env.AMUX_URL || execFileSync('amux', ['url'], {encoding: 'u
 const session = process.env.AMUX_SESSION || 'browser-replay';
 
 const CASES = [
-  {msg: 'MSG-89745', said: 'use my esteininger21@gmail.com google account create a notebookLM ...',
-   url: 'https://notebooklm.google.com', identity: 'esteininger21@gmail.com', want: 'ethan-personal'},
-  {msg: 'MSG-89670', said: 'terminate my digital ocean account it should be esteininger21@gmail.com',
-   url: 'https://cloud.digitalocean.com', identity: 'esteininger21@gmail.com', want: 'ethan-personal'},
+  {msg: 'MSG-89745', said: 'use my personal@example.com google account create a notebookLM ...',
+   url: 'https://notebooklm.google.com', identity: 'personal@example.com', want: 'owner-personal'},
+  {msg: 'MSG-89670', said: 'terminate my digital ocean account it should be personal@example.com',
+   url: 'https://cloud.digitalocean.com', identity: 'personal@example.com', want: 'owner-personal'},
   {msg: 'MSG-89482', said: 'fix rb2b if you need to you have full access to browser + inbox',
-   url: 'https://app.rb2b.com', want: 'ethan'},
-  {msg: 'MSG-90364', said: 'you create the accounts and submit (ethan@mixpeek.com ...)',
-   url: 'https://studio.mixpeek.com', identity: 'ethan@mixpeek.com', want: 'ethan'},
+   url: 'https://app.rb2b.com', want: 'owner'},
+  {msg: 'MSG-90364', said: 'you create the accounts and submit (owner@mixpeek.com ...)',
+   url: 'https://studio.mixpeek.com', identity: 'owner@mixpeek.com', want: 'owner'},
   {msg: 'MSG-89939', said: 'open platform.openai.com > Plugins > Mixpeek > Review information',
-   url: 'https://platform.openai.com', want: 'ethan'},
+   url: 'https://platform.openai.com', want: 'owner'},
   {msg: 'MSG-90711', said: 'compare against the tubescience flawless search app',
-   url: 'https://ts.app/flawless', want: 'ethan-tubescience'},
+   url: 'https://ts.app/flawless', want: 'owner-tubescience'},
   {msg: 'MSG-90659', said: 'order the RoboForce mailer (FedEx Office ...)',
-   url: 'https://www.fedex.com', identity: 'ethan@mixpeek.com', role: 'restricted', want: 'ethan-money'},
+   url: 'https://www.fedex.com', identity: 'owner@mixpeek.com', role: 'restricted', want: 'owner-money'},
   {msg: 'MSG-90443', said: 'most effective linkedin growth magnets for our ICP',
-   url: 'https://www.linkedin.com', want: 'ethan'},
+   url: 'https://www.linkedin.com', want: 'owner'},
   {msg: 'MSG-90536', said: 'take whatever is valuable from here https://x.com/alexgroberman/...',
-   url: 'https://x.com/alexgroberman/status/2111484443726852385', want: 'ethan'},
+   url: 'https://x.com/alexgroberman/status/2111484443726852385', want: 'owner'},
 ];
 
 function get(path) {

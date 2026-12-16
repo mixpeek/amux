@@ -56,7 +56,7 @@ fn warn_subagent_count_expired(name: &str, count: i64) {
 /// primer 1.0h — every one of them `auto_pickup: true` with eligible cards
 /// waiting.
 ///
-/// The deadlock is SELF-PERPETUATING, which is what made it Ethan's "why do i
+/// The deadlock is SELF-PERPETUATING, which is what made it the owner's "why do i
 /// need to push X to continue": only a turn writes a new report, and only a
 /// human starts a turn on a lane the drive loop refuses to touch. Pushing it by
 /// hand was the sole exit, and doing so cleared the evidence.
@@ -418,7 +418,7 @@ pub(crate) fn owner_block_projection(
         return None;
     }
     // Only the lane's OWN card, and only one that clears the needs-input bar.
-    // Measured 2026-09-27 18:28 (Ethan: "i dont think the needs input status
+    // Measured 2026-09-27 18:28 (owner: "i dont think the needs input status
     // is correct"): amux-meta-helper read "Needs input · SP-1067" because its
     // status report MENTIONED studio-plg's card, and mixpeek-finances and
     // mvs-infra read it for judgment asks ("go after the Gemini source now?",
@@ -705,7 +705,7 @@ struct ListSnapshot {
 /// the builder at about half the time whatever the poll or report rate; a
 /// status is at most one build interval staler than before. Structural
 /// changes (membership, isolation) still clear `json` and rebuild at once.
-// TASK-NAME HISTORY (Ethan, 2026-10-16: "make sure we're storing the list of
+// TASK-NAME HISTORY (owner, 2026-10-16: "make sure we're storing the list of
 // task changes per worker ... i want to be able to see the list of task changes
 // for a worker from the model easily"). A worker's task name is DERIVED on each
 // snapshot build (owner override, generated or Claude title, board card,
@@ -2633,7 +2633,7 @@ fn background_jobs_from_ps(shells: &BTreeMap<String, Vec<String>>, ps_args: &str
 /// Claude's footer counts "N shells" for any background Bash job, including an
 /// `until ...; do sleep 15; done` watch whose condition never comes. Read
 /// alone it kept long-form-videos labelled "Background job" for 16 hours on
-/// three dead watchers (Ethan, 2026-10-15: "background job is inaccurate here
+/// three dead watchers (owner, 2026-10-15: "background job is inaccurate here
 /// its not doing anything"), and held its queued messages as if mid-turn.
 /// A lane qualifies only when the measurement saw a `claude` process with at
 /// least one shell child under the pane root, and every process in those
@@ -3622,7 +3622,7 @@ impl FleetSignals {
         // turn does, so a count that is still positive is exactly the live
         // background agent the comment was protecting. Preferring the count
         // where we have one ends AMUX-3047's up-to-four-minute false WORKING —
-        // Ethan, 2026-09-02, mvs-pitr: header WORKING with an AGENTS badge over
+        // The owner, 2026-09-02, mvs-pitr: header WORKING with an AGENTS badge over
         // an empty composer, decided_by `contradiction_subagents_working`, on
         // nothing but a warm transcript from agents that had already finished.
         //
@@ -3635,7 +3635,7 @@ impl FleetSignals {
         // countable rather than mysterious.
         //
         // A COUNT NOBODY HAS REPORTED IN A DAY IS A LEAK, NOT A LIVE AGENT
-        // (Ethan, 2026-11-08: "This status is wrong" on mixpeek-general, WORKING
+        // (owner, 2026-11-08: "This status is wrong" on mixpeek-general, WORKING
         // with an AGENTS badge over a finished turn). Three SubagentStop events
         // were lost, its last report said count=3, and that report was 36h old
         // while the three transcripts had not been written for 114h. A live
@@ -3712,7 +3712,7 @@ impl FleetSignals {
             return generating;
         }
         // THE BAR PHRASE ALONE NO LONGER PROVES A GENERATING MAIN TURN
-        // (AMUX-2959, Ethan at 1am: "this worker says working" over an idle
+        // (AMUX-2959, the owner at 1am: "this worker says working" over an idle
         // prompt). Claude Code now shows "esc to interrupt" in the status bar
         // whenever BACKGROUND AGENTS exist — including with the main turn idle
         // at an empty composer. Three lanes read WORKING that way while their
@@ -4795,7 +4795,7 @@ fn confirmed_active_model(meta: &serde_json::Value, provider: &str) -> String {
 /// The task label for a worker, in precedence order: a fresh board card, a
 /// fresh generated summary, a stale board card, then the role description.
 ///
-/// The owner's last message is deliberately NOT a source here (Ethan,
+/// The owner's last message is deliberately NOT a source here (owner,
 /// 2026-10-17: "tasks should be the worker (like claude) task names, thats it,
 /// not messages" / "make sure the task name is Claude Code/LLM generated tasks
 /// NOT messages"). Claude Code's own ai-title (resolved by `claude_ai_title`
@@ -5094,7 +5094,7 @@ fn reconcile_runtime_board(
 const VERIFYING_WINDOW_S: f64 = 7200.0;
 
 /// A lane verifying its OWN finished card is working on that card (amux-helper,
-/// 2026-10-04). Under self-verification (Ethan 21:01 ET, item 2) a lane moves
+/// 2026-10-04). Under self-verification (The owner 21:01 ET, item 2) a lane moves
 /// its card out of Doing and spends the next hour on evidence and the
 /// done -> verified move, and every claim emit fires only on Doing, so six gs12
 /// lanes read `unattributed` (active-card-invalid) while doing exactly what they
@@ -5215,7 +5215,7 @@ pub fn legacy_sessions_array(store: &crate::db::SharedStore) -> anyhow::Result<S
     Ok(apply_status_reports(apply_config_overlays(json)))
 }
 
-// A STATUS REPORT SHOWS AT ONCE, NOT AFTER THE NEXT FLEET BUILD (Ethan,
+// A STATUS REPORT SHOWS AT ONCE, NOT AFTER THE NEXT FLEET BUILD (owner,
 // 2026-11-01: "make the status of workers more accurate and timely"). A hook
 // report pushes SSE immediately, but readers got the last snapshot, which is
 // rebuilt only once a build's own length has passed (median 8 s measured, so a
@@ -5300,7 +5300,7 @@ fn lay_status_report(row: &mut Value, state: &str, ts: f64) -> bool {
     true
 }
 
-// A CONFIG WRITE SHOWS AT ONCE, NOT AFTER THE NEXT FLEET BUILD (Ethan,
+// A CONFIG WRITE SHOWS AT ONCE, NOT AFTER THE NEXT FLEET BUILD (owner,
 // 2026-10-20: removing a worker's group "did not update"). The PATCH stored
 // the new groups, but a full list build takes 11 to 16 s on the live fleet
 // (sessions_build_exceeds_ttl build_ms=11046..15621) and callers are served the
@@ -6244,7 +6244,7 @@ pub(crate) fn worker_model_env(
     default_model: &str,
 ) -> (String, String, String) {
     let is_ollama = provider == "ollama";
-    // THE CLAUDE DEFAULT MODEL BELONGS TO CLAUDE ONLY (Ethan, 2026-08-27,
+    // THE CLAUDE DEFAULT MODEL BELONGS TO CLAUDE ONLY (owner, 2026-08-27,
     // screenshot of gtm-researcher-gemini).
     //
     // AMUX-3182 fixed this for ollama BY NAME — `is_ollama` — and left the same
@@ -6301,7 +6301,7 @@ pub(crate) const NEW_WORKER_AUTOMATION_OFF: [(&str, &str); 6] = [
     ("AMUX_BOARD_FORCE_ADHERENCE", "0"),
 ];
 
-/// Is a worker's Chat tab on? On unless switched off (Ethan, 2026-11-02: "make it
+/// Is a worker's Chat tab on? On unless switched off (owner, 2026-11-02: "make it
 /// so chat is default enabled for all workers"). It is a flag: nothing runs until
 /// the first chat message. A worker turns it off with AMUX_CHAT_COMPANION=0, and a
 /// companion row has no Chat tab of its own.
@@ -6624,7 +6624,7 @@ pub async fn create_session_legacy(
     if !cc_flags.is_empty() {
         pairs.push(("CC_FLAGS", cc_flags.clone()));
     }
-    // NEW WORKERS START WITH THE BOARD AUTOMATION OFF (Ethan, 2026-10-08:
+    // NEW WORKERS START WITH THE BOARD AUTOMATION OFF (owner, 2026-10-08:
     // "for all new workers make sure all of these are disabled by default").
     // Explicit worker-scope zeros, so a group or global default cannot switch
     // them on for a worker that never asked; each toggle can be turned on, or
@@ -6633,7 +6633,7 @@ pub async fn create_session_legacy(
     for (k, v) in NEW_WORKER_AUTOMATION_OFF {
         pairs.push((k, v.to_string()));
     }
-    // ISOLATED AT CREATE TIME (Ethan, 2026-08-27). `CC_ISOLATED` was settable
+    // ISOLATED AT CREATE TIME (owner, 2026-08-27). `CC_ISOLATED` was settable
     // only by hand-editing the env file after the fact, so the one decision
     // that has to be true from the FIRST launch — spawn injects no
     // AMUX_SESSION/AMUX_URL and no --mcp-config for an isolated lane
@@ -6722,7 +6722,7 @@ pub async fn create_session_legacy(
     // TTL, and SSE never corrected it (this handler emits no revision
     // event, a residual noted on the card).
     invalidate_sessions_cache();
-    // CREATING A WORKER STARTS IT (Ethan 2026-09-24: "creating a worker should
+    // CREATING A WORKER STARTS IT (The owner 2026-09-24: "creating a worker should
     // start it automatically"). Only the dashboard's Create modal followed its
     // create with a /start; the CLI, the API and any other client left a
     // stopped worker behind. Default on for every caller. A client that must
@@ -6833,7 +6833,7 @@ pub async fn create_session_legacy(
 /// reads: ~/.amux/sessions/*.env registry + live tmux state. Read-only —
 /// the Rust server OBSERVES the Python fleet during coexistence; managing
 /// it stays Python's job until cutover. Without this the dashboard on the
-/// Rust port says "no workers yet" while 60+ real sessions run (Ethan's
+/// Rust port says "no workers yet" while 60+ real sessions run (The owner's
 /// first verification finding).
 /// Sessions quarantined via blocked-sessions.txt — the Python "archived"
 /// flag's source of truth (CC_BLOCKED_SESSIONS, amux-server.py:65).
@@ -6926,7 +6926,7 @@ pub(crate) fn last_human_ts_from_user_messages(
 /// `status` is an INSTANTANEOUS between-turn sample. A lane that closes a card
 /// every half hour reads `idle` on most samples and is indistinguishable from
 /// one that has not moved a card in thirty hours. That ambiguity has produced
-/// the same wrong conclusion twice: Ethan reported three fan-out workers as
+/// the same wrong conclusion twice: The owner reported three fan-out workers as
 /// stalled (AMUX-4777) and the lane triaging it repeated the error, before
 /// board_change_log showed 43 transitions in the preceding 24h with the most
 /// recent 19 minutes earlier.
@@ -7041,7 +7041,7 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
         {
             status = "waiting".to_string();
         }
-        // A TURN THAT ENDED ON AN API ERROR is `api_error`, not idle (Ethan,
+        // A TURN THAT ENDED ON AN API ERROR is `api_error`, not idle (owner,
         // 2026-09-24: "The response stopped arriving" read idle). The sweep
         // stamps it from the conversation's own error record.
         if is_running
@@ -7120,7 +7120,7 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             // The lightning button's state derives from THIS field in the
             // SPA (isYolo checks flags for the provider's skip-permissions
             // flag) — a card without flags renders the wrong YOLO badge
-            // (Ethan: "the lightning button isn't correct").
+            // (owner: "the lightning button isn't correct").
             "flags": flags,
             // The YOLO badge's source of truth, computed by the SAME function the
             // toggle acts on (`session_verbs::yolo_enabled`). The SPA previously
@@ -7174,7 +7174,7 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             // scanner itself persists.
             "active_model": confirmed_model,
             "model_source": if confirmed_model.is_empty() { "" } else { "confirmed-switch" },
-            // api_error IS computed now (Ethan 2026-08-18) — it is exactly the
+            // api_error IS computed now (The owner 2026-08-18) — it is exactly the
             // `api_error` status derived above, exposed as a side boolean so a
             // log sweep / autofix can find a 5xx-stuck lane without re-deriving
             // the status string (the ethos-rule-4 lesson from `credit_limited`:
@@ -7190,7 +7190,7 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             // and became a lie by omission the moment nothing filled them:
             // `false` and "not computed" are byte-identical over JSON, so every
             // consumer read a lane parked on Claude Code's rate-limit menu as
-            // HEALTHY. mvs-infra sat there with two of Ethan's messages queued
+            // HEALTHY. mvs-infra sat there with two of the owner's messages queued
             // behind it and /api/sessions reported status=idle,
             // credit_limited=false the whole time. Nothing downstream — not the
             // log sweep, not autofix, not the invariants monitor — could see a
@@ -7241,7 +7241,7 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             "sched_on": 0,
             "sched_off": 0,
             "name": name,
-            // Rate-limit IS a status (Ethan, 2026-08-16: "capture workers rate
+            // Rate-limit IS a status (owner, 2026-08-16: "capture workers rate
             // limit as a status"). A lane blocked on a provider usage limit must be
             // distinguishable in the fleet view, not hidden behind idle/waiting with
             // only the side boolean `credit_limited` two lines down. Derives from the
@@ -7269,7 +7269,7 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             },
             // TRIMMED, matching Python's t.strip(): CC_TAGS="mvs, gtm"
             // otherwise yields " gtm" beside "gtm" — TWO gtm groups in the
-            // UI (Ethan's finding).
+            // UI (The owner's finding).
             "tags": env.get("CC_TAGS").map(|t| t.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>()).unwrap_or_default(),
             "pinned": env.get("CC_PINNED").map(|v| v == "1").unwrap_or(false),
             // ISOLATED (AMUX-3232): a raw agent (tmux + the CLI, no amux
@@ -7734,7 +7734,7 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
                 // Raw CLI status must not be rewritten by historical board claims.
                 // The task label is Claude Code's own ai-title, then a generated
                 // summary, then the role description — never the owner's last
-                // message (Ethan, 2026-10-17: "task name is Claude Code/LLM
+                // message (owner, 2026-10-17: "task name is Claude Code/LLM
                 // generated tasks NOT messages").
                 let meta = load_meta(&name);
                 let generated = meta["task_summary"].as_str().unwrap_or("").to_string();
@@ -7863,7 +7863,7 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
             let summary = meta["task_summary"].as_str().unwrap_or("").to_string();
             let summary_ts = meta["task_summary_ts"].as_i64().unwrap_or(0);
             // GATE THE SUMMARY BY FRESHNESS, exactly as `board_fresh` above gates
-            // the board card (Ethan, 2026-08-13: "these task names are out of
+            // the board card (owner, 2026-08-13: "these task names are out of
             // date"). A summary is a POINT-IN-TIME label that nothing refreshes,
             // so an ungated `!summary.is_empty()` meant a frozen relic
             // ("Luke's Wilderness Tales" on the Obsidian lane) outranked the live
@@ -7984,7 +7984,7 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
         }
     }
 
-    // Self-announcing regression guard (Ethan, 2026-10-17: "task name is Claude
+    // Self-announcing regression guard (owner, 2026-10-17: "task name is Claude
     // Code/LLM generated tasks NOT messages"). "message" is no longer a value
     // `resolve_task_name` or the isolated path can emit; if one ever reappears
     // here a later edit reintroduced the owner's message as a task label, so a
@@ -8119,7 +8119,7 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
     // reaches a command string already baked into a running process.
     //
     // Without tokens, orchestrator/compaction.rs is never called, so no lane
-    // ever auto-compacts — which is the thing Ethan asked for in as many words.
+    // ever auto-compacts — which is the thing the owner asked for in as many words.
     // A capability that exists and reaches nobody is the failure ethos rule 1
     // names, and waiting for ~47 lanes to restart is not a fix.
     //
@@ -8421,7 +8421,7 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
         }
     }
 
-    // NEEDS INPUT (AMUX-5277). Ethan, 2026-09-27: "amux should've understood
+    // NEEDS INPUT (AMUX-5277). The owner, 2026-09-27: "amux should've understood
     // this and intervened or indicated via status" and "there should've been a
     // status indicator so i can see clearly". tubescience-parity read `active`
     // for 27 minutes while every turn ended on "The only thing left is TP-37:
@@ -9072,7 +9072,7 @@ pub(crate) mod tests {
     }
 
     /// Worker creation CREATES a missing working directory instead of refusing
-    /// (Ethan, 2026-08-22). The four cells are separated because the single
+    /// (owner, 2026-08-22). The four cells are separated because the single
     /// message this replaces was false about two of them.
     #[test]
     fn a_tilde_dir_expands_to_home_before_it_is_checked() {
@@ -9219,7 +9219,7 @@ pub(crate) mod tests {
     /// never as `--model` in CC_FLAGS, and the CLAUDE default model must never
     /// be applied to a local-model worker. Each assertion carries a positive
     /// control on the SAME inputs so a vacuous pass is impossible (ethos rule 7).
-    /// Ethan, 2026-08-27: a gemini worker was launched with `--model sonnet` and
+    /// The owner, 2026-08-27: a gemini worker was launched with `--model sonnet` and
     /// every request died with `models/sonnet is not found for API version
     /// v1beta`. AMUX-3182 fixed this for ollama BY NAME and left it for every
     /// other non-Claude provider.
@@ -9375,10 +9375,10 @@ pub(crate) mod tests {
             false,
             "Luke's Wilderness Tales",
             false,
-            "Ethan's personal notes",
+            "The owner's personal notes",
         );
         assert_eq!(src, "desc", "a stale summary must not be the task name");
-        assert_eq!(name, "Ethan's personal notes");
+        assert_eq!(name, "The owner's personal notes");
 
         // A FRESH summary still wins over desc — the gate does not kill the
         // feature, only stale values.
@@ -9411,7 +9411,7 @@ pub(crate) mod tests {
         assert_eq!(name, "just the role");
     }
 
-    /// The owner's last message is NOT a task source (Ethan, 2026-10-17: "task
+    /// The owner's last message is NOT a task source (owner, 2026-10-17: "task
     /// name is Claude Code/LLM generated tasks NOT messages"). A worker with no
     /// card and no ai-title shows its role description, never the last thing it
     /// was asked. The guarantee is structural: `resolve_task_name` has no
@@ -9419,8 +9419,8 @@ pub(crate) mod tests {
     #[test]
     fn a_worker_with_no_card_falls_back_to_its_role_never_a_message() {
         // No board, no summary -> desc (the role), not any message text.
-        let (name, src) = resolve_task_name(None, false, "", false, "Ethan's direct-request session");
-        assert_eq!((name.as_str(), src), ("Ethan's direct-request session", "desc"));
+        let (name, src) = resolve_task_name(None, false, "", false, "The owner's direct-request session");
+        assert_eq!((name.as_str(), src), ("The owner's direct-request session", "desc"));
         // "message" is no longer in the source vocabulary at all.
         for case in [
             resolve_task_name(None, false, "", false, "role"),
@@ -9970,7 +9970,7 @@ pub(crate) mod tests {
         // report is the D1 authority and this is the report/repaint race.
         //
         // This control used to use a 4h-OLD idle report and expect "idle".
-        // That pinned the exact defect Ethan hit live on tubescience
+        // That pinned the exact defect the owner hit live on tubescience
         // (2026-08-11): a stale idle outranking a visible AskUserQuestion
         // picker, with him pressing Enter into a lane nothing had flagged as
         // waiting. The waiting-contradiction now lets the pane show through
@@ -9997,7 +9997,7 @@ pub(crate) mod tests {
         assert_eq!(s.derive_status("x", true), "waiting");
     }
 
-    /// A lane parked on a 5xx banner reads `api_error`, not `idle` (Ethan
+    /// A lane parked on a 5xx banner reads `api_error`, not `idle` (The owner
     /// 2026-08-18, @backend). End-to-end through derive_status: the pane shows
     /// the 529 banner with no spinner, so every existing signal says idle and
     /// the override is what lifts it out of the parked bucket where a sweep
@@ -10055,7 +10055,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_fresh_idle_report_outranks_the_subagent_window() {
-        // gtm-engine, 2026-08-13 (Ethan: "says working but it appears done"):
+        // gtm-engine, 2026-08-13 (owner: "says working but it appears done"):
         // the main turn ENDED — a stop-hook posted a fresh idle report and the
         // pane showed "✻ Crunched for 1m 7s" at an empty prompt — but a
         // BACKGROUND subagent had written 30s ago, inside the 240s
@@ -10201,7 +10201,7 @@ pub(crate) fn requested_work_dir(raw: &str) -> String {
 }
 
 /// Resolve the working directory a new worker asked for, CREATING it when it is
-/// missing (Ethan, 2026-08-22: "it should create the folder/dir if it doesnt
+/// missing (owner, 2026-08-22: "it should create the folder/dir if it doesnt
 /// exist").
 ///
 /// Refusing was the wrong shape for what the user had just done: naming a
@@ -10828,7 +10828,7 @@ Claude usage limit reached. Your limit will reset at 3pm.
 
     // ── AMUX-3896: a FRESH idle claim is falsifiable too ────────────────────
     //
-    // Ethan, 2026-08-29 22:54: "tubescience worker says idle but its not". That
+    // The owner, 2026-08-29 22:54: "tubescience worker says idle but its not". That
     // lane's own status-explain history holds the derivation: status=idle,
     // decided_by=report, a stop-hook `idle` 8.8s old, over a pane with a spinner
     // and 20 distinct content frames. It read idle for 49s while generating,
@@ -10899,7 +10899,7 @@ Claude usage limit reached. Your limit will reset at 3pm.
     /// pair, because yielding to a background agent ends the main turn and
     /// fires the stop hook while the agent keeps running.
     ///
-    /// Ethan, 2026-08-30: tubescience read IDLE with its pane on "Waiting for 1
+    /// The owner, 2026-08-30: tubescience read IDLE with its pane on "Waiting for 1
     /// background agent to finish". The pane is deliberately IDLE_WITH_AGENTS
     /// here — no spinner, nothing for a string rule to find, which is what such
     /// a lane actually looks like once the main loop stops generating. The
@@ -10965,7 +10965,7 @@ Claude usage limit reached. Your limit will reset at 3pm.
     /// AMUX-4024, THE FALSE WORKING — the same card's other direction, and the
     /// reason the count has to be authoritative rather than OR'd.
     ///
-    /// Ethan, 2026-09-02: mvs-pitr showed WORKING and an AGENTS badge over an
+    /// The owner, 2026-09-02: mvs-pitr showed WORKING and an AGENTS badge over an
     /// empty composer. Its agents had finished; their transcripts were merely
     /// still inside the 240s mtime window, and `decided_by` was
     /// `contradiction_subagents_working` on nothing else. A lane that REPORTS
@@ -12494,7 +12494,7 @@ Checked, nothing of mine was at risk, no action needed from you.
                 "user",
                 "amux-frustrations",
                 1_000_i64,
-                "ethan"
+                "owner"
             ],
         )
         .unwrap();

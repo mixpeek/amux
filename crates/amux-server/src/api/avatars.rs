@@ -1,6 +1,6 @@
 //! A person's picture: shown wherever amux draws their initial (Messages, Team).
 //!
-//! Ethan, 2026-10-27: "use these images as our avatars" for himself and Doron on
+//! The owner, 2026-10-27: "use these images as our avatars" for himself and Doron on
 //! the sandbox. One file per person under `<amux home>/avatars/`, named by their
 //! email, so nothing new goes in the database and deleting a member's file is the
 //! whole cleanup.
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn only_a_plain_email_names_a_file_inside_the_avatar_folder() {
-        assert!(file_for("Ethan@Example.com").unwrap().ends_with("avatars/ethan@example.com"));
+        assert!(file_for("Owner@Example.com").unwrap().ends_with("avatars/owner@example.com"));
         for bad in ["../secrets.json", "a/b@c.d", ".hidden@x.y", "x@y..z", "no-at-sign", "a@b.c\0", "a b@c.d"] {
             assert!(file_for(bad).is_none(), "{bad} must not name a file");
         }
@@ -220,16 +220,16 @@ mod tests {
     fn a_member_sets_only_their_own_picture_and_an_admin_sets_anyones() {
         let member = crate::api::org::test_member_headers("doron@example.com", false);
         assert!(decide(&member, false, "Doron@Example.com").is_ok(), "their own picture");
-        assert!(decide(&member, false, "ethan@example.com").is_err(), "someone else's");
-        let admin = crate::api::org::test_member_headers("ethan@example.com", true);
-        assert_eq!(decide(&admin, false, "doron@example.com").as_deref(), Ok("member:ethan@example.com"));
+        assert!(decide(&member, false, "owner@example.com").is_err(), "someone else's");
+        let admin = crate::api::org::test_member_headers("owner@example.com", true);
+        assert_eq!(decide(&admin, false, "doron@example.com").as_deref(), Ok("member:owner@example.com"));
         let mut admin_lane = admin.clone();
         admin_lane.insert("x-amux-worker", "some-worker".parse().unwrap());
         assert!(decide(&admin_lane, false, "doron@example.com").is_err(), "a lane holding an admin's cookie");
         let mut lane = HeaderMap::new();
         lane.insert("x-amux-session", "some-worker".parse().unwrap());
-        assert!(decide(&lane, true, "ethan@example.com").is_err(), "a worker, even with the owner bearer");
-        assert_eq!(decide(&HeaderMap::new(), true, "ethan@example.com").as_deref(), Ok("owner"));
-        assert!(decide(&HeaderMap::new(), false, "ethan@example.com").is_err(), "no owner credential");
+        assert!(decide(&lane, true, "owner@example.com").is_err(), "a worker, even with the owner bearer");
+        assert_eq!(decide(&HeaderMap::new(), true, "owner@example.com").as_deref(), Ok("owner"));
+        assert!(decide(&HeaderMap::new(), false, "owner@example.com").is_err(), "no owner credential");
     }
 }

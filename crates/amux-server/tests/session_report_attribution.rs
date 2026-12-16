@@ -292,7 +292,7 @@ async fn this_suite_cannot_reach_the_live_amux_home() {
 
 /// AMUX-2676: the harness can report its own model and token spend.
 ///
-/// Ethan, 01:54: "this worker says working but is not doing anything." It was
+/// The owner, 01:54: "this worker says working but is not doing anything." It was
 /// working; the card just had nothing behind the badge — `active_model` and
 /// `tokens` were hardcoded empty on 48/48 running sessions since the python
 /// scanner that held them in memory retired. Accepting them on the report

@@ -524,7 +524,7 @@ mod tests {
         let w = [("x-amux-session", "amux-gtm")];
         let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada Lovelace", "email": "ada@acme.io"}))).await;
         let ada = p["id"].as_str().unwrap().to_string();
-        let (st, v) = call(&app, "POST", "/voices", &owner, Some(json!({"sender": "owner", "name": "Ethan", "rules": rules()}))).await;
+        let (st, v) = call(&app, "POST", "/voices", &owner, Some(json!({"sender": "owner", "name": "Owner", "rules": rules()}))).await;
         assert_eq!(st, StatusCode::CREATED, "{v}");
         let vid = v["id"].as_str().unwrap().to_string();
 

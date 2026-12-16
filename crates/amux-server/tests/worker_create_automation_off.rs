@@ -1,4 +1,4 @@
-//! Ethan, 2026-10-08: "for all new workers make sure all of these are disabled
+//! The owner, 2026-10-08: "for all new workers make sure all of these are disabled
 //! by default" (the six Board-tab automation toggles). Drives the real
 //! POST /api/sessions and reads the env file the handler wrote. Own process,
 //! because AMUX_HOME is global.

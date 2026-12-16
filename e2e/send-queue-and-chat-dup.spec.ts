@@ -1,4 +1,4 @@
-// 2026-10-01, two message-delivery defects from Ethan's phone:
+// 2026-10-01, two message-delivery defects from the owner's phone:
 // - MSG-72091: sticky Queue mode read "Queue" on an IDLE worker and the message
 //   waited. A queued message to an idle worker is now delivered at once by the
 //   server, so the button says what a press does: "Send" while idle, "Queue"
@@ -15,7 +15,7 @@ async function boot(page: any) {
     && typeof (window as any)._chatRender === 'function');
 }
 
-// 58d7b9fe (Ethan): in Queue mode every card reads "Queue", so a re-render can
+// 58d7b9fe (owner): in Queue mode every card reads "Queue", so a re-render can
 // never flip one card's label; the tooltip still says whether it goes now.
 test('Queue mode labels every card Queue and the tooltip says idle goes now', async ({ page }) => {
   await boot(page);

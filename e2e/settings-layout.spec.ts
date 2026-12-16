@@ -1,4 +1,4 @@
-// Settings layout (Ethan, 2026-10-14; regrouped 2026-11-26: "a seperate
+// Settings layout (owner, 2026-10-14; regrouped 2026-11-26: "a seperate
 // settings from mac/client vs server"; 2026-11-28: "we dont need the server
 // text, the tabs should just be tab buttons"): This device and This Mac (in
 // the app), then Account, Workers, Alerts, Connect, with no group label. Connect lists connections first, folds Connection & security, and no

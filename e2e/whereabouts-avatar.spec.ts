@@ -1,4 +1,4 @@
-// Click any avatar to see what that person has open (Ethan, 2026-10-29:
+// Click any avatar to see what that person has open (owner, 2026-10-29:
 // "click a users avatar and know what screen(s)/window(s) are active for them
 // ... anytime i can view avatars/users"). Real server: the page reports where
 // it is, and the modal reads it back through /api/presence/where.
@@ -21,12 +21,12 @@ test('a window reports the screen it shows, and an avatar click lists it', async
   await page.evaluate(() => {
     const host = document.createElement('div');
     host.id = 'who-test-host';
-    host.innerHTML = (window as any)._cvAvatar('ethan', false, 'person:owner');
+    host.innerHTML = (window as any)._cvAvatar('owner', false, 'person:owner');
     document.body.appendChild(host);
   });
   await page.locator('#who-test-host [data-who]').click();
   const modal = page.locator('#modal-msg');
-  await expect(modal).toContainText('ethan');
+  await expect(modal).toContainText('owner');
   await expect(modal).toContainText('Board');
   // Other specs' tabs share this owner on the test server, so count is not
   // pinned; this tab's row is the one that says Board.

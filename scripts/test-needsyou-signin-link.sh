@@ -53,9 +53,9 @@ export AMUX_SESSION="wtest" AMUX_WORKER="wtest"
 run() { export CAPTURE="$1"; : > "$CAPTURE"; shift; "$AMUX_BIN" board needsyou TEST-1 "$@" >/dev/null 2>&1 || true; }
 
 # 1. A sign-in ask gets the resume deep link into THIS session's browser.
-run "$TMP/c1" --actor Ethan --ask credential \
+run "$TMP/c1" --actor the owner --ask credential \
   --question "please sign in to Wexus so I can continue the NetSuite export?" \
-  --unblocks "Ethan completes the Wexus sign-in"
+  --unblocks "The owner completes the Wexus sign-in"
 has "$TMP/c1" 'NEEDS-YOU:'                              "signin ask recorded"
 has "$TMP/c1" '/#browser=wtest'                         "signin ask gets resume deep link for this session"
 
@@ -71,15 +71,15 @@ has "$TMP/c1" '/#browser=wtest'                         "signin ask gets resume 
 # cell exists to catch — the sign-in-link code appending its OWN link on top
 # of an agent-supplied one — can only happen inside the desc_append write,
 # so that is the one line to check.
-run "$TMP/c2" --actor Ethan --ask credential \
+run "$TMP/c2" --actor the owner --ask credential \
   --question "log in here: https://localhost:9999/#browser=amux-gtm?" \
   --unblocks "the sign-in completes"
 count "$(firstline "$TMP/c2")" 1 '#browser='            "agent-supplied link not doubled"
 
 # 3. A non-sign-in ask gets NO browser link (no spurious resume path).
-run "$TMP/c3" --actor Ethan --ask decision \
+run "$TMP/c3" --actor the owner --ask decision \
   --question "need your decision on the pricing tier before I proceed?" \
-  --unblocks "Ethan picks a tier"
+  --unblocks "The owner picks a tier"
 has   "$TMP/c3" 'NEEDS-YOU:'                             "plain ask still recorded"
 hasnt "$TMP/c3" '#browser='                             "plain ask gets no browser link"
 

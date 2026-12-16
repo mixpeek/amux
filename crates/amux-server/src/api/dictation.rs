@@ -305,7 +305,7 @@ pub async fn dictate(
             .unwrap_or(0);
     }
 
-    // THE AUDIO IS KEPT (Ethan, 2026-10-29: a worker made from dictation
+    // THE AUDIO IS KEPT (owner, 2026-10-29: a worker made from dictation
     // could not be retested against what was said, because the clip was gone
     // once transcribed). Saved under dictation-audio/<history id>.<ext> below.
     let keep_audio: Option<Vec<u8>> = raw_audio
@@ -562,7 +562,7 @@ pub async fn dictate(
             let id = conn.last_insert_rowid();
             *slot_w.lock().expect("slot") = Some(id);
             // Also record the transcript in cmd_history so a dictation shows up
-            // in the Messages list like a typed message (Ethan, 2026-08-17).
+            // in the Messages list like a typed message (owner, 2026-08-17).
             // ts is milliseconds (the cmd_history convention); origin='dictation'
             // marks how it arrived.
             conn.execute(

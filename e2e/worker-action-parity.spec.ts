@@ -69,7 +69,7 @@ test('worker card and peek share all worker actions, plus both peek-only actions
       copy.querySelectorAll('.mi').forEach((icon) => icon.remove());
       return (copy.textContent || '').trim();
     };
-    // Focus mode is the FIRST item, visible with the menu unscrolled (Ethan,
+    // Focus mode is the FIRST item, visible with the menu unscrolled (owner,
     // 2026-10-20: it sat below the whole action list, off-screen on a phone).
     // Measured in the same render snapshot: holding a locator across an await
     // races the app's normal session-poll rerender (iOS WebKit, full suite).

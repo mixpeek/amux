@@ -39,7 +39,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# Conversations that were escalated to Ethan on 2026-09-14 because their lane
+# Conversations that were escalated to the owner on 2026-09-14 because their lane
 # could not act: mixpeek-ops-server was not running and mixpeek-cicd was paused.
 #
 # THIS LIST IS HISTORY, NOT A CLASSIFICATION. Reachability is COMPUTED below on
@@ -55,8 +55,8 @@ now=$(date +%s)
 
 # Encode each lane's CC_DIR the way Claude Code names a project directory
 # (path separators become dashes). ENCODING IS DETERMINISTIC AND DECODING IS
-# NOT: `-Users-ethan-Dev-ai-for-smbs` could be /Users/ethan/Dev/ai-for-smbs or
-# /Users/ethan/Dev/ai/for/smbs, so the map is built in the direction that has
+# NOT: `-Users-ethan-Dev-ai-for-smbs` could be /Users/owner/Dev/ai-for-smbs or
+# /Users/owner/Dev/ai/for/smbs, so the map is built in the direction that has
 # one answer.
 lane_map=$(
   for f in "$SESS"/*.env; do
@@ -70,8 +70,8 @@ lane_map=$(
 running_lanes=$(tmux list-panes -a -F '#{session_name}' 2>/dev/null | sed 's/^amux-//' | sort -u)
 
 # Lanes whose CC_DIR encodes to this project directory. A SHARED WORKSPACE HAS
-# NO SINGLE OWNER: /Users/ethan/Dev/mixpeek is the CC_DIR of 19 lanes and
-# /Users/ethan/Dev/amux of 10, so for those the honest answer is the candidate
+# NO SINGLE OWNER: /Users/owner/Dev/mixpeek is the CC_DIR of 19 lanes and
+# /Users/owner/Dev/amux of 10, so for those the honest answer is the candidate
 # list, not a pick. Naming one would be a guess that reads like a fact, and
 # that is how the 2026-09-14 delivery routed bytes to lanes that could not act.
 attribute() {
@@ -134,7 +134,7 @@ for cdir in "$ROOT"/*/*/; do
   fi
   # CAN THE OWNER ACT? This is orthogonal to whether the bytes are stale, and
   # folding the two together is what made the 09-14 list go out of date: a
-  # scratchpad is the owner's problem when its lane is up, and Ethan's only
+  # scratchpad is the owner's problem when its lane is up, and the owner's only
   # while it is not. Computed per run from the live pane list.
   owner=$(attribute "$proj")
   reach=$(reachability "$owner")

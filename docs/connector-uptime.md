@@ -1,6 +1,6 @@
 # Connector uptime: every connector stays live
 
-Owner: the `amux` lane (Ethan, 2026-10-26: "take ownership of keeping every
+Owner: the `amux` lane (owner, 2026-10-26: "take ownership of keeping every
 connector live permanently: detect expiry before it happens, re-auth or send
 me a one-click link, and fix the root cause"). This file is the task ledger;
 the amux lane's board is off.
@@ -17,8 +17,8 @@ the amux lane's board is off.
 | slack, telegram, mattermost | needs_credentials | never configured |
 
 Two amux components disagree about the same accounts: the maintenance canary
-(`/api/connectors/maintenance`) reports hello@amux.io, beefinethan@gmail.com and
-esteininger21@gmail.com's Google grant as `needs_reauth`, while a live provider
+(`/api/connectors/maintenance`) reports hello@amux.io, family@example.com and
+personal@example.com's Google grant as `needs_reauth`, while a live provider
 call for each succeeds.
 
 ## Plan
@@ -44,12 +44,12 @@ call for each succeeds.
      Cloud console.
    - Full verification for the restricted Gmail scopes (a CASA security
      assessment, paid). Only needed if the app serves outside users.
-5. **Admin and YouTube.** Admin: Ethan adds the two admin.directory scopes to
+5. **Admin and YouTube.** Admin: The owner adds the two admin.directory scopes to
    the SA client in Workspace Admin > Security > API controls > Domain-wide
    delegation. YouTube: switch the connector from delegation to a user OAuth
    grant on the channel's account.
 
-## Needs Ethan
+## Needs the owner
 
 - Publish the OAuth consent screen to Production (item 4).
 - Add the admin.directory scopes to the SA client's delegation (item 5).

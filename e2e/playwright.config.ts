@@ -61,7 +61,7 @@ const TARGETS = [
   // render without overflow.
   { name: 'mobile', port: 18833 + PORT_OFFSET, use: { viewport: { width: 375, height: 667 } } },
   // iOS SAFARI IS ITS OWN TARGET, not a viewport (AMUX tab-customizer, 2026-08-13).
-  // A bottom-sheet fix passed desktop+mobile Chromium at 375px while Ethan still
+  // A bottom-sheet fix passed desktop+mobile Chromium at 375px while the owner still
   // could not see the menu on his phone — Chromium at a phone WIDTH is not Safari
   // on a phone. WebKit differs on exactly what this UI depends on: position:fixed
   // inside a transformed ancestor, env(safe-area-inset-*), and dvh/vh behaviour.

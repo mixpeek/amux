@@ -61,8 +61,8 @@ fi
 # ---------------------------------------------------------------------------
 # Constraint 1: ONLY DELIVER WHAT IS ATTRIBUTABLE.
 #
-# The report emits `AMBIGUOUS:19-candidates` for /Users/ethan/Dev/mixpeek and
-# `AMBIGUOUS:10-candidates` for /Users/ethan/Dev/amux, because that many lanes
+# The report emits `AMBIGUOUS:19-candidates` for /Users/owner/Dev/mixpeek and
+# `AMBIGUOUS:10-candidates` for /Users/owner/Dev/amux, because that many lanes
 # share the CC_DIR. Filing "your scratchpad is 15.6 GB" on 19 boards is 18 wrong
 # cards, and a wrong card costs the recipient a read and a judgement.
 #

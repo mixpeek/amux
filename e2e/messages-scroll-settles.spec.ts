@@ -1,12 +1,12 @@
 // Opening a conversation keeps your place, and the place holds while images
-// load (Ethan, 2026-11-08: "When I open chats it should scroll to wherever I
+// load (owner, 2026-11-08: "When I open chats it should scroll to wherever I
 // last left it off, currently it just scrolls to the bottom and cuts off some
 // shit"). The newest post was an image whose preview got its height after the
 // list had been scrolled to the end, so it sat half hidden behind the
 // composer. The API is stubbed, like messages-where-left-off.spec.ts.
 import { test, expect, Page } from './fixtures';
 
-const ME = { email: 'ethan@x.com', key: 'person:ethan@x.com', kind: 'person', name: 'ethan', scope_level: 'global', scope_name: '' };
+const ME = { email: 'owner@x.com', key: 'person:owner@x.com', kind: 'person', name: 'owner', scope_level: 'global', scope_name: '' };
 const A = 'g:general', B = 'g:other';
 const LIST = { measured: true, n_considered: 2, me: ME,
   channels: [{ conv: A, name: 'general', unread: 0, mentions: 0, last_ts: 0 }, { conv: B, name: 'other', unread: 0, mentions: 0, last_ts: 0 }],

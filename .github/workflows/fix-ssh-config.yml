@@ -45,8 +45,8 @@ jobs:
             systemctl status fail2ban --no-pager | head -5
 
             # Add the local public key back (in case it was lost)
-            KEY="ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC+Flh2r6/WTg7bXCHXUeQu1nBov2vAsK/g8Lr57SaNf+dxEAInApMKu69HBhtnt3pPGMCBk3hhyvoLrZJhk4FFBtNGr0vHua6dibssAut6p+tl6nUxCLLm8IPoScITSyZDsv/8d4fREnELSFjDblIwBAuIeKRx4bnXxiyuClKUnlz292adMNeX2TrknrcD7s1Gj6kp3SM6cFyj3HkymxsBNOhooyrXEbX6Lgm65WpbTtfyPLiraRsa3rDdPfT/ulTkC8p+aD6GU8a20qkVbY+ncY7E2fbO+kKt4JlqSR09OOW69O/CcpVkyRx+Xv0B0fQkaMO1XYM9qDw3XmIlBkjEsDQ6Qwk7p6i+Ks+6FBBOjfMCd4gY/RfnsqmX0R2XJmN1hRbXF9DD11QwuKWyGsgU/CkZZmO3VpQWVerlzmcAp2oc6MSYGudrSQQpjcTLAwOu2pYoCKrn638niyrSEFDqv72rkX39YyET/SfJbXQOuW/fFVIG08QOpNzarDFqF6k= ethan@Ethans-Personal-Macbook-2020.local"
-            if ! grep -qF "ethan@Ethans-Personal-Macbook-2020.local" /root/.ssh/authorized_keys 2>/dev/null; then
+            KEY="ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC+Flh2r6/WTg7bXCHXUeQu1nBov2vAsK/g8Lr57SaNf+dxEAInApMKu69HBhtnt3pPGMCBk3hhyvoLrZJhk4FFBtNGr0vHua6dibssAut6p+tl6nUxCLLm8IPoScITSyZDsv/8d4fREnELSFjDblIwBAuIeKRx4bnXxiyuClKUnlz292adMNeX2TrknrcD7s1Gj6kp3SM6cFyj3HkymxsBNOhooyrXEbX6Lgm65WpbTtfyPLiraRsa3rDdPfT/ulTkC8p+aD6GU8a20qkVbY+ncY7E2fbO+kKt4JlqSR09OOW69O/CcpVkyRx+Xv0B0fQkaMO1XYM9qDw3XmIlBkjEsDQ6Qwk7p6i+Ks+6FBBOjfMCd4gY/RfnsqmX0R2XJmN1hRbXF9DD11QwuKWyGsgU/CkZZmO3VpQWVerlzmcAp2oc6MSYGudrSQQpjcTLAwOu2pYoCKrn638niyrSEFDqv72rkX39YyET/SfJbXQOuW/fFVIG08QOpNzarDFqF6k= amux-ops"
+            if ! grep -qF "kX39YyET/SfJbXQOuW/fFVIG08QOpNzarDFqF6k=" /root/.ssh/authorized_keys 2>/dev/null; then
               echo "$KEY" >> /root/.ssh/authorized_keys
               echo "Key re-added"
             else

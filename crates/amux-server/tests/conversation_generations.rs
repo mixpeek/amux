@@ -17,7 +17,7 @@ use std::io::Write;
 
 /// One real compaction, as Claude Code writes it: a `compact_boundary` system
 /// record AND a separate summary record. Verbatim shape from a live transcript
-/// (`~/.claude/projects/-Users-ethan-Dev-amux/*.jsonl`, 2026-08-26).
+/// (`~/.claude/projects/-Users-owner-Dev-amux/*.jsonl`, 2026-08-26).
 fn one_compaction(i: usize) -> String {
     format!(
         "{}\n{}\n",

@@ -1,4 +1,4 @@
-//! Owner @-mention grants (Ethan, 2026-10-13: "make a way where i can bypass
+//! Owner @-mention grants (owner, 2026-10-13: "make a way where i can bypass
 //! intra worker communication (grouped up, etc.) but only via doing an @ with
 //! them in the input/chat/terminal. workers can't do it automatically it needs
 //! to be explicitly done via a human via the input").

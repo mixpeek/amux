@@ -20,7 +20,7 @@
 //! Workers, groups, projects, pins, connectors and the rest are small and the
 //! dashboard already holds or fetches them, so the client matches those.
 //!
-//! Ranking (Ethan, 2026-10-24: exact names and ids first, then prefix and
+//! Ranking (owner, 2026-10-24: exact names and ids first, then prefix and
 //! word matches, then fuzzy; title over body; completed work demoted,
 //! archived and discarded hidden unless asked for) is a tier and a boost:
 //! `score = tier * 10000 + boost`. The tier is how well the text matched and
@@ -564,7 +564,7 @@ mod tests {
 
     const NOW: i64 = 1_790_000_000;
 
-    /// Ethan, 2026-10-30: typing "to-do" did not find his Mixpeek To-Do.md,
+    /// The owner, 2026-10-30: typing "to-do" did not find his Mixpeek To-Do.md,
     /// a file he opens all the time.
     #[test]
     fn a_visited_file_is_found_by_its_name_and_the_one_opened_more_ranks_first() {

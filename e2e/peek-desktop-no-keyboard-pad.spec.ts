@@ -1,5 +1,5 @@
 // After macOS Split View the worker page "gets stuck": the composer sat mid-window
-// over a blank strip (Ethan, 2026-10-12). Leaving Split View resizes the window,
+// over a blank strip (owner, 2026-10-12). Leaving Split View resizes the window,
 // and for a moment the visual viewport is shorter than innerHeight; with the
 // composer focused, the overlay read that gap as an on-screen keyboard and pinned
 // it as padding-bottom. A desktop pointer has no on-screen keyboard.

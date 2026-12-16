@@ -249,11 +249,11 @@ mod tests {
     #[test]
     fn actors_are_attributed() {
         let human = Actor::Human {
-            name: "ethan".into(),
+            name: "owner".into(),
         };
         let json = serde_json::to_string(&human).unwrap();
         assert!(json.contains("\"type\":\"human\""), "{json}");
-        assert!(json.contains("\"name\":\"ethan\""), "{json}");
+        assert!(json.contains("\"name\":\"owner\""), "{json}");
 
         let system = Actor::System {
             component: "scheduler".into(),

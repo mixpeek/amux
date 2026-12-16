@@ -1,4 +1,4 @@
-// Worker Messages tab on a phone: the messages get the screen (Ethan,
+// Worker Messages tab on a phone: the messages get the screen (owner,
 // 2026-10-23: "fix this real estate on phone ... the most important part in
 // this case messages"). Search, kind and menu share one row; each row's text
 // spans the card; chrome that repeats the screen (this worker's name, the

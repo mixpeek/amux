@@ -1,18 +1,18 @@
 // Messages: start a new message, and write it in the worker input's components
-// (Ethan, 2026-10-28: "i want to be able to create/add messages", "the input
+// (owner, 2026-10-28: "i want to be able to create/add messages", "the input
 // should be the same input components as here woker input"). The conversation
 // API is stubbed, as in messages-worker-mention.spec.ts; the server half (a
 // worker mentioned in a DM answers in that thread) is pinned by
 // api::conversations unit tests.
 import { test, expect, Page } from './fixtures';
 
-const ME = { email: 'ethan@x.com', key: 'person:ethan@x.com', kind: 'person', name: 'ethan', scope_level: 'global', scope_name: '' };
-const DM = 'p:doron@z.com|ethan@x.com';
+const ME = { email: 'owner@x.com', key: 'person:owner@x.com', kind: 'person', name: 'owner', scope_level: 'global', scope_name: '' };
+const DM = 'p:doron@z.com|owner@x.com';
 const LIST = { measured: true, n_considered: 3, me: ME,
   channels: [{ conv: 'g:general', name: 'general', unread: 0, mentions: 0, last_ts: 0 }],
   people: [{ conv: DM, email: 'doron@z.com', name: 'doron', online: false, unread: 0, mentions: 0 }],
   workers: [{ conv: 'w:ed', name: 'ed', unread: 0, mentions: 0 }] };
-const PEOPLE = [{ key: 'person:ethan@x.com', name: 'ethan', online: true }, { key: 'person:doron@z.com', name: 'doron', online: false }];
+const PEOPLE = [{ key: 'person:owner@x.com', name: 'owner', online: true }, { key: 'person:doron@z.com', name: 'doron', online: false }];
 
 async function open(page: Page) {
   await page.route(/\/api\/conversations(\?.*)?$/, r => r.fulfill({ json: LIST }));

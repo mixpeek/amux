@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The design-token lint (Ethan, 2026-10-26: "no hardcoded visual styles remain
+// The design-token lint (owner, 2026-10-26: "no hardcoded visual styles remain
 // outside the token system"). Colors, font sizes, radii and font stacks are
 // written once, in the token blocks, and everything else reads var(--token).
 //

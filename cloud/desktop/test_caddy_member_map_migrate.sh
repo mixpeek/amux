@@ -13,7 +13,7 @@ printf 'kept@example.com KEPT-TOKEN\n' > "$T/members"
 v=$(python3 "$HERE/caddy_member_map_migrate.py" "$T/old" "$T/members" --write)
 fail=0
 [[ "$v" == "verdict=caddy_member_map_migrated names=2 members_changed=2" ]] || { echo "FAIL verdict: $v"; fail=1; }
-grep -qx 'ethan ETHAN-TOKEN' "$T/members" && grep -qx 'dana@example.com MAP-TOKEN' "$T/members" && grep -qx 'kept@example.com KEPT-TOKEN' "$T/members" \
+grep -qx 'owner OWNER-TOKEN' "$T/members" && grep -qx 'dana@example.com MAP-TOKEN' "$T/members" && grep -qx 'kept@example.com KEPT-TOKEN' "$T/members" \
   || { echo "FAIL members file: $(cut -d' ' -f1 "$T/members" | tr '\n' ' ')"; fail=1; }
 again=$(python3 "$HERE/caddy_member_map_migrate.py" "$T/old" "$T/members" --write)
 [[ "$again" == "verdict=caddy_member_map_absent" ]] || { echo "FAIL second run not a no-op: $again"; fail=1; }

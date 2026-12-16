@@ -1,7 +1,7 @@
-//! Files the owner opens, for the Cmd-K palette (Ethan, 2026-10-30: "cmd k
+//! Files the owner opens, for the Cmd-K palette (owner, 2026-10-30: "cmd k
 //! should include files as well but needs to be intelligent about picking
 //! which files ... ones ive visited frequently/recent", with
-//! /Users/ethan/Vault/Mixpeek/To-Do.md opened many times and missing from it).
+//! /Users/owner/Vault/Mixpeek/To-Do.md opened many times and missing from it).
 //!
 //! The palette cannot index the filesystem on every keystroke, and most of it
 //! is noise. What it needs is the files a person actually opens: one row per

@@ -911,7 +911,7 @@ async fn patch_archived_round_trip_with_cross_lane_guard() {
         &app,
         "PATCH",
         &format!("/api/board/{id2}"),
-        Some(json!({ "archived": "true", "archive_outcome": "Retiring this temporary lifecycle fixture; no production work is hidden", "authorized_by": "ethan" })),
+        Some(json!({ "archived": "true", "archive_outcome": "Retiring this temporary lifecycle fixture; no production work is hidden", "authorized_by": "owner" })),
         &[("X-Amux-Session", "lane-b")],
     )
     .await;
@@ -2506,7 +2506,7 @@ async fn needsyou_refuses_a_park_that_names_no_human_act() {
     assert_eq!(v["code"], json!("needsyou_ask_type_unknown"), "{v}");
     assert_eq!(st, StatusCode::CONFLICT);
 
-    // "Blocked on Ethan" with no question: the exact phrasing the rules call
+    // "Blocked on the owner" with no question: the exact phrasing the rules call
     // out as not-an-ask.
     let (st, _, v) = send(
         &app,
@@ -3278,7 +3278,7 @@ async fn python_shaped_row_round_trips_without_corruption() {
                  updated, owner_type, pos, notified, type, archived, depends_on, log, rev, pinned) \
              VALUES ('ORCH-42', 'Live python card', 'body from python\nsecond line', 'needsyou', \
                  'orch', 'orch', 1754000000, 1754000600, 'agent', -2048.0, 1, 'escalation', 0, \
-                 '[\"ORCH-1\"]', '`09:14` created by orch\n`09:20` STATUS (orch): waiting on Ethan', \
+                 '[\"ORCH-1\"]', '`09:14` created by orch\n`09:20` STATUS (orch): waiting on the owner', \
                  7, 0)",
             [],
         )
@@ -3395,7 +3395,7 @@ async fn python_shaped_row_round_trips_without_corruption() {
     assert_eq!(rev, 9, "two applied PATCHes bumped Python's counter twice");
     // The Python log lines are intact and ours were APPENDED after them in
     // the same `HH:MM` format.
-    assert!(log.starts_with("`09:14` created by orch\n`09:20` STATUS (orch): waiting on Ethan\n"));
+    assert!(log.starts_with("`09:14` created by orch\n`09:20` STATUS (orch): waiting on the owner\n"));
     assert!(log.contains("orch: needsyou -> doing"), "log: {log}");
 
     // Timestamp column types stayed INTEGER (a Python `int(time.time())`
@@ -7074,7 +7074,7 @@ async fn entering_an_undrained_status_stamps_a_revisit_date() {
             "{status} date {due} must be in the future"
         );
         // The stamp is on the card's own history, not only in a response the
-        // caller may never read (Ethan: the card is the source of truth for
+        // caller may never read (owner: the card is the source of truth for
         // its own history).
         let log = got["log"].as_str().unwrap_or("");
         assert!(
@@ -7703,7 +7703,7 @@ async fn a_decision_card_can_be_filed_and_closed_without_claiming_a_merge() {
     //    — the honest `none:` path is offered in `how_to_fix`, so there IS a way
     //    through, but a reader debugging one of the five live cards would see the
     //    artifact demand first and the mis-gating never.
-    const DECIDED: &str = "none: Ethan chose us-east-1 on 2026-08-31; a decision ships no artifact";
+    const DECIDED: &str = "none: The owner chose us-east-1 on 2026-08-31; a decision ships no artifact";
     let (st, _, v) = send(
         &app,
         "PATCH",

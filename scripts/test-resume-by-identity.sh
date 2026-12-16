@@ -48,8 +48,8 @@ if _workdir_shared_with_another_lane alpha /work/shared; then bad "a lane alone 
 else ok "a lane does not count itself as the peer"; fi
 mkenv beta /work/shared
 
-# A TRAILING SLASH IS THE SAME DIRECTORY. In the fleet `/Users/ethan/Dev/amux`
-# carries 8 lanes and `/Users/ethan/Dev/amux/` another 5; Claude Code's project
+# A TRAILING SLASH IS THE SAME DIRECTORY. In the fleet `/Users/owner/Dev/amux`
+# carries 8 lanes and `/Users/owner/Dev/amux/` another 5; Claude Code's project
 # encoding maps both to one place, so a verbatim compare would call those 13
 # co-tenants two unshared groups and `--continue` every one of them.
 # DELTA MUST BE THE ONLY CANDIDATE for the first cell, or `beta` (an exact

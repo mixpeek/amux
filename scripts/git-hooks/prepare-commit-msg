@@ -68,7 +68,7 @@ stamp="$AMUX_SESSION"
 # twice, backend. Each carries the matching `Amux-Conversation` for its wrong
 # lane, so the pair reads as corroborated. mixpeek-oss confirmed by
 # server-stamped message that it has never touched this repo; its workspace is
-# /Users/ethan/Dev/mixpeek-public.
+# /Users/owner/Dev/mixpeek-public.
 #
 # MR-43 below could not have caught any of them. It fires only when
 # $AMUX_SESSION is EMPTY, and in all four cases it was set — to the wrong lane.

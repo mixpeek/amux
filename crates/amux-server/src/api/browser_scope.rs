@@ -1,6 +1,6 @@
 //! Scoped access to saved browser profiles (AMUX-5307).
 //!
-//! Ethan, 2026-09-27: "there's a lot of browser profiles, we should have scopes
+//! The owner, 2026-09-27: "there's a lot of browser profiles, we should have scopes
 //! for accessing certain profiles per group/worker/global but by default all
 //! workers should be able to discover all profiles."
 //!
@@ -599,8 +599,8 @@ mod tests {
         assert!(glob_match("*", "anything"));
         assert!(glob_match("persona-*", "persona-alice"));
         assert!(glob_match("persona-*", "persona-"));
-        assert!(!glob_match("persona-*", "ethan-tubescience"));
-        assert!(glob_match("*-tubescience", "ethan-tubescience"));
+        assert!(!glob_match("persona-*", "owner-tubescience"));
+        assert!(glob_match("*-tubescience", "owner-tubescience"));
         assert!(glob_match("p?rsona-*", "PERSONA-x"), "case-insensitive");
         assert!(glob_match("a*b*c", "axxbyyc"));
         assert!(!glob_match("a*b*c", "axxbyy"));
@@ -666,11 +666,11 @@ mod tests {
     #[test]
     fn a_worker_allow_reopens_a_global_deny() {
         let h = home_with(
-            "AMUX_BROWSER_PROFILES_DENY=ethan-*\n",
+            "AMUX_BROWSER_PROFILES_DENY=owner-*\n",
             &[],
-            ("w1", "AMUX_BROWSER_PROFILES_ALLOW=ethan-tubescience\n"),
+            ("w1", "AMUX_BROWSER_PROFILES_ALLOW=owner-tubescience\n"),
         );
-        let v = profile_allowed_in(h.path(), "w1", "ethan-tubescience").unwrap();
+        let v = profile_allowed_in(h.path(), "w1", "owner-tubescience").unwrap();
         assert_eq!(v.rule.scope, "worker:w1");
     }
 
@@ -689,11 +689,11 @@ mod tests {
             &[],
             ("w1", ""),
         );
-        for p in ["persona-a", "persona-b", "ethan-tubescience"] {
+        for p in ["persona-a", "persona-b", "owner-tubescience"] {
             std::fs::create_dir_all(h.path().join("playwright-auth/profiles").join(p)).unwrap();
         }
         std::fs::create_dir_all(h.path().join("playwright-auth/profile")).unwrap();
-        let e = profile_allowed_in(h.path(), "w1", "ethan-tubescience").unwrap_err();
+        let e = profile_allowed_in(h.path(), "w1", "owner-tubescience").unwrap_err();
         let b = e.body();
         assert_eq!(b["code"], "profile_not_in_scope");
         assert_eq!(b["rule"]["scope"], "global");

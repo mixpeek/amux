@@ -1,4 +1,4 @@
-// MSG-92727 (Ethan, 2026-10-22): a screenshot sat at "Saving locally…" and the
+// MSG-92727 (owner, 2026-10-22): a screenshot sat at "Saving locally…" and the
 // message could not be sent. The local save (IndexedDB) never completed, which
 // WebKit does after its storage process restarts, and nothing bounded it. A save
 // with no progress for 8s is now abandoned: the attachment uploads from memory,

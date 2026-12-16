@@ -1,7 +1,7 @@
 //! A chat turn ends when the provider reports its final result, even if the
 //! provider process stays alive.
 //!
-//! Ethan, 2026-10-12: "looks like this chat is stuck". mxp-gs12@chat had
+//! The owner, 2026-10-12: "looks like this chat is stuck". mxp-gs12@chat had
 //! written its whole reply, but its `claude -p` was waiting on a background
 //! retry loop it had started (up to 30 minutes), so the Chat tab sat on
 //! "responding…" with a message queued behind it. The turn only ended on

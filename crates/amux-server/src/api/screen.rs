@@ -1,5 +1,5 @@
 //! `/api/screen/*` — read-only screen capture of the machine amux-server-rs
-//! runs on (Ethan's request, 2026-09-15: "how can i enable amux to control my
+//! runs on (The owner's request, 2026-09-15: "how can i enable amux to control my
 //! actual computer... i want to be able to see/read ChatGPT app desktop").
 //!
 //! SAME "hard invariant" shape as `/api/browser` (see that module's header):
@@ -26,7 +26,7 @@
 //! anything else this server hands out, and "reachable by anything already
 //! running on this machine" is a real boundary, not just "did nothing stop
 //! me". Whether every one of the fleet's workers should be able to call this
-//! (vs. an owner-only gate) is a separate decision Ethan has not made yet —
+//! (vs. an owner-only gate) is a separate decision the owner has not made yet —
 //! named here rather than guessed at.
 
 use axum::extract::{ConnectInfo, Extension, State};

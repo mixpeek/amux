@@ -1720,7 +1720,7 @@ mod tests {
         // The sender's address is not a mention; the name and subject are.
         let accts = super::goal_words("Keep my email accounts connected");
         let mail2 = vec![src("e:6", "From Shopify New York <email@email.shopify.com> | This week: the Fall sale"),
-            src("e:7", "From Ethan <info@mixpeek.com> | amux: reconnect an email account"),
+            src("e:7", "From the owner <info@mixpeek.com> | amux: reconnect an email account"),
             src("e:8", "From Email Team <a@b.co> | hello"), src("e:9", "From x <no at sign> | email")];
         assert_eq!(super::goal_relevant(&accts, &mail2).iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec!["e:7", "e:8", "e:9"]);
         // A goal that names nothing specific watches everything rather than nothing.

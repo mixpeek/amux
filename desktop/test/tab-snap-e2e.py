@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Dragging a tab out of the Mac app's tab bar to a display edge lands its new
-window in that zone (Ethan, 2026-10-21, MSG-92611).
+window in that zone (owner, 2026-10-21, MSG-92611).
 
     desktop/test/tab-snap-e2e.py [path/to/Amux.app]
 
@@ -185,7 +185,7 @@ check("the tab joined the other window", any(re.fullmatch(r"Messages\d*", w["tit
 check("the tab it left is not moved", any(w["title"] == "Board" and w["tabs"] == 1 and near(rect(w["frame"]), src) for w in end["windows"]), str(end["windows"]))
 check("no window is put in the zone the drag passed over", not any(near(rect(w["frame"]), zone(st, 0, 0, 0.5, 1)) for w in end["windows"]), str(end["windows"]))
 
-# Ethan's real drag (2026-10-22 10:48) got no preview and no zone: the press
+# The owner's real drag (2026-10-22 10:48) got no preview and no zone: the press
 # monitor never tracked it. The watcher places a tab that leaves its group while
 # the button is down, with no press seen at all.
 st, mid, end, logged = drag_tab("10. the press never reaches the app: the tab is still placed in its zone", edge_left, None, press=None)

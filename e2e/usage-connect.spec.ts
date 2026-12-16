@@ -84,7 +84,7 @@ async function openUsage(page: Page) {
   await expect(page.locator('.usage-provider[data-provider="claude"]')).toBeVisible({ timeout: 15000 });
 }
 
-// Ethan, 2026-10-23: the cloud should have "the same usage login stuff as local". The row's
+// The owner, 2026-10-23: the cloud should have "the same usage login stuff as local". The row's
 // sign-in is now Claude Code's own /login (`claude auth login`), which leaves a refreshable
 // login with the usage scope, where `claude setup-token` left an inference-only token.
 test('Claude: Sign in from the usage row runs /login, clears an old setup-token and the row shows usage', async ({ page }) => {
@@ -220,7 +220,7 @@ test('Codex: the usage row starts the ChatGPT device sign-in', async ({ page }) 
   expect(inputs[0]).toContain('codex login --device-auth');
 });
 
-// Ethan, 2026-10-21 (MSG-92525): "the same cli login flow for each". Gemini on an
+// The owner, 2026-10-21 (MSG-92525): "the same cli login flow for each". Gemini on an
 // API key reads "Not reported" and had no button; a signed-in Codex whose usage
 // reply was empty read "Connect account".
 test('every provider with a CLI sign-in offers it, whatever its usage state', async ({ page }) => {

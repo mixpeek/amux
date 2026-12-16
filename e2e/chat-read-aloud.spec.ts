@@ -3,7 +3,7 @@ import {cleanup} from './teardown';
 
 declare const _chat:any;
 
-// Chat "Read aloud" beside Copy (Ethan, 2026-10-13). /api/tts is stubbed, so no
+// Chat "Read aloud" beside Copy (owner, 2026-10-13). /api/tts is stubbed, so no
 // engine runs: the stub hands back a short silent WAV that really plays in the
 // shared bottom player, which is what drives Stop -> Read aloud on its own.
 function silentWav(seconds:number){

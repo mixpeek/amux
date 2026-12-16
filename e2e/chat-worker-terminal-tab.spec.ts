@@ -1,4 +1,4 @@
-// A chat worker has a Terminal tab (Ethan, 2026-12-07: "I noticed intent based
+// A chat worker has a Terminal tab (owner, 2026-12-07: "I noticed intent based
 // workers have no terminal tab, fix that."). Its first tab stays its Chat; a
 // second tab, Terminal, opens the worker's CLI on its own conversation
 // (POST /chat/terminal) and draws the pane through the ordinary terminal

@@ -1,6 +1,6 @@
 # Where the week's tokens went (AMUX-4572)
 
-Ethan, 2026-09-14: "make sure all token usage is captured/labeled so we can
+The owner, 2026-09-14: "make sure all token usage is captured/labeled so we can
 answer 'where is most of my token usage going'; audit at the most granular
 level, not just workers."
 
@@ -11,7 +11,7 @@ by what it cannot currently say.
 
 ## The answer, in one line
 
-**94.5% of spend is background — work amux started, not work Ethan asked for.**
+**94.5% of spend is background — work amux started, not work the owner asked for.**
 Of $76,430, he typed $4,212 of it. The single largest line is amux telling a
 lane to advance a card.
 
@@ -30,13 +30,13 @@ lane to advance a card.
 | `steer:commit-nudge` | 1,291 | $1,844 | the commit nudge |
 | `task-callback` | 2,223 | $1,325 | a task callback from a peer |
 
-The board-drive nudge alone costs **6.4x everything Ethan typed**. Peer-to-peer
+The board-drive nudge alone costs **6.4x everything the owner typed**. Peer-to-peer
 messaging is the second largest line at $15,485, which is the same population
 AMUX-4498 measured as 82% carrying no ask at all.
 
 This dimension only became readable when AMUX-4582 shipped: the `steer:*`
 families were previously credited to whatever prompt preceded them, usually a
-human's, so background work was being counted as Ethan's.
+human's, so background work was being counted as the owner's.
 
 ## By model
 
@@ -88,7 +88,7 @@ existing rows after the deploy. New turns will be attributed correctly.
   so those rows carry the default rate. That is 2.1% of the week ($1,637 of
   $76,430) at a rate nobody has confirmed, and roughly $5,654 of cumulative cost
   that nobody spent. Open as AMUX-4680, awaiting the real per-million rates from
-  Ethan. The indexer says this out loud on every pass rather than letting the
+  The owner. The indexer says this out loud on every pass rather than letting the
   figure pass as measured.
 - **The `direct` and `steer:steering` rows are underlabelled.** 30,927 turns
   costing $4,004 say only "a steering message", with no guard naming who sent
@@ -99,6 +99,6 @@ existing rows after the deploy. New turns will be attributed correctly.
 
 The three largest lines are all amux talking to itself: board-drive nudges
 ($26,755), peer messages ($15,485) and task callbacks ($10,129 across both
-spellings) are **$52,369 of $76,430, or 69%**. Ethan's own prompts are 5.5%.
+spellings) are **$52,369 of $76,430, or 69%**. The owner's own prompts are 5.5%.
 Any serious reduction in spend is a reduction in how often the harness decides
 a lane needs to hear from it.

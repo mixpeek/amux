@@ -1,5 +1,5 @@
 // App zoom on Safari / the macOS app scales the root font, never CSS zoom
-// (Ethan, 2026-10-14: in the Mac app at 130% the worker view stopped 725px
+// (owner, 2026-10-14: in the Mac app at 130% the worker view stopped 725px
 // above the window bottom; its own report read overlay bottom 968 of
 // innerHeight 1259 = 1259/1.30). CSS zoom on the root breaks position:fixed in
 // WebKit; Chromium keeps CSS zoom, which it lays out correctly.

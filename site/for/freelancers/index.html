@@ -190,7 +190,7 @@ amux crm fu</code></pre>
 
     <pre style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:1.2rem;overflow-x:auto;font-size:0.85rem;"><code># Send a client update from the CLI
 curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"to":"sarah@acme.com","subject":"Week 28 delivery","body":"Hi Sarah,\n\nAgents completed the CSV export and fixed the mobile layout bug. PRs are open for your review:\n- github.com/acme/app/pull/142\n- github.com/acme/app/pull/143\n\nReady to merge when approved.\n\nEthan","from":"ethan@yourdomain.com"}' \
+  -d '{"to":"sarah@acme.com","subject":"Week 28 delivery","body":"Hi Sarah,\n\nAgents completed the CSV export and fixed the mobile layout bug. PRs are open for your review:\n- github.com/acme/app/pull/142\n- github.com/acme/app/pull/143\n\nReady to merge when approved.\n\nEthan","from":"owner@yourdomain.com"}' \
   $AMUX_URL/api/email/send</code></pre>
 
     <p>The scheduler can automate these updates: send a weekly delivery summary every Friday at 5pm, log a follow-up reminder if a client hasn't responded to a PR in 48 hours, or ping yourself when an overnight run completes. For details, see the <a href="/guides/getting-started/">getting started guide</a>.</p>

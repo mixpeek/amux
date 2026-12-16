@@ -1,7 +1,7 @@
 //! `GET /api/board/themes` — what this board is actually about, and what to
 //! call it (AMUX-2640).
 //!
-//! Ethan: "you should be able to suggest relevant tags per board based on
+//! The owner: "you should be able to suggest relevant tags per board based on
 //! themes. we can cluster tasks by themes as more are added based on semantic
 //! similarity."
 //!

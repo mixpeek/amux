@@ -1,4 +1,4 @@
-// Cmd/Ctrl-K finds any amux thing by name and opens it (Ethan, 2026-10-19:
+// Cmd/Ctrl-K finds any amux thing by name and opens it (owner, 2026-10-19:
 // "cmd + k i can quickly get the worker, group, etc."). Workers, groups and
 // tabs are matched in the page; cards come from the server's /api/palette.
 import { test, expect, Page } from './fixtures';

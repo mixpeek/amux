@@ -1,5 +1,5 @@
 // On a phone the Messages log keeps ONE row of controls above the list and ONE
-// below (Ethan, 2026-10-21: "there should only be 1 row at bottom and one on
+// below (owner, 2026-10-21: "there should only be 1 row at bottom and one on
 // top and they can scroll right"). It had six rows on top (back, mode switch,
 // search, filters, date and count, kind chips) and a pager that wrapped to two,
 // leaving the list the bottom third of a 375px screen.

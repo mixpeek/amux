@@ -1,6 +1,6 @@
 import Foundation
 
-/// SHARE OUTBOX (Ethan, 2026-10-03: "make the send do the same offline queue
+/// SHARE OUTBOX (owner, 2026-10-03: "make the send do the same offline queue
 /// thing"). The dashboard composer writes a send to a durable outbox before it
 /// talks to the network; the share sheet now does the same.
 ///

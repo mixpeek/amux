@@ -1,5 +1,5 @@
 // Skills tab sorts: Usage, Recently used, Recently created, Recently edited,
-// Name (Ethan, 2026-10-11). Each test picks names whose alphabetical order
+// Name (owner, 2026-10-11). Each test picks names whose alphabetical order
 // is the reverse of the order the sort should produce, so a sort that silently
 // fell back to Name fails.
 import { test, expect, Page } from './fixtures';

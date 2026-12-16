@@ -2,7 +2,7 @@
 # mac-health-pass.sh - the pass check of the hourly Mac system health check
 # (SCHED-465). Exit 0 when the last tick ran to the end recently; the first
 # line says, in plain words, what it found, because the schedule's detail page
-# shows that line (Ethan, 2026-10-28: pass/fail "for the mac one in an
+# shows that line (owner, 2026-10-28: pass/fail "for the mac one in an
 # intuitive way").
 #
 # Pass means the tick did its job: it finished within MAC_HEALTH_MAX_AGE_MIN.

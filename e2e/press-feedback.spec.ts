@@ -1,4 +1,4 @@
-// AMUX-5417 press contract (Ethan, 2026-10-01: "across the entire amux ui/ux
+// AMUX-5417 press contract (owner, 2026-10-01: "across the entire amux ui/ux
 // audit every button press and make sure theres progress indicators/feedback").
 //
 // The shared layer in state/feedback.mjs owns this for every control, so these
@@ -189,7 +189,7 @@ test('navigation that never makes a request is not slowed down: quick repeat pre
   expect(await page.evaluate(() => (window as any).__pressNav)).toBe(4);
 });
 
-// NOTIFICATIONS CONFIGURATION (Ethan, 2026-10-01: "this shouldn't appear if
+// NOTIFICATIONS CONFIGURATION (owner, 2026-10-01: "this shouldn't appear if
 // notifications are disabled"). A success toast is a notification and obeys the
 // in-app pop-up switch; a failure answers the user's own press and still speaks.
 test('with in-app pop-ups off, a success says nothing but a failure still speaks', async ({page}) => {

@@ -1,6 +1,6 @@
 //! Owner @-mention grants, end to end (api/mention_grants.rs).
 //!
-//! Ethan, 2026-10-13: the owner can let a worker reach a worker outside its
+//! The owner, 2026-10-13: the owner can let a worker reach a worker outside its
 //! groups by @-mentioning it, but "workers can't do it automatically it needs
 //! to be explicitly done via a human via the input". Reachability is observed
 //! through `request_to`, which answers to the same peer resolver as a send.

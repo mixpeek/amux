@@ -40,7 +40,7 @@ pub(crate) fn policy_enabled(value: Option<&str>) -> bool {
     })
 }
 
-/// "Force adherence to board" (Ethan, 2026-09-24: "all workers by default
+/// "Force adherence to board" (owner, 2026-09-24: "all workers by default
 /// should have 1 enabled, 2 disabled"). When ON, an owner's task-like message is
 /// withheld from the lane and only the planned cards reach it. When OFF (the
 /// default) the message is delivered as text immediately and the same planner
@@ -58,7 +58,7 @@ pub(crate) fn force_adherence(session: &str) -> bool {
 }
 pub(crate) const DECOMPOSE_KEY: &str = POLICY_KEY;
 
-/// THE BOARD RECORDS; IT DOES NOT ACT ON THE WORKER (Ethan, 2026-11-03: "board
+/// THE BOARD RECORDS; IT DOES NOT ACT ON THE WORKER (owner, 2026-11-03: "board
 /// tasks even if enabled shouldnt intervene"; 11-02: "the board is just
 /// getting in the models way"). With the Board switch on, cards are still filed
 /// and kept, and nothing is typed into the worker: no To Do pickup, no keep
@@ -72,7 +72,7 @@ pub(crate) fn board_steers(session: &str) -> bool {
     setting(session, STEERS_KEY).is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
-/// BOARD OFF (Ethan, 2026-10-17: "make sure that if all these are off, the
+/// BOARD OFF (owner, 2026-10-17: "make sure that if all these are off, the
 /// board is not used - that means putting shit on the board, standing messages
 /// about the board, etc."). A worker whose own settings leave all four Board
 /// tab switches off (Board steers this worker, Start To Do cards, Keep going,
@@ -113,7 +113,7 @@ pub(crate) fn board_unused_in(home: &std::path::Path, session: &str, drain_proce
     if session.is_empty() || !home.join("sessions").join(format!("{session}.env")).exists() {
         return false;
     }
-    // THE BOARD SWITCH IS THE ANSWER (Ethan, 2026-10-31: "make sure
+    // THE BOARD SWITCH IS THE ANSWER (owner, 2026-10-31: "make sure
     // enable/disable board also makes it so board is not used if its disabled.
     // this is critical"). The worker page's one switch reads Off exactly when
     // steering is off, so an explicit Off at any scope means no board, whatever
@@ -124,7 +124,7 @@ pub(crate) fn board_unused_in(home: &std::path::Path, session: &str, drain_proce
     if steering.as_deref().is_some_and(|v| !auto_continue_on(Some(v))) {
         return true;
     }
-    // THE BOARD IS OPT-IN (Ethan, 2026-11-02: "i feel like the board is just
+    // THE BOARD IS OPT-IN (owner, 2026-11-02: "i feel like the board is just
     // getting in the models way", then "do that"). A worker uses the board
     // only when its own scope or its group turns a board switch on. A global
     // switch (amux.env's backlog refill, the process env) applies to workers
@@ -1524,7 +1524,7 @@ async fn commit_plan(
         .await?;
     // A staged owner message planned as TASKS used to stop here: the worker got
     // the cards when the dispatcher reached them, and never the owner's words.
-    // Ethan, 2026-10-28 ("this is wrong"): three instructions to
+    // The owner, 2026-10-28 ("this is wrong"): three instructions to
     // tubescience-parity in eight minutes ("until then just get the capability
     // and latency/perf parity", "we need the commitments made to yossi done
     // overnight") each read "not sent -> board", and the lane kept working on
@@ -1636,7 +1636,7 @@ mod tests {
         assert!(!ids.contains(&"TP-118"), "a card holding an undelivered brief is not a fold target: {ids:?}");
         assert!(ids.contains(&"TP-200"), "an ordinary backlog card still is: {ids:?}");
     }
-    /// Ethan, 2026-09-24: decompose ON, force adherence OFF by default. The
+    /// The owner, 2026-09-24: decompose ON, force adherence OFF by default. The
     /// default must not withhold an owner's words; only an explicit override
     /// at the worker layer turns withholding on.
     #[test]
@@ -2430,7 +2430,7 @@ mod tests {
     fn receipt(c: &Connection, id: i64, text: &str) {
         c.execute("INSERT INTO cmd_history(id,session,text,type,ts,capture_pending) VALUES (?1,'fixture',?2,'user',1,1)",rusqlite::params![id,text]).unwrap();
     }
-    /// Ethan, 2026-10-28 ("this is wrong"): an owner message staged for the
+    /// The owner, 2026-10-28 ("this is wrong"): an owner message staged for the
     /// board and planned as tasks read "not sent -> TP-118" and never reached
     /// the worker. Its text is now queued verbatim once the plan commits, and
     /// delivering it stamps the row so it reads "delivered via board".

@@ -18,7 +18,7 @@
 #
 # Run as root on a fresh Ubuntu 24.04:
 #   AMUX_DOMAIN=wexus.amux.io \
-#   AMUX_WEB_USERS='ethan:<pw>:ethan@x.com elliot:<pw>:elliot@y.com:group=wexus' \
+#   AMUX_WEB_USERS='ethan:<pw>:owner@x.com elliot:<pw>:elliot@y.com:group=wexus' \
 #   ANTHROPIC_API_KEY=sk-ant-... \
 #   bash bootstrap.sh
 # Optional: AMUX_UPDATES=source (self-updating source install, see below),
@@ -85,7 +85,7 @@ log() { echo "[amux-desktop] $(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 IMAGE_BUILD="${AMUX_IMAGE_BUILD:-0}"
 [[ -n "$DOMAIN" || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_DOMAIN is required (the name Caddy gets a cert for)" >&2; exit 1; }
-[[ -n "$WEB_USERS" || "$FLEET" == 1 || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_WEB_USERS is required, e.g. 'ethan:pw:ethan@x.com elliot:pw:elliot@y.com'" >&2; exit 1; }
+[[ -n "$WEB_USERS" || "$FLEET" == 1 || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_WEB_USERS is required, e.g. 'ethan:pw:owner@x.com elliot:pw:elliot@y.com'" >&2; exit 1; }
 [[ "$FLEET" == 0 || -n "${AMUX_OWNER_EMAIL:-}" ]] || { echo "fleet.env has no AMUX_OWNER_EMAIL" >&2; exit 1; }
 
 # ── Swap ──
@@ -405,7 +405,7 @@ set_env AMUX_RS_BIND 127.0.0.1
 # One owner, one checkout: Pull from remote sends local amux changes upstream as a pull
 # request (amux contribute), then replaces them with remote main.
 set_env AMUX_PULL_SENDS_LOCAL_AS_PR 1
-# Source mode follows main's tip as it lands (Ethan, 2026-10-27), without waiting for CI: the
+# Source mode follows main's tip as it lands (owner, 2026-10-27), without waiting for CI: the
 # builder activates each new commit and puts the previous binary back if the server does not
 # report the new commit healthy (scripts/rust-auto-build.sh, AMUX_ACTIVATION_ROLLBACK).
 if [[ "$UPDATES" == source ]]; then

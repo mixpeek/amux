@@ -952,7 +952,7 @@ scraper pretending to be a user.
 `rate_limit_action` = `wait` (default, today's behavior) or `off` (detect but
 leave the menu for a human). The scrape stays only because Claude Code exposes
 this state nowhere else.
-2026-08-19: a SECOND selector joined it by Ethan's explicit instruction — the
+2026-08-19: a SECOND selector joined it by the owner's explicit instruction — the
 resume-mode prompt ("Resume from summary / full session / don't ask again"),
 answered with the digit 1 (`resume_mode_action`, default `summary`, `off` to
 leave it). He also set the boundary: these two are the ONLY prompts amux
@@ -1045,7 +1045,7 @@ gate, not infer it from silence.
 
 ## Board state changes are delivered at turn boundaries, NOT via a global pub-sub (2026-08-03)
 
-Ethan asked, looking at cards stuck reading "captured" instead of decomposed:
+The owner asked, looking at cards stuck reading "captured" instead of decomposed:
 "because board issue statuses are so critical across amux maybe we have events
 and listen in on those events so everything can be updated/changed in real
 time." The answer is yes to events, no to a global bus. Recorded here because

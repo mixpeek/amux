@@ -114,7 +114,7 @@ push blocked, a card closed that should not have been. "Annoying" is not a cost.
 
 ## Retiring an entry — the three dispositions
 
-Ethan’s latest instruction (2026-09-13, AF-780) requires the originating session
+The owner’s latest instruction (2026-09-13, AF-780) requires the originating session
 to validate the exact entry and explicitly agree it is complete. Every entry must
 retain its originating `SESSION` and link a concrete issue on the
 amux-frustrations board. Mark that issue Verified only after the agreement and

@@ -52,7 +52,7 @@ _grep_all() {
 # Observed 2026-08-29 20:28 by mixpeek-homepage-claude: a `board retitle` whose
 # write SUCCEEDED (card read back, 3095 chars, title intact) then died with
 #
-#   /Users/ethan/.local/bin/amux: line 3784: syntax error near unexpected token `;'
+#   /Users/owner/.local/bin/amux: line 3784: syntax error near unexpected token `;'
 #   exit=2
 #
 # Line 3784 is the `version|--version|-v)` arm of the dispatch, and `bash -n`
@@ -1086,7 +1086,7 @@ cmd_register() {
     echo "CC_NAME=\"$name\""
     echo "CC_DIR=\"$resolved_dir\""
     echo "CC_FLAGS=\"${CC_FLAGS_STR}\""
-    # A brand-new worker starts with the Board-tab automation off (Ethan,
+    # A brand-new worker starts with the Board-tab automation off (owner,
     # 2026-10-08); a re-register keeps whatever the worker already had.
     if [[ -z "$preserved" ]]; then
       for kv in AMUX_DISPATCH_BACKLOG_WHEN_IDLE=0 CC_AUTO_PICKUP=0 CC_AUTO_CONTINUE=0 CC_STANDING_ORDERS=0 AMUX_COMMAND_LIFECYCLE=0 AMUX_BOARD_FORCE_ADHERENCE=0; do
@@ -1205,7 +1205,7 @@ _workdir_shared_with_another_lane() {
   local me="$1" dir="$2" f other odir
   [[ -n "$dir" ]] || return 1
   # TRAILING SLASHES ARE NOT A DIFFERENT DIRECTORY. Measured in the fleet:
-  # `/Users/ethan/Dev/amux` carries 8 lanes and `/Users/ethan/Dev/amux/`
+  # `/Users/owner/Dev/amux` carries 8 lanes and `/Users/owner/Dev/amux/`
   # another 5, and Claude Code's project encoding maps both to one place — so
   # a verbatim compare would call 13 co-tenants two groups of unshared lanes
   # and resume every one of them with `--continue` (AMUX-5033).
@@ -1550,7 +1550,7 @@ cmd_start() {
     # Deliberately NOT done by inspecting ~/.claude/projects/<encoded-dir>:
     # that encoding is Claude Code's private business and it is already
     # inconsistent about which characters it replaces (`irl-refresh.house`
-    # keeps its dot, `ethan.dev-minimal` does not). A fallback needs to know
+    # keeps its dot, `example.dev-minimal` does not). A fallback needs to know
     # nothing.
     #
     # RESUME BY IDENTITY WHEN THE DIRECTORY IS SHARED (AMUX-5033).
@@ -1559,7 +1559,7 @@ cmd_start() {
     # has no way to know which lane owns it. Measured 2026-09-23:
     # `amux-gs-4-gke-minimization`'s pane was driving `gs-10-zero-base-cicd`'s
     # conversation, because the two started 9 seconds apart in the same
-    # CC_DIR and gs-4's `--continue` adopted gs-10's. Ethan's message to gs-4
+    # CC_DIR and gs-4's `--continue` adopted gs-10's. The owner's message to gs-4
     # was executed by gs-10, both lanes appended to one transcript, and gs-4's
     # peek read a third file 22.7 hours stale. 37 lanes share that directory.
     #
@@ -3807,7 +3807,7 @@ Ordinary choices should proceed. If no human act is required, work the blocker:
   amux board block $id --on \"<the peer card or lane it waits on>\"     waits on a peer: stays out of pickup
   amux board doing $id                                                work the blocker
 
-  amux board needsyou $id --actor Ethan --ask decision --question \"...?\" --unblocks \"...\""
+  amux board needsyou $id --actor the owner --ask decision --question \"...?\" --unblocks \"...\""
 }
 
 # A response can be unreadable AFTER a write landed. Stop before any dependent
@@ -4787,7 +4787,7 @@ sys.exit(1 if sys.argv[2]=="1" and not v["valid"] else 0)
       _needsyou_types_or_die "$ask_type" "$id"
       case "$(printf '%s' "$ask_actor" | tr '[:upper:]' '[:lower:]')" in
         ''|human|user|owner|someone|you|me) die "amux board needsyou: --actor must name the specific person or external actor who can answer.
-Generic placeholders are not routable. Example: --actor Ethan or --actor vendor-support" ;;
+Generic placeholders are not routable. Example: --actor the owner or --actor vendor-support" ;;
       esac
       [[ -n "$ask" ]] || die "amux board needsyou: --question is required — one sentence, what you are asking.
   amux board needsyou $id --actor $ask_actor --ask $ask_type --question \"...?\" --unblocks \"...\""
@@ -4826,7 +4826,7 @@ For long text use:                amux board progress $id \"\$(cat file)\"" ;;
                # SAME LINE, not a newline: Focus-mode and the server both extract
                # the NEEDS-YOU marker with a single-line ([^\n]+) match, so a link
                # on a second line would be dropped from the triage surface where
-               # Ethan actually reads the ask — it would survive only in the raw
+               # The owner actually reads the ask — it would survive only in the raw
                # desc. Keep it on the marker line so it reaches Focus mode.
                ask="${ask} · Resume (click to sign in): ${_signin_link}" ;;
           esac ;;
@@ -5185,7 +5185,7 @@ Use --stdin or --file <reference.txt> to read the reference. Example: amux board
       done
       # A BARE COMMIT SHA IS A TOKEN NOBODY CAN OPEN (AF-493).
       #
-      # Ethan, watching Doron hunt for a file a task had produced: "every task
+      # The owner, watching Doron hunt for a file a task had produced: "every task
       # should have some kind of output ... Produced asset. So that's just an ID.
       # But in an ideal world that has, like, a path to the actual file that was
       # produced."
@@ -5811,7 +5811,7 @@ types: $(_board_valid_types)"
                          deps+=("$2"); shift 2 ;;
           # AF-424, reported by gtm-engine. The board has had a `due` column all
           # along and the CLI could not set it, so lanes encoded urgency in the
-          # TITLE instead — "[ETHAN - 2min]", "[ETHAN]" — which no ranking, sweep
+          # TITLE instead — "[OWNER - 2min]", "[OWNER]" — which no ranking, sweep
           # or filter can read. Measured 2026-09-02: 119 of 404 needsyou cards
           # carried a date, every one of them set through the raw API or the
           # dashboard. Same shape as AF-242 one flag over: capability present and
@@ -5836,7 +5836,7 @@ never-due rather than failing loudly."
         # of spaces would otherwise file a plain todo with no ask.
         [[ -n "${a_actor// /}" && -n "${a_type// /}" && -n "${a_q//[[:space:]]/}" && -n "${a_unblocks//[[:space:]]/}" ]] \
           || die "amux board add: an owner ask needs all four of --actor, --ask, --question and --unblocks.
-  amux board add \"<title>\" --actor Ethan --ask decision --question \"...?\" --unblocks \"...\""
+  amux board add \"<title>\" --actor the owner --ask decision --question \"...?\" --unblocks \"...\""
         _needsyou_types_or_die "$a_type" "(new card)"
       fi
       local body result
@@ -6439,7 +6439,7 @@ ${BOLD}amux board${RESET} — manage board issues from the CLI
                                    --unblocks-file. An untyped park is refused and
                                    prints the five types (AF-318).
                                    A sign-in/login ask auto-gets a clickable resume link into
-                                   this session's live browser view (Ethan clicks to sign in).
+                                   this session's live browser view (The owner clicks to sign in).
   amux board ask <ID> [question]   Ask the owning worker to post a status update
   amux board status-update <ID> …  (for the owning worker) post status to the board
                                    (prose, --stdin or --file <path>; NOT the gate flags below)
@@ -7794,7 +7794,7 @@ print("  " + d.get("eval_contract",""))'
       return $?
       ;;
     create|new|start|stop|status|delete|rm|hold|keepalive)
-      # Profile lifecycle from the CLI (Ethan, 2026-10-02: "store profiles").
+      # Profile lifecycle from the CLI (owner, 2026-10-02: "store profiles").
       # Thin wrappers over /api/browser/*: the server owns the logic, and every
       # call carries X-Amux-Session so a stop is attributed (an unattributed
       # stop of another lane's browser is refused).
@@ -7911,7 +7911,7 @@ This Mac's own apps (the amux Mac app runs trycua's cua-driver; owner turns it o
     needs the owner's OK for 30 minutes (outside_content; reads still work).
   amux computer mac activity           (GET /api/computer/mac/activity) what workers did, newest first
 
-Ladder: 1) amux browser  2) CDP into Ethan's real Chrome  3) amux computer.
+Ladder: 1) amux browser  2) CDP into the owner's real Chrome  3) amux computer.
 Loop: screenshot, read coordinates off the image, act, screenshot to confirm.
 EOF
 }
@@ -9232,7 +9232,7 @@ print("pinned to %s: %d file(s)" % (d.get("session"), len(d.get("file_paths") or
 
 cmd_alert() {
   # NEVER fire on help/empty (the 38-SMS night, 2026-08-03): a session ran
-  # `amux alert --help` to LEARN the command and each probe sent Ethan a real
+  # `amux alert --help` to LEARN the command and each probe sent the owner a real
   # iMessage — the sanctioned instruction was the failure (AMUX-2140 class).
   case "${1:-}" in
     -h|--help|"")
@@ -9241,7 +9241,7 @@ cmd_alert() {
       return 0 ;;
   esac
   # Urgent owner alert — USE SPARINGLY. Fires an in-app push + iMessage to the
-  # amux owner (Ethan). For anything a session needs the owner to see NOW.
+  # amux owner (owner). For anything a session needs the owner to see NOW.
   local AMUX_API="${AMUX_API:-https://localhost:8824}"
   local msg="${1:-}"
   [[ -n "$msg" ]] || die "Usage: amux alert \"<message>\" [reason]
@@ -11667,7 +11667,7 @@ _land_cancel() {
 # each its place for nothing.
 LAND_BEHAVIOR_VERSION="2026-12-10.81"
 
-# SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
+# SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
 # measured that day ~/Dev/mixpeek at 352 ahead / 10053 behind and ~/Dev/amux at
 # 75 / 794. A worker asked to "make sure local is up to date" had no sanctioned
@@ -11679,12 +11679,12 @@ LAND_BEHAVIOR_VERSION="2026-12-10.81"
 #   - `git read-tree -m -u HEAD <origin>` carries uncommitted edits forward and
 #     refuses, touching nothing, when one sits on a path origin changed
 # cmd_requests: every owner request to a worker, and whether it reached main.
-# Ethan, 2026-10-17: "figure out why these messages didnt result in pushes to
+# The owner, 2026-10-17: "figure out why these messages didnt result in pushes to
 # main e2e and fix the harness". An audit of 304 owner messages to amux-group
 # workers found ~45 requests with no commit on origin/main: parked in backlog
 # cards nobody dispatched, sent to isolated workers that keep no ledger,
 # committed but unpushed, or left in an open PR. Nothing recorded a request as
-# open, so nobody (the worker, Ethan, or a later turn) could see what was owed.
+# open, so nobody (the worker, the owner, or a later turn) could see what was owed.
 # A request is LANDED when a commit on origin/main names it (`Amux-Request:
 # MSG-<id>` trailer, or MSG-<id> anywhere in the message), LIVE when that commit
 # is in the running build, CLOSED when someone closed it with a reason. All of
@@ -12197,7 +12197,7 @@ for w in workers:
         rows.append({"worker": w, "id": "MSG-" + mid, "age_h": round((now - h.get("ts", now)) / 3600000, 1),
                      "status": "stranded", "evidence": ssha[:9], "where": swhere, "repo": repo,
                      "isolated": bool(s.get("isolated")), "text": re.sub(r"\s+", " ", (h.get("text") or "").strip())[:200]})
-# WHICH TASK CLOSED IT (Ethan, 2026-10-18): the worker's task at the moment the
+# WHICH TASK CLOSED IT (owner, 2026-10-18): the worker's task at the moment the
 # request landed (its commit's time) or was closed by hand, from the Tasks
 # history. One batched lookup; "" when the worker had no recorded task then.
 when = {}
@@ -12393,7 +12393,7 @@ cmd_sync_checkout() {
 }
 
 # `amux sync-checkout --override`: the "pull from remote, replace what I have"
-# half of /amux-contribute (Ethan, 2026-10-24: "if thats the case it should
+# half of /amux-contribute (owner, 2026-10-24: "if thats the case it should
 # override what they have locally with remote"). Plain sync-checkout refuses
 # whenever local work would be lost; this one makes the checkout match
 # <remote>/<branch> exactly, after saving EVERYTHING it discards (local commits,
@@ -12465,7 +12465,7 @@ _sync_checkout_override() { # <remote> <branch|""> <check 0|1>
 
 # `amux contribute`: send this checkout's local amux work upstream as a pull
 # request, and with --then-pull make the checkout match remote main afterwards.
-# Ethan, 2026-10-25: a cloud box that changes amux locally should be able to
+# The owner, 2026-10-25: a cloud box that changes amux locally should be able to
 # submit that as a PR easily, and "Pull from remote" should then override the
 # local work, "but their local shit needs to be a PR complete and PR in the
 # remote branch". So the override runs only after the PR is open on GitHub and
@@ -13398,7 +13398,7 @@ land_gate_run() {
 }
 
 # MERGE QUEUE (MC-92; Z2 of Mixpeek's 2026-11-01 no-baggage plan). The CI half
-# is Mixpeek's research/cicd/MERGE-QUEUE.md, which Ethan approved on
+# is Mixpeek's research/cicd/MERGE-QUEUE.md, which the owner approved on
 # 2026-10-23: main moves only to a tree the repository's workflow already
 # passed. Off unless the repository opts in with `landMergeQueue` in
 # .amux/land.conf ([amux] section), or AMUX_LAND_MERGE_QUEUE for one process:
@@ -16373,7 +16373,7 @@ p.communicate(msg.encode())
   [ "$waited" -gt 0 ] && _land_log "acquired $branch after waiting ${waited}s"
   _LAND_RL_REMOTE="$remote"; _LAND_RL_BRANCH="$branch"
   _land_rl_prep_start "$remote" "$branch" "$lock" || true
-  # LANDING WINDOW (Ethan, 2026-10-04 15:31 ET, harness efficiency): with
+  # LANDING WINDOW (owner, 2026-10-04 15:31 ET, harness efficiency): with
   # `git config amux.landMinIntervalS N`, a holder whose branch was pushed less
   # than N seconds ago keeps the lock until N has passed, so waiters that
   # arrive meanwhile join its batch. Mixpeek pushed every 3 to 5 min against a
@@ -16886,7 +16886,7 @@ $f"
     _land_mq_sweep
   fi
   # A --priority HOLDER BATCHES ORDINARY WAITERS AGAIN (mixpeek-cicd, for
-  # Ethan's queue RCA, 12-05). It landed alone from 2026-10-02 (mixpeek-override:
+  # The owner's queue RCA, 12-05). It landed alone from 2026-10-02 (mixpeek-override:
   # a granted one-line Fast Checks fix batched six lanes and any of them could
   # refuse it). That reason no longer holds: a red batch now bisects and lands
   # its green prefix, and prefix 0 is the holder's own change, so a batch costs
@@ -17370,12 +17370,12 @@ $f"
     # and git's credential helper already ignores them.
     # Every line of the push (and its hook) is also written with its elapsed
     # time to a -timed.log beside the hook output, and the slowest legs are
-    # logged: "what is the biggest time suck of the pre-push?" (Ethan,
+    # logged: "what is the biggest time suck of the pre-push?" (owner,
     # 2026-10-03) had no answer because the hook records no per-leg time.
     local _tl _t0p
     _tl="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-$me-$$-a$i-timed.log"; mkdir -p "${_tl%/*}"
     _t0p=$(date +%s); _LT_PUSH="$_t0p"
-    # FAST GATE (Ethan, 2026-10-03 16:21 ET, for the goal-spec-12 build): with
+    # FAST GATE (owner, 2026-10-03 16:21 ET, for the goal-spec-12 build): with
     # `git config amux.landFastGate true` in the repository (or
     # AMUX_LAND_FAST_GATE=1) the push runs the repository's hook in its
     # land-precheck mode, judge only: every seconds-cheap leg (secrets,
@@ -17546,7 +17546,7 @@ $f"
   return 1
 }
 
-# `amux cdp ...`: rung 2 of the access ladder (Ethan's real Chrome over CDP),
+# `amux cdp ...`: rung 2 of the access ladder (The owner's real Chrome over CDP),
 # from ANY checkout. The helper lives in the amux repo's skills/, which lanes
 # in other repos never see; they probed fixed ports (9222, 9223, 9229) and
 # filed "no CDP port" while Chrome listened on 9333 (2026-10-02: GS-146,
@@ -17558,7 +17558,7 @@ $f"
 # working tree. The shared checkout lags origin by hundreds of commits, so the
 # worktree copy ran without 3baba214f ("never copy Google or YouTube logins into
 # a second browser") and copied 113 google.com cookies into profile 'ethan' at
-# 2026-10-18 09:06; Google signed every account in Ethan's Chrome out by 09:09,
+# 2026-10-18 09:06; Google signed every account in the owner's Chrome out by 09:09,
 # the fourth time since 10-14. Each run where the worktree copy differs from the
 # committed one appends a line to ~/.amux/logs/cdp-helper.log.
 _cdp_committed_script() { # <checkout>: print a cdp.mjs carrying origin/main's bytes, or fail
@@ -17596,8 +17596,8 @@ cmd_cdp() {
   if [ $# -eq 0 ]; then
     node "$script" 2>&1 | sed -n '1,30p'
     echo
-    echo "Ethan's Chrome carries his live sign-ins. Start with: amux cdp list; then amux cdp open <url>, amux cdp eval <target> <js>, amux cdp shot <target>."
-    echo "Stop at any password, CAPTCHA or 2-step prompt: that rung is Ethan's."
+    echo "The owner's Chrome carries his live sign-ins. Start with: amux cdp list; then amux cdp open <url>, amux cdp eval <target> <js>, amux cdp shot <target>."
+    echo "Stop at any password, CAPTCHA or 2-step prompt: that rung is the owner's."
     return 0
   fi
   node "$script" "$@"

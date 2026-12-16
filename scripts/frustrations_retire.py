@@ -12,7 +12,7 @@ creative-dna measured 15 of 15 "lost" entries as archive moves).
 So running this today deletes an entry that is then absent from BOTH files —
 which is precisely the archive check's definition of LOST WORK. The superseded
 tool manufactures the exact false positive the newer protocol exists to prevent,
-and nothing about its name warns you: `retire` is closer to the words Ethan
+and nothing about its name warns you: `retire` is closer to the words the owner
 actually used ("once its complete delete from this md") than `archive` is.
 
 Its one real capability — AF-38's rule that the SYMPTOM and COST must reach the

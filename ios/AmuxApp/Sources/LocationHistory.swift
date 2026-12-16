@@ -3,7 +3,7 @@ import CoreLocation
 
 /// Location history: the pure parts (AMUX-5458, docs/design/location-history.md).
 ///
-/// RAW CAPTURE (Ethan, 2026-10-01): every fix Core Location delivers is kept,
+/// RAW CAPTURE (owner, 2026-10-01): every fix Core Location delivers is kept,
 /// with every field, exactly as delivered. Nothing is thinned or dropped on the
 /// phone; the server computes a cleaned view at query time. Kept apart from the
 /// recorder so the unit tests drive the exact shipping conversion and buffer.
@@ -123,7 +123,7 @@ enum LocationRules {
     /// or visit wake-up (the same services that already relaunch the app). The
     /// iOS 17+ live stream pauses itself and is unaffected. Accuracy and the
     /// distance filter stay raw: every fix while moving is the owner's call
-    /// (Ethan, 2026-10-01, raw capture).
+    /// (owner, 2026-10-01, raw capture).
     static func standardUpdates(for mode: LocationMode) -> StandardUpdatesConfig? {
         switch mode {
         case .full:

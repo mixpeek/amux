@@ -292,7 +292,7 @@ impl IcalPublisher for NoopPublisher {
 ///
 /// This exists because the NoopPublisher's honesty was not enough: the
 /// registry said `calendar_s3: unavailable` from the day of the Rust
-/// cutover, nobody read it, and Ethan's REAL Google Calendar silently
+/// cutover, nobody read it, and the owner's REAL Google Calendar silently
 /// served an Aug-21 snapshot while 14 events (a 12-installment settlement
 /// schedule among them, first payment days out) accumulated only in the
 /// live feed. A degraded state a human must poll IS the rule-4 second

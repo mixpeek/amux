@@ -126,7 +126,7 @@ test('a worker gets a subscription from its Schedules tab, and the row fits a ph
     await expect(section).toContainText('When something happens');
     await expect(section).toContainText('none yet');
     // Inside the schedule list, below the schedules (it sat on top of them:
-    // Ethan's screenshot, 2026-11-11).
+    // The owner's screenshot, 2026-11-11).
     const lastGroup = page.locator('#peek-schedules-list .sx-group').last();
     await expect(lastGroup).toContainText('nightly check');
     const g = (await lastGroup.boundingBox())!;

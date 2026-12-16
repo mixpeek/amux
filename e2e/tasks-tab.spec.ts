@@ -1,7 +1,7 @@
 import { test, expect, type Page } from './fixtures';
 
 /**
- * Ethan, 2026-10-17: "make a new tab ... called 'tasks' and it should be all the
+ * The owner, 2026-10-17: "make a new tab ... called 'tasks' and it should be all the
  * tasks in sequential order with each worker tagged, each one clickable and any
  * other data associated with it", then "tasks still look to be displaying
  * messages not tasks".
@@ -102,7 +102,7 @@ test('Tasks lists the tasks a worker took on, in order, and a task opens its car
   await expect(first).toBeHidden();
 
   // Each row says it links one message and its card; the explainer says these
-  // are not board issues (Ethan, 2026-10-18).
+  // are not board issues (owner, 2026-10-18).
   // The explanation is an info button at the end of the search row (one control
   // row, 2026-10-23): its label says it, and its panel opens with the detail.
   await expect(page.locator('#tasks-view .tasks-about summary')).toHaveAttribute('aria-label', /not board issues/);
@@ -193,7 +193,7 @@ test('Tasks lists the tasks a worker took on, in order, and a task opens its car
 });
 
 test("a worker's Tasks tab lists its tasks newest first, with links, never its messages", async ({ page }) => {
-  // Ethan, 2026-10-17: "the tasks tab is still wrong in the worker details
+  // The owner, 2026-10-17: "the tasks tab is still wrong in the worker details
   // page. it shows messages it should be task names from the model." and
   // 2026-10-18: the same rich list as the Tasks view, linked to its messages
   // and cards, and saying these are not board issues.

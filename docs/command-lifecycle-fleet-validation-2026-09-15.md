@@ -183,4 +183,4 @@ AF-393 contains the false-completion evidence. These issues remain open.
 
 Local raw evidence, the independent checker, request receipts, original failed
 artifacts, corrected artifacts and exact settings-restoration proofs are in
-`/Users/ethan/Documents/Codex/2026-09-10/for/work/fleet-lifecycle-validation-20260915/`.
+`/Users/owner/Documents/Codex/2026-09-10/for/work/fleet-lifecycle-validation-20260915/`.

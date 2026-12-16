@@ -1475,7 +1475,7 @@
     "state/kernel.js": "0be7983eed6f6aeaed9ae313cd77c2cec3d9b0844adc3a02a5c018ad2c149393"
   },
   "browser_binary_sha256": "c3ede66bac01c4f920247c3cd9ee4ed3ccf3ad364465492f14c8376f06766d62",
-  "artifact_directory": "/Users/ethan/Documents/Codex/2026-09-09/go-t/work/offline-sync-20260912/reviewed",
+  "artifact_directory": "/Users/owner/Documents/Codex/2026-09-09/go-t/work/offline-sync-20260912/reviewed",
   "compiler_gates": {
     "cargo check --workspace": "PASS",
     "cargo clippy --workspace --all-targets -- -D warnings": "PASS"
@@ -1498,6 +1498,6 @@
     },
     "binary_sha256": "c3ede66bac01c4f920247c3cd9ee4ed3ccf3ad364465492f14c8376f06766d62",
     "source_provenance": "Same SHA-256 as the source-built reviewed run; no product changes between runs.",
-    "artifact_directory": "/Users/ethan/Documents/Codex/2026-09-09/go-t/work/offline-sync-20260912/attachments-reviewed"
+    "artifact_directory": "/Users/owner/Documents/Codex/2026-09-09/go-t/work/offline-sync-20260912/attachments-reviewed"
   }
 }

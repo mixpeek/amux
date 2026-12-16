@@ -1,7 +1,7 @@
 //! `GET /api/sessions/<n>/simple` — plain-English narratives of what a worker
-//! did, for the peek **Simple** tab (Ethan 2026-08-13, AMUX-3056).
+//! did, for the peek **Simple** tab (The owner 2026-08-13, AMUX-3056).
 //!
-//! SPAN, not just the last message (Ethan): each narrative synthesizes the work
+//! SPAN, not just the last message (owner): each narrative synthesizes the work
 //! from the worker's LAST HUMAN-sent message through to now — the request plus
 //! everything the assistant did in response — into a DETAILED plain-English
 //! account (not a two-sentence blurb). Generated via the same fastest/cheapest

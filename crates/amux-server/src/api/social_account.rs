@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn a_profile_page_gives_its_follower_counts() {
-        let m = from_page_text("Ethan\n1,234 Following\n12.5K Followers\nPosts");
+        let m = from_page_text("The owner\n1,234 Following\n12.5K Followers\nPosts");
         assert_eq!(m["followers"], 12_500);
         assert_eq!(m["following"], 1_234);
         assert!(from_page_text("no counts here").is_empty());

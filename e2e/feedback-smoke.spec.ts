@@ -1,4 +1,4 @@
-// No-silent-actions smoke (Ethan, 2026-08-09: "make sure every action has some
+// No-silent-actions smoke (owner, 2026-08-09: "make sure every action has some
 // kind of response in the ui"). Five representative user actions, each asserted
 // to produce a VISIBLE response — the exact property whose absence shipped
 // twice in one week (schedule delete, then worker delete: an undefined name in

@@ -1,5 +1,5 @@
 {
-  "_comment": "AUTONOMOUS demo environment (AC-224), third customer from amux-gtm. WTSO is an e-commerce wine flash-sale retailer. Sessions, schedule cadences and policy docs are taken VERBATIM from customers/wtso/workflows/demo-workflows.md in the PRIVATE amux-GTM repo (commit 64d44c3); nothing from customers/ is copied here except this demo's own synthetic mock data \u2014 no real customer data, since the amux repo is public. EVERY schedule is enabled=false: Ethan's requirement is that schedulers may exist but must never fire autonomously, only be triggered manually and verified. budget_usd is 25, matching the other AUTONOMOUS demos (mny-capital, scalenorth). The 5 belongs to the two REAL-customer plans (elliot-wexus, capital-express). I had first flagged 25 as inconsistent by comparing against the wrong peer group; Ethan delegated the call and this restores class consistency. MOCK DATA IS REFERENCED VIA content_file, NOT EMBEDDED: support-tickets.json contains consumer-looking email addresses and this repo is PUBLIC. seed.py reads content_file as bytes at provision time from the PRIVATE amux-GTM checkout, so the demo is still self-contained in the workspace without the addresses ever entering git here.",
+  "_comment": "AUTONOMOUS demo environment (AC-224), third customer from amux-gtm. WTSO is an e-commerce wine flash-sale retailer. Sessions, schedule cadences and policy docs are taken VERBATIM from customers/wtso/workflows/demo-workflows.md in the PRIVATE amux-GTM repo (commit 64d44c3); nothing from customers/ is copied here except this demo's own synthetic mock data \u2014 no real customer data, since the amux repo is public. EVERY schedule is enabled=false: the owner's requirement is that schedulers may exist but must never fire autonomously, only be triggered manually and verified. budget_usd is 25, matching the other AUTONOMOUS demos (mny-capital, scalenorth). The 5 belongs to the two REAL-customer plans (elliot-wexus, capital-express). I had first flagged 25 as inconsistent by comparing against the wrong peer group; the owner delegated the call and this restores class consistency. MOCK DATA IS REFERENCED VIA content_file, NOT EMBEDDED: support-tickets.json contains consumer-looking email addresses and this repo is PUBLIC. seed.py reads content_file as bytes at provision time from the PRIVATE amux-GTM checkout, so the demo is still self-contained in the workspace without the addresses ever entering git here.",
   "org": {
     "email": "demo+wtso@amux.io",
     "name": "WTSO (demo)",
@@ -78,15 +78,15 @@
     },
     {
       "path": "/root/wtso/docs/mock-data/daily-metrics.json",
-      "content_file": "/Users/ethan/Dev/amux-gtm/customers/wtso/data/mock-data/daily-metrics.json"
+      "content_file": "/Users/owner/Dev/amux-gtm/customers/wtso/data/mock-data/daily-metrics.json"
     },
     {
       "path": "/root/wtso/docs/mock-data/flash-sales.json",
-      "content_file": "/Users/ethan/Dev/amux-gtm/customers/wtso/data/mock-data/flash-sales.json"
+      "content_file": "/Users/owner/Dev/amux-gtm/customers/wtso/data/mock-data/flash-sales.json"
     },
     {
       "path": "/root/wtso/docs/mock-data/support-tickets.json",
-      "content_file": "/Users/ethan/Dev/amux-gtm/customers/wtso/data/mock-data/support-tickets.json"
+      "content_file": "/Users/owner/Dev/amux-gtm/customers/wtso/data/mock-data/support-tickets.json"
     }
   ],
   "sessions": [

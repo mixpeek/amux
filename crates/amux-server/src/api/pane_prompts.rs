@@ -347,7 +347,7 @@ mod tests {
             "Your claude.ai usage limit has reset. Continue the task you were working on when the limit was reached; do not repeat work that is already complete.",
             "Press up to edit queued messages",
             "Goal check-in: «Use the orchestrate skill on research/goal-specs/12.md»",
-            "Base directory for this skill: /Users/ethan/.claude/skills/chrome-cdp",
+            "Base directory for this skill: /Users/owner/.claude/skills/chrome-cdp",
             "[Request interrupted by user for tool use]",
         ] {
             assert_eq!(classify(prompt, &[]), PaneVerdict::SkipInjected, "{prompt}");
@@ -445,7 +445,7 @@ mod tests {
             .store
             .write(move |c| {
                 c.execute(
-                    "INSERT INTO cmd_history(text,type,session,ts,origin,delivery) VALUES(?1,'user',?2,?3,'ethan','direct')",
+                    "INSERT INTO cmd_history(text,type,session,ts,origin,delivery) VALUES(?1,'user',?2,?3,'owner','direct')",
                     rusqlite::params![
                         "Rerun the parity suite against staging",
                         "pane-prompt-record-test",

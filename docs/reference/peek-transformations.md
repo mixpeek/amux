@@ -16,7 +16,7 @@ NOT three views of one string:
 | `live` | the same frame with the part already in `history` removed | `tmux_capture` then `trim_live_overlap` |
 | `history` | a re-render of the provider's own JSONL transcript | `render_session_transcript` |
 
-That split is the root of the divergence Ethan reported. `output` is the
+That split is the root of the divergence the owner reported. `output` is the
 terminal. `history` is a second opinion about the same conversation, assembled
 from a different source, and it is the field the dashboard shows most of.
 
@@ -88,7 +88,7 @@ ran.
 
 ## What this list is for
 
-Ethan's instruction was "we shouldn't hide anything from peek from amux raw. we
+The owner's instruction was "we shouldn't hide anything from peek from amux raw. we
 should only classify messages and color code based on message type." Measured
 against that, the transforms fall in three groups:
 

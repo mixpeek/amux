@@ -1,6 +1,6 @@
 //! CDP only when a route cannot do it, and never unseen.
 //!
-//! Ethan (2026-10-27): "i prefer using amux browser and only cdp if we cannot
+//! The owner (2026-10-27): "i prefer using amux browser and only cdp if we cannot
 //! accomplish". `amux browser route` is the way a worker drives a browser, and
 //! every route verb is audited. A raw Chrome debugging port bypassed all of
 //! it: a worker that read `cdp_port` from `/api/browser/status` and connected

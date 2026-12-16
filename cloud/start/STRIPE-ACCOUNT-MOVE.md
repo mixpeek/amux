@@ -6,7 +6,7 @@ from Mixpeek's live account (about $3,039 a month of subscriptions). Nothing on 
 changes: its subscriptions, prices, webhooks and the `STRIPE_LIVE_SECRET_KEY` in server.env stay
 as they are.
 
-Every live step below is parked until Ethan says go. The tools refuse a write without
+Every live step below is parked until the owner says go. The tools refuse a write without
 `--approved <his go>`.
 
 ## What moves, and how nobody pays twice
@@ -37,7 +37,7 @@ signup unfinished, past due, a lasting discount, a missing price or customer in 
 no default card, no ready server, or a period ending within the hour. Nothing is written until
 every blocker is cleared.
 
-## What Ethan does himself
+## What the owner does himself
 
 1. **Create the account.** Stripe Dashboard, account menu, New account, named "amux Cloud", under
    Mixpeek Inc. Set the statement descriptor (AMUX CLOUD), public details (amux.io, support
@@ -73,7 +73,7 @@ count, `blocked` 0.
 ### Cutover (one sitting, about ten minutes; not near 13:00 UTC, when the daily audit runs)
 
 ```bash
-GO=MSG-<Ethan's go>
+GO=MSG-<the owner's go>
 python3 cloud/control/stripe_account_move.py plan                        # still blocked: 0
 python3 cloud/control/stripe_account_move.py apply --approved $GO        # new subscriptions; old ones end at period end
 # set AMUX_CLOUD_STRIPE_ACCOUNT=amux in ~/.amux/server.env

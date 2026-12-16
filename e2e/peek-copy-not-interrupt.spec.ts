@@ -1,5 +1,5 @@
 // Cmd+C is copy (2026-10-13). In the worker view, Cmd+C or Cmd+X with no
-// selection sent Ctrl-C / Ctrl-X to the worker; a Ctrl-C from Ethan's Mac app
+// selection sent Ctrl-C / Ctrl-X to the worker; a Ctrl-C from the owner's Mac app
 // stopped mxp-gs12's 10 background agents at 16:10:44Z. Only the real Ctrl key
 // interrupts now, and every interrupt key the page sends says where it came
 // from. Keys requests are captured, never delivered.

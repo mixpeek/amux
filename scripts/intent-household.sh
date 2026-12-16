@@ -4,7 +4,7 @@
 # /health reports) on its own AMUX_HOME holding a seeded family (the
 # e2e/intent/household.mjs mailbox and calendar), with the real helper model
 # and real chat helpers, so Dana meets real answers without ever touching
-# Ethan's own mail, workers or Messages.
+# The owner's own mail, workers or Messages.
 #
 #   scripts/intent-household.sh start   # prints the URL
 #   scripts/intent-household.sh stop

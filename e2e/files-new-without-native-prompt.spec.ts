@@ -1,4 +1,4 @@
-// Ethan, 2026-10-18, in the iOS app: "the folder name popup when I click new
+// The owner, 2026-10-18, in the iOS app: "the folder name popup when I click new
 // folder or new file doesnt appear." The app's WKWebView had no JavaScript
 // panel handlers, so WebKit skipped window.prompt() and it returned null with
 // no box. New folder / New file now ask through the dashboard's own dialog.

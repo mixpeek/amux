@@ -1,6 +1,6 @@
 # amux issues found while orchestrating goal spec 12 (2026-09-30 to 2026-10-08)
 
-GS-12 ran as 20 `gs12-*` lanes under one orchestrator (`mixpeek-override`), with amux-helper owning harness health. On 2026-10-08 at 21:35Z Ethan stopped the fleet and moved GS-12 to a single isolated worker.
+GS-12 ran as 20 `gs12-*` lanes under one orchestrator (`mixpeek-override`), with amux-helper owning harness health. On 2026-10-08 at 21:35Z the owner stopped the fleet and moved GS-12 to a single isolated worker.
 
 This is the list of amux defects and design gaps that run exposed. Sources:
 - amux-helper's session and its AH cards.
@@ -14,10 +14,10 @@ Status is as of 2026-10-08 22:00Z. "Fixed" names the commit. "Open" names the ca
 1. **Coordination cost exceeded work.** Lanes closed about 135 cards a day, but on 2026-10-08:
    - The plan stayed at 233 items.
    - 345 of 718 open cards named no plan item.
-   - 41 cards sat waiting on Ethan, most of which did not need him.
+   - 41 cards sat waiting on the owner, most of which did not need him.
    - 33% of reviews failed and cost another round.
 2. **amux had no scope primitive.** Nothing stopped cards from multiplying around a fixed plan. The plan doubled in board terms (575 to 652 tracked cards in one day) while its item count barely moved.
-3. **Owner asks over-escalated.** Lanes parked decisions inside Ethan's standing authority, and one notice rule was read as an approval gate for 13 hours during a customer-facing incident.
+3. **Owner asks over-escalated.** Lanes parked decisions inside the owner's standing authority, and one notice rule was read as an approval gate for 13 hours during a customer-facing incident.
 4. **The fleet could not be stopped by an agent.** `amux stop` does not stick, because board-drive restarts any stopped lane holding a doing card, and only a human can archive a lane.
 
 The proof-run bottleneck (one proof leg per ephemeral plane, 40 runs a day) is a mixpeek CI design issue and is not listed below.
@@ -38,9 +38,9 @@ The proof-run bottleneck (one proof leg per ephemeral plane, 40 runs a day) is a
 | 2.1 | Lanes park decisions inside the owner's standing authority | 41 GS-12 needsyou cards on 2026-10-08. A triage by title found about 20 inside authority. GM-154, the MVS recreate fixing a 2 to 9 s customer search p99, waited about 13 h because the 30-minute notice rule was read as an approval | Open. No mechanism checks an ask against the boundary list |
 | 2.2 | The needs-input auto-approval fired on an ask that excludes itself from auto-approval | GS-199 named a production data migration and a customer API change and was auto-approved | Open, GS-246 |
 | 2.3 | The needs-input policy bounced a group-scope configuration ask back to the worker as a key or sign-in ask | One instance, 2026-10-08 | Open, MO-4465 |
-| 2.4 | The automated "[amux owner-policy]" nudge reads as the owner's voice, saying "Ethan's standing authority covers this, so proceed now" | Fired after every question amux-helper asked, including fleet-wide stops, priority changes and re-enabling schedules the owner had turned off. Easy to mistake for consent | Open. The nudge should say it is automated and must never be used for scope, priority or overriding an owner action |
+| 2.4 | The automated "[amux owner-policy]" nudge reads as the owner's voice, saying "The owner's standing authority covers this, so proceed now" | Fired after every question amux-helper asked, including fleet-wide stops, priority changes and re-enabling schedules the owner had turned off. Easy to mistake for consent | Open. The nudge should say it is automated and must never be used for scope, priority or overriding an owner action |
 | 2.5 | Standing approval SA-6 suppressed an owner page during a production incident | MO-4009 | Fixed, AH-280 |
-| 2.6 | No relay for owner asks once the relay schedule is off | SCHED-608 (the ask relay) was turned off, after which needsyou cards reached Ethan only when he asked for status | Open |
+| 2.6 | No relay for owner asks once the relay schedule is off | SCHED-608 (the ask relay) was turned off, after which needsyou cards reached the owner only when he asked for status | Open |
 
 ## 3. Contracts, review and verification
 
@@ -86,8 +86,8 @@ The proof-run bottleneck (one proof leg per ephemeral plane, 40 runs a day) is a
 | 6.2 | A lane blocked on a permission dialog cannot receive any message | gs12-retrievers missed the fleet checkpoint notice | Open |
 | 6.3 | Steering was delivered mid-turn after waiting past AMUX_STEER_MAX_AGE_S | gs12-data, 2026-10-08 21:30Z | Open |
 | 6.4 | Concurrent steering notices could overwrite each other's queue receipt | | Open, AF-968 |
-| 6.5 | An isolated worker cannot be messaged, so after the handoff there is no incident path to GS-12 except through Ethan | By design | Accepted. Worth an owner-visible incident channel |
-| 6.6 | A long slash command sent from the dashboard reached the worker as a paste, so Claude Code wrapped it in `<pasted_content>` and never ran it | Ethan's 1,396-char `/goal ...` to mxp-gs12 at about 21:52Z; the transcript (12317e16-...jsonl) has no `/goal` command record. Measured on Claude Code 2.1.295: bracketed and unbracketed pastes are both collapsed and wrapped | Fixed: the command token is typed and only the rest is pasted, so the composer reads `/goal [Pasted text #1]` and Claude Code records `<command-name>/goal</command-name>`. Logs `slash_command_prefix_typed` |
+| 6.5 | An isolated worker cannot be messaged, so after the handoff there is no incident path to GS-12 except through the owner | By design | Accepted. Worth an owner-visible incident channel |
+| 6.6 | A long slash command sent from the dashboard reached the worker as a paste, so Claude Code wrapped it in `<pasted_content>` and never ran it | the owner's 1,396-char `/goal ...` to mxp-gs12 at about 21:52Z; the transcript (12317e16-...jsonl) has no `/goal` command record. Measured on Claude Code 2.1.295: bracketed and unbracketed pastes are both collapsed and wrapped | Fixed: the command token is typed and only the rest is pasted, so the composer reads `/goal [Pasted text #1]` and Claude Code records `<command-name>/goal</command-name>`. Logs `slash_command_prefix_typed` |
 
 ## 7. Landing and git guards
 

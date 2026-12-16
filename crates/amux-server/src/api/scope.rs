@@ -768,7 +768,7 @@ fn load_session_gates(
 // ---------------------------------------------------------------------------
 
 /// Who may write which scope layer -> (allowed, why). RESTRICTIVE BY POLICY
-/// (Ethan's, flagged under ethos #8 in the Python source): a session that
+/// (The owner's, flagged under ethos #8 in the Python source): a session that
 /// could write the group or global layer could grant ITSELF whatever that
 /// layer confers, and every peer wearing the tag inherits it. A session
 /// writing its OWN worker layer grants itself nothing it did not have.
@@ -960,8 +960,8 @@ async fn put_scope(state: AppState, req: Request) -> Response {
     let headers = req.headers().clone();
     // A verified invited member is a HUMAN, though the member middleware stamps
     // x-amux-session = "member:<email>" for attribution, which made this guard
-    // read Ethan on sandbox.amux.io as a worker reconfiguring a peer
-    // ("'member:ethan@mixpeek.com' may not configure another worker",
+    // read the owner on sandbox.amux.io as a worker reconfiguring a peer
+    // ("'member:owner@mixpeek.com' may not configure another worker",
     // 2026-10-07). Their grant decides, not the session rule.
     let member = super::org::local_member_scope(req.headers())
         .filter(|_| super::org::local_member_actor(req.headers()).is_some());
@@ -2296,7 +2296,7 @@ mod tests {
             "PUT",
             "/api/scope",
             Some(json!({"level": "worker", "name": "w1", "capability": "connectors",
-                        "value": {"gmail": {"enabled": true, "account": "ethan@mixpeek.com", "mcp": "gmail"}}})),
+                        "value": {"gmail": {"enabled": true, "account": "owner@mixpeek.com", "mcp": "gmail"}}})),
             None,
         )
         .await;
@@ -2305,7 +2305,7 @@ mod tests {
         assert_eq!(v["set_here"], true);
         assert_eq!(
             v["value"]["connectors"]["gmail"]["account"],
-            "ethan@mixpeek.com"
+            "owner@mixpeek.com"
         );
         assert_eq!(v["value"]["connectors"]["gmail"]["enabled"], true);
 
@@ -2373,14 +2373,14 @@ mod tests {
         call(
             &app, "PUT", "/api/scope",
             Some(json!({"level": "worker", "name": "w1", "capability": "connectors",
-                        "value": {"gmail": {"enabled": true, "account": "ethan@mixpeek.com"}}})),
+                        "value": {"gmail": {"enabled": true, "account": "owner@mixpeek.com"}}})),
             None,
         ).await;
 
         let conn = st.store.read().unwrap();
         let merged = effective_connectors(Some(&conn), home.path(), "w1").unwrap();
         assert_eq!(
-            merged["gmail"]["account"], "ethan@mixpeek.com",
+            merged["gmail"]["account"], "owner@mixpeek.com",
             "worker layer must win over global for the SAME key: {merged:?}"
         );
         assert_eq!(

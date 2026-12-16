@@ -9,7 +9,7 @@
 //! blocked_now=busy-past-deadline".
 //!
 //! amux answers ONE of these prompts, and only for a yolo lane: Claude Code's
-//! "runs rm and could not be checked" safety prompt (Ethan, AMUX-5850,
+//! "runs rm and could not be checked" safety prompt (owner, AMUX-5850,
 //! 2026-10-11). A yolo lane already approved every command, and an unattended
 //! prompt auto-denies after two minutes, losing the work. See
 //! `yolo_auto_yes_command`. Every other permission prompt stays the human's

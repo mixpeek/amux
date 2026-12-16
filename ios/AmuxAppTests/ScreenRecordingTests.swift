@@ -38,7 +38,7 @@ final class ScreenRecordingTests: XCTestCase {
 
     func testUploadURLCarriesEveryFieldAndEscapesPlus() throws {
         var r = rec("ios-20261210-120000-abcdef", started: 1_797_000_000_123)
-        r.device = "Ethan's iPhone 16+ & co"
+        r.device = "The owner's iPhone 16+ & co"
         let url = try XCTUnwrap(ScreenRecordingQueue.uploadURL(server: URL(string: "https://host:8824")!, recording: r))
         XCTAssertEqual(url.path, "/api/recordings/upload")
         XCTAssertFalse(url.query!.contains("+"), url.query!)
@@ -49,7 +49,7 @@ final class ScreenRecordingTests: XCTestCase {
         XCTAssertEqual(q["dur_ms"], "5000")
         XCTAssertEqual(q["tz_offset_min"], "-300")
         XCTAssertEqual(q["mime"], "video/mp4")
-        XCTAssertEqual(q["device"], "Ethan's iPhone 16+ & co")
+        XCTAssertEqual(q["device"], "The owner's iPhone 16+ & co")
         XCTAssertEqual(q["source"], "ios")
     }
 

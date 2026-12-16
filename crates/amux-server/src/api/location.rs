@@ -638,7 +638,7 @@ pub(crate) fn segment_with_motion(points: &[Pt], visits: &[Visit], motion: &[Mot
         }));
     }
     out.sort_by(|a, b| a["start"].as_f64().unwrap_or(0.0).total_cmp(&b["start"].as_f64().unwrap_or(0.0)));
-    // 4. Gaps: travel the phone did not record (Ethan, 2026-10-03, "capturing
+    // 4. Gaps: travel the phone did not record (owner, 2026-10-03, "capturing
     //    movements is wrong": live fixes stopped at 9:31 and the day read as
     //    four stops back to back). Two neighbours that end and start at
     //    different places with no fixes between them were joined by a move
@@ -716,7 +716,7 @@ fn moving_runs(motion: &[Motion]) -> Vec<(f64, f64, &'static str)> {
 }
 
 /// Give each unrecorded move the time the phone's motion sensor says it took
-/// (Ethan, 2026-10-05, "inaccurate": iOS stamped an arrival one second after the
+/// (owner, 2026-10-05, "inaccurate": iOS stamped an arrival one second after the
 /// previous departure, 0.3 mi away, and the day read "Moved · 0 min" between
 /// stops that were really walking time). The move takes the moving run nearest
 /// its boundary, and the stops on either side shrink to make room. A move with
@@ -956,7 +956,7 @@ async fn summary(State(state): State<AppState>) -> Response {
 
 
 // ---------------------------------------------------------------------------
-// Raw capture: every column, motion stream, export (Ethan 2026-10-01 22:35)
+// Raw capture: every column, motion stream, export (The owner 2026-10-01 22:35)
 // ---------------------------------------------------------------------------
 
 /// Every raw column, in export order.
@@ -1972,7 +1972,7 @@ mod tests {
 
     #[test]
     fn an_unrecorded_move_takes_its_time_from_motion_and_an_untimed_one_says_so() {
-        // 2026-10-05, Ethan: "inaccurate". iOS closed the overnight visit at
+        // 2026-10-05, the owner: "inaccurate". iOS closed the overnight visit at
         // 07:48:20 and opened the next one 0.3 mi away at 07:48:21, so the day
         // read "Moved · 0 min". The motion sensor had running from 07:47:41
         // and walking until 07:53:02. The 08:06 move had no motion at all.

@@ -2,7 +2,7 @@ import { test, expect } from './fixtures';
 
 // dev.to has a key and no test endpoint, so its Test answers "untested": it
 // tried nothing. The card said "Last live test failed" and the drawer drew a
-// red ✗ for it (Ethan's deploy check of 4a317af7f, 2026-10-29), while the
+// red ✗ for it (The owner's deploy check of 4a317af7f, 2026-10-29), while the
 // server already listed the connector as Connected.
 test('a connector with no test endpoint reads untested, not failed', async ({ page }) => {
   const untested = { ok: false, status: 'untested', measured: false,

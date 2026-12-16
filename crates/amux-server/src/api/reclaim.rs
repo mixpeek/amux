@@ -531,7 +531,7 @@ fn devtool_roots() -> Vec<(PathBuf, &'static str, &'static str)> {
 }
 
 pub(crate) fn home_dir() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/Users/ethan".into()))
+    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/Users/owner".into()))
 }
 
 /// The two roots whose direct children are, by OS convention, meant to be
@@ -2527,7 +2527,7 @@ fn scheduled_status_path() -> PathBuf {
     home_dir().join(".amux/logs/disk-reclaim-tick.json")
 }
 
-/// The scheduled cleanup, for Metrics > Disk Cleanup (Ethan 2026-10-21: "regular
+/// The scheduled cleanup, for Metrics > Disk Cleanup (The owner 2026-10-21: "regular
 /// cleanups of data that has not been accessed in a while ... baked into the
 /// metrics"). The tick's last run, plus what each class still holds RIGHT NOW:
 /// staged bytes and when the oldest batch is purged. Those totals come from the
@@ -2848,10 +2848,10 @@ mod tests {
             PathBuf::from("/Applications"),
             PathBuf::from("/Volumes/Backup"),
             PathBuf::from("relative/path"),
-            PathBuf::from("/Users/ethan/Dev/../../etc"),
+            PathBuf::from("/Users/owner/Dev/../../etc"),
             PathBuf::from("/private/tmp/claude-501"),
             PathBuf::from(
-                "/private/tmp/claude-501/-Users-ethan-Dev/some-session/scratchpad/file.txt",
+                "/private/tmp/claude-501/-Users-owner-Dev/some-session/scratchpad/file.txt",
             ),
         ];
         for p in must_refuse {
@@ -3219,7 +3219,7 @@ mod tests {
                        (id, started_at, status, roots, dirs_walked, files_walked, bytes_seen,
                         current_path, current_phase)
                      VALUES ('S1', 1, 'running', '[]', 1087, 28209, 0,
-                             '/Users/ethan/Library/Mobile Documents', 'readdir')",
+                             '/Users/owner/Library/Mobile Documents', 'readdir')",
                     [],
                 )?;
                 Ok(crate::db::WriteOutcome {
@@ -3242,10 +3242,10 @@ mod tests {
         assert_eq!(status, "interrupted");
         assert_eq!(
             path.as_deref(),
-            Some("/Users/ethan/Library/Mobile Documents")
+            Some("/Users/owner/Library/Mobile Documents")
         );
         assert!(
-            err.contains("readdir at /Users/ethan/Library/Mobile Documents"),
+            err.contains("readdir at /Users/owner/Library/Mobile Documents"),
             "the error must name where it died, got: {err}"
         );
     }

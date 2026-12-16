@@ -21,9 +21,9 @@ deal with it safely.
 ```bash
 python3 -m pip install psutil rumps
 # run via the launcher (no install step needed):
-/Users/ethan/Dev/procwarden/bin/procwarden --help
+/Users/owner/Dev/procwarden/bin/procwarden --help
 # optional: put it on PATH
-ln -s /Users/ethan/Dev/procwarden/bin/procwarden /usr/local/bin/procwarden
+ln -s /Users/owner/Dev/procwarden/bin/procwarden /usr/local/bin/procwarden
 ```
 
 ## CLI

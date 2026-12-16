@@ -1,4 +1,4 @@
-// Editing the buttons above the message box (Ethan, 2026-11-08: "improve the
+// Editing the buttons above the message box (owner, 2026-11-08: "improve the
 // ability to modify the input buttons ... today it doesnt save and the drag is
 // not intuitive/ordering isnt saved locally"). In edit mode a press never
 // sends; a drag moves the button among its neighbours and the order on screen

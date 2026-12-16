@@ -1,4 +1,4 @@
-// A boot that stalls recovers by itself (Ethan, 2026-10-25, the iPhone app over
+// A boot that stalls recovers by itself (owner, 2026-10-25, the iPhone app over
 // 5G after clearing caches: "Failed to load. Try reloading." with nothing from
 // the page for 70s, then a manual Reload loaded it at once). The first app.js
 // request hangs here: the screen says it is still loading, not failed; at 20s

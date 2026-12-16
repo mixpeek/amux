@@ -1,7 +1,7 @@
 //! `GET /api/config/export` · `PUT /api/config/apply` — the whole instance as
 //! declarative config (AMUX-2679).
 //!
-//! Ethan: "a way to configure a client/server using yaml entirely (workers,
+//! The owner: "a way to configure a client/server using yaml entirely (workers,
 //! tabs visible, etc.)… preload their shit using the IaC".
 //!
 //! # Why the server speaks JSON and the CLI speaks YAML
@@ -15,7 +15,7 @@
 //! # What it covers, and what it deliberately does not
 //!
 //! Covered: skins (all three scope levels), board columns, and worker
-//! DECLARATIONS. Those are the three Ethan named and all three are pure
+//! DECLARATIONS. Those are the three the owner named and all three are pure
 //! configuration — declaring them twice produces the same instance.
 //!
 //! NOT covered, on purpose: starting workers. Apply writes a worker's

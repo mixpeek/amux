@@ -7,7 +7,7 @@
 #
 #   "[10:00 AM] [11:32 PM] where are we at with all of the items from the ingestion MD?"
 #
-# Re-sending is ordinary — Ethan re-asks by pasting the text back out of the
+# Re-sending is ordinary — the owner re-asks by pasting the text back out of the
 # transcript, and the offline queue replays an already-built payload — so this
 # was reachable on the normal path, not an edge case.
 #

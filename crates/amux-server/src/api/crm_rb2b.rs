@@ -236,7 +236,7 @@ mod tests {
             .merge(crate::api::crm_outbound::routes()).merge(routes()).with_state(state.clone());
         let ops = [("x-amux-session", "ops")];
         let (st, sq) = call(&app, "POST", "/sequences", &ops, Some(json!({"name": "rb2b", "assignee": "gtm-engine",
-            "mailboxes": ["ethan@usemixpeek.com", "ethan@runmixpeek.com"], "steps": [
+            "mailboxes": ["owner@usemixpeek.com", "owner@runmixpeek.com"], "steps": [
                 {"day": 0, "channel": "email", "action": "email"},
                 {"day": 0, "channel": "linkedin", "action": "connect"},
                 {"day": 1, "channel": "linkedin", "action": "dm", "after": "accepted"}]}))).await;
@@ -248,10 +248,10 @@ mod tests {
         let rows = json!([
             {"email": "cy@gamma.io", "full_name": "Cy Three", "icp": false, "outcome": "held", "subject": "Hi", "body": "Saw your visit."},
             {"email": "ada@acme.io", "full_name": "Ada One", "linkedin": "https://www.linkedin.com/in/ada-one/", "icp": true, "outcome": "held",
-             "sender": "ethan@runmixpeek.com", "subject": "Your visit", "body": "Thanks for looking at video search.",
+             "sender": "owner@runmixpeek.com", "subject": "Your visit", "body": "Thanks for looking at video search.",
              "linkedin_note": "Hi Ada, thanks for the visit.", "linkedin_dm": "Thanks for connecting, Ada."},
             {"email": "bo@beta.io", "full_name": "Bo Two", "linkedin": "linkedin.com/in/bo-two", "icp": true, "outcome": "emailed",
-             "sender": "ethan@usemixpeek.com", "linkedin_note": "Hi Bo, following my email.", "linkedin_dm": "Thanks Bo."},
+             "sender": "owner@usemixpeek.com", "linkedin_note": "Hi Bo, following my email.", "linkedin_dm": "Thanks Bo."},
             {"full_name": "Ada again", "linkedin": "http://linkedin.com/in/ADA-ONE", "icp": true},
             {"email": "di@delta.io", "full_name": "Di Four", "linkedin": "linkedin.com/in/di-four", "outcome": "presented", "body": "Hello Di."}
         ]);
@@ -279,7 +279,7 @@ mod tests {
         // Ada keeps the mailbox Instantly used for her, though both are ready.
         let tid: String = state.store.read().unwrap().query_row("SELECT id FROM crm_touches WHERE contact_id=?1 AND channel='email'", [&ada], |r| r.get(0)).unwrap();
         let picked = w(&state, move |c| Ok(crate::api::crm_mailboxes::pick(c, &tid)));
-        assert_eq!(picked, Ok(Some("ethan@runmixpeek.com".to_string())));
+        assert_eq!(picked, Ok(Some("owner@runmixpeek.com".to_string())));
 
         // Bo: connect sent, accepted, then the DM is planned with his carried DM.
         let owner = [("authorization", "Bearer owner-secret")];

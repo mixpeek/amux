@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures';
 
 /**
- * Ethan, 2026-10-11: "messages list should also show WHO sent it not just that
+ * The owner, 2026-10-11: "messages list should also show WHO sent it not just that
  * its human there should be filters for who".
  *
  * Against the REAL server (no route stubs): two messages from two different
@@ -74,7 +74,7 @@ test('each message row names its sender and the From filter narrows the list', a
 });
 
 // At 375px the controls above the list are one row that scrolls sideways
-// (Ethan, 2026-10-21, e2e/messages-mobile-one-row.spec.ts), so the From filter
+// (owner, 2026-10-21, e2e/messages-mobile-one-row.spec.ts), so the From filter
 // may start off screen; it must still be readable, tappable and reachable.
 test('at 375px the From filter is readable, tappable and reachable beside the worker filter', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });

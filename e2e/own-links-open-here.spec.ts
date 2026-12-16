@@ -4,7 +4,7 @@ import {mkdtemp, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-// A link to this amux opens in this amux (Ethan, 2026-10-28: "it should
+// A link to this amux opens in this amux (owner, 2026-10-28: "it should
 // recognize links when links are local and use them within the app rather
 // than opening a new browser/window"). A worker's /f/<path> link to a file
 // with spaces in its name, and a /#view= link, open in place; a modifier

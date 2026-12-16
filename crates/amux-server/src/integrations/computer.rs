@@ -1,6 +1,6 @@
 //! Computer-use sandboxes (AMUX-5300): rung 3 of the access ladder.
 //!
-//! Ethan, 2026-09-27: "if u cant access something via amux browser, then use
+//! The owner, 2026-09-27: "if u cant access something via amux browser, then use
 //! cdp, if cdp doesnt work use https://github.com/trycua/cua". This module is
 //! that third rung: a disposable Linux desktop in a Docker container, driven
 //! by pixels and keystrokes, one per worker lane.

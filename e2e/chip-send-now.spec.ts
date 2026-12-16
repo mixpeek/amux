@@ -1,4 +1,4 @@
-// Send Now (Ethan, 2026-10-26: "create an amux default input in the buttons
+// Send Now (owner, 2026-10-26: "create an amux default input in the buttons
 // things that does Ctrl + X, release, then Ctrl + S for Send Now"). The chip
 // presses Ctrl+X, lets go, then presses Ctrl+S, as two separate keystrokes to
 // the worker's terminal. No real worker is touched: the key requests are

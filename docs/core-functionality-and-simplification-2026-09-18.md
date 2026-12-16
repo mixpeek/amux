@@ -1,6 +1,6 @@
 # What amux is actually for, and what isn't that
 
-Ethan, 2026-09-18: "i feel like we need to clean up amux significantly,
+The owner, 2026-09-18: "i feel like we need to clean up amux significantly,
 theres a lot of latency a lot of moving pieces etc. it needs to be more
 KISS, can you capture what you believe are the core functionalities of
 amux as well as mapping to what users aim to accomplish with it and then
@@ -63,7 +63,7 @@ things, or something else entirely.
 | **Messages** | Talk to an agent, get a receipt that it actually landed | `messages`, `channels`, `saved_messages`, `history`, `history_ask` | `/api/interactions` (receipts): 105,178 req/24h — **66% of ALL traffic in the fleet**, but fast (p50 0.25ms). This is the "a lot of moving pieces" feeling made concrete: not slow, just extremely chatty. |
 | **Schedulers** | Routine work happens without you remembering | `schedules` (API) + `scheduler` (runtime job) | 226 req/24h, p50 6ms. Healthy. |
 | **Memories** | An agent doesn't start from zero every session | `memories` | Not in top 20 by volume or latency. Healthy, low-cost. |
-| **Environment** | Configure many workers at once, not one at a time | `env_config`, `settings`, `scope`, `prefs` | `env_config`'s own doc calls it "Ethan's centerpiece" — this is core by your own naming, not mine. |
+| **Environment** | Configure many workers at once, not one at a time | `env_config`, `settings`, `scope`, `prefs` | `env_config`'s own doc calls it "The owner's centerpiece" — this is core by your own naming, not mine. |
 | **Groups** | "All GTM lanes," "all Mixpeek platform lanes" as one concept | `groups` | Small, cheap, load-bearing for the fleet table every session (including this one) reads. |
 | **Filesystem** | Read/edit files without leaving the dashboard | `fs`, `files`, `file_viewer`, `upload` | `/api/file`: 34 req/24h, p50 23ms. Low volume, healthy. This is also the surface I fixed twice this session (AMUX-4661, AMUX-4682) — genuinely used, genuinely still has rough edges. |
 

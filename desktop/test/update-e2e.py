@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Settings > Updates checks GitHub's desktop-latest release and installs it
-(Ethan, 2026-10-22: "add an update button in the settings of mac os").
+(owner, 2026-10-22: "add an update button in the settings of mac os").
 
     desktop/test/update-e2e.py [path/to/Amux.app]
 

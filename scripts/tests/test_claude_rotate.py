@@ -65,15 +65,15 @@ class Policy(unittest.TestCase):
         self.assertFalse(r["usable"]); self.assertEqual(r["available_at"], h(1))
 
     def test_statusline_records_current_account_and_prints(self):
-        setup({}, current="ethan@joinmixpeek.com")
+        setup({}, current="owner@joinmixpeek.com")
         cr.save(cr.STATE, {"switched_at": 0})
-        cr.save(os.path.join(cr.DIR, "seen-login.json"), {"email": "ethan@joinmixpeek.com", "since": 0})
+        cr.save(os.path.join(cr.DIR, "seen-login.json"), {"email": "owner@joinmixpeek.com", "since": 0})
         payload = {"rate_limits": {"five_hour": {"used_percentage": 12.4, "resets_at": 1792090000},
                                    "seven_day": {"used_percentage": 90, "resets_at": 1792130400}}}
         sys.stdin = io.StringIO(json.dumps(payload)); out = io.StringIO()
         with redirect_stdout(out): cr.cmd_statusline()
         self.assertEqual(out.getvalue().strip(), "joinmixpeek · 5h 12% · wk 90%")
-        saved = cr.load(cr.ACCOUNTS, {})["accounts"]["ethan@joinmixpeek.com"]
+        saved = cr.load(cr.ACCOUNTS, {})["accounts"]["owner@joinmixpeek.com"]
         self.assertEqual(saved["seven_day"]["used_percentage"], 90)
 
     def test_stale_lower_reading_does_not_regress(self):
@@ -170,13 +170,13 @@ class Policy(unittest.TestCase):
         self.assertFalse(cr.auth_lost("all good\n> "))
 
     def test_statusline_ignores_readings_right_after_switch(self):
-        setup({}, current="ethan@x.com")
+        setup({}, current="owner@x.com")
         cr.save(cr.STATE, {"switched_at": time.time()})
         try: os.remove(os.path.join(cr.DIR, "last-record"))
         except OSError: pass
         sys.stdin = io.StringIO(json.dumps({"rate_limits": {"five_hour": {"used_percentage": 50, "resets_at": 1}}}))
         with redirect_stdout(io.StringIO()): cr.cmd_statusline()
-        self.assertNotIn("ethan@x.com", cr.load(cr.ACCOUNTS, {"accounts": {}})["accounts"])
+        self.assertNotIn("owner@x.com", cr.load(cr.ACCOUNTS, {"accounts": {}})["accounts"])
 
     def test_live_trigger_fires_once_past_threshold(self):
         calls = []
@@ -217,7 +217,7 @@ class Policy(unittest.TestCase):
         self.assertEqual(cr.parse_reset("Resets 1:10am (America/New_York)", at)[:16], "2026-10-16T01:10")
 
     def test_new_login_restarts_settle_window(self):
-        setup({}, current="ethan@a.com")
+        setup({}, current="owner@a.com")
         cr.save(cr.STATE, {"switched_at": 0})
         try: os.remove(os.path.join(cr.DIR, "seen-login.json"))
         except OSError: pass
@@ -225,7 +225,7 @@ class Policy(unittest.TestCase):
         except OSError: pass
         sys.stdin = io.StringIO(json.dumps({"rate_limits": {"seven_day": {"used_percentage": 99, "resets_at": 1}}}))
         with redirect_stdout(io.StringIO()): cr.cmd_statusline()
-        self.assertNotIn("ethan@a.com", cr.load(cr.ACCOUNTS, {"accounts": {}})["accounts"])
+        self.assertNotIn("owner@a.com", cr.load(cr.ACCOUNTS, {"accounts": {}})["accounts"])
 
 class Logins(unittest.TestCase):
     """2026-10-20: a fresh account with a signed-in config folder went to the
@@ -278,12 +278,12 @@ class Logins(unittest.TestCase):
     def test_folder_service_matches_the_cli(self):
         # Observed on this Mac: CLAUDE_CONFIG_DIR=~/.amux/claude-accounts/amux
         # stores its login as "Claude Code-credentials-02d1cc0b".
-        self.assertEqual(cr._folder_service("/Users/ethan/.amux/claude-accounts/amux"),
+        self.assertEqual(cr._folder_service("/Users/owner/.amux/claude-accounts/amux"),
                          "Claude Code-credentials-02d1cc0b")
         real = cr.CRED_SVC
         try:
             cr.CRED_SVC = "Claude Code-credentials-sandbox"  # an override must not move folder logins
-            self.assertEqual(cr._folder_service("/Users/ethan/.amux/claude-accounts/amux"),
+            self.assertEqual(cr._folder_service("/Users/owner/.amux/claude-accounts/amux"),
                              "Claude Code-credentials-02d1cc0b")
         finally:
             cr.CRED_SVC = real

@@ -1,5 +1,5 @@
 //! Example invocations for a skill, shown when it is expanded in the Skills
-//! tab ("so I can see how to best use it", Ethan 2026-10-10).
+//! tab ("so I can see how to best use it", the owner 2026-10-10).
 //!
 //! Two sources, both derived from the skill's own markdown:
 //! - **written**: any line in the body that already is an invocation
@@ -221,7 +221,7 @@ fn all_skill_names(state: &AppState) -> Vec<String> {
     names
 }
 
-/// EXAMPLES READY BEFORE ANYONE TYPES (Ethan, 2026-10-11: "this should have
+/// EXAMPLES READY BEFORE ANYONE TYPES (owner, 2026-10-11: "this should have
 /// examples for each"). Inferred examples were generated on the first `/`
 /// lookup, so the dropdown showed a bare `/iterate` while the model ran and
 /// only drew the examples if the answer landed before the next keystroke.

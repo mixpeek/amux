@@ -193,7 +193,7 @@ test('connection status follows reads while pending write errors remain visible 
   ctx.offlineQueue = [{url:'/api/board/TASK-1',timestamp:Date.now(),error:ctx._writeError}];
   ctx.updateConnectionStatus(); assert.equal(connection.textContent, '1 pending');
   // Failed ops moved from the homepage banner to the status modal (07b42586,
-  // Ethan 2026-09-24). The error stays on the op the modal renders; the
+  // The owner 2026-09-24). The error stays on the op the modal renders; the
   // banner stays hidden and empty.
   assert.equal(ctx.offlineQueue[0].error, '500: pool timeout', 'the failed operation retains its actionable error');
   assert.equal(element('offline-ops').innerHTML, '');
@@ -463,7 +463,7 @@ test('replay retries a durable message even while connectivity is believed offli
 
 test('a newly queued send stays quiet while a stuck send shows its waiting state', () => {
   // Waiting state lives in the status badge, never the homepage banner
-  // (07b42586, Ethan 2026-09-24: "it takes up too much real estate").
+  // (07b42586, the owner 2026-09-24: "it takes up too much real estate").
   const {ctx, element} = fixture(['updateConnectionStatus']);
   const badge = element('conn-status'); badge.id = 'conn-status';
   ctx.document.querySelectorAll = () => [badge];
@@ -588,7 +588,7 @@ test('a refused message waits for a decision and no longer holds later messages 
   assert.equal(ctx.offlineQueue.length,1);
 });
 
-test('a message refused in an earlier session (Ethan, 2026-10-03) stops blocking the ones queued after it',async()=>{
+test('a message refused in an earlier session (owner, 2026-10-03) stops blocking the ones queued after it',async()=>{
   const {ctx}=fixture();
   await ctx._queueOp('/api/sessions/worker/send',{method:'POST',body:'{"text":"old refused","msg_id":"o1"}'});
   await ctx._queueOp('/api/sessions/worker/send',{method:'POST',body:'{"text":"note","msg_id":"o2"}'});
@@ -778,7 +778,7 @@ test('quiet batches show individual receipts while one ordinary send stays quiet
     for(let i=0;i<count;i++)await ctx._queueOp('/api/board/TASK-'+i,patch);
     ctx._origFetch=async url=>new Response(JSON.stringify({id:url.split('/').pop()}),{status:200});
     await ctx.runSyncBanner(true);
-    // The checklist no longer opens on its own for any batch size (Ethan
+    // The checklist no longer opens on its own for any batch size (The owner
     // 2026-09-24: "keep it in the pending/live status at the top"); progress
     // is the connection pill, and a tap on it opens the list.
     assert.equal(shown,false);
@@ -977,7 +977,7 @@ test('identity arriving after settings opened refreshes billing without another 
 // A lock stub with Web Locks' steal: a {steal:true} request is granted at once,
 // and the request it took the lock from rejects with an AbortError while that
 // holder's callback keeps running. That rejection is WebKit's "lock was stolen
-// by another request" (Ethan, 2026-10-25).
+// by another request" (owner, 2026-10-25).
 function stealingLocks() {
   const holders = new Map();
   return {request(name, options, work) {
@@ -1023,7 +1023,7 @@ test('a lock stolen from a holder that already ran resolves with its own work, o
 
 // Web Locks with a queue, and WebKit's gap between granting a lock and calling
 // its callback: a steal in that gap rejects a request whose work never ran
-// (Ethan, 2026-10-25, "still" after the stolen-while-held fix).
+// (owner, 2026-10-25, "still" after the stolen-while-held fix).
 function queuedStealingLocks() {
   const held = new Map(), queues = new Map();
   const next = name => { const q = queues.get(name) || []; if (!held.has(name) && q.length) q.shift()(); };

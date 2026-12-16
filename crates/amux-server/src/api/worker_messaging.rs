@@ -2,10 +2,10 @@
 //! shared membership, self input, and direct owner input are the only controls.
 //! A worker's own Chat tab (`<worker>@chat`) sending to that worker is self
 //! input: it is the owner talking to the worker through another surface. It
-//! reaches no other worker this way (Ethan, 2026-10-10: the chat said it was
+//! reaches no other worker this way (owner, 2026-10-10: the chat said it was
 //! blocked from sending to its own isolated worker).
 //!
-//! OPEN GROUPS (Ethan, 2026-10-13: "special groups that all workers can send
+//! OPEN GROUPS (owner, 2026-10-13: "special groups that all workers can send
 //! messages to (but not vice versa)"). A group whose own scope sets
 //! `AMUX_GROUP_OPEN_INBOUND=1` takes input from any worker. It is read from the
 //! group's env file only (`~/.amux/env/<group>.env`), so a worker env or the

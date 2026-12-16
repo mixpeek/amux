@@ -1,4 +1,4 @@
-// The worker-view toolbar works on every tab (Ethan, 2026-10-24: "these should
+// The worker-view toolbar works on every tab (owner, 2026-10-24: "these should
 // have the same header and i should be able to scroll thru messages and search
 // filter etc for chat just like terminal ... like schedule i should be able to
 // search across runs"). Each tab's panel is filled with rows in the markup that

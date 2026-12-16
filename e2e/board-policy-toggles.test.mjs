@@ -38,7 +38,7 @@ test('an isolated worker shows all toggles disabled with the reason',()=>{
  assert.match(el.innerHTML,/pbc-note/);
  assert.match(el.innerHTML,/Isolated worker/);
  assert.match(el.innerHTML,/board-one-switch[^>]* disabled/);
- // One switch (Ethan, 2026-10-17, and 2026-10-24 "one toggle ... disable by
+ // One switch (owner, 2026-10-17, and 2026-10-24 "one toggle ... disable by
  // default"): it reads On exactly when the board steers the worker, Off
  // otherwise, never a third state, and there is exactly one control.
  run({name:'w',isolated:false,board_decompose:true,board_force_adherence:true,

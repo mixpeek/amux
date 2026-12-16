@@ -111,7 +111,7 @@ pub fn allowlist(home: &FsPath) -> Vec<String> {
 }
 
 fn owner_name(home: &FsPath) -> String {
-    env(home, "AMUX_OWNER_NAME").unwrap_or_else(|| "Ethan Steininger".to_string())
+    env(home, "AMUX_OWNER_NAME").unwrap_or_else(|| "the account owner".to_string())
 }
 
 /// The voice model's instructions. Built here, never by the worker, so the
@@ -774,8 +774,8 @@ mod tests {
 
     #[test]
     fn the_disclosure_is_always_the_first_sentence() {
-        let i = instructions("Ethan Steininger", "book a table", "", 5);
-        assert!(i.starts_with("You are an AI assistant calling on behalf of Ethan Steininger."));
+        let i = instructions("Alex Owner", "book a table", "", 5);
+        assert!(i.starts_with("You are an AI assistant calling on behalf of Alex Owner."));
         assert!(i.contains("under 5 minutes"));
         assert!(i.contains("Do not agree to any payment"));
         assert!(i.ends_with("say you will follow up, and end politely."));

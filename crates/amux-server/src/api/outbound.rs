@@ -1295,15 +1295,15 @@ mod tests {
         let extra = caller_context(&json!({
             "reason": "she asked how we index video",
             "context": {"parent": {"author": "@jane", "text": "How do you index video?", "url": "https://x.com/jane/status/9"},
-                        "thread": [{"author": "@jane", "text": "first"}, {"author": "@ethan", "text": "second"}],
+                        "thread": [{"author": "@jane", "text": "first"}, {"author": "@owner", "text": "second"}],
                         "contact": "PPL-7 Jane Doe", "ignored": "x"}
         }));
         assert!(extra.get("ignored").is_none());
-        let c = context("x", "reply", "@ethansteininger", "@jane", "https://x.com/jane/status/9", "", "Line one\nLine two", "gtm", &extra);
+        let c = context("x", "reply", "@owner-handle", "@jane", "https://x.com/jane/status/9", "", "Line one\nLine two", "gtm", &extra);
         let d = context_desc(&c);
-        for want in ["What: x reply, as @ethansteininger", "To: @jane", "Asked by: gtm", "Contact: PPL-7 Jane Doe",
+        for want in ["What: x reply, as @owner-handle", "To: @jane", "Asked by: gtm", "Contact: PPL-7 Jane Doe",
             "Why: she asked how we index video", "Replying to (@jane):", "> How do you index video?",
-            "Recent conversation:", "- @ethan: second", "Full text:\nLine one\nLine two"] {
+            "Recent conversation:", "- @owner: second", "Full text:\nLine one\nLine two"] {
             assert!(d.contains(want), "missing {want:?} in:\n{d}");
         }
         let bare = context_desc(&context("x", "dm", "", "@bob", "", "", "hi", "w", &json!({})));

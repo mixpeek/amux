@@ -885,7 +885,7 @@ mod tests {
         assert_eq!(via, "converse:amux");
         let (t, o) = super::super::mcp_lineage::scoped(via.clone(), async { super::super::mcp_lineage::history_stamp("user", String::new()) }).await;
         assert_eq!((t.as_str(), o.as_str()), ("mcp", "converse:amux"), "the owner's relayed words read as Converse, not typed");
-        let author = super::super::mcp_lineage::scoped(via, async { super::super::mcp_lineage::post_author_name("Ethan".into()) }).await;
+        let author = super::super::mcp_lineage::scoped(via, async { super::super::mcp_lineage::post_author_name("Owner".into()) }).await;
         assert_eq!(author, "owner via Converse (amux)");
         // A forged via (no proof) is dropped.
         let mut forged = HeaderMap::new();

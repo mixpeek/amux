@@ -1,6 +1,6 @@
 # Phone calls
 
-Owner request (Ethan, 2026-11-12): "real-time outbound calling on my behalf", built
+Owner request (owner, 2026-11-12): "real-time outbound calling on my behalf", built
 end to end from existing amux primitives, with calling as a first-class surface: "a tab
 for workers (or global) ... which captures the capability, call logs, etc."
 
@@ -69,7 +69,7 @@ recurring kind of call. A worker can never approve.
 
 Built by amux, not the worker, so the disclosure cannot be dropped:
 
-1. "You are an AI assistant calling on behalf of Ethan Steininger." First sentence of
+1. "You are an AI assistant calling on behalf of Alex Owner." First sentence of
    every call, always.
 2. The worker's goal and context.
 3. Limits from the request (do not agree to payments, do not share personal data

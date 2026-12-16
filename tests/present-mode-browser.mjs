@@ -1,4 +1,4 @@
-// Can a deck in the file viewer be presented full screen? (Ethan, 2026-10-25:
+// Can a deck in the file viewer be presented full screen? (owner, 2026-10-25:
 // "amux file view of ppt (or pdf) can be used to present full screen to an
 // audience".)
 //
@@ -167,7 +167,7 @@ try {
     await context.close();
   }
 
-  // PHONES (Ethan, 2026-10-25: "make sure that I can exit on mobile"). A phone
+  // PHONES (owner, 2026-10-25: "make sure that I can exit on mobile"). A phone
   // has no Esc key, and iPhone Safari has no element full screen, so this run
   // removes requestFullscreen the way the iPhone does. The exit must still be
   // on screen while idle, and Back must close the show without leaving the file.
