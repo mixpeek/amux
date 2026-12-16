@@ -577,6 +577,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         req.timeoutInterval = 600
         req.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
         if let t = token { req.setValue("Bearer " + t, forHTTPHeaderField: "Authorization") }
+        req.addWebCookies()
         let sem = DispatchSemaphore(value: 0)
         var status = 0
         var obj: [String: Any]?
@@ -620,6 +621,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             req.timeoutInterval = 15
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if let t = token { req.setValue("Bearer " + t, forHTTPHeaderField: "Authorization") }
+            req.addWebCookies()
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             let session = URLSession(configuration: .ephemeral, delegate: host.recorderSessionDelegate(), delegateQueue: nil)
             session.dataTask(with: req) { _, _, _ in }.resume()

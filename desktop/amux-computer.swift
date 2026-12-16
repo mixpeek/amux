@@ -261,6 +261,7 @@ final class MacComputer {
         req.httpMethod = body == nil ? "GET" : "POST"
         req.timeoutInterval = timeout
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        req.addWebCookies()
         if let b = body, let data = try? JSONSerialization.data(withJSONObject: b) {
             req.httpBody = data
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -12,7 +12,7 @@ for reaching the address.
 | **Address** | `https://<host>.<tailnet>.ts.net:8824` | `https://amux.example.com` | Any of the others |
 | **Sign-in** | Your Tailscale identity (`AMUX_TRUST_TAILNET_OWNER=1`) or the token | Your Cloudflare Access sign-in (single sign-on) | `?_token=` once per browser, or Settings > Connection & security |
 | **Exposed to the internet** | No | The hostname, behind Cloudflare's sign-in | Depends on the path |
-| **iPhone, iPad and Mac apps** | Supported | Browser and installed web app only for now (see [Cloudflare](cloudflare.md#apps)) | Supported |
+| **iPhone, iPad and Mac apps** | Supported | Mac app and installed web app; iPhone app untested (see [Cloudflare](cloudflare.md#apps)) | Supported |
 | **`amux` CLI and API from elsewhere** | Supported | Not through Access; use Tailscale or SSH | Supported |
 | **Revoking one device** | Remove it from the tailnet | Remove the person in Access | Rotate the token, which signs out everything |
 

@@ -1263,6 +1263,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         routeStderrToLogFile()
         QuietTestCopy.start()
         registerTextCheckingDefaults()
+        WebCookies.shared.start()   // native calls carry a sign-in proxy's cookie
         NSWindow.allowsAutomaticWindowTabbing = true
         buildMenuBar(self)
         NotificationCenter.default.addObserver(forName: .amuxOverlayClosed, object: nil, queue: .main) { [weak self] n in
@@ -1854,15 +1855,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             req.httpMethod = method
             req.timeoutInterval = timeout
             if let token = token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+            req.addWebCookies()   // a sign-in proxy's cookie (amux-webcookies.swift)
             if let b = body, let data = try? JSONSerialization.data(withJSONObject: b) {
                 req.httpBody = data
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             }
             let session = URLSession(configuration: .ephemeral, delegate: InsecureDelegate(), delegateQueue: nil)
+            let hadCookie = req.value(forHTTPHeaderField: "Cookie") != nil
             session.dataTask(with: req) { data, resp, _ in
-                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                // A sign-in proxy (Cloudflare Access) answers a call without its
+                // cookie with a redirect to its login site, which URLSession
+                // follows to a 200 login page: a refusal that read as an empty
+                // answer. Counted as one, so it backs off and says so.
+                let proxyLogin = resp?.url?.host.map { $0.lowercased() != url.host?.lowercased() } ?? false
+                let status = proxyLogin ? 401 : (resp as? HTTPURLResponse)?.statusCode ?? 0
                 let obj = status == 401 ? nil : data.flatMap { try? JSONSerialization.jsonObject(with: $0) }
                 DispatchQueue.main.async {
+                    if proxyLogin {
+                        NSLog("amux-desktop: native_api_proxy_login verdict=native_api_signin_needed path=%@ login_host=%@ had_cookie=%d",
+                              path, resp?.url?.host ?? "-", hadCookie ? 1 : 0)
+                    }
                     // A refused token is stale (the owner rotated it): drop it so
                     // the next call reads the dashboard's current one.
                     if status == 401 {

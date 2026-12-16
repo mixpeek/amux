@@ -43,6 +43,7 @@ def check(ok, label, detail=""):
 HARNESS = os.path.join(TMP, "screenrec-harness")
 r = subprocess.run(["xcrun", "swiftc", "-O", "-parse-as-library", "-target", "arm64-apple-macos13.0" if os.uname().machine == "arm64" else "x86_64-apple-macos13.0",
                     os.path.join(REPO, "desktop", "amux-recorder-core.swift"), os.path.join(REPO, "desktop", "amux-screenrec-core.swift"),
+                    os.path.join(REPO, "desktop", "amux-webcookies.swift"),
                     os.path.join(HERE, "screenrec-harness.swift"), "-o", HARNESS], capture_output=True, text=True)
 if r.returncode != 0:
     print(r.stderr[-3000:])
