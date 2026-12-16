@@ -29,6 +29,7 @@
   <meta name="twitter:title" content="Boxes | amux demo">
   <meta name="twitter:description" content="One command starts a private amux in your own Google Cloud project for one goal. It gets your settings but none of your workers or secrets, the folders and repos you name, and exactly the access you grant. Open it from the Box tab as a full amux. When its done check passes, or its time runs out, it deletes itself and sends you a receipt.">
   <script src="/site.js?v=20261212"></script>
+  <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is an amux box?", "acceptedAnswer": {"@type": "Answer", "text": "An amux box is a private cloud machine for one goal. One command starts it in your own Google Cloud project, and it deletes itself when its done check passes, when its time limit runs out, or after 30 idle minutes."}}, {"@type": "Question", "name": "What does a box cost?", "acceptedAnswer": {"@type": "Answer", "text": "You pay Google Cloud for the machine, in your own project. amux box quote prices it before it starts, spot machines are the default, a per-day cap covers all your boxes, and each box ends with a receipt of its hours and cost."}}, {"@type": "Question", "name": "Is a box safe to give my code to?", "acceptedAnswer": {"@type": "Answer", "text": "It has no public address and is reached only over SSH through Google's IAP. It gets your amux settings and model keys, never your workers, CRM or tokens, plus only the folders, repositories and grants you name."}}]}</script>
 </head>
 <body>
 <header class="site-header">
@@ -92,6 +93,15 @@ amux box up --goal "Label 20,000 articles and push the labels" \
   --check "test -f ~/labeler/out/labels.parquet" --ttl 4h --size m \
   --dir ~/data --repo mixpeek/labeler --grant github:mixpeek/labeler:push
 amux box pull &lt;id&gt; labeler/out</code></pre>
+<h2 id="questions">Questions</h2>
+<div class="faq">
+  <h3>What is an amux box?</h3>
+  <p>An amux box is a private cloud machine for one goal. One command starts it in your own Google Cloud project, and it deletes itself when its done check passes, when its time limit runs out, or after 30 idle minutes.</p>
+  <h3>What does a box cost?</h3>
+  <p>You pay Google Cloud for the machine, in your own project. amux box quote prices it before it starts, spot machines are the default, a per-day cap covers all your boxes, and each box ends with a receipt of its hours and cost.</p>
+  <h3>Is a box safe to give my code to?</h3>
+  <p>It has no public address and is reached only over SSH through Google&#x27;s IAP. It gets your amux settings and model keys, never your workers, CRM or tokens, plus only the folders, repositories and grants you name.</p>
+</div>
 <div class="related">
   <a href="/demos/terminal/">Terminal</a>
   <a href="/demos/cost/">Cost</a>

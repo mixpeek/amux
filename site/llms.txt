@@ -280,6 +280,10 @@ Short silent clips of each amux feature, recorded from a real amux server on a l
 - [Disk cleanup](https://amux.io/demos/disk-cleanup/): Move idle folders to a cold drive automatically and clean up what can be rebuilt.
 - [Terminal](https://amux.io/demos/terminal/): A real shell on your amux machine in the browser, local or over SSH.
 - [Share to amux from your iPhone](https://amux.io/demos/share-to-amux/): Send a photo, a link or a file from any iPhone app straight to a worker. Pick amux in the share sheet, choose the worker, add a note and send.
+- [Models](https://amux.io/demos/models/): Run a model where it lives: on the amux server with Ollama, or on a device, in a browser, the iPhone app or the Mac app. Workers and apps call every one through the same API and get the same reply.
+- [Bluetooth heart rate](https://amux.io/demos/bluetooth/): Stream a Bluetooth heart-rate strap into amux. Connect it from the iPhone app or Chrome, watch live heart rate and battery in any browser, record workouts, and let your workers read them.
+- [Converse](https://amux.io/demos/converse/): Talk to a worker by voice. Ask what it is doing, hand it work or steer it, and every conversation is saved as a searchable transcript with the tool calls it made.
+- [Craft](https://amux.io/demos/craft/): Sixteen open-source creative apps in amux: interface design, slides, spreadsheets, documents, video, audio, photos, PDF and CAD. Each opens in the Craft tab, opens its files from the file viewer, and gives your workers its tools.
 - [Policies](https://amux.io/demos/policies/): Decide what your agents may do. Refuse, ask you first, or allow, per worker, per group, per kind of work and per file path, from one tab. Only you can change the rules, and every rule is checked against 34 use cases before you save.
 - [Intent](https://amux.io/demos/intent/): Say what you want in plain words. amux reads your email and calendar, suggests what to do next, keeps your goals current, and answers in one conversation. Nothing is sent or paid for without your OK.
 - [Worker Cards](https://amux.io/demos/session-cards-overview/): See all your Claude Code agents at a glance, live status, token spend, current task, and model on every card.
@@ -296,7 +300,7 @@ Short silent clips of each amux feature, recorded from a real amux server on a l
 - [Files](https://amux.io/demos/files/): Every worker works in a folder. Open it from the worker's card, read and edit what the agent wrote, search inside every file, and hand files back to your agents.
 - [Intent walkthrough](https://amux.io/demos/intent-walkthrough/): Say what you want in plain words and amux works out which agent does it. Ideas and goals come from your own email and calendar, and nothing is sent or paid for without your OK.
 - [Sequence builder](https://amux.io/demos/sequences/): Build a multichannel sequence in the amux CRM: email rotating across several sending domains, LinkedIn and X touches, and your approval before anything goes out.
-- [Apps](https://amux.io/demos/apps/): Share what your agents build. A worker builds a page and publishes it with amux publish, the link waits in the Apps tab until you approve it, and then anyone with the link can open it.
+- [Apps](https://amux.io/demos/apps/): Open an app a worker built, point at what to change, and send the notes to that worker. Pin a note on any element, drag over an area or add a note for the whole page.
 - [Draw](https://amux.io/demos/draw-realtime-sync/): Sketch on your laptop and it appears on your phone as you draw. Draw back from the phone and the laptop updates live, with every device's cursor labeled.
 - [Phone App](https://amux.io/demos/mobile-pwa/): Install amux on your iPhone or Android as a Progressive Web App. Monitor sessions, send commands, and manage the board from anywhere.
 <!-- demos:end -->

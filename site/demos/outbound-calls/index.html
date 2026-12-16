@@ -29,6 +29,7 @@
   <meta name="twitter:title" content="Outbound calls | amux demo">
   <meta name="twitter:description" content="An agent places a phone call toward a goal you approved, such as confirming a meeting time. Every call waits for your yes first.">
   <script src="/site.js?v=20261212"></script>
+  <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does amux place phone calls on its own?", "acceptedAnswer": {"@type": "Answer", "text": "No. A worker can ask to call a number toward a goal, such as confirming a meeting, and the call waits in the Calls tab until you approve it. A declined call is never placed."}}, {"@type": "Question", "name": "What do I need for outbound calls?", "acceptedAnswer": {"@type": "Answer", "text": "A phone connector with your own calling provider, set up once in Connectors. Without one, the Calls tab says so and nothing is dialed."}}, {"@type": "Question", "name": "Can I see what was asked for before approving?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Each held call shows the number, the goal and the worker that asked, so you approve or decline knowing exactly what will happen."}}]}</script>
 </head>
 <body>
 <header class="site-header">
@@ -76,6 +77,15 @@
   <li>The call waits in the Calls tab, held for approval.</li>
   <li>Approve it and the call is placed through your configured call bridge; decline it and nothing happens. This demo server has no call bridge, so it says so.</li>
 </ol>
+<h2 id="questions">Questions</h2>
+<div class="faq">
+  <h3>Does amux place phone calls on its own?</h3>
+  <p>No. A worker can ask to call a number toward a goal, such as confirming a meeting, and the call waits in the Calls tab until you approve it. A declined call is never placed.</p>
+  <h3>What do I need for outbound calls?</h3>
+  <p>A phone connector with your own calling provider, set up once in Connectors. Without one, the Calls tab says so and nothing is dialed.</p>
+  <h3>Can I see what was asked for before approving?</h3>
+  <p>Yes. Each held call shows the number, the goal and the worker that asked, so you approve or decline knowing exactly what will happen.</p>
+</div>
 <div class="related">
   <a href="/demos/outbound/">Outbound</a>
   <a href="/demos/crm/">CRM</a>

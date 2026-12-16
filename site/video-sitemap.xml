@@ -288,6 +288,50 @@
     </video:video>
   </url>
   <url>
+    <loc>https://amux.io/demos/models/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/models/poster.jpg?v=e17c1656</video:thumbnail_loc>
+      <video:title>Models | amux demo</video:title>
+      <video:description>Run a model where it lives: on the amux server with Ollama, or on a device, in a browser, the iPhone app or the Mac app. Workers and apps call every one through the same API and get the same reply.</video:description>
+      <video:content_loc>https://amux.io/demos/models/demo.mp4?v=e17c1656</video:content_loc>
+      <video:publication_date>2026-12-16</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/bluetooth/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/bluetooth/poster.jpg?v=f74101f2</video:thumbnail_loc>
+      <video:title>Bluetooth heart rate | amux demo</video:title>
+      <video:description>Stream a Bluetooth heart-rate strap into amux. Connect it from the iPhone app or Chrome, watch live heart rate and battery in any browser, record workouts, and let your workers read them.</video:description>
+      <video:content_loc>https://amux.io/demos/bluetooth/demo.mp4?v=f74101f2</video:content_loc>
+      <video:publication_date>2026-12-16</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/converse/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/converse/poster.jpg?v=03fcb179</video:thumbnail_loc>
+      <video:title>Converse | amux demo</video:title>
+      <video:description>Talk to a worker by voice. Ask what it is doing, hand it work or steer it, and every conversation is saved as a searchable transcript with the tool calls it made.</video:description>
+      <video:content_loc>https://amux.io/demos/converse/demo.mp4?v=03fcb179</video:content_loc>
+      <video:publication_date>2026-12-16</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/craft/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/craft/poster.jpg?v=1e3b138c</video:thumbnail_loc>
+      <video:title>Craft | amux demo</video:title>
+      <video:description>Sixteen open-source creative apps in amux: interface design, slides, spreadsheets, documents, video, audio, photos, PDF and CAD. Each opens in the Craft tab, opens its files from the file viewer, and gives your workers its tools.</video:description>
+      <video:content_loc>https://amux.io/demos/craft/demo.mp4?v=1e3b138c</video:content_loc>
+      <video:publication_date>2026-12-16</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
     <loc>https://amux.io/demos/policies/</loc>
     <video:video>
       <video:thumbnail_loc>https://amux.io/demos/policies/poster.jpg?v=1633c243</video:thumbnail_loc>
@@ -433,11 +477,11 @@
   <url>
     <loc>https://amux.io/demos/apps/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/apps/poster.jpg?v=e10d8306</video:thumbnail_loc>
+      <video:thumbnail_loc>https://amux.io/demos/apps/poster.jpg?v=df81e44a</video:thumbnail_loc>
       <video:title>Apps | amux demo</video:title>
-      <video:description>Share what your agents build. A worker builds a page and publishes it with amux publish, the link waits in the Apps tab until you approve it, and then anyone with the link can open it.</video:description>
-      <video:content_loc>https://amux.io/demos/apps/demo.mp4?v=e10d8306</video:content_loc>
-      <video:publication_date>2026-11-09</video:publication_date>
+      <video:description>Open an app a worker built, point at what to change, and send the notes to that worker. Pin a note on any element, drag over an area or add a note for the whole page.</video:description>
+      <video:content_loc>https://amux.io/demos/apps/demo.mp4?v=df81e44a</video:content_loc>
+      <video:publication_date>2026-12-16</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>

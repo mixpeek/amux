@@ -4,31 +4,32 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Apps | amux demo</title>
-<meta name="description" content="Share what your agents build. A worker builds a page and publishes it with amux publish, the link waits in the Apps tab until you approve it, and then anyone with the link can open it.">
+<meta name="description" content="Open an app a worker built, point at what to change, and send the notes to that worker. Pin a note on any element, drag over an area or add a note for the whole page.">
   <link rel="canonical" href="https://amux.io/demos/apps/">
   <meta property="og:title" content="Apps | amux demo">
-  <meta property="og:description" content="Share what your agents build. A worker builds a page and publishes it with amux publish, the link waits in the Apps tab until you approve it, and then anyone with the link can open it.">
+  <meta property="og:description" content="Open an app a worker built, point at what to change, and send the notes to that worker. Pin a note on any element, drag over an area or add a note for the whole page.">
   <meta property="og:image" content="https://amux.io/og/demos-apps.jpg">
   <meta property="og:image:alt" content="Apps">
   <meta property="og:image:height" content="630">
   <meta property="og:image:width" content="1200">
-  <meta property="og:video" content="https://amux.io/demos/apps/demo.mp4?v=e10d8306">
+  <meta property="og:video" content="https://amux.io/demos/apps/demo.mp4?v=df81e44a">
   <meta name="twitter:card" content="summary_large_image">
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <link rel="stylesheet" href="/nav.css?v=20261212">
-  <link rel="stylesheet" href="/lightbox.css?v=e10d8306">
-  <script defer src="/lightbox.js?v=e10d8306"></script>
-  <script type="application/ld+json" id="demo-ld">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Apps | amux demo", "description": "Share what your agents build. A worker builds a page and publishes it with amux publish, the link waits in the Apps tab until you approve it, and then anyone with the link can open it.", "thumbnailUrl": "https://amux.io/demos/apps/poster.jpg?v=e10d8306", "contentUrl": "https://amux.io/demos/apps/demo.mp4?v=e10d8306", "uploadDate": "2026-11-09", "url": "https://amux.io/demos/apps/", "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}}</script>
+  <link rel="stylesheet" href="/lightbox.css?v=1633c243">
+  <script defer src="/lightbox.js?v=1633c243"></script>
+  <script type="application/ld+json" id="demo-ld">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Apps | amux demo", "description": "Open an app a worker built, point at what to change, and send the notes to that worker. Pin a note on any element, drag over an area or add a note for the whole page.", "thumbnailUrl": "https://amux.io/demos/apps/poster.jpg?v=df81e44a", "contentUrl": "https://amux.io/demos/apps/demo.mp4?v=df81e44a", "uploadDate": "2026-12-16", "url": "https://amux.io/demos/apps/", "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}}</script>
   <meta property="og:url" content="https://amux.io/demos/apps/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/demos-apps.jpg">
   <meta name="twitter:title" content="Apps | amux demo">
-  <meta name="twitter:description" content="Share what your agents build. A worker builds a page and publishes it with amux publish, the link waits in the Apps tab until you approve it, and then anyone with the link can open it.">
+  <meta name="twitter:description" content="Open an app a worker built, point at what to change, and send the notes to that worker. Pin a note on any element, drag over an area or add a note for the whole page.">
   <script src="/site.js?v=20261212"></script>
+  <script type="application/ld+json" id="faq-ld">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How does a worker share an app it built?", "acceptedAnswer": {"@type": "Answer", "text": "It runs amux publish with the app's port, or you add a running app from the Apps tab. The app waits for your approval before it opens, and it shows with the worker that built it."}}, {"@type": "Question", "name": "How do I ask for changes to an app?", "acceptedAnswer": {"@type": "Answer", "text": "Open the app and press Annotate. Click to pin a note on any element, drag to mark an area, add a note for the whole page, and send. The worker that built it gets the notes with the element under each pin."}}, {"@type": "Question", "name": "Can several people annotate at once?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Notes are shared live with everyone viewing the app, with named cursors, so a team can review it together."}}]}</script>
 </head>
 <body>
 <header class="site-header">
@@ -66,21 +67,29 @@
 <div class="wrap">
 <div class="breadcrumb"><a href="/demos/">Demos</a> → Apps</div>
 <h1>Apps</h1>
-<p class="desc">Share what your agents build. A worker builds a page and publishes it with amux publish, the link waits in the Apps tab until you approve it, and then anyone with the link can open it.</p>
+<p class="desc">Open an app a worker built, point at what to change, and send the notes to that worker. Pin a note on any element, drag over an area or add a note for the whole page.</p>
 <div class="gif-wrap">
-  <video data-lightbox src="demo.mp4?v=e10d8306" poster="poster.jpg?v=e10d8306" autoplay loop muted playsinline title="Apps in amux, on a laptop and a phone"></video>
+  <video style="display:block;width:100%;max-width:960px;margin:0 auto;border:1px solid var(--line, #ddd);border-radius:12px" data-lightbox src="demo.mp4?v=df81e44a" poster="poster.jpg?v=df81e44a" autoplay loop muted playsinline title="The amux Apps feature"></video>
 </div>
-<p class="desc video-credit">Silent clip, recorded from a real amux server with real agents, on a laptop and an iPhone-sized screen. Agent work is sped up. <a href="demo.gif">GIF version</a> for docs and READMEs.</p>
+<p class="desc video-credit">Silent clip, recorded on a demo amux server with a made-up company and made-up workers. Waiting is sped up.</p>
 <ol class="steps">
-  <li>Ask a worker to build something and publish it with <code>amux publish</code>.</li>
-  <li>Everything a worker publishes waits in the Apps tab until you approve it.</li>
-  <li>Approve it and the link opens for anyone who has it, no amux sign-in needed.</li>
-  <li>Turn it off from the same tab whenever you want.</li>
+  <li>The Apps tab lists every app your workers built, each with the worker that made it.</li>
+  <li>Open one and press Annotate. Click any part of the page to pin a note to it; amux records the element under each pin.</li>
+  <li>Add a note for the whole page and send. The worker that built the app gets every note, and anyone else viewing sees them live.</li>
 </ol>
+<h2 id="questions">Questions</h2>
+<div class="faq">
+  <h3>How does a worker share an app it built?</h3>
+  <p>It runs amux publish with the app&#x27;s port, or you add a running app from the Apps tab. The app waits for your approval before it opens, and it shows with the worker that built it.</p>
+  <h3>How do I ask for changes to an app?</h3>
+  <p>Open the app and press Annotate. Click to pin a note on any element, drag to mark an area, add a note for the whole page, and send. The worker that built it gets the notes with the element under each pin.</p>
+  <h3>Can several people annotate at once?</h3>
+  <p>Yes. Notes are shared live with everyone viewing the app, with named cursors, so a team can review it together.</p>
+</div>
 <div class="related">
-  <a href="/demos/file-viewer/">File Viewer</a>
-  <a href="/demos/draw-realtime-sync/">Draw</a>
-  <a href="/demos/session-cards-overview/">Worker Cards</a>
+  <a href="/demos/artifacts/">Artifacts</a>
+  <a href="/demos/files/">Files</a>
+  <a href="/demos/worker-coordination/">Worker coordination</a>
 </div>
 <div class="cta">
   <a class="btn btn-primary" href="/start/?source=demo-apps" data-cta-loc="demo-page-cloud">Start amux Cloud</a>
