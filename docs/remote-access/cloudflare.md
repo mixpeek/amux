@@ -1,0 +1,171 @@
+# Remote access with Cloudflare Tunnel and Access
+
+Put amux at a public address such as `https://amux.example.com` that any browser can open, with
+no VPN app on the device and no open port on your network. Cloudflare Tunnel carries the traffic
+to your machine, Cloudflare Access signs you in at the edge, and amux verifies that sign-in before
+it treats you as the owner. Once set up, a new phone or laptop signs in with your usual single
+sign-on and never needs the amux token.
+Other paths: [Reaching amux from your phone and other computers](README.md).
+
+## How it works
+
+```
+browser ──https──> Cloudflare edge ──Access sign-in──> tunnel ──> cloudflared ──> https://127.0.0.1:8824 (amux)
+```
+
+- `cloudflared` runs on the amux machine and holds an outbound connection to Cloudflare, so
+  nothing on your network accepts inbound connections.
+- Access stands in front of every path. Only someone your Access policy allows gets past it, and
+  Access then adds a signed token (`Cf-Access-Jwt-Assertion`) to each request it forwards.
+- amux checks that token's signature against your Cloudflare team's published keys, and that it
+  was issued for this Access application, has not expired, and names an email you listed. Only
+  then does it set its 30-day owner session cookie and give the browser the owner's dashboard.
+  The header alone is never trusted: anything that reaches port 8824 directly can send one.
+- Access and amux are two separate locks. Being let in by Access is not enough by itself: the email
+  must also be on amux's own list, and an empty list lets nobody in.
+
+## Before you start
+
+- amux running on the machine (`https://localhost:8824` opens).
+- A domain on Cloudflare (its DNS managed by Cloudflare).
+- A Cloudflare Zero Trust organization (the free plan is enough). Its team domain looks like
+  `yourteam.cloudflareaccess.com`.
+- `cloudflared` installed on the amux machine (`brew install cloudflared`, or your distribution's
+  package).
+
+## 1. Create the tunnel
+
+```bash
+cloudflared tunnel login                 # authorizes this machine for your domain
+cloudflared tunnel create amux           # prints the tunnel id and writes its credentials file
+cloudflared tunnel route dns amux amux.example.com
+```
+
+Write `~/.cloudflared/config.yml`:
+
+```yaml
+tunnel: <tunnel-id>
+credentials-file: /Users/<you>/.cloudflared/<tunnel-id>.json
+
+ingress:
+  - hostname: amux.example.com
+    # 127.0.0.1, not localhost: cloudflared tries [::1] first and amux listens on IPv4.
+    service: https://127.0.0.1:8824
+    originRequest:
+      # amux's own certificate is self-signed; this hop never leaves the machine.
+      noTLSVerify: true
+  - service: http_status:404
+```
+
+Run it as a service so it survives reboots: `sudo cloudflared service install` (macOS and
+Linux), then check with `cloudflared tunnel info amux`.
+
+**Do not open the address yet.** Until Access is in front (step 2), anyone who finds the hostname
+reaches amux. The dashboard would show them as signed out, but in amux's default loopback mode
+its API admits calls that arrive through a tunnel.
+
+## 2. Put Access in front of it
+
+In the Zero Trust dashboard, go to **Access > Applications > Add an application > Self-hosted**:
+
+- **Application domain:** `amux.example.com`, with no path, so it covers everything.
+- **Session duration:** how often Access asks you to sign in again. A month is reasonable for
+  your own devices. amux's own session lasts 30 days, but Access's prompt comes first.
+- **Policy:** action **Allow**, include **Emails** with your own address. Keep this list to the
+  people who should reach the server at all.
+- **Identity provider:** One-time PIN (a code by email) works in every browser and app with no
+  setup. Google, GitHub and the other providers work in browsers; see [Apps](#apps) for the
+  embedded case.
+
+### Public links (`/pub/`)
+
+If you share files or apps with `amux publish`, their links live under `/pub/` and must open for
+people who are not signed in. Add a second self-hosted application for `amux.example.com` with
+path `pub`, and give it one policy with action **Bypass**, include **Everyone**. Access applies the
+more specific path first. amux answers anything under `/pub` that is not a real public link with a
+404, never with the dashboard, whatever the capitalization.
+
+Do not add other bypass rules. Access is what keeps the API private on this address.
+
+## 3. Tell amux to trust the sign-in
+
+amux needs your team domain and the application's AUD tag. Both are public values. The quickest
+way to read them is the sign-in redirect Access now sends:
+
+```bash
+curl -s -o /dev/null -D - https://amux.example.com/ | grep -i '^location'
+# location: https://yourteam.cloudflareaccess.com/cdn-cgi/access/login/amux.example.com?kid=<AUD tag>&...
+```
+
+The host is your team domain and `kid=` is the AUD tag. In the dashboard the tag is under the
+application's **Overview** as "Application Audience (AUD) Tag". Add to `~/.amux/server.env`:
+
+```bash
+AMUX_CF_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
+AMUX_CF_ACCESS_AUD=<AUD tag>
+AMUX_CF_ACCESS_EMAILS=you@example.com          # required; comma-separate several addresses
+```
+
+Restart amux: `launchctl kickstart -k gui/$(id -u)/com.amux.server-rs` (macOS) or
+`systemctl --user restart amux-server` (Linux).
+
+Use the address Access signs you in as. With One-time PIN that is the address you type; with
+Google or GitHub it is that account's email. If it does not match, amux logs the address it saw
+(below), so you can copy it from there.
+
+## 4. Check it
+
+Open `https://amux.example.com` in a browser. Access asks you to sign in, then the dashboard opens
+signed in, with no "Not signed in" bar. On the server:
+
+```bash
+grep -a cf_access ~/.amux/logs/server-rs.log | tail -3
+```
+
+`verdict="cf_access_owner_session_established" who="you@example.com"` means it worked. After that
+the browser carries amux's own session cookie, and loads show `owner_session="valid"`.
+
+## Phones
+
+Open the address in the phone's browser, sign in through Access, then choose **Install app** or
+**Add to Home Screen**. The installed app keeps both sign-ins. When Access's session runs out, the
+dashboard says "Sign in again" with a Sign in button that opens Access's page. An app that was
+installed while signed out starts signed in on its first launch after you sign in.
+
+## Apps
+
+- **Browsers and the installed web app** (Android, iPhone, desktop): fully supported.
+- **Mac app:** its windows are WebKit pages, so the dashboard works once Access's sign-in completes
+  inside the app. Google refuses sign-in inside embedded browsers, so use One-time PIN or another
+  provider there. The app's native calls (menu bar count, Dock badge, pins and workspace sync) do
+  not carry Access's cookie yet and are refused by Access, so for now use the Mac app over
+  [Tailscale](tailscale.md) or on the server itself.
+- **iPhone and iPad app:** not yet tested through Access; use Tailscale.
+- **`amux` CLI, `amux-remote`, hooks and scripts on another machine:** Access refuses them (they
+  would need Access service tokens, which amux does not send). Use Tailscale or SSH, or run them on
+  the server.
+
+## Troubleshooting
+
+Each refusal is logged as `verdict="cf_access_rejected" reason="..."`:
+
+| Reason | Meaning and fix |
+|---|---|
+| `no_owner_emails` | `AMUX_CF_ACCESS_EMAILS` is empty, so nobody qualifies. The log line names the verified address; add it. |
+| `email_not_allowed` | The verified address (named in the log) is not on the list. Add it if it is you. |
+| `wrong_audience` | `AMUX_CF_ACCESS_AUD` does not match this Access application. Re-read the `kid=` value. |
+| `wrong_issuer` | `AMUX_CF_ACCESS_TEAM_DOMAIN` is not the team that signed the token. |
+| `expired` | The Access token expired; signing in again fixes it. Repeated: check the server clock. |
+| `no_person` | A service token, which has no email, reached the dashboard. Only people become the owner. |
+| `unknown_key`, `bad_signature`, `malformed`, `wrong_algorithm` | Not a token Cloudflare signed for your team, such as a forged header sent to port 8824 directly. Nothing to fix unless it is you. |
+
+Other lines:
+
+- `cf_access_unconfigured`: Access is signing requests but the two settings are unset. It is
+  logged once and names the issuer and AUD the token claimed, which are the values to set.
+- `cf_access_certs_unreadable`: amux could not fetch `https://<team>/cdn-cgi/access/certs`.
+  Check the team domain and the machine's outbound network.
+- A `502` or `530` from the address: the tunnel or amux is down. Run `cloudflared tunnel info amux`
+  and check `https://localhost:8824/health`.
+
+The settings themselves are listed in [`docs/credentials.md`](../credentials.md#local-browser-owner-bootstrap).
