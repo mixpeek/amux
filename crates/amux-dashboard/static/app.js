@@ -93454,7 +93454,12 @@ async function _facAbs(dir) {
 
 // Every factory: the folders under ~/factories that hold a factory.json.
 async function _facLoad() {
-  const dirs = (await _facList(FACTORY_ROOT)).filter(e => e.dir);
+  // Before the first factory there is no folder; listing it answered 404 and
+  // the server filed that as a bug card on a new person's board (2026-12-16
+  // walkthrough: "SPA calls GET /api/fs/list -> 404"). Look in its parent.
+  const parent = FACTORY_ROOT.replace(/\/[^/]+\/?$/, '') || '/', leaf = FACTORY_ROOT.replace(/\/$/, '').split('/').pop();
+  const exists = (await _facList(parent)).some(e => e.dir && e.name === leaf);
+  const dirs = exists ? (await _facList(FACTORY_ROOT)).filter(e => e.dir) : [];
   const out = [];
   for (const d of dirs) {
     const base = FACTORY_ROOT + '/' + d.name;
