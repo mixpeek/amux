@@ -12109,6 +12109,36 @@ let tabOrder = (function() {
   return ALL_TABS.map(t => t.id);
 })();
 
+// A NEW TAB STARTS HIDDEN (owner, 2026-12-15: "When I make new tabs they should
+// be default off hidden dont override the users presets/displays ever"). A
+// layout remembers every tab it has seen (amux_tabs_known); a tab it has not
+// seen, one shipped since, joins it hidden. Layouts saved before this list
+// existed use their saved order as what they had seen. Someone with no saved
+// layout gets the defaults. Turning one on is the tab list (the ⊞ button).
+function _unseenTabs(seen, all) { return all.filter(id => !seen.includes(id)); }
+(function _hideTabsALayoutHasNotSeen() {
+  const all = ALL_TABS.filter(t => !t.required).map(t => t.id);
+  let seen = null;
+  try {
+    const known = localStorage.getItem('amux_tabs_known');
+    if (known) seen = JSON.parse(known);
+    else if (localStorage.getItem('amux_tab_order') || localStorage.getItem('amux_hidden_tabs') !== null) {
+      const order = localStorage.getItem('amux_tab_order');
+      seen = order ? JSON.parse(order) : null;
+    }
+  } catch (e) { console.warn('[tabs] saved layout unreadable', e); }
+  // An empty list records nothing seen (an empty saved order): no tab is hidden for it.
+  if (Array.isArray(seen) && seen.length) {
+    const fresh = _unseenTabs(seen, all);
+    if (fresh.length) {
+      fresh.forEach(id => hiddenTabs.add(id));
+      try { localStorage.setItem('amux_hidden_tabs', JSON.stringify([...hiddenTabs])); } catch (e) { console.warn('[tabs] storage unwritable', e); }
+      try { amuxTrack('tabs_new_hidden', { tabs: fresh.join(','), n: fresh.length }); } catch (e) { console.warn('[tabs] beacon not sent', e); }
+    }
+  }
+  try { localStorage.setItem('amux_tabs_known', JSON.stringify(ALL_TABS.map(t => t.id))); } catch (e) { console.warn('[tabs] storage unwritable', e); }
+})();
+
 function _saveHiddenTabs() {
   localStorage.setItem('amux_hidden_tabs', JSON.stringify([...hiddenTabs]));
 }
@@ -12421,7 +12451,19 @@ function _honourPeekBoardHide(set) {
   return set;
 }
 let peekHiddenTabs = (function() {
-  try { const v = localStorage.getItem('amux_peek_hidden_tabs'); if (v !== null) return _honourPeekBoardHide(new Set(JSON.parse(v))); } catch(e) {}
+  try {
+    const v = localStorage.getItem('amux_peek_hidden_tabs');
+    if (v !== null) {
+      const hidden = _honourPeekBoardHide(new Set(JSON.parse(v)));
+      // A worker tab shipped since this layout was saved starts hidden (see _hideTabsALayoutHasNotSeen).
+      const known = localStorage.getItem('amux_peek_tabs_known'), order = localStorage.getItem('amux_peek_tab_order');
+      const seen = known ? JSON.parse(known) : order ? JSON.parse(order) : null;
+      if (Array.isArray(seen) && seen.length) PEEK_TABS.filter(t => !PEEK_REQUIRED_TABS.has(t.id) && !seen.includes(t.id)).forEach(t => hidden.add(t.id));
+      localStorage.setItem('amux_peek_tabs_known', JSON.stringify(PEEK_TABS.map(t => t.id)));
+      return hidden;
+    }
+    localStorage.setItem('amux_peek_tabs_known', JSON.stringify(PEEK_TABS.map(t => t.id)));
+  } catch(e) { console.warn('[tabs] worker tab layout unreadable', e); }
   return new Set(['dictation', 'commits', 'git']);   // sensible default
 })();
 // A saved order keeps its order; a tab it has never seen enters right after
@@ -12470,6 +12512,8 @@ async function _loadPeekTabPrefs() {
     const all = PEEK_TABS.map(t => t.id);
     if (!saved || !Array.isArray(saved.hidden) || !Array.isArray(saved.tab_order)) return;
     peekHiddenTabs = _honourPeekBoardHide(new Set(saved.hidden.filter(id => all.includes(id) || id === 'issues!')));
+    // The server's layout has never seen a tab shipped since it was saved: hidden.
+    if (saved.tab_order.length) all.filter(id => !PEEK_REQUIRED_TABS.has(id) && !saved.tab_order.includes(id)).forEach(id => peekHiddenTabs.add(id));
     peekTabOrder = _peekMergeTabOrder(saved.tab_order, all);
     try {
       localStorage.setItem('amux_peek_hidden_tabs', JSON.stringify([...peekHiddenTabs]));
@@ -12833,6 +12877,8 @@ async function loadLayoutPreset(name, scope = 'global') {
     const saved = (p.tab_order || []).filter(id => all.includes(id));
     peekTabOrder = [...new Set([...saved, ...all.filter(id => !saved.includes(id))])];
     peekHiddenTabs = _honourPeekBoardHide(new Set((p.hidden || []).filter(id => !PEEK_REQUIRED_TABS.has(id))));
+    // A worker tab shipped after this preset was saved stays hidden.
+    if (saved.length) all.filter(id => !PEEK_REQUIRED_TABS.has(id) && !saved.includes(id)).forEach(id => peekHiddenTabs.add(id));
     if (peekHiddenTabs.has(_peekTab)) setPeekTab('terminal');
     _savePeekTabPrefs();
     _applyPeekTabVisibility();
@@ -12841,6 +12887,12 @@ async function loadLayoutPreset(name, scope = 'global') {
   }
   hiddenTabs = _honourBoardHide(new Set(p.hidden));
   tabOrder = p.tab_order.length ? p.tab_order : ALL_TABS.map(t => t.id);
+  // A tab shipped after this preset was saved stays hidden: loading it never turns one on.
+  if (p.tab_order.length) {
+    const fresh = _unseenTabs(p.tab_order, ALL_TABS.filter(t => !t.required).map(t => t.id));
+    fresh.forEach(id => hiddenTabs.add(id));
+    tabOrder = [...tabOrder, ...fresh];
+  }
   _saveHiddenTabs();
   _saveTabOrder();
   _applyTabVisibility();
@@ -13031,7 +13083,13 @@ function _applyEmbedView() {
     try {
       const p = JSON.parse(atob(layoutData));
       if (p.hidden) hiddenTabs = _honourBoardHide(new Set(p.hidden));
-      if (p.tab_order) tabOrder = p.tab_order;
+      if (Array.isArray(p.tab_order) && p.tab_order.length) {
+        tabOrder = p.tab_order;
+        // A shared layout from before a tab existed keeps that tab hidden.
+        const fresh = _unseenTabs(p.tab_order, ALL_TABS.filter(t => !t.required).map(t => t.id));
+        fresh.forEach(id => hiddenTabs.add(id));
+        tabOrder = [...tabOrder, ...fresh];
+      }
       _saveHiddenTabs();
       _saveTabOrder();
       // Clean URL
