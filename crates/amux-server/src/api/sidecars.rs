@@ -99,7 +99,8 @@ async fn pane_state(k: &str) -> Option<bool> {
     if !alive {
         return Some(false);
     }
-    let out = sv::tmux(&["display-message", "-p", "-t", &sv::pt(k), "#{pane_dead}"]).await?;
+    let pt = sv::pt(k);
+    let out = sv::tmux(&["display-message", "-p", "-t", &pt, "#{pane_dead}"]).await?;
     Some(String::from_utf8_lossy(&out.stdout).trim() != "1")
 }
 
@@ -127,7 +128,8 @@ async fn spawn(worker: &str, id: &str) -> Result<(), String> {
         .map(|d| d.values).unwrap_or_default();
     sv::chat_terminal_spawn(&k, &work_dir, &prelude, &secrets, &launch).await?;
     // The pane stays when its CLI exits, so its last screen is still there to read.
-    if !sv::tmux(&["set-option", "-t", &sv::st(&k), "remain-on-exit", "on"]).await.is_some_and(|o| o.status.success()) {
+    let st = sv::st(&k);
+    if !sv::tmux(&["set-option", "-t", &st, "remain-on-exit", "on"]).await.is_some_and(|o| o.status.success()) {
         tracing::warn!(key = %k, measured = true, n_considered = 1, verdict = "sidecar_keep_on_exit_failed",
             "a sidecar's pane will close with its CLI; its last screen is still kept on disk at each read");
     }
@@ -268,7 +270,8 @@ pub async fn delete(AxPath((worker, id)): AxPath<(String, String)>, headers: Hea
 /// The pane's screen and scrollback, with colour, kept on disk as its history.
 async fn snapshot(worker: &str, id: &str) -> Option<String> {
     let k = key(worker, id);
-    let out = sv::tmux(&["capture-pane", "-p", "-e", "-J", "-S", "-3000", "-t", &sv::pt(&k)]).await?;
+    let pt = sv::pt(&k);
+    let out = sv::tmux(&["capture-pane", "-p", "-e", "-J", "-S", "-3000", "-t", &pt]).await?;
     if !out.status.success() {
         return None;
     }
@@ -320,7 +323,8 @@ pub async fn send(AxPath((worker, id)): AxPath<(String, String)>, headers: Heade
         // Long input is pasted; give the CLI a moment before Enter, as a worker send does.
         tokio::time::sleep(std::time::Duration::from_millis(if text.len() > 200 { 400 } else { 120 })).await;
     }
-    match sv::tmux(&["send-keys", "-t", &sv::pt(&k), "Enter"]).await {
+    let pt = sv::pt(&k);
+    match sv::tmux(&["send-keys", "-t", &pt, "Enter"]).await {
         Some(o) if o.status.success() => Json(json!({"ok": true})).into_response(),
         _ => {
             tracing::warn!(worker, id, measured = true, n_considered = 1, verdict = "sidecar_send_failed", "a sidecar's Enter did not reach its pane");
