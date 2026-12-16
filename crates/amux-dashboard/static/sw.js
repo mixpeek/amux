@@ -230,8 +230,9 @@ self.addEventListener('fetch', e => {
       caches.open(CACHE).then(c => c.match(canonical).then(cached => {
         const net = fetch(canonical, { redirect: 'manual' }).then(response => {
           if (response.type === 'opaqueredirect') {
-            _signinRequired(e.resultingClientId || e.clientId);
-            return null;
+            // Returned, so waitUntil(net) keeps the worker alive until the
+            // message is posted (land gate F1, 2026-12-15).
+            return _signinRequired(e.resultingClientId || e.clientId).then(() => null, () => null);
           }
           if (response.ok) c.put(canonical, response.clone());
           return response;
