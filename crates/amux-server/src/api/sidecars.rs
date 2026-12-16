@@ -53,6 +53,37 @@ pub(crate) fn key(worker: &str, id: &str) -> String {
     format!("{worker}@sc-{id}")
 }
 
+/// `<worker>@sc-<id>` back into its worker and id, for the session routes.
+pub(crate) fn parse_key(name: &str) -> Option<(&str, &str)> {
+    let (worker, id) = name.split_once("@sc-")?;
+    (!worker.is_empty() && valid_id(id)).then_some((worker, id))
+}
+
+/// The worker view's own composer and terminal keys address a sidecar as a
+/// session (owner, 2026-12-16: "Sidecar terminal should be the same components
+/// as regular terminal ... just accordions"): `POST /api/sessions/<key>/send`
+/// and `/keys`, `GET /peek`, served here by the same handlers as the sidecar
+/// routes, with the same admission (the owner, or the worker itself). `keys`
+/// also takes one string ("C-c"), as the terminal sends it.
+pub(crate) async fn session_route(headers: &HeaderMap, worker: &str, id: &str, is_post: bool, action: &str, body: &Value) -> Response {
+    let path = AxPath((worker.to_string(), id.to_string()));
+    match (is_post, action) {
+        (true, "send") => send(path, headers.clone(), Json(body.clone())).await,
+        (true, "keys") => {
+            let mut b = body.clone();
+            if let Some(one) = b["keys"].as_str() {
+                b["keys"] = json!(one.split_whitespace().collect::<Vec<_>>());
+            }
+            keys(path, headers.clone(), Json(b)).await
+        }
+        (false, "peek") => peek(path, headers.clone()).await,
+        // The composer reports typing to its target; a sidecar has nobody to tell.
+        (true, "typing") => Json(json!({"ok": true, "ignored": "a sidecar has no typing indicator"})).into_response(),
+        _ => err(StatusCode::NOT_FOUND, "sidecar_refused",
+            &format!("{worker}@sc-{id} is a sidecar: it serves send, keys, peek and typing; manage it under /api/sessions/{worker}/sidecars")),
+    }
+}
+
 fn load(worker: &str) -> Vec<Value> {
     std::fs::read_to_string(records_path(worker)).ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -382,6 +413,16 @@ mod tests {
             assert!(!list.iter().any(|s| s["id"] == json!(id)), "ids made in the same moment differ");
             list.push(json!({"id": id}));
         }
+    }
+
+    #[test]
+    fn a_sidecar_key_names_its_worker_and_id_and_nothing_else_does() {
+        assert_eq!(parse_key("w1@sc-a1b2c3"), Some(("w1", "a1b2c3")));
+        assert_eq!(parse_key(&key("w1", "a1b2c3")), Some(("w1", "a1b2c3")), "round-trips with key()");
+        assert_eq!(parse_key("w1@chat"), None);
+        assert_eq!(parse_key("w1"), None);
+        assert_eq!(parse_key("@sc-a1b2c3"), None, "no worker");
+        assert_eq!(parse_key("w1@sc-../x"), None, "not an id");
     }
 
     #[test]

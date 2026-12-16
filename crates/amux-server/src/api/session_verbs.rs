@@ -28368,6 +28368,11 @@ async fn dispatch_named(
     // cascade can finish the remainder (owner addendum, AMUX-2598).
     // A worker's Chat tab (`<worker>@chat`) is not a worker; its few routes
     // are served by the chat module (AMUX-5350 redesign, 2026-09-30).
+    // A sidecar (`<worker>@sc-<id>`) is not a worker either: the worker view's
+    // composer and keys reach it here (api/sidecars.rs session_route).
+    if let Some((worker, id)) = super::sidecars::parse_key(&name) {
+        return super::sidecars::session_route(&headers, worker, id, method == Method::POST, &action, &body).await;
+    }
     if super::chat_worker::companion_parent(&name).is_some() {
         let receipt = qs_get(&qs, "msg_id");
         let caller = headers

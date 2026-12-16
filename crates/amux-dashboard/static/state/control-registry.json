@@ -6486,8 +6486,74 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_scActivate": {
+      "kind": "command._scActivate",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scComposerFollow": {
+      "kind": "command._scComposerFollow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scComposerHome": {
+      "kind": "command._scComposerHome",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scDelete": {
+      "kind": "command._scDelete",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scLoad": {
+      "kind": "command._scLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_scMenu": {
       "kind": "command._scMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scNew": {
+      "kind": "command._scNew",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scRename": {
+      "kind": "command._scRename",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scRender": {
+      "kind": "command._scRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scStart": {
+      "kind": "command._scStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scStop": {
+      "kind": "command._scStop",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scToggle": {
+      "kind": "command._scToggle",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

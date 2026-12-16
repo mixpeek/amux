@@ -18314,7 +18314,12 @@ async function _simpleRender(gen) {
 // stay saved under the coding worker and reappear on every reopen).
 let _peekComposerShown = null;
 function _peekComposerTarget() {
-  return (typeof _peekChatTarget === 'function' && _peekChatTarget()) || peekSession;
+  return _peekSidecarTarget() || (typeof _peekChatTarget === 'function' && _peekChatTarget()) || peekSession;
+}
+// The open sidecar the composer sits in (Sidecars tab), as a session key
+// `<worker>@sc-<id>` that /api/sessions/<key>/send|keys|peek serve.
+function _peekSidecarTarget() {
+  return (_peekTab === 'sidecars' && peekSession && typeof _sc !== 'undefined' && _sc.active) ? peekSession + '@sc-' + _sc.active : null;
 }
 function _peekComposerSwap() {
   const t = _peekComposerTarget();
@@ -18510,7 +18515,7 @@ function setPeekTab(tab) {
   const scP = document.getElementById('peek-sidecars-panel');
   if (scP) {
     if (tab === 'sidecars') { scP.classList.add('active'); _scLoad(); }
-    else { scP.classList.remove('active'); _scStopAll(); }
+    else { scP.classList.remove('active'); _scStopAll(); _scComposerHome(); }
   }
   document.getElementById('peek-tab-artifacts')?.classList.toggle('active', tab === 'artifacts');
   const artP = document.getElementById('peek-artifacts-panel');
@@ -28323,7 +28328,7 @@ function _syncComposerPending() {
 }
 
 async function sendPeekCmd() {
-  const session = _peekChatTarget() || peekSession;
+  const session = _peekComposerTarget();
   // The composer belongs to the open worker even when the Chat tab sends to
   // its `<worker>@chat` companion; its attachments live under that worker.
   const composerOwner = peekSession;
@@ -28337,8 +28342,9 @@ async function sendPeekCmd() {
   let message = text;
   if (files.length) message = [text, ...files.map(f => '@' + f.path)].filter(Boolean).join(' ');
   const atSelector = _waitingNow(session);
-  // The Chat tab's chat queues turns itself and has no steering queue.
-  const queued = _sendMode === 'queue' && !atSelector && !_chatCompanionOf(session);
+  // The Chat tab's chat queues turns itself and has no steering queue; a sidecar
+  // has none either (it receives nothing but what is typed to it): both send.
+  const queued = _sendMode === 'queue' && !atSelector && !_chatCompanionOf(session) && !String(session).includes('@sc-');
   if (!queued) {
     const routed = _atRoute(message);
     if (routed && routed.target !== session) {
@@ -28443,7 +28449,9 @@ function _peekVisibleCols() {
 }
 async function peekQuickKeys(keys) {
   if (!peekSession) return;
-  const result = await doKeys(peekSession, keys);
+  const sidecar = _peekSidecarTarget();
+  const result = await doKeys(sidecar || peekSession, keys);
+  if (sidecar) { _scPoll(_sc.active, true); return result; }
   _refreshPeekSoon();
   return result;
 }
@@ -93023,7 +93031,13 @@ function _btRenderApi() {
 // tab. Each runs the worker's CLI in its folder on a conversation of its own and receives nothing
 // (api/sidecars.rs). Expanded, a sidecar shows its live terminal (the worker view's capture,
 // rendered by ansiToHtml) with an input and the terminal's keys; collapsed, it polls nothing.
-const _sc = { worker: '', list: [], converse: null, open: new Set(), timers: {}, seq: 0 };
+// SAME COMPONENTS (owner, 2026-12-16: "Sidecar terminal should be the same components as
+// regular terminal, same parsing, visuals, inputs, dictation, etc. just accordions"). An open
+// sidecar paints with the terminal's own pipeline (_peekLiveHtml, in an .overlay-body like
+// #peek-body), and the worker view's ONE composer (dictation, chips and keys, history,
+// attachments, expand) moves into the sidecar it is typing to: _peekComposerTarget() is then
+// `<worker>@sc-<id>`, which /api/sessions/<key>/send|keys|peek serve (api/sidecars.rs).
+const _sc = { worker: '', list: [], converse: null, open: new Set(), timers: {}, seq: 0, active: null, home: null };
 function _scUrl(id, tail) {
   return API + '/api/sessions/' + encodeURIComponent(_sc.worker) + '/sidecars' + (id ? '/' + encodeURIComponent(id) : '') + (tail || '');
 }
@@ -93041,7 +93055,7 @@ function _scStopAll() {
 async function _scLoad() {
   const el = document.getElementById('sc-list');
   if (!el || !peekSession) return;
-  if (_sc.worker !== peekSession) { _scStopAll(); _sc.open = new Set(); _sc.worker = peekSession; }
+  if (_sc.worker !== peekSession) { _scStopAll(); _scComposerHome(); _sc.open = new Set(); _sc.worker = peekSession; }
   const seq = ++_sc.seq;
   let d;
   try { d = await _scFetch(_scUrl()); } catch (e) { el.innerHTML = '<div class="ui-error">Sidecars could not be loaded: ' + esc(e.message) + '</div>'; return; }
@@ -93060,6 +93074,10 @@ function _scDot(s) {
 function _scRender() {
   const el = document.getElementById('sc-list');
   if (!el) return;
+  // The innerHTML swap below would take the composer with it (a rename lost the
+  // worker view's only composer): park it home first, and put it back after.
+  const keep = _sc.active;
+  _scComposerHome();
   const items = _sc.list.map(s => {
     const id = esc(s.id), J = escJs(s.id), open = _sc.open.has(s.id);
     const when = s.created ? timeAgo(s.created) : '';
@@ -93071,16 +93089,8 @@ function _scRender() {
           <button class="btn pub-more" aria-label="More for ${esc(s.name || 'sidecar')}" onclick="_scMenu(event,'${J}')">&#x22EE;</button>
         </span></summary>
       <div class="sc-body">
-        <pre class="sc-term" id="sc-term-${id}" tabindex="0" aria-label="Terminal of ${esc(s.name || 'sidecar')}">${open ? '' : ''}</pre>
-        <div class="sc-keys" role="group" aria-label="Keys">
-          ${[['Escape', 'Esc'], ['C-c', 'Ctrl-C'], ['Enter', 'Enter'], ['Tab', 'Tab'], ['Up', '&#x2191;'], ['Down', '&#x2193;']].map(([k, l]) =>
-            `<button class="btn" onclick="_scKey('${J}','${k}')">${l}</button>`).join('')}
-        </div>
-        <div class="sc-compose">
-          <textarea class="input sc-input" id="sc-in-${id}" rows="2" placeholder="Type to ${esc(s.name || 'this sidecar')}&hellip; (Enter sends, Shift+Enter is a new line)"
-            onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();_scSend('${J}')}"></textarea>
-          <button class="btn primary" onclick="_scSend('${J}')">Send</button>
-        </div>
+        <div class="overlay-body sc-term" id="sc-term-${id}" tabindex="0" aria-label="Terminal of ${esc(s.name || 'sidecar')}"></div>
+        <div class="sc-compose" id="sc-compose-${id}">${_sc.active === s.id ? '' : `<button class="btn sc-type-here" onclick="_scActivate('${J}')">Type to ${esc(s.name || 'this sidecar')}</button>`}</div>
       </div></details>`;
   });
   if (_sc.converse) {
@@ -93092,10 +93102,53 @@ function _scRender() {
   }
   el.innerHTML = items.length ? items.join('') : _pagesEmptyBox('&#x29C9;', 'No sidecars yet', 'A sidecar is a terminal beside this worker: its CLI and folder, on a conversation of its own, and nothing is delivered to it. Make one for a side question, a check or a second line of work, and name it.');
   for (const id of _sc.open) _scPoll(id, true);
+  if (keep && _sc.open.has(keep) && _sc.list.some(x => x.id === keep)) _scActivate(keep);
 }
 function _scToggle(id, open) {
-  if (open) { _sc.open.add(id); _scPoll(id, true); }
-  else { _sc.open.delete(id); clearTimeout(_sc.timers[id]); delete _sc.timers[id]; }
+  if (open) {
+    _sc.open.add(id); _scPoll(id, true);
+    if (id !== 'converse') _scActivate(id);
+  } else {
+    _sc.open.delete(id); clearTimeout(_sc.timers[id]); delete _sc.timers[id];
+    if (_sc.active === id) {
+      const next = [..._sc.open].reverse().find(x => x !== 'converse' && _sc.list.some(s => s.id === x));
+      if (next) _scActivate(next); else _scComposerHome();
+    }
+  }
+}
+// The composer moves into this sidecar and types to it.
+function _scActivate(id) {
+  const slot = document.getElementById('sc-compose-' + id), row = document.getElementById('peek-cmd-row');
+  if (!slot || !row) return;
+  if (!_sc.home) _sc.home = { parent: row.parentNode, next: row.nextSibling };
+  if (_sc.active && _sc.active !== id) {
+    const prev = document.getElementById('sc-compose-' + _sc.active);
+    const s = _sc.list.find(x => x.id === _sc.active);
+    if (prev && !prev.querySelector('.sc-type-here')) prev.innerHTML = '<button class="btn sc-type-here" onclick="_scActivate(\'' + escJs(_sc.active) + '\')">Type to ' + esc((s && s.name) || 'this sidecar') + '</button>';
+  }
+  _sc.active = id;
+  slot.innerHTML = '';
+  slot.appendChild(row);
+  _scComposerFollow();
+  const inp = document.getElementById('peek-cmd-input');
+  if (inp && document.activeElement !== inp && !(window.matchMedia && matchMedia('(pointer: coarse)').matches)) inp.focus({ preventScroll: true });
+}
+// The composer goes back under the worker's terminal and types to the worker.
+function _scComposerHome() {
+  const row = document.getElementById('peek-cmd-row');
+  const wasActive = _sc.active;
+  _sc.active = null;
+  if (row && _sc.home && row.parentNode !== _sc.home.parent) {
+    if (_sc.home.next && _sc.home.next.parentNode === _sc.home.parent) _sc.home.parent.insertBefore(row, _sc.home.next);
+    else _sc.home.parent.appendChild(row);
+  }
+  if (wasActive) _scComposerFollow();
+}
+// The draft, chips and Send/Queue follow the composer's new target, as a tab switch does.
+function _scComposerFollow() {
+  try { _peekComposerSwap(); } catch (e) { console.warn('[sidecars] composer draft not swapped', e); }
+  try { const c = document.getElementById('peek-chips'); if (c) renderChips(c, '', true); } catch (e) { console.warn('[sidecars] chips not rendered', e); }
+  try { _syncComposerPending(); } catch (e) { console.warn('[sidecars] send button not synced', e); }
 }
 async function _scPoll(id, now) {
   clearTimeout(_sc.timers[id]);
@@ -93113,7 +93166,8 @@ async function _scPoll(id, now) {
       const el = document.getElementById('sc-term-' + id);
       if (el && worker === _sc.worker) {
         const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-        el.innerHTML = d.output ? ansiToHtml(d.output) : '<span class="ui-help">' + (d.running === false ? 'Stopped. Start it to type here.' : 'Starting&hellip;') + '</span>';
+        const html = d.output ? _peekLiveHtml(d.output) : '<span class="ui-help">' + (d.running === false ? 'Stopped. Start it to type here.' : 'Starting&hellip;') + '</span>';
+        if (html !== el._lastHTML) { el._lastHTML = html; el.innerHTML = html; }
         if (atBottom || now) el.scrollTop = el.scrollHeight;
         const item = _sc.list.find(s => s.id === id);
         if (item && item.running !== d.running) { item.running = d.running; const dot = el.closest('.sc-item')?.querySelector('.sc-dot'); if (dot) dot.outerHTML = _scDot(item); }
@@ -93133,20 +93187,6 @@ async function _scNew() {
     showToast('Sidecar ' + (d.sidecar.name || '') + ' started');
   } catch (e) { showToast('Not started: ' + e.message); }
   _scLoad();
-}
-async function _scSend(id) {
-  const box = document.getElementById('sc-in-' + id);
-  if (!box) return;
-  const text = box.value;
-  try {
-    await _scFetch(_scUrl(id, '/send'), { method: 'POST', body: JSON.stringify({ text }) });
-    box.value = '';
-    setTimeout(() => _scPoll(id, true), 300);
-  } catch (e) { showToast('Not sent: ' + e.message); }
-}
-async function _scKey(id, key) {
-  try { await _scFetch(_scUrl(id, '/keys'), { method: 'POST', body: JSON.stringify({ keys: [key] }) }); setTimeout(() => _scPoll(id), 250); }
-  catch (e) { showToast('Key not sent: ' + e.message); }
 }
 async function _scStop(id) {
   try { await _scFetch(_scUrl(id, '/stop'), { method: 'POST' }); showToast('Stopped; its history is kept'); }

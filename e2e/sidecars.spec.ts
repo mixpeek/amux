@@ -3,8 +3,8 @@ import { cleanup } from './teardown';
 
 // Sidecars (owner, 2026-12-15): named terminals beside a worker, an accordion in its Sidecars tab.
 // Each runs the worker's CLI in its folder on its own conversation and receives nothing. This drives
-// the shipped tab against a real tmux pane: make one with a name, see its live terminal, press keys
-// and type, rename it, stop it (its history stays), start it again, refuse another worker, delete it.
+// the shipped tab against a real tmux pane: make one with a name, see its live terminal (the worker's
+// own terminal and composer, in the accordion), press keys and type, rename it, stop it (its history stays), start it again, refuse another worker, delete it.
 test('a worker\'s sidecars: named live terminals in an accordion, with history, that receive nothing', async ({ page }, info) => {
   test.setTimeout(180_000);
   await page.goto('/');
@@ -58,17 +58,38 @@ test('a worker\'s sidecars: named live terminals in an accordion, with history, 
     const names = (Array.isArray(fleet) ? fleet : fleet.sessions || []).map((s: any) => s.name);
     expect(names.some((n: string) => n.includes('@sc-')), 'a sidecar is never in the fleet').toBe(false);
 
-    // Keys and typing reach its pane.
-    await item.getByRole('button', { name: 'Esc' }).click();
+    // The same terminal as the worker's: painted in an .overlay-body by the same pipeline.
+    await expect(term).toHaveClass(/overlay-body/);
+    // Keys and typing reach its pane, through the worker view's own composer.
     const keys = await page.request.post(api(`/${scLive.id}/keys`), { headers: auth, data: { keys: ['Escape'] } });
     expect(keys.status()).toBe(200);
     expect((await page.request.post(api(`/${scLive.id}/keys`), { headers: auth, data: { keys: ['C-z'] } })).status(), 'only the terminal keys').toBe(400);
-    await item.locator('.sc-input').fill('hello from the sidecar spec');
-    await item.locator('.sc-input').press('Enter');
-    await expect(item.locator('.sc-input')).toHaveValue('');
+    const composer = item.locator('#peek-cmd-input');
+    await composer.fill('hello from the sidecar spec');
+    // As in the worker's terminal: Enter is a new line, Ctrl+Enter sends.
+    await composer.press('Control+Enter');
+    await expect(composer).toHaveValue('', { timeout: 15000 });
 
     }
     const sc = first.sidecars.find((s: any) => s.name === 'review');
+    // Opened (a sidecar with no pane does not open by itself), it takes the composer.
+    if (!(await item.evaluate((d: any) => d.open))) await item.locator('summary .sc-name').click();
+    // The worker view's composer (dictation, chips and keys, history) is the one inside the open
+    // sidecar, and goes back under the worker's terminal on another tab.
+    await expect(item.locator('#peek-cmd-row')).toBeVisible();
+    await expect(item.locator('#peek-cmd-row [onclick*="_dictOpenPopup"]')).toHaveCount(1);
+    expect(await page.evaluate('_peekComposerTarget()'), 'it types to the sidecar').toBe(`${name}@sc-${sc.id}`);
+    await page.evaluate(() => (window as any).setPeekTab('terminal'));
+    await expect(page.locator('#peek-terminal-panel #peek-cmd-row')).toHaveCount(1);
+    expect(await page.evaluate('_peekComposerTarget()'), 'back on the worker').toBe(name);
+    await page.evaluate(() => (window as any).setPeekTab('sidecars'));
+    await expect(item.locator('#peek-cmd-row')).toBeVisible();
+    // The sidecar answers as a session: the routes the composer and terminal keys use.
+    const key = encodeURIComponent(`${name}@sc-${sc.id}`);
+    expect((await page.request.get(`/api/sessions/${key}/peek`, { headers: auth })).status()).toBe(200);
+    expect((await page.request.post(`/api/sessions/${key}/keys`, { headers: auth, data: { keys: 'C-z' } })).status(), 'one key as a string, still only the terminal keys').toBe(400);
+    expect((await page.request.post(`/api/sessions/${key}/steer`, { headers: auth, data: { text: 'x' } })).status(), 'not a worker').toBe(404);
+
     // Another worker cannot drive it; the worker itself can.
     const other = await page.request.get(api(''), { headers: { ...auth, 'X-Amux-Session': 'someone-else' } });
     expect(other.status()).toBe(403);
@@ -103,12 +124,11 @@ test('a worker\'s sidecars: named live terminals in an accordion, with history, 
     if (!was) await renamed.locator('summary .sc-name').click();
     await expect(renamed).toHaveJSProperty('open', true);
 
-    // A phone: the key row and the controls are one row each, 44 px targets, no sideways page.
+    // A phone: 44 px targets, the composer inside, no sideways page.
     await page.setViewportSize({ width: 375, height: 812 });
     await expect(renamed.locator('.sc-term')).toBeVisible();
-    const keyRow = await renamed.locator('.sc-keys').boundingBox();
-    expect(keyRow!.height).toBeLessThanOrEqual(56);
-    for (const b of await renamed.locator('.sc-keys .btn, .sc-actions .btn').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(renamed.locator('#peek-cmd-row')).toBeVisible();
+    for (const b of await renamed.locator('.sc-actions .btn').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.setViewportSize({ width: 1280, height: 800 });
 
