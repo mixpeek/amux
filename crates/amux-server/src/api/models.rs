@@ -582,7 +582,9 @@ async fn runner_result(State(state): State<AppState>, headers: HeaderMap, Origin
         }
         if b.ack {
             if let Some(a) = r.pending.get_mut(&b.job).and_then(|p| p.ack.take()) {
-                let _ = a.send(()); // the waiter may have gone; nothing to tell it
+                if a.send(()).is_err() {
+                    tracing::debug!(target: "amux::models", verdict = "model_job_ack_unclaimed", job = %b.job, "the caller had already gone");
+                }
             }
             return Json(json!({"ok": true})).into_response();
         }
