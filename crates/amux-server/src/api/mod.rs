@@ -17,6 +17,7 @@ pub mod boundaries;
 pub mod bridge;
 pub mod contract;
 pub mod deep_links;
+pub mod desktop_handoff;
 pub mod discover;
 pub mod scratchpad;
 pub(crate) mod send_profile;
@@ -932,6 +933,9 @@ pub fn router_with_connector_transport(
         // Copied file links (/f/<path>) and the file that lets the iOS app
         // claim them; neither reveals anything (deep_links.rs).
         .merge(deep_links::public_routes())
+        // The Mac app's sign-in through the person's browser; each handler
+        // checks the owner for itself (desktop_handoff.rs).
+        .merge(desktop_handoff::public_routes())
         // What amux can do, for an agent pointed at it: the guide and the family
         // index as markdown (no data in it, so no login). The API and MCP halves
         // are behind auth with everything else (discover.rs).

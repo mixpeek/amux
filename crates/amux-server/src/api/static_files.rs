@@ -15,7 +15,7 @@ use axum::{Extension, Router};
 use sha2::Digest;
 use std::net::{IpAddr, SocketAddr};
 
-const OWNER_COOKIE: &str = "__Host-amux_owner";
+pub(crate) const OWNER_COOKIE: &str = "__Host-amux_owner";
 
 /// The public iCal URL the dashboard's Subscribe button shows.
 ///
@@ -264,14 +264,14 @@ fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         })
 }
 
-fn owner_session_value(state: &AppState) -> Option<String> {
+pub(crate) fn owner_session_value(state: &AppState) -> Option<String> {
     let owner_auth = state.auth_token.as_deref()?;
     let mut hash = sha2::Sha256::new();
     hash.update(format!("amux-owner-session:{owner_auth}"));
     Some(hex::encode(hash.finalize()))
 }
 
-fn has_owner_session(state: &AppState, headers: &HeaderMap) -> bool {
+pub(crate) fn has_owner_session(state: &AppState, headers: &HeaderMap) -> bool {
     match (
         owner_session_value(state),
         cookie_value(headers, OWNER_COOKIE),
