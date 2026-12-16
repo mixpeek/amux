@@ -143,6 +143,12 @@ credential, and service tokens (no email) never qualify. None of these are
 secrets: the AUD tag appears in every Access login redirect. Off when unset; a
 signed request that arrives while they are unset logs `cf_access_unconfigured`
 once with the issuer and audience it claimed. Setup walkthrough: [`docs/remote-access/cloudflare.md`](remote-access/cloudflare.md).
+A request a local proxy relays (it carries `X-Forwarded-For`, `Forwarded`, `X-Real-Ip` or
+`Cf-Connecting-Ip`) is held to the remote rule even though it connects from localhost: its API
+calls need the owner bearer or a member cookie, and each new caller shape logs
+`relayed_loopback_treated_as_remote` (counted under `loopback` in `/api/contract/counters`).
+`AMUX_TRUST_RELAYED_LOOPBACK=1` restores the old admission, for a proxy that only relays
+trusted callers.
 Unavailable identity checks leave ordinary token sign-in available and log
 `tailnet_owner_unmeasured`; completed checks log `tailnet_owner_checked`.
 
