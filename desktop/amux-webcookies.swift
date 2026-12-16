@@ -63,6 +63,19 @@ final class WebCookies: NSObject, WKHTTPCookieStoreObserver {
     }
 }
 
+/// A sign-in proxy's login site belongs in the app's window, not the default
+/// browser: the cookie its sign-in leaves must land in WebKit's store, where the
+/// pages and the native calls read it. Owner, 2026-12-16: the login opened in
+/// the browser, signed in there, and the app stayed signed out. Cloudflare
+/// Access logs in on `<team>.cloudflareaccess.com`; any other proxy's login
+/// host is learned when a native call is redirected to it (AppDelegate.api).
+enum SigninSite {
+    static func matches(_ url: URL, learned: Set<String>) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+        return host.hasSuffix(".cloudflareaccess.com") || learned.contains(host)
+    }
+}
+
 extension URLRequest {
     /// Send WebKit's cookies for this URL. Call after setting the URL.
     mutating func addWebCookies() {
