@@ -50,8 +50,10 @@ test('Ctrl and Cmd click toggle one worker, Shift click adds the range, and the 
   const stopped = order.filter(n => n.startsWith('ms-stop'));
   expect(stopped).toHaveLength(3);
 
-  // Ctrl toggles one card and does not fold or open it.
-  await card(page, stopped[0]).click({ modifiers: ['Control'] });
+  // Shift starts a selection with this one card (with nothing selected, a
+  // Ctrl or Cmd click opens the worker in a new tab: see the last test), and
+  // does not fold or open it.
+  await card(page, stopped[0]).click({ modifiers: ['Shift'] });
   expect(await selected(page)).toEqual([stopped[0]]);
   await expect(page.locator(`#cards .card[data-session="${stopped[0]}"]`)).not.toHaveClass(/expanded/);
   await expect(page.locator('#peek-overlay')).not.toHaveClass(/active/);
@@ -92,7 +94,7 @@ test('Ctrl and Cmd click toggle one worker, Shift click adds the range, and the 
 test('the paused rows join the same selection, Escape clears it, and a plain click still folds a card', async ({ page }) => {
   await setup(page);
   await page.evaluate(() => { const g = globalThis as any; g.eval('pausedExpanded = true'); g._renderPausedSection(); });
-  await card(page, 'ms-stop1').click({ modifiers: ['Control'] });
+  await card(page, 'ms-stop1').click({ modifiers: ['Shift'] });
   await page.locator('#paused-section .paused-card[data-session="ms-paused"] .paused-card-top').click({ modifiers: ['Control'], position: { x: 60, y: 4 } });
   await expect(page.locator('#paused-section .paused-card[data-session="ms-paused"]')).toHaveClass(/wsel-on/);
   await expect(bar(page)).toContainText('2 selected');
@@ -128,4 +130,25 @@ test('the card menu selects too, for a phone, and the bar fits a 375px screen', 
   // The keyboard hint is desktop only; the bar stays one row on a phone.
   await expect(bar(page).locator('.worker-selbar-hint')).toBeHidden();
   expect(box!.height).toBeLessThan(80);
+});
+
+// Owner, 2026-12-16: "Cmd click should open a new tab". With nothing
+// selected, a Cmd (or Ctrl) click on a card opens that worker in a new tab of
+// the strip and leaves this tab where it was; once a selection is under way it
+// toggles cards, as above.
+test('Cmd click on a card with nothing selected opens the worker in a new tab', async ({ page }) => {
+  await setup(page);
+  const before = await page.evaluate(() => (globalThis as any).eval('_chromeTabs.length'));
+  const activeBefore = await page.evaluate(() => (globalThis as any).eval('_chromeActiveId'));
+  // On the card itself, away from the name (a real link, which a browser
+  // opens in a tab of its own: worker-card-open-new-worker.spec.ts).
+  await page.evaluate(() => {
+    const c = document.querySelector('#cards .card[data-session="ms-run"]')!;
+    c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, button: 0 }));
+  });
+  await expect.poll(() => page.evaluate(() => (globalThis as any).eval('_chromeTabs.length'))).toBe(before + 1);
+  const r = await page.evaluate(() => { const g = globalThis as any; const id = g.eval('_chromeActiveId'); return { id, hash: g.eval('_chromeViewShared(' + id + ')') }; });
+  expect(r.id).not.toBe(activeBefore);
+  expect(r.hash).toBe('#peek=ms-run');
+  expect(await selected(page)).toEqual([]);
 });

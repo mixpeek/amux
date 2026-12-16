@@ -688,6 +688,15 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                 webView.evaluateJavaScript("typeof _cmdkPlacesAck === 'function' && _cmdkPlacesAck('\(t)', \(json))", completionHandler: nil)
                 return
             }
+            // Cmd-click on a worker, a view, a file or a link opens it in a new
+            // tab beside this one, on this tab's server (owner, 2026-12-16:
+            // "Cmd click should open a new tab"). Only an amux page address
+            // (a '#' hash) is accepted.
+            if (d?["op"] as? String) == "tab", let hash = d?["hash"] as? String, hash.hasPrefix("#"), hash.count < 2048 {
+                dlog("verdict=cmd_click_new_tab to=\(hash.prefix(while: { $0 != "=" }))")
+                app?.newTab(nextTo: self, hash: hash)
+                return
+            }
             guard (d?["op"] as? String) == "split" else { return }
             // Only a page on this tab's own server; anything else splits the
             // page this tab is showing.

@@ -4727,6 +4727,10 @@ function _wselModifierEvent(e) {
   if (e.button !== 0 || e.altKey) return;
   const range = e.shiftKey, toggle = e.ctrlKey || e.metaKey;
   if (!range && !toggle) return;
+  // Cmd-click with nothing selected opens the worker in a new tab, as it does
+  // on any link (owner, 2026-12-16); once a selection is under way (Shift-
+  // click, or Select from a card's menu) it adds or removes cards as before.
+  if (toggle && !range && e.type === 'click' && !_workerSel.size) return;
   const item = _wselItemFor(e);
   if (!item) return;
   e.preventDefault();
@@ -51035,6 +51039,62 @@ function _chromeSwitchTab(id) {
   _chromeRender();
   _chromeSave();
 }
+
+// CMD-CLICK OPENS A NEW TAB (owner, 2026-12-16: "Cmd click should open a new
+// tab"). A Cmd-click (Ctrl on Windows and Linux) on anything that leads
+// somewhere in amux opens it in a new tab and leaves this one where it is:
+// a '#...' link, a worker card, a top-bar view, a file link. In the Mac app a
+// new native tab (amuxPane op "tab"); in a browser a new tab in the strip; a
+// click inside a tab's frame asks the page that holds the strip.
+function _chromeAddTabAt(hash) {
+  _chromeStripCatchUp('add');
+  const tab = {id: _chromeNextId++, name: ''};
+  _chromeViewSet(tab.id, hash);
+  _chromeNoteLastTab();
+  _chromeTabs.push(tab);
+  _chromeActiveId = tab.id;
+  _chromeRender();
+  _chromeSave();
+  return tab.id;
+}
+function _cmdClickHash(el) {
+  const a = el.closest('a[href]');
+  if (a) { const h = a.getAttribute('href') || ''; if (_DEEPLINK_HASH_RE.test(h)) return h; }
+  const card = el.closest('[data-session]');
+  if (card && !el.closest('button, input, textarea, select, [role=menu]')) return '#peek=' + encodeURIComponent(card.dataset.session);
+  const nav = el.closest('button[onclick^="switchView("]');
+  if (nav) { const m = /switchView\('([a-z0-9_-]+)'\)/.exec(nav.getAttribute('onclick') || ''); if (m) return '#view=' + m[1]; }
+  const file = el.closest('[data-path].file-link, .file-link[data-path], .md-link[data-path]');
+  if (file && file.dataset.path) return '#path=' + encodeURIComponent(file.dataset.path);
+  return '';
+}
+function _openHashInNewTab(hash) {
+  const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxPane;
+  if (_nativeTabs && h) {
+    try { h.postMessage({ op: 'tab', hash }); return 'native'; } catch (e) { console.warn('[tabs] native new tab refused; opening here instead', e); }
+  }
+  if (_isInTab && window.parent !== window) { window.parent.postMessage({ amux_tab_open: hash }, location.origin); return 'parent'; }
+  if (!_nativeTabs && typeof _chromeTabs !== 'undefined') { _chromeAddTabAt(hash); return 'strip'; }
+  window.open(location.pathname + hash, '_blank', 'noopener');
+  return 'window';
+}
+document.addEventListener('click', e => {
+  if (!(e.metaKey || e.ctrlKey) || e.button !== 0 || e.shiftKey || e.altKey) return;
+  // A real link in a browser is the browser's to open in a tab of its own
+  // (peek-path-link-new-tab, worker-card-open-new-worker pin that); the Mac
+  // app's web view opens none, so there it becomes a native tab.
+  if (!_nativeTabs && e.target.closest('a[href]')) return;
+  const hash = _cmdClickHash(e.target);
+  if (!hash) return;
+  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+  const via = _openHashInNewTab(hash);
+  console.info('[amux] cmd_click_new_tab', { via, to: hash.slice(0, hash.indexOf('=') + 1) });
+}, true);
+window.addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data || typeof e.data.amux_tab_open !== 'string') return;
+  if (_isInTab || _nativeTabs || !_DEEPLINK_HASH_RE.test(e.data.amux_tab_open)) return;
+  _chromeAddTabAt(e.data.amux_tab_open);
+});
 
 function _chromeAddTab() {
   _chromeStripCatchUp('add');

@@ -1068,6 +1068,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_chromeAddTabAt": {
+      "kind": "command._chromeAddTabAt",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_chromeAdoptStrip": {
       "kind": "command._chromeAdoptStrip",
       "feedback_required": true,
@@ -4760,6 +4766,12 @@
     },
     "_openConnectionSecurity": {
       "kind": "command._openConnectionSecurity",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_openHashInNewTab": {
+      "kind": "command._openHashInNewTab",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
