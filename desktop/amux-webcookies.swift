@@ -66,13 +66,58 @@ final class WebCookies: NSObject, WKHTTPCookieStoreObserver {
 /// A sign-in proxy's login site belongs in the app's window, not the default
 /// browser: the cookie its sign-in leaves must land in WebKit's store, where the
 /// pages and the native calls read it. Owner, 2026-12-16: the login opened in
-/// the browser, signed in there, and the app stayed signed out. Cloudflare
-/// Access logs in on `<team>.cloudflareaccess.com`; any other proxy's login
-/// host is learned when a native call is redirected to it (AppDelegate.api).
+/// the browser, signed in there, and the app stayed signed out. A login host
+/// is only one the SERVER redirected to: a native call's redirect (AppDelegate
+/// .api) or a window's load of the server redirected off it. Any
+/// `*.cloudflareaccess.com` used to match, and anyone can register a team, so
+/// a link to one in a page stayed in the app's window, which has no address
+/// bar (security audit, 2026-12-16).
 enum SigninSite {
     static func matches(_ url: URL, learned: Set<String>) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
-        return host.hasSuffix(".cloudflareaccess.com") || learned.contains(host)
+        return learned.contains(host)
+    }
+}
+
+/// Native calls carry the owner's credentials in hand-set headers (the bearer,
+/// WebKit's cookies), and URLSession would carry them across a redirect to
+/// another host. A redirect stays on the same scheme, host and port, or it is
+/// not followed: the caller gets the 3xx and its Location (a sign-in proxy's
+/// login, read as "sign-in needed"). Security audit, 2026-12-16.
+final class SameHostRedirects: NSObject, URLSessionTaskDelegate {
+    static let shared = SameHostRedirects()
+
+    static func allowed(from: URL?, to: URL?) -> Bool {
+        guard let a = from, let b = to, let ah = a.host?.lowercased(), let bh = b.host?.lowercased() else { return false }
+        let port = { (u: URL) in u.port ?? (u.scheme?.lowercased() == "http" ? 80 : 443) }
+        return a.scheme?.lowercased() == b.scheme?.lowercased() && ah == bh && port(a) == port(b)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        if SameHostRedirects.allowed(from: task.originalRequest?.url, to: request.url) {
+            completionHandler(request)
+        } else {
+            NSLog("amux-desktop: verdict=native_redirect_refused from=%@ to=%@", task.originalRequest?.url?.host ?? "-", request.url?.host ?? "-")
+            completionHandler(nil)
+        }
+    }
+}
+
+extension URLSessionTask {
+    /// Resume with redirects held to the request's own host (SameHostRedirects).
+    /// For every task that carries the owner's credentials.
+    func resumeSameHost() {
+        delegate = SameHostRedirects.shared
+        resume()
+    }
+}
+
+extension HTTPURLResponse {
+    /// Where a 3xx points, resolved against the request.
+    var redirectTarget: URL? {
+        guard (300..<400).contains(statusCode), let loc = value(forHTTPHeaderField: "Location") else { return nil }
+        return URL(string: loc, relativeTo: url)?.absoluteURL
     }
 }
 

@@ -120,10 +120,14 @@ pub(crate) fn verify_with(token: &str, keys: &JwkSet, cfg: &Config) -> Result<St
     validation.set_issuer(&[&cfg.issuer]);
     validation.set_audience(&cfg.audiences);
     validation.set_required_spec_claims(&["exp", "iss", "aud"]);
+    // A token is not good before its nbf either (security audit, 2026-12-16;
+    // jsonwebtoken leaves it off by default).
+    validation.validate_nbf = true;
     let data = jsonwebtoken::decode::<Claims>(token, &key, &validation).map_err(|e| {
         use jsonwebtoken::errors::ErrorKind as K;
         fail(match e.kind() {
             K::ExpiredSignature => "expired",
+            K::ImmatureSignature => "not_yet_valid",
             K::InvalidIssuer => "wrong_issuer",
             K::InvalidAudience => "wrong_audience",
             K::InvalidSignature => "bad_signature",
@@ -151,8 +155,25 @@ struct Certs {
 }
 
 static CERTS: Mutex<Option<Certs>> = Mutex::new(None);
+/// When a fetch of the keys last failed. With no cached keys, every request
+/// carrying the header started a fresh 8-second fetch; a failure now holds
+/// further fetches for `REFETCH_FLOOR` too (security audit, 2026-12-16).
+static LAST_FETCH_FAILED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn fetch_held() -> bool {
+    LAST_FETCH_FAILED.lock().ok().and_then(|g| *g).is_some_and(|t| t.elapsed() < REFETCH_FLOOR)
+}
+
+/// Every issuer a fetch was attempted for, so a test can count attempts
+/// (a refused connection fails too fast for timing to tell).
+#[cfg(test)]
+static FETCH_ATTEMPTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 async fn fetch_certs(issuer: &str) -> Option<JwkSet> {
+    #[cfg(test)]
+    if let Ok(mut a) = FETCH_ATTEMPTS.lock() {
+        a.push(issuer.to_string());
+    }
     let url = format!("{issuer}/cdn-cgi/access/certs");
     let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).build().ok()?;
     match client.get(&url).send().await {
@@ -195,14 +216,26 @@ async fn keys_for(issuer: &str, kid: Option<&str>) -> Option<JwkSet> {
             return Some(keys.clone());
         }
     }
+    if fetch_held() {
+        tracing::debug!(target: "amux::auth", verdict = "cf_access_certs_fetch_held", "a recent fetch of the Access keys failed; not fetching again yet");
+        return cached.map(|(keys, _, _)| keys);
+    }
     match fetch_certs(issuer).await {
         Some(keys) => {
+            if let Ok(mut g) = LAST_FETCH_FAILED.lock() {
+                *g = None;
+            }
             if let Ok(mut guard) = CERTS.lock() {
                 *guard = Some(Certs { issuer: issuer.to_string(), fetched: Instant::now(), keys: keys.clone() });
             }
             Some(keys)
         }
-        None => cached.map(|(keys, _, _)| keys),
+        None => {
+            if let Ok(mut g) = LAST_FETCH_FAILED.lock() {
+                *g = Some(Instant::now());
+            }
+            cached.map(|(keys, _, _)| keys)
+        }
     }
 }
 
@@ -248,6 +281,7 @@ fn rejection_fix(reason: &str) -> &'static str {
         "email_not_allowed" => "this address is not in AMUX_CF_ACCESS_EMAILS: add it if it is the owner",
         "wrong_audience" => "AMUX_CF_ACCESS_AUD does not match this Access application: copy the kid= value from its login redirect",
         "wrong_issuer" => "AMUX_CF_ACCESS_TEAM_DOMAIN is not the team that signed this token",
+        "not_yet_valid" => "the Access token is not valid yet: check this machine's clock",
         "expired" => "the Access token expired: signing in again fixes it; if it repeats, check this machine's clock",
         "no_person" => "a service token reached the dashboard: only people become the owner",
         _ => "not a token Cloudflare signed for this team (a forged header sent to the port directly, for example): nothing to change unless it is you",
@@ -358,6 +392,31 @@ pub(crate) mod tests {
     }
 
     pub(crate) const ISS: &str = "https://team.cloudflareaccess.com";
+
+    #[test]
+    fn a_token_is_not_good_before_its_nbf() {
+        let mut c = claims(ISS, "aud-tag", "owner@example.com", 600);
+        c["nbf"] = serde_json::json!(chrono::Utc::now().timestamp() + 3600);
+        assert_eq!(verify_with(&token("k1", c), &keys("k1"), &cfg("owner@example.com")).unwrap_err().0, "not_yet_valid");
+        let mut ok = claims(ISS, "aud-tag", "owner@example.com", 600);
+        ok["nbf"] = serde_json::json!(chrono::Utc::now().timestamp() - 10);
+        assert!(verify_with(&token("k1", ok), &keys("k1"), &cfg("owner@example.com")).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_failed_key_fetch_holds_the_next_one() {
+        // Nothing listens on this issuer, so the first fetch fails; the second
+        // returns at once instead of starting another 8-second fetch.
+        let issuer = "https://127.0.0.1:9";
+        *LAST_FETCH_FAILED.lock().unwrap() = None;
+        assert!(keys_for(issuer, Some("k")).await.is_none());
+        assert!(fetch_held(), "the failure is remembered");
+        let attempts = || FETCH_ATTEMPTS.lock().unwrap().iter().filter(|i| *i == issuer).count();
+        assert_eq!(attempts(), 1);
+        assert!(keys_for(issuer, Some("k")).await.is_none());
+        assert_eq!(attempts(), 1, "no second fetch while the failure is fresh");
+        *LAST_FETCH_FAILED.lock().unwrap() = None;
+    }
 
     #[test]
     fn config_needs_team_and_audience_and_normalizes_the_team() {

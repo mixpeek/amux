@@ -148,7 +148,8 @@ A request a local proxy relays (it carries `X-Forwarded-For`, `Forwarded`, `X-Re
 calls need the owner bearer or a member cookie, and each new caller shape logs
 `relayed_loopback_treated_as_remote` (counted under `loopback` in `/api/contract/counters`).
 `AMUX_TRUST_RELAYED_LOOPBACK=1` restores the old admission, for a proxy that only relays
-trusted callers.
+trusted callers. A proxy that adds none of those headers (nginx's `proxy_pass` by default)
+cannot be told from this machine: configure it to send `X-Forwarded-For`.
 Unavailable identity checks leave ordinary token sign-in available and log
 `tailnet_owner_unmeasured`; completed checks log `tailnet_owner_checked`.
 

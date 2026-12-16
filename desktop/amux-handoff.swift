@@ -30,10 +30,22 @@ final class BrowserSignin: NSObject, ASWebAuthenticationPresentationContextProvi
         let cfAuthorization: String?
     }
 
-    /// Start a browser sign-in for `server`. `done(ok, why)` runs on the main
-    /// thread after the cookies are in WebKit's store (or it failed).
-    func start(server: URL, window: NSWindow?, done: @escaping (Bool, String) -> Void) {
+    /// The code the app and the confirmation page both show, from the app's
+    /// one-time public key: SHA-256, the first four bytes as a number, its last
+    /// six digits. Another program starting its own hand-off has another key,
+    /// so the page shows another code (security audit, 2026-12-16).
+    static func code(for publicKey: Data) -> String {
+        let n = SHA256.hash(data: publicKey).prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) } % 1_000_000
+        let s = String(format: "%06u", n)
+        return s.prefix(3) + " " + s.suffix(3)
+    }
+
+    /// Start a browser sign-in for `server`. `shown(code)` runs at once with
+    /// the code to show; `done(ok, why)` runs on the main thread after the
+    /// cookies are in WebKit's store (or it failed).
+    func start(server: URL, window: NSWindow?, shown: (String) -> Void = { _ in }, done: @escaping (Bool, String) -> Void) {
         let key = Curve25519.KeyAgreement.PrivateKey()
+        shown(BrowserSignin.code(for: key.publicKey.rawRepresentation))
         var raw = [UInt8](repeating: 0, count: 24)
         _ = SecRandomCopyBytes(kSecRandomDefault, raw.count, &raw)
         let state = BrowserSignin.b64url(Data(raw))

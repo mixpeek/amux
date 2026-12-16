@@ -588,7 +588,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             netErr = e?.localizedDescription
             sem.signal()
-        }.resume()
+        }.resumeSameHost()
         sem.wait()
         session.finishTasksAndInvalidate()
         if (200..<300).contains(status) {
@@ -624,7 +624,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             req.addWebCookies()
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             let session = URLSession(configuration: .ephemeral, delegate: host.recorderSessionDelegate(), delegateQueue: nil)
-            session.dataTask(with: req) { _, _, _ in }.resume()
+            session.dataTask(with: req) { _, _, _ in }.resumeSameHost()
             session.finishTasksAndInvalidate()
         }
     }

@@ -71,6 +71,19 @@ fn parse_key(s: &str) -> Option<[u8; 32]> {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s.trim()).ok()?.try_into().ok()
 }
 
+/// The code the page and the app both show, from the app's public key:
+/// SHA-256, the first four bytes as a big-endian number, its last six digits,
+/// as "123 456". Mirrors BrowserSignin.code in amux-handoff.swift. Another
+/// program starting its own hand-off made its own key, so the page shows a
+/// code the Amux app does not (security audit, 2026-12-16).
+pub(crate) fn code(app_pub: &[u8; 32]) -> String {
+    use sha2::Digest as _;
+    let h = sha2::Sha256::digest(app_pub);
+    let n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) % 1_000_000;
+    let s = format!("{n:06}");
+    format!("{} {}", &s[..3], &s[3..])
+}
+
 /// Seal `plaintext` to the app's key. `eph` and `nonce` are fixed only by the
 /// tests; the server draws both fresh. The box is `epk || nonce || ct || tag`.
 pub(crate) fn seal(app_pub: &[u8; 32], state: &str, plaintext: &[u8], eph: Option<[u8; 32]>, nonce: Option<[u8; 12]>) -> Option<Vec<u8>> {
@@ -160,29 +173,41 @@ fn not_signed_in() -> Response {
 }
 
 async fn confirm(State(state): State<AppState>, headers: HeaderMap, Query(p): Query<Params>) -> Response {
-    if let Err(r) = checked(&p) {
-        return *r;
-    }
+    let key = match checked(&p) {
+        Ok(k) => k,
+        Err(r) => return *r,
+    };
     if owner(&state, &headers).await.is_none() {
         return not_signed_in();
     }
     let esc = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
     page(StatusCode::OK, "Sign in to the Amux app?",
-        &format!("<p>The Amux app on this Mac asked to sign in as you, using this browser's sign-in.</p>\
+        // No autofocus: a stray Enter must not confirm (security audit).
+        &format!("<p>An app on this Mac asked to sign in to amux as you, using this browser's sign-in.</p>\
+                  <p>Continue only if the Amux app shows this code:</p>\
+                  <p style=\"font:600 1.8rem ui-monospace,monospace;letter-spacing:2px\">{}</p>\
                   <form method=post action=\"/desktop/handoff\"><input type=hidden name=state value=\"{}\">\
-                  <input type=hidden name=key value=\"{}\"><button type=submit autofocus>Sign in to the Amux app</button></form>\
-                  <p style=\"color:#666;font-size:.9rem\">If you did not just ask the app to sign in, close this page.</p>",
-                 esc(&p.state), esc(&p.key)))
+                  <input type=hidden name=key value=\"{}\"><button type=submit>The code matches: sign in to the Amux app</button></form>\
+                  <p style=\"color:#666;font-size:.9rem\">If the code differs, or you did not just ask the app to sign in, close this page.</p>",
+                 code(&key), esc(&p.state), esc(&p.key)))
 }
 
-/// The POST came from this origin: `Origin` names this host, and
-/// `Sec-Fetch-Site`, when the browser sends it, says same-origin.
+/// The POST came from this origin: `Origin` is `https://<this host>` (plain
+/// http only for this machine's own name, where amux may run without TLS),
+/// and `Sec-Fetch-Site`, when the browser sends it, says same-origin. The
+/// scheme used to be ignored, so `http://<host>` passed (security audit).
 fn same_origin(headers: &HeaderMap) -> bool {
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).map(|h| h.to_ascii_lowercase());
-    let origin_host = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok())
-        .and_then(|o| o.split_once("://").map(|(_, rest)| rest.trim_end_matches('/').to_ascii_lowercase()));
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()).map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    let Some((scheme, rest)) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).and_then(|o| o.split_once("://")) else {
+        return false;
+    };
+    let name = host.rsplit_once(':').map_or(host.as_str(), |(n, port)| if port.bytes().all(|b| b.is_ascii_digit()) { n } else { host.as_str() });
+    let local = matches!(name, "localhost" | "127.0.0.1" | "[::1]");
+    let scheme_ok = scheme.eq_ignore_ascii_case("https") || (local && scheme.eq_ignore_ascii_case("http"));
     let site_ok = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()).is_none_or(|s| s == "same-origin");
-    matches!((host, origin_host), (Some(h), Some(o)) if h == o) && site_ok
+    scheme_ok && rest.trim_end_matches('/').eq_ignore_ascii_case(&host) && site_ok
 }
 
 async fn complete(State(state): State<AppState>, headers: HeaderMap, Form(p): Form<Params>) -> Response {
@@ -341,7 +366,9 @@ pub(crate) mod tests {
             "the form's redirect to the app is allowed, or Chrome drops it: {csp}");
         let (s, _, page) = ask("GET", vec![cookie.clone()], q.clone()).await;
         assert_eq!(s, StatusCode::OK);
-        assert!(page.contains("Sign in to the Amux app") && page.contains(state), "{page}");
+        assert!(page.contains("sign in to the Amux app") && page.contains(state), "{page}");
+        assert!(page.contains(&code(&public_of(&app_priv))), "the page shows the app's code");
+        assert!(!page.contains("autofocus"), "no button that takes a stray Enter");
         let (s, loc, _) = ask("POST", vec![cookie.clone(), origin.clone()], q.clone()).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         let v = opened(&loc.unwrap());
@@ -386,6 +413,14 @@ pub(crate) mod tests {
         assert_eq!(b64(&sealed), VECTOR_BOX, "update desktop/test/handoff-test.swift with the same bytes");
     }
 
+    /// The code both sides show, pinned: desktop/test/handoff-test.swift
+    /// checks BrowserSignin.code gives the same for the same key.
+    #[test]
+    fn the_confirmation_code_matches_the_apps() {
+        assert_eq!(code(&public_of(&[1u8; 32])), "837 880");
+        assert_ne!(code(&public_of(&[2u8; 32])), code(&public_of(&[1u8; 32])), "another key, another code");
+    }
+
     #[test]
     fn the_state_and_key_are_checked() {
         assert!(valid_state("abcdefghijklmnop"));
@@ -412,5 +447,8 @@ pub(crate) mod tests {
         assert!(!same_origin(&h(&[("host", "amux.example.com")])), "no Origin, no hand-off");
         assert!(!same_origin(&h(&[("host", "amux.example.com"), ("origin", "https://amux.example.com"), ("sec-fetch-site", "cross-site")])));
         assert!(!same_origin(&h(&[("host", "amux.example.com"), ("origin", "null")])));
+        assert!(!same_origin(&h(&[("host", "amux.example.com"), ("origin", "http://amux.example.com")])), "plain http is another origin");
+        assert!(same_origin(&h(&[("host", "localhost:8824"), ("origin", "http://localhost:8824")])), "this machine without TLS");
+        assert!(!same_origin(&h(&[("host", "localhost:8824"), ("origin", "http://localhost:9999")])));
     }
 }

@@ -44,13 +44,21 @@ func cookie(_ name: String, domain: String, path: String = "/", secure: Bool = t
         check("a host with no cookies sends none", [], names("https://127.0.0.1:8824/api/pinned"))
         // The sign-in proxy's login stays in the app (SigninSite).
         func signin(_ u: String, _ learned: Set<String> = []) -> [String] { SigninSite.matches(URL(string: u)!, learned: learned) ? ["in-app"] : ["browser"] }
-        check("Cloudflare Access's login stays in the app", ["in-app"], signin("https://team.cloudflareaccess.com/cdn-cgi/access/login/x"))
-        check("its OAuth callback host too", ["in-app"], signin("https://oauth-callbacks.cloudflareaccess.com/cdn-cgi/access/cb"))
-        check("a look-alike host does not", ["browser"], signin("https://cloudflareaccess.com.evil.example/x"))
-        check("nor the bare name", ["browser"], signin("https://notcloudflareaccess.com/x"))
-        check("nor plain http", ["browser"], signin("http://team.cloudflareaccess.com/x"))
+        // Only a host the server redirected to is a sign-in site: anyone can
+        // register a Cloudflare team (security audit, 2026-12-16).
+        let team: Set<String> = ["team.cloudflareaccess.com"]
+        check("the login host the server redirected to stays in the app", ["in-app"], signin("https://team.cloudflareaccess.com/cdn-cgi/access/login/x", team))
+        check("another team's login does not", ["browser"], signin("https://attacker.cloudflareaccess.com/cdn-cgi/access/login/x", team))
+        check("nor any Access host before one is learned", ["browser"], signin("https://team.cloudflareaccess.com/x"))
+        check("nor plain http", ["browser"], signin("http://team.cloudflareaccess.com/x", team))
         check("another proxy's login, once learned, stays in the app", ["in-app"], signin("https://login.example.org/x", ["login.example.org"]))
         check("an ordinary site still opens in the browser", ["browser"], signin("https://github.com/x", ["login.example.org"]))
+        // Credentials stay on their host across a redirect (SameHostRedirects).
+        func hop(_ a: String, _ b: String) -> [String] { SameHostRedirects.allowed(from: URL(string: a), to: URL(string: b)) ? ["follow"] : ["refuse"] }
+        check("a redirect on the same host is followed", ["follow"], hop("https://amux.example.com/api/x", "https://AMUX.example.com/api/y"))
+        check("a redirect to the login host is not", ["refuse"], hop("https://amux.example.com/api/x", "https://team.cloudflareaccess.com/login"))
+        check("nor to another port", ["refuse"], hop("https://amux.example.com/api/x", "https://amux.example.com:8443/api/x"))
+        check("nor down to http", ["refuse"], hop("https://amux.example.com/api/x", "http://amux.example.com/api/x"))
         if fails > 0 { print("\(fails) failed"); exit(1) }
         print("all passed")
     }

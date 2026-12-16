@@ -143,7 +143,9 @@ amux's own session lasts 30 days. Each sign-in logs `verdict="cf_access_verified
 - **Browsers and the installed web app** (Android, iPhone, desktop): fully supported.
 - **Mac app:** set its server to your Access address; no token is needed. When it reaches Access's
   login it signs in through your default browser, with your password manager and existing
-  sign-ins, and asks you to confirm handing the sign-in to the app (`/desktop/handoff`). The
+  sign-ins. The app shows a six-digit code, and the page (`/desktop/handoff`) asks you to
+  confirm handing the sign-in to the app only if it shows the same code: another program
+  starting its own sign-in has another code. The
   browser returns amux's session and Access's token to the app, sealed to a one-time key the app
   made, and the app's windows and native calls (menu bar count, Dock badge, pins, workspaces,
   Computer Use, recorder uploads) use them. Cancel it and the login runs in the app's window

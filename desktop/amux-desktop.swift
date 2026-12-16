@@ -931,6 +931,9 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     /// to dash.cloudflare.com), and one that opened in the default browser
     /// signed the browser in and left the app signed out (owner, 2026-12-16).
     var inSignin = false
+    /// The main frame's current hop: where its load started, then each server
+    /// redirect. A redirect from the server off it names the sign-in host.
+    var hopURL: URL?
 
     // A page's web process ended: macOS did (memory pressure) or it crashed.
     // A blank tab is left behind, so load the page again in a new process, on
@@ -1009,6 +1012,7 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // A sign-in proxy's login, and every hop it takes until the server
         // again, stays here too (SigninSite, inSignin).
         if navigationAction.targetFrame?.isMainFrame ?? true, url.scheme == "https" || url.scheme == "http" {
+            hopURL = url
             if app?.isServerURL(url) ?? false {
                 if inSignin { dlog("verdict=signin_returned host=\(url.host ?? "-")") }
                 inSignin = false
@@ -1070,6 +1074,20 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
+    }
+
+    /// The server redirecting this window's load to another https host is a
+    /// sign-in proxy sending it to its login: that host, and only a host learned
+    /// this way or from a native call's redirect, counts as a sign-in site
+    /// (SigninSite).
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        guard let to = webView.url, let app = app else { return }
+        if let from = hopURL, app.isServerURL(from), !app.isServerURL(to), to.scheme?.lowercased() == "https",
+           let h = to.host?.lowercased(), !app.signinHosts.contains(h) {
+            app.signinHosts.insert(h)
+            dlog("verdict=signin_host_learned host=\(h) via=window_redirect")
+        }
+        hopURL = to
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -1921,7 +1939,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             dlog("verdict=browser_signin_skipped why=test_copy")
             return
         }
-        browserSignin.start(server: server, window: c.window) { [weak self, weak c] ok, why in
+        browserSignin.start(server: server, window: c.window, shown: { [weak c] code in
+            // The window says what the browser's page must show, so a hand-off
+            // another program started (another code) is told apart.
+            c?.webView.loadHTMLString("""
+                <!doctype html><meta charset=utf-8><body style="font:15px -apple-system;color:#888;display:flex;
+                align-items:center;justify-content:center;height:90vh;text-align:center;background:transparent">
+                <div><div style="font-size:17px;color:#444">Signing in through your browser…</div>
+                <p>Continue only if the browser's page shows the code</p>
+                <div style="font:600 28px ui-monospace,monospace;color:#222;letter-spacing:2px">\(code)</div></div>
+                """, baseURL: nil)
+        }) { [weak self, weak c] ok, why in
             guard let self = self else { return }
             dlog("verdict=\(ok ? "browser_signin_returned" : "browser_signin_failed") why=\(why)")
             if ok {
@@ -1976,17 +2004,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             let hadCookie = req.value(forHTTPHeaderField: "Cookie") != nil
             session.dataTask(with: req) { data, resp, _ in
                 // A sign-in proxy (Cloudflare Access) answers a call without its
-                // cookie with a redirect to its login site, which URLSession
-                // follows to a 200 login page: a refusal that read as an empty
-                // answer. Counted as one, so it backs off and says so.
-                let proxyLogin = resp?.url?.host.map { $0.lowercased() != url.host?.lowercased() } ?? false
+                // cookie with a redirect to its login site. The redirect is not
+                // followed (SameHostRedirects: the credentials stay on this
+                // host); it is read as a refusal, so it backs off and says so.
+                let loginURL = (resp as? HTTPURLResponse)?.redirectTarget.flatMap { SameHostRedirects.allowed(from: url, to: $0) ? nil : $0 }
+                let proxyLogin = loginURL != nil
                 let status = proxyLogin ? 401 : (resp as? HTTPURLResponse)?.statusCode ?? 0
                 let obj = status == 401 ? nil : data.flatMap { try? JSONSerialization.jsonObject(with: $0) }
                 DispatchQueue.main.async {
                     if proxyLogin {
-                        if let h = resp?.url?.host?.lowercased() { self?.signinHosts.insert(h) }
+                        if let h = loginURL?.host?.lowercased(), loginURL?.scheme?.lowercased() == "https" { self?.signinHosts.insert(h) }
                         NSLog("amux-desktop: native_api_proxy_login verdict=native_api_signin_needed path=%@ login_host=%@ had_cookie=%d",
-                              path, resp?.url?.host ?? "-", hadCookie ? 1 : 0)
+                              path, loginURL?.host ?? "-", hadCookie ? 1 : 0)
                     }
                     // A refused token is stale (the owner rotated it): drop it so
                     // the next call reads the dashboard's current one.
@@ -2000,7 +2029,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
                     done(obj)
                 }
                 session.finishTasksAndInvalidate()
-            }.resume()
+            }.resumeSameHost()
         }
     }
 

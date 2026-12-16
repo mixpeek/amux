@@ -276,7 +276,7 @@ final class MacComputer {
                 done(status, obj)
             }
             session.finishTasksAndInvalidate()
-        }.resume()
+        }.resumeSameHost()
     }
 
     /// Removes endpoint.json only when it names this app's own driver. Any

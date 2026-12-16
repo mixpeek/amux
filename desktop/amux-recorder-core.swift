@@ -893,7 +893,7 @@ final class NativeRecorder {
             status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             done.signal()
-        }.resume()
+        }.resumeSameHost()
         _ = done.wait(timeout: .now() + 90)
         session.finishTasksAndInvalidate()
         return (status, obj)
