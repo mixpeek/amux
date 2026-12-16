@@ -20,7 +20,8 @@ class ShellRequest { constructor(url, init = {}) { this.url = url; Object.assign
 function worker({ cached, net }) {
   const on = {}, posted = [], asked = [], put = [];
   const store = { match: async () => cached, put: (k, v) => { put.push(v); } };
-  const clients = { matchAll: async () => [{ postMessage: m => posted.push(m) }] };
+  // Finding the windows takes a real turn of the event loop in a browser.
+  const clients = { matchAll: () => new Promise(res => setTimeout(() => res([{ postMessage: m => posted.push(m) }]), 5)) };
   const fetch = async (req, opts) => { asked.push({ url: typeof req === 'string' ? req : req.url, opts }); return net(req, opts); };
   vm.runInNewContext(src, {
     self: { addEventListener: (t, f) => { on[t] = f; }, location: { origin: 'https://x' } },
@@ -35,8 +36,9 @@ function worker({ cached, net }) {
         respondWith: p => { answer = p; }, waitUntil: p => waits.push(p), resultingClientId: 'new-window',
       });
       const r = await answer;
+      // Only what the worker hands to waitUntil may be awaited: a browser can
+      // stop the worker once those settle, so a message posted later is lost.
       await Promise.all(waits);
-      await new Promise(res => setTimeout(res, 0));   // the message is posted after matchAll
       return r;
     },
   };

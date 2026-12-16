@@ -128,9 +128,13 @@ the browser carries amux's own session cookie, and loads show `owner_session="va
 ## Phones
 
 Open the address in the phone's browser, sign in through Access, then choose **Install app** or
-**Add to Home Screen**. The installed app keeps both sign-ins. When Access's session runs out, the
-dashboard says "Sign in again" with a Sign in button that opens Access's page. An app that was
-installed while signed out starts signed in on its first launch after you sign in.
+**Add to Home Screen**. The installed app keeps both sign-ins. When Access's session runs out,
+the app opens Access's login page the next time it starts, then returns to where you were. An app
+that was installed while signed out starts signed in on its first launch after you sign in.
+
+Access's session lasts 24 hours unless you change it, so a phone is asked again each day. Set
+**Session Duration** on the Access application (for example 1 month) to be asked less often.
+amux's own session lasts 30 days.
 
 ## Apps
 
@@ -165,6 +169,10 @@ Other lines:
   logged once and names the issuer and AUD the token claimed, which are the values to set.
 - `cf_access_certs_unreadable`: amux could not fetch `https://<team>/cdn-cgi/access/certs`.
   Check the team domain and the machine's outbound network.
+- The app or the browser opens a saved copy of amux where nothing loads and no login appears:
+  that copy predates the fix that opens Access's login page by itself (December 2026). Open
+  `https://<your address>/api/_clear_sw` in the phone's browser, sign in, and it clears the
+  saved copy and loads amux fresh. Then reopen the installed app. Needed once per device.
 - A `502` or `530` from the address: the tunnel or amux is down. Run `cloudflared tunnel info amux`
   and check `https://localhost:8824/health`.
 
