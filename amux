@@ -4714,17 +4714,17 @@ print(json.dumps({"kind":"cli-argument-refused","operation":os.environ["OP"],
 cmd_board() {
   local AMUX_API="${AMUX_API:-https://localhost:8824}"
   local subcmd="${1:-help}"; shift 2>/dev/null || true
-  # `decline <ID> "why"`: a request you received that you will not do. It is a
-  # discard with --declined, so the sender is told why and decides whether to
-  # own it (owner, 2026-12-16).
-  if [[ "$subcmd" == "decline" ]]; then
-    [[ -n "${1:-}" && -n "${2:-}" ]] || die "Usage: amux board decline <ISSUE-ID> \"why it is not yours, and who owns it if you know\""
-    local _did="$1" _why="$2"; shift 2
-    set -- "$_did" --declined "$_why" "$@"
-    subcmd="discard"
-  fi
 
   case "$subcmd" in
+    decline)
+      # A request you received that you will not do: a discard with
+      # --declined, so its sender is told why and decides whether to own it
+      # (owner, 2026-12-16).
+      [[ -n "${1:-}" && -n "${2:-}" ]] || die "Usage: amux board decline <ISSUE-ID> \"why it is not yours, and who owns it if you know\""
+      local _did="$1" _why="$2"; shift 2
+      cmd_board discard "$_did" --declined "$_why" "$@"
+      return $?
+      ;;
     graph)
       # A projection of the board, not another store or planner. --check is a
       # CI gate; --json preserves the whole versioned snapshot for replay.
