@@ -4465,6 +4465,28 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry {
         path: "/api/inference/runners/result",
         methods: &["POST"],
+        path: "/api/bluetooth/samples",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/bluetooth/sessions",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/bluetooth/devices",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/bluetooth/export",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/bluetooth/live",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/bluetooth/live/latest",
+        methods: &["GET"],
     },
     RouteEntry {
         path: "/api/map/location/points",

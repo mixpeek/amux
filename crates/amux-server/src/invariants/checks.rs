@@ -1446,6 +1446,8 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("board_change_log", "changed_at", false),
     ("chatgpt_oauth_requests", "decided_at", false), // chatgpt_app.rs, REAL epoch seconds
     ("chatgpt_oauth_tokens", "revoked_at", false), // chatgpt_app.rs, REAL epoch seconds
+    ("bluetooth_samples", "received", false), // bluetooth.rs, epoch seconds
+    ("bluetooth_samples", "ts", false),       // reading time, epoch seconds
     ("location_points", "received", false), // location.rs, epoch seconds
     ("location_points", "ts", false),       // phone fix time, epoch seconds
     ("location_visits", "arrival", false),

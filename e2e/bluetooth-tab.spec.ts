@@ -163,3 +163,16 @@ test('Keep screen on: per tab, from the Bluetooth tab and Settings', async ({ pa
   expect(cfg.mode).toBe('never');
   expect(cfg.tabs).toEqual(['board']);
 });
+
+test('Bluetooth: the live panel falls back to polling when the stream is blocked', async ({ page }) => {
+  // A proxy that blocks event streams: the live stream never opens.
+  await page.route(/\/api\/bluetooth\/live(\?|$)/, route => route.abort());
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await openTab(page);
+  const sample = { id: 'poll-' + Date.now(), device: 'poll-strap', device_name: 'Poll HRM', kind: 'heart_rate', ts: Date.now() / 1000, value: 142 };
+  const r = await page.evaluate(async (s) => (await fetch('/api/bluetooth/samples', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: 'chrome', store: false, samples: [s] }) })).json(), sample);
+  expect(r.ok).toBe(true);
+  // Silence for 25 s means polling; the reading shows up within the next poll.
+  await expect(page.locator('#bt-live')).toContainText('142', { timeout: 40000 });
+  await expect(page.locator('#bt-live-state')).toContainText('polling');
+});

@@ -92184,12 +92184,14 @@ function _btLiveOpen() {
   _bt.live = es;
   es.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    _bt.liveMsgAt = Date.now();
     if (m.type === 'snapshot') { for (const r of m.readings || []) _btLiveAdd(r); }
     else if (m.type === 'reading') _btLiveAdd(m);
     else return;
     _btRenderLive();
   };
   es.onerror = () => { const el = document.getElementById('bt-live-state'); if (el) el.textContent = '· reconnecting'; };
+  _bt.liveMsgAt = Date.now();
   es.onopen = () => { const el = document.getElementById('bt-live-state'); if (el) el.textContent = '· connected to the server'; };
 }
 function _btLiveClose() { if (_bt.live) { try { _bt.live.close(); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); } _bt.live = null; } }
@@ -92303,7 +92305,29 @@ function _btRenderSessions() {
       + '<a class="btn" href="' + esc(_authUrl(API + '/api/bluetooth/export?' + q)) + '" download>CSV</a></div>';
   }).join('');
 }
-setInterval(() => { if (activeView === 'bluetooth') _btRenderLive(); }, 2000);
+// The stream sends a ping every 10 s, so 25 s of silence means it is not
+// getting through (a proxy that buffers or blocks event streams). Poll the
+// newest readings instead until it speaks again.
+async function _btLivePoll() {
+  try {
+    const j = await (await fetch(API + '/api/bluetooth/live/latest')).json();
+    const seen = _bt.livePolled || (_bt.livePolled = new Set());
+    for (const r of j.readings || []) {
+      const key = r.id || (r.device + r.kind + r.ts);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      _btLiveAdd(r);
+    }
+    if (seen.size > 2000) _bt.livePolled = new Set();
+    const el = document.getElementById('bt-live-state');
+    if (el) el.textContent = '· polling (the live stream is not getting through)';
+  } catch (e) { console.debug('[bluetooth] live poll failed', e && e.message); }
+}
+setInterval(() => {
+  if (activeView !== 'bluetooth') return;
+  if (!_bt.live || Date.now() - (_bt.liveMsgAt || 0) > 25000) _btLivePoll();
+  _btRenderLive();
+}, 2000);
 
 // ── Keep the screen on (owner, 2026-12-15: "a way for an amux window to stay
 // on ... a configuration for apps in amux") ──
