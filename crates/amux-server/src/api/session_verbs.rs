@@ -16815,8 +16815,25 @@ async fn startup_shell_command(
         launch,
         deadline.saturating_duration_since(started),
         |line| async move {
+            // On a loaded box tmux can miss one send (it timed out or the new
+            // pane was not ready), and a single miss left sidecars and workers
+            // stopped with "tmux did not accept shell command submission"
+            // (2026-12-16, load ~45). Up to three sends, inside the deadline.
             let target = pt(name);
-            matches!(tmux(&shell_line_args(&target,&line)).await,Some(o) if o.status.success())
+            for attempt in 1..=3u32 {
+                if matches!(tmux(&shell_line_args(&target, &line)).await, Some(o) if o.status.success()) {
+                    if attempt > 1 {
+                        tracing::warn!(session = name, attempt, measured = true, n_considered = 1,
+                            verdict = "shell_submission_retried", "tmux took the start command on a retry");
+                    }
+                    return true;
+                }
+                if attempt == 3 || tokio::time::Instant::now() + Duration::from_secs(2) >= deadline {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(800 * attempt as u64)).await;
+            }
+            false
         },
     )
     .await;

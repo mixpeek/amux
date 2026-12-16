@@ -26,7 +26,10 @@
 //!   POST   /api/sessions/{name}/sidecars/{id}/send       {text} -> typed, then Enter
 //!   POST   /api/sessions/{name}/sidecars/{id}/keys       {keys: ["Escape", "C-c", ...]}
 //!
-//! Verdicts: sidecar_created, sidecar_start_failed, sidecar_stopped, sidecar_deleted,
+//! Create and start answer at once and start the terminal in the background
+//! (`starting` in the list while it runs, `error` on the record if it failed).
+//!
+//! Verdicts: sidecar_saved, sidecar_created, sidecar_restarted, sidecar_create_repeated, sidecar_start_failed, sidecar_stopped, sidecar_deleted,
 //! sidecar_renamed, sidecar_send_failed, sidecar_refused.
 
 use super::session_verbs::{self as sv, sh_quote};
@@ -159,13 +162,74 @@ async fn spawn(worker: &str, id: &str) -> Result<(), String> {
         .map(|d| d.values).unwrap_or_default();
     sv::chat_terminal_spawn(&k, &work_dir, &prelude, &secrets, &launch).await?;
     // The pane stays when its CLI exits, so its last screen is still there to read.
-    let st = sv::st(&k);
-    if !sv::tmux(&["set-option", "-t", &st, "remain-on-exit", "on"]).await.is_some_and(|o| o.status.success()) {
+    // remain-on-exit is a WINDOW option: set on the session (-t =amux-x) tmux
+    // refused it on every start, so a pane closed with its CLI and the
+    // sidecar showed "stopped" with nothing to read (2026-12-16).
+    let st = sv::pt(&k);
+    if !sv::tmux(&["set-option", "-w", "-t", &st, "remain-on-exit", "on"]).await.is_some_and(|o| o.status.success()) {
         tracing::warn!(key = %k, measured = true, n_considered = 1, verdict = "sidecar_keep_on_exit_failed",
             "a sidecar's pane will close with its CLI; its last screen is still kept on disk at each read");
     }
     Ok(())
 }
+
+/// Sidecars whose terminal is being started right now. Starting a CLI waits
+/// for its shell to come up, which on a loaded machine took minutes; done on
+/// the request, the page showed nothing, the owner pressed New sidecar again,
+/// and six "reranker-q" sidecars were saved with five never started (owner,
+/// 2026-12-16: "Sidecar is super buggy"). Now the request answers at once and
+/// the start runs here, its outcome logged and kept on the record.
+fn starting() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+fn is_starting(k: &str) -> bool {
+    starting().lock().map(|s| s.contains(k)).unwrap_or(false)
+}
+
+/// Start a sidecar's terminal in the background, once at a time per sidecar.
+/// A failure is written to its record (`error`) so the list says why.
+fn spawn_in_background(worker: &str, id: &str, verdict_ok: &'static str) -> bool {
+    let k = key(worker, id);
+    if let Ok(mut s) = starting().lock() {
+        if !s.insert(k.clone()) {
+            return false;
+        }
+    }
+    let (worker, id) = (worker.to_string(), id.to_string());
+    tokio::spawn(async move {
+        let t0 = std::time::Instant::now();
+        let r = spawn(&worker, &id).await;
+        let ms = t0.elapsed().as_millis() as u64;
+        let err_text = r.as_ref().err().cloned();
+        if let Some((mut list, i)) = find(&worker, &id) {
+            match &err_text {
+                Some(e) => { list[i]["error"] = json!(e); }
+                None => { if let Some(o) = list[i].as_object_mut() { o.remove("error"); } }
+            }
+            let _ = save(&worker, &list);
+        } else if err_text.is_none() {
+            // Deleted while it was starting: its terminal must not outlive it.
+            sv::chat_terminal_kill(&key(&worker, &id)).await;
+            tracing::info!(worker, id, measured = true, n_considered = 1, verdict = "sidecar_start_orphan_closed",
+                "a sidecar deleted while starting had its new terminal closed");
+        }
+        if let Ok(mut s) = starting().lock() {
+            s.remove(&key(&worker, &id));
+        }
+        match err_text {
+            None => tracing::info!(worker, id, ms, measured = true, n_considered = 1, verdict = verdict_ok,
+                "a sidecar's terminal started"),
+            Some(e) => tracing::warn!(worker, id, ms, error = %e, measured = true, n_considered = 1, verdict = "sidecar_start_failed",
+                "a sidecar's terminal could not be started"),
+        }
+    });
+    true
+}
+
+/// A second create with the same name moments after the first is the same
+/// press repeated, not a new sidecar.
+const SAME_NAME_WINDOW_S: f64 = 30.0;
 
 pub async fn list(AxPath(worker): AxPath<String>, headers: HeaderMap) -> Response {
     if let Err(r) = admit(&worker, &headers) {
@@ -174,8 +238,11 @@ pub async fn list(AxPath(worker): AxPath<String>, headers: HeaderMap) -> Respons
     let mut out = Vec::new();
     for mut s in load(&worker) {
         let id = s["id"].as_str().unwrap_or("").to_string();
-        let st = pane_state(&key(&worker, &id)).await;
+        let k = key(&worker, &id);
+        let starting_now = is_starting(&k);
+        let st = if starting_now { None } else { pane_state(&k).await };
         s["running"] = json!(st);
+        s["starting"] = json!(starting_now);
         s["has_history"] = json!(history_path(&worker, &id).is_file());
         out.push(s);
     }
@@ -215,20 +282,23 @@ pub async fn create(AxPath(worker): AxPath<String>, headers: HeaderMap, body: Op
     };
     let name = body.as_ref().and_then(|b| b["name"].as_str()).map(clean_name).filter(|n| !n.is_empty())
         .unwrap_or_else(|| format!("Sidecar {}", list.len() + 1));
-    let rec = json!({"id": id, "name": name, "created": crate::config::now_f64(),
+    let now = crate::config::now_f64();
+    if let Some(same) = list.iter().find(|s| s["name"].as_str() == Some(name.as_str())
+        && now - s["created"].as_f64().unwrap_or(0.0) < SAME_NAME_WINDOW_S) {
+        tracing::info!(worker, name = %name, measured = true, n_considered = 1, verdict = "sidecar_create_repeated",
+            "a create repeated within moments returned the sidecar already made");
+        return Json(json!({"ok": true, "sidecar": same, "existing": true})).into_response();
+    }
+    let rec = json!({"id": id, "name": name, "created": now,
                      "provider": super::chat_worker::provider_of(&worker)});
     list.push(rec.clone());
     if let Err(e) = save(&worker, &list) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_start_failed", &e);
     }
-    if let Err(e) = spawn(&worker, &id).await {
-        tracing::warn!(worker, id, error = %e, measured = true, n_considered = 1, verdict = "sidecar_start_failed",
-            "a sidecar's terminal could not be started");
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "sidecar": rec, "error": e, "verdict": "sidecar_start_failed"}))).into_response();
-    }
-    tracing::info!(worker, id, name = %name, measured = true, n_considered = 1, verdict = "sidecar_created",
-        "a sidecar terminal was opened beside a worker");
-    (StatusCode::CREATED, Json(json!({"ok": true, "sidecar": rec}))).into_response()
+    spawn_in_background(&worker, &id, "sidecar_created");
+    tracing::info!(worker, id, name = %name, measured = true, n_considered = 1, verdict = "sidecar_saved",
+        "a sidecar was saved beside a worker; its terminal is starting");
+    (StatusCode::CREATED, Json(json!({"ok": true, "sidecar": rec, "starting": true}))).into_response()
 }
 
 fn find(worker: &str, id: &str) -> Option<(Vec<Value>, usize)> {
@@ -279,17 +349,15 @@ pub async fn start(AxPath((worker, id)): AxPath<(String, String)>, headers: Head
         return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar");
     }
     let k = key(&worker, &id);
+    if is_starting(&k) {
+        return Json(json!({"ok": true, "started": false, "starting": true})).into_response();
+    }
     if pane_state(&k).await == Some(true) {
         return Json(json!({"ok": true, "started": false})).into_response();
     }
     sv::chat_terminal_kill(&k).await;   // a dead pane kept for its history
-    match spawn(&worker, &id).await {
-        Ok(()) => Json(json!({"ok": true, "started": true})).into_response(),
-        Err(e) => {
-            tracing::warn!(worker, id, error = %e, measured = true, n_considered = 1, verdict = "sidecar_start_failed", "a sidecar could not be started again");
-            err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_start_failed", &e)
-        }
-    }
+    spawn_in_background(&worker, &id, "sidecar_restarted");
+    Json(json!({"ok": true, "started": true, "starting": true})).into_response()
 }
 
 pub async fn delete(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap) -> Response {

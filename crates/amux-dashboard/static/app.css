@@ -12899,6 +12899,9 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .sc-dot { width:8px; height:8px; border-radius:50%; background:var(--dim); flex:none; }
 .sc-dot.sc-on { background:var(--success, #16a34a); }
 .sc-dot.sc-off { background:var(--border); }
+.sc-dot.sc-starting { background:var(--warning, #d29922); animation: sc-pulse 1.2s ease-in-out infinite; }
+@keyframes sc-pulse { 50% { opacity:0.35; } }
+@media (prefers-reduced-motion: reduce) { .sc-dot.sc-starting { animation:none; } }
 .sc-body { display:flex; flex-direction:column; gap:var(--space-2); padding:0 var(--space-3) var(--space-3); }
 /* An open sidecar is the terminal itself (.overlay-body, painted by _peekLiveHtml); only its size is its own. */
 .sc-term { margin:0; min-height:240px; max-height:min(60vh, 560px); overflow:auto; }

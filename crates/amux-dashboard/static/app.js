@@ -18516,7 +18516,9 @@ function setPeekTab(tab) {
   document.getElementById('peek-tab-sidecars')?.classList.toggle('active', tab === 'sidecars');
   const scP = document.getElementById('peek-sidecars-panel');
   if (scP) {
-    if (tab === 'sidecars') { scP.classList.add('active'); _scLoad(); }
+    // Drawn at once from what it had (the composer goes straight back into the open
+    // sidecar), then read again: the list can take seconds on a busy server.
+    if (tab === 'sidecars') { scP.classList.add('active'); if (_sc.worker === peekSession && _sc.list.length) _scRender(); _scLoad(); }
     else { scP.classList.remove('active'); _scStopAll(); _scComposerHome(); }
   }
   document.getElementById('peek-tab-artifacts')?.classList.toggle('active', tab === 'artifacts');
@@ -93193,7 +93195,7 @@ function _btRenderApi() {
 // #peek-body), and the worker view's ONE composer (dictation, chips and keys, history,
 // attachments, expand) moves into the sidecar it is typing to: _peekComposerTarget() is then
 // `<worker>@sc-<id>`, which /api/sessions/<key>/send|keys|peek serve (api/sidecars.rs).
-const _sc = { worker: '', list: [], converse: null, open: new Set(), timers: {}, seq: 0, active: null, home: null };
+const _sc = { worker: '', list: [], converse: null, open: new Set(), timers: {}, seq: 0, active: null, home: null, creating: false, listTimer: null };
 function _scUrl(id, tail) {
   return API + '/api/sessions/' + encodeURIComponent(_sc.worker) + '/sidecars' + (id ? '/' + encodeURIComponent(id) : '') + (tail || '');
 }
@@ -93207,10 +93209,13 @@ async function _scFetch(url, init) {
 function _scStopAll() {
   for (const t of Object.values(_sc.timers)) clearTimeout(t);
   _sc.timers = {};
+  clearTimeout(_sc.listTimer); _sc.listTimer = null;
 }
+function _scShowing() { return !!document.getElementById('peek-sidecars-panel')?.classList.contains('active'); }
 async function _scLoad() {
   const el = document.getElementById('sc-list');
   if (!el || !peekSession) return;
+  if (!_scShowing() && _sc.worker === peekSession) return;
   if (_sc.worker !== peekSession) { _scStopAll(); _scComposerHome(); _sc.open = new Set(); _sc.worker = peekSession; }
   const seq = ++_sc.seq;
   let d;
@@ -93218,11 +93223,18 @@ async function _scLoad() {
   if (seq !== _sc.seq || _sc.worker !== peekSession) return;
   _sc.list = d.sidecars || [];
   _sc.converse = d.converse || null;
+  // While a terminal starts (in the background, which can take a while on a
+  // busy machine), the list is read again until it says running or why not.
+  clearTimeout(_sc.listTimer);
+  // Only while the tab shows: a redraw behind another tab pulled the
+  // composer into a hidden sidecar.
+  if (_sc.list.some(s => s.starting) && _scShowing()) _sc.listTimer = setTimeout(() => { if (_sc.worker === peekSession && _scShowing()) _scLoad(); }, 1500);
   const n = document.getElementById('peek-tab-sidecars-count');
   if (n) n.textContent = _sc.list.length ? String(_sc.list.length) : '';
   _scRender();
 }
 function _scDot(s) {
+  if (s.starting) return '<span class="sc-dot sc-starting" title="Starting"></span>';
   if (s.running === true) return '<span class="sc-dot sc-on" title="Running"></span>';
   if (s.running === false) return '<span class="sc-dot sc-off" title="Stopped"></span>';
   return '<span class="sc-dot" title="Unknown: tmux did not answer"></span>';
@@ -93239,9 +93251,9 @@ function _scRender() {
     const when = s.created ? timeAgo(s.created) : '';
     return `<details class="sc-item" data-sc="${id}"${open ? ' open' : ''} ontoggle="_scToggle('${J}', this.open)">
       <summary><span class="sc-chev" aria-hidden="true">&#x25B8;</span>${_scDot(s)}<b class="sc-name">${esc(s.name || 'Sidecar')}</b>
-        <span class="ui-help sc-meta">${esc(s.provider || '')}${when ? ' &middot; ' + esc(when) : ''}${s.running === false ? ' &middot; stopped' : ''}</span>
+        <span class="ui-help sc-meta">${esc(s.provider || '')}${when ? ' &middot; ' + esc(when) : ''}${s.starting ? ' &middot; starting&hellip;' : s.running === false ? (s.error ? ' &middot; could not start: ' + esc(String(s.error).slice(0, 120)) : ' &middot; stopped') : ''}</span>
         <span class="sc-actions" onclick="event.preventDefault();event.stopPropagation()">
-          ${s.running === true ? `<button class="btn" onclick="_scStop('${J}')">Stop</button>` : `<button class="btn" onclick="_scStart('${J}')">Start</button>`}
+          ${s.starting ? `<button class="btn" disabled>Starting&hellip;</button>` : s.running === true ? `<button class="btn" onclick="_scStop('${J}')">Stop</button>` : `<button class="btn" onclick="_scStart('${J}')">Start</button>`}
           <button class="btn pub-more" aria-label="More for ${esc(s.name || 'sidecar')}" onclick="_scMenu(event,'${J}')">&#x22EE;</button>
         </span></summary>
       <div class="sc-body">
@@ -93258,7 +93270,13 @@ function _scRender() {
   }
   el.innerHTML = items.length ? items.join('') : _pagesEmptyBox('&#x29C9;', 'No sidecars yet', 'A sidecar is a terminal beside this worker: its CLI and folder, on a conversation of its own, and nothing is delivered to it. Make one for a side question, a check or a second line of work, and name it.');
   for (const id of _sc.open) _scPoll(id, true);
-  if (keep && _sc.open.has(keep) && _sc.list.some(x => x.id === keep)) _scActivate(keep);
+  // The composer goes back into the sidecar it was in, else into the open
+  // sidecar last opened: a details drawn already open fires no toggle, so
+  // coming back to this tab left the composer under the worker's terminal,
+  // out of sight (2026-12-16 e2e).
+  const target = (keep && _sc.open.has(keep) && _sc.list.some(x => x.id === keep)) ? keep
+    : [..._sc.open].reverse().find(x => x !== 'converse' && _sc.list.some(s => s.id === x));
+  if (target && _scShowing()) _scActivate(target);
 }
 function _scToggle(id, open) {
   if (open) {
@@ -93334,14 +93352,23 @@ async function _scPoll(id, now) {
   }
   if (_sc.open.has(id) && worker === _sc.worker) _sc.timers[id] = setTimeout(() => _scPoll(id), id === 'converse' ? 4000 : 1500);
 }
+// One create at a time: a slow start used to look like nothing happened, and
+// each further press saved another sidecar of the same name.
 async function _scNew() {
+  if (_sc.creating) return;
   const name = await showPrompt('Name this sidecar', 'e.g. review, tests, a side question', '');
   if (name === null || name === undefined) return;
+  _sc.creating = true;
+  document.querySelectorAll('#peek-sidecars-panel .sc-new').forEach(b => { b.disabled = true; });
   try {
     const d = await _scFetch(_scUrl(), { method: 'POST', body: JSON.stringify({ name: String(name).trim() }) });
     _sc.open.add(d.sidecar.id);
-    showToast('Sidecar ' + (d.sidecar.name || '') + ' started');
+    showToast(d.existing ? 'Sidecar ' + (d.sidecar.name || '') + ' is already here' : 'Starting sidecar ' + (d.sidecar.name || '') + '\u2026');
   } catch (e) { showToast('Not started: ' + e.message); }
+  finally {
+    _sc.creating = false;
+    document.querySelectorAll('#peek-sidecars-panel .sc-new').forEach(b => { b.disabled = false; });
+  }
   _scLoad();
 }
 async function _scStop(id) {

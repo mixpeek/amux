@@ -32,10 +32,25 @@ test('a worker\'s sidecars: named live terminals in an accordion, with history, 
     await page.locator('#modal-backdrop.open #modal-btns button.primary, .modal-overlay.active button.primary').first().click();
     const item = panel.locator('.sc-item', { hasText: 'review' });
     await expect(item).toHaveCount(1, { timeout: 30000 });
+    // THE OWNER'S REPORT (2026-12-16): six "reranker-q" sidecars from one
+    // intent, five never started. The create answered only after the terminal
+    // was up (minutes on a busy box), so the press looked dead and was
+    // repeated. It answers at once now, the row says it is starting, and the
+    // same name again within moments is the same sidecar.
+    const again = await page.request.post(api(''), { headers: auth, data: { name: 'review' } });
+    expect((await again.json()).existing, 'the same name again at once is the same sidecar').toBe(true);
+    await expect(item).toHaveCount(1);
+    await expect(item.locator('.sc-meta')).not.toContainText('stopped', { timeout: 60000 });
     // A test server refuses to start tmux sessions unless the run asks for it (serve-head.sh,
     // AMUX_E2E_TMUX_SPAWN=1, on a private tmux server). Without it, everything that needs no live
     // pane is still checked: the tab, the named row, rename, the refusal of another worker, delete.
-    const first = await (await page.request.get(api(''), { headers: auth })).json();
+    // The terminal starts in the background now: wait for the start to end
+    // (running, or stopped with its reason) before deciding.
+    let first: any = null;
+    await expect.poll(async () => {
+      first = await (await page.request.get(api(''), { headers: auth })).json();
+      return first.sidecars.some((s: any) => s.starting);
+    }, { timeout: 120_000 }).toBe(false);
     const live = first.sidecars.some((s: any) => s.running === true);
     if (!live) console.log('[sidecars spec] tmux spawns are off for this server: the live-terminal half is not run (set AMUX_E2E_TMUX_SPAWN=1)');
     if (live) {
@@ -101,7 +116,7 @@ test('a worker\'s sidecars: named live terminals in an accordion, with history, 
     await page.locator('#modal-backdrop.open input, .modal-overlay.active input').first().fill('tests');
     await page.locator('#modal-backdrop.open #modal-btns button.primary, .modal-overlay.active button.primary').first().click();
     const renamed = panel.locator('.sc-item', { hasText: 'tests' });
-    await expect(renamed).toHaveCount(1);
+    await expect(renamed).toHaveCount(1, { timeout: 20000 });
 
     if (live) {
     // Stop: its history stays readable; Start brings the pane back.
