@@ -217,6 +217,13 @@ extension DashboardWindowController {
     /// The deep link this window reopens: the page it is on (or was on, while
     /// the server restarts and it shows the connect page) and its view.
     func savedURL() -> String? {
+        // Mid sign-in (a proxy's login, or the provider it sent us to), the
+        // window reopens on its server, never on the login page: a GitHub login
+        // saved at 2 AM reopened at launch and never asked the server, so the
+        // browser sign-in never started (owner, 2026-12-16 08:37).
+        // (Called on every tab-name lookup, so it does not log; signin_started
+        // and windows_saved_on_quit say when it applied.)
+        if inSignin, let s = lastServerURL ?? app?.serverURL { return s.absoluteString }
         // The tab's own server, so a tab on sandbox reopens on sandbox, not on the
         // default connection.
         let page = webView.url.flatMap { ($0.scheme == "https" || $0.scheme == "http") ? $0 : nil } ?? lastServerURL

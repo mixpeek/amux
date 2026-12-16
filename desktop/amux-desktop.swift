@@ -894,7 +894,9 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // Any amux server this tab shows, not only the default connection: a tab on
         // sandbox.amux.io must remember sandbox, or its new tabs and its saved place
         // fall back to the default server (owner, 2026-10-26).
-        if let u = webView.url, u.scheme == "https" || u.scheme == "http" { lastServerURL = u }
+        // A sign-in proxy's login, or the provider it hands to, is not an amux
+        // server: remembering it made the window save and reopen the login page.
+        if let u = webView.url, u.scheme == "https" || u.scheme == "http", !inSignin { lastServerURL = u }
         app?.loadNextDeferred(after: self)
         applyFreeze()
         // The first dashboard page carries the token the server's copy of the
@@ -1028,6 +1030,22 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        // A server redirect to a sign-in proxy's login never reaches
+        // decidePolicyFor navigationAction (WebKit follows it inside the load),
+        // so the login page's response is where it is caught (owner, 2026-12-16
+        // 08:37: the app opened Access's login in its window, and the log held
+        // no signin_started).
+        if navigationResponse.isForMainFrame, let url = navigationResponse.response.url,
+           let app = app, app.isSigninURL(url), !inSignin {
+            if app.browserSigninWanted() {
+                dlog("verdict=signin_caught_at=response host=\(url.host ?? "-")")
+                decisionHandler(.cancel)
+                app.signinWithBrowser(from: self)
+                return
+            }
+            inSignin = true
+            dlog("verdict=signin_started host=\(url.host ?? "-") caught_at=response")
+        }
         let disposition = (navigationResponse.response as? HTTPURLResponse)?
             .value(forHTTPHeaderField: "Content-Disposition") ?? ""
         if !navigationResponse.canShowMIMEType || disposition.lowercased().hasPrefix("attachment") {
@@ -1275,7 +1293,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
 
     func isServerURL(_ url: URL) -> Bool {
         guard let s = serverURL else { return false }
-        return url.host == s.host && (url.port ?? (url.scheme == "https" ? 443 : 80)) == (s.port ?? (s.scheme == "https" ? 443 : 80))
+        // Hosts compare without case: a saved "Amux.example.com" is the
+        // "amux.example.com" WebKit reports (owner's config, 2026-12-16).
+        return url.host?.lowercased() == s.host?.lowercased() && (url.port ?? (url.scheme == "https" ? 443 : 80)) == (s.port ?? (s.scheme == "https" ? 443 : 80))
     }
 
     /// A box's own amux, opened from the Boxes tab's "Open in window": this server's host on a
@@ -1883,6 +1903,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         guard let server = serverURL else { return }
         browserSigninAt = Date()
         dlog("verdict=browser_signin_started server=\(server.host ?? "-")")
+        // A quiet test copy never puts a sheet in front of the owner
+        // (desktop/CLAUDE.md); it stops at the line above, which the test reads.
+        if desktopTestMode {
+            dlog("verdict=browser_signin_skipped why=test_copy")
+            return
+        }
         browserSignin.start(server: server, window: c.window) { [weak self, weak c] ok, why in
             guard let self = self else { return }
             dlog("verdict=\(ok ? "browser_signin_returned" : "browser_signin_failed") why=\(why)")
