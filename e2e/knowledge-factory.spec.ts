@@ -29,14 +29,19 @@ const JARGON = [/\bYOLO\b/, /\bINFERRED\b/, /\bCARDLESS\b/, /\bISOLATED\b/, /⎇
 test('a new person starts the five factories, sees each result and ask in one place, and configures one', async ({ page, request }, info) => {
   test.setTimeout(240_000);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amux-factories-'));
-  const tag = info.project.name;
+  // A fresh suffix per attempt: a retry must not collide with the workers an
+  // earlier attempt made (they are cleaned up, but a killed run leaves them).
+  const tag = info.project.name + ' ' + Math.random().toString(36).slice(2, 6);
+  let auth: Record<string, string> = {};
+  const leads: string[] = [];
+  const list = (d: any) => Array.isArray(d) ? d : (d && (d.sessions || d.items || d.schedules)) || [];
   const modalBtn = (name: string) => page.locator('#modal-btns').getByRole('button', { name });
   try {
     await page.addInitScript(r => { localStorage.setItem('amux_factory_root', r); localStorage.setItem('amux_walkthrough_done', '1'); }, root);
     await page.goto('/');
     await page.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN && typeof (window as any)._facEnter === 'function', null, { timeout: 30_000 });
     const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
-    const auth = { Authorization: 'Bearer ' + token };
+    auth = { Authorization: 'Bearer ' + token };
 
     // ONBOARDING: no factories yet, so home is the gallery of the five.
     await page.evaluate(() => (window as any).switchView('factories'));
@@ -55,10 +60,11 @@ test('a new person starts the five factories, sees each result and ask in one pl
       const f = await page.evaluate(n => (window as any).eval('_fac.list').find((x: any) => x.name === n), name);
       expect(f, 'the factory is listed after it is made').toBeTruthy();
       made.push({ id: f.id, name, lead: f.lead, dir: f.dir });
+      leads.push(f.lead);
       // Its folder and record exist, its lead worker is in its group.
       expect(fs.existsSync(path.join(root, f.id, 'factory.json'))).toBe(true);
       expect(fs.existsSync(path.join(root, f.id, 'outputs'))).toBe(true);
-      const sessions = await (await request.get('/api/sessions', { headers: auth })).json();
+      const sessions = list(await (await request.get('/api/sessions', { headers: auth })).json());
       const lead = sessions.find((s: any) => s.name === f.lead);
       expect(lead, 'the lead worker was created').toBeTruthy();
       expect(JSON.stringify(lead.tags || lead.groups || [])).toContain(f.id);
@@ -112,13 +118,27 @@ test('a new person starts the five factories, sees each result and ask in one pl
     expect(meta.schedule, 'the factory has a schedule').toBeTruthy();
     const sched = await (await request.get('/api/schedules/' + meta.schedule, { headers: auth })).json();
     expect(JSON.stringify(sched)).toContain('daily at 2am');
+    // Its wake check runs before each fire, so an unchanged sources folder
+    // costs no model turn.
+    expect(JSON.stringify(sched)).toContain('.last-run');
     await page.locator('#fac-approvals').selectOption('never');
     await expect.poll(() => JSON.parse(fs.readFileSync(path.join(root, c.id, 'factory.json'), 'utf8')).approvals).toBe('never');
+    // And back: the worker is told it may draft again, each one held for an OK.
+    const told = page.waitForResponse(r => r.url().includes('/api/sessions/' + encodeURIComponent(c.lead) + '/send')
+      && (r.request().postData() || '').includes('draft messages to people outside the company again'), { timeout: 15_000 });
+    await page.locator('#fac-approvals').selectOption('hold');
+    expect((await told).ok(), 'the worker is told it may draft again').toBe(true);
+    await expect.poll(() => JSON.parse(fs.readFileSync(path.join(root, c.id, 'factory.json'), 'utf8')).approvals).toBe('hold');
     await page.locator('#fac-ask-input').fill('Rerun this week with the new export');
     await page.locator('.fac-ask-row').getByRole('button', { name: 'Send' }).click();
     await expect(page.locator('#toast, .toast').first()).toContainText(/Sent to/);
     await page.screenshot({ path: info.outputPath('factory-page.png') });
   } finally {
+    await cleanup('delete the factories\' schedules and workers', async () => {
+      const sched = list(await (await request.get('/api/schedules', { headers: auth })).json());
+      for (const x of sched.filter((x: any) => leads.includes(x.session))) await request.delete('/api/schedules/' + x.id, { headers: auth });
+      for (const w of leads) await request.delete('/api/sessions/' + encodeURIComponent(w), { headers: auth });
+    }, info);
     await cleanup('remove the temp factories folder', async () => { fs.rmSync(root, { recursive: true, force: true }); });
   }
 });

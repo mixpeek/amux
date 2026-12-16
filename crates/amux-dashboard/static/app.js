@@ -93006,6 +93006,18 @@ const FACTORY_RHYTHMS = [
 
 let _fac = { list: [], loaded: false, open: null };
 
+// A factory's schedule. Its wake check (the schedule's `when`, run in a shell
+// before each fire) lets the turn happen only when there is something to do:
+// the first run, or a file in sources/ newer than the last run's marker,
+// which the run itself touches. An unchanged folder costs no model turn.
+function _facSchedBody(name, lead, dir, rhythm) {
+  const d = dir.replace(/^~(?=\/|$)/, '$HOME');
+  const mark = d + '/.last-run';
+  return { title: name + ': ' + rhythm.label.toLowerCase(), session: lead, kind: 'tmux', schedule_expr: rhythm.expr,
+    when: `[ ! -e "${mark}" ] || [ -n "$(find "${d}/sources" -type f -newer "${mark}" 2>/dev/null | head -1)" ]`,
+    command: 'Run the ' + name + ' rebuild now: read sources/, write to outputs/, file a needsyou card for anything that needs me, then touch ' + dir + '/.last-run.' };
+}
+
 function _facSlug(name) {
   return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'factory';
 }
@@ -93134,9 +93146,7 @@ async function _facStart(templateId) {
     await _facJson('/api/sessions/' + encodeURIComponent(lead) + '/config', { method: 'PATCH',
       body: JSON.stringify({ board_enabled: true, reason: 'factory ' + id + ': its Needs you lives on this board' }) });
     if (rhythm.expr) {
-      const s = await _facJson('/api/schedules', { method: 'POST', body: JSON.stringify({
-        title: meta.name + ': ' + rhythm.label.toLowerCase(), session: lead, kind: 'tmux', schedule_expr: rhythm.expr,
-        command: 'Run the ' + meta.name + ' rebuild now: read sources/, write to outputs/, and file a needsyou card for anything that needs me.' }) });
+      const s = await _facJson('/api/schedules', { method: 'POST', body: JSON.stringify(_facSchedBody(meta.name, lead, dir, rhythm)) });
       meta.schedule = (s && (s.id || (s.schedule && s.schedule.id))) || null;
     }
     await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
@@ -93206,13 +93216,17 @@ async function _facSet(id, key, value) {
       if (f.schedule && r.expr) await _facJson('/api/schedules/' + encodeURIComponent(f.schedule), { method: 'PATCH', body: JSON.stringify({ schedule_expr: r.expr, enabled: 1 }) });
       else if (f.schedule && !r.expr) await _facJson('/api/schedules/' + encodeURIComponent(f.schedule), { method: 'PATCH', body: JSON.stringify({ enabled: 0 }) });
       else if (!f.schedule && r.expr) {
-        const s = await _facJson('/api/schedules', { method: 'POST', body: JSON.stringify({ title: f.name + ': ' + r.label.toLowerCase(), session: f.lead, kind: 'tmux', schedule_expr: r.expr,
-          command: 'Run the ' + f.name + ' rebuild now: read sources/, write to outputs/, and file a needsyou card for anything that needs me.' }) });
+        const s = await _facJson('/api/schedules', { method: 'POST', body: JSON.stringify(_facSchedBody(f.name, f.lead, f.dir, r)) });
         meta.schedule = (s && (s.id || (s.schedule && s.schedule.id))) || null;
       }
     }
-    if (key === 'approvals' && value === 'never') {
-      await _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({ text: 'From now on, send no message to anyone outside the company, not even a draft for my OK.', record_history: true }) });
+    // The worker holds this rule in its own context, so each change of it,
+    // either way, is said to the worker; the record alone would not reach it.
+    if (key === 'approvals' && value !== f.approvals) {
+      const text = value === 'never'
+        ? 'From now on, send no message to anyone outside the company, not even a draft for my OK.'
+        : 'From now on you may draft messages to people outside the company again. Every one waits for my OK before it goes; never send one another way.';
+      await _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({ text, record_history: true }) });
     }
     await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: f.dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
     Object.assign(f, meta);
