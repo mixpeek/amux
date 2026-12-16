@@ -224,6 +224,36 @@ fn unverified_iss_aud(token: &str) -> (String, String) {
     (payload["iss"].as_str().unwrap_or("").to_string(), aud)
 }
 
+/// How long Access's sign-in lasts, in hours: the token's `exp - iat`. Access
+/// issues the token at sign-in and ends it with the application's Session
+/// Duration, so this reads that setting without an API key. Only called on a
+/// token whose signature already held.
+fn session_hours(token: &str) -> Option<f64> {
+    use base64::Engine as _;
+    let payload = token
+        .split('.')
+        .nth(1)
+        .and_then(|p| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(p).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())?;
+    let (iat, exp) = (payload["iat"].as_i64()?, payload["exp"].as_i64()?);
+    (exp > iat).then(|| (exp - iat) as f64 / 3600.0)
+}
+
+/// What to do about a refusal, by reason. Only the two reasons about the
+/// email list point at AMUX_CF_ACCESS_EMAILS; the message used to say so for
+/// every reason, including a forged header's.
+fn rejection_fix(reason: &str) -> &'static str {
+    match reason {
+        "no_owner_emails" => "AMUX_CF_ACCESS_EMAILS is empty: add the owner's address (the email field) to ~/.amux/server.env",
+        "email_not_allowed" => "this address is not in AMUX_CF_ACCESS_EMAILS: add it if it is the owner",
+        "wrong_audience" => "AMUX_CF_ACCESS_AUD does not match this Access application: copy the kid= value from its login redirect",
+        "wrong_issuer" => "AMUX_CF_ACCESS_TEAM_DOMAIN is not the team that signed this token",
+        "expired" => "the Access token expired: signing in again fixes it; if it repeats, check this machine's clock",
+        "no_person" => "a service token reached the dashboard: only people become the owner",
+        _ => "not a token Cloudflare signed for this team (a forged header sent to the port directly, for example): nothing to change unless it is you",
+    }
+}
+
 static UNCONFIGURED_HINTED: AtomicBool = AtomicBool::new(false);
 
 /// The owner's email if this request carries a Cloudflare Access assertion
@@ -254,6 +284,13 @@ pub(super) async fn verified(headers: &axum::http::HeaderMap) -> Option<String> 
     match verify_with(token, &keys, &cfg) {
         Ok(email) => {
             VERIFIED.fetch_add(1, Ordering::Relaxed);
+            // Access's own session length, beside who signed in: the one place
+            // amux can see the application's Session Duration setting.
+            tracing::info!(
+                target: "amux::auth", verdict = "cf_access_verified", who = %email,
+                access_session_h = session_hours(token).map(|h| format!("{h:.1}")).unwrap_or_else(|| "unmeasured".into()),
+                "a Cloudflare Access sign-in verified; access_session_h is how long Access keeps it before asking again"
+            );
             Some(email)
         }
         Err((reason, email)) => {
@@ -263,8 +300,8 @@ pub(super) async fn verified(headers: &axum::http::HeaderMap) -> Option<String> 
             // AMUX_CF_ACCESS_EMAILS. An unverified token names nobody.
             tracing::warn!(
                 target: "amux::auth", verdict = "cf_access_rejected", reason,
-                email = email.as_deref().unwrap_or(""),
-                "a Cloudflare Access sign-in was not trusted as the owner (set {EMAILS_ENV} to the owner's address); the shell stays signed out"
+                email = email.as_deref().unwrap_or(""), fix = rejection_fix(reason),
+                "a Cloudflare Access sign-in was not trusted as the owner; the shell stays signed out"
             );
             None
         }
@@ -387,6 +424,30 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(verify_with(&hs, &k, &c).map_err(|e| e.0), Err("wrong_algorithm"));
+    }
+
+    #[test]
+    fn only_the_email_reasons_point_at_the_email_list() {
+        for r in ["no_owner_emails", "email_not_allowed"] {
+            assert!(rejection_fix(r).contains("AMUX_CF_ACCESS_EMAILS"), "{r}");
+        }
+        for r in ["unknown_key", "bad_signature", "malformed", "wrong_algorithm", "no_kid", "unusable_key",
+                  "invalid", "wrong_audience", "wrong_issuer", "expired", "no_person"] {
+            assert!(!rejection_fix(r).contains("AMUX_CF_ACCESS_EMAILS"), "{r}: {}", rejection_fix(r));
+        }
+        assert!(rejection_fix("wrong_audience").contains("AMUX_CF_ACCESS_AUD"));
+        assert!(rejection_fix("wrong_issuer").contains("AMUX_CF_ACCESS_TEAM_DOMAIN"));
+    }
+
+    #[test]
+    fn the_session_length_is_read_from_the_token() {
+        use base64::Engine as _;
+        let enc = |v: serde_json::Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string());
+        let tok = |p: serde_json::Value| format!("{}.{}.sig", enc(serde_json::json!({"alg": "RS256"})), enc(p));
+        assert_eq!(session_hours(&tok(serde_json::json!({"iat": 1000, "exp": 1000 + 24 * 3600}))), Some(24.0));
+        assert_eq!(session_hours(&tok(serde_json::json!({"iat": 0, "exp": 30 * 24 * 3600}))), Some(720.0));
+        assert_eq!(session_hours(&tok(serde_json::json!({"exp": 5}))), None, "no iat: unmeasured, not zero");
+        assert_eq!(session_hours("not-a-token"), None);
     }
 
     #[test]

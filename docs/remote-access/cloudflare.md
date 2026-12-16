@@ -135,7 +135,8 @@ that was installed while signed out starts signed in on its first launch after y
 
 Access's session lasts 24 hours unless you change it, so a phone is asked again each day. Set
 **Session Duration** on the Access application (for example 1 month) to be asked less often.
-amux's own session lasts 30 days.
+amux's own session lasts 30 days. Each sign-in logs `verdict="cf_access_verified"` with
+`access_session_h`, the length Access actually gave it, so the log shows the setting in effect.
 
 ## Apps
 
@@ -152,7 +153,7 @@ amux's own session lasts 30 days.
 
 ## Troubleshooting
 
-Each refusal is logged as `verdict="cf_access_rejected" reason="..."`:
+Each refusal is logged as `verdict="cf_access_rejected" reason="..."` with a `fix` field:
 
 | Reason | Meaning and fix |
 |---|---|
