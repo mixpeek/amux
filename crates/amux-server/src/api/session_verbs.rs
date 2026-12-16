@@ -601,6 +601,13 @@ fn transcripts_dir() -> PathBuf {
 pub(crate) fn claude_home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".claude")
 }
+/// The words a schedule fire refused for a paused worker carries. The owner
+/// paused the worker on purpose, so schedule_failure.rs reads a refusal with
+/// these words as neither a pass nor a failure (owner, 2026-12-16: Needs you
+/// "should be an extremely high bar"; 254 "SCHED-x is failing and its worker
+/// is paused" cards in a week).
+pub(crate) const SCHEDULE_TARGET_PAUSED: &str = "is paused — not delivered, not woken";
+
 pub(crate) fn env_path(name: &str) -> PathBuf {
     sessions_dir().join(format!("{name}.env"))
 }
@@ -14516,7 +14523,7 @@ pub(crate) async fn deliver_automated(
         }
         Some(TargetRefusal::Paused) => {
             return refuse(format!(
-            "target '{name}' is paused — not delivered, not woken; resume it to receive schedules"
+            "target '{name}' {SCHEDULE_TARGET_PAUSED}; resume it to receive schedules"
         ))
         }
         // ISOLATION IS NOT HOISTED HERE, deliberately. It is refused further
@@ -20699,7 +20706,7 @@ mod intent_helper_archive_tests {
 /// CC_ARCHIVED is set BEFORE the stop so the tmux watchdog (which checks the
 /// flag before restarting a dead worker) cannot race and re-create the session
 /// during the window between stop and kill.
-async fn archive_session(state: &AppState, name: &str) -> (bool, String) {
+pub(crate) async fn archive_session(state: &AppState, name: &str) -> (bool, String) {
     let f = env_path(name);
     if !f.exists() {
         let retired = f.with_extension("env.reaped");

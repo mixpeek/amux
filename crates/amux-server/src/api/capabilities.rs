@@ -402,6 +402,19 @@ pub fn cross_with(home: &Path, lane: &str, capability: &str, resource: &str, det
             None
         }
         Verdict::Refuse => {
+            // The owner told this worker to do it: his words are the grant
+            // (owner_named), the same setting a card's Approve writes.
+            let names: Vec<String> = split_list(detail)
+                .into_iter()
+                .chain(std::iter::once(resource.to_string()))
+                .filter_map(|n| n.trim_end_matches('/').rsplit('/').next().map(str::to_string))
+                .collect();
+            if let Some((msg, _)) = owner_named(lane, &names, chrono::Utc::now().timestamp_millis()) {
+                if grant_on_owner_words(home, lane, capability, detail, msg) {
+                    receipt(lane, capability, resource, "allow_owner_words", &format!("MSG-{msg}"));
+                    return None;
+                }
+            }
             counters::bump(&format!("{capability}.refused"));
             tracing::warn!(worker = lane, capability, resource, measured = true, n_considered = 1,
                 verdict = "capability_refused", "a worker was refused outside its capabilities");
@@ -581,6 +594,79 @@ fn receipt(lane: &str, capability: &str, resource: &str, effect: &str, hint: &st
     if let Ok(h) = tokio::runtime::Handle::try_current() {
         h.spawn(fut);
     }
+}
+
+/// THE OWNER'S OWN WORDS ARE A GRANT (owner, 2026-12-16: "the fact that u
+/// couldn't open athena is evidence of a wider problem with amux i already
+/// gave u explicit permission u shouldn't need me"). He wrote "open athena
+/// intelligence app on my mac" to the worker; the gate still filed a card and
+/// stopped. A message counts when the server stamped it as the owner's
+/// (cmd_history.source_kind = 'owner', which no worker can set), it went to
+/// this worker, it is at most a day old, and it names the resource as a word.
+/// Returns that message (id, text).
+pub fn owner_named(lane: &str, names: &[String], now_ms: i64) -> Option<(i64, String)> {
+    let names: Vec<String> = names.iter().map(|n| n.trim().to_lowercase()).filter(|n| n.chars().count() >= 3).collect();
+    if names.is_empty() {
+        return None;
+    }
+    let store = STORE.get()?;
+    let conn = store.read().ok()?;
+    let mut st = conn
+        .prepare("SELECT id, text FROM cmd_history WHERE session=?1 AND source_kind='owner' AND ts>?2 ORDER BY id DESC LIMIT 100")
+        .ok()?;
+    let rows = st
+        .query_map(rusqlite::params![lane, now_ms - OWNER_WORDS_WINDOW_MS], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .ok()?;
+    for (id, text) in rows.flatten() {
+        if names.iter().any(|n| names_word(&text, n)) {
+            return Some((id, text));
+        }
+    }
+    None
+}
+
+/// How far back the owner's words count as a grant.
+pub const OWNER_WORDS_WINDOW_MS: i64 = 24 * 3600 * 1000;
+
+/// `name` in `text` as a whole word, case-insensitively ("athena" in "open
+/// athena intelligence", not in "athenaeum").
+pub fn names_word(text: &str, name: &str) -> bool {
+    let t = text.to_lowercase();
+    let n = name.to_lowercase();
+    let mut from = 0;
+    while let Some(i) = t[from..].find(&n) {
+        let at = from + i;
+        let before = t[..at].chars().next_back();
+        let after = t[at + n.len()..].chars().next();
+        let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+        if edge(before) && edge(after) {
+            return true;
+        }
+        from = at + n.len();
+    }
+    false
+}
+
+/// Grant `capability` for `detail` to `lane` on the owner's own message
+/// `msg_id`: the same worker-layer setting the card's Approve writes, a cleared
+/// ask, and a WARN line naming the message, so the audit shows why.
+pub fn grant_on_owner_words(home: &Path, lane: &str, capability: &str, detail: &str, msg_id: i64) -> bool {
+    let Some(write) = grant_write(home, lane, capability, detail) else { return false };
+    let updates: Vec<(String, Option<String>)> = write
+        .as_object()
+        .map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().map(str::to_string))).collect())
+        .unwrap_or_default();
+    let f = home.join("sessions").join(format!("{lane}.env"));
+    if let Err(e) = crate::api::session_verbs::EnvFile::merge_plain(&f, &updates) {
+        tracing::warn!(lane, capability, detail, msg = msg_id, error = %e, measured = true, n_considered = 1,
+            verdict = "capability_owner_words_grant_failed", "the owner's message named this, but the grant could not be written");
+        return false;
+    }
+    clear_ask(home, lane, capability);
+    counters::bump(&format!("{capability}.granted_by_owner_words"));
+    tracing::warn!(lane, capability, detail, msg = %format!("MSG-{msg_id}"), measured = true, n_considered = 1,
+        verdict = "capability_granted_by_owner_words", "granted on the owner's own message to this worker");
+    true
 }
 
 /// The one worker-layer setting that grants `capability` to `lane`, merged
@@ -870,6 +956,33 @@ pub fn report() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The owner's words name an app as a whole word, any case (owner,
+    /// 2026-12-16: "open athena intelligence app on my mac").
+    #[test]
+    fn owner_words_name_a_resource_as_a_whole_word() {
+        assert!(names_word("ok can you open athena intelligence app on my mac", "Athena"));
+        assert!(names_word("Use Athena.", "athena"));
+        assert!(names_word("use the desktop app (athena)", "athena"));
+        assert!(!names_word("the athenaeum is closed", "athena"), "part of a longer word is not a name");
+        assert!(!names_word("no app named here", "athena"));
+    }
+
+    /// The grant on the owner's words writes the same worker setting the
+    /// card's Approve writes, merged with what the worker had.
+    #[test]
+    fn a_grant_on_the_owners_words_writes_the_workers_app_list() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("w");
+        worker(home.path(), "lane-a", &dir, "", "AMUX_MAC_APPS=com.apple.Safari\n");
+        assert!(grant_on_owner_words(home.path(), "lane-a", "mac_apps", "com.athenaintel.desktop", 154607));
+        let env = std::fs::read_to_string(home.path().join("sessions/lane-a.env")).unwrap();
+        assert!(env.contains("AMUX_MAC_APPS=com.apple.Safari,com.athenaintel.desktop"), "{env}");
+        // Granting again changes nothing.
+        assert!(grant_on_owner_words(home.path(), "lane-a", "mac_apps", "com.athenaintel.desktop", 154607));
+        let again = std::fs::read_to_string(home.path().join("sessions/lane-a.env")).unwrap();
+        assert_eq!(again.matches("com.athenaintel.desktop").count(), 1, "{again}");
+    }
 
     fn worker(home: &Path, name: &str, dir: &Path, tags: &str, extra: &str) {
         std::fs::create_dir_all(home.join("sessions")).unwrap();

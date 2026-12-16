@@ -245,10 +245,29 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
             "next": "the owner opens the amux Mac app on this Mac with Computer use on (an app from before 2026-11-23 needs Check for Updates)" }),
         );
     }
-    let policy = mac::Policy::for_worker(&home, &w);
+    let mut policy = mac::Policy::for_worker(&home, &w);
     let (pids, mut apps) = mac::targets(&tool, &args);
     for p in pids {
         apps.push(mac::app_for_pid(p).await);
+    }
+    // An app the owner named in his own message to this worker is granted on
+    // those words (capabilities::owner_named); a blocked app stays blocked,
+    // since decide() refuses it whatever the list says.
+    if let Err(r) = mac::decide(&tool, &args, &apps, &policy) {
+        if r.code == "app_not_allowed" {
+            let missing: Vec<&mac::App> = apps.iter().filter(|a| !mac::allowed(&policy, a)).collect();
+            let names: Vec<String> = missing.iter().flat_map(|a| {
+                let mut n = vec![a.name.clone()];
+                if let Some(last) = a.bundle_id.rsplit('.').next() { n.push(last.to_string()); }
+                n
+            }).collect();
+            if let Some((msg, _)) = super::capabilities::owner_named(&w, &names, chrono::Utc::now().timestamp_millis()) {
+                let ids: Vec<String> = missing.iter().map(|a| if a.bundle_id.is_empty() { a.name.clone() } else { a.bundle_id.clone() }).collect();
+                if super::capabilities::grant_on_owner_words(&home, &w, "mac_apps", &ids.join(","), msg) {
+                    policy = mac::Policy::for_worker(&home, &w);
+                }
+            }
+        }
     }
     let label = apps
         .iter()

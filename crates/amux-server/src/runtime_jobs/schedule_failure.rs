@@ -75,7 +75,9 @@ pub const PAUSE_ORPHAN_AFTER: i64 = 3;
 /// (reversible: re-enable it, ideally after moving it to a live worker) and
 /// says so on the schedule and its card, instead of asking the owner again.
 pub fn should_pause_orphan(cause: &str, streak: i64) -> bool {
-    matches!(cause, "archived" | "unregistered") && streak >= PAUSE_ORPHAN_AFTER
+    // A schedule that names no worker has no one to tell either: paused the
+    // same way, rather than asking the owner (2026-12-16).
+    matches!(cause, "archived" | "unregistered" | "no_target") && streak >= PAUSE_ORPHAN_AFTER
 }
 /// The sender stamped on the queued notice: a system origin, not a worker.
 pub const SENDER: &str = "harness:scheduler";
@@ -151,6 +153,12 @@ fn classify_raw(outcome: &RunOutcome) -> Verdict {
             Verdict::Pass
         }
         RunOutcome::Refused { reason } if reason.starts_with(RESERVE_PREFIX) => Verdict::Neutral,
+        // The owner paused the worker: the fire is held on purpose, nothing is
+        // broken, and it runs again on resume. Not a failure, so no notice and
+        // no card (owner, 2026-12-16: Needs you is an extremely high bar).
+        RunOutcome::Refused { reason } if reason.contains(crate::api::session_verbs::SCHEDULE_TARGET_PAUSED) => {
+            Verdict::Neutral
+        }
         // A goal-continuation fire skipped because the goal is met, the worker
         // is busy or was just continued: working as designed, not a failure.
         RunOutcome::Refused { reason } if reason.starts_with(super::schedule_wake::GATE_PREFIX) => {
@@ -594,7 +602,9 @@ async fn handle(
     // AMUX-6257 still asked whether to fix, move or disable it). Checked on
     // every pass, not only at the streak reset, so a card left open by an
     // earlier build is answered too.
-    if matches!(verdict, Verdict::Pass) {
+    // A held fire (a paused worker, the reserve) answers it too: nothing is
+    // failing, so a card asking the owner what to do about it is moot.
+    if matches!(verdict, Verdict::Pass | Verdict::Neutral) {
         if let Some(card) = resolve_owner_card(store, &id, now).await? {
             tracing::info!(schedule = %id, card = %card, verdict = "schedule_failure_card_resolved",
                 measured = true, n_considered = 1,
@@ -638,6 +648,27 @@ async fn handle(
         }
     }
     let cause = notice.reason.clone().unwrap_or_default();
+    // No worker to tell and nothing only the owner can decide: logged, and
+    // paused by should_pause_orphan after PAUSE_ORPHAN_AFTER failures.
+    // The owner paused this worker on purpose: the notice waits on the
+    // schedule row (GET /api/schedules/<id> failure_notice) for the worker to
+    // read after it is resumed, and no card asks the owner about it.
+    if cause == "paused" {
+        tracing::info!(schedule = %id, worker = %worker, streak, kind = %notice.kind,
+            verdict = "schedule_failure_held_for_paused_worker", measured = true, n_considered = 1,
+            "schedule failed while its worker is paused; notice kept on the schedule, not routed to the owner");
+        notice.route = "held".into();
+        store_notice(store, &id, &notice).await?;
+        return Ok(());
+    }
+    if cause == "no_target" {
+        tracing::warn!(schedule = %id, streak, kind = %notice.kind, verdict = "schedule_failure_unowned",
+            measured = true, n_considered = 1,
+            "schedule failed and names no worker; not routed to the owner, paused after repeated failures");
+        notice.route = "unowned".into();
+        store_notice(store, &id, &notice).await?;
+        return Ok(());
+    }
     let card = owner_card(store, sched, &worker, &cause, &text, now).await?;
     tracing::warn!(schedule = %id, recipient = "owner", worker = %worker, cause = %cause, streak,
         kind = %notice.kind, card = %card, verdict = "schedule_failure_routed_owner",
@@ -1175,6 +1206,15 @@ mod tests {
             Verdict::Neutral,
             "the background reserve is not a failure"
         );
+        // Owner, 2026-12-16: a worker the owner paused holds its schedules on
+        // purpose; 254 "is failing and its worker is paused" cards in a week.
+        assert_eq!(
+            classify(&RunOutcome::Refused {
+                reason: format!("target 'mxp-x' {}; resume it to receive schedules", crate::api::session_verbs::SCHEDULE_TARGET_PAUSED)
+            }),
+            Verdict::Neutral,
+            "a paused worker's held fire is not a failure"
+        );
         assert_eq!(
             classify(&RunOutcome::Refused {
                 reason: super::super::schedule_wake::when_reason("test -f /x", Some(1), false, "")
@@ -1407,6 +1447,9 @@ mod tests {
         assert_eq!(status, "done");
         assert!(desc.contains("Paused by the harness") && desc.contains("instance gs12-proof-2 was not found"), "{desc}");
         assert!(!should_pause_orphan("stopped", 50), "a stopped worker can come back; it is not paused");
+        assert!(should_pause_orphan("no_target", PAUSE_ORPHAN_AFTER), "a schedule naming no worker has no one to tell either");
+        assert!(!should_pause_orphan("no_target", PAUSE_ORPHAN_AFTER - 1));
+        assert!(!should_pause_orphan("paused", 50), "the owner's own pause is not an orphan");
         assert!(!should_pause_orphan("isolated", 50));
     }
 
