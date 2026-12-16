@@ -1294,7 +1294,22 @@ async function main() {
       // profile is already signed in to: say which, so a worker does not stop
       // and ask the owner for a password (2026-12-16: the Apple developer
       // portal was signed out here while the saved "apple" profile was in).
-      const login = await sendCommand(await getOrStartTabDaemon(targetId), { cmd: 'eval', args: [`!!document.querySelector('input[type=password], input[autocomplete~=username], iframe[src*="signin" i], iframe[src*="idmsa" i], iframe[src*="login" i]')`] });
+      //
+      // Not only a password box: Slack's signed-out page asks for the
+      // WORKSPACE ADDRESS ("Find your workspace", app.slack.com/workspace-
+      // signin), so the field test missed it and three workers concluded
+      // "Slack is signed out" and asked the owner, while the saved "ethan"
+      // profile was signed in to Slack all along (owner, 2026-12-16). The
+      // page also redirects there after load, so it is read again shortly.
+      const SIGNIN_PROBE = `(() => { const u = location.href, t = document.title || '';
+        return !!document.querySelector('input[type=password], input[autocomplete~=username], iframe[src*="signin" i], iframe[src*="idmsa" i], iframe[src*="login" i]')
+          || /[/.](workspace-signin|signin|sign-in|login|log-in)([/?#.]|$)|accounts\\.google\\.com\\/(v3\\/)?signin/i.test(u)
+          || /^(sign in|log in|find your workspace)\\b|\\b(sign in to|log in to)\\b/i.test(t); })()`;
+      let login = await sendCommand(await getOrStartTabDaemon(targetId), { cmd: 'eval', args: [SIGNIN_PROBE] });
+      if (!(login.ok && String(login.result) === 'true')) {
+        await new Promise(r => setTimeout(r, 2500));
+        login = await sendCommand(await getOrStartTabDaemon(targetId), { cmd: 'eval', args: [SIGNIN_PROBE] });
+      }
       if (login.ok && String(login.result) === 'true') {
         const r = spawnSync('amux', ['browser', 'for', url], { encoding: 'utf8', timeout: 20000 });
         const profile = (r.stdout || '').trim().split('\n')[0];

@@ -673,13 +673,29 @@ fn origin() -> String {
 /// both connectors need arrive filled in, where the owner used to copy them
 /// across by hand. Slack shows the manifest for review before it creates
 /// anything.
+/// What a Slack grant lets amux do AS THE PERSON who signs in (owner,
+/// 2026-12-16: "a single sign-on connection via amux into Slack", replies
+/// under his own name). A bot token posts as "amux" and cannot see a Slack
+/// Connect channel it was not invited to, which is where customer threads
+/// live; a user token reads and writes exactly what the person can.
+/// `SLACK_USER_SCOPES` in server.env overrides.
+pub(crate) const SLACK_USER_SCOPES: &str = "channels:read channels:history groups:read groups:history im:read im:history \
+    mpim:read mpim:history chat:write users:read users:read.email search:read reactions:write files:read";
+
+fn slack_user_scopes() -> String {
+    std::env::var("SLACK_USER_SCOPES").ok().filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| SLACK_USER_SCOPES.split_whitespace().collect::<Vec<_>>().join(","))
+        .split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(",")
+}
+
 fn slack_create_app_url(redirect_uri: &str) -> String {
     let manifest = json!({
         "display_information": {"name": "amux", "description": "amux workers in Slack"},
         "features": {"bot_user": {"display_name": "amux", "always_online": true}},
         "oauth_config": {
             "redirect_urls": [redirect_uri],
-            "scopes": {"bot": ["channels:read", "chat:write", "channels:history", "im:history"]},
+            "scopes": {"bot": ["channels:read", "chat:write", "channels:history", "im:history"],
+                       "user": slack_user_scopes().split(',').collect::<Vec<_>>()},
         },
         "settings": {"org_deploy_enabled": false, "socket_mode_enabled": false, "token_rotation_enabled": false},
     });
@@ -2062,10 +2078,11 @@ async fn begin_auth(
             } else {
                 (
                     format!(
-                        "https://slack.com/oauth/v2/authorize?client_id={}&redirect_uri={}&scope={}&state={state}",
+                        "https://slack.com/oauth/v2/authorize?client_id={}&redirect_uri={}&scope={}&user_scope={}&state={state}",
                         urlencode(&client_id),
                         urlencode(&redirect_uri),
                         urlencode(scopes),
+                        urlencode(&slack_user_scopes()),
                     ),
                     None,
                 )
@@ -2423,9 +2440,15 @@ async fn complete_exchange(
             );
         }
     };
-    let access = body
-        .get("access_token")
-        .and_then(Value::as_str)
+    // Slack returns the person's own token under `authed_user` when user
+    // scopes were asked for; it is the one stored, so a worker acts as the
+    // person (their channels, their name). The bot token is the fallback.
+    let slack_user = (family == "slack")
+        .then(|| body.pointer("/authed_user/access_token").and_then(Value::as_str))
+        .flatten()
+        .filter(|t| !t.is_empty());
+    let access = slack_user
+        .or_else(|| body.get("access_token").and_then(Value::as_str))
         .unwrap_or("");
     // Slack answers HTTP 200 with {"ok": false} on failure — status alone lies.
     let slack_not_ok = family != "google" && body.get("ok").is_some_and(|v| v == false);
@@ -2502,11 +2525,16 @@ async fn complete_exchange(
             );
         }
     };
-    let granted_scopes = body
-        .get("scope")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    let granted_scopes = if slack_user.is_some() {
+        body.pointer("/authed_user/scope").and_then(Value::as_str).unwrap_or("").to_string()
+    } else {
+        body.get("scope").and_then(Value::as_str).unwrap_or("").to_string()
+    };
+    if family == "slack" {
+        tracing::info!(target: "amux::connectors", account = %account, as_user = slack_user.is_some(),
+            verdict = if slack_user.is_some() { "slack_grant_user_token" } else { "slack_grant_bot_token" },
+            measured = true, n_considered = 1, "stored a Slack grant");
+    }
     let expires_at = body
         .get("expires_in")
         .and_then(Value::as_f64)
@@ -5423,6 +5451,36 @@ mod tests {
         (st, page, http)
     }
 
+    /// Owner, 2026-12-16: Slack through amux as HIMSELF. The sign-in asks for
+    /// user scopes, and the token stored is his user token, not the bot's.
+    #[tokio::test]
+    async fn a_slack_sign_in_asks_for_user_scopes_and_keeps_the_persons_token() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("server.env"), "SLACK_CLIENT_ID=cid\nSLACK_CLIENT_SECRET=csecret\n").unwrap();
+        let http = MockHttp::new(vec![(
+            "FORM",
+            "slack.com/api/oauth.v2.access",
+            200,
+            json!({"ok": true, "access_token": "xoxb-bot", "scope": "chat:write", "team": {"name": "Mixpeek"},
+                   "authed_user": {"id": "U1", "access_token": "xoxp-person", "scope": "chat:write,channels:history"}}),
+        )]);
+        let (app, _d) = app_with(http, home.path());
+        let (st, v) = send_json(&app, "POST", "/api/connectors/slack/auth").await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let url = v["authorize_url"].as_str().unwrap();
+        let user = qparam(url, "user_scope").expect("user scopes asked for");
+        for scope in ["chat%3Awrite", "channels%3Ahistory", "groups%3Ahistory", "search%3Aread"] {
+            assert!(user.contains(scope), "{scope} missing from {user}");
+        }
+        let state = qparam(url, "state").unwrap().to_string();
+        let (st, page) = send(&app, "GET", &format!("/api/connectors/slack/callback?code=c&state={state}")).await;
+        assert!(st.is_success(), "{st} {page}");
+        let path = oauth_store::family_path(home.path(), "slack", "Mixpeek").unwrap();
+        let stored: Value = serde_json::from_slice(&crate::integrations::secure_store::read_bytes(&path).unwrap()).unwrap();
+        assert_eq!(stored["token"], "xoxp-person", "the person's token, so a worker acts as them");
+        assert_eq!(stored["scopes"], "chat:write,channels:history");
+    }
+
     #[tokio::test]
     async fn a_brand_grant_asks_for_youtube_only_and_hints_the_owner_login() {
         let home = home_with_google_client();
@@ -6937,6 +6995,10 @@ mod slack_create_app_tests {
         let decoded = String::from_utf8(raw).expect("utf-8");
         let manifest: serde_json::Value = serde_json::from_str(&decoded).expect("manifest is JSON");
         assert_eq!(manifest["oauth_config"]["redirect_urls"][0], redirect);
+        let user = manifest["oauth_config"]["scopes"]["user"].as_array().unwrap();
+        for scope in ["chat:write", "channels:history", "groups:history", "im:history", "search:read"] {
+            assert!(user.iter().any(|s| s == scope), "user scope {scope} missing from {user:?}");
+        }
         let bot = manifest["oauth_config"]["scopes"]["bot"].as_array().unwrap();
         for scope in ["channels:read", "chat:write", "channels:history", "im:history"] {
             assert!(bot.iter().any(|s| s == scope), "{scope} missing from {bot:?}");
