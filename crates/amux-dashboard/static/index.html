@@ -931,7 +931,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="board-columns" id="board-columns"></div>
 </div>
 <!-- Calendar view -->
-<div id="calendar-view" style="display:none;flex-direction:column;width:100%;">
+<div id="calendar-view" class="cal-view" style="display:none;flex-direction:column;width:100%;">
+  <aside id="cal-side" class="cal-side" aria-label="Calendars" hidden></aside>
   <div id="fc-container" style="width:100%;padding:0;"></div>
 </div>
 <!-- Scheduler view -->

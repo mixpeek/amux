@@ -4288,6 +4288,20 @@ function showConfirm(msg, confirmLabel = 'Confirm', danger = false) {
     document.getElementById('modal-backdrop').classList.add('open');
   });
 }
+// One question, several answers (Google's "This event / All events"):
+// resolves to the chosen value, or null on Cancel.
+function showChoice(msg, choices) {
+  return new Promise(resolve => {
+    _modalResolve = resolve;
+    const m = document.getElementById('modal-msg');
+    m.textContent = msg; m.classList.add('modal-text');
+    const btns = document.getElementById('modal-btns');
+    btns.innerHTML = choices.map((c, i) => `<button class="btn ${i === 0 ? 'primary' : ''}" data-choice="${esc(c.value)}">${esc(c.label)}</button>`).join('')
+      + '<button class="btn" data-choice="">Cancel</button>';
+    btns.querySelectorAll('button[data-choice]').forEach(b => b.addEventListener('click', () => _modalClose(b.dataset.choice || null)));
+    document.getElementById('modal-backdrop').classList.add('open');
+  });
+}
 function showAlert(msg) {
   return new Promise(resolve => {
     _modalResolve = resolve;
@@ -63937,8 +63951,14 @@ function _gcalEventToFc(e) {
     borderColor: bg,
     textColor: e.fg_color || 'var(--on-solid)',
     classNames: cls,
+    // Drag and resize only where this account may change the event; an
+    // invite from someone else is answered, not moved.
+    editable: !!e.can_edit,
     extendedProps: {
-      _type: 'gcal', gcalId: e.id, accountId: e.account_id, calendarId: e.calendar_id,
+      _type: 'gcal', gcalId: e.id, eventId: e.event_id, accountId: e.account_id, calendarId: e.calendar_id,
+      recurringEventId: e.recurring_event_id || '', canEdit: !!e.can_edit,
+      colorId: e.color_id || '', transparency: e.transparency || '', visibility: e.visibility || '',
+      reminders: e.reminders || null, timeZone: e.time_zone || '',
       calendarName: e.calendar_name || '', calColor: bg, selfResponse: resp,
       desc: e.description || '', location: e.location || '',
       meetingUrl: e.meeting_url || '', htmlLink: e.html_link || '',
@@ -64012,8 +64032,9 @@ function _calPanelHtml() {
   for (const [acct, cals] of byAcct) {
     h += '<div class="cal-group">' + esc(acct) + '</div>';
     cals.sort((a, b) => (b.primary - a.primary) || a.name.localeCompare(b.name));
-    for (const c of cals) h += row(_gcalCalOn(c), c.color || 'color-mix(in srgb, var(--accent) 84%, var(--shade))', c.primary ? c.name + ' (primary)' : c.name,
-      "_gcalSetCal('" + escJs(_gcalKey(c)) + "', this.checked)");
+    for (const c of cals) h += '<div class="cal-row-wrap">' + row(_gcalCalOn(c), c.color || 'color-mix(in srgb, var(--accent) 84%, var(--shade))', c.primary ? c.name + ' (primary)' : c.name,
+      "_gcalSetCal('" + escJs(_gcalKey(c)) + "', this.checked)")
+      + '<button class="cal-only" title="Display this only" onclick="_gcalOnly(\'' + escJs(_gcalKey(c)) + '\')">Only</button></div>';
   }
   const bad = (_gcalAccounts || []).filter(a => !a.ok);
   for (const a of bad) h += '<div class="cal-warn">' + esc(a.account) + ': ' + esc(a.status || 'unavailable') + ' (Connectors &rarr; Google)</div>';
@@ -64042,7 +64063,112 @@ function _calPanelClose() {
 function _calPanelRefresh() {
   const el = document.getElementById('cal-panel');
   if (el) el.innerHTML = _calPanelHtml();
+  _calSideRender();
 }
+// Google's "Display this only": every other Google calendar off, this one on.
+function _gcalOnly(key) {
+  for (const c of _gcalCalendars) localStorage.setItem('amux_gcal_cal_' + _gcalKey(c), _gcalKey(c) === key ? '1' : '0');
+  fetchGcalEvents();
+  _calPanelRefresh();
+}
+
+// ── Google's left side: Create, the mini month, search, and the calendar
+// list grouped by account. Wide screens only; phones keep the list sheet.
+let _calMiniMonth = null;   // first day of the month the mini calendar shows
+function _calSideOn() { return window.innerWidth >= 1000; }
+function _calMiniHtml() {
+  const cur = _fcInstance ? _fcInstance.getDate() : new Date();
+  const m = _calMiniMonth || new Date(cur.getFullYear(), cur.getMonth(), 1);
+  const first = new Date(m.getFullYear(), m.getMonth(), 1 - new Date(m.getFullYear(), m.getMonth(), 1).getDay());
+  const today = _calLocalIso(new Date(), true), sel = _calLocalIso(cur, true);
+  let h = '<div class="cal-mini"><div class="cal-mini-head"><b>' + esc(m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))
+    + '</b><button class="cal-mini-nav" aria-label="Previous month" onclick="_calMiniStep(-1)">‹</button><button class="cal-mini-nav" aria-label="Next month" onclick="_calMiniStep(1)">›</button></div><div class="cal-mini-grid">';
+  for (const d of ['S', 'M', 'T', 'W', 'T', 'F', 'S']) h += '<span class="cal-mini-dow">' + d + '</span>';
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i), iso = _calLocalIso(d, true);
+    const cls = ['cal-mini-day', d.getMonth() !== m.getMonth() ? 'out' : '', iso === today ? 'today' : '', iso === sel ? 'sel' : ''].filter(Boolean).join(' ');
+    h += '<button class="' + cls + '" aria-label="' + esc(d.toDateString()) + '" onclick="_calGoto(\'' + iso + '\')">' + d.getDate() + '</button>';
+  }
+  return h + '</div></div>';
+}
+function _calMiniStep(n) {
+  const cur = _fcInstance ? _fcInstance.getDate() : new Date();
+  const m = _calMiniMonth || new Date(cur.getFullYear(), cur.getMonth(), 1);
+  _calMiniMonth = new Date(m.getFullYear(), m.getMonth() + n, 1);
+  _calSideRender();
+}
+function _calGoto(iso) { _calMiniMonth = null; if (_fcInstance) _fcInstance.gotoDate(iso); _calSideRender(); }
+function _calSideRender() {
+  const side = document.getElementById('cal-side');
+  if (!side) return;
+  const on = _calSideOn() && activeView === 'calendar';
+  const was = !side.hidden;
+  side.hidden = !on;
+  document.getElementById('calendar-view')?.classList.toggle('cal-has-side', on);
+  if (was !== on && _fcInstance) setTimeout(() => _fcInstance && _fcInstance.updateSize(), 0);
+  if (!on) return;
+  const q = (document.getElementById('cal-search')?.value) || _calSearchQ || '';
+  side.innerHTML = '<button class="btn primary cal-create" onclick="_calEditorOpen({})">+ Create</button>'
+    + _calMiniHtml()
+    + '<input class="input cal-search" id="cal-search" type="search" placeholder="Search events" aria-label="Search events" value="' + esc(q) + '" onkeydown="if(event.key===\'Enter\')_calSearch(this.value)">'
+    + (_calSearchHits ? _calSearchHtml() : '<div class="cal-side-list">' + _calPanelHtml() + '</div>');
+}
+let _calSearchQ = '', _calSearchHits = null;
+async function _calSearch(q) {
+  _calSearchQ = String(q || '').trim();
+  if (!_calSearchQ) { _calSearchHits = null; _calSideRender(); return; }
+  const from = new Date(Date.now() - 90 * 86400000).toISOString(), to = new Date(Date.now() + 365 * 86400000).toISOString();
+  _calSearchHits = 'loading';
+  _calSideRender();
+  try {
+    const d = await (await fetch(API + '/api/gcal/events?time_min=' + encodeURIComponent(from) + '&time_max=' + encodeURIComponent(to), { headers: _authHeaders() })).json();
+    const needle = _calSearchQ.toLowerCase();
+    const hit = e => [e.title, e.location, e.description, e.organizer].some(x => String(x || '').toLowerCase().includes(needle));
+    const seen = new Set();
+    _calSearchHits = (d.events || []).filter(hit).filter(e => { const k = e.event_id + '|' + e.start_time; if (seen.has(k)) return false; seen.add(k); return true; })
+      .concat((calEvents || []).filter(e => !e.deleted && [e.title, e.location, e.description].some(x => String(x || '').toLowerCase().includes(needle)))
+        .map(e => ({ id: 'local-' + e.id, title: e.title, start_time: e.start, location: e.location, local: true })))
+      .sort((a, b) => String(a.start_time).localeCompare(String(b.start_time))).slice(0, 100);
+  } catch (e) { _calSearchHits = []; showToast('Search failed: ' + e.message); }
+  _calSideRender();
+}
+function _calSearchHtml() {
+  if (_calSearchHits === 'loading') return '<p class="ui-help">Searching…</p>';
+  const back = '<button class="btn cal-search-back" onclick="_calSearchHits=null;_calSearchQ=\'\';_calSideRender()">‹ Calendars</button>';
+  if (!_calSearchHits.length) return back + '<p class="ui-help">No events match.</p>';
+  return back + '<ul class="cal-results">' + _calSearchHits.map(e => '<li><button class="cal-result" onclick="_calOpenHit(\'' + escJs(e.id) + '\',\'' + escJs(String(e.start_time || '')) + '\')"><b>'
+    + esc(e.title) + '</b><span class="ui-help">' + esc(e.start_time ? new Date(e.start_time).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
+    + (e.location ? ' · ' + esc(e.location) : '') + '</span></button></li>').join('') + '</ul>';
+}
+function _calOpenHit(id, start) {
+  if (!_fcInstance || !start) return;
+  _fcInstance.changeView('timeGridDay', start.slice(0, 10));
+  // The day's read lands shortly; open the card once the event is drawn.
+  let tries = 0;
+  const t = setInterval(() => {
+    const ev = _fcInstance.getEventById(id.startsWith('local-') ? 'evt-' + id.slice(6) : 'gcal-' + id);
+    if (ev || ++tries > 20) { clearInterval(t); if (ev) { if (ev.extendedProps._type === 'gcal') openGcalEventModal(ev); else openEventModal(ev.extendedProps.evId); } }
+  }, 250);
+}
+
+// Google Calendar's keyboard shortcuts, while the calendar is on screen and
+// focus is not in a field.
+const _CAL_KEYS = { d: 'timeGridDay', w: 'timeGridWeek', m: 'dayGridMonth', y: 'multiMonthYear', a: 'listWeek', x: 'timeGrid4Day' };
+document.addEventListener('keydown', e => {
+  if (activeView !== 'calendar' || !_fcInstance || e.metaKey || e.ctrlKey || e.altKey) return;
+  const t = e.target;
+  if (t && (t.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('.modal-overlay.active, #modal-backdrop.open'))) return;
+  const k = e.key;
+  if (_CAL_KEYS[k]) _fcInstance.changeView(_CAL_KEYS[k]);
+  else if (k === 't') _fcInstance.today();
+  else if (k === 'j' || k === 'n') _fcInstance.next();
+  else if (k === 'k' || k === 'p') _fcInstance.prev();
+  else if (k === 'c') _calEditorOpen({});
+  else if (k === '/') { const s = document.getElementById('cal-search'); if (!s) return; s.focus(); }
+  else if (k === '?') showAlert('Calendar shortcuts\n\nc  create an event\nt  today\nj or n  next\nk or p  previous\nd  day   w  week   m  month   y  year\na  schedule   x  4 days\n/  search');
+  else return;
+  e.preventDefault();
+});
 // "Updated in real time": every 60 s while the calendar is on screen, and the
 // moment the tab is visible again. The server caches each window 30 s.
 setInterval(() => { if (activeView === 'calendar' && !document.hidden) fetchGcalEvents(); }, 60000);
@@ -64077,6 +64203,7 @@ function _fcGetEvents() {
         backgroundColor: 'color-mix(in srgb, var(--green) 14%, transparent)',
         borderColor: 'var(--green)',
         textColor: 'color-mix(in srgb, var(--green) 87%, var(--on-solid))',
+        editable: false,
         extendedProps: { _type: 'issue', issueId: i.id, desc: i.desc || '' },
       });
     });
@@ -64097,7 +64224,7 @@ function _fcInit() {
   // The date being looked at comes back too while it is fresh (8h), so a
   // calendar opened the next day starts on today.
   const _viewMap = { month: 'dayGridMonth', week: 'timeGridWeek', day: 'timeGridDay' };
-  const _known = ['dayGridMonth', 'timeGridWeek', 'timeGridDay', 'timeGrid3Day', 'listWeek'];
+  const _known = ['dayGridMonth', 'timeGridWeek', 'timeGridDay', 'timeGrid3Day', 'timeGrid4Day', 'multiMonthYear', 'listWeek'];
   let savedView = localStorage.getItem('amux_cal_view') || '';
   if (_viewMap[savedView]) savedView = _viewMap[savedView];
   if (!_known.includes(savedView)) savedView = isMobile ? 'timeGridDay' : 'timeGridWeek';
@@ -64117,14 +64244,16 @@ function _fcInit() {
     } : {
       left: 'today prev,next',
       center: 'title',
-      right: 'calendars addEvent dayGridMonth,timeGridWeek,timeGridDay subscribe',
+      right: 'calendars addEvent timeGridDay,timeGridWeek,dayGridMonth,multiMonthYear,listWeek,timeGrid4Day subscribe',
     },
     // Phones: views and the calendar list on a thumb-reach footer.
     footerToolbar: isMobile ? { left: 'calendars', center: 'timeGridDay,timeGrid3Day,listWeek,dayGridMonth', right: 'addEvent' } : false,
     buttonText: isMobile ? { listWeek: 'Agenda', dayGridMonth: 'Month', timeGridDay: 'Day', today: 'Today' }
-      : { dayGridMonth: 'Month', timeGridWeek: 'Week', timeGridDay: 'Day', today: 'Today' },
+      : { dayGridMonth: 'Month', timeGridWeek: 'Week', timeGridDay: 'Day', multiMonthYear: 'Year', listWeek: 'Schedule', today: 'Today' },
     views: {
       timeGrid3Day: { type: 'timeGrid', duration: { days: 3 }, buttonText: isMobile ? '3d' : '3 day' },
+      timeGrid4Day: { type: 'timeGrid', duration: { days: 4 }, buttonText: '4 days' },
+      multiMonthYear: { multiMonthMaxColumns: 4 },
       // A single day has the width for Google's side-by-side overlaps.
       timeGridDay: { eventMaxStack: isMobile ? 4 : 10 },
     },
@@ -64133,7 +64262,7 @@ function _fcInit() {
       addEvent: {
         text: isMobile ? '+' : '+ Event',
         hint: 'New event',
-        click: () => openEventModal(null),
+        click: () => _calEditorOpen({}),
       },
       calendars: { text: isMobile ? '\u2630' : 'Calendars', hint: 'Calendars', click: _calPanelToggle },
       subscribe: {
@@ -64160,7 +64289,11 @@ function _fcInit() {
     height: isMobile ? (window.visualViewport ? window.visualViewport.height : window.innerHeight) - el.getBoundingClientRect().top : window.innerHeight - el.getBoundingClientRect().top,
     nowIndicator: true,
     navLinks: true,
-    editable: false,
+    // Drag to move and drag the edge to resize, written through to Google
+    // (or amux's own event) at once; Google refusing puts it back.
+    editable: true,
+    eventDrop: _calTimeChanged,
+    eventResize: _calTimeChanged,
     selectable: true,
     selectMirror: true,
     dayMaxEvents: true,
@@ -64178,12 +64311,14 @@ function _fcInit() {
       else if (props._type === 'gcal') openGcalEventModal(info.event);
     },
     // Clicking/selecting an empty slot creates an EVENT (the primary calendar citizen).
-    dateClick: function(info) { openEventModal(null, info.dateStr); },
-    select: function(info) { openEventModal(null, info.startStr, info.endStr, info.allDay); },
+    dateClick: function(info) { _calEditorOpen({ start: info.date, end: new Date(info.date.getTime() + (info.allDay ? 86400000 : 3600000)), allDay: info.allDay }); },
+    select: function(info) { _fcInstance && _fcInstance.unselect(); _calEditorOpen({ start: info.start, end: info.end, allDay: info.allDay }); },
     viewDidMount: function(info) {
       localStorage.setItem('amux_cal_view', info.view.type);
     },
     datesSet: function(info) {
+      _calMiniMonth = null;
+      setTimeout(_calSideRender, 0);
       try {
         localStorage.setItem('amux_cal_view', info.view.type);
         const d = info.view.calendar.getDate();
@@ -64229,9 +64364,67 @@ function _fcInit() {
   setTimeout(() => { if (_fcInstance) _fcInstance.updateSize(); }, 50);
   // Resize handler
   if (!window._fcResizeHandler) {
-    window._fcResizeHandler = () => { if (_fcInstance && activeView === 'calendar') { const c = document.getElementById('fc-container'); if (c) _fcInstance.setOption('height', window.innerHeight - c.getBoundingClientRect().top); } };
+    window._fcResizeHandler = () => { _calSideRender(); if (_fcInstance && activeView === 'calendar') { const c = document.getElementById('fc-container'); if (c) _fcInstance.setOption('height', window.innerHeight - c.getBoundingClientRect().top); } };
     window.addEventListener('resize', window._fcResizeHandler);
   }
+}
+
+// The local wall time FullCalendar shows, as amux's own events store it.
+function _calLocalIso(d, allDay) {
+  const p = n => String(n).padStart(2, '0');
+  const day = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  return allDay ? day : day + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':00';
+}
+// RFC 3339 with this browser's offset, which Google keeps as written.
+function _calRfc3339(d) {
+  const off = -d.getTimezoneOffset(), sign = off >= 0 ? '+' : '-', a = Math.abs(off);
+  return _calLocalIso(d, false) + sign + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0');
+}
+// For an occurrence of a repeating event, ask which ones the change is for.
+async function _calScope(ev, verb) {
+  if (!ev.extendedProps.recurringEventId) return 'this';
+  return showChoice(verb + ' repeating event', [
+    { value: 'this', label: 'This event' },
+    { value: 'all', label: 'All events' },
+  ]);
+}
+// A move or resize in the grid: write it, or put it back and say why.
+async function _calTimeChanged(info) {
+  const ev = info.event, p = ev.extendedProps;
+  const allDay = ev.allDay;
+  const start = ev.start;
+  const end = ev.end || new Date(start.getTime() + (allDay ? 86400000 : 3600000));
+  try {
+    if (p._type === 'event') {
+      const r = await fetch(API + '/api/cal-events/' + encodeURIComponent(p.evId), { method: 'PATCH',
+        headers: _authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ start: _calLocalIso(start, allDay), end: _calLocalIso(end, allDay), all_day: allDay }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+      await fetchCalEvents();
+    } else if (p._type === 'gcal') {
+      const scope = await _calScope(ev, 'Change');
+      if (!scope) { info.revert(); return; }
+      const body = allDay
+        ? { start_time: _calLocalIso(start, true), end_time: _calLocalIso(end, true), all_day: true }
+        : { start_time: _calRfc3339(start), end_time: _calRfc3339(end), all_day: false };
+      await _gcalWrite('PATCH', p, '?scope=' + scope, body);
+    } else { info.revert(); return; }
+    showToast('Saved');
+  } catch (e) {
+    info.revert();
+    showToast('Not moved: ' + e.message);
+  }
+}
+// One write to Google for an event already on screen, then a fresh read.
+async function _gcalWrite(method, p, suffix, body) {
+  const url = API + '/api/gcal/events/' + encodeURIComponent(p.accountId) + '/' + encodeURIComponent(p.calendarId)
+    + '/' + encodeURIComponent(p.eventId) + (suffix || '');
+  const r = await fetch(url, { method, headers: _authHeaders({ 'Content-Type': 'application/json' }),
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+  fetchGcalEvents();
+  return d;
 }
 
 function renderCalendar() {
@@ -64344,6 +64537,10 @@ function openGcalEventModal(fcEvent) {
   const going = { accepted: 'Yes', declined: 'No', tentative: 'Maybe', needsAction: 'Not answered' }[p.selfResponse] || '';
   const yes = (p.attendees || []).filter(a => a.responseStatus === 'accepted').length;
   closeGcalEventModal();
+  _gcalCardEv = fcEvent;
+  const rsvpHtml = p.selfResponse ? '<div class="gc-rsvp" role="group" aria-label="Going?"><span>Going?</span>'
+    + [['accepted', 'Yes'], ['tentative', 'Maybe'], ['declined', 'No']].map(([v, l]) =>
+      `<button class="btn${p.selfResponse === v ? ' primary' : ''}" aria-pressed="${p.selfResponse === v}" onclick="_gcalRsvp('${v}')">${l}</button>`).join('') + '</div>' : '';
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay active';
   overlay.id = 'gcal-event-modal';
@@ -64358,7 +64555,7 @@ function openGcalEventModal(fcEvent) {
         <div style="color:var(--dim)">${esc(when)}</div>
         ${p.location ? ('<div>' + _icon('map-pin') + ' <a href="https://maps.google.com/?q=') + encodeURIComponent(p.location) + '" target="_blank" rel="noopener">' + esc(p.location) + '</a></div>' : ''}
         ${p.calendarName ? ('<div style="color:var(--dim)">' + _icon('calendar') + ' ') + esc(p.calendarName) + (p.accountId && p.accountId !== p.calendarName ? ' · ' + esc(p.accountId) : '') + '</div>' : ''}
-        ${going ? '<div>Going? <b>' + esc(going) + '</b></div>' : ''}
+        ${rsvpHtml || (going ? '<div>Going? <b>' + esc(going) + '</b></div>' : '')}
         ${(p.attendees || []).length ? '<div style="color:var(--dim)">' + p.attendees.length + ' guest' + (p.attendees.length === 1 ? '' : 's') + ' · ' + yes + ' yes</div>' : ''}
         ${p.organizer ? '<div style="color:var(--dim)">Organized by ' + esc(p.organizer) + '</div>' : ''}
         ${p.desc ? '<div id="gcal-desc" style="white-space:pre-wrap">' + _sanitizeHtml(p.desc) + '</div>' : ''}
@@ -64366,7 +64563,9 @@ function openGcalEventModal(fcEvent) {
       </div>
       <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:var(--space-2);flex-wrap:wrap">
         ${p.meetingUrl ? '<a class="btn primary" href="' + esc(p.meetingUrl) + ('" target="_blank" rel="noopener">' + _icon('video') + ' Join call</a>') : ''}
-        ${p.htmlLink ? '<a class="btn" href="' + esc(p.htmlLink) + '" target="_blank" rel="noopener">Open in Google Calendar ↗</a>' : ''}
+        ${p.canEdit ? '<button class="btn" onclick="_calEditorOpen({ fc: _gcalCardEv })">Edit</button>' : ''}
+        <button class="btn" onclick="_calEditorOpen({ fc: _gcalCardEv, duplicate: true })">Duplicate</button>
+        ${p.canEdit ? '<button class="btn danger" onclick="_gcalDelete()">Delete</button>' : ''}
         <button class="btn" onclick="closeGcalEventModal()">Close</button>
       </div>
     </div>`;
@@ -64377,6 +64576,184 @@ function openGcalEventModal(fcEvent) {
   const descEl = document.getElementById('gcal-desc');
   if (descEl) descEl.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
 }
+let _gcalCardEv = null;
+async function _gcalRsvp(value) {
+  const ev = _gcalCardEv; if (!ev) return;
+  try {
+    await _gcalWrite('POST', ev.extendedProps, '/rsvp', { response: value });
+    ev.setExtendedProp('selfResponse', value);
+    openGcalEventModal(ev);
+    showToast({ accepted: 'Going', tentative: 'Maybe', declined: 'Not going' }[value]);
+  } catch (e) { showToast('Not answered: ' + e.message); }
+}
+async function _gcalDelete() {
+  const ev = _gcalCardEv; if (!ev) return;
+  const scope = ev.extendedProps.recurringEventId ? await _calScope(ev, 'Delete')
+    : (await showConfirm('Delete "' + ev.title + '"?', 'Delete', true) ? 'this' : null);
+  if (!scope) return;
+  try {
+    await _gcalWrite('DELETE', ev.extendedProps, '?scope=' + scope);
+    closeGcalEventModal();
+    ev.remove();
+    showToast('Deleted');
+  } catch (e) { showToast('Not deleted: ' + e.message); }
+}
+
+// ── The event editor: Google's full "event details" page, for a new event in
+// any calendar of any account (or amux's own), an edit, or a duplicate.
+const _CAL_REPEAT = [
+  ['', 'Does not repeat'], ['RRULE:FREQ=DAILY', 'Every day'], ['weekly', 'Every week on this day'],
+  ['monthly', 'Every month on this date'], ['RRULE:FREQ=YEARLY', 'Every year'],
+  ['RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'Every weekday (Mon to Fri)'], ['custom', 'Custom rule'],
+];
+const _CAL_COLORS = [['', 'Calendar color'], ['1', 'Lavender'], ['2', 'Sage'], ['3', 'Grape'], ['4', 'Flamingo'], ['5', 'Banana'],
+  ['6', 'Tangerine'], ['7', 'Peacock'], ['8', 'Graphite'], ['9', 'Blueberry'], ['10', 'Basil'], ['11', 'Tomato']];
+function _calWritableCalendars() {
+  return (_gcalCalendars || []).filter(c => c.access_role === 'owner' || c.access_role === 'writer');
+}
+function _calDefaultTarget() {
+  const saved = localStorage.getItem('amux_cal_default');
+  const cals = _calWritableCalendars();
+  if (saved && (saved === 'local' || cals.some(c => _gcalKey(c) === saved))) return saved;
+  const prim = cals.find(c => c.primary) || cals[0];
+  return prim ? _gcalKey(prim) : 'local';
+}
+function _calEditorOpen(opts) {
+  opts = opts || {};
+  closeGcalEventModal();
+  const fc = opts.fc || null, p = fc ? fc.extendedProps : {};
+  const editing = !!(fc && !opts.duplicate);
+  const allDay = fc ? fc.allDay : !!opts.allDay;
+  const start = fc ? fc.start : (opts.start ? new Date(opts.start) : (() => { const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1); return d; })());
+  const end = fc ? (fc.end || new Date(start.getTime() + 3600000)) : (opts.end ? new Date(opts.end) : new Date(start.getTime() + 3600000));
+  const target = fc && p.accountId ? p.accountId + '|' + p.calendarId : _calDefaultTarget();
+  const day = d => _calLocalIso(d, true), hm = d => _calLocalIso(d, false).slice(11, 16);
+  const endDay = allDay && fc && fc.end ? new Date(fc.end.getTime() - 86400000) : end;
+  const guests = (p.attendees || []).filter(a => !a.self).map(a => a.email).filter(Boolean).join(', ');
+  const rem = p.reminders && Array.isArray(p.reminders.overrides) && p.reminders.overrides[0] ? p.reminders.overrides[0].minutes : '';
+  const cals = _calWritableCalendars();
+  const calOpts = cals.map(c => `<option value="${esc(_gcalKey(c))}"${_gcalKey(c) === target ? ' selected' : ''}>${esc(c.name)}${c.name !== c.account_id ? ' · ' + esc(c.account_id) : ''}</option>`).join('')
+    + `<option value="local"${target === 'local' ? ' selected' : ''}>amux (this computer)</option>`;
+  const tz = p.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay active';
+  overlay.id = 'cal-editor';
+  overlay.innerHTML = `<div class="modal cal-ed" onclick="event.stopPropagation()" role="dialog" aria-label="${editing ? 'Edit event' : 'New event'}">
+    <div class="modal-header"><h3>${editing ? 'Edit event' : 'New event'}</h3><button class="modal-close" aria-label="Close" onclick="_calEditorClose()">×</button></div>
+    <div class="modal-body cal-ed-body">
+      <input class="input cal-ed-title" id="ce-title" placeholder="Add title" value="${esc(fc ? fc.title : '')}" aria-label="Title">
+      <div class="cal-ed-row"><span class="cal-ed-when"><input class="input" type="date" id="ce-sdate" value="${day(start)}" aria-label="Start date">
+        <input class="input" type="time" id="ce-stime" value="${hm(start)}" aria-label="Start time"${allDay ? ' hidden' : ''}></span>
+        <span class="cal-ed-when"><span class="cal-ed-to">to</span>
+        <input class="input" type="time" id="ce-etime" value="${hm(end)}" aria-label="End time"${allDay ? ' hidden' : ''}>
+        <input class="input" type="date" id="ce-edate" value="${day(endDay)}" aria-label="End date"></span></div>
+      <div class="cal-ed-row"><label class="cal-ed-check"><input type="checkbox" id="ce-allday"${allDay ? ' checked' : ''} onchange="document.getElementById('ce-stime').hidden=this.checked;document.getElementById('ce-etime').hidden=this.checked"> All day</label>
+        <input class="input" id="ce-tz" value="${esc(tz)}" aria-label="Time zone" list="ce-tz-list"><datalist id="ce-tz-list">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map(z => '<option value="' + esc(z) + '">').join('')}</datalist></div>
+      <select class="input" id="ce-repeat" aria-label="Repeat" onchange="document.getElementById('ce-rrule').hidden=this.value!=='custom'">${_CAL_REPEAT.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+      <input class="input" id="ce-rrule" placeholder="RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU" aria-label="Custom repeat rule" hidden>
+      <label class="cal-ed-field">Calendar <select class="input" id="ce-cal"${editing ? ' disabled' : ''}>${calOpts}</select></label>
+      <input class="input" id="ce-guests" placeholder="Add guests (emails, comma separated)" value="${esc(guests)}" aria-label="Guests">
+      <label class="cal-ed-check"><input type="checkbox" id="ce-notify"> Email the guests about it</label>
+      <label class="cal-ed-check"><input type="checkbox" id="ce-meet"${p.meetingUrl ? ' checked disabled' : ''}> Add Google Meet video conferencing</label>
+      <input class="input" id="ce-loc" placeholder="Add location" value="${esc(p.location || '')}" aria-label="Location">
+      <div class="cal-ed-row"><label class="cal-ed-field">Notify me <select class="input" id="ce-rem">
+          ${[['', 'Calendar default'], ['0', 'At the start'], ['5', '5 minutes before'], ['10', '10 minutes before'], ['30', '30 minutes before'], ['60', '1 hour before'], ['1440', '1 day before'], ['none', 'No notification']].map(([v, l]) => `<option value="${v}"${String(rem) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="cal-ed-field">Show me as <select class="input" id="ce-busy"><option value="busy">Busy</option><option value="free"${p.transparency === 'transparent' ? ' selected' : ''}>Free</option></select></label></div>
+      <div class="cal-ed-row"><label class="cal-ed-field">Color <select class="input" id="ce-color">${_CAL_COLORS.map(([v, l]) => `<option value="${v}"${(p.colorId || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="cal-ed-field">Visibility <select class="input" id="ce-vis">${[['default', 'Default visibility'], ['public', 'Public'], ['private', 'Private']].map(([v, l]) => `<option value="${v}"${(p.visibility || 'default') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <textarea class="input" id="ce-desc" rows="4" placeholder="Add description" aria-label="Description">${esc(p.desc ? String(p.desc).replace(/<[^>]+>/g, '') : '')}</textarea>
+    </div>
+    <div class="modal-footer"><button class="btn" onclick="_calEditorClose()">Cancel</button><button class="btn primary" id="ce-save" onclick="_calEditorSave()">Save</button></div>
+  </div>`;
+  overlay.onclick = _calEditorClose;
+  overlay._ctx = { fc, editing };
+  document.body.appendChild(overlay);
+  // What the form held when it opened, so an edit sends only what changed:
+  // Google's description is HTML and a guest list carries answers, and
+  // writing either back unchanged would flatten or reset it.
+  overlay._ctx.initial = _calEditorSnapshot();
+  setTimeout(() => document.getElementById('ce-title')?.focus(), 30);
+}
+const _CAL_ED_FIELDS = { title: ['ce-title'], time: ['ce-sdate', 'ce-stime', 'ce-edate', 'ce-etime', 'ce-allday', 'ce-tz'],
+  location: ['ce-loc'], description: ['ce-desc'], attendees: ['ce-guests'], busy: ['ce-busy'], color_id: ['ce-color'],
+  visibility: ['ce-vis'], reminders: ['ce-rem'], recurrence: ['ce-repeat', 'ce-rrule'] };
+function _calEditorSnapshot() {
+  const out = {};
+  for (const [k, ids] of Object.entries(_CAL_ED_FIELDS)) out[k] = ids.map(id => { const el = document.getElementById(id); return el ? (el.type === 'checkbox' ? String(el.checked) : el.value) : ''; }).join('|');
+  return out;
+}
+function _calEditorClose() { document.getElementById('cal-editor')?.remove(); }
+async function _calEditorSave() {
+  const ov = document.getElementById('cal-editor'); if (!ov) return;
+  const { fc, editing } = ov._ctx;
+  const v = id => (document.getElementById(id)?.value || '').trim();
+  const allDay = document.getElementById('ce-allday').checked;
+  const title = v('ce-title') || '(No title)';
+  let start, end;
+  if (allDay) {
+    start = v('ce-sdate');
+    const e = new Date(v('ce-edate') + 'T00:00:00'); e.setDate(e.getDate() + 1);
+    end = _calLocalIso(e, true);
+  } else {
+    start = _calRfc3339(new Date(v('ce-sdate') + 'T' + v('ce-stime') + ':00'));
+    end = _calRfc3339(new Date(v('ce-edate') + 'T' + v('ce-etime') + ':00'));
+  }
+  if (!v('ce-sdate')) { document.getElementById('ce-sdate').focus(); return; }
+  const sd = new Date(v('ce-sdate') + 'T00:00:00');
+  const rep = v('ce-repeat');
+  const rrule = rep === 'weekly' ? 'RRULE:FREQ=WEEKLY;BYDAY=' + ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][sd.getDay()]
+    : rep === 'monthly' ? 'RRULE:FREQ=MONTHLY;BYMONTHDAY=' + sd.getDate()
+    : rep === 'custom' ? v('ce-rrule') : rep;
+  const target = editing ? fc.extendedProps.accountId + '|' + fc.extendedProps.calendarId : v('ce-cal');
+  const remv = v('ce-rem');
+  const body = {
+    title, start_time: start, end_time: end, all_day: allDay, time_zone: v('ce-tz') || undefined,
+    location: v('ce-loc'), description: v('ce-desc'),
+    attendees: v('ce-guests') ? v('ce-guests').split(/[,\s]+/).filter(x => x.includes('@')) : [],
+    busy: v('ce-busy') !== 'free', color_id: v('ce-color') || null, visibility: v('ce-vis'),
+    reminders: remv === '' ? { use_default: true } : { use_default: false, overrides: remv === 'none' ? [] : [{ method: 'popup', minutes: Number(remv) }] },
+  };
+  if (rrule) body.recurrence = [rrule];
+  if (document.getElementById('ce-meet').checked && !document.getElementById('ce-meet').disabled) body.add_meet = true;
+  if (editing) {
+    const now = _calEditorSnapshot(), was = ov._ctx.initial || {};
+    for (const k of Object.keys(_CAL_ED_FIELDS)) {
+      if (now[k] !== was[k]) continue;
+      if (k === 'time') { delete body.start_time; delete body.end_time; delete body.all_day; delete body.time_zone; }
+      else delete body[k === 'title' ? 'title' : k];
+    }
+  }
+  const notify = document.getElementById('ce-notify').checked;
+  const btn = document.getElementById('ce-save'); btn.disabled = true;
+  try {
+    if (target === 'local') {
+      const r = await fetch(API + '/api/cal-events', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ title, start: allDay ? start : _calLocalIso(new Date(start), false), end: allDay ? end : _calLocalIso(new Date(end), false),
+          all_day: allDay, location: body.location || null, description: body.description || null }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+      await fetchCalEvents();
+    } else if (editing) {
+      const scope = await _calScope(fc, 'Change');
+      if (!scope) { btn.disabled = false; return; }
+      if (scope === 'this') delete body.recurrence;
+      await _gcalWrite('PATCH', fc.extendedProps, '?scope=' + scope + (notify ? '&notify=true' : ''), body);
+    } else {
+      const [account_id, ...rest] = target.split('|');
+      localStorage.setItem('amux_cal_default', target);
+      const r = await fetch(API + '/api/gcal/events', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(Object.assign({ account_id, calendar_id: rest.join('|'), send_invites: notify }, body)) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      fetchGcalEvents();
+    }
+    _calEditorClose();
+    showToast(editing ? 'Saved' : 'Event created');
+  } catch (e) {
+    btn.disabled = false;
+    showToast('Not saved: ' + e.message);
+  }
+}
+
 function closeGcalEventModal() {
   const m = document.getElementById('gcal-event-modal');
   if (m) m.remove();

@@ -133,6 +133,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Console, network &amp; JS errors | `_bwToggleInspect` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Live | `_bwToggleLive` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Type | `_bwType` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Save | `_calEditorSave` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | Approve | `_callsDecide` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Decline | `_callsDecide` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Refresh calls | `_callsLoad` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
@@ -442,6 +443,8 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Download | `_fselDownload` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Move to\u2026 | `_fselMove` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Send to workers | `_fvAnnSend` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
+| app.js | Delete | `_gcalDelete` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
+| app.js | ${l} | `_gcalRsvp` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | + Add Gmail account | `_gmailAddAccount` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + Connect Account | `_gmailConnectAccount` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Reconnect ↗ | `_gmailReconnect` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1369,6 +1372,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | ${_psel ? Unselect : Select} | `` | onclick |
 | app.js | ${_workerLifecyclePending.get(s.name) \|\| (s.runn | `` | onclick |
 | app.js | ${caret} | `` | onclick |
+| app.js | ${editing ?  | `` | onclick |
 | app.js | ${esc(s)} | `` | onclick |
 | app.js | ${isExp && (displayTaskName \|\| s.task_override)  | `` | onclick |
 | app.js | ${s.enabled ?  | `` | onclick |
@@ -1490,7 +1494,17 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Custom services | `_btSetCustomServices` | onclick |
 | app.js | + | `_btToggleOpen` | onclick |
 | index.html | Stop | `_bwAgentStop` | onclick |
+| app.js | Cancel | `_calEditorClose` | onclick |
+| app.js | Close | `_calEditorClose` | onclick |
+| app.js | + Create | `_calEditorOpen` | onclick |
+| app.js | Duplicate | `_calEditorOpen` | onclick |
+| app.js | Edit | `_calEditorOpen` | onclick |
+| app.js | … | `_calGoto` | onclick |
+| app.js | Next month | `_calMiniStep` | onclick |
+| app.js | Previous month | `_calMiniStep` | onclick |
+| app.js | button | `_calOpenHit` | onclick |
 | app.js | Close | `_calPanelClose` | onclick |
+| app.js | ‹ Calendars | `_calSideRender` | onclick |
 | app.js | Close | `_callsClose` | onclick |
 | app.js | … | `_callsFilterSet` | onclick |
 | app.js | Copy code | `_chatCopy` | onclick |
@@ -1595,6 +1609,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Clear selection | `_fselClear` | onclick |
 | app.js | Remove this comment | `_fvAnnRemove` | onclick |
 | app.js | … ) + items.length +  comment…  … | `_fvAnnToggleList` | onclick |
+| app.js | Only | `_gcalOnly` | onclick |
 | index.html | Files | `_gitDiffBack` | onclick |
 | app.js | ← Back | `_gmailCloseThread` | onclick |
 | app.js | Reply | `_gmailShowReply` | onclick |
@@ -1717,6 +1732,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Close | `_modalClose` | onclick |
 | app.js | OK | `_modalClose` | onclick |
 | app.js | OK | `_modalClose` | onclick |
+| app.js | b | `_modalClose` | addEventListener |
 | app.js | Close | `_moreClose` | onclick |
 | app.js | ${esc(label)} | `_msgContextOpen` | onclick |
 | app.js | Copy text | `_msgCopyBtn` | onclick |

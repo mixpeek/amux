@@ -12953,3 +12953,53 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .fac-chip { display:inline-flex; align-items:center; gap:var(--space-1); padding:var(--space-1) var(--space-2); border:1px solid var(--border); border-radius:var(--radius-pill); color:var(--text); }
 .fac-chip-x { border:0; background:transparent; color:var(--dim); cursor:pointer; font:inherit; min-width:28px; min-height:28px; }
 .fac-add-worker { max-width:220px; }
+
+/* Calendar: Google's RSVP row and the full event editor (app.js _calEditor*). */
+.gc-rsvp { display:flex; align-items:center; gap:var(--space-1-5); flex-wrap:wrap; }
+.gc-rsvp .btn { min-height:36px; }
+.cal-ed { max-width:560px; width:100%; }
+.cal-ed-body { display:flex; flex-direction:column; gap:var(--space-2); max-height:70vh; overflow:auto; }
+.cal-ed-title { font-size:var(--fs-xl, 20px); }
+.cal-ed-row { display:flex; gap:var(--space-2); flex-wrap:wrap; align-items:center; }
+.cal-ed-row .input { flex:1 1 120px; min-width:0; }
+.cal-ed-field { display:flex; flex-direction:column; gap:var(--space-1); flex:1 1 180px; color:var(--dim); font-size:var(--fs-sm); }
+.cal-ed-field .input { flex:none; }
+.cal-ed-when { display:flex; align-items:center; gap:var(--space-2); flex:1 1 250px; min-width:0; }
+.cal-ed-when input[type=date] { flex:1 1 130px; }
+.cal-ed-when input[type=time] { flex:1 1 110px; }
+.cal-ed-to { color:var(--dim); flex:none; }
+.cal-ed-check { display:flex; align-items:center; gap:var(--space-1-5); min-height:36px; }
+@media (max-width: 600px) {
+  .cal-ed { max-width:none; height:100%; border-radius:0; }
+  .cal-ed-body { max-height:none; }
+  .cal-ed .input, .cal-ed .btn { min-height:44px; }
+}
+
+/* Calendar: Google's left side on wide screens (app.js _calSide*). */
+#calendar-view.cal-has-side { flex-direction:row !important; }
+#calendar-view.cal-has-side #fc-container { flex:1; min-width:0; }
+.cal-side { width:256px; flex:0 0 256px; padding:var(--space-2) var(--space-3); display:flex; flex-direction:column; gap:var(--space-3); overflow:auto; border-right:1px solid var(--border); box-sizing:border-box; }
+.cal-side[hidden] { display:none; }
+.cal-side .cal-panel-head { display:none; }
+.cal-has-side .fc-calendars-button, .cal-has-side .fc-addEvent-button { display:none; }
+.cal-create { align-self:flex-start; min-height:44px; padding:0 var(--space-4); border-radius:var(--radius-pill); }
+.cal-mini-head { display:flex; align-items:center; gap:var(--space-1); }
+.cal-mini-head b { flex:1; font-size:var(--fs-md); }
+.cal-mini-nav { border:0; background:transparent; color:inherit; cursor:pointer; width:28px; height:28px; border-radius:50%; font-size:16px; }
+.cal-mini-nav:hover, .cal-mini-day:hover { background:color-mix(in srgb, var(--text) 8%, transparent); }
+.cal-mini-grid { display:grid; grid-template-columns:repeat(7, 1fr); gap:2px; text-align:center; font-size:var(--fs-sm); }
+.cal-mini-dow { color:var(--dim); padding:2px 0; }
+.cal-mini-day { border:0; background:transparent; color:inherit; cursor:pointer; aspect-ratio:1; border-radius:50%; font:inherit; }
+.cal-mini-day.out { color:var(--dim); }
+.cal-mini-day.sel { background:color-mix(in srgb, var(--accent) 22%, transparent); }
+.cal-mini-day.today { background:var(--accent); color:var(--on-accent, var(--on-solid)); }
+.cal-search { width:100%; box-sizing:border-box; }
+.cal-row-wrap { display:flex; align-items:center; }
+.cal-row-wrap .cal-row { flex:1; min-width:0; }
+.cal-only { visibility:hidden; border:0; background:transparent; color:var(--dim); cursor:pointer; font:inherit; font-size:var(--fs-sm); padding:var(--space-1); }
+.cal-row-wrap:hover .cal-only, .cal-only:focus { visibility:visible; }
+@media (hover: none) { .cal-only { visibility:visible; } }
+.cal-results { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--space-1); }
+.cal-result { width:100%; text-align:left; display:flex; flex-direction:column; gap:2px; border:0; background:transparent; color:inherit; font:inherit; padding:var(--space-1-5); border-radius:var(--radius-md); cursor:pointer; }
+.cal-result:hover { background:color-mix(in srgb, var(--text) 8%, transparent); }
+.cal-search-back { align-self:flex-start; }

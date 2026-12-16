@@ -43,6 +43,29 @@ pub struct CalendarEvent {
     /// This account's own RSVP: accepted | tentative | declined | needsAction.
     #[serde(default)]
     pub self_response: Option<String>,
+    /// The series this occurrence belongs to (an instance of a recurring
+    /// event), so an edit can apply to this one or to all of them.
+    #[serde(default)]
+    pub recurring_event_id: Option<String>,
+    /// The event's own color (Google colorId "1".."11"), over the calendar's.
+    #[serde(default)]
+    pub color_id: Option<String>,
+    /// "transparent" shows as free; absent or "opaque" is busy.
+    #[serde(default)]
+    pub transparency: Option<String>,
+    /// default | public | private | confidential
+    #[serde(default)]
+    pub visibility: Option<String>,
+    /// Google's reminders object ({useDefault, overrides:[{method, minutes}]}).
+    #[serde(default)]
+    pub reminders: Option<serde_json::Value>,
+    /// The event's time zone as Google holds it, for the editor.
+    #[serde(default)]
+    pub time_zone: Option<String>,
+    /// Whether this account may edit the event (it organizes it or the
+    /// calendar grants writer access); an invite from someone else is RSVP only.
+    #[serde(default)]
+    pub can_edit: bool,
 }
 
 fn untitled() -> String {
@@ -118,6 +141,18 @@ pub struct GoogleCalendarEvent {
     pub conference_data: Option<GoogleConferenceData>,
     pub attendees: Option<Vec<GoogleAttendee>>,
     pub organizer: Option<GoogleOrganizer>,
+    #[serde(rename = "recurringEventId", default)]
+    pub recurring_event_id: Option<String>,
+    #[serde(rename = "colorId", default)]
+    pub color_id: Option<String>,
+    #[serde(default)]
+    pub transparency: Option<String>,
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub reminders: Option<serde_json::Value>,
+    #[serde(rename = "guestsCanModify", default)]
+    pub guests_can_modify: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,6 +193,8 @@ pub struct GoogleAttendee {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GoogleOrganizer {
     pub email: Option<String>,
+    #[serde(rename = "self", default)]
+    pub is_self: bool,
     #[serde(rename = "displayName")]
     pub display_name: Option<String>,
 }
@@ -191,66 +228,6 @@ pub(crate) fn create_event_url(calendar_id: &str, send_invites: bool) -> anyhow:
     Ok(url)
 }
 
-/// Create a new Google Calendar event
-#[allow(clippy::too_many_arguments)]
-pub async fn create_calendar_event(
-    access_token: &str,
-    calendar_id: &str,
-    title: &str,
-    description: Option<&str>,
-    start_time: &str,
-    end_time: &str,
-    attendees: Option<Vec<&str>>,
-    send_invites: bool,
-) -> anyhow::Result<String> {
-    let mut event = serde_json::json!({
-        "summary": title,
-        "start": {
-            "dateTime": start_time,
-        },
-        "end": {
-            "dateTime": end_time,
-        },
-    });
-
-    if let Some(desc) = description {
-        event["description"] = serde_json::json!(desc);
-    }
-
-    if let Some(attendee_list) = attendees {
-        event["attendees"] = serde_json::json!(
-            attendee_list.iter().map(|email| {
-                serde_json::json!({
-                    "email": email,
-                    "responseStatus": "needsAction"
-                })
-            }).collect::<Vec<_>>()
-        );
-    }
-
-    let client = reqwest::Client::new();
-    let url = create_event_url(calendar_id, send_invites)?;
-
-    let response = client
-        .post(url)
-        .header("Authorization", format!("Bearer {}", access_token))
-        .json(&event)
-        .send()
-        .await?;
-
-    if !response.status().is_success() {
-        let error_text = response.text().await.unwrap_or_default();
-        return Err(anyhow::anyhow!("Failed to create event: {}", error_text));
-    }
-
-    let data: serde_json::Value = response.json().await?;
-    let event_id = data.get("id")
-        .and_then(|id| id.as_str())
-        .map(|s| s.to_string())
-        .ok_or_else(|| anyhow::anyhow!("No event ID in response"))?;
-
-    Ok(event_id)
-}
 
 /// Fetch events from every calendar the account can see, within
 /// [`SYNC_WINDOW_DAYS`] either side of now. `account_id` is the Google
@@ -361,6 +338,12 @@ pub async fn fetch_calendar_window(
                 Ok(ev) if ev.status == "cancelled" => {}
                 Ok(ev) => {
                     let mut e = convert_event(&ev, &cal.account_id, &cal.id);
+                    // A writer or owner of the calendar edits its events, unless
+                    // the event is an invite organized elsewhere (then RSVP only).
+                    let writer = matches!(cal.access_role.as_deref(), Some("owner" | "writer"));
+                    let invited = ev.organizer.as_ref().is_some_and(|o| !o.is_self)
+                        && ev.attendees.as_ref().is_some_and(|a| a.iter().any(|x| x.is_self));
+                    e.can_edit = e.can_edit || (writer && !invited);
                     e.calendar_name = Some(cal.name.clone());
                     e.color = cal.color.clone();
                     e.fg_color = cal.fg_color.clone();
@@ -513,7 +496,138 @@ pub fn convert_event(
         color: None,
         fg_color: None,
         self_response,
+        recurring_event_id: google_event.recurring_event_id.clone(),
+        color_id: google_event.color_id.clone(),
+        transparency: google_event.transparency.clone(),
+        visibility: google_event.visibility.clone(),
+        reminders: google_event.reminders.clone(),
+        time_zone: google_event.start.time_zone.clone(),
+        // Refined by the window read with the calendar's access role.
+        can_edit: google_event.organizer.as_ref().is_some_and(|o| o.is_self) || google_event.guests_can_modify,
     }
+}
+
+/// Two-way write path (owner, 2026-12-16: the amux calendar becomes the
+/// source of truth across every calendar). Each call is one Google request
+/// with the account's token; amux keeps no copy, so there is nothing to
+/// reconcile. `sendUpdates` is always explicit and decided by the caller's
+/// owner gate in `api::gcal`, because Google's update emails go to guests.
+async fn google_call(
+    token: &str,
+    method: reqwest::Method,
+    url: reqwest::Url,
+    body: Option<&serde_json::Value>,
+) -> anyhow::Result<serde_json::Value> {
+    let mut req = reqwest::Client::new().request(method.clone(), url).header("Authorization", format!("Bearer {token}"));
+    if let Some(b) = body {
+        req = req.json(b);
+    }
+    let resp = req.send().await?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(anyhow::anyhow!("Google {method} failed: {status} {}", text.chars().take(600).collect::<String>()));
+    }
+    if text.trim().is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    Ok(serde_json::from_str(&text)?)
+}
+
+fn with_send_updates(mut url: reqwest::Url, send_updates: bool, conference: bool) -> reqwest::Url {
+    url.query_pairs_mut().append_pair("sendUpdates", if send_updates { "all" } else { "none" });
+    if conference {
+        url.query_pairs_mut().append_pair("conferenceDataVersion", "1");
+    }
+    url
+}
+
+pub async fn get_event(token: &str, calendar_id: &str, event_id: &str) -> anyhow::Result<serde_json::Value> {
+    google_call(token, reqwest::Method::GET, calendar_events_url(calendar_id, Some(event_id))?, None).await
+}
+
+pub async fn insert_event(token: &str, calendar_id: &str, event: &serde_json::Value, send_updates: bool) -> anyhow::Result<serde_json::Value> {
+    let mut url = create_event_url(calendar_id, send_updates)?;
+    if event.get("conferenceData").is_some() {
+        url.query_pairs_mut().append_pair("conferenceDataVersion", "1");
+    }
+    google_call(token, reqwest::Method::POST, url, Some(event)).await
+}
+
+pub async fn patch_event(token: &str, calendar_id: &str, event_id: &str, patch: &serde_json::Value, send_updates: bool) -> anyhow::Result<serde_json::Value> {
+    let conference = patch.get("conferenceData").is_some();
+    let url = with_send_updates(calendar_events_url(calendar_id, Some(event_id))?, send_updates, conference);
+    google_call(token, reqwest::Method::PATCH, url, Some(patch)).await
+}
+
+pub async fn delete_event(token: &str, calendar_id: &str, event_id: &str, send_updates: bool) -> anyhow::Result<()> {
+    let url = with_send_updates(calendar_events_url(calendar_id, Some(event_id))?, send_updates, false);
+    google_call(token, reqwest::Method::DELETE, url, None).await.map(|_| ())
+}
+
+/// Move an event to another calendar of the same account.
+pub async fn move_event(token: &str, calendar_id: &str, event_id: &str, destination: &str, send_updates: bool) -> anyhow::Result<serde_json::Value> {
+    let mut url = calendar_events_url(calendar_id, Some(event_id))?;
+    url.path_segments_mut().map_err(|_| anyhow::anyhow!("bad url"))?.push("move");
+    url.query_pairs_mut().append_pair("destination", destination);
+    let url = with_send_updates(url, send_updates, false);
+    google_call(token, reqwest::Method::POST, url, None).await
+}
+
+/// The friendly event body amux's editor sends, translated to Google's
+/// shape. Only keys present are written, so a PATCH changes exactly what the
+/// person changed.
+///
+///   title, description, location, start_time, end_time, all_day, time_zone,
+///   recurrence ["RRULE:..."], attendees [email | {email, optional}],
+///   reminders {use_default, overrides:[{method, minutes}]}, color_id,
+///   busy (bool), visibility, add_meet (bool)
+pub fn google_event_body(req: &serde_json::Value) -> serde_json::Value {
+    use serde_json::{json, Value};
+    let mut ev = serde_json::Map::new();
+    let s = |k: &str| req.get(k).and_then(Value::as_str);
+    if let Some(v) = s("title") { ev.insert("summary".into(), json!(v)); }
+    if let Some(v) = req.get("description") { ev.insert("description".into(), v.clone()); }
+    if let Some(v) = req.get("location") { ev.insert("location".into(), v.clone()); }
+    let all_day = req.get("all_day").and_then(Value::as_bool).unwrap_or(false);
+    let tz = s("time_zone");
+    let when = |t: &str| {
+        if all_day || (t.len() == 10 && !t.contains('T')) {
+            json!({"date": &t[..10.min(t.len())], "dateTime": Value::Null})
+        } else {
+            let mut o = json!({"dateTime": t, "date": Value::Null});
+            if let Some(z) = tz { o["timeZone"] = json!(z); }
+            o
+        }
+    };
+    if let Some(t) = s("start_time") { ev.insert("start".into(), when(t)); }
+    if let Some(t) = s("end_time") { ev.insert("end".into(), when(t)); }
+    if let Some(v) = req.get("recurrence") { ev.insert("recurrence".into(), v.clone()); }
+    if let Some(list) = req.get("attendees").and_then(Value::as_array) {
+        let a: Vec<Value> = list.iter().filter_map(|x| match x {
+            Value::String(e) => Some(json!({"email": e})),
+            Value::Object(_) => Some(x.clone()),
+            _ => None,
+        }).collect();
+        ev.insert("attendees".into(), Value::Array(a));
+    }
+    if let Some(r) = req.get("reminders").filter(|r| r.is_object()) {
+        let use_default = r.get("use_default").or_else(|| r.get("useDefault")).and_then(Value::as_bool).unwrap_or(false);
+        let overrides = r.get("overrides").cloned().unwrap_or(json!([]));
+        ev.insert("reminders".into(), if use_default { json!({"useDefault": true}) } else { json!({"useDefault": false, "overrides": overrides}) });
+    }
+    if let Some(v) = req.get("color_id") { ev.insert("colorId".into(), v.clone()); }
+    if let Some(b) = req.get("busy").and_then(Value::as_bool) {
+        ev.insert("transparency".into(), json!(if b { "opaque" } else { "transparent" }));
+    }
+    if let Some(v) = s("visibility") { ev.insert("visibility".into(), json!(v)); }
+    if req.get("add_meet").and_then(Value::as_bool) == Some(true) {
+        let id = format!("amux-{}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default());
+        ev.insert("conferenceData".into(), json!({"createRequest": {"requestId": id, "conferenceSolutionKey": {"type": "hangoutsMeet"}}}));
+    } else if req.get("add_meet").and_then(Value::as_bool) == Some(false) {
+        ev.insert("conferenceData".into(), Value::Null);
+    }
+    Value::Object(ev)
 }
 
 #[cfg(test)]
@@ -589,6 +703,12 @@ mod tests {
             conference_data: None,
             attendees: None,
             organizer: None,
+            recurring_event_id: None,
+            color_id: None,
+            transparency: None,
+            visibility: None,
+            reminders: None,
+            guests_can_modify: false,
         };
 
         let event = convert_event(&google_event, "someone@example.com", "primary");
@@ -599,5 +719,50 @@ mod tests {
         assert_eq!(event.location, Some("Room 101".to_string()));
         assert!(!event.all_day);
         assert_eq!(event.status, "confirmed");
+    }
+
+    #[test]
+    fn the_editor_body_becomes_googles_shape_and_only_what_was_sent() {
+        let b = google_event_body(&serde_json::json!({
+            "title": "Standup", "start_time": "2026-12-17T09:00:00", "end_time": "2026-12-17T09:15:00",
+            "time_zone": "America/New_York", "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE"],
+            "attendees": ["a@x.com", {"email": "b@x.com", "optional": true}],
+            "reminders": {"use_default": false, "overrides": [{"method": "popup", "minutes": 10}]},
+            "busy": false, "add_meet": true, "color_id": "5"
+        }));
+        assert_eq!(b["summary"], "Standup");
+        assert_eq!(b["start"]["dateTime"], "2026-12-17T09:00:00");
+        assert_eq!(b["start"]["timeZone"], "America/New_York");
+        assert_eq!(b["attendees"][0]["email"], "a@x.com");
+        assert_eq!(b["attendees"][1]["optional"], true);
+        assert_eq!(b["reminders"]["overrides"][0]["minutes"], 10);
+        assert_eq!(b["transparency"], "transparent");
+        assert_eq!(b["colorId"], "5");
+        assert_eq!(b["conferenceData"]["createRequest"]["conferenceSolutionKey"]["type"], "hangoutsMeet");
+        assert!(b.get("location").is_none() && b.get("description").is_none(), "nothing unsent is written: {b}");
+        let d = google_event_body(&serde_json::json!({"start_time": "2026-12-24", "end_time": "2026-12-25", "all_day": true}));
+        assert_eq!(d["start"]["date"], "2026-12-24");
+        assert!(d["start"]["dateTime"].is_null(), "an all-day move clears the time: {d}");
+    }
+
+    #[test]
+    fn an_occurrence_carries_its_series_and_whether_this_account_may_edit_it() {
+        let raw = serde_json::json!({
+            "id": "e1_20261217T140000Z", "status": "confirmed", "recurringEventId": "e1",
+            "start": {"dateTime": "2026-12-17T09:00:00-05:00", "timeZone": "America/New_York"},
+            "end": {"dateTime": "2026-12-17T09:30:00-05:00"},
+            "organizer": {"email": "me@x.com", "self": true}, "colorId": "3", "transparency": "transparent"
+        });
+        let ev: GoogleCalendarEvent = serde_json::from_value(raw).unwrap();
+        let c = convert_event(&ev, "me@x.com", "primary");
+        assert_eq!(c.recurring_event_id.as_deref(), Some("e1"));
+        assert_eq!(c.time_zone.as_deref(), Some("America/New_York"));
+        assert!(c.can_edit, "the organizer edits");
+        let invite: GoogleCalendarEvent = serde_json::from_value(serde_json::json!({
+            "id": "i1", "status": "confirmed",
+            "start": {"dateTime": "2026-12-17T09:00:00-05:00"}, "end": {"dateTime": "2026-12-17T10:00:00-05:00"},
+            "organizer": {"email": "them@y.com"}, "attendees": [{"email": "me@x.com", "self": true, "responseStatus": "needsAction"}]
+        })).unwrap();
+        assert!(!convert_event(&invite, "me@x.com", "primary").can_edit, "someone else's invite is RSVP only");
     }
 }

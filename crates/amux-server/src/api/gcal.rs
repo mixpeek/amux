@@ -16,7 +16,7 @@
 //! Google per account. Revisit only if latency becomes a real complaint.
 
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     routing::get,
     Json, Router,
@@ -33,6 +33,9 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/accounts", get(list_accounts))
         .route("/events", get(list_events).post(create_event))
+        .route("/events/{account}/{calendar}/{event}", axum::routing::patch(update_event).delete(delete_event))
+        .route("/events/{account}/{calendar}/{event}/rsvp", axum::routing::post(rsvp))
+        .route("/events/{account}/{calendar}/{event}/move", axum::routing::post(move_to_calendar))
 }
 
 #[derive(Deserialize)]
@@ -107,6 +110,11 @@ pub struct CreateEventRequest {
     /// Email the attendees a Google invitation. Owner only; default false.
     #[serde(default)]
     send_invites: bool,
+    /// The rest of the editor's fields (all_day, location, time_zone,
+    /// recurrence, reminders, color_id, busy, visibility, add_meet), read by
+    /// `gcal_sync::google_event_body`.
+    #[serde(flatten)]
+    rest: serde_json::Map<String, Value>,
 }
 
 type ApiError = (StatusCode, Json<Value>);
@@ -361,20 +369,19 @@ pub async fn create_event(
         .await
         .map_err(|body| err(StatusCode::CONFLICT, body))?;
 
-    let calendar_id = req.calendar_id.unwrap_or_else(|| "primary".to_string());
-    let attendees: Option<Vec<&str>> = req.attendees.as_ref().map(|a| a.iter().map(String::as_str).collect());
-    let event_id = gcal_sync::create_calendar_event(
-        &token,
-        &calendar_id,
-        &req.title,
-        req.description.as_deref(),
-        &req.start_time,
-        &req.end_time,
-        attendees,
-        send_invites,
-    )
-    .await
-    .map_err(|e| err(StatusCode::BAD_GATEWAY, json!({"error": e.to_string()})))?;
+    let calendar_id = req.calendar_id.clone().unwrap_or_else(|| "primary".to_string());
+    let mut fields = req.rest.clone();
+    fields.insert("title".into(), json!(req.title));
+    fields.insert("start_time".into(), json!(req.start_time));
+    fields.insert("end_time".into(), json!(req.end_time));
+    if let Some(d) = &req.description { fields.insert("description".into(), json!(d)); }
+    if let Some(a) = &req.attendees { fields.insert("attendees".into(), json!(a)); }
+    let body = gcal_sync::google_event_body(&Value::Object(fields));
+    let created = gcal_sync::insert_event(&token, &calendar_id, &body, send_invites)
+        .await
+        .map_err(|e| err(StatusCode::BAD_GATEWAY, json!({"error": e.to_string()})))?;
+    let event_id = created["id"].as_str().unwrap_or_default().to_string();
+    forget_account(&req.account_id);
 
     tracing::info!(target: "amux::gcal", account = %req.account_id, calendar = %calendar_id,
         event_id = %event_id, send_invites, verdict = "gcal_event_created", "created a Google Calendar event");
@@ -384,7 +391,202 @@ pub async fn create_event(
         "invites_sent": send_invites,
         "account_id": req.account_id,
         "calendar_id": calendar_id,
+        "html_link": created["htmlLink"],
+        "meeting_url": created["hangoutLink"],
     })))
+}
+
+/// A write changed this account's calendars: drop its cached windows so the
+/// next read shows the change instead of a 30 s old copy.
+fn forget_account(account: &str) {
+    if let Ok(mut c) = window_cache().lock() {
+        c.retain(|k, _| k.0 != account);
+    }
+}
+
+/// The checks every write shares: the account has a Calendar grant, the
+/// caller may use it, and a token. Returns the token.
+async fn write_token(state: &AppState, headers: &HeaderMap, account: &str) -> Result<String, ApiError> {
+    let accounts = super::connectors::google_calendar_accounts(&crate::config::amux_home());
+    match accounts.iter().find(|(a, _)| a == account) {
+        None => return Err(err(StatusCode::NOT_FOUND, json!({
+            "error": format!("no Google grant stored for {account}"),
+            "connect": format!("POST /api/connectors/google/auth?account={account}"),
+        }))),
+        Some((_, false)) => return Err(err(StatusCode::CONFLICT, json!({
+            "error": format!("the Google grant for {account} does not include Calendar"),
+            "status": "needs_reauth",
+        }))),
+        Some(_) => {}
+    }
+    entitled(state, headers, account).map_err(|denial| err(StatusCode::FORBIDDEN, denial))?;
+    super::connectors::google_calendar_token(account).await.map_err(|body| err(StatusCode::CONFLICT, body))
+}
+
+fn bad_gateway(e: anyhow::Error, verdict: &str, account: &str) -> ApiError {
+    tracing::warn!(target: "amux::gcal", account = %account, verdict = %verdict, error = %e, measured = true, n_considered = 1,
+        "a Google Calendar write failed");
+    err(StatusCode::BAD_GATEWAY, json!({"error": e.to_string(), "code": verdict}))
+}
+
+#[derive(Deserialize, Default)]
+pub struct WriteQuery {
+    /// For an occurrence of a repeating event: `this` (default) changes only
+    /// this one; `all` changes the whole series.
+    scope: Option<String>,
+    /// Email the guests about the change (Google's "Send updates"). Owner only.
+    #[serde(default)]
+    notify: Option<bool>,
+}
+
+/// Parse an RFC 3339 time or a bare date (midnight UTC) for shifting a series.
+fn parse_when(v: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    let s = v.get("dateTime").and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| v.get("date").and_then(Value::as_str).map(|d| format!("{d}T00:00:00+00:00")))?;
+    chrono::DateTime::parse_from_rfc3339(&s).ok()
+}
+
+/// Move a time by `delta`, keeping its form (date stays a date).
+fn shifted(v: &Value, delta: chrono::Duration) -> Option<Value> {
+    let t = parse_when(v)? + delta;
+    if v.get("date").and_then(Value::as_str).is_some() && v.get("dateTime").and_then(Value::as_str).is_none() {
+        return Some(json!({"date": t.format("%Y-%m-%d").to_string()}));
+    }
+    let mut o = json!({"dateTime": t.to_rfc3339()});
+    if let Some(z) = v.get("timeZone") { o["timeZone"] = z.clone(); }
+    Some(o)
+}
+
+/// PATCH /api/gcal/events/{account}/{calendar}/{event}?scope=this|all — edit
+/// an event in place. The body is the editor's friendly shape (see
+/// `gcal_sync::google_event_body`); only the keys sent change. For `scope=all`
+/// on an occurrence, the series is edited, and a time change moves every
+/// occurrence by the same amount rather than re-anchoring the series on this
+/// one's date (which would drop the earlier occurrences).
+pub async fn update_event(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((account, calendar, event)): Path<(String, String, String)>,
+    Query(q): Query<WriteQuery>,
+    Json(req): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let n_att = req.get("attendees").and_then(Value::as_array).map_or(0, Vec::len).max(1);
+    let notify = invite_policy(&headers, q.notify.unwrap_or(false), n_att).map_err(|d| err(StatusCode::FORBIDDEN, d))?;
+    let token = write_token(&state, &headers, &account).await?;
+    let mut patch = gcal_sync::google_event_body(&req);
+    let mut target = event.clone();
+    if q.scope.as_deref() == Some("all") {
+        let inst = gcal_sync::get_event(&token, &calendar, &event).await.map_err(|e| bad_gateway(e, "gcal_event_read_failed", &account))?;
+        if let Some(series) = inst.get("recurringEventId").and_then(Value::as_str) {
+            target = series.to_string();
+            if patch.get("start").is_some() || patch.get("end").is_some() {
+                let master = gcal_sync::get_event(&token, &calendar, series).await.map_err(|e| bad_gateway(e, "gcal_event_read_failed", &account))?;
+                let delta = |k: &str| -> Option<chrono::Duration> {
+                    Some(parse_when(&patch[k])? - parse_when(&inst[k])?)
+                };
+                let ds = delta("start");
+                let de = delta("end").or(ds);
+                if let (Some(ds), Some(de)) = (ds, de) {
+                    if let Some(v) = shifted(&master["start"], ds) { patch["start"] = v; }
+                    if let Some(v) = shifted(&master["end"], de) { patch["end"] = v; }
+                }
+            }
+        }
+    }
+    let updated = gcal_sync::patch_event(&token, &calendar, &target, &patch, notify).await
+        .map_err(|e| bad_gateway(e, "gcal_event_update_failed", &account))?;
+    forget_account(&account);
+    tracing::info!(target: "amux::gcal", account = %account, calendar = %calendar, event = %target, notify,
+        scope = %q.scope.as_deref().unwrap_or("this"), verdict = "gcal_event_updated", measured = true, n_considered = 1,
+        "edited a Google Calendar event");
+    Ok(Json(json!({"ok": true, "event_id": updated["id"], "scope": q.scope.as_deref().unwrap_or("this"),
+        "updates_sent": notify, "html_link": updated["htmlLink"], "meeting_url": updated["hangoutLink"]})))
+}
+
+/// DELETE /api/gcal/events/{account}/{calendar}/{event}?scope=this|all
+pub async fn delete_event(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((account, calendar, event)): Path<(String, String, String)>,
+    Query(q): Query<WriteQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let notify = invite_policy(&headers, q.notify.unwrap_or(false), 1).map_err(|d| err(StatusCode::FORBIDDEN, d))?;
+    let token = write_token(&state, &headers, &account).await?;
+    let mut target = event.clone();
+    if q.scope.as_deref() == Some("all") {
+        let inst = gcal_sync::get_event(&token, &calendar, &event).await.map_err(|e| bad_gateway(e, "gcal_event_read_failed", &account))?;
+        if let Some(series) = inst.get("recurringEventId").and_then(Value::as_str) { target = series.to_string(); }
+    }
+    gcal_sync::delete_event(&token, &calendar, &target, notify).await.map_err(|e| bad_gateway(e, "gcal_event_delete_failed", &account))?;
+    forget_account(&account);
+    tracing::info!(target: "amux::gcal", account = %account, calendar = %calendar, event = %target, notify,
+        verdict = "gcal_event_deleted", measured = true, n_considered = 1, "deleted a Google Calendar event");
+    Ok(Json(json!({"ok": true, "deleted": target, "updates_sent": notify})))
+}
+
+#[derive(Deserialize)]
+pub struct RsvpRequest {
+    /// accepted | tentative | declined
+    response: String,
+    /// Tell the organizer (Google emails them the reply). Owner only.
+    #[serde(default)]
+    notify: Option<bool>,
+}
+
+/// POST .../{event}/rsvp {response} — this account's own answer to an invite.
+pub async fn rsvp(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((account, calendar, event)): Path<(String, String, String)>,
+    Json(req): Json<RsvpRequest>,
+) -> Result<Json<Value>, ApiError> {
+    if !matches!(req.response.as_str(), "accepted" | "tentative" | "declined") {
+        return Err(err(StatusCode::BAD_REQUEST, json!({"error": "response must be accepted, tentative or declined"})));
+    }
+    let notify = invite_policy(&headers, req.notify.unwrap_or(false), 1).map_err(|d| err(StatusCode::FORBIDDEN, d))?;
+    let token = write_token(&state, &headers, &account).await?;
+    let cur = gcal_sync::get_event(&token, &calendar, &event).await.map_err(|e| bad_gateway(e, "gcal_event_read_failed", &account))?;
+    let mut attendees = cur.get("attendees").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut found = false;
+    for a in attendees.iter_mut() {
+        if a.get("self").and_then(Value::as_bool) == Some(true)
+            || a.get("email").and_then(Value::as_str).is_some_and(|e| e.eq_ignore_ascii_case(&account))
+        {
+            a["responseStatus"] = json!(req.response);
+            found = true;
+        }
+    }
+    if !found {
+        return Err(err(StatusCode::CONFLICT, json!({"error": "this account is not a guest of the event, so it has no invitation to answer", "code": "gcal_rsvp_not_a_guest"})));
+    }
+    gcal_sync::patch_event(&token, &calendar, &event, &json!({"attendees": attendees}), notify).await
+        .map_err(|e| bad_gateway(e, "gcal_rsvp_failed", &account))?;
+    forget_account(&account);
+    tracing::info!(target: "amux::gcal", account = %account, event = %event, response = %req.response, notify,
+        verdict = "gcal_rsvp_set", measured = true, n_considered = 1, "answered a calendar invitation");
+    Ok(Json(json!({"ok": true, "response": req.response, "organizer_notified": notify})))
+}
+
+#[derive(Deserialize)]
+pub struct MoveRequest {
+    destination: String,
+}
+
+/// POST .../{event}/move {destination} — to another calendar of this account.
+pub async fn move_to_calendar(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((account, calendar, event)): Path<(String, String, String)>,
+    Json(req): Json<MoveRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let token = write_token(&state, &headers, &account).await?;
+    let moved = gcal_sync::move_event(&token, &calendar, &event, &req.destination, false).await
+        .map_err(|e| bad_gateway(e, "gcal_event_move_failed", &account))?;
+    forget_account(&account);
+    tracing::info!(target: "amux::gcal", account = %account, from = %calendar, to = %req.destination,
+        verdict = "gcal_event_moved", measured = true, n_considered = 1, "moved an event to another calendar");
+    Ok(Json(json!({"ok": true, "event_id": moved["id"], "calendar_id": req.destination})))
 }
 
 #[cfg(test)]
@@ -460,6 +662,7 @@ mod tests {
             end_time: "2026-10-10T10:30:00Z".into(),
             attendees: Some(vec!["someone@outside.example".into()]),
             send_invites,
+            rest: Default::default(),
         }
     }
 

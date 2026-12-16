@@ -858,6 +858,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_calEditorSave": {
+      "kind": "command._calEditorSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_calTimeChanged": {
+      "kind": "command._calTimeChanged",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_callsDecide": {
       "kind": "command._callsDecide",
       "feedback_required": true,
