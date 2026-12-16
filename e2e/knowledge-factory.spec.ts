@@ -64,9 +64,13 @@ test('a new person starts the five factories, sees each result and ask in one pl
       // Its folder and record exist, its lead worker is in its group.
       expect(fs.existsSync(path.join(root, f.id, 'factory.json'))).toBe(true);
       expect(fs.existsSync(path.join(root, f.id, 'outputs'))).toBe(true);
-      const sessions = list(await (await request.get('/api/sessions', { headers: auth })).json());
-      const lead = sessions.find((s: any) => s.name === f.lead);
-      expect(lead, 'the lead worker was created').toBeTruthy();
+      // The worker list can lag a worker made a moment ago on a busy server.
+      let lead: any;
+      await expect.poll(async () => {
+        const sessions = list(await (await request.get('/api/sessions', { headers: auth })).json());
+        lead = sessions.find((s: any) => s.name === f.lead);
+        return !!lead;
+      }, { timeout: 30_000, message: 'the lead worker was created' }).toBe(true);
       expect(JSON.stringify(lead.tags || lead.groups || [])).toContain(f.id);
     }
 
@@ -180,6 +184,10 @@ test('a new person finds Factories, gives one a file from its page, and moves a 
 
     // Settings: its team is its group; a worker added joins the group, and leaves it.
     await page.locator('.fac-settings summary').click();
+    await expect(page.locator('#fac-team')).toContainText(f.lead, { timeout: 20_000 });
+    // A background redraw with Settings open keeps it open and its lists filled.
+    await page.evaluate(id => (window as any)._facOpen(id), f.id);
+    await expect(page.locator('.fac-settings')).toHaveJSProperty('open', true);
     await expect(page.locator('#fac-team')).toContainText(f.lead, { timeout: 20_000 });
     await page.locator('#fac-team select').selectOption(helper);
     await expect.poll(async () => {

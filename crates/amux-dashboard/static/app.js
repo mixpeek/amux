@@ -93637,6 +93637,9 @@ async function _facOpen(id) {
       <div class="fac-field"><span>When it runs</span><div id="fac-scheds" class="fac-team"></div></div>
     </details></div>`;
   if (askDraft) { const ai = document.getElementById('fac-ask-input'); if (ai) ai.value = askDraft; }
+  // Drawn already open, Settings fires no toggle: fill its team and schedules
+  // here, or a background redraw left them empty (land review F1/F3).
+  if (settingsOpen) _facTeamRender(f.id);
 }
 
 // Files for the factory to read, uploaded into its sources folder with the
@@ -93648,11 +93651,16 @@ async function _facAddFiles(id, files) {
   const f = _fac.list.find(x => x.id === id);
   if (!f || !files.length) return;
   const dir = await _facAbs(f.dir + '/sources');
-  const names = [...files].map(x => x.name);
   // The shared upload queues and sends in the background (resumable), so the
-  // file is here when the folder lists it, not when the call returns.
-  const { failed } = await _uploadOrQueue(files, dir, 'file');
-  if (failed === names.length) return;
+  // file is here when the folder lists it, not when the call returns. Each
+  // file is queued on its own, so the wait is only for those that were: one
+  // that failed to queue cannot hold the rest for 42 s (land review F2/F4).
+  const names = [];
+  for (const file of files) {
+    const { failed } = await _uploadOrQueue([file], dir, 'file');
+    if (!failed) names.push(file.name);
+  }
+  if (!names.length) return;
   showToast('Adding ' + names.length + ' file' + (names.length === 1 ? '' : 's') + '…');
   let landed = false;
   for (let i = 0; i < 60 && !landed; i++) {
@@ -93660,7 +93668,11 @@ async function _facAddFiles(id, files) {
     const have = new Set((await _facList(f.dir + '/sources')).map(e => e.name));
     landed = names.every(n => have.has(n));
   }
-  if (!landed) { showToast('Still adding; it will show here when it is in'); return; }
+  if (!landed) {
+    showToast('Still adding; it will show here when it is in');
+    window._clientDebug && window._clientDebug('factory', { verdict: 'factory_files_slow', n: names.length, measured: true, n_considered: names.length });
+    return;
+  }
   showToast('Added ' + names.length + ' file' + (names.length === 1 ? '' : 's') + ' for ' + f.name);
   _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({
     text: 'New files are in sources/: ' + names.slice(0, 10).join(', ') + '. Read them and update outputs/.', record_history: true }) })
@@ -93684,7 +93696,11 @@ async function _facTeamRender(id, fresh) {
   if (!fresh) _facWorkers().then(w => _facTeamRender(id, w)).catch(e => console.warn('[factories] team not refreshed', e));
   const all = fresh || (typeof sessions !== 'undefined' ? sessions : []);
   const inGroup = s => (s.tags || []).includes(f.id);
-  const members = all.filter(inGroup), others = all.filter(s => !inGroup(s) && s.name);
+  // The factory's own record names its workers; the server's worker list can
+  // lag one made a moment ago, so a recorded worker is shown either way.
+  const members = all.filter(inGroup);
+  for (const w of (f.workers || [])) if (!members.some(m => m.name === w)) members.push({ name: w, tags: [f.id] });
+  const others = all.filter(s => !inGroup(s) && s.name && !(f.workers || []).includes(s.name));
   team.innerHTML = (members.length ? members.map(s => `<span class="fac-chip">${esc(s.name)}${s.name === f.lead ? '' : ` <button class="fac-chip-x" aria-label="Take ${esc(s.name)} off this factory" onclick="_facMember('${escJs(id)}','${escJs(s.name)}',false)">×</button>`}</span>`).join('') : '<span class="ui-help">Nobody yet.</span>')
     + (others.length ? `<select class="input fac-add-worker" aria-label="Add a worker to this factory" onchange="if(this.value)_facMember('${escJs(id)}', this.value, true)"><option value="">Add a worker…</option>${others.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}</select>` : '');
   try {
