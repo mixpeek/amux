@@ -5,7 +5,7 @@
 //! schedulers"). LinkedIn sends no notification email to any connected inbox,
 //! so `email.received` cannot carry any of it.
 //!
-//! Three read-only feeds, each its own page read on the `ethan` profile about
+//! Three read-only feeds, each its own page read on the AMUX_LINKEDIN_PROFILE browser profile about
 //! every 45 minutes (AMUX_LINKEDIN_EVENTS_SECS, default 2700; LinkedIn flags
 //! rapid automated activity). Each read starts a browser route, evaluates a
 //! text-only script, and stops the route. The job never clicks or types.
@@ -40,8 +40,9 @@
 //! The last read time is kept on disk per feed, so a server restart (the
 //! builder swaps the binary on every deploy) does not read LinkedIn again early.
 //!
-//! Off with AMUX_LINKEDIN_EVENTS_SECS=0, and in an isolated (e2e) server.
-//! Verdicts: linkedin_events_emitted, linkedin_events_seeded,
+//! Off until AMUX_LINKEDIN_PROFILE names the profile, with AMUX_LINKEDIN_EVENTS_SECS=0, and in an
+//! isolated (e2e) server.
+//! Verdicts: linkedin_events_off_no_profile, linkedin_events_emitted, linkedin_events_seeded,
 //! linkedin_events_read_failed, linkedin_events_signed_out, linkedin_events_empty_list,
 //! linkedin_events_state_unsaved.
 
@@ -53,7 +54,12 @@ use std::path::{Path, PathBuf};
 const JOB: &str = ids::LINKEDIN_EVENTS;
 /// The route's session name: what the browser audit events are attributed to.
 const ROUTE_SESSION: &str = "linkedin-events";
-const PROFILE: &str = "ethan";
+/// The browser profile signed in to LinkedIn: AMUX_LINKEDIN_PROFILE. Unset, the job is
+/// off: no install shares the author's profile name, and reading with a wrong one only
+/// logged a failed read every 45 minutes (reported by an amux user, 2026-12-16).
+fn profile() -> Option<String> {
+    std::env::var("AMUX_LINKEDIN_PROFILE").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
 const LIST_URL: &str = "https://www.linkedin.com/messaging/thread/new/";
 const INBOX_URL: &str = "https://www.linkedin.com/messaging/";
 const DEFAULT_SECS: i64 = 2700;
@@ -108,7 +114,7 @@ pub(crate) fn fresh<'a>(rows: &'a [Value], seen: &[String]) -> Vec<&'a Value> {
 /// The event body for one row.
 pub(crate) fn event_data(row: &Value) -> Value {
     json!({
-        "account": PROFILE,
+        "account": profile().unwrap_or_default(),
         "from_name": row["name"],
         "snippet": row["snippet"],
         "time_label": row["time"],
@@ -241,7 +247,7 @@ pub(crate) fn invitation_key(row: &Value) -> String {
 pub(crate) fn notification_data(row: &Value) -> Value {
     let text = row["text"].as_str().unwrap_or("");
     let mut d = json!({
-        "account": PROFILE,
+        "account": profile().unwrap_or_default(),
         "kind": notification_kind(text),
         "actor": row["actor"].as_str().unwrap_or(""),
         "text": text,
@@ -256,7 +262,7 @@ pub(crate) fn notification_data(row: &Value) -> Value {
 
 pub(crate) fn invitation_data(row: &Value) -> Value {
     json!({
-        "account": PROFILE,
+        "account": profile().unwrap_or_default(),
         "name": row["name"].as_str().unwrap_or(""),
         "headline": row["headline"].as_str().unwrap_or(""),
         "note": row["note"].as_str().unwrap_or(""),
@@ -402,7 +408,7 @@ struct PageRead {
 async fn read_page(state: &AppState, feed: Feed) -> Result<PageRead, String> {
     use crate::api::browser_routing::run_verb;
     let (code, started) =
-        run_verb(state, ROUTE_SESSION, "start", json!({"profile": PROFILE, "url": feed.url()})).await;
+        run_verb(state, ROUTE_SESSION, "start", json!({"profile": profile().unwrap_or_default(), "url": feed.url()})).await;
     let read = if code >= 300 || started["ok"].as_bool() == Some(false) {
         Err(format!("start answered {code}: {}", started["error"].as_str().unwrap_or("no error text")))
     } else {
@@ -514,6 +520,13 @@ pub fn spawn(state: AppState) -> super::PeriodicTask {
         async move {
             let every = crate::config::env_i64(&super::per_job_disable_var(JOB), DEFAULT_SECS);
             if every <= 0 || std::env::var("AMUX_ISOLATED").is_ok_and(|v| v == "1") {
+                return;
+            }
+            if profile().is_none() {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| tracing::info!(target: "amux::linkedin_events", measured = true, n_considered = 0,
+                    verdict = "linkedin_events_off_no_profile",
+                    "LinkedIn events are off: set AMUX_LINKEDIN_PROFILE to the browser profile signed in to LinkedIn"));
                 return;
             }
             let home = crate::config::amux_home();
