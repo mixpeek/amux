@@ -12947,3 +12947,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .fac-settings summary { cursor:pointer; font-weight:600; min-height:44px; display:flex; align-items:center; }
 .fac-field { display:flex; flex-direction:column; gap:var(--space-1); margin:var(--space-2) 0; }
 .fac-field .input { min-height:44px; }
+.fac-team { display:flex; flex-wrap:wrap; gap:var(--space-1-5); align-items:center; }
+.fac-chip { display:inline-flex; align-items:center; gap:var(--space-1); padding:var(--space-1) var(--space-2); border:1px solid var(--border); border-radius:var(--radius-pill); color:var(--text); }
+.fac-chip-x { border:0; background:transparent; color:var(--dim); cursor:pointer; font:inherit; min-width:28px; min-height:28px; }
+.fac-add-worker { max-width:220px; }

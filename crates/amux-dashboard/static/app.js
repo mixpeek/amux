@@ -14648,8 +14648,13 @@ function _homeSimple(on) { document.body.classList.toggle('intent-simple', !!on)
 // show every tab. Kept on the server (pref tabs_shown) so it follows the
 // person across devices; "Show every tab" leaves simple mode for good
 // (pref home=fleet), where Settings > Tabs hides any of them.
-let _tabsShown = new Set((() => { try { return JSON.parse(localStorage.getItem('amux_tabs_shown') || '[]'); } catch (e) { return []; } })());
+// A brand-new person (nothing saved here or on the server) starts with
+// Factories beside Chat: it is the front door for someone who wants a job done
+// on a rhythm (docs/design/knowledge-factory-ux.md; the 2026-12-16 walkthrough
+// found a new person could not find it). A saved list is never changed.
+let _tabsShown = new Set((() => { try { const v = localStorage.getItem('amux_tabs_shown'); return v === null ? ['factories'] : JSON.parse(v || '[]'); } catch (e) { return []; } })());
 const _TAB_ABOUT = {
+  factories: 'A factory does one job for you on a rhythm and brings you only what needs you',
   sessions: 'Your workers: each one is an AI agent with its own folder and memory',
   messages: 'Talk with workers and people, in channels and direct messages',
   files: 'Browse, open and edit the files on this machine',
@@ -14677,7 +14682,7 @@ const _TAB_ABOUT = {
   logs: 'What happened, and errors to look at',
 };
 const _TAB_GROUPS = [
-  ['Start here', ['sessions', 'messages', 'files', 'calendar']],
+  ['Start here', ['factories', 'sessions', 'messages', 'files', 'calendar']],
   ['Plan and track', ['board', 'tasks', 'scheduler', 'scratchpad']],
   ['Make things', ['craft', 'draw', 'record', 'dictation', 'photos', 'pages']],
   ['Reach people', ['email', 'calls', 'crm', 'outbound', 'social']],
@@ -14901,7 +14906,9 @@ function _homeRenderList() {
       + '<div class="home-empty-sub">Ask for a reminder, a plan, or something from your inbox or calendar. '
       + 'You will see the result here, and nothing goes to anyone without your OK.</div>'
       + '<div class="home-examples">' + ['Remind me to call the dentist on Friday', 'Plan dinners this week', 'Find anything I need to sign in my inbox']
-        .map(t => '<button type="button" class="btn home-example" onclick="_homeFill(this.textContent)">' + esc(t) + '</button>').join('') + '</div></div>';
+        .map(t => '<button type="button" class="btn home-example" onclick="_homeFill(this.textContent)">' + esc(t) + '</button>').join('') + '</div>'
+      + '<p class="home-empty-sub">Have work that repeats, like a weekly report or a month-end close? '
+      + '<a href="#" onclick="event.preventDefault();_tabsShowAdd(\'factories\');switchView(\'factories\')">Start a factory</a> and it is done for you on a rhythm.</p></div>';
     return;
   }
   // The newest three, so the screen reads at a glance; "See all" for the rest.
@@ -93440,6 +93447,10 @@ async function _facList(dir) {
   try { return (await _facJson('/api/fs/list?path=' + encodeURIComponent(dir))).entries || []; }
   catch (e) { return []; }
 }
+// The folder as the server resolves it (~ expanded), for uploads.
+async function _facAbs(dir) {
+  try { return (await _facJson('/api/fs/list?path=' + encodeURIComponent(dir))).path || dir; } catch (e) { return dir; }
+}
 
 // Every factory: the folders under ~/factories that hold a factory.json.
 async function _facLoad() {
@@ -93453,7 +93464,8 @@ async function _facLoad() {
       if (!meta.name) continue;
       const outputs = (await _facList(base + '/outputs')).filter(e => !e.name.startsWith('.'))
         .sort((a, b) => (b.modified || 0) - (a.modified || 0));
-      out.push(Object.assign({ id: d.name, dir: base, outputs }, meta));
+      const inputs = (await _facList(base + '/sources')).filter(e => !e.name.startsWith('.') && !e.dir);
+      out.push(Object.assign({ id: d.name, dir: base, outputs, inputs }, meta));
     } catch (e) { console.warn('[factories] skipped ' + base + ': no readable factory.json', e); }
   }
   _fac.list = out;
@@ -93535,9 +93547,13 @@ async function _facStart(templateId) {
   if (!t) return;
   const name = await showPrompt('Name this factory', t.name, t.name);
   if (name == null || !String(name).trim()) return;
+  // A name is free when no factory and no worker already uses it: a worker
+  // left from an earlier factory of the same name made the create fail half
+  // way, with its folder made and no worker (2026-12-16 walkthrough).
+  const workers = new Set((await _facWorkers()).map(s => s.name));
   const taken = new Set(_fac.list.map(f => f.id));
   let id = _facSlug(name), n = 2;
-  while (taken.has(id)) id = _facSlug(name) + '-' + n++;
+  while (taken.has(id) || workers.has(id + '-lead')) id = _facSlug(name) + '-' + n++;
   const dir = FACTORY_ROOT + '/' + id;
   const lead = id + '-lead';
   const rhythm = FACTORY_RHYTHMS.find(r => r.id === t.rhythm) || FACTORY_RHYTHMS[4];
@@ -93560,11 +93576,16 @@ async function _facStart(templateId) {
     await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
     window._clientDebug && window._clientDebug('factory', { verdict: 'factory_created', template: t.id, measured: true, n_considered: 1 });
   } catch (e) {
+    // Nothing half made is left looking like a factory: without its record
+    // the folder is not listed, and the worker made so far is removed.
     showToast('Not set up: ' + e.message);
+    _facJson('/api/sessions/' + encodeURIComponent(lead), { method: 'DELETE' }).catch(() => {});
+    window._clientDebug && window._clientDebug('factory', { verdict: 'factory_create_failed', template: t.id, error: String(e.message).slice(0, 160), measured: true, n_considered: 1 });
     return;
   }
   await _facLoad();
   _facOpen(id);
+  showToast(String(name).trim() + ' is set up');
 }
 
 // One factory: what needs you, what it produced, ask it, and its settings.
@@ -93585,20 +93606,122 @@ async function _facOpen(id) {
     <section class="fac-sec"><h2>Latest results</h2>${outs.length ? '<ul class="fac-list">' + outs.map(o =>
       `<li><button class="fac-row" onclick="openFilePreview('${escJs(f.dir + '/outputs/' + o.name)}')">${esc(o.name)}<span class="ui-help"> · ${esc(_facAgo(o.modified))}</span></button></li>`).join('') + '</ul>'
       : '<p class="ui-help">No results yet. They appear here after its first run.</p>'}</section>
+    <section class="fac-sec"><h2>What it reads</h2>
+      ${(f.inputs || []).length ? '<ul class="fac-list">' + f.inputs.slice(0, 6).map(o =>
+        `<li><button class="fac-row" onclick="openFilePreview('${escJs(f.dir + '/sources/' + o.name)}')">${esc(o.name)}<span class="ui-help"> · ${esc(_facAgo(o.modified))}</span></button></li>`).join('') + '</ul>'
+        : '<p class="ui-help">' + esc(f.sources || 'Nothing yet.') + '</p>'}
+      <input type="file" id="fac-add-input" multiple hidden onchange="_facAddFiles('${escJs(f.id)}', this.files); this.value=''">
+      <button class="btn" onclick="document.getElementById('fac-add-input').click()">Add files</button></section>
     <section class="fac-sec"><h2>Ask</h2><div class="fac-ask-row">
       <input class="input" id="fac-ask-input" placeholder="Ask this factory for something…" aria-label="Ask this factory">
       <button class="btn primary" onclick="_facAsk('${escJs(f.id)}')">Send</button></div></section>
-    <details class="fac-sec fac-settings"><summary>Settings</summary>
+    <details class="fac-sec fac-settings" ontoggle="if(this.open)_facTeamRender('${escJs(f.id)}')"><summary>Settings</summary>
       <label class="fac-field">Runs <select class="input" id="fac-rhythm" onchange="_facSet('${escJs(f.id)}', 'rhythm', this.value)">
         ${FACTORY_RHYTHMS.map(r => `<option value="${esc(r.id)}"${r.id === f.rhythm ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select></label>
       <label class="fac-field">Messages to anyone outside <select class="input" id="fac-approvals" onchange="_facSet('${escJs(f.id)}', 'approvals', this.value)">
         <option value="hold"${f.approvals !== 'never' ? ' selected' : ''}>Wait for my OK</option>
         <option value="never"${f.approvals === 'never' ? ' selected' : ''}>Never send any</option></select></label>
       <label class="fac-field">It reads <input class="input" id="fac-sources" value="${esc(f.sources || '')}" onchange="_facSet('${escJs(f.id)}', 'sources', this.value)"></label>
-      <p class="ui-help">Put files for it in <a href="#path=${encodeURIComponent(f.dir + '/sources')}">its sources folder</a>.</p>
+      <div class="fac-field"><span>Who works on it</span><div id="fac-team" class="fac-team"></div></div>
+      <div class="fac-field"><span>When it runs</span><div id="fac-scheds" class="fac-team"></div></div>
     </details></div>`;
 }
 
+// Files for the factory to read, uploaded into its sources folder with the
+// same resumable upload the Files view uses, and the factory is told.
+async function _facAddFiles(id, files) {
+  // A FileList is live: the input's reset after this call empties it, so
+  // take the files before the first await.
+  files = Array.from(files || []);
+  const f = _fac.list.find(x => x.id === id);
+  if (!f || !files.length) return;
+  const dir = await _facAbs(f.dir + '/sources');
+  const names = [...files].map(x => x.name);
+  // The shared upload queues and sends in the background (resumable), so the
+  // file is here when the folder lists it, not when the call returns.
+  const { failed } = await _uploadOrQueue(files, dir, 'file');
+  if (failed === names.length) return;
+  showToast('Adding ' + names.length + ' file' + (names.length === 1 ? '' : 's') + '…');
+  let landed = false;
+  for (let i = 0; i < 60 && !landed; i++) {
+    await new Promise(r => setTimeout(r, 700));
+    const have = new Set((await _facList(f.dir + '/sources')).map(e => e.name));
+    landed = names.every(n => have.has(n));
+  }
+  if (!landed) { showToast('Still adding; it will show here when it is in'); return; }
+  showToast('Added ' + names.length + ' file' + (names.length === 1 ? '' : 's') + ' for ' + f.name);
+  _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({
+    text: 'New files are in sources/: ' + names.slice(0, 10).join(', ') + '. Read them and update outputs/.', record_history: true }) })
+    .catch(e => console.warn('[factories] could not tell the worker about new files', e));
+  await _facLoad();
+  if (_fac.open === id) _facOpen(id);
+}
+// THE FACTORY OWNS ITS PART OF AMUX (owner, 2026-12-16: "gradually
+// reorganizing the amux environment around the usage of the factory ...
+// moving workers between groups, adding groups to workers, cleaning up
+// schedulers"). Its workers are the members of its group, so adding one is
+// giving that worker the factory's group, and its schedules are those of its
+// workers. Both read the same APIs the Workers, Groups and Scheduler tabs use.
+async function _facTeamRender(id) {
+  const f = _fac.list.find(x => x.id === id);
+  const team = document.getElementById('fac-team'), sc = document.getElementById('fac-scheds');
+  if (!f || !team) return;
+  // The page's worker list can lag a worker made a moment ago; read it fresh,
+  // and never wait on the page's own refresh (a busy page held it forever).
+  const all = await _facWorkers();
+  const inGroup = s => (s.tags || []).includes(f.id);
+  const members = all.filter(inGroup), others = all.filter(s => !inGroup(s) && s.name);
+  team.innerHTML = (members.length ? members.map(s => `<span class="fac-chip">${esc(s.name)}${s.name === f.lead ? '' : ` <button class="fac-chip-x" aria-label="Take ${esc(s.name)} off this factory" onclick="_facMember('${escJs(id)}','${escJs(s.name)}',false)">×</button>`}</span>`).join('') : '<span class="ui-help">Nobody yet.</span>')
+    + (others.length ? `<select class="input fac-add-worker" aria-label="Add a worker to this factory" onchange="if(this.value)_facMember('${escJs(id)}', this.value, true)"><option value="">Add a worker…</option>${others.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}</select>` : '');
+  try {
+    const d = await _facJson('/api/schedules');
+    const list = (Array.isArray(d) ? d : (d.schedules || [])).filter(x => members.some(m => m.name === x.session));
+    sc.innerHTML = list.length ? list.map(x => `<span class="fac-chip">${esc(x.title || x.schedule_expr || x.id)}${x.enabled === 0 || x.enabled === false ? ' (off)' : ''} <button class="fac-chip-x" aria-label="Remove ${esc(x.title || x.id)}" onclick="_facSchedRemove('${escJs(id)}','${escJs(x.id)}')">×</button></span>`).join('')
+      : '<span class="ui-help">Only when you ask.</span>';
+  } catch (e) { sc.innerHTML = '<span class="ui-help">Could not read its schedules.</span>'; }
+}
+async function _facWorkers() {
+  try {
+    const r = await fetch(API + '/api/sessions', { headers: _authHeaders(), signal: AbortSignal.timeout(8000) });
+    const d = await r.json();
+    return Array.isArray(d) ? d : (d.sessions || []);
+  } catch (e) {
+    console.warn('[factories] worker list unreadable; using the page copy', e);
+    return typeof sessions !== 'undefined' ? sessions : [];
+  }
+}
+async function _facMember(id, name, add) {
+  const f = _fac.list.find(x => x.id === id);
+  const s = (await _facWorkers()).find(x => x.name === name);
+  if (!f || !s) return;
+  const tags = new Set(s.tags || []);
+  add ? tags.add(f.id) : tags.delete(f.id);
+  try {
+    await _facJson('/api/sessions/' + encodeURIComponent(name) + '/config', { method: 'PATCH', body: JSON.stringify({ tags: [...tags] }) });
+    if (add) { await _facJson('/api/sessions/' + encodeURIComponent(name) + '/config', { method: 'PATCH',
+      body: JSON.stringify({ board_enabled: true, reason: 'joined factory ' + id + ': its asks show on the factory page' }) }).catch(() => {}); }
+    const workers = new Set(f.workers || []); add ? workers.add(name) : workers.delete(name);
+    f.workers = [...workers];
+    await _facSaveMeta(f);
+    showToast(add ? name + ' now works on ' + f.name : name + ' no longer works on ' + f.name);
+    _facTeamRender(id);
+  } catch (e) { showToast('Not changed: ' + e.message); }
+}
+async function _facSchedRemove(id, schedId) {
+  if (!await showConfirm('Stop this from running?', 'Remove', true)) return;
+  try {
+    await _facJson('/api/schedules/' + encodeURIComponent(schedId), { method: 'DELETE' });
+    const f = _fac.list.find(x => x.id === id);
+    if (f && f.schedule === schedId) { f.schedule = null; f.rhythm = 'on request'; await _facSaveMeta(f); }
+    showToast('Removed');
+    _facOpen(id);
+  } catch (e) { showToast('Not removed: ' + e.message); }
+}
+async function _facSaveMeta(f) {
+  const meta = Object.assign({}, f);
+  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs;
+  await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: f.dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
+}
 async function _facAsk(id) {
   const f = _fac.list.find(x => x.id === id);
   const input = document.getElementById('fac-ask-input');
@@ -93616,7 +93739,7 @@ async function _facSet(id, key, value) {
   const f = _fac.list.find(x => x.id === id);
   if (!f) return;
   const meta = Object.assign({}, f);
-  delete meta.id; delete meta.dir; delete meta.outputs;
+  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs;
   meta[key] = value;
   try {
     if (key === 'rhythm') {

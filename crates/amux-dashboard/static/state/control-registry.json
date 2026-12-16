@@ -2628,6 +2628,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_facAddFiles": {
+      "kind": "command._facAddFiles",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_facEnter": {
       "kind": "command._facEnter",
       "feedback_required": true,
@@ -2642,6 +2648,12 @@
     },
     "_facOpen": {
       "kind": "command._facOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facSchedRemove": {
+      "kind": "command._facSchedRemove",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

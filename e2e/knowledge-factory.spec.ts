@@ -142,3 +142,66 @@ test('a new person starts the five factories, sees each result and ask in one pl
     await cleanup('remove the temp factories folder', async () => { fs.rmSync(root, { recursive: true, force: true }); });
   }
 });
+
+// The 2026-12-16 walkthrough as a new person: Factories was not on the first
+// screen, giving it a file meant the developer file browser, and a factory
+// could not take a worker it did not create. Owner: the factory should
+// reorganize amux around itself (workers into its group, its schedules).
+test('a new person finds Factories, gives one a file from its page, and moves a worker into it', async ({ page, request }, info) => {
+  test.setTimeout(180_000);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amux-factories-'));
+  const tag = info.project.name + Math.random().toString(36).slice(2, 6);
+  const leads: string[] = [];
+  let auth: Record<string, string> = {};
+  const helper = 'helper-' + tag;
+  try {
+    await page.addInitScript(r => { localStorage.setItem('amux_factory_root', r); localStorage.setItem('amux_walkthrough_done', '1'); localStorage.removeItem('amux_tabs_shown'); }, root);
+    await page.goto('/');
+    await page.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN && typeof (window as any)._facEnter === 'function', null, { timeout: 30_000 });
+    auth = { Authorization: 'Bearer ' + await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string) };
+    expect(await page.evaluate(() => (window as any).eval('[..._tabsShown]')), 'a new person starts with Factories').toContain('factories');
+    const mk = await request.post('/api/sessions', { headers: auth, data: { name: helper, dir: root } });
+    expect(mk.ok(), await mk.text()).toBeTruthy();
+    leads.push(helper);
+
+    await page.evaluate(() => (window as any).switchView('factories'));
+    await page.locator('.fac-template', { hasText: 'Prospecting engine' }).getByRole('button', { name: 'Start' }).click();
+    await page.locator('#modal-prompt-input').fill('Leads ' + tag);
+    await page.locator('#modal-btns').getByRole('button', { name: 'OK' }).click();
+    await expect(page.locator('.fac-page h1')).toHaveText('Leads ' + tag, { timeout: 30_000 });
+    const f = await page.evaluate(n => (window as any).eval('_fac.list').find((x: any) => x.name === n), 'Leads ' + tag);
+    leads.push(f.lead);
+    await expect(page.locator('#toast')).toContainText('is set up');
+
+    // A file from the factory's own page lands in its sources and is listed.
+    await page.locator('#fac-add-input').setInputFiles({ name: 'best-customers.csv', mimeType: 'text/csv', buffer: Buffer.from('company\nAcme\n') });
+    await expect(page.locator('.fac-sec', { hasText: 'What it reads' })).toContainText('best-customers.csv', { timeout: 20_000 });
+    expect(fs.existsSync(path.join(root, f.id, 'sources', 'best-customers.csv'))).toBe(true);
+
+    // Settings: its team is its group; a worker added joins the group, and leaves it.
+    await page.locator('.fac-settings summary').click();
+    await expect(page.locator('#fac-team')).toContainText(f.lead);
+    await page.locator('#fac-team select').selectOption(helper);
+    await expect.poll(async () => {
+      const s = (await (await request.get('/api/sessions', { headers: auth })).json());
+      const L = Array.isArray(s) ? s : (s.sessions || []);
+      return (L.find((x: any) => x.name === helper) || {}).tags || [];
+    }, { timeout: 15_000 }).toContain(f.id);
+    await expect(page.locator('#fac-team')).toContainText(helper);
+    await page.getByRole('button', { name: 'Take ' + helper + ' off this factory' }).click();
+    await expect.poll(async () => {
+      const s = (await (await request.get('/api/sessions', { headers: auth })).json());
+      const L = Array.isArray(s) ? s : (s.sessions || []);
+      return (L.find((x: any) => x.name === helper) || {}).tags || [];
+    }, { timeout: 15_000 }).not.toContain(f.id);
+    await expect(page.locator('#fac-scheds')).toContainText(/Leads|weekday/i);
+    await page.screenshot({ path: info.outputPath('factory-settings.png') });
+  } finally {
+    await cleanup('delete the schedules and workers', async () => {
+      const d = await (await request.get('/api/schedules', { headers: auth })).json();
+      for (const x of (Array.isArray(d) ? d : (d.schedules || [])).filter((x: any) => leads.includes(x.session))) await request.delete('/api/schedules/' + x.id, { headers: auth });
+      for (const w of leads) await request.delete('/api/sessions/' + encodeURIComponent(w), { headers: auth });
+    }, info);
+    await cleanup('remove the temp factories folder', async () => { fs.rmSync(root, { recursive: true, force: true }); });
+  }
+});
