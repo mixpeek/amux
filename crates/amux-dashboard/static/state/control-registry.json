@@ -2010,6 +2010,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictSilentCheck": {
+      "kind": "command._dictSilentCheck",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictStartRec": {
       "kind": "command._dictStartRec",
       "feedback_required": true,

@@ -33250,11 +33250,38 @@ async function _dictMicReveal() {
 // starts from the server's old shared value, so nobody's pick is lost.
 const _DICT_MIC_KEY = 'amux_dict_mic';
 function _dictMic() {
+  let mic = '';
   try {
     const own = localStorage.getItem(_DICT_MIC_KEY);
-    if (own !== null) return own;
-  } catch (e) { console.warn('dictation: could not read this device\'s microphone', e); }
-  return ((_dictSettings || {}).mic || '');
+    mic = own !== null ? own : ((_dictSettings || {}).mic || '');
+  } catch (e) { console.warn('dictation: could not read this device\'s microphone', e); mic = ((_dictSettings || {}).mic || ''); }
+  // A chosen microphone that sent only silence is passed over for a while
+  // (see _dictSilentCheck); the Mac's default is used instead.
+  if (mic && _dictMicSilent && _dictMicSilent.name === mic && Date.now() - _dictMicSilent.at < _DICT_SILENT_MS) return '';
+  return mic;
+}
+// SILENT MICROPHONE (owner, 2026-12-16: "when I do the dictate, it doesn't
+// work anymore; it should be like what Athena has"). Every take for minutes
+// had peak 0: the chosen "ATR2500x-USB Microphone" was connected but sent no
+// sound, so each take ended "Heard nothing". Athena moves to a microphone that
+// hears you. Here a take whose chosen microphone gives only silence for its
+// first 1.6 s is restarted on the Mac's default, once, with a note saying so,
+// and the silent one is passed over for 30 minutes or until it is plugged in
+// again (dict_mic_changed adding it clears the mark).
+const _DICT_SILENT_MS = 30 * 60 * 1000;
+let _dictMicSilent = null;
+const _dictSilentTakes = new Set();
+function _dictSilentCheck(take, mic) {
+  const n = _dictNative;
+  if (!n || n.take !== take || n.stopAt || n.retried || !_dictRecording) return;
+  if (_dictFrames < 6 || _dictPeak > 0) return;
+  _dictMicSilent = { name: mic, at: Date.now() };
+  _dictSilentTakes.add(take);
+  _dictBeacon('dict_mic_silent_switched', { mic: String(mic).slice(0, 60), frames: _dictFrames });
+  const bridge = _dictNativeBridge();
+  try { bridge && bridge.postMessage({ op: 'cancel', take }); } catch (e) { console.warn('dictation: cancel did not reach the app', e); }
+  showToast(mic + ' is sending no sound. Using your Mac\'s microphone for now; keep talking.');
+  if (bridge) { _dictNativeStart(bridge); if (_dictNative) _dictNative.retried = true; }
 }
 function _dictSetMic(name) {
   const was = _dictMic();
@@ -33650,7 +33677,9 @@ function _dictNativeStart(bridge) {
   _dictTick();
   _dictTell({ op: 'native_take', on: true });
   _dictNativeWatch();
-  bridge.postMessage({ op: 'start', take: _dictTakeId, hints: _dictNativeHints(), input: _dictMic() });
+  const mic = _dictMic();
+  bridge.postMessage({ op: 'start', take: _dictTakeId, hints: _dictNativeHints(), input: mic });
+  if (mic) { const take = _dictTakeId; setTimeout(() => _dictSilentCheck(take, mic), 1600); }
   if (_dictSettings && _dictSettings.mic) _dictSettingsEnsure();
 }
 function _dictNativeStop() {
@@ -33713,6 +33742,9 @@ function _dictPillSays(t, ms) {
 }
 window._dictNativeEvent = function (ev, relayed) {
   if (!ev || !ev.type) return;
+  // A take dropped for a silent microphone says nothing more: its cancel or
+  // empty answer must not end the take that replaced it.
+  if (ev.take && _dictSilentTakes.has(ev.take)) return;
   // The app answers the page it thinks asked. Two windows sharing one
   // configuration (window.open) sent every answer to the newest window, so the
   // page that started the take never heard it finish (AF-1783). An answer for a
@@ -33774,6 +33806,7 @@ window._dictMicsChanged = function (ev) {
     else lines.push(m + ' disconnected. Dictation did not use it.');
   }
   if (!lines.length) return;
+  if (_dictMicSilent && (ev.added || []).includes(_dictMicSilent.name)) { _dictMicSilent = null; _dictBeacon('dict_mic_silent_cleared', { reason: 'plugged_in' }); }
   _dictBeacon('dict_mic_changed', { added: (ev.added || []).length, removed: (ev.removed || []).length, uses_new: (ev.added || []).includes(using),
     added_names: (ev.added || []).slice(0, 4), removed_names: (ev.removed || []).slice(0, 4), using, during_take: !!_dictRecording,
     lost_chosen: !!chosen && (ev.removed || []).includes(chosen) });

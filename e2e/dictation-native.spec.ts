@@ -237,3 +237,36 @@ test('a slow save still finishes: the words go in at once and the take is kept',
   await expect.poll(() => verdicts.includes('dict_native_saved_late'), { timeout: 5000 }).toBe(true);
   expect(verdicts).not.toContain('dict_native_save_failed');
 });
+
+// THE OWNER'S REPORT (2026-12-16 1:59 PM: "when I do the dictate, it doesn't
+// work anymore; it should be like what Athena has"). The chosen microphone
+// (a USB one) was connected and sent only silence: every take had peak 0 and
+// ended "Heard nothing". Athena falls back to a microphone that is there; here
+// a take that hears only silence on the chosen one restarts on the Mac's
+// default within ~1.6 s and says so, and the silent one is passed over.
+test('a chosen microphone that sends only silence is swapped for the default mid-take, with a note', async ({ page }) => {
+  await settle(page);
+  await page.evaluate(() => localStorage.setItem('amux_dict_mic', 'ATR2500x-USB Microphone'));
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Hold', {}));
+  const starts = () => page.evaluate(() => (window as any)._asked.filter((m: any) => m.op === 'start'));
+  await expect.poll(async () => (await starts()).length).toBe(1);
+  expect((await starts())[0].input).toBe('ATR2500x-USB Microphone');
+  for (let i = 0; i < 10; i++) await app(page, { type: 'level', v: 0 });
+  await expect.poll(async () => (await starts()).length, { timeout: 4000 }).toBe(2);
+  const ops = await page.evaluate(() => (window as any)._asked.map((m: any) => m.op));
+  expect(ops).toContain('cancel');
+  expect((await starts())[1].input, 'the second take uses the default microphone').toBe('');
+  await expect(page.locator('#toast')).toContainText('sending no sound');
+  // The dropped take's late answer does not end the new one.
+  const first = (await starts())[0].take;
+  await app(page, { type: 'done', take: first, text: '', ms: 1700 });
+  expect(await page.evaluate(() => !!(window as any).eval('_dictRecording'))).toBe(true);
+  // A microphone that hears you is never swapped.
+  await page.evaluate(() => (window as any)._dictClosePopup(true));
+  await page.evaluate(() => { (window as any).eval('_dictMicSilent = null'); localStorage.setItem('amux_dict_mic', 'Studio Mic'); (window as any)._asked.length = 0; });
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Hold', {}));
+  await expect.poll(async () => (await starts()).length).toBe(1);
+  for (const v of [0.2, 0.5, 0.3, 0.4, 0.6, 0.2, 0.3]) await app(page, { type: 'level', v });
+  await page.waitForTimeout(2200);
+  expect((await starts()).length, 'a microphone that hears you stays').toBe(1);
+});
