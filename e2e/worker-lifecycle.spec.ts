@@ -110,7 +110,10 @@ for (const modelFamily of ['sonnet', 'haiku']) {
       await page.evaluate(name => (window as any).openPeek(name), worker);
       await page.locator('#peek-tab-issues').click();
       const boardSwitch = page.locator('#peek-board-config .board-one-switch');
-      await expect(boardSwitch).toHaveText('Off');
+      // The switch renders once the new worker's row in `sessions` carries
+      // board_decompose, which can take a refresh cycle after create. On a
+      // loaded land gate 5 s missed it ("element(s) not found", mobile, 12-16).
+      await expect(boardSwitch).toHaveText('Off', { timeout: 30_000 });
       await Promise.all([
         page.waitForResponse(r => r.url().includes(`/api/sessions/${encodeURIComponent(worker)}/config`)
           && r.request().method() === 'PATCH'),

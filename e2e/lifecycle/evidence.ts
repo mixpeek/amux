@@ -87,7 +87,9 @@ export async function deleteOwnedWorkers(page: Page, request: APIRequestContext,
       // 500 that a moment later would have resolved on its own.
       if (!rows.ok()) return true;
       return (await rows.json()).some((row: any) => row.name === name);
-    }, { message: `UI deletion must actually unregister ${name}`, timeout: 15_000 }).toBe(false);
+      // Delete stops the worker first; on a loaded land gate that ran past 15 s
+      // (lifecycle/composer, desktop and mobile, 12-16).
+    }, { message: `UI deletion must actually unregister ${name}`, timeout: 45_000 }).toBe(false);
   }
 }
 
