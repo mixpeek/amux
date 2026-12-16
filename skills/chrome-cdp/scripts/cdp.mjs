@@ -18,7 +18,7 @@ import { readFileSync, writeFileSync, unlinkSync, existsSync, mkdirSync, openSyn
 import { fileURLToPath } from 'url';
 import { homedir } from 'os';
 import { resolve } from 'path';
-import { spawn, execFileSync } from 'child_process';
+import { spawn, execFileSync, spawnSync } from 'child_process';
 import net from 'net';
 import { syncSite, siteOf, fingerprint, profilesIndex, coveringProfile, isSessionBound, log as syncLog } from './profile-sync.mjs';
 
@@ -1290,6 +1290,23 @@ async function main() {
         return;
       }
       console.log(`Opened new tab: ${targetId.slice(0, 8)}  ${url}  (loaded in ${Date.now() - started} ms)`);
+      // A sign-in page in the owner's Chrome is often a site a saved amux
+      // profile is already signed in to: say which, so a worker does not stop
+      // and ask the owner for a password (2026-12-16: the Apple developer
+      // portal was signed out here while the saved "apple" profile was in).
+      const login = await sendCommand(await getOrStartTabDaemon(targetId), { cmd: 'eval', args: [`!!document.querySelector('input[type=password], input[autocomplete~=username], iframe[src*="signin" i], iframe[src*="idmsa" i], iframe[src*="login" i]')`] });
+      if (login.ok && String(login.result) === 'true') {
+        const r = spawnSync('amux', ['browser', 'for', url], { encoding: 'utf8', timeout: 20000 });
+        const profile = (r.stdout || '').trim().split('\n')[0];
+        if (profile) {
+          const signedIn = r.status === 0;
+          process.stderr.write(`[amux] verdict=cdp_signin_page_saved_profile profile=${profile} signed_in=${signedIn}: this page asks for a sign-in; `
+            + (signedIn ? `the saved profile "${profile}" has a session here. Use it: amux browser route start '{"profile":"${profile}","url":"${url}"}'\n`
+                        : `the saved profile "${profile}" is for this site but has no live session either; check ~/.amux/server.env for a login before asking the owner.\n`));
+        } else {
+          process.stderr.write(`[amux] verdict=cdp_signin_page_no_profile: this page asks for a sign-in and no saved profile covers it; check ~/.amux/server.env for a login before asking the owner.\n`);
+        }
+      }
     } else {
       console.log(`Opened new tab: ${targetId.slice(0, 8)}  ${url}`);
     }
