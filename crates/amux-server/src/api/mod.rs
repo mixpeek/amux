@@ -223,6 +223,7 @@ pub mod skill_examples;
 pub mod skills;
 pub mod signals;
 pub mod event_subs;
+pub mod worker_deleted;
 pub mod standing_approvals;
 pub mod skin;
 pub mod speedtest;

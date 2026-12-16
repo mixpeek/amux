@@ -123,6 +123,12 @@ event as JSON at the end of its prompt, and a shell schedule gets `AMUX_EVENT`
 and `AMUX_EVENT_TYPE`. The run's source is `event:<type>`. Code:
 `api/schedule_trigger.rs`; test: `tests/schedule_event_trigger.rs`.
 
+An event-triggered shell run is one run per event, even while an earlier run
+of the same schedule is still going: the subscription already deduped the
+event, so the overlap lock that attaches a second Run now tap to the first
+does not apply (`scheduler::claim_shell_run`). `worker.deleted` uses this as
+the owner's on-delete hook: `docs/worker-lifecycle-hooks.md`.
+
 LinkedIn activity comes from `runtime_jobs/linkedin_events.rs`:
 `linkedin.message_received`, `linkedin.notification` (comments, reactions,
 mentions, profile views on the owner's posts and profile; reading that page

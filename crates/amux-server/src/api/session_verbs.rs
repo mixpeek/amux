@@ -35169,6 +35169,11 @@ async fn delete_post_inner(state: &AppState, name: &str, headers: &HeaderMap) ->
             json!({"error": "cannot delete pinned session — unpin first"}),
         );
     }
+    // The `worker.deleted` hook's facts, read while the env still names the
+    // folder and before amux's own reclaim can remove it (api/worker_deleted.rs).
+    let hook_dir = cfg.get_or("CC_DIR", "").to_string();
+    let hook_git = crate::api::worker_deleted::probe(&hook_dir).await;
+    let mut hook_reclaim = crate::api::worker_deleted::AmuxReclaim::default();
     if is_running(name).await {
         let _ = stop_session(state, name).await;
     }
@@ -35251,8 +35256,10 @@ async fn delete_post_inner(state: &AppState, name: &str, headers: &HeaderMap) ->
                 "worker declared CC_WORKTREE=1 but neither its workspace record nor its env \
                  named a repo and a path, so any worktree it holds is left registered"
             );
-        } else if !reclaim_worktree(&wt_repo, &wt_dir).await {
-            {
+        } else {
+            let ok = reclaim_worktree(&wt_repo, &wt_dir).await;
+            hook_reclaim = crate::api::worker_deleted::AmuxReclaim { path: wt_dir.clone(), reclaimed: Some(ok) };
+            if !ok {
                 // LOUD, because the old failure was silent and that is why it
                 // ran for as long as it did. `git worktree list` is what a
                 // human and several guards read to learn who is working where
@@ -35361,6 +35368,12 @@ async fn delete_post_inner(state: &AppState, name: &str, headers: &HeaderMap) ->
             })
         })
         .await;
+    // After the cascade, which deletes this worker's session_events: written
+    // before it, the dispatcher would never see the event.
+    let deleted_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let hook_data =
+        crate::api::worker_deleted::event_data(name, "sessions", &deleted_at, &hook_dir, &hook_git, &hook_reclaim);
+    crate::api::worker_deleted::emit(state, name, hook_data).await;
     let paused = pause_retired_worker_schedules(state, name, "deleted").await;
     let ids: Vec<&str> = paused.iter().map(|(id, _)| id.as_str()).collect();
     j200(json!({
