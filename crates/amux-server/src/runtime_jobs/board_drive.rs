@@ -757,6 +757,7 @@ pub struct DriveReport {
     /// after its blocker finished; this count is how that pass is watched.
     pub unblocked_blocked: usize,
     pub ephemeral_reaper: EphemeralReaperReport,
+    pub intent_retirement: EphemeralReaperReport,
     pub lanes: Vec<LaneTrace>,
 }
 
@@ -3564,6 +3565,90 @@ pub struct EphemeralReaperReport {
     pub n_considered: usize,
     pub reaped_done: usize,
     pub errors: usize,
+}
+
+/// The env key Intent sets on a worker it creates for one request.
+pub(crate) const RETIRE_WHEN_DONE_KEY: &str = "AMUX_RETIRE_WHEN_DONE";
+/// Hours a finished Intent worker sits idle before it is archived; scoped
+/// (worker > group > global), 0 keeps them.
+pub(crate) const RETIRE_IDLE_HOURS_KEY: &str = "AMUX_RETIRE_IDLE_HOURS";
+const RETIRE_IDLE_HOURS_DEFAULT: f64 = 24.0;
+
+/// INTENT'S WORKERS RETIRE WHEN THEIR WORK IS DONE (owner, 2026-12-16:
+/// "Intent ... spins up bespoke workers and then the workers stay alive,
+/// creating bloat ... spin down or get archived when the intent/goal is met").
+/// A worker created with AMUX_RETIRE_WHEN_DONE=1 is archived (reversible:
+/// Restore) once nothing is left for it: no open card (todo, doing, needsyou,
+/// review), no enabled schedule, not in a turn, and no message to or from it
+/// for AMUX_RETIRE_IDLE_HOURS (default 24). Archiving keeps its log, cards and
+/// files. Each decision logs intent_worker_retired / intent_worker_kept.
+/// An Intent worker's open work: (open cards, enabled schedules, newest
+/// message time in ms).
+fn intent_worker_load(conn: &Connection, lane: &str) -> anyhow::Result<(i64, i64, Option<i64>)> {
+    let open: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM issues WHERE session=?1 AND deleted IS NULL AND COALESCE(archived,0)=0 \
+         AND status IN ('todo','doing','needsyou','review')", [lane], |r| r.get(0))?;
+    let scheds: i64 = conn.query_row("SELECT COUNT(*) FROM schedules WHERE session=?1 AND enabled=1", [lane], |r| r.get(0))?;
+    let last_msg: Option<i64> = conn.query_row("SELECT MAX(ts) FROM cmd_history WHERE session=?1", [lane], |r| r.get(0))?;
+    Ok((open, scheds, last_msg))
+}
+
+/// Done: nothing open, nothing scheduled, and idle at least `hours`.
+fn intent_worker_done(open: i64, scheds: i64, idle_h: f64, hours: f64) -> bool {
+    open == 0 && scheds == 0 && idle_h >= hours
+}
+
+pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F) -> EphemeralReaperReport {
+    let home = crate::config::amux_home();
+    let mut report = EphemeralReaperReport { measured: true, ..Default::default() };
+    let Ok(entries) = std::fs::read_dir(home.join("sessions")) else { return report };
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    for entry in entries.flatten() {
+        let file = entry.file_name().to_string_lossy().to_string();
+        let Some(name) = file.strip_suffix(".env") else { continue };
+        let env = crate::config::parse_env_file(&entry.path());
+        if env.get(RETIRE_WHEN_DONE_KEY).map(String::as_str) != Some("1") || env.get("CC_ARCHIVED").map(String::as_str) == Some("1") {
+            continue;
+        }
+        report.n_considered += 1;
+        let hours = crate::environment::resolve(crate::environment::Scope::Lane(name), RETIRE_IDLE_HOURS_KEY)
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(RETIRE_IDLE_HOURS_DEFAULT);
+        if hours == 0.0 {
+            continue;
+        }
+        if fleet.is_running(name).await && !fleet.at_boundary(name).await {
+            continue;
+        }
+        let lane = name.to_string();
+        let read = state.store.read_async(move |conn| intent_worker_load(conn, &lane)).await;
+        let (open, scheds, last_msg) = match read {
+            Ok(v) => v,
+            Err(error) => {
+                report.errors += 1;
+                tracing::warn!(session = %name, %error, measured = false, verdict = "intent_worker_retirement_unmeasured",
+                    "could not read an Intent worker's open work; kept");
+                continue;
+            }
+        };
+        let idle_h = last_msg.map(|t| (now_ms - t) as f64 / 3_600_000.0).unwrap_or(f64::INFINITY);
+        if !intent_worker_done(open, scheds, idle_h, hours) {
+            tracing::debug!(session = %name, open, scheds, idle_h, verdict = "intent_worker_kept", "Intent worker still has work or was active recently");
+            continue;
+        }
+        let (ok, msg) = crate::api::session_verbs::archive_session(state, name).await;
+        if ok {
+            report.reaped_done += 1;
+            tracing::warn!(session = %name, idle_h = idle_h.round(), measured = true, n_considered = 1,
+                verdict = "intent_worker_retired", "an Intent worker's work is done and it sat idle; archived (Restore brings it back)");
+        } else {
+            report.errors += 1;
+            tracing::warn!(session = %name, why = %msg, measured = true, n_considered = 1,
+                verdict = "intent_worker_retire_failed", "could not archive a finished Intent worker; kept, retried next tick");
+        }
+    }
+    report
 }
 
 pub(crate) async fn reap_ephemeral_workers<F: Fleet>(
@@ -7483,6 +7568,8 @@ pub async fn drive_tick<F: Fleet>(state: &AppState, fleet: &F) -> DriveReport {
     sections.mark("complete_epics");
     report.ephemeral_reaper = reap_ephemeral_workers(state, fleet).await;
     sections.mark("ephemeral_reaper");
+    report.intent_retirement = retire_intent_workers(state, fleet).await;
+    sections.mark("intent_retirement");
     // DRIVE TO VERIFIED, BEFORE DISPATCH. A card parked in `backlog` on a
     // `depends_on` dependency re-activates to `todo` the moment every dependency
     // reaches a terminal status, so a "do B after A" command completes instead
@@ -13251,6 +13338,29 @@ mod tests {
         assert_eq!(offered, 2, "two batches a day by default, not one per cleared batch");
         let messages = fleet.delivered.lock().unwrap();
         assert!(messages.iter().all(|(_, m)| !m.contains("VB-2") && !m.contains("VB-3")), "no card finished two months ago is offered: {messages:?}");
+    }
+
+    /// Owner, 2026-12-16: Intent's one-off workers stayed alive. One is done
+    /// only with nothing open, nothing scheduled, and a quiet day.
+    #[test]
+    fn an_intent_worker_is_done_only_when_nothing_is_left_and_it_sat_idle() {
+        assert!(intent_worker_done(0, 0, 30.0, 24.0));
+        assert!(!intent_worker_done(1, 0, 30.0, 24.0), "an open card keeps it");
+        assert!(!intent_worker_done(0, 1, 30.0, 24.0), "an enabled schedule keeps it");
+        assert!(!intent_worker_done(0, 0, 2.0, 24.0), "recent activity keeps it");
+        assert!(intent_worker_done(0, 0, f64::INFINITY, 24.0), "never messaged and nothing open");
+    }
+
+    #[test]
+    fn an_intent_workers_open_work_is_read_from_its_cards_schedules_and_messages() {
+        let (_dir, _state, store) = drive_state();
+        drive_card(&store, "INT-1", "doing", "agent", "code");
+        let conn = store.read().unwrap();
+        let lane: String = conn.query_row("SELECT session FROM issues WHERE id='INT-1'", [], |r| r.get(0)).unwrap();
+        let (open, scheds, _last) = intent_worker_load(&conn, &lane).unwrap();
+        assert_eq!((open, scheds), (1, 0));
+        let (open, _, last) = intent_worker_load(&conn, "nobody-at-all").unwrap();
+        assert_eq!((open, last), (0, None));
     }
 
     #[tokio::test]

@@ -22,7 +22,7 @@ counts from the DOM and from `index.html`.
 | Home (Workers) | 226 visible buttons, about 100 badges or pills, before any click |
 | Board | About 350 visible buttons |
 | One worker | 26 tabs (Terminal, Steering, Chat, Messages, Schedules, Configurations, Board, Commits, Tasks, Memory, Translate, Dictation, Read alouds, Cost, Transcript, Worktree, Logs, Shell, Converse, Files, Outbound, Artifacts, Apps, Intent, Computer), about 800 buttons on desktop |
-| Settings | 6 tabs, about 61 sections |
+| Settings | 6 tabs and about 61 sections in the Settings modal, and that is one of about ten places a setting lives (section 4.8) |
 | Code | app.js is 92,000 lines; index.html 4,800 |
 
 What the first screen says, read as a newcomer:
@@ -127,6 +127,14 @@ needs, through the same approval gates. Building by describing is how a
 non-technical person self-serves; the gallery (4.4) is how they discover
 what to ask for.
 
+Intent creates a worker for a request only when no existing worker fits, and
+until now that worker stayed forever: one worker per request, piling up.
+Workers Intent creates now carry AMUX_RETIRE_WHEN_DONE=1, and board-drive
+archives one (reversible, with its log, cards and files kept) once it has no
+open card, no enabled schedule, is not mid-turn, and has been quiet for
+AMUX_RETIRE_IDLE_HOURS (default 24). Inside a factory, Intent should route to
+the factory's own workers first, so a new worker is the exception.
+
 ### 4.3 Three levels over one product: Use, Build, Operate
 
 One switch, per person, that decides how much machinery shows:
@@ -142,13 +150,42 @@ hidden view stays reachable by search (Cmd-K) and by "Show all". Members and
 invited people default to Use; the owner to Operate. This is Linear's split
 and Slack's "More", applied to a factory.
 
-### 4.4 A gallery of factories, by role
+### 4.4 A gallery of factories, starting with five from real use
 
-A gallery the first screen offers when there is nothing yet: Recruiting,
-Sales prospecting, Research brief, Finance close, Support triage, Content
-calendar, and the developer ones that exist today. Each is a manifest (4.5)
-that creates its group, workers, schedules and page, with sample data so the
-page is never blank. The owner's own factories can be published to it.
+The first five come from the five most recent and substantial use cases on
+sandbox.amux.io (read 2026-12-16; 33 workers, by last activity and cards):
+
+| Factory | From | What it does |
+|---|---|---|
+| **Compliance desk** | a skilled-nursing use case (Dec 15) | Survey plan-of-correction drafts, staffing (PBJ) checks, policy vs CMS review, infection and antibiotic reports, in-service training translated |
+| **Property operations desk** | a property management customer: two workers and a page (Dec 11-14, 17 cards) | Building violations and work orders rebuilt nightly against an answer key, a weekly exception report, per-super daily call sheets and photo intake |
+| **Prospecting engine** | the go-to-market workers and a healthcare recruiting customer's pilot (Dec 14, 12 cards) | Ideal customer profile, lookalike companies, decision-makers, a record per lead, outreach sequences drafted for approval |
+| **Bid and feasibility studio** | a construction and commercial property use case (Nov 19) | Programming and feasibility, code and zoning review, tenant-improvement scopes, cost estimates, bid and submittal support |
+| **Close and reconciliation** | an accounting customer's workers (Nov 13, 18 cards) | Weekly AR reconciliation: payments matched to closed invoices, exceptions explained in the client's voice, a summary that balances to zero |
+
+All five share one anatomy, which is what a factory template should encode:
+
+1. **Sources**: a system of record read through a connector or a drop folder
+   (a city violations database, an ERP, federal rules, a CRM, plan sets).
+   Read-only by default.
+2. **A rhythm**: a schedule that rebuilds the output (nightly, weekly, at
+   month end).
+3. **Checks**: the rebuild is checked against something known (an answer
+   key, a zero balance, a regulation), so a wrong result is visible.
+4. **Exceptions to a person**: what the checks cannot settle becomes a short
+   list of items for a human, the factory's Needs you.
+5. **A face**: a page that shows the output, and drafts held for approval
+   for anything that leaves the company.
+
+The same sandbox shows the Intent bloat in 4.2 plainly: one request ("spin up
+5 sales related workers") left about thirteen sales and marketing workers
+that never ran past their first turn, beside two more workers named after
+requests. A factory template made with Intent would create the
+factory's few workers once, and route later requests to them.
+
+Each factory in the gallery is a manifest (4.5) that creates its group,
+workers, schedules and page, with sample data so the page is never blank,
+and the owner's own factories can be published to it.
 
 ### 4.5 Skins: yes, as data, in three layers
 
@@ -187,6 +224,58 @@ CARDLESS, ISOLATED, branch or path. "Working on: screening Jane Doe" in
 place of "Verifying worker token fix deployment · board 1d". The developer
 vocabulary stays in Operate.
 
+### 4.8 Settings: one place, asked the way people think
+
+**What is there today.** A setting can live in about ten places:
+
+| Where | What |
+|---|---|
+| Settings (gear) | 6 tabs (Account, Workers, Notifications, Integrations, Mac, Device), about 61 sections |
+| Scope tab | raw env keys at worker, group and global layers, typed by name |
+| A worker's Configurations tab | that worker's model, flags, directory, groups |
+| Groups | group-level defaults |
+| Views that are settings | Connectors, Vault, Policies, Models, Hotkeys, Skills, usage limits |
+| `~/.amux/server.env` | server keys, applied on restart (58 set on the owner's machine) |
+| `~/.amux/*.toml` and `*.json` | about 52 files (boundaries, browser methods, schedules briefs, ...) |
+| The Mac app's Settings window | native controls for computer use, hotkeys, updates |
+| The iPhone app | its own settings |
+| This browser | per-device preferences |
+
+Underneath, the server reads about 855 distinct `AMUX_*` keys and 53 `CC_*`
+keys. Most are tuning knobs that exist for good reasons, but nothing tells a
+person which few matter, and the same setting can be set in two places that
+disagree.
+
+**Proposal.**
+
+1. **One Settings, five questions.** Organize by what a person is trying to
+   decide:
+   - *You*: account, notifications, devices, appearance and skin.
+   - *This factory* (or this worker): what it may use (connectors, folders,
+     apps, budget) and how it behaves (model, schedule, approvals).
+   - *Everyone*: defaults for all factories and workers.
+   - *Safety*: approvals, spending, outside sends, boundaries. Read-only for
+     anyone but the owner.
+   - *Advanced*: every key, searchable, for Operate level only.
+2. **Each setting shows once, with where it applies.** A setting has one row
+   and a scope control (me, this worker, this group, everyone), showing the
+   value in effect and where it comes from. amux already computes this
+   (`/api/sessions/<w>/env-explain`); the UI should show it instead of four
+   tabs that each hold part of it.
+3. **A registry of user-facing settings.** Of the ~900 keys, perhaps 40 are
+   things a person should ever change. Each gets a plain name, a sentence, a
+   default and a level (Use, Build, Operate). Everything else stays a key,
+   reachable from Advanced search. The registry is data, so a skin (4.5) can
+   relabel or hide rows, and a worker can answer "what does this do".
+4. **No settings that need a file or a restart.** server.env keys and the
+   toml files become rows in the same Settings (the server already writes
+   server.env through `settings::set_server_env_key`); the native Mac and
+   iPhone screens show the same page, as the Mac app's Settings window
+   already does for the web settings.
+5. **Ask instead of hunting.** "Make Lisa's factory stop emailing after 6pm"
+   goes through Intent, which finds the setting and changes it within the
+   person's level, with the change shown and reversible.
+
 ## 5. How we will know it worked
 
 - **Time to first value** for a non-technical person: from sign-in to a
@@ -198,6 +287,10 @@ vocabulary stays in Operate.
   gallery, against created by hand.
 - **Escape rate**: how often a Use-level person opens "Show all", which says
   what the level is missing.
+- **Settings**: places a setting can be changed, from about ten to one; a
+  person finds a setting by search or by asking in under 30 seconds.
+- **Worker count**: workers per request through Intent, and how many sit
+  idle with no open work (the retirement above should hold this near zero).
 
 ## 6. Order of work
 
@@ -211,12 +304,12 @@ vocabulary stays in Operate.
 
 ## 7. Decisions for the owner
 
-1. **The name.** "Factory" for the bundle, or something softer for
-   non-technical people ("Team", "Workflow", "Desk")?
+1. **The name.** Decided (2026-12-16): Factory.
 2. **Default level** for invited members: Use (recommended), or Build?
 3. **Skins**: allow person-made workspace skins now (recommended, as data),
    and defer person-made factory faces to Apps, which already exist?
-4. **The gallery's first five factories**: which roles amux sells to first.
+4. **The gallery's first five factories**: drawn from sandbox.amux.io (4.4).
+   Confirm the five and their names.
 
 ## Sources
 

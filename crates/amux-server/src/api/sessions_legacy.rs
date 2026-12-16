@@ -6701,6 +6701,13 @@ pub async fn create_session_legacy(
     if !desc.is_empty() {
         pairs.push(("CC_DESC", desc));
     }
+    // A worker Intent created for one request (owner, 2026-12-16: "Intent ...
+    // spins up bespoke workers and then the workers stay alive, creating
+    // bloat"): board-drive archives it once its work is done and it has sat
+    // idle (board_drive::retire_intent_workers).
+    if body.get("retire_when_done").and_then(serde_json::Value::as_bool) == Some(true) {
+        pairs.push((crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY, "1".to_string()));
+    }
     if let Err(e) = write_env_file(&path, &pairs) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,

@@ -14509,6 +14509,9 @@ async function _outcomeStart(text, cfg, files) {
   if (groups.length) body.tags = groups;
   if (cfg.isolated) body.isolated = true;
   if (_yoloDefault) body.yolo = true;
+  // Made for this one request: archived when its work is done and it has
+  // sat idle, so Intent does not leave a worker behind per request.
+  body.retire_when_done = true;
   let r;
   try {
     r = await fetch(API + '/api/sessions', { method: 'POST',
