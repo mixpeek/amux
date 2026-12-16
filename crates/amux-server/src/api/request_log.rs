@@ -4442,6 +4442,26 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/inference/targets",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/inference/run",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/inference/ollama/pull",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/inference/runners/connect",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/inference/runners/result",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/map/location/points",
         methods: &["GET", "POST"],
     },

@@ -77,6 +77,9 @@ struct Runner {
     models: Vec<String>,
     connected_at: Instant,
     last_seen: Instant,
+    /// Which connection this entry belongs to. A reconnect replaces the entry,
+    /// and the OLD stream's guard must not mark the new one offline.
+    conn: u64,
     /// None while the stream is closed (a window that went away).
     tx: Option<mpsc::Sender<Value>>,
 }
@@ -118,29 +121,30 @@ async fn runner_connect(State(state): State<AppState>, headers: HeaderMap, Origi
     }
     let (tx, rx) = mpsc::channel::<Value>(32);
     let now = Instant::now();
+    static CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let conn = CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let models: Vec<String> = q.models.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).take(20).collect();
     {
         let mut r = lock();
         r.runners.insert(q.id.clone(), Runner {
-            kind: q.kind.clone(), label: q.label.chars().take(80).collect(), models, connected_at: now, last_seen: now, tx: Some(tx),
+            kind: q.kind.clone(), label: q.label.chars().take(80).collect(), models, connected_at: now, last_seen: now, conn, tx: Some(tx),
         });
     }
     tracing::info!(target: "amux::models", verdict = "model_runner_connected", runner = %q.id, kind = %q.kind, "model runner connected");
     let hello = Event::default().data(json!({"type": "hello", "id": q.id}).to_string());
     let id = q.id.clone();
     // When the client goes away the stream is dropped; Guard marks the runner gone.
-    struct Guard(String);
+    // Only this connection's own entry: after a reconnect the id maps to the
+    // new connection, which this guard must leave alone.
+    struct Guard(String, u64);
     impl Drop for Guard {
         fn drop(&mut self) {
-            let mut r = lock();
-            if let Some(run) = r.runners.get_mut(&self.0) {
-                run.tx = None;
-                run.last_seen = Instant::now();
-            }
-            tracing::info!(target: "amux::models", verdict = "model_runner_disconnected", runner = %self.0, "model runner disconnected");
+            let mine = mark_stream_closed(&self.0, self.1);
+            tracing::info!(target: "amux::models", verdict = "model_runner_disconnected", runner = %self.0,
+                superseded = !mine, "model runner stream closed");
         }
     }
-    let guard = Guard(id);
+    let guard = Guard(id, conn);
     let jobs = futures::stream::unfold((rx, guard), |(mut rx, g)| async move {
         let v = rx.recv().await?;
         Some((Ok::<_, std::convert::Infallible>(Event::default().data(v.to_string())), (rx, g)))
@@ -219,6 +223,21 @@ fn refuse_non_owner(state: &AppState, headers: &HeaderMap, uri: &axum::http::Uri
     }
     tracing::warn!(target: "amux::models", verdict = "model_runner_refused", "model runner refused: owner credential required");
     Some((StatusCode::FORBIDDEN, Json(json!({"ok": false, "error": "only the owner's own amux windows can run models (owner bearer required)"}))).into_response())
+}
+
+/// A runner's stream closed: mark that connection offline. Returns false
+/// when the id already belongs to a newer connection (a reconnect), which is
+/// left alone.
+fn mark_stream_closed(id: &str, conn: u64) -> bool {
+    let mut r = lock();
+    match r.runners.get_mut(id) {
+        Some(run) if run.conn == conn => {
+            run.tx = None;
+            run.last_seen = Instant::now();
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Resolve a target to a live runner id: the id itself, or the most recently
@@ -466,11 +485,28 @@ mod tests {
         {
             let mut r = lock();
             r.runners.insert("t-ios-1".into(), Runner { kind: "ios".into(), label: "phone".into(), models: vec![],
-                connected_at: Instant::now(), last_seen: Instant::now(), tx: Some(tx) });
+                connected_at: Instant::now(), last_seen: Instant::now(), conn: 0, tx: Some(tx) });
         }
         assert_eq!(resolve_runner("t-ios-1").map(|x| x.0).as_deref(), Some("t-ios-1"));
         assert_eq!(resolve_runner("ios").map(|x| x.2).as_deref(), Some("ios"));
         assert!(resolve_runner("t-missing").is_none());
         lock().runners.remove("t-ios-1");
+    }
+
+    #[tokio::test]
+    async fn an_old_stream_closing_does_not_take_the_reconnected_runner_offline() {
+        let (old_tx, _a) = mpsc::channel(1);
+        let (new_tx, _b) = mpsc::channel(1);
+        let entry = |conn, tx| Runner { kind: "browser".into(), label: "b".into(), models: vec![],
+            connected_at: Instant::now(), last_seen: Instant::now(), conn, tx: Some(tx) };
+        lock().runners.insert("t-re".into(), entry(1, old_tx));
+        // The window reconnects with the same id: the entry is replaced.
+        lock().runners.insert("t-re".into(), entry(2, new_tx));
+        // Then the first stream's guard runs.
+        assert!(!mark_stream_closed("t-re", 1), "the old connection must not touch the new entry");
+        assert!(resolve_runner("t-re").is_some(), "the reconnected runner stays reachable");
+        assert!(mark_stream_closed("t-re", 2));
+        assert!(resolve_runner("t-re").is_none());
+        lock().runners.remove("t-re");
     }
 }
