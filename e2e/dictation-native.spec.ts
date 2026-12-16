@@ -29,6 +29,8 @@ async function settle(page: Page, opts: { mic?: boolean } = {}): Promise<void> {
   await page.addLocatorHandler(page.locator('#sw-fail-bar'), async (bar) => { await bar.locator('button').last().click(); });
 }
 
+// The save carries ?clip=<take>&session=, so match the path, not the bare URL.
+const DICTATE = /\/api\/dictate(\?|$)/;
 const asked = (page: Page) => page.evaluate(() => (window as any)._asked.map((m: any) => m.op));
 const app = (page: Page, ev: object) => page.evaluate(e => (window as any)._dictNativeEvent(e), ev);
 
@@ -47,7 +49,7 @@ test('holding 🌐 dictates into the box you are in, and letting go puts the wor
   await settle(page);
   const input = await box(page, 'Notes:  end', 7);
   let posted: any = null;
-  await page.route('**/api/dictate', async route => {
+  await page.route(DICTATE, async route => {
     posted = route.request().postDataJSON();
     await route.fulfill({ json: { id: 7, text: 'ship the mixpeek-research plan', engine: 'apple', words: 4 } });
   });
@@ -85,7 +87,7 @@ test('the text still goes in when the server cannot be reached, and a selection 
   await settle(page);
   const input = await box(page, 'say WRONG here', 4);
   await input.evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(4, 9));
-  await page.route('**/api/dictate', route => route.fulfill({ status: 500, json: { error: 'down' } }));
+  await page.route(DICTATE, route => route.fulfill({ status: 500, json: { error: 'down' } }));
   await page.evaluate(() => (window as any)._hkNativeKey('Globe Hold', {}));
   // Each take is started (after the saved settings are read) before the app answers it.
   const starts = async () => (await asked(page)).filter(op => op === 'start').length;
@@ -203,4 +205,35 @@ test('two pages each dictate at once, and each stop names its own take', async (
   expect(stops.map((m: any) => m.take)).toEqual([b]);
   expect(await page.evaluate(() => (globalThis as any).eval('_dictRecording'))).toBe(true);
   await other.close();
+});
+
+// THE OWNER'S REPORT (2026-12-16): Mac takes were missing from both Dictation
+// tabs. The save was aborted at 1.5 s with the audio still uploading (101
+// "Fetch is aborted"), so the composer got the words and the history never
+// did. A slow save must not hold up the composer and must not be cut off.
+test('a slow save still finishes: the words go in at once and the take is kept', async ({ page }) => {
+  await settle(page);
+  const input = await box(page, '', 0);
+  let finished = 0, url = '', body: any = null;
+  await page.route(DICTATE, async route => {
+    url = route.request().url(); body = route.request().postDataJSON();
+    await new Promise(r => setTimeout(r, 3000));
+    finished++;
+    await route.fulfill({ json: { id: 9, text: 'slow but kept', engine: 'apple', words: 3 } }).catch(() => {});
+  });
+  const verdicts: string[] = [];
+  page.on('request', r => { if (r.url().includes('/api/dictation/events')) { try { verdicts.push(r.postDataJSON().verdict); } catch (e) { /* not json */ } } });
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Hold', {}));
+  await expect.poll(async () => (await asked(page)).filter(op => op === 'start').length).toBe(1);
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Release'));
+  const t0 = Date.now();
+  await app(page, { type: 'done', text: 'slow but kept', audio: 'AAAA', mime: 'audio/mp4', ms: 1800, finish_ms: 30 });
+  await expect(input).toHaveValue('slow but kept');
+  expect(Date.now() - t0, 'the composer waits at most about 1.5 s').toBeLessThan(2800);
+  await expect.poll(() => finished, { timeout: 8000 }).toBe(1);
+  expect(url).toMatch(/clip=n[A-Za-z0-9_-]+/);
+  expect(body).toMatchObject({ text: 'slow but kept', audio: 'AAAA' });
+  // The page heard the answer, so the request was not cancelled on its side.
+  await expect.poll(() => verdicts.includes('dict_native_saved_late'), { timeout: 5000 }).toBe(true);
+  expect(verdicts).not.toContain('dict_native_save_failed');
 });

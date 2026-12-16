@@ -1878,6 +1878,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictNativeSave": {
+      "kind": "command._dictNativeSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictNativeStart": {
       "kind": "command._dictNativeStart",
       "feedback_required": true,

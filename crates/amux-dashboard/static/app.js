@@ -33790,20 +33790,23 @@ async function _dictNativeDone(ev, take) {
     return;
   }
   const heard = text, t0 = Date.now();
-  let saved = false;
-  try {
-    // Waits briefly for the names pass (a local call); the text goes in regardless.
-    const r = await fetch(API + '/api/dictate', { method: 'POST', _skipOutbox: true,
-      headers: _authHeaders({ 'Content-Type': 'application/json' }), signal: AbortSignal.timeout(1500),
-      body: JSON.stringify({ text, engine: 'apple', audio: ev.audio || '', mime: ev.mime || 'audio/mp4',
-        session: peekSession || '', dur_ms: ev.ms || 0 }) });
-    const d = await r.json();
-    if (d.error) throw new Error(d.error);
-    if (d.text) text = d.text;
-    saved = true;
-  } catch (e) {
-    _dictBeacon('dict_native_save_failed', { error: String((e && e.message) || e).slice(0, 120) });
-  }
+  // THE SAVE IS NEVER CANCELLED. It used to carry AbortSignal.timeout(1500)
+  // so the composer would not wait, and with the take's audio in the body it
+  // was cut off 101 times ("Fetch is aborted"): the text reached the composer
+  // but the take never reached the worker's or the global Dictation tab
+  // (owner, 2026-12-16). Now the composer waits at most 1.5 s for the
+  // corrected names and otherwise takes the words as heard, while the save
+  // runs to the end. The take id is the clip, so a retry is the same row.
+  const session = peekSession || '';
+  const clip = 'n' + String((take && take.take) || _dictTakeId || Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
+  const save = _dictNativeSave({ text, engine: 'apple', audio: ev.audio || '', mime: ev.mime || 'audio/mp4', session, dur_ms: ev.ms || 0 }, clip);
+  const quick = await Promise.race([save, new Promise(r => setTimeout(() => r(null), 1500))]);
+  let saved = !!(quick && quick.ok);
+  if (quick && quick.text) text = quick.text;
+  if (!quick) save.then(d => {
+    _dictBeacon(d && d.ok ? 'dict_native_saved_late' : 'dict_native_save_failed', { ms: Date.now() - t0, error: (d && d.error) || '' });
+    if (d && d.ok && _peekTab === 'dictation') _dictLoad();
+  });
   _dictInsert(text);
   _dictClosePopup(false);
   if (_peekTab === 'dictation') _dictLoad();
@@ -33811,6 +33814,30 @@ async function _dictNativeDone(ev, take) {
     stop_to_text_ms: Date.now() - ((take && take.stopAt) || t0), words: text.split(/\s+/).length, saved, names_fixed: text !== heard });
 }
 
+// Save one native take, once more after a failure, never aborted. Resolves to
+// {ok, text} or {ok:false, error}; a failure is a beacon, never silent.
+async function _dictNativeSave(body, clip) {
+  const url = API + '/api/dictate?clip=' + encodeURIComponent(clip) + '&session=' + encodeURIComponent(body.session || '');
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const r = await fetch(url, { method: 'POST', _skipOutbox: true,
+        headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && !d.error) return { ok: true, text: d.text || '' };
+      if (attempt === 2 || r.status < 500) {
+        _dictBeacon('dict_native_save_failed', { status: r.status, error: String(d.error || '').slice(0, 120), attempt });
+        return { ok: false, error: d.error || 'HTTP ' + r.status };
+      }
+    } catch (e) {
+      if (attempt === 2) {
+        _dictBeacon('dict_native_save_failed', { error: String((e && e.message) || e).slice(0, 120), attempt });
+        return { ok: false, error: String((e && e.message) || e) };
+      }
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  return { ok: false, error: 'unreachable' };
+}
 function _dictKB(b) { return b < 1024 ? b + ' B' : (b/1024).toFixed(b < 102400 ? 1 : 0) + ' KB'; }
 
 // ── Dictation outbox ────────────────────────────────────────────────────────
