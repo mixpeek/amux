@@ -157,6 +157,7 @@ pub mod log_search;
 pub mod lookup;
 pub mod location;
 pub mod map;
+pub mod models;
 pub mod map_store;
 pub mod mcp;
 pub mod mdai;
@@ -584,6 +585,8 @@ pub fn router_with_connector_transport(
         .nest("/api/pages", pages::api_routes())
         .nest("/api/slash-commands", skills::slash_routes())
         .nest("/api/map", map::routes())
+        // Models: one inference API for Ollama on this server and on-device runners (models.rs).
+        .nest("/api/inference", models::routes())
         // A device's push notification, fetched once by its token
         // (push/mod.rs: the push payload itself carries no content).
         .route("/api/share/push/{token}", axum::routing::get(crate::push::shared_notification))

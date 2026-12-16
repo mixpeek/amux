@@ -794,6 +794,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-files" onclick="switchView('files')"><span class="tab-ico">🗂</span><span class="tab-lbl">Files</span></button>
   <button id="tab-scratchpad" onclick="switchView('scratchpad')"><span class="tab-ico">📝</span><span class="tab-lbl">Scratchpad</span></button>
   <button id="tab-record" onclick="switchView('record')"><span class="tab-ico">🎙</span><span class="tab-lbl">Record</span></button>
+  <button id="tab-models" title="Models: run a model on this server (Ollama), in this browser, the iPhone app or the Mac app, through one amux API" onclick="switchView('models')"><span class="tab-ico">&#x1F9E0;</span><span class="tab-lbl">Models</span></button>
   <button id="tab-dictation" title="Dictation: the dictionary and settings every worker, the Mac app and the phone dictate with" onclick="switchView('dictation')"><span class="tab-ico">🎤</span><span class="tab-lbl">Dictation</span></button>
   <button id="tab-mdai" onclick="switchView('mdai')"><span class="tab-ico">&#x2726;</span><span class="tab-lbl">MDAI</span></button>
   <button id="tab-pages" title="Apps: apps with a backend, and files shared outside amux" onclick="switchView('pages')"><span class="tab-ico">&#x25A4;</span><span class="tab-lbl">Apps</span></button>
@@ -1092,6 +1093,39 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Record view (AMUX-4625): tap to record on this device; each second is
      saved locally as it arrives and the recording syncs to the configured
      folder when amux is reachable. -->
+<div id="models-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div class="recorder-wrap rec-app mdl-wrap">
+    <div class="rec-head">
+      <div class="rec-head-text">
+        <div class="rec-title">Models</div>
+        <div class="rec-sub ui-help">Run a model on this server with Ollama, or on a device: this browser, the iPhone app or the Mac app. Workers and apps reach every one through the same amux API.</div>
+      </div>
+    </div>
+    <div class="mdl-me">
+      <label class="mdl-toggle"><span>Run models on this device</span><label class="theme-toggle"><input type="checkbox" id="mdl-runner" aria-label="Run models on this device" onchange="_mdlSetRunner(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></label>
+      <span id="mdl-me" class="ui-help"></span>
+    </div>
+    <div class="mdl-section-label">Where models run</div>
+    <div id="mdl-targets" class="mdl-list"></div>
+    <div class="mdl-section-label">Try a text classifier</div>
+    <div class="mdl-try">
+      <textarea id="mdl-input" class="input mdl-input" rows="3" aria-label="Text to classify"></textarea>
+      <input id="mdl-labels" class="input" value="positive, negative, neutral" aria-label="Labels, separated by commas">
+      <div class="mdl-row">
+        <select id="mdl-target" class="input" aria-label="Where to run" onchange="_mdlRenderModelSelect()"></select>
+        <select id="mdl-model" class="input" aria-label="Model"></select>
+      </div>
+      <div class="mdl-row">
+        <button class="btn primary" id="mdl-run" type="button" onclick="_mdlRun()">Run</button>
+        <button class="btn" id="mdl-run-all" type="button" onclick="_mdlRunAll()">Run on every target</button>
+      </div>
+      <div id="mdl-status" class="ui-help mdl-status" role="status" aria-live="polite"></div>
+      <div id="mdl-results" class="mdl-list"></div>
+    </div>
+    <div class="mdl-section-label">Use it from a worker or an app</div>
+    <pre id="mdl-api" class="mdl-api"></pre>
+  </div>
+</div>
 <div id="record-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="recorder-wrap rec-app">
     <div class="rec-head">

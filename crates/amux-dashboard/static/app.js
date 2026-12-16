@@ -51212,7 +51212,7 @@ function switchView(view) {
   const _svViews = [
     ['session', 'sessions', ''], ['board', 'board', ''], ['groups', 'groups', ''],
     ['calendar', 'calendar', 'flex'], ['scheduler', 'scheduler', ''],
-    ['files', 'files', 'flex'], ['scratchpad', 'scratchpad', 'flex'], ['record', 'record', 'flex'], ['mdai', 'mdai', 'flex'],
+    ['files', 'files', 'flex'], ['scratchpad', 'scratchpad', 'flex'], ['record', 'record', 'flex'], ['models', 'models', 'flex'], ['mdai', 'mdai', 'flex'],
     ['logs', 'logs', 'flex'], ['messages', 'messages', 'flex'], ['skills', 'skills', 'flex'],
     ['sql', 'sql', 'flex'], ['map', 'map', 'flex'], ['metrics', 'metrics', 'flex'],
     ['cost', 'cost', 'flex'], ['disk', 'disk', 'flex'], ['torrents', 'torrents', 'flex'], ['terminal', 'terminal', 'flex'],
@@ -51264,6 +51264,7 @@ function switchView(view) {
   if (view === 'files') { loadFiles(_filesPath); _filesRenderBookmarks(); _filesFit(); }
   if (view === 'scratchpad') _scratchpadLoad();
   if (view === 'record') _recorderInit();
+  if (view === 'models') _mdlInit();
   if (view === 'mdai') _mdaiTabLoad();
   if (view === 'email') _emailLoad();
   if (view === 'calls') _callsLoad(); else if (typeof _callsClose === 'function' && _callsOpenId) _callsClose();
@@ -91692,3 +91693,266 @@ async function _boxNew() {
   showToast(up ? 'Box started' : refused ? 'Refused: the owner is over its daily cap' : 'Box not started: ' + ((r.stdout || r.stderr || '').trim().split('\n').pop() || 'exit ' + r.exit));
   _box.worker = ''; _boxLoad();
 }
+
+// ── Models tab (owner, 2026-12-15) ──
+//
+// Run a model wherever it lives, through one API: POST /api/inference/run
+// {target, model?, task, input, labels?}. Targets are `server` (Ollama on the
+// amux server's machine) and every open amux window that runs models on its
+// own device (a RUNNER: Chrome, the iPhone app, the Mac app). A runner holds
+// /api/inference/runners/connect open, runs each job in models-worker.js
+// (transformers.js, WebAssembly) and posts the answer back, so a worker or an
+// app reaches the phone's model with the same call as the server's.
+const _MDL_CLIENT_MODELS = [
+  { id: 'Xenova/mobilebert-uncased-mnli', label: 'MobileBERT zero-shot (any labels, about 25 MB)' },
+  { id: 'Xenova/distilbert-base-uncased-finetuned-sst-2-english', label: 'DistilBERT sentiment (positive or negative, about 67 MB)' },
+];
+const _MDL_CLIENT_DEFAULT = _MDL_CLIENT_MODELS[0].id;
+const _MDL_OLLAMA_SUGGEST = ['smollm2:135m', 'qwen2.5:0.5b', 'llama3.2:1b'];
+const _mdl = { worker: null, seq: 0, pending: {}, es: null, targets: [], loaded: new Set(), progress: '', results: [], inited: false, retry: 0 };
+
+function _mdlKind() {
+  const ua = navigator.userAgent || '';
+  return / AmuxApp/.test(ua) ? 'ios' : /Amux-Desktop/.test(ua) ? 'mac' : 'browser';
+}
+function _mdlDeviceLabel() {
+  const k = _mdlKind();
+  if (k === 'ios') return (/iPad/.test(navigator.userAgent) ? 'iPad' : 'iPhone') + ' app';
+  if (k === 'mac') return 'Mac app';
+  const ua = navigator.userAgent;
+  const b = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : '';
+  return b + (os ? ' on ' + os : '');
+}
+function _mdlRunnerId() {
+  let id = '';
+  try { id = localStorage.getItem('amux_model_runner_id') || ''; } catch (e) { console.debug('[models] ignored', e && e.message); }
+  if (!id) {
+    id = _mdlKind() + '-' + Math.random().toString(36).slice(2, 10);
+    try { localStorage.setItem('amux_model_runner_id', id); } catch (e) { console.debug('[models] ignored', e && e.message); }
+  }
+  return id;
+}
+// On by default. A browser under automation (the e2e suite) stays off unless a
+// test turns it on, so 500 specs do not each hold an extra stream open.
+function _mdlRunnerOn() {
+  let v = null;
+  try { v = localStorage.getItem('amux_models_runner'); } catch (e) { console.debug('[models] ignored', e && e.message); }
+  if (v === '0') return false;
+  if (v === '1') return true;
+  return !navigator.webdriver;
+}
+
+// ── On-device inference (models-worker.js) ──
+function _mdlRunLocal(op, task, model, input, labels) {
+  if (!_mdl.worker) {
+    _mdl.worker = new Worker('/models-worker.js', { type: 'module' });
+    _mdl.worker.onmessage = ev => {
+      const m = ev.data || {};
+      if (m.type === 'progress') { _mdl.progress = 'Downloading ' + m.model.split('/').pop() + ' (' + m.file + ') ' + m.progress + '%'; _mdlSetStatus(_mdl.progress); return; }
+      const p = _mdl.pending[m.id];
+      if (!p) return;
+      delete _mdl.pending[m.id];
+      if (m.ok) { _mdl.loaded.add(m.model); p.resolve(m); } else p.reject(new Error(m.error || 'model failed'));
+    };
+    _mdl.worker.onerror = e => { for (const k of Object.keys(_mdl.pending)) { _mdl.pending[k].reject(new Error(e.message || 'model worker crashed')); delete _mdl.pending[k]; } };
+  }
+  const id = ++_mdl.seq;
+  return new Promise((resolve, reject) => {
+    _mdl.pending[id] = { resolve, reject };
+    _mdl.worker.postMessage({ id, op, task, model, input, labels });
+  });
+}
+
+// ── Runner: this window serves models to the amux API ──
+function _mdlRunnerStart() {
+  if (_mdl.es || !_mdlRunnerOn() || typeof EventSource === 'undefined' || typeof Worker === 'undefined') return;
+  const q = new URLSearchParams({ id: _mdlRunnerId(), kind: _mdlKind(), label: _mdlDeviceLabel(), models: _MDL_CLIENT_MODELS.map(m => m.id).join(',') });
+  let es;
+  try { es = new EventSource(_authUrl(API + '/api/inference/runners/connect?' + q)); } catch (e) { return; }
+  _mdl.es = es;
+  es.onopen = () => { _mdl.retry = 0; if (activeView === 'models') _mdlLoadTargets(); };
+  es.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.type === 'job') _mdlHandleJob(m);
+  };
+  es.onerror = () => {
+    // EventSource retries on its own; a 403 or 404 closes it for good.
+    if (es.readyState === EventSource.CLOSED) {
+      _mdl.es = null;
+      const wait = Math.min(60000, 2000 * Math.pow(2, _mdl.retry++));
+      setTimeout(_mdlRunnerStart, wait);
+    }
+  };
+}
+function _mdlRunnerStop() { if (_mdl.es) { try { _mdl.es.close(); } catch (e) { console.debug('[models] ignored', e && e.message); } _mdl.es = null; } }
+function _mdlSetRunner(on) {
+  try { localStorage.setItem('amux_models_runner', on ? '1' : '0'); } catch (e) { console.debug('[models] ignored', e && e.message); }
+  if (on) _mdlRunnerStart(); else _mdlRunnerStop();
+  setTimeout(_mdlLoadTargets, 500);
+}
+
+async function _mdlHandleJob(job) {
+  const model = job.model || _MDL_CLIENT_DEFAULT;
+  const t0 = performance.now();
+  let body;
+  try {
+    const r = await _mdlRunLocal('run', job.task, model, job.input, job.labels || []);
+    body = { job: job.job, runner: _mdlRunnerId(), ok: true, output: r.output, model, run_ms: r.run_ms };
+  } catch (e) {
+    body = { job: job.job, runner: _mdlRunnerId(), ok: false, error: String(e && e.message || e), model, run_ms: Math.round(performance.now() - t0) };
+  }
+  body.models = _MDL_CLIENT_MODELS.map(m => m.id);
+  try {
+    await fetch(API + '/api/inference/runners/result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch (e) { console.debug('[models] result post failed', e && e.message); }
+}
+
+// ── Tab ──
+function _mdlInit() {
+  if (!_mdl.inited) {
+    _mdl.inited = true;
+    const ta = document.getElementById('mdl-input');
+    if (ta && !ta.value) ta.value = 'The van heater died at 2am and I froze all night.';
+  }
+  const cb = document.getElementById('mdl-runner');
+  if (cb) cb.checked = _mdlRunnerOn();
+  const me = document.getElementById('mdl-me');
+  if (me) me.textContent = _mdlDeviceLabel() + ' · ' + _mdlRunnerId();
+  _mdlRenderApi();
+  _mdlLoadTargets();
+}
+
+function _mdlSetStatus(s) { const el = document.getElementById('mdl-status'); if (el) el.textContent = s || ''; }
+
+async function _mdlLoadTargets() {
+  try {
+    const j = await (await fetch(API + '/api/inference/targets')).json();
+    _mdl.targets = j.targets || [];
+  } catch (e) { _mdl.targets = []; _mdlSetStatus('Could not load targets: ' + e.message); }
+  _mdlRenderTargets();
+  _mdlRenderTargetSelect();
+}
+
+function _mdlTargetModels(t) {
+  if (!t) return [];
+  if (t.kind === 'server') return (t.models || []).map(m => ({ id: m.name, label: m.name + (m.parameters ? ' (' + m.parameters + ')' : '') }));
+  return _MDL_CLIENT_MODELS;
+}
+
+function _mdlRenderTargets() {
+  const el = document.getElementById('mdl-targets');
+  if (!el) return;
+  const mine = _mdlRunnerId();
+  el.innerHTML = _mdl.targets.map(t => {
+    const models = (t.models || []).map(m => m.name).filter(Boolean);
+    let extra = '';
+    if (t.kind === 'server') {
+      extra = (t.available ? '' : '<div class="ui-help mdl-why">' + esc(t.why || 'Ollama is not running.') + '</div>')
+        + '<div class="mdl-pull"><input id="mdl-pull-name" class="input" placeholder="Ollama model, e.g. smollm2:135m" list="mdl-pull-suggest" aria-label="Ollama model to download">'
+        + '<datalist id="mdl-pull-suggest">' + _MDL_OLLAMA_SUGGEST.map(s => '<option value="' + esc(s) + '">').join('') + '</datalist>'
+        + '<button class="btn" type="button" onclick="_mdlPull()"' + (t.available ? '' : ' disabled') + '>Download</button></div>';
+    }
+    const kindLabel = { server: 'Server', browser: 'Browser', ios: 'iPhone', mac: 'Mac app' }[t.kind] || t.kind;
+    return '<div class="mdl-target" data-mdl-target="' + esc(t.id) + '" data-mdl-available="' + (t.available ? '1' : '0') + '">'
+      + '<div class="mdl-target-head"><span class="mdl-kind">' + esc(kindLabel) + '</span><span class="mdl-target-name">' + esc(t.label || t.id) + (t.id === mine ? ' (this device)' : '') + '</span>'
+      + '<span class="mdl-dot ' + (t.available ? 'ic-ok' : 'ic-dim') + '">' + (t.available ? 'ready' : 'offline') + '</span></div>'
+      + '<div class="ui-help">' + esc((t.runtime || '') + ' · ' + (models.length ? models.join(', ') : 'no models yet') + (t.kind !== 'server' ? ' · target "' + t.id + '"' : '')) + '</div>'
+      + extra + '</div>';
+  }).join('') || '<div class="ui-help">No targets.</div>';
+}
+
+function _mdlRenderTargetSelect() {
+  const sel = document.getElementById('mdl-target');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = _mdl.targets.map(t => '<option value="' + esc(t.id) + '"' + (t.available ? '' : ' disabled') + '>' + esc((t.label || t.id) + (t.id === _mdlRunnerId() ? ' (this device)' : '') + (t.available ? '' : ' (offline)')) + '</option>').join('');
+  if (prev && _mdl.targets.some(t => t.id === prev && t.available)) sel.value = prev;
+  else { const first = _mdl.targets.find(t => t.available); if (first) sel.value = first.id; }
+  _mdlRenderModelSelect();
+}
+
+function _mdlRenderModelSelect() {
+  const sel = document.getElementById('mdl-model');
+  const t = _mdl.targets.find(x => x.id === (document.getElementById('mdl-target') || {}).value);
+  if (!sel) return;
+  const list = _mdlTargetModels(t);
+  sel.innerHTML = list.length ? list.map(m => '<option value="' + esc(m.id) + '">' + esc(m.label) + '</option>').join('')
+    : '<option value="">' + (t && t.kind === 'server' ? 'Download a model first' : 'No models') + '</option>';
+  if (t && t.kind === 'server' && t.default_model && list.some(m => m.id === t.default_model)) sel.value = t.default_model;
+}
+
+function _mdlLabels() {
+  return ((document.getElementById('mdl-labels') || {}).value || '').split(',').map(s => s.trim()).filter(Boolean);
+}
+
+async function _mdlInfer(target, model) {
+  const input = (document.getElementById('mdl-input') || {}).value || '';
+  const body = { target, task: 'classify', input, labels: _mdlLabels() };
+  if (model) body.model = model;
+  const t0 = performance.now();
+  try {
+    const r = await fetch(API + '/api/inference/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    j.wall_ms = Math.round(performance.now() - t0);
+    return j;
+  } catch (e) { return { ok: false, target, error: e.message }; }
+}
+
+async function _mdlRun() {
+  const target = document.getElementById('mdl-target').value;
+  const model = document.getElementById('mdl-model').value;
+  if (_mdlLabels().length < 2) { _mdlSetStatus('Give at least two labels, separated by commas.'); return; }
+  _mdlSetStatus('Running on ' + target + '... (the first run on a device downloads the model)');
+  const r = await _mdlInfer(target, model);
+  _mdl.results.unshift(r);
+  _mdlSetStatus(r.ok ? 'Done.' : 'Failed: ' + r.error);
+  _mdlRenderResults();
+}
+
+async function _mdlRunAll() {
+  if (_mdlLabels().length < 2) { _mdlSetStatus('Give at least two labels, separated by commas.'); return; }
+  const live = _mdl.targets.filter(t => t.available && (t.kind !== 'server' || (t.models || []).length));
+  _mdlSetStatus('Running on ' + live.length + ' targets...');
+  const rs = await Promise.all(live.map(t => _mdlInfer(t.id, t.kind === 'server' ? (t.models.some(m => m.name === t.default_model) ? t.default_model : t.models[0].name) : '')));
+  _mdl.results = rs.concat(_mdl.results);
+  _mdlSetStatus('Ran on ' + rs.filter(r => r.ok).length + ' of ' + rs.length + ' targets.');
+  _mdlRenderResults();
+}
+
+function _mdlRenderResults() {
+  const el = document.getElementById('mdl-results');
+  if (!el) return;
+  el.innerHTML = _mdl.results.slice(0, 20).map(r => {
+    const out = r.ok ? (r.output && r.output.label != null ? r.output.label : JSON.stringify(r.output)) : r.error;
+    const scores = r.ok && r.output && r.output.scores ? Object.entries(r.output.scores).map(([k, v]) => k + ' ' + v).join(' · ') : '';
+    return '<div class="mdl-result" data-mdl-ok="' + (r.ok ? '1' : '0') + '" data-mdl-result-target="' + esc(r.target || '') + '">'
+      + '<div class="mdl-result-label ' + (r.ok ? '' : 'ic-err') + '">' + esc(String(out)) + '</div>'
+      + '<div class="ui-help">' + esc([r.target, r.kind, r.model, r.latency_ms != null ? r.latency_ms + ' ms' : ''].filter(Boolean).join(' · ')) + '</div>'
+      + (scores ? '<div class="ui-help">' + esc(scores) + '</div>' : '') + '</div>';
+  }).join('');
+}
+
+async function _mdlPull() {
+  const name = ((document.getElementById('mdl-pull-name') || {}).value || '').trim();
+  if (!name) return;
+  _mdlSetStatus('Downloading ' + name + ' onto the server...');
+  try {
+    const j = await (await fetch(API + '/api/inference/ollama/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: name }) })).json();
+    _mdlSetStatus(j.ok ? 'Downloaded ' + name + ' in ' + Math.round(j.took_ms / 1000) + ' s.' : 'Download failed: ' + j.error);
+  } catch (e) { _mdlSetStatus('Download failed: ' + e.message); }
+  _mdlLoadTargets();
+}
+
+function _mdlRenderApi() {
+  const el = document.getElementById('mdl-api');
+  if (!el) return;
+  el.textContent = 'curl -sk -X POST "$(amux url)/api/inference/run" -H "Content-Type: application/json" \\\n'
+    + "  -d '{\"target\": \"server\", \"task\": \"classify\", \"input\": \"the heater died\", \"labels\": [\"positive\", \"negative\"]}'\n\n"
+    + '# target: "server" (Ollama), "browser", "ios", "mac" (the newest open window of that kind), or a runner id\n'
+    + '# GET /api/inference/targets lists every target and its models';
+}
+
+// Every open window offers its device to the API (Models > Run models on this device).
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(_mdlRunnerStart, 3000));
+else setTimeout(_mdlRunnerStart, 3000);
