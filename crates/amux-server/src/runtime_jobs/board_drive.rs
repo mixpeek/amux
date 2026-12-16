@@ -6460,6 +6460,7 @@ fn advance_card(
         let text = format!(
             "[amux] {card_id} is a capture shell ({why}). Not blocking pickup.\n\n\
              Not work? `amux board discard {card_id} --outcome-stdin`\n\
+             Asks something of you that is not yours? `amux board decline {card_id} \"<why, and who owns it if you know>\"`: its sender is told and decides whether to own it.\n\
              One task? Add next_action and acceptance_criteria, then `amux board retitle {card_id} \"<title>\" --desc-stdin`\n\
              Existing tasks? `amux board type {card_id} epic`, then \
              `amux board epic <child-id> {card_id}`. Reuse canonical tasks; do not duplicate them.\n\

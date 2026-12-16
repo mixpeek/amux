@@ -4355,6 +4355,31 @@ pub const FOLD_INFERRED_MARKER: &str = "[inferred]";
 /// actually addresses the capture. Absence of the marker reads as declared,
 /// which is the safe direction for the entries written before AF-616: they
 /// predate the distinction and most of them were peer folds.
+/// The log line a decline writes (board PATCH `declined`), and its reader.
+pub const DECLINED_MARKER: &str = "request declined: ";
+
+/// The reason a lane gave for declining a request it received, if it did.
+/// Like [`folded_into_detail`], only a line that BEGINS with the marker
+/// counts (after the `HH:MM` stamp and a `session: ` prefix), so prose that
+/// quotes the marker cannot read as a decline. The last decline wins.
+pub fn declined_detail(log: Option<&str>) -> Option<String> {
+    log.unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let body = line.trim();
+            let body = match body.strip_prefix('`').and_then(|r| r.split_once('`')) {
+                Some((_stamp, rest)) => rest.trim_start(),
+                None => body,
+            };
+            let body = match body.split_once(": ") {
+                Some((head, rest)) if !head.contains(' ') && rest.starts_with(DECLINED_MARKER) => rest,
+                _ => body,
+            };
+            body.strip_prefix(DECLINED_MARKER).map(|r| r.trim().to_string()).filter(|r| !r.is_empty())
+        })
+        .next_back()
+}
+
 pub fn folded_into_detail(log: Option<&str>) -> Option<(String, bool)> {
     let marker = "capture folded into ";
     log.unwrap_or_default()
@@ -4501,6 +4526,18 @@ fn terminal_summary(
     // "Linked assets: none recorded" describe a dropped task and a tidied
     // message equally well. For a message they are true and say nothing, and the
     // reader is its SENDER, who reads them as a report about work.
+    if row.status == "discarded" {
+        if let Some(why) = declined_detail(row.log.as_deref()) {
+            return Ok((
+                format!(
+                    "Final outcome: declined (from {from}): {}. The request went back \
+                     to its sender to own or route.",
+                    compact_terminal_text(&why, 600)
+                ),
+                assets.len(),
+            ));
+        }
+    }
     if is_capture_shell(row) && row.status == "discarded" {
         let tail = if assets.is_empty() {
             String::new()
@@ -9068,3 +9105,22 @@ mod needs_you_switch_tests {
     }
 }
 
+#[cfg(test)]
+mod declined_detail_tests {
+    use super::*;
+
+    #[test]
+    fn a_decline_line_is_read_with_or_without_stamp_and_session() {
+        assert_eq!(declined_detail(Some("request declined: not mine")).as_deref(), Some("not mine"));
+        assert_eq!(declined_detail(Some("`09:20` worker-b: request declined: infra owns it")).as_deref(), Some("infra owns it"));
+        assert_eq!(declined_detail(Some("a\n`09:20` request declined: first\n`09:30` request declined: second")).as_deref(),
+            Some("second"), "the last decline wins");
+    }
+
+    #[test]
+    fn prose_quoting_the_marker_is_not_a_decline() {
+        assert_eq!(declined_detail(Some("`09:20` STATUS (board): we never wrote request declined: x here")), None);
+        assert_eq!(declined_detail(Some("request declined:   ")), None, "a decline with no reason is not one");
+        assert_eq!(declined_detail(None), None);
+    }
+}

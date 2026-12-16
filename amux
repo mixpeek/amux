@@ -3840,7 +3840,7 @@ except Exception:
 _board_transition() {
   local id="$1" status="$2"; shift 2
   local ack="" newtype="" override="" rev="" outcome="" trigger="" force_reason="" verify_cmd=""
-  local folded_into=""
+  local folded_into="" declined=""
   local reviewer="" want_stdin="" evidence="" want_ev_stdin=""
   local checked=()
   while [[ $# -gt 0 ]]; do
@@ -3897,6 +3897,9 @@ _board_transition() {
       # MF-888/MF-890/MF-893 did NOT, because they folded by hand with
       # `board progress` then `board discard`. Same shape, wrong summary.
       --folded-into) folded_into="${2:-}"; [[ -n "$folded_into" ]] || die "--folded-into needs an ISSUE-ID"; shift 2 ;;
+      # --declined: this asked something of you and you will not do it. The
+      # reason goes back to the sender, who decides whether to own it.
+      --declined) declined="${2:-}"; [[ -n "$declined" ]] || die "--declined needs a reason (why it is not yours, and who owns it if you know)"; shift 2 ;;
       --ack) ack=1; shift ;;
       --checked)
         shift
@@ -3919,7 +3922,9 @@ _board_transition() {
       *) die "amux board: unknown flag '$1'
 Usage: amux board <status> <ID> [--checked \"crit\" ...] [--ack] [--type T] [--reviewer W] [--override-doing] [--trigger \"cond\"] [--verify-cmd \"cmd\"] [--evidence-stdin] [--force \"reason\"]
   discard only: [--folded-into <ID>]  the card whose work absorbed this one, so the
-                                      callback names it instead of reading as a drop" ;;
+                                      callback names it instead of reading as a drop
+                [--declined \"why\"]   it asked something of you that you will not do; the
+                                      sender is told why and decides whether to own it" ;;
     esac
   done
   # Now that argv is known-good, drain stdin. See --outcome-stdin above: doing
@@ -4111,13 +4116,14 @@ if ign:
   # empty, while 9 of those cards carried a good "[FORCED] <why>" in the desc:
   # --force had already refused to run without a reason, and it simply never
   # reached the ledger.
-  body=$(S="$status" A="$ack" T="$newtype" O="$override" R="$rev" G="$trigger" F="$force_reason" V="$reviewer" FI="$folded_into" VC="$verify_cmd" python3 -c '
+  body=$(S="$status" A="$ack" T="$newtype" O="$override" R="$rev" G="$trigger" F="$force_reason" V="$reviewer" FI="$folded_into" DC="$declined" VC="$verify_cmd" python3 -c '
 import json, os, sys, time
 b = {"status": os.environ["S"]}
 if os.environ.get("A"): b["gate_ack"] = True
 if os.environ.get("T"): b["type"] = os.environ["T"]
 if os.environ.get("V"): b["reviewer"] = os.environ["V"]
 if os.environ.get("FI"): b["folded_into"] = os.environ["FI"]
+if os.environ.get("DC"): b["declined"] = os.environ["DC"]
 if os.environ.get("VC"): b["verify_cmd"] = os.environ["VC"]
 if os.environ.get("O"): b["override_doing"] = True
 if os.environ.get("R"): b["rev"] = int(os.environ["R"])
@@ -4708,6 +4714,15 @@ print(json.dumps({"kind":"cli-argument-refused","operation":os.environ["OP"],
 cmd_board() {
   local AMUX_API="${AMUX_API:-https://localhost:8824}"
   local subcmd="${1:-help}"; shift 2>/dev/null || true
+  # `decline <ID> "why"`: a request you received that you will not do. It is a
+  # discard with --declined, so the sender is told why and decides whether to
+  # own it (owner, 2026-12-16).
+  if [[ "$subcmd" == "decline" ]]; then
+    [[ -n "${1:-}" && -n "${2:-}" ]] || die "Usage: amux board decline <ISSUE-ID> \"why it is not yours, and who owns it if you know\""
+    local _did="$1" _why="$2"; shift 2
+    set -- "$_did" --declined "$_why" "$@"
+    subcmd="discard"
+  fi
 
   case "$subcmd" in
     graph)
@@ -6444,6 +6459,7 @@ ${BOLD}amux board${RESET} — manage board issues from the CLI
   amux board status-update <ID> …  (for the owning worker) post status to the board
                                    (prose, --stdin or --file <path>; NOT the gate flags below)
   amux board discard <ID>          Retire a card that is not a unit of work (ungated).
+  amux board decline <ID> "why"    A request you will not do: its sender is told why and decides whether to own it.
                                    --folded-into <ID> when its work moved to another
                                    card: the terminal callback names that card instead
                                    of telling the sender their request was dropped

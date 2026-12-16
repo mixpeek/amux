@@ -3000,12 +3000,13 @@ pub(crate) async fn dispatch_pending_callbacks(
         // request without resolving the dependency" puts a false accusation in
         // front of the one party who will act on it.
         let folded = bs::folded_into_detail(row.log.as_deref());
+        let declined = bs::declined_detail(row.log.as_deref());
         // AMUX-4558. The sender of a captured message made no request, so a
         // discard owes them no receipt. Suppressed here rather than at arming
         // time because only this point knows whether the discard was a FOLD:
         // `folded_into` is written on the way out, and a fold DOES owe the
         // sender the id their content moved to.
-        if folded.is_none() && bs::is_capture_shell(&row) && row.status == "discarded" {
+        if folded.is_none() && declined.is_none() && bs::is_capture_shell(&row) && row.status == "discarded" {
             report.suppressed += 1;
             let id_w = row.id.clone();
             let stable_w = stable_id.clone();
@@ -3066,7 +3067,9 @@ pub(crate) async fn dispatch_pending_callbacks(
             }
         }
         let folded_note;
-        let resolution = if let Some((target, inferred)) = folded.as_ref() {
+        let resolution = if declined.is_some() {
+            "declined your request"
+        } else if let Some((target, inferred)) = folded.as_ref() {
             // AF-616: an INFERRED target was chosen by adjacency and nothing
             // compared it to the capture. Saying so costs one clause and is the
             // difference between a fact and a guess for the lane reading this.
@@ -3094,6 +3097,22 @@ pub(crate) async fn dispatch_pending_callbacks(
              source message, and produced assets.",
             row.id, row.title, sender, resolution, row.status, outcome, row.id
         );
+        // A DECLINE HANDS THE DECISION BACK. The sender is the one who knows
+        // what the request was for, so it decides, and the default it is
+        // steered away from is the reflex of forwarding the same ask again.
+        if let Some(why) = declined.as_deref() {
+            prompt.push_str(&format!(
+                "\n{sender} declined it: {why}\n\
+                 Decide now who owns this. If it is yours to do, or you can do it \
+                 yourself, own it: put it on your own board and do it. Route it to \
+                 another lane only if that lane clearly owns it, and say why that lane. \
+                 Do not send it back to {sender} unchanged. If nobody should do it, \
+                 drop it and say so where it came from."
+            ));
+            tracing::info!(verdict = "request_decline_returned", task_id = %row.id,
+                target_session = %target, sender = %sender, measured = true, n_considered = 1,
+                "returned a declined request to its sender to own or route");
+        }
         if let Some((fold_target, _)) = folded.as_ref() {
             prompt.push_str(&format!(
                 "\nFurther captures of yours folded into {fold_target} in the next {} minutes are not announced separately.",
@@ -3333,6 +3352,14 @@ mod callback_dispatch_tests {
     /// A capture shell: the card amux makes out of somebody's inbound message.
     /// `fold_target` writes the server's own fold marker into the log.
     fn capture_shell(state: &AppState, fold_target: Option<&str>) -> String {
+        capture_shell_logged(state, fold_target.map(|t| format!("`09:15` capture folded into {t}")))
+    }
+
+    fn capture_shell_logged(state: &AppState, log: Option<String>) -> String {
+        capture_shell_at(state, log, true)
+    }
+
+    fn capture_shell_at(state: &AppState, log: Option<String>, discard: bool) -> String {
         let new = bs::NewIssue {
             acceptance_criteria: None,
             next_action: None,
@@ -3359,15 +3386,19 @@ mod callback_dispatch_tests {
             callback_session: Some("worker-a".into()),
             callback_prompt: None,
         };
-        let fold = fold_target.map(str::to_owned);
+        let fold = log;
         let id = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let id_w = id.clone();
         state
             .store
             .write(move |conn| {
                 let mut row = bs::create_issue(conn, &new, 1000)?;
-                if let Some(target) = &fold {
-                    row.log = Some(format!("`09:15` capture folded into {target}"));
+                if let Some(line) = &fold {
+                    row.log = Some(line.clone());
+                }
+                if !discard {
+                    *id_w.lock().unwrap() = row.id;
+                    return Ok(crate::db::WriteOutcome { applied: true, events: vec![] });
                 }
                 row.status = "discarded".into();
                 row.updated = 2000;
@@ -3490,6 +3521,62 @@ mod callback_dispatch_tests {
             "a real request still gets its answer"
         );
         assert_eq!(queued_for(&state, &request), 1);
+    }
+
+    /// A DECLINED capture goes back to its sender (owner, 2026-12-16: "if a
+    /// worker rejects a message ... that rejection should tell the worker ...
+    /// and it should be intelligent enough to decide if it needs to own that
+    /// instead of farming it out"). The same capture discarded WITHOUT a
+    /// decline stays suppressed, so this is the decline and not a general
+    /// re-opening of capture receipts.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_declined_capture_returns_to_its_sender_with_the_reason_and_the_decision() {
+        let home = tempfile::tempdir().unwrap();
+        let _home_guard = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        for worker in ["worker-a", "worker-b"] {
+            std::fs::write(home.path().join(format!("sessions/{worker}.env")), "CC_TAGS=\"test\"\n").unwrap();
+        }
+        let state = state(home.path());
+
+        let declined = capture_shell_logged(&state,
+            Some("`09:20` worker-b: request declined: rollouts are infra's, not mine".into()));
+        let report = dispatch_pending_callbacks(&state, Some(&declined)).await;
+        assert_eq!((report.queued, report.suppressed), (1, 0), "a decline is delivered, not suppressed");
+        assert_eq!(queued_for(&state, &declined), 1);
+        let text: String = {
+            let conn = state.store.read().unwrap();
+            conn.query_row("SELECT text FROM cmd_history WHERE session='worker-a' AND type='task-callback'",
+                [], |r| r.get(0)).unwrap()
+        };
+        assert!(text.contains("worker-b declined your request"), "{text}");
+        assert!(text.contains("rollouts are infra's, not mine"), "the reason reaches the sender: {text}");
+        assert!(text.contains("Decide now who owns this") && text.contains("own it")
+            && text.contains("Do not send it back to worker-b unchanged"), "the sender is asked to decide: {text}");
+
+        // THROUGH THE REAL PATCH: the receiving lane declines its open capture;
+        // the server writes the line, the card's outcome says declined, and
+        // the callback carries the reason.
+        let open = capture_shell_at(&state, None, false);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-amux-session", "worker-b".parse().unwrap());
+        let resp = patch_item(State(state.clone()), Path(open.clone()), headers,
+            Json(serde_json::json!({"status": "discarded", "declined": "deploys belong to infra"}))).await;
+        assert!(resp.status().is_success(), "{}", resp.status());
+        {
+            let conn = state.store.read().unwrap();
+            let row = bs::get_issue(&conn, &open).unwrap().unwrap();
+            assert_eq!(bs::declined_detail(row.log.as_deref()).as_deref(), Some("deploys belong to infra"), "{:?}", row.log);
+            assert!(row.last_result.as_deref().unwrap_or("").starts_with("Final outcome: declined"), "{:?}", row.last_result);
+        }
+        // The PATCH may already have dispatched it; either way it is queued once.
+        let _ = dispatch_pending_callbacks(&state, Some(&open)).await;
+        assert_eq!(queued_for(&state, &open), 1, "the declined request reaches its sender");
+
+        // CONTROL: the same shell with no decline stays suppressed.
+        let plain = capture_shell(&state, None);
+        let report = dispatch_pending_callbacks(&state, Some(&plain)).await;
+        assert_eq!((report.queued, report.suppressed), (0, 1));
     }
 
     /// Code completion has two edges: done records implementation, verified
@@ -9956,7 +10043,7 @@ fn discarded_by_refusal(map: &serde_json::Map<String, Value>) -> Vec<String> {
                 // writes a log line from it) and a caller who is told nothing
                 // changed cannot tell a registered fold from an ignored field,
                 // which is the failure this whole thread is about.
-                || matches!(k.as_str(), "desc_append" | "callback" | "folded_into" | "archive_outcome")
+                || matches!(k.as_str(), "desc_append" | "callback" | "folded_into" | "declined" | "archive_outcome")
         })
         .cloned()
         .collect();
@@ -10226,6 +10313,13 @@ mod af413_discarded_tests {
     }
 
     #[test]
+    fn declined_is_a_control_key_that_carries_content() {
+        assert!(!PATCH_WRITABLE.contains(&"declined"));
+        assert!(PATCH_CONTROL.contains(&"declined"), "or the decline is ignored");
+        assert_eq!(keys(json!({"status": "discarded", "declined": "not mine"})), ["declined"]);
+    }
+
+    #[test]
     fn folded_into_is_a_control_key_and_not_a_writable_column() {
         assert!(
             !PATCH_WRITABLE.contains(&"folded_into"),
@@ -10281,13 +10375,18 @@ fn patch_archived_value(value: &Value) -> i64 {
     ))
 }
 
-const PATCH_CONTROL: [&str; 14] = [
+const PATCH_CONTROL: [&str; 15] = [
     // Persisted in the attributed archive log, not a standalone column.
     "archive_outcome",
     // The lane ASSERTS that this card was folded into another. It is not read
     // from prose: the caller names the target and the SERVER writes the
     // canonical `capture folded into <ID>` line that `folded_into()` parses.
     "folded_into",
+    // The lane DECLINES a request it received, with its reason. Same contract
+    // as `folded_into`: the caller states its own act, the server writes the
+    // canonical `request declined: <why>` line that `declined_detail()` reads,
+    // and the terminal callback returns the request to its sender.
+    "declined",
     "expect_rev",
     "gate_ack",
     "gate_checked",
@@ -11907,6 +12006,32 @@ pub async fn patch_item(
                     });
                 }
             }
+            // A DECLINE is the receiving lane saying "this asked something of
+            // me and I will not do it", with why (owner, 2026-12-16: a worker's
+            // rejection must reach the worker that sent it, which then decides
+            // whether to own the work instead of farming it out). Only on a
+            // discard: a decline that leaves the card open is not one.
+            if let Some(why) = body_str(&map, "declined")
+                .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|t| !t.is_empty())
+            {
+                // The status this PATCH asks for is applied further down, so
+                // read the request rather than the row's current status.
+                let target = body_str(&map, "status").unwrap_or_else(|| next.status.clone());
+                if matches!(target.as_str(), "discarded" | "discard") {
+                    let old_log = next.log.as_deref().unwrap_or("").trim_end().to_string();
+                    let line = format!("{}{why}", bs::DECLINED_MARKER);
+                    next.log = Some(if old_log.is_empty() { line } else { format!("{old_log}\n{line}") });
+                    tracing::info!(verdict = "request_declined", task_id = %next.id,
+                        requester = %next.callback_session.as_deref().unwrap_or(""),
+                        measured = true, n_considered = 1,
+                        "a lane declined a request it received; the callback returns it to the sender");
+                } else {
+                    tracing::warn!(verdict = "request_decline_ignored_not_discard", task_id = %next.id,
+                        status = %target, measured = true, n_considered = 1,
+                        "declined was sent without discarding the card; nothing recorded");
+                }
+            }
             // Nullable epoch seconds. An explicit null CLEARS (re-arming a
             // trigger for re-verification); absent leaves it alone.
             if let Some(v) = map.get("last_verified_at") {
@@ -13403,6 +13528,7 @@ pub async fn patch_item(
                                     "why": "This card is still the auto-captured human command envelope. It was already claimed as active work; putting the unchanged envelope back in a queue loses the command's disposition and makes completed, delegated, and blocked work indistinguishable.",
                                     "how_to_fix": {
                                         "not_work": format!("amux board discard {} --outcome-stdin", next.id),
+                                        "not_yours": format!("amux board decline {} \"<why, and who owns it if you know>\"", next.id),
                                         "one_task": format!("amux board retitle {} \"<standalone task title>\" --desc-stdin", next.id),
                                         "several_tasks": format!("amux board decompose {} --stdin", next.id),
                                         "work_finished": "move the envelope to review/done with its outcome and evidence",
