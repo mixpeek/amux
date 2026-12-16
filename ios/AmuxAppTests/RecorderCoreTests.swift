@@ -53,8 +53,12 @@ final class RecorderCoreTests: XCTestCase {
         wait(1.5)
         // The audio session was taken: the handler iOS calls, then no audio.
         r.interrupted(true)
-        r.sources.compactMap { $0 as? ToneSource }.forEach { $0.stall(2) }
-        wait(3.5)
+        // Longer than the tone source's 2 s catch-up window (a backlog under it is
+        // produced late, not skipped): a 2 s stall sat on that edge, and a slow CI
+        // runner measured 1388 ms (red on 12-13, 12-15 and 12-16). 3 s, as the
+        // desktop sleep test uses.
+        r.sources.compactMap { $0 as? ToneSource }.forEach { $0.stall(3) }
+        wait(4.5)
         r.interrupted(false)
         wait(1)
         r.stop()
