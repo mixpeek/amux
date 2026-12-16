@@ -33803,6 +33803,7 @@ async function _dictNativeDone(ev, take) {
   const quick = await Promise.race([save, new Promise(r => setTimeout(() => r(null), 1500))]);
   let saved = !!(quick && quick.ok);
   if (quick && quick.text) text = quick.text;
+  _dictLearnFromNames(heard, text);
   if (!quick) save.then(d => {
     _dictBeacon(d && d.ok ? 'dict_native_saved_late' : 'dict_native_save_failed', { ms: Date.now() - t0, error: (d && d.error) || '' });
     if (d && d.ok && _peekTab === 'dictation') _dictLoad();
@@ -33814,6 +33815,15 @@ async function _dictNativeDone(ev, take) {
     stop_to_text_ms: Date.now() - ((take && take.stopAt) || t0), words: text.split(/\s+/).length, saved, names_fixed: text !== heard });
 }
 
+// What the server's names pass fixed ("mix peak research" -> "mixpeek-research")
+// is a word the recognizer keeps mishearing: learn it, as Wispr Flow does with
+// a name it corrected, so the next take is heard right on the device.
+function _dictLearnFromNames(heard, fixed) {
+  if (!heard || !fixed || heard === fixed) return;
+  const fixes = _dictRegions(heard, heard, fixed).slice(0, 3);
+  _dictBeacon('dict_names_fixed', { regions: fixes.length });
+  (async () => { for (const f of fixes) await _dictAskFix(f, null); })().catch(e => console.warn('dictation: learning a fixed name failed', e));
+}
 // Save one native take, once more after a failure, never aborted. Resolves to
 // {ok, text} or {ok:false, error}; a failure is a beacon, never silent.
 async function _dictNativeSave(body, clip) {
@@ -34473,6 +34483,44 @@ function _dictWordKey(w) { return String(w || '').replace(/^[\s"'(\[{]+|[\s"'.,;
 // The words an edit REPLACED in dictated text: one region, 1 to 3 words each
 // side, every replaced word from the dictation. [{from, to}] or [].
 function _dictCorrections(dictated, before, after) {
+  const all = _dictRegions(dictated, before, after);
+  if (all.length) return all;
+  return _dictCorrectionOne(dictated, before, after);
+}
+// EVERY small word swap in an edit, not only one (owner, 2026-12-16: "I don't
+// see any kind of automatic dictionary adding ... the Wispr Flow or Athena
+// experience"). The single-region rule learned 2 words while 30 takes were
+// dropped as rewrites: fix a name and also add a sentence, and nothing was
+// learned. A word-level alignment finds each replaced run; a run qualifies when
+// it is 1 to 3 words each side and every replaced word was dictated. Whatever
+// was added or deleted around it is ignored.
+function _dictRegions(dictated, before, after) {
+  const a = String(before || '').split(/\s+/).filter(Boolean), b = String(after || '').split(/\s+/).filter(Boolean);
+  if (!a.length || !b.length || a.length * b.length > 250000) return [];
+  const n = a.length, m = b.length, L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const heard = new Set(String(dictated || '').split(/\s+/).map(w => _dictWordKey(w).toLowerCase()));
+  const out = [], seen = new Set();
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) { i++; j++; continue; }
+    const si = i, sj = j;
+    while ((i < n || j < m) && !(i < n && j < m && a[i] === b[j])) {
+      if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) i++; else j++;
+    }
+    const from = a.slice(si, i).map(_dictWordKey).filter(Boolean), to = b.slice(sj, j).map(_dictWordKey).filter(Boolean);
+    if (!from.length || !to.length || from.length > 3 || to.length > 3) continue;
+    // Replacing everything is new text, not a fixed word (a one-word field
+    // is the exception), as the single-region rule always held.
+    if (si === 0 && i === n && n > 1) continue;
+    if (!from.every(w => heard.has(w.toLowerCase()))) continue;
+    const f = from.join(' '), t = to.join(' '), k = f.toLowerCase() + '>' + t.toLowerCase();
+    if (f !== t && !seen.has(k)) { seen.add(k); out.push({ from: f, to: t }); }
+  }
+  return out;
+}
+function _dictCorrectionOne(dictated, before, after) {
   const a = String(before || '').split(/\s+/).filter(Boolean), b = String(after || '').split(/\s+/).filter(Boolean);
   let i = 0;
   while (i < a.length && i < b.length && a[i] === b[i]) i++;
@@ -34493,10 +34541,14 @@ async function _dictOfferCorrection(el) {
   const w = _dictWatched.get(el);
   if (!w || !document.contains(el)) return;
   const now = el.value;
-  if (_dictRewritten(w.base, now)) { _dictWatched.delete(el); _dictBeacon('dict_watch_rewrite', {}); return; }
-  const fixes = _dictCorrections(w.dictated, w.base, now);
-  w.base = now;
-  if (fixes.length) await _dictAskFix(fixes[0], el);
+  // A big edit used to drop the take here. Its small swaps are still
+  // mishearings worth learning; _dictAskFix keeps only the ones that sound
+  // like what was heard, so a rewritten sentence teaches nothing.
+  const rewritten = _dictRewritten(w.base, now);
+  const fixes = rewritten ? _dictRegions(w.dictated, w.base, now) : _dictCorrections(w.dictated, w.base, now);
+  if (rewritten) { _dictWatched.delete(el); _dictBeacon('dict_watch_rewrite', { regions: fixes.length }); }
+  else w.base = now;
+  for (const fix of fixes.slice(0, 3)) await _dictAskFix(fix, el);
 }
 // A correction is learned the way Wispr Flow and Athena do it (owner,
 // 2026-12-12: "figure out what they do, and then incorporate that"): no

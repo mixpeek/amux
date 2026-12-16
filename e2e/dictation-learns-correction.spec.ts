@@ -157,3 +157,28 @@ test('a correction made just before a second dictation is still learned', async 
   await expect(learned(page)).toContainText('Mixpeek', { timeout: 6000 });
   expect(posted[0]).toEqual({ word: 'mix peak', correct: 'Mixpeek', learned: true });
 });
+
+// Owner, 2026-12-16: "I don't see any kind of automatic dictionary adding".
+// Fixing a name while also adding a sentence used to count as a rewrite and
+// teach nothing (30 takes dropped, 2 words learned). Now the swap inside is
+// learned, and a rewritten sentence still teaches nothing.
+test('a fix inside a bigger edit is still learned; a rewritten sentence is not', async ({ page }) => {
+  const posted = await setup(page);
+  await dictateThenEdit(page, 'ping mix peak about the demo', 'ping Mixpeek about the demo and ask Garik for the signed contract by Friday');
+  await expect(learned(page)).toContainText('Learned Mixpeek');
+  expect(posted).toContainEqual({ word: 'mix peak', correct: 'Mixpeek', learned: true });
+  const before = posted.length;
+  await page.locator('#dict-learned').evaluate(e => e.remove());
+  await dictateThenEdit(page, 'ship the pricing page today', 'I think we should wait on that one');
+  await page.waitForTimeout(600);
+  expect(posted.length, 'a rewritten sentence teaches nothing').toBe(before);
+});
+
+// The server's names pass fixed what the recognizer misheard: that is learned
+// without the person touching the text, as Wispr Flow does with names.
+test('a name the server corrected is learned with no edit at all', async ({ page }) => {
+  const posted = await setup(page);
+  await page.evaluate(() => (window as any)._dictLearnFromNames('send it to mix peak research now', 'send it to mixpeek-research now'));
+  await expect(learned(page)).toContainText('Learned mixpeek-research');
+  expect(posted).toContainEqual({ word: 'mix peak research', correct: 'mixpeek-research', learned: true });
+});

@@ -1836,6 +1836,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictLearnFromNames": {
+      "kind": "command._dictLearnFromNames",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictLearnedToast": {
       "kind": "command._dictLearnedToast",
       "feedback_required": true,
