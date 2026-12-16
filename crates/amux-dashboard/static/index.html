@@ -703,6 +703,17 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
             </select>
           </div>
           <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">Counts stay visible in every mode</div>
+          <!-- Keep the screen on (owner, 2026-12-15): per tab, for this device. -->
+          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2);gap:var(--space-2);">
+            <label for="keep-awake-select" style="font-size:var(--fs-lg);">Keep screen on</label>
+            <select id="keep-awake-select" class="input" onchange="_keepAwakeSetMode(this.value)" style="min-height:44px;width:auto;">
+              <option value="never">Never</option>
+              <option value="tabs">On the tabs I pick</option>
+              <option value="always">Whenever amux is open</option>
+            </select>
+          </div>
+          <div id="keep-awake-tabs" class="keep-awake-tabs"></div>
+          <div class="ui-help" style="margin-top:var(--space-0-5);">For this device. The screen stays on while one of these tabs is open and in front.</div>
           <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2);gap:var(--space-2);">
             <label for="settings-font-select" style="font-size:var(--fs-lg);">Font</label>
             <select id="settings-font-select" onchange="saveUiFont(this.value)"
@@ -795,6 +806,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-scratchpad" onclick="switchView('scratchpad')"><span class="tab-ico">📝</span><span class="tab-lbl">Scratchpad</span></button>
   <button id="tab-record" onclick="switchView('record')"><span class="tab-ico">🎙</span><span class="tab-lbl">Record</span></button>
   <button id="tab-models" title="Models: run a model on this server (Ollama), in this browser, the iPhone app or the Mac app, through one amux API" onclick="switchView('models')"><span class="tab-ico">&#x1F9E0;</span><span class="tab-lbl">Models</span></button>
+  <button id="tab-bluetooth" title="Bluetooth: connect a heart-rate strap or other sensor and stream it to amux live" onclick="switchView('bluetooth')"><span class="tab-ico">&#x1F493;</span><span class="tab-lbl">Bluetooth</span></button>
   <button id="tab-dictation" title="Dictation: the dictionary and settings every worker, the Mac app and the phone dictate with" onclick="switchView('dictation')"><span class="tab-ico">🎤</span><span class="tab-lbl">Dictation</span></button>
   <button id="tab-mdai" onclick="switchView('mdai')"><span class="tab-ico">&#x2726;</span><span class="tab-lbl">MDAI</span></button>
   <button id="tab-pages" title="Apps: apps with a backend, and files shared outside amux" onclick="switchView('pages')"><span class="tab-ico">&#x25A4;</span><span class="tab-lbl">Apps</span></button>
@@ -1124,6 +1136,28 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div class="mdl-section-label">Use it from a worker or an app</div>
     <pre id="mdl-api" class="mdl-api"></pre>
+<div id="bluetooth-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div class="recorder-wrap rec-app bt-wrap">
+    <div class="rec-head">
+      <div class="rec-head-text">
+        <div class="rec-title">Bluetooth</div>
+        <div class="rec-sub ui-help" id="bt-how">Connect a heart-rate strap or other sensor and stream it to amux live.</div>
+      </div>
+    </div>
+    <div class="bt-actions">
+      <button class="btn primary bt-needs-radio" id="bt-scan-hr" type="button" onclick="_btScan(true)">Find heart-rate sensor</button>
+      <button class="btn bt-needs-radio" id="bt-scan-all" type="button" onclick="_btScan(false)">Scan all devices</button>
+      <label class="bt-toggle"><span>Record</span><label class="theme-toggle"><input type="checkbox" id="bt-record" aria-label="Record readings" onchange="_btSetRecording(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></label>
+      <label class="bt-toggle"><span>Keep screen on</span><label class="theme-toggle"><input type="checkbox" id="bt-awake" aria-label="Keep the screen on while this tab is open" onchange="_keepAwakeSetTab('bluetooth', this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></label>
+    </div>
+    <div id="bt-status" class="ui-help bt-status" role="status" aria-live="polite"></div>
+    <div class="bt-section-label">Live <span id="bt-live-state" class="ui-help"></span></div>
+    <div id="bt-live" class="bt-live"></div>
+    <canvas id="bt-chart" class="bt-chart" aria-label="Heart rate, last 5 minutes"></canvas>
+    <div class="bt-section-label">Devices</div>
+    <div id="bt-devices" class="bt-list"></div>
+    <div class="bt-section-label">Recorded sessions</div>
+    <div id="bt-sessions" class="bt-list"></div>
   </div>
 </div>
 <div id="record-view" style="display:none;flex-direction:column;flex:1;min-height:0;">

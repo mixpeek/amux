@@ -119,6 +119,8 @@ struct WebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "amuxConverse")
         // Messages notifications (NotifyBridge.swift).
         config.userContentController.add(context.coordinator, name: "amuxNotify")
+        // The Bluetooth tab's sensors, streamed natively (BluetoothBridge.swift).
+        config.userContentController.add(context.coordinator, name: "amuxBluetooth")
         // Teleprompter selfie takes go to Photos through this bridge (AA-39).
         config.userContentController.addScriptMessageHandler(MediaBridge(), contentWorld: .page, name: "amuxMedia")
         // The dashboard's Switch server and amux Cloud account buttons (app.js _appBridge).
@@ -413,6 +415,7 @@ struct WebView: UIViewRepresentable {
             ScreenRecorderBridge.shared.setUp(webView: webView)
             ConverseBridge.shared.setUp(webView: webView)
             NotifyBridge.shared.setUp(webView: webView)
+            BluetoothBridge.shared.setUp(webView: webView)
         }
 
         // JS console → os_log bridge
@@ -424,9 +427,21 @@ struct WebView: UIViewRepresentable {
             }
             if message.name == "amuxApp" {
                 let op = (message.body as? [String: Any])?["op"] as? String ?? ""
+                // Settings > Keep screen on (app.js _keepAwakeApply): the idle
+                // timer, which a WKWebView wake lock does not reliably hold.
+                if op == "keep_awake_on" || op == "keep_awake_off" {
+                    guard parent.isActive else { return }
+                    UIApplication.shared.isIdleTimerDisabled = op == "keep_awake_on"
+                    logger.info("ios_keep_awake on=\(op == "keep_awake_on", privacy: .public)")
+                    return
+                }
                 logger.info("ios_app_bridge op=\(op, privacy: .public) active=\(self.parent.isActive)")
                 guard parent.isActive else { return }
                 parent.onAppBridge(op)
+                return
+            }
+            if message.name == "amuxBluetooth" {
+                BluetoothBridge.shared.handle(message.body as? [String: Any] ?? [:])
                 return
             }
             if message.name == "amuxNotify" {

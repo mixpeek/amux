@@ -156,6 +156,7 @@ pub mod sso;
 pub mod log_search;
 pub mod lookup;
 pub mod location;
+pub mod bluetooth;
 pub mod map;
 pub mod models;
 pub mod map_store;
@@ -587,6 +588,8 @@ pub fn router_with_connector_transport(
         .nest("/api/map", map::routes())
         // Models: one inference API for Ollama on this server and on-device runners (models.rs).
         .nest("/api/inference", models::routes())
+        // Bluetooth sensor readings: the Bluetooth tab and the iPhone app (bluetooth.rs).
+        .nest("/api/bluetooth", bluetooth::routes())
         // A device's push notification, fetched once by its token
         // (push/mod.rs: the push payload itself carries no content).
         .route("/api/share/push/{token}", axum::routing::get(crate::push::shared_notification))

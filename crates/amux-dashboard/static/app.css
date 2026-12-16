@@ -8336,6 +8336,25 @@ select.input { height:var(--control-height); }
 /* Record, three panes (owner's mockup, 2026-10-28): list | recording | summary.
    Phones: the list, then the open recording full screen with its panel below. */
 .recorder-wrap.rec-app { max-width:none; gap:var(--space-3); }
+/* ── Bluetooth tab ── */
+.bt-actions { display:flex; flex-wrap:wrap; gap:var(--space-2); align-items:center; }
+.bt-toggle { display:inline-flex; align-items:center; gap:var(--space-1-5); font-size:var(--fs-md); color:var(--text); }
+.bt-status { min-height:1.2em; }
+.bt-section-label { font-weight:600; font-size:var(--fs-md); color:var(--text); margin-top:var(--space-2); }
+.bt-list, .bt-live { display:flex; flex-direction:column; gap:var(--space-1-5); }
+.bt-dev, .bt-session, .bt-live-row { display:flex; align-items:center; gap:var(--space-3); padding:var(--space-2) var(--space-3); background:var(--card); border:1px solid var(--border); border-radius:var(--radius-md); }
+.bt-dev-main { flex:1; min-width:0; }
+.bt-dev-name { font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bt-dev-meta { overflow:hidden; text-overflow:ellipsis; }
+.bt-bpm, .bt-live-bpm { font-weight:700; font-variant-numeric:tabular-nums; color:var(--red); white-space:nowrap; }
+.bt-bpm { font-size:var(--fs-2xl); }
+.bt-live-bpm { font-size:var(--fs-6xl); line-height:1; }
+.bt-bpm span, .bt-live-bpm span { font-size:var(--fs-sm); font-weight:500; color:var(--dim); }
+.bt-stale .bt-live-bpm { color:var(--dim); }
+.bt-chart { width:100%; height:120px; background:var(--bg-inset); border:1px solid var(--border); border-radius:var(--radius-md); }
+.bt-empty { padding:var(--space-2) 0; }
+.keep-awake-tabs { display:flex; flex-wrap:wrap; gap:var(--space-1-5) var(--space-3); margin-top:var(--space-1); }
+.keep-awake-tab { display:inline-flex; align-items:center; gap:var(--space-1); font-size:var(--fs-md); color:var(--text); }
 .rec-head { display:flex; align-items:center; gap:var(--space-3); flex-wrap:nowrap; min-width:0; }
 .rec-head-text { flex:1; min-width:0; }
 .rec-title { font-size:var(--fs-2xl); font-weight:700; color:var(--text); }

@@ -102,9 +102,13 @@ targets:
           history: "Location history needs precise location to show the streets and paths you took."
         # audio: a recording started in the Record tab keeps going while the
         # app is hidden or the phone is locked (RecorderBridge.swift).
+        # Bluetooth tab (BluetoothBridge.swift): a heart-rate strap keeps
+        # streaming to the owner's server with the phone locked.
+        NSBluetoothAlwaysUsageDescription: "amux connects to your Bluetooth sensors, like a heart-rate chest strap, and streams their readings to your own amux server."
         UIBackgroundModes:
           - location
           - audio
+          - bluetooth-central
         ITSAppUsesNonExemptEncryption: false
         # Downloads from the dashboard are saved in the app's Documents folder
         # (Downloads.swift); these two make that folder show in the Files app
@@ -169,6 +173,8 @@ targets:
       - path: AmuxApp/Sources/ServerPanes.swift
       # The native Converse conversation's event logic (ConverseCoreTests).
       - path: AmuxApp/Sources/ConverseCore.swift
+      # Heart-rate packet parsing (BluetoothParseTests).
+      - path: AmuxApp/Sources/BluetoothBridge.swift
       # The native recorder's shared core, tested on the iOS runtime (RecorderCoreTests).
       - path: ../desktop/amux-recorder-core.swift
       # Screen recording queue, upload URL and audio mixing (ScreenRecordingTests).

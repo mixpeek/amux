@@ -570,6 +570,42 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_btConnect": {
+      "kind": "command._btConnect",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_btDisconnect": {
+      "kind": "command._btDisconnect",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_btFlush": {
+      "kind": "command._btFlush",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_btInit": {
+      "kind": "command._btInit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_btReading": {
+      "kind": "command._btReading",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_btScan": {
+      "kind": "command._btScan",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_btnDbg": {
       "kind": "command._btnDbg",
       "feedback_required": true,
