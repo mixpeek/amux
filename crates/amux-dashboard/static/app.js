@@ -7202,7 +7202,7 @@ function _frontDoorSignin() {
   location.replace('/?_fresh=signin' + location.hash);
 }
 if (/[?&]_fresh=signin\b/.test(location.search)) {
-  try { history.replaceState(null, '', '/' + location.hash); } catch (_) {}
+  history.replaceState(null, '', '/' + location.hash);   // same origin: cannot throw
   // After the whole script ran: APP_VER is declared further down.
   setTimeout(() => {
     const body = _beaconGate({kind:'auth', verdict:'front_door_signin_returned', measured:true, n_considered:1, ver:APP_VER});
