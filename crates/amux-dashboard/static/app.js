@@ -92485,7 +92485,7 @@ function _scUrl(id, tail) {
 async function _scFetch(url, init) {
   const r = await fetch(url, Object.assign({ headers: _authHeaders({ 'Content-Type': 'application/json' }) }, init || {}));
   let d = null;
-  try { d = await r.json(); } catch (_) {}
+  try { d = await r.json(); } catch (e) { console.warn('[sidecars] a reply was not JSON', r.status, e); }
   if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
   return d || {};
 }

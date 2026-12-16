@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { cleanup } from './teardown';
 
 // Sidecars (owner, 2026-12-15): named terminals beside a worker, an accordion in its Sidecars tab.
 // Each runs the worker's CLI in its folder on its own conversation and receives nothing. This drives
@@ -118,6 +119,6 @@ test('a worker\'s sidecars: named live terminals in an accordion, with history, 
     await expect(panel.locator('.sc-item')).toHaveCount(0, { timeout: 15000 });
     expect((await (await page.request.get(api(''), { headers: auth })).json()).sidecars).toHaveLength(0);
   } finally {
-    await page.request.delete(`/api/sessions/${name}`, { headers: auth }).catch(() => {});
+    await cleanup('delete the test worker', () => page.request.delete(`/api/sessions/${name}`, { headers: auth }), info);
   }
 });

@@ -30,12 +30,11 @@
 //! sidecar_renamed, sidecar_send_failed, sidecar_refused.
 
 use super::session_verbs::{self as sv, sh_quote};
-use axum::extract::{Path as AxPath, Query};
+use axum::extract::Path as AxPath;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 const KEYS: &[&str] = &["Enter", "Escape", "C-c", "C-d", "Tab", "BTab", "Up", "Down", "Left", "Right", "BSpace", "PageUp", "PageDown"];
@@ -128,7 +127,10 @@ async fn spawn(worker: &str, id: &str) -> Result<(), String> {
         .map(|d| d.values).unwrap_or_default();
     sv::chat_terminal_spawn(&k, &work_dir, &prelude, &secrets, &launch).await?;
     // The pane stays when its CLI exits, so its last screen is still there to read.
-    let _ = sv::tmux(&["set-option", "-t", &sv::st(&k), "remain-on-exit", "on"]).await;
+    if !sv::tmux(&["set-option", "-t", &sv::st(&k), "remain-on-exit", "on"]).await.is_some_and(|o| o.status.success()) {
+        tracing::warn!(key = %k, measured = true, n_considered = 1, verdict = "sidecar_keep_on_exit_failed",
+            "a sidecar's pane will close with its CLI; its last screen is still kept on disk at each read");
+    }
     Ok(())
 }
 
@@ -250,8 +252,15 @@ pub async fn delete(AxPath((worker, id)): AxPath<(String, String)>, headers: Hea
     let Some((mut list, i)) = find(&worker, &id) else { return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar") };
     sv::chat_terminal_kill(&key(&worker, &id)).await;
     list.remove(i);
-    let _ = save(&worker, &list);
-    let _ = std::fs::remove_file(history_path(&worker, &id));
+    if let Err(e) = save(&worker, &list) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_refused", &format!("the sidecar list could not be saved: {e}"));
+    }
+    if let Err(e) = std::fs::remove_file(history_path(&worker, &id)) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(worker, id, error = %e, measured = true, n_considered = 1, verdict = "sidecar_history_left",
+                "a deleted sidecar's history file could not be removed");
+        }
+    }
     tracing::info!(worker, id, measured = true, n_considered = 1, verdict = "sidecar_deleted", "a sidecar and its history were removed");
     Json(json!({"ok": true})).into_response()
 }
@@ -266,20 +275,21 @@ async fn snapshot(worker: &str, id: &str) -> Option<String> {
     let text = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
     if !text.is_empty() {
         let p = history_path(worker, id);
-        let _ = std::fs::create_dir_all(p.parent().unwrap_or(&dir()));
-        let _ = std::fs::write(&p, &text);
+        if let Err(e) = std::fs::create_dir_all(p.parent().unwrap_or(&dir())).and_then(|()| std::fs::write(&p, &text)) {
+            tracing::warn!(worker, id, error = %e, measured = true, n_considered = 1, verdict = "sidecar_history_unsaved",
+                "a sidecar's screen could not be kept on disk; it shows live but will not outlive its pane");
+        }
     }
     Some(text)
 }
 
-pub async fn peek(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+pub async fn peek(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap) -> Response {
     if let Err(r) = admit(&worker, &headers) {
         return *r;
     }
     if find(&worker, &id).is_none() {
         return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar");
     }
-    let _ = q;
     let running = pane_state(&key(&worker, &id)).await;
     if sv::chat_terminal_alive(&key(&worker, &id)).await == Some(true) {
         if let Some(text) = snapshot(&worker, &id).await {
@@ -310,8 +320,13 @@ pub async fn send(AxPath((worker, id)): AxPath<(String, String)>, headers: Heade
         // Long input is pasted; give the CLI a moment before Enter, as a worker send does.
         tokio::time::sleep(std::time::Duration::from_millis(if text.len() > 200 { 400 } else { 120 })).await;
     }
-    let _ = sv::tmux(&["send-keys", "-t", &sv::pt(&k), "Enter"]).await;
-    Json(json!({"ok": true})).into_response()
+    match sv::tmux(&["send-keys", "-t", &sv::pt(&k), "Enter"]).await {
+        Some(o) if o.status.success() => Json(json!({"ok": true})).into_response(),
+        _ => {
+            tracing::warn!(worker, id, measured = true, n_considered = 1, verdict = "sidecar_send_failed", "a sidecar's Enter did not reach its pane");
+            err(StatusCode::BAD_GATEWAY, "sidecar_send_failed", "the text was typed but Enter did not reach the pane")
+        }
+    }
 }
 
 pub async fn keys(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
