@@ -7078,3 +7078,14 @@ CARD: none (this lane's board is off); owner asked to look at the Athena app on 
 SYMPTOM: Asked to "open athena intelligence app on my mac", the worker ran `open -a Athena` and `/usr/sbin/screencapture -x`, which exited 0 and saved an all-black PNG: a worker's process has no Screen Recording permission. It then tried the web app through `amux cdp`, which reached a login page. The primitive made for this, `amux computer mac list_windows` / `get_window_state`, appeared nowhere in the access ladder every worker reads; rung 3 described `amux computer` only as a sandboxed Linux desktop.
 COST: four wasted tool rounds and a wrong path (the web app, signed out) until the owner said "you have computer use amux".
 FIX: ~/.claude/CLAUDE.md rung 3 now names `amux computer mac list_windows` then `get_window_state` for an app on this Mac, says a raw screencapture from a worker is black with exit 0, and that `app_not_allowed` files the owner a Needs-you card to wait on. Not in the repo: that file has no repo source.
+
+## The land gate's Rust leg reads "unmeasured" on a wide change: its test filter no longer parses
+AREA: land-gate
+SEVERITY: blocks
+STATUS: open
+DATE: 2026-12-16
+SESSION: amux
+CARD: none (this lane's board is off); owner asked to take personal details out of the repo (MSG-154761)
+SYMPTOM: A text-only commit touching 688 files landed twice with `rust: rust_unmeasured`. The receipt's `legs.rust.detail` is a nextest filterset diagnostic (an underline and a `┬` pointer with no readable message): the gate builds one `-E` expression naming every changed module and binary, and at this width the expression does not parse, so no test runs. The verdict says unmeasured, which is honest, but neither the CLI summary nor the receipt says the filter itself was the cause.
+COST: two full gate runs (about 16 minutes of Rust leg each) that measured nothing; the Rust evidence for that commit had to come from a separate full `nextest run` by hand (6358 of 6388 passed; the rest traced to the change and fixed, or failing on main too).
+FIX: not made: scripts/land_gate.py is an [owner]-tier path. Proposal: past a few hundred changed modules, run the whole crate's tests instead of a per-module filter, and print the parse error's message in `detail` with verdict rust_filter_invalid.
