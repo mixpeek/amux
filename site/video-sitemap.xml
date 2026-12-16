@@ -332,6 +332,17 @@
     </video:video>
   </url>
   <url>
+    <loc>https://amux.io/demos/sidecars/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/sidecars/poster.jpg?v=d166b1a3</video:thumbnail_loc>
+      <video:title>Sidecars | amux demo</video:title>
+      <video:description>Open named terminals beside a worker. Each sidecar runs the worker&#x27;s own CLI, with its model, folder, rules and secrets, on a conversation of its own, and nothing the worker receives is delivered to it.</video:description>
+      <video:content_loc>https://amux.io/demos/sidecars/demo.mp4?v=d166b1a3</video:content_loc>
+      <video:publication_date>2026-12-16</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
     <loc>https://amux.io/demos/policies/</loc>
     <video:video>
       <video:thumbnail_loc>https://amux.io/demos/policies/poster.jpg?v=1633c243</video:thumbnail_loc>
