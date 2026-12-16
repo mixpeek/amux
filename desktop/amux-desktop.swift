@@ -936,13 +936,11 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     func webView(_ webView: WKWebView,
                  didReceive challenge: URLAuthenticationChallenge,
                  completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let host = challenge.protectionSpace.host
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-           isLocalHost(host) || host == app?.serverURL?.host,
-           let trust = challenge.protectionSpace.serverTrust {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
-            completionHandler(.performDefaultHandling, nil)
+        // Any certificate only from a local host; the configured server's
+        // name is not enough, since a spoofed name is exactly the attack and
+        // these windows carry the owner's session cookies.
+        answerServerTrust(challenge, surface: "webkit") { d, c in
+            DispatchQueue.main.async { completionHandler(d, c) }
         }
     }
 

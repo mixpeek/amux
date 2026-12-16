@@ -693,19 +693,20 @@ func serverTrustVerdict(host: String, systemTrusts: () -> Bool) -> ServerTrustVe
 /// call site names it.
 typealias InsecureDelegate = ServerTrustDelegate
 
-/// The URLSession delegate for every native call to an amux server.
-class ServerTrustDelegate: NSObject, URLSessionDelegate {
-    private static let logLock = NSLock()
-    private static var lastRefusalLog: [String: Date] = [:]
-
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust else {
-            completionHandler(.performDefaultHandling, nil)
-            return
-        }
-        let host = challenge.protectionSpace.host
+/// Answers a TLS server-trust challenge by serverTrustVerdict, for native
+/// calls and the WebKit windows alike (`surface` names which in the log).
+/// The system's validation can block, so it runs off the caller's thread;
+/// `done` is called on a background queue.
+func answerServerTrust(_ challenge: URLAuthenticationChallenge, surface: String,
+                       _ done: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+          let trust = challenge.protectionSpace.serverTrust else {
+        done(.performDefaultHandling, nil)
+        return
+    }
+    let host = challenge.protectionSpace.host
+    if isLocalHost(host) { done(.useCredential, URLCredential(trust: trust)); return }
+    DispatchQueue.global(qos: .userInitiated).async {
         var why = ""
         let verdict = serverTrustVerdict(host: host) {
             var err: CFError?
@@ -715,25 +716,37 @@ class ServerTrustDelegate: NSObject, URLSessionDelegate {
         }
         switch verdict {
         case .acceptAnyCertificate:
-            completionHandler(.useCredential, URLCredential(trust: trust))
+            done(.useCredential, URLCredential(trust: trust))
         case .systemValidated:
-            completionHandler(.performDefaultHandling, nil)
+            done(.performDefaultHandling, nil)
         case .refused:
-            ServerTrustDelegate.logRefusal(host: host, why: why)
-            completionHandler(.cancelAuthenticationChallenge, nil)
+            ServerTrustDelegate.logRefusal(host: host, surface: surface, why: why)
+            done(.cancelAuthenticationChallenge, nil)
         }
+    }
+}
+
+/// The URLSession delegate for every native call to an amux server.
+class ServerTrustDelegate: NSObject, URLSessionDelegate {
+    private static let logLock = NSLock()
+    private static var lastRefusalLog: [String: Date] = [:]
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        answerServerTrust(challenge, surface: "native", completionHandler)
     }
 
     /// One line per host per minute: a poll against a hostile network would
     /// otherwise write one every few seconds.
-    private static func logRefusal(host: String, why: String) {
+    static func logRefusal(host: String, surface: String, why: String) {
         logLock.lock()
         let now = Date()
-        let due = lastRefusalLog[host].map { now.timeIntervalSince($0) >= 60 } ?? true
-        if due { lastRefusalLog[host] = now }
+        let key = surface + " " + host
+        let due = lastRefusalLog[key].map { now.timeIntervalSince($0) >= 60 } ?? true
+        if due { lastRefusalLog[key] = now }
         logLock.unlock()
         if due {
-            NSLog("amux: verdict=tls_untrusted_refused host=%@ reason=%@", host,
+            NSLog("amux: verdict=tls_untrusted_refused surface=%@ host=%@ reason=%@", surface, host,
                   why.replacingOccurrences(of: "\n", with: " "))
         }
     }
