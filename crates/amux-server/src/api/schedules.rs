@@ -2624,10 +2624,11 @@ pub async fn run_now(
         let sid_w = sid.clone();
         let source_w = source.clone();
         let by_w = by.clone();
+        let per_event = event.is_some();
         let claim_write = state
             .store
             .write_async(move |conn| {
-                let claim = scheduler::claim_manual_shell_run(conn, &sid_w, &source_w)?;
+                let claim = scheduler::claim_shell_run(conn, &sid_w, &source_w, per_event)?;
                 let events = if claim.started() {
                     vec![
                         ev(&sid_w, MutationKind::Updated),

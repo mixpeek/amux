@@ -1471,6 +1471,8 @@ async fn delete_worker_inner(State(state): State<AppState>, Path(key): Path<Stri
     let slot: Arc<Mutex<Option<StepOutcome>>> = Arc::new(Mutex::new(None));
     let slot_w = slot.clone();
     let key_w = key.clone();
+    let hook: Arc<Mutex<Option<(String, String, String)>>> = Arc::new(Mutex::new(None));
+    let hook_w = hook.clone();
     let write = state
         .store
         .write_async(move |conn| {
@@ -1495,7 +1497,8 @@ async fn delete_worker_inner(State(state): State<AppState>, Path(key): Path<Stri
             let mut after = row.clone();
             after.lifecycle = WorkerLifecycle::Deleted;
             after.deleted_at = Some(now_s.clone());
-            after.updated_at = now_s;
+            after.updated_at = now_s.clone();
+            *hook_w.lock().unwrap_or_else(|p| p.into_inner()) = Some((row.display_name.clone(), row.cwd.clone(), now_s));
             finish(
                 &slot_w,
                 StepOutcome::Applied {
@@ -1508,6 +1511,15 @@ async fn delete_worker_inner(State(state): State<AppState>, Path(key): Path<Stri
             )
         })
         .await;
+    // The `worker.deleted` hook (api/worker_deleted.rs). This path leaves the
+    // folder alone, so reading git after the write still sees it as it was.
+    let deleted = if write.is_ok() { hook.lock().unwrap_or_else(|p| p.into_inner()).take() } else { None };
+    if let Some((name, cwd, at)) = deleted {
+        use crate::api::worker_deleted as wd;
+        let git = wd::probe(&cwd).await;
+        let data = wd::event_data(&name, "workers", &at, &cwd, &git, &wd::AmuxReclaim::default());
+        wd::emit(&state, &name, data).await;
+    }
     step_response(write, slot, &key, StatusCode::OK)
 }
 

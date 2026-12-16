@@ -2085,6 +2085,27 @@ pub fn claim_manual_shell_run(
     schedule_id: &str,
     source: &str,
 ) -> rusqlite::Result<ShellRunClaim> {
+    claim_shell_run(conn, schedule_id, source, false)
+}
+
+/// [`claim_manual_shell_run`], and for an event-triggered run (`per_event`)
+/// a run of its own even while another is in flight.
+///
+/// The overlap lock exists so a second Run now tap attaches to the run already
+/// going instead of repeating its side effect. An event is not a repeat: the
+/// subscription engine already deduped it (dedupe key and cooldown), so a
+/// DIFFERENT event arriving while the first one's run is still going is a new
+/// occurrence. Attaching it to the running row dropped it: the run handler
+/// answered 202 "attached to the existing run", the fire read `triggered`, and
+/// the second event's command never ran (two workers deleted back to back
+/// cleaned up only the first, 2026-12-15). Each event now gets its own row; a
+/// hook that must not overlap itself serializes inside its script (`flock`).
+pub fn claim_shell_run(
+    conn: &Connection,
+    schedule_id: &str,
+    source: &str,
+    per_event: bool,
+) -> rusqlite::Result<ShellRunClaim> {
     let now = chrono::Utc::now().timestamp();
     // A goal check may run longer than the default (shell_timeout_for), and a
     // Run now pressed during it must not mark that live run as dead.
@@ -2114,8 +2135,14 @@ pub fn claim_manual_shell_run(
         Err(rusqlite::Error::QueryReturnedNoRows) => None,
         Err(e) => return Err(e),
     };
-    if let Some((run_id, ran_at)) = existing {
-        return Ok(ShellRunClaim::AlreadyRunning { run_id, ran_at });
+    match existing {
+        Some((run_id, ran_at)) if !per_event => return Ok(ShellRunClaim::AlreadyRunning { run_id, ran_at }),
+        Some((run_id, _)) => {
+            tracing::info!(schedule = schedule_id, source, overlaps_run = run_id, measured = true, n_considered = 1,
+                verdict = "schedule_event_run_overlaps",
+                "an event-triggered shell run started while another run of the same schedule is going");
+        }
+        None => {}
     }
 
     let source: String = source.chars().take(64).collect();
@@ -6071,6 +6098,32 @@ mod tests {
         assert_eq!(on, 0, "a one-off run by hand does not fire again at its time");
         assert!(why.starts_with("one-shot: run by hand"), "{why}");
         assert_eq!(read("SCHED-EVERY").0, 1, "a recurring schedule run by hand keeps its schedule");
+    }
+
+    #[tokio::test]
+    async fn an_event_run_gets_its_own_row_while_a_tap_attaches() {
+        let (store, _dir) = store();
+        let claims = store
+            .write_async(|conn| {
+                let mut row = make_row("SCHED-HOOK", "hook", None, "2026-12-15T00:00");
+                row.raw.insert("kind".into(), Value::from("shell"));
+                insert_schedule(conn, &row)?;
+                let first = claim_shell_run(conn, "SCHED-HOOK", "event:worker.deleted", true)?;
+                let second = claim_shell_run(conn, "SCHED-HOOK", "event:worker.deleted", true)?;
+                let tap = claim_shell_run(conn, "SCHED-HOOK", "manual:browser", false)?;
+                assert!(first.started() && second.started(), "a second event while the first runs is its own run");
+                assert_ne!(first.run_id(), second.run_id());
+                assert!(!tap.started(), "a Run now tap still attaches to the run in flight");
+                let running: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM schedule_runs WHERE schedule_id='SCHED-HOOK' AND status='running'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(running, 2);
+                Ok(WriteOutcome { applied: true, events: vec![] })
+            })
+            .await;
+        claims.unwrap();
     }
 
     #[tokio::test]
