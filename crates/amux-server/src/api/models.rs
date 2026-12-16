@@ -86,6 +86,9 @@ pub fn routes() -> Router<AppState> {
 pub const DEFAULT_OLLAMA_MODEL: &str = "smollm2:135m";
 /// How long a runner has to answer a job (first use downloads the model).
 const RUNNER_TIMEOUT: Duration = Duration::from_secs(180);
+/// A page confirms a job as soon as it gets it, before any download. A window
+/// the system put to sleep keeps its stream open and never confirms.
+const RUNNER_ACK: Duration = Duration::from_secs(10);
 /// A runner not heard from (no open stream) for this long is not listed.
 const RUNNER_STALE: Duration = Duration::from_secs(30);
 /// Where the registry is kept (the prefs key/value table).
@@ -442,6 +445,11 @@ struct Runner {
     /// replace each other forever (2026-12-16, 3,907 connects in an hour, with
     /// jobs lost in the gaps). Empty once every window has gone.
     windows: Vec<(u64, mpsc::Sender<Value>)>,
+    /// Its page confirms each job (older pages do not).
+    acks: bool,
+    /// It left a job unconfirmed or unanswered, so it is probably asleep.
+    /// Used only when nothing else fits. Cleared when it posts or reconnects.
+    quiet: bool,
     /// Connects since `burst_at`, so a reconnect storm is logged.
     burst: u32,
     burst_at: Instant,
@@ -450,6 +458,7 @@ struct Runner {
 /// A job waiting for its answer: who waits, and which window holds it.
 struct PendingJob {
     answer: oneshot::Sender<Value>,
+    ack: Option<oneshot::Sender<()>>,
     runner: String,
     conn: u64,
     msg: Value,
@@ -486,6 +495,9 @@ struct ConnectQ {
     /// Comma-separated tasks it runs (an older window sends none: classify).
     #[serde(default)]
     tasks: String,
+    /// "1" when the page confirms each job it receives.
+    #[serde(default)]
+    ack: String,
 }
 
 async fn runner_connect(State(state): State<AppState>, headers: HeaderMap, OriginalUri(uri): OriginalUri, Query(q): Query<ConnectQ>) -> Response {
@@ -506,7 +518,7 @@ async fn runner_connect(State(state): State<AppState>, headers: HeaderMap, Origi
     }
     let windows = add_window(&q.id, Runner {
         kind: q.kind.clone(), label: q.label.chars().take(80).collect(), models, tasks, connected_at: now, last_seen: now,
-        windows: vec![(conn, tx)], burst: 0, burst_at: now,
+        windows: vec![(conn, tx)], acks: q.ack == "1", quiet: false, burst: 0, burst_at: now,
     });
     tracing::info!(target: "amux::models", verdict = "model_runner_connected", runner = %q.id, kind = %q.kind, windows, "model runner connected");
     let hello = Event::default().data(json!({"type": "hello", "id": q.id}).to_string());
@@ -550,6 +562,9 @@ struct ResultBody {
     models: Option<Vec<String>>,
     #[serde(default)]
     runner: Option<String>,
+    /// Only "I have this job": the answer comes in a later post.
+    #[serde(default)]
+    ack: bool,
 }
 
 async fn runner_result(State(state): State<AppState>, headers: HeaderMap, OriginalUri(uri): OriginalUri, Json(b): Json<ResultBody>) -> Response {
@@ -558,11 +573,18 @@ async fn runner_result(State(state): State<AppState>, headers: HeaderMap, Origin
     }
     let tx = {
         let mut r = lock();
-        if let (Some(id), Some(models)) = (&b.runner, &b.models) {
-            if let Some(run) = r.runners.get_mut(id) {
+        if let Some(run) = b.runner.as_ref().and_then(|id| r.runners.get_mut(id)) {
+            run.quiet = false;
+            if let Some(models) = &b.models {
                 run.models = models.iter().take(50).cloned().collect();
                 run.last_seen = Instant::now();
             }
+        }
+        if b.ack {
+            if let Some(a) = r.pending.get_mut(&b.job).and_then(|p| p.ack.take()) {
+                let _ = a.send(()); // the waiter may have gone; nothing to tell it
+            }
+            return Json(json!({"ok": true})).into_response();
         }
         r.pending.remove(&b.job).map(|p| p.answer)
     };
@@ -686,6 +708,8 @@ pub(crate) struct RuntimeInfo {
     pub installed: Vec<String>,
     pub tasks: Vec<String>,
     pub why: Option<String>,
+    /// Open, but it did not answer its last job: a last resort.
+    pub quiet: bool,
     /// Seconds since it connected (runners), for "newest of a kind".
     pub age_s: u64,
 }
@@ -730,11 +754,11 @@ async fn runtime_snapshot() -> (Vec<RuntimeInfo>, Vec<Value>) {
         RuntimeInfo {
             id: "server".into(), kind: "server".into(), label: "This server (Ollama)".into(), available: avail,
             installed: rows.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect(),
-            tasks: TASKS.iter().map(|t| t.to_string()).collect(), why, age_s: 0,
+            tasks: TASKS.iter().map(|t| t.to_string()).collect(), why, quiet: false, age_s: 0,
         },
         RuntimeInfo {
             id: "endpoint".into(), kind: "endpoint".into(), label: "OpenAI-compatible endpoints".into(), available: true,
-            installed: vec![], tasks: TASKS.iter().map(|t| t.to_string()).collect(), why: None, age_s: 0,
+            installed: vec![], tasks: TASKS.iter().map(|t| t.to_string()).collect(), why: None, quiet: false, age_s: 0,
         },
     ];
     let now = Instant::now();
@@ -743,8 +767,9 @@ async fn runtime_snapshot() -> (Vec<RuntimeInfo>, Vec<Value>) {
         r.runners.iter()
             .filter(|(_, run)| !run.windows.is_empty() || now.duration_since(run.last_seen) < RUNNER_STALE)
             .map(|(id, run)| RuntimeInfo {
-                id: id.clone(), kind: run.kind.clone(), label: run.label.clone(), available: !run.windows.is_empty(),
-                installed: run.models.clone(), tasks: run.tasks.clone(), why: None,
+                id: id.clone(), kind: run.kind.clone(), label: run.label.clone(), available: !run.windows.is_empty() && !run.quiet,
+                installed: run.models.clone(), tasks: run.tasks.clone(), quiet: run.quiet && !run.windows.is_empty(),
+                why: (run.quiet && !run.windows.is_empty()).then(|| "open, but it did not answer its last job. It may be asleep; bring amux to the front there.".to_string()),
                 age_s: now.duration_since(run.connected_at).as_secs(),
             })
             .collect()
@@ -879,6 +904,7 @@ fn resolve_target<'a>(target: &str, rts: &'a [RuntimeInfo], fits: &dyn Fn(&Runti
     // runtimes are listed newest first, so the first match is the newest.
     rts.iter().filter(kind_match).find(|r| r.available && fits(r))
         .or_else(|| rts.iter().filter(kind_match).find(|r| r.available))
+        .or_else(|| rts.iter().filter(kind_match).find(|r| r.quiet && fits(r)))
 }
 
 fn no_runner_error(target: &str) -> String {
@@ -902,7 +928,7 @@ pub(crate) fn plan_run<'a>(m: &ModelEntry, target: Option<&str>, rts: &'a [Runti
                 return Err(refuse(403, "not_allowed_here", format!("{} may run only on {}; change where it runs in Models, or pick one of those",
                     m.name, m.runs_on.join(", "))));
             }
-            if !rt.available {
+            if !rt.available && !rt.quiet {
                 let msg = if rt.kind == "server" { rt.why.clone().unwrap_or_else(|| "Ollama is not running".into()) } else { no_runner_error(t) };
                 return Err(refuse(404, "runtime_offline", msg));
             }
@@ -911,7 +937,8 @@ pub(crate) fn plan_run<'a>(m: &ModelEntry, target: Option<&str>, rts: &'a [Runti
         None => {
             let ok: Vec<&RuntimeInfo> = rts.iter().filter(|r| allowed_on(m, r)).collect();
             // Prefer a runtime that already has it, then any live one.
-            ok.iter().find(|r| r.available && r.installed.contains(&m.model_ref)).or_else(|| ok.iter().find(|r| r.available)).copied()
+            ok.iter().find(|r| r.available && r.installed.contains(&m.model_ref)).or_else(|| ok.iter().find(|r| r.available))
+                .or_else(|| ok.iter().find(|r| r.quiet)).copied()
                 .ok_or_else(|| {
                     let names: Vec<&str> = ok.iter().map(|r| r.id.as_str()).collect();
                     refuse(404, "runtime_offline", if names.is_empty() {
@@ -1172,14 +1199,48 @@ async fn infer_openai(m: &ModelEntry, task: &str, input: &str, labels: &[String]
 }
 
 /// Send a job to a runner and wait for its answer.
-async fn runner_job(runner: &str, msg: Value, timeout: Duration) -> Result<Value, String> {
+async fn runner_job(runner: &str, msg: Value, timeout: Duration) -> Result<Value, JobFail> {
+    runner_job_within(runner, msg, RUNNER_ACK, timeout).await
+}
+
+/// Why a job has no answer. `asleep`: the window never confirmed it, so no
+/// work started and another runtime may take it.
+#[derive(Debug)]
+struct JobFail {
+    asleep: bool,
+    error: String,
+}
+
+impl From<String> for JobFail {
+    fn from(error: String) -> Self {
+        JobFail { asleep: false, error }
+    }
+}
+
+/// Forget an unanswered job and stop preferring the window that left it.
+fn give_up(runner: &str, job: &str, why: &'static str) {
+    let mut r = lock();
+    r.pending.remove(job);
+    if let Some(run) = r.runners.get_mut(runner) {
+        run.quiet = true;
+    }
+    tracing::warn!(target: "amux::models", verdict = "model_runner_not_answering", runner = %runner, job = %job, why,
+        "a connected model runner did not take its job; others are preferred until it answers");
+}
+
+async fn runner_job_within(runner: &str, msg: Value, ack_within: Duration, timeout: Duration) -> Result<Value, JobFail> {
     let (conn, tx) = runner_tx(runner).ok_or_else(|| no_runner_error(runner))?;
     let job = next_job_id();
-    let (answer, orx) = oneshot::channel();
+    let (answer, mut orx) = oneshot::channel();
+    let (ack, mut acked) = oneshot::channel();
     let mut msg = msg;
     msg["type"] = json!("job");
     msg["job"] = json!(job);
-    lock().pending.insert(job.clone(), PendingJob { answer, runner: runner.to_string(), conn, msg: msg.clone() });
+    let acks = {
+        let mut r = lock();
+        r.pending.insert(job.clone(), PendingJob { answer, ack: Some(ack), runner: runner.to_string(), conn, msg: msg.clone() });
+        r.runners.get(runner).is_some_and(|run| run.acks)
+    };
     // A window that closed in between hands the job to another one: here if
     // its stream was already gone, in mark_stream_closed if it goes later.
     if tx.send(msg).await.is_err() {
@@ -1187,16 +1248,30 @@ async fn runner_job(runner: &str, msg: Value, timeout: Duration) -> Result<Value
         rehome_jobs(&mut r, runner);
         if r.pending.get(&job).is_some_and(|p| p.conn == conn) {
             r.pending.remove(&job);
-            return Err("the runner went away before it got the job".into());
+            return Err("the runner went away before it got the job".to_string().into());
+        }
+    }
+    let answered = |r: Result<Value, oneshot::error::RecvError>| match r {
+        Ok(v) if v["ok"].as_bool() == Some(true) => Ok(v),
+        Ok(v) => Err(v["error"].as_str().unwrap_or("the runner failed").to_string().into()),
+        Err(_) => Err("the runner dropped the job".to_string().into()),
+    };
+    if acks {
+        tokio::select! {
+            r = &mut orx => return answered(r),
+            _ = &mut acked => {}
+            _ = tokio::time::sleep(ack_within) => {
+                give_up(runner, &job, "no confirmation");
+                return Err(JobFail { asleep: true, error: format!("'{runner}' is connected but did not take the job in {} s. \
+                    The window may be asleep; bring amux to the front there, or pick another device.", ack_within.as_secs()) });
+            }
         }
     }
     match tokio::time::timeout(timeout, orx).await {
-        Ok(Ok(v)) if v["ok"].as_bool() == Some(true) => Ok(v),
-        Ok(Ok(v)) => Err(v["error"].as_str().unwrap_or("the runner failed").to_string()),
-        Ok(Err(_)) => Err("the runner dropped the job".to_string()),
+        Ok(r) => answered(r),
         Err(_) => {
-            lock().pending.remove(&job);
-            Err(format!("the runner did not answer in {} s", timeout.as_secs()))
+            give_up(runner, &job, "no answer");
+            Err(format!("the runner did not answer in {} s", timeout.as_secs()).into())
         }
     }
 }
@@ -1225,19 +1300,37 @@ async fn infer(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<
         return refusal(StatusCode::BAD_REQUEST, "bad_labels", "classify needs at least two labels");
     }
     let started = Instant::now();
-    let (target, kind) = (rt.id.clone(), rt.kind.clone());
+    let (mut target, mut kind) = (rt.id.clone(), rt.kind.clone());
     let mut ran_model = model.model_ref.clone();
-    let raw: Result<Value, String> = match kind.as_str() {
-        "server" => infer_ollama(&model.model_ref, &task, &b.input, &labels).await,
-        "endpoint" => infer_openai(&model, &task, &b.input, &labels).await,
-        _ => {
-            let msg = json!({"op": "run", "task": task, "model": model.model_ref, "input": b.input, "labels": labels});
-            runner_job(&target, msg, RUNNER_TIMEOUT).await.map(|v| {
+    let mut tried: Vec<String> = vec![];
+    let raw: Result<Value, String> = loop {
+        match kind.as_str() {
+            "server" => break infer_ollama(&model.model_ref, &task, &b.input, &labels).await,
+            "endpoint" => break infer_openai(&model, &task, &b.input, &labels).await,
+            _ => {}
+        }
+        let msg = json!({"op": "run", "task": task, "model": model.model_ref, "input": b.input, "labels": labels});
+        match runner_job(&target, msg, RUNNER_TIMEOUT).await {
+            Ok(v) => {
                 if let Some(m) = v["model"].as_str() {
                     ran_model = m.to_string();
                 }
-                v["output"].clone()
-            })
+                break Ok(v["output"].clone());
+            }
+            // Nothing started there. Unless the caller named that device,
+            // the next one that fits takes it.
+            Err(f) if f.asleep && b.target.as_deref().map(str::trim) != Some(target.as_str()) => {
+                tried.push(target.clone());
+                let (now, _) = runtime_snapshot().await;
+                match plan_run(&model, b.target.as_deref(), &now) {
+                    Ok(next) if !tried.contains(&next.id) => {
+                        tracing::info!(target: "amux::models", verdict = "model_run_moved", from = %target, to = %next.id, "a sleeping runner's job went to another");
+                        (target, kind) = (next.id.clone(), next.kind.clone());
+                    }
+                    _ => break Err(f.error),
+                }
+            }
+            Err(f) => break Err(f.error),
         }
     };
     let ms = started.elapsed().as_millis() as u64;
@@ -1338,7 +1431,7 @@ async fn install_model(State(state): State<AppState>, headers: HeaderMap, Origin
             tracing::info!(target: "amux::models", verdict = "model_install", ok = r.is_ok(), target = %rt.id, model = %m.model_ref, took_ms = ms, "model install on a runner");
             match r {
                 Ok(_) => Json(json!({"ok": true, "model": m.model_ref, "target": rt.id, "took_ms": ms})).into_response(),
-                Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "model": m.model_ref, "target": rt.id, "error": e}))).into_response(),
+                Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "model": m.model_ref, "target": rt.id, "error": e.error}))).into_response(),
             }
         }
     }
@@ -1350,7 +1443,7 @@ mod tests {
 
     fn rt(id: &str, kind: &str, available: bool, installed: &[&str], age: u64) -> RuntimeInfo {
         RuntimeInfo { id: id.into(), kind: kind.into(), label: id.into(), available, installed: installed.iter().map(|s| s.to_string()).collect(),
-            tasks: TASKS.iter().map(|t| t.to_string()).collect(), why: None, age_s: age }
+            tasks: TASKS.iter().map(|t| t.to_string()).collect(), why: None, quiet: false, age_s: age }
     }
 
     fn fleet() -> Vec<RuntimeInfo> {
@@ -1542,7 +1635,7 @@ mod tests {
 
     fn window(conn: u64, tx: mpsc::Sender<Value>) -> Runner {
         Runner { kind: "mac".into(), label: "m".into(), models: vec![], tasks: vec![], connected_at: Instant::now(),
-            last_seen: Instant::now(), windows: vec![(conn, tx)], burst: 0, burst_at: Instant::now() }
+            last_seen: Instant::now(), windows: vec![(conn, tx)], acks: false, quiet: false, burst: 0, burst_at: Instant::now() }
     }
 
     #[tokio::test]
@@ -1585,5 +1678,26 @@ mod tests {
         answer.send(json!({"ok": true, "output": 1})).unwrap();
         assert_eq!(wait.await.unwrap().unwrap()["output"], 1);
         lock().runners.remove("t-job");
+    }
+
+    #[tokio::test]
+    async fn a_window_that_never_confirms_is_given_up_on_and_stops_being_preferred() {
+        let (tx1, mut rx1) = mpsc::channel(4);
+        add_window("t-asleep", Runner { acks: true, ..window(1, tx1) });
+        let f = runner_job_within("t-asleep", json!({"op": "run"}), Duration::from_millis(50), Duration::from_secs(10)).await.unwrap_err();
+        assert!(f.asleep && f.error.contains("asleep"), "{f:?}");
+        assert!(lock().runners["t-asleep"].quiet);
+        let job = rx1.recv().await.unwrap()["job"].as_str().unwrap().to_string();
+        assert!(!lock().pending.contains_key(&job), "nothing is left waiting");
+        // One that confirms keeps its job past the confirmation window.
+        let wait = tokio::spawn(async { runner_job_within("t-asleep", json!({"op": "run"}), Duration::from_millis(200), Duration::from_secs(10)).await });
+        let job = rx1.recv().await.unwrap()["job"].as_str().unwrap().to_string();
+        let ack = lock().pending.get_mut(&job).unwrap().ack.take().unwrap();
+        ack.send(()).unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let answer = lock().pending.remove(&job).expect("still waiting").answer;
+        answer.send(json!({"ok": true, "output": 2})).unwrap();
+        assert_eq!(wait.await.unwrap().unwrap()["output"], 2);
+        lock().runners.remove("t-asleep");
     }
 }

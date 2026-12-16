@@ -49,7 +49,9 @@ curl -sk -X POST -H 'Content-Type: application/json' "$AMUX_URL/api/inference/ru
   cache); otherwise the answer is 404 `unknown_model` with the registered ids.
 - `target` is optional. Omitted, the first live runtime the model may use runs it, preferring one
   that already holds it. A kind (`browser`, `ios`, `mac`) means the newest live runner of that
-  kind; `device` means any runner.
+  kind; `device` means any runner. One window per device serves. It confirms each job within 10 s;
+  one that does not is listed as not answering, and unless you named that runner the job moves to
+  the next that fits.
 - `task` defaults to the model's first task. `classify` needs two or more `labels`, except a model
   that has its own (a sentiment model).
 - The older shape with no model (`{target, task, input, labels}`) runs the target's default.
@@ -80,7 +82,8 @@ api_key_env?}`, `PATCH /api/inference/models/{id}` (name, tasks, runs_on, url; s
 - `verdict=model_output_unusable` when a runtime said ok with nothing usable for the task. The
   caller gets `run_failed`, never an empty success.
 - `verdict=model_run_refused`, `model_registry_changed`, `model_registry_unreadable`,
-  `model_install`, `ollama_pull`, `model_runner_connected` / `_disconnected`.
+  `model_install`, `ollama_pull`, `model_runner_connected` / `_disconnected`,
+  `model_runner_not_answering`, `model_run_moved`, `model_job_rehomed`, `model_runner_reconnect_storm`.
 - The dashboard beacons `model_result_unusable` to `/api/client-debug` if a result it is asked to
   show has nothing to show.
 

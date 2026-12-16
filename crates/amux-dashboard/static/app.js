@@ -92265,7 +92265,7 @@ const _MDL_SOURCES = {
 const _MDL_KIND_LABEL = { server: 'Server', endpoint: 'Endpoint', browser: 'Browser', ios: 'iPhone', mac: 'Mac app' };
 // An older server sends a job with no model; this is what it meant then.
 const _MDL_FALLBACK_MODEL = 'Xenova/mobilebert-uncased-mnli';
-const _mdl = { worker: null, seq: 0, pending: {}, jobs: new Set(), es: null, runtimes: [], models: [], progress: '', results: [], inited: false, retry: 0, lastModel: '' };
+const _mdl = { worker: null, seq: 0, pending: {}, jobs: new Set(), gate: null, release: null, es: null, runtimes: [], models: [], progress: '', results: [], inited: false, retry: 0, lastModel: '' };
 
 function _mdlKind() {
   const ua = navigator.userAgent || '';
@@ -92336,14 +92336,31 @@ async function _mdlCachedModels() {
 }
 
 // ── Runner: this window serves models to the amux API ──
-async function _mdlRunnerStart() {
+// One per device. A split pane or a worker peek is a whole dashboard in a
+// frame, and the app's windows share storage: on the owner's Mac one app held
+// 42 of these streams (2026-12-16). Frames never serve, and a Web Lock lets one
+// window hold the stream while the others wait to take over.
+function _mdlRunnerStart() {
   if (_mdl.es || !_mdlRunnerOn() || typeof EventSource === 'undefined' || typeof Worker === 'undefined') return;
+  if (window._peekEmbed || window.top !== window) return;
+  _mdl.es = 'waiting';
+  if (!navigator.locks) { _mdlRunnerConnect(); return; }
+  const gate = _mdl.gate = new AbortController();
+  navigator.locks.request('amux-model-runner', { signal: gate.signal }, () => new Promise(release => {
+    if (_mdl.gate !== gate) { release(); return; }
+    _mdl.release = release;
+    _mdlRunnerConnect();
+  })).catch(e => { if (!e || e.name !== 'AbortError') console.debug('[models] runner lock', e && e.message); });
+}
+async function _mdlRunnerConnect() {
+  const gate = _mdl.gate;
   _mdl.es = 'starting';
   const cached = await _mdlCachedModels();
-  const q = new URLSearchParams({ id: _mdlRunnerId(), kind: _mdlKind(), label: _mdlDeviceLabel(), models: cached.join(','), tasks: Object.keys(_MDL_TASKS).join(',') });
+  if (_mdl.gate !== gate || !_mdlRunnerOn()) { if (_mdl.gate === gate) _mdlRunnerStop(); return; }
+  const q = new URLSearchParams({ id: _mdlRunnerId(), kind: _mdlKind(), label: _mdlDeviceLabel(), models: cached.join(','), tasks: Object.keys(_MDL_TASKS).join(','), ack: '1' });
+  const again = () => setTimeout(() => { if (_mdl.gate === gate && _mdl.es === 'retry') _mdlRunnerConnect(); }, Math.min(60000, 2000 * Math.pow(2, _mdl.retry++)));
   let es;
-  try { es = new EventSource(_authUrl(API + '/api/inference/runners/connect?' + q)); } catch (e) { _mdl.es = null; return; }
-  if (!_mdlRunnerOn()) { es.close(); _mdl.es = null; return; }
+  try { es = new EventSource(_authUrl(API + '/api/inference/runners/connect?' + q)); } catch (e) { _mdl.es = 'retry'; again(); return; }
   _mdl.es = es;
   es.onopen = () => { _mdl.retry = 0; if (activeView === 'models') _mdlLoad(); };
   es.onmessage = ev => {
@@ -92352,14 +92369,15 @@ async function _mdlRunnerStart() {
   };
   es.onerror = () => {
     // EventSource retries on its own; a 403 or 404 closes it for good.
-    if (es.readyState === EventSource.CLOSED) {
-      _mdl.es = null;
-      const wait = Math.min(60000, 2000 * Math.pow(2, _mdl.retry++));
-      setTimeout(_mdlRunnerStart, wait);
-    }
+    if (es.readyState === EventSource.CLOSED && _mdl.es === es) { _mdl.es = 'retry'; again(); }
   };
 }
-function _mdlRunnerStop() { if (_mdl.es && _mdl.es.close) { try { _mdl.es.close(); } catch (e) { console.debug('[models] ignored', e && e.message); } } _mdl.es = null; }
+function _mdlRunnerStop() {
+  if (_mdl.es && _mdl.es.close) { try { _mdl.es.close(); } catch (e) { console.debug('[models] ignored', e && e.message); } }
+  const { gate, release } = _mdl;
+  _mdl.es = _mdl.gate = _mdl.release = null;
+  if (release) release(); else if (gate) gate.abort();
+}
 function _mdlSetRunner(on) {
   try { localStorage.setItem('amux_models_runner', on ? '1' : '0'); } catch (e) { console.debug('[models] ignored', e && e.message); }
   if (on) _mdlRunnerStart(); else _mdlRunnerStop();
@@ -92371,6 +92389,10 @@ async function _mdlHandleJob(job) {
   // window is still running answers on its own.
   if (_mdl.jobs.has(job.job)) return;
   _mdl.jobs.add(job.job);
+  // Say it arrived before any download starts: a window that stays silent is
+  // taken for asleep and the job goes to another device.
+  fetch(API + '/api/inference/runners/result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job: job.job, runner: _mdlRunnerId(), ack: true }) })
+    .catch(e => console.debug('[models] job confirmation failed', e && e.message));
   const model = job.model || _MDL_FALLBACK_MODEL;
   const op = job.op === 'load' ? 'load' : 'run';
   const t0 = performance.now();
@@ -92470,10 +92492,11 @@ function _mdlRenderRuntimes() {
         + '<div class="mdl-pull"><input id="mdl-pull-name" class="input" placeholder="Any Ollama tag, e.g. qwen2.5:0.5b" aria-label="Ollama model to download">'
         + '<button class="btn" type="button" onclick="_mdlPull()"' + (t.available ? '' : ' disabled') + '>Download</button></div>';
     }
+    else if (t.why) extra = '<div class="ui-help mdl-why">' + esc(t.why) + '</div>';
     const what = t.kind === 'endpoint' ? 'Models served at their URL' : (installed.length ? (t.kind === 'server' ? 'Installed: ' : 'Downloaded: ') + installed.join(', ') : (t.kind === 'server' ? 'No models installed yet' : 'Nothing downloaded yet; a model downloads on its first run'));
     return '<div class="mdl-target" data-mdl-target="' + esc(t.id) + '" data-mdl-available="' + (t.available ? '1' : '0') + '">'
       + '<div class="mdl-target-head"><span class="mdl-kind">' + esc(_MDL_KIND_LABEL[t.kind] || t.kind) + '</span><span class="mdl-target-name">' + esc(t.label || t.id) + (t.id === mine ? ' (this device)' : '') + '</span>'
-      + '<span class="mdl-dot ' + (t.available ? 'ic-ok' : 'ic-dim') + '">' + (t.available ? 'ready' : 'offline') + '</span></div>'
+      + '<span class="mdl-dot ' + (t.available ? 'ic-ok' : 'ic-dim') + '">' + (t.available ? 'ready' : t.why && t.kind !== 'server' ? 'not answering' : 'offline') + '</span></div>'
       + '<div class="ui-help">' + esc((t.runtime || '') + ' · runs ' + (t.tasks || []).map(x => (_MDL_TASKS[x] || x).toLowerCase()).join(', ') + (/^(browser|ios|mac)$/.test(t.kind) ? ' · target "' + t.id + '"' : '')) + '</div>'
       + '<div class="ui-help">' + esc(what) + '</div>'
       + extra + '</div>';

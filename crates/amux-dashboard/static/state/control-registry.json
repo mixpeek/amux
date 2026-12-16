@@ -4188,6 +4188,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_mdlRunnerConnect": {
+      "kind": "command._mdlRunnerConnect",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_mdlRunnerStart": {
       "kind": "command._mdlRunnerStart",
       "feedback_required": true,

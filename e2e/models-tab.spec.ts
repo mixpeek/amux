@@ -191,10 +191,10 @@ test('Models: one row of controls, nothing wider than the screen', async ({ page
   expect(Math.max(0, ...cardOverflow)).toBeLessThanOrEqual(0);
 });
 
-// Owner's Mac, 2026-12-16: the app's main window and a second window share a
-// runner id, the server kept one stream per id, and the two ended each other's
-// stream 3,907 times in an hour. Jobs sent in a gap were never answered.
-test('Models: two windows of one app stay connected, and either one answers', async ({ page }) => {
+// Owner's Mac, 2026-12-16: the app's windows and every embedded pane share a
+// runner id. They ended each other's stream 3,907 times in an hour, and one app
+// held 42 streams. One window serves; the next takes over when it closes.
+test('Models: one window per device serves, frames never do, and another takes over', async ({ page }) => {
   const connects: string[] = [];
   page.context().on('request', r => { if (r.url().includes('/inference/runners/connect')) connects.push(r.url()); });
   const me = await openModels(page);
@@ -202,17 +202,36 @@ test('Models: two windows of one app stay connected, and either one answers', as
   await second.goto('/');
   await second.waitForFunction(() => typeof (window as any)._mdlRunnerId === 'function');
   expect(await second.evaluate(() => (window as any)._mdlRunnerId())).toBe(me);
+  // A dashboard in a frame, as a split pane or a peek tile embeds it.
+  await second.evaluate(() => { const f = document.createElement('iframe'); f.src = '/?peekEmbed=nobody'; document.body.appendChild(f); });
+  // The runner starts 3 s after load and EventSource retries after 3 s.
+  await page.waitForTimeout(9000);
+  expect(connects.length, 'one stream for the device').toBe(1);
+  const run = (p: Page) => api(p, '/api/inference/run', { model: 'distilbert-sentiment', target: me, input: 'good' });
+  const first = await run(second);
+  expect(first.ok, JSON.stringify(first)).toBe(true);
+  // The serving window closes; the waiting one connects and answers.
+  await page.close();
   await expect.poll(() => connects.length, { timeout: 20000 }).toBe(2);
-  // EventSource reconnects 3 s after its stream ends, so a loop shows here.
-  await page.waitForTimeout(8000);
-  expect(connects.length, 'each window connects once').toBe(2);
-  const run = () => api(page, '/api/inference/run', { model: 'distilbert-sentiment', target: me, input: 'good' });
-  const both = await run();
-  expect(both.ok, JSON.stringify(both)).toBe(true);
-  // The newest window closes; the first one, never reconnected, answers.
-  await second.close();
-  const one = await run();
-  expect(one.ok, JSON.stringify(one)).toBe(true);
-  expect(one.output.label).toBe('POSITIVE');
-  expect(connects.length).toBe(2);
+  await expect.poll(async () => (await run(second)).output?.label, { timeout: 30000 }).toBe('POSITIVE');
+});
+
+// A sleeping window keeps its stream open and never runs anything. The server
+// waited 180 s for one, three times in a row.
+test('Models: a window that does not take its job is named asleep in seconds', async ({ page }) => {
+  const me = await openModels(page);
+  await page.evaluate(() => { (window as any).__h = (window as any)._mdlHandleJob; (window as any)._mdlHandleJob = () => {}; });
+  const t0 = Date.now();
+  const r = await api(page, '/api/inference/run', { model: 'distilbert-sentiment', target: me, input: 'good' });
+  expect(r.http).toBe(502);
+  expect(r.error).toContain('asleep');
+  expect(Date.now() - t0).toBeLessThan(30000);
+  const row = (await api(page, '/api/inference/runtimes')).runtimes.find((x: any) => x.id === me);
+  expect(row.available).toBe(false);
+  expect(row.why).toContain('asleep');
+  // Awake again, it can still be picked, and answering clears the mark.
+  await page.evaluate(() => { (window as any)._mdlHandleJob = (window as any).__h; });
+  const ok = await api(page, '/api/inference/run', { model: 'distilbert-sentiment', target: me, input: 'good' });
+  expect(ok.ok, JSON.stringify(ok)).toBe(true);
+  expect((await api(page, '/api/inference/runtimes')).runtimes.find((x: any) => x.id === me).available).toBe(true);
 });
