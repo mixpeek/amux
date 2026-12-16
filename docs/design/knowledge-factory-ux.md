@@ -336,6 +336,42 @@ page, no developer terms at Use level, and one place for all five.
 4. Describe-to-build through Intent (4.2), then the gallery (4.4).
 5. User-made themes and workspaces as files, and publishing factories to the gallery.
 
+## 6b. Walkthrough on a fresh server (2026-12-16)
+
+A new amux server (its own data folder, port and tmux, the dashboard from
+this branch) was walked as a new, non-technical person would, with a screenshot
+per step, starting the Close and reconciliation factory from two CSV exports.
+
+What worked end to end: the factory was made with its folder, one lead worker
+in the factory's group (the group lists it) and a weekly schedule with its
+wake check. From two files the worker wrote a reconciliation table and a
+summary that found the one real exception (an invoice closed 100.00 short),
+explained two others, and filed one plain question that showed on the
+factory's page above its results. Home showed "1 needs you · Latest:
+reconciliation-nov.csv"; one click opened the page; one more opened the
+result as a table.
+
+What was wrong, and is fixed in the same change:
+
+| Found | Fix |
+|---|---|
+| The first screen showed only Intent and More; Factories was not there and More did not describe it | A new person starts with Factories; More lists it first; Intent's empty screen offers "Start a factory" |
+| Giving a factory its files meant the developer file browser (a ~/ path, .amux chips, no upload) | "What it reads" on the factory page: its files and Add files |
+| Starting one ended on "Start: done" | "<name> is set up" |
+| A name already used by a worker failed half way and left a folder | Names avoid existing workers; a failed create removes what it made |
+| A factory could not take a worker it did not create, or show its schedules | Settings: who works on it (its group) with Add a worker and ×, and when it runs |
+| The first visit's folder check answered 404 and filed a bug card | It looks in the parent folder first |
+| Workers on a server whose home differs from the person's could not sign in to Claude (the login is in the Mac keychain, tied to the config folder) | Operational: a server for a person runs in their home |
+
+Still open:
+
+- **A new server's board fills with system cards** (about fifteen in
+  minutes: failing invariants, CI runs, unhealthy jobs). A non-technical
+  person reads them as their own to-dos. They belong to whoever operates the
+  server, not on the person's board.
+- Results are listed newest first; when a run writes a table and a summary
+  at once, the summary should lead.
+
 ## 7. Decisions for the owner
 
 1. **The name.** Decided (2026-12-16): Factory.
