@@ -8349,24 +8349,41 @@ select.input { height:var(--control-height); }
    Phones: the list, then the open recording full screen with its panel below. */
 .recorder-wrap.rec-app { max-width:none; gap:var(--space-3); }
 /* ── Bluetooth tab ── */
-.bt-actions { display:flex; flex-wrap:wrap; gap:var(--space-2); align-items:center; }
-.bt-toggle { display:inline-flex; align-items:center; gap:var(--space-1-5); font-size:var(--fs-md); color:var(--text); }
 .bt-status { min-height:1.2em; }
 .bt-section-label { font-weight:600; font-size:var(--fs-md); color:var(--text); margin-top:var(--space-2); }
-.bt-list, .bt-live { display:flex; flex-direction:column; gap:var(--space-1-5); }
-.bt-dev, .bt-session, .bt-live-row { display:flex; align-items:center; gap:var(--space-3); padding:var(--space-2) var(--space-3); background:var(--card); border:1px solid var(--border); border-radius:var(--radius-md); }
+.bt-list, .bt-feed { display:flex; flex-direction:column; gap:var(--space-1-5); min-width:0; }
+.bt-dev { display:flex; flex-direction:column; gap:var(--space-2); padding:var(--space-2) var(--space-3); background:var(--card); border:1px solid var(--border); border-radius:var(--radius-md); min-width:0; }
+.bt-dev-head { display:flex; align-items:center; gap:var(--space-3); min-width:0; }
+.bt-dev-toggle { flex:1; min-width:0; min-height:44px; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; background:none; border:0; padding:0; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.bt-dev-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .bt-dev-main { flex:1; min-width:0; }
-.bt-dev-name { font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.bt-dev-meta { overflow:hidden; text-overflow:ellipsis; }
-.bt-bpm, .bt-live-bpm { font-weight:700; font-variant-numeric:tabular-nums; color:var(--red); white-space:nowrap; }
-.bt-bpm { font-size:var(--fs-2xl); }
-.bt-live-bpm { font-size:var(--fs-6xl); line-height:1; }
-.bt-bpm span, .bt-live-bpm span { font-size:var(--fs-sm); font-weight:500; color:var(--dim); }
-.bt-stale .bt-live-bpm { color:var(--dim); }
-.bt-chart { width:100%; height:120px; background:var(--bg-inset); border:1px solid var(--border); border-radius:var(--radius-md); }
+.bt-dev-name { font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+.bt-dev-meta { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+.bt-gatt { display:flex; flex-direction:column; gap:var(--space-2); }
+.bt-svc { display:flex; flex-direction:column; gap:var(--space-1); padding-top:var(--space-2); border-top:1px solid var(--border); }
+.bt-svc-name, .bt-char-name { font-weight:600; color:var(--text); overflow-wrap:anywhere; }
+.bt-char { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-1-5) 0; min-width:0; }
+.bt-char-acts { display:flex; gap:var(--space-2); flex:0 0 auto; }
+.bt-uuid { font-family:var(--font-mono); font-weight:400; }
+.bt-val { display:flex; flex-wrap:wrap; gap:var(--space-1-5); align-items:baseline; min-width:0; }
+.bt-hex { font-family:var(--font-mono); font-size:var(--fs-sm); color:var(--dim); overflow-wrap:anywhere; word-break:break-all; min-width:0; }
+.bt-dec { font-weight:600; color:var(--text); font-variant-numeric:tabular-nums; }
+.bt-feed { max-height:50vh; overflow-y:auto; }
+.bt-feed-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-1) var(--space-2); padding:var(--space-1) var(--space-2); background:var(--card); border:1px solid var(--border); border-radius:var(--radius-sm); min-width:0; }
+.bt-feed-time { font-variant-numeric:tabular-nums; color:var(--dim); font-size:var(--fs-sm); }
+.bt-feed-what { color:var(--text); overflow-wrap:anywhere; min-width:0; }
 .bt-empty { padding:var(--space-2) 0; }
-.keep-awake-tabs { display:flex; flex-wrap:wrap; gap:var(--space-1-5) var(--space-3); margin-top:var(--space-1); }
-.keep-awake-tab { display:inline-flex; align-items:center; gap:var(--space-1); font-size:var(--fs-md); color:var(--text); }
+.bt-api-box summary { cursor:pointer; min-height:44px; display:flex; align-items:center; }
+@media (max-width: 600px) {
+  .bt-char { flex-wrap:wrap; }
+  .bt-char-acts { width:100%; justify-content:flex-end; }
+  .bt-wrap .rec-head .btn { min-height:44px; white-space:nowrap; }
+  /* One row on a phone: the title keeps its room (it was drawn under the two
+     buttons at 375px). Custom services is for Chrome on a computer; the
+     iPhone app discovers every service itself. */
+  .bt-wrap .rec-head .rec-title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bt-wrap #bt-custom { display:none; }
+}
 .rec-head { display:flex; align-items:center; gap:var(--space-3); flex-wrap:nowrap; min-width:0; }
 .rec-head-text { flex:1; min-width:0; }
 .rec-title { font-size:var(--fs-2xl); font-weight:700; color:var(--text); }

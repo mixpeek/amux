@@ -4491,20 +4491,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
-        path: "/api/bluetooth/samples",
-        methods: &["GET", "POST"],
-    },
-    RouteEntry {
-        path: "/api/bluetooth/sessions",
-        methods: &["GET"],
-    },
-    RouteEntry {
-        path: "/api/bluetooth/devices",
-        methods: &["GET"],
-    },
-    RouteEntry {
-        path: "/api/bluetooth/export",
-        methods: &["GET"],
+        path: "/api/bluetooth/readings",
+        methods: &["POST"],
     },
     RouteEntry {
         path: "/api/bluetooth/live",
@@ -4513,6 +4501,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry {
         path: "/api/bluetooth/live/latest",
         methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/bluetooth/devices",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/bluetooth/known",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/bluetooth/forwards",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/bluetooth/forwards/{id}",
+        methods: &["DELETE"],
     },
     RouteEntry {
         path: "/api/map/location/points",

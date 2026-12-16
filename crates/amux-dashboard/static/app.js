@@ -51615,7 +51615,6 @@ function switchView(view) {
   if (view === 'record') _recorderInit();
   if (view === 'models') _mdlInit();
   if (view === 'bluetooth') _btInit(); else if (typeof _btLeave === 'function') _btLeave();
-  if (typeof _keepAwakeApply === 'function') _keepAwakeApply(view);
   if (view === 'mdai') _mdaiTabLoad();
   if (view === 'email') _emailLoad();
   if (view === 'calls') _callsLoad(); else if (typeof _callsClose === 'function' && _callsOpenId) _callsClose();
@@ -92368,145 +92367,169 @@ function _mdlRenderApi() {
 // Every open window offers its device to the API (Models > Run models on this device).
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(_mdlRunnerStart, 3000));
 else setTimeout(_mdlRunnerStart, 3000);
-// ── Bluetooth tab (owner, 2026-12-15) ──
+// ── Bluetooth tab (owner, 2026-12-16: "a way to connect bluetooth devices
+// and stream their shit locally ... no recorded session, just a place to
+// send the feed in real time") ──
 //
-// Connects standard Bluetooth sensors (a heart-rate chest strap first) and
-// streams their readings to the server in real time: /api/bluetooth/samples
-// about once a second while connected, which the server rebroadcasts on
-// /api/bluetooth/live. "Record" decides whether readings are also stored
-// (store:true) or only streamed (store:false). Two transports, one page:
+// Any Bluetooth LE device: scan, connect, list its GATT services and
+// characteristics, and stream whichever ones the person switches on (or read
+// a readable one once). Values go to the server as RAW BYTES with their
+// service and characteristic UUIDs (POST /api/bluetooth/readings, about five
+// times a second while something streams). The server relays each one to
+// GET /api/bluetooth/live (server-sent events) and stores nothing; it adds a
+// decoded value for the standard characteristics it knows. The live feed below
+// reads that same stream, so it shows readings from every client, not only
+// this one. Two radios, one page:
 //   ios: the amux iPhone app's Core Bluetooth bridge (BluetoothBridge.swift),
-//        which scans, connects, parses and uploads natively so a workout keeps
-//        streaming with the phone locked. The page only shows what it reports.
-//   web: Web Bluetooth in Chrome or Edge. The browser's own chooser lists
-//        nearby devices; the page parses and uploads.
-// Any other browser can still WATCH: the live panel reads /api/bluetooth/live
-// whichever device holds the strap.
-const _BT_SERVICES = ['heart_rate', 'battery_service', 'device_information'];
-const _BT_NAMES = {
-  '0000180d-0000-1000-8000-00805f9b34fb': 'Heart rate', '0000180f-0000-1000-8000-00805f9b34fb': 'Battery',
-  '0000180a-0000-1000-8000-00805f9b34fb': 'Device information', heart_rate: 'Heart rate',
-  battery_service: 'Battery', device_information: 'Device information',
-};
+//        which connects, subscribes and posts natively so a stream survives a
+//        locked phone. The page drives it and shows what it reports.
+//   web: Web Bluetooth (Chrome or Edge on a computer or Android). Web
+//        Bluetooth only exposes services named when the device is picked, so
+//        every standard 16-bit service is named, plus the person's own custom
+//        service UUIDs (Custom services).
+// The Mac app and Safari/Firefox have no Bluetooth API; they can watch the feed.
+const _BT_CUSTOM_KEY = 'amux_bt_custom_services';
+const _BT_FEED_MAX = 200;
 const _bt = {
-  inited: false, devices: {}, recording: false, buf: [], flushTimer: null, flushing: false,
-  live: null, liveReadings: {}, history: [], sessions: [], status: '', native: null,
-  sent: 0, failures: 0,
+  inited: false, devices: {}, known: { services: {}, characteristics: {} }, buf: [], flushTimer: null,
+  flushing: false, live: null, liveMsgAt: 0, feed: [], last: {}, status: '', renderTimer: null,
+  sent: 0, dropped: 0,
 };
-try { _bt.recording = localStorage.getItem('amux_bt_record') === '1'; } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
 
 function _btTransport() {
-  try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxBluetooth) return 'ios'; } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
+  try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxBluetooth) return 'ios'; } catch (e) { console.debug('[bluetooth] no app bridge', e && e.message); }
   if (navigator.bluetooth && typeof navigator.bluetooth.requestDevice === 'function') return 'web';
   return null;
 }
 function _btSource() {
   return _btTransport() === 'ios' ? 'iphone' : (/Edg\//.test(navigator.userAgent) ? 'edge' : 'chrome');
 }
-function _btId() {
-  try { return crypto.randomUUID(); } catch (e) { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
-}
 function _btNative(msg) {
   try { window.webkit.messageHandlers.amuxBluetooth.postMessage(msg); }
   catch (e) { _btSetStatus('The app did not answer: ' + e.message); }
 }
 
-// Heart Rate Measurement (0x2A37): flags, then bpm (8 or 16 bit), optional
-// energy expended (16 bit), optional RR intervals (16 bit, 1/1024 s each).
-function _btParseHr(dv) {
-  const flags = dv.getUint8(0);
-  let o = 1, bpm;
-  if (flags & 0x01) { bpm = dv.getUint16(o, true); o += 2; } else { bpm = dv.getUint8(o); o += 1; }
-  const contact = (flags & 0x06) === 0x06 ? true : ((flags & 0x06) === 0x04 ? false : null);
-  if (flags & 0x08) o += 2;
-  const rr = [];
-  if (flags & 0x10) for (; o + 1 < dv.byteLength; o += 2) rr.push(Math.round(dv.getUint16(o, true) * 1000 / 1024));
-  return { bpm, rr, contact };
+// A UUID in the full 128-bit form the server relays (16-bit ids expand on the
+// Bluetooth base), so names and values line up whichever radio reported them.
+function _btFull(u) {
+  let s = String(u == null ? '' : u).trim().toLowerCase().replace(/^0x/, '');
+  if (/^[0-9a-f]{4}$/.test(s)) s = '0000' + s;
+  if (/^[0-9a-f]{8}$/.test(s)) return s + '-0000-1000-8000-00805f9b34fb';
+  return s;
+}
+function _btShort(u) {
+  const m = /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/.exec(_btFull(u));
+  return m ? '0x' + m[1].toUpperCase() : _btFull(u);
+}
+function _btServiceName(u) { return _bt.known.services[_btFull(u)] || ''; }
+function _btCharName(u) { const k = _bt.known.characteristics[_btFull(u)]; return k ? k.name : ''; }
+function _btHex(dv) {
+  let s = '';
+  for (let i = 0; i < dv.byteLength; i++) s += dv.getUint8(i).toString(16).padStart(2, '0');
+  return s;
+}
+function _btCustomServices() {
+  try { return (localStorage.getItem(_BT_CUSTOM_KEY) || '').split(/[\s,]+/).map(_btFull).filter(s => /^[0-9a-f-]{36}$/.test(s)); }
+  catch (e) { return []; }
+}
+// Every standard 16-bit service (0x1800-0x18FF) and member service
+// (0xFD00-0xFEFF), plus the custom ones. The browser drops any it blocks.
+function _btOptionalServices() {
+  const out = [];
+  for (let i = 0x1800; i <= 0x18ff; i++) out.push(i);
+  for (let i = 0xfd00; i <= 0xfeff; i++) out.push(i);
+  return out.concat(_btCustomServices());
 }
 
 function _btInit() {
   if (!_bt.inited) {
     _bt.inited = true;
+    fetch(API + '/api/bluetooth/known').then(r => r.json()).then(j => {
+      _bt.known = { services: j.services || {}, characteristics: j.characteristics || {} };
+      _btRender();
+    }).catch(e => console.debug('[bluetooth] names unavailable', e && e.message));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _btFlush(); });
-    window.addEventListener('pagehide', () => _btFlush(true));
     if (_btTransport() === 'ios') _btNative({ op: 'status' });
     else if (_btTransport() === 'web' && navigator.bluetooth.getDevices) {
       // Devices this browser was allowed before: listed, one tap to reconnect.
       navigator.bluetooth.getDevices().then(list => {
         for (const d of list) if (!_bt.devices[d.id]) _bt.devices[d.id] = { id: d.id, name: d.name || 'Unnamed device', state: 'remembered', dev: d, services: [] };
         _btRender();
-      }).catch(() => {});
+      }).catch(e => console.debug('[bluetooth] no remembered devices', e && e.message));
     }
   }
   _btLiveOpen();
-  _btLoadSessions();
   _btRender();
 }
 function _btLeave() { _btLiveClose(); }
 
 function _btSetStatus(s) { _bt.status = s; const el = document.getElementById('bt-status'); if (el) el.textContent = s; }
 
-// ── Web Bluetooth ──
-async function _btScan(hrOnly) {
+async function _btSetCustomServices() {
+  const cur = (() => { try { return localStorage.getItem(_BT_CUSTOM_KEY) || ''; } catch (e) { return ''; } })();
+  const v = await showPrompt('Custom service UUIDs, separated by commas. Chrome only shows a device\'s services that are named before you pick it; every standard one already is.', '6e400001-b5a3-f393-e0a9-e50e24dcca9e', cur);
+  if (v == null) return;
+  try { localStorage.setItem(_BT_CUSTOM_KEY, v); } catch (e) { console.debug('[bluetooth] custom services not saved', e && e.message); }
+  _btSetStatus(_btCustomServices().length + ' custom service UUID(s) will be requested the next time you add a device.');
+}
+
+// ── Add a device ──
+async function _btAdd() {
   const t = _btTransport();
-  if (t === 'ios') { _btNative({ op: 'scan', hr_only: !!hrOnly }); _btSetStatus('Scanning for nearby devices...'); return; }
-  if (t !== 'web') { _btSetStatus('This browser cannot use Bluetooth. Open amux in Chrome, Edge or the amux iPhone app.'); return; }
+  if (t === 'ios') { _btNative({ op: 'scan' }); _btSetStatus('Scanning for nearby devices. Tap Connect on the one you want.'); return; }
+  if (t !== 'web') { _btSetStatus('This window cannot reach a Bluetooth radio. Use Chrome or Edge on a computer or Android, or the amux iPhone app.'); return; }
   let d;
   try {
-    d = await navigator.bluetooth.requestDevice(hrOnly
-      ? { filters: [{ services: ['heart_rate'] }], optionalServices: _BT_SERVICES }
-      : { acceptAllDevices: true, optionalServices: _BT_SERVICES });
+    d = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: _btOptionalServices() });
   } catch (e) {
     _btSetStatus(e && e.name === 'NotFoundError' ? 'No device chosen.' : 'Bluetooth: ' + (e && e.message || e));
     return;
   }
-  _bt.devices[d.id] = Object.assign(_bt.devices[d.id] || {}, { id: d.id, name: d.name || 'Unnamed device', dev: d, state: 'found', services: [] });
+  _bt.devices[d.id] = Object.assign(_bt.devices[d.id] || {}, { id: d.id, name: d.name || 'Unnamed device', dev: d, state: 'found', services: [], open: true });
   _btRender();
-  _btConnect(d.id);
+  await _btConnect(d.id);
 }
 
 async function _btConnect(id) {
   const rec = _bt.devices[id];
   if (!rec) return;
+  rec.open = true;
   if (_btTransport() === 'ios') { _btNative({ op: 'connect', id }); rec.state = 'connecting'; _btRender(); return; }
   const d = rec.dev;
-  if (!d || !d.gatt) { _btSetStatus('Reconnecting needs the device chooser: use Scan.'); return; }
+  if (!d || !d.gatt) { _btSetStatus('Reconnecting needs the device chooser: use Add device.'); return; }
   rec.state = 'connecting'; _btRender();
   if (!rec.listening) {
     rec.listening = true;
     d.addEventListener('gattserverdisconnected', () => {
-      rec.state = 'disconnected'; rec.bpm = null; _btRender();
-      // A strap drops out for a second when it slips; try again while wanted.
+      rec.state = 'disconnected'; _btRender();
+      // A device drops out for a moment when it moves; try again while wanted.
       if (rec.wanted) setTimeout(() => { if (rec.wanted && rec.state === 'disconnected') _btConnect(id); }, 2000);
     });
   }
   rec.wanted = true;
   try {
     const server = await d.gatt.connect();
-    rec.state = 'connected';
     let services = [];
-    try { services = await server.getPrimaryServices(); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
-    rec.services = services.map(s => _BT_NAMES[s.uuid] || s.uuid);
-    _btSetStatus('Connected to ' + rec.name + '.');
-    _btRender();
+    try { services = await server.getPrimaryServices(); } catch (e) { console.debug('[bluetooth] no services visible', e && e.message); }
+    const was = rec.services || [];
+    rec.services = [];
     for (const s of services) {
-      if (s.uuid === '0000180d-0000-1000-8000-00805f9b34fb') {
-        const ch = await s.getCharacteristic('heart_rate_measurement');
-        ch.addEventListener('characteristicvaluechanged', ev => {
-          const r = _btParseHr(ev.target.value);
-          _btReading(rec, 'heart_rate', r.bpm, r.rr);
-        });
-        await ch.startNotifications();
-      } else if (s.uuid === '0000180f-0000-1000-8000-00805f9b34fb') {
-        try {
-          const ch = await s.getCharacteristic('battery_level');
-          const v = await ch.readValue();
-          _btReading(rec, 'battery', v.getUint8(0));
-          ch.addEventListener('characteristicvaluechanged', ev => _btReading(rec, 'battery', ev.target.value.getUint8(0)));
-          await ch.startNotifications().catch(() => {});
-        } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
-      }
+      let chars = [];
+      try { chars = await s.getCharacteristics(); } catch (e) { console.debug('[bluetooth] no characteristics', s.uuid, e && e.message); }
+      rec.services.push({
+        uuid: _btFull(s.uuid),
+        chars: chars.map(c => {
+          const p = c.properties || {};
+          const props = ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'].filter(k => p[k]).map(k => k === 'writeWithoutResponse' ? 'write' : k);
+          return { uuid: _btFull(c.uuid), props: Array.from(new Set(props)), ch: c, streaming: false, service: _btFull(s.uuid) };
+        }),
+      });
     }
+    rec.state = 'connected';
+    _btSetStatus('Connected to ' + rec.name + ': ' + rec.services.length + ' service' + (rec.services.length === 1 ? '' : 's') + '. Switch on a characteristic to stream it.');
+    // After a drop, resume what was streaming.
+    for (const s of was) for (const c of s.chars || []) if (c.streaming) await _btStream(id, s.uuid, c.uuid, true);
+    _btRender();
   } catch (e) {
     rec.state = 'failed';
     _btSetStatus('Could not connect to ' + rec.name + ': ' + (e && e.message || e));
@@ -92519,291 +92542,239 @@ function _btDisconnect(id) {
   if (!rec) return;
   rec.wanted = false;
   if (_btTransport() === 'ios') _btNative({ op: 'disconnect', id });
-  else try { rec.dev && rec.dev.gatt && rec.dev.gatt.disconnect(); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
-  rec.state = 'disconnected'; rec.bpm = null;
+  else try { rec.dev && rec.dev.gatt && rec.dev.gatt.disconnect(); } catch (e) { console.debug('[bluetooth] disconnect', e && e.message); }
+  rec.state = 'disconnected';
+  for (const s of rec.services || []) for (const c of s.chars || []) c.streaming = false;
+  _btSetStatus('Disconnected from ' + (rec.name || 'the device') + '.');
   _btFlush();
   _btRender();
 }
 
-// One reading from the web transport: shown, buffered, posted within a second.
-function _btReading(rec, kind, value, rr) {
-  const ts = Date.now() / 1000;
-  if (kind === 'heart_rate') { rec.bpm = value; rec.lastTs = ts; } else rec.battery = value;
-  _bt.buf.push({ id: _btId(), device: rec.id, device_name: rec.name, kind, ts, value, rr: rr && rr.length ? rr : undefined });
-  if (!_bt.flushTimer) _bt.flushTimer = setTimeout(() => { _bt.flushTimer = null; _btFlush(); }, 1000);
-  _btRenderDevices();
+function _btFindChar(id, svc, ch) {
+  const rec = _bt.devices[id];
+  const s = rec && (rec.services || []).find(x => x.uuid === _btFull(svc));
+  return s && (s.chars || []).find(x => x.uuid === _btFull(ch));
 }
 
-async function _btFlush(beacon) {
-  if (_bt.flushing || !_bt.buf.length) return;
-  const batch = _bt.buf.splice(0, 500);
-  const body = JSON.stringify({ source: _btSource(), store: _bt.recording, samples: batch });
-  if (beacon && navigator.sendBeacon) {
-    try { navigator.sendBeacon(_authUrl(API + '/api/bluetooth/samples'), new Blob([body], { type: 'application/json' })); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
-    return;
+async function _btStream(id, svc, ch, on) {
+  const c = _btFindChar(id, svc, ch);
+  if (!c) return;
+  if (_btTransport() === 'ios') { _btNative({ op: 'subscribe', id, service: c.nservice || svc, characteristic: c.nuuid || ch, on: !!on }); c.streaming = !!on; _btRender(); return; }
+  const rec = _bt.devices[id];
+  try {
+    if (on) {
+      if (!c.onValue) c.onValue = ev => _btReading(rec, c, ev.target.value, c.props.includes('notify') ? 'notify' : 'indicate');
+      c.ch.addEventListener('characteristicvaluechanged', c.onValue);
+      await c.ch.startNotifications();
+      c.streaming = true;
+    } else {
+      c.streaming = false;
+      if (c.onValue) c.ch.removeEventListener('characteristicvaluechanged', c.onValue);
+      await c.ch.stopNotifications().catch(e => console.debug('[bluetooth] stop', e && e.message));
+    }
+  } catch (e) {
+    c.streaming = false;
+    _btSetStatus('Could not ' + (on ? 'stream ' : 'stop ') + (_btCharName(ch) || _btShort(ch)) + ': ' + (e && e.message || e));
   }
+  _btRender();
+}
+
+async function _btRead(id, svc, ch) {
+  const c = _btFindChar(id, svc, ch);
+  if (!c) return;
+  if (_btTransport() === 'ios') { _btNative({ op: 'read', id, service: c.nservice || svc, characteristic: c.nuuid || ch }); return; }
+  try { _btReading(_bt.devices[id], c, await c.ch.readValue(), 'read'); }
+  catch (e) { _btSetStatus('Could not read ' + (_btCharName(ch) || _btShort(ch)) + ': ' + (e && e.message || e)); }
+}
+
+// One value from the web radio: posted within a fifth of a second.
+function _btReading(rec, c, dv, via) {
+  _bt.buf.push({ device: rec.id, device_name: rec.name, service: c.service, characteristic: c.uuid, hex: _btHex(dv), ts: Date.now() / 1000, via });
+  if (_bt.buf.length > 2000) { _bt.dropped += _bt.buf.length - 2000; _bt.buf.splice(0, _bt.buf.length - 2000); }
+  if (!_bt.flushTimer) _bt.flushTimer = setTimeout(() => { _bt.flushTimer = null; _btFlush(); }, 200);
+}
+
+// Live means now: a batch the server refused or never got is dropped and
+// counted, never replayed later as if it were current.
+async function _btFlush() {
+  if (_bt.flushing || !_bt.buf.length) return;
+  const batch = _bt.buf.splice(0, 2000);
   _bt.flushing = true;
   try {
-    const r = await fetch(API + '/api/bluetooth/samples', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    const r = await fetch(API + '/api/bluetooth/readings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: _btSource(), readings: batch }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-    _bt.sent += batch.length; _bt.failures = 0;
+    _bt.sent += j.relayed || 0;
+    if (j.rejected && j.rejected.length) _btSetStatus('The server refused ' + j.rejected.length + ' reading(s): ' + j.rejected[0].why);
   } catch (e) {
-    // Keep them (newest 20000) and retry with the next reading.
-    _bt.failures += 1;
-    _bt.buf = batch.concat(_bt.buf).slice(-20000);
-    if (_bt.failures === 1 || _bt.failures % 30 === 0) _btSetStatus('Upload failed, retrying: ' + e.message);
+    _bt.dropped += batch.length;
+    _btSetStatus('Sending to the server failed (' + _bt.dropped + ' readings dropped): ' + e.message);
   } finally {
     _bt.flushing = false;
-    if (_bt.buf.length && !_bt.flushTimer) _bt.flushTimer = setTimeout(() => { _bt.flushTimer = null; _btFlush(); }, Math.min(30000, 1000 * (1 + _bt.failures)));
+    if (_bt.buf.length && !_bt.flushTimer) _bt.flushTimer = setTimeout(() => { _bt.flushTimer = null; _btFlush(); }, 200);
   }
-}
-
-function _btSetRecording(on) {
-  _bt.recording = !!on;
-  try { localStorage.setItem('amux_bt_record', on ? '1' : '0'); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
-  if (_btTransport() === 'ios') _btNative({ op: 'record', on: !!on });
-  _btSetStatus(on ? 'Recording: readings are saved on your amux server.' : 'Live only: readings stream but are not saved.');
-  _btRender();
 }
 
 // ── iPhone app bridge: the app calls this with its whole state ──
 window._btNativeState = function (st) {
-  _bt.native = st || {};
   const seen = new Set();
   for (const d of (st && st.devices) || []) {
     seen.add(d.id);
     const rec = _bt.devices[d.id] || (_bt.devices[d.id] = { id: d.id });
-    Object.assign(rec, { name: d.name || 'Unnamed device', state: d.state, rssi: d.rssi, services: d.services || [], bpm: d.bpm, battery: d.battery, lastTs: d.last_ts });
+    rec.name = d.name || 'Unnamed device';
+    rec.state = d.state; rec.rssi = d.rssi;
+    rec.services = (d.services || []).map(s => ({
+      uuid: _btFull(s.uuid),
+      // nuuid/nservice: the app's own spelling, sent back on subscribe and read.
+      chars: (s.characteristics || []).map(c => ({ uuid: _btFull(c.uuid), props: c.props || [], streaming: !!c.streaming, service: _btFull(s.uuid), nuuid: c.uuid, nservice: s.uuid })),
+    }));
   }
   for (const id of Object.keys(_bt.devices)) if (!seen.has(id)) delete _bt.devices[id];
-  if (typeof st.recording === 'boolean') _bt.recording = st.recording;
-  if (st.message) _btSetStatus(st.message);
+  if (st && st.message) _btSetStatus(st.message);
   _btRender();
   return 0;
 };
 
-// ── Live stream (any browser) ──
+// ── The live feed (any browser): the server's relay ──
 function _btLiveOpen() {
   if (_bt.live) return;
   let es;
   try { es = new EventSource(_authUrl(API + '/api/bluetooth/live')); } catch (e) { return; }
   _bt.live = es;
+  _bt.liveMsgAt = Date.now();
   es.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     _bt.liveMsgAt = Date.now();
-    if (m.type === 'snapshot') { for (const r of m.readings || []) _btLiveAdd(r); }
+    if (m.type === 'snapshot') { for (const r of (m.readings || []).slice().reverse()) _btLiveAdd(r); }
     else if (m.type === 'reading') _btLiveAdd(m);
     else return;
-    _btRenderLive();
+    _btRenderSoon();
   };
-  es.onerror = () => { const el = document.getElementById('bt-live-state'); if (el) el.textContent = '· reconnecting'; };
-  _bt.liveMsgAt = Date.now();
-  es.onopen = () => { const el = document.getElementById('bt-live-state'); if (el) el.textContent = '· connected to the server'; };
+  es.onerror = () => { const el = document.getElementById('bt-live-state'); if (el) el.textContent = 'reconnecting'; };
+  es.onopen = () => { const el = document.getElementById('bt-live-state'); if (el) el.textContent = 'connected'; };
 }
-function _btLiveClose() { if (_bt.live) { try { _bt.live.close(); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); } _bt.live = null; } }
+function _btLiveClose() { if (_bt.live) { try { _bt.live.close(); } catch (e) { console.debug('[bluetooth] close', e && e.message); } _bt.live = null; } }
 function _btLiveAdd(r) {
-  const key = r.device;
-  const cur = _bt.liveReadings[key] || (_bt.liveReadings[key] = { device: r.device, name: r.device_name, source: r.source });
-  if (r.device_name) cur.name = r.device_name;
-  cur.source = r.source;
-  if (r.kind === 'battery') { cur.battery = r.value; return; }
-  cur.bpm = r.value; cur.ts = r.ts; cur.stored = r.stored;
-  _bt.history.push({ device: r.device, ts: r.ts, bpm: r.value });
-  const cutoff = Date.now() / 1000 - 600;
-  while (_bt.history.length && (_bt.history[0].ts < cutoff || _bt.history.length > 4000)) _bt.history.shift();
+  const key = r.device + '|' + r.service + '|' + r.characteristic;
+  const prev = _bt.last[key];
+  if (prev && prev.ts === r.ts && prev.hex === r.hex) return;   // the snapshot repeats what was already shown
+  _bt.last[key] = r;
+  _bt.feed.unshift(r);
+  if (_bt.feed.length > _BT_FEED_MAX) _bt.feed.length = _BT_FEED_MAX;
 }
-
-async function _btLoadSessions() {
+// The stream pings every 10 s, so 25 s of silence means it is not getting
+// through (a proxy that buffers event streams). Poll the newest values instead.
+async function _btLivePoll() {
   try {
-    const r = await fetch(API + '/api/bluetooth/sessions');
-    const j = await r.json();
-    _bt.sessions = j.sessions || [];
-  } catch (e) { _bt.sessions = []; }
-  _btRenderSessions();
+    const j = await (await fetch(API + '/api/bluetooth/live/latest')).json();
+    for (const r of (j.readings || []).slice().reverse()) _btLiveAdd(r);
+    const el = document.getElementById('bt-live-state');
+    if (el) el.textContent = 'polling (the live stream is not getting through)';
+    _btRenderSoon();
+  } catch (e) { console.debug('[bluetooth] live poll failed', e && e.message); }
 }
+setInterval(() => {
+  if (activeView !== 'bluetooth') return;
+  if (!_bt.live || Date.now() - (_bt.liveMsgAt || 0) > 25000) _btLivePoll();
+}, 2000);
 
 // ── Render ──
+function _btRenderSoon() {
+  if (_bt.renderTimer) return;
+  _bt.renderTimer = setTimeout(() => { _bt.renderTimer = null; _btRenderDevices(); _btRenderFeed(); }, 150);
+}
 function _btRender() {
   const t = _btTransport();
   const how = document.getElementById('bt-how');
-  if (how) how.textContent = t === 'ios' ? 'This iPhone connects to your sensors and keeps streaming with the screen locked.'
-    : t === 'web' ? 'This browser connects to sensors near this computer. Keep the tab open while you record.'
-    : 'This browser cannot connect to Bluetooth (Safari and Firefox do not support it). You can still watch a sensor live from your iPhone or Chrome.';
-  for (const b of document.querySelectorAll('.bt-needs-radio')) b.disabled = !t;
-  const rb = document.getElementById('bt-record');
-  if (rb) { rb.checked = _bt.recording; rb.disabled = !t; }
+  if (how) how.textContent = t === 'ios' ? 'This iPhone connects to Bluetooth devices and keeps streaming with the screen locked.'
+    : t === 'web' ? 'This browser connects to Bluetooth devices near this computer while the tab is open.'
+    : 'This window cannot reach a Bluetooth radio. Chrome or Edge on a computer or Android, and the amux iPhone app, can. Their streams show up here live.';
+  const add = document.getElementById('bt-add');
+  if (add) { add.disabled = !t; add.title = t ? 'Scan for a nearby device and connect to it' : 'Needs Chrome or Edge, or the amux iPhone app'; }
+  const cs = document.getElementById('bt-custom');
+  if (cs) cs.hidden = t !== 'web';
   if (_bt.status) _btSetStatus(_bt.status);
-  _btRenderDevices(); _btRenderLive(); _btRenderSessions();
+  _btRenderDevices(); _btRenderFeed(); _btRenderApi();
+}
+
+function _btValueText(r) {
+  if (!r) return '';
+  if (r.decoded && typeof r.decoded === 'object') {
+    const parts = Object.entries(r.decoded).map(([k, v]) => k.replace(/_/g, ' ') + ' ' + (Array.isArray(v) ? v.join(', ') : v));
+    if (parts.length) return parts.join(' · ');
+  }
+  return '';
 }
 
 function _btRenderDevices() {
   const el = document.getElementById('bt-devices');
   if (!el) return;
   const list = Object.values(_bt.devices).sort((a, b) => (b.state === 'connected') - (a.state === 'connected') || (b.rssi || -999) - (a.rssi || -999));
-  if (!list.length) { el.innerHTML = '<div class="bt-empty ui-help">No devices yet. Scan to find sensors nearby.</div>'; return; }
+  if (!list.length) { el.innerHTML = '<div class="bt-empty ui-help">No devices here yet. Add device scans for one nearby.</div>'; return; }
+  const radio = !!_btTransport();
+  const arg = (...xs) => esc(xs.map(x => JSON.stringify(x)).join(','));
   el.innerHTML = list.map(d => {
     const on = d.state === 'connected' || d.state === 'connecting';
-    const meta = [d.state || '', d.rssi != null ? d.rssi + ' dBm' : '', (d.services || []).join(', '), d.battery != null ? 'battery ' + d.battery + '%' : ''].filter(Boolean).join(' · ');
-    const bpm = d.bpm != null && d.state === 'connected' ? '<div class="bt-bpm" data-bt-bpm="' + esc(d.id) + '">' + esc(String(d.bpm)) + '<span> bpm</span></div>' : '';
+    const nChars = (d.services || []).reduce((n, s) => n + (s.chars || []).length, 0);
+    const meta = [d.state || '', d.rssi != null ? d.rssi + ' dBm' : '', d.services && d.services.length ? d.services.length + ' services, ' + nChars + ' characteristics' : ''].filter(Boolean).join(' · ');
+    let body = '';
+    if (d.open && d.state === 'connected') {
+      body = '<div class="bt-gatt">' + ((d.services || []).map(s => {
+        const sName = _btServiceName(s.uuid);
+        return '<div class="bt-svc"><div class="bt-svc-name">' + esc(sName || 'Service') + ' <span class="ui-help bt-uuid">' + esc(_btShort(s.uuid)) + '</span></div>'
+          + ((s.chars || []).map(c => {
+            const last = _bt.last[d.id + '|' + s.uuid + '|' + c.uuid];
+            const canStream = c.props.includes('notify') || c.props.includes('indicate');
+            const decoded = _btValueText(last);
+            const val = last ? '<div class="bt-val"><code class="bt-hex">' + esc(last.hex || '(empty)') + '</code>' + (decoded ? ' <span class="bt-dec">' + esc(decoded) + '</span>' : '') + '</div>' : '';
+            return '<div class="bt-char" data-bt-char="' + esc(c.uuid) + '"><div class="bt-dev-main"><div class="bt-char-name">' + esc(_btCharName(c.uuid) || 'Characteristic') + ' <span class="ui-help bt-uuid">' + esc(_btShort(c.uuid)) + '</span></div>'
+              + '<div class="ui-help">' + esc(c.props.join(', ') || 'no properties') + '</div>' + val + '</div>'
+              + '<div class="bt-char-acts">'
+              + (c.props.includes('read') ? '<button class="btn" type="button" onclick="_btRead(' + arg(d.id, s.uuid, c.uuid) + ')">Read</button>' : '')
+              + (canStream ? '<button class="btn bt-stream" type="button" role="switch" aria-checked="' + (c.streaming ? 'true' : 'false') + '" aria-label="Stream ' + esc(_btCharName(c.uuid) || _btShort(c.uuid)) + '" onclick="_btStream(' + arg(d.id, s.uuid, c.uuid, !c.streaming) + ')">Stream</button>' : '')
+              + '</div></div>';
+          }).join('') || '<div class="ui-help">No characteristics visible.</div>') + '</div>';
+      }).join('') || '<div class="ui-help">No services visible. Chrome only shows services named before the device was picked: add yours under Custom services, then add the device again.</div>') + '</div>';
+    }
     return '<div class="bt-dev" data-bt-id="' + esc(d.id) + '" data-bt-state="' + esc(d.state || '') + '">'
-      + '<div class="bt-dev-main"><div class="bt-dev-name">' + esc(d.name || 'Unnamed device') + '</div><div class="bt-dev-meta ui-help">' + esc(meta) + '</div></div>'
-      + bpm
-      + '<button class="btn bt-needs-radio" type="button" onclick="' + (on ? '_btDisconnect' : '_btConnect') + '(' + esc(JSON.stringify(d.id)).replace(/"/g, '&quot;') + ')">' + (on ? 'Disconnect' : 'Connect') + '</button>'
+      + '<div class="bt-dev-head"><button class="bt-dev-toggle" type="button" aria-expanded="' + (d.open ? 'true' : 'false') + '" onclick="_btToggleOpen(' + arg(d.id) + ')">'
+      + '<span class="bt-dev-name">' + esc(d.name || 'Unnamed device') + '</span><span class="bt-dev-meta ui-help">' + esc(meta) + '</span></button>'
+      + '<button class="btn" type="button"' + (radio ? '' : ' disabled') + ' onclick="' + (on ? '_btDisconnect' : '_btConnect') + '(' + arg(d.id) + ')">' + (on ? 'Disconnect' : 'Connect') + '</button></div>'
+      + body + '</div>';
+  }).join('');
+}
+function _btToggleOpen(id) { const d = _bt.devices[id]; if (d) { d.open = !d.open; _btRenderDevices(); } }
+
+function _btRenderFeed() {
+  const el = document.getElementById('bt-feed');
+  if (!el) return;
+  if (!_bt.feed.length) { el.innerHTML = '<div class="bt-empty ui-help">Nothing streaming. Switch on a characteristic of a connected device, here or on another client.</div>'; return; }
+  el.innerHTML = _bt.feed.slice(0, 60).map(r => {
+    const t = new Date((r.ts || 0) * 1000);
+    const name = r.characteristic_name || _btCharName(r.characteristic) || _btShort(r.characteristic);
+    const decoded = _btValueText(r);
+    return '<div class="bt-feed-row"><span class="bt-feed-time">' + esc(t.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })) + '</span>'
+      + '<span class="bt-feed-what">' + esc((r.device_name || r.device) + ' · ' + name) + '</span>'
+      + (decoded ? '<span class="bt-dec">' + esc(decoded) + '</span>' : '')
+      + '<code class="bt-hex">' + esc(r.hex || '(empty)') + '</code>'
+      + (r.decode_error ? '<span class="ui-help">' + esc(r.decode_error) + '</span>' : '')
       + '</div>';
   }).join('');
 }
 
-function _btRenderLive() {
-  const el = document.getElementById('bt-live');
-  if (!el) return;
-  const now = Date.now() / 1000;
-  const rows = Object.values(_bt.liveReadings).filter(r => r.ts && now - r.ts < 600);
-  if (!rows.length) { el.innerHTML = '<div class="bt-empty ui-help">Nothing streaming right now. Connect a heart-rate sensor here or on your phone.</div>'; _btDrawChart(); return; }
-  el.innerHTML = rows.map(r => {
-    const stale = now - r.ts > 10;
-    return '<div class="bt-live-row' + (stale ? ' bt-stale' : '') + '"><div class="bt-live-bpm">' + esc(String(Math.round(r.bpm))) + '<span> bpm</span></div>'
-      + '<div class="bt-dev-meta ui-help">' + esc((r.name || r.device) + ' via ' + (r.source || '?') + (r.battery != null ? ' · battery ' + r.battery + '%' : '') + (r.stored ? ' · recording' : ' · live only') + (stale ? ' · last ' + Math.round(now - r.ts) + 's ago' : '')) + '</div></div>';
-  }).join('');
-  _btDrawChart();
+function _btRenderApi() {
+  const el = document.getElementById('bt-api');
+  if (!el || el.dataset.done) return;
+  el.dataset.done = '1';
+  el.textContent = '# Every reading, as it arrives (server-sent events; nothing is stored):\n'
+    + 'curl -skN "$(amux url)/api/bluetooth/live"\n'
+    + '# One device or characteristic: ?device=<id>&characteristic=2a37\n'
+    + '# Newest value of each, without a stream:\n'
+    + 'curl -sk "$(amux url)/api/bluetooth/live/latest"\n'
+    + '# Push readings to a local URL as they arrive (owner):\n'
+    + 'curl -sk -X POST "$(amux url)/api/bluetooth/forwards" -H "Content-Type: application/json" \\\n'
+    + '  -d \'{"url": "http://127.0.0.1:9000/hook", "characteristic": "2a37"}\'';
 }
-
-function _btDrawChart() {
-  const c = document.getElementById('bt-chart');
-  if (!c) return;
-  const w = c.clientWidth || 600, h = c.clientHeight || 120, dpr = window.devicePixelRatio || 1;
-  if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
-  const g = c.getContext('2d');
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.clearRect(0, 0, w, h);
-  const pts = _bt.history;
-  if (pts.length < 2) return;
-  const now = Date.now() / 1000, span = 300;
-  const vis = pts.filter(p => p.ts > now - span);
-  if (vis.length < 2) return;
-  let lo = Math.min(...vis.map(p => p.bpm)) - 5, hi = Math.max(...vis.map(p => p.bpm)) + 5;
-  if (hi - lo < 20) { const m = (hi + lo) / 2; lo = m - 10; hi = m + 10; }
-  const css = getComputedStyle(document.body);
-  g.strokeStyle = css.getPropertyValue('--red').trim() || 'red';
-  g.lineWidth = 2;
-  g.beginPath();
-  vis.forEach((p, i) => {
-    const x = (p.ts - (now - span)) / span * w, y = h - (p.bpm - lo) / (hi - lo) * h;
-    if (i) g.lineTo(x, y); else g.moveTo(x, y);
-  });
-  g.stroke();
-  g.fillStyle = css.getPropertyValue('--dim').trim() || 'gray';
-  g.font = '11px ' + (css.getPropertyValue('--font-ui').trim() || 'sans-serif');
-  g.fillText(Math.round(hi) + '', 4, 12);
-  g.fillText(Math.round(lo) + '', 4, h - 4);
-}
-
-function _btFmtDur(s) { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + 'h ' + m + 'm' : m + 'm ' + (s % 60) + 's'; }
-
-function _btRenderSessions() {
-  const el = document.getElementById('bt-sessions');
-  if (!el) return;
-  if (!_bt.sessions.length) { el.innerHTML = '<div class="bt-empty ui-help">No recorded sessions in the last 30 days. Turn on Record before a workout.</div>'; return; }
-  el.innerHTML = _bt.sessions.map(s => {
-    const d = new Date(s.start * 1000);
-    const q = 'from=' + Math.floor(s.start) + '&to=' + Math.ceil(s.end + 1) + '&device=' + encodeURIComponent(s.device);
-    return '<div class="bt-session"><div class="bt-dev-main"><div class="bt-dev-name">' + esc(d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))
-      + '</div><div class="bt-dev-meta ui-help">' + esc(_btFmtDur(s.duration_s) + ' · avg ' + s.avg_bpm + ' · max ' + s.max_bpm + ' bpm · ' + (s.device_name || s.device)) + '</div></div>'
-      + '<a class="btn" href="' + esc(_authUrl(API + '/api/bluetooth/export?' + q)) + '" download>CSV</a></div>';
-  }).join('');
-}
-// The stream sends a ping every 10 s, so 25 s of silence means it is not
-// getting through (a proxy that buffers or blocks event streams). Poll the
-// newest readings instead until it speaks again.
-async function _btLivePoll() {
-  try {
-    const j = await (await fetch(API + '/api/bluetooth/live/latest')).json();
-    const seen = _bt.livePolled || (_bt.livePolled = new Set());
-    for (const r of j.readings || []) {
-      const key = r.id || (r.device + r.kind + r.ts);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      _btLiveAdd(r);
-    }
-    if (seen.size > 2000) _bt.livePolled = new Set();
-    const el = document.getElementById('bt-live-state');
-    if (el) el.textContent = '· polling (the live stream is not getting through)';
-  } catch (e) { console.debug('[bluetooth] live poll failed', e && e.message); }
-}
-setInterval(() => {
-  if (activeView !== 'bluetooth') return;
-  if (!_bt.live || Date.now() - (_bt.liveMsgAt || 0) > 25000) _btLivePoll();
-  _btRenderLive();
-}, 2000);
-
-// ── Keep the screen on (owner, 2026-12-15: "a way for an amux window to stay
-// on ... a configuration for apps in amux") ──
-//
-// Per device (localStorage): never, always, or while one of the picked tabs
-// is open and in front. Browsers use the Screen Wake Lock API; the iPhone app
-// also gets amuxApp keep_awake_on/off, which sets the idle timer natively
-// (a WKWebView wake lock is not reliable on every iOS version).
-const _KEEP_AWAKE_KEY = 'amux_keep_awake';
-let _keepAwakeLock = null, _keepAwakeWanted = false, _keepAwakeNative = null;
-function _keepAwakeCfg() {
-  let c = null;
-  try { c = JSON.parse(localStorage.getItem(_KEEP_AWAKE_KEY) || 'null'); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
-  if (!c || typeof c !== 'object') c = { mode: 'tabs', tabs: ['bluetooth'] };
-  if (!['never', 'tabs', 'always'].includes(c.mode)) c.mode = 'tabs';
-  if (!Array.isArray(c.tabs)) c.tabs = [];
-  return c;
-}
-function _keepAwakeSave(c) { try { localStorage.setItem(_KEEP_AWAKE_KEY, JSON.stringify(c)); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); } _keepAwakeApply(); _keepAwakeRenderSettings(); }
-function _keepAwakeSetMode(m) { const c = _keepAwakeCfg(); c.mode = m; _keepAwakeSave(c); }
-function _keepAwakeSetTab(tab, on) {
-  const c = _keepAwakeCfg();
-  c.tabs = c.tabs.filter(t => t !== tab);
-  if (on) { c.tabs.push(tab); if (c.mode === 'never') c.mode = 'tabs'; }
-  _keepAwakeSave(c);
-}
-function _keepAwakeWantedFor(view) {
-  const c = _keepAwakeCfg();
-  return c.mode === 'always' || (c.mode === 'tabs' && c.tabs.includes(view || activeView));
-}
-async function _keepAwakeApply(view) {
-  const want = _keepAwakeWantedFor(view) && document.visibilityState === 'visible';
-  _keepAwakeWanted = want;
-  const cb = document.getElementById('bt-awake');
-  if (cb) cb.checked = _keepAwakeWantedFor('bluetooth');
-  // iPhone app: native idle timer.
-  try {
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxApp && _keepAwakeNative !== want) {
-      _keepAwakeNative = want;
-      window.webkit.messageHandlers.amuxApp.postMessage({ op: want ? 'keep_awake_on' : 'keep_awake_off' });
-    }
-  } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
-  if (want && !_keepAwakeLock && navigator.wakeLock) {
-    try {
-      const l = await navigator.wakeLock.request('screen');
-      if (_keepAwakeWanted) { _keepAwakeLock = l; l.addEventListener('release', () => { if (_keepAwakeLock === l) _keepAwakeLock = null; }); }
-      else l.release().catch(() => {});
-    } catch (e) { console.debug('[keep-awake] wake lock refused', e && e.message); }
-  } else if (!want && _keepAwakeLock) {
-    const l = _keepAwakeLock; _keepAwakeLock = null;
-    l.release().catch(() => {});
-  }
-}
-// The browser drops a wake lock whenever the page is hidden; take it back.
-document.addEventListener('visibilitychange', () => _keepAwakeApply());
-function _keepAwakeRenderSettings() {
-  const c = _keepAwakeCfg();
-  const sel = document.getElementById('keep-awake-select');
-  if (sel) sel.value = c.mode;
-  const box = document.getElementById('keep-awake-tabs');
-  if (!box) return;
-  box.style.display = c.mode === 'tabs' ? '' : 'none';
-  const tabs = Array.from(document.querySelectorAll('.tab-bar button[id^="tab-"]'))
-    .map(b => ({ id: b.id.slice(4), label: (b.querySelector('.tab-lbl') || b).textContent.trim() }))
-    .filter(t => t.id && t.label && t.id !== 'everything' && t.id !== 'usage');
-  box.innerHTML = tabs.map(t => '<label class="keep-awake-tab"><input type="checkbox" data-keep-awake="' + esc(t.id) + '"' + (c.tabs.includes(t.id) ? ' checked' : '') + ' onchange="_keepAwakeSetTab(this.dataset.keepAwake, this.checked)"> ' + esc(t.label) + '</label>').join('');
-}
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { try { _keepAwakeRenderSettings(); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); } });
-else try { _keepAwakeRenderSettings(); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
 
 // ── Sidecars (owner, 2026-12-15): named terminals beside a worker, an accordion in its Sidecars
 // tab. Each runs the worker's CLI in its folder on a conversation of its own and receives nothing

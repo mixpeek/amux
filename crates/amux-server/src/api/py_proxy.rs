@@ -199,7 +199,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/slash-commands", "slash commands"),
     ("/api/map", "map + geocoding"),
     ("/api/inference", "models: Ollama on this server + on-device runners"),
-    ("/api/bluetooth", "bluetooth sensor readings + live stream"),
+    ("/api/bluetooth", "live relay for any Bluetooth LE device: raw GATT values in, SSE out at /api/bluetooth/live, nothing stored (api/bluetooth.rs)"),
     ("/api/tools", "the Craft apps: install state and their files"),
     ("/api/healthkit", "Apple Health samples from the iPhone app"),
     ("/api/share", "token-addressed reads with no session: a device's push notification (push/mod.rs) and read-only shared map lists (api/map.rs)"),

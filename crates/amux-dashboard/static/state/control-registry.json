@@ -570,6 +570,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_btAdd": {
+      "kind": "command._btAdd",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_btConnect": {
       "kind": "command._btConnect",
       "feedback_required": true,
@@ -594,14 +600,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_btRead": {
+      "kind": "command._btRead",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_btReading": {
       "kind": "command._btReading",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_btScan": {
-      "kind": "command._btScan",
+    "_btStream": {
+      "kind": "command._btStream",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

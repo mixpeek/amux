@@ -1,23 +1,26 @@
-// The Bluetooth tab's native side (owner, 2026-12-15: "push my chest strap
-// data to amux ... it needs to support real time stream").
+// The Bluetooth tab's native side (owner, 2026-12-16: "It should just be a
+// way to connect bluetooth devices and stream their shit locally ... no
+// recorded session, just a place to send the feed in real time.").
 //
 // WKWebView has no Web Bluetooth, so the app holds the connection itself with
-// Core Bluetooth: it scans, connects, parses the standard Heart Rate
-// Measurement (0x2A37) and Battery Level (0x2A19), and posts the readings to
-// /api/bluetooth/samples about once a second. The server rebroadcasts them on
-// /api/bluetooth/live, so any other device sees the heart rate in real time.
-// Uploading natively (not from the page) is what keeps a workout streaming
-// with the phone locked: `bluetooth-central` background mode wakes the app for
-// every notification, while the page's JavaScript is suspended.
+// Core Bluetooth. It works with ANY Bluetooth LE device: it scans, connects,
+// discovers every service and characteristic, and subscribes to (or reads)
+// whichever characteristics the person switches on in the tab. Each value is
+// posted as RAW BYTES (hex) with its service and characteristic UUIDs to
+// /api/bluetooth/readings; the server relays it to /api/bluetooth/live and
+// keeps nothing. Decoding (heart rate, battery, ...) happens on the server, so
+// this file knows no device type. Posting natively, not from the page, keeps a
+// stream going with the phone locked: `bluetooth-central` background mode
+// wakes the app for every notification while the page's JavaScript sleeps.
 //
 // The page drives it through the `amuxBluetooth` message handler
-// ({op: status|scan|stop_scan|connect|disconnect|record}) and gets the whole
-// state back through window._btNativeState(state).
+// ({op: status|scan|stop_scan|connect|disconnect|subscribe|read}) and gets the
+// whole state back through window._btNativeState(state).
 //
 // The simulator has no Bluetooth radio (Core Bluetooth reports .unsupported),
-// so a Debug simulator build offers one simulated heart-rate strap instead;
-// everything after the radio (parsing, buffering, upload, the live stream and
-// the page) is the shipping path.
+// so a Debug simulator build lists one simulated device with a Heart Rate and
+// a Battery service; everything after the radio (hex encoding, posting, the
+// server relay and the page) is the shipping path.
 
 import CoreBluetooth
 import UIKit
@@ -26,90 +29,77 @@ import os
 
 private let btLog = Logger(subsystem: "io.amux.app", category: "bluetooth")
 
-/// Pure parsing, kept free of Core Bluetooth so it can be unit tested.
+/// Pure helpers, kept free of a live radio so they can be unit tested.
 enum BluetoothParse {
-    struct HeartRate: Equatable {
-        let bpm: Int
-        let rrMs: [Int]
-        let contact: Bool?
+    /// Lowercase hex, two digits per byte: the wire form of a value.
+    static func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Heart Rate Measurement: flags, bpm (8 or 16 bit), optional energy
-    /// expended (16 bit), optional RR intervals (16 bit, 1/1024 s each).
-    static func heartRate(_ data: Data) -> HeartRate? {
-        let b = [UInt8](data)
-        guard b.count >= 2 else { return nil }
-        let flags = b[0]
-        var o = 1
-        let bpm: Int
-        if flags & 0x01 != 0 {
-            guard b.count >= 3 else { return nil }
-            bpm = Int(b[1]) | Int(b[2]) << 8
-            o = 3
-        } else {
-            bpm = Int(b[1])
-            o = 2
-        }
-        let contactBits = flags & 0x06
-        let contact: Bool? = contactBits == 0x06 ? true : (contactBits == 0x04 ? false : nil)
-        if flags & 0x08 != 0 { o += 2 }
-        var rr: [Int] = []
-        if flags & 0x10 != 0 {
-            while o + 1 < b.count {
-                let raw = Int(b[o]) | Int(b[o + 1]) << 8
-                rr.append(Int((Double(raw) * 1000.0 / 1024.0).rounded()))
-                o += 2
-            }
-        }
-        return HeartRate(bpm: bpm, rrMs: rr, contact: contact)
+    /// What a characteristic allows, in the words the tab shows.
+    static func props(_ p: CBCharacteristicProperties) -> [String] {
+        var out: [String] = []
+        if p.contains(.read) { out.append("read") }
+        if p.contains(.write) || p.contains(.writeWithoutResponse) { out.append("write") }
+        if p.contains(.notify) { out.append("notify") }
+        if p.contains(.indicate) { out.append("indicate") }
+        return out
     }
 
-    static func serviceName(_ uuid: String) -> String {
-        switch uuid.uppercased() {
-        case "180D": return "Heart rate"
-        case "180F": return "Battery"
-        case "180A": return "Device information"
-        case "1816": return "Cycling speed and cadence"
-        case "1818": return "Cycling power"
-        case "1814": return "Running speed and cadence"
-        default: return uuid
-        }
+    /// The key a subscription is remembered under.
+    static func streamKey(service: String, characteristic: String) -> String {
+        service.uppercased() + "|" + characteristic.uppercased()
     }
 }
 
 final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let shared = BluetoothBridge()
 
-    static let hrService = CBUUID(string: "180D")
-    static let hrMeasurement = CBUUID(string: "2A37")
-    static let batteryService = CBUUID(string: "180F")
-    static let batteryLevel = CBUUID(string: "2A19")
-
     private static let wantedKey = "bluetoothWanted"
-    private static let recordKey = "bluetoothRecord"
+    private static let streamsKey = "bluetoothStreams"
 
     weak var webView: WKWebView?
     private var central: CBCentralManager?
     private var peripherals: [UUID: CBPeripheral] = [:]
 
+    private struct Char {
+        var uuid: String
+        var props: [String]
+    }
+    private struct Service {
+        var uuid: String
+        var chars: [Char] = []
+    }
     private struct Device {
         var name: String
         var rssi: Int?
         var state: String
-        var services: [String] = []
-        var bpm: Int?
-        var battery: Int?
-        var lastTs: Double?
+        var services: [Service] = []
     }
     private var devices: [UUID: Device] = [:]
+
+    /// Devices the person connected: reconnected on launch and after a drop.
     private var wanted: Set<UUID> {
         get { Set((UserDefaults.standard.stringArray(forKey: Self.wantedKey) ?? []).compactMap(UUID.init(uuidString:))) }
         set { UserDefaults.standard.set(newValue.map(\.uuidString), forKey: Self.wantedKey) }
     }
-    private var recording: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.recordKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.recordKey) }
+    /// Characteristics switched on, per device: resubscribed after a reconnect.
+    private var streams: [String: [String]] {
+        get { UserDefaults.standard.dictionary(forKey: Self.streamsKey) as? [String: [String]] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: Self.streamsKey) }
     }
+    private func isStreaming(_ id: UUID, _ service: String, _ ch: String) -> Bool {
+        streams[id.uuidString]?.contains(BluetoothParse.streamKey(service: service, characteristic: ch)) ?? false
+    }
+    private func setStreaming(_ id: UUID, _ service: String, _ ch: String, _ on: Bool) {
+        var all = streams
+        var list = Set(all[id.uuidString] ?? [])
+        let key = BluetoothParse.streamKey(service: service, characteristic: ch)
+        if on { list.insert(key) } else { list.remove(key) }
+        all[id.uuidString] = list.isEmpty ? nil : Array(list)
+        streams = all
+    }
+
     private var message: String?
     private var scanning = false
     private var scanStop: DispatchWorkItem?
@@ -119,6 +109,7 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     private var lastFlush: Double = 0
     private var failures = 0
     private var sent = 0
+    private var dropped = 0
     private var lastPush: Double = 0
     private var pushPending = false
 
@@ -133,13 +124,13 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
 
     func setUp(webView: WKWebView) {
         self.webView = webView
-        // A strap the owner connected before reconnects on launch, without
+        // A device the owner connected before reconnects on launch, without
         // waiting for the tab to be opened again.
         if !wanted.isEmpty { ensureCentral() }
     }
 
     /// Created on first use so the Bluetooth permission prompt appears when
-    /// the owner taps Scan, not when the app launches.
+    /// the owner taps Add device, not when the app launches.
     private func ensureCentral() {
         guard central == nil else { return }
         central = CBCentralManager(delegate: self, queue: .main,
@@ -149,16 +140,16 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     func handle(_ body: [String: Any]) {
         let op = body["op"] as? String ?? "status"
         btLog.info("bluetooth_bridge op=\(op, privacy: .public)")
+        let id = (body["id"] as? String).flatMap(UUID.init(uuidString:))
+        let service = body["service"] as? String ?? ""
+        let ch = body["characteristic"] as? String ?? ""
         switch op {
-        case "scan": scan(hrOnly: body["hr_only"] as? Bool ?? false)
+        case "scan": scan()
         case "stop_scan": stopScan()
-        case "connect":
-            if let s = body["id"] as? String, let id = UUID(uuidString: s) { connect(id) }
-        case "disconnect":
-            if let s = body["id"] as? String, let id = UUID(uuidString: s) { disconnect(id) }
-        case "record":
-            recording = body["on"] as? Bool ?? false
-            message = recording ? "Recording: readings are saved on your amux server." : "Live only: readings stream but are not saved."
+        case "connect": if let id { connect(id) }
+        case "disconnect": if let id { disconnect(id) }
+        case "subscribe": if let id { subscribe(id, service: service, characteristic: ch, on: body["on"] as? Bool ?? false) }
+        case "read": if let id { read(id, service: service, characteristic: ch) }
         default:
             if !wanted.isEmpty { ensureCentral() }
         }
@@ -167,12 +158,12 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
 
     // MARK: - Scan and connect
 
-    private func scan(hrOnly: Bool) {
+    private func scan() {
         #if DEBUG && targetEnvironment(simulator)
         if devices[Self.simID] == nil {
-            devices[Self.simID] = Device(name: "Simulated HR strap", rssi: -48, state: "found", services: ["Heart rate", "Battery"])
+            devices[Self.simID] = Device(name: "Simulated sensor", rssi: -48, state: "found")
         }
-        message = "Simulator: no Bluetooth radio, so one simulated heart-rate strap is listed."
+        message = "Simulator: no Bluetooth radio, so one simulated device is listed."
         return
         #else
         ensureCentral()
@@ -180,10 +171,9 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
             message = stateMessage()
             return
         }
-        central.scanForPeripherals(withServices: hrOnly ? [Self.hrService] : nil,
-                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         scanning = true
-        message = "Scanning for nearby devices..."
+        message = "Scanning for nearby devices. Tap Connect on the one you want."
         scanStop?.cancel()
         let stop = DispatchWorkItem { [weak self] in self?.stopScan() }
         scanStop = stop
@@ -213,7 +203,7 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
         p.delegate = self
         devices[id, default: Device(name: p.name ?? "Unnamed device", state: "found")].state = "connecting"
         // No timeout: Core Bluetooth keeps the request open until the device is
-        // in range, which is how a strap reconnects in the background.
+        // in range, which is how a device reconnects in the background.
         central.connect(p, options: nil)
     }
 
@@ -221,13 +211,40 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
         var w = wanted
         w.remove(id)
         wanted = w
+        var all = streams
+        all[id.uuidString] = nil
+        streams = all
         #if DEBUG && targetEnvironment(simulator)
-        if id == Self.simID { simTimer?.invalidate(); simTimer = nil; devices[id]?.state = "disconnected"; devices[id]?.bpm = nil; flush(); return }
+        if id == Self.simID { simTimer?.invalidate(); simTimer = nil; devices[id]?.state = "disconnected"; flush(); return }
         #endif
         if let p = peripherals[id] { central?.cancelPeripheralConnection(p) }
         devices[id]?.state = "disconnected"
-        devices[id]?.bpm = nil
         flush()
+    }
+
+    private func characteristic(_ id: UUID, service: String, characteristic ch: String) -> CBCharacteristic? {
+        let s = CBUUID(string: service), c = CBUUID(string: ch)
+        return peripherals[id]?.services?.first { $0.uuid == s }?.characteristics?.first { $0.uuid == c }
+    }
+
+    private func subscribe(_ id: UUID, service: String, characteristic ch: String, on: Bool) {
+        setStreaming(id, service, ch, on)
+        #if DEBUG && targetEnvironment(simulator)
+        if id == Self.simID { simRestart(); return }
+        #endif
+        guard let p = peripherals[id], let c = characteristic(id, service: service, characteristic: ch) else {
+            message = "That characteristic is not available until the device is connected."
+            return
+        }
+        p.setNotifyValue(on, for: c)
+    }
+
+    private func read(_ id: UUID, service: String, characteristic ch: String) {
+        #if DEBUG && targetEnvironment(simulator)
+        if id == Self.simID { reading(id, service: service, characteristic: ch, data: Data([87]), via: "read"); return }
+        #endif
+        guard let p = peripherals[id], let c = characteristic(id, service: service, characteristic: ch) else { return }
+        p.readValue(for: c)
     }
 
     private func stateMessage() -> String {
@@ -246,7 +263,7 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
         btLog.info("bluetooth_state state=\(central.state.rawValue, privacy: .public)")
         if central.state == .poweredOn {
             message = nil
-            // Reconnect every strap the owner still wants.
+            // Reconnect every device the owner still wants.
             for p in central.retrievePeripherals(withIdentifiers: Array(wanted)) {
                 peripherals[p.identifier] = p
                 p.delegate = self
@@ -272,12 +289,10 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     func centralManager(_ central: CBCentralManager, didDiscover p: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let name = p.name ?? (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? "Unnamed device"
-        let adv = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []).map { BluetoothParse.serviceName($0.uuidString) }
         peripherals[p.identifier] = p
         var d = devices[p.identifier] ?? Device(name: name, state: "found")
         d.name = name
         d.rssi = RSSI.intValue == 127 ? d.rssi : RSSI.intValue
-        if d.services.isEmpty { d.services = adv }
         devices[p.identifier] = d
         push()
     }
@@ -285,7 +300,7 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
         btLog.info("bluetooth_connected name=\(p.name ?? "-", privacy: .public)")
         devices[p.identifier, default: Device(name: p.name ?? "Unnamed device", state: "connected")].state = "connected"
-        message = "Connected to \(devices[p.identifier]?.name ?? "device")."
+        message = "Connected to \(devices[p.identifier]?.name ?? "device"). Switch on a characteristic to stream it."
         p.discoverServices(nil)
         push(force: true)
     }
@@ -300,9 +315,8 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         btLog.info("bluetooth_disconnected wanted=\(self.wanted.contains(p.identifier), privacy: .public) error=\(error?.localizedDescription ?? "-", privacy: .public)")
-        devices[p.identifier]?.bpm = nil
         if wanted.contains(p.identifier) {
-            // A strap drops out when it slips or the wearer walks away: wait for it.
+            // A device drops out when it moves out of range: wait for it.
             devices[p.identifier]?.state = "connecting"
             central.connect(p, options: nil)
         } else {
@@ -316,64 +330,65 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
 
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         let services = p.services ?? []
-        devices[p.identifier]?.services = services.map { BluetoothParse.serviceName($0.uuid.uuidString) }
-        for s in services {
-            if s.uuid == Self.hrService { p.discoverCharacteristics([Self.hrMeasurement], for: s) }
-            if s.uuid == Self.batteryService { p.discoverCharacteristics([Self.batteryLevel], for: s) }
-        }
+        devices[p.identifier]?.services = services.map { Service(uuid: $0.uuid.uuidString) }
+        for s in services { p.discoverCharacteristics(nil, for: s) }
         push(force: true)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
-        for c in s.characteristics ?? [] {
-            if c.uuid == Self.hrMeasurement { p.setNotifyValue(true, for: c) }
-            if c.uuid == Self.batteryLevel {
-                p.readValue(for: c)
-                if c.properties.contains(.notify) { p.setNotifyValue(true, for: c) }
-            }
+        let chars = s.characteristics ?? []
+        if let i = devices[p.identifier]?.services.firstIndex(where: { $0.uuid == s.uuid.uuidString }) {
+            devices[p.identifier]?.services[i].chars = chars.map { Char(uuid: $0.uuid.uuidString, props: BluetoothParse.props($0.properties)) }
+        }
+        // Resume what the person had switched on before a drop or a relaunch.
+        for c in chars where isStreaming(p.identifier, s.uuid.uuidString, c.uuid.uuidString) {
+            p.setNotifyValue(true, for: c)
+        }
+        push(force: true)
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
+        if let error {
+            btLog.error("bluetooth_subscribe_failed char=\(c.uuid.uuidString, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            message = "Could not stream \(c.uuid.uuidString): \(error.localizedDescription)"
+            if let s = c.service { setStreaming(p.identifier, s.uuid.uuidString, c.uuid.uuidString, false) }
+            push(force: true)
         }
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
-        guard let data = c.value else { return }
-        let name = devices[p.identifier]?.name ?? p.name ?? ""
-        if c.uuid == Self.hrMeasurement, let hr = BluetoothParse.heartRate(data) {
-            reading(p.identifier, name: name, kind: "heart_rate", value: Double(hr.bpm), rr: hr.rrMs)
-        } else if c.uuid == Self.batteryLevel, let level = data.first {
-            reading(p.identifier, name: name, kind: "battery", value: Double(level), rr: [])
-        }
+        guard let data = c.value, let s = c.service else { return }
+        let via = c.isNotifying ? (c.properties.contains(.notify) ? "notify" : "indicate") : "read"
+        reading(p.identifier, service: s.uuid.uuidString, characteristic: c.uuid.uuidString, data: data, via: via)
     }
 
     // MARK: - Readings and upload
 
-    private func reading(_ id: UUID, name: String, kind: String, value: Double, rr: [Int]) {
+    private func reading(_ id: UUID, service: String, characteristic: String, data: Data, via: String) {
         let ts = Date().timeIntervalSince1970
-        if kind == "heart_rate" {
-            devices[id]?.bpm = Int(value)
-            devices[id]?.lastTs = ts
-        } else {
-            devices[id]?.battery = Int(value)
+        buffer.append(["device": id.uuidString, "device_name": devices[id]?.name ?? "", "service": service,
+                       "characteristic": characteristic, "hex": BluetoothParse.hex(data), "ts": ts, "via": via])
+        if buffer.count > 2000 {
+            dropped += buffer.count - 2000
+            buffer.removeFirst(buffer.count - 2000)
         }
-        var s: [String: Any] = ["id": UUID().uuidString, "device": id.uuidString, "device_name": name,
-                                "kind": kind, "ts": ts, "value": value]
-        if !rr.isEmpty { s["rr"] = rr }
-        buffer.append(s)
-        if buffer.count > 20000 { buffer.removeFirst(buffer.count - 20000) }
-        // Real time: post at most once a second, on the reading that arrives
-        // after the second is up (no timer, which would not fire in the background).
+        // Post on the reading that arrives after the interval is up (no timer,
+        // which would not fire in the background).
         if ts - lastFlush >= Self.flushInterval(failures: failures) { flush() }
-        push()
     }
 
-    /// 1 s while uploads succeed; backs off to 30 s while they fail.
-    static func flushInterval(failures: Int) -> Double { min(30, Double(1 + failures)) }
+    /// 0.2 s while posts succeed; backs off to 30 s while the server is unreachable.
+    static func flushInterval(failures: Int) -> Double { failures == 0 ? 0.2 : min(30, Double(failures)) }
 
+    /// Live means now: a batch the server did not take is dropped and counted,
+    /// never replayed later as if it were current.
     private func flush() {
         guard !uploading, !buffer.isEmpty, let server = AmuxStore.serverURL else { return }
         uploading = true
         lastFlush = Date().timeIntervalSince1970
-        let batch = Array(buffer.prefix(500))
-        let body: [String: Any] = ["source": source, "store": recording, "samples": batch]
+        let batch = buffer
+        buffer.removeAll()
+        let body: [String: Any] = ["source": source, "readings": batch]
         var task: UIBackgroundTaskIdentifier = .invalid
         task = UIApplication.shared.beginBackgroundTask(withName: "bluetooth-upload") {
             UIApplication.shared.endBackgroundTask(task)
@@ -384,17 +399,18 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
                 UIApplication.shared.endBackgroundTask(task)
             }
             do {
-                let reply = try await AmuxClient.postJSON(path: "api/bluetooth/samples", body: body, server: server)
-                guard reply["ok"] as? Bool == true else { throw AmuxClient.ClientError.malformed("upload not acknowledged") }
-                let ids = Set(batch.compactMap { $0["id"] as? String })
-                buffer.removeAll { ids.contains($0["id"] as? String ?? "") }
+                let reply = try await AmuxClient.postJSON(path: "api/bluetooth/readings", body: body, server: server)
+                guard reply["ok"] as? Bool == true else {
+                    throw AmuxClient.ClientError.malformed(reply["error"] as? String ?? "not relayed")
+                }
                 sent += batch.count
                 if failures > 0 { btLog.info("bluetooth_upload_recovered after_failures=\(self.failures, privacy: .public)") }
                 failures = 0
             } catch {
                 failures += 1
-                btLog.error("bluetooth_upload_failed failures=\(self.failures, privacy: .public) pending=\(self.buffer.count, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
-                if failures == 1 || failures % 30 == 0 { message = "Upload failed, retrying: \(error.localizedDescription)" }
+                dropped += batch.count
+                btLog.error("bluetooth_upload_failed failures=\(self.failures, privacy: .public) dropped=\(self.dropped, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+                if failures == 1 || failures % 30 == 0 { message = "Sending to the server failed (\(dropped) readings dropped): \(error.localizedDescription)" }
             }
             push()
         }
@@ -405,15 +421,17 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     var status: [String: Any] {
         var list: [[String: Any]] = []
         for (id, d) in devices {
-            var e: [String: Any] = ["id": id.uuidString, "name": d.name, "state": d.state, "services": d.services]
+            let services: [[String: Any]] = d.services.map { s in
+                ["uuid": s.uuid, "characteristics": s.chars.map { c in
+                    ["uuid": c.uuid, "props": c.props, "streaming": isStreaming(id, s.uuid, c.uuid)] as [String: Any]
+                }] as [String: Any]
+            }
+            var e: [String: Any] = ["id": id.uuidString, "name": d.name, "state": d.state, "services": services]
             if let v = d.rssi { e["rssi"] = v }
-            if let v = d.bpm { e["bpm"] = v }
-            if let v = d.battery { e["battery"] = v }
-            if let v = d.lastTs { e["last_ts"] = v }
             list.append(e)
         }
-        var s: [String: Any] = ["devices": list, "recording": recording, "scanning": scanning,
-                                "pending": buffer.count, "sent": sent, "upload_failures": failures]
+        var s: [String: Any] = ["devices": list, "scanning": scanning, "sent": sent, "dropped": dropped,
+                                "upload_failures": failures]
         if let m = message { s["message"] = m }
         return s
     }
@@ -443,18 +461,33 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
     #if DEBUG && targetEnvironment(simulator)
     private func simConnect() {
         devices[Self.simID]?.state = "connected"
-        message = "Connected to Simulated HR strap."
-        reading(Self.simID, name: "Simulated HR strap", kind: "battery", value: 87, rr: [])
+        devices[Self.simID]?.services = [
+            Service(uuid: "180D", chars: [Char(uuid: "2A37", props: ["notify"])]),
+            Service(uuid: "180F", chars: [Char(uuid: "2A19", props: ["read", "notify"])]),
+        ]
+        message = "Connected to Simulated sensor. Switch on a characteristic to stream it."
+        simRestart()
+        push(force: true)
+    }
+
+    /// One timer feeds every switched-on simulated characteristic, encoded as a
+    /// real device would send it.
+    private func simRestart() {
         simTimer?.invalidate()
+        simTimer = nil
+        guard devices[Self.simID]?.state == "connected", !(streams[Self.simID.uuidString] ?? []).isEmpty else { push(force: true); return }
         var t = 0.0
         simTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
             t += 1
-            let bpm = 110 + 30 * sin(t / 20)
-            // Encode as a real strap would, so the parser is on the path too.
-            let raw = UInt16((60.0 / bpm) * 1024)
-            let packet = Data([0x16, UInt8(bpm.rounded()), UInt8(raw & 0xff), UInt8(raw >> 8)])
-            if let hr = BluetoothParse.heartRate(packet) {
-                self?.reading(Self.simID, name: "Simulated HR strap", kind: "heart_rate", value: Double(hr.bpm), rr: hr.rrMs)
+            if self.isStreaming(Self.simID, "180D", "2A37") {
+                let bpm = 110 + 30 * sin(t / 20)
+                let raw = UInt16((60.0 / bpm) * 1024)
+                self.reading(Self.simID, service: "180D", characteristic: "2A37",
+                             data: Data([0x16, UInt8(bpm.rounded()), UInt8(raw & 0xff), UInt8(raw >> 8)]), via: "notify")
+            }
+            if self.isStreaming(Self.simID, "180F", "2A19") {
+                self.reading(Self.simID, service: "180F", characteristic: "2A19", data: Data([87]), via: "notify")
             }
         }
         push(force: true)

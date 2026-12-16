@@ -38,7 +38,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>amux connects to your Bluetooth sensors, like a heart-rate chest strap, and streams their readings to your own amux server.</string>
+	<string>amux connects to the Bluetooth devices you pick and streams their data live to your own amux server.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>amux uses the front camera to record you while the teleprompter scrolls your script.</string>
 	<key>NSFaceIDUsageDescription</key>

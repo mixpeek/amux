@@ -427,14 +427,6 @@ struct WebView: UIViewRepresentable {
             }
             if message.name == "amuxApp" {
                 let op = (message.body as? [String: Any])?["op"] as? String ?? ""
-                // Settings > Keep screen on (app.js _keepAwakeApply): the idle
-                // timer, which a WKWebView wake lock does not reliably hold.
-                if op == "keep_awake_on" || op == "keep_awake_off" {
-                    guard parent.isActive else { return }
-                    UIApplication.shared.isIdleTimerDisabled = op == "keep_awake_on"
-                    logger.info("ios_keep_awake on=\(op == "keep_awake_on", privacy: .public)")
-                    return
-                }
                 logger.info("ios_app_bridge op=\(op, privacy: .public) active=\(self.parent.isActive)")
                 guard parent.isActive else { return }
                 parent.onAppBridge(op)
