@@ -258,7 +258,7 @@ static UNCONFIGURED_HINTED: AtomicBool = AtomicBool::new(false);
 
 /// The owner's email if this request carries a Cloudflare Access assertion
 /// that verifies for the configured team and application.
-pub(super) async fn verified(headers: &axum::http::HeaderMap) -> Option<String> {
+pub(crate) async fn verified(headers: &axum::http::HeaderMap) -> Option<String> {
     let token = headers.get(ASSERTION_HEADER)?.to_str().ok()?.trim();
     if token.is_empty() {
         return None;

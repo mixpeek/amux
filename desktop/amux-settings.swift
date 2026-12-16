@@ -790,6 +790,12 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
             let c = app.keyController ?? app.controllers.first(where: { app.isServerURL($0.webView.url ?? url) })
             if let c = c { c.webView.load(URLRequest(url: url)); c.window?.makeKeyAndOrderFront(nil) } else { _ = app.openWindow(url: url, frame: nil) }
             activateApp()
+        } else if app.isSigninURL(url), let c = app.keyController ?? app.controllers.first, app.browserSigninWanted() {
+            // The server's sign-in proxy: sign in through the browser and hand
+            // the session back (amux-handoff.swift), not a browser tab that
+            // leaves the app signed out.
+            dlog("verdict=settings_window_link to=browser_signin")
+            app.signinWithBrowser(from: c)
         } else {
             dlog("verdict=settings_window_link to=browser")
             NSWorkspace.shared.open(url)

@@ -141,12 +141,16 @@ amux's own session lasts 30 days. Each sign-in logs `verdict="cf_access_verified
 ## Apps
 
 - **Browsers and the installed web app** (Android, iPhone, desktop): fully supported.
-- **Mac app:** set its server to your Access address and sign in once in its window; no token is
-  needed. The app's native calls (menu bar count, Dock badge, pins, workspaces, Computer Use and
-  recorder uploads) carry the cookies of that sign-in and the owner token the dashboard page hands
-  them. Google refuses sign-in inside embedded browsers, so use One-time PIN or another provider
-  there. When Access's session ends, the app's log says `native_api_proxy_login` until you sign
-  in again in a window.
+- **Mac app:** set its server to your Access address; no token is needed. When it reaches Access's
+  login it signs in through your default browser, with your password manager and existing
+  sign-ins, and asks you to confirm handing the sign-in to the app (`/desktop/handoff`). The
+  browser returns amux's session and Access's token to the app, sealed to a one-time key the app
+  made, and the app's windows and native calls (menu bar count, Dock badge, pins, workspaces,
+  Computer Use, recorder uploads) use them. Cancel it and the login runs in the app's window
+  instead (the email code works there; Google refuses embedded sign-in). The server logs
+  `desktop_handoff_issued` or `desktop_handoff_refused reason=`; the app logs
+  `browser_signin_started`, `browser_signin_returned` or `browser_signin_failed why=`, and
+  `native_api_proxy_login` while Access is turning its calls away.
 - **iPhone and iPad app:** not yet tested through Access; use Tailscale.
 - **`amux` CLI, `amux-remote`, hooks and scripts on another machine:** Access refuses them (they
   would need Access service tokens, which amux does not send). Use Tailscale or SSH, or run them on

@@ -1000,6 +1000,14 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                 if inSignin { dlog("verdict=signin_returned host=\(url.host ?? "-")") }
                 inSignin = false
             } else if app?.isSigninURL(url) ?? false, !inSignin {
+                // Sign in through the person's browser first (amux-handoff.swift):
+                // its password manager and sign-ins are there. The login runs in
+                // this window only when that was cancelled or failed.
+                if let app = app, app.browserSigninWanted() {
+                    decisionHandler(.cancel)
+                    app.signinWithBrowser(from: self)
+                    return
+                }
                 inSignin = true
                 dlog("verdict=signin_started host=\(url.host ?? "-")")
             }
@@ -1849,6 +1857,42 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
     var unauthorized = UnauthorizedBackoff()
     /// Login hosts a sign-in proxy redirected a native call to (SigninSite).
     var signinHosts = Set<String>()
+
+    // ── Sign-in through the browser (amux-handoff.swift) ──
+    let browserSignin = BrowserSignin()
+    /// When the browser sign-in last started, and whether the person turned it
+    /// down. A second login page within a minute of one means the hand-off did
+    /// not take (say, Access refused the cookie): the window shows the login
+    /// instead of looping through the browser.
+    var browserSigninAt: Date?
+    var browserSigninDeclined = false
+
+    func browserSigninWanted() -> Bool {
+        if browserSigninDeclined || browserSignin.busy { return false }
+        if let t = browserSigninAt, Date().timeIntervalSince(t) < 60 {
+            dlog("verdict=browser_signin_loop seconds=\(Int(Date().timeIntervalSince(t)))")
+            return false
+        }
+        return true
+    }
+
+    func signinWithBrowser(from c: DashboardWindowController) {
+        guard let server = serverURL else { return }
+        browserSigninAt = Date()
+        dlog("verdict=browser_signin_started server=\(server.host ?? "-")")
+        browserSignin.start(server: server, window: c.window) { [weak self, weak c] ok, why in
+            guard let self = self else { return }
+            dlog("verdict=\(ok ? "browser_signin_returned" : "browser_signin_failed") why=\(why)")
+            if ok {
+                self.apiToken = nil
+                self.unauthorized.reset()
+            } else {
+                self.browserSigninDeclined = true
+            }
+            // Signed in, the server answers; declined, the login shows in the window.
+            c?.webView.load(URLRequest(url: server))
+        }
+    }
     func isSigninURL(_ url: URL) -> Bool { SigninSite.matches(url, learned: signinHosts) }
     enum WorkspacesSync { case never, running, reached }
     var workspacesSync = WorkspacesSync.never
