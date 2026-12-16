@@ -316,10 +316,15 @@ type ProviderProbeFn =
 type AccountFn =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync>;
 
+/// Which Claude account is signed in right now, read cheaply on every request
+/// (no process, no credential): it keys the route's cache, so a switch shows at once.
+type LoginFn = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 #[derive(Clone)]
 struct UsageProbes {
     claude: ProbeFn,
     claude_account: AccountFn,
+    login: LoginFn,
     codex: ProviderProbeFn,
     gemini: ProviderProbeFn,
 }
@@ -340,6 +345,39 @@ struct UsageCache {
     creds: Option<String>,
 }
 
+/// The account Claude Code is signed in as, from its own config file
+/// (`$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`, key
+/// `oauthAccount.emailAddress`): an email, never a credential. The file is a
+/// few hundred KB and rewritten often, so it is parsed again only when its
+/// modification time or size moves.
+fn claude_login_account() -> Option<String> {
+    let path = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) if !dir.is_empty() => std::path::PathBuf::from(dir).join(".claude.json"),
+        _ => std::path::PathBuf::from(std::env::var_os("HOME")?).join(".claude.json"),
+    };
+    login_account_at(&path)
+}
+
+fn login_account_at(path: &std::path::Path) -> Option<String> {
+    type Seen = Option<(std::path::PathBuf, std::time::SystemTime, u64, Option<String>)>;
+    static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(None);
+    let meta = std::fs::metadata(path).ok()?;
+    let (mtime, len) = (meta.modified().ok()?, meta.len());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((p, t, l, email)) = seen.as_ref() {
+        if p == path && *t == mtime && *l == len {
+            return email.clone();
+        }
+    }
+    let email = std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.pointer("/oauthAccount/emailAddress")?.as_str().map(str::to_string))
+        .filter(|e| !e.is_empty());
+    *seen = Some((path.to_path_buf(), mtime, len, email.clone()));
+    email
+}
+
 /// Presence of each model credential (never a value), as /api/identity
 /// reports it. Cheap: two small file reads and a few stats.
 fn credential_stamp() -> String {
@@ -354,6 +392,7 @@ pub fn routes() -> Router<AppState> {
     routes_with_probes(UsageProbes {
         claude: Arc::new(|| Box::pin(probe_usage_raw())),
         claude_account: Arc::new(|| Box::pin(probe_claude_account())),
+        login: Arc::new(claude_login_account),
         codex: Arc::new(|| Box::pin(probe_codex_usage())),
         gemini: Arc::new(|| Box::pin(probe_gemini_usage())),
     })
@@ -375,6 +414,7 @@ pub fn routes_with(probe: ProbeFn) -> Router<AppState> {
     routes_with_probes(UsageProbes {
         claude: probe,
         claude_account: Arc::new(|| Box::pin(async { None })),
+        login: Arc::new(|| None),
         codex: unavailable("Codex"),
         gemini: unavailable("Gemini"),
     })
@@ -413,9 +453,21 @@ async fn get_usage(
     // Serve from cache while fresh. Failures are cached too, deliberately: a
     // rate-limited probe must not be retried on every settings render, which
     // is the behaviour that provokes the rate limit in the first place.
-    let creds = credential_stamp();
+    // Which login, not only whether there is one: switching between two signed-in
+    // Claude accounts changed no credential's presence, so the settings row kept the
+    // previous account until the TTL ran out (owner, 2026-12-16).
+    let login = (probes.login)();
+    let creds = format!("{}|claude={}", credential_stamp(), login.as_deref().unwrap_or("-"));
     let fresh = matches!((&c.data, c.at), (Some(_), Some(at)) if at.elapsed() < ttl)
         && c.creds.as_deref() == Some(creds.as_str());
+    if !fresh && c.data.is_some() {
+        let was = c.data.as_ref().and_then(|d| d.get("account_email")).and_then(Value::as_str).map(str::to_string);
+        if login.is_some() && was.is_some() && was != login {
+            tracing::info!(target: "amux::usage_probe", provider = "claude", was = ?was, now = ?login,
+                measured = true, n_considered = 1, verdict = "usage_account_changed",
+                "the signed-in Claude account changed; the usage reading is read again now");
+        }
+    }
     if !fresh {
         c.creds = Some(creds);
         let (claude, claude_account, codex, gemini) = tokio::join!(
@@ -425,7 +477,8 @@ async fn get_usage(
             (probes.gemini)()
         );
         let mut shaped = shape_all_providers(claude, codex, gemini);
-        if let Some(email) = claude_account {
+        // `claude auth status` is the authority; the config file answers when it times out.
+        if let Some(email) = claude_account.or_else(|| login.clone()) {
             // Stored on the envelope so the stale fallback below serves the
             // account that went with those numbers, never today's login.
             // The Claude row is reshaped from this envelope on every response.
@@ -463,7 +516,19 @@ async fn get_usage(
     {
         let stale_window = usage_stale_window();
         if let (Some(good), Some(at)) = (&c.last_good, c.last_good_at) {
-            if !stale_window.is_zero() && at.elapsed() < stale_window {
+            // Only a reading of the account signed in now: another account's last good
+            // numbers, under its name, are what the row showed after a switch.
+            let good_account = good.get("account_email").and_then(Value::as_str);
+            let same_account = match (good_account, login.as_deref()) {
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                _ => true,
+            };
+            if !same_account {
+                tracing::info!(target: "amux::usage_probe", provider = "claude", was = ?good_account, now = ?login,
+                    measured = true, n_considered = 1, verdict = "usage_stale_other_account",
+                    "the last good reading belongs to the previous Claude account; not served");
+            }
+            if same_account && !stale_window.is_zero() && at.elapsed() < stale_window {
                 stale_reason = body.get("reason").cloned();
                 // Preserve today's Codex/Gemini result, not the old envelope
                 // that happened to accompany the last Claude success.
@@ -2417,6 +2482,7 @@ mod tests {
         let app = app_routes(routes_with_probes(UsageProbes {
             claude: probe,
             claude_account: Arc::new(|| Box::pin(async { Some("b@example.com".to_string()) })),
+            login: Arc::new(|| None),
             codex: unavailable.clone(),
             gemini: unavailable,
         }));
@@ -2446,6 +2512,7 @@ mod tests {
         let app = app_routes(routes_with_probes(UsageProbes {
             claude: probe,
             claude_account: Arc::new(|| Box::pin(async { Some("b@example.com".to_string()) })),
+            login: Arc::new(|| None),
             codex: unavailable.clone(),
             gemini: unavailable,
         }));
@@ -2732,6 +2799,72 @@ mod tests {
         .await;
     }
 
+    /// The app with a switchable login: the account the probe and the config file report.
+    fn app_with_login(probe: ProbeFn, who: Arc<std::sync::Mutex<String>>) -> axum::Router {
+        let unavailable: ProviderProbeFn = Arc::new(|| {
+            Box::pin(async { ProviderProbe::Unavailable { cause: "test", reason: "test".into() } })
+        });
+        let (a, l) = (who.clone(), who);
+        app_routes(routes_with_probes(UsageProbes {
+            claude: probe,
+            claude_account: Arc::new(move || {
+                let a = a.lock().unwrap().clone();
+                Box::pin(async move { Some(a) })
+            }),
+            login: Arc::new(move || Some(l.lock().unwrap().clone())),
+            codex: unavailable.clone(),
+            gemini: unavailable,
+        }))
+    }
+
+    fn claude_row(body: &Value) -> Value {
+        body["providers"].as_array().unwrap().iter().find(|p| p["id"] == "claude").cloned().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_switched_claude_account_shows_at_once_inside_the_cache_window() {
+        let (probe, calls) = probe_sequence(vec![UsageProbe::Ok(live_shaped_body())]);
+        let who = Arc::new(std::sync::Mutex::new("a@example.com".to_string()));
+        let app = app_with_login(probe, who.clone());
+        let (_, first) = get(&app).await;
+        assert_eq!(claude_row(&first)["account"], "a@example.com");
+        let (_, again) = get(&app).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "same login inside the TTL: served from the cache");
+        assert_eq!(claude_row(&again)["account"], "a@example.com");
+        *who.lock().unwrap() = "b@example.com".into();
+        let (_, after) = get(&app).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "a switch reads usage again");
+        assert_eq!(claude_row(&after)["account"], "b@example.com");
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_probe_after_a_switch_never_shows_the_previous_accounts_reading() {
+        let (probe, _) = probe_sequence(vec![UsageProbe::Ok(live_shaped_body()), UsageProbe::Http(429)]);
+        let who = Arc::new(std::sync::Mutex::new("a@example.com".to_string()));
+        let app = app_with_login(probe, who.clone());
+        let (_, first) = get(&app).await;
+        assert_eq!(first["available"], json!(true));
+        *who.lock().unwrap() = "b@example.com".into();
+        let (_, after) = get(&app).await;
+        let row = claude_row(&after);
+        assert_eq!(row["account"], "b@example.com", "{row}");
+        assert_ne!(after["stale"], json!(true), "a's last good numbers are not served as b's");
+        assert!(row["windows"].as_array().is_none_or(|w| w.is_empty()), "no numbers from the other account: {row}");
+    }
+
+    #[test]
+    fn the_signed_in_account_is_read_from_claude_codes_config_and_follows_a_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        std::fs::write(&path, r#"{"oauthAccount":{"emailAddress":"a@example.com"},"projects":{}}"#).unwrap();
+        assert_eq!(login_account_at(&path).as_deref(), Some("a@example.com"));
+        std::fs::write(&path, r#"{"oauthAccount":{"emailAddress":"bb@example.com"},"projects":{}}"#).unwrap();
+        assert_eq!(login_account_at(&path).as_deref(), Some("bb@example.com"), "a rewrite is read again");
+        std::fs::write(&path, r#"{"projects":{}}"#).unwrap();
+        assert_eq!(login_account_at(&path), None, "signed out");
+        assert_eq!(login_account_at(&dir.path().join("missing.json")), None);
+    }
+
     #[test]
     fn dated_snapshot_reaches_the_provider_row_and_cold_retry_has_no_numbers() {
         let body = shape_probe(UsageProbe::Snapshot {
@@ -2796,6 +2929,7 @@ mod tests {
         let probes = UsageProbes {
             claude,
             claude_account: Arc::new(|| Box::pin(async { None })),
+            login: Arc::new(|| None),
             codex,
             gemini: Arc::new(|| {
                 Box::pin(async {
