@@ -7023,3 +7023,25 @@ CARD: AF-1822
 SYMPTOM: SCHED-4212 (once 10:05Z) and SCHED-4241 (once 13:30Z, the owner's 8:30 AM report) did not fire at their time. Log: 13:30:26Z schedule_waiting_for_slot SCHED-4241 "all 4 shell slots are running" (12 ids listed: critical runs, which pass the cap, were counted against it). 292 slot waits in one log generation. Run by hand at 13:32:47Z, SCHED-4241 stayed due and fired again at 13:35:32Z, posting the report twice (posts 10945, 10946).
 COST: the owner's report 2 min late only because a worker checked by hand, then posted twice; a one-off nobody watches does not run.
 FIX: ONE_OFF_RESERVE (2) slots past the cap that only a once schedule may take; critical runs no longer count against the cap; a wait past 5 min logs schedule_overdue; a once schedule run by hand is consumed (enabled=0, "one-shot: run by hand at ..."), a shell one when it starts and a prompt one when delivered. Tests in runtime_jobs::scheduler; removing the reserve or the consume reds them by name.
+
+## worker-lifecycle fails in nearly every land gate, and whether that blocks a land is a coin flip
+AREA: gates
+SEVERITY: blocks
+STATUS: open
+DATE: 2026-12-15
+SESSION: amux-frustrations
+CARD: none (this worker's board is switched off; 403 board_off)
+SYMPTOM: e2e/worker-lifecycle.spec.ts failed in 13 of the 14 land gates since 12-12 that served a built server (land-gate receipts that ran the spec, all lanes). The gate reruns a failing spec on origin/main and calls it inherited only if it fails there too, so the same failure sometimes passes a land and sometimes blocks it. It blocked a worker identity fix three times and a steer fix twice on 12-15. Locally the spec skips its running half (test.skip "this server does not spawn workers from a throwaway AMUX_HOME"), with the default server and with a built one, so the failing half could not be reproduced.
+COST: five land attempts at 30 to 60 minutes of gate queue each; two wrong "it passed locally" reports to the owner, read from runs that had skipped the half that fails.
+FIX: find why the running half fails under the gate (needs its error text, see the next entry); until then the gate should treat a spec that also failed on main in recent receipts as inherited, not rerun it once and decide on that.
+
+## The land gate keeps the names of failing e2e tests and throws away why they failed
+AREA: gates
+SEVERITY: slows
+STATUS: open
+DATE: 2026-12-15
+SESSION: amux-frustrations
+CARD: none (this worker's board is switched off; 403 board_off)
+SYMPTOM: scripts/land_gate.py playwright() parses the JSON report into test names (res["unexpected"]) and unlinks the report in a finally block. The receipt and the land log name "FAIL [mobile] worker-lifecycle.spec.ts > ..." with no error message, no step, no location, and the gate's temporary tree is removed, so nothing anywhere holds the error.
+COST: every e2e gate failure has to be re-run by hand to learn its cause, and some (a spec that only runs its real half under the gate's server) cannot be reproduced at all.
+FIX: keep the first error message and location of each unexpected test in the receipt (results[].error in the JSON report). land_gate.py is an [owner] path, so this needs the owner's approval of the diff.
