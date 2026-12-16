@@ -609,7 +609,11 @@ const FOCUS_PROBE = `(() => {
   if (a.tagName === 'IFRAME') return { frame: true, tag: 'IFRAME' };
   const field = /^(INPUT|TEXTAREA)$/.test(a.tagName);
   const v = field ? a.value : a.innerText;
-  return { editable: field || a.isContentEditable, tag: a.tagName, len: (v || '').length, text: (v || '').slice(-4000) };
+  // A hash of the WHOLE value, so a same-length replacement anywhere reads as a change.
+  let h = 5381;
+  const t = v || '';
+  for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+  return { editable: field || a.isContentEditable, tag: a.tagName, len: t.length, hash: h };
 })()`;
 
 // Type text using Input.insertText (works in cross-origin iframes, unlike eval).
@@ -630,7 +634,7 @@ export async function typeStr(cdp, sid, text) {
   if (before.frame) return `Typed ${text.length} characters into a frame (not verified: focus is inside an iframe)`;
   const after = JSON.parse(await evalStr(cdp, sid, FOCUS_PROBE));
   // Changed, not grown: typing over a selection can leave the length equal or shorter.
-  if (!after.editable || (after.len === before.len && after.text === before.text)) {
+  if (!after.editable || (after.len === before.len && after.hash === before.hash)) {
     throw new Error(`typed ${text.length} characters but the focused <${before.tag}> did not take them `
       + `(length ${before.len} -> ${after.editable ? after.len : 'focus lost'}) (verdict=cdp_type_not_landed)`);
   }
