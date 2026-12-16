@@ -169,6 +169,14 @@ self.addEventListener('message', e => {
   }
 });
 
+// The front door redirected `/`: tell every open window (the one this load is
+// creating may not exist yet, so all of them) to sign in again. Each window
+// decides when to navigate; the message carries no credential.
+async function _signinRequired(clientId) {
+  const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const c of all) c.postMessage({ type: 'amux-signin-required', forClient: clientId || '' });
+}
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
@@ -210,9 +218,21 @@ self.addEventListener('fetch', e => {
     // real deploy installs a new SW, whose activate wipes the old cache and
     // whose install re-fetches '/' fresh, then controllerchange reloads. The
     // worst case is being one load behind within a single version.
+    //
+    // A sign-in proxy in front (Cloudflare Access) answers an expired sign-in
+    // with a redirect to its own login site. amux never redirects a plain `/`,
+    // so a redirect here means "sign in again". Followed inside this fetch it
+    // fails as a cross-origin error and the app kept opening its saved copy
+    // with nothing behind it and no login prompt (Android app, 2026-12-15).
+    // Fetch with redirect:'manual' instead and tell the open windows, which
+    // navigate to the login page at the top level (app.js).
     e.respondWith(
       caches.open(CACHE).then(c => c.match(canonical).then(cached => {
-        const net = fetch(canonical).then(response => {
+        const net = fetch(canonical, { redirect: 'manual' }).then(response => {
+          if (response.type === 'opaqueredirect') {
+            _signinRequired(e.resultingClientId || e.clientId);
+            return null;
+          }
           if (response.ok) c.put(canonical, response.clone());
           return response;
         }).catch(() => null);
@@ -220,9 +240,12 @@ self.addEventListener('fetch', e => {
           e.waitUntil(net);   // keep the SW alive for the background refresh
           return cached;
         }
-        return net.then(r => r || new Response('Offline — please reload when connected', {
-          status: 503, headers: { 'Content-Type': 'text/plain' }
-        }));
+        // Nothing saved: a navigation can take the redirect itself.
+        return net.then(r => r || (e.request.mode === 'navigate'
+          ? fetch(e.request).catch(() => null) : null))
+          .then(r => r || new Response('Offline — please reload when connected', {
+            status: 503, headers: { 'Content-Type': 'text/plain' }
+          }));
       }))
     );
     return;
