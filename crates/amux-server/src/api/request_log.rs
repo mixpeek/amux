@@ -3900,6 +3900,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/crm/sequences/{id}/reopen",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/crm/sequences/{id}/preview",
         methods: &["GET"],
     },

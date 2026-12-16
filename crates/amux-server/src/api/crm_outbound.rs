@@ -73,6 +73,7 @@ pub fn routes() -> Router<AppState> {
         .route("/sequences/{id}/preview", get(preview_route))
         .route("/sequences/{id}/progress", get(progress_route))
         .route("/sequences/{id}/stop", post(stop))
+        .route("/sequences/{id}/reopen", post(reopen))
         .route("/sequences/{id}/replan", post(replan_route))
         .route("/contacts/{id}/brief", get(brief_route))
 }
@@ -963,6 +964,14 @@ pub(crate) fn earlier_open(conn: &rusqlite::Connection, seq: &str, contact: &str
 pub(crate) fn on_reply(conn: &rusqlite::Connection, contact: &str, text: &str) -> rusqlite::Result<usize> {
     let now = now_secs();
     let t = text.to_lowercase();
+    // An out-of-office autoreply is not the person writing back: their sequences go
+    // on (SEQ-33, 12-16: three of its four "replies" were autoreplies, which stopped
+    // them). A long leave or a departure still stops, as a reply does.
+    if autoreply_away(&t) {
+        tracing::info!(target: "amux::crm", contact = %contact, measured = true, n_considered = 1, verdict = "crm_reply_autoreply_ignored",
+            "an out-of-office autoreply is not a reply; the person's sequences go on");
+        return Ok(0);
+    }
     if ["unsubscribe", "remove me", "stop emailing", "stop contacting", "take me off", "do not contact", "don't contact"].iter().any(|k| t.contains(k)) {
         let n = conn.execute("UPDATE crm_contacts SET unsubscribed_at=?2, updated=?2 WHERE id=?1 AND unsubscribed_at IS NULL", rusqlite::params![contact, now])?;
         if n > 0 {
@@ -1008,6 +1017,58 @@ pub(crate) fn on_reply(conn: &rusqlite::Connection, contact: &str, text: &str) -
             verdict = "crm_sequence_stopped_on_reply", "a reply stopped the person's sequences");
     }
     Ok(stopped)
+}
+
+/// A temporary out-of-office autoreply: an automatic reply that says the person is
+/// away, and not that they are on a long leave or have left (those stop a sequence).
+pub(crate) fn autoreply_away(t: &str) -> bool {
+    let auto = ["out of office", "out-of-office", "automatic reply", "auto-reply", "autoreply", "auto reply", "away from the office",
+        "away from my desk", "on vacation", "on holiday", "on annual leave", "on pto", "limited access to email", "currently away"]
+        .iter()
+        .any(|k| t.contains(k));
+    let long = ["parental leave", "maternity", "paternity", "sabbatical", "no longer with", "no longer work", "has left", "left the company",
+        "is no longer", "medical leave", "extended leave"]
+        .iter()
+        .any(|k| t.contains(k));
+    auto && !long
+}
+
+/// Put a person back in a sequence that a reply stopped (a reply that turned out
+/// not to need one): the enrollment is active again, the steps the reply skipped
+/// are planned again, and a person with nothing open gets their next step
+/// ([`replan`]). Every send keeps its usual approval.
+async fn reopen(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    let cid = body.get("contact_id").and_then(Value::as_str).unwrap_or("").to_string();
+    if cid.is_empty() {
+        return err(StatusCode::BAD_REQUEST, json!({ "error": "contact_id is required", "code": "contact_id_required" }));
+    }
+    let out = std::sync::Arc::new(std::sync::Mutex::new((0usize, 0usize, Vec::<String>::new())));
+    let slot = out.clone();
+    let res = state
+        .store
+        .write_async(move |conn| {
+            let now = now_secs();
+            let n = conn.execute("UPDATE crm_enrollments SET status='active', updated=?3 WHERE sequence_id=?1 AND contact_id=?2 AND status='replied'", rusqlite::params![&id, &cid, now])?;
+            if n > 0 {
+                let touches = conn.execute("UPDATE crm_touches SET status='planned', result='', updated=?3 WHERE sequence=?1 AND contact_id=?2 AND deleted IS NULL \
+                     AND status='skipped' AND result='stopped: they replied'", rusqlite::params![&id, &cid, now])?;
+                let planned = replan(conn, &id)?.0;
+                tracing::info!(target: "amux::crm", sequence = %id, contact = %cid, touches_replanned = touches, steps_planned = planned.len(),
+                    measured = true, n_considered = 1, verdict = "crm_sequence_reopened", "a reply-stopped person is back in the sequence");
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = (n, touches, planned);
+            }
+            Ok(WriteOutcome {
+                applied: n > 0,
+                events: if n > 0 { vec![ev("crm_sequence", &id, MutationKind::Updated), ev("crm_contact", &cid, MutationKind::Updated)] } else { vec![] },
+            })
+        })
+        .await;
+    let (n, touches, planned) = out.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match res {
+        Ok(_) if n == 0 => err(StatusCode::CONFLICT, json!({ "error": "this person is not stopped by a reply in this sequence", "code": "crm_reopen_not_replied" })),
+        Ok(_) => Json(json!({ "ok": true, "touches_replanned": touches, "steps_planned": planned })).into_response(),
+        Err(e) => internal(e),
+    }
 }
 
 /// A person booked a meeting (a /demo booking, logged as an inbound `meeting`
@@ -2390,6 +2451,59 @@ mod tests {
         assert_eq!((v["reached"].as_i64(), v["reply_rate"].as_f64()), (Some(1), Some(1.0)));
         let (st, r) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ids[0], "channel": "x", "action": "dm", "body": "hi"}))).await;
         assert_eq!((st, r["code"].as_str()), (StatusCode::CONFLICT, Some("crm_touch_suppressed")), "nothing outward after an unsubscribe");
+    }
+
+    #[test]
+    fn an_out_of_office_autoreply_is_not_a_reply_and_a_long_leave_still_stops() {
+        for t in ["Automatic reply: Re: quick question\nI am out of the office until Monday",
+                  "Out of Office: I'm on vacation with limited access to email", "autoreply: currently away"] {
+            assert!(autoreply_away(&t.to_lowercase()), "{t}");
+        }
+        for t in ["Automatic reply: I am on parental leave until March; please contact Sam", "Out of office: on maternity leave",
+                  "Auto-reply: Jane is no longer with the company", "sounds interesting, can we talk Tuesday?", "I'm out next week but yes"] {
+            assert!(!autoreply_away(&t.to_lowercase()), "{t}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_autoreply_keeps_the_sequence_going_and_a_reply_stopped_person_can_be_reopened() {
+        let (app, state, ids) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "amux-gtm")];
+        let (_, s) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "reopen", "steps": [
+            {"day": 0, "channel": "email", "action": "email", "template": "Hi {first_name}"},
+            {"day": 3, "channel": "linkedin", "action": "dm"}]}))).await;
+        let seq = s["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"filter": {"grade": "AB"}}))).await;
+        let first = e["enrolled"].as_array().unwrap().iter().find(|x| x["contact_id"] == ids[0].as_str()).unwrap()["touch_id"].as_str().unwrap().to_string();
+        call(&app, "POST", &format!("/touches/{first}/approve"), &owner, None).await;
+        call(&app, "POST", &format!("/touches/{first}/done"), &w, Some(json!({"result": "sent"}))).await;
+        let status = |v: &Value| v["enrollments"].as_array().unwrap().iter().find(|x| x["contact_id"] == ids[0].as_str()).unwrap()["status"].as_str().unwrap().to_string();
+        let open = |t: &Value| t.as_array().unwrap().iter().filter(|x| x["step"] == 2 && x["status"] == "planned").count();
+
+        // An out-of-office autoreply: nothing stops.
+        let ada = ids[0].clone();
+        state.store.write_async(move |c| { on_reply(c, &ada, "Automatic reply: Out of office until Monday")?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+        let (_, v) = call(&app, "GET", &format!("/sequences/{seq}"), &w, None).await;
+        assert_eq!(status(&v), "active", "an autoreply is not a reply");
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={}", ids[0]), &w, None).await;
+        assert_eq!(open(&t), 1, "step 2 still planned: {t}");
+
+        // A real reply stops her; reopening puts her back with step 2 planned again.
+        let ada = ids[0].clone();
+        state.store.write_async(move |c| { on_reply(c, &ada, "thanks, not now")?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+        let (_, v) = call(&app, "GET", &format!("/sequences/{seq}"), &w, None).await;
+        assert_eq!(status(&v), "replied");
+        let (st, r) = call(&app, "POST", &format!("/sequences/{seq}/reopen"), &w, Some(json!({"contact_id": ids[0]}))).await;
+        assert_eq!((st, r["touches_replanned"].as_i64()), (StatusCode::OK, Some(1)), "{r}");
+        let (_, v) = call(&app, "GET", &format!("/sequences/{seq}"), &w, None).await;
+        assert_eq!(status(&v), "active");
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={}", ids[0]), &w, None).await;
+        assert_eq!(open(&t), 1, "the step the reply skipped is planned again: {t}");
+        let (st, r) = call(&app, "POST", &format!("/sequences/{seq}/reopen"), &w, Some(json!({"contact_id": ids[0]}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::CONFLICT, Some("crm_reopen_not_replied")), "only a reply-stopped person reopens");
+        let (st, _) = call(&app, "POST", &format!("/sequences/{seq}/reopen"), &w, Some(json!({}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
     }
 
     /// The mailto List-Unsubscribe makes a mail whose subject is "unsubscribe"
