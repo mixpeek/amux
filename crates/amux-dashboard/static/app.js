@@ -93046,7 +93046,7 @@ async function _facLoad() {
       const outputs = (await _facList(base + '/outputs')).filter(e => !e.name.startsWith('.'))
         .sort((a, b) => (b.modified || 0) - (a.modified || 0));
       out.push(Object.assign({ id: d.name, dir: base, outputs }, meta));
-    } catch (e) { /* a folder without a readable factory.json is not a factory */ }
+    } catch (e) { console.warn('[factories] skipped ' + base + ': no readable factory.json', e); }
   }
   _fac.list = out;
   _fac.loaded = true;
