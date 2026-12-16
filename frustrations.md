@@ -7067,3 +7067,14 @@ CARD: AF-1884
 SYMPTOM: After the owner approved OUT-25 (a Slack direct message), the worker clicked the composer with `amux cdp click` ("Clicked <DIV>") and typed it with `amux cdp type`, which answered "Typed N characters" each time. The composer read back empty (0 of 1071 characters) twice. A script click does not move focus into a rich editor, so the text went to <body>, and Input.insertText answers {} whether or not anything took it.
 COST: the approved message was not sent; the owner sent it by hand, and the worker could not confirm where it landed. Only the worker's own read-back stopped a false "sent".
 FIX: `type` refuses when nothing editable has focus (cdp_type_no_focus) and fails when the focused field did not grow (cdp_type_not_landed); focus inside an iframe types and says it is unverified. `click <selector>` focuses the field it was aimed at, or the editable inside the wrapper it clicked. skills/chrome-cdp/scripts/cdp-type.test.mjs, run by checks; removing either check fails its test by name.
+
+## Looking at an app on this Mac: screencapture saved a black image and nothing named amux computer mac
+AREA: computer-use
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-16
+SESSION: amux-app
+CARD: none (this lane's board is off); owner asked to look at the Athena app on the Mac (06:41 AM)
+SYMPTOM: Asked to "open athena intelligence app on my mac", the worker ran `open -a Athena` and `/usr/sbin/screencapture -x`, which exited 0 and saved an all-black PNG: a worker's process has no Screen Recording permission. It then tried the web app through `amux cdp`, which reached a login page. The primitive made for this, `amux computer mac list_windows` / `get_window_state`, appeared nowhere in the access ladder every worker reads; rung 3 described `amux computer` only as a sandboxed Linux desktop.
+COST: four wasted tool rounds and a wrong path (the web app, signed out) until the owner said "you have computer use amux".
+FIX: ~/.claude/CLAUDE.md rung 3 now names `amux computer mac list_windows` then `get_window_state` for an app on this Mac, says a raw screencapture from a worker is black with exit 0, and that `app_not_allowed` files the owner a Needs-you card to wait on. Not in the repo: that file has no repo source.
