@@ -43,6 +43,7 @@ use super::AppState;
 pub const SCHEME: &str = "amux-handoff";
 const INFO: &[u8] = b"amux-desktop-handoff-v1";
 const TTL_S: i64 = 120;
+const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' amux-handoff:; frame-ancestors 'none'";
 
 pub fn public_routes() -> Router<AppState> {
     Router::new().route("/desktop/handoff", get(confirm).post(complete))
@@ -132,7 +133,10 @@ fn page(status: StatusCode, title: &str, body: &str) -> Response {
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
-    h.insert("content-security-policy", HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"));
+    // form-action names the app's scheme too: Chrome holds the form's 303 to
+    // amux-handoff:// to form-action, so 'self' alone dropped the hand-off
+    // silently (owner, 2026-12-16 08:53, Chrome 157: "it doesn't do anything").
+    h.insert("content-security-policy", HeaderValue::from_static(CSP));
     r
 }
 
@@ -329,6 +333,12 @@ pub(crate) mod tests {
         assert_eq!(ask("GET", vec![cookie.clone()], format!("state=x&key={key}")).await.0, StatusCode::BAD_REQUEST);
 
         // The owner's browser: a confirmation that cannot be framed, then the hand-off.
+        let csp = app.clone().oneshot(axum::http::Request::builder().uri(format!("/desktop/handoff?{q}")).header("host", "amux.example.com")
+            .header("cookie", cookie.1.clone()).body(axum::body::Body::empty()).unwrap()).await.unwrap()
+            .headers().get("content-security-policy").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+        let form_action = csp.split(';').map(str::trim).find(|d| d.starts_with("form-action")).unwrap_or_default().to_string();
+        assert!(form_action.split_whitespace().any(|s| s == format!("{SCHEME}:")),
+            "the form's redirect to the app is allowed, or Chrome drops it: {csp}");
         let (s, _, page) = ask("GET", vec![cookie.clone()], q.clone()).await;
         assert_eq!(s, StatusCode::OK);
         assert!(page.contains("Sign in to the Amux app") && page.contains(state), "{page}");

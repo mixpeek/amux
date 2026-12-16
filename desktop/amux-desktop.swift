@@ -227,6 +227,14 @@ func saveConfig(_ config: Config) {
     }
 }
 
+/// `url` with its scheme and host lowercased; the path keeps its case.
+func lowercasedHost(_ url: String) -> String {
+    guard var c = URLComponents(string: url) else { return url }
+    c.scheme = c.scheme?.lowercased()
+    c.host = c.host?.lowercased()
+    return c.string ?? url
+}
+
 func normalized(_ url: String) -> String {
     url.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
 }
@@ -293,7 +301,8 @@ func connectPageHTML(_ config: Config) -> String {
       <h1>amux</h1>
       <div class="subtitle">Connect to an amux server</div>
       <div class="input-row">
-        <input type="text" id="url" placeholder="https://localhost:8824"
+        <input type="url" id="url" placeholder="https://localhost:8824"
+          autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"
           value="\(config.lastUrl)" autofocus
           onkeydown="if(event.key==='Enter')doConnect()">
         <button class="btn" onclick="doConnect()">Connect</button>
@@ -1508,8 +1517,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
 
     // ── Connecting ──
     func connect(to urlString: String, in c: DashboardWindowController) {
-        var url = normalized(urlString)
-        if !url.hasPrefix("http") { url = "https://" + url }
+        var url = normalized(urlString.trimmingCharacters(in: .whitespacesAndNewlines))
+        if !url.lowercased().hasPrefix("http") { url = "https://" + url }
+        // A host is case-blind; save it lowercased, as WebKit reports it (the
+        // field capitalized "Amux.javanpoirier.com", owner 2026-12-16).
+        url = lowercasedHost(url)
         config = loadConfig()
         config.lastUrl = url
         if !config.connections.contains(where: { normalized($0.url) == url }) {
