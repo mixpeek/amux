@@ -38355,7 +38355,7 @@ function _mdxStatus() {
   const dirty = _fileEditDirty();
   if (!dirty) _mdx.base = ta.value;
   const live = _mdxLiveOn() ? _mdxLive.h.peers().length : -1;
-  d.textContent = ta.readOnly ? 'Read-only' : dirty ? 'Unsaved' : live > 0 ? 'Live · ' + (live + 1) + ' here' : live === 0 ? 'Live · saved' : 'Saved';
+  d.textContent = ta.readOnly ? 'Read-only' : dirty ? 'Unsaved' : live > 0 ? 'Live · ' + (live + 1) + ' here' : live === 0 ? (_mdxLive.saved && _mdxLive.saved.text === v ? 'Live · saved' : 'Live · saving…') : 'Saved';
   d.classList.toggle('on', dirty);
   const save = document.getElementById('file-save-btn');
   // Edits save themselves (_mdxAutosave), so Save shows only while something is unsaved.
@@ -89055,6 +89055,7 @@ function _rtConnect() {
   ws.onclose = ev => {
     if (_rt.ws !== ws) return;
     _rt.ws = null; _rt.open = false; _rt.cid = null;
+    _rtDropped();
     if (!opened) {
       _rt.wsFails++;
       _rtBeacon('ws-failed', { code: ev.code, fails: _rt.wsFails });
@@ -89071,9 +89072,15 @@ function _rtConnectSse() {
   es.onerror = () => {
     if (_rt.es !== es) return;
     es.close(); _rt.es = null; _rt.open = false; _rt.cid = null;
+    _rtDropped();
     _rtBeacon('reconnect', { transport: 'sse' });
     _rtSchedule();
   };
+}
+// The connection is gone. A room that must not be rejoined with what it holds
+// (a markdown file) leaves here; the others rejoin on the next connection.
+function _rtDropped() {
+  for (const h of [..._rt.rooms.values()]) if (h.onDrop) { try { h.onDrop(); } catch (e) { console.warn('[rt] a room did not handle the drop', e); } }
 }
 function _rtSchedule() {
   if (_rt.timer || !_rt.rooms.size) return;
@@ -89097,14 +89104,14 @@ async function _rtFlushUp() {
   try {
     const r = await fetch(API + '/api/rt/send', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cid: _rt.cid, msgs }), _skipOutbox: true });
-    if (r.status === 410 && _rt.es) { _rt.es.close(); _rt.es = null; _rt.open = false; _rtSchedule(); }
+    if (r.status === 410 && _rt.es) { _rt.es.close(); _rt.es = null; _rt.open = false; _rtDropped(); _rtSchedule(); }
   } catch (e) {}
   if (_rt.upq.length && !_rt.upTimer) _rt.upTimer = setTimeout(_rtFlushUp, 30);
 }
 function _rtDispatch(m) {
   if (m.type === 'hello') {
     _rt.cid = m.cid; _rt.me = m; _rt.open = true; _rt.retry = 0;
-    for (const [room, h] of _rt.rooms) { h.last = null; h.joined = false; _rtSend({ t: 'join', room }); }
+    for (const [room, h] of _rt.rooms) { h.last = null; h.joined = false; _rtSend({ t: 'join', room, v: 2 }); }
     if (!_rt.statsTimer) _rt.statsTimer = setInterval(_rtReportStats, 10000);
     return;
   }
@@ -89142,6 +89149,7 @@ function _rtDispatch(m) {
       break;
     case 'y_state': if (h.onYState) h.onYState(m); break;
     case 'y_gone': if (h.onYGone) h.onYGone(m); break;
+    case 'y_saved': if (h.onYSaved) h.onYSaved(m); break;
   }
 }
 function _rtGap(room, h, why) {
@@ -89187,7 +89195,7 @@ function rtJoin(room, handlers) {
     _rtSend({ t: 'leave', room });
   };
   _rt.rooms.set(room, h);
-  if (_rt.open) _rtSend({ t: 'join', room }); else _rtConnect();
+  if (_rt.open) _rtSend({ t: 'join', room, v: 2 }); else _rtConnect();
   return h;
 }
 
@@ -89220,7 +89228,7 @@ async function rtJoinY(room, handlers) {
   const Y = await _yLib();
   const doc = new Y.Doc();
   let h = null, ready = false;
-  const send = u => { if (h && _rt.open && h.joined) _rtSend({ t: 'y', room, u: _yB64(u) }); };
+  const send = u => { if (h && _rt.open && h.joined) _rtSend({ t: 'y', v: 2, room, u: _yB64(u) }); };
   doc.on('update', (u, origin) => { if (origin !== 'remote') send(u); });
   h = rtJoin(room, Object.assign({}, handlers, {
     onYState: m => {
@@ -89229,9 +89237,9 @@ async function rtJoinY(room, handlers) {
       // What this tab has and the server does not (typed offline, or before the join).
       if (m.sv) {
         const mine = Y.encodeStateAsUpdate(doc, _yUnB64(m.sv));
-        if (mine.length > 2) _rtSend({ t: 'y', room, u: _yB64(mine) });
+        if (mine.length > 2) _rtSend({ t: 'y', v: 2, room, u: _yB64(mine) });
       }
-      if (!ready) { ready = true; if (handlers.onReady) handlers.onReady(doc, h); }
+      if (!ready) { ready = true; if (handlers.onReady) handlers.onReady(doc, h, m); }
       else if (handlers.onRemote) handlers.onRemote(doc, { actor: 'server', label: 'sync' });
     },
     onY: m => {
@@ -89254,12 +89262,53 @@ async function rtJoinY(room, handlers) {
 // two people (or a person and a worker) type into one file at once. The
 // editor's own autosave and follow-poll stand down while the room is live; if
 // the room never connects, they carry on as before.
-const _mdxLive = { h: null, path: null, text: '', rel: null };
+const _mdxLive = { h: null, path: null, text: '', rel: null, saved: null, recent: [], retry: 0 };
 function _mdxLiveStop() {
   if (_mdxLive.h) { try { _mdxLive.h.leave(); } catch (e) { console.warn('[rt] leaving the markdown room failed', e); } }
-  _mdxLive.h = null; _mdxLive.path = null; _mdxLive.text = '';
+  _mdxLive.h = null; _mdxLive.path = null; _mdxLive.text = ''; _mdxLive.saved = null; _mdxLive.recent = [];
   if (_fileData) delete _fileData.rtLive;
 }
+// The server's fingerprint of a text (rt_y.rs text_hash): FNV-1a over UTF-16.
+function _mdxTextHash(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193); return h >>> 0; }
+// The texts this page has shown lately, to find the one the server says it saved.
+function _mdxLiveSeen(text) {
+  const r = _mdxLive.recent;
+  if (r.length && r[r.length - 1].text === text) return;
+  r.push({ h: _mdxTextHash(text), text });
+  if (r.length > 60) r.shift();
+}
+function _mdxLiveSaved(disk) {
+  if (!disk) return;
+  const hit = _mdxLive.recent.filter(x => x.h === disk.h).pop();
+  if (hit) _mdxLive.saved = { text: hit.text, etag: disk.etag || null };
+  _mdxStatus();
+}
+// THE ROOM ENDS WITH THE CONNECTION (2026-12-17). The server rebuilds a
+// markdown room from the file each time it opens, so the doc this page held is
+// another history of the same text: merged on reconnect, every deploy wrote the
+// file twice over. And what was typed while offline lived only in that doc, so
+// closing the file lost it. The page goes back to ordinary saves from the last
+// text the server had on disk (merge, ask on a conflict, queue when offline),
+// and joins again with a new doc once nothing is unsaved.
+function _mdxLiveDrop(why) {
+  const saved = _mdxLive.saved, path = _mdxLive.path;
+  const ours = _fileData && _fileData.path === path;
+  _mdxLiveStop();
+  if (!ours || !saved) return;
+  _fileData.content = saved.text;
+  // Never empty: a save with no version named replaces whatever is there.
+  _fileData.etag = saved.etag || _fileData.etag || 'live-room';
+  const dirty = _fileEditDirty();
+  _mdxStatus();
+  if (dirty) { clearTimeout(_mdx.autosave); _mdx.autosave = setTimeout(_mdxAutosave, _MDX_AUTOSAVE_MS); }
+  try { window._clientDebug?.('file-collab', { verdict: 'md_live_dropped', why, unsaved: dirty ? 1 : 0, measured: true, n_considered: 1 }); } catch (e) { console.warn('[rt] md_live_dropped beacon failed', e); }
+}
+function _mdxLiveRetry() {
+  if (_mdxLive.path || !_mdxActive() || !_fileData || _fileData.conflict || _fileData.gone || document.hidden || !online || _fileEditDirty()) return;
+  if (!_fileData.liveWanted) return;
+  _mdxLiveStart(_fileData);
+}
+setInterval(_mdxLiveRetry, 3000);
 function _mdxLiveOn() { return !!(_mdxLive.h && _mdxLive.h.isReady() && _fileData && _fileData.path === _mdxLive.path); }
 // Make the Y.Text equal the textarea with the smallest middle edit.
 function _mdxLivePush(ta) {
@@ -89273,6 +89322,7 @@ function _mdxLivePush(ta) {
     if (nu.length - a - b) yt.insert(a, nu.slice(a, nu.length - b));
   }, 'local');
   _mdxLive.text = nu;
+  _mdxLiveSeen(nu);
   _fileData.content = nu;   // the server saves it: nothing is unsaved here
 }
 async function _mdxLiveStart(data) {
@@ -89285,6 +89335,7 @@ async function _mdxLiveStart(data) {
     _mdxLiveStop(); return;
   }
   if (!data || !data.path || data._isNew || !_fileEditable(data) || !/\.(md|markdown)$/i.test(data.path)) { _mdxLiveStop(); return; }
+  data.liveWanted = true;
   if (_mdxLive.path === data.path && _mdxLive.h) return;
   _mdxLiveStop();
   _mdxLive.path = data.path;
@@ -89292,14 +89343,25 @@ async function _mdxLiveStart(data) {
   const path = data.path;
   try {
     h = await rtJoinY('file:' + path, {
-      onReady: doc => {
+      onDrop: () => { if (_mdxLive.path === path) _mdxLiveDrop('connection'); else if (h) h.leave(); },
+      onYSaved: m => { if (_mdxLive.h === h) _mdxLiveSaved(m.disk); },
+      onReady: (doc, _h, m) => {
         if (_mdxLive.h !== h) return;
         const ta = document.getElementById('file-edit-ta');
         const server = doc.getText('content').toString();
+        // Until the server names a save, the file as this page opened it.
+        _mdxLive.saved = { text: _fileData.content || '', etag: _fileData.etag || null };
+        _mdxLiveSeen(server);
+        _mdxLiveSaved(m && m.disk);
         if (ta && ta.value !== server) {
-          // Typed before the room answered: those keys win, as an edit on top.
-          if (ta.value !== _mdx.base) _mdxLivePush(ta);
-          else { ta.value = server; _mdxHistReset(ta); }
+          if (ta.value === (_fileData.content || '')) { ta.value = server; _mdxHistReset(ta); }
+          else {
+            // Typed before the room answered: kept, merged onto the file now.
+            const merged = _merge3(_fileData.content || '', ta.value, server);
+            if (!merged.clean) { _mdxLiveStop(); _fileData.etag = _fileData.etag || 'live-room'; _mdxAutosave(); return; }
+            if (ta.value !== merged.text) { const at = ta.selectionStart; ta.value = merged.text; ta.setSelectionRange(at, at); }
+            _mdxLivePush(ta);
+          }
         }
         _mdxLive.text = ta ? ta.value : server;
         if (_fileData && _fileData.path === path) { _fileData.rtLive = true; _fileData.content = _mdxLive.text; }
@@ -89325,6 +89387,7 @@ async function _mdxLiveStart(data) {
         }
         ta.scrollTop = top;
         _mdxLive.text = text;
+        _mdxLiveSeen(text);
         if (_fileData && _fileData.path === path) _fileData.content = text;
         _mdxHighlight(); _mdxStatus();
         clearTimeout(_mdx.timer); _mdx.timer = setTimeout(_mdxRenderPreview, 150);

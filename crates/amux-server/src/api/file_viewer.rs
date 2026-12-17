@@ -1051,7 +1051,7 @@ const BINARY_WRITABLE_EXTS: &[&str] = &[".xlsx"];
 /// two people editing one note do (owner, 2026-10-29: "proper collision
 /// reconciliation ... for multiple users in a workspace"), so a text-sized
 /// file adds a hash of its bytes.
-fn current_etag(p: &std::path::Path) -> Option<String> {
+pub(crate) fn current_etag(p: &std::path::Path) -> Option<String> {
     let meta = std::fs::metadata(p).ok().filter(|m| m.is_file())?;
     if meta.len() <= 4 * 1024 * 1024 {
         if let Ok(bytes) = std::fs::read(p) {

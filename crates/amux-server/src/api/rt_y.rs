@@ -59,6 +59,8 @@ pub(crate) struct YRoom {
     /// made on disk is applied to this copy and merged into the room like any
     /// other editor's, so nothing typed in the meantime can be dropped.
     base: Option<Doc>,
+    /// The disk text members were last told is saved.
+    told_saved: Option<String>,
     /// The file went missing: since when, and whether members were told.
     gone: Option<(Instant, bool)>,
 }
@@ -115,7 +117,7 @@ impl YRoom {
     /// or nothing.
     pub(crate) fn open(backing: Backing) -> Self {
         let doc = new_doc();
-        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, gone: None };
+        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, told_saved: None, gone: None };
         match room.backing.clone() {
             Backing::Doc(path) => {
                 if let Ok(bytes) = std::fs::read(&path) {
@@ -165,6 +167,22 @@ impl YRoom {
         if let Err(e) = applied {
             tracing::warn!(error = %e, verdict = "rt_y_base_sync_failed", "the disk copy of a shared file could not be brought up to date");
         }
+    }
+
+    /// What the disk holds, for a page: its text's fingerprint and etag. A page
+    /// that drops off goes back to ordinary saves from exactly this version.
+    pub(crate) fn disk_state(&self) -> Option<serde_json::Value> {
+        let Backing::Markdown(path) = &self.backing else { return None };
+        Some(serde_json::json!({"h": text_hash(&self.disk_text), "etag": super::file_viewer::current_etag(path)}))
+    }
+
+    /// The same, when it changed since the members were last told.
+    pub(crate) fn newly_saved(&mut self) -> Option<serde_json::Value> {
+        if self.told_saved.as_deref() == Some(self.disk_text.as_str()) {
+            return None;
+        }
+        self.told_saved = Some(self.disk_text.clone());
+        self.disk_state()
     }
 
     /// The file now reads `now` on disk. Returns the update that merges the
@@ -301,6 +319,12 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
             }
         }
     }
+}
+
+/// FNV-1a over UTF-16 units, which is what the page's own copy computes
+/// (`_mdxTextHash` in app.js).
+pub(crate) fn text_hash(s: &str) -> u32 {
+    s.encode_utf16().fold(0x811c_9dc5_u32, |h, u| (h ^ u as u32).wrapping_mul(0x0100_0193))
 }
 
 /// The edits that turn `old` into `new`, as (offset, deleted length, inserted
@@ -509,6 +533,28 @@ mod tests {
         assert_eq!(text(&c), r.text(MD_TEXT), "the client got the disk change");
         assert_eq!(save_room(&mut r, Instant::now(), true), Saved::Wrote);
         assert!(std::fs::read_to_string(&f).unwrap().starts_with("<!-- live -->"));
+    }
+
+    #[test]
+    fn members_hear_once_which_text_is_on_disk() {
+        // The same numbers the page computes (_mdxTextHash in app.js).
+        assert_eq!(text_hash(""), 2166136261);
+        assert_eq!(text_hash("# P\n"), "# P\n".encode_utf16().fold(2166136261u32, |h, u| (h ^ u as u32).wrapping_mul(16777619)));
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        std::fs::write(&f, "one\n").unwrap();
+        let mut r = YRoom::open(Backing::Markdown(f.clone()));
+        assert_eq!(r.newly_saved().unwrap()["h"], text_hash("one\n"));
+        assert!(r.newly_saved().is_none(), "said once");
+        let c = client();
+        apply(&c, &r.state(None));
+        r.apply(&edit(&c, 0, "zero ")).unwrap();
+        assert!(r.newly_saved().is_none(), "typed is not saved");
+        save_room(&mut r, Instant::now(), true);
+        let told = r.newly_saved().unwrap();
+        assert_eq!(told["h"], text_hash("zero one\n"));
+        assert_eq!(told["etag"].as_str(), crate::api::file_viewer::current_etag(&f).as_deref(), "the version an ordinary save would name");
+        assert!(YRoom::open(Backing::Memory).newly_saved().is_none());
     }
 
     #[test]

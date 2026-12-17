@@ -4314,6 +4314,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_mdxLiveRetry": {
+      "kind": "command._mdxLiveRetry",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_mdxLiveStart": {
       "kind": "command._mdxLiveStart",
       "feedback_required": true,

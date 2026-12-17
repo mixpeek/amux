@@ -646,7 +646,8 @@ impl Hub {
                 g.send(cid, Item::state(Some(&room), None, json!({"type": "joined", "room": room, "asked": raw_room, "seq": seq,
                     "you": you, "can_write": access == Access::Write, "peers": peers})));
                 g.broadcast_members(&room);
-                if let Some(state) = y_state_on_join(&room) {
+                let fresh = msg.get("v").and_then(Value::as_u64).unwrap_or(0) >= Y_FRESH_JOIN;
+                if let Some(state) = y_state_on_join(&room, fresh) {
                     g.send(cid, Item::state(Some(&room), Some("y_state".into()), state));
                 }
                 if peers > 0 {
@@ -689,6 +690,13 @@ impl Hub {
                     }
                     _ if access != Access::Write => {
                         g.error(cid, Some(&room), "read_only", "you can watch this file but not change it");
+                    }
+                    "y" if is_md_room(&room) && msg.get("v").and_then(Value::as_u64).unwrap_or(0) < Y_FRESH_JOIN => {
+                        // A page from before 2026-12-17 reconnects with the doc of a
+                        // room that has since closed. Merged with the reopened file,
+                        // the two histories are the whole text twice, on disk.
+                        tracing::warn!(room = %room, verdict = "rt_y_old_page_refused", "an update from a page that predates fresh joins was refused; it would double the file");
+                        g.error(cid, Some(&room), "reload_needed", "reload this page to keep editing this file");
                     }
                     "y" => {
                         let Some(bytes) = msg.get("u").and_then(Value::as_str).and_then(|s| super::rt_y::unb64(s).ok()) else {
@@ -983,9 +991,21 @@ async fn debug_rt() -> Json<Value> {
 
 // ───────────────────────────── yjs docs ─────────────────────────────
 
+/// Pages that join a markdown room with a new doc every time send `v` of at
+/// least this. The room's doc is rebuilt from the file each time it opens, so a
+/// doc kept across a reconnect must never be merged into it.
+const Y_FRESH_JOIN: u64 = 2;
+
+fn is_md_room(room: &str) -> bool {
+    matches!(super::rt_y::backing_for(&crate::config::amux_home(), room), Some(super::rt_y::Backing::Markdown(_)))
+}
+
 /// A room with a durable doc (`doc:`, markdown files, or one that already has
 /// a doc) opens it on join and sends the joiner its state.
-fn y_state_on_join(room: &str) -> Option<Value> {
+fn y_state_on_join(room: &str, fresh: bool) -> Option<Value> {
+    if is_md_room(room) && !fresh {
+        return None; // the page falls back to ordinary saves
+    }
     let home = crate::config::amux_home();
     let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
     if !docs.contains_key(room) {
@@ -996,7 +1016,7 @@ fn y_state_on_join(room: &str) -> Option<Value> {
         docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
     }
     let d = docs.get(room)?;
-    Some(json!({"type": "y_state", "room": room, "u": super::rt_y::b64(&d.state(None)), "sv": super::rt_y::b64(&d.state_vector())}))
+    Some(json!({"type": "y_state", "room": room, "u": super::rt_y::b64(&d.state(None)), "sv": super::rt_y::b64(&d.state_vector()), "disk": d.disk_state()}))
 }
 
 /// The last member left: save now and let the doc go (it reloads on the next join).
@@ -1032,6 +1052,7 @@ pub(crate) fn y_save_pass() {
     let now = Instant::now();
     let mut relay: Vec<(String, Vec<u8>)> = Vec::new();
     let mut gone: Vec<String> = Vec::new();
+    let mut saved: Vec<(String, Value)> = Vec::new();
     let (mut saves, mut failures) = (0u64, 0u64);
     {
         let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
@@ -1046,9 +1067,12 @@ pub(crate) fn y_save_pass() {
                 }
                 super::rt_y::Saved::Nothing => {}
             }
+            if let Some(disk) = d.newly_saved() {
+                saved.push((room.clone(), disk));
+            }
         }
     }
-    if saves == 0 && failures == 0 && relay.is_empty() && gone.is_empty() {
+    if saves == 0 && failures == 0 && relay.is_empty() && gone.is_empty() && saved.is_empty() {
         return;
     }
     let mut g = hub().inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -1072,6 +1096,13 @@ pub(crate) fn y_save_pass() {
             "u": super::rt_y::b64(&u)});
         for m in members {
             g.send(m, Item::new(Some(&room), None, Some(seq), body.clone()));
+        }
+    }
+    // After the relays, so a page has the text before it hears it is saved.
+    for (room, disk) in saved {
+        let members = g.rooms.get(&room).map(|r| r.members.clone()).unwrap_or_default();
+        for m in members {
+            g.send(m, Item::state(Some(&room), Some("y_saved".into()), json!({"type": "y_saved", "room": room, "disk": disk})));
         }
     }
 }
@@ -1220,6 +1251,32 @@ mod tests {
         assert_eq!(op["from"]["label"], "alice");
         assert!(op.get("actor").is_none(), "a top-level client claim is not relayed");
         assert_eq!(of_type(&bm, "presence")[0]["from"]["actor"], "member:alice@x.com");
+    }
+
+    /// 2026-12-17: a page that reconnected with the doc of a closed markdown room
+    /// sent all of it back, and the reopened room wrote the file twice over.
+    #[test]
+    fn a_page_that_rejoins_with_an_old_doc_cannot_double_a_markdown_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        std::fs::write(&f, "# Plan\n").unwrap();
+        let room = format!("file:{}", f.canonicalize().unwrap().display());
+        let h = Hub::default();
+        let (a, ao) = h.connect(owner(), "ws");
+        send(&h, a, json!({"t": "join", "room": room, "v": 2}));
+        let first = msgs(&ao);
+        let held = of_type(&first, "y_state")[0]["u"].clone();
+        assert!(of_type(&first, "y_state")[0]["disk"]["etag"].is_string());
+        h.disconnect(a);
+        // Back, as a page from before: no doc is offered and its copy is refused.
+        let (b, bo) = h.connect(owner(), "ws");
+        send(&h, b, json!({"t": "join", "room": room}));
+        send(&h, b, json!({"t": "y", "room": room, "u": held}));
+        let bm = msgs(&bo);
+        assert!(of_type(&bm, "y_state").is_empty(), "{bm:?}");
+        assert_eq!(of_type(&bm, "error")[0]["code"], "reload_needed");
+        h.disconnect(b);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "# Plan\n");
     }
 
     #[test]
