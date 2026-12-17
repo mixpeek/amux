@@ -964,20 +964,18 @@ pub(crate) fn earlier_open(conn: &rusqlite::Connection, seq: &str, contact: &str
 pub(crate) fn on_reply(conn: &rusqlite::Connection, contact: &str, text: &str) -> rusqlite::Result<usize> {
     let now = now_secs();
     let t = text.to_lowercase();
-    // An out-of-office autoreply is not the person writing back: their sequences go
-    // on (SEQ-33, 12-16: three of its four "replies" were autoreplies, which stopped
-    // them). A long leave or a departure still stops, as a reply does.
-    if autoreply_away(&t) {
-        tracing::info!(target: "amux::crm", contact = %contact, measured = true, n_considered = 1, verdict = "crm_reply_autoreply_ignored",
-            "an out-of-office autoreply is not a reply; the person's sequences go on");
-        return Ok(0);
-    }
     if ["unsubscribe", "remove me", "stop emailing", "stop contacting", "take me off", "do not contact", "don't contact"].iter().any(|k| t.contains(k)) {
         let n = conn.execute("UPDATE crm_contacts SET unsubscribed_at=?2, updated=?2 WHERE id=?1 AND unsubscribed_at IS NULL", rusqlite::params![contact, now])?;
         if n > 0 {
             tracing::info!(target: "amux::crm", contact = %contact, measured = true, n_considered = 1, verdict = "crm_contact_unsubscribed_by_reply",
                 "a reply asked to stop; the person is unsubscribed and nothing outward goes to them");
         }
+    } else if autoreply_away(&t) {
+        // An out-of-office autoreply is not the person writing back: their sequences go
+        // on (SEQ-33, 12-16). Only after the opt-out check: a request to stop always counts.
+        tracing::info!(target: "amux::crm", contact = %contact, measured = true, n_considered = 1, verdict = "crm_reply_autoreply_ignored",
+            "an out-of-office autoreply is not a reply; the person's sequences go on");
+        return Ok(0);
     }
     let stopped = conn.execute(
         "UPDATE crm_touches SET status='skipped', result='stopped: they replied', updated=?2 WHERE contact_id=?1 AND deleted IS NULL \
@@ -1019,13 +1017,16 @@ pub(crate) fn on_reply(conn: &rusqlite::Connection, contact: &str, text: &str) -
     Ok(stopped)
 }
 
-/// A temporary out-of-office autoreply: an automatic reply that says the person is
-/// away, and not that they are on a long leave or have left (those stop a sequence).
+/// A temporary out-of-office autoreply, from a lowercased "<subject>\n<body>": the
+/// SUBJECT opens with a mail system's autoreply marker ("Automatic reply: ...") and
+/// nothing says a long leave or a departure (those stop a sequence). Never judged from
+/// the body: a person who writes "I'm on vacation, let's talk Tuesday" has replied.
+/// An autoreply with another subject stops the sequence, the safe way to be wrong.
 pub(crate) fn autoreply_away(t: &str) -> bool {
-    let auto = ["out of office", "out-of-office", "automatic reply", "auto-reply", "autoreply", "auto reply", "away from the office",
-        "away from my desk", "on vacation", "on holiday", "on annual leave", "on pto", "limited access to email", "currently away"]
+    let subject = t.lines().next().unwrap_or("").trim_start();
+    let auto = ["automatic reply", "automatic response", "auto-reply", "auto reply", "autoreply", "out of office", "out-of-office", "ooo:"]
         .iter()
-        .any(|k| t.contains(k));
+        .any(|k| subject.starts_with(k));
     let long = ["parental leave", "maternity", "paternity", "sabbatical", "no longer with", "no longer work", "has left", "left the company",
         "is no longer", "medical leave", "extended leave"]
         .iter()
@@ -2456,13 +2457,26 @@ mod tests {
     #[test]
     fn an_out_of_office_autoreply_is_not_a_reply_and_a_long_leave_still_stops() {
         for t in ["Automatic reply: Re: quick question\nI am out of the office until Monday",
-                  "Out of Office: I'm on vacation with limited access to email", "autoreply: currently away"] {
+                  "Automatic reply: your 27 videos\nOOO! I am currently out of the elffice today. My response may be delayed.",
+                  "Out of Office: Re: hello\nlimited access to email"] {
             assert!(autoreply_away(&t.to_lowercase()), "{t}");
         }
-        for t in ["Automatic reply: I am on parental leave until March; please contact Sam", "Out of office: on maternity leave",
-                  "Auto-reply: Jane is no longer with the company", "sounds interesting, can we talk Tuesday?", "I'm out next week but yes"] {
+        for t in ["Automatic reply: your 27 videos\nI'm currently on maternity leave. Please email Sam", "Out of office: hello\non parental leave until March",
+                  "Auto-reply: hello\nJane is no longer with the company", "Re: hello\nsounds interesting, can we talk Tuesday?",
+                  // A person, not a mail system, whatever the words.
+                  "Re: hello\nI'm on vacation, let's talk Tuesday", "Re: hello\nSorry, I was out of office. Not interested.", "thanks, not now"] {
             assert!(!autoreply_away(&t.to_lowercase()), "{t}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_autoreply_that_asks_to_stop_still_unsubscribes() {
+        let (app, state, ids) = app_with_people().await;
+        let ada = ids[0].clone();
+        state.store.write_async(move |c| { on_reply(c, &ada, "Automatic reply: hello\nI am away. Please remove me from your list")?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+        let w = [("x-amux-session", "gtm")];
+        let (st, r) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ids[0], "channel": "email", "action": "email", "body": "hi"}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::CONFLICT, Some("crm_touch_suppressed")), "an opt-out counts even inside an autoreply");
     }
 
     #[tokio::test]
