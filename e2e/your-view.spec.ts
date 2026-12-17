@@ -82,6 +82,8 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     const out = page.locator('.fac-out[data-factory="units"]');
     await expect(out.locator('.fac-st-h')).toHaveText(['Reads', 'Does the work', 'Checks it', 'Asks you', 'Delivers']);
     await expect(out.locator('.fac-st-checks')).toContainText('Every step has its evidence');
+    // When it runs is said in words, whatever its schedule is written as.
+    expect(await page.evaluate(() => ['every 1m', 'every 5m', 'every 2h', 'daily at 2am', '0 14 * * 1'].map(e => (window as any)._facWhen({ runs: [e] })))).toEqual(['Every minute', 'Every 5 minutes', 'Every 2 hours', 'Every night', 'On a schedule']);
     await expect(out.locator('.fac-st-makes')).toContainText('weekly.md');
     await expect(out.locator('.fac-st-asks')).toContainText('Nothing right now');
     await page.screenshot({ path: info.outputPath('outcomes.png') });

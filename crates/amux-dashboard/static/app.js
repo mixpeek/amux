@@ -94092,18 +94092,19 @@ async function _facLoad() {
     .catch(e => console.warn('[factories] could not make the factories folder', e));
   const dirs = (await _facList(FACTORY_ROOT)).filter(e => e.dir);
   const out = [];
-  for (const d of dirs) {
+  // All at once: one after another, five factories took six seconds to show on a server an ocean away.
+  await Promise.all(dirs.map(async d => {
     const base = FACTORY_ROOT + '/' + d.name;
     try {
       const f = await _facJson('/api/file?path=' + encodeURIComponent(base + '/factory.json'));
       const meta = JSON.parse(f.content || '{}');
-      if (!meta.name) continue;
-      const outputs = (await _facList(_facDirs({ dir: base, ...meta }).outputs)).filter(e => !e.name.startsWith('.') && !e.dir)
-        .sort((a, b) => (b.modified || 0) - (a.modified || 0));
-      const inputs = (await _facList(_facDirs({ dir: base, ...meta }).sources)).filter(e => !e.name.startsWith('.') && !e.dir);
+      if (!meta.name) return;
+      const at = _facDirs({ dir: base, ...meta }), files = l => l.filter(e => !e.name.startsWith('.') && !e.dir);
+      const [made, read] = await Promise.all([_facList(at.outputs), _facList(at.sources)]);
+      const outputs = files(made).sort((a, b) => (b.modified || 0) - (a.modified || 0)), inputs = files(read);
       out.push(Object.assign({ id: d.name, dir: base, outputs, inputs }, meta));
     } catch (e) { console.warn('[factories] skipped ' + base + ': no readable factory.json', e); }
-  }
+  }));
   out.sort((a, b) => String(a.created || '').localeCompare(String(b.created || '')));   // the order they were made in
   await _facParts(out);
   _fac.list = out;
@@ -94145,6 +94146,8 @@ function _facWhen(f) {
   if (!e) return f.rhythm ? _facRhythmLabel(f.rhythm) : 'When something arrives';
   const r = FACTORY_RHYTHMS.find(x => x.expr === e);
   if (r) return r.label;
+  const every = /^every (\d+)\s*(m|h)\w*$/i.exec(e);
+  if (every) { const n = +every[1], u = every[2].toLowerCase() === 'm' ? 'minute' : 'hour'; return 'Every ' + (n === 1 ? u : n + ' ' + u + 's'); }
   if (/^[\d*]/.test(e)) return 'On a schedule';   // a cron line is not words
   return e[0].toUpperCase() + e.slice(1);
 }
