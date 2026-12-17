@@ -21427,7 +21427,7 @@ mod standing_approval_door_tests {
     fn park(extra: Value) -> Value {
         let mut v = json!({
             "status": "needsyou",
-            "ask_actor": "owner",
+            "ask_actor": "Jordan Reed",
             "ask_type": "decision",
             "ask_question": "Can I go ahead with this?",
             "ask_unblocks": "the owner answers go or no-go",

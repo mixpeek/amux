@@ -7089,3 +7089,14 @@ CARD: none (this lane's board is off); owner asked to take personal details out 
 SYMPTOM: A text-only commit touching 688 files landed twice with `rust: rust_unmeasured`. The receipt's `legs.rust.detail` is a nextest filterset diagnostic (an underline and a `┬` pointer with no readable message): the gate builds one `-E` expression naming every changed module and binary, and at this width the expression does not parse, so no test runs. The verdict says unmeasured, which is honest, but neither the CLI summary nor the receipt says the filter itself was the cause.
 COST: two full gate runs (about 16 minutes of Rust leg each) that measured nothing; the Rust evidence for that commit had to come from a separate full `nextest run` by hand (6358 of 6388 passed; the rest traced to the change and fixed, or failing on main too).
 FIX: not made: scripts/land_gate.py is an [owner]-tier path. Proposal: past a few hundred changed modules, run the whole crate's tests instead of a per-module filter, and print the parse error's message in `detail` with verdict rust_filter_invalid.
+
+## The land gate's Rust leg is "unmeasured" whenever a file under tests/fixtures/ changes
+AREA: land-gate
+SEVERITY: blocks
+STATUS: open
+DATE: 2026-12-17
+SESSION: amux-app
+CARD: none (the fix is in scripts/land_gate.py, an [owner]-tier path); adds the cause to the 2026-12-16 entry on the filter that does not parse
+SYMPTOM: Changing crates/amux-server/tests/fixtures/boundary/live_recorded.json made the gate add `binary(=fixtures)` to its nextest filter. No test binary has that name, nextest refuses the whole filter (exit 94, "no binary names matched this"), and the receipt reads rust_unmeasured with no test run.
+COST: one full gate run (530 s of e2e) that could not pass, and a fixture repair made in the test instead of the fixture.
+FIX: not made. scripts/land_gate.py maps tests/<dir>/ to a binary of that name: keep the clause only when tests/<dir>.rs or tests/<dir>/main.rs exists, and for a fixture run the test files that name it.

@@ -562,7 +562,33 @@ pub async fn patch_event(token: &str, calendar_id: &str, event_id: &str, patch: 
 
 pub async fn delete_event(token: &str, calendar_id: &str, event_id: &str, send_updates: bool) -> anyhow::Result<()> {
     let url = with_send_updates(calendar_events_url(calendar_id, Some(event_id))?, send_updates, false);
-    google_call(token, reqwest::Method::DELETE, url, None).await.map(|_| ())
+    match google_call(token, reqwest::Method::DELETE, url, None).await {
+        Ok(_) => Ok(()),
+        // Deleted already (a second press, the whole series removed first, or
+        // another device): what was asked for is true, so it is not an error.
+        Err(e) if already_deleted(&e.to_string()) => {
+            tracing::info!(target: "amux::gcal", verdict = "gcal_event_already_gone", "the event to delete was already deleted on Google");
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Google answers a delete of a deleted event 410. A 404 stays an error: it
+/// also means the wrong calendar or no access.
+fn already_deleted(err: &str) -> bool {
+    err.starts_with("Google DELETE failed: 410 ")
+}
+
+#[cfg(test)]
+mod already_deleted_tests {
+    #[test]
+    fn only_a_410_on_delete_reads_as_already_deleted() {
+        assert!(super::already_deleted("Google DELETE failed: 410 Gone {\"error\":{}}"));
+        assert!(!super::already_deleted("Google DELETE failed: 404 Not Found {}"));
+        assert!(!super::already_deleted("Google DELETE failed: 403 Forbidden {\"x\":\"410 \"}"));
+        assert!(!super::already_deleted("Google PATCH failed: 410 Gone {}"));
+    }
 }
 
 /// Move an event to another calendar of the same account.

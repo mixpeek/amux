@@ -275,7 +275,7 @@ async fn job_approves_new_items_once_and_leaves_the_rest() {
     let sends = mock.sends.lock().unwrap().clone();
     assert_eq!(sends.len(), 2, "{sends:?}");
     assert_eq!(sends.iter().filter(|(w, t)| w == "lane-a" && t.starts_with("[amux policy, not the owner] Approved by policy (NEW-") && t.contains(". Proceed.")
-        && t.contains("Ethan has not seen this ask")).count(), 1);
+        && t.contains("the owner has not seen this ask")).count(), 1);
     assert!(sends.iter().any(|(w, t)| w == "lane-a" && t.starts_with("Sent back (NEW-CRED)")));
     assert!(mock.emails.lock().unwrap().is_empty(), "outbound is off by default");
     assert_eq!(mock.fyis.lock().unwrap().len(), 1, "one FYI per batch");

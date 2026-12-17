@@ -219,6 +219,12 @@ async fn native_output_matches_recorded_python_fixtures() {
                 &format!("{recorded_home}/.ssh"),
                 &format!("{local_home}/.ssh"),
             );
+        // The encoded form still carries the recording machine's own user name,
+        // whatever it was: any /Users/<name>/.ssh is this run's.
+        let url = match (url.find("%2FUsers%2F"), url.find("%2F.ssh")) {
+            (Some(from), Some(to)) if from < to => format!("{}{}{}", &url[..from], urlenc(&local_home), &url[to..]),
+            _ => url,
+        };
         let res = app
             .clone()
             .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())

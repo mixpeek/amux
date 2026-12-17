@@ -16,7 +16,7 @@
 #   SSH_OPTS="-i key"       extra ssh options
 #   SSH_CMD="..."           the whole ssh prefix instead of `ssh $SSH_OPTS <user@host>`; the remote
 #                           command is appended as ONE argument. `amux box` sets it to
-#                           `gcloud compute ssh <box> --tunnel-through-iap --command` (an IAP box
+#                           gcloud's IAP-tunnel ssh, ending in `--command` (an IAP box
 #                           has no address plain ssh can reach); <user@host> is then only a label.
 # Written from signing mixpeek-dev.amux.io into eight accounts by hand (2026-10-31).
 set -uo pipefail
