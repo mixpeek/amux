@@ -89849,7 +89849,12 @@ function _navLoad(force) {
   if (_NAV.loading) return _NAV.loading;
   if (!force && _NAV.usage && Date.now() - _NAV.loadedAt < 60_000) return Promise.resolve();
   _NAV.loading = fetch(API + '/api/palette/history', { headers: _authHeaders(), signal: AbortSignal.timeout(8000) })
-    .then(r => r.ok ? r.json() : Promise.reject(new Error('palette history ' + r.status)))
+    .then(r => {
+      // Someone who is not the owner keeps where they went in this browser. Sending it anyway was
+      // refused on every page they opened, and said so in a pop-up.
+      if (r.status === 403) _NAV.local = true;
+      return r.ok ? r.json() : Promise.reject(new Error('palette history ' + r.status));
+    })
     .then(d => {
       const u = {}, p = {};
       for (const v of d.visits || []) u[v.kind + ':' + v.id] = [v.visits, v.last_at, v.title];
@@ -89888,6 +89893,7 @@ function _navVisit(kind, id, title, query) {
   u[k] = [prev[0] + 1, now, title || prev[2]];
   const q = String(query || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
   if (q) { const pq = (_NAV.picks[q] = _NAV.picks[q] || {}), pp = pq[k] || [0, 0]; pq[k] = [pp[0] + 1, now]; }
+  if (_NAV.local) return;
   fetch(API + '/api/palette/visit', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ kind, id: String(id), title: String(title || ''), query: q }), keepalive: true })
     .then(r => { if (!r.ok) console.warn('[amux] palette visit not recorded', r.status); })
@@ -94268,7 +94274,12 @@ function _facRailHtml() {
 // The apps a factory names, and (for the rail) the ones no factory does.
 function _facApps(f) { const want = (f.apps || []).map(a => String(a).trim().toLowerCase()); return (_fac.links || []).filter(l => want.includes(String(l.title || '').trim().toLowerCase())); }
 function _facLoose() { const taken = new Set(_fac.list.flatMap(f => _facApps(f)).map(l => l.id)); return (_fac.links || []).filter(l => l.kind === 'internal' && l.port && !taken.has(l.id)); }
-function _facAppOpen(id) { switchView('pages'); if (typeof _pubOpenInternal === 'function') _pubOpenInternal(id); else location.hash = '#view=apps&open=' + id; }
+function _facAppOpen(id) {
+  // An app with a link of its own opens there; only one that lives inside amux opens in the Apps tab,
+  // which showed the whole list for the others.
+  const a = (_fac.links || []).find(l => l.id === id);
+  if (a && a.kind !== 'internal' && (a.url || a.path)) { window.open(a.url || a.path, '_blank', 'noopener'); return; }
+  switchView('pages'); if (typeof _pubOpenInternal === 'function') _pubOpenInternal(id); else location.hash = '#view=apps&open=' + id; }
 // The view fills the window from where it starts, so the box to type in is at the bottom edge on a
 // phone too, where the page itself is what scrolls.
 function _facFit() {
