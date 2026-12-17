@@ -620,6 +620,89 @@ pub(crate) async fn send_message_with(
     Err(format!("Telegram send rejected (HTTP {status})"))
 }
 
+/// Build a `multipart/form-data` body by hand. Avoids enabling reqwest's
+/// `multipart` feature (a Cargo.lock change) for one caller.
+fn multipart_body(
+    boundary: &str,
+    fields: &[(&str, &str)],
+    file_field: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 512);
+    for (k, v) in fields {
+        out.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")
+                .as_bytes(),
+        );
+    }
+    out.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(bytes);
+    out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    out
+}
+
+/// Send a file to a chat: `sendPhoto` when `as_photo`, else `sendDocument`.
+/// No retry (a retried upload could double-deliver); failures are returned
+/// and the caller logs them.
+pub(crate) async fn send_file(
+    token: &str,
+    chat_id: i64,
+    filename: &str,
+    bytes: &[u8],
+    caption: Option<&str>,
+    as_photo: bool,
+) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("building telegram http client: {e}"))?;
+    let (method, field) = if as_photo {
+        ("sendPhoto", "photo")
+    } else {
+        ("sendDocument", "document")
+    };
+    // Filenames come from a path on this box; keep only safe characters so the
+    // header cannot be broken out of.
+    let safe_name: String = filename
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect();
+    let chat = chat_id.to_string();
+    let mut fields = vec![("chat_id", chat.as_str())];
+    if let Some(c) = caption {
+        fields.push(("caption", c));
+    }
+    let boundary = format!("amuxb{:016x}", rand_u64());
+    let body = multipart_body(&boundary, &fields, field, &safe_name, bytes);
+    let resp = client
+        .post(format!("{}/{method}", api_base(token)))
+        .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("{method} request: {e}"))?;
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let err_body = resp.text().await.unwrap_or_default();
+    Err(format!("{method} rejected (status {status}): {err_body}"))
+}
+
+fn rand_u64() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
 pub fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
     // Register the conservative idle cadence first. If a token exists the
     // loop's first `tick_every` tightens this to the long-poll interval. This

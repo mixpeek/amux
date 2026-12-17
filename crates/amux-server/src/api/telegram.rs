@@ -31,6 +31,7 @@ pub fn routes_with(http: Arc<dyn HttpTransport>) -> Router<AppState> {
     Router::new()
         .route("/status", get(status))
         .route("/send", axum::routing::post(send))
+        .route("/send-file", axum::routing::post(send_file))
         .layer(Extension(http))
 }
 
@@ -215,5 +216,182 @@ mod send_refusal_tests {
         assert!(!send_error_is_refusal("Telegram send rejected (HTTP 502)"));
         assert!(!send_error_is_refusal("Telegram send rejected (HTTP 429)"), "rate limiting is transient");
         assert!(!send_error_is_refusal("connection reset by peer"));
+    }
+}
+
+#[derive(Deserialize)]
+struct SendFileReq {
+    session: Option<String>,
+    chat_id: Option<i64>,
+    /// Absolute path of a regular file on this box. Read by the server, so the
+    /// caller never handles the bytes. Secret-bearing locations are refused.
+    path: String,
+    caption: Option<String>,
+    /// `Some(true)` = sendPhoto, `Some(false)` = sendDocument, `None` = photo
+    /// for png/jpg/jpeg, document for anything else.
+    as_photo: Option<bool>,
+}
+
+const SEND_FILE_MAX_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Path components that mean "this file may hold a credential". Matched on any
+/// component of the canonical path, so a symlink into one is refused too.
+fn path_is_sensitive(p: &std::path::Path) -> bool {
+    p.components().any(|c| {
+        let n = c.as_os_str().to_string_lossy().to_lowercase();
+        matches!(
+            n.as_str(),
+            ".ssh" | ".gnupg" | "secrets" | ".aws" | ".kube"
+                | "server.env" | ".env" | "id_rsa" | "id_ed25519"
+        ) || n.starts_with(".claude")
+            || n.ends_with(".pem")
+            || n.ends_with(".key")
+            || n.ends_with(".age")
+            || n.starts_with(".env.")
+    })
+}
+
+async fn send_file(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SendFileReq>,
+) -> Response {
+    if let Some(worker) = headers.get("X-Amux-Session").and_then(|v| v.to_str().ok()) {
+        let conn = state.store.read().ok();
+        if let Err(denial) = super::connectors::connector_entitlement_check(
+            conn.as_deref(),
+            &crate::config::amux_home(),
+            worker,
+            "telegram",
+            None,
+        ) {
+            tracing::warn!(
+                worker,
+                verdict = "telegram_send_not_entitled",
+                "worker connector scope denied Telegram send-file"
+            );
+            return err(StatusCode::FORBIDDEN, denial);
+        }
+    }
+    let chat_id = match (body.chat_id, body.session.as_deref()) {
+        (Some(id), _) => id,
+        (None, Some(session)) => {
+            let looked_up = state
+                .store
+                .read()
+                .ok()
+                .and_then(|conn| tg_db::by_session(&conn, session).ok().flatten());
+            match looked_up {
+                Some(m) => m.chat_id,
+                None => {
+                    return err(
+                        StatusCode::NOT_FOUND,
+                        json!({ "error": "no Telegram chat linked to that session", "session": session }),
+                    )
+                }
+            }
+        }
+        (None, None) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "one of chat_id or session is required" }),
+            )
+        }
+    };
+    let canon = match std::fs::canonicalize(&body.path) {
+        Ok(p) => p,
+        Err(e) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": format!("cannot read path: {e}") }),
+            )
+        }
+    };
+    if path_is_sensitive(&canon) {
+        tracing::warn!("telegram send-file refused sensitive path {}", canon.display());
+        return err(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "path is in a credential location and is refused" }),
+        );
+    }
+    let meta = match std::fs::metadata(&canon) {
+        Ok(m) if m.is_file() => m,
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "path is not a regular file" }),
+            )
+        }
+    };
+    if meta.len() == 0 || meta.len() > SEND_FILE_MAX_BYTES {
+        return err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({ "error": "file must be 1 byte to 20 MB", "bytes": meta.len() }),
+        );
+    }
+    let bytes = match std::fs::read(&canon) {
+        Ok(b) => b,
+        Err(e) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": format!("read failed: {e}") }),
+            )
+        }
+    };
+    let name = canon
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let ext = canon
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let as_photo = body
+        .as_photo
+        .unwrap_or(matches!(ext.as_str(), "png" | "jpg" | "jpeg"));
+    let caption = body.caption.as_deref().map(|c| c.chars().take(1024).collect::<String>());
+    let Some(token) = std::env::var("TELEGRAM_BOT_TOKEN")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return err(
+            StatusCode::PRECONDITION_FAILED,
+            json!({ "error": "TELEGRAM_BOT_TOKEN not set" }),
+        );
+    };
+    match telegram_poll::send_file(&token, chat_id, &name, &bytes, caption.as_deref(), as_photo)
+        .await
+    {
+        Ok(()) => {
+            tracing::info!(
+                "telegram send-file ok chat={chat_id} file={name} bytes={} photo={as_photo}",
+                bytes.len()
+            );
+            (
+                StatusCode::OK,
+                Json(json!({ "sent": true, "chat_id": chat_id, "as_photo": as_photo, "bytes": bytes.len() })),
+            )
+                .into_response()
+        }
+        Err(e) => {
+            tracing::warn!("telegram send-file failed chat={chat_id} file={name}: {e}");
+            err(StatusCode::BAD_GATEWAY, json!({ "error": e }))
+        }
+    }
+}
+
+#[cfg(test)]
+mod send_file_tests {
+    use super::path_is_sensitive;
+    use std::path::Path;
+
+    #[test]
+    fn credential_locations_are_refused_and_plain_files_are_not() {
+        for p in ["/home/u/.ssh/id_rsa", "/home/u/.amux/server.env", "/home/u/secrets/x.yaml", "/srv/a/key.pem", "/home/u/app/.env.local"] {
+            assert!(path_is_sensitive(Path::new(p)), "{p} must be refused");
+        }
+        for p in ["/home/u/qr/bill-1.png", "/tmp/invoice.pdf"] {
+            assert!(!path_is_sensitive(Path::new(p)), "{p} must be allowed");
+        }
     }
 }
