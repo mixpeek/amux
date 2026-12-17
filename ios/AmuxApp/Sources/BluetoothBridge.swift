@@ -14,7 +14,7 @@
 // wakes the app for every notification while the page's JavaScript sleeps.
 //
 // The page drives it through the `amuxBluetooth` message handler
-// ({op: status|scan|stop_scan|connect|disconnect|subscribe|read}) and gets the
+// ({op: status|system|scan|stop_scan|connect|disconnect|subscribe|read}) and gets the
 // whole state back through window._btNativeState(state).
 //
 // The simulator has no Bluetooth radio (Core Bluetooth reports .unsupported),
@@ -22,6 +22,7 @@
 // a Battery service; everything after the radio (hex encoding, posting, the
 // server relay and the page) is the shipping path.
 
+import AVFoundation
 import CoreBluetooth
 import UIKit
 import WebKit
@@ -46,6 +47,41 @@ enum BluetoothParse {
         return out
     }
 
+    /// A device the phone is or was connected to, as the server lists it.
+    struct SystemDevice: Codable, Equatable {
+        var id: String
+        var name: String
+        var kind: String
+        var connected: Bool
+        var le: Bool
+        var lastSeen: Double
+
+        var json: [String: Any] {
+            ["id": id, "name": name, "kind": kind, "connected": connected, "le": le, "last_seen": lastSeen]
+        }
+    }
+
+    /// The remembered list after a look at what is connected now: those are
+    /// connected, the rest are not. One device seen as both a sensor and an
+    /// audio output keeps one row (by name).
+    static func merge(known: [SystemDevice], now: [SystemDevice]) -> [SystemDevice] {
+        var out = known.map { d -> SystemDevice in var d = d; d.connected = false; return d }
+        for n in now {
+            if let i = out.firstIndex(where: { $0.id == n.id || $0.name == n.name }) {
+                var d = n
+                if out[i].connected {
+                    // Both at once: the sensor's id is the one that can stream.
+                    if out[i].le { d.id = out[i].id; d.le = true }
+                    if d.kind.isEmpty { d.kind = out[i].kind }
+                }
+                out[i] = d
+            } else {
+                out.append(n)
+            }
+        }
+        return Array(out.sorted { $0.lastSeen > $1.lastSeen }.prefix(60))
+    }
+
     /// The key a subscription is remembered under.
     static func streamKey(service: String, characteristic: String) -> String {
         service.uppercased() + "|" + characteristic.uppercased()
@@ -57,6 +93,32 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
 
     private static let wantedKey = "bluetoothWanted"
     private static let streamsKey = "bluetoothStreams"
+
+    // My devices (owner, 2026-12-17: "my iphone or mac bluetooth connections
+    // should be what my amux app showcases"). iOS gives an app no list of the
+    // phone's paired devices; it answers only which LE devices with a named
+    // service are connected now, and where audio goes. Each one seen is kept, so
+    // the list fills in, and the server shows it beside the Mac's.
+    private static let systemKey = "bluetoothSystemDevices"
+    private static let systemOnKey = "bluetoothSystemOn"
+    private static let lookFor: [(String, String)] = [
+        ("180D", "Heart rate"), ("1816", "Cycling sensor"), ("1818", "Power meter"), ("1814", "Running sensor"),
+        ("1826", "Fitness machine"), ("1808", "Glucose"), ("1810", "Blood pressure"), ("1809", "Thermometer"),
+        ("181D", "Scale"), ("98ED0001-A541-11E4-B6A0-0002A5D5C51B", "Ring"), ("180F", ""), ("180A", ""), ("1800", ""),
+    ]
+    private var systemSent: [BluetoothParse.SystemDevice]?
+    private var systemTimer: Timer?
+    private var routeObserver: NSObjectProtocol?
+    private var systemKnown: [BluetoothParse.SystemDevice] {
+        get {
+            guard let d = UserDefaults.standard.data(forKey: Self.systemKey) else { return [] }
+            return (try? JSONDecoder().decode([BluetoothParse.SystemDevice].self, from: d)) ?? []
+        }
+        set {
+            do { UserDefaults.standard.set(try JSONEncoder().encode(newValue), forKey: Self.systemKey) }
+            catch { btLog.error("bluetooth_system_unsaved error=\(error.localizedDescription, privacy: .public)") }
+        }
+    }
 
     weak var webView: WKWebView?
     private var central: CBCentralManager?
@@ -127,10 +189,71 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
         // A device the owner connected before reconnects on launch, without
         // waiting for the tab to be opened again.
         if !wanted.isEmpty { ensureCentral() }
+        if UserDefaults.standard.bool(forKey: Self.systemOnKey) { watchSystem() }
+    }
+
+    /// Start keeping the list: from the first time the tab is opened (which is
+    /// when iOS asks for Bluetooth), and on every launch after.
+    private func watchSystem() {
+        UserDefaults.standard.set(true, forKey: Self.systemOnKey)
+        ensureCentral()
+        if routeObserver == nil {
+            routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
+                                                                   object: nil, queue: .main) { [weak self] _ in self?.reportSystem() }
+        }
+        if systemTimer == nil {
+            systemTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.reportSystem() }
+        }
+        reportSystem()
+    }
+
+    private func connectedNow() -> [BluetoothParse.SystemDevice] {
+        let ts = Date().timeIntervalSince1970
+        var out: [BluetoothParse.SystemDevice] = []
+        if let central, central.state == .poweredOn {
+            for (uuid, kind) in Self.lookFor {
+                for p in central.retrieveConnectedPeripherals(withServices: [CBUUID(string: uuid)]) {
+                    guard let name = p.name, !out.contains(where: { $0.id == p.identifier.uuidString }) else { continue }
+                    peripherals[p.identifier] = p
+                    out.append(.init(id: p.identifier.uuidString, name: name, kind: kind, connected: true, le: true, lastSeen: ts))
+                }
+            }
+        }
+        let session = AVAudioSession.sharedInstance()
+        let ports = session.currentRoute.outputs + session.currentRoute.inputs + (session.availableInputs ?? [])
+        for port in ports where [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .carAudio].contains(port.portType) {
+            guard !out.contains(where: { $0.name == port.portName && !$0.le }) else { continue }
+            out.append(.init(id: "audio:" + port.portName, name: port.portName,
+                             kind: port.portType == .carAudio ? "Car" : "Audio", connected: true, le: false, lastSeen: ts))
+        }
+        return out
+    }
+
+    private func reportSystem() {
+        let list = BluetoothParse.merge(known: systemKnown, now: connectedNow())
+        // Sent when a device appears, goes or changes, not for a newer timestamp.
+        let same: ([BluetoothParse.SystemDevice]) -> [BluetoothParse.SystemDevice] = {
+            $0.map { var d = $0; d.lastSeen = 0; return d }.sorted { $0.id < $1.id }
+        }
+        systemKnown = list
+        if let sentList = systemSent, same(sentList) == same(list) { return }
+        guard let server = AmuxStore.serverURL else { return }
+        systemSent = list
+        let body: [String: Any] = ["name": UIDevice.current.name, "devices": list.map(\.json)]
+        Task { @MainActor in
+            do {
+                let reply = try await AmuxClient.postJSON(path: "api/bluetooth/system", body: body, server: server)
+                guard reply["ok"] as? Bool == true else { throw AmuxClient.ClientError.malformed(reply["error"] as? String ?? "not saved") }
+                btLog.info("bluetooth_system_reported devices=\(list.count, privacy: .public)")
+            } catch {
+                systemSent = nil   // again at the next look
+                btLog.error("bluetooth_system_report_failed error=\(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     /// Created on first use so the Bluetooth permission prompt appears when
-    /// the owner taps Add device, not when the app launches.
+    /// the owner opens the Bluetooth tab, not when the app launches.
     private func ensureCentral() {
         guard central == nil else { return }
         central = CBCentralManager(delegate: self, queue: .main,
@@ -144,6 +267,7 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
         let service = body["service"] as? String ?? ""
         let ch = body["characteristic"] as? String ?? ""
         switch op {
+        case "system": watchSystem()
         case "scan": scan()
         case "stop_scan": stopScan()
         case "connect": if let id { connect(id) }
@@ -270,6 +394,7 @@ final class BluetoothBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDel
                 if devices[p.identifier] == nil { devices[p.identifier] = Device(name: p.name ?? "Unnamed device", state: "connecting") }
                 if p.state != .connected { central.connect(p, options: nil) }
             }
+            if systemTimer != nil { reportSystem() }
         } else {
             message = stateMessage()
         }

@@ -22,6 +22,20 @@ final class BluetoothParseTests: XCTestCase {
                        BluetoothParse.streamKey(service: "180D", characteristic: "2A37"))
     }
 
+    func testSystemListKeepsWhatItHasSeen() {
+        func d(_ id: String, _ name: String, _ on: Bool, le: Bool = false, at: Double = 1) -> BluetoothParse.SystemDevice {
+            .init(id: id, name: name, kind: "", connected: on, le: le, lastSeen: at)
+        }
+        let first = BluetoothParse.merge(known: [], now: [d("A", "Strap", true, le: true, at: 1)])
+        let second = BluetoothParse.merge(known: first, now: [d("audio:Pods", "Pods", true, at: 2)])
+        XCTAssertEqual(second.map(\.name), ["Pods", "Strap"])
+        XCTAssertEqual(second.map(\.connected), [true, false])
+        // One device reported as a sensor and as audio is one row that can stream.
+        let both = BluetoothParse.merge(known: second, now: [d("P", "Pods", true, le: true, at: 3), d("audio:Pods", "Pods", true, at: 3)])
+        XCTAssertEqual(both.filter { $0.name == "Pods" }.map(\.id), ["P"])
+        XCTAssertEqual(both.first { $0.name == "Pods" }?.le, true)
+    }
+
     func testUploadBackoff() {
         XCTAssertEqual(BluetoothBridge.flushInterval(failures: 0), 0.2)
         XCTAssertEqual(BluetoothBridge.flushInterval(failures: 3), 3)

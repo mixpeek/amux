@@ -71,7 +71,12 @@ struct ServerPaneView: View {
                     onWebView: { webViewRef = $0 },
                     onNavigationAction: handleNavigation,
                     onSettingsGesture: { showSettings = true },
-                    onAppBridge: { _ in showSettings = true }
+                    // "health" (Connectors > Apple Health) turns the sync on, which asks
+                    // iOS for access; the sheet then shows it working. Any other op opens it.
+                    onAppBridge: { op in
+                        if op == "health" { HealthSync.shared.setEnabled(true) }
+                        showSettings = true
+                    }
                 )
                 .id(webViewId)
                 // With the strip shown it owns the status-bar area, so the

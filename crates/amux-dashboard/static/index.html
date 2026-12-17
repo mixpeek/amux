@@ -650,6 +650,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div id="mac-settings" class="settings-section"><p class="ui-help">Loading this Mac's settings…</p></div>
         </div>
         <div class="settings-tab-panel" id="stab-device" data-stab="device">
+        <div class="settings-section" id="settings-iphone-app" hidden>
+          <div class="settings-section-label">iPhone app</div>
+          <button class="btn" type="button" onclick="closeSettings();_appBridge('settings')">Apple Health, location and servers</button>
+        </div>
         <div class="settings-section" style="padding:var(--space-2-5) var(--space-3-5);">
           <button onclick="_wtRestart();closeSettings();" style="width:100%;padding:var(--space-2) var(--space-3);border-radius:var(--radius-lg);border:1px solid var(--accent);background:var(--accent);color:var(--on-solid);font-size:var(--fs-md);font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:var(--space-1-5);">
             <span style="font-size:var(--fs-2xl);">?</span> Walkthrough
@@ -1146,7 +1150,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="btn primary" id="bt-add" type="button" onclick="_btAdd()">Add device</button>
     </div>
     <div id="bt-status" class="ui-help bt-status" role="status" aria-live="polite"></div>
-    <div class="bt-section-label">Devices</div>
+    <div id="bt-system" class="bt-list"></div>
+    <div class="bt-section-label">Streaming to amux</div>
     <div id="bt-devices" class="bt-list"></div>
     <div class="bt-section-label">Live feed <span id="bt-live-state" class="ui-help"></span></div>
     <div id="bt-feed" class="bt-feed" aria-live="off"></div>

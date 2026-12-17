@@ -95,6 +95,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Browse directory | `_browseWorkerFiles` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | index.html | Open this worker | `_browseWorkerFiles` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | index.html | Add device | `_btAdd` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Stream its data | `_btConnect` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Read | `_btRead` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Stream  | `_btStream` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | _toggleSendMode(event)) title=Switch send mode&gt; | `_btnFire` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1489,6 +1490,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | x | `_annDelete` | addEventListener |
 | index.html | Annotate | `_annToggle` | onclick |
 | index.html | Done | `_annToggle` | onclick |
+| app.js | Turn on Apple Health | `_appBridge` | onclick |
 | index.html | amux Cloud account | `_appBridge` | onclick |
 | app.js | Hide this banner | `_apprDismiss` | onclick |
 | app.js | … | `_appsSetShow` | onclick |
@@ -2007,6 +2009,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | ; html += | `closeSettings` | onclick |
 | app.js | Open | `closeSettings` | onclick |
 | app.js | a | `closeSettings` | onclick |
+| index.html | Apple Health, location and servers | `closeSettings` | onclick |
 | index.html | Your view… | `closeSettings` | onclick |
 | index.html | button | `closeSettings` | onclick |
 | index.html | span | `closeSettings` | onclick |

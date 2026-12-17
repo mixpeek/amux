@@ -145,7 +145,7 @@ const REGISTRY: &[Provider] = &[
         label: "Apple Health",
         category: "Health",
         auth: Auth::Device {
-            connect: "On the iPhone: amux > Settings > Apple Health, turn it on and allow the kinds of data to share. The phone uploads to this server; Apple Health has no cloud API.",
+            connect: "On your iPhone, open this page in the amux app and tap Turn on Apple Health, then allow the kinds of data to share. The phone uploads to this server; Apple Health has no cloud API.",
         },
         setup_note: "Health data is sensitive: only the workers allowed in this connector's scope read it (gainz alone until you allow another). The iPhone app needs the HealthKit build (TestFlight).",
         docs: "",

@@ -31,10 +31,33 @@ test('the Apple Health connector shows its device status and who may read it', a
   await expect(drawer.locator('[data-test=device-types]')).toContainText('StepCount (30)');
   await expect(drawer.locator('[data-test=device-types]')).toContainText('Workout (2)');
   await expect(drawer).toContainText('only gainz');
-  await expect(drawer).toContainText('Settings > Apple Health');
+  await expect(drawer).toContainText('tap Turn on Apple Health');
 
   // Nothing to paste: the Configuration tab says so instead of a key form.
   await page.evaluate(() => (window as any)._connTab('config'));
   await expect(drawer).toContainText('Nothing to paste here');
   await expect(drawer.locator('input.conn-input')).toHaveCount(0);
+});
+
+// Owner, 2026-12-17: "I dont see this". The page sent people to "amux > Settings
+// > Apple Health", which in the iPhone app opened only on a two-finger tap.
+test('in the iPhone app, Apple Health is turned on from its own page and from Settings', async ({ page }, info) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('amux_walkthrough_done', '1');
+    const w = window as any; w.__ops = [];
+    w.webkit = { messageHandlers: { amuxApp: { postMessage: (m: any) => w.__ops.push(m.op) } } };
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function' && typeof (window as any)._connOpen === 'function');
+  await page.evaluate(() => (window as any).switchView('connectors'));
+  await page.waitForFunction("(((typeof _connectorsData !== 'undefined' && _connectorsData) || {}).connectors || []).some(c => c.id === 'apple-health')");
+  for (const tab of ['overview', 'config']) {
+    await page.evaluate(t => (window as any)._connOpen('apple-health', t), tab);
+    await page.locator('#cx-drawer').getByRole('button', { name: 'Turn on Apple Health' }).click();
+  }
+  await page.screenshot({ path: info.outputPath('apple-health-iphone.png') });
+  expect(await page.evaluate(() => (window as any).__ops)).toEqual(['health', 'health']);
+  await page.evaluate(() => { const w = window as any; w._connClose(); w.toggleSettings(); w._settingsTab('device'); });
+  await page.getByRole('button', { name: 'Apple Health, location and servers' }).click();
+  expect(await page.evaluate(() => (window as any).__ops)).toEqual(['health', 'health', 'settings']);
 });

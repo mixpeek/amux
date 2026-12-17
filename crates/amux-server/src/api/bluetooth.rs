@@ -50,6 +50,15 @@
 //!   they arrive, one POST per reading with the reading's JSON as the body.
 //!   Loopback URLs only; held in memory, so a server restart clears them.
 //!
+//! - `GET /api/bluetooth/system`: the devices paired with this Mac and seen by
+//!   the owner's iPhone, connected or not (owner, 2026-12-17: "my iphone or mac
+//!   bluetooth connections should be what my amux app showcases").
+//!   `{"hosts":[{"host":"mac","name","power","measured","devices":[{"id",
+//!   "name","kind","connected","battery":{"left":80,...}}]},{"host":"iphone",...}]}`.
+//!   The Mac's come from macOS (`system_profiler`). iOS tells an app only what
+//!   is connected now, so the phone keeps the ones it has seen and sends them.
+//! - `POST /api/bluetooth/system` (owner only): the iPhone app's list.
+//!
 //! WRITES ARE OWNER-ONLY, for the reason location.rs gives: every worker runs
 //! on this machine, and the loopback shortcut would otherwise let any lane
 //! invent readings. Reads follow normal dashboard auth, so the owner's agents
@@ -77,6 +86,7 @@ pub fn routes() -> Router<AppState> {
         .route("/live", get(live_stream))
         .route("/live/latest", get(live_latest))
         .route("/devices", get(devices))
+        .route("/system", get(system_devices).post(report_system))
         .route("/known", get(known))
         .route("/forwards", get(list_forwards).post(add_forward))
         .route("/forwards/{id}", delete(remove_forward))
@@ -679,6 +689,132 @@ async fn live_latest(Query(f): Query<Filter>) -> Response {
     .into_response()
 }
 
+/// What macOS says, reused for this long: an open tab asks every few seconds.
+const SYSTEM_CACHE: std::time::Duration = std::time::Duration::from_secs(4);
+const MAX_SYSTEM_DEVICES: usize = 100;
+
+/// `system_profiler -json SPBluetoothDataType` as the tab's device list.
+fn parse_system_profiler(raw: &Value) -> Option<Value> {
+    let section = raw["SPBluetoothDataType"].as_array()?.first()?;
+    let mut list = Vec::new();
+    for (key, connected) in [("device_connected", true), ("device_not_connected", false)] {
+        for entry in section[key].as_array().into_iter().flatten() {
+            for (name, p) in entry.as_object().into_iter().flatten() {
+                let mut battery = Map::new();
+                for (from, to) in [("Main", "level"), ("Left", "left"), ("Right", "right"), ("Case", "case")] {
+                    let level = p[format!("device_batteryLevel{from}")].as_str().and_then(|s| s.trim_end_matches('%').parse::<u8>().ok());
+                    if let Some(n) = level {
+                        battery.insert(to.into(), json!(n));
+                    }
+                }
+                list.push(json!({"id": p["device_address"].as_str().unwrap_or(name), "name": name,
+                    "kind": p["device_minorType"].as_str().unwrap_or(""), "connected": connected, "battery": battery}));
+            }
+        }
+    }
+    let state = section["controller_properties"]["controller_state"].as_str().unwrap_or("");
+    Some(json!({"power": state.ends_with("_on"), "devices": list}))
+}
+
+async fn mac_devices() -> Value {
+    static CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>> = OnceLock::new();
+    let mut cache = CACHE.get_or_init(Default::default).lock().await;
+    if let Some((at, v)) = cache.as_ref() {
+        if at.elapsed() < SYSTEM_CACHE {
+            return v.clone();
+        }
+    }
+    let read = async {
+        if !cfg!(target_os = "macos") {
+            return Err("this server does not run on a Mac".to_string());
+        }
+        // The full path: launchd gives the server no /usr/sbin.
+        let run = tokio::process::Command::new("/usr/sbin/system_profiler")
+            .args(["-json", "SPBluetoothDataType"]).kill_on_drop(true).output();
+        let out = tokio::time::timeout(std::time::Duration::from_secs(10), run).await
+            .map_err(|_| "macOS did not answer in 10 s".to_string())?.map_err(|e| e.to_string())?;
+        let raw: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("macOS's answer could not be read: {e}"))?;
+        parse_system_profiler(&raw).ok_or_else(|| "macOS listed no Bluetooth controller".to_string())
+    };
+    let v = match read.await {
+        Ok(mut v) => {
+            v["measured"] = json!(true);
+            v
+        }
+        Err(why) => {
+            tracing::warn!(target: "amux::bluetooth", why = %why, verdict = "bluetooth_system_unread", "the Mac's Bluetooth devices could not be listed");
+            json!({"measured": false, "why_unmeasured": why, "devices": []})
+        }
+    };
+    let mut v = v;
+    v["host"] = json!("mac");
+    *cache = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
+fn phone_file() -> std::path::PathBuf {
+    crate::config::amux_home().join("bluetooth-iphone.json")
+}
+
+async fn system_devices() -> Response {
+    let mut hosts = vec![mac_devices().await];
+    match std::fs::read(phone_file()) {
+        Ok(b) => match serde_json::from_slice::<Value>(&b) {
+            Ok(v) => hosts.push(v),
+            Err(e) => tracing::warn!(target: "amux::bluetooth", error = %e, verdict = "bluetooth_phone_list_unreadable", "the iPhone's saved device list could not be read"),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!(target: "amux::bluetooth", error = %e, verdict = "bluetooth_phone_list_unreadable", "the iPhone's saved device list could not be read"),
+    }
+    let n: usize = hosts.iter().map(|h| h["devices"].as_array().map_or(0, Vec::len)).sum();
+    Json(json!({"ok": true, "measured": hosts.iter().any(|h| h["measured"] == true), "n_considered": n, "hosts": hosts})).into_response()
+}
+
+#[derive(Deserialize)]
+struct SystemReport {
+    #[serde(default)]
+    name: String,
+    devices: Vec<SystemDevice>,
+}
+#[derive(Deserialize)]
+struct SystemDevice {
+    id: String,
+    name: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    connected: bool,
+    /// Bluetooth LE: the app can connect to it and stream its data.
+    #[serde(default)]
+    le: bool,
+    #[serde(default)]
+    last_seen: Option<f64>,
+}
+
+async fn report_system(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
+    Json(r): Json<SystemReport>,
+) -> Response {
+    if !owner_write_allowed(&state, &headers, &uri) {
+        return owner_refused("The iPhone's Bluetooth devices are sent");
+    }
+    let cut = |s: &str| s.chars().take(120).collect::<String>();
+    let devices: Vec<Value> = r.devices.iter().take(MAX_SYSTEM_DEVICES)
+        .map(|d| json!({"id": cut(&d.id), "name": cut(&d.name), "kind": cut(&d.kind), "connected": d.connected, "le": d.le, "last_seen": d.last_seen}))
+        .collect();
+    let n = devices.len();
+    let doc = json!({"host": "iphone", "name": cut(&r.name), "measured": true, "at": now(), "devices": devices});
+    let path = phone_file();
+    let tmp = path.with_extension("json.tmp");
+    if let Err(e) = std::fs::write(&tmp, doc.to_string()).and_then(|()| std::fs::rename(&tmp, &path)) {
+        tracing::warn!(target: "amux::bluetooth", error = %e, verdict = "bluetooth_phone_list_unsaved", "the iPhone's device list could not be saved");
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": e.to_string()}))).into_response();
+    }
+    Json(json!({"ok": true, "n": n})).into_response()
+}
+
 async fn devices() -> Response {
     let last = latest().lock().unwrap_or_else(|e| e.into_inner());
     let mut by: HashMap<&str, (String, String, f64, Vec<Value>)> = HashMap::new();
@@ -1045,6 +1181,38 @@ mod tests {
         let status = resp.status();
         let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn the_macs_paired_devices_are_read_with_state_and_battery() {
+        let raw = json!({"SPBluetoothDataType": [{
+            "controller_properties": {"controller_state": "attrib_on"},
+            "device_connected": [{"Magic Keyboard": {"device_address": "AA:BB", "device_minorType": "Keyboard", "device_batteryLevelMain": "71%"}}],
+            "device_not_connected": [{"AirPods Pro": {"device_address": "CC:DD", "device_minorType": "Headphones",
+                "device_batteryLevelLeft": "80%", "device_batteryLevelCase": "53%"}}, {"Speaker": {}}],
+        }]});
+        let v = parse_system_profiler(&raw).unwrap();
+        assert_eq!(v["power"], true);
+        assert_eq!(v["devices"][0], json!({"id": "AA:BB", "name": "Magic Keyboard", "kind": "Keyboard", "connected": true, "battery": {"level": 71}}));
+        assert_eq!(v["devices"][1]["battery"], json!({"left": 80, "case": 53}));
+        assert_eq!(v["devices"][2], json!({"id": "Speaker", "name": "Speaker", "kind": "", "connected": false, "battery": {}}));
+        assert!(parse_system_profiler(&json!({})).is_none());
+    }
+
+    #[tokio::test]
+    async fn the_iphones_list_is_kept_and_served_beside_the_macs() {
+        let home = tempfile::tempdir().unwrap();
+        let _home_guard = crate::api::settings::test_env::set_home(home.path());
+        let app = Router::new().nest("/api/bluetooth", routes()).with_state(test_state());
+        let (status, j) = post(&app, "/api/bluetooth/system", json!({"name": "Phone", "devices": [
+            {"id": "X", "name": "808S", "kind": "Heart rate", "connected": true, "le": true, "last_seen": 5.0}]})).await;
+        assert_eq!((status, j["n"].as_u64()), (StatusCode::OK, Some(1)), "{j}");
+        let resp = app.clone().oneshot(Request::builder().uri("/api/bluetooth/system").body(Body::empty()).unwrap()).await.unwrap();
+        let b = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["hosts"][0]["host"], "mac");
+        assert_eq!(v["hosts"][1]["host"], "iphone");
+        assert_eq!(v["hosts"][1]["devices"][0]["name"], "808S");
     }
 
     /// Through the router: an unknown characteristic reaches a live

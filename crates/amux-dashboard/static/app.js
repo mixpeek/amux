@@ -3288,6 +3288,7 @@ function _connectionSecurityPending(on) {
 }
 // The iOS app's native bridge (WebView.swift, `amuxApp`): "switch-server" and "settings"
 // open the app's server switcher, where every saved server is one tap away and stays loaded.
+function _appBridgeHere() { return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxApp); }
 function _appBridge(op) {
   const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxApp;
   if (!h) return false;
@@ -45103,9 +45104,18 @@ async function _connDisconnect(id, account) {
 
 // Apple Health and any other device-pushed connector (connectors.rs Auth::Device):
 // how to connect, what arrived and when, and who may read it.
+// The switch lives in the app's own settings, which opened only on a two-finger
+// tap nothing mentioned (owner, 2026-12-17: "I dont see this"). On the iPhone
+// this page opens it; elsewhere it says where to go. `health` turns it on and
+// asks iOS for access; an app from before that shows its settings, switch included.
+function _connDeviceConnect(c) {
+  if (_appBridgeHere()) return '<p class="cx-p">amux asks iOS which kinds of data it may read, then uploads them to this server.</p>'
+    + '<div class="cx-actions"><button class="btn btn-primary" onclick="_appBridge(\'health\')">Turn on Apple Health</button></div>';
+  return '<p class="cx-p">' + esc((c.oauth && c.oauth.connect) || '') + '</p>';
+}
 function _connDeviceOverview(c) {
   const d = c.device || {};
-  let h = '<div class="cx-sec">Connect</div><p class="cx-p">' + esc((c.oauth && c.oauth.connect) || '') + '</p>';
+  let h = '<div class="cx-sec">Connect</div>' + _connDeviceConnect(c);
   h += '<div class="cx-sec">Status</div>';
   if (d.last_upload) {
     h += '<div class="cx-p" data-test="device-last">Last upload ' + esc(_connAgo(d.last_upload)) + (d.last_device ? ' from ' + esc(d.last_device) : '') + ', ' + (d.total || 0) + ' samples stored.</div>';
@@ -45164,7 +45174,7 @@ function _connDrawerRender() {
   if (_connOpenTab === 'overview' && c.auth === 'device') {
     h += _connDeviceOverview(c);
   } else if (_connOpenTab === 'config' && c.auth === 'device') {
-    h += '<p class="cx-p">Nothing to paste here: the amux iPhone app reads Apple Health and uploads to this server. ' + esc((c.oauth && c.oauth.connect) || '') + '</p>';
+    h += '<p class="cx-p">Nothing to paste here: the amux iPhone app reads Apple Health and uploads to this server.</p>' + _connDeviceConnect(c);
   } else if (_connOpenTab === 'overview') {
     if (c.setup_note) h += '<p class="cx-p">' + esc(c.setup_note) + (c.create_app ? ' <a href="' + esc(c.create_app) + '" target="_blank" rel="noopener">Create the app ↗</a>' : '') + (c.docs ? ' <a href="' + esc(c.docs) + '" target="_blank" rel="noopener">Docs ↗</a>' : '') + '</p>';
     const caps = c.group ? [].concat(...c.services.map(sv => _CONN_CAPS[sv.id] || [])) : (_CONN_CAPS[c.id] || []);
@@ -69122,6 +69132,7 @@ function _macSettingsSaveWs() {
 }
 function _settingsTab(name) {
   if (name === 'integrations') setTimeout(() => { _chatgptAppLoad(); }, 0);
+  if (name === 'device') { const a = document.getElementById('settings-iphone-app'); if (a) a.hidden = !_appBridgeHere(); }
   if (name === 'mac') { _macSettingsTabSync(); _macSettingsRender(); _macSettingsSend('state'); }
   const menu = document.getElementById('settings-menu');
   if (!menu) return;
@@ -93400,8 +93411,60 @@ function _btInit() {
   }
   _btLiveOpen();
   _btRender();
+  if (_btTransport() === 'ios') _btNative({ op: 'system' });
+  _btSystemLoad();
+  clearInterval(_bt.sysTimer);
+  _bt.sysTimer = setInterval(() => { if (!document.hidden && activeView === 'bluetooth') _btSystemLoad(); }, 5000);
 }
-function _btLeave() { _btLiveClose(); }
+function _btLeave() { clearInterval(_bt.sysTimer); _btLiveClose(); }
+
+// ── My devices (owner, 2026-12-17: "my iphone or mac bluetooth connections
+// should be what my amux app showcases") ──
+// What is paired with the Mac and what the iPhone has seen, read by the server
+// (GET /api/bluetooth/system) whichever device this page is on.
+async function _btSystemLoad() {
+  try {
+    const r = await fetch(API + '/api/bluetooth/system', { headers: _authHeaders() });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    _bt.system = (await r.json()).hosts || [];
+    _bt.systemError = '';
+  } catch (e) { _bt.systemError = String(e && e.message || e); }
+  _btRenderSystem();
+}
+function _btBattery(b) {
+  if (!b) return '';
+  if (b.level != null) return b.level + '% battery';
+  return [['left', 'L'], ['right', 'R'], ['case', 'Case']].filter(([k]) => b[k] != null).map(([k, l]) => l + ' ' + b[k] + '%').join(' · ');
+}
+function _btRenderSystem() {
+  const el = document.getElementById('bt-system');
+  if (!el) return;
+  if (!_bt.system) { el.innerHTML = '<div class="bt-empty ui-help">' + (_bt.systemError ? 'Could not read your devices: ' + esc(_bt.systemError) : 'Reading your devices…') + '</div>'; return; }
+  const onPhone = _btTransport() === 'ios';
+  const hosts = ['mac', 'iphone'].map(h => _bt.system.find(x => x.host === h) || { host: h, devices: [], missing: true });
+  if (onPhone) hosts.reverse();
+  const html = hosts.map(h => {
+    const label = h.host === 'mac' ? 'On your Mac' : 'On your iPhone' + (h.at && Date.now() / 1000 - h.at > 120 ? ' <span class="ui-help">as of ' + esc(new Date(h.at * 1000).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })) + '</span>' : '');
+    const list = (h.devices || []).slice().sort((a, b) => (b.connected - a.connected) || a.name.localeCompare(b.name));
+    let note = '';
+    if (h.host === 'iphone') note = h.missing ? 'Open this tab in the amux iPhone app and the devices connected to your phone show here.'
+      : 'iPhone tells an app only what is connected now. amux keeps each device it has seen.';
+    else if (h.measured === false) note = 'Could not read them: ' + h.why_unmeasured;
+    else if (h.power === false) note = 'Bluetooth is off on your Mac.';
+    const rows = list.map(d => {
+      const meta = [d.kind, _btBattery(d.battery)].filter(Boolean).join(' · ');
+      const held = _bt.devices[d.id];
+      const stream = onPhone && h.host === 'iphone' && d.le && d.connected && !(held && held.state === 'connected')
+        ? '<button class="btn" type="button" onclick="_btConnect(' + esc(JSON.stringify(d.id)) + ')">Stream its data</button>' : '';
+      return '<div class="bt-sys-row" data-bt-sys="' + esc(d.id) + '"><div class="bt-dev-main"><div class="bt-dev-name">' + esc(d.name) + '</div>'
+        + (meta ? '<div class="bt-dev-meta ui-help">' + esc(meta) + '</div>' : '') + '</div>' + stream
+        + '<span class="bt-sys-state' + (d.connected ? ' on' : '') + '">' + (d.connected ? 'Connected' : 'Not connected') + '</span></div>';
+    }).join('');
+    return '<div class="bt-section-label">' + label + '</div>' + (rows ? '<div class="bt-sys" data-bt-host="' + h.host + '">' + rows + '</div>' : '')
+      + (note ? '<div class="ui-help">' + esc(note) + '</div>' : (rows ? '' : '<div class="ui-help">No devices paired.</div>'));
+  }).join('');
+  if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
+}
 
 function _btSetStatus(s) { _bt.status = s; const el = document.getElementById('bt-status'); if (el) el.textContent = s; }
 
@@ -93650,7 +93713,7 @@ function _btRenderDevices() {
   const el = document.getElementById('bt-devices');
   if (!el) return;
   const list = Object.values(_bt.devices).sort((a, b) => (b.state === 'connected') - (a.state === 'connected') || (b.rssi || -999) - (a.rssi || -999));
-  if (!list.length) { el.innerHTML = '<div class="bt-empty ui-help">No devices here yet. Add device scans for one nearby.</div>'; return; }
+  if (!list.length) { el.innerHTML = '<div class="bt-empty ui-help">Nothing is streaming. Add device connects a sensor nearby and shows its live data here.</div>'; return; }
   const radio = !!_btTransport();
   const arg = (...xs) => esc(xs.map(x => JSON.stringify(x)).join(','));
   el.innerHTML = list.map(d => {

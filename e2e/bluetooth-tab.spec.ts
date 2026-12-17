@@ -229,3 +229,30 @@ test('Bluetooth: one row of controls on a phone, nothing wider than the screen',
   expect(m.widest).toBeLessThanOrEqual(m.vw + 1);
   if (m.vw <= 600) expect(m.small).toBe(0);
 });
+
+// Owner, 2026-12-17: "my iphone or mac bluetooth connections should be what my
+// amux app showcases". The tab opens on the paired devices, connected first,
+// the Mac's and the phone's, before anything is scanned for.
+test('Bluetooth: the tab opens on the devices of your Mac and iPhone', async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  let phone = false;
+  await page.route('**/api/bluetooth/system', r => r.fulfill({ json: { ok: true, measured: true, hosts: [
+    { host: 'mac', measured: true, power: true, devices: [
+      { id: 'K', name: 'Speaker', kind: 'Speaker', connected: false, battery: {} },
+      { id: 'P', name: 'Earbuds Pro', kind: 'Headphones', connected: true, battery: { left: 80, right: 79, case: 53 } }] },
+    ...(phone ? [{ host: 'iphone', measured: true, at: Date.now() / 1000, devices: [{ id: 'S', name: '<b>Strap</b>', kind: 'Heart rate', connected: true, le: true }] }] : []),
+  ] } }));
+  await openTab(page);
+  const mac = page.locator('.bt-sys[data-bt-host="mac"] .bt-sys-row');
+  await expect(mac).toHaveCount(2);
+  await expect(mac.first()).toContainText('Earbuds Pro');
+  await expect(mac.first()).toContainText('Headphones · L 80% · R 79% · Case 53%');
+  await expect(mac.first().locator('.bt-sys-state')).toHaveText('Connected');
+  await expect(mac.nth(1).locator('.bt-sys-state')).toHaveText('Not connected');
+  await expect(page.locator('#bt-system')).toContainText('Open this tab in the amux iPhone app');
+  phone = true;   // the phone reports; the open tab picks it up by itself
+  await expect(page.locator('.bt-sys[data-bt-host="iphone"] .bt-dev-name')).toHaveText('<b>Strap</b>', { timeout: 10_000 });
+  const w = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(w, 'nothing runs off the side').toBeLessThanOrEqual(0);
+  await page.screenshot({ path: info.outputPath('bluetooth-devices.png') });
+});

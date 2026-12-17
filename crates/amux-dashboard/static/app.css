@@ -8371,6 +8371,11 @@ select.input { height:var(--control-height); }
 .bt-feed-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-1) var(--space-2); padding:var(--space-1) var(--space-2); background:var(--card); border:1px solid var(--border); border-radius:var(--radius-sm); min-width:0; }
 .bt-feed-time { font-variant-numeric:tabular-nums; color:var(--dim); font-size:var(--fs-sm); }
 .bt-feed-what { color:var(--text); overflow-wrap:anywhere; min-width:0; }
+.bt-sys { display:flex; flex-direction:column; background:var(--card); border:1px solid var(--border); border-radius:var(--radius-lg); }
+.bt-sys-row { display:flex; align-items:center; gap:var(--space-3); min-height:44px; padding:var(--space-1-5) var(--space-3); min-width:0; }
+.bt-sys-row + .bt-sys-row { border-top:1px solid var(--border); }
+.bt-sys-state { flex:none; color:var(--dim); font-size:var(--fs-sm); }
+.bt-sys-state.on { color:var(--green); font-weight:600; }
 .bt-empty { padding:var(--space-2) 0; }
 .bt-api-box summary { cursor:pointer; min-height:44px; display:flex; align-items:center; }
 @media (max-width: 600px) {
