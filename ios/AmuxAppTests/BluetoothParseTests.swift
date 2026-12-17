@@ -36,8 +36,15 @@ final class BluetoothParseTests: XCTestCase {
         XCTAssertEqual(both.first { $0.name == "Pods" }?.le, true)
     }
 
+    func testStreamAllTakesWhatADeviceSendsAndLeavesApplesOwnServicesAlone() {
+        XCTAssertTrue(BluetoothParse.autoStream(service: "180D", props: ["notify"]))
+        XCTAssertTrue(BluetoothParse.autoStream(service: "1809", props: ["indicate"]))
+        XCTAssertFalse(BluetoothParse.autoStream(service: "180A", props: ["read"]))
+        XCTAssertFalse(BluetoothParse.autoStream(service: "d0611e78-bbb4-4591-a5f8-487910ae4366", props: ["write", "notify"]))
+    }
+
     func testUploadBackoff() {
-        XCTAssertEqual(BluetoothBridge.flushInterval(failures: 0), 0.2)
+        XCTAssertEqual(BluetoothBridge.flushInterval(failures: 0), 0)
         XCTAssertEqual(BluetoothBridge.flushInterval(failures: 3), 3)
         XCTAssertEqual(BluetoothBridge.flushInterval(failures: 100), 30)
     }

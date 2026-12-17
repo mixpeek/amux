@@ -587,6 +587,9 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // Dictation on device (amux-dictation.swift, app.js _dictNativeStart).
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxDictation")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxDictation")
+        // The Bluetooth tab (BluetoothBridge.swift, shared with the iPhone app).
+        cfg.userContentController.removeScriptMessageHandler(forName: "amuxBluetooth")
+        cfg.userContentController.add(WeakScriptHandler(self), name: "amuxBluetooth")
         // Settings > This Mac (app.js _macSettings*, amux-settings.swift settingsAction).
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxSettings")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxSettings")
@@ -626,6 +629,12 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         if message.name == "amuxDictation" {
             if webView.url.map({ app?.isServerURL($0) ?? false }) ?? false, let d = message.body as? [String: Any] {
                 NativeDictation.shared.message(d, from: self)
+            }
+            return
+        }
+        if message.name == "amuxBluetooth" {
+            if webView.url.map({ app?.isServerURL($0) ?? false }) ?? false, let d = message.body as? [String: Any] {
+                BluetoothBridge.shared.handle(d, from: webView)
             }
             return
         }
@@ -1284,6 +1293,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         registerHotKey()
         setUpRecorder()
         MicWatch.shared.start()
+        BluetoothBridge.shared.setUp(host: self)
         startMenuBarItem()
         startComputerUse()
         AgentWatch.shared.start(self)

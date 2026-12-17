@@ -332,7 +332,7 @@ fn statvfs_free_total(path: &std::path::Path) -> Option<(f64, f64, String)> {
 }
 
 /// `statvfs` on exactly this path, no fallback.
-fn statvfs_exact(path: &std::path::Path) -> Option<(f64, f64)> {
+pub(crate) fn statvfs_exact(path: &std::path::Path) -> Option<(f64, f64)> {
     let cpath = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: cpath is a NUL-terminated path and st is a properly sized statvfs

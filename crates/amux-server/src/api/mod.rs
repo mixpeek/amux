@@ -594,7 +594,7 @@ pub fn router_with_connector_transport(
         .nest("/api/map", map::routes())
         // Models: one inference API for Ollama on this server and on-device runners (models.rs).
         .nest("/api/inference", models::routes())
-        // Bluetooth: a live relay for any BLE device's raw values, nothing stored (bluetooth.rs).
+        // Bluetooth: any BLE device's raw values, to one bounded file and live subscribers (bluetooth.rs).
         .nest("/api/bluetooth", bluetooth::routes())
         // Apple Health data from the iPhone app (api/healthkit.rs): owner-only writes, readable by workers.
         .nest("/api/healthkit", healthkit::routes())

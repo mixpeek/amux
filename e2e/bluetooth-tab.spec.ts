@@ -9,6 +9,7 @@
 // decoding, and the live feed read back from /api/bluetooth/live are the
 // shipping code against the harness server. A real-hardware run is
 // scripts/bluetooth-real-device.mjs.
+import { readFileSync } from 'fs';
 import { test, expect, Page } from './fixtures';
 
 const VENDOR_SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
@@ -134,13 +135,13 @@ test('Bluetooth: any device, any characteristic, streamed raw with decoding besi
   await expect(uart).toHaveAttribute('aria-checked', 'false');
   expect(await page.evaluate(() => (window as any).__bt.stopped)).toContain(VENDOR_CHR);
 
-  // The relay kept nothing: the recording endpoints are gone, and the only
+  // No recordings: the recording endpoints are gone, and the only
   // server-side memory is the newest value of each characteristic.
   for (const p of ['/api/bluetooth/samples', '/api/bluetooth/sessions', '/api/bluetooth/export']) {
     expect((await api(page, p)).status, p).toBe(404);
   }
   const latest = await api(page, '/api/bluetooth/live/latest?device=' + encodeURIComponent(id));
-  expect(latest.json.stored).toBe(false);
+  expect(latest.json.file).toMatch(/bluetooth\/live\.jsonl$/);
   expect(latest.json.readings.map((r: any) => r.characteristic).sort()).toEqual([full('2a19'), full('2a37'), VENDOR_CHR].sort());
 
   // Disconnect is clean.
@@ -167,7 +168,7 @@ test('Bluetooth: a worker reads the feed filtered by device and characteristic; 
   ] });
   expect(r.status).toBe(200);
   expect(r.json.relayed).toBe(2);
-  expect(r.json.stored).toBe(false);
+  expect(r.json.in_file).toBe(true);
   expect(r.json.rejected[0].why).toContain('not a Bluetooth UUID');
   // Only the heart-rate reading passes the filter, decoded.
   await expect.poll(() => page.evaluate(() => (window as any).__got.length), { timeout: 10000 }).toBe(1);
@@ -197,6 +198,91 @@ test('Bluetooth: a window with no Bluetooth says which clients can scan', async 
   await expect(page.locator('#bt-add')).toBeDisabled();
   await expect(page.locator('#bt-how')).toContainText('Chrome or Edge');
   await expect(page.locator('#bt-how')).toContainText('iPhone app');
+  await expect(page.locator('#bt-how')).toContainText('Mac');
+});
+
+// Owner, 2026-12-17: "Ideally the stream just goes into a file and amux reads
+// it in real time". The tab names the file, and the file holds each reading.
+test('Bluetooth: every reading is a line in one file, and the tab opens it', async ({ page }, info) => {
+  const id = devId(info.project.name) + '-file';
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await openTab(page);
+  const r = await api(page, '/api/bluetooth/readings', { source: 'e2e', readings: [
+    { device: id, device_name: id, service: '180f', characteristic: '2a19', hex: '2a' },
+    { device: id + '-2', device_name: id, service: '180f', characteristic: '2a19', hex: '2b' },
+  ] });
+  expect(r.json.in_file).toBe(true);
+  const f = (await api(page, '/api/bluetooth/file')).json;
+  expect(f.ok).toBe(true);
+  expect(f.measured).toBe(true);
+  expect(f.path).toBe(r.json.file);
+  const mine = readFileSync(f.path, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(x => x.device.startsWith(id));
+  expect(mine.map(x => [x.device, x.hex])).toEqual([[id, '2a'], [id + '-2', '2b']]);
+  const link = page.locator('#bt-file .bt-path');
+  await expect(link).toHaveText(f.path);
+  await page.locator('.bt-api-box summary').click();
+  await expect(page.locator('#bt-api')).toContainText('tail -F ' + f.path);
+  await link.click();
+  await expect(page.locator('body')).toContainText(id + '-2', { timeout: 15000 });
+});
+
+// The amux apps hold the radio and the page drives them. One bridge, told
+// apart by the Mac app's own settings handler.
+async function fakeApp(page: Page, kind: 'mac' | 'ios') {
+  await page.addInitScript((k) => {
+    localStorage.setItem('amux_walkthrough_done', '1');
+    const w = window as any;
+    w.__ops = [];
+    const none = { postMessage() { /* the app's other handlers are not under test */ } };
+    w.webkit = { messageHandlers: Object.assign({ amuxBluetooth: { postMessage: (m: any) => w.__ops.push(m) } }, k === 'mac' ? { amuxSettings: none } : {}) };
+  }, kind);
+  await page.route('**/api/bluetooth/system', r => r.fulfill({ json: { ok: true, measured: true, hosts: [
+    { host: 'mac', measured: true, power: true, devices: [
+      { id: 'AA', name: 'Desk Keyboard', kind: 'Keyboard', connected: true, battery: {}, no_stream: 'Used by the system itself, which gives apps no data from it.' },
+      { id: 'BB', name: 'Earbuds', kind: 'Headphones', connected: true, battery: {}, no_stream: 'Plays sound only: Bluetooth audio gives apps no data to read.' },
+      { id: 'CC', name: 'LE Mouse', kind: 'Mouse', connected: true, battery: {}, no_stream: 'Used by the system itself, which gives apps no data from it.' }] },
+    { host: 'iphone', measured: true, at: Date.now() / 1000, devices: [
+      { id: 'S1', name: 'Chest strap', kind: 'Heart rate', connected: true, le: true },
+      { id: 'S2', name: 'Car', kind: 'Car', connected: true, le: false, no_stream: 'Plays sound only: Bluetooth audio gives apps no data to read.' }] },
+  ] } }));
+}
+
+test('Bluetooth: in the Mac app a connected device streams in one press, and the rest say why not', async ({ page }) => {
+  await fakeApp(page, 'mac');
+  await openTab(page);
+  await expect(page.locator('#bt-how')).toContainText('This Mac connects');
+  await expect(page.locator('#bt-add')).toBeEnabled();
+  const row = (name: string) => page.locator('.bt-sys-row', { hasText: name });
+  await expect(row('Desk Keyboard').locator('[data-bt-why]')).toContainText('gives apps no data');
+  await expect(row('Desk Keyboard').locator('button')).toHaveCount(0);
+  await expect(row('Earbuds').locator('[data-bt-why]')).toContainText('sound only');
+  // The phone's strap is streamed from the phone, not from here.
+  await expect(row('Chest strap').locator('[data-bt-why]')).toContainText('on your iPhone');
+  await expect(row('Chest strap').locator('button')).toHaveCount(0);
+  // What Core Bluetooth says is connected to this Mac: a sensor macOS does not
+  // list, and a mouse that also reports its battery.
+  await page.evaluate(() => (window as any)._btNativeState({ scanning: false, devices: [
+    { id: 'ADV', name: 'Beacon', state: 'found', services: [], connectable: false }], connected: [
+    { id: 'LE1', name: 'Ring', kind: 'Ring', connected: true, le: true },
+    { id: 'LE2', name: 'LE Mouse', kind: '', connected: true, le: true }] }));
+  await expect(page.locator('.bt-dev[data-bt-id="ADV"]')).toContainText('Only broadcasts');
+  await expect(page.locator('.bt-dev[data-bt-id="ADV"] .bt-dev-head button.btn')).toHaveCount(0);
+  await expect(row('LE Mouse').locator('[data-bt-why]')).toHaveCount(0);
+  await expect(row('LE Mouse').locator('button')).toHaveText('Stream its data');
+  await row('Ring').locator('button').click();
+  expect(await page.evaluate(() => (window as any).__ops.filter((m: any) => m.op === 'connect'))).toEqual([{ op: 'connect', id: 'LE1', all: true }]);
+  await expect(row('Ring').locator('button')).toHaveCount(0);
+  await expect(page.locator('.bt-dev[data-bt-id="LE1"]')).toHaveAttribute('data-bt-state', 'connecting');
+});
+
+// The button did nothing: the page ignored a device it had not scanned for.
+test('Bluetooth: in the iPhone app Stream its data reaches the app', async ({ page }) => {
+  await fakeApp(page, 'ios');
+  await openTab(page);
+  const strap = page.locator('.bt-sys[data-bt-host="iphone"] .bt-sys-row', { hasText: 'Chest strap' });
+  await strap.locator('button').click();
+  expect(await page.evaluate(() => (window as any).__ops.filter((m: any) => m.op === 'connect'))).toEqual([{ op: 'connect', id: 'S1', all: true }]);
+  await expect(page.locator('.bt-sys-row', { hasText: 'Car' }).locator('[data-bt-why]')).toContainText('sound only');
 });
 
 test('Bluetooth: the live feed falls back to polling when the stream is blocked', async ({ page }, info) => {

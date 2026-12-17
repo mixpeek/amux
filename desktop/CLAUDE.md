@@ -75,5 +75,10 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   `tab-name-cache-e2e.py` proves it.
 - A test screenshot captures its own window or rectangle, never the whole screen: the owner's
   screen can hold a live call.
+- The Bluetooth tab uses this Mac's own radio through `amuxBluetooth`: the app compiles the
+  iPhone's `ios/AmuxApp/Sources/BluetoothBridge.swift`, streams devices that are already
+  connected without pairing them again, and posts to the server, which appends every reading to
+  `~/.amux/bluetooth/live.jsonl`. macOS asks for Bluetooth the first time the tab is opened.
+  `bluetooth-e2e.py` proves it with a simulated device, and `--real "<name>"` with a real one.
 - The page side of a feature lives in `crates/amux-dashboard`; the app side is opt-in behind
   the bridge, so an older app keeps the old behaviour.

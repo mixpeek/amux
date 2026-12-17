@@ -4527,6 +4527,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/bluetooth/file",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/bluetooth/live",
         methods: &["GET"],
     },

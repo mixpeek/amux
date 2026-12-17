@@ -950,6 +950,7 @@ async fn async_main() {
     let proxies_store = state.store.clone();
     api::board_intake::initialize();
     api::history_ask::initialize();
+    api::bluetooth::init_file();
     // After the helper model is installed: its first tick runs at once, and
     // spawned earlier it found no model and logged desc_refresh_no_model.
     drop(runtime_jobs::desc_refresh::spawn(state.clone()));

@@ -8469,6 +8469,10 @@ ${BOLD}Map pins:${RESET}
   amux map visits                                   Mark pins "been" from location history
   amux map dups | amux map merge KEEP DROP          Find and merge duplicate pins
 
+${BOLD}Bluetooth:${RESET}
+  tail -F ~/.amux/bluetooth/live.jsonl              Every reading from a connected device, live, one JSON line each
+                                                    (connect devices in the Bluetooth tab; GET /api/bluetooth/file for its state)
+
 ${BOLD}Board:${RESET}
   amux board ls                  List all board issues
   amux board add <title>         Create a new issue (--type/--desc*; see \`amux board\`)

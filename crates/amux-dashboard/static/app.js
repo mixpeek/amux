@@ -93568,9 +93568,10 @@ else setTimeout(_mdlRunnerStart, 3000);
 // Any Bluetooth LE device: scan, connect, list its GATT services and
 // characteristics, and stream whichever ones the person switches on (or read
 // a readable one once). Values go to the server as RAW BYTES with their
-// service and characteristic UUIDs (POST /api/bluetooth/readings, about five
-// times a second while something streams). The server relays each one to
-// GET /api/bluetooth/live (server-sent events) and stores nothing; it adds a
+// service and characteristic UUIDs (POST /api/bluetooth/readings, as
+// they arrive). The server appends each one
+// to one bounded file (GET /api/bluetooth/file says where) and relays it to
+// GET /api/bluetooth/live (server-sent events); it adds a
 // decoded value for the standard characteristics it knows. The live feed below
 // reads that same stream, so it shows readings from every client, not only
 // this one. Two radios, one page:
@@ -93581,7 +93582,9 @@ else setTimeout(_mdlRunnerStart, 3000);
 //        Bluetooth only exposes services named when the device is picked, so
 //        every standard 16-bit service is named, plus the person's own custom
 //        service UUIDs (Custom services).
-// The Mac app and Safari/Firefox have no Bluetooth API; they can watch the feed.
+//   mac: the amux Mac app, with the same bridge as the iPhone (an app from
+//        before 2026-12-17 has none and only watches).
+// Safari and Firefox have no Bluetooth API; they can watch the feed.
 const _BT_CUSTOM_KEY = 'amux_bt_custom_services';
 const _BT_FEED_MAX = 200;
 const _bt = {
@@ -93591,12 +93594,14 @@ const _bt = {
 };
 
 function _btTransport() {
-  try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxBluetooth) return 'ios'; } catch (e) { console.debug('[bluetooth] no app bridge', e && e.message); }
+  try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxBluetooth) return window.webkit.messageHandlers.amuxSettings ? 'mac' : 'ios'; } catch (e) { console.debug('[bluetooth] no app bridge', e && e.message); }
   if (navigator.bluetooth && typeof navigator.bluetooth.requestDevice === 'function') return 'web';
   return null;
 }
+// The app holds the radio (iPhone or Mac) and this page drives it.
+function _btInApp() { const t = _btTransport(); return t === 'ios' || t === 'mac'; }
 function _btSource() {
-  return _btTransport() === 'ios' ? 'iphone' : (/Edg\//.test(navigator.userAgent) ? 'edge' : 'chrome');
+  return (/Edg\//.test(navigator.userAgent) ? 'edge' : 'chrome');   // the apps post their own readings
 }
 function _btNative(msg) {
   try { window.webkit.messageHandlers.amuxBluetooth.postMessage(msg); }
@@ -93643,7 +93648,7 @@ function _btInit() {
       _btRender();
     }).catch(e => console.debug('[bluetooth] names unavailable', e && e.message));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _btFlush(); });
-    if (_btTransport() === 'ios') _btNative({ op: 'status' });
+    if (_btInApp()) _btNative({ op: 'status' });
     else if (_btTransport() === 'web' && navigator.bluetooth.getDevices) {
       // Devices this browser was allowed before: listed, one tap to reconnect.
       navigator.bluetooth.getDevices().then(list => {
@@ -93654,10 +93659,11 @@ function _btInit() {
   }
   _btLiveOpen();
   _btRender();
-  if (_btTransport() === 'ios') _btNative({ op: 'system' });
+  if (_btInApp()) _btNative({ op: 'system' });
   _btSystemLoad();
+  _btFileLoad();
   clearInterval(_bt.sysTimer);
-  _bt.sysTimer = setInterval(() => { if (!document.hidden && activeView === 'bluetooth') _btSystemLoad(); }, 5000);
+  _bt.sysTimer = setInterval(() => { if (!document.hidden && activeView === 'bluetooth') { _btSystemLoad(); _btFileLoad(); } }, 5000);
 }
 function _btLeave() { clearInterval(_bt.sysTimer); _btLiveClose(); }
 
@@ -93683,12 +93689,13 @@ function _btRenderSystem() {
   const el = document.getElementById('bt-system');
   if (!el) return;
   if (!_bt.system) { el.innerHTML = '<div class="bt-empty ui-help">' + (_bt.systemError ? 'Could not read your devices: ' + esc(_bt.systemError) : 'Reading your devices…') + '</div>'; return; }
-  const onPhone = _btTransport() === 'ios';
+  const onPhone = _btTransport() === 'ios', onMac = _btTransport() === 'mac';
   const hosts = ['mac', 'iphone'].map(h => _bt.system.find(x => x.host === h) || { host: h, devices: [], missing: true });
   if (onPhone) hosts.reverse();
   const html = hosts.map(h => {
     const label = h.host === 'mac' ? 'On your Mac' : 'On your iPhone' + (h.at && Date.now() / 1000 - h.at > 120 ? ' <span class="ui-help">as of ' + esc(new Date(h.at * 1000).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })) + '</span>' : '');
-    const list = (h.devices || []).slice().sort((a, b) => (b.connected - a.connected) || a.name.localeCompare(b.name));
+    const here = (onPhone && h.host === 'iphone') || (onMac && h.host === 'mac');
+    const list = (h.host === 'mac' ? _btMacMerge(h.devices || []) : (h.devices || []).slice()).sort((a, b) => (b.connected - a.connected) || a.name.localeCompare(b.name));
     let note = '';
     if (h.host === 'iphone') note = h.missing ? 'Open this tab in the amux iPhone app and the devices connected to your phone show here.'
       : 'iPhone tells an app only what is connected now. amux keeps each device it has seen.';
@@ -93697,16 +93704,58 @@ function _btRenderSystem() {
     const rows = list.map(d => {
       const meta = [d.kind, _btBattery(d.battery)].filter(Boolean).join(' · ');
       const held = _bt.devices[d.id];
-      const stream = onPhone && h.host === 'iphone' && d.le && d.connected && !(held && held.state === 'connected')
-        ? '<button class="btn" type="button" onclick="_btConnect(' + esc(JSON.stringify(d.id)) + ')">Stream its data</button>' : '';
+      const stream = here && d.le && d.connected && !(held && (held.state === 'connected' || held.state === 'connecting'))
+        ? '<button class="btn" type="button" onclick="_btStreamSystem(' + esc(JSON.stringify(d.id) + ',' + JSON.stringify(d.name)) + ')">Stream its data</button>' : '';
+      // Why there is no button, where there can never be one (bluetooth.rs no_stream_reason).
+      const why = !d.le && d.no_stream ? d.no_stream
+        : h.host === 'iphone' && d.le && d.connected && !here ? 'Open this tab in the amux app on your iPhone to stream it.' : '';
       return '<div class="bt-sys-row" data-bt-sys="' + esc(d.id) + '"><div class="bt-dev-main"><div class="bt-dev-name">' + esc(d.name) + '</div>'
-        + (meta ? '<div class="bt-dev-meta ui-help">' + esc(meta) + '</div>' : '') + '</div>' + stream
+        + (meta ? '<div class="bt-dev-meta ui-help">' + esc(meta) + '</div>' : '') + (why ? '<div class="bt-dev-meta ui-help" data-bt-why>' + esc(why) + '</div>' : '') + '</div>' + stream
         + '<span class="bt-sys-state' + (d.connected ? ' on' : '') + '">' + (d.connected ? 'Connected' : 'Not connected') + '</span></div>';
     }).join('');
     return '<div class="bt-section-label">' + label + '</div>' + (rows ? '<div class="bt-sys" data-bt-host="' + h.host + '">' + rows + '</div>' : '')
       + (note ? '<div class="ui-help">' + esc(note) + '</div>' : (rows ? '' : '<div class="ui-help">No devices paired.</div>'));
   }).join('');
   if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
+}
+
+// In the Mac app: the devices connected to this Mac that an app may read, from
+// Core Bluetooth, laid over macOS's own list (which names no readable ones).
+// One in both (a keyboard that also reports its battery) becomes streamable.
+function _btMacMerge(list) {
+  const out = list.map(d => Object.assign({}, d));
+  if (_btTransport() !== 'mac') return out;
+  for (const c of _bt.macConnected || []) {
+    const d = out.find(x => x.name === c.name);
+    if (d) Object.assign(d, { id: c.id, le: true, connected: true, kind: d.kind || c.kind });
+    else out.push(c);
+  }
+  return out;
+}
+// "Stream its data" on a device that is already connected: join its connection
+// and switch on everything it sends, with no scan and no pairing.
+function _btStreamSystem(id, name) {
+  const rec = _bt.devices[id] || (_bt.devices[id] = { id, name, services: [] });
+  rec.open = true; rec.state = 'connecting';
+  _btNative({ op: 'connect', id, all: true });
+  _btRender(); _btRenderSystem();
+}
+
+// The file every reading is appended to (GET /api/bluetooth/file), opened in
+// the file viewer. A disk that will not take it is said here, not only logged.
+async function _btFileLoad() {
+  const el = document.getElementById('bt-file');
+  if (!el) return;
+  try {
+    const r = await fetch(API + '/api/bluetooth/file', { headers: _authHeaders() });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    _bt.file = await r.json();
+  } catch (e) { console.debug('[bluetooth] file state unavailable', e && e.message); return; }
+  const f = _bt.file;
+  const html = 'Every reading is also a line in <button class="btn bt-path" type="button" onclick="openFilePreview(_bt.file.path)">' + esc(f.path) + '</button>'
+    + (f.last_error ? ' <span class="bt-file-bad">Not being written: ' + esc(f.last_error) + '</span>' : '');
+  if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
+  _btRenderApi();
 }
 
 function _btSetStatus(s) { _bt.status = s; const el = document.getElementById('bt-status'); if (el) el.textContent = s; }
@@ -93722,8 +93771,8 @@ async function _btSetCustomServices() {
 // ── Add a device ──
 async function _btAdd() {
   const t = _btTransport();
-  if (t === 'ios') { _btNative({ op: 'scan' }); _btSetStatus('Scanning for nearby devices. Tap Connect on the one you want.'); return; }
-  if (t !== 'web') { _btSetStatus('This window cannot reach a Bluetooth radio. Use Chrome or Edge on a computer or Android, or the amux iPhone app.'); return; }
+  if (_btInApp()) { _btNative({ op: 'scan' }); _btSetStatus('Scanning for nearby devices. Tap Connect on the one you want.'); return; }
+  if (t !== 'web') { _btSetStatus('This window cannot reach a Bluetooth radio. Use the amux Mac or iPhone app, or Chrome or Edge on a computer or Android.'); return; }
   let d;
   try {
     d = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: _btOptionalServices() });
@@ -93740,7 +93789,7 @@ async function _btConnect(id) {
   const rec = _bt.devices[id];
   if (!rec) return;
   rec.open = true;
-  if (_btTransport() === 'ios') { _btNative({ op: 'connect', id }); rec.state = 'connecting'; _btRender(); return; }
+  if (_btInApp()) { _btNative({ op: 'connect', id }); rec.state = 'connecting'; _btRender(); return; }
   const d = rec.dev;
   if (!d || !d.gatt) { _btSetStatus('Reconnecting needs the device chooser: use Add device.'); return; }
   rec.state = 'connecting'; _btRender();
@@ -93787,7 +93836,7 @@ function _btDisconnect(id) {
   const rec = _bt.devices[id];
   if (!rec) return;
   rec.wanted = false;
-  if (_btTransport() === 'ios') _btNative({ op: 'disconnect', id });
+  if (_btInApp()) _btNative({ op: 'disconnect', id });
   else try { rec.dev && rec.dev.gatt && rec.dev.gatt.disconnect(); } catch (e) { console.debug('[bluetooth] disconnect', e && e.message); }
   rec.state = 'disconnected';
   for (const s of rec.services || []) for (const c of s.chars || []) c.streaming = false;
@@ -93805,7 +93854,7 @@ function _btFindChar(id, svc, ch) {
 async function _btStream(id, svc, ch, on) {
   const c = _btFindChar(id, svc, ch);
   if (!c) return;
-  if (_btTransport() === 'ios') { _btNative({ op: 'subscribe', id, service: c.nservice || svc, characteristic: c.nuuid || ch, on: !!on }); c.streaming = !!on; _btRender(); return; }
+  if (_btInApp()) { _btNative({ op: 'subscribe', id, service: c.nservice || svc, characteristic: c.nuuid || ch, on: !!on }); c.streaming = !!on; _btRender(); return; }
   const rec = _bt.devices[id];
   try {
     if (on) {
@@ -93828,16 +93877,16 @@ async function _btStream(id, svc, ch, on) {
 async function _btRead(id, svc, ch) {
   const c = _btFindChar(id, svc, ch);
   if (!c) return;
-  if (_btTransport() === 'ios') { _btNative({ op: 'read', id, service: c.nservice || svc, characteristic: c.nuuid || ch }); return; }
+  if (_btInApp()) { _btNative({ op: 'read', id, service: c.nservice || svc, characteristic: c.nuuid || ch }); return; }
   try { _btReading(_bt.devices[id], c, await c.ch.readValue(), 'read'); }
   catch (e) { _btSetStatus('Could not read ' + (_btCharName(ch) || _btShort(ch)) + ': ' + (e && e.message || e)); }
 }
 
-// One value from the web radio: posted within a fifth of a second.
+// One value from the web radio: posted within a twentieth of a second.
 function _btReading(rec, c, dv, via) {
   _bt.buf.push({ device: rec.id, device_name: rec.name, service: c.service, characteristic: c.uuid, hex: _btHex(dv), ts: Date.now() / 1000, via });
   if (_bt.buf.length > 2000) { _bt.dropped += _bt.buf.length - 2000; _bt.buf.splice(0, _bt.buf.length - 2000); }
-  if (!_bt.flushTimer) _bt.flushTimer = setTimeout(() => { _bt.flushTimer = null; _btFlush(); }, 200);
+  if (!_bt.flushTimer) _bt.flushTimer = setTimeout(() => { _bt.flushTimer = null; _btFlush(); }, 40);
 }
 
 // Live means now: a batch the server refused or never got is dropped and
@@ -93857,7 +93906,7 @@ async function _btFlush() {
     _btSetStatus('Sending to the server failed (' + _bt.dropped + ' readings dropped): ' + e.message);
   } finally {
     _bt.flushing = false;
-    if (_bt.buf.length && !_bt.flushTimer) _bt.flushTimer = setTimeout(() => { _bt.flushTimer = null; _btFlush(); }, 200);
+    if (_bt.buf.length && !_bt.flushTimer) _bt.flushTimer = setTimeout(() => { _bt.flushTimer = null; _btFlush(); }, 40);
   }
 }
 
@@ -93868,7 +93917,7 @@ window._btNativeState = function (st) {
     seen.add(d.id);
     const rec = _bt.devices[d.id] || (_bt.devices[d.id] = { id: d.id });
     rec.name = d.name || 'Unnamed device';
-    rec.state = d.state; rec.rssi = d.rssi;
+    rec.state = d.state; rec.rssi = d.rssi; rec.connectable = d.connectable !== false;
     rec.services = (d.services || []).map(s => ({
       uuid: _btFull(s.uuid),
       // nuuid/nservice: the app's own spelling, sent back on subscribe and read.
@@ -93877,7 +93926,9 @@ window._btNativeState = function (st) {
   }
   for (const id of Object.keys(_bt.devices)) if (!seen.has(id)) delete _bt.devices[id];
   if (st && st.message) _btSetStatus(st.message);
+  if (st && st.connected) _bt.macConnected = st.connected;
   _btRender();
+  _btRenderSystem();
   return 0;
 };
 
@@ -93933,10 +93984,11 @@ function _btRender() {
   const t = _btTransport();
   const how = document.getElementById('bt-how');
   if (how) how.textContent = t === 'ios' ? 'This iPhone connects to Bluetooth devices and keeps streaming with the screen locked.'
+    : t === 'mac' ? 'This Mac connects to Bluetooth devices and keeps streaming with the window hidden.'
     : t === 'web' ? 'This browser connects to Bluetooth devices near this computer while the tab is open.'
-    : 'This window cannot reach a Bluetooth radio. Chrome or Edge on a computer or Android, and the amux iPhone app, can. Their streams show up here live.';
+    : 'This window cannot reach a Bluetooth radio. The amux Mac app and iPhone app can, and so can Chrome or Edge on a computer or Android. Their streams show up here live.';
   const add = document.getElementById('bt-add');
-  if (add) { add.disabled = !t; add.title = t ? 'Scan for a nearby device and connect to it' : 'Needs Chrome or Edge, or the amux iPhone app'; }
+  if (add) { add.disabled = !t; add.title = t ? 'Scan for a nearby device and connect to it' : 'Needs the amux Mac or iPhone app, or Chrome or Edge'; }
   const cs = document.getElementById('bt-custom');
   if (cs) cs.hidden = t !== 'web';
   if (_bt.status) _btSetStatus(_bt.status);
@@ -93965,7 +94017,8 @@ function _btRenderDevices() {
     const meta = [d.state || '', d.rssi != null ? d.rssi + ' dBm' : '', d.services && d.services.length ? d.services.length + ' services, ' + nChars + ' characteristics' : ''].filter(Boolean).join(' · ');
     let body = '';
     if (d.open && d.state === 'connected') {
-      body = '<div class="bt-gatt">' + ((d.services || []).map(s => {
+      const readable = (d.services || []).some(s => (s.chars || []).some(c => c.props.some(p => p !== 'write')));
+      body = '<div class="bt-gatt">' + (nChars && !readable ? '<div class="ui-help">This device gives apps nothing to read, so there is nothing to stream.</div>' : '') + ((d.services || []).map(s => {
         const sName = _btServiceName(s.uuid);
         return '<div class="bt-svc"><div class="bt-svc-name">' + esc(sName || 'Service') + ' <span class="ui-help bt-uuid">' + esc(_btShort(s.uuid)) + '</span></div>'
           + ((s.chars || []).map(c => {
@@ -93985,7 +94038,7 @@ function _btRenderDevices() {
     return '<div class="bt-dev" data-bt-id="' + esc(d.id) + '" data-bt-state="' + esc(d.state || '') + '">'
       + '<div class="bt-dev-head"><button class="bt-dev-toggle" type="button" aria-expanded="' + (d.open ? 'true' : 'false') + '" onclick="_btToggleOpen(' + arg(d.id) + ')">'
       + '<span class="bt-dev-name">' + esc(d.name || 'Unnamed device') + '</span><span class="bt-dev-meta ui-help">' + esc(meta) + '</span></button>'
-      + '<button class="btn" type="button"' + (radio ? '' : ' disabled') + ' onclick="' + (on ? '_btDisconnect' : '_btConnect') + '(' + arg(d.id) + ')">' + (on ? 'Disconnect' : 'Connect') + '</button></div>'
+      + (d.connectable === false && !on ? '<span class="ui-help">Only broadcasts; takes no connection</span></div>' : '<button class="btn" type="button"' + (radio ? '' : ' disabled') + ' onclick="' + (on ? '_btDisconnect' : '_btConnect') + '(' + arg(d.id) + ')">' + (on ? 'Disconnect' : 'Connect') + '</button></div>')
       + body + '</div>';
   }).join('');
 }
@@ -94010,9 +94063,14 @@ function _btRenderFeed() {
 
 function _btRenderApi() {
   const el = document.getElementById('bt-api');
-  if (!el || el.dataset.done) return;
-  el.dataset.done = '1';
-  el.textContent = '# Every reading, as it arrives (server-sent events; nothing is stored):\n'
+  if (!el) return;
+  const path = (_bt.file && _bt.file.path) || '~/.amux/bluetooth/live.jsonl';
+  if (el.dataset.done === path) return;
+  el.dataset.done = path;
+  el.textContent = '# Every reading from every device, one JSON line each, as it arrives.\n'
+    + '# At 16 MB the file starts over and the last one is kept as live.jsonl.1:\n'
+    + 'tail -F ' + path + '\n'
+    + '# The same readings as server-sent events:\n'
     + 'curl -skN "$(amux url)/api/bluetooth/live"\n'
     + '# One device or characteristic: ?device=<id>&characteristic=2a37\n'
     + '# Newest value of each, without a stream:\n'

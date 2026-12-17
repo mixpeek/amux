@@ -8,11 +8,18 @@
 //! over Core Bluetooth) scans, connects, discovers the device's GATT services
 //! and characteristics, and subscribes to whichever ones the person picks. It
 //! posts each value as RAW BYTES with the service and characteristic UUIDs it
-//! came from. This module relays every reading to live subscribers as it
-//! arrives and keeps nothing: no table, no history, no sessions. (Migration
-//! 0201 created `bluetooth_samples` for the first, recording design; nothing
-//! reads or writes it any more and it stays empty. It was left in place rather
-//! than dropped by a new migration.)
+//! came from. [`relay`] is the one path every reading takes: it is appended to a
+//! file, then the same JSON goes to the live subscribers, under one lock, so the
+//! file and the stream agree on content and order.
+//!
+//! THE FILE (owner, 2026-12-17: "Ideally the stream just goes into a file and
+//! amux reads it in real time"): `<AMUX_HOME>/bluetooth/live.jsonl`, one reading
+//! per line, every device, followed with `tail -F`. It is bounded (file.rs): at
+//! 16 MB it becomes `live.jsonl.1` and a new one starts. If it cannot be written
+//! (a full disk) the live stream carries on and the reason is logged and shown
+//! by `GET /api/bluetooth/file`. There is still no table, no history and no
+//! sessions. (Migration 0201 created `bluetooth_samples` for the first,
+//! recording design; nothing reads or writes it and it stays empty.)
 //!
 //! DECODING IS DECORATION. Any characteristic is accepted and relayed raw. For
 //! a few standard ones (KNOWN_CHARACTERISTICS: heart rate, battery, the
@@ -32,6 +39,8 @@
 //!   `ts` defaults to the time the server received it. A malformed reading is
 //!   refused by index with the reason; the rest of the batch is relayed. A
 //!   batch with nothing valid is a 400.
+//! - `GET /api/bluetooth/file`: where the file is, its size and limit, and
+//!   whether the last append worked.
 //! - `GET /api/bluetooth/live` (server-sent events, any local reader: the
 //!   dashboard, a worker with `curl -N`, a script): first
 //!   `{"type":"snapshot","readings":[...]}` (the newest value of each
@@ -57,6 +66,9 @@
 //!   "name","kind","connected","battery":{"left":80,...}}]},{"host":"iphone",...}]}`.
 //!   The Mac's come from macOS (`system_profiler`). iOS tells an app only what
 //!   is connected now, so the phone keeps the ones it has seen and sends them.
+//!   A device that can never be streamed carries `no_stream`, the reason
+//!   ([`no_stream_reason`]): audio devices, and the keyboards, mice and
+//!   trackpads the system keeps for itself.
 //! - `POST /api/bluetooth/system` (owner only): the iPhone app's list.
 //!
 //! WRITES ARE OWNER-ONLY, for the reason location.rs gives: every worker runs
@@ -80,8 +92,20 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::broadcast;
 
+mod file;
+
+/// Make the stream's file at startup, so a reader can attach before the first reading.
+pub fn init_file() {
+    let path = file::path();
+    if let Err(e) = file::ensure(&path) {
+        tracing::warn!(target: "amux::bluetooth", error = %e, path = %path.display(), verdict = "bluetooth_file_unwritable",
+            "the Bluetooth stream's file could not be made; readings go to the live stream only");
+    }
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/file", get(file_status))
         .route("/readings", post(ingest))
         .route("/live", get(live_stream))
         .route("/live/latest", get(live_latest))
@@ -494,9 +518,74 @@ fn latest() -> &'static Mutex<HashMap<Key, Arc<Relayed>>> {
     L.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Relay readings to subscribers and forwards. Returns how many reached at
-/// least one open stream.
-pub(crate) fn relay(readings: Vec<Relayed>) -> usize {
+/// How the appends are going, for `GET /api/bluetooth/file` and the log.
+#[derive(Default, Clone)]
+struct FileHealth {
+    written: u64,
+    failed: u64,
+    /// Readings that missed the file since it last worked.
+    failing: u64,
+    last_error: Option<String>,
+}
+
+/// Also the lock that keeps the file and the live stream in one order.
+fn file_health() -> &'static Mutex<FileHealth> {
+    static H: OnceLock<Mutex<FileHealth>> = OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// Append a batch to the file. False when it could not be written: the caller
+/// streams it live all the same.
+fn write_file(h: &mut FileHealth, readings: &[Relayed]) -> bool {
+    if readings.is_empty() {
+        return true;
+    }
+    let path = file::path();
+    let mut lines = String::new();
+    for r in readings {
+        lines.push_str(&r.json.to_string());
+        lines.push('\n');
+    }
+    let n = readings.len() as u64;
+    match file::append(&path, lines.as_bytes(), file::LIMIT) {
+        Ok(done) => {
+            if done.repaired > 0 {
+                tracing::warn!(target: "amux::bluetooth", bytes = done.repaired, verdict = "bluetooth_file_repaired",
+                    "the Bluetooth file ended in an unfinished line, now blanked");
+            }
+            if done.rotated {
+                tracing::info!(target: "amux::bluetooth", limit = file::LIMIT, verdict = "bluetooth_file_rotated",
+                    "the Bluetooth file was full and a new one started");
+            }
+            if h.failing > 0 {
+                tracing::info!(target: "amux::bluetooth", missed = h.failing, verdict = "bluetooth_file_recovered",
+                    "the Bluetooth file can be written again");
+            }
+            h.written += n;
+            h.failing = 0;
+            h.last_error = None;
+            true
+        }
+        Err(e) => {
+            // The first of a run, then one line per thousand readings missed.
+            if h.failing == 0 || h.failing / 1000 != (h.failing + n) / 1000 {
+                tracing::warn!(target: "amux::bluetooth", error = %e, path = %path.display(), missed = h.failing + n,
+                    verdict = "bluetooth_file_unwritable", "Bluetooth readings could not be written to the file; the live stream carries on");
+            }
+            h.failed += n;
+            h.failing += n;
+            h.last_error = Some(e.to_string());
+            false
+        }
+    }
+}
+
+/// The one path a reading takes: the file, then subscribers and forwards.
+/// Returns how many reached at least one open stream, and whether the file took
+/// them. Blocking (a file append).
+pub(crate) fn relay(readings: Vec<Relayed>) -> (usize, bool) {
+    let mut health = file_health().lock().unwrap_or_else(|e| e.into_inner());
+    let in_file = write_file(&mut health, &readings);
     let tx = live_channel();
     let mut streamed = 0;
     for r in readings {
@@ -516,7 +605,7 @@ pub(crate) fn relay(readings: Vec<Relayed>) -> usize {
             streamed += 1;
         }
     }
-    streamed
+    (streamed, in_file)
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -633,10 +722,16 @@ async fn ingest(
             .into_response();
     }
     let relayed = ok.len();
-    let streamed = relay(ok);
+    let (streamed, in_file) = match tokio::task::spawn_blocking(move || relay(ok)).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(target: "amux::bluetooth", error = %e, verdict = "bluetooth_relay_failed", "a batch of Bluetooth readings was lost");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": "the readings were not relayed"}))).into_response();
+        }
+    };
     Json(json!({
         "ok": true, "relayed": relayed, "streamed": streamed,
-        "subscribers": live_channel().receiver_count(), "stored": false,
+        "subscribers": live_channel().receiver_count(), "file": file::path(), "in_file": in_file,
         "rejected": rejected, "measured": true, "n_considered": n,
     }))
     .into_response()
@@ -684,9 +779,42 @@ async fn live_latest(Query(f): Query<Filter>) -> Response {
     let readings = snapshot(&m);
     let newest = readings.first().and_then(|r| r["ts"].as_f64());
     Json(json!({"ok": true, "measured": true, "n_considered": readings.len(), "readings": readings,
-        "subscribers": live_channel().receiver_count(), "stored": false,
+        "subscribers": live_channel().receiver_count(), "file": file::path(),
         "age_s": newest.map(|t| (now() - t).max(0.0).round())}))
     .into_response()
+}
+
+async fn file_status() -> Response {
+    let path = file::path();
+    let h = file_health().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let meta = std::fs::metadata(&path);
+    let size = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let previous = file::previous(&path);
+    let written_at = meta.as_ref().ok().filter(|m| m.len() > 0).and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64());
+    Json(json!({"ok": h.last_error.is_none(), "measured": meta.is_ok(), "n_considered": h.written + h.failed,
+        "why_unmeasured": meta.as_ref().err().map(|e| e.to_string()),
+        "path": path, "bytes": size(&path), "limit_bytes": file::LIMIT, "last_written": written_at,
+        "previous": previous, "previous_bytes": size(&previous),
+        "written": h.written, "failed": h.failed, "last_error": h.last_error,
+        "follow": format!("tail -F {}", path.display()),
+        "format": "one JSON reading per line, as GET /api/bluetooth/live sends it; written and failed count readings since this server started"}))
+    .into_response()
+}
+
+/// Why a paired device can never stream its data to an app, in the words the
+/// tab shows; None when it might. `services` is macOS's own note of how the
+/// device is connected ("0x800020 < HID ACL >").
+pub(crate) fn no_stream_reason(kind: &str, services: &str) -> Option<&'static str> {
+    let kind = kind.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| kind.contains(w));
+    if kind == "car" || has(&["head", "speaker", "audio", "hands"]) || services.contains("A2DP") || services.contains("HFP") {
+        return Some("Plays sound only: Bluetooth audio gives apps no data to read.");
+    }
+    if has(&["keyboard", "mouse", "trackpad", "gamepad", "joystick"]) || services.contains("HID") {
+        return Some("Used by the system itself, which gives apps no data from it.");
+    }
+    None
 }
 
 /// What macOS says, reused for this long: an open tab asks every few seconds.
@@ -707,8 +835,13 @@ fn parse_system_profiler(raw: &Value) -> Option<Value> {
                         battery.insert(to.into(), json!(n));
                     }
                 }
-                list.push(json!({"id": p["device_address"].as_str().unwrap_or(name), "name": name,
-                    "kind": p["device_minorType"].as_str().unwrap_or(""), "connected": connected, "battery": battery}));
+                let kind = p["device_minorType"].as_str().unwrap_or("");
+                let mut d = json!({"id": p["device_address"].as_str().unwrap_or(name), "name": name,
+                    "kind": kind, "connected": connected, "battery": battery});
+                if let Some(why) = no_stream_reason(kind, p["device_services"].as_str().unwrap_or("")) {
+                    d["no_stream"] = json!(why);
+                }
+                list.push(d);
             }
         }
     }
@@ -802,7 +935,13 @@ async fn report_system(
     }
     let cut = |s: &str| s.chars().take(120).collect::<String>();
     let devices: Vec<Value> = r.devices.iter().take(MAX_SYSTEM_DEVICES)
-        .map(|d| json!({"id": cut(&d.id), "name": cut(&d.name), "kind": cut(&d.kind), "connected": d.connected, "le": d.le, "last_seen": d.last_seen}))
+        .map(|d| {
+            let mut v = json!({"id": cut(&d.id), "name": cut(&d.name), "kind": cut(&d.kind), "connected": d.connected, "le": d.le, "last_seen": d.last_seen});
+            if let Some(why) = (!d.le).then(|| no_stream_reason(&d.kind, "")).flatten() {
+                v["no_stream"] = json!(why);
+            }
+            v
+        })
         .collect();
     let n = devices.len();
     let doc = json!({"host": "iphone", "name": cut(&r.name), "measured": true, "at": now(), "devices": devices});
@@ -836,7 +975,7 @@ async fn devices() -> Response {
         .collect();
     list.sort_by(|a, b| b["last_ts"].as_f64().unwrap_or(0.0).total_cmp(&a["last_ts"].as_f64().unwrap_or(0.0)));
     Json(json!({"ok": true, "measured": true, "n_considered": last.len(), "devices": list,
-        "note": "devices that sent a reading since this server started; nothing is stored"}))
+        "file": file::path(), "note": "devices that sent a reading since this server started; every reading is a line in file"}))
     .into_response()
 }
 
@@ -1187,16 +1326,31 @@ mod tests {
     fn the_macs_paired_devices_are_read_with_state_and_battery() {
         let raw = json!({"SPBluetoothDataType": [{
             "controller_properties": {"controller_state": "attrib_on"},
-            "device_connected": [{"Magic Keyboard": {"device_address": "AA:BB", "device_minorType": "Keyboard", "device_batteryLevelMain": "71%"}}],
+            "device_connected": [{"Magic Keyboard": {"device_address": "AA:BB", "device_minorType": "Keyboard", "device_services": "0x800020 < HID ACL >", "device_batteryLevelMain": "71%"}}],
             "device_not_connected": [{"AirPods Pro": {"device_address": "CC:DD", "device_minorType": "Headphones",
                 "device_batteryLevelLeft": "80%", "device_batteryLevelCase": "53%"}}, {"Speaker": {}}],
         }]});
         let v = parse_system_profiler(&raw).unwrap();
         assert_eq!(v["power"], true);
-        assert_eq!(v["devices"][0], json!({"id": "AA:BB", "name": "Magic Keyboard", "kind": "Keyboard", "connected": true, "battery": {"level": 71}}));
+        assert_eq!(v["devices"][0], json!({"id": "AA:BB", "name": "Magic Keyboard", "kind": "Keyboard", "connected": true, "battery": {"level": 71},
+            "no_stream": "Used by the system itself, which gives apps no data from it."}));
         assert_eq!(v["devices"][1]["battery"], json!({"left": 80, "case": 53}));
         assert_eq!(v["devices"][2], json!({"id": "Speaker", "name": "Speaker", "kind": "", "connected": false, "battery": {}}));
         assert!(parse_system_profiler(&json!({})).is_none());
+    }
+
+    #[test]
+    fn only_devices_that_can_never_stream_say_so() {
+        for kind in ["Headphones", "Headset", "Speaker", "Audio", "Car", "Handsfree"] {
+            assert!(no_stream_reason(kind, "").unwrap().contains("sound"), "{kind}");
+        }
+        for kind in ["Keyboard", "Mouse", "Magic Trackpad", "Gamepad"] {
+            assert!(no_stream_reason(kind, "").unwrap().contains("system"), "{kind}");
+        }
+        assert!(no_stream_reason("", "0x800020 < HID ACL >").is_some());
+        for kind in ["", "Heart rate", "Cycling sensor", "Scale", "Ring", "Phone"] {
+            assert_eq!(no_stream_reason(kind, ""), None, "{kind}");
+        }
     }
 
     #[tokio::test]
@@ -1217,9 +1371,13 @@ mod tests {
 
     /// Through the router: an unknown characteristic reaches a live
     /// subscriber, decoding rides along, a bad reading is named, the old
-    /// recording routes are gone, and the database holds nothing.
+    /// recording routes are gone, and the database holds nothing. The file holds
+    /// exactly what the stream sent, two devices included; when it cannot be
+    /// written the stream carries on and the status says why.
     #[tokio::test]
-    async fn readings_relay_live_and_nothing_is_stored() {
+    async fn readings_go_to_the_file_and_relay_live() {
+        let home = tempfile::tempdir().unwrap();
+        let _home_guard = crate::api::settings::test_env::set_home(home.path());
         let state = test_state();
         let store = state.store.clone();
         let app = Router::new().nest("/api/bluetooth", routes()).with_state(state);
@@ -1234,7 +1392,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{j}");
         assert_eq!(j["relayed"], 2);
-        assert_eq!(j["stored"], false);
+        assert_eq!(j["in_file"], true);
         assert_eq!(j["rejected"][0]["index"], 2);
         let mut got = Vec::new();
         while got.len() < 2 {
@@ -1246,6 +1404,50 @@ mod tests {
         assert_eq!(got[0].json["hex"], "0102ff");
         assert!(got[0].json.get("decoded").is_none());
         assert_eq!(got[1].json["decoded"]["bpm"], 80);
+
+        // The file holds the same readings, in order, one per line.
+        let other = format!("{dev}-b");
+        post(&app, "/api/bluetooth/readings", json!({"readings": [
+            {"device": other, "service": "180f", "characteristic": "2a19", "hex": "57"}]})).await;
+        let in_file = || -> Vec<Value> {
+            std::fs::read_to_string(home.path().join("bluetooth/live.jsonl")).unwrap().lines()
+                .map(|l| serde_json::from_str(l).expect("every line is one whole reading"))
+                .filter(|v: &Value| v["device"].as_str().unwrap().starts_with(&dev)).collect()
+        };
+        let lines = in_file();
+        assert_eq!(lines.len(), 3);
+        assert_eq!((&lines[0], &lines[1]), (&got[0].json, &got[1].json), "a line is what the live stream sent");
+        assert_eq!(lines[2]["device"], json!(other));
+
+        // The file cannot be written: the reading is still streamed live, and
+        // the status carries the reason. Then it can again.
+        let dir = home.path().join("bluetooth");
+        std::fs::rename(&dir, home.path().join("aside")).unwrap();
+        std::fs::write(&dir, "in the way").unwrap();
+        let one = json!({"readings": [{"device": dev, "service": "180d", "characteristic": "2a37", "hex": "0050"}]});
+        let (status, j) = post(&app, "/api/bluetooth/readings", one.clone()).await;
+        assert_eq!((status, &j["in_file"], &j["relayed"]), (StatusCode::OK, &json!(false), &json!(1)), "{j}");
+        loop {
+            let r = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
+            if r.device == dev {
+                break;
+            }
+        }
+        let status_of = |app: Router| async move {
+            let r = app.oneshot(Request::builder().uri("/api/bluetooth/file").body(Body::empty()).unwrap()).await.unwrap();
+            serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap()
+        };
+        let s = status_of(app.clone()).await;
+        assert_eq!(s["ok"], false, "{s}");
+        assert!(s["last_error"].is_string(), "{s}");
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::rename(home.path().join("aside"), &dir).unwrap();
+        let (_, j) = post(&app, "/api/bluetooth/readings", one).await;
+        assert_eq!(j["in_file"], true, "{j}");
+        assert_eq!(in_file().len(), 4);
+        let s = status_of(app.clone()).await;
+        assert_eq!((&s["ok"], &s["last_error"]), (&json!(true), &Value::Null), "{s}");
+        assert!(s["path"].as_str().unwrap().ends_with("bluetooth/live.jsonl"), "{s}");
 
         // Everything malformed: a 400 that says why.
         let (status, j) = post(&app, "/api/bluetooth/readings",
@@ -1265,7 +1467,7 @@ mod tests {
             assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::NOT_FOUND, "{path}");
         }
 
-        // Nothing stored: the old table exists (migration 0201) and is empty.
+        // Nothing in the database: the old table exists (migration 0201) and is empty.
         let rows: i64 = store
             .read_async(|c| Ok(c.query_row("SELECT COUNT(*) FROM bluetooth_samples", [], |r| r.get(0))?))
             .await

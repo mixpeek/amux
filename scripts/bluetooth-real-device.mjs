@@ -9,19 +9,21 @@
 // protocol (DeviceAccess), so the devices are whatever is actually in range.
 //
 //   node scripts/bluetooth-real-device.mjs --url https://localhost:8824 \
-//        [--token <owner token>] [--pick "<name substring>"] [--hr] [--seconds 20]
+//        --pick "<name substring>" [--token <owner token>] [--seconds 20]
 //
-// Prints every device the chooser listed, which one it connected to, the
-// services it read, and (for a heart-rate sensor) the readings that came back
-// through the server's live stream. Exit 0 when a real device connected and,
-// with --hr, when a live reading round-tripped through the server.
+// Connects only to the device --pick names (without it, it lists what is in
+// range and connects to nothing), and only reads: it switches on each standard
+// characteristic the device sends by itself and reads each readable one. Exit 0
+// when a real value came back through the server's live stream AND is a line in
+// the file the server names (/api/bluetooth/file; this machine's server only).
+// The Mac app's own radio is tested by desktop/test/bluetooth-e2e.py --real.
+import { readFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? (process.argv[i + 1] ?? true) : d; };
 const url = arg('url', 'https://localhost:8824');
 const token = arg('token', '');
 const pick = String(arg('pick', '') || '').toLowerCase();
-const hrOnly = process.argv.includes('--hr');
 const seconds = Number(arg('seconds', 20));
 
 const browser = await chromium.launch({ channel: 'chrome', headless: false, args: ['--enable-features=WebBluetooth'] });
@@ -39,7 +41,7 @@ cdp.on('DeviceAccess.deviceRequestPrompted', ev => { prompt = ev; });
 
 await page.goto(url + (token ? '/?_token=' + encodeURIComponent(token) : '/'), { waitUntil: 'domcontentloaded', timeout: 60000 });
 await page.waitForFunction(() => typeof window.switchView === 'function' && typeof window._btInit === 'function', null, { timeout: 60000 });
-await page.evaluate(() => { localStorage.setItem('amux_bt_record', '0'); window.switchView('bluetooth'); });
+await page.evaluate(() => { window.switchView('bluetooth'); });
 const supported = await page.evaluate(() => window._btTransport && window._btTransport());
 if (supported !== 'web') {
   console.log(JSON.stringify({ ...out, error: 'this Chrome has no Web Bluetooth (transport=' + supported + ')' }, null, 2));
@@ -50,7 +52,7 @@ await page.evaluate(() => { window.__live = []; const es = new EventSource(windo
 
 // The chooser keeps adding devices as it scans; collect for `seconds`.
 // Not awaited: the click stays pending while Chrome's chooser is open.
-page.click(hrOnly ? '#bt-scan-hr' : '#bt-scan-all', { timeout: (seconds + 60) * 1000 }).catch(() => {});
+page.click('#bt-add', { timeout: (seconds + 60) * 1000 }).catch(() => {});
 const deadline = Date.now() + seconds * 1000;
 while (Date.now() < deadline) {
   await page.waitForTimeout(1000);
@@ -66,8 +68,13 @@ if (!prompt || !out.devices.length) {
   await browser.close();
   process.exit(1);
 }
-const named = out.devices.filter(d => d.name && !/^Unknown or Unsupported/i.test(d.name));
-const choice = (pick && out.devices.find(d => (d.name || '').toLowerCase().includes(pick))) || named[0] || out.devices[0];
+const choice = pick && out.devices.find(d => (d.name || '').toLowerCase().includes(pick));
+if (!choice) {
+  console.log(JSON.stringify({ ...out, error: pick ? 'no device in range has that name' : 'name one with --pick' }, null, 2));
+  await cdp.send('DeviceAccess.cancelPrompt', { id: prompt.id }).catch(() => {});
+  await browser.close();
+  process.exit(1);
+}
 out.picked = choice;
 await cdp.send('DeviceAccess.selectPrompt', { id: prompt.id, deviceId: choice.id });
 
@@ -78,14 +85,28 @@ while (Date.now() - t0 < 30000) {
   if (out.state === 'connected' || out.state === 'failed') break;
   await page.waitForTimeout(500);
 }
-out.services = await page.evaluate(() => { const d = Object.values(window._bt.devices)[0]; return d ? d.services : []; });
 out.status = await page.locator('#bt-status').textContent();
-if (out.state === 'connected' && out.services.includes('Heart rate')) {
-  await page.waitForTimeout(10000);
-  out.live = await page.evaluate(() => window.__live.filter(m => m.type === 'reading').map(m => ({ kind: m.kind, value: m.value, rr: m.rr, ts: m.ts })));
-}
-await page.screenshot({ path: arg('shot', '/tmp/bluetooth-real-device.png'), fullPage: false }).catch(() => {});
+out.services = await page.evaluate(async () => {
+  const d = Object.values(window._bt.devices)[0];
+  if (!d || d.state !== 'connected') return [];
+  const standard = c => /^0000[0-9a-f]{4}-0000-1000-8000-00805f9b34fb$/.test(c.uuid);
+  const list = [];
+  for (const s of d.services) for (const c of s.chars) {
+    list.push({ service: window._btShort(s.uuid), characteristic: window._btShort(c.uuid), props: c.props });
+    if (!standard(c)) continue;
+    if (c.props.includes('notify') || c.props.includes('indicate')) await window._btStream(d.id, s.uuid, c.uuid, true);
+    if (c.props.includes('read')) await window._btRead(d.id, s.uuid, c.uuid);
+  }
+  return list;
+});
+if (out.state === 'connected') await page.waitForTimeout(5000);
+const name = choice.name;
+out.live = await page.evaluate(n => window.__live.filter(m => m.type === 'reading' && m.device_name === n), name);
+const file = await page.evaluate(() => fetch('/api/bluetooth/file').then(r => r.json()));
+out.file = file.path;
+const lines = readFileSync(file.path, 'utf8').split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
+out.in_file = out.live.filter(r => lines.some(l => l.device === r.device && l.ts === r.ts && l.characteristic === r.characteristic)).length;
+if (arg('shot', '')) await page.screenshot({ path: arg('shot', ''), fullPage: false }).catch(() => {});
 console.log(JSON.stringify(out, null, 2));
 await browser.close();
-const ok = out.state === 'connected' && (!hrOnly || out.live.some(r => r.kind === 'heart_rate'));
-process.exit(ok ? 0 : 1);
+process.exit(out.state === 'connected' && out.live.length > 0 && out.in_file === out.live.length ? 0 : 1);

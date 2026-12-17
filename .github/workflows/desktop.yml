@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - desktop/**
+      - ios/AmuxApp/Sources/BluetoothBridge.swift
       - scripts/pinned-overlay.swift
       - scripts/amux-menubar.swift
       - assets/icon-512.png
@@ -16,6 +17,7 @@ on:
   pull_request:
     paths:
       - desktop/**
+      - ios/AmuxApp/Sources/BluetoothBridge.swift
       - scripts/pinned-overlay.swift
       - scripts/amux-menubar.swift
       - assets/icon-512.png

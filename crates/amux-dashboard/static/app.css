@@ -8390,6 +8390,10 @@ select.input { height:var(--control-height); }
 .bt-sys-row + .bt-sys-row { border-top:1px solid var(--border); }
 .bt-sys-state { flex:none; color:var(--dim); font-size:var(--fs-sm); }
 .bt-sys-state.on { color:var(--green); font-weight:600; }
+.bt-file { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-1) var(--space-2); min-width:0; }
+.bt-path { max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left; font-family:var(--font-mono); }
+.bt-file-bad { color:var(--red); }
+.bt-dev-meta[data-bt-why] { white-space:normal; }
 .bt-empty { padding:var(--space-2) 0; }
 .bt-api-box summary { cursor:pointer; min-height:44px; display:flex; align-items:center; }
 @media (max-width: 600px) {

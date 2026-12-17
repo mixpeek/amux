@@ -21,7 +21,7 @@ if [ "$DEV" = 1 ]; then BUNDLE_ID=com.amux.desktop.dev; fi
 # One binary: the app, the pinned-note overlay and the menu bar readout. The
 # last two keep their own standalone builds; -D AMUX_APP drops their entry
 # points here.
-SRC="desktop/amux-desktop.swift desktop/amux-settings.swift desktop/amux-storage.swift desktop/amux-update.swift desktop/amux-workspace.swift desktop/amux-find.swift desktop/amux-dictation-core.swift desktop/amux-dictation.swift desktop/amux-dictbar-core.swift desktop/amux-dictbar.swift desktop/amux-rehome.swift desktop/amux-snapzones.swift desktop/amux-panegrid.swift desktop/amux-panes.swift desktop/amux-tabcolors.swift desktop/amux-recorder-core.swift desktop/amux-recorder.swift desktop/amux-screenrec-core.swift desktop/amux-screenrec.swift desktop/amux-statusmenu.swift desktop/amux-computer.swift desktop/amux-agentview.swift scripts/pinned-overlay.swift scripts/amux-menubar.swift"
+SRC="desktop/amux-desktop.swift desktop/amux-settings.swift desktop/amux-storage.swift desktop/amux-update.swift desktop/amux-workspace.swift desktop/amux-find.swift desktop/amux-dictation-core.swift desktop/amux-dictation.swift desktop/amux-dictbar-core.swift desktop/amux-dictbar.swift desktop/amux-rehome.swift desktop/amux-snapzones.swift desktop/amux-panegrid.swift desktop/amux-panes.swift desktop/amux-tabcolors.swift desktop/amux-recorder-core.swift desktop/amux-recorder.swift desktop/amux-screenrec-core.swift desktop/amux-screenrec.swift desktop/amux-statusmenu.swift desktop/amux-computer.swift desktop/amux-agentview.swift ios/AmuxApp/Sources/BluetoothBridge.swift scripts/pinned-overlay.swift scripts/amux-menubar.swift"
 BIN="$APP/Contents/MacOS/amux"
 ICON_SRC="assets/icon-512.png"
 ICNS="$APP/Contents/Resources/AppIcon.icns"
@@ -41,7 +41,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 MIN_MACOS=12.0
 # ScreenCaptureKit (system audio for the recorder) exists from macOS 13, so it
 # is weak-linked: on 12 the app runs and records the microphone only.
-FRAMEWORKS="-framework Cocoa -framework WebKit -framework Carbon -framework UserNotifications -framework ServiceManagement -framework AVFoundation -framework CoreMedia -framework PDFKit -framework Speech -Xlinker -weak_framework -Xlinker ScreenCaptureKit"
+FRAMEWORKS="-framework Cocoa -framework WebKit -framework Carbon -framework UserNotifications -framework ServiceManagement -framework AVFoundation -framework CoreMedia -framework PDFKit -framework Speech -framework CoreBluetooth -Xlinker -weak_framework -Xlinker ScreenCaptureKit"
 compile() {  # $1 = output, $2 = optional -target
     # shellcheck disable=SC2086  # SRC and FRAMEWORKS are word lists
     xcrun swiftc -O -parse-as-library -D AMUX_APP ${2:+-target "$2"} -o "$1" $SRC $FRAMEWORKS
@@ -115,6 +115,8 @@ cat > "$APP/Contents/Info.plist" << 'PLIST'
     <string>amux uses the microphone for voice input and recordings you start.</string>
     <key>NSCameraUsageDescription</key>
     <string>amux uses the camera for recordings you start.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>amux connects to the Bluetooth devices you pick and streams their data live to your own amux server.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -144,7 +146,7 @@ fi
 # the desktop-latest release. "-dirty" when the app's sources have uncommitted
 # changes: that build is no commit's.
 COMMIT=${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}
-if [ -n "$COMMIT" ] && [ -z "${GITHUB_SHA:-}" ] && [ -n "$(git status --porcelain -- desktop scripts/pinned-overlay.swift scripts/amux-menubar.swift 2>/dev/null)" ]; then
+if [ -n "$COMMIT" ] && [ -z "${GITHUB_SHA:-}" ] && [ -n "$(git status --porcelain -- desktop ios/AmuxApp/Sources/BluetoothBridge.swift scripts/pinned-overlay.swift scripts/amux-menubar.swift 2>/dev/null)" ]; then
     COMMIT="$COMMIT-dirty"
 fi
 /usr/libexec/PlistBuddy -c "Add :AmuxBuildCommit string ${COMMIT:-}" -c "Add :AmuxBuildDate string $(date -u '+%Y-%m-%d %H:%M UTC')" "$APP/Contents/Info.plist"
