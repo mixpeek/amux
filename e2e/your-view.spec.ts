@@ -84,6 +84,14 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     await expect(out.locator('.fac-st-checks')).toContainText('Every step has its evidence');
     // A folder a run filled is a result, its summary leads, and a worker's scratch folder is not shown.
     expect(await page.evaluate(() => (window as any)._facMade([{ name: 'leads', dir: true, modified: 1000 }, { name: 'table.csv', modified: 1010 }, { name: 'summary.md', modified: 990 }, { name: 'state', dir: true, modified: 1020 }, { name: '.run', modified: 1030 }]).map((e: any) => e.name))).toEqual(['summary.md', 'table.csv', 'leads']);
+    // A request that never answers ends in a message and a way to try again, never "Loading…" for good.
+    await page.route('**/api/fs/list**', () => {});
+    await page.evaluate(() => { const w = window as any; w.eval('_fac.loaded = false'); w.__t = window.AbortSignal.timeout; (window.AbortSignal as any).timeout = () => w.__t.call(window.AbortSignal, 300); w._facEnter(); });
+    await expect(page.locator('#factories-view .ui-error')).toContainText('did not answer in time');
+    await page.evaluate(() => { (window.AbortSignal as any).timeout = (window as any).__t; });
+    await page.unroute('**/api/fs/list**');
+    await page.locator('#factories-view').getByRole('button', { name: 'Try again' }).click();
+    await expect(page.locator('.fac-out[data-factory="units"]')).toBeVisible();
     // An app with its own link opens there, not the Apps list.
     expect(await page.evaluate(() => {
       const w = window as any, f = w.eval('_fac'), was = f.links, open = window.open; let got = '';

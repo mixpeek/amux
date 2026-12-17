@@ -94090,8 +94090,10 @@ function _facSchedBody(name, lead, dir, rhythm) {
 function _facSlug(name) {
   return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'factory';
 }
+// Every request here has a time limit: one that never answered (a server restarting under an open page)
+// left the page on "Loading…" for good (owner's screenshot, 2026-12-17).
 async function _facJson(path, init) {
-  const r = await fetch(API + path, Object.assign({ headers: _authHeaders({ 'Content-Type': 'application/json' }) }, init || {}));
+  const r = await fetch(API + path, Object.assign({ headers: _authHeaders({ 'Content-Type': 'application/json' }), signal: AbortSignal.timeout(30000) }, init || {}));
   let d = null;
   try { d = await r.json(); } catch (e) { d = null; }
   if (!r.ok) throw new Error((d && (d.error || d.message)) || ('HTTP ' + r.status));
@@ -94115,7 +94117,8 @@ async function _facLoad() {
   // its parent instead hung on a large folder.
   await _facJson('/api/fs/mkdir', { method: 'POST', body: JSON.stringify({ path: FACTORY_ROOT }) })
     .catch(e => console.warn('[factories] could not make the factories folder', e));
-  const dirs = (await _facList(FACTORY_ROOT)).filter(e => e.dir);
+  // Read so a failure is said: an unreadable list is not an empty one ("Nothing yet").
+  const dirs = ((await _facJson('/api/fs/list?path=' + encodeURIComponent(FACTORY_ROOT))).entries || []).filter(e => e.dir);
   const out = [];
   // All at once: one after another, five factories took six seconds to show on a server an ocean away.
   await Promise.all(dirs.map(async d => {
@@ -94278,7 +94281,12 @@ async function _facEnter() {
   if (!root) return;
   if (!_fac.loaded) root.innerHTML = '<div class="fac-wrap"><p class="ui-help">Loading…</p></div>';
   try { await Promise.all([_facTemplates(), _facLoad(), _facAppsLoad()]); }
-  catch (e) { root.innerHTML = '<div class="fac-wrap"><div class="ui-error">Could not load factories: ' + esc(e.message) + '</div></div>'; return; }
+  catch (e) {
+    window._clientDebug && window._clientDebug('factory', { verdict: 'factories_load_failed', error: String(e.message).slice(0, 160), measured: true, n_considered: 1 });
+    root.innerHTML = '<div class="fac-wrap"><div class="ui-error">Could not load factories: ' + esc(e.name === 'TimeoutError' ? 'the server did not answer in time' : e.message)
+      + '</div><button class="btn" onclick="_facEnter()">Try again</button></div>';
+    return;
+  }
   if (_fac.open) _facOpen(_fac.open); else _facRenderHome();
 }
 async function _facAppsLoad() {

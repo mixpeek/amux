@@ -378,6 +378,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Export message history (JSON) | `_exportMessageHistory` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | Open ${esc(a.title \|\| the app)} | `_facAppOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | button | `_facAppOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Try again | `_facEnter` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + New factory | `_facHome` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | All factories | `_facHome` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Take ${esc(s.name)} off this factory | `_facMember` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
