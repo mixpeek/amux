@@ -13097,6 +13097,24 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 .fac-out-open { display:flex; flex-direction:column; gap:var(--space-0-5); width:100%; min-height:44px; padding:var(--space-1-5) var(--space-2); text-align:left; background:transparent; border:0; color:inherit; font:inherit; cursor:pointer; }
 .fac-out-open b { font-weight:600; font-size:var(--fs-lg); }
 .fac-out .fac-line { margin-top:var(--space-1); }
+/* A factory's conversation: what came in, as a card with its words, and the answer under it. */
+.fac-turn { border:1px solid var(--border); border-radius:var(--radius-lg); padding:var(--space-3) var(--space-3-5); background:var(--card, var(--bg)); display:flex; flex-direction:column; gap:var(--space-2); }
+.fac-turn-h { display:flex; justify-content:space-between; gap:var(--space-2); font-size:var(--fs-sm); color:var(--dim); }
+.fac-turn-h b { color:var(--text); font-weight:600; }
+.fac-words { margin:0; padding:var(--space-1-5) var(--space-2-5); border-left:3px solid var(--border); color:var(--dim); font-size:var(--fs-md); line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+.fac-turn .fac-it { font-size:var(--fs-xl); }
+.fac-turn .fac-it p { margin:0 0 var(--space-1-5); }
+.fac-older { align-self:center; min-height:44px; }
+/* The task view, simple: the question and its context first. */
+.bd-simple .board-detail-status-row, .bd-simple #bd-record-summary, .bd-simple .board-detail-tabs, .bd-simple #bd-meta,
+.bd-simple #bd-status-banner, .bd-simple #bd-delete, .bd-simple #bd-key, .bd-simple .bd-card-section:not(#bd-description-card), .bd-simple #bd-log { display:none !important; }
+.bd-context { display:flex; flex-direction:column; gap:var(--space-2); margin:0 0 var(--space-3); }
+.bd-context[hidden] { display:none; }
+.bd-context-from { margin:0; color:var(--dim); line-height:1.5; }
+.bd-context-from b { color:var(--text); }
+.bd-context-btns { display:flex; gap:var(--space-2); flex-wrap:nowrap; overflow-x:auto; }
+.bd-context-btns .btn { min-height:44px; flex:none; }
+.bd-context-all { margin-left:auto; }
 @media (max-width: 1180px) {
   .fac-page { grid-template-columns:minmax(0, 1fr); }
   .fac-side-btn { display:inline-flex; align-items:center; }

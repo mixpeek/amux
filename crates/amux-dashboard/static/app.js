@@ -62920,7 +62920,37 @@ async function openBoardDetail(id) {
   _bdRenderMeta(item);
   document.getElementById('bd-save-status').textContent = '';
   _bdShowAnswer(item, false);
+  _bdSimple(item);
   document.getElementById('board-detail-overlay').classList.add('active');
+}
+
+// PROGRESSIVE DISCLOSURE (owner, 2026-12-17: "the task details view needs to be more progressive disclosure
+// with context"). On the Results and Builder views a task opens on what it asks and where it comes from: the
+// outcome it belongs to and its app. Status, owner, tabs and the record are one click away, and the
+// Everything view keeps the full task as it was.
+function _bdSimpleWanted() { return ['results', 'builder'].includes(_viewPresetOf(_viewNow())); }
+async function _bdSimple(item) {
+  const ov = document.getElementById('board-detail-overlay'), id = item.id;
+  let box = document.getElementById('bd-context');
+  if (!box) {
+    box = document.createElement('section'); box.id = 'bd-context'; box.className = 'bd-context';
+    document.getElementById('bd-answer').before(box);
+  }
+  const on = _bdSimpleWanted();
+  ov.classList.toggle('bd-simple', on);
+  box.hidden = !on;
+  if (!on) return;
+  if (!_fac.loaded) { try { await Promise.all([_facLoad(), _facAppsLoad()]); } catch (e) { console.warn('[board] outcomes not read for the task view', e); } }
+  if (boardDetailId !== id) return;
+  const f = _fac.list.find(x => (x.workers || []).includes(item.session));
+  const apps = f ? _facApps(f) : [];
+  box.innerHTML = (f ? `<p class="bd-context-from">From <b>${esc(f.name)}</b>${f.about ? ': ' + esc(f.about) : ''}</p>` : '')
+    + '<div class="bd-context-btns">'
+    + (f ? `<button class="btn" onclick="closeBoardDetail();switchView('factories');_facOpen('${escJs(f.id)}')">Open ${esc(f.name)}</button>` : '')
+    + apps.map(a => `<button class="btn" onclick="closeBoardDetail();_facAppOpen('${escJs(a.id)}')">Open ${esc(a.title || 'its app')}</button>`).join('')
+    + `<button class="btn bd-context-all" onclick="document.getElementById('board-detail-overlay').classList.remove('bd-simple');this.closest('.bd-context').hidden=true">Show every detail</button></div>`;
+  const to = document.getElementById('bd-answer-to');
+  if (to && f) to.textContent = 'Your answer goes to ' + f.name + '.';
 }
 
 // ANSWER IN THE CARD (owner, 2026-10-01). A card waiting on the owner shows an
@@ -94065,7 +94095,7 @@ const FACTORY_RHYTHMS = [
   { id: 'on request', label: 'Only when I ask', expr: '' },
 ];
 
-let _fac = { list: [], loaded: false, open: null, apps: [], live: {}, replies: {}, timer: null, seq: 0, home: false };
+let _fac = { list: [], loaded: false, open: null, apps: [], live: {}, replies: {}, timer: null, seq: 0, home: false, allTurns: {} };
 // The gallery's factories and their sample files: one list, served by amux, which the environment
 // YAML's `factories:` reads too (api/env_view.rs).
 let FACTORY_TEMPLATES = [];
@@ -94113,10 +94143,17 @@ async function _facLoad() {
   // Before the first factory there is no folder; listing it answered 404 and
   // the server filed that as a bug card on a new person's board (2026-12-16
   // walkthrough: "SPA calls GET /api/fs/list -> 404"). The folder is the
-  // product's own, so it is made if missing (mkdir is idempotent). Listing
-  // its parent instead hung on a large folder.
-  await _facJson('/api/fs/mkdir', { method: 'POST', body: JSON.stringify({ path: FACTORY_ROOT }) })
-    .catch(e => console.warn('[factories] could not make the factories folder', e));
+  // product's own, so it is made if missing. Listing its parent instead hung on a large folder.
+  // mkdir answers 409 for a folder that is there, and the page showed that as "Try again: already
+  // exists" on every visit, so it is asked first (fs/resolve answers exists without an error).
+  if (!_fac.rootThere) {
+    const cut = FACTORY_ROOT.replace(/\/+$/, '').lastIndexOf('/');
+    const at = await _facJson('/api/fs/resolve?cwd=' + encodeURIComponent(FACTORY_ROOT.slice(0, cut) || '/') + '&rel=' + encodeURIComponent(FACTORY_ROOT.slice(cut + 1)))
+      .catch(e => { console.warn('[factories] could not check the factories folder', e); return {}; });
+    if (!at.exists) await _facJson('/api/fs/mkdir', { method: 'POST', body: JSON.stringify({ path: FACTORY_ROOT }) })
+      .catch(e => console.warn('[factories] could not make the factories folder', e));
+    _fac.rootThere = true;
+  }
   // Read so a failure is said: an unreadable list is not an empty one ("Nothing yet").
   const dirs = ((await _facJson('/api/fs/list?path=' + encodeURIComponent(FACTORY_ROOT))).entries || []).filter(e => e.dir);
   const out = [];
@@ -94539,8 +94576,8 @@ async function _facLive(id, seq) {
     f.outputs = _facMade(outs);
     f.inputs = ins.filter(e => shown(e) && !e.dir);
     f.asks = cards.flat().filter(i => i && i.status === 'needsyou' && !i.archived && !i.deleted);
-    const msgs = (Array.isArray(rows) ? rows : rows.items || rows.history || []).filter(m => ['human', 'schedule'].includes(m.kind)).sort((a, b) => a.ts - b.ts).slice(-12);
-    await Promise.all(msgs.slice(-6).map(async m => {
+    const msgs = (Array.isArray(rows) ? rows : rows.items || rows.history || []).filter(m => ['human', 'schedule'].includes(m.kind)).sort((a, b) => a.ts - b.ts).slice(_fac.allTurns[id] ? -40 : -12);
+    await Promise.all(msgs.slice(_fac.allTurns[id] ? -40 : -FAC_TURNS).map(async m => {
       const have = _fac.replies[m.id];
       if (have && have.done) return;
       try {
@@ -94571,18 +94608,32 @@ function _facSaid(f, m) {
   if (/^Run now\. /.test(t)) return { me: 'Run now' };
   // What an app hands its worker: a line saying so, with the words that started it.
   const req = /^((?:Change request|Question|Unit email|New tenant email,? message) #\d+)[\s\S]*?(?:\n\n|---\n)([\s\S]+?)(?:\n\n|\n---|$)/.exec(t);
-  if (req) return { sys: req[1].replace(/,? message/, '') + ', from the app: “' + (req[2].length > 110 ? req[2].slice(0, 110) + '…' : req[2]) + '”' };
+  if (req) {
+    // A person reads what came in, not a request number.
+    const kind = /^Change/.test(req[1]) ? 'Asked for a change' : /^Question/.test(req[1]) ? 'A question' : /^Unit/.test(req[1]) ? 'An email about a unit' : 'A tenant email';
+    return { event: kind, words: req[2].length > 240 ? req[2].slice(0, 240) + '…' : req[2] };
+  }
   return { me: t.replace(/^\[[^\]]{3,40}\]\s*/, '') };
+}
+// The last few exchanges show; older ones fold behind one line (owner, 2026-12-17: "needs better formatting").
+const FAC_TURNS = 4;
+function _facTurnHtml(f, m) {
+  const s = _facSaid(f, m), r = _fac.replies[m.id], when = esc(_facAgo(m.ts / 1000));
+  const reply = r && r.text ? `<div class="fac-msg fac-it">${renderMarkdown(r.text, f.dir)}</div>` : '';
+  if (s.event) return `<section class="fac-turn"><header class="fac-turn-h"><b>${esc(s.event)}</b><span>${when}</span></header>
+    <blockquote class="fac-words">${esc(s.words)}</blockquote>${reply || '<p class="fac-sys">Not answered yet.</p>'}</section>`;
+  return (s.sys ? `<p class="fac-sys">${esc(s.sys)} · ${when}</p>` : `<div class="fac-msg fac-me">${esc(s.me)}</div>`) + reply;
 }
 function _facTalkRender(f, msgs, st) {
   const el = document.getElementById('fac-talk');
   if (!el) return;
   const tpl = FACTORY_TEMPLATES.find(x => x.id === f.template);
-  let html = msgs.map(m => {
-    const s = _facSaid(f, m), r = _fac.replies[m.id];
-    return (s.sys ? `<p class="fac-sys">${esc(s.sys)} · ${esc(_facAgo(m.ts / 1000))}</p>` : `<div class="fac-msg fac-me">${esc(s.me)}</div>`)
-      + (r && r.text ? `<div class="fac-msg fac-it">${renderMarkdown(r.text, f.dir)}</div>` : '');
-  }).join('') || (f.about ? `<div class="fac-msg fac-it"><p>${esc(f.about)}</p><p class="ui-help">Ask it anything, or open its app.</p></div>` : '<p class="fac-sys">Setting up…</p>');
+  // What came before `since` (a factory's record, set when its sample data is loaded again) is not shown.
+  const since = Date.parse(f.since || '') || 0;
+  msgs = msgs.filter(m => m.ts >= since);
+  const all = !!_fac.allTurns[f.id], hide = all ? 0 : Math.max(0, msgs.length - FAC_TURNS);
+  let html = (hide ? `<button class="btn fac-older" onclick="_fac.allTurns['${escJs(f.id)}']=1;_facLiveStart('${escJs(f.id)}')">Show ${hide} earlier</button>` : '')
+    + msgs.slice(hide).map(m => _facTurnHtml(f, m)).join('') || (f.about ? `<div class="fac-msg fac-it"><p>${esc(f.about)}</p><p class="ui-help">Ask it anything, or open its app.</p></div>` : '<p class="fac-sys">Setting up…</p>');
   if (!(f.inputs || []).length && tpl && !st.busy) html += `<div class="fac-step"><b>Give it something to read</b><p>It needs ${esc(tpl.needs || tpl.sources.toLowerCase())}.</p>
     <div class="fac-btns"><button class="btn primary" onclick="document.getElementById('fac-add-input').click()">Add my files</button><button class="btn" onclick="_facSamples('${escJs(f.id)}', this)">Try it with sample files</button></div></div>`;
   else if (f.asks.length && !st.busy) html += f.asks.slice(0, 3).map(i => `<div class="fac-step"><b>${esc(i.ask_question || i.title)}</b>${i.ask_unblocks ? `<p>${esc(i.ask_unblocks)}</p>` : ''}
@@ -94748,7 +94799,7 @@ async function _facSchedRemove(id, schedId) {
 }
 async function _facSaveMeta(f) {
   const meta = Object.assign({}, f);
-  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks; delete meta.runs;
+  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks; delete meta.runs; delete meta.allTurns;
   await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: f.dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
 }
 async function _facAsk(id) {
@@ -94769,7 +94820,7 @@ async function _facSet(id, key, value) {
   const f = _fac.list.find(x => x.id === id);
   if (!f) return;
   const meta = Object.assign({}, f);
-  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks; delete meta.runs;
+  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks; delete meta.runs; delete meta.allTurns;
   meta[key] = value;
   try {
     if (key === 'rhythm') {

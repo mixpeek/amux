@@ -92,6 +92,19 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     await page.unroute('**/api/fs/list**');
     await page.locator('#factories-view').getByRole('button', { name: 'Try again' }).click();
     await expect(page.locator('.fac-out[data-factory="units"]')).toBeVisible();
+    // A task opens on its question and where it comes from; the rest is one click away.
+    const card = await request.post('/api/board', { headers: auth, data: { title: 'Move 4B to Notice', session: w, status: 'needsyou', ask_actor: 'APM', ask_type: 'decision', ask_question: '4B gave notice. Move to Notice?', ask_unblocks: 'The turn starts.' } });
+    const cid = (await card.json()).id;
+    await page.evaluate(i => (window as any).openBoardDetail(i), cid);
+    await expect(page.locator('#board-detail-overlay')).toHaveClass(/bd-simple/);
+    await expect(page.locator('#bd-context')).toContainText('From Unit turnover');
+    await expect(page.locator('#bd-answer-to')).toHaveText('Your answer goes to Unit turnover.');
+    await expect(page.locator('#board-detail-overlay .board-detail-tabs')).toBeHidden();
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: info.outputPath('task-simple.png') });
+    await page.locator('#bd-context').getByRole('button', { name: 'Show every detail' }).click();
+    await expect(page.locator('#board-detail-overlay .board-detail-tabs')).toBeVisible();
+    await page.evaluate(() => (window as any).closeBoardDetail());
     // An app with its own link opens there, not the Apps list.
     expect(await page.evaluate(() => {
       const w = window as any, f = w.eval('_fac'), was = f.links, open = window.open; let got = '';

@@ -282,6 +282,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bdSimple": {
+      "kind": "command._bdSimple",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bdSkip": {
       "kind": "command._bdSkip",
       "feedback_required": true,
