@@ -105,8 +105,8 @@ pub(crate) struct FactorySpec {
 /// The three layers (owner, 2026-12-16): someone who wants outcomes, someone who tweaks the parts,
 /// and whoever runs the whole thing. (level, home, tabs); no tabs is every tab.
 const LEVELS: &[(&str, &str, &[&str])] = &[
-    ("results", "factories", &["factories"]),
-    ("builder", "factories", &["factories", "pages", "files", "board", "scheduler", "sessions", "messages"]),
+    ("results", "sessions", &["sessions", "board", "files"]),
+    ("builder", "sessions", &["sessions", "board", "pages", "files", "scheduler", "messages"]),
     ("everything", "", &[]),
 ];
 
@@ -527,7 +527,7 @@ pub(crate) fn export(state: &AppState, home: &Path) -> Value {
     if let Some(h) = p.get("view_home") { view.insert("home".into(), json!(h)); }
     view.insert("tabs".into(), match p.get("home").map(String::as_str) {
         Some("fleet") => json!("all"),
-        _ => p.get("tabs_shown").and_then(|t| serde_json::from_str(t).ok()).unwrap_or_else(|| json!(["factories"])),
+        _ => p.get("tabs_shown").and_then(|t| serde_json::from_str(t).ok()).unwrap_or_else(|| json!(["sessions"])),
     });
     for (pref, key) in [("ui_theme", "theme"), ("brand_name", "name"), ("brand_tagline", "tagline"), ("brand_color", "color")] {
         if let Some(v) = p.get(pref).filter(|v| !v.is_empty()) { view.insert(key.into(), json!(v)); }
@@ -632,8 +632,8 @@ mod tests {
     #[test]
     fn a_level_is_a_home_and_tabs_and_either_can_be_said_instead() {
         let g = |y: &str, k: &str| view_prefs(&view(y)).unwrap().into_iter().find(|p| p.0 == k).map(|p| p.1);
-        assert_eq!(g("level: results", "tabs_shown").as_deref(), Some(r#"["factories"]"#));
-        assert_eq!(g("level: Builder", "view_home").as_deref(), Some("factories"));
+        assert_eq!(g("level: results", "tabs_shown").as_deref(), Some(r#"["sessions","board","files"]"#));
+        assert_eq!(g("level: Builder", "view_home").as_deref(), Some("sessions"));
         assert_eq!(g("level: everything", "home").as_deref(), Some("fleet"));
         assert_eq!(g("level: results\ntabs: [factories, files]", "tabs_shown").as_deref(), Some(r#"["factories","files"]"#));
         assert!(view_prefs(&view("level: boss")).is_err());

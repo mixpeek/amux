@@ -12,15 +12,16 @@ async function visibleTabs(page: Page) {
   return page.locator('.tab-bar > button').evaluateAll((bs) => bs.filter((b) => (b as HTMLElement).offsetParent !== null).map((b) => b.id.slice(4)));
 }
 
-test('a new person meets Chat and More, and adds tabs one at a time', async ({ page }, info) => {
+test('a new person meets Workers and More, and adds tabs one at a time', async ({ page }, info) => {
   test.setTimeout(120_000);
   const kept = await ownView(page, { home: 'intent', tabs_shown: '[]' });
   await page.goto('/');
   // A first visit: nothing saved from an earlier one.
   await page.evaluate(() => { for (const k of ['amux_home_choice', 'amux_tabs_shown', 'amux_ui_view']) localStorage.removeItem(k); sessionStorage.clear(); localStorage.setItem('amux_walkthrough_done', '1'); });
-  const start = ['home', 'everything'];
+  // Workers first (owner, 2026-12-17): Intent and Factories are not in a new person's bar.
+  const start = ['sessions', 'everything'];
   await page.reload();
-  await expect(page.locator('#home-view')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#session-view')).toBeVisible({ timeout: 20_000 });
   await expect.poll(() => visibleTabs(page)).toEqual(start);
   await expect(page.locator('#tab-everything .tab-lbl')).toHaveText('More');
 
@@ -48,11 +49,11 @@ test('a new person meets Chat and More, and adds tabs one at a time', async ({ p
   await page.reload();
   await expect.poll(() => visibleTabs(page), { timeout: 20_000 }).toContain('files');
 
-  // A screen restored from last visit whose tab is not in the bar: Chat instead.
-  await page.evaluate(() => (window as any).switchView('home'));
+  // A screen restored from last visit whose tab is not in the bar: Workers instead.
+  await page.evaluate(() => (window as any).switchView('sessions'));
   await page.evaluate(() => { sessionStorage.setItem('amux_ui_view', JSON.stringify({ v: 'board', ts: Date.now() })); });
   await page.reload();
-  await expect(page.locator('#home-view')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#session-view')).toBeVisible({ timeout: 20_000 });
   expect(await visibleTabs(page), 'a restore adds nothing').not.toContain('board');
 
   // On a phone the bar is one row.
@@ -68,6 +69,8 @@ test('a new person meets Chat and More, and adds tabs one at a time', async ({ p
   await expect(page.locator('#tab-sessions')).toBeVisible();
   await expect(page.locator('#tab-board')).toBeVisible();
   await expect(page.locator('#tab-everything')).toBeHidden();
+  await expect(page.locator('#tab-home'), 'Intent stays out of every tab too').toBeHidden();
+  await expect(page.locator('#tab-factories'), 'and Factories').toBeHidden();
   await page.reload();
   await expect(page.locator('#tab-board')).toBeVisible({ timeout: 20_000 });
 
@@ -75,8 +78,8 @@ test('a new person meets Chat and More, and adds tabs one at a time', async ({ p
   await page.evaluate(() => (window as any)._viewOpen());
   await page.locator('.view-preset[data-preset="results"]').click();
   await page.locator('#more-dialog').getByRole('button', { name: 'Close' }).click();
-  await expect(page.locator('#factories-view')).toBeVisible();
-  await expect(page.locator('.tab-bar'), 'one view is the whole screen').toBeHidden();
+  await expect(page.locator('#session-view')).toBeVisible();
+  await expect.poll(() => visibleTabs(page)).toEqual(['sessions', 'board', 'files', 'everything']);
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#session-view')).toBeVisible({ timeout: 20_000 });
 });

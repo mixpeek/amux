@@ -74,9 +74,9 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     await page.addInitScript(r => localStorage.setItem('amux_factory_root', r), path.join(dir, 'fac'));
     await page.reload();
     await page.waitForFunction(() => (window as any)._homeChoiceSettled && !!(window as any)._AMUX_AUTH_TOKEN);
-    await page.evaluate(() => (window as any)._viewOpen());
-    await page.locator('.view-preset[data-preset="results"]').click();
-    await page.getByRole('button', { name: 'Close' }).click();
+    // Factories is out of the presets (owner, 2026-12-17: workers first), and still a view anyone can choose.
+    await page.evaluate(() => (window as any)._viewSave({ home: 'factories', tabs: ['factories'] }));
+    await page.evaluate(() => (window as any).switchView('factories'));
     await expect(page.locator('.tab-bar')).toBeHidden();
     // Home shows the outcome as a line a person can follow: five steps, each opening the real part.
     const out = page.locator('.fac-out[data-factory="units"]');

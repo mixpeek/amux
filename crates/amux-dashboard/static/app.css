@@ -12218,7 +12218,7 @@ html.boot-peek-pending #session-view, html.boot-peek-pending .tab-bar-outer, htm
    its conversation instead (_homeHeldDraftHtml). */
 body.intent-simple .header-row, body.intent-simple #no-apikey-banner, body.intent-simple #chrome-tabs-bar,
 body.intent-simple #email-approvals-banner { display: none !important; }
-body.intent-simple .tab-bar > button:not(#tab-home):not(#tab-everything):not(.tab-shown):not(.active) { display: none !important; }
+body.intent-simple .tab-bar > button:not(#tab-sessions):not(#tab-everything):not(.tab-shown):not(.active) { display: none !important; }
 body:not(.intent-simple) #tab-everything { display: none; }
 body.intent-simple .tab-customize-wrap { display: none !important; }
 body.intent-simple .tab-bar-outer { padding-top: env(safe-area-inset-top); }

@@ -12244,7 +12244,8 @@ let hiddenTabs = (function() {
   // (The owner 2026-09-14: "logs are still off in the screen"). Main tab visibility
   // falls back to this set when localStorage is empty and server-side prefs
   // haven't loaded yet, so anything here is invisible until the user opts in.
-  return new Set(['metrics','torrents','terminal']);
+  // Intent and Factories too (owner, 2026-12-17): workers come first. A saved layout keeps its own.
+  return new Set(['metrics','torrents','terminal','home','factories']);
 })();
 
 let tabOrder = (function() {
@@ -12331,7 +12332,8 @@ function _applyTabVisibility() {
   // Apply visibility
   ALL_TABS.forEach(t => {
     const el = document.getElementById('tab-' + t.id);
-    if (el) el.style.display = hiddenTabs.has(t.id) && !t.required ? 'none' : '';
+    // The hidden list is for every-tab mode; the short bar has its own list (_tabsShown).
+    if (el) el.style.display = hiddenTabs.has(t.id) && !t.required && !document.body.classList.contains('intent-simple') ? 'none' : '';
   });
 }
 
@@ -14804,7 +14806,11 @@ function _homeFit() {
 window.addEventListener('resize', () => { if (activeView === 'home') _homeFit(); });
 // Simple mode (a new person): only Chat in the tab bar.
 // "Everything else" shows every tab for this visit.
-function _homeSimple(on) { document.body.classList.toggle('intent-simple', !!on); }
+function _homeSimple(on) {
+  const was = document.body.classList.contains('intent-simple');
+  document.body.classList.toggle('intent-simple', !!on);
+  if (was !== !!on && typeof _applyTabVisibility === 'function') _applyTabVisibility();
+}
 // PROGRESSIVE TABS (owner, 2026-12-15: "progressive disclosure so don't show
 // all tabs at once, make it so it's not overwhelming"). A new person starts
 // with Chat alone. A tab joins the bar when it is used (opened from More, a
@@ -14812,11 +14818,11 @@ function _homeSimple(on) { document.body.classList.toggle('intent-simple', !!on)
 // their own), and stays. More opens "Your view" (_viewOpen), which adds and
 // takes away tabs, or shows every one (pref home=fleet), and works from there
 // too. Kept on the server (pref tabs_shown), so it follows the person.
-// A brand-new person (nothing saved here or on the server) starts with
-// Factories beside Chat: it is the front door for someone who wants a job done
-// on a rhythm (docs/design/knowledge-factory-ux.md; the 2026-12-16 walkthrough
-// found a new person could not find it). A saved list is never changed.
-let _tabsShown = new Set((() => { try { const v = localStorage.getItem('amux_tabs_shown'); return v === null ? ['factories'] : JSON.parse(v || '[]'); } catch (e) { return []; } })());
+// A brand-new person (nothing saved here or on the server) starts with Workers
+// (owner, 2026-12-17: "create a worker for each employee you have and prompt
+// that worker to do everything"); Intent and Factories join only when added.
+// A saved list is never changed.
+let _tabsShown = new Set((() => { try { const v = localStorage.getItem('amux_tabs_shown'); return v === null ? ['sessions'] : JSON.parse(v || '[]'); } catch (e) { return []; } })());
 function _tabsShownApply() {
   document.querySelectorAll('.tab-bar > button[id^="tab-"]').forEach(b => b.classList.toggle('tab-shown', _tabsShown.has(b.id.slice(4))));
 }
@@ -14845,9 +14851,12 @@ function _tabsShowAdd(id) {
   _tabsShownSave();
   try { amuxTrack('tab_revealed', { tab: id, n: _tabsShown.size }); } catch (e) { console.warn('[tabs] beacon not sent', e); }
 }
+// WORKERS FIRST (owner, 2026-12-17: "the move is to just teach: create a worker for each employee you
+// have and prompt that worker to do everything. lets keep factory and intent hidden in tab view").
+// The short bar always has Workers; Intent and Factories show only when someone adds them.
 function _tabVisible(id) {
   if (!document.body.classList.contains('intent-simple')) return true;
-  return (id === 'home' && !document.body.classList.contains('view-nohome')) || _tabsShown.has(id);
+  return id === 'sessions' || _tabsShown.has(id);
 }
 // YOUR VIEW: one dialog for what the bar shows, the look, and the same settings as YAML (owner,
 // 2026-12-16: "More popup is too crowded, make it easier to configure", "improve the add to your
@@ -14858,11 +14867,11 @@ function _tabVisible(id) {
 // whoever runs the whole thing. Each person signed in keeps their own (api/prefs.rs PERSONAL);
 // the same names are `view: level:` in the YAML (api/env_view.rs LEVELS).
 const VIEW_PRESETS = {
-  results: { label: 'Results', about: 'What gets done, and what needs you', home: 'factories', tabs: ['factories'] },
-  builder: { label: 'Builder', about: 'Open and change the parts behind each result', home: 'factories', tabs: ['factories', 'pages', 'files', 'board', 'scheduler', 'sessions', 'messages'] },
+  results: { label: 'Results', about: 'Your workers, what they made, and what needs you', home: 'sessions', tabs: ['sessions', 'board', 'files'] },
+  builder: { label: 'Builder', about: 'Also the apps, schedules and messages behind the work', home: 'sessions', tabs: ['sessions', 'board', 'pages', 'files', 'scheduler', 'messages'] },
   everything: { label: 'Everything', about: 'Every tab, for running amux itself', home: '', tabs: 'all' },
 };
-const VIEW_TABS = ['factories', 'home', 'pages', 'files', 'messages', 'calendar', 'board', 'sessions', 'scheduler', 'email', 'crm', 'connectors', 'record', 'craft', 'photos', 'usage'];
+const VIEW_TABS = ['sessions', 'board', 'pages', 'files', 'messages', 'calendar', 'scheduler', 'email', 'crm', 'connectors', 'record', 'craft', 'photos', 'usage', 'home', 'factories'];
 let _view = { home: '', darkMode: true, loaded: false, picked: null };
 function _viewFromPrefs(p) {
   _view.home = p.view_home || '';
@@ -15717,7 +15726,7 @@ async function _homeBootChoice() {
     if (typeof activeView !== 'undefined' && !_tabVisible(activeView) && !peekSession) {
       // A link they followed names what they asked for: its tab joins the bar.
       if (window._amuxBootDeeplink) _tabsShowAdd(activeView);
-      else { try { if (!(await _viewLand())) switchView('home'); } catch (e) { console.warn('[home] could not open Home', e); } }
+      else { try { if (!(await _viewLand())) switchView('sessions'); } catch (e) { console.warn('[home] could not open Workers', e); } }
     }
   } else if (pv.ok) _viewFromPrefs(pv.v);
   document.documentElement.classList.remove('boot-home-pending');
@@ -63111,10 +63120,10 @@ async function openBoardDetail(id) {
 }
 
 // PROGRESSIVE DISCLOSURE (owner, 2026-12-17: "the task details view needs to be more progressive disclosure
-// with context"). On the Results and Builder views a task opens on what it asks and where it comes from: the
+// with context"). With a short tab bar a task opens on what it asks and where it comes from: the
 // outcome it belongs to and its app. Status, owner, tabs and the record are one click away, and the
 // Everything view keeps the full task as it was.
-function _bdSimpleWanted() { return ['results', 'builder'].includes(_viewPresetOf(_viewNow())); }
+function _bdSimpleWanted() { return _viewNow() !== 'all'; }   // any short bar; Everything keeps the full task
 async function _bdSimple(item) {
   const ov = document.getElementById('board-detail-overlay'), id = item.id;
   let box = document.getElementById('bd-context');
@@ -71391,11 +71400,11 @@ function _restoreScreen(bootHash) {
         document.documentElement.classList.remove('boot-home-pending');
         window._homeChoiceSettled = true;
       } else {
-        // Nothing saved: the home pref (or, for someone new, the intent
-        // Home) picks the first screen. Hidden until it answers, so a new
+        // Nothing saved: the home pref picks the first screen. Someone new
+        // stays on Workers; Intent opens first only for someone who added it. Hidden until it answers, so a new
         // person never sees the fleet flash first.
         _homeChoiceAsked = true;
-        _homeBootChoice().then(async c => { if (activeView === 'sessions' && !peekSession) { try { if (!(await _viewLand()) && c === 'intent') switchView('home'); } catch(e) { console.warn('[home] could not open Home', e); } } });
+        _homeBootChoice().then(async c => { if (activeView === 'sessions' && !peekSession) { try { if (!(await _viewLand()) && c === 'intent' && _tabVisible('home')) switchView('home'); } catch(e) { console.warn('[home] could not open Home', e); } } });
       }
     } catch(e) {}
   }

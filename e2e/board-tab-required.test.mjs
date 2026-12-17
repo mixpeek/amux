@@ -8,7 +8,7 @@ const html=fs.readFileSync('crates/amux-dashboard/static/index.html','utf8');
 test('the global Board tab exists and the Workers tab cannot be hidden by a saved tab layout',()=>{
  assert.match(html,/id="tab-board"/);
  assert.match(app,/const REQUIRED = new Set\(\['sessions'\]\);/);
- assert.match(app,/hiddenTabs\.has\(t\.id\) && !t\.required \? 'none' : ''/);
+ assert.match(app,/hiddenTabs\.has\(t\.id\) && !t\.required(?: && [^?]+)? \? 'none' : ''/);   // the short bar keeps its own list
 });
 // 2026-11-26 (owner): "The only tab that should not be able to be hidden is
 // terminal", so the worker-details Board tab is hideable by an explicit uncheck.

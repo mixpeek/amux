@@ -389,6 +389,21 @@ Still open:
 - [Linear's personalized sidebar](https://linear.app/changelog/2024-12-18-personalized-sidebar) and [Slack's sidebar preferences](https://slack.com/help/articles/212596808-Adjust-your-sidebar-preferences)
 - [Progressive disclosure in AI interfaces (Uxcel)](https://app.uxcel.com/courses/ai-fundamentals-for-ux/human-centered-ai-principles-052/progressive-disclosure-in-ai-interfaces-2103) and [AI agent platforms for non-technical users (MindStudio)](https://mindstudio.ai/blog/best-ai-agent-platforms-non-technical)
 
+## Workers first (owner, 2026-12-17)
+
+"I don't like the factory view, I feel like the move is to just teach: create a
+worker for each employee you have and prompt that worker to do everything. Let's
+keep factory and intent hidden in tab view."
+
+- A new person's bar is Workers and More. Intent and Factories join only when
+  someone adds them; a layout someone saved is never changed.
+- With every tab shown, Intent and Factories start hidden for someone with no
+  saved layout.
+- The Results and Builder views center on Workers: Results is Workers, Board and
+  Files; Builder adds Apps, Scheduler and Messages. The YAML `level:` names match.
+- A task opens in its simple form on any short bar.
+- Factories and Intent still work for anyone who adds them.
+
 ## A factory is not a group (owner, 2026-12-17)
 
 "You made a group for every worker." A factory used to tag its lead worker with a

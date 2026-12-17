@@ -187,7 +187,7 @@ test('a new person finds Factories, gives one a file from its page, and moves a 
     await page.goto('/');
     await page.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN && typeof (window as any)._facEnter === 'function' && (window as any)._homeChoiceSettled, null, { timeout: 30_000 });
     auth = { Authorization: 'Bearer ' + await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string) };
-    expect(await page.evaluate(() => (window as any).eval('[..._tabsShown]')), 'a new person starts with Factories').toContain('factories');
+    expect(await page.evaluate(() => (window as any).eval('[..._tabsShown]')), 'a new person starts with Workers, not Factories').toEqual(['sessions']);
     const mk = await request.post('/api/sessions', { headers: auth, data: { name: helper, dir: root } });
     expect(mk.ok(), await mk.text()).toBeTruthy();
     leads.push(helper);
