@@ -4214,6 +4214,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/telegram/send-file",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/pull",
         methods: &["GET", "POST"],
     },

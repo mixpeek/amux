@@ -142,23 +142,10 @@ async fn send(
     // (api/outbound.rs, channel telegram, to <chat_id>). A message to the
     // chat linked to its own session (the owner linked it, private only) is
     // its relay to the owner and goes as before.
-    let mut approval: Option<String> = None;
-    let own_chat = |worker: &str| {
-        state.store.read().ok().and_then(|c| tg_db::by_chat(&c, chat_id).ok().flatten()).is_some_and(|m| m.session == worker)
+    let approval = match outbound_approval(&state, &headers, chat_id, body.chat_id.is_some()) {
+        Ok(a) => a,
+        Err(refusal) => return *refusal,
     };
-    if let (Some(worker), Some(_)) = (headers.get("X-Amux-Session").and_then(|v| v.to_str().ok()).filter(|w| !own_chat(w)), body.chat_id) {
-        let host = super::outbound::recipient_key("telegram", &chat_id.to_string());
-        approval = state.store.read().ok().and_then(|c| super::outbound::window_in(&c, worker, &host, crate::config::now_f64() as i64));
-        if approval.is_none() {
-            tracing::warn!(worker, chat_id, measured = true, n_considered = 1, verdict = "telegram_send_needs_approval",
-                "telegram: a worker's message to a chat by id has no approved outbound request; refused");
-            return err(StatusCode::FORBIDDEN, json!({
-                "code": "outbound_needs_approval",
-                "error": "a message to a Telegram chat by id needs the owner's approval of that exact message first",
-                "next": format!("POST $AMUX_URL/api/outbound {{\"channel\":\"telegram\",\"action\":\"message\",\"to\":\"{chat_id}\",\"text\":...,\"reason\":...}}; send it here once approved"),
-            }));
-        }
-    }
     let Some(token) = telegram_poll::bot_token() else {
         return err(
             StatusCode::PRECONDITION_FAILED,
@@ -194,6 +181,33 @@ async fn send(
             }
         }
     }
+}
+
+/// A worker's message or file to a chat it names by id may reach someone
+/// outside, so it needs an approved outbound request for that chat
+/// (api/outbound.rs, channel telegram, to <chat_id>). The chat linked to its
+/// own session (the owner linked it, private only) is its relay to the owner
+/// and goes as before, as does any send without a worker. One rule for /send
+/// and /send-file: the file route first shipped without it.
+fn outbound_approval(state: &AppState, headers: &HeaderMap, chat_id: i64, by_id: bool) -> Result<Option<String>, Box<Response>> {
+    let own_chat = |worker: &str| {
+        state.store.read().ok().and_then(|c| tg_db::by_chat(&c, chat_id).ok().flatten()).is_some_and(|m| m.session == worker)
+    };
+    if let (Some(worker), true) = (headers.get("X-Amux-Session").and_then(|v| v.to_str().ok()).filter(|w| !own_chat(w)), by_id) {
+        let host = super::outbound::recipient_key("telegram", &chat_id.to_string());
+        let approval = state.store.read().ok().and_then(|c| super::outbound::window_in(&c, worker, &host, crate::config::now_f64() as i64));
+        if approval.is_none() {
+            tracing::warn!(worker, chat_id, measured = true, n_considered = 1, verdict = "telegram_send_needs_approval",
+                "telegram: a worker's message to a chat by id has no approved outbound request; refused");
+            return Err(Box::new(err(StatusCode::FORBIDDEN, json!({
+                "code": "outbound_needs_approval",
+                "error": "a message to a Telegram chat by id needs the owner's approval of that exact message first",
+                "next": format!("POST $AMUX_URL/api/outbound {{\"channel\":\"telegram\",\"action\":\"message\",\"to\":\"{chat_id}\",\"text\":...,\"reason\":...}}; send it here once approved"),
+            }))));
+        }
+        return Ok(approval);
+    }
+    Ok(None)
 }
 
 /// True when `send_message_with` failed because Telegram answered with a 4xx
@@ -298,6 +312,10 @@ async fn send_file(
             )
         }
     };
+    let approval = match outbound_approval(&state, &headers, chat_id, body.chat_id.is_some()) {
+        Ok(a) => a,
+        Err(refusal) => return *refusal,
+    };
     let canon = match std::fs::canonicalize(&body.path) {
         Ok(p) => p,
         Err(e) => {
@@ -350,10 +368,7 @@ async fn send_file(
         .as_photo
         .unwrap_or(matches!(ext.as_str(), "png" | "jpg" | "jpeg"));
     let caption = body.caption.as_deref().map(|c| c.chars().take(1024).collect::<String>());
-    let Some(token) = std::env::var("TELEGRAM_BOT_TOKEN")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-    else {
+    let Some(token) = telegram_poll::bot_token() else {
         return err(
             StatusCode::PRECONDITION_FAILED,
             json!({ "error": "TELEGRAM_BOT_TOKEN not set" }),
@@ -363,13 +378,16 @@ async fn send_file(
         .await
     {
         Ok(()) => {
+            if let (Some(id), Some(worker)) = (&approval, headers.get("X-Amux-Session").and_then(|v| v.to_str().ok())) {
+                super::outbound::mark_sent(&state, id, worker, &format!("sent a file to Telegram chat {chat_id}")).await;
+            }
             tracing::info!(
                 "telegram send-file ok chat={chat_id} file={name} bytes={} photo={as_photo}",
                 bytes.len()
             );
             (
                 StatusCode::OK,
-                Json(json!({ "sent": true, "chat_id": chat_id, "as_photo": as_photo, "bytes": bytes.len() })),
+                Json(json!({ "sent": true, "chat_id": chat_id, "as_photo": as_photo, "bytes": bytes.len(), "approval": approval })),
             )
                 .into_response()
         }
@@ -393,5 +411,52 @@ mod send_file_tests {
         for p in ["/home/u/qr/bill-1.png", "/tmp/invoice.pdf"] {
             assert!(!path_is_sensitive(Path::new(p)), "{p} must be allowed");
         }
+    }
+}
+
+#[cfg(test)]
+mod send_file_approval_tests {
+    use super::*;
+
+    fn state(home: &std::path::Path) -> AppState {
+        AppState {
+            store: std::sync::Arc::new(crate::db::Store::open(&home.join("t.db")).unwrap()),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: Some("tok".into()),
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        }
+    }
+
+    async fn call(st: &AppState, worker: Option<&str>, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+        let mut headers = HeaderMap::new();
+        if let Some(w) = worker {
+            headers.insert("X-Amux-Session", w.parse().unwrap());
+        }
+        let r = send_file(State(st.clone()), headers, Json(serde_json::from_value(body).unwrap())).await;
+        let status = r.status();
+        let bytes = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    /// A file to a chat a worker names by id needs the owner's approval, as a
+    /// message does. /send-file first shipped without the check, so a worker
+    /// could post any readable file to any chat the bot can reach.
+    #[tokio::test]
+    async fn a_worker_needs_approval_to_post_a_file_to_a_chat_by_id() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let st = state(home.path());
+        let file = home.path().join("bill.png");
+        std::fs::write(&file, b"png").unwrap();
+        let path = file.to_string_lossy().to_string();
+
+        let (status, body) = call(&st, Some("w1"), json!({"chat_id": 4242, "path": path})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["code"], "outbound_needs_approval", "{body}");
+
+        // The owner (no worker header) is not held: it goes on to the token.
+        let (status, body) = call(&st, None, json!({"chat_id": 4242, "path": path})).await;
+        assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{body}");
     }
 }
