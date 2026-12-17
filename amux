@@ -3807,7 +3807,7 @@ Ordinary choices should proceed. If no human act is required, work the blocker:
   amux board block $id --on \"<the peer card or lane it waits on>\"     waits on a peer: stays out of pickup
   amux board doing $id                                                work the blocker
 
-  amux board needsyou $id --actor the owner --ask decision --question \"...?\" --unblocks \"...\""
+  amux board needsyou $id --actor <their name> --ask decision --question \"...?\" --unblocks \"...\""
 }
 
 # A response can be unreadable AFTER a write landed. Stop before any dependent
@@ -4801,8 +4801,8 @@ sys.exit(1 if sys.argv[2]=="1" and not v["valid"] else 0)
       local ask="${ask_q:-$*}"
       _needsyou_types_or_die "$ask_type" "$id"
       case "$(printf '%s' "$ask_actor" | tr '[:upper:]' '[:lower:]')" in
-        ''|human|user|owner|someone|you|me) die "amux board needsyou: --actor must name the specific person or external actor who can answer.
-Generic placeholders are not routable. Example: --actor the owner or --actor vendor-support" ;;
+        ''|human|user|owner|the|'the owner'|someone|you|me) die "amux board needsyou: --actor must name the specific person or external actor who can answer.
+Generic placeholders are not routable. Use their name, or an outside party such as --actor vendor-support" ;;
       esac
       [[ -n "$ask" ]] || die "amux board needsyou: --question is required — one sentence, what you are asking.
   amux board needsyou $id --actor $ask_actor --ask $ask_type --question \"...?\" --unblocks \"...\""
@@ -5851,7 +5851,7 @@ never-due rather than failing loudly."
         # of spaces would otherwise file a plain todo with no ask.
         [[ -n "${a_actor// /}" && -n "${a_type// /}" && -n "${a_q//[[:space:]]/}" && -n "${a_unblocks//[[:space:]]/}" ]] \
           || die "amux board add: an owner ask needs all four of --actor, --ask, --question and --unblocks.
-  amux board add \"<title>\" --actor the owner --ask decision --question \"...?\" --unblocks \"...\""
+  amux board add \"<title>\" --actor <their name> --ask decision --question \"...?\" --unblocks \"...\""
         _needsyou_types_or_die "$a_type" "(new card)"
       fi
       local body result
