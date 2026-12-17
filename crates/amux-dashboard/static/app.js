@@ -93909,7 +93909,10 @@ async function _facLoad() {
   if (typeof fetchSessions === 'function') {
     Promise.resolve(fetchSessions()).then(() => {
       if (typeof activeView !== 'undefined' && activeView !== 'factories') return;
-      if (_fac.open) _facOpen(_fac.open); else if (_fac.list.length) _facRenderHome();
+      // Someone choosing a template keeps the gallery: this redraw used to
+      // put the list back over it, so Start vanished as they reached for it.
+      if (_fac.open) _facOpen(_fac.open);
+      else if (_fac.list.length && !document.querySelector('#factories-view .fac-template')) _facRenderHome();
     }).catch(e => console.warn('[factories] worker list not refreshed', e));
   }
   return out;

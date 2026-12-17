@@ -177,6 +177,15 @@ test('a new person finds Factories, gives one a file from its page, and moves a 
     leads.push(f.lead);
     await expect(page.locator('#toast')).toContainText('is set up');
 
+    // A background refresh while choosing a template leaves the gallery up.
+    await page.getByRole('button', { name: 'All factories' }).click();
+    await page.getByRole('button', { name: '+ New factory' }).click();
+    await page.evaluate(async () => { const w = window as any; await w._facLoad(); await w.fetchSessions(); await new Promise(r => setTimeout(r, 300)); });
+    await expect(page.locator('.fac-template')).toHaveCount(5);
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.locator('.fac-card[data-factory="' + f.id + '"]').click();
+    await expect(page.locator('.fac-page h1')).toHaveText('Leads ' + tag);
+
     // A file from the factory's own page lands in its sources and is listed.
     await page.locator('#fac-add-input').setInputFiles({ name: 'best-customers.csv', mimeType: 'text/csv', buffer: Buffer.from('company\nAcme\n') });
     await expect(page.locator('.fac-sec', { hasText: 'What it reads' })).toContainText('best-customers.csv', { timeout: 20_000 });
