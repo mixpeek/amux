@@ -3949,6 +3949,27 @@ mod private_server_git_tests {
     }
 }
 
+/// Can Claude resume this conversation when launched in `work_dir`?
+///
+/// Claude files a transcript under the directory it STARTED in and keeps it
+/// there; `--resume <id>` finds it from any directory (checked on 2.1.351,
+/// `-p` and interactive). Looking only under the new directory's project
+/// called it missing, so changing a worker's directory started it with an
+/// empty conversation (niche-channels, 2026-12-17).
+fn resumable_conversation(name: &str, projects: &Path, work_dir: &str, conv_id: &str) -> bool {
+    let file = format!("{conv_id}.jsonl");
+    if projects.join(project_name(work_dir)).join(&file).is_file() {
+        return true;
+    }
+    let Some(found) = find_conversation_jsonl(projects, conv_id) else {
+        return false;
+    };
+    tracing::info!(session = name, conv_id, transcript = %found.display(), work_dir, measured = true,
+        n_considered = 1, verdict = "conversation_resumed_across_directories",
+        "the worker's directory changed; its conversation is resumed from where Claude filed it");
+    true
+}
+
 /// Why a worker that has run before is about to start with no conversation to
 /// resume. `None` for a first start, or when it will resume.
 fn conversation_lost_reason(conv_id: &str, resumable: bool, start_count: i64) -> Option<&'static str> {
@@ -4005,11 +4026,21 @@ fn transcript_path_for(name: &str) -> Option<PathBuf> {
         return None;
     }
     let wd = work_dir_of(&parse_env(name));
-    let p = super::claude_config::for_session(name)
-        .join("projects")
-        .join(project_name(&wd))
-        .join(format!("{conv}.jsonl"));
-    p.exists().then_some(p)
+    let projects = super::claude_config::for_session(name).join("projects");
+    let p = projects.join(project_name(&wd)).join(format!("{conv}.jsonl"));
+    if p.exists() {
+        return Some(p);
+    }
+    // Under another project when the worker's directory changed since the
+    // conversation began. A miss is remembered: this runs on every list build.
+    if conversation_miss_is_cached(&conv) {
+        return None;
+    }
+    let found = find_conversation_jsonl(&projects, &conv);
+    if found.is_none() {
+        remember_conversation_miss(&conv);
+    }
+    found
 }
 
 /// How many times this lane's conversation has been compacted — the meter for
@@ -18096,13 +18127,8 @@ pub(crate) async fn start_session(
             // Under the folder the worker's Claude last ran in: a resume that
             // looked only in ~/.claude found no file for a worker on another
             // CLAUDE_CONFIG_DIR and started it fresh, dropping its conversation.
-            let conv_file = super::claude_config::for_session(name)
-                .join("projects")
-                .join(project_name(&work_dir))
-                .join(format!("{conv_id}.jsonl"));
-            if conv_file.exists() {
-                resumable = true;
-            }
+            resumable = resumable_conversation(
+                name, &super::claude_config::for_session(name).join("projects"), &work_dir, &conv_id);
         }
         session_flag = claude_session_flag(name, &conv_id, resumable);
         let lost = conversation_lost_reason(&conv_id, resumable, meta_i64(&meta, "start_count"));
@@ -39078,6 +39104,15 @@ async fn config_patch_with_liveness(
     if let Some(dv) = body.get("dir") {
         let new_dir = dv.as_str().unwrap_or("").trim().to_string();
         let old_dir = cfg.get_or("CC_DIR", "").to_string();
+        // Refused before anything is written or stopped: a mistyped path used
+        // to be saved, and the running worker was killed and could not start.
+        if new_dir != old_dir && !new_dir.is_empty() && !expanduser(&new_dir).is_dir() {
+            tracing::warn!(session = name, dir = %new_dir, measured = true, n_considered = 1,
+                verdict = "directory_change_refused",
+                "directory change refused: that folder does not exist; the worker was left as it was");
+            return jresp(StatusCode::BAD_REQUEST,
+                json!({"error": format!("no such folder: {new_dir}"), "dir": old_dir}));
+        }
         // Explicit owner directory change supersedes the previous runtime cwd.
         let mut meta = load_meta(name);
         meta.remove("cc_cwd");
@@ -51746,6 +51781,12 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         .await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(parse_env("probe").get("CC_TAGS"), Some("x, y"));
+        // A folder that does not exist is refused with nothing changed.
+        let before = parse_env("probe").get("CC_DIR").map(str::to_string);
+        let (st, v) = call(&app, "PATCH", "/api/sessions/probe/config", Some(json!({"dir": "/no/such/folder"}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("/no/such/folder"), "{v}");
+        assert_eq!(parse_env("probe").get("CC_DIR").map(str::to_string), before);
         let (st, _) = call(
             &app,
             "PATCH",
@@ -56911,6 +56952,24 @@ mod steer_freeze_tests {
             "a lane whose cc_cwd is a subdirectory still resolves to its own transcript");
         assert_eq!(find_conversation_jsonl(projects, "missing"), None);
         assert_eq!(find_conversation_jsonl(projects, "../x"), None);
+    }
+
+    /// niche-channels, 2026-12-17: the owner changed its directory and it
+    /// restarted on an empty conversation, because only the new directory's
+    /// project was looked in.
+    #[test]
+    fn a_worker_whose_directory_changed_still_resumes_its_conversation() {
+        let d = tempfile::tempdir().unwrap();
+        let (projects, old, new) = (d.path().join("projects"), d.path().join("social"), d.path().join("social/niche"));
+        std::fs::create_dir_all(&new).unwrap();
+        let (old, new) = (old.to_string_lossy().into_owned(), new.to_string_lossy().into_owned());
+        let id = "55d20d28-0c6d-4657-9e91-cf2f6d8d2bea";
+        assert!(!resumable_conversation("w", &projects, &new, id), "no transcript anywhere is a real loss");
+        let filed = projects.join(project_name(&old));
+        std::fs::create_dir_all(&filed).unwrap();
+        std::fs::write(filed.join(format!("{id}.jsonl")), "{}").unwrap();
+        assert!(resumable_conversation("w", &projects, &old, id));
+        assert!(resumable_conversation("w", &projects, &new, id), "found by id from the new directory");
     }
 
     /// RCA 20261031-164721: the walk ran again on every sessions-list build.
