@@ -95,6 +95,35 @@ enum KeyboardDictation {
         }
     }
 
+    // MARK: Takes that could not be sent
+    //
+    // A take whose upload failed used to be deleted, so the words were gone:
+    // not typed, and not in Dictation history either. Its audio now waits in a
+    // folder and goes out when amux next runs with a connection. The take's id
+    // is the clip id, so a take the server did store is answered, not stored
+    // twice. The text is not typed late; it is in Dictation history.
+
+    /// A waiting take's file: its id and length are in the name.
+    static func waitingName(take: String, ms: Int) -> String {
+        "\(take.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(64))_\(max(0, ms)).m4a"
+    }
+    static func parseWaiting(_ name: String) -> (take: String, ms: Int)? {
+        guard name.hasSuffix(".m4a") else { return nil }
+        let p = name.dropLast(4).split(separator: "_")
+        guard p.count == 2, !p[0].isEmpty, let ms = Int(p[1]) else { return nil }
+        return (String(p[0]), ms)
+    }
+    static func dictateURL(server: URL, take: String, ms: Int) -> URL {
+        var c = URLComponents(url: server.appendingPathComponent("api/dictate"), resolvingAgainstBaseURL: false)!
+        c.queryItems = [.init(name: "mime", value: "audio/mp4"), .init(name: "dur_ms", value: String(ms)),
+                        .init(name: "source", value: "ios_keyboard"),
+                        .init(name: "clip", value: String(take.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(64)))]
+        return c.url!
+    }
+    /// Whether sending the same audio again can help: not when the server read
+    /// it and refused it (422 audio_unreadable, 413 too large, 400).
+    static func worthKeeping(status: Int?) -> Bool { !([400, 413, 422] as [Int?]).contains(status) }
+
     // MARK: Darwin notifications
 
     static func post(_ s: Signal) {

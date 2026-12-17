@@ -41,4 +41,26 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertNil(KeyboardDictation.Result(["text": "no take"]))
         XCTAssertNil(KeyboardDictation.Result(nil))
     }
+
+    func testATakeNamesItselfAndWhereItCameFrom() {
+        let u = KeyboardDictation.dictateURL(server: URL(string: "https://box.example:8824/")!, take: "AB-12_x/..", ms: 1500).absoluteString
+        XCTAssertTrue(u.hasPrefix("https://box.example:8824/api/dictate?"), u)
+        for want in ["source=ios_keyboard", "clip=AB-12x", "dur_ms=1500", "mime=audio/mp4"] { XCTAssertTrue(u.contains(want), "\(want) in \(u)") }
+    }
+
+    func testAWaitingTakeKeepsItsIdAndLengthInItsName() {
+        let n = KeyboardDictation.waitingName(take: "6F9C-1", ms: 4200)
+        let back = KeyboardDictation.parseWaiting(n)
+        XCTAssertEqual(back?.take, "6F9C-1")
+        XCTAssertEqual(back?.ms, 4200)
+        XCTAssertNil(KeyboardDictation.parseWaiting(".DS_Store"))
+    }
+
+    func testOnlyATakeTheServerRefusedIsDropped() {
+        XCTAssertTrue(KeyboardDictation.worthKeeping(status: nil), "no connection")
+        XCTAssertTrue(KeyboardDictation.worthKeeping(status: 503))
+        XCTAssertTrue(KeyboardDictation.worthKeeping(status: 401), "signed out: it goes once you sign in")
+        XCTAssertFalse(KeyboardDictation.worthKeeping(status: 422), "the server read it and could not hear anything in it")
+        XCTAssertFalse(KeyboardDictation.worthKeeping(status: 413))
+    }
 }

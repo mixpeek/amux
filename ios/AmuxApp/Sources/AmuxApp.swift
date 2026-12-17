@@ -43,6 +43,8 @@ struct AmuxApp: App {
         .onChange(of: scenePhase) { phase in
             guard phase == .active else { return }
             Task { await ShareOutbox.drainShared() }
+            // Keyboard takes that could not reach the server.
+            Task { await KeyboardDictationHost.shared.sendWaiting() }
             // Screen recordings the broadcast extension could not upload.
             Task { await ScreenRecorderBridge.shared.drain() }
             // A server picked from the Home Screen icon before the app was running.

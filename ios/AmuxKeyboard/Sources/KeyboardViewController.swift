@@ -1,3 +1,4 @@
+import os
 import UIKit
 
 /// The amux keyboard: one mic button that dictates into whatever field has the
@@ -9,6 +10,9 @@ final class KeyboardViewController: UIInputViewController {
     private let status = UILabel()
     private var take = ""
     private var waiting = false
+    /// A message stays this long before the poll's own words replace it.
+    private var holdStatus = Date.distantPast
+    private let log = Logger(subsystem: "io.amux", category: "keyboard-dictation")
     private var poll: Timer?
 
     private var group: UserDefaults? { UserDefaults(suiteName: "group.com.EthanSteininger.nextup") }
@@ -22,6 +26,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        waiting = false
         refresh()
         // The heartbeat can lapse while the keyboard is up (the session idles
         // out); a light poll keeps the label honest without a Darwin event.
@@ -115,9 +120,17 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         mic.alpha = 1
-        switch phase() {
+        let now = phase()
+        // Why the last take failed stays readable; the app reports itself ready
+        // in the same breath, and that used to wipe the reason at once.
+        if Date() < holdStatus, now == .off || now == .ready {
+            if now == .ready { waiting = false }
+            setMic("mic.fill", recording: false)
+            return
+        }
+        switch now {
         case .off:
-            status.text = waiting ? "Waiting for amux…" : "Tap to start amux dictation"
+            status.text = waiting ? "Opening amux. Come back here, then tap the mic" : "Tap to start amux dictation"
             setMic("mic.fill", recording: false)
         case .ready:
             waiting = false
@@ -141,6 +154,7 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func micTapped() {
         guard hasFullAccess, let g = group else { refresh(); return }
+        holdStatus = .distantPast
         switch phase() {
         case .off:
             // No live session: open amux to start one. The person comes back
@@ -159,10 +173,15 @@ final class KeyboardViewController: UIInputViewController {
         refresh()
     }
 
+    private func say(_ text: String, seconds: Double = 8) {
+        status.text = text
+        holdStatus = Date().addingTimeInterval(seconds)
+    }
+
     private func takeResult() {
         refresh()
         guard let r = KeyboardDictation.Result(group?.object(forKey: KeyboardDictation.Key.result)), r.take == take else { return }
-        if !r.error.isEmpty { status.text = r.error; return }
+        if !r.error.isEmpty { take = ""; say(r.error); return }
         if let text = r.insertion(for: take, before: textDocumentProxy.documentContextBeforeInput) {
             textDocumentProxy.insertText(text)
         }
@@ -173,20 +192,36 @@ final class KeyboardViewController: UIInputViewController {
     /// (extensionContext.open) is refused for keyboards, so the URL goes up the
     /// responder chain to the application, the route dictation keyboards use.
     private func openAmux() {
-        var r: UIResponder? = self
+        // Only the application will do: a window scene earlier in the chain
+        // answers the same selector name but wants a different options object.
+        let app = NSClassFromString("UIApplication")
+        var r: UIResponder? = self, chain: [String] = []
         while let next = r {
+            chain.append(String(describing: type(of: next)))
             // UIApplication.open is marked unavailable to extensions at
             // compile time, so it is called through the runtime.
             let sel = NSSelectorFromString("openURL:options:completionHandler:")
-            if next.responds(to: sel), let imp = next.method(for: sel) {
-                typealias Open = @convention(c) (AnyObject, Selector, URL, [String: Any], ((Bool) -> Void)?) -> Void
-                unsafeBitCast(imp, to: Open.self)(next, sel, KeyboardDictation.openURL, [:], nil)
-                status.text = "Opening amux… then come back and tap again"
+            if let app, next.isKind(of: app), next.responds(to: sel), let imp = next.method(for: sel) {
+                typealias Done = @convention(block) (Bool) -> Void
+                typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Done?) -> Void
+                let done: Done = { [weak self] ok in
+                    DispatchQueue.main.async { self?.opened(ok) }
+                }
+                unsafeBitCast(imp, to: Open.self)(next, sel, KeyboardDictation.openURL as NSURL, NSDictionary(), done)
                 return
             }
             r = next.next
         }
-        status.text = "Open amux once to start dictation, then come back"
+        log.error("keyboard_dictation verdict=open_no_application chain=\(chain.joined(separator: ">"), privacy: .public)")
+        opened(false)
+    }
+
+    private func opened(_ ok: Bool) {
+        log.info("keyboard_dictation verdict=open_amux ok=\(ok)")
+        if !ok {
+            waiting = false
+            say("Open the amux app, then come back here and tap the mic")
+        }
     }
 
     @objc private func noop() {}

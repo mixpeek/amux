@@ -40,7 +40,15 @@ struct ConverseTurn: Equatable {
     /// The Realtime item a worker turn is built from (not stored).
     var key: String = ""
 
-    var json: [String: Any] { ["role": role, "text": text, "t_ms": tMs] }
+    /// Typed during the call rather than said; the server keeps typed lines
+    /// out of Dictation history.
+    var typed = false
+
+    var json: [String: Any] {
+        var d: [String: Any] = ["role": role, "text": text, "t_ms": tMs]
+        if typed { d["typed"] = true }
+        return d
+    }
 }
 
 final class ConverseCore {
@@ -120,7 +128,7 @@ final class ConverseCore {
         guard !s.isEmpty else { return [] }
         let t = tMs ?? elapsedMs
         touch(t)
-        turns.append(ConverseTurn(role: "user", text: s, tMs: t))
+        turns.append(ConverseTurn(role: "user", text: s, tMs: t, typed: true))
         return [
             .send([
                 "type": "conversation.item.create",

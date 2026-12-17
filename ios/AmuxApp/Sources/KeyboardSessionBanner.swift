@@ -13,7 +13,7 @@ struct KeyboardSessionBanner: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(host.phase == .recording ? "Listening for the amux keyboard" : "Keyboard dictation is on")
                         .font(.subheadline.weight(.semibold))
-                    Text("Go back to your app and tap the mic. It turns off after a few idle minutes.")
+                    Text("Tap ◀ at the top left to go back to your app, then tap the mic. It turns off after a few idle minutes.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
