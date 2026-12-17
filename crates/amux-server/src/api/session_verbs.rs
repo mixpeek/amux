@@ -19534,6 +19534,9 @@ pub(crate) async fn start_session(
     } else {
         tracing::info!(session = name, caller, measured = true, n_considered = 1,
             verdict = "session_started_by", "worker started");
+        // What a later stop reads: by then a provider change has already
+        // rewritten the config to the next provider.
+        update_meta(name, &[("launched_provider", json!(provider))]);
     }
     let generation = state.store.read().ok().and_then(|conn| {
         conn.query_row(
@@ -20526,10 +20529,10 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
     // Claude saves as it exits, so it gets the full 15 s. The others write their
     // conversation as they go and can sit on /exit for good: a busy Gemini made
     // every model or provider change wait out all of it (2026-12-17).
-    // The provider that is RUNNING: a provider change writes the new one to the
-    // config before it stops the old, so reading the config gave a Gemini worker
-    // Claude's 15 s (2026-12-17).
-    let running = meta_str(&load_meta(name), "active_model_provider");
+    // The provider that is RUNNING, recorded at its launch: a provider change
+    // writes the new one to the config before it stops the old, so reading the
+    // config gave a Gemini worker Claude's 15 s (2026-12-17).
+    let running = meta_str(&load_meta(name), "launched_provider");
     let running = if running.is_empty() { provider_of(&cfg) } else { running };
     let tries = if running == "claude" { 30 } else { 8 };
     for _ in 0..tries {
