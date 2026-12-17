@@ -62,9 +62,17 @@ CONFIG_ARGS=()
 # To upgrade: bump the version here, restart one instance, verify, then the rest.
 PLAYWRIGHT_MCP_VERSION="${AMUX_PLAYWRIGHT_MCP_VERSION:-0.0.68}"
 
+# A lane whose agent runs on another machine (the herdr guest) reaches this unit
+# by IP, and playwright-mcp answers 403 to a Host it was not told about. Set
+# AMUX_PLAYWRIGHT_ALLOWED_HOSTS (comma-separated host:port) in a per-instance
+# systemd drop-in; unset keeps the default (localhost only), unchanged.
+ALLOWED_ARGS=()
+[ -n "${AMUX_PLAYWRIGHT_ALLOWED_HOSTS:-}" ] && ALLOWED_ARGS=(--allowed-hosts "$AMUX_PLAYWRIGHT_ALLOWED_HOSTS")
+
 exec npx -y "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
   --port "$PORT" \
   --user-data-dir "$PROFILE" \
   --host 0.0.0.0 \
+  "${ALLOWED_ARGS[@]}" \
   "${EXEC_ARGS[@]}" \
   "${CONFIG_ARGS[@]}"
