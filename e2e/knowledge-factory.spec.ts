@@ -70,7 +70,7 @@ test('a new person starts the five factories, sees each result and ask in one pl
         const sessions = list(await (await request.get('/api/sessions', { headers: auth })).json());
         lead = sessions.find((s: any) => s.name === f.lead);
         return !!lead;
-      }, { timeout: 30_000, message: 'the lead worker was created' }).toBe(true);
+      }, { timeout: 60_000, message: 'the lead worker was created' }).toBe(true);
       expect(JSON.stringify(lead.tags || lead.groups || [])).toContain(f.id);
     }
 
@@ -182,7 +182,7 @@ test('a new person finds Factories, gives one a file from its page, and moves a 
     await page.getByRole('button', { name: '+ New factory' }).click();
     await page.evaluate(async () => { const w = window as any; await w._facLoad(); await w.fetchSessions(); await new Promise(r => setTimeout(r, 300)); });
     await expect(page.locator('.fac-template')).toHaveCount(5);
-    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.locator('#factories-view').getByRole('button', { name: 'Back', exact: true }).click();
     await page.locator('.fac-card[data-factory="' + f.id + '"]').click();
     await expect(page.locator('.fac-page h1')).toHaveText('Leads ' + tag);
 

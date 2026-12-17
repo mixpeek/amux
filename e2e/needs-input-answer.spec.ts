@@ -124,7 +124,10 @@ test('needs-input chip has its own row, is not clipped, and opens the card with 
   expect(String(sent[0].msg_id)).toMatch(/^triage-/);
   expect(patches.some(p => String(p.desc_append || '').includes('Owner reply by owner in the card: Go ahead tonight.'))).toBe(true);
   expect(patches.some(p => p.status === 'todo')).toBe(true);
-  await expect(page.locator('#bd-answer')).toBeHidden();
+  // This card is done being asked. Answering opens the next card waiting on the
+  // owner, so the box may show another spec's card from the shared board; it
+  // must not still show this one.
+  await expect(page.locator('#bd-answer:visible').filter({ hasText: 'shard move' })).toHaveCount(0);
 });
 
 test('group row: Reset is the first control when a group is active, absent otherwise', async ({ page }) => {
