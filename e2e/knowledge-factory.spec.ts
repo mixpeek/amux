@@ -4,7 +4,7 @@
 //
 // A new person with no factories: the gallery offers the five factories
 // drawn from the sandbox use cases; they start all five; each gets its folder,
-// a lead worker in its group and a schedule for its rhythm. With a result and
+// a lead worker and a schedule for its rhythm. With a result and
 // a question seeded for each, the criteria from the doc's eval are asserted on
 // the real dashboard:
 //
@@ -74,7 +74,7 @@ test('a new person starts the five factories, sees each result and ask in one pl
       expect(f, 'the factory is listed after it is made').toBeTruthy();
       made.push({ id: f.id, name, lead: f.lead, dir: f.dir });
       leads.push(f.lead);
-      // Its folder and record exist, its lead worker is in its group.
+      // Its folder and record exist, and its record names its lead. No group is made for it.
       expect(fs.existsSync(path.join(root, f.id, 'factory.json'))).toBe(true);
       expect(fs.existsSync(path.join(root, f.id, 'outputs'))).toBe(true);
       // The worker list can lag a worker made a moment ago on a busy server.
@@ -84,7 +84,8 @@ test('a new person starts the five factories, sees each result and ask in one pl
         lead = sessions.find((s: any) => s.name === f.lead);
         return !!lead;
       }, { timeout: 60_000, message: 'the lead worker was created' }).toBe(true);
-      expect(JSON.stringify(lead.tags || lead.groups || [])).toContain(f.id);
+      expect(JSON.parse(fs.readFileSync(path.join(root, f.id, 'factory.json'), 'utf8')).workers).toEqual([f.lead]);
+      expect(JSON.stringify(lead.tags || lead.groups || []), 'a factory makes no group of its own').not.toContain(f.id);
     }
 
     // Seed one result and one question per factory, as a run would leave them.
@@ -173,7 +174,7 @@ test('a new person starts the five factories, sees each result and ask in one pl
 // The 2026-12-16 walkthrough as a new person: Factories was not on the first
 // screen, giving it a file meant the developer file browser, and a factory
 // could not take a worker it did not create. Owner: the factory should
-// reorganize amux around itself (workers into its group, its schedules).
+// reorganize amux around itself (its workers, its schedules).
 test('a new person finds Factories, gives one a file from its page, and moves a worker into it', async ({ page, request }, info) => {
   test.setTimeout(180_000);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amux-factories-'));
@@ -213,7 +214,7 @@ test('a new person finds Factories, gives one a file from its page, and moves a 
     await expect(page.locator('#fac-reads')).toContainText('best-customers.csv', { timeout: 20_000 });
     expect(fs.existsSync(path.join(root, f.id, 'sources', 'best-customers.csv'))).toBe(true);
 
-    // Settings: its team is its group; a worker added joins the group, and leaves it.
+    // Settings: its team is the workers its record names; adding one writes the record, not a group.
     await details(page);
     await page.locator('.fac-settings summary').click();
     await expect(page.locator('#fac-team')).toContainText(f.lead, { timeout: 20_000 });
@@ -225,15 +226,16 @@ test('a new person finds Factories, gives one a file from its page, and moves a 
     await expect.poll(async () => {
       const s = (await (await request.get('/api/sessions', { headers: auth })).json());
       const L = Array.isArray(s) ? s : (s.sessions || []);
-      return (L.find((x: any) => x.name === helper) || {}).tags || [];
-    }, { timeout: 15_000 }).toContain(f.id);
+      return JSON.parse(fs.readFileSync(path.join(root, f.id, 'factory.json'), 'utf8')).workers;
+    }, { timeout: 15_000 }).toContain(helper);
+    expect(JSON.stringify(((d: any) => Array.isArray(d) ? d : (d.sessions || []))(await (await request.get('/api/sessions', { headers: auth })).json()).find((x: any) => x.name === helper)?.tags || []), 'joining gives no group').not.toContain(f.id);
     await expect(page.locator('#fac-team')).toContainText(helper, { timeout: 20_000 });
     await page.getByRole('button', { name: 'Take ' + helper + ' off this factory' }).click();
     await expect.poll(async () => {
       const s = (await (await request.get('/api/sessions', { headers: auth })).json());
       const L = Array.isArray(s) ? s : (s.sessions || []);
-      return (L.find((x: any) => x.name === helper) || {}).tags || [];
-    }, { timeout: 15_000 }).not.toContain(f.id);
+      return JSON.parse(fs.readFileSync(path.join(root, f.id, 'factory.json'), 'utf8')).workers;
+    }, { timeout: 15_000 }).not.toContain(helper);
     await expect(page.locator('#fac-scheds')).toContainText(/Leads|weekday/i);
     await page.screenshot({ path: info.outputPath('factory-settings.png') });
   } finally {

@@ -94353,14 +94353,16 @@ function _scMenu(e, id) {
 }
 
 // FACTORIES (docs/design/knowledge-factory-ux.md, owner 2026-12-16: amux as a
-// factory for knowledge workers, technical and not). A factory is a group of
+// factory for knowledge workers, technical and not). A factory is a set of
 // workers with a purpose, a folder and a rhythm, built only from primitives
 // amux already has:
 //
 //   ~/factories/<id>/factory.json   what it is (template, name, rhythm, ...)
 //   ~/factories/<id>/outputs/       what it produced (its face)
 //   ~/factories/<id>/sources/       what it reads (dropped files, notes)
-//   workers tagged <id>             its group (one lead worker to start)
+//   factory.json `workers`          who works on it (one lead worker to start). Not a group:
+//                                   a group per factory filled the Groups tab with one-worker
+//                                   groups (owner, 2026-12-17: "You made a group for every worker").
 //   a schedule on the lead          its rhythm
 //   needsyou cards of its workers   what needs the person
 //
@@ -94747,7 +94749,7 @@ async function _facMake(t, name) {
       workers: [lead], lead, schedule: null, created: new Date().toISOString() };
     if (!t.id) meta.request = t.brief.split('\n\nYou are the one worker')[0];
     await _facJson('/api/sessions', { method: 'POST', body: JSON.stringify({
-      name: lead, dir, tags: [id], desc: name + ': ' + t.pitch, creator: 'factory:' + id,
+      name: lead, dir, desc: name + ': ' + t.pitch, creator: 'factory:' + id,
       prompt: t.brief + ' Your folder is ' + dir + '.' + FACTORY_ASK + (t.id ? ' Start by reading sources/ and saying in one line what you need.' : '') }) });
     // Its asks live on its board (the factory page's Needs you), and a new
     // worker starts with the board off.
@@ -95043,9 +95045,8 @@ async function _facAddFiles(id, files) {
 // THE FACTORY OWNS ITS PART OF AMUX (owner, 2026-12-16: "gradually
 // reorganizing the amux environment around the usage of the factory ...
 // moving workers between groups, adding groups to workers, cleaning up
-// schedulers"). Its workers are the members of its group, so adding one is
-// giving that worker the factory's group, and its schedules are those of its
-// workers. Both read the same APIs the Workers, Groups and Scheduler tabs use.
+// schedulers"). Its workers are the ones its record names, so adding one writes the record and leaves
+// the worker's groups alone, and its schedules are those of its workers. Both read the same APIs the Workers, Groups and Scheduler tabs use.
 async function _facTeamRender(id, fresh) {
   const f = _fac.list.find(x => x.id === id);
   const team = document.getElementById('fac-team'), sc = document.getElementById('fac-scheds');
@@ -95055,11 +95056,11 @@ async function _facTeamRender(id, fresh) {
   // seconds to answer.
   if (!fresh) _facWorkers().then(w => _facTeamRender(id, w)).catch(e => console.warn('[factories] team not refreshed', e));
   const all = fresh || (typeof sessions !== 'undefined' ? sessions : []);
-  const inGroup = s => (s.tags || []).includes(f.id);
+  const inGroup = s => (f.workers || []).includes(s.name);
   // The factory's own record names its workers; the server's worker list can
   // lag one made a moment ago, so a recorded worker is shown either way.
   const members = all.filter(inGroup);
-  for (const w of (f.workers || [])) if (!members.some(m => m.name === w)) members.push({ name: w, tags: [f.id] });
+  for (const w of (f.workers || [])) if (!members.some(m => m.name === w)) members.push({ name: w });
   const others = all.filter(s => !inGroup(s) && s.name && !(f.workers || []).includes(s.name));
   team.innerHTML = (members.length ? members.map(s => `<span class="fac-chip">${esc(s.name)}${s.name === f.lead ? '' : ` <button class="fac-chip-x" aria-label="Take ${esc(s.name)} off this factory" onclick="_facMember('${escJs(id)}','${escJs(s.name)}',false)">×</button>`}</span>`).join('') : '<span class="ui-help">Nobody yet.</span>')
     + (others.length ? `<select class="input fac-add-worker" aria-label="Add a worker to this factory" onchange="if(this.value)_facMember('${escJs(id)}', this.value, true)"><option value="">Add a worker…</option>${others.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}</select>` : '');
@@ -95084,10 +95085,7 @@ async function _facMember(id, name, add) {
   const f = _fac.list.find(x => x.id === id);
   const s = (await _facWorkers()).find(x => x.name === name);
   if (!f || !s) return;
-  const tags = new Set(s.tags || []);
-  add ? tags.add(f.id) : tags.delete(f.id);
   try {
-    await _facJson('/api/sessions/' + encodeURIComponent(name) + '/config', { method: 'PATCH', body: JSON.stringify({ tags: [...tags] }) });
     if (add) { await _facJson('/api/sessions/' + encodeURIComponent(name) + '/config', { method: 'PATCH',
       body: JSON.stringify({ board_enabled: true, reason: 'joined factory ' + id + ': its asks show on the factory page' }) }).catch(() => {}); }
     const workers = new Set(f.workers || []); add ? workers.add(name) : workers.delete(name);

@@ -389,6 +389,14 @@ Still open:
 - [Linear's personalized sidebar](https://linear.app/changelog/2024-12-18-personalized-sidebar) and [Slack's sidebar preferences](https://slack.com/help/articles/212596808-Adjust-your-sidebar-preferences)
 - [Progressive disclosure in AI interfaces (Uxcel)](https://app.uxcel.com/courses/ai-fundamentals-for-ux/human-centered-ai-principles-052/progressive-disclosure-in-ai-interfaces-2103) and [AI agent platforms for non-technical users (MindStudio)](https://mindstudio.ai/blog/best-ai-agent-platforms-non-technical)
 
+## A factory is not a group (owner, 2026-12-17)
+
+"You made a group for every worker." A factory used to tag its lead worker with a
+group of its own, so every factory added a one-worker group to the Groups tab. Its
+workers are now the ones its record names (`factory.json` `workers`); making a
+factory or adding a worker to one leaves groups alone. Groups stay what a person
+makes them.
+
 ## The line: what makes it a factory (owner, 2026-12-17)
 
 "Factory needs to fully showcase the goal that we have factory for knowledge

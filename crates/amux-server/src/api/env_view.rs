@@ -501,7 +501,7 @@ async fn build_factory(home: &Path, ident: &[(String, String)], f: &FactorySpec,
     let never = f.approvals.as_deref() == Some("never");
     let prompt = format!("{brief} Your folder is {shown}.{} Start by reading sources/ and saying in one line what you need.",
         if never { " Send no message to anyone outside the company, not even a draft." } else { "" });
-    call("POST", "/api/sessions".into(), json!({"name": lead, "dir": dir, "tags": [id], "desc": format!("{name}: {pitch}"), "creator": format!("factory:{id}"), "model": model, "prompt": prompt})).await?;
+    call("POST", "/api/sessions".into(), json!({"name": lead, "dir": dir, "desc": format!("{name}: {pitch}"), "creator": format!("factory:{id}"), "model": model, "prompt": prompt})).await?;
     made.lead = Some(lead.clone());
     call("PATCH", format!("/api/sessions/{lead}/config"), json!({"board_enabled": true, "reason": format!("factory {id}: its Needs you lives on this board")})).await?;
     let mut schedule = Value::Null;
