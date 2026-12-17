@@ -2583,6 +2583,7 @@ async function _initIdentity() {
     _localMemberEmail = d.is_local_member ? (d.email || '') : '';
     _localMemberScope = d.is_local_member ? (d.access_scope || {level:'global', name:''}) : null;
     _localMemberTeam = d.is_local_member ? (d.team || null) : null;
+    _hdrSave({}, []);   // what this person cleared
     // has_any_model: any provider (Anthropic, OpenAI/Codex, Gemini key or sign-in). An
     // OpenAI-only server was told "No Anthropic API key" (amux Cloud e2e, 2026-10-18).
     if (!(d.has_any_model ?? d.has_api_key)) {
@@ -7171,7 +7172,10 @@ function _notifUpdateBadge() {
   // The bell also carries what is waiting on you, since Needs You now lives
   // inside its panel. The try covers the call before _needsYouData exists.
   let needsYou = 0;
-  try { needsYou = (_needsYouData && _needsYouData.n_considered) || 0; } catch (e) {}
+  try {
+    needsYou = !_needsYouData ? 0 : !_needsYouData.asks ? _needsYouData.n_considered || 0
+      : _hdrShown(_hdrAskItems()).length;
+  } catch (e) {}
   const total = _notifUnread + needsYou;
   badge.textContent = total > 99 ? '99+' : String(total);
   badge.style.display = total > 0 ? 'flex' : 'none';
@@ -7611,6 +7615,7 @@ function toggleNotifPanel() {
     panel.scrollTop = 0;
     _positionNotifPanel();
     _notifRenderPanel();
+    _hdrRenderPanel();
     _needsYouFetch(true);
     _notifUpdateNativeBtn();
     _notifUpdateBannerBtn();
@@ -7665,11 +7670,151 @@ function _notifTimeAgo(ts) {
   return Math.floor(s / 86400) + 'd';
 }
 
-function _notifClearAll() {
-  _notifItems = [];
-  _notifSave();
+// One press for the whole header: every alert and this feed.
+function _notifClearAll() { _hdrClear(['limit', 'need', 'status', 'host', 'asks', 'feed']); }
+
+// ── Clearing the header (owner, MSG-155286: "I need to be able to clean up the
+// header ... so it's not always there. It gives users anxiety") ──
+// ONE mechanism for the alert pills, the bell and the app icon's badge. An
+// alert is a list of items ({id, since}); clearing one remembers the items it
+// was about, and it stays hidden until an item that is not among them arrives,
+// or one of them happens again (`since` later than the clear). A count change,
+// a redraw or a reload is neither. Nothing is answered, approved or dismissed:
+// the items stay in their own views, and the bell's panel still lists them.
+//
+// Kept on the server per person (prefs `header_cleared`), so a phone and a
+// desktop agree; this device's copy only covers the moment before it loads.
+const _HDR_PREF = 'header_cleared';
+const _HDR_FORGET_MS = 10 * 60000;
+const _HDR_KEEP_MS = 60 * 86400000;
+// Alerts whose source gives no start time. "Again" for these is gone for
+// _HDR_FORGET_MS and back, so a host hovering at the line stays cleared.
+const _HDR_NO_START = ['host', 'status'];
+let _hdrCleared = {};       // item id -> epoch ms cleared through
+try { _hdrCleared = JSON.parse(localStorage.getItem('amux_' + _HDR_PREF) || '{}') || {}; } catch (e) { _hdrCleared = {}; }
+let _hdrUnsaved = { add: {}, drop: [] };
+let _hdrSaving = null;
+const _hdrItems = {};       // alert kind -> its current items, cleared or not
+const _hdrGoneAt = {}, _hdrSeenAt = {};
+const _hdrMs = t => { t = Number(t) || 0; return t > 1e11 ? t : t * 1000; };
+function _hdrKey() { const who = _localMemberEmail || _cloudEmail; return _HDR_PREF + (who ? ':' + who : ''); }
+function _hdrShown(items) { return items.filter(i => !(i.id in _hdrCleared) || _hdrMs(i.since) > _hdrCleared[i.id]); }
+function _hdrAskItems() { return ((_needsYouData && _needsYouData.asks) || []).map(a => ({ id: 'need:card:' + a[0], since: a[1] })); }
+
+// Every alert pill goes through here: shows or hides it and its clear control,
+// and returns the items it should count.
+function _hdrAlert(kind, pillId, items) {
+  _hdrItems[kind] = items;
+  if (_HDR_NO_START.includes(kind)) _hdrForget(kind, items);
+  const shown = _hdrShown(items);
+  _hdrPillShow(pillId, shown.length > 0);
+  if (_notifPanelOpen) _hdrRenderPanel();
+  return shown;
+}
+function _hdrPillShow(pillId, on) {
+  const pill = document.getElementById(pillId), bar = document.getElementById('header-alerts');
+  pill.classList.toggle('show', on);
+  pill.parentElement.hidden = !on;
+  bar.hidden = !bar.querySelector('.hdr-alert:not([hidden])');
+}
+function _hdrForget(kind, items) {
+  const now = Date.now(), live = new Set(items.map(i => i.id));
+  // A page that was asleep has not been watching it stay gone.
+  const watched = !document.hidden && now - (_hdrSeenAt[kind] || 0) < 180000;
+  _hdrSeenAt[kind] = now;
+  const drop = [];
+  for (const id of Object.keys(_hdrCleared)) {
+    if (!id.startsWith(kind + ':')) continue;
+    if (live.has(id)) delete _hdrGoneAt[id];
+    else if (!watched || !_hdrGoneAt[id]) _hdrGoneAt[id] = now;
+    else if (now - _hdrGoneAt[id] >= _HDR_FORGET_MS) { drop.push(id); delete _hdrGoneAt[id]; }
+  }
+  if (drop.length) { drop.forEach(id => { delete _hdrCleared[id]; }); _hdrSave({}, drop); }
+}
+function _hdrClear(kinds) {
+  const now = Date.now(), add = {};
+  for (const kind of kinds) {
+    if (kind === 'feed') { add.feed = now; continue; }
+    for (const i of kind === 'asks' ? _hdrAskItems() : _hdrItems[kind] || []) {
+      // A limit's `since` is its reset, still to come: clear through that reset
+      // (which a re-read can move by minutes), so the next limit is new.
+      const t = _hdrMs(i.since);
+      add[i.id] = Math.max(add[i.id] || 0, t > now ? t + 600000 : now);
+    }
+  }
+  const hadFocus = document.activeElement?.closest?.('.hdr-alert');
+  Object.assign(_hdrCleared, add);
+  _hdrApply();
+  if (hadFocus) document.getElementById('notif-btn')?.focus({ preventScroll: true });
+  amuxTrack('header_cleared', { kinds: kinds.join(','), items: Object.keys(add).length, measured: true, n_considered: Object.keys(add).length });
+  return _hdrSave(add, []);
+}
+// Redraw everything the cleared set decides.
+function _hdrApply() {
+  try { localStorage.setItem('amux_' + _HDR_PREF, JSON.stringify(_hdrCleared)); } catch (e) { console.warn('[header] this device keeps no copy of what was cleared', e); }
+  if (_hdrCleared.feed && _notifItems.some(n => n.ts <= _hdrCleared.feed)) {
+    _notifItems = _notifItems.filter(n => n.ts > _hdrCleared.feed);
+    _notifSave();
+  }
+  updateRateLimitPill(); updateNeedsInputPill(); updateTelemetryPill(); _hostPressurePill();
   _notifUpdateBadge();
-  _notifRenderPanel();
+  if (_notifPanelOpen) { _notifRenderPanel(); _hdrRenderPanel(); }
+}
+// Merged into what the server holds, one write at a time, so a clear made on
+// another device is not lost. Refused or offline: kept here, sent with the next.
+function _hdrSave(add, drop) {
+  Object.assign(_hdrUnsaved.add, add);
+  _hdrUnsaved.drop.push(...drop);
+  return (_hdrSaving = (_hdrSaving || Promise.resolve()).then(_hdrLoad));
+}
+async function _hdrLoad() {
+  const key = _hdrKey(), mine = _hdrUnsaved;
+  _hdrUnsaved = { add: {}, drop: [] };
+  try {
+    const raw = await _prefGet(key);
+    if (key !== _hdrKey()) {   // who is signed in became known meanwhile
+      _hdrUnsaved = { add: Object.assign(mine.add, _hdrUnsaved.add), drop: mine.drop.concat(_hdrUnsaved.drop) };
+      return _hdrLoad();
+    }
+    let next = {};
+    try { next = JSON.parse(raw || '{}') || {}; } catch (e) { console.warn('[header] the saved cleared list was not JSON; starting a new one', e); }
+    const write = mine.drop.length || Object.keys(mine.add).length;
+    mine.drop.forEach(id => { delete next[id]; });
+    for (const [id, at] of Object.entries(mine.add)) next[id] = Math.max(next[id] || 0, at);
+    const old = Date.now() - _HDR_KEEP_MS;
+    for (const id of Object.keys(next)) if (next[id] < old) delete next[id];
+    if (write) {
+      const r = await fetch(API + '/api/prefs', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ key, value: JSON.stringify(next) }), _skipOutbox: true });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+    }
+    _hdrCleared = Object.assign(next, _hdrUnsaved.add);
+    _hdrApply();
+  } catch (e) {
+    _hdrUnsaved = { add: Object.assign(mine.add, _hdrUnsaved.add), drop: mine.drop.concat(_hdrUnsaved.drop) };
+    console.warn('[header] what was cleared is not saved on the server yet', e);
+    fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true, _skipOutbox: true,
+      body: JSON.stringify({ kind: 'header-cleared', verdict: 'header_cleared_unsaved', error: String(e && e.message || e),
+        measured: true, n_considered: Object.keys(_hdrUnsaved.add).length, ver: APP_VER }) }).catch(() => {});
+  }
+}
+setTimeout(() => { if (!window._peekEmbed) _hdrSave({}, []); }, 0);
+// The alerts' subjects in the bell's panel, each opening its own view.
+function _hdrRenderPanel() {
+  const el = document.getElementById('header-alert-list');
+  if (!el) return;
+  const rows = [
+    ['need', 'hand', n => n + (n === 1 ? ' item needs' : ' items need') + ' your input', 'openNeedsInput()'],
+    ['limit', 'alarm-clock', n => n + (n === 1 ? ' worker' : ' workers') + ' limited', 'openBulkActions()'],
+    ['status', 'circle-alert', n => n + (n === 1 ? ' worker' : ' workers') + ' without a status report', 'showTelemetryDetail()'],
+    ['host', 'triangle-alert', () => 'This machine is ' + (_hostPressure?.level || 'under pressure'), 'showHostPressure()'],
+  ].filter(([k]) => (_hdrItems[k] || []).length);
+  el.innerHTML = rows.map(([k, icon, title, open]) => {
+    const all = _hdrItems[k], shown = _hdrShown(all).length;
+    return '<button type="button" class="notif-panel-item" data-alert-row="' + k + '" onclick="toggleNotifPanel();' + open + '"><span class="npi-icon">' + _icon(icon) + '</span>'
+      + '<span class="npi-body"><span class="npi-title">' + esc(title(all.length)) + '</span>'
+      + (shown ? '' : '<span class="npi-text"> &middot; cleared from the header</span>') + '</span></button>';
+  }).join('');
 }
 
 document.addEventListener('click', (e) => {
@@ -8220,17 +8365,16 @@ function updateNeedsInputPill() {
   const pill = document.getElementById('needs-input-pill');
   const txt = document.getElementById('needs-input-pill-text');
   if (!pill || !txt) return;
-  const list = _niItems(false);
+  const list = _hdrAlert('need', 'needs-input-pill', _niItems(false).map(i => ({ id: 'need:' + i.key, since: i.since, item: i }))).map(x => x.item);
   const n = list.length;
   try { if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch (_) {}
   if (_niOpen) _niRenderCounter();
-  if (!n) { pill.classList.remove('show'); return; }
+  if (!n) return;
   txt.textContent = n + (n === 1 ? ' needs input' : ' need input');
   document.getElementById('needs-input-pill-count').textContent = n;
   pill.setAttribute('aria-label', n + (n === 1 ? ' item needs' : ' items need') + ' your input. Open the triage queue');
   pill.title = list.slice(0, 8).map(i => (i.worker || 'owner') + (i.card ? ' (' + i.card + ')' : i.kind === 'email' ? ' (email)' : '')).join(', ')
     + (n > 8 ? ', +' + (n - 8) + ' more' : '') + ' (tap to triage)';
-  pill.classList.add('show');
 }
 function openFirstNeedsInput() { openNeedsInput(); }
 
@@ -13434,13 +13578,13 @@ function updateRateLimitPill() {
   // after that reset, over a modal that said "No limited workers" (2026-10-01:
   // amux-cloud and gtm-ticker, stopped, kept the past reset in meta).
   const now = Date.now() / 1000;
-  const blocked = sessions.filter(s => s.rate_limited_until && _isLimitedNow(s, now));
-  const credit = sessions.filter(s => s.credit_limited);
-  const n = blocked.length + credit.length;
-  if (!n) {
-    pill.classList.remove('show');
-    return;
-  }
+  const shown = _hdrAlert('limit', 'rate-limit-pill',
+    sessions.filter(s => s.rate_limited_until && _isLimitedNow(s, now)).map(s => ({ id: 'limit:' + s.name, since: s.rate_limited_until, s }))
+      .concat(sessions.filter(s => s.credit_limited).map(s => ({ id: 'credit:' + s.name, since: s.credit_limited_since, s }))));
+  const blocked = shown.filter(x => x.id.startsWith('limit:')).map(x => x.s);
+  const credit = shown.filter(x => x.id.startsWith('credit:')).map(x => x.s);
+  const n = shown.length;
+  if (!n) return;
   // COMPACT CHIP (owner, 2026-08-16). The old verbose "N workers hit a model
   // limit, switch model" text stretched this chip into a fleet-wide red
   // banner. Now it is just a count: "N limited" (plus the shared reset time when
@@ -13454,7 +13598,6 @@ function updateRateLimitPill() {
   document.getElementById('rate-limit-pill-count').textContent = n;
   pill.setAttribute('aria-label', n + ' workers limited — open bulk actions');
   pill.title = blocked.concat(credit).map(s => s.name).join(', ') + ' (tap to jump)';
-  pill.classList.add('show');
 }
 // HOST PRESSURE CHIP. Reads the host guard's level (GET
 // /api/metrics/host/pressure) once a minute and on resume. Hidden while the
@@ -13467,18 +13610,22 @@ async function refreshHostPressure() {
     if (!r.ok) return;
     _hostPressure = await r.json();
   } catch (e) { return; }
+  _hostPressurePill();
+}
+function _hostPressurePill() {
   const pill = document.getElementById('host-pressure-pill');
   const txt = document.getElementById('host-pressure-pill-text');
   if (!pill || !txt) return;
   const p = _hostPressure || {};
-  const level = p.measured ? p.level : null;
-  if (!level || level === 'ok') { pill.classList.remove('show', 'strained'); return; }
+  if (!p.measured) { _hdrPillShow('host-pressure-pill', false); return; }   // not read: says nothing about what was cleared
+  const level = p.level;
+  const on = level && level !== 'ok';
+  if (!_hdrAlert('host', 'host-pressure-pill', on ? [{ id: 'host:' + level }] : []).length) return;
   const reniced = (p.runaways || []).filter(x => x.action === 'reniced' || x.action === 'already_low').length;
   txt.textContent = 'Host ' + level + (reniced ? ' · ' + reniced + ' slowed' : '');
-  pill.classList.toggle('strained', level === 'strained');
+  pill.parentElement.querySelectorAll('.btn-host-pressure').forEach(b => b.classList.toggle('strained', level === 'strained'));
   pill.title = (p.reasons || []).join('\n') + (level === 'critical' ? '\nAutomated dispatch and schedules are paused until it eases.' : '');
   pill.setAttribute('aria-label', 'Host ' + level + ': ' + (p.reasons || []).join(', '));
-  pill.classList.add('show');
 }
 // What to do about it (owner, 2026-10-17, MSG-90406: "this should give me a
 // suggested action to run to fix it"). Built from the same sample the dialog
@@ -13585,13 +13732,13 @@ function updateTelemetryPill() {
   if (!pill || !txt) return;
   const live = sessions.filter(s => s.running && !s.archived && s.telemetry && s.telemetry.health && s.telemetry.health !== 'unsupported');
   const bad = live.filter(s => s.telemetry.health === 'degraded' || s.telemetry.health === 'missing');
-  if (!bad.length) { pill.classList.remove('show'); return; }
+  const shown = _hdrAlert('status', 'telemetry-pill', bad.map(s => ({ id: 'status:' + s.name, s }))).map(x => x.s);
+  if (!shown.length) return;
   txt.textContent = 'Status ' + (live.length - bad.length) + '/' + live.length;
   const cnt = document.getElementById('telemetry-pill-count');
-  if (cnt) cnt.textContent = String(bad.length);
-  pill.title = bad.map(s => s.name + ': ' + s.telemetry.health).join('\n') + '\n(status for these is a screen guess; tap for detail)';
-  pill.setAttribute('aria-label', bad.length + ' workers without a healthy status channel');
-  pill.classList.add('show');
+  if (cnt) cnt.textContent = String(shown.length);
+  pill.title = shown.map(s => s.name + ': ' + s.telemetry.health).join('\n') + '\n(status for these is a screen guess; tap for detail)';
+  pill.setAttribute('aria-label', shown.length + ' workers without a healthy status channel');
 }
 // A header chip's detail, as the standard dialog (docs/ui-style-guide.md:
 // .modal-overlay > .modal > header / body / footer). A toast was the wrong
@@ -13660,11 +13807,12 @@ function _headerLayoutCheck() {
   const clipped = _headerControlIds.filter(id => {
     const el = id==='interaction-feedback' ? document.querySelector('#interaction-feedback > summary') : document.getElementById(id);
     if (!el || !el.getClientRects().length) return false;
-    const r = el.getBoundingClientRect();
+    // The alerts scroll sideways in their own strip: the strip must fit.
+    const r = (el.closest('#header-alerts') || el).getBoundingClientRect();
     if (r.left < -1 || r.right > innerWidth + 1) return true;
     if (id === 'rate-limit-pill') {
-      const label = document.getElementById('rate-limit-pill-count')?.getBoundingClientRect();
-      if (label?.width && (label.left < r.left - 1 || label.right > r.right + 1)) return true;
+      const label = document.getElementById('rate-limit-pill-count')?.getBoundingClientRect(), own = el.getBoundingClientRect();
+      if (label?.width && (label.left < own.left - 1 || label.right > own.right + 1)) return true;
     }
     for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
       if (!['hidden','clip','auto','scroll'].includes(getComputedStyle(p).overflowX)) continue;
@@ -66493,6 +66641,8 @@ function _liveViewKeepScroll(ids, fn) {
   const at = ids.map(id => { const e = document.getElementById(id); return e ? e.scrollTop : 0; });
   return Promise.resolve(fn()).finally(() => ids.forEach((id, i) => { const e = document.getElementById(id); if (e && at[i]) e.scrollTop = at[i]; }));
 }
+// What another device cleared: the prefs row changed.
+_liveView('header-cleared', { entities: [/^pref$/], root: '', active: () => !window._peekEmbed, load: () => _hdrSave({}, []) });
 _liveView('outbound', { keys: ['outbound'], load: () => _liveViewKeepScroll(['ob-list', 'ob-detail'], () => _obLoad(true)) });
 // A worker's own Outbound tab: the same key, only while it is the open peek tab.
 _liveView('peek-outbound', { keys: ['outbound'], root: 'obp-view', active: () => _obShown('peek'),

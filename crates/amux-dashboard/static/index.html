@@ -259,11 +259,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <span>Notifications</span>
           <div style="display:flex;gap:var(--space-2);align-items:center;">
             <button onclick="_notifSendTest()" style="background:none;border:1px solid var(--border);color:var(--accent);cursor:pointer;font-size:var(--fs-2xs);border-radius:var(--radius-md);padding:var(--space-0-5) var(--space-2);" title="Send a test notification to check native/iOS notifications">Test</button>
-            <button onclick="_notifClearAll()" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:var(--fs-xs);">Clear</button>
+            <button class="notif-clear-all" onclick="_notifClearAll()" title="Clear every alert in the header and these notifications. Nothing is answered.">Clear all</button>
             <button onclick="_notifToggleBanners()" id="notif-banner-btn" style="background:none;border:none;cursor:pointer;font-size:var(--fs-sm);" title="Toggle in-app banner pop-ups">&#x1F4AC;</button>
             <button onclick="_notifToggleNative()" id="notif-native-btn" style="background:none;border:none;cursor:pointer;font-size:var(--fs-sm);" title="Toggle native (background/lock-screen) notifications">&#x1F50A;</button>
           </div>
         </div>
+        <!-- What the header alerts are about, cleared or not, so a cleared one is still one tap away. -->
+        <div id="header-alert-list"></div>
         <!-- Needs You lives inside the alert panel (owner, 2026-09-24): the
              blocking asks sit above the notification feed, and their count is
              folded into the bell badge. -->
@@ -279,22 +281,37 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
   <div class="header-actions" style="display:flex;gap:var(--space-2);align-items:center;">
     <div id="org-switcher-wrap" style="display:none;"></div>
-    <button class="btn-rate-limit btn-telemetry" id="telemetry-pill" title="Status coverage" onclick="event.stopPropagation();showTelemetryDetail()">
-      <span id="telemetry-pill-text">Status</span>
-      <span id="telemetry-pill-count" aria-hidden="true">?</span>
-    </button>
-    <button class="btn-rate-limit" id="rate-limit-pill" title="Continue all limited workers" onclick="event.stopPropagation();openBulkActions()">
-      <span id="rate-limit-pill-text">0 limited</span>
-      <span id="rate-limit-pill-count" aria-hidden="true">0</span>
-    </button>
-    <button class="btn-rate-limit btn-needs-input" id="needs-input-pill" title="Needs your input: tap to triage" onclick="event.stopPropagation();openNeedsInput()">
-      <span id="needs-input-pill-text">0 need input</span>
-      <span id="needs-input-pill-count" aria-hidden="true">0</span>
-    </button>
-    <button class="btn-rate-limit btn-host-pressure" id="host-pressure-pill" title="Host pressure" onclick="event.stopPropagation();showHostPressure()">
-      <span id="host-pressure-pill-text">Host</span>
-      <span id="host-pressure-pill-count" aria-hidden="true">!</span>
-    </button>
+    <!-- Alerts. Each has a clear control: cleared means hidden until something new arrives (app.js _hdrClear). -->
+    <div id="header-alerts" class="header-alerts" hidden>
+      <span class="hdr-alert" data-alert="need" hidden>
+        <button class="btn-rate-limit btn-needs-input" id="needs-input-pill" title="Needs your input: tap to triage" onclick="event.stopPropagation();openNeedsInput()">
+          <span id="needs-input-pill-text">0 need input</span>
+          <span id="needs-input-pill-count" aria-hidden="true">0</span>
+        </button>
+        <button type="button" class="btn-rate-limit btn-needs-input hdr-clear" aria-label="Clear the needs input alert" title="Clear from the header until something new arrives. Nothing is answered." onclick="event.stopPropagation();_hdrClear(['need'])">&times;</button>
+      </span>
+      <span class="hdr-alert" data-alert="limit" hidden>
+        <button class="btn-rate-limit" id="rate-limit-pill" title="Continue all limited workers" onclick="event.stopPropagation();openBulkActions()">
+          <span id="rate-limit-pill-text">0 limited</span>
+          <span id="rate-limit-pill-count" aria-hidden="true">0</span>
+        </button>
+        <button type="button" class="btn-rate-limit hdr-clear" aria-label="Clear the limited workers alert" title="Clear from the header until something new arrives. Nothing is answered." onclick="event.stopPropagation();_hdrClear(['limit'])">&times;</button>
+      </span>
+      <span class="hdr-alert" data-alert="host" hidden>
+        <button class="btn-rate-limit btn-host-pressure" id="host-pressure-pill" title="Host pressure" onclick="event.stopPropagation();showHostPressure()">
+          <span id="host-pressure-pill-text">Host</span>
+          <span id="host-pressure-pill-count" aria-hidden="true">!</span>
+        </button>
+        <button type="button" class="btn-rate-limit btn-host-pressure hdr-clear" aria-label="Clear the host pressure alert" title="Clear from the header until something new arrives. Nothing is answered." onclick="event.stopPropagation();_hdrClear(['host'])">&times;</button>
+      </span>
+      <span class="hdr-alert" data-alert="status" hidden>
+        <button class="btn-rate-limit btn-telemetry" id="telemetry-pill" title="Status coverage" onclick="event.stopPropagation();showTelemetryDetail()">
+          <span id="telemetry-pill-text">Status</span>
+          <span id="telemetry-pill-count" aria-hidden="true">?</span>
+        </button>
+        <button type="button" class="btn-rate-limit btn-telemetry hdr-clear" aria-label="Clear the status coverage alert" title="Clear from the header until something new arrives. Nothing is answered." onclick="event.stopPropagation();_hdrClear(['status'])">&times;</button>
+      </span>
+    </div>
     <div class="active-wrap" style="display:none;">
       <button class="btn-active" id="active-btn" onclick="event.stopPropagation();toggleActiveDropdown()">
         <span class="active-dot"></span>

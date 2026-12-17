@@ -1354,6 +1354,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Options | `toggleMenu` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | ${esc(_mLabel(m))} | `toggleModelFilter` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | ${esc(_mLabel(m))} | `toggleModelFilter` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | button | `toggleNotifPanel` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | index.html | Notifications | `toggleNotifPanel` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | index.html | Find in terminal | `togglePeekFind` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | This worker | `togglePeekIssuesAll` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1649,6 +1650,10 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Show sidebar | `_graphToggleSidebar` | onclick |
 | index.html | + | `_graphZoom` | onclick |
 | index.html | Zoom out | `_graphZoom` | onclick |
+| index.html | Clear the host pressure alert | `_hdrClear` | onclick |
+| index.html | Clear the limited workers alert | `_hdrClear` | onclick |
+| index.html | Clear the needs input alert | `_hdrClear` | onclick |
+| index.html | Clear the status coverage alert | `_hdrClear` | onclick |
 | app.js | Cancel | `_hkCloseDialog` | onclick |
 | app.js | Close | `_hkCloseDialog` | onclick |
 | app.js | Edit  | `_hkOpenDialog` | onclick |
@@ -1781,7 +1786,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Previous | `_niStep` | onclick |
 | app.js | Show … more (decisions workers can make, stale,  | `_niToggleOlder` | onclick |
 | app.js | ni-older-toggle | `_niToggleOlder` | onclick |
-| index.html | Clear | `_notifClearAll` | onclick |
+| index.html | Clear all | `_notifClearAll` | onclick |
 | index.html | Toggle in-app banner pop-ups | `_notifToggleBanners` | onclick |
 | app.js | Back to the list | `_obBack` | onclick |
 | app.js | Back to the list | `_obBack` | onclick |

@@ -3444,6 +3444,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_hdrLoad": {
+      "kind": "command._hdrLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_hkBeacon": {
       "kind": "command._hkBeacon",
       "feedback_required": true,

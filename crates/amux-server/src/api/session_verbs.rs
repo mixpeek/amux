@@ -28801,8 +28801,14 @@ async fn debug_needsyou_digest(State(state): State<AppState>, RawQuery(q): RawQu
         }
     };
     let now = crate::config::now_f64();
-    let (rows, total) = match crate::db::board_store::needsyou_digest(&conn, now, cap) {
-        Ok(v) => v,
+    let (rows, total, asks) = match crate::db::board_store::needsyou_digest(&conn, now, usize::MAX) {
+        Ok((mut v, total)) => {
+            // Every ask as [card, asked_at], uncapped: the bell counts the ones
+            // its owner has not cleared, which a capped list cannot say.
+            let asks: Vec<Value> = v.iter().map(|r| json!([r.id, r.asked_at])).collect();
+            v.truncate(cap);
+            (v, total, asks)
+        }
         Err(e) => {
             return jresp(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -28836,6 +28842,7 @@ async fn debug_needsyou_digest(State(state): State<AppState>, RawQuery(q): RawQu
             "cap": cap,
             "truncated": total > rows.len(),
             "shown": rows.len(),
+            "asks": asks,
             "by_lane": by_lane.into_iter().map(|(s, cards)| json!({"session": s, "cards": cards})).collect::<Vec<_>>(),
             "note": "oldest needs:you ask fleet-wide first, per lane below it. `shown` can be \
                      less than `n_considered` when `truncated` is true -- that is the cap \
