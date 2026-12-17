@@ -94107,7 +94107,7 @@ async function _facLoad() {
       if (!meta.name) return;
       const at = _facDirs({ dir: base, ...meta }), files = l => l.filter(e => !e.name.startsWith('.') && !e.dir);
       const [made, read] = await Promise.all([_facList(at.outputs), _facList(at.sources)]);
-      const outputs = files(made).sort((a, b) => (b.modified || 0) - (a.modified || 0)), inputs = files(read);
+      const outputs = _facMade(made), inputs = files(read);
       out.push(Object.assign({ id: d.name, dir: base, outputs, inputs }, meta));
     } catch (e) { console.warn('[factories] skipped ' + base + ': no readable factory.json', e); }
   }));
@@ -94166,7 +94166,7 @@ function _facSteps(f) {
     ['runs', 'Does the work', _facRunning(f) === 'Working' ? 'Working now' : _facWhen(f), (f.workers || []).length > 1 ? f.workers.length + ' workers' : '1 worker', `_facOpenInside('${id}')`],
     ['checks', 'Checks it', _facChecks(f), '', `_facOpenInside('${id}')`],
     ['asks', 'Asks you', asks.length ? (asks[0].ask_question || asks[0].title) : 'Nothing right now', asks.length > 1 ? 'and ' + (asks.length - 1) + ' more' : '', asks.length ? `_openIssue('${escJs(asks[0].id)}')` : `_facOpen('${id}')`],
-    ['makes', 'Delivers', last ? last.name : 'No results yet', last ? _facAgo(last.modified) : '', last ? `openFilePreview('${escJs(d.outputs + '/' + last.name)}')` : `openExplore('${escJs(d.outputs)}')`],
+    ['makes', 'Delivers', last ? last.name : 'No results yet', last ? _facAgo(last.modified) : '', last ? _facOpenJs(f, 'outputs', last) : `openExplore('${escJs(d.outputs)}')`],
   ];
 }
 // Steps are buttons on home. On the factory's own page they are text: the panel beside them opens every part.
@@ -94206,6 +94206,19 @@ function _facHomeTick() {
     _facHomeTick();
   }, 20000);
 }
+
+// What a factory made, newest first. A folder is a result too (a set of leads, one project): counting
+// files only, a run that filled folders read "No results yet". Of what one run wrote, the summary leads.
+// A worker's own working folder is not a result.
+function _facMade(entries) {
+  const made = (entries || []).filter(e => !e.name.startsWith('.') && !(e.dir && /^(state|needsyou|tmp)$/i.test(e.name)));
+  const newest = Math.max(0, ...made.map(e => e.modified || 0)), lead = e => newest - (e.modified || 0) < 900 && /summary|overview/i.test(e.name);
+  return made.sort((a, b) => (lead(b) - lead(a)) || (b.modified || 0) - (a.modified || 0));
+}
+function _facOpenJs(f, dir, o) { return `${o.dir ? 'openExplore' : 'openFilePreview'}('${escJs(_facDirs(f)[dir] + '/' + o.name)}')`; }
+// How a worker asks: as a task the page shows. Told only to "file a card", workers left their questions
+// in a file nobody was shown.
+const FACTORY_ASK = ' When only a person can answer something, ask it where they will see it, one command per question: amux board add "<short title>" --actor "Manager" --ask decision --question "<one plain question?>" --unblocks "<what happens once they answer>". Never leave a question only in a file or a message.';
 
 // Where a factory's files are: its own folders, or the existing ones its record names.
 function _facDirs(f) { return { outputs: f.results || f.dir + '/outputs', sources: f.reads || f.dir + '/sources' }; }
@@ -94361,7 +94374,7 @@ async function _facMake(t, name) {
     if (!t.id) meta.request = t.brief.split('\n\nYou are the one worker')[0];
     await _facJson('/api/sessions', { method: 'POST', body: JSON.stringify({
       name: lead, dir, tags: [id], desc: name + ': ' + t.pitch, creator: 'factory:' + id,
-      prompt: t.brief + ' Your folder is ' + dir + '.' + (t.id ? ' Start by reading sources/ and saying in one line what you need.' : '') }) });
+      prompt: t.brief + ' Your folder is ' + dir + '.' + FACTORY_ASK + (t.id ? ' Start by reading sources/ and saying in one line what you need.' : '') }) });
     // Its asks live on its board (the factory page's Needs you), and a new
     // worker starts with the board off.
     await _facJson('/api/sessions/' + encodeURIComponent(lead) + '/config', { method: 'PATCH',
@@ -94441,7 +94454,7 @@ async function _facOpen(id) {
   _facLiveStart(f.id);
 }
 function _facFileRows(f, dir, list) {
-  return '<ul class="fac-list">' + list.map(o => `<li><button class="fac-row" onclick="openFilePreview('${escJs(_facDirs(f)[dir] + '/' + o.name)}')">${esc(o.name)}<span class="ui-help"> · ${esc(_facAgo(o.modified))}</span></button></li>`).join('') + '</ul>';
+  return '<ul class="fac-list">' + list.map(o => `<li><button class="fac-row" onclick="${_facOpenJs(f, dir, o)}">${esc(o.name)}<span class="ui-help"> · ${esc(_facAgo(o.modified))}</span></button></li>`).join('') + '</ul>';
 }
 // Every part a factory is made of, each opening where that part is read and changed. Nothing here
 // is a copy: an app, a folder, a worker, a schedule and a task are the same ones their own tabs show.
@@ -94496,7 +94509,7 @@ async function _facLive(id, seq) {
       ...(f.workers || []).map(x => _facJson('/api/board?status=needsyou&session=' + encodeURIComponent(x)).catch(() => []))]);
     if (!here()) return;
     const shown = e => !e.name.startsWith('.');
-    f.outputs = outs.filter(e => shown(e) && !e.dir).sort((a, b) => (b.modified || 0) - (a.modified || 0));
+    f.outputs = _facMade(outs);
     f.inputs = ins.filter(e => shown(e) && !e.dir);
     f.asks = cards.flat().filter(i => i && i.status === 'needsyou' && !i.archived && !i.deleted);
     const msgs = (Array.isArray(rows) ? rows : rows.items || rows.history || []).filter(m => ['human', 'schedule'].includes(m.kind)).sort((a, b) => a.ts - b.ts).slice(-12);

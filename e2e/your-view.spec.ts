@@ -82,6 +82,8 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     const out = page.locator('.fac-out[data-factory="units"]');
     await expect(out.locator('.fac-st-h')).toHaveText(['Reads', 'Does the work', 'Checks it', 'Asks you', 'Delivers']);
     await expect(out.locator('.fac-st-checks')).toContainText('Every step has its evidence');
+    // A folder a run filled is a result, its summary leads, and a worker's scratch folder is not shown.
+    expect(await page.evaluate(() => (window as any)._facMade([{ name: 'leads', dir: true, modified: 1000 }, { name: 'table.csv', modified: 1010 }, { name: 'summary.md', modified: 990 }, { name: 'state', dir: true, modified: 1020 }, { name: '.run', modified: 1030 }]).map((e: any) => e.name))).toEqual(['summary.md', 'table.csv', 'leads']);
     // An app with its own link opens there, not the Apps list.
     expect(await page.evaluate(() => {
       const w = window as any, f = w.eval('_fac'), was = f.links, open = window.open; let got = '';
