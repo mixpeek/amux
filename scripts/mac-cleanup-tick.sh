@@ -3572,11 +3572,20 @@ reap_lane_tmp() { # <dry:0|1>
   # to apply to every step, so an entry begun near the end could take four or
   # five floors and two unbounded du's past the share (Mac self RCA
   # 20261130-140620: 51-63s of a 21-27s share, three ticks skipping arms).
-  local edl=0
+  local edl=0 co_last=""
   _lt_wl() { wl=$(( budget - (SECONDS - t0) )); local x=$(( edl - SECONDS )); [ "$wl" -ge "$x" ] || wl=$x; [ "$wl" -le "$walk" ] || wl=$walk; [ "$wl" -ge 1 ] || wl=1; }
   for ((j=0; j<nall; j++)); do
     e=${ents[$(( (start + j) % nall ))]}
     [ -e "$e" ] || continue
+    # A checkout made straight in the root (~/.amux/tmp/wt-x) is one thing, not
+    # a lane with entries. Judged piece by piece, its node_modules and every
+    # folder nobody had edited were held while a land was using it (amux-app,
+    # 2026-12-17: three worktrees lost 104 tracked files each). Whole worktrees
+    # are the worktrees arm's to judge.
+    if [ -e "${e%/*}/.git" ]; then
+      [ "${e%/*}" = "$co_last" ] || { co_last=${e%/*}; echo "mac-cleanup:   lane tmp left $co_last whole: it is a git checkout, not a lane folder (verdict=lane_tmp_checkout_left_whole)"; }
+      continue
+    fi
     edl=$(( SECONDS + step_min ))
     if [ "$n" -ge "${LANE_TMP_MAX:-300}" ]; then capped=1; stopped=$e; break; fi
     # Spent: count what is left and stop. Visiting each remaining entry only

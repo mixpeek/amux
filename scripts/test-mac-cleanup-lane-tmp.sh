@@ -280,6 +280,15 @@ e13=$(( SECONDS - s13 ))
   && echo "ok   a held entry whose delete hangs is cut at the step floor and left for the next tick (${e13}s)" || { echo "FAIL purge rm bound: ${e13}s; $(printf '%s' "$o13" | tail -1 | cut -c1-200)"; fail=1; }
 o13b="$(tick11 env LSOF_BIN="$T/fast-lsof")"
 [ ! -e "$R11/.held/pre/SLOWRM.1000" ] && printf '%s' "$o13b" | grep -qF "deleted held $R11/.held/pre/SLOWRM.1000" && echo "ok   the next tick deletes it" || { echo "FAIL slow purge never finished: $(printf '%s' "$o13b" | tail -1 | cut -c1-200)"; fail=1; }
+# amux-app, 2026-12-17: worktrees made straight in the root (~/.amux/tmp/wt-x)
+# were read as lanes, and their idle folders were held one by one mid-land.
+R14="$T/root14"; mkdir -p "$R14/wt-x/node_modules/pkg" "$R14/lane/junk"
+echo 'gitdir: /nowhere' > "$R14/wt-x/.git"
+head -c 2000000 /dev/zero > "$R14/wt-x/node_modules/pkg/big"; head -c 2000000 /dev/zero > "$R14/lane/junk/big"
+find "$R14" -exec touch -t 202609300000 {} +
+o14="$(LANE_TMP_ROOT="$R14" LANE_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_lane_tmp 0")"
+[ -f "$R14/wt-x/node_modules/pkg/big" ] && [ ! -e "$R14/lane/junk" ] && [ "$(printf '%s\n' "$o14" | grep -c 'verdict=lane_tmp_checkout_left_whole')" = 1 ] \
+  && echo "ok   a checkout sitting in the root is left whole and named once; a lane's junk still goes" || { echo "FAIL checkout taken apart: $o14"; fail=1; }
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$F"; rm -rf -- "${T:?}"
 exit $fail
