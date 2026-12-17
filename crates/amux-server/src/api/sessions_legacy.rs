@@ -4776,8 +4776,11 @@ pub(crate) fn model_matches(active: &str, want: &str) -> bool {
 /// another vendor's is refused; an unknown one is kept.
 fn model_may_run_on(model: &str, provider: &str) -> bool {
     let m = model.to_ascii_lowercase();
+    // OpenAI's reasoning models are o1, o3, o4-mini...: no "gpt-" in front.
+    let o_series = m.strip_prefix('o').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
     let vendor = [("claude", "claude"), ("gpt-", "codex"), ("gemini", "gemini"), ("grok", "grok")]
-        .iter().find(|(prefix, _)| m.starts_with(prefix)).map(|(_, p)| *p);
+        .iter().find(|(prefix, _)| m.starts_with(prefix)).map(|(_, p)| *p)
+        .or(o_series.then_some("codex"));
     match (vendor, provider) {
         (None, _) | (_, "ollama" | "opencode") => true,
         (Some(v), "") => v == "claude",
@@ -10417,6 +10420,8 @@ Claude usage limit reached. Your limit will reset at 3pm.
     fn a_model_reported_under_the_last_provider_is_not_shown_under_this_one() {
         assert!(!model_may_run_on("gpt-6.1-sol", "claude") && !model_may_run_on("gpt-6.1-sol", ""));
         assert!(!model_may_run_on("claude-sonnet-5-5", "codex") && !model_may_run_on("gemini-4-pro", "grok"));
+        assert!(!model_may_run_on("o3", "claude") && !model_may_run_on("o4-mini", "gemini") && model_may_run_on("o3-pro", "codex"));
+        assert!(model_may_run_on("opus", "claude"), "a Claude alias starting with o is not OpenAI's");
         assert!(model_may_run_on("claude-opus-5-5", "claude") && model_may_run_on("opus", "claude"));
         assert!(model_may_run_on("gpt-6.1-sol", "codex") && model_may_run_on("claude-opus-5-5", "opencode"));
     }
