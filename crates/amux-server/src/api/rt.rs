@@ -1031,6 +1031,7 @@ fn ensure_y_saver() {
 pub(crate) fn y_save_pass() {
     let now = Instant::now();
     let mut relay: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut gone: Vec<String> = Vec::new();
     let (mut saves, mut failures) = (0u64, 0u64);
     {
         let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
@@ -1038,6 +1039,7 @@ pub(crate) fn y_save_pass() {
             match super::rt_y::save_room(d, now, false) {
                 super::rt_y::Saved::Wrote => saves += 1,
                 super::rt_y::Saved::ReadBack(u) => relay.push((room.clone(), u)),
+                super::rt_y::Saved::Gone => gone.push(room.clone()),
                 super::rt_y::Saved::Failed(e) => {
                     failures += 1;
                     tracing::warn!(room = %room, error = %e, verdict = "rt_y_save_failed", "a Yjs doc could not be saved; it stays dirty and is retried");
@@ -1046,12 +1048,19 @@ pub(crate) fn y_save_pass() {
             }
         }
     }
-    if saves == 0 && failures == 0 && relay.is_empty() {
+    if saves == 0 && failures == 0 && relay.is_empty() && gone.is_empty() {
         return;
     }
     let mut g = hub().inner.lock().unwrap_or_else(|p| p.into_inner());
     g.stats.y_saves += saves;
     g.stats.y_save_failures += failures;
+    for room in gone {
+        tracing::info!(room = %room, verdict = "rt_y_file_gone", "a shared file was deleted or moved while open; its members were told");
+        let members = g.rooms.get(&room).map(|r| r.members.clone()).unwrap_or_default();
+        for m in members {
+            g.send(m, Item::new(Some(&room), None, None, json!({"type": "y_gone", "room": room})));
+        }
+    }
     for (room, u) in relay {
         g.stats.y_disk_readbacks += 1;
         tracing::info!(room = %room, verdict = "rt_y_disk_readback", "a shared file changed on disk; the change was merged into its room");
@@ -1219,7 +1228,7 @@ mod tests {
         let (a, ao) = h.connect(owner(), "ws");
         let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
         send(&h, a, json!({"t": "join", "room": format!("file:{home}/.ssh/id_rsa")}));
-        send(&h, a, json!({"t": "join", "room": "worker:x"}));
+        send(&h, a, json!({"t": "join", "room": "nosuchkind:x"}));
         send(&h, a, json!({"t": "join", "room": "file:relative/path"}));
         let am = msgs(&ao);
         let errs = of_type(&am, "error");

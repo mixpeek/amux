@@ -89054,6 +89054,7 @@ function _rtDispatch(m) {
       if (h.onY) h.onY(m);
       break;
     case 'y_state': if (h.onYState) h.onYState(m); break;
+    case 'y_gone': if (h.onYGone) h.onYGone(m); break;
   }
 }
 function _rtGap(room, h, why) {
@@ -89242,6 +89243,9 @@ async function _mdxLiveStart(data) {
         clearTimeout(_mdx.timer); _mdx.timer = setTimeout(_mdxRenderPreview, 150);
       },
       onMembers: () => _mdxStatus(),
+      // The file was deleted or moved: leave the room, and the follow check
+      // reads it once and says so.
+      onYGone: () => { if (_mdxLive.h !== h) return; _mdxLiveStop(); _mdxFollow(); },
     });
   } catch (e) {
     _rtBeacon('y-failed', { error: String(e && e.message || e) });

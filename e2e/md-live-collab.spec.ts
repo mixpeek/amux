@@ -108,3 +108,47 @@ test('a markdown file shown from git history keeps its text and never joins a li
   expect(r.path).toBeNull();
   expect(r.content).toContain('# Kept');
 });
+
+// 2026-12-17: typing in an open file was thrown away when a worker saved a
+// change lower down, because the merge needed everything above it untouched.
+test('a save made elsewhere while typing keeps both, on other lines and on the same one', async ({ browser }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'amux-md-live-'));
+  const file = join(dir, 'plan.md');
+  const src = '# Plan\n\nline one\nline two\nline three\nline four\n';
+  await writeFile(file, src);
+  const A = await client(browser);
+  try {
+    await openLive(A.p, file);
+    // Their save and the typing land together, inside one save interval.
+    await Promise.all([
+      writeFile(file, src.replace('line two', 'line two (theirs)').replace('line four', 'line four (theirs)')),
+      typeAt(A.p, 8, 'MINE '),
+    ]);
+    const both = '# Plan\n\nMINE line one\nline two (theirs)\nline three\nline four (theirs)\n';
+    await expect.poll(() => readFile(file, 'utf8'), { timeout: 10_000 }).toBe(both);
+    await expect.poll(() => value(A.p), { timeout: 10_000 }).toBe(both);
+    await new Promise(r => setTimeout(r, 1100));
+    await Promise.all([writeFile(file, both.replace('line three', 'line three, reworded')), typeAt(A.p, both.indexOf('line three'), 'MY ')]);
+    await expect.poll(() => readFile(file, 'utf8'), { timeout: 10_000 }).toBe(both.replace('line three', 'MY line three, reworded'));
+  } finally {
+    await cleanup('close client A', () => A.c.close());
+    await cleanup('remove the fixture folder', () => rm(dir, { recursive: true, force: true }));
+  }
+});
+
+test('a file deleted while it is open live says so, and is not written back', async ({ browser }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'amux-md-live-'));
+  const file = join(dir, 'plan.md');
+  await writeFile(file, '# Plan\n');
+  const A = await client(browser);
+  try {
+    await openLive(A.p, file);
+    await rm(file);
+    await expect(A.p.locator('#mdx-dirty')).toHaveText('Moved or deleted', { timeout: 12_000 });
+    expect(await value(A.p), 'the text stays on screen').toBe('# Plan\n');
+    await expect(readFile(file, 'utf8')).rejects.toThrow();
+  } finally {
+    await cleanup('close client A', () => A.c.close());
+    await cleanup('remove the fixture folder', () => rm(dir, { recursive: true, force: true }));
+  }
+});

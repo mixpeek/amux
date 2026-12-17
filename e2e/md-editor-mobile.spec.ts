@@ -6,7 +6,7 @@ import { test, expect, Page } from './fixtures';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mdxView } from './mdx-view';
+import { mdxView, noLiveRooms } from './mdx-view';
 
 function note(lines = 300) {
   const L = ['# Notes', ''];
@@ -16,6 +16,7 @@ function note(lines = 300) {
   return f;
 }
 async function open(page: Page, f: string) {
+  await noLiveRooms(page);
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.removeItem('amux_mdx_mode'); });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openFilePreview === 'function');

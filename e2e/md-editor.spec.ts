@@ -4,6 +4,7 @@
 // numbered source; Preview / Diff / History beside it; a status line).
 // Real files on disk, the real file viewer, the real save; History reads a
 // real git repository through GET /api/file/history.
+import { noLiveRooms } from './mdx-view';
 import { test, expect, Page, allowUnusedRoute } from './fixtures';
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -22,6 +23,7 @@ function freshFile(name = 'todo.md', body = SRC) {
 }
 
 async function open(page: Page, f: string) {
+  await noLiveRooms(page);
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [{ name: W, running: true, status: 'idle', dir: '/tmp' }] }));
   allowUnusedRoute(page, /\/api\/sessions(?:\?.*)?$/);
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.removeItem('amux_mdx_mode'); });

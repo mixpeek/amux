@@ -55,7 +55,17 @@ pub(crate) struct YRoom {
     pub disk_mtime: Option<SystemTime>,
     /// The text last written to or read from disk (markdown).
     pub disk_text: String,
+    /// The doc as it was when it last matched the disk (markdown). A change
+    /// made on disk is applied to this copy and merged into the room like any
+    /// other editor's, so nothing typed in the meantime can be dropped.
+    base: Option<Doc>,
+    /// The file went missing: since when, and whether members were told.
+    gone: Option<(Instant, bool)>,
 }
+
+/// A file replaced by unlink and create is missing for a moment; only one
+/// still missing after this is called deleted.
+const GONE_AFTER_MS: u128 = 1500;
 
 fn new_doc() -> Doc {
     Doc::with_options(Options { offset_kind: OffsetKind::Utf16, ..Options::default() })
@@ -105,7 +115,7 @@ impl YRoom {
     /// or nothing.
     pub(crate) fn open(backing: Backing) -> Self {
         let doc = new_doc();
-        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new() };
+        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, gone: None };
         match room.backing.clone() {
             Backing::Doc(path) => {
                 if let Ok(bytes) = std::fs::read(&path) {
@@ -129,6 +139,8 @@ impl YRoom {
                 }
                 room.disk_text = text;
                 room.disk_mtime = mtime(&path);
+                room.base = Some(new_doc());
+                room.sync_base();
             }
             Backing::Memory => {}
         }
@@ -141,6 +153,42 @@ impl YRoom {
         self.doc.transact_mut().apply_update(u).map_err(|e| format!("Yjs update could not be applied: {e}"))?;
         self.dirty = Some(Instant::now());
         Ok(())
+    }
+
+    /// The disk now holds this doc's text: bring the disk copy to it.
+    fn sync_base(&mut self) {
+        let Some(base) = &self.base else { return };
+        let have = base.transact().state_vector();
+        let missing = self.doc.transact().encode_state_as_update_v1(&have);
+        let applied = Update::decode_v1(&missing).map_err(|e| e.to_string())
+            .and_then(|u| base.transact_mut().apply_update(u).map_err(|e| e.to_string()));
+        if let Err(e) = applied {
+            tracing::warn!(error = %e, verdict = "rt_y_base_sync_failed", "the disk copy of a shared file could not be brought up to date");
+        }
+    }
+
+    /// The file now reads `now` on disk. Returns the update that merges the
+    /// change into the room, already applied here, for relaying.
+    fn merge_disk(&mut self, now: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(base) = &self.base else { return Ok(None) };
+        let t = base.get_or_insert_text(MD_TEXT);
+        let before = base.transact().state_vector();
+        let old = t.get_string(&base.transact());
+        {
+            let mut txn = base.transact_mut();
+            // Last first, so the earlier offsets stay true.
+            for (at, del, ins) in line_edits(&old, now).into_iter().rev() {
+                if del > 0 {
+                    t.remove_range(&mut txn, at, del);
+                }
+                if !ins.is_empty() {
+                    t.insert(&mut txn, at, &ins);
+                }
+            }
+        }
+        let upd = base.transact().encode_state_as_update_v1(&before);
+        self.apply(&upd)?;
+        Ok(Some(upd))
     }
 
     /// The whole doc as one update, or what a client holding `sv` is missing.
@@ -159,51 +207,6 @@ impl YRoom {
         let txn = self.doc.transact();
         t.get_string(&txn)
     }
-
-    /// Replace a text with `new` by its smallest middle edit (common prefix
-    /// and suffix kept), so concurrent edits elsewhere in it survive. Returns
-    /// the update this produced, for relaying.
-    pub(crate) fn set_text(&mut self, name: &str, new: &str) -> Option<Vec<u8>> {
-        let old = self.text(name);
-        if old == new {
-            return None;
-        }
-        let o: Vec<u16> = old.encode_utf16().collect();
-        let n: Vec<u16> = new.encode_utf16().collect();
-        let mut pre = 0;
-        while pre < o.len() && pre < n.len() && o[pre] == n[pre] {
-            pre += 1;
-        }
-        let mut suf = 0;
-        while suf < o.len() - pre && suf < n.len() - pre && o[o.len() - 1 - suf] == n[n.len() - 1 - suf] {
-            suf += 1;
-        }
-        // Never split a surrogate pair at either edge, in either text. (An
-        // index at the very end has no unit to check: appended text.)
-        let low = |v: &[u16], i: usize| i < v.len() && (0xDC00..0xE000).contains(&v[i]);
-        let high = |v: &[u16], s: usize| v.len() > s && (0xD800..0xDC00).contains(&v[v.len() - s - 1]);
-        while pre > 0 && (low(&o, pre) || low(&n, pre)) {
-            pre -= 1;
-        }
-        while suf > 0 && (high(&o, suf) || high(&n, suf)) {
-            suf -= 1;
-        }
-        let before = self.doc.transact().state_vector();
-        let t = self.doc.get_or_insert_text(name);
-        {
-            let mut txn = self.doc.transact_mut();
-            let del = (o.len() - pre - suf) as u32;
-            if del > 0 {
-                t.remove_range(&mut txn, pre as u32, del);
-            }
-            let ins = String::from_utf16_lossy(&n[pre..n.len() - suf]);
-            if !ins.is_empty() {
-                t.insert(&mut txn, pre as u32, &ins);
-            }
-        }
-        self.dirty = Some(Instant::now());
-        Some(self.doc.transact().encode_state_as_update_v1(&before))
-    }
 }
 
 /// What a save pass did to one room.
@@ -213,6 +216,8 @@ pub(crate) enum Saved {
     Wrote,
     /// The file changed on disk; this update brings the doc to it.
     ReadBack(Vec<u8>),
+    /// The file was deleted or moved while open. Said once.
+    Gone,
     Failed(String),
 }
 
@@ -237,21 +242,44 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
         }
         Backing::Markdown(path) => {
             let on_disk = mtime(&path);
-            if on_disk.is_some() && on_disk != r.disk_mtime {
-                // Someone else wrote the file. Their text wins for the parts it
-                // changed: diff disk-before to disk-now onto the doc, so live
-                // edits elsewhere are kept.
-                let now_text = std::fs::read_to_string(&path).unwrap_or_default();
-                r.disk_mtime = on_disk;
-                if now_text != r.disk_text {
-                    let merged = three_way(&r.disk_text, &now_text, &r.text(MD_TEXT));
-                    r.disk_text = now_text;
-                    let upd = r.set_text(MD_TEXT, &merged);
-                    if r.text(MD_TEXT) == r.disk_text {
-                        r.dirty = None;
-                    }
-                    return upd.map(Saved::ReadBack).unwrap_or(Saved::Nothing);
+            if on_disk.is_none() && r.disk_mtime.is_some() && !force {
+                // Not written back: that would undo someone's delete. What was
+                // typed and not yet saved is kept in the room, and written when
+                // it closes.
+                let (since, told) = *r.gone.get_or_insert((now, false));
+                if told || now.duration_since(since).as_millis() < GONE_AFTER_MS {
+                    return Saved::Nothing;
                 }
+                r.gone = Some((since, true));
+                return Saved::Gone;
+            }
+            r.gone = None;
+            if on_disk.is_some() && on_disk != r.disk_mtime {
+                let now_text = match std::fs::read_to_string(&path) {
+                    Ok(t) => t,
+                    // Never read as an empty file: that would erase the doc.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Saved::Nothing,
+                    Err(e) => return Saved::Failed(format!("the file changed on disk and could not be read: {e}")),
+                };
+                if now_text != r.disk_text {
+                    let merged = r.merge_disk(&now_text);
+                    r.disk_mtime = on_disk;
+                    r.disk_text = now_text;
+                    return match merged {
+                        Ok(upd) => {
+                            if r.text(MD_TEXT) == r.disk_text {
+                                r.dirty = None;
+                            }
+                            // Closing: there is no later pass to write the merge.
+                            if force && r.dirty.is_some() {
+                                return save_room(r, now, true);
+                            }
+                            upd.map(Saved::ReadBack).unwrap_or(Saved::Nothing)
+                        }
+                        Err(e) => Saved::Failed(e),
+                    };
+                }
+                r.disk_mtime = on_disk;
             }
             if !due {
                 return Saved::Nothing;
@@ -266,6 +294,7 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
                     r.disk_text = text;
                     r.disk_mtime = mtime(&path);
                     r.dirty = None;
+                    r.sync_base();
                     Saved::Wrote
                 }
                 Err(e) => Saved::Failed(e),
@@ -274,34 +303,74 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
     }
 }
 
-/// Apply the change from `base` to `theirs` onto `ours`, when it is one
-/// contiguous edit (what an editor's save usually is); otherwise take theirs.
-fn three_way(base: &str, theirs: &str, ours: &str) -> String {
-    if ours == base {
-        return theirs.to_string();
-    }
-    let (b, t): (Vec<char>, Vec<char>) = (base.chars().collect(), theirs.chars().collect());
+/// The edits that turn `old` into `new`, as (offset, deleted length, inserted
+/// text) in UTF-16 units of `old`, in order. Found line by line, so two changes
+/// far apart are two small edits and the lines between them are not touched.
+fn line_edits(old: &str, new: &str) -> Vec<(u32, u32, String)> {
+    let (o, n): (Vec<&str>, Vec<&str>) = (old.split_inclusive('\n').collect(), new.split_inclusive('\n').collect());
     let mut pre = 0;
-    while pre < b.len() && pre < t.len() && b[pre] == t[pre] {
+    while pre < o.len() && pre < n.len() && o[pre] == n[pre] {
         pre += 1;
     }
     let mut suf = 0;
-    while suf < b.len() - pre && suf < t.len() - pre && b[b.len() - 1 - suf] == t[t.len() - 1 - suf] {
+    while suf < o.len() - pre && suf < n.len() - pre && o[o.len() - 1 - suf] == n[n.len() - 1 - suf] {
         suf += 1;
     }
-    let removed: String = b[pre..b.len() - suf].iter().collect();
-    let added: String = t[pre..t.len() - suf].iter().collect();
-    let head: String = b[..pre].iter().collect();
-    // Place the edit by its context in OUR text, when that context is unique.
-    if let Some(at) = ours.find(&format!("{head}{removed}")).filter(|_| ours.matches(&format!("{head}{removed}")).count() == 1) {
-        let start = at + head.len();
-        let mut out = String::with_capacity(ours.len() + added.len());
-        out.push_str(&ours[..start]);
-        out.push_str(&added);
-        out.push_str(&ours[start + removed.len()..]);
-        return out;
+    let (mo, mn) = (&o[pre..o.len() - suf], &n[pre..n.len() - suf]);
+    // Runs of changed lines: (old range, new range) within the middle.
+    let mut runs: Vec<(usize, usize, usize, usize)> = Vec::new();
+    if mo.len().saturating_mul(mn.len()) > 4_000_000 {
+        // Too different to compare line by line; one edit is still right.
+        runs.push((0, mo.len(), 0, mn.len()));
+    } else {
+        let w = mn.len() + 1;
+        let mut lcs = vec![0u32; (mo.len() + 1) * w];
+        for i in (0..mo.len()).rev() {
+            for j in (0..mn.len()).rev() {
+                lcs[i * w + j] = if mo[i] == mn[j] { lcs[(i + 1) * w + j + 1] + 1 } else { lcs[(i + 1) * w + j].max(lcs[i * w + j + 1]) };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < mo.len() || j < mn.len() {
+            let (i0, j0) = (i, j);
+            while (i < mo.len() || j < mn.len()) && !(i < mo.len() && j < mn.len() && mo[i] == mn[j]) {
+                if j >= mn.len() || (i < mo.len() && lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) {
+                    i += 1;
+                } else {
+                    j += 1;
+                }
+            }
+            if (i, j) != (i0, j0) {
+                runs.push((i0, i, j0, j));
+            }
+            while i < mo.len() && j < mn.len() && mo[i] == mn[j] {
+                i += 1;
+                j += 1;
+            }
+        }
     }
-    theirs.to_string()
+    let units = |s: &str| s.encode_utf16().count() as u32;
+    let mut out = Vec::new();
+    let mut at: u32 = o[..pre].iter().map(|l| units(l)).sum();
+    let mut seen = 0;
+    for (i0, i1, j0, j1) in runs {
+        at += mo[seen..i0].iter().map(|l| units(l)).sum::<u32>();
+        seen = i1;
+        // Within a changed run, keep the characters both sides share at its ends.
+        let (a, b): (Vec<char>, Vec<char>) = (mo[i0..i1].concat().chars().collect(), mn[j0..j1].concat().chars().collect());
+        let mut p = 0;
+        while p < a.len() && p < b.len() && a[p] == b[p] {
+            p += 1;
+        }
+        let mut q = 0;
+        while q < a.len() - p && q < b.len() - p && a[a.len() - 1 - q] == b[b.len() - 1 - q] {
+            q += 1;
+        }
+        let len = |c: &[char]| c.iter().map(|c| c.len_utf16() as u32).sum::<u32>();
+        out.push((at + len(&a[..p]), len(&a[p..a.len() - q]), b[p..b.len() - q].iter().collect()));
+        at += len(&a);
+    }
+    out
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -443,18 +512,79 @@ mod tests {
     }
 
     #[test]
-    fn set_text_makes_the_smallest_edit_and_bad_updates_are_refused() {
-        let mut r = YRoom::open(Backing::Memory);
-        r.set_text(MD_TEXT, "abc 😀 def");
-        r.set_text(MD_TEXT, "abc 😀 xyz def");
-        assert_eq!(r.text(MD_TEXT), "abc 😀 xyz def");
-        assert!(r.set_text(MD_TEXT, "abc 😀 xyz def").is_none());
-        r.set_text(MD_TEXT, "abc 😀 xyz def and more");   // appended: the edge is the end
-        r.set_text(MD_TEXT, "start abc 😀 xyz def and more");   // prepended
-        r.set_text(MD_TEXT, "😀");
-        r.set_text(MD_TEXT, "😀😀");
-        assert_eq!(r.text(MD_TEXT), "😀😀");
-        assert!(r.apply(b"\xff\x00garbage").is_err());
-        assert_eq!(three_way("a\nb\n", "a\nB\n", "x\na\nb\n"), "x\na\nB\n");
+    fn a_bad_update_is_refused() {
+        assert!(YRoom::open(Backing::Memory).apply(b"\xff\x00garbage").is_err());
+    }
+
+    #[test]
+    fn line_edits_rebuild_the_new_text_and_leave_lines_between_alone() {
+        for (a, b) in [("", "x\n"), ("x\n", ""), ("a\nb\nc\n", "a\nB\nc\n"), ("a\nb\nc\nd\n", "A\nb\nc\nD"),
+            ("😀 one\ntwo\nthree 😀\n", "😃 one\ntwo\nzero\nthree 😃\n"), ("a\na\na\n", "a\na\n"), ("same", "same")] {
+            let mut u: Vec<u16> = a.encode_utf16().collect();
+            for (at, del, ins) in line_edits(a, b).into_iter().rev() {
+                u.splice(at as usize..(at + del) as usize, ins.encode_utf16());
+            }
+            assert_eq!(String::from_utf16(&u).unwrap(), b, "{a:?} -> {b:?}");
+        }
+        assert_eq!(line_edits("a\nb\nc\nd\n", "A\nb\nc\nD\n").len(), 2, "two changes apart are two edits");
+    }
+
+    /// 2026-12-17: typing on line one was thrown away when a worker saved line
+    /// four, because the merge needed everything above the change untouched.
+    #[test]
+    fn a_save_made_on_disk_never_drops_what_is_being_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        let src = "# Plan\n\nline one\nline two\nline three\nline four\n";
+        let later = |n: u64| {
+            let at = std::time::SystemTime::now() + std::time::Duration::from_secs(n);
+            std::fs::File::options().write(true).open(&f).unwrap().set_modified(at).unwrap();
+        };
+        std::fs::write(&f, src).unwrap();
+        let mut r = YRoom::open(Backing::Markdown(f.clone()));
+        let c = client();
+        apply(&c, &r.state(None));
+        // Typed above, between and on the lines the other save changes.
+        r.apply(&edit(&c, 8, "MINE ")).unwrap();
+        std::fs::write(&f, src.replace("line two", "line two (theirs)").replace("line four", "line four (theirs)")).unwrap();
+        later(10);
+        match save_room(&mut r, Instant::now(), false) {
+            Saved::ReadBack(u) => apply(&c, &u),
+            other => panic!("expected a read-back, got {other:?}"),
+        }
+        let want = "# Plan\n\nMINE line one\nline two (theirs)\nline three\nline four (theirs)\n";
+        assert_eq!(r.text(MD_TEXT), want);
+        assert_eq!(text(&c), want, "every member has both");
+        assert_eq!(save_room(&mut r, Instant::now(), true), Saved::Wrote);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), want, "and so does the file");
+        // The same line on both sides: both are kept.
+        r.apply(&edit(&c, 8, "AGAIN ")).unwrap();
+        std::fs::write(&f, want.replace("MINE line one", "MINE line one, reworded")).unwrap();
+        later(20);
+        assert!(matches!(save_room(&mut r, Instant::now(), false), Saved::ReadBack(_)));
+        assert!(r.text(MD_TEXT).contains("AGAIN MINE line one, reworded\n"), "{}", r.text(MD_TEXT));
+        // Closing right after an outside save writes the merge, with no later pass.
+        std::fs::write(&f, want.replace("line three", "line 3")).unwrap();
+        later(30);
+        save_room(&mut r, Instant::now(), true);
+        let end = std::fs::read_to_string(&f).unwrap();
+        assert!(end.contains("AGAIN") && end.contains("line 3\n"), "{end}");
+    }
+
+    #[test]
+    fn a_file_deleted_while_open_is_said_once_and_not_written_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        std::fs::write(&f, "one\n").unwrap();
+        let mut r = YRoom::open(Backing::Markdown(f.clone()));
+        std::fs::remove_file(&f).unwrap();
+        let t = Instant::now();
+        let after = |ms| t + std::time::Duration::from_millis(ms);
+        assert_eq!(save_room(&mut r, t, false), Saved::Nothing, "a replace is missing for a moment");
+        assert_eq!(save_room(&mut r, after(2000), false), Saved::Gone);
+        assert_eq!(save_room(&mut r, after(4000), false), Saved::Nothing, "said once");
+        assert!(!f.exists());
+        assert_eq!(save_room(&mut r, after(5000), true), Saved::Nothing, "nothing unsaved: closing does not bring it back");
+        assert!(!f.exists());
     }
 }
