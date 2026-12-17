@@ -93924,8 +93924,8 @@ function _facAsks(f) {
   return (typeof boardItems !== 'undefined' ? boardItems : []).filter(i => i && members.has(i.session)
     && i.status === 'needsyou' && !i.archived && !i.deleted);
 }
-function _facRunning(f) {
-  const s = (typeof sessions !== 'undefined' ? sessions : []).filter(x => (f.workers || []).includes(x.name));
+function _facRunning(f, all) {
+  const s = (all || (typeof sessions !== 'undefined' ? sessions : [])).filter(x => (f.workers || []).includes(x.name));
   if (s.some(x => x.status === 'active' || x.status === 'working')) return 'Working';
   if (s.length) return 'Ready';
   return 'Setting up';
@@ -94069,6 +94069,23 @@ async function _facOpen(id) {
   // Drawn already open, Settings fires no toggle: fill its team and schedules
   // here, or a background redraw left them empty (land review F1/F3).
   if (settingsOpen) _facTeamRender(f.id);
+  if (_facRunning(f) === 'Setting up') _facSettle(f.id);
+}
+// "Setting up" is drawn from the page's worker list, which can lag a worker
+// made a moment ago. Ask the server until it lists one, then say so; before
+// this the page read "Setting up" until it was opened again.
+async function _facSettle(id) {
+  if (_fac.settling === id) return;
+  _fac.settling = id;
+  for (let i = 0; i < 40 && _fac.open === id && _fac.settling === id; i++) {
+    const f = _fac.list.find(x => x.id === id);
+    const pill = document.querySelector('.fac-page[data-factory="' + CSS.escape(id) + '"] .fac-pill');
+    if (!f || !pill) break;
+    const all = await _facWorkers(), label = _facRunning(f, all);
+    if (label !== 'Setting up') { if (pill.isConnected) { pill.textContent = label; break; } continue; }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  if (_fac.settling === id) _fac.settling = null;
 }
 
 // Files for the factory to read, uploaded into its sources folder with the

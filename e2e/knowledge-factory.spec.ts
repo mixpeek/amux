@@ -96,7 +96,7 @@ test('a new person starts the five factories, sees each result and ask in one pl
       await card.click();
       const pg = page.locator(`.fac-page[data-factory="${m.id}"]`);
       await expect(pg).toBeVisible();
-      await expect(pg.locator('.fac-pill')).not.toHaveText('Setting up');
+      await expect(pg.locator('.fac-pill')).not.toHaveText('Setting up', { timeout: 20_000 });
       // One place: the result and what needs the person, together.
       await expect(pg.locator('.fac-sec', { hasText: 'Latest results' })).toContainText('this-week.md');
       await expect(pg.locator('.fac-sec', { hasText: 'Needs you' })).toContainText(`Is the ${m.name} result right?`);
