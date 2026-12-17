@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#1e2330">
   <title>Best Multi-Agent Coding Orchestrators in 2026: Claude Squad, Conductor, Codex &amp; More — amux</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <meta name="description" content="Comprehensive comparison of the 9 best multi-agent coding orchestrators in 2026 — Claude Squad, Conductor, Kilo Code, Claude Code Agent Teams, OpenAI Codex, Devin, Goose, dmux, and amux. Compared on parallel capacity, git isolation, recovery, dashboards, cost, and unattended operation.">
+  <meta name="description" content="The 10 best multi-agent coding orchestrators in 2026 compared: Claude Squad, Agent Orchestrator, Conductor, Kilo Code, Claude Code Agent Teams, OpenAI Codex, Devin, Goose, dmux and amux. Compared on parallel capacity, git isolation, recovery, dashboards, cost, and unattended operation.">
   <meta name="keywords" content="best multi-agent coding tools 2026, multi-agent coding orchestrators, parallel AI coding tools, Claude Squad vs amux, agent orchestration comparison, best agent orchestrators coding, multi-agent orchestrator comparison, parallel coding agent tools, AI coding agent fleet management, run multiple Claude Code sessions, best tools parallel AI agents 2026">
   <link rel="canonical" href="https://amux.io/blog/best-multi-agent-orchestrators-2026/">
   <meta property="og:title" content="Best Multi-Agent Coding Orchestrators in 2026 — amux">
-  <meta property="og:description" content="9 orchestrators compared on parallel capacity, git isolation, recovery, dashboards, and unattended overnight operation. The definitive guide to running agent fleets.">
+  <meta property="og:description" content="10 orchestrators compared on parallel capacity, git isolation, recovery, dashboards, and unattended overnight operation. The definitive guide to running agent fleets.">
   <meta property="og:url" content="https://amux.io/blog/best-multi-agent-orchestrators-2026/">
   <meta property="og:image" content="https://amux.io/og/blog-best-multi-agent-orchestrators-2026.jpg">
   <meta property="og:image:alt" content="Best Multi-Agent Coding Orchestrators in 2026">
@@ -24,8 +24,8 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Blog","item":"https://amux.io/blog/"},{"@type":"ListItem","position":3,"name":"Best Multi-Agent Coding Orchestrators 2026","item":"https://amux.io/blog/best-multi-agent-orchestrators-2026/"}]}</script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"Best Multi-Agent Coding Orchestrators in 2026: Claude Squad, Conductor, Codex & More","description":"Comprehensive comparison of the 9 best multi-agent coding orchestrators in 2026. Compared on parallel capacity, git isolation, recovery, dashboards, cost, and unattended operation.","author":{"@type":"Organization","name":"amux","url":"https://amux.io"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}},"datePublished":"2026-05-01","dateModified":"2026-11-18","mainEntityOfPage":"https://amux.io/blog/best-multi-agent-orchestrators-2026/"}</script>
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is a multi-agent coding orchestrator?", "acceptedAnswer": {"@type": "Answer", "text": "A multi-agent coding orchestrator is a tool that manages multiple AI coding agents (like Claude Code, Codex CLI, or Aider) running in parallel on different tasks within the same codebase. It handles session management, git isolation (so agents don't create merge conflicts), task assignment, monitoring, and often crash recovery. Think of it as the control plane between you and your fleet of AI coding agents."}}, {"@type": "Question", "name": "How many AI coding agents can I run in parallel?", "acceptedAnswer": {"@type": "Answer", "text": "Most developers start with 3-5 agents and scale to 10-20 as they improve at task decomposition. The practical limit depends on API rate limits, machine resources (RAM and CPU), and your ability to review output. On a Mac with 16GB RAM, 20 concurrent terminal-based agents is comfortable. Cloud-based orchestrators like Codex and Devin can scale higher since agents run on remote infrastructure."}}, {"@type": "Question", "name": "What is the difference between Claude Squad and amux?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Squad is a Go-based TUI (terminal user interface) for managing multiple agents in tmux with git worktree isolation. It is terminal-only with no web dashboard. amux is a Rust server with a web dashboard, REST API, mobile PWA, kanban board for task coordination, usage-limit resume and stall alerts, and SSE-based real-time updates. Claude Squad is lighter and faster to start. amux is designed for unattended overnight operation and multi-device access."}}, {"@type": "Question", "name": "Do I need an orchestrator or can I just use tmux directly?", "acceptedAnswer": {"@type": "Answer", "text": "You can absolutely use raw tmux with git worktrees. Many developers start this way. An orchestrator adds value when you need: recovery when agents stop (usage limits, server restarts, reboots) and an alert when one stalls, a dashboard to monitor status without attaching to each session, task coordination across agents, token/cost tracking, or mobile access to check on overnight runs. If you run 1-3 agents and babysit them, tmux is fine. If you run 5+ agents or want unattended operation, an orchestrator saves hours of manual recovery."}}, {"@type": "Question", "name": "Which orchestrator keeps agents running when my laptop is closed?", "acceptedAnswer": {"@type": "Answer", "text": "One whose agents run on a machine that stays on. Codex cloud tasks and Devin run on their vendors' infrastructure. Claude Squad, dmux, Conductor and a self-hosted amux run wherever you start them, so a closed laptop stops them. amux Cloud gives you a dedicated always-on amux server at yourname.amux.io from $39/mo, and you steer the agents from your phone."}}, {"@type": "Question", "name": "Which orchestrator is best for overnight unattended coding?", "acceptedAnswer": {"@type": "Answer", "text": "amux is specifically designed for unattended operation: it holds delivery through usage limits and resumes at the provider's reset, brings every worker back after a macOS reboot, and alerts you when board work stalls. Devin also runs unattended in the cloud but costs significantly more. Claude Code Agent Teams run within a single session and are not designed for long overnight operation. Claude Squad and dmux provide isolation but no usage-limit resume and no stall alerts. Conductor has checkpoints for rollback but not automated recovery."}}, {"@type": "Question", "name": "What does an orchestrator cost?", "acceptedAnswer": {"@type": "Answer", "text": "Most orchestrators are free to use (Claude Squad, dmux, amux, Goose, Composio Agent Orchestrator). You pay only for the underlying AI model API usage. Conductor was a free Mac app and stopped taking new sign-ups on November 4, 2026. Devin starts at $20/month plus per-unit compute costs. Kilo Code's orchestration features require a subscription ($19-199/month). The primary cost in any setup is the API tokens consumed by your agents, typically $100-300/month for a developer running 5-10 agents daily."}}, {"@type": "Question", "name": "Can I use different AI models across my agent fleet?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, with most orchestrators. A common pattern is running Opus or GPT-5.4 for complex architectural tasks and Sonnet or GPT-5.3 for routine work like tests and documentation. amux, Claude Squad, dmux, and Goose all support multiple AI backends. Conductor supports comparing Claude and Codex side by side. Claude Code Agent Teams and Devin are locked to their respective providers."}}, {"@type": "Question", "name": "What happened in the April 2026 orchestrator convergence?", "acceptedAnswer": {"@type": "Answer", "text": "April 2026 saw a rapid convergence in the multi-agent orchestration space. Anthropic launched Claude Code Agent Teams as a built-in feature. OpenAI shipped Codex with parallel cloud sandboxes. Kilo Code added its Agent Manager with worktree isolation. Conductor launched from the team behind Melty. Composio released its Agent Orchestrator. Multiple kanban-for-agents tools (Vibe Kanban, Claw-Kanban) also launched. This convergence validated the orchestration layer as a distinct category, not just a feature of individual coding agents."}}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"Best Multi-Agent Coding Orchestrators in 2026: Claude Squad, Conductor, Codex & More","description":"The 10 best multi-agent coding orchestrators in 2026, compared. Compared on parallel capacity, git isolation, recovery, dashboards, cost, and unattended operation.","author":{"@type":"Organization","name":"amux","url":"https://amux.io"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}},"datePublished":"2026-05-01","dateModified":"2026-12-17","mainEntityOfPage":"https://amux.io/blog/best-multi-agent-orchestrators-2026/"}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is a multi-agent coding orchestrator?", "acceptedAnswer": {"@type": "Answer", "text": "A multi-agent coding orchestrator is a tool that manages multiple AI coding agents (like Claude Code, Codex CLI, or Aider) running in parallel on different tasks within the same codebase. It handles session management, git isolation (so agents don't create merge conflicts), task assignment, monitoring, and often crash recovery. Think of it as the control plane between you and your fleet of AI coding agents."}}, {"@type": "Question", "name": "How many AI coding agents can I run in parallel?", "acceptedAnswer": {"@type": "Answer", "text": "Most developers start with 3-5 agents and scale to 10-20 as they improve at task decomposition. The practical limit depends on API rate limits, machine resources (RAM and CPU), and your ability to review output. On a Mac with 16GB RAM, 20 concurrent terminal-based agents is comfortable. Cloud-based orchestrators like Codex and Devin can scale higher since agents run on remote infrastructure."}}, {"@type": "Question", "name": "What is the difference between Claude Squad and amux?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Squad is a Go-based TUI (terminal user interface) for managing multiple agents in tmux with git worktree isolation. It is terminal-only with no web dashboard. amux is a Rust server with a web dashboard, REST API, mobile PWA, kanban board for task coordination, usage-limit resume and stall alerts, and SSE-based real-time updates. Claude Squad is lighter and faster to start. amux is designed for unattended overnight operation and multi-device access."}}, {"@type": "Question", "name": "Do I need an orchestrator or can I just use tmux directly?", "acceptedAnswer": {"@type": "Answer", "text": "You can absolutely use raw tmux with git worktrees. Many developers start this way. An orchestrator adds value when you need: recovery when agents stop (usage limits, server restarts, reboots) and an alert when one stalls, a dashboard to monitor status without attaching to each session, task coordination across agents, token/cost tracking, or mobile access to check on overnight runs. If you run 1-3 agents and babysit them, tmux is fine. If you run 5+ agents or want unattended operation, an orchestrator saves hours of manual recovery."}}, {"@type": "Question", "name": "Which orchestrator keeps agents running when my laptop is closed?", "acceptedAnswer": {"@type": "Answer", "text": "One whose agents run on a machine that stays on. Codex cloud tasks and Devin run on their vendors' infrastructure. Claude Squad, dmux, Conductor and a self-hosted amux run wherever you start them, so a closed laptop stops them. amux Cloud gives you a dedicated always-on amux server at yourname.amux.io from $39/mo, and you steer the agents from your phone."}}, {"@type": "Question", "name": "Which orchestrator is best for overnight unattended coding?", "acceptedAnswer": {"@type": "Answer", "text": "amux is specifically designed for unattended operation: it holds delivery through usage limits and resumes at the provider's reset, brings every worker back after a macOS reboot, and alerts you when board work stalls. Devin also runs unattended in the cloud but costs significantly more. Claude Code Agent Teams run within a single session and are not designed for long overnight operation. Claude Squad and dmux provide isolation but no usage-limit resume and no stall alerts. Conductor has checkpoints for rollback but not automated recovery."}}, {"@type": "Question", "name": "What does an orchestrator cost?", "acceptedAnswer": {"@type": "Answer", "text": "Most orchestrators are free to use (Claude Squad, dmux, amux, Goose). You pay only for the underlying AI model API usage. Conductor is a Mac app; it stopped new sign-ups on November 4, 2026, and its site offers the download again as of December 17, 2026. Agent Orchestrator is free on your own machine, with Cloud plans at $20 and $40 a month. Devin has a Free plan, then Pro $20, Max $200 and Teams $80 a month. Kilo Code is free with your own models, and its Teams plan is $15 per user a month. The primary cost in any setup is the API tokens consumed by your agents, typically $100–$300/month for a developer running 5–10 agents daily."}}, {"@type": "Question", "name": "Can I use different AI models across my agent fleet?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, with most orchestrators. A common pattern is running Opus or GPT-5.4 for complex architectural tasks and Sonnet or GPT-5.3 for routine work like tests and documentation. amux, Claude Squad, dmux, and Goose all support multiple AI backends. Conductor supports comparing Claude and Codex side by side. Claude Code Agent Teams and Devin are locked to their respective providers."}}, {"@type": "Question", "name": "What happened in the April 2026 orchestrator convergence?", "acceptedAnswer": {"@type": "Answer", "text": "April 2026 saw a rapid convergence in the multi-agent orchestration space. Anthropic launched Claude Code Agent Teams as a built-in feature. OpenAI shipped Codex with parallel cloud sandboxes. Kilo Code added its Agent Manager with worktree isolation. Conductor launched from the team behind Melty. Composio released its Agent Orchestrator. Multiple kanban-for-agents tools (Vibe Kanban, Claw-Kanban) also launched. This convergence validated the orchestration layer as a distinct category, not just a feature of individual coding agents."}}]}</script>
   <style>
     .compare-grid{display:grid;gap:1.5rem;margin:2rem 0}
     .tool-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.6rem}
@@ -66,7 +66,7 @@
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/blog-best-multi-agent-orchestrators-2026.jpg">
   <meta name="twitter:title" content="Best Multi-Agent Coding Orchestrators in 2026 — amux">
-  <meta name="twitter:description" content="9 orchestrators compared on parallel capacity, git isolation, recovery, dashboards, and unattended overnight operation. The definitive guide to running agent fleets.">
+  <meta name="twitter:description" content="10 orchestrators compared on parallel capacity, git isolation, recovery, dashboards, and unattended overnight operation. The definitive guide to running agent fleets.">
   <script src="/site.js?v=20261212"></script>
 </head>
 <body>
@@ -105,10 +105,10 @@
   <main>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/blog/">Blog</a> <span class="sep">&rsaquo;</span> <span>Best Multi-Agent Coding Orchestrators 2026</span></div>
     <h1>Best Multi-Agent Coding Orchestrators in 2026</h1>
-    <p class="subtitle">Running one AI coding agent makes you faster. Running ten makes you a team, and managing ten agents by hand (recovering crashes, tracking progress, preventing merge conflicts) is its own full-time job. These are the tools that do it for you. Updated October 2026.</p>
+    <p class="subtitle">Running one AI coding agent makes you faster. Running ten makes you a team, and managing ten agents by hand (recovering crashes, tracking progress, preventing merge conflicts) is its own full-time job. These are the tools that do it for you. Updated December 2026.</p>
 
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;font-size:0.88rem;line-height:1.7;">
-      <strong>Short answer:</strong> for a few agents you watch in the terminal, <a href="#claude-squad">Claude Squad</a> or <a href="#dmux">dmux</a> is the fastest start. For a polished Mac app, <a href="#conductor">Conductor</a>. For agents that run on someone else's cloud, <a href="#codex">Codex</a> or <a href="#devin">Devin</a>. For running an AI engineering team of 10 to 50 Claude Code, Codex and Gemini CLI agents overnight, on a shared task board, with usage-limit resume, stall alerts and control from your phone, <a href="#amux">amux</a>, self-hosted free or on an always-on <a href="/cloud/">amux Cloud</a> server.
+      <strong>Short answer:</strong> for a few agents you watch in the terminal, <a href="#claude-squad">Claude Squad</a> or <a href="#dmux">dmux</a> is the fastest start. To take many coding tasks from worktree to merged pull request in a desktop app, <a href="#agent-orchestrator">Agent Orchestrator</a>. For a polished Mac app, <a href="#conductor">Conductor</a>. For agents that run on someone else's cloud, <a href="#codex">Codex</a> or <a href="#devin">Devin</a>. For running an AI engineering team of 10 to 50 Claude Code, Codex and Gemini CLI agents overnight, on a shared task board, with usage-limit resume, stall alerts and control from your phone, <a href="#amux">amux</a>, self-hosted free or <span data-cta-loc="exp179-short">on your own always-on <a href="/start/?source=best-multi-agent-orchestrators-2026-short" style="font-weight:600;">amux Cloud</a> server from $39/mo</span>.
     </div>
 
     <div class="cta-box" data-cta-loc="cloud-inline-top">
@@ -127,6 +127,7 @@
         <li><a href="#how" style="color:var(--dim);text-decoration:none;">How We Evaluated</a></li>
         <li><a href="#table" style="color:var(--dim);text-decoration:none;">The Comparison Table</a></li>
         <li><a href="#claude-squad" style="color:var(--dim);text-decoration:none;">Claude Squad</a></li>
+        <li><a href="#agent-orchestrator" style="color:var(--dim);text-decoration:none;">Agent Orchestrator</a></li>
         <li><a href="#conductor" style="color:var(--dim);text-decoration:none;">Conductor</a></li>
         <li><a href="#kilo-code" style="color:var(--dim);text-decoration:none;">Kilo Code</a></li>
         <li><a href="#agent-teams" style="color:var(--dim);text-decoration:none;">Claude Code Agent Teams</a></li>
@@ -147,18 +148,18 @@
     <p>The reason is straightforward: <strong>running one AI coding agent is a feature. Running ten is an infrastructure problem.</strong></p>
     <p>Without orchestration, developers who scale from one agent to five discover the same failure modes:</p>
     <ul>
-      <li><strong>Merge conflicts</strong> &mdash; two agents edit the same file simultaneously, producing irreconcilable diffs</li>
-      <li><strong>Context overflow</strong> &mdash; an agent hits its context window limit mid-task, loses its bearings, and starts producing garbage</li>
-      <li><strong>Silent failures</strong> &mdash; an agent crashes at 2am and you don't discover it until morning, losing 6 hours of potential work</li>
-      <li><strong>Coordination gaps</strong> &mdash; agents duplicate work or produce incompatible implementations because they can't see each other's progress</li>
-      <li><strong>Cost blindness</strong> &mdash; no visibility into which agents are burning tokens and which are stuck in loops</li>
+      <li><strong>Merge conflicts</strong>: two agents edit the same file simultaneously, producing irreconcilable diffs</li>
+      <li><strong>Context overflow</strong>: an agent hits its context window limit mid-task, loses its bearings, and starts producing garbage</li>
+      <li><strong>Silent failures</strong>: an agent crashes at 2am and you don't discover it until morning, losing 6 hours of potential work</li>
+      <li><strong>Coordination gaps</strong>: agents duplicate work or produce incompatible implementations because they can't see each other's progress</li>
+      <li><strong>Cost blindness</strong>: no visibility into which agents are burning tokens and which are stuck in loops</li>
     </ul>
     <p>An orchestrator solves these by providing the control plane between you and your agents: git isolation, recovery when agents stop (usage limits, restarts, reboots), task coordination, monitoring, and cost tracking.</p>
-    <p>This guide compares the nine tools that matter in 2026. We built amux, so we're transparent about our bias &mdash; but we evaluate every tool on the same criteria and call out where competitors genuinely excel.</p>
+    <p>This guide compares ten tools that matter in 2026. We built amux, so we're transparent about our bias, and we evaluate every tool on the same criteria and call out where competitors genuinely excel.</p>
 
     <!-- ───────── How ───────── -->
     <h2 id="how">How We Evaluated</h2>
-    <p>We tested each orchestrator on the same workflow: decompose a medium-sized feature (a REST API with auth, CRUD endpoints, tests, and docs) into 6 parallel tasks, launch agents, and let them run. We measured:</p>
+    <p>We compare each orchestrator on the same six questions, using its own documentation, repository and pricing page. Licenses and star counts, and the prices for Agent Orchestrator, Devin and Kilo Code, were read on December 17, 2026.</p>
     <div class="axis-grid">
       <div class="axis-card">
         <h4>Parallel Capacity</h4>
@@ -217,7 +218,20 @@
             <td class="n">No</td>
             <td class="p">Partial</td>
             <td>Free + API</td>
-            <td class="y">MIT</td>
+            <td class="y">AGPL-3.0</td>
+          </tr>
+          <tr>
+            <td><a href="https://github.com/OrchestratorInc/agent-orchestrator" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-decoration-color:var(--border)">Agent Orchestrator</a></td>
+            <td>Desktop app</td>
+            <td>15-50 on Cloud plans</td>
+            <td class="y">Worktrees</td>
+            <td class="p">CI failures routed back</td>
+            <td class="y">Desktop GUI</td>
+            <td class="y">PR board</td>
+            <td class="y">iOS + Android</td>
+            <td class="p">On a Cloud plan</td>
+            <td>Free; Cloud $20-40/mo</td>
+            <td class="y">Apache 2.0</td>
           </tr>
           <tr>
             <td><a href="https://www.conductor.build/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-decoration-color:var(--border)">Conductor</a></td>
@@ -242,7 +256,7 @@
             <td class="n">No</td>
             <td class="n">No</td>
             <td class="n">No</td>
-            <td>Free-$199/mo</td>
+            <td>Free + usage; Teams $15/user/mo</td>
             <td class="y">Yes</td>
           </tr>
           <tr>
@@ -281,11 +295,11 @@
             <td class="y">Jira/Linear</td>
             <td class="y">Web</td>
             <td class="y">Yes</td>
-            <td>$20-500+/mo</td>
+            <td>Free; Pro $20, Max $200, Teams $80/mo</td>
             <td class="n">No</td>
           </tr>
           <tr>
-            <td><a href="https://github.com/block/goose" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-decoration-color:var(--border)">Goose</a></td>
+            <td><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-decoration-color:var(--border)">Goose</a></td>
             <td>Desktop/CLI</td>
             <td>3-8</td>
             <td class="n">Manual</td>
@@ -320,7 +334,7 @@
             <td class="y">Kanban</td>
             <td class="y">iOS app + PWA</td>
             <td class="y">Yes</td>
-            <td>Free self-hosted; Cloud from $39/mo</td>
+            <td data-cta-loc="exp179-table">Free self-hosted; <a href="/start/?source=best-multi-agent-orchestrators-2026-table" style="color:var(--accent);font-weight:600;">Cloud from $39/mo</a></td>
             <td class="y">MIT + Commons Clause</td>
           </tr>
         </tbody>
@@ -339,20 +353,43 @@
       <div class="tool-meta">
         <span>By <a href="https://github.com/smtg-ai" target="_blank" rel="noopener">smtg-ai</a></span>
         <span>Go CLI/TUI</span>
-        <span><a href="https://github.com/smtg-ai/claude-squad" target="_blank" rel="noopener" style="color:inherit;">~6.9k GitHub stars</a></span>
-        <span>MIT license</span>
+        <span><a href="https://github.com/smtg-ai/claude-squad" target="_blank" rel="noopener" style="color:inherit;">~9k GitHub stars</a></span>
+        <span>AGPL-3.0 license</span>
       </div>
-      <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">The most popular open-source multi-agent CLI. Manages multiple AI terminal agents in a single TUI with tmux sessions and git worktree isolation.</p>
+      <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">A widely used open-source multi-agent CLI. Manages multiple AI terminal agents in a single TUI with tmux sessions and git worktree isolation.</p>
       <ul>
-        <li><strong>Multi-agent support</strong> &mdash; runs Claude Code, Codex, Aider, Gemini, and more simultaneously</li>
-        <li><strong>Git worktree isolation</strong> &mdash; each agent gets its own branch and worktree, preventing conflicts during implementation</li>
-        <li><strong>Attach/detach</strong> &mdash; peek at or interact with any running agent without disrupting others</li>
-        <li><strong>Visual TUI</strong> &mdash; see all agent statuses at a glance in a terminal dashboard</li>
-        <li><strong>Lightweight</strong> &mdash; single Go binary, installs in seconds</li>
+        <li><strong>Multi-agent support</strong>: runs Claude Code, Codex, Aider, Gemini, and more simultaneously</li>
+        <li><strong>Git worktree isolation</strong>: each agent gets its own branch and worktree, preventing conflicts during implementation</li>
+        <li><strong>Attach/detach</strong>: peek at or interact with any running agent without disrupting others</li>
+        <li><strong>Visual TUI</strong>: see all agent statuses at a glance in a terminal dashboard</li>
+        <li><strong>Lightweight</strong>: single Go binary, installs in seconds</li>
       </ul>
       <div class="tool-verdict">
         <strong>Best for:</strong> Developers who live in the terminal and want the simplest possible multi-agent setup. The fastest path from zero to running 5 agents in parallel.<br>
         <strong>Limitation:</strong> No usage-limit resume or stall alerts, no web dashboard, no mobile access. If an agent dies at 3am, you won't know until you check manually.
+      </div>
+    </div>
+
+    <h2 id="agent-orchestrator"><a href="https://github.com/OrchestratorInc/agent-orchestrator" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Agent Orchestrator</a></h2>
+    <div class="tool-card">
+      <h3><a href="https://github.com/OrchestratorInc/agent-orchestrator" target="_blank" rel="noopener" style="color:inherit;">Agent Orchestrator</a></h3>
+      <div class="tool-meta">
+        <span>By <a href="https://orchestrator.inc" target="_blank" rel="noopener">Orchestrator.inc</a></span>
+        <span>Desktop app (macOS, Windows, Linux)</span>
+        <span><a href="https://github.com/OrchestratorInc/agent-orchestrator" target="_blank" rel="noopener" style="color:inherit;">~16k GitHub stars</a></span>
+        <span>Apache 2.0</span>
+      </div>
+      <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">A desktop workspace built around the pull request. You describe the outcome, a main agent plans the work, and each piece goes to a worker in its own worktree until its pull request merges.</p>
+      <ul>
+        <li><strong>CI and review routing</strong>: failed checks, review comments and merge conflicts go back to the worker that owns the branch</li>
+        <li><strong>Pull request board</strong>: sessions sort into Working, Needs you, In review and Ready to merge</li>
+        <li><strong>30+ agent CLIs</strong>: Claude Code, Codex, Cursor, Gemini CLI, Copilot, Aider and more</li>
+        <li><strong>Phone apps</strong>: free iPhone, iPad and Android apps paired by QR code</li>
+        <li><strong>Cloud plans</strong>: hosted sandboxes, Starter $20/month (15 agents at once) and Pro $40/month (50 agents)</li>
+      </ul>
+      <div class="tool-verdict">
+        <strong>Best for:</strong> Developers with a steady stream of coding tasks that end in pull requests.<br>
+        <strong>Limitation:</strong> Agents run on your desktop unless you pay for Cloud or add a remote Linux host, which its README marks experimental. It stays focused on code. See <a href="/compare/amux-vs-agent-orchestrator/">amux vs Agent Orchestrator</a>.
       </div>
     </div>
 
@@ -366,11 +403,11 @@
       </div>
       <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">A native Mac app for running 3&ndash;8 parallel coding agents with checkpoints, spotlight testing, and multi-model comparison. Built by the team behind the Melty open-source AI editor. Conductor announced on November 4, 2026 that it is joining Meta and would wind down, then said on November 12 that it will keep developing the app (<a href="/compare/amux-vs-conductor/">what changed</a>).</p>
       <ul>
-        <li><strong>Checkpoints</strong> &mdash; automatic snapshots let you roll back any agent's work to any point</li>
-        <li><strong>Spotlight testing</strong> &mdash; sync changes back to your main repo for testing before committing to a merge</li>
-        <li><strong>Multi-model mode</strong> &mdash; run Claude and Codex on the same prompt side by side to compare approaches</li>
-        <li><strong>Native Mac GUI</strong> &mdash; polished visual interface for managing parallel work</li>
-        <li><strong>Git worktree isolation</strong> &mdash; each agent works independently without merge conflicts</li>
+        <li><strong>Checkpoints</strong>: automatic snapshots let you roll back any agent's work to any point</li>
+        <li><strong>Spotlight testing</strong>: sync changes back to your main repo for testing before committing to a merge</li>
+        <li><strong>Multi-model mode</strong>: run Claude and Codex on the same prompt side by side to compare approaches</li>
+        <li><strong>Native Mac GUI</strong>: polished visual interface for managing parallel work</li>
+        <li><strong>Git worktree isolation</strong>: each agent works in its own copy of the repo</li>
       </ul>
       <div class="tool-verdict">
         <strong>Best for:</strong> Mac developers who want a visual, polished experience for managing a handful of parallel agents with the ability to compare different models on the same task.<br>
@@ -384,20 +421,20 @@
       <div class="tool-meta">
         <span>By <a href="https://github.com/Kilo-Org/kilocode" target="_blank" rel="noopener">Kilo-Org</a> ($8M seed)</span>
         <span>VS Code / JetBrains / CLI</span>
-        <span><a href="https://github.com/Kilo-Org/kilocode" target="_blank" rel="noopener" style="color:inherit;">~10k GitHub stars</a></span>
+        <span><a href="https://github.com/Kilo-Org/kilocode" target="_blank" rel="noopener" style="color:inherit;">~28k GitHub stars</a></span>
         <span>Open source</span>
       </div>
       <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">A superset of <a href="https://github.com/cline/cline" target="_blank" rel="noopener">Cline</a> and <a href="https://github.com/RooCodeInc/Roo-Code" target="_blank" rel="noopener">Roo Code</a> with an Agent Manager panel for multi-session orchestration. The most full-featured IDE-based orchestrator, supporting 500+ AI models.</p>
       <ul>
-        <li><strong>Agent Manager</strong> &mdash; multi-session panel with git worktree isolation, visible inside your IDE</li>
-        <li><strong>Multi-surface</strong> &mdash; works in VS Code, JetBrains, and as a CLI</li>
-        <li><strong>500+ model support</strong> &mdash; Anthropic, OpenAI, Google, local models, and more</li>
-        <li><strong>Kilo Marketplace</strong> &mdash; community skills, MCP servers, and custom modes</li>
-        <li><strong>KiloClaw</strong> &mdash; cloud agent option for running tasks remotely ($49/month)</li>
+        <li><strong>Agent Manager</strong>: multi-session panel with git worktree isolation, visible inside your IDE</li>
+        <li><strong>Multi-surface</strong>: works in VS Code, JetBrains, and as a CLI</li>
+        <li><strong>500+ model support</strong>: Anthropic, OpenAI, Google, local models, and more</li>
+        <li><strong>Kilo Marketplace</strong>: community skills, MCP servers, and custom modes</li>
+        <li><strong>KiloClaw</strong>: cloud agent option for running tasks remotely ($49/month)</li>
       </ul>
       <div class="tool-verdict">
         <strong>Best for:</strong> Developers who want multi-agent orchestration without leaving their IDE. Especially strong if you use both VS Code and JetBrains across projects.<br>
-        <strong>Limitation:</strong> IDE-centric design means no standalone dashboard, no mobile access, no unattended overnight operation. Subscription costs can add up for heavy use.
+        <strong>Limitation:</strong> IDE-centric design means no standalone dashboard, no mobile access, no unattended overnight operation. Model usage is billed on top at provider rates.
       </div>
     </div>
 
@@ -411,10 +448,10 @@
       </div>
       <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;"><a href="https://anthropic.com" target="_blank" rel="noopener">Anthropic's</a> built-in multi-agent orchestration. One session acts as team lead, assigns tasks to teammate agents, and synthesizes results. No external tooling required.</p>
       <ul>
-        <li><strong>Zero setup</strong> &mdash; built directly into Claude Code, no installation or configuration needed</li>
-        <li><strong>Native coordination</strong> &mdash; teammates communicate through the lead agent and can talk directly to each other</li>
-        <li><strong>Atomic task claiming</strong> &mdash; shared task list prevents duplicate work</li>
-        <li><strong>Cross-layer tasks</strong> &mdash; designed for tasks that span frontend, backend, and tests simultaneously</li>
+        <li><strong>Zero setup</strong>: built directly into Claude Code, no installation or configuration needed</li>
+        <li><strong>Native coordination</strong>: teammates communicate through the lead agent and can talk directly to each other</li>
+        <li><strong>Atomic task claiming</strong>: shared task list prevents duplicate work</li>
+        <li><strong>Cross-layer tasks</strong>: designed for tasks that span frontend, backend, and tests simultaneously</li>
       </ul>
       <div class="tool-verdict">
         <strong>Best for:</strong> Teams already invested in Claude Code who want multi-agent without adding another tool. Excels at tightly coupled tasks where agents need to coordinate on shared files.<br>
@@ -428,15 +465,15 @@
       <div class="tool-meta">
         <span>By <a href="https://openai.com" target="_blank" rel="noopener">OpenAI</a></span>
         <span>Cloud platform + open-source CLI</span>
-        <span><a href="https://github.com/openai/codex" target="_blank" rel="noopener" style="color:inherit;">~75.6k GitHub stars (CLI)</a></span>
+        <span><a href="https://github.com/openai/codex" target="_blank" rel="noopener" style="color:inherit;">~139k GitHub stars (CLI)</a></span>
       </div>
       <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">Cloud-based agent platform with sandboxed environments for each task. The highest parallel capacity of any tool here, with enterprise-grade infrastructure behind it.</p>
       <ul>
-        <li><strong>Cloud sandboxes</strong> &mdash; each task runs in its own isolated environment, preloaded with your repo</li>
-        <li><strong>Massive parallelism</strong> &mdash; run dozens of tasks simultaneously with no local resource constraints</li>
-        <li><strong>Automations</strong> &mdash; configure unprompted work like issue triage, alert monitoring, and CI/CD responses</li>
-        <li><strong>Web dashboard</strong> &mdash; full visibility into running and completed tasks from any device</li>
-        <li><strong>Open-source CLI</strong> &mdash; Rust-based CLI with MCP server support and GPT-5.4/GPT-5.3-Codex models</li>
+        <li><strong>Cloud sandboxes</strong>: each task runs in its own isolated environment, preloaded with your repo</li>
+        <li><strong>Massive parallelism</strong>: run dozens of tasks simultaneously with no local resource constraints</li>
+        <li><strong>Automations</strong>: configure unprompted work like issue triage, alert monitoring, and CI/CD responses</li>
+        <li><strong>Web dashboard</strong>: full visibility into running and completed tasks from any device</li>
+        <li><strong>Open-source CLI</strong>: Rust-based CLI with MCP server support and GPT-5.4/GPT-5.3-Codex models</li>
       </ul>
       <div class="tool-verdict">
         <strong>Best for:</strong> Teams with budget who want maximum parallelism without managing local infrastructure. The "enterprise default" for organizations already using OpenAI.<br>
@@ -454,36 +491,36 @@
       </div>
       <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">The most autonomous agent on this list. Devin reads tickets from <a href="https://linear.app/" target="_blank" rel="noopener">Linear</a>/<a href="https://www.atlassian.com/software/jira" target="_blank" rel="noopener">Jira</a>, navigates your codebase, writes code, runs tests, and opens PRs without human intervention. Not an orchestrator in the traditional sense &mdash; it <em>is</em> the agent.</p>
       <ul>
-        <li><strong>Full autonomy</strong> &mdash; goes from ticket to merged PR with ~75% success rate</li>
-        <li><strong>Deep integrations</strong> &mdash; Jira, Linear, Slack, GitHub PRs, CI pipelines</li>
-        <li><strong>Cloud VMs</strong> &mdash; each task runs in its own virtual machine with full system access</li>
-        <li><strong>Devin Review</strong> &mdash; companion code review tool (free during early access)</li>
+        <li><strong>Full autonomy</strong>: goes from ticket to merged PR with ~75% success rate</li>
+        <li><strong>Deep integrations</strong>: Jira, Linear, Slack, GitHub PRs, CI pipelines</li>
+        <li><strong>Cloud VMs</strong>: each task runs in its own virtual machine with full system access</li>
+        <li><strong>Devin Review</strong>: companion code review tool (free during early access)</li>
       </ul>
       <div class="tool-verdict">
         <strong>Best for:</strong> Teams willing to delegate entire tickets to an AI without supervision. Best autonomy of any tool listed.<br>
-        <strong>Limitation:</strong> The most expensive option at scale ($500+/month for heavy use). Struggles with ambiguous requirements and unusual codebases. You lose control over implementation approach. 25% failure rate means you still review everything.
+        <strong>Limitation:</strong> Plans are Free, Pro $20, Max $200 and Teams $80 a month, with extra usage billed on top. Struggles with ambiguous requirements and unusual codebases. You lose control over implementation approach. 25% failure rate means you still review everything.
       </div>
     </div>
 
-    <h2 id="goose"><a href="https://github.com/block/goose" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Goose</a></h2>
+    <h2 id="goose"><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Goose</a></h2>
     <div class="tool-card">
-      <h3><a href="https://github.com/block/goose" target="_blank" rel="noopener" style="color:inherit;">Goose</a></h3>
+      <h3><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" style="color:inherit;">Goose</a></h3>
       <div class="tool-meta">
         <span>By <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Linux Foundation</a> AAIF (originally <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a>)</span>
         <span>Desktop app + CLI</span>
-        <span><a href="https://github.com/block/goose" target="_blank" rel="noopener" style="color:inherit;">~29k GitHub stars</a></span>
+        <span><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" style="color:inherit;">~58k GitHub stars</a></span>
         <span>Apache 2.0</span>
       </div>
       <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">A general-purpose AI agent with subagent spawning and 70+ extensions via MCP. Not a dedicated orchestrator, but includes multi-agent capabilities through its extension system.</p>
       <ul>
-        <li><strong>Model-agnostic</strong> &mdash; works with 15+ LLM providers including local models via Ollama</li>
-        <li><strong>70+ MCP extensions</strong> &mdash; databases, APIs, browsers, GitHub, Google Drive, and more</li>
-        <li><strong>Portable workflows</strong> &mdash; YAML-based workflows that can be shared and run in CI</li>
-        <li><strong>Security built-in</strong> &mdash; prompt injection detection, tool permission controls, sandbox mode</li>
-        <li><strong>Subagent spawning</strong> &mdash; can launch independent sub-tasks for parallel execution</li>
+        <li><strong>Model-agnostic</strong>: works with 15+ LLM providers including local models via Ollama</li>
+        <li><strong>70+ MCP extensions</strong>: databases, APIs, browsers, GitHub, Google Drive, and more</li>
+        <li><strong>Portable workflows</strong>: YAML-based workflows that can be shared and run in CI</li>
+        <li><strong>Security built-in</strong>: prompt injection detection, tool permission controls, sandbox mode</li>
+        <li><strong>Subagent spawning</strong>: can launch independent sub-tasks for parallel execution</li>
       </ul>
       <div class="tool-verdict">
-        <strong>Best for:</strong> Teams that need a Swiss Army knife &mdash; not just coding but research, data analysis, and automation. The strongest MCP ecosystem of any tool listed.<br>
+        <strong>Best for:</strong> Teams that need one general agent for research, data analysis and automation as well as code. The strongest MCP ecosystem of any tool listed.<br>
         <strong>Limitation:</strong> General-purpose design means orchestration features are less mature than dedicated tools. Subagents are basic compared to purpose-built multi-agent managers. No dedicated fleet dashboard.
       </div>
     </div>
@@ -494,16 +531,16 @@
       <div class="tool-meta">
         <span>By <a href="https://github.com/standardagents" target="_blank" rel="noopener">Standard Agents</a></span>
         <span>Node.js CLI</span>
-        <span><a href="https://github.com/standardagents/dmux" target="_blank" rel="noopener" style="color:inherit;">~1.3k GitHub stars</a></span>
+        <span><a href="https://github.com/standardagents/dmux" target="_blank" rel="noopener" style="color:inherit;">~1.8k GitHub stars</a></span>
         <span>MIT license</span>
       </div>
       <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">A tmux-based multiplexer that creates a pane per task with git worktree isolation. Supports 11 different AI agent CLIs and includes AI-generated branch names via OpenRouter.</p>
       <ul>
-        <li><strong>11 agent backends</strong> &mdash; Claude Code, Codex, Gemini CLI, Qwen CLI, Amp CLI, and six more</li>
-        <li><strong>Multi-select launches</strong> &mdash; run any combination of agents on the same prompt to compare approaches</li>
-        <li><strong>Smart merging</strong> &mdash; auto-commit and merge cleanup across parallel branches</li>
-        <li><strong>AI naming</strong> &mdash; AI-generated branch names and commit messages via OpenRouter</li>
-        <li><strong>Built-in file browser</strong> &mdash; inspect panes and search files without switching context</li>
+        <li><strong>11 agent backends</strong>: Claude Code, Codex, Gemini CLI, Qwen CLI, Amp CLI, and six more</li>
+        <li><strong>Multi-select launches</strong>: run any combination of agents on the same prompt to compare approaches</li>
+        <li><strong>Smart merging</strong>: auto-commit and merge cleanup across parallel branches</li>
+        <li><strong>AI naming</strong>: AI-generated branch names and commit messages via OpenRouter</li>
+        <li><strong>Built-in file browser</strong>: inspect panes and search files without switching context</li>
       </ul>
       <div class="tool-verdict">
         <strong>Best for:</strong> Developers who want to test multiple AI agents on the same task to compare quality. The broadest agent backend support of any orchestrator.<br>
@@ -521,15 +558,15 @@
       </div>
       <p style="font-size:0.88rem;color:var(--dim);margin-bottom:1rem;">A self-hosted control plane for running an AI engineering team from one dashboard or your phone. One Rust binary plus SQLite provides session management for Claude Code, Codex and Gemini CLI, a web dashboard, REST API, kanban board, usage-limit resume and stall alerts, an iOS app, and CRM, email and browser automation for business tasks. Self-host it free, or run it on an always-on <a href="/cloud/">amux Cloud</a> server from $39/mo.</p>
       <ul>
-        <li><strong>Recovery</strong> &mdash; holds delivery through usage limits and resumes at the provider's reset, brings every worker back in its own conversation after a macOS reboot, and flags stalled board work with an owner alert</li>
+        <li><strong>Recovery</strong>: holds delivery through usage limits and resumes at the provider's reset, brings every worker back in its own conversation after a macOS reboot, and flags stalled board work with an owner alert</li>
         <li><strong>Web dashboard, iOS app and PWA</strong>: monitor all agents from any device, peek at output in real time, get push notifications on failures</li>
-        <li><strong>Kanban board</strong> &mdash; shared task board with atomic claiming &mdash; agents pick tasks, move them through todo/doing/done, and report results</li>
-        <li><strong>REST API</strong> &mdash; everything is API-driven: sessions, board, notes, CRM. Build custom workflows and automations on top</li>
+        <li><strong>Kanban board</strong>: shared task board with atomic claiming: agents pick tasks, move them through todo/doing/done, and report results</li>
+        <li><strong>REST API</strong>: everything is API-driven: sessions, board, notes, CRM. Build custom workflows and automations on top</li>
         <li><strong>One binary</strong>: a single Rust binary with SQLite for state, no npm and no Docker; one-line install with <code>curl -fsSL https://amux.io/install.sh | bash</code></li>
-        <li><strong>Git worktree sessions</strong> &mdash; agents work in isolated worktrees with committed file diffs visible in the dashboard</li>
+        <li><strong>Git worktree sessions</strong>: agents work in isolated worktrees with committed file diffs visible in the dashboard</li>
       </ul>
       <div class="tool-verdict">
-        <strong>Best for:</strong> Solo developers and small teams who want to run 10-50 agents overnight with usage-limit resume, stall alerts and mobile monitoring. The only open-source orchestrator built specifically for unattended operation.<br>
+        <strong>Best for:</strong> Solo developers and small teams who want to run 10-50 agents overnight with usage-limit resume, stall alerts and mobile monitoring. Built for unattended operation first.<br>
         <strong>Limitation:</strong> no native terminal UI like Claude Squad; you use the web dashboard or phone app. Newer project with a smaller community than Claude Squad or Goose. Self-hosting for overnight runs needs a machine that stays on, which <a href="/start/?source=best-multi-agent-orchestrators-2026">amux Cloud</a> provides.
       </div>
     </div>
@@ -578,10 +615,11 @@
     </div>
 
     <div class="verdict-box">
-      <h3>I want everything open source and self-hosted</h3>
+      <h3>I want to read the source and host it myself</h3>
       <ul>
-        <li><strong>amux</strong> for the most complete self-hosted orchestrator (dashboard, board, API, usage-limit and reboot recovery)</li>
-        <li><strong>Claude Squad</strong> for a lightweight, terminal-only alternative</li>
+        <li><strong>Agent Orchestrator</strong> (Apache 2.0) for a desktop app built around pull requests</li>
+        <li><strong>Claude Squad</strong> (AGPL-3.0) for a lightweight, terminal-only tool</li>
+        <li><strong>amux</strong> for a self-hosted server with a dashboard, board, API and usage-limit recovery; its source is available under MIT + Commons Clause, which restricts reselling it</li>
         <li><strong>Goose</strong> if you need general-purpose agent capabilities beyond just coding</li>
       </ul>
     </div>
@@ -590,12 +628,12 @@
     <h2 id="verdict">The Verdict</h2>
     <p>There is no single best orchestrator. The right choice depends on where you sit on three axes:</p>
     <ol style="font-size:0.92rem;line-height:1.9;">
-      <li><strong>Terminal vs. GUI vs. Cloud</strong> &mdash; Claude Squad and dmux are terminal-native. Conductor and Kilo Code provide visual interfaces. Codex and Devin run in the cloud. amux sits in between with a web dashboard you can access from anywhere.</li>
-      <li><strong>Supervised vs. Unattended</strong> &mdash; most orchestrators assume you're watching. Only amux, Codex, and Devin are designed for agents to run for hours without human intervention.</li>
-      <li><strong>Budget</strong> &mdash; the open-source tools (Claude Squad, dmux, amux, Goose) are free. Devin and Codex charge for their platforms on top of model API costs. The API costs themselves are the same regardless of orchestrator.</li>
+      <li><strong>Terminal vs. GUI vs. Cloud</strong>: Claude Squad and dmux are terminal-native. Conductor and Kilo Code provide visual interfaces. Codex and Devin run in the cloud. amux sits in between with a web dashboard you can access from anywhere.</li>
+      <li><strong>Supervised vs. Unattended</strong>: most orchestrators assume you're watching. Only amux, Codex, and Devin are designed for agents to run for hours without human intervention.</li>
+      <li><strong>Budget</strong>: Claude Squad, dmux, Goose, Agent Orchestrator and a self-hosted amux are free. Devin and Codex charge for their platforms on top of model API costs. The API costs themselves are the same regardless of orchestrator.</li>
     </ol>
     <p>If you're starting with multi-agent coding today, <strong>Claude Squad</strong> gets you running in 2 minutes. If you want to scale to overnight fleets that keep going through usage limits, <strong>amux</strong> is built for that. If your organization is already on OpenAI, <strong>Codex</strong> is the path of least resistance. And if you want maximum autonomy and can afford it, <strong>Devin</strong> will surprise you with what it can do unsupervised.</p>
-    <p>The orchestration layer is less than six months old as a recognized category. All nine of these tools are shipping features weekly. The best advice: pick one, run 5 agents on a real project this week, and see where it breaks. That's where the next generation of tooling will focus.</p>
+    <p>The orchestration layer is less than six months old as a recognized category. Most of these tools ship new features every week. The best advice: pick one, run 5 agents on a real project this week, and see where it breaks. That's where the next generation of tooling will focus.</p>
 
     <!-- ───────── FAQ ───────── -->
     <h2 id="faq">FAQ</h2>
@@ -646,7 +684,7 @@
       <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
         <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">What does an orchestrator cost?</summary>
         <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
-          <p>Most orchestrators are free to use (Claude Squad, dmux, amux, Goose). You pay only for the underlying AI model API usage. Conductor was a free Mac app and stopped taking new sign-ups on November 4, 2026. Devin starts at $20/month plus per-unit compute costs. Kilo Code's full features require a subscription ($19&ndash;$199/month). The primary cost in any setup is the API tokens consumed by your agents, typically $100&ndash;$300/month for a developer running 5&ndash;10 agents daily.</p>
+          <p>Most orchestrators are free to use (Claude Squad, dmux, amux, Goose). You pay only for the underlying AI model API usage. Conductor is a Mac app; it stopped new sign-ups on November 4, 2026, and its site offers the download again as of December 17, 2026. Agent Orchestrator is free on your own machine, with Cloud plans at $20 and $40 a month. Devin has a Free plan, then Pro $20, Max $200 and Teams $80 a month. Kilo Code is free with your own models, and its Teams plan is $15 per user a month. The primary cost in any setup is the API tokens consumed by your agents, typically $100&ndash;$300/month for a developer running 5&ndash;10 agents daily.</p>
         </div>
       </details>
 

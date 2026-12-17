@@ -1,5 +1,136 @@
 [
   {
+    "hash": "412981fda99970451e59678e85f3d9193cb74adb",
+    "short": "412981fd",
+    "title": "An open document survives a dropped connection",
+    "date": "2026-12-17",
+    "type": "fix",
+    "tags": [
+      "files",
+      "collaboration"
+    ],
+    "description": "A markdown file left open while the server restarted could end up with its whole text written twice. It now goes back to ordinary saves when the connection drops, keeps what you typed offline, and rejoins live editing once everything is saved."
+  },
+  {
+    "hash": "0d89c94f3d3f8b5a7266c1bec0f61fede9ae9942",
+    "short": "0d89c94f",
+    "title": "Move a worker to another folder and keep its conversation",
+    "date": "2026-12-17",
+    "type": "fix",
+    "tags": [
+      "workers",
+      "sessions"
+    ],
+    "description": "Changing a worker's directory used to restart it with an empty conversation. It now picks up the same conversation in the new folder, and a folder that does not exist is refused before anything stops."
+  },
+  {
+    "hash": "7e2441fa9db217234cb74b38adbdc7408272d3d4",
+    "short": "7e2441fa",
+    "title": "Run your Google calendars from amux",
+    "date": "2026-12-16",
+    "type": "feat",
+    "tags": [
+      "calendar",
+      "google"
+    ],
+    "description": "Create, edit, move and delete events on any connected Google calendar, answer invitations, and drag to reschedule, without leaving amux. There are day, week, month, year, schedule and 4-day views with search across accounts. Guests are emailed only when you tick the box."
+  },
+  {
+    "hash": "2c2712dd6ad7f78dbda732215d436eb9fb2dd9e3",
+    "short": "2c2712dd",
+    "title": "Factories: one job, done on a rhythm, with results in one place",
+    "date": "2026-12-16",
+    "type": "feat",
+    "tags": [
+      "factories",
+      "automation"
+    ],
+    "description": "Pick a factory from the gallery, name it and give it files, and amux sets up the worker and the schedule behind it. Its page shows what needs you, the latest results and a box to ask for changes. You can also describe a factory in YAML."
+  },
+  {
+    "hash": "08eb474680c8cc7e1a8cefb30f9c681df3f4afab",
+    "short": "08eb4746",
+    "title": "Cmd-click opens anything in a new tab",
+    "date": "2026-12-16",
+    "type": "feat",
+    "tags": [
+      "dashboard",
+      "ux"
+    ],
+    "description": "Cmd-click (Ctrl elsewhere) on a worker, a view or a file opens it in a new tab and leaves the one you are on alone. In the Mac app it opens a native tab."
+  },
+  {
+    "hash": "838a8c9ced1136e6f748cb50df5d26522392fcb6",
+    "short": "838a8c9c",
+    "title": "Add a model, choose where it runs, and try it",
+    "date": "2026-12-16",
+    "type": "feat",
+    "tags": [
+      "models",
+      "local ai"
+    ],
+    "description": "The Models tab holds models from Ollama, Hugging Face or any OpenAI-compatible address, and runs them on your server, an endpoint, or an open browser, iPhone or Mac app. Generate, classify and embed all return the same shape, so you can compare runtimes side by side. Workers can call the same models over the API."
+  },
+  {
+    "hash": "12562c28af578733eff3ba514d41e838a018da95",
+    "short": "12562c28",
+    "title": "A worker can turn down a request and say why",
+    "date": "2026-12-16",
+    "type": "feat",
+    "tags": [
+      "workers",
+      "board"
+    ],
+    "description": "When one worker asks another for something that is not its job, the second can decline with a reason. The sender hears back and decides whether to do it itself, send it to the right worker or drop it, so requests no longer vanish quietly."
+  },
+  {
+    "hash": "d6f7e7bd2c08fe3176508501b9b9a1f19a597fba",
+    "short": "d6f7e7bd",
+    "title": "Sidecars: extra terminals beside a worker",
+    "date": "2026-12-15",
+    "type": "feat",
+    "tags": [
+      "workers",
+      "terminal"
+    ],
+    "description": "Open a named terminal next to a worker and ask it something without interrupting the worker's own run. A sidecar uses the same model, folder and settings, with its own conversation, and nothing from the board or other workers is sent to it. See it at amux.io/demos/sidecars/."
+  },
+  {
+    "hash": "0a890359f9e5406c8caa8f63828b9bc7b6f74728",
+    "short": "0a890359",
+    "title": "Annotate an app together",
+    "date": "2026-12-15",
+    "type": "feat",
+    "tags": [
+      "apps",
+      "collaboration"
+    ],
+    "description": "Open an app a worker built, pin notes on the parts you want changed, and send them to that worker in one go. Several people can add and edit notes at once and see each other's cursors. See it at amux.io/demos/apps/."
+  },
+  {
+    "hash": "79841a9e237de63f0fe56bb9c3fde2cb0284dff9",
+    "short": "79841a9e",
+    "title": "A calmer first day",
+    "date": "2026-12-15",
+    "type": "feat",
+    "tags": [
+      "onboarding",
+      "ux"
+    ],
+    "description": "A new amux opens with a few tabs instead of all of them. More lists the rest with one line each on what they are for, and a tab joins your bar when you open it. Show every tab brings them all back, and your bar follows you across devices."
+  },
+  {
+    "hash": "bbcf3c62a5287e808a39862452ba6c365e9f69ed",
+    "short": "bbcf3c62",
+    "title": "Download a folder as a zip",
+    "date": "2026-12-15",
+    "type": "feat",
+    "tags": [
+      "files"
+    ],
+    "description": "Any folder in Files has Download as zip in its menu, and the multi-select Download button now works on folders too. It streams as it builds, so large folders start right away."
+  },
+  {
     "hash": "be4cc6a480edc99dc6a2a61387be011dc38f6906",
     "short": "be4cc6a4",
     "title": "Your theme follows you to every device",
