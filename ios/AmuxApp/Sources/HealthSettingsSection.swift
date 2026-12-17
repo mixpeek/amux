@@ -25,7 +25,7 @@ struct HealthSettingsSection: View {
         } header: {
             Text("Apple Health")
         } footer: {
-            Text("Reads steps, activity, heart, sleep, workouts, body and nutrition from Health and saves them only on your own amux server. Only the workers you allow in Connectors > Apple Health can read them (gainz by default). amux never writes to Health. Choose which kinds it may read in iOS Settings > Health > Data Access & Devices > amux.")
+            Text("Reads everything Health lets an app read (activity, heart, sleep, workouts, body, nutrition, hearing, vitals, symptoms, cycle and mood) and saves it only on your own amux server, as files in its health folder. Only the workers you allow in Connectors > Apple Health can read them (gainz by default). amux never writes to Health. Choose which kinds it may read in iOS Settings > Health > Data Access & Devices > amux.")
         }
     }
 

@@ -122,6 +122,16 @@ async fn health_data_is_owner_written_idempotent_and_readable_by_workers() {
     let (_, v) = worker_get(&app, "/api/healthkit/samples?type=StepCount", "gainz").await;
     assert_eq!(v["samples"].as_array().unwrap().len(), 2);
 
+    // The same data as ordinary files, a moment after the upload.
+    let file = _dir.path().join("health/StepCount.csv");
+    for _ in 0..100 {
+        if file.exists() && _dir.path().join("health/index.json").exists() { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let text = std::fs::read_to_string(&file).expect("StepCount.csv is written after an upload");
+    assert_eq!(text.lines().count(), 3, "a header and both samples: {text}");
+    assert!(std::fs::read_to_string(_dir.path().join("health/daily.csv")).unwrap().contains("StepCount"));
+
     // Deleted on the phone: gone, and a late re-upload does not bring it back.
     let (_, v) = call(&app, "POST", "/api/healthkit/samples", Some("owner-tok"), Some(json!({"device": "iphone-test", "deleted": ["S1"]}))).await;
     assert_eq!(v["deleted"], 1, "{v}");

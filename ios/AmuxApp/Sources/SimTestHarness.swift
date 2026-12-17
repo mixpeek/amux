@@ -70,13 +70,22 @@ final class SimTestHarness {
             case "seed":
                 let now = Date()
                 let steps = (req["steps"] as? [Double]) ?? [1000]
-                let objs: [HKQuantitySample] = steps.enumerated().map { i, n in
+                let objs: [HKSample] = steps.enumerated().map { i, n in
                     let start = now.addingTimeInterval(Double(-3600 * (i + 1)))
                     return HKQuantitySample(type: HKQuantityType(.stepCount), quantity: HKQuantity(unit: .count(), doubleValue: n),
                                             start: start, end: start.addingTimeInterval(600))
                 } + [HKQuantitySample(type: HKQuantityType(.heartRate),
                                       quantity: HKQuantity(unit: HKUnit.count().unitDivided(by: .minute()), doubleValue: 61),
-                                      start: now.addingTimeInterval(-120), end: now.addingTimeInterval(-120))]
+                                      start: now.addingTimeInterval(-120), end: now.addingTimeInterval(-120)),
+                     HKQuantitySample(type: HKQuantityType(.bloodGlucose), quantity: HKQuantity(unit: HKUnit(from: "mg/dL"), doubleValue: 92),
+                                      start: now.addingTimeInterval(-300), end: now.addingTimeInterval(-300)),
+                     // Older than a year: read too, since weight is not written all day.
+                     HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 70),
+                                      start: now.addingTimeInterval(-800 * 86_400), end: now.addingTimeInterval(-800 * 86_400)),
+                     HKCategorySample(type: HKCategoryType(.sleepAnalysis), value: HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
+                                      start: now.addingTimeInterval(-30_000), end: now.addingTimeInterval(-26_400)),
+                     HKCategorySample(type: HKCategoryType(.headache), value: HKCategoryValueSeverity.mild.rawValue,
+                                      start: now.addingTimeInterval(-7200), end: now.addingTimeInterval(-3600))]
                 do {
                     try await sync.store.save(objs)
                     body["seeded"] = objs.map { $0.uuid.uuidString }

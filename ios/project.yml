@@ -109,7 +109,7 @@ targets:
           - location
           - audio
           - bluetooth-central
-        NSHealthShareUsageDescription: "amux reads your Health data (steps, activity, heart, sleep, workouts, body and nutrition) and saves it only on your own amux server, where your workers can use it."
+        NSHealthShareUsageDescription: "amux reads the Health data you allow (activity, heart, sleep, workouts, body, nutrition, vitals, symptoms and more) and saves it only on your own amux server, where the workers you allow can use it."
         # Asked only by a Debug simulator build, where the e2e test seeds samples; the app never writes to Health.
         NSHealthUpdateUsageDescription: "Test builds of amux add sample Health data in the simulator. The app you install never writes to Health."
         ITSAppUsesNonExemptEncryption: false

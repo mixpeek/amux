@@ -29,53 +29,153 @@ struct HealthDeletion: Codable, Equatable, Identifiable {
     var id: String
 }
 
-/// What the app reads. Each quantity type has the unit its values are sent in.
+/// What the app reads: everything HealthKit offers a third-party app as samples
+/// (owner, 2026-12-17: "pull anything from my health data"). Not here: clinical
+/// records (their own entitlement), workout routes and heartbeat series (they
+/// hang off other samples), and the fixed facts such as birth date.
 enum HealthCatalog {
-    static let quantities: [(HKQuantityTypeIdentifier, HKUnit)] = [
-        (.stepCount, .count()),
-        (.distanceWalkingRunning, .meter()),
-        (.distanceCycling, .meter()),
-        (.flightsClimbed, .count()),
-        (.activeEnergyBurned, .kilocalorie()),
-        (.basalEnergyBurned, .kilocalorie()),
-        (.appleExerciseTime, .minute()),
-        (.heartRate, HKUnit.count().unitDivided(by: .minute())),
-        (.restingHeartRate, HKUnit.count().unitDivided(by: .minute())),
-        (.walkingHeartRateAverage, HKUnit.count().unitDivided(by: .minute())),
-        (.heartRateVariabilitySDNN, .secondUnit(with: .milli)),
-        (.vo2Max, HKUnit(from: "ml/kg*min")),
-        (.oxygenSaturation, .percent()),
-        (.respiratoryRate, HKUnit.count().unitDivided(by: .minute())),
-        (.bodyMass, .gramUnit(with: .kilo)),
-        (.bodyFatPercentage, .percent()),
-        (.leanBodyMass, .gramUnit(with: .kilo)),
-        (.bodyMassIndex, .count()),
-        (.dietaryEnergyConsumed, .kilocalorie()),
-        (.dietaryProtein, .gram()),
-        (.dietaryCarbohydrates, .gram()),
-        (.dietaryFatTotal, .gram()),
-        (.dietaryWater, .liter()),
+    /// Every quantity type HealthKit lets an app read (iOS 26 SDK), by the unit
+    /// its values are sent in. Named rather than written as constants: HealthKit
+    /// answers nil for a type this iOS does not have, so an older iPhone reads
+    /// what it has with no version check.
+    static let quantityNames: [(unit: String, types: String)] = [
+        ("degC", """
+            AppleSleepingWristTemperature WaterTemperature BasalBodyTemperature BodyTemperature
+            """),
+        ("%", """
+            BodyFatPercentage AtrialFibrillationBurden PeripheralPerfusionIndex AppleWalkingSteadiness
+            WalkingAsymmetryPercentage WalkingDoubleSupportPercentage BloodAlcoholContent OxygenSaturation
+            """),
+        ("kg", """
+            BodyMass LeanBodyMass
+            """),
+        ("count", """
+            BodyMassIndex FlightsClimbed NikeFuel PushCount StepCount SwimmingStrokeCount
+            NumberOfAlcoholicBeverages NumberOfTimesFallen UVExposure AppleSleepingBreathingDisturbances
+            InhalerUsage
+            """),
+        ("S", """
+            ElectrodermalActivity
+            """),
+        ("m", """
+            Height WaistCircumference DistanceCrossCountrySkiing DistanceCycling DistanceDownhillSnowSports
+            DistancePaddleSports DistanceRowing DistanceSkatingSports DistanceSwimming DistanceWalkingRunning
+            DistanceWheelchair UnderwaterDepth RunningStrideLength SixMinuteWalkTestDistance WalkingStepLength
+            """),
+        ("kcal", """
+            ActiveEnergyBurned BasalEnergyBurned DietaryEnergyConsumed
+            """),
+        ("min", """
+            AppleExerciseTime AppleMoveTime AppleStandTime TimeInDaylight
+            """),
+        ("m/s", """
+            CrossCountrySkiingSpeed CyclingSpeed PaddleSportsSpeed RowingSpeed RunningSpeed StairAscentSpeed
+            StairDescentSpeed WalkingSpeed
+            """),
+        ("count/min", """
+            CyclingCadence HeartRate HeartRateRecoveryOneMinute RestingHeartRate WalkingHeartRateAverage
+            RespiratoryRate
+            """),
+        ("W", """
+            CyclingFunctionalThresholdPower CyclingPower RunningPower
+            """),
+        ("appleEffortScore", """
+            EstimatedWorkoutEffortScore WorkoutEffortScore
+            """),
+        ("kcal/(kg*hr)", """
+            PhysicalEffort
+            """),
+        ("dBASPL", """
+            EnvironmentalAudioExposure EnvironmentalSoundReduction HeadphoneAudioExposure
+            """),
+        ("ms", """
+            HeartRateVariabilitySDNN RunningGroundContactTime
+            """),
+        ("ml/kg*min", """
+            VO2Max
+            """),
+        ("cm", """
+            RunningVerticalOscillation
+            """),
+        ("g", """
+            DietaryBiotin DietaryCaffeine DietaryCalcium DietaryCarbohydrates DietaryChloride
+            DietaryCholesterol DietaryChromium DietaryCopper DietaryFatMonounsaturated
+            DietaryFatPolyunsaturated DietaryFatSaturated DietaryFatTotal DietaryFiber DietaryFolate
+            DietaryIodine DietaryIron DietaryMagnesium DietaryManganese DietaryMolybdenum DietaryNiacin
+            DietaryPantothenicAcid DietaryPhosphorus DietaryPotassium DietaryProtein DietaryRiboflavin
+            DietarySelenium DietarySodium DietarySugar DietaryThiamin DietaryVitaminA DietaryVitaminB12
+            DietaryVitaminB6 DietaryVitaminC DietaryVitaminD DietaryVitaminE DietaryVitaminK DietaryZinc
+            """),
+        ("L", """
+            DietaryWater ForcedExpiratoryVolume1 ForcedVitalCapacity
+            """),
+        ("mmHg", """
+            BloodPressureDiastolic BloodPressureSystolic
+            """),
+        ("IU", """
+            InsulinDelivery
+            """),
+        ("L/min", """
+            PeakExpiratoryFlowRate
+            """),
+        ("mg/dL", """
+            BloodGlucose
+            """),
     ]
-    static let categories: [HKCategoryTypeIdentifier] = [.sleepAnalysis, .mindfulSession]
+    /// Every category type: sleep, mindfulness, heart and hearing events, cycle
+    /// tracking and symptoms.
+    static let categoryNames = """
+        AppleStandHour EnvironmentalAudioExposureEvent HeadphoneAudioExposureEvent HighHeartRateEvent
+        HypertensionEvent IrregularHeartRhythmEvent LowCardioFitnessEvent LowHeartRateEvent MindfulSession
+        AppleWalkingSteadinessEvent HandwashingEvent ToothbrushingEvent BleedingAfterPregnancy
+        BleedingDuringPregnancy CervicalMucusQuality Contraceptive InfrequentMenstrualCycles
+        IntermenstrualBleeding IrregularMenstrualCycles Lactation MenstrualFlow OvulationTestResult
+        PersistentIntermenstrualBleeding Pregnancy PregnancyTestResult ProgesteroneTestResult
+        ProlongedMenstrualPeriods SexualActivity SleepApneaEvent SleepAnalysis AbdominalCramps Acne
+        AppetiteChanges BladderIncontinence Bloating BreastPain ChestTightnessOrPain Chills Constipation
+        Coughing Diarrhea Dizziness DrySkin Fainting Fatigue Fever GeneralizedBodyAche HairLoss Headache
+        Heartburn HotFlashes LossOfSmell LossOfTaste LowerBackPain MemoryLapse MoodChanges Nausea NightSweats
+        PelvicPain RapidPoundingOrFlutteringHeartbeat RunnyNose ShortnessOfBreath SinusCongestion
+        SkippedHeartbeat SleepChanges SoreThroat VaginalDryness Vomiting Wheezing
+        """
 
-    /// Every type to read, workouts included.
-    static var readTypes: Set<HKObjectType> {
-        var s = Set<HKObjectType>(quantities.compactMap { HKObjectType.quantityType(forIdentifier: $0.0) })
-        for c in categories { if let t = HKObjectType.categoryType(forIdentifier: c) { s.insert(t) } }
-        s.insert(HKObjectType.workoutType())
-        return s
+    private static func words(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map(String.init) }
+
+    static let quantities: [(type: HKQuantityType, unit: HKUnit)] = quantityNames.flatMap { unit, names in
+        // A unit is parsed only once one of its types exists: an iOS without
+        // the workout effort score does not know its unit either.
+        let types = words(names).compactMap { HKObjectType.quantityType(forIdentifier: .init(rawValue: "HKQuantityTypeIdentifier" + $0)) }
+        guard !types.isEmpty else { return [(type: HKQuantityType, unit: HKUnit)]() }
+        let u = HKUnit(from: unit)
+        return types.map { (type: $0, unit: u) }
     }
+    static let categories: [HKCategoryType] = words(categoryNames)
+        .compactMap { HKObjectType.categoryType(forIdentifier: .init(rawValue: "HKCategoryTypeIdentifier" + $0)) }
+    /// Sample types of their own class: workouts, ECGs and logged moods.
+    static let others: [HKSampleType] = {
+        var t: [HKSampleType] = [HKObjectType.workoutType(), HKObjectType.electrocardiogramType()]
+        if #available(iOS 18.0, *) { t.append(HKObjectType.stateOfMindType()) }
+        return t
+    }()
+
+    /// Every type to read.
+    static var readTypes: Set<HKObjectType> { Set(sampleTypes) }
 
     /// Every sample type, in a fixed order (one anchored query each).
-    static var sampleTypes: [HKSampleType] {
-        quantities.compactMap { HKObjectType.quantityType(forIdentifier: $0.0) }
-            + categories.compactMap { HKObjectType.categoryType(forIdentifier: $0) }
-            + [HKObjectType.workoutType()]
-    }
+    static let sampleTypes: [HKSampleType] = quantities.map(\.type) + categories + others
 
-    static func unit(for type: HKQuantityType) -> HKUnit? {
-        quantities.first { $0.0.rawValue == type.identifier }?.1
-    }
+    private static let units = Dictionary(quantities.map { ($0.type.identifier, $0.unit) }, uniquingKeysWith: { a, _ in a })
+    static func unit(for type: HKQuantityType) -> HKUnit? { units[type.identifier] }
+
+    /// Types an iPhone and a watch write all day. Their first sync reads a year
+    /// (HealthRules.firstSyncDays); every other type is read from the beginning.
+    static let constant: Set<String> = Set(words("""
+        StepCount DistanceWalkingRunning DistanceCycling FlightsClimbed ActiveEnergyBurned BasalEnergyBurned
+        AppleStandTime AppleExerciseTime AppleMoveTime HeartRate RespiratoryRate OxygenSaturation PhysicalEffort
+        EnvironmentalAudioExposure HeadphoneAudioExposure EnvironmentalSoundReduction WalkingSpeed WalkingStepLength
+        WalkingAsymmetryPercentage WalkingDoubleSupportPercentage RunningSpeed RunningPower RunningStrideLength
+        RunningVerticalOscillation RunningGroundContactTime CyclingSpeed CyclingPower CyclingCadence TimeInDaylight
+        """).map { "HKQuantityTypeIdentifier" + $0 })
 }
 
 enum HealthConvert {
@@ -109,6 +209,23 @@ enum HealthConvert {
         } else if let c = sample as? HKCategorySample {
             out.kind = "category"
             out.value = Double(c.value)
+        } else if let e = sample as? HKElectrocardiogram {
+            // The classification and average rate; the voltage trace stays in Health.
+            out.kind = "category"
+            out.value = Double(e.classification.rawValue)
+            var m = out.metadata ?? [:]
+            if let bpm = e.averageHeartRate?.doubleValue(for: HKUnit(from: "count/min")) { m["average_bpm"] = String(bpm) }
+            m["symptoms"] = String(e.symptomsStatus.rawValue)
+            out.metadata = m
+        } else if #available(iOS 18.0, *), let s = sample as? HKStateOfMind {
+            out.kind = "category"
+            out.value = s.valence
+            out.unit = "valence -1 to 1"
+            var m = out.metadata ?? [:]
+            m["mood_kind"] = s.kind == .dailyMood ? "daily mood" : "momentary emotion"
+            m["labels"] = s.labels.map { String($0.rawValue) }.joined(separator: ",")
+            m["associations"] = s.associations.map { String($0.rawValue) }.joined(separator: ",")
+            out.metadata = m
         } else {
             return nil
         }
@@ -132,8 +249,12 @@ enum HealthConvert {
 enum HealthRules {
     /// Samples per upload request.
     static let batchSize = 1000
-    /// How far back the first sync reads.
+    /// How far back the first sync reads the types written all day
+    /// (HealthCatalog.constant); the rest are read whole.
     static let firstSyncDays: Double = 365
+    static func firstSyncStart(_ type: String, now: Date = Date()) -> Date? {
+        HealthCatalog.constant.contains(type) ? now.addingTimeInterval(-firstSyncDays * 86_400) : nil
+    }
     /// Wait after a failed upload, doubling to 30 minutes.
     static func backoff(failures: Int) -> Double {
         guard failures > 0 else { return 0 }

@@ -8,8 +8,8 @@ private let log = Logger(subsystem: "io.amux.app", category: "Health")
 /// Reads Apple Health and uploads it to the owner's own amux server
 /// (AMUX-8650, docs/design/health-data.md). Off until the owner turns it on.
 ///
-/// - Read-only. One anchored query per type: the first sync reads the last
-///   HealthCatalog/firstSyncDays days, each later one only what changed since
+/// - Read-only. One anchored query per type: the first sync reads everything,
+///   or a year of the types written all day, each later one only what changed
 ///   (new samples and deletions). The anchor advances only after what it
 ///   returned is in the durable buffer, so a crash re-reads rather than skips.
 /// - Observer queries with background delivery wake the app when Health
@@ -43,6 +43,7 @@ final class HealthSync: ObservableObject {
     private let anchorDir: URL
     private var observers: [HKObserverQuery] = []
     private var uploadFailures = 0
+    private var askedAgain = false
     private var lastAttempt: Double = 0
 
     private init() {
@@ -101,7 +102,8 @@ final class HealthSync: ObservableObject {
     /// seeds samples (SimTestHarness); the shipped app only reads.
     static var shareTypes: Set<HKSampleType> {
         #if DEBUG && targetEnvironment(simulator)
-        return [HKQuantityType(.stepCount), HKQuantityType(.heartRate)]
+        return [HKQuantityType(.stepCount), HKQuantityType(.heartRate), HKQuantityType(.bloodGlucose), HKQuantityType(.bodyMass),
+                HKCategoryType(.sleepAnalysis), HKCategoryType(.headache)]
         #else
         return []
         #endif
@@ -142,9 +144,8 @@ final class HealthSync: ObservableObject {
     /// New samples and deletions of one type since its anchor, into the buffers.
     private func read(_ t: HKSampleType) async -> Int {
         let anchor = loadAnchor(t)
-        let predicate = anchor == nil
-            ? HKQuery.predicateForSamples(withStart: Date().addingTimeInterval(-HealthRules.firstSyncDays * 86_400), end: nil)
-            : nil
+        let from = anchor == nil ? HealthRules.firstSyncStart(t.identifier) : nil
+        let predicate = from.map { HKQuery.predicateForSamples(withStart: $0, end: nil) }
         return await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
             let q = HKAnchoredObjectQuery(type: t, predicate: predicate, anchor: anchor, limit: HKObjectQueryNoLimit) {
                 [weak self] _, added, deleted, newAnchor, error in
@@ -169,9 +170,16 @@ final class HealthSync: ObservableObject {
 
     /// Read every type, then upload what waits.
     func sync(why: String) async {
-        guard enabled, !syncing else { return }
+        guard enabled else { return }
+        // Asked again while a pass runs: a type already read in it may have
+        // changed since, so one more pass follows instead of dropping the ask.
+        if syncing { askedAgain = true; return }
         syncing = true
-        defer { syncing = false; pending = samples.count + deletions.count }
+        defer {
+            syncing = false
+            pending = samples.count + deletions.count
+            if askedAgain { askedAgain = false; Task { await sync(why: "asked during a sync") } }
+        }
         var got = 0
         for t in HealthCatalog.sampleTypes { got += await read(t) }
         if got > 0 {

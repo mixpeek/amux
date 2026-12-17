@@ -1,9 +1,8 @@
 //! /api/healthkit: the owner's Apple Health data (AMUX-8650,
 //! docs/design/health-data.md).
 //!
-//! The amux iPhone app reads HealthKit (read-only: steps, heart rate, sleep,
-//! workouts, body measurements, nutrition) and uploads each sample here, the
-//! way location history uploads. Samples are stored as HealthKit delivers them,
+//! The amux iPhone app reads HealthKit (read-only: every sample type it lets an
+//! app read) and uploads each sample here, the way location history uploads. Samples are stored as HealthKit delivers them,
 //! keyed by HealthKit's own UUID, so a retried upload is a no-op; deletions made
 //! in Health on the phone remove the row and are remembered.
 //!
@@ -16,6 +15,12 @@
 //! `apple-health` for it, or, while no layer names it at all, when it is
 //! `gainz`; anyone the server cannot identify is refused. Every refusal logs
 //! `health_read_refused`.
+//!
+//! FILES: the same data is kept as plain files in `<AMUX_HOME>/health/`
+//! (owner, 2026-12-17: "pull anything from my health data ... into Amux as just,
+//! like, a local file"): one CSV per type, `daily.csv` and `index.json`, written
+//! again a moment after each upload that changed something (`export`). Owner-only
+//! file modes; every worker runs as the owner, so a worker can open them.
 //!
 //! EVENTS: a new workout emits `health.workout` and a new sleep record
 //! `health.sleep` (source `health`), once per HealthKit sample, so a worker can
@@ -93,7 +98,8 @@ pub fn connector_status(home: &std::path::Path) -> (&'static str, Value) {
     detail.insert("measured".into(), json!(true));
     detail.insert("default_reader".into(), json!(DEFAULT_READER));
     detail.insert("readers_note".into(), json!(format!(
-        "Readers: the workers this connector's scope enables; while none is named, only {DEFAULT_READER}.")));
+        "Readers: the workers this connector's scope enables; while none is named, only {DEFAULT_READER}. \
+         It is also kept as files on this Mac, in {}.", files_dir(home).display())));
     (status, Value::Object(detail))
 }
 
@@ -240,6 +246,7 @@ async fn ingest(
     match (res, out) {
         (Ok(_), Some((accepted, duplicate, removed, rejected))) => {
             after_ingest(&state, &dev, &news, t).await;
+            export_soon(&state);
             tracing::info!(target: "amux::health", verdict = "health_samples_ingested", device = %dev, n_considered = n,
                 accepted, duplicate, deleted = removed, rejected = rejected.len(), measured = true, "health samples stored");
             if let Some((_, why)) = rejected.first() {
@@ -371,7 +378,14 @@ async fn types(State(state): State<AppState>, headers: HeaderMap) -> Response {
         })
         .await
     {
-        Ok(v) => Json(json!({"ok": true, "measured": true, "n_considered": v.len(), "types": v})).into_response(),
+        Ok(v) => {
+            // Also where files a crash left behind are put right.
+            if !v.is_empty() {
+                export_soon(&state);
+            }
+            Json(json!({"ok": true, "measured": true, "n_considered": v.len(), "types": v,
+                "files": files_dir(&crate::config::amux_home()).display().to_string()})).into_response()
+        }
         Err(e) => server_error(e),
     }
 }
@@ -386,13 +400,15 @@ pub(crate) fn full_type(t: &str) -> String {
     }
     match t {
         "Workout" | "workout" => "HKWorkoutTypeIdentifier".into(),
-        "SleepAnalysis" | "MindfulSession" | "AppleStandHour" => format!("HKCategoryTypeIdentifier{t}"),
+        "Electrocardiogram" => "HKDataTypeIdentifierElectrocardiogram".into(),
+        "StateOfMind" => "HKDataTypeStateOfMind".into(),
+        _ if CATEGORIES.contains(&t) => format!("HKCategoryTypeIdentifier{t}"),
         _ => format!("HKQuantityTypeIdentifier{t}"),
     }
 }
 
 pub(crate) fn short_type(t: &str) -> String {
-    for p in ["HKQuantityTypeIdentifier", "HKCategoryTypeIdentifier", "HKWorkoutTypeIdentifier"] {
+    for p in ["HKQuantityTypeIdentifier", "HKCategoryTypeIdentifier", "HKWorkoutTypeIdentifier", "HKDataTypeIdentifier", "HKDataType"] {
         if let Some(rest) = t.strip_prefix(p) {
             return if rest.is_empty() { "Workout".into() } else { rest.into() };
         }
@@ -400,20 +416,261 @@ pub(crate) fn short_type(t: &str) -> String {
     t.into()
 }
 
+/// Every HealthKit category type the app reads (ios HealthCatalog.categoryNames),
+/// so a short name finds its full identifier.
+const CATEGORIES: &[&str] = &[
+    "AppleStandHour", "EnvironmentalAudioExposureEvent", "HeadphoneAudioExposureEvent", "HighHeartRateEvent",
+    "HypertensionEvent", "IrregularHeartRhythmEvent", "LowCardioFitnessEvent", "LowHeartRateEvent",
+    "MindfulSession", "AppleWalkingSteadinessEvent", "HandwashingEvent", "ToothbrushingEvent",
+    "BleedingAfterPregnancy", "BleedingDuringPregnancy", "CervicalMucusQuality", "Contraceptive",
+    "InfrequentMenstrualCycles", "IntermenstrualBleeding", "IrregularMenstrualCycles", "Lactation",
+    "MenstrualFlow", "OvulationTestResult", "PersistentIntermenstrualBleeding", "Pregnancy",
+    "PregnancyTestResult", "ProgesteroneTestResult", "ProlongedMenstrualPeriods", "SexualActivity",
+    "SleepApneaEvent", "SleepAnalysis", "AbdominalCramps", "Acne", "AppetiteChanges", "BladderIncontinence",
+    "Bloating", "BreastPain", "ChestTightnessOrPain", "Chills", "Constipation", "Coughing", "Diarrhea",
+    "Dizziness", "DrySkin", "Fainting", "Fatigue", "Fever", "GeneralizedBodyAche", "HairLoss", "Headache",
+    "Heartburn", "HotFlashes", "LossOfSmell", "LossOfTaste", "LowerBackPain", "MemoryLapse", "MoodChanges",
+    "Nausea", "NightSweats", "PelvicPain", "RapidPoundingOrFlutteringHeartbeat", "RunnyNose",
+    "ShortnessOfBreath", "SinusCongestion", "SkippedHeartbeat", "SleepChanges", "SoreThroat",
+    "VaginalDryness", "Vomiting", "Wheezing",
+];
+
+/// Quantities HealthKit calls cumulative: a day's value is their sum.
+const TOTALS: &[&str] = &[
+    "ActiveEnergyBurned", "AppleExerciseTime", "AppleMoveTime", "AppleStandTime", "BasalEnergyBurned",
+    "DistanceCrossCountrySkiing", "DistanceCycling", "DistanceDownhillSnowSports", "DistancePaddleSports",
+    "DistanceRowing", "DistanceSkatingSports", "DistanceSwimming", "DistanceWalkingRunning",
+    "DistanceWheelchair", "FlightsClimbed", "NikeFuel", "PushCount", "StepCount", "SwimmingStrokeCount",
+    "InsulinDelivery", "NumberOfAlcoholicBeverages", "NumberOfTimesFallen", "TimeInDaylight", "InhalerUsage",
+];
+
 /// How a day of a type is summarised: a running total (steps, energy,
-/// distance), a level (heart rate, weight), or time spent (sleep, workouts).
+/// distance), a level (heart rate, weight), time spent (sleep, workouts), or
+/// how many there were (heart events, symptoms, ECGs).
 pub(crate) fn aggregation(t: &str) -> &'static str {
     let s = short_type(t);
-    const TOTALS: &[&str] = &["StepCount", "ActiveEnergyBurned", "BasalEnergyBurned", "DistanceWalkingRunning",
-        "DistanceCycling", "DistanceSwimming", "FlightsClimbed", "AppleExerciseTime", "AppleStandTime",
-        "SwimmingStrokeCount", "NumberOfTimesFallen"];
-    if t.starts_with("HKCategoryTypeIdentifier") || t == "HKWorkoutTypeIdentifier" {
+    if t == "HKWorkoutTypeIdentifier"
+        || matches!(s.as_str(), "SleepAnalysis" | "MindfulSession" | "HandwashingEvent" | "ToothbrushingEvent") {
         "duration"
+    } else if t.starts_with("HKCategoryTypeIdentifier") || s == "Electrocardiogram" {
+        "count"
     } else if TOTALS.contains(&s.as_str()) || s.starts_with("Dietary") {
         "sum"
     } else {
         "level"
     }
+}
+
+/// What a stored value means, where the number alone does not say.
+fn value_label(t: &str, value: Option<f64>) -> &'static str {
+    match (short_type(t).as_str(), value.map(|v| v as i64)) {
+        ("SleepAnalysis", Some(0)) => "in bed",
+        ("SleepAnalysis", Some(1)) => "asleep",
+        ("SleepAnalysis", Some(2)) => "awake",
+        ("SleepAnalysis", Some(3)) => "core",
+        ("SleepAnalysis", Some(4)) => "deep",
+        ("SleepAnalysis", Some(5)) => "REM",
+        ("AppleStandHour", Some(0)) => "stood",
+        ("AppleStandHour", Some(1)) => "idle",
+        ("Electrocardiogram", Some(1)) => "sinus rhythm",
+        ("Electrocardiogram", Some(2)) => "atrial fibrillation",
+        _ => "",
+    }
+}
+
+fn value_means(how: &str) -> &'static str {
+    match how {
+        "sum" => "the day's total",
+        "level" => "the day's average (min, max beside it)",
+        "count" => "how many that day",
+        _ => "minutes",
+    }
+}
+
+/// One type's days since `since`, as `/daily` and `daily.csv` give them.
+fn daily_rows(c: &Connection, t: &str, since: f64) -> rusqlite::Result<Vec<Value>> {
+    let offset = chrono::Local::now().offset().local_minus_utc() as f64;
+    let value_sql = match aggregation(t) {
+        "sum" => "SUM(value), NULL, NULL",
+        "level" => "AVG(value), MIN(value), MAX(value)",
+        // An AppleStandHour is also written for an hour sat through (value 1).
+        "count" => "CAST(SUM(CASE WHEN type='HKCategoryTypeIdentifierAppleStandHour' AND value<>0 THEN 0 ELSE 1 END) AS REAL), NULL, NULL",
+        _ => "SUM(CASE WHEN kind='workout' OR type<>'HKCategoryTypeIdentifierSleepAnalysis' OR value IN (1,3,4,5) THEN end-start ELSE 0 END)/60.0, NULL, NULL",
+    };
+    let sql = format!(
+        "SELECT date((start + ?3), 'unixepoch') AS day, {value_sql}, COUNT(*), MAX(unit), group_concat(DISTINCT source)
+           FROM health_samples WHERE type = ?1 AND start >= ?2 GROUP BY day ORDER BY day"
+    );
+    let mut stmt = c.prepare(&sql)?;
+    let rows = stmt.query_map(params![t, since, offset], |r| {
+        Ok(json!({"day": r.get::<_, String>(0)?, "value": r.get::<_, Option<f64>>(1)?,
+            "min": r.get::<_, Option<f64>>(2)?, "max": r.get::<_, Option<f64>>(3)?, "n": r.get::<_, i64>(4)?,
+            "unit": r.get::<_, Option<String>>(5)?,
+            "sources": r.get::<_, Option<String>>(6)?.map(|s| s.split(',').map(String::from).collect::<Vec<_>>())}))
+    })?;
+    rows.collect()
+}
+
+// ---------------------------------------------------------------------------
+// The files
+// ---------------------------------------------------------------------------
+
+/// Where the files are: beside the connector's status.json.
+pub(crate) fn files_dir(home: &std::path::Path) -> std::path::PathBuf {
+    home.join("health")
+}
+
+/// A CSV field: quoted when it holds a comma, a quote or a line break.
+fn csv(v: &str) -> String {
+    if v.contains([',', '"', '\n', '\r']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.to_string() }
+}
+
+fn csv_num(v: &Value) -> String {
+    v.as_f64().map(|n| n.to_string()).unwrap_or_default()
+}
+
+fn local_time(epoch: f64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt((epoch * 1000.0).round() as i64).single() {
+        Some(t) => t.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+        None => String::new(),
+    }
+}
+
+/// Write one file the owner alone may read, in place in one step: a reader sees
+/// the old file or the new one, never half of one.
+fn write_file(path: &std::path::Path, fill: impl FnOnce(&mut dyn std::io::Write) -> anyhow::Result<()>) -> anyhow::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut w = std::io::BufWriter::new(opts.open(&tmp)?);
+    fill(&mut w)?;
+    w.flush()?;
+    drop(w);
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Bring the files in `<home>/health/` up to date with the table. What changed
+/// is read from index.json (each type's count and newest arrival), not from
+/// memory, so files a crash left behind are put right by the next run. Returns
+/// (files written or removed, types).
+pub(crate) fn export(c: &Connection, home: &std::path::Path) -> anyhow::Result<(usize, usize)> {
+    let dir = files_dir(home);
+    let index = dir.join("index.json");
+    let had: Value = std::fs::read_to_string(&index).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let mut now_is: Vec<Value> = Vec::new();
+    {
+        let mut stmt = c.prepare("SELECT type, COUNT(*), MIN(start), MAX(start), MAX(received), MAX(unit) FROM health_samples GROUP BY type ORDER BY type")?;
+        let rows = stmt.query_map([], |r| {
+            let t: String = r.get(0)?;
+            // The type names the file: letters and digits only, whatever was uploaded.
+            let name: String = short_type(&t).chars().filter(|c| c.is_ascii_alphanumeric()).take(80).collect();
+            Ok(json!({"type": t, "file": format!("{name}.csv"), "n": r.get::<_, i64>(1)?,
+                "first": local_time(r.get(2)?), "last": local_time(r.get(3)?), "last_received": r.get::<_, f64>(4)?,
+                "unit": r.get::<_, Option<String>>(5)?}))
+        })?;
+        for row in rows {
+            let mut row = row?;
+            row["daily_value_is"] = json!(value_means(aggregation(row["type"].as_str().unwrap_or(""))));
+            now_is.push(row);
+        }
+    }
+    let empty = Vec::new();
+    let before = had["types"].as_array().unwrap_or(&empty);
+    let same = |x: &Value| before.iter().any(|b| b["type"] == x["type"] && b["n"] == x["n"] && b["last_received"] == x["last_received"]);
+    let stale: Vec<&Value> = now_is.iter().filter(|x| !same(x) || !dir.join(x["file"].as_str().unwrap_or("")).exists()).collect();
+    let gone: Vec<&Value> = before.iter().filter(|b| !now_is.iter().any(|x| x["file"] == b["file"])).collect();
+    if stale.is_empty() && gone.is_empty() {
+        return Ok((0, now_is.len()));
+    }
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    for x in &stale {
+        let (t, file) = (x["type"].as_str().unwrap_or(""), x["file"].as_str().unwrap_or(""));
+        write_file(&dir.join(file), |w| {
+            writeln!(w, "start,end,value,unit,label,source,device,metadata,id")?;
+            let mut stmt = c.prepare("SELECT start, end, value, unit, source, device_name, metadata, id FROM health_samples WHERE type = ?1 ORDER BY start, id")?;
+            let mut rows = stmt.query([t])?;
+            while let Some(r) = rows.next()? {
+                let text = |i: usize| -> rusqlite::Result<String> { Ok(csv(&r.get::<_, Option<String>>(i)?.unwrap_or_default())) };
+                let value: Option<f64> = r.get(2)?;
+                writeln!(w, "{},{},{},{},{},{},{},{},{}", local_time(r.get(0)?), local_time(r.get(1)?),
+                    value.map(|v| v.to_string()).unwrap_or_default(), text(3)?, value_label(t, value), text(4)?, text(5)?, text(6)?, text(7)?)?;
+            }
+            Ok(())
+        })?;
+    }
+    for g in &gone {
+        // Only a name this function wrote: index.json is a file anyone may edit.
+        let name = g["file"].as_str().unwrap_or("");
+        if name.strip_suffix(".csv").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric())) && name != "daily.csv" {
+            if let Err(e) = std::fs::remove_file(dir.join(name)) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(e.into());
+                }
+            }
+        }
+    }
+    write_file(&dir.join("daily.csv"), |w| {
+        writeln!(w, "day,type,value,unit,value_is,min,max,samples,sources")?;
+        for x in &now_is {
+            let t = x["type"].as_str().unwrap_or("");
+            let how = aggregation(t);
+            for d in daily_rows(c, t, 0.0)? {
+                let unit = match how { "duration" => "min", "count" => "count", _ => d["unit"].as_str().unwrap_or("") };
+                let sources = d["sources"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")).unwrap_or_default();
+                writeln!(w, "{},{},{},{},{},{},{},{},{}", d["day"].as_str().unwrap_or(""), short_type(t), csv_num(&d["value"]), csv(unit),
+                    csv(value_means(how)), csv_num(&d["min"]), csv_num(&d["max"]), d["n"], csv(&sources))?;
+            }
+        }
+        Ok(())
+    })?;
+    // Last: a crash before this leaves the old index, and the next run writes
+    // the same files again.
+    let doc = json!({"about": "Apple Health, as the amux iPhone app sent it. One CSV per type (every sample), and daily.csv (one row per type and local day).",
+        "updated": local_time(now()), "measured": true, "n_considered": now_is.len(), "types": now_is});
+    write_file(&index, |w| Ok(serde_json::to_writer_pretty(w, &doc)?))?;
+    Ok((stale.len() + gone.len(), now_is.len()))
+}
+
+/// Refresh the files shortly: a first sync arrives as hundreds of uploads, and
+/// one pass after they settle covers them all.
+fn export_soon(state: &AppState) {
+    static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::SeqCst;
+    if WAITING.swap(true, SeqCst) {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(if cfg!(debug_assertions) { 200 } else { 3000 })).await;
+        // Cleared first: an upload that lands during the pass asks for another.
+        WAITING.store(false, SeqCst);
+        let started = std::time::Instant::now();
+        let home = crate::config::amux_home();
+        let shown = files_dir(&home);
+        let done = tokio::task::spawn_blocking(move || -> anyhow::Result<(usize, usize)> {
+            // One at a time: two passes would write the same temporary file.
+            static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+            let c = state.store.read()?;
+            export(&c, &home)
+        }).await;
+        match done {
+            Ok(Ok((0, _))) => {}
+            Ok(Ok((files, types))) => tracing::info!(target: "amux::health", verdict = "health_files_written", files, measured = true, n_considered = types,
+                ms = started.elapsed().as_millis() as u64, dir = %shown.display(), "health files updated"),
+            Ok(Err(e)) => tracing::warn!(target: "amux::health", verdict = "health_files_not_written", measured = false, n_considered = 0, error = %e,
+                dir = %shown.display(), "the health files could not be updated; the next upload tries again"),
+            Err(e) => tracing::warn!(target: "amux::health", verdict = "health_files_not_written", measured = false, n_considered = 0, error = %e,
+                "the health file task ended early"),
+        }
+    });
 }
 
 #[derive(Deserialize)]
@@ -424,7 +681,7 @@ struct DailyQ {
 }
 
 /// GET /daily?type=StepCount&days=30: one row per local day. Totals sum the
-/// day's samples; levels give avg/min/max; sleep and workouts give minutes
+/// day's samples; levels give avg/min/max; events are counted; sleep and workouts give minutes
 /// (sleep counts only asleep stages: HealthKit category values 1 and 3-5).
 /// Overlapping samples from two sources (phone and watch both counting steps)
 /// are summed as stored; `sources` lists who contributed so a reader can tell.
@@ -436,33 +693,14 @@ async fn daily(State(state): State<AppState>, headers: HeaderMap, Query(q): Quer
     let days = q.days.unwrap_or(30).clamp(1, 3650);
     let since = now() - days as f64 * 86_400.0;
     let how = aggregation(&t);
-    let offset = chrono::Local::now().offset().local_minus_utc() as f64;
     let t2 = t.clone();
     match state
         .store
-        .read_async(move |c| {
-            let value_sql = match how {
-                "sum" => "SUM(value), NULL, NULL",
-                "level" => "AVG(value), MIN(value), MAX(value)",
-                _ => "SUM(CASE WHEN kind='workout' OR type<>'HKCategoryTypeIdentifierSleepAnalysis' OR value IN (1,3,4,5) THEN end-start ELSE 0 END)/60.0, NULL, NULL",
-            };
-            let sql = format!(
-                "SELECT date((start + ?3), 'unixepoch') AS day, {value_sql}, COUNT(*), MAX(unit), group_concat(DISTINCT source)
-                   FROM health_samples WHERE type = ?1 AND start >= ?2 GROUP BY day ORDER BY day"
-            );
-            let mut stmt = c.prepare(&sql)?;
-            let rows = stmt.query_map(params![t2, since, offset], |r| {
-                Ok(json!({"day": r.get::<_, String>(0)?, "value": r.get::<_, Option<f64>>(1)?,
-                    "min": r.get::<_, Option<f64>>(2)?, "max": r.get::<_, Option<f64>>(3)?, "n": r.get::<_, i64>(4)?,
-                    "unit": r.get::<_, Option<String>>(5)?,
-                    "sources": r.get::<_, Option<String>>(6)?.map(|s| s.split(',').map(String::from).collect::<Vec<_>>())}))
-            })?;
-            Ok(rows.collect::<rusqlite::Result<Vec<Value>>>()?)
-        })
+        .read_async(move |c| Ok(daily_rows(c, &t2, since)?))
         .await
     {
         Ok(v) => Json(json!({"ok": true, "measured": true, "n_considered": v.len(), "type": t, "aggregation": how,
-            "value_means": match how { "sum" => "the day's total", "level" => "the day's average (min, max beside it)", _ => "minutes" },
+            "value_means": value_means(how),
             "days": v})).into_response(),
         Err(e) => server_error(e),
     }
@@ -526,5 +764,49 @@ mod tests {
         assert_eq!(aggregation("HKQuantityTypeIdentifierHeartRate"), "level");
         assert_eq!(aggregation("HKCategoryTypeIdentifierSleepAnalysis"), "duration");
         assert_eq!(aggregation("HKWorkoutTypeIdentifier"), "duration");
+        assert_eq!(full_type("Headache"), "HKCategoryTypeIdentifierHeadache");
+        assert_eq!(full_type("Electrocardiogram"), "HKDataTypeIdentifierElectrocardiogram");
+        assert_eq!(short_type("HKDataTypeStateOfMind"), "StateOfMind");
+        assert_eq!(aggregation("HKCategoryTypeIdentifierHighHeartRateEvent"), "count");
+        assert_eq!(aggregation("HKQuantityTypeIdentifierTimeInDaylight"), "sum");
+    }
+
+    /// The files hold what the table holds, follow a deletion, and are written
+    /// again after a crash that lost one of them.
+    #[test]
+    fn the_files_follow_the_table() {
+        let (c, home) = (db(), tempfile::tempdir().unwrap());
+        assert_eq!(export(&c, home.path()).unwrap(), (0, 0));
+        assert!(!files_dir(home.path()).exists(), "no health data, no folder");
+        let t = 1_797_000_000.0;
+        let mut odd = s("H1", "HKQuantityTypeIdentifierHeartRate", t, 61.5);
+        odd.source = Some("Ann's, \"old\" watch".into());
+        let mut sleep = s("Z1", "HKCategoryTypeIdentifierSleepAnalysis", t, 4.0);
+        sleep.kind = "category".into();
+        sleep.unit = None;
+        let evil = s("E1", "../../evil", t, 1.0);
+        db_ingest(&c, "ph", &[s("A", "HKQuantityTypeIdentifierStepCount", t, 100.0), odd, sleep, evil], &[], t + 999.0).unwrap();
+        assert_eq!(export(&c, home.path()).unwrap(), (4, 4));
+        let dir = files_dir(home.path());
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+        let steps = read("StepCount.csv");
+        assert!(steps.starts_with("start,end,value,unit,label,source,device,metadata,id\n") && steps.contains(",100,count,,iPhone,,,A\n"), "{steps}");
+        assert!(read("HeartRate.csv").contains(r#"61.5,count,,"Ann's, ""old"" watch",,,H1"#), "{}", read("HeartRate.csv"));
+        assert!(read("SleepAnalysis.csv").contains(",4,,deep,"), "{}", read("SleepAnalysis.csv"));
+        assert!(dir.join("evil.csv").exists(), "an uploaded type cannot name a file outside the folder");
+        let daily = read("daily.csv");
+        assert!(daily.contains(",StepCount,100,count,") && daily.contains(",SleepAnalysis,1,min,minutes,"), "{daily}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(dir.join("StepCount.csv")).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        assert_eq!(export(&c, home.path()).unwrap(), (0, 4), "nothing changed, nothing written");
+        std::fs::remove_file(dir.join("HeartRate.csv")).unwrap();
+        assert_eq!(export(&c, home.path()).unwrap(), (1, 4), "a lost file is written again");
+        db_ingest(&c, "ph", &[], &["A".into()], t + 1999.0).unwrap();
+        assert_eq!(export(&c, home.path()).unwrap(), (1, 3));
+        assert!(!dir.join("StepCount.csv").exists() && !read("daily.csv").contains("StepCount"), "deleted in Health, gone from the files");
     }
 }

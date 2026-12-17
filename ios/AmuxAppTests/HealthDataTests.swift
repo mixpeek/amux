@@ -37,17 +37,30 @@ final class HealthDataTests: XCTestCase {
         XCTAssertEqual(u.value, Double(HKCategoryValueSleepAnalysis.asleepDeep.rawValue))
     }
 
-    func testATypeOutsideTheCatalogIsNotSent() {
-        let t = Date()
-        let s = HKQuantitySample(type: HKQuantityType(.bodyTemperature), quantity: HKQuantity(unit: .degreeCelsius(), doubleValue: 37),
-                                 start: t, end: t)
-        XCTAssertNil(HealthConvert.upload(s))
+    /// "Pull anything from my health data": every type this iOS has is read, and
+    /// each value has a unit HealthKit can give it in (a wrong one throws).
+    func testEveryTypeHasAUnitItsValuesConvertTo() {
+        XCTAssertGreaterThan(HealthCatalog.quantities.count, 90)
+        XCTAssertGreaterThan(HealthCatalog.categories.count, 55)
+        XCTAssertEqual(Set(HealthCatalog.sampleTypes.map(\.identifier)).count, HealthCatalog.sampleTypes.count, "no type twice")
+        for (type, unit) in HealthCatalog.quantities { XCTAssertTrue(type.is(compatibleWith: unit), "\(type.identifier) in \(unit)") }
+    }
+
+    func testTypesWrittenAllDayStartAYearBackAndTheRestAtTheBeginning() {
+        let now = Date()
+        XCTAssertEqual(HealthRules.firstSyncStart("HKQuantityTypeIdentifierHeartRate", now: now), now.addingTimeInterval(-365 * 86_400))
+        XCTAssertNil(HealthRules.firstSyncStart("HKQuantityTypeIdentifierBodyMass", now: now))
+        XCTAssertNil(HealthRules.firstSyncStart("HKWorkoutTypeIdentifier", now: now))
+        let known = Set(HealthCatalog.quantityNames.flatMap { $0.types.split(whereSeparator: \.isWhitespace).map { "HKQuantityTypeIdentifier" + $0 } })
+        XCTAssertTrue(HealthCatalog.constant.isSubset(of: known), "\(HealthCatalog.constant.subtracting(known))")
     }
 
     func testTheCatalogReadsWhatTheSettingsTextPromises() {
         let ids = Set(HealthCatalog.sampleTypes.map(\.identifier))
         for want in ["HKQuantityTypeIdentifierStepCount", "HKQuantityTypeIdentifierHeartRate", "HKCategoryTypeIdentifierSleepAnalysis",
-                     "HKWorkoutTypeIdentifier", "HKQuantityTypeIdentifierBodyMass", "HKQuantityTypeIdentifierDietaryProtein"] {
+                     "HKWorkoutTypeIdentifier", "HKQuantityTypeIdentifierBodyMass", "HKQuantityTypeIdentifierDietaryProtein",
+                     "HKQuantityTypeIdentifierBloodGlucose", "HKQuantityTypeIdentifierBloodPressureSystolic", "HKCategoryTypeIdentifierHeadache",
+                     "HKCategoryTypeIdentifierMenstrualFlow", "HKDataTypeIdentifierElectrocardiogram"] {
             XCTAssertTrue(ids.contains(want), want)
         }
     }
