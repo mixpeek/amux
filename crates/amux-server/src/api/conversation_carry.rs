@@ -36,12 +36,13 @@ fn tail(s: &str, n: usize) -> &str {
 
 /// Before a provider change stops the old one: keep what was said. Returns
 /// whether there was a conversation to keep.
-pub(crate) fn save_before_switch(name: &str, from: &str, to: &str, isolated: bool) -> bool {
+pub(crate) fn save_before_switch(name: &str, from: &str, to: &str, isolated: bool, screen: &str) -> bool {
     if isolated {
         return false;
     }
     let text = match super::session_verbs::readable_conversation(name, from, FILE_BUDGET) {
         Ok(t) if !t.trim().is_empty() => t,
+        _ if !screen.trim().is_empty() => screen.to_string(),
         Ok(_) => return false,
         Err(why) => {
             tracing::warn!(session = name, from, to, why, measured = false, n_considered = 0,
@@ -89,6 +90,22 @@ fn note(from: &str, path: &Path, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Gemini keeps no transcript amux reads (2026-12-17: moving a worker from
+    /// Gemini to Claude dropped what was said on Gemini); its scrollback is kept.
+    #[test]
+    fn a_provider_with_no_readable_transcript_hands_over_its_screen() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/gw.env"), "CC_PROVIDER=gemini\n").unwrap();
+        assert!(!save_before_switch("gw", "gemini", "claude", false, ""), "nothing to keep is not claimed");
+        assert!(save_before_switch("gw", "gemini", "claude", false, " > the codeword is LIME\n\u{2726} noted"));
+        let n = take_note("gw").unwrap();
+        assert!(n.contains("moved here from Gemini") && n.contains("the codeword is LIME"), "{n}");
+        assert!(take_note("gw").is_none(), "once");
+        assert!(!save_before_switch("gw", "gemini", "claude", true, "secret"), "isolated: nothing injected");
+    }
 
     #[test]
     fn the_note_carries_the_end_of_a_long_conversation_and_where_the_rest_is() {

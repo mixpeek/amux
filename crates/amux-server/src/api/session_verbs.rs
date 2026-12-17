@@ -20526,7 +20526,12 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
     // Claude saves as it exits, so it gets the full 15 s. The others write their
     // conversation as they go and can sit on /exit for good: a busy Gemini made
     // every model or provider change wait out all of it (2026-12-17).
-    let tries = if provider_of(&cfg) == "claude" { 30 } else { 8 };
+    // The provider that is RUNNING: a provider change writes the new one to the
+    // config before it stops the old, so reading the config gave a Gemini worker
+    // Claude's 15 s (2026-12-17).
+    let running = meta_str(&load_meta(name), "active_model_provider");
+    let running = if running.is_empty() { provider_of(&cfg) } else { running };
+    let tries = if running == "claude" { 30 } else { 8 };
     for _ in 0..tries {
         sleep_ms(500).await;
         let out = tmux_capture(name, 10).await;
@@ -38730,7 +38735,13 @@ async fn config_patch_with_liveness(
         cfg.set("CC_PROVIDER", &provider_val);
         cfg.set("CC_FLAGS", &flags);
         let was_running = running;
-        super::conversation_carry::save_before_switch(name, &old_provider, &provider_val, session_is_isolated(name));
+        // Gemini keeps no transcript amux reads: its screen's scrollback stands in.
+        let screen = if running && !matches!(old_provider.as_str(), "claude" | "codex" | "ollama") {
+            strip_ansi(&tmux_capture(name, 3000).await)
+        } else {
+            String::new()
+        };
+        super::conversation_carry::save_before_switch(name, &old_provider, &provider_val, session_is_isolated(name), &screen);
         if let Err((status, error)) =
             write_swap_config(state, name, &cfg, was_running, "provider swap")
         {
