@@ -131,7 +131,7 @@ LT="$FIX/lt1"; mkdir -p "$LT/root/w/co" "$LT/bin" "$LT/state"
 echo "gitdir: /nonexistent" > "$LT/root/w/co/.git"
 touch -t 202601010000 "$LT/root/w/co/.git" "$LT/root/w/co" "$LT/root/w"
 printf '#!/bin/sh\nexec sleep 30\n' > "$LT/bin/git"; chmod +x "$LT/bin/git"
-sqlite3 "$LT/s.db" "CREATE TABLE schedules(command TEXT, enabled INT, deleted TEXT)"
+sqlite3 "$LT/s.db" "CREATE TABLE schedules(command TEXT, enabled INT, deleted TEXT, when_check TEXT)"
 t0=$(date +%s)
 out=$(TICK_PATH="$TICK" LTR="$LT" bash -c '
   AMUX_CLEANUP_LIB_ONLY=1 . "$TICK_PATH" >/dev/null
@@ -148,7 +148,7 @@ LU="$FIX/lt2"; mkdir -p "$LU/root/w/big" "$LU/bin" "$LU/state"
 for i in $(seq 1 70); do : > "$LU/root/w/big/f$i"; done
 touch -t 202601010000 "$LU/root/w/big"/* "$LU/root/w/big" "$LU/root/w"
 printf '#!/bin/sh\nexit 1\n' > "$LU/bin/du"; chmod +x "$LU/bin/du"
-sqlite3 "$LU/s.db" "CREATE TABLE schedules(command TEXT, enabled INT, deleted TEXT)"
+sqlite3 "$LU/s.db" "CREATE TABLE schedules(command TEXT, enabled INT, deleted TEXT, when_check TEXT)"
 out=$(TICK_PATH="$TICK" LTR="$LU" bash -c '
   AMUX_CLEANUP_LIB_ONLY=1 . "$TICK_PATH" >/dev/null
   PATH="$LTR/bin:$PATH"

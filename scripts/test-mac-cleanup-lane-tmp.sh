@@ -13,11 +13,21 @@ head -c 2000000 /dev/zero > "$R/lane4/big.bin"
 echo x > "$R/lane4/scheddir/run.sh"
 touch -t 202609300000 "$R/lane4/sched.sh" "$R/lane4/kc" "$R/lane4/big.bin" "$R/lane4/scheddir/run.sh" "$R/lane4/scheddir"
 DB="$T/amux.db"
-sqlite3 "$DB" "CREATE TABLE schedules (id TEXT, command TEXT, enabled INTEGER, deleted INTEGER);
-  INSERT INTO schedules VALUES ('S1', 'bash ~/.amux/tmp/lane4/sched.sh >> ~/.amux/tmp/lane4/out.jsonl 2>&1', 1, NULL);
-  INSERT INTO schedules VALUES ('S2', 'cd \$HOME/.amux/tmp/lane4/scheddir; ./run.sh', 1, NULL);
-  INSERT INTO schedules VALUES ('S3', 'bash ~/.amux/tmp/lane1/oldidle/x.sh', 0, NULL);"
+sqlite3 "$DB" "CREATE TABLE schedules (id TEXT, command TEXT, enabled INTEGER, deleted INTEGER, when_check TEXT);
+  INSERT INTO schedules (id, command, enabled, deleted, when_check) VALUES ('S4', 'report it', 1, NULL, 'bash ~/.amux/tmp/lane4/whendir/check.sh');
+  INSERT INTO schedules (id, command, enabled, deleted) VALUES ('S1', 'bash ~/.amux/tmp/lane4/sched.sh >> ~/.amux/tmp/lane4/out.jsonl 2>&1', 1, NULL);
+  INSERT INTO schedules (id, command, enabled, deleted) VALUES ('S2', 'cd \$HOME/.amux/tmp/lane4/scheddir; ./run.sh', 1, NULL);
+  INSERT INTO schedules (id, command, enabled, deleted) VALUES ('S3', 'bash ~/.amux/tmp/lane1/oldidle/x.sh', 0, NULL);"
 export LANE_TMP_SCHED_DB="$DB"
+# A check an enabled schedule runs first, in a big old folder.
+mkdir -p "$R/lane4/whendir"; head -c 2000000 /dev/zero > "$R/lane4/whendir/data"; echo 'exit 0' > "$R/lane4/whendir/check.sh"
+touch -t 202609300000 "$R/lane4/whendir"/* "$R/lane4/whendir"
+# Tiering's link to a folder it moved to the cold drive, and a lane's own old link.
+mkdir -p "$T/cold/tier/ro" "$T/elsewhere" "$R/lane9"; head -c 2000000 /dev/zero > "$T/cold/tier/ro/f"; head -c 2000000 /dev/zero > "$T/elsewhere/f"
+ln -s "$T/cold/tier/ro" "$R/lane9/ro"; ln -s "$T/elsewhere" "$R/lane9/ownlink"
+touch -h -t 202609300000 "$R/lane9/ro" "$R/lane9/ownlink"; touch -t 202609300000 "$T/cold/tier/ro/f" "$T/elsewhere/f"
+printf '{\n  "cold_root": "%s",\n  "folders": []\n}\n' "$T/cold/tier" > "$T/tiering.json"
+export LANE_TMP_TIERING="$T/tiering.json"
 # A cell with STATE_DIR tells lanes about held entries; never a real amux send.
 export LANE_TMP_NOTICE_CMD="true TARGET FILE"
 # The cells below use a few small files to stand for idle build output, so they
@@ -48,14 +58,17 @@ out="$(LANE_TMP_ROOT="$R" LANE_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_lane_tmp 
 [ -d "$R/lane1/fresh" ] && echo "ok   a fresh entry is kept" || { echo "FAIL fresh entry removed"; fail=1; }
 [ -d "$R/lane1/oldtopfreshinside" ] && echo "ok   an old directory with a fresh file deep inside is kept" || { echo "FAIL in-use cargo-style dir removed"; fail=1; }
 [ -d "$R/lane2/inuse" ] && echo "ok   an old entry a process works in is kept" || { echo "FAIL cwd entry removed"; fail=1; }
-printf '%s' "$out" | grep -q 'lane tmp: removed 3 entries' && echo "ok   the tick logs the count" || { echo "FAIL log: $out"; fail=1; }
+printf '%s' "$out" | grep -q 'lane tmp: removed 4 entries' && echo "ok   the tick logs the count" || { echo "FAIL log: $out"; fail=1; }
 [ -f "$R/lane6/mvs-drill/standby_ok" ] && echo "ok   a directory of a few small files (a manual gate) is kept" || { echo "FAIL small gate dir reaped"; fail=1; }
 [ ! -e "$R/lane6/many" ] && echo "ok   a directory of many small files is still reaped" || { echo "FAIL many-small-files dir kept"; fail=1; }
 printf '%s' "$out" | grep -q '1 small dir(s)' && echo "ok   kept small dirs are counted in the log" || { echo "FAIL small dir count: $out"; fail=1; }
 [ -f "$R/lane4/sched.sh" ] && [ -d "$R/lane4/scheddir" ] && echo "ok   entries an enabled schedule names are kept (~ and \$HOME forms)" || { echo "FAIL a schedule's file was reaped"; fail=1; }
+[ -f "$R/lane4/whendir/check.sh" ] && echo "ok   a folder an enabled schedule's when check is in is kept" || { echo "FAIL a when check's folder was reaped"; fail=1; }
+[ -L "$R/lane9/ro" ] && printf '%s' "$out" | grep -q '1 moved to the cold drive (verdict=lane_tmp_cold_link_kept)' && echo "ok   tiering's link to a cold folder is kept and counted" || { echo "FAIL cold link reaped: $out"; fail=1; }
+[ ! -L "$R/lane9/ownlink" ] && echo "ok   a lane's own old link is still reaped" || { echo "FAIL own link kept"; fail=1; }
 [ -f "$R/lane4/kc" ] && echo "ok   a small old file is kept" || { echo "FAIL small file reaped"; fail=1; }
 [ ! -e "$R/lane4/big.bin" ] && echo "ok   a large old file is still reaped" || { echo "FAIL large idle file kept"; fail=1; }
-printf '%s' "$out" | grep -q 'kept 2 named by an enabled schedule, 1 small file' && echo "ok   the keeps are counted in the log" || { echo "FAIL keep counts: $out"; fail=1; }
+printf '%s' "$out" | grep -q 'kept 3 named by an enabled schedule, 1 small file' && echo "ok   the keeps are counted in the log" || { echo "FAIL keep counts: $out"; fail=1; }
 # 2026-11-16: S1-investigation results, a few files over 1 MB in a 9-12 MB dir,
 # were reaped. With the default keep they stay; a dir past 64 MB still goes.
 mkdir -p "$R/lane7/s1-blast" "$R/lane7/extract"
