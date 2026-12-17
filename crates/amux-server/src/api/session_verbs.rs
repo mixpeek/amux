@@ -196,6 +196,7 @@ pub(crate) fn workspace_isolation_exports(name: &str) -> String {
     if rule4_on(name) {
         out.push_str("export AMUX_RULE4_ISOLATED=1; ");
     }
+    out.push_str(&runtime_isolation_exports(name));
     if auto_continue_on(scoped_setting_in(&home(), name, "AMUX_KUBE_IMPERSONATE").as_deref()) {
         let src = std::env::var("KUBECONFIG")
             .ok()
@@ -430,6 +431,64 @@ pub(crate) fn docker_vm_exports(name: &str) -> String {
     out
 }
 
+/// Docker Compose names a project's containers, networks and volumes after its
+/// folder, and worktrees of one repo often share a folder name, so two
+/// isolated workers' `docker compose up` landed on the same project, and both
+/// started servers on the same ports (GitHub #501). Each isolated worker gets
+/// its own Compose project (a scope value wins) and a block of ports of its own
+/// (always the registry's, so no two workers can share one). Ports a compose file or a script hard-codes still collide; this
+/// gives a stack a place to read its own from.
+pub(crate) const PORT_BLOCK: u16 = 100;
+const PORT_FIRST: u16 = 20_000;
+const PORT_LAST: u16 = 59_900;
+
+pub(crate) fn compose_project_name(name: &str) -> String {
+    let n: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    format!("amux-{n}")
+}
+
+/// The worker's port block, kept in ~/.amux/port-blocks.json so it stays the
+/// same across restarts and no two workers share one. None when every block is
+/// taken or the file cannot be written.
+pub(crate) fn port_block(name: &str) -> Option<u16> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock().ok()?;
+    let path = home().join("port-blocks.json");
+    let mut m: std::collections::BTreeMap<String, u16> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if let Some(b) = m.get(name) {
+        return Some(*b);
+    }
+    let taken: std::collections::HashSet<u16> = m.values().copied().collect();
+    let base = (PORT_FIRST..=PORT_LAST).step_by(PORT_BLOCK as usize).find(|b| !taken.contains(b));
+    let Some(base) = base else {
+        tracing::warn!(session = name, measured = true, n_considered = m.len(), verdict = "port_block_exhausted",
+            "every worker port block is taken; this worker gets no AMUX_PORT_BASE");
+        return None;
+    };
+    m.insert(name.to_string(), base);
+    let tmp = path.with_extension("json.tmp");
+    let saved = serde_json::to_vec_pretty(&m).map_err(|e| e.to_string()).and_then(|b| std::fs::write(&tmp, b).map_err(|e| e.to_string())).and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
+    if let Err(e) = saved {
+        tracing::warn!(session = name, error = %e, measured = true, n_considered = 1, verdict = "port_block_not_saved",
+            "a worker port block could not be saved; this worker gets no AMUX_PORT_BASE");
+        return None;
+    }
+    tracing::info!(session = name, base, measured = true, n_considered = m.len(), verdict = "port_block_assigned",
+        "an isolated worker got its own block of ports");
+    Some(base)
+}
+
+fn runtime_isolation_exports(name: &str) -> String {
+    let mut out = format!("export COMPOSE_PROJECT_NAME=\"${{COMPOSE_PROJECT_NAME:-{}}}\"; ", compose_project_name(name));
+    if let Some(base) = port_block(name) {
+        // Always the registry's block, never a scope value: a base set by hand is
+        // a block the registry does not know, so a later worker was given the
+        // same ports (land review F1).
+        out.push_str(&format!("export AMUX_PORT_BASE={base} AMUX_PORT_COUNT={PORT_BLOCK}; "));
+    }
+    out
+}
+
 /// What a SURVIVING tmux shell needs on restart to match a fresh start: undo
 /// the values an earlier workspace-isolation start exported (so turning the
 /// switch off works too), re-source the scope layers, then re-apply the
@@ -442,10 +501,12 @@ pub(crate) fn surviving_shell_scope_rc(name: &str) -> String {
     let mut rc = format!(
         "case \"${{TMPDIR:-}}\" in {}*) export TMPDIR=\"$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || echo /tmp/)\";; esac; \
          [ \"${{KUBECONFIG:-}}\" = {} ] && unset KUBECONFIG; unset AMUX_PUSH_STRATEGY; \
+         [ \"${{COMPOSE_PROJECT_NAME:-}}\" = {} ] && unset COMPOSE_PROJECT_NAME; unset AMUX_PORT_BASE AMUX_PORT_COUNT; \
          if [ \"${{AMUX_DOCKER_VM_DERIVED:-}}\" = 1 ]; then unset DOCKER_CONTEXT AMUX_DOCKER_VM AMUX_DOCKER_VM_DERIVED; \
          PATH=\"$(printf '%s' \"$PATH\" | tr ':' '\\n' | grep -vxF {} | paste -sd: -)\"; fi; ",
         sh_quote(&tmpd.to_string_lossy()),
         sh_quote(&kc.to_string_lossy()),
+        sh_quote(&compose_project_name(name)),
         sh_quote(&docker_vm_shim_dir().to_string_lossy())
     );
     for f in scope_env_layers(&home(), name) {
@@ -61998,6 +62059,12 @@ mod workspace_isolation_tests {
         assert!(ex.contains(&format!("export TMPDIR={}", sh_quote(&tmp.to_string_lossy()))), "{ex}");
         assert!(tmp.is_dir(), "the worker's TMPDIR is created");
         assert!(ex.contains("AMUX_PUSH_STRATEGY=\"${AMUX_PUSH_STRATEGY:-rebase}\""), "{ex}");
+        // GitHub #501: its own Compose project and a port block that stays its own.
+        assert!(ex.contains("COMPOSE_PROJECT_NAME=\"${COMPOSE_PROJECT_NAME:-amux-lane}\""), "{ex}");
+        assert!(ex.contains("export AMUX_PORT_BASE=20000 AMUX_PORT_COUNT=100"), "{ex}");
+        assert_eq!(port_block("lane"), Some(20_000), "the same block on every start");
+        assert_eq!(port_block("other"), Some(20_100), "no two workers share a block");
+        assert_eq!(compose_project_name("Mxp.Lane 2"), "amux-mxp-lane-2");
 
         // The kube identity knob rewrites every user in a copy of the kubeconfig.
         let src = home.path().join("kubeconfig");
@@ -62022,9 +62089,11 @@ mod workspace_isolation_tests {
         let run = |rc: &str, tmpdir: &str| -> String {
             let out = std::process::Command::new("bash")
                 .arg("-c")
-                .arg(format!("{rc} printf '%s|%s|%s' \"$TMPDIR\" \"${{AMUX_PUSH_STRATEGY:-}}\" \"${{KUBECONFIG:-none}}\""))
+                .arg(format!("{rc} printf '%s|%s|%s|%s|%s' \"$TMPDIR\" \"${{AMUX_PUSH_STRATEGY:-}}\" \"${{KUBECONFIG:-none}}\" \"${{COMPOSE_PROJECT_NAME:-none}}\" \"${{AMUX_PORT_BASE:-none}}\""))
                 .env("TMPDIR", tmpdir)
                 .env("AMUX_PUSH_STRATEGY", "rebase")
+                .env("COMPOSE_PROJECT_NAME", "amux-lane")
+                .env("AMUX_PORT_BASE", "20000")
                 .env("KUBECONFIG", home.path().join("kube").join("lane.config"))
                 .output()
                 .unwrap();
@@ -62037,10 +62106,12 @@ mod workspace_isolation_tests {
         assert!(!parts[0].starts_with(&stale), "stale TMPDIR survived: {off}");
         assert_eq!(parts[1], "", "stale push strategy survived: {off}");
         assert_eq!(parts[2], "none", "stale KUBECONFIG survived: {off}");
+        assert_eq!((parts[3], parts[4]), ("none", "none"), "stale compose project or port block survived: {off}");
         std::fs::write(home.path().join("sessions").join("lane.env"), "CC_DIR=\"/tmp\"\n").unwrap();
         let on = run(&surviving_shell_scope_rc("lane"), "/var/tmp/");
         assert!(on.starts_with(&home.path().join("tmp").join("lane").display().to_string()), "{on}");
         assert!(on.contains("|rebase|"), "{on}");
+        assert!(on.ends_with("|amux-lane|20000"), "{on}");
 
         // Worker scope can turn it back off for one lane.
         std::fs::write(home.path().join("sessions").join("lane.env"), "CC_DIR=\"/tmp\"\nAMUX_WORKSPACE_ISOLATION=0\n").unwrap();
