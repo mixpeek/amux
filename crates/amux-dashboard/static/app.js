@@ -94279,7 +94279,11 @@ function _facAppOpen(id) {
   // which showed the whole list for the others.
   const a = (_fac.links || []).find(l => l.id === id);
   if (a && a.kind !== 'internal' && (a.url || a.path)) { window.open(a.url || a.path, '_blank', 'noopener'); return; }
-  switchView('pages'); if (typeof _pubOpenInternal === 'function') _pubOpenInternal(id); else location.hash = '#view=apps&open=' + id; }
+  // The way a direct link opens: Apps reads its list first. Opening straight away did nothing on a page
+  // that had not been to Apps yet, so the button showed the whole list.
+  window._viewParams = '#view=apps&open=' + id;
+  switchView('pages');
+}
 // The view fills the window from where it starts, so the box to type in is at the bottom edge on a
 // phone too, where the page itself is what scrolls.
 function _facFit() {

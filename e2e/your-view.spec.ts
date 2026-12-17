@@ -90,6 +90,14 @@ test('a factory over existing parts shows what is inside it, and opening one lea
       try { w._facAppOpen('pub1'); } finally { window.open = open; f.links = was; }
       return got;
     })).toBe('https://example.test/pub/pub1/');
+    // One that lives inside amux opens by the route a direct link takes, so it works before Apps has loaded.
+    expect(await page.evaluate(() => {
+      const w = window as any, f = w.eval('_fac'), was = f.links, sw = w.switchView; let got = '';
+      f.links = [{ id: 'abc123', kind: 'internal', port: 1 }];
+      w.switchView = (v: string) => { got = v + ' ' + w._viewParams; w._viewParams = null; };
+      try { w._facAppOpen('abc123'); } finally { w.switchView = sw; f.links = was; }
+      return got;
+    })).toBe('pages #view=apps&open=abc123');
     // When it runs is said in words, whatever its schedule is written as.
     expect(await page.evaluate(() => ['every 1m', 'every 5m', 'every 2h', 'daily at 2am', '0 14 * * 1'].map(e => (window as any)._facWhen({ runs: [e] })))).toEqual(['Every minute', 'Every 5 minutes', 'Every 2 hours', 'Every night', 'On a schedule']);
     await expect(out.locator('.fac-st-makes')).toContainText('weekly.md');
