@@ -4,7 +4,7 @@
 import { test, expect } from './fixtures';
 
 const answers: Record<string, { body: any; status?: number; text?: string; note?: RegExp }> = {
-  '91001': { body: { id: 91001, session: 'w', measured: true, found: true, ended: 'end_turn', text: 'Yes, **three** parts. <img src=x>' }, text: 'Yes, three parts. <img src=x>' },
+  '91001': { body: { id: 91001, session: 'w', measured: true, found: true, ended: 'end_turn', text: 'Yes, **three** parts. <img src=x onerror="window.__answerRan=1">' }, text: 'Yes, three parts. ' },
   '91002': { body: { id: 91002, session: 'w', measured: true, found: true, ended: '', text: 'So far.' }, text: 'So far.', note: /still open/ },
   '91003': { body: { id: 91003, session: 'w', measured: true, found: true, ended: 'next_input', text: '' }, note: /Another message reached w/ },
   '91004': { body: { id: 91004, session: 'w', measured: true, found: true, ended: '', text: '' }, note: /w has not answered yet/ },
@@ -38,11 +38,15 @@ test('Show answer shows the reply, or says why there is none', async ({ page }) 
     await row.locator('.msg-menu-answer').click();
     const modal = page.locator('#modal-backdrop.open');
     await expect(modal).toContainText('Answer to MSG-' + id);
-    if (want.text) await expect(modal.locator('.msg-answer-text')).toHaveText(want.text);
+    if (want.text) {
+      await expect(modal.locator('.msg-answer-text')).toHaveText(want.text);
+      // The answer is rendered markdown: its HTML is sanitized, never run.
+      expect(await page.evaluate(() => (window as any).__answerRan), 'no handler in an answer runs').toBeUndefined();
+    }
     else await expect(modal.locator('.msg-answer-text')).toHaveCount(0);
     if (want.note) await expect(modal.locator('.msg-answer-note')).toHaveText(want.note);
     else await expect(modal.locator('.msg-answer-note')).toHaveCount(0);
-    await expect(modal.locator('img')).toHaveCount(0);
+    await expect(modal.locator('img[onerror]')).toHaveCount(0);
     await modal.getByRole('button', { name: 'OK' }).click();
     await expect(modal).toHaveCount(0);
   }

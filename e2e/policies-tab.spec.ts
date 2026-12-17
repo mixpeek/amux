@@ -132,9 +132,9 @@ test('on a phone the Policies bar is one row and the content keeps the screen', 
   test.skip(info.project.name === 'desktop', 'phone layout');
   await boot(page);
   await openTab(page);
-  const bar = (await page.locator('.pol-bar').boundingBox())!;
+  const bar = (await page.locator('.pol-bar:visible').boundingBox())!;
   expect(bar.height, 'one row of controls').toBeLessThanOrEqual(64);
-  for (const b of await page.locator('.pol-bar .btn').all()) {
+  for (const b of await page.locator('.pol-bar:visible .btn:visible').all()) {
     const box = (await b.boundingBox())!;
     expect(Math.abs((box.y + box.height / 2) - (bar.y + bar.height / 2))).toBeLessThan(8);
     expect(box.height, 'touch target').toBeGreaterThanOrEqual(44);

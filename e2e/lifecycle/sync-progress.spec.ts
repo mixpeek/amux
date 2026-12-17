@@ -40,7 +40,7 @@ test('LC-SYNC-PROGRESS: reconnect checks off only acknowledged changes and keeps
     await checkpoint(page,info,'sync-individual-checkmarks');
     releases[2](); await expect(page.locator('#sync-title-text')).toHaveText('2 synced, 1 failed');
     await expect(page.locator('#sync-items .done')).toHaveCount(2);
-    await expect(page.locator('#sync-items .done').first()).toContainText('✔');
+    await expect(page.locator('#sync-items .done').first().locator('svg[data-ic="check"]')).toBeVisible();
     await expect(page.locator('#sync-banner')).toHaveClass(/active/);
     expect((await queue()).map((q:any)=>q.state)).toEqual(['blocked']);
     for(const [i,c] of cards.entries()) {

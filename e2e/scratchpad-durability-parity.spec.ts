@@ -73,7 +73,7 @@ test('a scratchpad edit and a worker send share the offline outbox and both repl
     await expect(page.locator('#file-save-btn')).toHaveText(/Queued|Saved/);
     // Close the editor (offline save already synced _fileData.content, so this
     // does not re-queue) to clear the overlay off the peek composer.
-    await page.locator('#file-overlay .btn', { hasText: '\u2715' }).first().click();
+    await page.locator('#file-overlay .file-overlay-header').getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
     // SEND to the worker offline, through the peek composer (the worker-send path).
     await page.evaluate((w) => (window as unknown as Win).openPeek(w), worker);
@@ -124,7 +124,7 @@ test('a new note created offline is queued and lands on disk after reconnect', a
   await expect(page.locator('#file-edit-ta')).toBeVisible();
   await page.locator('#file-edit-ta').fill(`offline note ${marker}`);
   // Close the editor (which saves) — a new note offline must not vanish.
-  await page.locator('#file-overlay .btn', { hasText: '✕' }).first().click();
+  await page.locator('#file-overlay .file-overlay-header').getByRole('button', { name: 'Close', exact: true }).click();
   await expect.poll(() => outbox(page), { timeout: 10_000 }).toEqual(expect.arrayContaining(['PUT /api/file']));
   await page.context().setOffline(false);
   await page.evaluate(() => window.dispatchEvent(new Event('online')));

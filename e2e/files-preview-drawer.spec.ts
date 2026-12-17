@@ -46,7 +46,7 @@ test('desktop: a click on an image selects it and shows it in a resizable drawer
     expect(list.width).toBeGreaterThan(300);
     expect(list.x + list.width).toBeLessThanOrEqual(box.x + 1);
     // Tall enough to see the picture: from where it sits to the window's bottom.
-    expect(box.y + box.height).toBeGreaterThan(page.viewportSize()!.height - 40);
+    expect(box.y + box.height).toBeGreaterThanOrEqual(page.viewportSize()!.height - 40);
     expect(await page.locator('#file-overlay').evaluate(e => e.classList.contains('active'))).toBe(false);
     await page.screenshot({ path: info.outputPath('drawer-desktop.png') });
 

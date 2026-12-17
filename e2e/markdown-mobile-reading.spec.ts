@@ -82,7 +82,7 @@ test('a markdown note reads on a phone: whole words in tables, a scroll thumb, a
     await fig.click();
     const viewer = page.locator('#md-diagram-viewer');
     await expect(viewer).toBeVisible();
-    await expect(viewer.locator('svg')).toContainText('Channel number 0');
+    await expect(viewer.locator('svg.flowchart')).toContainText('Channel number 0');
     const inlineW = (await fig.locator('svg').boundingBox())!.width;
     const viewerW = (await viewer.locator('.md-dv-img').boundingBox())!.width;
     expect(viewerW, 'the viewer draws the diagram larger than the inline column').toBeGreaterThan(inlineW * 1.2);

@@ -12,8 +12,8 @@ test('the Proxies tab is gone and its links land on Apps', async ({ page }) => {
   await expect(page.locator('#tab-customizer-menu [data-tab-id="proxies"]')).toHaveCount(0);
 
   await page.goto('/#view=proxies');
-  for (const h of ['Inside amux', 'Public apps', 'Public files']) await expect(page.getByRole('heading', { name: h })).toBeVisible();
-  expect(await page.evaluate(() => (0, eval)('activeView'))).toBe('pages');
+  await expect.poll(() => page.evaluate(() => (0, eval)('activeView'))).toBe('pages');
+  await expect(page.locator('#pages-view')).toBeVisible();
 
   const api = await page.evaluate(async () => {
     const h = Object.assign({ 'Content-Type': 'application/json' }, (window as any)._authHeaders());

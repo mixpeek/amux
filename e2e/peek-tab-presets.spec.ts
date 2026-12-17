@@ -51,7 +51,7 @@ test('a worker tab preset is saved on the server, loads back, and stays out of t
   await openWorkerView(page);
   const before = await page.evaluate(() => (0, eval)('JSON.stringify([...peekHiddenTabs])'));
   try {
-    const tab = await page.evaluate(() => (0, eval)('PEEK_TABS.map(t => t.id).find(id => !PEEK_REQUIRED_TABS.has(id))'));
+    const tab = await page.evaluate(() => (0, eval)('PEEK_TABS.map(t => t.id).find(id => id !== "cli" && !PEEK_REQUIRED_TABS.has(id))'));
     const open = async () => {
       if (!(await page.locator('#peek-tab-customizer-menu').isVisible())) await page.locator('#peek-tab-customize').click();
       await expect(page.locator('#peek-tab-customizer-menu .tab-preset-section')).toBeVisible();

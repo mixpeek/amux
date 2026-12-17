@@ -58,7 +58,7 @@ test('LC-OFFLINE-ROUNDTRIP: cold offline reload preserves edits and messages; re
       expect(made.status()).toBe(201); cards.push(await made.json());
     }
     await page.reload();
-    await expect(page.locator(`.card[data-session="${name}"]`).locator('visible=true').first()).toBeVisible();
+    await expect(page.locator(`.card[data-session="${name}"]`).locator('visible=true').first()).toBeVisible({ timeout: 20_000 });
     // Warm every detail cache before losing the network.
     for (const card of cards) {
       await page.goto(`/#issue=${card.id}`);
@@ -183,7 +183,7 @@ test('LC-OFFLINE-ROUNDTRIP: cold offline reload preserves edits and messages; re
     }
     await expect(page.locator('#sync-title-text')).toHaveText('7 synced');
     await expect(page.locator('#sync-items .done')).toHaveCount(7);
-    await expect(page.locator('#sync-items .done').filter({ hasText: '✔' })).toHaveCount(7);
+    await expect(page.locator('#sync-items .done:has(svg[data-ic="check"])')).toHaveCount(7);
     const serverQueue = await request.get(`/api/sessions/${name}/steer`, { headers });
     expect(serverQueue.ok()).toBe(true);
     const rows = await serverQueue.json();

@@ -23,7 +23,7 @@ test('Scratchpad keeps typed text: a note closed before Save is saved, and captu
   await expect(page.locator('#file-edit-ta')).toBeVisible();
   await page.locator('#file-edit-ta').fill(`a note\n${marker}\n`);
   // Close without pressing Save.
-  await page.locator('#file-overlay .btn', { hasText: '✕' }).first().click();
+  await page.locator('#file-overlay .file-overlay-header').getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
   // Find the note by its content: a same-second name clash moves it to "-2".
   const found = async () => {
@@ -51,7 +51,7 @@ test('Scratchpad keeps typed text: a note closed before Save is saved, and captu
           && String(r.postData() || '').includes(JSON.stringify(emptyPath).slice(1, -1))) writes.push(r.method() + ' ' + r.url());
     };
     page.on('request', onReq);
-    await page.locator('#file-overlay .btn', { hasText: '\u2715' }).first().click();
+    await page.locator('#file-overlay .file-overlay-header').getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
     await page.waitForTimeout(1000);
     page.off('request', onReq);
@@ -82,7 +82,7 @@ test('a note made while the folder is still being read lands in the configured f
   const path = await page.evaluate(() => (0, eval)('_fileData').path as string);
   expect(path.startsWith((await scratchpadDir(request, auth)) + '/'), 'new note path ' + path).toBe(true);
   await page.locator('#file-edit-ta').fill(marker);
-  await page.locator('#file-overlay .btn', { hasText: '✕' }).first().click();
+  await page.locator('#file-overlay .file-overlay-header').getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
   await page.unroute('**/api/scratchpad/config');
 });

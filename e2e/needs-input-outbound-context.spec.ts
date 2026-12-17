@@ -62,5 +62,7 @@ test('a held outbound message shows its full context and is decided by its appro
 
   await page.locator('.ni-approve').click();
   await expect.poll(() => decided.length).toBe(1);
-  expect(decided[0]).toEqual({ approval_ref: 'outbound:OUT-1', decision: 'approve' });
+  expect(decided[0]).toMatchObject({ approval_ref: 'outbound:OUT-1', decision: 'approve' });
+  // The approval names the words the owner saw, so an edit after this is refused.
+  expect(decided[0].body.seen).toContain('THE-LAST-LINE');
 });
