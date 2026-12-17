@@ -1923,6 +1923,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Close | `_vaultSubClose` | onclick |
 | app.js | Customize your view | `_viewOpen` | onclick |
 | app.js | Customize your view | `_viewOpen` | onclick |
+| app.js | Customize your view | `_viewOpen` | onclick |
 | app.js | Back | `_viewRender` | onclick |
 | index.html | AirPlay | `_vpAirPlay` | onclick |
 | index.html | Fullscreen | `_vpFullscreen` | onclick |

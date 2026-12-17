@@ -13115,6 +13115,54 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 .bd-context-btns { display:flex; gap:var(--space-2); flex-wrap:nowrap; overflow-x:auto; }
 .bd-context-btns .btn { min-height:44px; flex:none; }
 .bd-context-all { margin-left:auto; }
+/* Factories, polished (owner, 2026-12-17: "more aesthetic and easier to follow and best practice"). */
+.fac-has .fac-rail { display:none; }
+.fac-has.fac-shell { grid-template-columns:minmax(0, 1fr); }
+.fac-home-has { max-width:1040px; padding:var(--space-8) var(--space-6) var(--space-12); }
+.fac-home-head { display:flex; align-items:flex-end; justify-content:space-between; gap:var(--space-3); margin-bottom:var(--space-5); }
+.fac-home-head h1 { margin:0 0 var(--space-1); }
+.fac-home-head .btn { min-height:44px; flex:none; }
+.fac-sum { margin:0; color:var(--dim); font-size:var(--fs-xl); }
+.fac-sum-need { color:var(--orange); }
+#fac-outs { gap:var(--space-3); }
+.fac-out { padding:var(--space-4) var(--space-4) var(--space-3); border-radius:var(--radius-xl); background:var(--card, var(--bg)); box-shadow:0 1px 2px color-mix(in srgb, var(--text) 6%, transparent); transition:border-color .15s, box-shadow .15s; }
+.fac-out:hover { border-color:color-mix(in srgb, var(--accent) 45%, var(--border)); box-shadow:0 4px 14px color-mix(in srgb, var(--text) 8%, transparent); }
+.fac-out-open { padding:0 0 var(--space-3); gap:var(--space-1); border-bottom:1px solid var(--border); border-radius:0; }
+.fac-out-open b { font-size:var(--fs-3xl); letter-spacing:-.01em; }
+.fac-out-open > .ui-help { font-size:var(--fs-lg); line-height:1.5; }
+.fac-out .fac-line { margin-top:var(--space-3); }
+.fac-pill { padding:var(--space-0-5) var(--space-2-5); font-weight:600; }
+.fac-pill.need { background:color-mix(in srgb, var(--orange) 10%, transparent); }
+/* A line is five numbered stages joined by a rule; the one waiting on a person is lit. */
+.fac-line { counter-reset:fac-st; gap:var(--space-2); }
+.fac-st { counter-increment:fac-st; }
+.fac-st + .fac-st::before { content:""; left:calc(-1 * var(--space-2)); top:21px; width:var(--space-2); height:2px; background:var(--border); }
+.fac-st > * { border-radius:var(--radius-lg); padding:var(--space-2); gap:var(--space-1); }
+.fac-st-h { display:flex; align-items:center; gap:var(--space-1-5); font-size:var(--fs-2xs); font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+.fac-st-h i { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; border-radius:var(--radius-round); background:color-mix(in srgb, var(--text) 8%, transparent); color:var(--dim); font:700 var(--fs-2xs)/1 inherit; font-style:normal; letter-spacing:0; flex:none; }
+.fac-st-h i::before { content:counter(fac-st); }
+.fac-st b { font-size:var(--fs-md); line-height:1.4; }
+.fac-st.on > * { background:color-mix(in srgb, var(--orange) 8%, transparent); border-color:color-mix(in srgb, var(--orange) 60%, transparent); }
+.fac-st.on .fac-st-h i { background:var(--orange); color:var(--on-solid); }
+.fac-st-makes .fac-st-h i { background:color-mix(in srgb, var(--accent) 18%, transparent); color:var(--accent); }
+.fac-new-sec { margin-top:var(--space-8); padding-top:var(--space-6); border-top:1px solid var(--border); }
+.fac-new-sec h2 { font-size:var(--fs-2xl); margin:0 0 var(--space-1); }
+.fac-tpl { margin-top:var(--space-2); }
+.fac-tpl > summary { cursor:pointer; min-height:44px; display:flex; align-items:center; color:var(--dim); font-weight:600; list-style:none; }
+.fac-tpl > summary::-webkit-details-marker { display:none; }
+.fac-tpl > summary::before { content:"\25B8"; margin-right:var(--space-1-5); transition:transform .15s; }
+.fac-tpl[open] > summary::before { transform:rotate(90deg); }
+/* A factory's page: the header and line read as one band; the side panel is cards. */
+.fac-head { padding:var(--space-3) var(--space-4); gap:var(--space-2-5); }
+.fac-head h1 { font-size:var(--fs-3xl); letter-spacing:-.01em; }
+.fac-line-top { background:color-mix(in srgb, var(--text) 2%, var(--bg)); }
+.fac-side { background:color-mix(in srgb, var(--text) 2%, var(--bg)); gap:var(--space-3); }
+.fac-side > .fac-sec { border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--card, var(--bg)); padding:var(--space-3); }
+.fac-side > .fac-open { border:0; background:transparent; padding:0; }
+.fac-sec h2 { font-size:var(--fs-sm); font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); margin:0 0 var(--space-2); }
+.fac-side .fac-row { background:transparent; border-color:transparent; padding:var(--space-1-5) var(--space-2); }
+.fac-side .fac-row:hover { background:color-mix(in srgb, var(--text) 5%, transparent); border-color:transparent; }
+.fac-side > .fac-sec:has(#fac-needs .fac-row) { border-color:color-mix(in srgb, var(--orange) 55%, var(--border)); }
 @media (max-width: 1180px) {
   .fac-page { grid-template-columns:minmax(0, 1fr); }
   .fac-side-btn { display:inline-flex; align-items:center; }
@@ -13144,6 +13192,12 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
   .fac-how { display:block; }
   .fac-has .fac-home { padding-top:var(--space-4); }
   .fac-at-home.fac-has .fac-rail .fac-card[data-factory], .fac-at-home.fac-has .fac-rail-h:first-of-type { display:none; }
+  .fac-home-has { padding:var(--space-4) var(--space-3) var(--space-8); }
+  .fac-home-head { align-items:flex-start; }
+  .fac-home-head .btn { padding:0 var(--space-3); }
+  .fac-out-open b { font-size:var(--fs-2xl); }
+  .fac-st + .fac-st::before { display:none; }
+  .fac-st > * { padding:var(--space-1-5) var(--space-1); }
   .fac-head { padding:var(--space-2) var(--space-3); }
   .fac-head .fac-pill { display:none; }
   .fac-runs { font-size:0; gap:0; }

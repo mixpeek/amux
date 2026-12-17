@@ -94150,9 +94150,10 @@ async function _facLoad() {
     const cut = FACTORY_ROOT.replace(/\/+$/, '').lastIndexOf('/');
     const at = await _facJson('/api/fs/resolve?cwd=' + encodeURIComponent(FACTORY_ROOT.slice(0, cut) || '/') + '&rel=' + encodeURIComponent(FACTORY_ROOT.slice(cut + 1)))
       .catch(e => { console.warn('[factories] could not check the factories folder', e); return {}; });
-    if (!at.exists) await _facJson('/api/fs/mkdir', { method: 'POST', body: JSON.stringify({ path: FACTORY_ROOT }) })
-      .catch(e => console.warn('[factories] could not make the factories folder', e));
-    _fac.rootThere = true;
+    // Remembered only once it is known to be there, so a failed check or make is tried again next time.
+    if (at.exists) _fac.rootThere = true;
+    else if (at.exists === false) await _facJson('/api/fs/mkdir', { method: 'POST', body: JSON.stringify({ path: FACTORY_ROOT }) })
+      .then(() => { _fac.rootThere = true; }, e => console.warn('[factories] could not make the factories folder', e));
   }
   // Read so a failure is said: an unreadable list is not an empty one ("Nothing yet").
   const dirs = ((await _facJson('/api/fs/list?path=' + encodeURIComponent(FACTORY_ROOT))).entries || []).filter(e => e.dir);
@@ -94231,7 +94232,7 @@ function _facSteps(f) {
 // Steps are buttons on home. On the factory's own page they are text: the panel beside them opens every part.
 function _facLineHtml(f, home) {
   return _facSteps(f).map(([k, t, v, note, go]) => `<li class="fac-st fac-st-${k}${k === 'asks' && _facAsks(f).length ? ' on' : ''}"><${home ? `button onclick="${go}"` : 'div'} title="${esc(v)}">
-    <span class="fac-st-h">${t}</span><b>${esc(v)}</b>${note ? `<span class="ui-help">${esc(note)}</span>` : ''}</${home ? 'button' : 'div'}></li>`).join('');
+    <span class="fac-st-h"><i aria-hidden="true"></i>${t}</span><b>${esc(v)}</b>${note ? `<span class="ui-help">${esc(note)}</span>` : ''}</${home ? 'button' : 'div'}></li>`).join('');
 }
 async function _facOpenInside(id) {
   if (_fac.open !== id) await _facOpen(id);
@@ -94262,6 +94263,7 @@ function _facHomeTick() {
     const el = here(), html = _facOutsHtml();
     if (!el) return;
     if (el._h !== html && !el.contains(document.activeElement)) { el._h = html; el.innerHTML = html; }
+    const sum = document.getElementById('fac-sum'); if (sum) sum.innerHTML = _facSummary();
     _facHomeTick();
   }, 20000);
 }
@@ -94381,19 +94383,37 @@ function _facComposer(ph, send, extra) {
 }
 function _facHome() { _fac.open = null; _facRenderHome(); }
 // Nothing open: one question, one box, and the ready-made factories.
+// Home (owner, 2026-12-17: "more aesthetic and easier to follow"). With outcomes, they lead: what needs you
+// is counted at the top, then each outcome and its line, then starting something new, with the templates
+// folded away. The rail, which only repeated the same list, steps aside. With none yet, asking comes first.
+function _facGallery() {
+  return `<div class="fac-grid">${FACTORY_TEMPLATES.map(t => `<div class="fac-card fac-template" data-template="${esc(t.id)}">
+      <b>${esc(t.name)}</b><span class="fac-card-line ui-help">${esc(t.pitch)}</span>
+      <button class="btn" onclick="_facStart('${escJs(t.id)}')" aria-label="Start ${esc(t.name)}">Start</button></div>`).join('')}</div>`;
+}
+function _facSummary() {
+  const need = _fac.list.reduce((n, f) => n + _facAsks(f).length, 0), busy = _fac.list.filter(f => _facRunning(f) === 'Working').length;
+  return [need ? `<b class="fac-sum-need">${need} need${need === 1 ? 's' : ''} you</b>` : 'Nothing needs you right now',
+    busy ? `${busy} working` : '', `${_fac.list.length} outcome${_fac.list.length === 1 ? '' : 's'}`].filter(Boolean).join('<span aria-hidden="true"> · </span>');
+}
 function _facRenderHome() {
   _facLiveStop();
   _fac.home = true;
   const draft = (document.getElementById('fac-ask-input') || {}).value || '';
-  _facShell(`<div class="fac-home"><h1>What should we work on?</h1>
-    <p class="ui-help">Say what you want done. It gets its own worker and folder, and it keeps going until it's done or needs you.</p>
-    ${_facComposer('Ask for anything…', '_facAskNew()', '<span class="ui-help fac-grow">You see everything before it goes to anyone outside.</span>')}
-    ${_fac.list.length ? `<h2>Your outcomes</h2><div id="fac-outs">${_facOutsHtml()}</div>` : ''}
-    <h2>${_fac.list.length ? 'Start another' : "Or start with one that's ready"}</h2><div class="fac-grid">${FACTORY_TEMPLATES.map(t => `<div class="fac-card fac-template" data-template="${esc(t.id)}">
-      <b>${esc(t.name)}</b><span class="fac-card-line ui-help">${esc(t.pitch)}</span>
-      <button class="btn" onclick="_facStart('${escJs(t.id)}')" aria-label="Start ${esc(t.name)}">Start</button></div>`).join('')}</div></div>`, 'fac-at-home' + (_fac.list.length ? ' fac-has' : ''));
+  const ask = _facComposer('Ask for anything…', '_facAskNew()', '<span class="ui-help fac-grow">You see everything before it goes to anyone outside.</span>');
+  const has = _fac.list.length > 0;
+  _facShell(has
+    ? `<div class="fac-home fac-home-has"><header class="fac-home-head"><div><h1>Your outcomes</h1><p class="fac-sum" id="fac-sum">${_facSummary()}</p></div>
+        <button class="btn" onclick="_viewOpen()">Customize your view</button></header>
+      <div id="fac-outs">${_facOutsHtml()}</div>
+      <section class="fac-new-sec" aria-label="Start something new"><h2>Start something new</h2>
+        <p class="ui-help">Say what you want done. It gets its own worker and folder, and keeps going until it's done or needs you.</p>${ask}
+        <details class="fac-tpl"><summary>Or start from a ready-made outcome</summary>${_facGallery()}</details></section></div>`
+    : `<div class="fac-home"><h1>What should we work on?</h1>
+      <p class="ui-help">Say what you want done. It gets its own worker and folder, and it keeps going until it's done or needs you.</p>
+      ${ask}<h2>Or start with one that's ready</h2>${_facGallery()}</div>`, 'fac-at-home' + (has ? ' fac-has' : ''));
   if (draft) document.getElementById('fac-ask-input').value = draft;
-  if (_fac.list.length) _facHomeTick();
+  if (has) _facHomeTick();
 }
 function _facRenderGallery() { _facHome(); }
 

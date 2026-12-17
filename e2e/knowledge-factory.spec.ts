@@ -30,7 +30,7 @@ const JARGON = [/\bYOLO\b/, /\bINFERRED\b/, /\bCARDLESS\b/, /\bISOLATED\b/, /⎇
 async function factoriesHome(page: any) {
   const back = page.getByRole('button', { name: 'All factories' });
   if (await back.isVisible()) await back.click(); else if (await page.locator('.fac-in').count()) await page.getByRole('button', { name: '+ New factory' }).click();
-  await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^(What should we work on\?|Your outcomes)$/ })).toBeVisible();
 }
 async function details(page: any) {
   const b = page.locator('.fac-side-btn');
@@ -65,6 +65,7 @@ test('a new person starts the five factories, sees each result and ask in one pl
     for (const t of TEMPLATES) {
       const name = `${t} ${tag}`;
       if (made.length) await factoriesHome(page);
+      await page.evaluate(() => document.querySelectorAll('.fac-tpl').forEach((d: any) => { d.open = true; }));
       await page.locator('.fac-template', { hasText: t }).getByRole('button', { name: 'Start' }).click();
       await page.locator('#modal-prompt-input').fill(name);
       await modalBtn('OK').click();
@@ -97,7 +98,7 @@ test('a new person starts the five factories, sees each result and ask in one pl
     await page.evaluate(async () => { const w = window as any; await w.fetchBoard(); w.eval('_fac.open = null'); await w._facEnter(); });
 
     // CRITERIA, on every factory.
-    await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your outcomes' })).toBeVisible();
     const home = await page.evaluate(() => document.querySelector('#factories-view')!.textContent || '');
     for (const j of JARGON) expect(home, 'no developer terms on the factories home: ' + j).not.toMatch(j);
     for (const m of made) {
@@ -191,6 +192,7 @@ test('a new person finds Factories, gives one a file from its page, and moves a 
     leads.push(helper);
 
     await page.evaluate(() => (window as any).switchView('factories'));
+    await page.evaluate(() => document.querySelectorAll('.fac-tpl').forEach((d: any) => { d.open = true; }));
     await page.locator('.fac-template', { hasText: 'Prospecting engine' }).getByRole('button', { name: 'Start' }).click();
     await page.locator('#modal-prompt-input').fill('Leads ' + tag);
     await page.locator('#modal-btns').getByRole('button', { name: 'OK' }).click();
