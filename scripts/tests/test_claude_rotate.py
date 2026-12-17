@@ -276,15 +276,16 @@ class Logins(unittest.TestCase):
         self.assertEqual(cr.decide("spent@x.com", rows, {}, NOW)[0], "fresh@x.com")
 
     def test_folder_service_matches_the_cli(self):
-        # Observed on this Mac: CLAUDE_CONFIG_DIR=~/.amux/claude-accounts/amux
-        # stores its login as "Claude Code-credentials-02d1cc0b".
+        # Claude Code names a folder's login after the first 8 hex digits of the
+        # folder path's sha256. Checked on a real Mac against a login it stored;
+        # the path here is a stand-in, so its digits are too.
         self.assertEqual(cr._folder_service("/Users/owner/.amux/claude-accounts/amux"),
-                         "Claude Code-credentials-02d1cc0b")
+                         "Claude Code-credentials-049853b3")
         real = cr.CRED_SVC
         try:
             cr.CRED_SVC = "Claude Code-credentials-sandbox"  # an override must not move folder logins
             self.assertEqual(cr._folder_service("/Users/owner/.amux/claude-accounts/amux"),
-                             "Claude Code-credentials-02d1cc0b")
+                             "Claude Code-credentials-049853b3")
         finally:
             cr.CRED_SVC = real
 
