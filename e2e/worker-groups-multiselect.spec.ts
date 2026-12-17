@@ -48,6 +48,15 @@ test('groups: remove a chip, add an existing group and a new one, Save updates t
     await gammaBtn.click();
     await expect(chips(page)).toHaveText([`${a}×`, `${c}×`]);
 
+    // The arrows pick too: Enter on a highlighted group adds it rather than saving.
+    await page.locator('#eg-tag-input').fill('');
+    await page.locator('#eg-tag-input').press('ArrowDown');
+    const picked = (await page.locator('#eg-tag-suggestions .be-tag-suggestion.active').getAttribute('data-tag'))!;
+    await page.locator('#eg-tag-input').press('Enter');
+    await expect(page.locator('#edit-overlay')).toHaveClass(/active/);
+    await expect(chips(page)).toHaveText([`${a}×`, `${c}×`, `${picked}×`]);
+    await page.locator('#eg-tag-input').press('Backspace');
+
     // A brand-new group by name, then Backspace takes it back off.
     await page.locator('#eg-tag-input').fill('brandnew');
     await expect(page.locator('#eg-tag-suggestions .be-tag-suggestion', { hasText: 'new group' })).toBeVisible();

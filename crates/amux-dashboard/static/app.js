@@ -59218,8 +59218,6 @@ function _beTagRemove(prefix, tag) {
 }
 
 function _beTagKeydown(e, prefix) {
-  // In the groups editor, Enter on an empty field saves the dialog.
-  if (prefix === 'eg' && e.key === 'Enter' && !e.target.value.trim()) { e.preventDefault(); submitEdit(); return; }
   if (prefix === 'eg' && e.key === 'Escape') { e.preventDefault(); closeEdit(); return; }
   const list = document.getElementById(prefix + '-tag-suggestions');
   const opts = list ? [...list.querySelectorAll('.be-tag-suggestion')] : [];
@@ -59235,6 +59233,9 @@ function _beTagKeydown(e, prefix) {
     return;
   }
   if (e.key === 'Enter' && on >= 0) { e.preventDefault(); opts[on].click(); return; }
+  // In the groups editor, Enter on an empty field saves the dialog, unless the
+  // arrows had picked a group out.
+  if (prefix === 'eg' && e.key === 'Enter' && !e.target.value.trim()) { e.preventDefault(); submitEdit(); return; }
   if (prefix === 'create' && e.key === 'Escape' && opts.length && !list.classList.contains('dismissed')) {
     e.preventDefault(); e.stopPropagation(); list.classList.add('dismissed'); return;
   }
