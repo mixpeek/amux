@@ -10879,10 +10879,6 @@ function _workerCardHref(name) {
 function _renderSessionCard(s) {
   const isExp = expanded.has(s.name);
   const flags = s.flags || '';
-  // Server verdict, not a re-derivation: see session_verbs::yolo_enabled.
-  // The old local form ORed in `s.auto_continue`, which is default-ON, so it
-  // badged lanes YOLO that would still stop and ask for approval.
-  const isYolo = !!s.yolo;
   const provider = sessionProvider(s);
   const model = sessionConfiguredModel(s);
   const effort = provider === 'claude' ? flagValue(flags, '--effort') : '';
@@ -10999,12 +10995,11 @@ function _renderSessionCard(s) {
         `<div class="card-log-hit" onclick="event.stopPropagation();_peekOpenLogAt('${s.name}',${parseInt(h.line, 10) || 0},'${sq}')"><span class="log-hit-loc">${esc(s.name)}:${h.line}</span> <span class="log-hit-text">${esc(h.text.slice(0, 80))}</span></div>`
       ).join('') + (hits.length > 2 ? `<div class="card-log-hit" style="color:var(--dim);font-style:italic;" onclick="event.stopPropagation();openPeek('${s.name}',{query:'${sq}'})">+${hits.length - 2} more matches</div>` : '');
     })() : ''}
-    ${(isYolo || (provider && provider !== 'claude') || effort || s.backend === 'herdr' || model || (s.tags||[]).length || s.worktree_active || s.ephemeral || (s.worker_type && s.worker_type !== 'coding') || _goalTileShown(s.goal)) ? `<div class="badges">
+    ${((provider && provider !== 'claude') || effort || s.backend === 'herdr' || model || (s.tags||[]).length || s.worktree_active || s.ephemeral || (s.worker_type && s.worker_type !== 'coding') || _goalTileShown(s.goal)) ? `<div class="badges">
       ${_goalTile(s.goal)}
       ${s.worker_type && s.worker_type !== 'coding' ? `<span class="badge worker-type ${esc(s.worker_type)}" title="${esc(_workerTypeInfo(s.worker_type).label)} worker: ${esc(_workerTypeInfo(s.worker_type).description || '')}">${esc(_workerTypeInfo(s.worker_type).label.toLowerCase())}</span>` : ''}
       ${s.backend === 'herdr' ? `<span class="badge herdr" title="Hosted on herdr">herdr</span>` : ''}
       ${provider && provider !== 'claude' ? `<span class="badge provider ${provider}" onclick="event.stopPropagation();editField('${s.name}','provider','${escJs(provider)}')" title="Change provider">${pLabel}</span>` : ''}
-      ${isYolo ? '<span class="badge yolo">YOLO</span>' : ''}
       ${s.worktree_active ? '<span class="badge worktree" title="Running in an isolated git worktree">worktree</span>' : ''}
       ${s.ephemeral ? `<span class="badge ephemeral" title="Ephemeral fan-out worker${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}">eph${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}</span>` : ''}
       ${effort ? `<span class="badge effort" onclick="event.stopPropagation();editField('${s.name}','model','${esc(model)}','${esc(provider)}')" title="Reasoning effort — click to change">${esc(effort)}</span>` : ''}
@@ -15814,7 +15809,7 @@ async function toggleYolo(session) {
       if (wasYolo) {
         s.flags = stripProviderYoloFlags(s.flags || '');
         s.auto_continue = false;
-        s.yolo = false;   // the field the badge reads — the server will confirm
+        s.yolo = false;   // the field the menu and Configurations read — the server will confirm
       } else {
         s.flags = ((s.flags || '') + ' ' + providerYoloFlag(s.provider)).trim();
         s.auto_continue = true;

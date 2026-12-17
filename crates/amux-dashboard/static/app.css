@@ -632,7 +632,6 @@
     font-size: var(--fs-xs); padding: var(--space-0-5) var(--space-1-5); border-radius: var(--radius-sm);
     font-weight: 600; text-transform: uppercase; white-space: nowrap; flex-shrink: 0;
   }
-  .badge.yolo { background: color-mix(in srgb, var(--yellow) 20%, transparent); color: var(--yellow); }
   .badge.worktree { background: color-mix(in srgb, var(--cyan) 15%, transparent); color: var(--cyan); border: 1px dashed color-mix(in srgb, var(--cyan) 40%, transparent); }
   .badge.ephemeral { background: color-mix(in srgb, var(--orange) 15%, transparent); color: var(--orange); }
   .badge.worker-type { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
