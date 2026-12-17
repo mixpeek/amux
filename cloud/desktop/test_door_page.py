@@ -33,6 +33,16 @@ class Page(unittest.TestCase):
         self.assertNotIn("display:none", b)
         self.assertNotIn("evil.example", b)
 
+    def test_no_logo_asks_amux_for_nothing(self):
+        self.brand()
+        sent, was = [], door.urllib.request.urlopen
+        door.urllib.request.urlopen = lambda *a, **k: self.fail("fetched amux's front page as a logo")
+        try:
+            door.Door.logo(type("H", (), {"send": lambda s, *a: sent.append(a[0])})())
+        finally:
+            door.urllib.request.urlopen = was
+        self.assertEqual(sent, [404])
+
     def test_text_on_the_button_is_readable(self):
         self.assertEqual(self.brand(color="#f5d76e")["on"], "#1b1f23")
         self.assertEqual(self.brand(color="#123456")["on"], "#fff")

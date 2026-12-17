@@ -23,6 +23,11 @@ test('the view is checked as YAML before it is applied, and a mistake names itse
   await page.getByRole('button', { name: 'Check' }).click();
   await expect(plan.locator('.ui-error')).toContainText('nobody here is called');
 
+  // Applying it says the same: the part that was skipped comes back as an error, never as done.
+  const skipped = await page.evaluate(async () => (await fetch('/api/env/apply', { method: 'POST', headers: { ...(window as any)._authHeaders(), 'Content-Type': 'application/yaml' },
+    body: 'version: 1\nview:\n  people:\n    Nobody Here: results\n' })).json());
+  expect(JSON.stringify(skipped.errors)).toContain('nobody here is called');
+
   // One person's layer, written for real: it changes nobody else's screen on this shared server.
   const who = 'e2e-' + Math.random().toString(36).slice(2, 8) + '@example.com';
   await yaml.fill(`version: 1\nview:\n  people:\n    ${who}: builder\n`);

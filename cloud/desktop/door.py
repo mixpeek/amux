@@ -1280,6 +1280,8 @@ class Door(BaseHTTPRequestHandler):
     def logo(self):
         """The server's own logo for the sign-in page: an image amux serves, and nothing else of amux's."""
         src = brand()["logo"]
+        if not src:   # nothing to fetch: amux's own front page is not a logo
+            return self.send(404)
         try:
             ctx = ssl.create_default_context()
             ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
@@ -1287,7 +1289,7 @@ class Door(BaseHTTPRequestHandler):
                 kind, data = r.headers.get("Content-Type") or "", r.read(2 * 1024 * 1024 + 1)
         except (OSError, ValueError):
             kind, data = "", b""
-        if not src or not kind.startswith("image/") or len(data) > 2 * 1024 * 1024:
+        if not kind.startswith("image/") or len(data) > 2 * 1024 * 1024:
             return self.send(404)
         self.send(200, data, [("Content-Type", kind), ("Cache-Control", "public, max-age=300"), ("X-Content-Type-Options", "nosniff"),
                               ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")])

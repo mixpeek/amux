@@ -377,13 +377,28 @@ fn slug(s: &str) -> String {
     o.trim_matches('-').chars().take(40).collect::<String>().trim_matches('-').to_string()
 }
 
+/// A part of the YAML that was not applied, and why: in the answer and in the log.
+fn unused(kind: &str, why: &str) -> Value {
+    tracing::warn!(kind, error = %why, measured = true, n_considered = 1, verdict = "env_stanza_unused", "a part of the YAML could not be used");
+    json!({"kind": kind, "error": why})
+}
+
 /// Write the three stanzas. `ident` is the caller's own identity headers: a factory is made through
 /// the API as whoever applied the YAML, with no more reach than they have.
 pub(crate) async fn apply(state: &AppState, home: &Path, ident: &[(String, String)], view: Option<&ViewSpec>, res: Option<&ResourceSpec>, factories: &[FactorySpec]) -> Vec<Value> {
     let mut errors = vec![];
+    // What cannot be used is said here too, not only by a dry run: an apply that skipped someone's
+    // level in silence read as done (land review F2).
+    let people = match view.map(|v| people_prefs(state, &v.people)) {
+        Some(Ok(p)) => p,
+        Some(Err(e)) => { errors.push(unused("view", &e)); vec![] }
+        None => vec![],
+    };
+    if let Some(Err(e)) = view.map(view_prefs) { errors.push(unused("view", &e)); }
+    if let Some(Err(e)) = res.map(resource_keys) { errors.push(unused("resource", &e)); }
     if let Some(Ok(pairs)) = view.map(view_prefs) {
         let mut pairs: Vec<(String, String)> = pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        pairs.extend(view.and_then(|v| people_prefs(state, &v.people).ok()).unwrap_or_default());
+        pairs.extend(people);
         let n = pairs.len();
         let r = state.store.write_async(move |c| {
             for (k, v) in &pairs {
