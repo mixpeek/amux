@@ -4772,6 +4772,20 @@ pub(crate) fn model_matches(active: &str, want: &str) -> bool {
     (alias(&w) && a.split('-').any(|p| p == w)) || (alias(&a) && w.split('-').any(|p| p == a))
 }
 
+/// Whether a reported model can be one `provider` runs. Only a name that says
+/// another vendor's is refused; an unknown one is kept.
+fn model_may_run_on(model: &str, provider: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    let vendor = [("claude", "claude"), ("gpt-", "codex"), ("gemini", "gemini"), ("grok", "grok")]
+        .iter().find(|(prefix, _)| m.starts_with(prefix)).map(|(_, p)| *p);
+    match (vendor, provider) {
+        (None, _) | (_, "ollama" | "opencode") => true,
+        (Some(v), "") => v == "claude",
+        (Some(v), p) => v == p,
+    }
+}
+
+
 /// True once per (worker, request): a sweep runs every poll, the log line once.
 fn model_change_first_sight(name: &str, at: i64) -> bool {
     static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(String, i64)>>> = std::sync::OnceLock::new();
@@ -8083,7 +8097,10 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
                     let older_than_switch = v["model_source"] == "confirmed-switch"
                         && (ts as i64) < v["model_confirmed_at"].as_i64().unwrap_or(0);
                     if report_current && !older_than_switch {
-                        if let Some(m) = rep["model"].as_str().filter(|m| !m.is_empty()) {
+                        // A report keeps its last model until a new one is sent, so a
+                        // worker back on Claude read "gpt-6.1-sol" (2026-12-17).
+                        let provider = v["provider"].as_str().unwrap_or("").to_string();
+                        if let Some(m) = rep["model"].as_str().filter(|m| !m.is_empty() && model_may_run_on(m, &provider)) {
                             v["active_model"] = json!(m);
                             v["model_source"] = json!("self-report");
                         }
@@ -10394,6 +10411,14 @@ Claude usage limit reached. Your limit will reset at 3pm.
         let (status, ex) = s.derive_status_explain("x", false);
         assert_eq!(status, "");
         assert_eq!(ex["decided_by"], json!("not_running"));
+    }
+
+    #[test]
+    fn a_model_reported_under_the_last_provider_is_not_shown_under_this_one() {
+        assert!(!model_may_run_on("gpt-6.1-sol", "claude") && !model_may_run_on("gpt-6.1-sol", ""));
+        assert!(!model_may_run_on("claude-sonnet-5-5", "codex") && !model_may_run_on("gemini-4-pro", "grok"));
+        assert!(model_may_run_on("claude-opus-5-5", "claude") && model_may_run_on("opus", "claude"));
+        assert!(model_may_run_on("gpt-6.1-sol", "codex") && model_may_run_on("claude-opus-5-5", "opencode"));
     }
 
     #[test]

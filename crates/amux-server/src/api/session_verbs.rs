@@ -3823,6 +3823,11 @@ fn clean_gemini_frame(text: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// Claude's project-dir encoding: EVERY non-alphanumeric char becomes '-'.
+/// The readable end of `name`'s conversation with `provider`.
+pub(crate) fn readable_conversation(name: &str, provider: &str, budget: usize) -> Result<String, &'static str> {
+    transcript_history::snapshot(name, provider, budget).map(|p| strip_ansi(&p.text))
+}
+
 pub(crate) fn project_name(work_dir: &str) -> String {
     let resolved = expanduser(work_dir)
         .canonicalize()
@@ -7986,7 +7991,14 @@ mod muse_launch_tests {
     }
 }
 
-fn provider_label(provider: &str) -> &str {
+/// The error a CLI left above the shell prompt it exited to.
+fn exit_error_line(screen: &str) -> String {
+    screen.lines().rev().map(str::trim)
+        .find(|l| l.to_ascii_lowercase().starts_with("error"))
+        .map(|l| l.chars().take(200).collect()).unwrap_or_default()
+}
+
+pub(crate) fn provider_label(provider: &str) -> &str {
     match provider {
         "claude" => "Claude Code",
         "codex" => "Codex",
@@ -17437,6 +17449,20 @@ fn seed_gemini_include_trust(session: &str, path: &Path, dirs: &[String]) {
 /// A linked worktree's .git is a pointer file. Git writes objects in its
 /// common dir and the index/HEAD in its per-worktree git dir; neither can be
 /// inferred by appending /.git to the checkout. Resolve only this repository.
+/// The folders beside its own a sandboxed Codex may write, as a config value.
+/// Never `--add-dir`: Codex 0.178 refuses to RESUME with it ("Cannot confirm
+/// --add-dir in the current workspace before resuming") and exits, so every
+/// Codex worker with a conversation failed its next start (short-form-videos,
+/// 2026-12-17). A worker that bypasses the sandbox needs none.
+fn codex_write_roots_opt(opts: &str, roots: &[String]) -> String {
+    let wanted: Vec<&String> = roots.iter().filter(|r| !opts.contains(r.as_str())).collect();
+    if wanted.is_empty() || opts.contains("--dangerously-bypass") {
+        return String::new();
+    }
+    let list = serde_json::to_string(&wanted).unwrap_or_else(|_| "[]".into());
+    format!(" -c {}", sh_quote(&format!("sandbox_workspace_write.writable_roots={list}")))
+}
+
 async fn codex_repository_write_dirs(work_dir: &str) -> Vec<PathBuf> {
     let Some(out) = run_cmd(
         "git",
@@ -18201,16 +18227,12 @@ pub(crate) async fn start_session(
                 opts += " --sandbox workspace-write";
             }
             codex_allow_sandbox_network(&mut opts);
-            let logs = logs_dir().to_string_lossy().into_owned();
-            if !isolated && !opts.contains(&logs) {
-                opts += &format!(" --add-dir {}", sh_quote(&logs));
+            let mut roots: Vec<String> = Vec::new();
+            if !isolated {
+                roots.push(logs_dir().to_string_lossy().into_owned());
             }
-            for path in codex_repository_write_dirs(&work_dir).await {
-                let path = path.to_string_lossy();
-                if !opts.contains(path.as_ref()) {
-                    opts += &format!(" --add-dir {}", sh_quote(&path));
-                }
-            }
+            roots.extend(codex_repository_write_dirs(&work_dir).await.iter().map(|p| p.to_string_lossy().into_owned()));
+            opts += &codex_write_roots_opt(&opts, &roots);
             opts += &rules_opts;
             let ctx_prompt = if isolated {
                 None
@@ -18223,6 +18245,12 @@ pub(crate) async fn start_session(
                 )
             };
             if !codex_session_id.is_empty() {
+                // Named, so Codex never asks: after a folder change its resume
+                // opened on "Use session directory / current directory" and the
+                // worker waited there for good (2026-12-17).
+                if !opts.contains(" -C ") && !opts.contains("--cd") {
+                    opts += &format!(" -C {}", sh_quote(&work_dir));
+                }
                 match ctx_prompt {
                     Some(p) => format!("{base_bin} resume{opts} {codex_session_id} {}", sh_quote(&p)),
                     None => format!("{base_bin} resume{opts} {codex_session_id}"),
@@ -18673,6 +18701,14 @@ pub(crate) async fn start_session(
     for k in ["OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
         if let Some(v) = provider_value(k) {
             deferred_secrets.push((k.to_string(), v));
+        }
+    }
+    // Gemini CLI signed in with "gemini-api-key" reads GEMINI_API_KEY, else a key
+    // it saved itself, and never GOOGLE_API_KEY alone: a server that keeps only
+    // that one had every Gemini worker answer 401 from a stale saved key.
+    if provider == "gemini" && provider_value("GEMINI_API_KEY").is_none_or(|v| v.is_empty()) {
+        if let Some(v) = provider_value("GOOGLE_API_KEY").filter(|v| !v.is_empty()) {
+            deferred_secrets.push(("GEMINI_API_KEY".into(), v));
         }
     }
     for k in [
@@ -19189,6 +19225,20 @@ pub(crate) async fn start_session(
                     "muse session id not stored; the next start will open a FRESH conversation"
                 );
             }
+        }
+    }
+    // A CLI that printed an error and exited did not start, whatever its
+    // provider: the change that restarted it was recorded as applied while the
+    // worker sat at a shell prompt (short-form-videos, 2026-12-17). Both signs
+    // are required, so a slow boot is never called a failure.
+    if !launched && provider != "claude" && pane_has_live_child(name).await == Some(false) {
+        let screen = strip_ansi(&tmux_capture(name, 12).await);
+        if at_shell_prompt(&screen) {
+            let said = exit_error_line(&screen);
+            tracing::warn!(session = name, provider = %provider, said = %said, measured = true, n_considered = 1,
+                verdict = "provider_exited_at_launch", "the provider CLI exited instead of starting");
+            return (false, if said.is_empty() { format!("{} exited instead of starting", provider_label(&provider)) }
+                else { format!("{} exited instead of starting: {said}", provider_label(&provider)) });
         }
     }
     if !launched && !skip_conv_id && provider == "claude" {
@@ -20473,10 +20523,17 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
     let _ = send_literal(name, "/exit").await;
     sleep_ms(150).await;
     send_key(name, "Enter").await;
-    for _ in 0..30 {
+    // Claude saves as it exits, so it gets the full 15 s. The others write their
+    // conversation as they go and can sit on /exit for good: a busy Gemini made
+    // every model or provider change wait out all of it (2026-12-17).
+    let tries = if provider_of(&cfg) == "claude" { 30 } else { 8 };
+    for _ in 0..tries {
         sleep_ms(500).await;
         let out = tmux_capture(name, 10).await;
-        if at_shell_prompt(&strip_ansi(&out)) {
+        // The process table too: Claude 2.1.351 leaves its last frame above the
+        // prompt, the prompt was not recognised, and a provider switch waited
+        // out all 15 s for a CLI that had exited after 3 (2026-12-17).
+        if at_shell_prompt(&strip_ansi(&out)) || pane_has_live_child(name).await == Some(false) {
             return (true, "stopped".into());
         }
     }
@@ -20486,12 +20543,12 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
     let tail = strip_ansi(&tmux_capture(name, 3).await);
     tracing::warn!(
         session = name,
-        waited_ms = 15_000u64,
+        waited_ms = tries * 500u64,
         verdict = "stop_exit_unanswered",
         measured = true,
         n_considered = 1,
         tail = %tail.trim_end(),
-        "worker did not exit on /exit within 15s; hard-killing its pane children"
+        "worker did not exit on /exit in time; hard-killing its pane children"
     );
     // Hard kill: the pane shell's children (py:25028).
     if let Some(out) = tmux(&["list-panes", "-t", &stq, "-F", "#{pane_pid}"]).await {
@@ -32567,6 +32624,12 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
         text = format!("{}{text}", super::repeat_ask::note(rid, rts));
     }
     let repeat_of = repeat.map(|(rid, _)| rid);
+    // The first message after a provider change carries the conversation so far.
+    if !isolated && plain_message {
+        if let Some(note) = super::conversation_carry::take_note(name) {
+            text = format!("{note}{text}");
+        }
+    }
     // THE SAME REQUEST TO ANOTHER LANE IS NAMED (AF-985, repeat_ask.rs). The
     // sender always learns it from the result; a lane that receives the text
     // directly gets a note, an isolated lane the owner's words untouched.
@@ -36941,7 +37004,11 @@ async fn restart_for_swap(state: &AppState, name: &str, provider: &str) -> bool 
     }
     let _ = stop_session(state, name).await;
     kill_tmux_session(name).await;
-    let (ok, _msg) = start_session_as("provider-swap", state, name, "", false).await;
+    let (ok, why) = start_session_as("provider-swap", state, name, "", false).await;
+    if !ok {
+        tracing::warn!(session = name, why = %why, measured = true, n_considered = 1, verdict = "swap_restart_failed",
+            "the worker did not come back after a provider or model change");
+    }
     ok
 }
 
@@ -38663,6 +38730,7 @@ async fn config_patch_with_liveness(
         cfg.set("CC_PROVIDER", &provider_val);
         cfg.set("CC_FLAGS", &flags);
         let was_running = running;
+        super::conversation_carry::save_before_switch(name, &old_provider, &provider_val, session_is_isolated(name));
         if let Err((status, error)) =
             write_swap_config(state, name, &cfg, was_running, "provider swap")
         {
@@ -39133,17 +39201,15 @@ async fn config_patch_with_liveness(
             );
         }
         if new_dir != old_dir && is_running(name).await {
-            let st2 = state.clone();
-            let n = name.to_string();
-            crate::db::interactions::spawn(async move {
-                // py:76651 _restart_in_new_dir: hard-kill then start. The
-                // graceful stop records the resumable name first.
-                let _ = stop_session(&st2, &n).await;
-                kill_tmux_session(&n).await;
-                sleep_ms(2000).await;
-                let _ = start_session_as("config-restart", &st2, &n, "", false).await;
-            });
-            return j200(json!({"ok": true, "message": "directory updated — restarting session"}));
+            // Answered when it is done, as a provider change is. The restart used
+            // to run after the answer, so a message sent next met a stopped
+            // worker and waited a minute in its queue (owner, 2026-12-17).
+            let _ = stop_session(state, name).await;
+            kill_tmux_session(name).await;
+            let (ok, why) = start_session_as("config-restart", state, name, "", false).await;
+            let out = json!({"ok": ok, "applied": ok, "message": if ok { "directory updated (session restarted)".to_string() }
+                else { format!("directory saved, but the worker did not start there: {why}") }});
+            return if ok { j200_slow_ok(out, "worker-restart") } else { jresp(StatusCode::SERVICE_UNAVAILABLE, out) };
         }
         return j200(json!({"ok": true, "message": "directory updated"}));
     }
@@ -58367,6 +58433,22 @@ mod delivery_mode_tests {
     }
 
     /// AMUX-5759 live test 5: an unknown id restarted the worker onto it.
+    #[test]
+    fn codex_write_folders_never_use_add_dir_and_a_bypassed_worker_needs_none() {
+        let roots = ["/h/logs".to_string(), "/r/.git".to_string()];
+        let o = codex_write_roots_opt(" -a never --sandbox workspace-write", &roots);
+        assert_eq!(o, " -c 'sandbox_workspace_write.writable_roots=[\"/h/logs\",\"/r/.git\"]'");
+        assert_eq!(codex_write_roots_opt(" --dangerously-bypass-approvals-and-sandbox", &roots), "");
+        assert_eq!(codex_write_roots_opt(" --x /h/logs /r/.git", &roots), "", "already given by the owner's flags");
+    }
+
+    #[test]
+    fn the_reason_a_cli_exited_is_read_off_its_screen() {
+        let s = "videos$ . /tmp/amux-shell/command\nError: Cannot confirm --add-dir in the current workspace before resuming.\nvideos$ ";
+        assert_eq!(exit_error_line(s), "Error: Cannot confirm --add-dir in the current workspace before resuming.");
+        assert_eq!(exit_error_line("videos$ "), "");
+    }
+
     #[test]
     fn only_known_claude_models_pass_the_switch_check() {
         // The SPA picker's own values must all pass (spa_picker_values_pass_through_verbatim).

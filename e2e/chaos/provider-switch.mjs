@@ -9,6 +9,9 @@
 // What this does NOT prove: that each REAL CLI accepts those flags and that a
 // message round-trips through its own TUI. That is the live lifecycle suite
 // (e2e/lifecycle/live-*.spec.ts, AMUX_LIFECYCLE_PROVIDER), which spends tokens.
+// The folder change and a folder that does not exist are checked after the
+// switches. The stand-in keeps no transcript, so the conversation handed to the
+// next provider is covered by conversation_carry.rs's tests and a live run.
 // Usage: AMUX_CHAOS_BINARY=<amux-server> node e2e/chaos/provider-switch.mjs
 import { startAmux, waitFor } from './harness.mjs';
 
@@ -30,7 +33,7 @@ try {
   const sent = await amux.req('POST', `/api/workers/${name}/send`, { text: 'remember the blue kite', record_history: true, msg_id: 'kite-1' }, 60000);
   check('message delivered before any switch', sent.body.submission === 'confirmed', sent.body);
   check('the message is in history before any switch', (await history()).some(t => t.includes('remember the blue kite')), await history());
-  const card = await amux.req('POST', '/api/board', { title: 'provider switch keeps this card', session: name, status: 'todo' });
+  const card = await amux.req('POST', '/api/board', { title: 'provider switch keeps this card', session: name, status: 'todo' }, 30000, { 'X-Amux-Session': name });
   const cardId = card.body.id;
   check('a board card exists for the worker', !!cardId, card.body);
 
@@ -56,6 +59,22 @@ try {
     const c = (await amux.req('GET', `/api/board/${cardId}`)).body;
     check(`${label}: board card kept`, c && c.id === cardId && c.session === name, { id: c && c.id, session: c && c.session });
   }
+  // The folder and the name change too (owner, 2026-12-17), and the worker goes on.
+  const fs = await import('node:fs'); const path = await import('node:path');
+  const send = text => amux.req('POST', `/api/workers/${name}/send`, { text, record_history: true }, 60000);
+  const heard = () => amux.fakeLog().map(e => e.text || '').join('\n');
+  await amux.req('PATCH', `/api/sessions/${name}/config`, { provider: 'codex' }, 90000);
+  await send('after the move');
+  await waitFor('message after a provider change', () => heard().includes('after the move'), 60000, 300).catch(() => null);
+  check('the Messages row keeps the words that were sent', (await history()).some(t => t.trim() === 'after the move'), (await history()).slice(0, 4));
+  await amux.req('PATCH', `/api/sessions/${name}/config`, { provider: 'claude' }, 90000);
+  const dir = path.join(amux.root, 'moved'); fs.mkdirSync(dir);
+  const n = launches().length;
+  const moved = await amux.req('PATCH', `/api/sessions/${name}/config`, { dir }, 90000);
+  check('folder change answers when the worker is back', moved.status === 200 && moved.body.applied === true && launches().length > n, moved.body);
+  check('it runs in the new folder', launches().at(-1).cwd.endsWith('/moved'), launches().at(-1).cwd);
+  const bad = await amux.req('PATCH', `/api/sessions/${name}/config`, { dir: path.join(amux.root, 'nope') }, 30000);
+  check('a folder that is not there is refused and the worker keeps running', bad.status === 400 && (await worker()).running === true && (await worker()).dir === dir, { bad: bad.body, dir: (await worker()).dir });
   const w = await worker();
   check('ends on claude and running', (w.provider || 'claude') === 'claude' && w.running === true, { provider: w.provider, running: w.running });
 } catch (e) {

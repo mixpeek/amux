@@ -320,6 +320,8 @@ pub async fn refresh(home: &Path) {
         vendors_configured = providers.iter().filter(|p| p.configured).count(),
         "live model catalog refreshed"
     );
+    let mut entries = entries;
+    offer_only_working(&mut entries, &providers, &codex_account_models(&codex_home()));
     let snapshot = CatalogSnapshot {
         entries,
         providers,
@@ -346,6 +348,74 @@ fn merge_ids(
             CatalogEntry { vendor: vendor.to_string(), provider: provider.to_string(), id, model_type, worker_selectable, source },
         );
     }
+}
+
+fn codex_home() -> std::path::PathBuf {
+    std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()).map(Into::into)
+        .unwrap_or_else(|| Path::new(&std::env::var("HOME").unwrap_or_default()).join(".codex"))
+}
+
+/// What Codex's own cache says of the signed-in account's models: the ones it
+/// lists, and the ones it hides (retiring: picking one stops the worker on a
+/// "Try new model" question). Both empty when it signs in with an API key, which
+/// may use any of them.
+#[derive(Default)]
+struct CodexModels {
+    listed: Vec<String>,
+    hidden: Vec<String>,
+}
+fn codex_account_models(codex_home: &Path) -> CodexModels {
+    let read = |f: &str| std::fs::read_to_string(codex_home.join(f)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let chatgpt = read("auth.json").is_some_and(|a| a["tokens"].is_object() && a["OPENAI_API_KEY"].as_str().unwrap_or("").is_empty());
+    if !chatgpt {
+        return CodexModels::default();
+    }
+    let mut out = CodexModels::default();
+    for m in read("models_cache.json").as_ref().and_then(|c| c["models"].as_array()).into_iter().flatten() {
+        let Some(slug) = m["slug"].as_str() else { continue };
+        if m["visibility"] == "hide" { &mut out.hidden } else { &mut out.listed }.push(slug.to_string());
+    }
+    out
+}
+
+/// A menu offers what can answer (owner, 2026-12-17: "make sure gemini, codex,
+/// claude all models work"). Asked for one word each that day, 57 of the 154
+/// offered ids did. Not offered any more, though a typed id still works:
+/// - Claude and Gemini ids only the compiled-in list knows, once the vendor's
+///   own list has been read (they were retired), except the aliases;
+/// - under a ChatGPT sign-in, OpenAI ids outside the families Codex lists for
+///   the account ("not supported when using Codex with a ChatGPT account"). The
+///   family, not the exact id: its cache lagged two releases that did answer.
+fn offer_only_working(entries: &mut [CatalogEntry], providers: &[ProviderStatus], codex: &CodexModels) {
+    let read: Vec<&str> = providers.iter().filter(|p| p.live || p.serving_cached).map(|p| p.vendor).collect();
+    let listed: Vec<String> = entries.iter().filter(|e| e.source != "static").map(|e| e.id.clone()).collect();
+    let family = |id: &str| -> Option<(u32, String)> {
+        let (version, name) = id.strip_prefix("gpt-")?.split_once('-')?;
+        Some((version.split('.').next()?.parse().ok()?, name.to_string()))
+    };
+    let families: Vec<(u32, String)> = codex.listed.iter().filter_map(|id| family(id)).collect();
+    let oldest = families.iter().map(|(v, _)| *v).min().unwrap_or(0);
+    let mut dropped = 0usize;
+    for e in entries.iter_mut().filter(|e| e.worker_selectable) {
+        let keep = match e.provider.as_str() {
+            "claude" | "gemini" if read.contains(&e.vendor.as_str()) && e.source == "static" => {
+                let base = e.id.trim_end_matches("[1m]");
+                !e.id.contains('-') || (base != e.id && listed.iter().any(|l| l == base))
+            }
+            // Needs the Computer Use tool, which the Gemini CLI does not send.
+            "gemini" => e.model_type != "computer-use",
+            "codex" if !families.is_empty() => !codex.hidden.contains(&e.id) && (codex.listed.contains(&e.id)
+                || family(&e.id).is_some_and(|(v, name)| v >= oldest && families.iter().any(|(_, n)| *n == name))),
+            _ => true,
+        };
+        if !keep {
+            e.worker_selectable = false;
+            dropped += 1;
+        }
+    }
+    tracing::info!(target: "amux::models", dropped, offered = entries.iter().filter(|e| e.worker_selectable).count(),
+        codex_listed = codex.listed.len(), codex_hidden = codex.hidden.len(), measured = true, n_considered = entries.len(), verdict = "model_menu_narrowed",
+        "models this server's accounts cannot use are not offered");
 }
 
 /// Reuse the static classification for an id the static catalog already
@@ -387,6 +457,9 @@ fn heuristic_classify(id: &str) -> (String, bool) {
         ("sora", "video"),
         ("audio", "audio"),
         ("clip", "vision-embedding"),
+        ("aqa", "qa"),
+        ("decision", "tool"),
+        ("omni-flash", "interactions"),
         ("davinci", "legacy"),
         ("babbage", "legacy"),
         ("curie", "legacy"),
@@ -604,6 +677,27 @@ mod tests {
             let (_, selectable) = classify(None, id);
             assert!(!selectable, "{id} should not be worker_selectable");
         }
+    }
+
+    #[test]
+    fn only_models_this_server_can_use_are_offered() {
+        let e = |provider: &str, vendor: &str, id: &str, source: &'static str| CatalogEntry { vendor: vendor.into(), provider: provider.into(),
+            id: id.into(), model_type: "flagship".into(), worker_selectable: true, source };
+        let status = |vendor: &'static str, live: bool| ProviderStatus { vendor, configured: true, live, fetched_at: None, model_count: None, error: None, serving_cached: false };
+        let all = || vec![
+            e("claude", "anthropic", "claude-opus-5-5", "live"), e("claude", "anthropic", "opus", "static"),
+            e("claude", "anthropic", "claude-opus-5-5[1m]", "static"), e("claude", "anthropic", "claude-haiku-3", "static"),
+            e("gemini", "google", "auto", "static"), e("gemini", "google", "gemini-2.0-flash", "static"),
+            e("codex", "openai", "gpt-6.1-sol", "live"), e("codex", "openai", "gpt-6.3-astra", "live"), e("codex", "openai", "gpt-6.1-sol-healthcare", "live"),
+            e("codex", "openai", "gpt-5.5", "live"), e("codex", "openai", "gpt-6-astra", "live"), e("codex", "openai", "o1", "static"), e("grok", "xai", "grok-4.6", "static")];
+        let offered = |mut v: Vec<CatalogEntry>, live: bool, codex: &[&str]| {
+            offer_only_working(&mut v, &[status("anthropic", live), status("google", live)], 
+                &CodexModels { listed: codex.iter().map(|s| s.to_string()).collect(), hidden: vec!["gpt-6-astra".into()] });
+            v.into_iter().filter(|e| e.worker_selectable).map(|e| e.id).collect::<Vec<_>>()
+        };
+        assert_eq!(offered(all(), true, &["gpt-6.1-sol", "gpt-6.3-astra", "codex-auto-review"]),
+            ["claude-opus-5-5", "opus", "claude-opus-5-5[1m]", "auto", "gpt-6.1-sol", "gpt-6.3-astra", "grok-4.6"]);
+        assert_eq!(offered(all(), false, &[]).len(), all().len(), "with nothing read, nothing is taken away");
     }
 
     #[test]

@@ -6836,7 +6836,10 @@ async function _waitForMessageReceipt(input, init, signal) {
 }
 async function _boundedMutationFetch(input, init) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort('Request timed out (15s)'), 15000);
+  // A provider or folder change answers when the worker is back, which takes
+  // 10 to 30 s. Cut at 15 it read as "queued" while the server finished it.
+  const secs = /\/api\/sessions\/[^/?]+\/config$/.test(String(input)) && /"(provider|dir|model|toggle_yolo)":/.test(String(init && init.body || '')) ? 60 : 15;
+  const timer = setTimeout(() => controller.abort('Request timed out (' + secs + 's)'), secs * 1000);
   const signal = init && init.signal
     ? AbortSignal.any([init.signal, controller.signal]) : controller.signal;
   const original = (async () => {
@@ -15905,6 +15908,7 @@ async function submitEdit() {
     });
     await _modelChangeToast(session, r);
   } else if (field === 'provider') {
+    showToast('Moving ' + session + ' to ' + providerLabel(val) + '…');
     const r = await apiCall(API + '/api/sessions/' + session + '/config', {
       method: 'PATCH', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ provider: val })
@@ -15916,10 +15920,12 @@ async function submitEdit() {
       body: JSON.stringify({ effort: val })
     });
   } else if (field === 'dir') {
-    await apiCall(API + '/api/sessions/' + session + '/config', {
+    showToast('Moving ' + session + ' to ' + val + '…');
+    const r = await apiCall(API + '/api/sessions/' + session + '/config', {
       method: 'PATCH', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ dir: val })
     });
+    await _modelChangeToast(session, r);
   } else if (field === 'desc') {
     await apiCall(API + '/api/sessions/' + session + '/config', {
       method: 'PATCH', headers: {'Content-Type':'application/json'},
