@@ -272,6 +272,23 @@ fn session_hours(token: &str) -> Option<f64> {
     (exp > iat).then(|| (exp - iat) as f64 / 3600.0)
 }
 
+/// Seconds until the Access token on this request expires, from its `exp`.
+/// Read only after `verified` accepted the same header. The owner cookie a
+/// Cloudflare sign-in mints lasts no longer than Access's own session, so
+/// signing out of Access or revoking the user also ends amux in that browser
+/// once the token runs out (security review of #559, finding 3).
+pub(crate) fn expires_in(headers: &axum::http::HeaderMap) -> Option<i64> {
+    use base64::Engine as _;
+    let token = headers.get(ASSERTION_HEADER)?.to_str().ok()?.trim();
+    let payload = token
+        .split('.')
+        .nth(1)
+        .and_then(|p| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(p).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())?;
+    let left = payload["exp"].as_i64()? - chrono::Utc::now().timestamp();
+    (left > 0).then_some(left)
+}
+
 /// What to do about a refusal, by reason. Only the two reasons about the
 /// email list point at AMUX_CF_ACCESS_EMAILS; the message used to say so for
 /// every reason, including a forged header's.

@@ -55,6 +55,60 @@ pub(crate) struct Params {
     state: String,
     #[serde(default)]
     key: String,
+    /// The one-time ticket the confirmation page carried (POST only).
+    #[serde(default)]
+    ticket: String,
+}
+
+/// Hand-offs this server showed a confirmation page for and has not completed:
+/// ticket -> (state, key, expiry). A box used to be replayable, and a POST
+/// needed no page from this server, since nothing was kept (security review of
+/// #559, finding 2). A ticket now works once, within TTL_S, only for the state
+/// and key its page showed, and a state completes once.
+#[derive(Default)]
+struct Tickets {
+    open: std::collections::HashMap<String, (String, String, i64)>,
+    done: std::collections::HashMap<String, i64>,
+}
+
+fn tickets() -> &'static std::sync::Mutex<Tickets> {
+    static T: std::sync::OnceLock<std::sync::Mutex<Tickets>> = std::sync::OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+/// At most this many unanswered confirmation pages at once.
+const OPEN_MAX: usize = 256;
+
+fn issue_ticket(state: &str, key: &str, now: i64) -> Option<String> {
+    let mut b = [0u8; 24];
+    aws_lc_rs::rand::fill(&mut b).ok()?;
+    let t = b64(&b);
+    let mut g = tickets().lock().ok()?;
+    g.open.retain(|_, v| v.2 > now);
+    g.done.retain(|_, exp| *exp > now);
+    if g.open.len() >= OPEN_MAX {
+        return None;
+    }
+    g.open.insert(t.clone(), (state.to_string(), key.to_string(), now + TTL_S));
+    Some(t)
+}
+
+/// Spend a ticket. Ok only when it was issued for exactly this state and key,
+/// has not expired, and the state never completed. The ticket is gone either way.
+fn redeem_ticket(ticket: &str, state: &str, key: &str, now: i64) -> Result<(), &'static str> {
+    let mut g = tickets().lock().map_err(|_| "ticket_store")?;
+    let Some((s, k, exp)) = g.open.remove(ticket) else { return Err("ticket_unknown") };
+    if exp <= now {
+        return Err("ticket_expired");
+    }
+    if s != state || k != key {
+        return Err("ticket_mismatch");
+    }
+    if g.done.contains_key(state) {
+        return Err("state_reused");
+    }
+    g.done.insert(state.to_string(), now + TTL_S);
+    Ok(())
 }
 
 fn b64(b: &[u8]) -> String {
@@ -181,15 +235,19 @@ async fn confirm(State(state): State<AppState>, headers: HeaderMap, Query(p): Qu
         return not_signed_in();
     }
     let esc = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
+    let Some(ticket) = issue_ticket(&p.state, &p.key, chrono::Utc::now().timestamp()) else {
+        return refused(StatusCode::TOO_MANY_REQUESTS, "tickets_full", "Too many sign-ins are waiting",
+            "<p>Wait two minutes, then start the sign-in again from the Amux app.</p>");
+    };
     page(StatusCode::OK, "Sign in to the Amux app?",
         // No autofocus: a stray Enter must not confirm (security audit).
         &format!("<p>An app on this Mac asked to sign in to amux as you, using this browser's sign-in.</p>\
                   <p>Continue only if the Amux app shows this code:</p>\
                   <p style=\"font:600 1.8rem ui-monospace,monospace;letter-spacing:2px\">{}</p>\
                   <form method=post action=\"/desktop/handoff\"><input type=hidden name=state value=\"{}\">\
-                  <input type=hidden name=key value=\"{}\"><button type=submit>The code matches: sign in to the Amux app</button></form>\
+                  <input type=hidden name=key value=\"{}\"><input type=hidden name=ticket value=\"{}\"><button type=submit>The code matches: sign in to the Amux app</button></form>\
                   <p style=\"color:#666;font-size:.9rem\">If the code differs, or you did not just ask the app to sign in, close this page.</p>",
-                 code(&key), esc(&p.state), esc(&p.key)))
+                 code(&key), esc(&p.state), esc(&p.key), esc(&ticket)))
 }
 
 /// The POST came from this origin: `Origin` is `https://<this host>` (plain
@@ -222,6 +280,10 @@ async fn complete(State(state): State<AppState>, headers: HeaderMap, Form(p): Fo
     let Some((via, cf)) = owner(&state, &headers).await else {
         return not_signed_in();
     };
+    if let Err(reason) = redeem_ticket(&p.ticket, &p.state, &p.key, chrono::Utc::now().timestamp()) {
+        return refused(StatusCode::FORBIDDEN, reason, "This sign-in was already used or has expired",
+            "<p>Start the sign-in again from the Amux app.</p>");
+    }
     let Some(session) = owner_session_value(&state) else {
         return not_signed_in();
     };
@@ -344,10 +406,15 @@ pub(crate) mod tests {
         let q = format!("state={state}&key={key}");
         let cookie = ("cookie", format!("__Host-amux_owner={session}"));
         let origin = ("origin", "https://amux.example.com".to_string());
-        let opened = |loc: &str| -> serde_json::Value {
-            let rest = loc.strip_prefix(&format!("{SCHEME}://done?state={state}&box=")).expect(loc);
+        let opened_for = |st: &str, loc: &str| -> serde_json::Value {
+            let rest = loc.strip_prefix(&format!("{SCHEME}://done?state={st}&box=")).expect(loc);
             let sealed = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(rest).unwrap();
-            serde_json::from_slice(&open(&app_priv, state, &sealed).expect("the app's key opens it")).unwrap()
+            serde_json::from_slice(&open(&app_priv, st, &sealed).expect("the app's key opens it")).unwrap()
+        };
+        let opened = |loc: &str| opened_for(state, loc);
+        let ticket_in = |page: &str| -> String {
+            let at = page.find("name=ticket value=\"").expect("the page carries a ticket") + "name=ticket value=\"".len();
+            page[at..].split('"').next().unwrap().to_string()
         };
 
         // Not signed in: no confirmation and no hand-off.
@@ -369,8 +436,21 @@ pub(crate) mod tests {
         assert!(page.contains("sign in to the Amux app") && page.contains(state), "{page}");
         assert!(page.contains(&code(&public_of(&app_priv))), "the page shows the app's code");
         assert!(!page.contains("autofocus"), "no button that takes a stray Enter");
-        let (s, loc, _) = ask("POST", vec![cookie.clone(), origin.clone()], q.clone()).await;
+        // The POST needs the ticket that page carried.
+        assert_eq!(ask("POST", vec![cookie.clone(), origin.clone()], q.clone()).await.0, StatusCode::FORBIDDEN, "no ticket");
+        let ticket = ticket_in(&page);
+        let (s, loc, _) = ask("POST", vec![cookie.clone(), origin.clone()], format!("{q}&ticket={ticket}")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
+        // A ticket works once, and a completed state never completes again.
+        assert_eq!(ask("POST", vec![cookie.clone(), origin.clone()], format!("{q}&ticket={ticket}")).await.0, StatusCode::FORBIDDEN, "replayed ticket");
+        let (_, _, again) = ask("GET", vec![cookie.clone()], q.clone()).await;
+        assert_eq!(ask("POST", vec![cookie.clone(), origin.clone()], format!("{q}&ticket={}", ticket_in(&again))).await.0,
+            StatusCode::FORBIDDEN, "a state hands off once");
+        // A ticket is bound to the key its page showed.
+        let other_key = b64(&public_of(&[9u8; 32]));
+        let (_, _, p2) = ask("GET", vec![cookie.clone()], format!("state=st-second-0123456789&key={key}")).await;
+        assert_eq!(ask("POST", vec![cookie.clone(), origin.clone()], format!("state=st-second-0123456789&key={other_key}&ticket={}", ticket_in(&p2))).await.0,
+            StatusCode::FORBIDDEN, "a ticket for one key cannot hand off to another");
         let v = opened(&loc.unwrap());
         assert_eq!(v["owner_session"], session.as_str());
         assert_eq!(v["state"], state);
@@ -385,9 +465,12 @@ pub(crate) mod tests {
         // Through Cloudflare Access with no amux cookie yet: the verified Access
         // token is passed on so the app's own requests pass Access too.
         let good = cf::token("k1", cf::claims(cf::ISS, "aud-tag", "owner@example.com", 600));
-        let (s, loc, _) = ask("POST", vec![origin.clone(), ("cf-access-jwt-assertion", good.clone())], q.clone()).await;
+        let st3 = "st-access-0123456789";
+        let q3 = format!("state={st3}&key={key}");
+        let (_, _, p3) = ask("GET", vec![("cf-access-jwt-assertion", good.clone())], q3.clone()).await;
+        let (s, loc, _) = ask("POST", vec![origin.clone(), ("cf-access-jwt-assertion", good.clone())], format!("{q3}&ticket={}", ticket_in(&p3))).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        let v = opened(&loc.unwrap());
+        let v = opened_for(st3, &loc.unwrap());
         assert_eq!(v["cf_authorization"], good.as_str());
         assert_eq!(v["owner_session"], session.as_str());
         // An Access sign-in that is not the owner, or not Access's, gets nothing.
@@ -396,8 +479,11 @@ pub(crate) mod tests {
         let forged = cf::token("other-kid", cf::claims(cf::ISS, "aud-tag", "owner@example.com", 600));
         assert_eq!(ask("POST", vec![origin.clone(), ("cf-access-jwt-assertion", forged.clone())], q.clone()).await.0, StatusCode::UNAUTHORIZED);
         // With the cookie, a forged Access header is not passed on.
-        let (_, loc, _) = ask("POST", vec![cookie.clone(), origin.clone(), ("cf-access-jwt-assertion", forged)], q.clone()).await;
-        assert!(opened(&loc.unwrap())["cf_authorization"].is_null());
+        let st4 = "st-forged-0123456789";
+        let q4 = format!("state={st4}&key={key}");
+        let (_, _, p4) = ask("GET", vec![cookie.clone()], q4.clone()).await;
+        let (_, loc, _) = ask("POST", vec![cookie.clone(), origin.clone(), ("cf-access-jwt-assertion", forged)], format!("{q4}&ticket={}", ticket_in(&p4))).await;
+        assert!(opened_for(st4, &loc.unwrap())["cf_authorization"].is_null());
     }
 
     /// The vector desktop/test/handoff-test.swift opens with CryptoKit: both

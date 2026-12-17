@@ -485,8 +485,10 @@ fn owner_shell_with_new_session(
     };
     with_session.append(header::COOKIE, cookie_header);
     let mut response = serve_index(state, legacy, &with_session, uri, peer);
+    // No longer than the Access session that signed this browser in.
+    let max_age = cf_access::expires_in(headers).map_or(2_592_000, |s| s.min(2_592_000));
     let cookie =
-        format!("{OWNER_COOKIE}={value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000");
+        format!("{OWNER_COOKIE}={value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={max_age}");
     response.headers_mut().insert(
         header::SET_COOKIE,
         HeaderValue::from_str(&cookie).expect("hex owner-session cookie is a valid header"),
@@ -496,6 +498,7 @@ fn owner_shell_with_new_session(
         target: "amux::auth",
         verdict = "cf_access_owner_session_established",
         who,
+        max_age,
         "a verified Cloudflare Access sign-in was exchanged for the HttpOnly owner session"
     );
     response
@@ -1447,6 +1450,9 @@ mod tests {
         let (cookie, body) = ask(good).await;
         let cookie = cookie.expect("a verified sign-in sets the owner session");
         assert!(cookie.starts_with("__Host-amux_owner=") && cookie.contains("HttpOnly"), "{cookie}");
+        // It lasts no longer than the Access session (the token has 600 s left).
+        let max_age: i64 = cookie.split("Max-Age=").nth(1).and_then(|v| v.split(';').next()).unwrap().parse().unwrap();
+        assert!((1..=600).contains(&max_age), "the owner cookie outlives the Access session: {cookie}");
         assert!(body.contains("window._AMUX_AUTH_TOKEN=\"tok123\""), "owner bootstrap");
         assert!(!body.contains("window._AMUX_AUTH_WITHHELD=true;"));
         // The cookie it set is the one later loads present.
