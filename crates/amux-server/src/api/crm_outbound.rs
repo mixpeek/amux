@@ -904,6 +904,38 @@ fn enrolled(conn: &rusqlite::Connection, seq: &str, contact: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Clear an accept recorded by mistake and remove the unsent step it planned.
+/// Returns the removed touches, or why nothing was changed: "not_found",
+/// "not_accepted", or "step_sent" (that step already went out).
+pub(crate) fn undo_accept(conn: &rusqlite::Connection, touch: &str) -> rusqlite::Result<Result<Vec<String>, &'static str>> {
+    let row: Option<(String, String, i64, Option<i64>)> = conn
+        .query_row("SELECT sequence, contact_id, step, accepted_at FROM crm_touches WHERE id=?1 AND deleted IS NULL", [touch],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .ok();
+    let Some((seq, contact, step, accepted)) = row else { return Ok(Err("not_found")) };
+    if accepted.is_none() {
+        return Ok(Err("not_accepted"));
+    }
+    let n = step + 1;
+    let waited = !seq.is_empty() && steps_of(conn, &seq).and_then(|(s, _)| s.get(step as usize).cloned()).is_some_and(|s| waits_for_accept(&s));
+    let mut removed = vec![];
+    if waited {
+        let rows: Vec<(String, String)> = conn
+            .prepare("SELECT id, status FROM crm_touches WHERE sequence=?1 AND contact_id=?2 AND step=?3 AND deleted IS NULL")?
+            .query_map(rusqlite::params![seq, contact, n], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        if rows.iter().any(|(_, s)| s == "done") {
+            return Ok(Err("step_sent"));
+        }
+        for (id, _) in rows.into_iter().filter(|(_, s)| matches!(s.as_str(), "planned" | "drafted" | "approved")) {
+            conn.execute("UPDATE crm_touches SET deleted=?2, updated=?2 WHERE id=?1", rusqlite::params![&id, now_secs()])?;
+            removed.push(id);
+        }
+    }
+    conn.execute("UPDATE crm_touches SET accepted_at=NULL, updated=?2 WHERE id=?1", rusqlite::params![touch, now_secs()])?;
+    Ok(Ok(removed))
+}
+
 /// Plan step `n` (1-based) for a person, after the same checks as any touch
 /// (the person may have opted out since, or another lane may have a touch open
 /// on that channel). A refused step stops the sequence for them; no step left
@@ -2347,6 +2379,18 @@ mod tests {
         let tomorrow = (chrono::Local::now() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
         assert_eq!((row["action"].as_str(), row["step"].as_i64(), row["due_date"].as_str(), row["body"].as_str()),
             (Some("dm"), Some(2), Some(tomorrow.as_str()), Some("Thanks for connecting, Vi.")));
+
+        // Recorded by mistake: the accept and its unsent DM go, and a real
+        // accept plans the DM again (TCH-1012, 2026-12-16).
+        let (st, u) = call(&app, "DELETE", &format!("/touches/{connect}/accepted"), &w, None).await;
+        assert_eq!((st, &u["removed"]), (StatusCode::OK, &json!([dm])), "{u}");
+        assert!(u["touch"]["accepted_at"].is_null(), "{u}");
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={vi}"), &w, None).await;
+        assert_eq!(t.as_array().unwrap().len(), 1, "only the connect is left: {t}");
+        let (st, u) = call(&app, "DELETE", &format!("/touches/{connect}/accepted"), &w, None).await;
+        assert_eq!((st, u["code"].as_str()), (StatusCode::CONFLICT, Some("crm_touch_not_accepted")));
+        let (_, a) = call(&app, "POST", &format!("/touches/{connect}/accepted"), &w, None).await;
+        assert!(a["planned"].as_str().is_some_and(|p| p != dm), "a real accept plans the DM again, as a new touch: {a}");
 
         // A second accept plans nothing more.
         let (_, again) = call(&app, "POST", &format!("/touches/{connect}/accepted"), &w, None).await;

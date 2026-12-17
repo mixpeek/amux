@@ -4019,7 +4019,7 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/crm/touches/{id}/accepted",
-        methods: &["POST"],
+        methods: &["POST", "DELETE"],
     },
     RouteEntry {
         path: "/api/crm/replies/{id}/intent",

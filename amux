@@ -7397,8 +7397,10 @@ print(d.get("deal_id"), "->", d.get("to"), "| next:", d.get("next_step"), "| cal
       # amux crm accepted TCH-1: a sent LinkedIn connect was accepted. A sequence
       # step that waits for it ("after": "accepted") is planned now; the reply's
       # "planned" names it. Emits crm.touch.accepted.
-      local tid="${1:-}"; [ -n "$tid" ] || die "Usage: amux crm accepted TCH-1"
-      _curl -sk -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/touches/$tid/accepted"; echo
+      # --undo clears one recorded by mistake and removes the unsent step.
+      local tid="${1:-}" verb=POST; [ -n "$tid" ] || die "Usage: amux crm accepted TCH-1 [--undo]"
+      [ "${2:-}" = --undo ] && verb=DELETE
+      _curl -sk -X "$verb" -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/touches/$tid/accepted"; echo
       ;;
     skip)
       # amux crm skip TCH-1 [--stdin for why]: close a touch without doing it. A
@@ -7496,6 +7498,7 @@ Agents (docs/design/crm.md):
   amux crm done TCH-1 [url=U] [failed] --stdin       Record a touch done (outward ones need approval first)
   amux crm skip TCH-1 --stdin                         Close a touch without doing it, with why
   amux crm accepted TCH-1                             A sent LinkedIn connect was accepted; plans a step waiting for it
+  amux crm accepted TCH-1 --undo                      It was recorded by mistake; removes the unsent step it planned
   amux crm window TCH-1                               Starting a touch an approved sequence covers: opens its browser window now
   amux crm seq-approval SEQ-1                         What one Approve of a sequence covers, and its recorded approval
   amux crm demo-done DEAL-1 trial|proposal "next step" [notes="..."]   After the demo: move the deal on, close the owner's demo card

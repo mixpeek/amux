@@ -17,6 +17,7 @@
 //!   POST   /api/crm/touches/{id}/approve   owner only
 //!   POST   /api/crm/touches/{id}/done      {result?, result_url?, failed?}
 //!   POST   /api/crm/touches/{id}/accepted  a sent LinkedIn connect was accepted
+//!   DELETE /api/crm/touches/{id}/accepted  that accept was recorded by mistake
 //!
 //! Activity: the CRM events themselves, newest first, as a worker's subscription sees them.
 //!   GET    /api/crm/activity[?limit=&type=]
@@ -67,7 +68,7 @@ pub fn routes() -> Router<AppState> {
         .route("/touches/{id}", axum::routing::patch(patch_touch))
         .route("/touches/{id}/approve", post(approve_touch))
         .route("/touches/{id}/done", post(done_touch))
-        .route("/touches/{id}/accepted", post(accepted_touch))
+        .route("/touches/{id}/accepted", post(accepted_touch).delete(unaccept_touch))
         .route("/activity", get(activity))
 }
 
@@ -868,6 +869,50 @@ async fn accepted_touch(State(state): State<AppState>, Path(id): Path<String>) -
         }
         Some(Err("not_found")) => err(StatusCode::NOT_FOUND, json!({ "error": "no touch with that id", "code": "not_found" })),
         _ => err(StatusCode::CONFLICT, json!({ "error": "only a sent LinkedIn connect can be accepted: record the connect done first", "code": "crm_touch_not_a_sent_connect" })),
+    }
+}
+
+/// DELETE /touches/{id}/accepted: the accept was recorded by mistake. It is
+/// cleared, and the unsent step it planned is removed, so a real accept plans
+/// it again. Recording an accept approves a DM, and there was no way back: on
+/// 2026-12-16 a hidden "1st" on a profile was read as an accept, and the DM
+/// thanking her for connecting was approved and due (TCH-1012).
+async fn unaccept_touch(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let by = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    type Undone = Result<(Value, Vec<String>), &'static str>;
+    let out: Arc<Mutex<Option<Undone>>> = Arc::new(Mutex::new(None));
+    let (w, touch) = (out.clone(), id.clone());
+    let res = state
+        .store
+        .write_async(move |conn| {
+            let (done, events) = match super::crm_outbound::undo_accept(conn, &id)? {
+                Err(why) => (Err(why), vec![]),
+                Ok(removed) => {
+                    let mut events = vec![ev("crm_touch", &id, MutationKind::Updated)];
+                    events.extend(removed.iter().map(|t| ev("crm_touch", t, MutationKind::Deleted)));
+                    (Ok((touch_row(conn, &id)?.unwrap_or(Value::Null), removed)), events)
+                }
+            };
+            let applied = done.is_ok();
+            *slot(&w) = Some(done);
+            Ok(WriteOutcome { applied, events })
+        })
+        .await;
+    if let Err(e) = res {
+        return internal(e);
+    }
+    let taken = slot(&out).take();
+    match taken {
+        Some(Ok((t, removed))) => {
+            tracing::warn!(target: "amux::crm", touch = %touch, by = %by, removed = ?removed, measured = true, n_considered = 1,
+                verdict = "crm_accept_undone", "an accept recorded by mistake was cleared; the unsent step it planned is removed");
+            super::crm_approvals::sync(&state).await;
+            super::crm_close::emit_funnel_changed(&state, "accepted", t["contact_id"].as_str().unwrap_or("")).await;
+            Json(json!({ "ok": true, "touch": t, "removed": removed })).into_response()
+        }
+        Some(Err("not_found")) => err(StatusCode::NOT_FOUND, json!({ "error": "no touch with that id", "code": "not_found" })),
+        Some(Err("step_sent")) => err(StatusCode::CONFLICT, json!({ "error": "the message planned by this accept was already sent, so the accept stays on record", "code": "crm_accept_step_sent" })),
+        _ => err(StatusCode::CONFLICT, json!({ "error": "no accept is recorded on this touch", "code": "crm_touch_not_accepted" })),
     }
 }
 
