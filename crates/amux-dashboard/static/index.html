@@ -3455,11 +3455,15 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div id="ac-list" class="ac-list"></div>
       </div>
     </div>
-    <div class="field-group">
-      <label class="field-label" for="create-group">Group <span class="field-optional">(optional)</span></label>
-      <input id="create-group" class="input" type="text" list="create-group-list" placeholder="e.g. backend, or several: backend, api"
-        autocomplete="off" autocorrect="off" autocapitalize="off" style="min-height:44px;">
-      <datalist id="create-group-list"></datalist>
+    <div class="field-group group-pick" id="create-groups-field">
+      <label class="field-label" for="create-tag-input">Groups <span class="field-optional">(optional)</span></label>
+      <div class="be-tag-wrap" id="create-tag-wrap" onclick="if(event.target===this)document.getElementById('create-tag-input').focus()">
+        <input id="create-tag-input" class="be-tag-input" type="text" placeholder="Add group…"
+          autocomplete="off" autocorrect="off" autocapitalize="none"
+          oninput="_beTagInputUpdate('create')" onfocus="_beTagInputUpdate('create');document.getElementById('create-tag-suggestions').scrollIntoView({block:'nearest'})"
+          onkeydown="_beTagKeydown(event,'create')">
+      </div>
+      <div id="create-tag-suggestions" class="be-tag-suggestions" aria-label="Existing groups"></div>
     </div>
     <div class="field-group" id="create-template-field">
       <div class="field-label" onclick="_toggleTmplSection()" style="cursor:pointer;display:flex;align-items:center;gap:var(--space-1-5);user-select:none;">
@@ -3481,12 +3485,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="field-group">
       <label class="field-label">Initial prompt <span class="field-optional">(optional)</span></label>
       <textarea id="create-prompt" rows="3" placeholder="What should Claude work on first?"></textarea>
-    </div>
-    <div class="field-group" id="create-groups-field">
-      <label class="field-label">Groups <span class="field-optional">(optional)</span></label>
-      <input id="create-groups" type="text" placeholder="ops, gtm" autocomplete="off" autocorrect="off"
-        onfocus="_showGroupSuggestions()" oninput="_filterGroupSuggestions(this.value)">
-      <div id="create-groups-suggestions" class="ac-list" style="position:relative;"></div>
     </div>
     <div class="field-group">
       <label class="field-label" style="display:flex;align-items:center;gap:var(--space-1-5);cursor:pointer;">
@@ -4223,7 +4221,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <select id="edit-select" style="display:none;" onchange="_editSelectChanged()">
       <option value="" id="model-default-opt">Loading models…</option>
     </select>
-    <div id="eg-groups" style="display:none;">
+    <div id="eg-groups" class="group-pick" style="display:none;">
       <div class="be-tag-wrap" id="eg-tag-wrap" onclick="document.getElementById('eg-tag-input').focus()">
         <input id="eg-tag-input" class="be-tag-input" type="text" placeholder="Add group…" aria-label="Add a group"
           autocomplete="off" autocorrect="off" autocapitalize="none"

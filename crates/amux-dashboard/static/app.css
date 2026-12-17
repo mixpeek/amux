@@ -5239,8 +5239,8 @@
     border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); border-radius: var(--radius-sm);
     padding: var(--space-0-5) var(--space-1-5); font-size: var(--fs-xs); white-space: nowrap;
   }
-  .be-tag-chip-remove { cursor: pointer; opacity: 0.55; line-height: 1; padding: 0 1px; }
-  .be-tag-chip-remove:hover { opacity: 1; }
+  .be-tag-chip-remove { cursor: pointer; opacity: 0.55; line-height: 1; padding: 0 1px; border: none; background: none; color: inherit; font: inherit; }
+  .be-tag-chip-remove:hover, .be-tag-chip-remove:focus-visible { opacity: 1; }
   .be-tag-input {
     border: none; outline: none; background: none;
     color: var(--text); font-size: var(--fs-md); min-width: 80px; flex: 1; padding: 0;
@@ -5252,7 +5252,7 @@
     background: color-mix(in srgb, var(--dim) 8%, transparent); color: var(--dim);
     border: 1px solid color-mix(in srgb, var(--dim) 12%, transparent); transition: background 0.12s, color 0.12s;
   }
-  .be-tag-suggestion:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
+  .be-tag-suggestion:hover, .be-tag-suggestion.active { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
   .board-card-session {
     background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); font-weight: 500;
     border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent); overflow: hidden; text-overflow: ellipsis; max-width: 90px;
@@ -10981,6 +10981,19 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 /* Worker groups editor (the edit modal's multiselect): a phone needs a real
    target to remove a group, not a 10px x. */
 #eg-groups .be-tag-suggestions { max-height: 220px; overflow-y: auto; }
+/* .edit-box boxes every input; here the box is the chip row around it. */
+.edit-box .group-pick .be-tag-input, .edit-box .group-pick .be-tag-input:focus { width: auto; border: none; box-shadow: none; background: none; padding: 0 var(--space-1); margin: 0; }
+.group-pick .be-tag-wrap { min-height: var(--control-height); }
+/* New worker: the list floats under the box while it has the focus, so picking
+   a group never moves the rest of the form. */
+#create-groups-field { position: relative; }
+#create-groups-field .be-tag-suggestions {
+  display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 2; margin-top: var(--space-1);
+  scroll-margin-bottom: calc(2 * var(--control-height));
+  max-height: 200px; overflow-y: auto; padding: var(--space-2);
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-md);
+}
+#create-groups-field:focus-within .be-tag-suggestions:not(:empty):not(.dismissed) { display: flex; }
 /* Expiring membership: the deadline picker under the chips, and each chip's
    time left. */
 #eg-groups .eg-expiry-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--fs-base); color: var(--dim); }
@@ -10988,9 +11001,10 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 #eg-groups .eg-expiry-row select { flex: 0 0 auto; width: auto; max-width: 60%; min-height: 32px; }
 .be-tag-chip-note { margin-left: var(--space-1); font-size: var(--fs-sm); color: var(--dim); white-space: nowrap; }
 @media (max-width: 600px) {
-  #eg-groups .be-tag-chip { font-size: var(--fs-md); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2-5); }
-  #eg-groups .be-tag-chip-remove { min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-2xl); }
-  #eg-groups .be-tag-input { min-height: 36px; font-size: var(--fs-2xl); }
+  .group-pick .be-tag-chip { font-size: var(--fs-md); padding: 0 0 0 var(--space-2-5); max-width: 100%; }
+  .group-pick .be-tag-chip-remove { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-2xl); }
+  .group-pick .be-tag-input { min-height: 44px; font-size: var(--fs-2xl); }
+  .group-pick .be-tag-suggestion { min-height: 44px; padding: 0 var(--space-3); font-size: var(--fs-md); }
 }
 
 /* The file viewer's markdown preview reads like a note (Obsidian as the

@@ -3372,6 +3372,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_groupPickOpen": {
+      "kind": "command._groupPickOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_grpGoto": {
       "kind": "command._grpGoto",
       "feedback_required": true,
@@ -7226,6 +7232,12 @@
     },
     "_tabsShownSave": {
       "kind": "command._tabsShownSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tagCommitTyped": {
+      "kind": "command._tagCommitTyped",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

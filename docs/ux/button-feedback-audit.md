@@ -1483,6 +1483,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | be-tag-wrap | `` | onclick |
 | index.html | brand-icon-drop | `` | onclick |
 | index.html | brand-logo-drop | `` | onclick |
+| index.html | create-tag-wrap | `` | onclick |
 | index.html | eg-tag-wrap | `` | onclick |
 | index.html | settings-owner-link-url | `` | onclick |
 | index.html | Close player | `_abClose` | onclick |

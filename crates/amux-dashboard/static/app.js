@@ -3710,8 +3710,8 @@ function saveDrafts() {
   if (typeof _idb !== 'undefined') _idb.set('drafts', drafts);
 }
 
-function addDraft(name, dir, prompt) {
-  drafts.push({ name, dir: dir || '', prompt: prompt || '', creator: _getDeviceName(), created_at: Date.now(), syncing: false });
+function addDraft(name, dir, prompt, tags) {
+  drafts.push({ name, dir: dir || '', prompt: prompt || '', tags: tags || [], creator: _getDeviceName(), created_at: Date.now(), syncing: false });
   saveDrafts();
 }
 
@@ -5940,7 +5940,7 @@ async function _syncOneDraft(draft) {
   if (!draft.synced_create) {
     const created = await _boundedMutationFetch(API + '/api/sessions', {
       method:'POST', headers:_authHeaders({'Content-Type':'application/json'}),
-      body:JSON.stringify({name:draft.name, dir:draft.dir, start:false}),
+      body:JSON.stringify(Object.assign({name:draft.name, dir:draft.dir, start:false}, draft.tags?.length ? {tags:draft.tags} : {})),
     });
     if (!created.ok) throw new Error('Create worker: ' + await _apiErrText(created));
     draft.synced_create = true; saveDrafts();
@@ -15656,7 +15656,7 @@ function editField(session, field, current, provider) {
     // have saved. The chips are the widget the board's card form already uses.
     inpWrap.style.display = 'none';
     sel.style.display = 'none';
-    _tagState.eg = String(current || '').split(',').map(x => x.trim()).filter(Boolean);
+    _groupPickOpen('eg', current);
     // Expiring membership (owner, 2026-12-08): groups added in this edit take
     // the deadline picked below; existing deadlines show as time left.
     _egInitial = new Set(_tagState.eg);
@@ -15667,13 +15667,7 @@ function editField(session, field, current, provider) {
       .then(d => { _egExpires = (d && d.tag_expires) || {}; _beTagRenderChips('eg'); })
       .catch(() => {});
     document.getElementById('eg-groups').style.display = '';
-    document.getElementById('eg-tag-input').value = '';
     _beTagRenderChips('eg');
-    _beTagInputUpdate('eg');
-    fetch(API + '/api/groups', { headers: _authHeaders() })
-      .then(r => r.json())
-      .then(d => { _egGroups = (d.groups || []).map(g => ({ name: g.name, workers: g.workers })); _beTagInputUpdate('eg'); })
-      .catch(() => {});   // suggestions are an aid; typing a name still adds it
   } else {
     inpWrap.style.display = '';
     sel.style.display = 'none';
@@ -15720,8 +15714,7 @@ async function submitEdit() {
   }
   let groups = null, tagExpires = null;
   if (editState.field === 'tags') {
-    const typed = document.getElementById('eg-tag-input').value.trim().replace(/,/g, '');
-    if (typed) _beTagAdd('eg', typed);
+    _tagCommitTyped('eg');
     groups = [..._tagState.eg];
     tagExpires = _egExpiresToSend(groups);
   }
@@ -48161,11 +48154,7 @@ function openCreate() {
   // GROUP ON CREATE (owner, 2026-09-24: "make sure i can define a group if i
   // want when i create a worker"). Prefilled with the group pill in view, and
   // offered every existing group; typing a new name makes a new group.
-  const _grpEl = document.getElementById('create-group');
-  if (_grpEl) _grpEl.value = (typeof activeTag === 'string' && activeTag) ? activeTag : '';
-  const _grpList = document.getElementById('create-group-list');
-  if (_grpList) _grpList.innerHTML = [...new Set((sessions || []).flatMap(s => s.tags || []))].sort()
-    .map(t => '<option value="' + esc(t) + '"></option>').join('');
+  _groupPickOpen('create', (typeof activeTag === 'string' && activeTag) ? activeTag : '');
   document.getElementById('create-branch').value = '';
   document.getElementById('create-branch-enabled').checked = false;
   document.getElementById('create-branch-wrap').style.display = 'none';
@@ -48174,10 +48163,6 @@ function openCreate() {
   document.getElementById('create-branch-existing').style.display = 'none';
   document.getElementById('create-branch-existing').innerHTML = '';
   _branchesLoaded = '';
-  const _groupsInput = document.getElementById('create-groups');
-  if (_groupsInput) _groupsInput.value = '';
-  const _groupsSugg = document.getElementById('create-groups-suggestions');
-  if (_groupsSugg) { _groupsSugg.innerHTML = ''; _groupsSugg.classList.remove('open'); }
   document.getElementById('ac-list').innerHTML = '';
   document.getElementById('ac-list').classList.remove('open');
   _createBranchEdited = false;
@@ -48211,8 +48196,6 @@ function openCreate() {
 function closeCreate() {
   document.getElementById('create-overlay').classList.remove('active');
   document.getElementById('ac-list').classList.remove('open');
-  const gs = document.getElementById('create-groups-suggestions');
-  if (gs) gs.classList.remove('open');
 }
 
 // ── Workflow wizard (#457, Doron) ──
@@ -48438,32 +48421,6 @@ function _wfwCreateWorker() {
   document.getElementById('create-prompt').value = brief;
   if (typeof amuxTrack === 'function') amuxTrack('workflow_wizard_handoff', { answered: _WFW_STEPS.filter(s => String(_wfw.answers[s.id] || '').trim() || (_wfw.chips[s.id] || []).length).length,
     of: _WFW_STEPS.length, measured: true });
-}
-
-function _showGroupSuggestions() {
-  const el = document.getElementById('create-groups-suggestions');
-  if (!el) return;
-  const existing = [...new Set(sessions.flatMap(s => s.tags || []))].filter(Boolean).sort();
-  if (!existing.length) { el.classList.remove('open'); return; }
-  const current = (document.getElementById('create-groups').value || '').split(',').map(g => g.trim().toLowerCase()).filter(Boolean);
-  const available = existing.filter(g => !current.includes(g.toLowerCase()));
-  if (!available.length) { el.classList.remove('open'); return; }
-  el.innerHTML = available.map(g =>
-    '<div class="ac-item" onmousedown="_pickGroupSuggestion(\'' + g.replace(/'/g, "\\'") + '\')">' + g + '</div>'
-  ).join('');
-  el.classList.add('open');
-}
-function _filterGroupSuggestions(val) {
-  _showGroupSuggestions();
-}
-function _pickGroupSuggestion(group) {
-  const inp = document.getElementById('create-groups');
-  if (!inp) return;
-  const parts = inp.value.split(',').map(g => g.trim()).filter(Boolean);
-  if (!parts.includes(group)) parts.push(group);
-  inp.value = parts.join(', ');
-  const el = document.getElementById('create-groups-suggestions');
-  if (el) el.classList.remove('open');
 }
 
 // ── Templates ──
@@ -48708,11 +48665,13 @@ async function submitCreate() {
   const branch = branchEnabled ? document.getElementById('create-branch').value.trim() : '';
   const worktreeEnabled = document.getElementById('create-worktree-enabled').checked && _createDirIsGit;
   if (!name) { document.getElementById('create-name').focus({ preventScroll: true }); return; }
+  _tagCommitTyped('create');   // a name still in the box counts, as if added
+  const _groups = _createGroupsFrom(_tagState.create.join(','));
 
   if (!online) {
     // Offline: save as draft, will sync when connected
     closeCreate();
-    addDraft(name, dir, prompt);
+    addDraft(name, dir, prompt, _groups);
     showToast('Saved draft — will sync when online');
     render();
     return;
@@ -48726,9 +48685,6 @@ async function submitCreate() {
   if (prompt) createBody.prompt = prompt;
   const _yoloOn = !!_yoloDefault;
   if (_yoloOn) createBody.yolo = true;
-  const _groupsVal = (document.getElementById('create-groups') || {}).value || '';
-  const _tags = _groupsVal.split(',').map(g => g.trim()).filter(Boolean);
-  if (_tags.length) createBody.tags = _tags;
   // Absent = coding, exactly what older clients send.
   if (_createWorkerType !== 'coding') createBody.worker_type = _createWorkerType;
   const _createType = _workerTypeInfo(_createWorkerType);
@@ -48750,7 +48706,6 @@ async function submitCreate() {
     // threw a ReferenceError and failed every such create.)
     createBody.worktree = false;
   }
-  const _groups = _createGroupsFrom((document.getElementById('create-group') || {}).value);
   if (_groups.length) createBody.tags = _groups;
   // ISOLATED (owner, 2026-08-27). Sent only when true: the server writes
   // CC_ISOLATED=1 and absence already means "not isolated" to every reader, so
@@ -48841,6 +48796,15 @@ async function submitCreate() {
   // and nothing else visibly changed.
   const listed = (sessions || []).some(s => s.name === name);
   const newCard = document.querySelector('[data-session="' + CSS.escape(name) + '"]');
+  // The form's two group fields used to overwrite each other, and the groups
+  // typed in one never reached the worker, with nothing to say so.
+  const stored = (sessions || []).find(s => s.name === name)?.tags;
+  const lost = stored ? _groups.filter(g => !stored.includes(g)) : [];
+  if (lost.length) {
+    console.warn('[create] groups chosen in the form are not on the worker', lost);
+    fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+      body: JSON.stringify({ kind: 'create-groups-lost', verdict: 'create_groups_lost', session: name, lost, measured: true, n_considered: _groups.length, ver: APP_VER }) }).catch(() => {});
+  }
   if (listed && typeof openPeek === 'function') openPeek(name);
   else if (newCard) newCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   else showToast('Created ' + name + '; it appears in Workers once the list refreshes');
@@ -58918,16 +58882,37 @@ function _renderMarkdownInner(raw, basePath) {
 }
 
 // ── Tag input widget (shared by add-modal "be" and detail view "bd") ──
-const _tagState = { be: [], bd: [], eg: [] };
-let _egGroups = [];   // the edit modal's group list, from /api/groups
+const _tagState = { be: [], bd: [], eg: [], create: [] };
+// A worker's groups, chosen in the edit modal (eg) and the New worker form
+// (create): the same chips over the same list.
+const _GROUP_PICKS = new Set(['eg', 'create']);
+let _egGroups = [];   // the groups they offer, from /api/groups
 // Worker groups: every existing group not already chosen, filtered by what is
 // typed, and the typed name itself when it is new.
-function _egGroupSuggestions(q) {
-  const mine = new Set(_tagState.eg.map(t => t.toLowerCase()));
+function _groupSuggestions(prefix, q) {
+  const mine = new Set(_tagState[prefix].map(t => t.toLowerCase()));
   const out = _egGroups.filter(g => !mine.has(g.name.toLowerCase()) && (!q || g.name.toLowerCase().includes(q)))
     .map(g => ({ tag: g.name, note: g.workers + (g.workers === 1 ? ' worker' : ' workers') }));
   if (q && !mine.has(q) && !_egGroups.some(g => g.name.toLowerCase() === q)) out.push({ tag: q, note: 'new group' });
   return out;
+}
+
+// Start a group picker from a comma-separated list, and load what it offers.
+function _groupPickOpen(prefix, current) {
+  _tagState[prefix] = String(current || '').split(',').map(x => x.trim()).filter(Boolean);
+  document.getElementById(prefix + '-tag-input').value = '';
+  _beTagRenderChips(prefix);
+  _beTagInputUpdate(prefix);
+  fetch(API + '/api/groups', { headers: _authHeaders() })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(d => { _egGroups = (d.groups || []).map(g => ({ name: g.name, workers: g.workers })); _beTagInputUpdate(prefix); })
+    .catch(e => console.warn('[groups] the group list did not load; typing a name still adds it', e));
+}
+// Text still in the box when the form is sent counts, as if committed.
+function _tagCommitTyped(prefix) {
+  const inp = document.getElementById(prefix + '-tag-input');
+  if (inp && inp.value.trim()) _beTagAdd(prefix, inp.value);
+  if (inp) inp.value = '';
 }
 
 let _egInitial = new Set(), _egExpires = {};
@@ -58980,9 +58965,11 @@ function _beTagRenderChips(prefix) {
     // `event.stopPropagation();_beTagRemove(`, so the \u00d7 was dead too. Bound as
     // a real listener \u2014 no attribute, no quoting to get wrong.
     chip.appendChild(document.createTextNode(t));
-    const x = document.createElement('span');
+    const x = document.createElement('button');
+    x.type = 'button';
     x.className = 'be-tag-chip-remove';
     x.textContent = '\u00d7';
+    x.setAttribute('aria-label', 'Remove ' + t);
     const note = _tagChipNote[prefix] ? _tagChipNote[prefix](t) : '';
     if (note) {
       const n = document.createElement('span');
@@ -58990,7 +58977,7 @@ function _beTagRenderChips(prefix) {
       n.textContent = note;
       chip.appendChild(n);
     }
-    x.addEventListener('click', ev => { ev.stopPropagation(); _beTagRemove(prefix, t); });
+    x.addEventListener('click', ev => { ev.stopPropagation(); _beTagRemove(prefix, t); inp.focus({ preventScroll: true }); });
     chip.appendChild(x);
     wrap.insertBefore(chip, inp);
   });
@@ -59170,9 +59157,9 @@ function _beTagInputUpdate(prefix) {
   // its source message, epic, gate and output. Suggestions are autocomplete:
   // they exist only after the user asks by typing.
   let suggestions;
-  if (prefix === 'eg') {
+  if (_GROUP_PICKS.has(prefix)) {
     // A worker's groups are a multiselect: the whole list shows before typing.
-    suggestions = _egGroupSuggestions(q);
+    suggestions = _groupSuggestions(prefix, q);
   } else {
     if (!q) { el.innerHTML = ''; return; }
     _themesRefresh(prefix);   // once per TTL; re-renders itself when it lands
@@ -59193,12 +59180,15 @@ function _beTagInputUpdate(prefix) {
   // esc() on the value and a listener bound to the container removes the
   // quoting hazard entirely instead of escaping it more carefully.
   el.innerHTML = suggestions.map(s =>
-    '<button class="be-tag-suggestion" data-tag="' + esc(s.tag) + '">' + esc(s.tag)
+    '<button type="button" class="be-tag-suggestion" tabindex="' + (prefix === 'create' ? -1 : 0) + '" data-tag="' + esc(s.tag) + '">' + esc(s.tag)
     + (s.note ? '<span class="be-tag-why">' + esc(s.note) + '</span>' : '')
     + '</button>'
   ).join('');
+  el.classList.remove('dismissed');
   if (!el._tagDelegated) {
     el._tagDelegated = true;
+    // Keep the focus in the box: the New worker list shows only while it has it.
+    el.addEventListener('mousedown', ev => ev.preventDefault());
     el.addEventListener('click', ev => {
       const b = ev.target.closest('.be-tag-suggestion');
       if (!b) return;
@@ -59212,6 +59202,8 @@ function _beTagInputUpdate(prefix) {
 }
 
 function _beTagAdd(prefix, tag) {
+  // A pasted "ops, gtm" is two groups.
+  if (_GROUP_PICKS.has(prefix) && tag.includes(',')) { tag.split(',').forEach(t => _beTagAdd(prefix, t)); return; }
   tag = tag.trim().replace(/,/g, '');
   if (!tag || _tagState[prefix].includes(tag)) return;
   _tagState[prefix].push(tag);
@@ -59229,9 +59221,26 @@ function _beTagKeydown(e, prefix) {
   // In the groups editor, Enter on an empty field saves the dialog.
   if (prefix === 'eg' && e.key === 'Enter' && !e.target.value.trim()) { e.preventDefault(); submitEdit(); return; }
   if (prefix === 'eg' && e.key === 'Escape') { e.preventDefault(); closeEdit(); return; }
+  const list = document.getElementById(prefix + '-tag-suggestions');
+  const opts = list ? [...list.querySelectorAll('.be-tag-suggestion')] : [];
+  const on = opts.findIndex(o => o.classList.contains('active'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!opts.length) return;
+    e.preventDefault();
+    list.classList.remove('dismissed');
+    if (on >= 0) opts[on].classList.remove('active');
+    const next = opts[on < 0 ? (e.key === 'ArrowDown' ? 0 : opts.length - 1) : (on + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length];
+    next.classList.add('active');
+    next.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (e.key === 'Enter' && on >= 0) { e.preventDefault(); opts[on].click(); return; }
+  if (prefix === 'create' && e.key === 'Escape' && opts.length && !list.classList.contains('dismissed')) {
+    e.preventDefault(); e.stopPropagation(); list.classList.add('dismissed'); return;
+  }
   if (e.key === 'Enter' || e.key === ',') {
     e.preventDefault();
-    const val = e.target.value.trim().replace(/,/g, '');
+    const val = e.target.value.trim();
     if (val) { _beTagAdd(prefix, val); e.target.value = ''; _beTagInputUpdate(prefix); }
   } else if (e.key === 'Backspace' && !e.target.value && _tagState[prefix].length) {
     _tagState[prefix].pop();
