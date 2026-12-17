@@ -389,6 +389,17 @@ Still open:
 - [Linear's personalized sidebar](https://linear.app/changelog/2024-12-18-personalized-sidebar) and [Slack's sidebar preferences](https://slack.com/help/articles/212596808-Adjust-your-sidebar-preferences)
 - [Progressive disclosure in AI interfaces (Uxcel)](https://app.uxcel.com/courses/ai-fundamentals-for-ux/human-centered-ai-principles-052/progressive-disclosure-in-ai-interfaces-2103) and [AI agent platforms for non-technical users (MindStudio)](https://mindstudio.ai/blog/best-ai-agent-platforms-non-technical)
 
+## The line: what makes it a factory (owner, 2026-12-17)
+
+"Factory needs to fully showcase the goal that we have factory for knowledge
+work." Home leads with the outcomes a person has, what needs them first, and
+each shows the anatomy from 4.4 as five steps: Reads, Does the work, Checks it,
+Asks you, Delivers. Every step opens the real part (the folder, the parts list,
+the question, the newest result). The same line sits under a factory's name. On
+a phone it runs down the card, and under Details on the factory's page. `checks`
+is a factory's own words for how its result is checked: each template has one,
+and the YAML takes one (`checks: 22 counts must tie to your answer key`).
+
 ## Three layers, one page (owner, 2026-12-16)
 
 A factory is an outcome. amux makes the workers, apps, folders, schedules and

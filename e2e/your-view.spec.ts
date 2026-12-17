@@ -63,7 +63,7 @@ test('a factory over existing parts shows what is inside it, and opening one lea
   const w = 'parts-' + info.project.name + Math.random().toString(36).slice(2, 6), dir = info.outputPath('work');
   fs.mkdirSync(path.join(dir, 'fac', 'units'), { recursive: true }); fs.mkdirSync(path.join(dir, 'reports'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'reports', 'weekly.md'), '# Weekly\n');
-  fs.writeFileSync(path.join(dir, 'fac', 'units', 'factory.json'), JSON.stringify({ name: 'Unit turnover', about: 'Every unit, from notice to current', workers: [w], lead: w, results: path.join(dir, 'reports'), apps: [] }));
+  fs.writeFileSync(path.join(dir, 'fac', 'units', 'factory.json'), JSON.stringify({ name: 'Unit turnover', about: 'Every unit, from notice to current', workers: [w], lead: w, results: path.join(dir, 'reports'), checks: 'Every step has its evidence', apps: [] }));
   try {
     expect((await request.post('/api/sessions', { headers: auth, data: { name: w, dir, desc: 'Turnover desk: moves units along' } })).ok()).toBeTruthy();
     await page.addInitScript(r => localStorage.setItem('amux_factory_root', r), path.join(dir, 'fac'));
@@ -73,7 +73,17 @@ test('a factory over existing parts shows what is inside it, and opening one lea
     await page.locator('.view-preset[data-preset="results"]').click();
     await page.getByRole('button', { name: 'Close' }).click();
     await expect(page.locator('.tab-bar')).toBeHidden();
-    await page.locator('.fac-card[data-factory="units"]').click();
+    // Home shows the outcome as a line a person can follow: five steps, each opening the real part.
+    const out = page.locator('.fac-out[data-factory="units"]');
+    await expect(out.locator('.fac-st-h')).toHaveText(['Reads', 'Does the work', 'Checks it', 'Asks you', 'Delivers']);
+    await expect(out.locator('.fac-st-checks')).toContainText('Every step has its evidence');
+    await expect(out.locator('.fac-st-makes')).toContainText('weekly.md');
+    await expect(out.locator('.fac-st-asks')).toContainText('Nothing right now');
+    await page.screenshot({ path: info.outputPath('outcomes.png') });
+    await out.locator('.fac-st-checks button').click();
+    await expect(page.locator('.fac-inside'), 'a step opens the parts behind it').toHaveJSProperty('open', true);
+    await page.evaluate(() => (window as any)._facHome());
+    await out.locator('.fac-out-open').click();
     await expect(page.locator('.fac-talk')).toContainText('Every unit, from notice to current');
     await expect(page.locator('#fac-results')).toContainText('weekly.md');
     const b = page.locator('.fac-side-btn');

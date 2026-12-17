@@ -93978,6 +93978,8 @@ async function _facLoad() {
       out.push(Object.assign({ id: d.name, dir: base, outputs, inputs }, meta));
     } catch (e) { console.warn('[factories] skipped ' + base + ': no readable factory.json', e); }
   }
+  out.sort((a, b) => String(a.created || '').localeCompare(String(b.created || '')));   // the order they were made in
+  await _facParts(out);
   _fac.list = out;
   _fac.loaded = true;
   // The workers' state ("Working", "Ready") reads the session list, which may
@@ -93991,6 +93993,83 @@ async function _facLoad() {
     }).catch(e => console.warn('[factories] worker list not refreshed', e));
   }
   return out;
+}
+
+// What needs a person and when each one runs: one read for every factory, so home can show both.
+// A read that fails keeps what was known and says so, rather than showing "nothing needs you".
+async function _facParts(list) {
+  const was = id => _fac.list.find(x => x.id === id) || {};
+  let cards = null, scheds = null;
+  try { cards = (await _facJson('/api/board?status=needsyou')).filter(i => i && i.status === 'needsyou' && !i.archived && !i.deleted); }
+  catch (e) { console.warn('[factories] what needs you was not read', e); }
+  try { const r = await _facJson('/api/schedules'); scheds = (Array.isArray(r) ? r : r.schedules || []).filter(x => x.enabled !== 0 && x.enabled !== false && x.schedule_expr); }
+  catch (e) { console.warn('[factories] schedules not read', e); }
+  for (const f of list) {
+    const mine = new Set(f.workers || []);
+    f.asks = cards ? cards.filter(i => mine.has(i.session)) : was(f.id).asks;
+    f.runs = scheds ? scheds.filter(x => mine.has(x.session)).map(x => x.schedule_expr) : was(f.id).runs;
+  }
+}
+
+// How a factory works, as a line a person can follow: what it reads, when it runs, how it checks
+// itself, what it needs from them, what it made. Every step opens the real part (owner, 2026-12-17:
+// "Factory needs to fully showcase the goal that we have factory for knowledge work").
+function _facWhen(f) {
+  const e = String((f.runs || [])[0] || '');
+  if (!e) return f.rhythm ? _facRhythmLabel(f.rhythm) : 'When something arrives';
+  const r = FACTORY_RHYTHMS.find(x => x.expr === e);
+  if (r) return r.label;
+  if (/^[\d*]/.test(e)) return 'On a schedule';   // a cron line is not words
+  return e[0].toUpperCase() + e.slice(1);
+}
+function _facChecks(f) { return f.checks || (FACTORY_TEMPLATES.find(t => t.id === f.template) || {}).checks || 'You review the result'; }
+function _facSteps(f) {
+  const asks = _facAsks(f), last = f.outputs[0], n = (f.inputs || []).length, d = _facDirs(f), id = escJs(f.id);
+  const name = f.reads ? String(f.reads).split('/').filter(Boolean).pop().replace(/[-_]/g, ' ') : 'Your files';
+  return [
+    ['reads', 'Reads', name, n ? n + (n === 1 ? ' file' : ' files') : 'Nothing yet', `openExplore('${escJs(d.sources)}')`],
+    ['runs', 'Does the work', _facRunning(f) === 'Working' ? 'Working now' : _facWhen(f), (f.workers || []).length > 1 ? f.workers.length + ' workers' : '1 worker', `_facOpenInside('${id}')`],
+    ['checks', 'Checks it', _facChecks(f), '', `_facOpenInside('${id}')`],
+    ['asks', 'Asks you', asks.length ? (asks[0].ask_question || asks[0].title) : 'Nothing right now', asks.length > 1 ? 'and ' + (asks.length - 1) + ' more' : '', asks.length ? `_openIssue('${escJs(asks[0].id)}')` : `_facOpen('${id}')`],
+    ['makes', 'Delivers', last ? last.name : 'No results yet', last ? _facAgo(last.modified) : '', last ? `openFilePreview('${escJs(d.outputs + '/' + last.name)}')` : `openExplore('${escJs(d.outputs)}')`],
+  ];
+}
+// Steps are buttons on home. On the factory's own page they are text: the panel beside them opens every part.
+function _facLineHtml(f, home) {
+  return _facSteps(f).map(([k, t, v, note, go]) => `<li class="fac-st fac-st-${k}${k === 'asks' && _facAsks(f).length ? ' on' : ''}"><${home ? `button onclick="${go}"` : 'div'} title="${esc(v)}">
+    <span class="fac-st-h">${t}</span><b>${esc(v)}</b>${note ? `<span class="ui-help">${esc(note)}</span>` : ''}</${home ? 'button' : 'div'}></li>`).join('');
+}
+async function _facOpenInside(id) {
+  if (_fac.open !== id) await _facOpen(id);
+  const page = document.querySelector('.fac-page'), d = document.querySelector('.fac-inside');
+  if (!page || !d) return;
+  page.classList.add('fac-side-open');
+  d.open = true;
+  d.scrollIntoView({ block: 'nearest' });
+}
+// An outcome on the home page: what it is for, whether it needs you, and its line.
+function _facOutsHtml() {
+  // What needs a person comes first; the rest keep their order.
+  return [..._fac.list].sort((a, b) => !!_facAsks(b).length - !!_facAsks(a).length).map(f => { const n = _facAsks(f).length, t = FACTORY_TEMPLATES.find(x => x.id === f.template);
+    const st = n ? `${n} need${n === 1 ? 's' : ''} you` : _facRunning(f);
+    return `<article class="fac-out" data-factory="${esc(f.id)}"><button class="fac-out-open" onclick="_facOpen('${escJs(f.id)}')">
+      <span class="fac-card-top"><b>${esc(f.name)}</b><span class="fac-pill${n ? ' need' : st === 'Working' ? ' on' : ''}">${esc(st)}</span></span>
+      <span class="ui-help">${esc(f.about || (t && t.pitch) || f.request || '')}</span></button>
+      <ol class="fac-line" aria-label="How ${esc(f.name)} works">${_facLineHtml(f, true)}</ol></article>`; }).join('');
+}
+// Home keeps itself current: only the outcomes are redrawn, never the box someone is typing in.
+function _facHomeTick() {
+  clearTimeout(_fac.timer);
+  const seq = _fac.seq;
+  _fac.timer = setTimeout(async () => {
+    const here = () => _fac.home && seq === _fac.seq && activeView === 'factories' && document.getElementById('fac-outs');
+    if (!here()) return;
+    try { await _facLoad(); } catch (e) { console.warn('[factories] home not refreshed', e); }
+    const el = here(), html = _facOutsHtml();
+    if (!el) return;
+    if (el._h !== html && !el.contains(document.activeElement)) { el._h = html; el.innerHTML = html; }
+    _facHomeTick();
+  }, 20000);
 }
 
 // Where a factory's files are: its own folders, or the existing ones its record names.
@@ -94088,10 +94167,12 @@ function _facRenderHome() {
   _facShell(`<div class="fac-home"><h1>What should we work on?</h1>
     <p class="ui-help">Say what you want done. It gets its own worker and folder, and it keeps going until it's done or needs you.</p>
     ${_facComposer('Ask for anything…', '_facAskNew()', '<span class="ui-help fac-grow">You see everything before it goes to anyone outside.</span>')}
-    <h2>Or start with one that's ready</h2><div class="fac-grid">${FACTORY_TEMPLATES.map(t => `<div class="fac-card fac-template" data-template="${esc(t.id)}">
+    ${_fac.list.length ? `<h2>Your outcomes</h2><div id="fac-outs">${_facOutsHtml()}</div>` : ''}
+    <h2>${_fac.list.length ? 'Start another' : "Or start with one that's ready"}</h2><div class="fac-grid">${FACTORY_TEMPLATES.map(t => `<div class="fac-card fac-template" data-template="${esc(t.id)}">
       <b>${esc(t.name)}</b><span class="fac-card-line ui-help">${esc(t.pitch)}</span>
       <button class="btn" onclick="_facStart('${escJs(t.id)}')" aria-label="Start ${esc(t.name)}">Start</button></div>`).join('')}</div></div>`, 'fac-at-home' + (_fac.list.length ? ' fac-has' : ''));
   if (draft) document.getElementById('fac-ask-input').value = draft;
+  if (_fac.list.length) _facHomeTick();
 }
 function _facRenderGallery() { _facHome(); }
 
@@ -94182,12 +94263,14 @@ async function _facOpen(id) {
       <h1>${esc(f.name)}</h1><span class="fac-pill" id="fac-state">${esc(_facRunning(f))}</span>
       <button class="btn" onclick="_facRun('${escJs(f.id)}')">Run now</button>
       <button class="btn fac-side-btn" onclick="this.closest('.fac-page').classList.toggle('fac-side-open')">Details</button></div>
+      <ol class="fac-line fac-line-top" aria-label="How ${esc(f.name)} works">${_facLineHtml(f)}</ol>
       <div class="fac-talk" id="fac-talk" aria-live="polite">${talkHtml || '<p class="ui-help">Loading the conversation…</p>'}</div>
       ${_facComposer('Ask this factory for something…', `_facAsk('${escJs(f.id)}')`, `<button class="btn" onclick="document.getElementById('fac-add-input').click()">Add files</button>
         ${f.rhythm ? '' : '<span class="fac-grow"></span>'}<label class="fac-grow fac-runs"${f.rhythm ? '' : ' hidden'}>Runs <select class="input" id="fac-rhythm" onchange="_facSet('${escJs(f.id)}', 'rhythm', this.value)">
         ${FACTORY_RHYTHMS.map(r => `<option value="${esc(r.id)}"${r.id === f.rhythm ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select></label>`)}
       <input type="file" id="fac-add-input" multiple hidden onchange="_facAddFiles('${escJs(f.id)}', this.files); this.value=''"></div>
     <aside class="fac-side" aria-label="Details">
+      <section class="fac-sec fac-how"><h2>How it works</h2><ol class="fac-line" aria-label="Its steps">${_facLineHtml(f)}</ol></section>
       ${_facApps(f).length ? `<section class="fac-sec fac-open">${_facApps(f).map(a => `<button class="btn" onclick="_facAppOpen('${escJs(a.id)}')">Open ${esc(a.title || 'the app')}</button>`).join('')}</section>` : ''}
       <section class="fac-sec"><h2>Needs you</h2><div id="fac-needs"></div></section>
       <section class="fac-sec"><h2>Latest results</h2><div id="fac-results"></div></section>
@@ -94243,7 +94326,8 @@ async function _facInside(id) {
 }
 function _facSideRender(f) {
   const put = (id, html) => { const el = document.getElementById(id); if (el && el._h !== html) { el._h = html; el.innerHTML = html; } };
-  const asks = _facAsks(f);
+  const asks = _facAsks(f), steps = _facLineHtml(f);
+  document.querySelectorAll('.fac-page .fac-line').forEach(el => { if (el._h !== steps) { el._h = steps; el.innerHTML = steps; } });
   put('fac-needs', asks.length ? '<ul class="fac-list">' + asks.map(i => `<li><button class="fac-row" onclick="_openIssue('${escJs(i.id)}')">${esc(i.ask_question || i.title)}</button></li>`).join('') + '</ul>' : '<p class="ui-help">Nothing right now.</p>');
   const line = document.querySelector(`.fac-rail .fac-card[data-factory="${CSS.escape(f.id)}"] .fac-card-line`), o = f.outputs[0];
   if (line && o) { const t = o.name + ' · ' + _facAgo(o.modified); if (line.textContent !== t) line.textContent = t; }
@@ -94480,7 +94564,7 @@ async function _facSchedRemove(id, schedId) {
 }
 async function _facSaveMeta(f) {
   const meta = Object.assign({}, f);
-  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks;
+  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks; delete meta.runs;
   await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: f.dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
 }
 async function _facAsk(id) {
@@ -94501,7 +94585,7 @@ async function _facSet(id, key, value) {
   const f = _fac.list.find(x => x.id === id);
   if (!f) return;
   const meta = Object.assign({}, f);
-  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks;
+  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks; delete meta.runs;
   meta[key] = value;
   try {
     if (key === 'rhythm') {

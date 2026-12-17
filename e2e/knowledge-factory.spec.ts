@@ -101,11 +101,11 @@ test('a new person starts the five factories, sees each result and ask in one pl
     const home = await page.evaluate(() => document.querySelector('#factories-view')!.textContent || '');
     for (const j of JARGON) expect(home, 'no developer terms on the factories home: ' + j).not.toMatch(j);
     for (const m of made) {
-      const card = page.locator(`.fac-card[data-factory="${m.id}"]`);
+      const card = page.locator(`.fac-out[data-factory="${m.id}"]`);
       await expect(card).toContainText('1 needs you');
       await expect(card).toContainText('this-week.md');
       // One click from home to the result: the card opens the page that has it.
-      await card.click();
+      await card.locator('.fac-out-open').click();
       const pg = page.locator(`.fac-page[data-factory="${m.id}"]`);
       await expect(pg).toBeVisible();
       await expect(pg.locator('.fac-pill')).not.toHaveText('Setting up', { timeout: 20_000 });
@@ -130,7 +130,7 @@ test('a new person starts the five factories, sees each result and ask in one pl
 
     // CONFIGURATION on one factory.
     const c = made[made.length - 1];
-    await page.locator(`.fac-card[data-factory="${c.id}"]`).click();
+    await page.locator(`.fac-out[data-factory="${c.id}"] .fac-out-open`).click();
     await page.locator('#fac-rhythm').selectOption('nightly');
     await expect.poll(() => JSON.parse(fs.readFileSync(path.join(root, c.id, 'factory.json'), 'utf8')).rhythm).toBe('nightly');
     const meta = JSON.parse(fs.readFileSync(path.join(root, c.id, 'factory.json'), 'utf8'));
@@ -203,7 +203,7 @@ test('a new person finds Factories, gives one a file from its page, and moves a 
     await page.evaluate(() => (window as any)._facHome());
     await page.evaluate(async () => { const w = window as any; await w._facLoad(); await w.fetchSessions(); await new Promise(r => setTimeout(r, 300)); });
     await expect(page.locator('.fac-template')).toHaveCount(5);
-    await page.locator('.fac-card[data-factory="' + f.id + '"]').click();
+    await page.locator('.fac-out[data-factory="' + f.id + '"] .fac-out-open').click();
     await expect(page.locator('.fac-page h1')).toHaveText('Leads ' + tag);
 
     // A file from the factory's own page lands in its sources and is listed.

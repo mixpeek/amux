@@ -89,6 +89,8 @@ pub(crate) struct FactorySpec {
     pub samples: bool,
     /// One line on the outcome, for a factory over workers that already exist.
     pub about: Option<String>,
+    /// How its result is checked, in a few words a person reads on its page.
+    pub checks: Option<String>,
     /// Existing workers that do it, the one a person talks to first. None is created.
     #[serde(default)]
     pub workers: Vec<String>,
@@ -345,6 +347,7 @@ fn parts(f: &FactorySpec) -> Vec<(&'static str, Value)> {
     let mut out = vec![];
     if let Some(a) = &f.about { out.push(("about", json!(a.trim()))); }
     if let Some(s) = &f.sources { out.push(("sources", json!(s.trim()))); }
+    if let Some(c) = &f.checks { out.push(("checks", json!(c.trim()))); }
     if !f.workers.is_empty() { out.push(("workers", json!(f.workers))); out.push(("lead", json!(f.workers[0]))); }
     if !f.apps.is_empty() { out.push(("apps", json!(f.apps))); }
     for (k, p) in [("results", &f.results), ("reads", &f.reads)] {
@@ -421,17 +424,45 @@ pub(crate) async fn apply(state: &AppState, home: &Path, ident: &[(String, Strin
     errors
 }
 
+/// What one setup step made, so a later step's failure can take it back.
+#[derive(Default)]
+struct Made { lead: Option<String>, schedule: Option<String> }
+
+/// Make a factory, or leave nothing: a step that fails part way takes back the worker, the schedule
+/// and the folder made so far. Without that a worker ran on with no factory, and the next apply
+/// made a second one under a new name (land review F1).
 async fn make_factory(home: &Path, ident: &[(String, String)], f: &FactorySpec, t: &Value) -> Result<String, String> {
+    let base = slug(f.name.trim());
+    let id = (1..100).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
+        .find(|i| !factory_root().join(i).exists() && !home.join("sessions").join(format!("{i}-lead.env")).exists())
+        .ok_or("no free folder name")?;
+    let mut made = Made::default();
+    let Err(why) = build_factory(home, ident, f, t, &id, &mut made).await else { return Ok(id) };
+    let mut left = vec![];
+    for p in undo_paths(&made) {
+        let (st, r) = super::discover::local(ident, "DELETE", &p, None).await;
+        if !(200..300).contains(&st) { left.push(format!("{p}: {st} {}", r["error"].as_str().unwrap_or(""))); }
+    }
+    // The folder is this call's own: the name was free when it began.
+    if let Err(e) = std::fs::remove_dir_all(factory_root().join(&id)) {
+        if e.kind() != std::io::ErrorKind::NotFound { left.push(format!("folder: {e}")); }
+    }
+    tracing::warn!(factory = %id, error = %why, left = ?left, measured = true, n_considered = 1, verdict = "env_factory_undone", "a factory's setup failed part way; what it had made was removed");
+    Err(if left.is_empty() { why } else { format!("{why}. Still there, remove by hand: {}", left.join("; ")) })
+}
+
+/// The schedule first, so it cannot fire at a worker that is going.
+fn undo_paths(m: &Made) -> Vec<String> {
+    m.schedule.iter().map(|s| format!("/api/schedules/{s}")).chain(m.lead.iter().map(|l| format!("/api/sessions/{l}"))).collect()
+}
+
+async fn build_factory(home: &Path, ident: &[(String, String)], f: &FactorySpec, t: &Value, id: &str, made: &mut Made) -> Result<(), String> {
     let call = |m: &'static str, p: String, b: Value| async move {
         let (st, r) = super::discover::local(ident, m, &p, Some(b)).await;
         if (200..300).contains(&st) { Ok(r) } else { Err(format!("{m} {p}: {} {}", st, r["error"].as_str().unwrap_or(""))) }
     };
     let name = f.name.trim().to_string();
-    let base = slug(&name);
-    let id = (1..100).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
-        .find(|i| !factory_root().join(i).exists() && !home.join("sessions").join(format!("{i}-lead.env")).exists())
-        .ok_or("no free folder name")?;
-    let dir = factory_root().join(&id);
+    let dir = factory_root().join(id);
     for d in ["outputs", "sources"] { std::fs::create_dir_all(dir.join(d)).map_err(|e| e.to_string())?; }
     if f.samples {
         for (file, text) in t["samples"].as_object().into_iter().flatten() {
@@ -443,8 +474,7 @@ async fn make_factory(home: &Path, ident: &[(String, String)], f: &FactorySpec, 
         let mut meta = json!({"name": name, "template": f.template, "approvals": if f.approvals.as_deref() == Some("never") { "never" } else { "hold" }, "schedule": null,
             "created": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)});
         for (k, v) in parts(f) { meta[k] = v; }
-        write_record(&id, &meta)?;
-        return Ok(id);
+        return write_record(id, &meta);
     }
     let lead = format!("{id}-lead");
     let pitch = t["pitch"].as_str().unwrap_or("").to_string();
@@ -457,6 +487,7 @@ async fn make_factory(home: &Path, ident: &[(String, String)], f: &FactorySpec, 
     let prompt = format!("{brief} Your folder is {shown}.{} Start by reading sources/ and saying in one line what you need.",
         if never { " Send no message to anyone outside the company, not even a draft." } else { "" });
     call("POST", "/api/sessions".into(), json!({"name": lead, "dir": dir, "tags": [id], "desc": format!("{name}: {pitch}"), "creator": format!("factory:{id}"), "model": model, "prompt": prompt})).await?;
+    made.lead = Some(lead.clone());
     call("PATCH", format!("/api/sessions/{lead}/config"), json!({"board_enabled": true, "reason": format!("factory {id}: its Needs you lives on this board")})).await?;
     let mut schedule = Value::Null;
     if !expr.is_empty() {
@@ -464,14 +495,14 @@ async fn make_factory(home: &Path, ident: &[(String, String)], f: &FactorySpec, 
         let r = call("POST", "/api/schedules".into(), json!({"title": format!("{name}: {label}"), "session": lead, "kind": "tmux", "schedule_expr": expr,
             "when": format!("[ ! -e \"{mark}\" ] || [ -n \"$(find \"{d}/sources\" -type f -newer \"{mark}\" 2>/dev/null | head -1)\" ]"),
             "command": format!("Run the {name} rebuild now: read sources/, write to outputs/, file a needsyou card for anything that needs me, then touch {shown}/.last-run.")})).await?;
-        schedule = r["id"].as_str().or(r["schedule"]["id"].as_str()).map_or(Value::Null, |s| json!(s));
+        made.schedule = r["id"].as_str().or(r["schedule"]["id"].as_str()).map(String::from);
+        schedule = json!(made.schedule);
     }
     let mut meta = json!({"name": name, "template": f.template, "rhythm": rhythm, "approvals": if never { "never" } else { "hold" },
         "sources": f.sources.clone().unwrap_or_else(|| t["sources"].as_str().unwrap_or("").to_string()), "workers": [lead], "lead": lead, "schedule": schedule,
         "created": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)});
     for (k, v) in parts(f) { meta[k] = v; }
-    write_record(&id, &meta)?;
-    Ok(id)
+    write_record(id, &meta)
 }
 
 /// The environment as YAML: what is set now, in the shape `apply` reads. Secrets are never in it.
@@ -505,7 +536,7 @@ pub(crate) fn export(state: &AppState, home: &Path) -> Value {
         let mut o = serde_json::Map::new();
         // The lead a factory made for itself is implied by it; workers it was given are named.
         let given = f["about"].is_string() || f["apps"].is_array();
-        for k in ["name", "about", "template", "rhythm", "approvals", "sources", "workers", "apps", "results", "reads"] {
+        for k in ["name", "about", "template", "rhythm", "approvals", "sources", "checks", "workers", "apps", "results", "reads"] {
             if f[k].is_null() || f[k] == json!("") || (k == "workers" && !given) { continue; }
             o.insert(k.into(), f[k].clone());
         }
@@ -549,7 +580,7 @@ pub(crate) fn as_yaml(all: &Value) -> Result<String, serde_yaml::Error> {
     const PARTS: &[(&str, &str)] = &[
         ("view", "What people see. level: results, builder or everything; people: a level each, by email. Or home (a tab, or \"app: <name>\") and tabs (a list, or all). Also theme, dark_mode, name, tagline, color."),
         ("resources", "Limits and models. worker_model, helper_model, card_max_usd, boxes_usd_per_day."),
-        ("factories", "Each is an outcome: name, about, template, rhythm, approvals (hold or never), sources, samples. Over what already exists: workers, apps, results, reads."),
+        ("factories", "Each is an outcome: name, about, template, rhythm, approvals (hold or never), sources, checks, samples. Over what already exists: workers, apps, results, reads."),
         ("workers", "Each: name, dir, desc, model, groups."),
         ("schedules", "Each: worker, title, expr, command."),
     ];
@@ -624,6 +655,15 @@ mod tests {
         let t = std::fs::read_to_string(home.path().join("amux.env")).unwrap();
         assert_eq!(t, "# kept\nOTHER=1\nAMUX_WORKER_MODEL_DEFAULT=sonnet\nAMUX_CARD_MAX_USD=5\n");
         for bad in ["card_max_usd: -1", "worker_model: 'x; rm'"] { assert!(resource_keys(&serde_yaml::from_str(bad).unwrap()).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn a_half_made_factory_takes_back_exactly_what_it_made() {
+        assert!(undo_paths(&Made::default()).is_empty(), "nothing made, nothing deleted");
+        let lead = Made { lead: Some("close-lead".into()), schedule: None };
+        assert_eq!(undo_paths(&lead), ["/api/sessions/close-lead"]);
+        let both = Made { lead: Some("close-lead".into()), schedule: Some("SCHED-9".into()) };
+        assert_eq!(undo_paths(&both), ["/api/schedules/SCHED-9", "/api/sessions/close-lead"], "the schedule goes before its worker");
     }
 
     #[test]

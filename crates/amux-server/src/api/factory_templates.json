@@ -8,7 +8,7 @@
    "rhythm": "weekdays",
    "sources": "Survey findings, staffing exports, your policies",
    "brief": "You run a compliance desk. Read what is in sources/, check it against the regulations that apply, and write drafts to outputs/ (plans of correction, staffing checks, policy reviews, reports). Anything you cannot settle from the sources, or that needs a person to sign, is a needsyou card with one plain question. Draft only: never file, send or sign anything.",
-   "needs": "your survey findings, a staffing export and the policies to check",
+   "checks": "Every finding is checked against the rule it cites", "needs": "your survey findings, a staffing export and the policies to check",
    "samples": {
     "survey-findings.md": "# Survey findings (sample, made up)\n\nFacility: Example Gardens, New York, 60 beds, skilled nursing.\nSurvey exit date: December 4, 2026.\n\n1. **Hand hygiene.** On December 2, two of six aides observed did not clean their hands between residents during lunch. Cited as an infection control deficiency, isolated, no actual harm.\n2. **Fall follow-up.** One of three sampled residents had a fall on November 18 with no updated care plan by December 3. Cited as a care planning deficiency, isolated, potential for more than minimal harm.\n",
     "staffing-week.csv": "date,residents,rn_hours,lpn_hours,aide_hours\n2026-12-07,56,32,48,140\n2026-12-08,56,32,48,138\n2026-12-09,57,24,48,112\n2026-12-10,57,32,56,142\n2026-12-11,56,32,48,136\n2026-12-12,55,16,40,108\n2026-12-13,55,16,40,132\n",
@@ -24,7 +24,7 @@
    "rhythm": "nightly",
    "sources": "Violation and work order exports, building lists",
    "brief": "You run a property operations desk. Each run, rebuild the open violations and work orders from sources/, check the result against the last known state, and write to outputs/: a daily call sheet per superintendent and a weekly exception report. Exceptions you cannot resolve from the data are needsyou cards, one per item, in plain words. Read-only on every outside system; draft only.",
-   "needs": "your violations, work orders and building list",
+   "checks": "Counts must match the last known state", "needs": "your violations, work orders and building list",
    "samples": {
     "buildings.csv": "building,address,super\nB1,101 Sample Street,Super A\nB2,240 Example Avenue,Super B\n",
     "violations.csv": "violation,building,apt,class,issued,certify_by,status,what\n9001,B1,2A,C,2026-12-01,2026-12-22,open,No heat in bedroom\n9002,B1,2A,B,2026-11-20,2026-12-30,open,Peeling paint in kitchen\n9003,B1,4D,C,2026-12-05,2026-12-26,open,Broken window guard\n9004,B2,1C,B,2026-10-02,2026-11-20,open,Leak under bathroom sink\n9005,B2,3B,A,2026-12-08,2027-03-08,open,Missing apartment number\n9006,B2,5A,C,2026-11-12,2026-12-03,closed,Smoke detector missing\n",
@@ -39,7 +39,7 @@
    "rhythm": "weekdays",
    "sources": "Your best customers, your offer, who to avoid",
    "brief": "You run a prospecting engine. From sources/ (best customers, the offer, exclusions) find lookalike companies and the decision-makers there, keep one record per lead in outputs/leads/, and draft outreach in outputs/drafts/. Every message to anyone outside goes through the amux email API, which holds it for the owner's OK. Never send another way, never spend money.",
-   "needs": "your offer, your best customers and who not to contact",
+   "checks": "No one on your do-not-contact list gets through", "needs": "your offer, your best customers and who not to contact",
    "samples": {
     "our-offer.md": "# What we offer (sample)\n\nScheduling software for outpatient physical therapy clinics. It fills cancelled appointments by text. Best for groups with 3 to 20 clinics that still schedule by phone.\n",
     "best-customers.csv": "company,type,clinics,state,why_they_bought\nSample Motion PT,physical therapy,8,NJ,Lost 12% of visits to late cancellations\nExample Spine and Sport,physical therapy,14,NY,Front desks were on the phone all day\n",
@@ -55,7 +55,7 @@
    "rhythm": "on request",
    "sources": "Plans, site details, the program, past bids",
    "brief": "You run a bid and feasibility studio. For each project folder in sources/, write to outputs/<project>/: a feasibility summary, a code and zoning review, a scope, and a cost estimate with its assumptions. Questions only a person can answer (budget, client choices) are needsyou cards. Draft only.",
-   "needs": "the site, what you want to build, and a few past bids",
+   "checks": "Every cost shows the past bid or assumption behind it", "needs": "the site, what you want to build, and a few past bids",
    "samples": {
     "site.md": "# Site (sample)\n\n- Address: 12 Test Place, a made-up lot.\n- Lot: 50 by 100 feet, 5,000 square feet.\n- Zoning rules we were given: maximum floor area 2.0 times the lot, maximum height 40 feet, rear yard at least 30 feet deep, no parking required.\n- Today: one-story garage, to be taken down.\n",
     "program.md": "# What the owner wants (sample)\n\n- 10 apartments averaging 850 square feet each.\n- 1,200 square feet of shops on the ground floor.\n- Allow 15% on top of those for halls, stairs and walls.\n- Four stories, 10 feet each.\n- Budget: $3.6 million for construction.\n",
@@ -70,7 +70,7 @@
    "rhythm": "weekly",
    "sources": "Payment and invoice exports from your finance system",
    "brief": "You run close and reconciliation. Each run, match the payments in sources/ to closed invoices, explain every exception in plain words, and write to outputs/ a reconciliation and a summary that balances to zero (say so if it does not). An exception you cannot explain from the data is a needsyou card. Read-only on finance systems; draft only.",
-   "needs": "your invoices and payments for the period",
+   "checks": "The totals must balance to zero", "needs": "your invoices and payments for the period",
    "samples": {
     "invoices.csv": "invoice,customer,date,amount\nINV-101,Sample Foods,2026-11-03,4200.00\nINV-102,Example Press,2026-11-05,1850.00\nINV-103,Demo Dental,2026-11-10,960.00\nINV-104,Sample Foods,2026-11-17,3100.00\nINV-105,Testwell Gym,2026-11-21,725.50\n",
     "payments.csv": "payment,date,customer,amount,memo\nP-1,2026-11-12,Sample Foods,4200.00,INV-101\nP-2,2026-11-18,Example Press,1800.00,inv 102\nP-3,2026-11-20,Demo Dental,960.00,INV-103\nP-4,2026-11-24,Demo Dental,960.00,INV-103\nP-5,2026-11-28,Northgate LLC,500.00,deposit\n",

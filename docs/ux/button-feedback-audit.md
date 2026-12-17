@@ -377,7 +377,10 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Export message history (JSON) | `_exportMessageHistory` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | Open ${esc(a.title \|\| the app)} | `_facAppOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | button | `_facAppOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | + New factory | `_facHome` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | All factories | `_facHome` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Take ${esc(s.name)} off this factory | `_facMember` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
+| app.js | button | `_facOpen` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | button | `_facOpen` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Run now | `_facRun` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | Try it with sample files | `_facSamples` | async (reads) | no busy state (request after an await); disables itself; toast on failure | yes | yes |
@@ -1385,6 +1388,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | ${editing ?  | `` | onclick |
 | app.js | ${esc(label)}${note ? | `` | onclick |
 | app.js | ${esc(s)} | `` | onclick |
+| app.js | ${esc(v)} | `` | onclick |
 | app.js | ${isExp && (displayTaskName \|\| s.task_override)  | `` | onclick |
 | app.js | ${s.enabled ?  | `` | onclick |
 | app.js | ${s.starting ? | `` | onclick |
@@ -1607,8 +1611,6 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | + | `_emailToggleBody` | onclick |
 | app.js | // Star is the flag, in the position every clien | `_emailToggleBody` | onclick |
 | app.js | Answer | `_facAnswer` | onclick |
-| app.js | + New factory | `_facHome` | onclick |
-| app.js | All factories | `_facHome` | onclick |
 | index.html | Close the preview | `_fdClose` | onclick |
 | index.html | Open in new window | `_fileOpenNewWindow` | onclick |
 | index.html | Present | `_filePresent` | onclick |

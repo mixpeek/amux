@@ -2664,6 +2664,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_facHome": {
+      "kind": "command._facHome",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facHomeTick": {
+      "kind": "command._facHomeTick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_facLoad": {
       "kind": "command._facLoad",
       "feedback_required": true,
@@ -2678,6 +2690,24 @@
     },
     "_facOpen": {
       "kind": "command._facOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facOpenInside": {
+      "kind": "command._facOpenInside",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facRenderGallery": {
+      "kind": "command._facRenderGallery",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facRenderHome": {
+      "kind": "command._facRenderHome",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

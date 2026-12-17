@@ -12963,8 +12963,8 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 .fac-card-top { display:flex; align-items:center; gap:var(--space-2); justify-content:space-between; }
 .fac-card-line { line-height:1.4; }
 .fac-app { justify-content:center; }
-.fac-home { width:100%; max-width:760px; margin:0 auto; padding:clamp(var(--space-4), 9vh, 96px) var(--space-4) var(--space-4); box-sizing:border-box; overflow-y:auto; flex:1; min-height:0; }
-.fac-home h1 { font-size:clamp(24px, 4vw, 32px); letter-spacing:-.02em; margin:0 0 var(--space-1); }
+.fac-home { width:100%; max-width:760px; margin:0 auto; padding:var(--space-12) var(--space-4) var(--space-4); box-sizing:border-box; overflow-y:auto; flex:1; min-height:0; }
+.fac-home h1 { font-size:var(--fs-4xl); letter-spacing:-.02em; margin:0 0 var(--space-1); }
 .fac-home > h2 { font-size:var(--fs-lg); margin:var(--space-4) 0 var(--space-2); }
 .fac-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:var(--space-2); }
 .fac-template { border-color:var(--border); padding:var(--space-3); gap:var(--space-1-5); cursor:default; }
@@ -12972,7 +12972,7 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 .fac-pill { font-size:var(--fs-sm); padding:1px var(--space-2); border-radius:var(--radius-pill); border:1px solid var(--border); color:var(--dim); white-space:nowrap; }
 .fac-pill.on { border-color:var(--accent); color:var(--accent); }
 .fac-ask { color:var(--orange); font-weight:600; font-size:var(--fs-sm); white-space:nowrap; }
-.fac-dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--accent); flex:none; animation:fac-pulse 1.2s ease-in-out infinite; }
+.fac-dot { display:inline-block; width:9px; height:9px; border-radius:var(--radius-round); background:var(--accent); flex:none; animation:fac-pulse 1.2s ease-in-out infinite; }
 @keyframes fac-pulse { 50% { opacity:.25; } }
 @media (prefers-reduced-motion: reduce) { .fac-dot { animation:none; } }
 .fac-page { display:grid; grid-template-columns:minmax(0, 1fr) 300px; flex:1; min-height:0; }
@@ -13070,6 +13070,27 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 .cal-result:hover { background:color-mix(in srgb, var(--text) 8%, transparent); }
 .cal-search-back { align-self:flex-start; }
 
+/* A factory's line: reads, does the work, checks it, asks you, delivers. One row; each step opens the part. */
+.fac-line { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:var(--space-3); list-style:none; margin:0; padding:0; }
+.fac-st { position:relative; min-width:0; }
+.fac-st + .fac-st::before { content:"\2192"; position:absolute; left:calc(-1 * var(--space-3)); top:var(--space-1-5); width:var(--space-3); text-align:center; color:var(--dim); font-size:var(--fs-sm); }
+.fac-st > * { display:flex; flex-direction:column; gap:var(--space-0-5); width:100%; min-height:44px; padding:var(--space-1-5) var(--space-2); text-align:left; background:transparent; border:1px solid transparent; border-radius:var(--radius-md); color:inherit; font:inherit; font-size:var(--fs-sm); line-height:1.35; box-sizing:border-box; }
+.fac-st button { cursor:pointer; }
+.fac-st button:hover { background:color-mix(in srgb, var(--text) 5%, transparent); }
+.fac-st-h { color:var(--dim); }
+.fac-st b { font-weight:600; overflow:hidden; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
+.fac-st .ui-help { font-size:inherit; }
+.fac-st.on > * { border-color:var(--orange); }
+.fac-st.on .fac-st-h { color:var(--orange); font-weight:600; }
+.fac-line-top { padding:var(--space-2) var(--space-4); border-bottom:1px solid var(--border); }
+.fac-how { display:none; }
+.fac-pill.need { border-color:var(--orange); color:var(--orange); font-weight:600; }
+.fac-has .fac-home { max-width:980px; padding-top:var(--space-6); }
+#fac-outs { display:flex; flex-direction:column; gap:var(--space-2-5); }
+.fac-out { border:1px solid var(--border); border-radius:var(--radius-lg); padding:var(--space-2); }
+.fac-out-open { display:flex; flex-direction:column; gap:var(--space-0-5); width:100%; min-height:44px; padding:var(--space-1-5) var(--space-2); text-align:left; background:transparent; border:0; color:inherit; font:inherit; cursor:pointer; }
+.fac-out-open b { font-weight:600; font-size:var(--fs-lg); }
+.fac-out .fac-line { margin-top:var(--space-1); }
 @media (max-width: 1180px) {
   .fac-page { grid-template-columns:minmax(0, 1fr); }
   .fac-side-btn { display:inline-flex; align-items:center; }
@@ -13090,6 +13111,15 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
   .fac-at-home .fac-rail { border-right:0; border-top:1px solid var(--border); overflow:visible; flex:1 0 auto; }
   .fac-at-home .fac-new { display:none; }
   .fac-home { padding-top:var(--space-4); overflow:visible; }
+  /* A phone shows the line down the card, one step a row; on a factory's page it is under Details. */
+  .fac-line { grid-template-columns:minmax(0, 1fr); gap:0; }
+  .fac-st + .fac-st::before { display:none; }
+  .fac-st > * { display:grid; grid-template-columns:104px minmax(0, 1fr); align-items:center; column-gap:var(--space-2); }
+  .fac-st .ui-help { display:none; }
+  .fac-line-top { display:none; }
+  .fac-how { display:block; }
+  .fac-has .fac-home { padding-top:var(--space-4); }
+  .fac-at-home.fac-has .fac-rail .fac-card[data-factory], .fac-at-home.fac-has .fac-rail-h:first-of-type { display:none; }
   .fac-head { padding:var(--space-2) var(--space-3); }
   .fac-head .fac-pill { display:none; }
   .fac-runs { font-size:0; gap:0; }
