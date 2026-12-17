@@ -198,6 +198,9 @@ pub(crate) struct Config {
     /// adding it. See `discover_scratch`.
     #[serde(default = "yes")]
     pub watch_scratch: bool,
+    /// When a tick first found the cold drive not connected; None while it is.
+    #[serde(default)]
+    pub offline_since: Option<i64>,
 }
 
 fn default_recall() -> u32 {
@@ -225,6 +228,7 @@ impl Default for Config {
             target_free_pct: default_target(),
             residency_hours: default_residency(),
             watch_scratch: true,
+            offline_since: None,
         }
     }
 }
@@ -970,6 +974,39 @@ async fn cold_root_blocked(cold_root: &Path) -> Option<String> {
     tokio::task::spawn_blocking(move || cold_read_blocked(COLD_READ_LIMIT, &PENDING, move || std::fs::read_dir(&root).map(|_| ()))).await.unwrap_or(None)
 }
 
+/// The cold drive's volume when it is not connected; None when it is, or when
+/// the cold folder is not under /Volumes.
+fn offline_volume(cold_root: &Path) -> Option<PathBuf> {
+    volume_of(cold_root).filter(|v| !is_mount(v))
+}
+
+/// The drive is not connected: remember since when, and answer a queued click
+/// as `gate_to_hdd` would. Every other entry keeps its size, its link and its
+/// place in the grace period. True the first time.
+pub(crate) fn pause_offline(c: &mut Config, why: &str, now: i64) -> bool {
+    for f in &mut c.folders {
+        if f.op.as_ref().is_some_and(|o| o.phase == Phase::Queued) {
+            f.op = None;
+            f.last_refusal = Some(note("drive_unavailable", why));
+        }
+    }
+    let first = c.offline_since.is_none();
+    c.offline_since.get_or_insert(now);
+    first
+}
+
+/// The drive is back: an orphan's grace period did not run while nobody could
+/// restore its copy. Returns (seconds away, orphans given them back).
+pub(crate) fn resume_online(c: &mut Config, now: i64) -> Option<(i64, usize)> {
+    let away = (now - c.offline_since.take()?).max(0);
+    let mut n = 0;
+    for t in c.folders.iter_mut().filter_map(|f| f.orphaned_at.as_mut()) {
+        *t = (*t + away).min(now);
+        n += 1;
+    }
+    Some((away, n))
+}
+
 fn ensure_cold_root(cold_root: &Path) -> Result<(), String> {
     // Under /Volumes, the volume itself must be MOUNTED, checked by device, not
     // just present: writing under an unplugged drive's leftover folder would
@@ -1294,7 +1331,7 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: could not refresh watched roots"),
     }
-    let cfg = match load() {
+    let mut cfg = match load() {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!(error = %e, verdict = "tier_config_unreadable", "tiering: config unreadable; nothing moves until it is fixed");
@@ -1305,8 +1342,43 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         return None;
     }
     let cold_root = PathBuf::from(&cfg.cold_root);
-    let owners = reclaim_owner::Owners::probe().await;
     let mut rep = TickReport { at: now_secs(), trigger: trigger.into(), ..Default::default() };
+    // An unplugged drive pauses everything (mvs-infra, 2026-12-16: the drive went
+    // away with 280 folders on it). An orphan past its grace read as "already
+    // gone", so its entry was dropped and its copy left on the drive with nothing
+    // tracking it; and measuring a dead link recorded the folder as 0 bytes.
+    if let Some(vol) = offline_volume(&cold_root) {
+        let why = format!("{} is not connected", vol.display());
+        rep.notes.push(format!("{why}: nothing is moved, measured or removed until it is back"));
+        let (saved, w) = (rep.clone(), why.clone());
+        match update(move |c| {
+            c.last_tick = Some(saved);
+            pause_offline(c, &w, now_secs())
+        }) {
+            Ok(true) => tracing::warn!(volume = %vol.display(), on_drive = cfg.folders.iter().filter(|f| f.dest.is_some()).count(), measured = true, n_considered = cfg.folders.len(),
+                verdict = "tier_drive_offline", "tiering: the cold drive is not connected; paused until it is back"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: could not record that the drive is away"),
+        }
+        return Some(rep);
+    }
+    if cfg.offline_since.is_some() {
+        match update(|c| (resume_online(c, now_secs()), c.clone())) {
+            Ok((back, fresh)) => {
+                if let Some((away_s, orphans)) = back {
+                    tracing::info!(away_s, orphans, measured = true, n_considered = fresh.folders.len(), verdict = "tier_drive_back",
+                        "tiering: the cold drive is back; grace periods resume where they stopped");
+                }
+                cfg = fresh;
+            }
+            Err(e) => {
+                // Without it an orphan could be removed early, so nothing runs.
+                tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: the drive is back but its state could not be saved; waiting for the next tick");
+                return None;
+            }
+        }
+    }
+    let owners = reclaim_owner::Owners::probe().await;
     if let Some(why) = cold_root_blocked(&cold_root).await {
         tracing::warn!(cold_root = %cold_root.display(), why = %why, verdict = "tier_cold_root_blocked", "tiering: cannot read the cold drive, so nothing moves this tick");
         rep.notes.push(format!("cannot read {}: {why}. In System Settings, Privacy & Security, give amux-server-rs Full Disk Access", cold_root.display()));
@@ -2598,6 +2670,30 @@ mod tests {
         assert_eq!(remove_orphan(&cold, &dest), Ok(true));
         assert!(!dest.exists() && cold.exists());
         assert_eq!(remove_orphan(&cold, &dest), Ok(false), "already gone is fine");
+    }
+
+    #[test]
+    fn an_unplugged_drive_pauses_the_grace_period_and_forgets_nothing() {
+        assert_eq!(offline_volume(Path::new("/Volumes/amux-test-no-such-drive/tier")), Some(PathBuf::from("/Volumes/amux-test-no-such-drive")));
+        assert_eq!(offline_volume(Path::new("/Users/e/cold")), None, "a cold folder on the Mac is never offline");
+        let gone = Path::new("/amux-test-gone/run1");
+        let now = now_secs();
+        let mut f = folder(gone, Some(Path::new("/Volumes/amux-test-no-such-drive/tier/run1")));
+        // One hour of grace left when the drive goes away for 20 days.
+        f.orphaned_at = Some(now - ORPHAN_GRACE_S + 3600);
+        let mut clicked = folder(Path::new("/amux-test-gone/run2"), None);
+        clicked.op = Some(Op { kind: Kind::ToHdd, phase: Phase::Queued, dest: String::new(), manual: true, requested_by: String::new(), started_at: now, attempts: 0, rsync_pid: None });
+        let mut c = Config { folders: vec![f, clicked], ..Default::default() };
+        assert!(pause_offline(&mut c, "not connected", now), "the first tick says so");
+        assert!(!pause_offline(&mut c, "not connected", now + 300), "later ones do not");
+        assert_eq!(c.offline_since, Some(now), "measured from the first");
+        assert!(c.folders[1].op.is_none() && c.folders[1].last_refusal.as_ref().is_some_and(|n| n.class == "drive_unavailable"), "a click is answered");
+        let back = now + 20 * 86_400;
+        assert_eq!(orphan_state(&c.folders[0], back), Orphan::Due, "premise: without the pause it would go at once");
+        assert_eq!(resume_online(&mut c, back), Some((20 * 86_400, 1)));
+        assert_eq!(orphan_state(&c.folders[0], back), Orphan::No, "it has the hour it had");
+        assert_eq!(orphan_state(&c.folders[0], back + 3600), Orphan::Due);
+        assert_eq!(resume_online(&mut c, back), None, "once");
     }
 
     #[test]
