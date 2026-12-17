@@ -3442,6 +3442,7 @@
   .dict-row { display: flex; align-items: flex-start; gap: var(--space-2-5); padding: var(--space-2) var(--space-2-5); border: 1px solid var(--border);
     border-radius: var(--radius-lg); margin-bottom: var(--space-1-5); background: var(--card); }
   .dict-row:hover { border-color: var(--accent); }
+  .dict-src { font-size: var(--fs-xs); color: var(--dim); margin-top: var(--space-0-5); }
   .dict-time { font-size: var(--fs-xs); color: var(--dim); white-space: nowrap; padding-top: var(--space-0-5); min-width: 58px; }
   .dict-text { flex: 1; min-width: 0; font-size: var(--fs-lg); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
   .dict-aibadge { font-size: var(--fs-3xs); color: var(--yellow); margin-left: var(--space-1-5); white-space: nowrap; }

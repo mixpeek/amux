@@ -1,0 +1,25 @@
+{
+  "about": "What the dictation dictionary must do to a transcript. The server (dictation.rs correct_words) and the Mac app (amux-dictbar-core.swift dictApply) both run these, so the words pasted and the words stored agree.",
+  "dictionary": [
+    ["pie torch", "PyTorch"],
+    ["a b testing", "A/B testing"],
+    ["clod", "Claude"],
+    ["clod code", "Claude Code"],
+    ["Kubernetes", ""],
+    ["my work email", "dana@example.com"],
+    ["gee are pee see", "gRPC"]
+  ],
+  "cases": [
+    ["We trained it in pie torch.", "We trained it in PyTorch."],
+    ["Pie Torch is slow, and PIE TORCH is fast", "PyTorch is slow, and PyTorch is fast"],
+    ["run a b testing today", "run A/B testing today"],
+    ["ask clod code, then clod", "ask Claude Code, then Claude"],
+    ["the clods are out", "the clods are out"],
+    ["kubernetes is up", "Kubernetes is up"],
+    ["send it to my work email, please", "send it to dana@example.com, please"],
+    ["line one\nclod  code", "line one\nClaude Code"],
+    ["use gee are pee see!", "use gRPC!"],
+    ["nothing to fix here", "nothing to fix here"],
+    ["", ""]
+  ]
+}

@@ -207,6 +207,26 @@ test('two pages each dictate at once, and each stop names its own take', async (
   await other.close();
 });
 
+// The dictionary overrides the transcript even when the save is slow: the app
+// applies it and sends the result beside the words (MSG-155286).
+test('a slow save still gives the dictionary its say, and the take says it came from the Mac app', async ({ page }) => {
+  await settle(page);
+  const input = await box(page, '', 0);
+  let posted: any = null;
+  await page.route(DICTATE, async route => {
+    posted = route.request().postDataJSON();
+    await new Promise(r => setTimeout(r, 3000));
+    await route.fulfill({ json: { id: 10, text: 'use PyTorch', engine: 'apple', words: 2 } }).catch(() => {});
+  });
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Hold', {}));
+  await expect.poll(async () => (await asked(page)).filter(op => op === 'start').length).toBe(1);
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Release'));
+  await app(page, { type: 'done', text: 'use pie torch', corrected: 'use PyTorch', audio: 'AAAA', mime: 'audio/mp4', ms: 1800, finish_ms: 30 });
+  await expect(input).toHaveValue('use PyTorch');
+  // The server gets what was heard, so history can show both.
+  expect(posted).toMatchObject({ text: 'use pie torch', source: 'mac_app' });
+});
+
 // THE OWNER'S REPORT (2026-12-16): Mac takes were missing from both Dictation
 // tabs. The save was aborted at 1.5 s with the audio still uploading (101
 // "Fetch is aborted"), so the composer got the words and the history never

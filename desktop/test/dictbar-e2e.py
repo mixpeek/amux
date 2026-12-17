@@ -7,9 +7,14 @@ A quiet copy of the app with the bar on (AMUX_DESKTOP_TEST_DICTBAR=1). The
 microphone is a spoken file, and the copy records the text it would paste
 instead of touching the owner's clipboard and keys. Drives amux://test/dictbar.
 
+The bar is laid out and drawn but never shown (AMUX_DESKTOP_TEST_VISIBLE=1 shows
+it); AMUX_DICTBAR_SHOTS=<folder> saves pictures of it, taken from the view.
+
 Checks: the bar sits docked at the bottom centre of the screen; hovering says
-how to dictate; dragging it to the left, right and bottom snaps it to that
-edge and remembers it; holding 🌐 dictates the words and letting go has the
+how to dictate; dragging it onto the left, right and bottom zones docks it
+there; let go anywhere else it stays there, also after the app is started
+again; your dictionary overrides the words before they go in; Esc throws a take
+away and Undo brings it back; a take nobody ends stops by itself; holding 🌐 dictates the words and letting go has the
 text in well under Wispr Flow's 0.6 s median; a quick 🌐 tap dictates nothing;
 a click starts a take and a second click ends it; the take is in Dictation
 history on the server. With no network (the server stopped) and with the
@@ -103,10 +108,23 @@ for _ in range(120):
 
 json.dump({"connections": [{"name": "localhost", "url": url}], "lastUrl": url, "cleanExit": True,
            "windows": [{"url": url + "/#view=board", "frame": "{{80, 80}, {1200, 800}}"}]}, open(CFG, "w"))
-p = subprocess.Popen([BIN], env=dict(os.environ, AMUX_DESKTOP_CONFIG=CFG, AMUX_DESKTOP_TEST="1", AMUX_DESKTOP_TEST_STATE=ST,
-                                     AMUX_DESKTOP_DICTATION_FILE=SPEECH, AMUX_DESKTOP_TEST_DICTBAR="1",
-                                     AMUX_DICTATION_OUTBOX=OUTBOX),
-                     stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
+APPENV = dict(os.environ, AMUX_DESKTOP_CONFIG=CFG, AMUX_DESKTOP_TEST="1", AMUX_DESKTOP_TEST_STATE=ST,
+              AMUX_DESKTOP_DICTATION_FILE=SPEECH, AMUX_DESKTOP_TEST_DICTBAR="1", AMUX_DICTATION_OUTBOX=OUTBOX)
+p = subprocess.Popen([BIN], env=APPENV, stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
+
+
+def relaunch(**env):
+    """The app ended and started again, as an update or a restart does."""
+    global p
+    p.terminate()
+    try:
+        p.wait(10)
+    except subprocess.TimeoutExpired:
+        p.kill(); p.wait(5)
+    if os.path.exists(ST + ".dictbar"):
+        os.remove(ST + ".dictbar")
+    p = subprocess.Popen([BIN], env=dict(APPENV, **env), stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
+    time.sleep(6)
 
 
 def hook(h, wait=0.6):
@@ -154,10 +172,8 @@ SHOTS = os.environ.get("AMUX_DICTBAR_SHOTS")   # a folder: screenshots of the ba
 def shot(name, st):
     if not SHOTS:
         return
-    x, y, w, h = rect(st.get("frame", "{{0,0},{0,0}}"))
-    top = json.loads(sh("osascript", "-l", "JavaScript", "-e", "ObjC.import('AppKit'); $.NSScreen.screens.objectAtIndex(0).frame.size.height").stdout or "0")
     os.makedirs(SHOTS, exist_ok=True)
-    sh("/usr/sbin/screencapture", "-x", "-R%d,%d,%d,%d" % (x - 24, top - (y + h) - 24, w + 48, h + 48), os.path.join(SHOTS, name + ".png"))
+    bar("picture", path=os.path.join(SHOTS, name + ".png"))
 
 
 def wait_text(prev):
@@ -173,6 +189,9 @@ try:
     time.sleep(4)
     st = bar("state")
     check("the bar shows at launch", st.get("visible") is True, st)
+    # A run that died part way leaves the dev app's last place behind.
+    bar("dock", place="bottom")
+    st = bar("state", 0.5)
     vf = json.loads(sh("osascript", "-l", "JavaScript", "-e",
                        "ObjC.import('AppKit'); var f = $.NSScreen.mainScreen.visibleFrame;"
                        " JSON.stringify([f.origin.x, f.origin.y, f.size.width, f.size.height])").stdout or "[0,0,0,0]")
@@ -199,7 +218,30 @@ try:
             shot("4-left", st)
             shot("5-left-hover", bar("hover", on="1"))
             bar("hover", on="0")
-        check(f"dragged to the {place}, it snaps to that edge", st.get("place") == place and at, st)
+        check(f"dragged onto the {place} zone, it docks there", st.get("place") == place and at, st)
+    # Let go anywhere else: it stays where it was dropped.
+    fx, fy = vf[0] + vf[2] * 0.3, vf[1] + vf[3] * 0.62
+    bar("drag", x=fx, y=fy)
+    st = bar("state", 0.5)
+
+    def centre(st):
+        x, y, w, h = rect(st.get("frame", "{{0,0},{0,0}}"))
+        return x + w / 2, y + h / 2
+
+    def there(st):
+        cx, cy = centre(st)
+        return st.get("place") == "free" and abs(cx - fx) <= 2 and abs(cy - fy) <= 2
+
+    check("let go anywhere else, it stays where you dropped it", there(st), (st, fx, fy))
+    shot("6-free-hover", bar("hover", on="1"))
+    bar("hover", on="0")
+    check("and after hovering it is back in the same spot", there(bar("state", 0.4)), bar("state"))
+    relaunch()
+    st = bar("state", 0.5)
+    check("started again, it is still there", there(st), (st, fx, fy))
+    bar("dock", place="bottom")
+    st = bar("state", 0.5)
+    check("Dock at Bottom docks it again", st.get("place") == "bottom", st)
     # Hold 🌐 for as long as the sentence takes to say, then let go.
     bar("down", 0)
     time.sleep(0.5)
@@ -228,9 +270,53 @@ try:
     bar("click", 0)
     st = wait_text(None)
     check("a second click ends it with the words", hit >= 1 and len(words(st.get("text", ""))) >= len(want) - 2 and not st.get("running"), st)
+    # The dictionary overrides the words BEFORE they go in, not only in history.
+    def post(path, body):
+        req = urllib.request.Request(url + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        return json.load(urllib.request.urlopen(req, context=_ctx, timeout=10))
+
+    post("/api/dictation/dict", {"word": "pricing page", "correct": "Pricing-Page v2"})
+    bar("dict", 1.5)
+    st = bar("state", 0.2)
+    check("a word added on the server reaches the bar", st.get("dictionary") == 1, st)
+    prev = st.get("text")
+    bar("down", 0); time.sleep(4.0); bar("up", 0)
+    st = wait_text(prev)
+    check("your dictionary overrides what was heard, in the text that goes in", "Pricing-Page v2" in st.get("text", ""), st.get("text"))
+    end = time.time() + 15
+    top = {}
+    while time.time() < end and "Pricing-Page v2" not in (top.get("text") or ""):
+        time.sleep(0.5)
+        top = (api("/api/dictation/history?limit=1")["items"] or [{}])[0]
+    check("the server stored the same words, what was heard, and that the Mac bar sent them",
+          top.get("text") == st.get("text") and "pricing page" in top.get("raw_text", "").lower() and top.get("source") == "mac_global", top)
+    # Esc throws a take away; Undo brings it back.
+    n = api("/api/dictation/history?count=1")["count"]
+    prev = st.get("text")
+    bar("down", 0); time.sleep(3.0)
+    bar("esc", 0)
+    end = time.time() + 10
+    while time.time() < end and "undo" not in bar("state", 0.1).get("label", "").lower():
+        pass
+    st = bar("state", 0)
+    check("Esc ends the take and types nothing", not st.get("running") and st.get("text") == prev and "cancelled" in st.get("label", "").lower(), st)
+    shot("7-cancelled", st)
+    bar("up", 1.0)
+    check("and stores nothing", api("/api/dictation/history?count=1")["count"] == n, n)
+    bar("down", 0); time.sleep(3.0); bar("esc", 0)
+    end = time.time() + 10
+    while time.time() < end and "undo" not in bar("state", 0.1).get("label", "").lower():
+        pass
+    bar("press", 0.5)
+    end = time.time() + 15
+    while time.time() < end and api("/api/dictation/history?count=1")["count"] == n:
+        time.sleep(0.5)
+    check("Undo puts the words in and stores the take", "verdict=global_dictation_cancel_undone" in log() and api("/api/dictation/history?count=1")["count"] == n + 1,
+          log()[-300:])
+    bar("up", 0.5)
     # What a correction in another app teaches (the rules app.js uses too).
     for d, b, a, want in (("ping mix peak about pricing", "ping mix peak about pricing", "ping Mixpeek about pricing", "mix peak->Mixpeek"),
-                          ("call ethan", "Hi, call ethan.", "Hi, call the owner.", "ethan->the owner"),
+                          ("call dana", "Hi, call dana.", "Hi, call Dana.", "dana->Dana"),
                           ("meet with hours team", "meet with hours team", "meet with ours team", "untaught:hours->ours"),
                           ("send it now", "send it now", "send now", "none"),
                           ("ping mixpeek", "ping mixpeek", "ping Mixpeek's", "untaught:mixpeek->Mixpeek's"),
@@ -242,7 +328,7 @@ try:
     st = bar("fix", 0.4, b="ship the pricing page today", now="ship the pricing page tomorrow")
     check("a one-word fix is an edit", st.get("text") == "edit", st.get("text"))
     st = bar("fix", 0.4, b="ship the pricing page today", now="I think we should wait on that")
-    check("a rewritten sentence ends the watch (Wispr Flow's rewrite guard)", st.get("text") == "rewrite", st.get("text"))
+    check("a rewritten sentence is seen as a rewrite", st.get("text") == "rewrite", st.get("text"))
     # The server kept the take.
     hist = []
     for _ in range(20):
@@ -304,6 +390,16 @@ try:
         check("and adds no row", len(history()) == before + 2, len(history()))
     else:
         check("the app logged the saved clip ids", False, log()[-400:])
+    # A take nobody ends stops by itself and is kept.
+    n = len(history())
+    relaunch(AMUX_DICTATION_MAX_S="3")
+    bar("click", 6.0)
+    st = bar("state", 0.6)
+    check("a take nobody ends stops at the limit and says so", not st.get("running") and "verdict=global_dictation_time_limit" in log(), st)
+    end = time.time() + 15
+    while time.time() < end and len(history()) == n:
+        time.sleep(0.5)
+    check("and is kept in Dictation history", len(history()) == n + 1, len(history()) - n)
     for line in log().splitlines():
         if "verdict=global_dictation_started" in line or "verdict=global_dictation_done" in line:
             print("   ", line.strip()[-200:])

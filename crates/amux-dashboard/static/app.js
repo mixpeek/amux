@@ -33939,10 +33939,13 @@ async function _dictNativeDone(ev, take) {
   // runs to the end. The take id is the clip, so a retry is the same row.
   const session = peekSession || '';
   const clip = 'n' + String((take && take.take) || _dictTakeId || Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
-  const save = _dictNativeSave({ text, engine: 'apple', audio: ev.audio || '', mime: ev.mime || 'audio/mp4', session, dur_ms: ev.ms || 0 }, clip);
+  const save = _dictNativeSave({ text, engine: 'apple', audio: ev.audio || '', mime: ev.mime || 'audio/mp4', session, dur_ms: ev.ms || 0, source: 'mac_app' }, clip);
   const quick = await Promise.race([save, new Promise(r => setTimeout(() => r(null), 1500))]);
   let saved = !!(quick && quick.ok);
   if (quick && quick.text) text = quick.text;
+  // A slow save still gives your dictionary its say: the app applied it
+  // (amux-dictbar-core.swift dictApply) and sent the result beside the words.
+  else if (ev.corrected) text = String(ev.corrected).trim() || text;
   _dictLearnFromNames(heard, text);
   if (!quick) save.then(d => {
     _dictBeacon(d && d.ok ? 'dict_native_saved_late' : 'dict_native_save_failed', { ms: Date.now() - t0, error: (d && d.error) || '' });
@@ -34894,6 +34897,13 @@ setInterval(() => { document.getElementById('dict-dock')?.classList.toggle('reco
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _dockInit); else setTimeout(_dockInit, 0);
 
 // ── History ──
+// Where a take was spoken, as its history row says it (dictation.rs source_name).
+// The composer itself is the ordinary case and says nothing.
+const _DICT_SOURCES = { mac_global: 'Mac bar', ios_keyboard: 'iPhone keyboard', ios_app: 'iPhone app', voice_note: 'Voice note', converse: 'Converse' };
+function _dictSource(it) {
+  const s = _DICT_SOURCES[it.source] || '';
+  return s ? '<div class="dict-src">' + s + (it.app ? ' · ' + esc(it.app) : '') + '</div>' : '';
+}
 function _dictRenderHistory() {
   const body = document.getElementById('dict-body');
   if (!body) return;
@@ -34924,7 +34934,7 @@ function _dictRenderHistory() {
     html += '<div class="dict-row" id="dict-row-' + it.id + '">'
       + '<div class="dict-time">' + time + '</div>'
       + '<div class="dict-text">' + esc(it.text || '')
-      + (it.ai_edited ? ('<span class="dict-aibadge" title="AI-edited">' + _icon('sparkles') + ' AI</span>') : '') + '</div>'
+      + (it.ai_edited ? ('<span class="dict-aibadge" title="AI-edited">' + _icon('sparkles') + ' AI</span>') : '') + _dictSource(it) + '</div>'
       + '<div class="dict-acts">'
       + '<button title="Copy" onclick="_dictCopy(' + it.id + (')">' + _icon('clipboard-list') + '</button>')
       + '<button title="Insert into composer" onclick="_dictInsertId(' + it.id + ')">&#8629;</button>'
@@ -84907,14 +84917,21 @@ async function _cvVoiceDone(where, blob, ms) {
   // words land in the box when they arrive (if it has not been sent yet).
   const v = _cvVoice[where];
   const token = v.token = Date.now();
-  fetch(API + '/api/dictate', { method: 'POST', headers: { 'Content-Type': blob.type.split(';')[0] }, body: blob, signal: AbortSignal.timeout(90000) })
+  fetch(API + '/api/dictate?source=voice_note&dur_ms=' + Math.round(ms || 0) + '&clip=vn' + token.toString(36) + Math.random().toString(36).slice(2, 8),
+    { method: 'POST', headers: { 'Content-Type': blob.type.split(';')[0] }, body: blob, signal: AbortSignal.timeout(90000) })
     .then(r => r.json()).then(d => {
+      if (d && d.error) throw new Error(d.error);
       const text = (d && d.text) || '';
       if (!text || v.token !== token) return;
       input.value = (input.value.trim() ? input.value.trim() + ' ' : '') + text; input.dispatchEvent(new Event('input'));
       if (v.note) v.note.transcript = text;
       const words = document.getElementById('cv-voice-words-' + where); if (words) words.textContent = ' (its words are in the box)';
-    }).catch(() => {});
+    }).catch(e => {
+      // The audio is still attached; only its words are missing, and that is said.
+      _dictBeacon('dict_send_failed', { via: 'voice_note', error: String((e && e.message) || e).slice(0, 120), bytes: blob.size });
+      const words = v.token === token && document.getElementById('cv-voice-words-' + where);
+      if (words) words.textContent = ' (not transcribed)';
+    });
   const path = await _cvUploadVoice(file);
   if (v.token !== token) return;
   if (!path) { bar.innerHTML = 'The audio could not be saved.'; return; }
@@ -86077,7 +86094,7 @@ function _vxTypeSend() {
     _vxNativePost({ op: 'say', text });
     return;
   }
-  const go = () => _vx.engine === 'openai' ? _vxRtTyped(text) : _vxSendUtterance(text, Date.now());
+  const go = () => _vx.engine === 'openai' ? _vxRtTyped(text) : _vxSendUtterance(text, Date.now(), true);
   if (!_vx.active) { _vxStart().then(go); return; }
   go();
 }
@@ -86085,10 +86102,10 @@ function _vxHint() {
   const persona = _VX_PERSONALITIES[(document.getElementById('vx-personality') || {}).value || 'default'] || _VX_PERSONALITIES.default;
   return persona.hint;
 }
-async function _vxSendUtterance(text, utterEndAt) {
+async function _vxSendUtterance(text, utterEndAt, typed) {
   if (!_vx.active) return;
   _vxInterrupt();
-  _vx.turns.push({ role: 'user', text, t_ms: _vxT() });
+  _vx.turns.push({ role: 'user', text, t_ms: _vxT(), typed: !!typed });
   _vxSetState('Thinking...');
   _vxPaintLive();
   _vxSave();
@@ -86379,7 +86396,7 @@ function _vxNativePost(msg) {
 window._nativeConverseStatus = function(st) {
   if (!st || !_vx || _vx.engine !== 'openai-native' || (st.conversation_id && st.conversation_id !== _vx.id)) return;
   if (Array.isArray(st.turns)) {
-    _vx.turns = st.turns.filter(t => t.role !== 'system').map(t => ({ role: t.role, text: t.text, t_ms: t.t_ms || 0 }));
+    _vx.turns = st.turns.filter(t => t.role !== 'system').map(t => ({ role: t.role, text: t.text, t_ms: t.t_ms || 0, typed: !!t.typed }));
     _vx.events = st.turns.filter(t => t.role === 'system').map(t => ({ t_ms: t.t_ms || 0, kind: /refus/i.test(t.text) ? 'refused' : /error|fail/i.test(t.text) ? 'error' : 'tool', text: t.text }));
     if (Array.isArray(st.events)) _vx.events = st.events;
     _vxPaintLog();
@@ -86427,7 +86444,7 @@ function _vxRtClose(c) {
 }
 function _vxRtTyped(text) {
   _vxTouch();
-  _vx.turns.push({ role: 'user', text, t_ms: _vxT() });
+  _vx.turns.push({ role: 'user', text, t_ms: _vxT(), typed: true });
   _vx.rtUtterEnd = Date.now();
   _vxRtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
   _vxRtSend({ type: 'response.create' });
@@ -86724,7 +86741,9 @@ function _vxRecordBody(final, c) {
   const _vx = c;   // the conversation being saved, which may not be the live one
   const now = Date.now();
   const turns = _vx.turns.filter(t => t.role !== 'system' && (t.text || '').trim())
-    .map(t => Object.assign({ role: t.role, text: t.text, t_ms: t.t_ms || 0 }, t.first_audio_ms !== undefined ? { first_audio_ms: t.first_audio_ms } : {}))
+    .map(t => Object.assign({ role: t.role, text: t.text, t_ms: t.t_ms || 0 }, t.first_audio_ms !== undefined ? { first_audio_ms: t.first_audio_ms } : {},
+      // Typed lines are not dictation: the server keeps them out of its history.
+      t.typed ? { typed: true } : {}))
     .sort((a, b) => a.t_ms - b.t_ms);
   const u = Object.assign({}, _vx.usage);
   if (_vx.outAudioAt) u.audio_out_ms += now - _vx.outAudioAt;

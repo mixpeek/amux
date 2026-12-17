@@ -134,6 +134,19 @@ Desktops, autosave, `kill -9`, SIGTERM, workspaces, and a virtual monitor
 unplugged and plugged back in. It needs a running amux server and three
 Desktops on the main display; CI cannot run it (no Desktops, no WindowServer).
 
+## Dictation and Apple Health on the Mac and iPhone
+
+```bash
+desktop/test/dictbar-e2e.py Amux.app                                # AMUX_E2E_SERVER_BIN=<this checkout's server>
+ios/test/sim-keyboard-dictation.py --server <amux-server>           # the amux keyboard, into Reminders
+ios/test/sim-health.py --server <amux-server>                       # Health to ~/.amux/health files
+```
+
+Pass: `dictbar-e2e: PASS`, `sim-keyboard-dictation: PASS`, `sim-health: PASS`. None opens a
+microphone or shows a window. They do not press a real fn key, paste into a real Mac app, or run
+on an iPhone; say so when that is what you are claiming. Every take is a `dictation_history`
+row whose `source` names its caller.
+
 ## Pages (`api/pages.rs`, `static/pages-host.js`)
 
 ```bash

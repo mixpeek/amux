@@ -159,7 +159,7 @@ try:
     if m:
         print(f"       app: recognizer finished {m.group(3)} ms after the stop; page round trip included: {stop_to_text} ms")
     h = api("/api/dictation/history")["items"]
-    check("the server kept it: text, what was heard, and the audio", bool(h) and h[0]["raw_text"] and words(h[0]["text"]) == heard[1:-1]
+    check("the server kept it: text, what was heard, and the audio", bool(h) and h[0]["source"] == "mac_app" and h[0]["raw_text"] and words(h[0]["text"]) == heard[1:-1]
           and os.listdir(os.path.join(SHOME, "dictation-audio")) if os.path.isdir(os.path.join(SHOME, "dictation-audio")) else False, h[:1])
     sl = open(SLOG, errors="replace").read()
     check("and the page beacons it with the measured wait", "dict_native_done" in sl and "stop_to_text_ms" in sl, sl[-300:])

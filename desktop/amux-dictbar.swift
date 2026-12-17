@@ -2,13 +2,16 @@ import Cocoa
 import AVFoundation
 import AudioToolbox
 import ApplicationServices
+import Carbon.HIToolbox
 
 // Dictation into any app (owner, 2026-12-12: "make it as smooth as" Athena's,
 // "across the entire Mac experience. And it's global."). Athena, studied from
 // its bundle: a small pill floats on every Space without ever taking focus,
 // docked at the bottom, left or right edge of the screen; dragging it shows
 // the three drop zones and it snaps to the nearest; holding fn dictates into
-// the app in front and the text is pasted at the caret.
+// the app in front and the text is pasted at the caret. Esc cancels a take and
+// Undo brings it back, ⌘⌃V pastes the last one again, and a take ends after 15
+// minutes. Ours does those too, and can also be left anywhere (amux-dictbar-core.swift).
 //
 // Here: GlobalDictation listens for 🌐 held while ANOTHER app is in front (the
 // page keeps 🌐 while amux is in front, amux-workspace.swift), records with the
@@ -20,8 +23,6 @@ import ApplicationServices
 //   - one recognizer is kept ready between takes.
 // The take is saved on the server like any other (POST /api/dictate), so it
 // shows in Dictation history. Logs: verdict=global_dictation_*.
-
-enum DictBarPlace: String { case bottom, left, right }
 
 final class GlobalDictation {
     static let shared = GlobalDictation()
@@ -44,12 +45,43 @@ final class GlobalDictation {
     private var pressedAt = Date()
     private var micAt: Date?
     private var target: NSRunningApplication?
+    private var cancelAsked = false
+    private var limitWork: DispatchWorkItem?
+    private var escKey: EventHotKeyRef?
+
+    /// The dictionary, as the server has it: applied to the words before they
+    /// are pasted (dictApply). Kept here, so a take with no connection has it.
+    private(set) var dictionary: [DictRow] {
+        get { (UserDefaults.standard.array(forKey: "globalDictationDict") as? [[String]] ?? []).compactMap { $0.count == 2 ? DictRow(heard: $0[0], written: $0[1]) : nil } }
+        set { UserDefaults.standard.set(newValue.map { [$0.heard, $0.written] }, forKey: "globalDictationDict") }
+    }
+
+    /// Reads the dictionary again: at start, after each take and after a word
+    /// is learned, so one added on the phone reaches the next take here.
+    func refreshDictionary() {
+        (NSApp.delegate as? AppDelegate)?.api("/api/dictation/dict") { [weak self] obj in
+            guard let self = self, let rows = obj as? [[String: Any]] else { dlog("verdict=global_dictation_dict_unread kept=\(self?.dictionary.count ?? 0)"); return }
+            let now = rows.prefix(500).compactMap { d -> DictRow? in
+                guard let w = d["word"] as? String, !w.isEmpty else { return nil }
+                return DictRow(heard: w, written: d["correct"] as? String ?? "")
+            }
+            guard now != self.dictionary else { return }
+            self.dictionary = now
+            dlog("verdict=global_dictation_dict_read words=\(now.count)")
+        }
+    }
 
     /// Words and microphone the pages' dictation uses (Dictation settings), as
     /// the last page take sent them (amux-dictation.swift).
     var hints: [String] {
         get { UserDefaults.standard.stringArray(forKey: "globalDictationHints") ?? [] }
         set { UserDefaults.standard.set(Array(newValue.prefix(200)), forKey: "globalDictationHints") }
+    }
+    /// What the recognizer is told to expect: the dictionary first, then the
+    /// pages' words. A Mac where no page had dictated yet had none.
+    private var expected: [String] {
+        var seen = Set<String>()
+        return Array((dictionary.map { $0.written.isEmpty ? $0.heard : $0.written } + hints).filter { seen.insert($0).inserted }.prefix(200))
     }
     var input: String {
         get { UserDefaults.standard.string(forKey: "globalDictationInput") ?? "" }
@@ -66,7 +98,9 @@ final class GlobalDictation {
         if !UserDefaults.standard.bool(forKey: "dictationBarHidden") { b.show() }
         // Takes saved while the server could not be reached go now, then every 30 s.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.flushOutbox() }
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { [weak self] e in self?.globalEvent(e) }) {
+        // A test presses its own keys (amux://test/dictbar). One that heard the
+        // owner's lost a take whenever he typed as it began (2026-12-17).
+        if !desktopTestMode, let m = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { [weak self] e in self?.globalEvent(e) }) {
             monitors.append(m)
         }
         // 🌐 let go after amux came to the front mid-take.
@@ -75,7 +109,42 @@ final class GlobalDictation {
             return e
         }) { monitors.append(m) }
         dlog("verdict=global_dictation_ready accessibility=\(AXIsProcessTrusted() ? 1 : 0) place=\(b.place.rawValue)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.prepare() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.prepare(); self?.refreshDictionary() }
+        // ⌘⌃V pastes the last dictation again (Athena's shortcut). A quiet test
+        // copy takes none of the owner's keys.
+        if !desktopTestMode { registerKey(kVK_ANSI_V, cmdKey | controlKey, id: 6, name: "paste_last") }
+    }
+
+    // ── Keys from any app (Carbon: the press goes to us, not the app in front) ──
+
+    @discardableResult
+    private func registerKey(_ code: Int, _ mods: Int, id: UInt32, name: String) -> EventHotKeyRef? {
+        var ref: EventHotKeyRef?
+        let st = RegisterEventHotKey(UInt32(code), UInt32(mods), EventHotKeyID(signature: OSType(0x616D7578), id: id), GetApplicationEventTarget(), 0, &ref)
+        if st != noErr { dlog("verdict=global_dictation_key_refused key=\(name) status=\(st)") }
+        return ref
+    }
+
+    /// Esc is ours only while a take runs.
+    private func holdEscape(_ on: Bool) {
+        if on, escKey == nil, !desktopTestMode { escKey = registerKey(kVK_Escape, 0, id: 5, name: "escape") }
+        if !on, let k = escKey { UnregisterEventHotKey(k); escKey = nil }
+    }
+
+    /// Pastes the last dictation again, into whatever is in front now.
+    func pasteLast() {
+        if let who = fnOwner() { dlog("verdict=global_dictation_paste_last_left_to app=\(who.replacingOccurrences(of: " ", with: "_"))"); return }
+        guard !running, !lastText.isEmpty else { bar?.say("No dictation to paste yet"); return }
+        let pasted = paste(lastText)
+        dlog("verdict=global_dictation_paste_last pasted=\(pasted ? 1 : 0)")
+    }
+
+    /// Esc during a take: nothing is typed. The words are kept for a few
+    /// seconds behind Undo, as Athena's are.
+    func cancel() {
+        guard running, !cancelAsked else { return }
+        cancelAsked = true
+        finish()
     }
 
     // ── 🌐 ──
@@ -140,7 +209,7 @@ final class GlobalDictation {
     private func prepare() {
         guard #available(macOS 26.0, *), warm == nil, !warming else { return }
         warming = true
-        let h = hints
+        let h = expected
         Task { @MainActor in
             defer { self.warming = false }
             do { self.warm = try await DictationTake(hints: h) }
@@ -227,13 +296,28 @@ final class GlobalDictation {
             bar?.say("Microphone is off for amux in System Settings")
             return
         }
-        guard listening else { bar?.say("No microphone"); return }
+        guard listening else {
+            dlog("verdict=global_dictation_not_listening how=\(how)")
+            bar?.say("No microphone")
+            return
+        }
         running = true
         stopAsked = false
+        cancelAsked = false
+        holdEscape(true)
+        // A take nobody ended would hold the microphone for good.
+        let limit = desktopTestMode ? Double(ProcessInfo.processInfo.environment["AMUX_DICTATION_MAX_S"] ?? "") ?? 900 : 900
+        let lw = DispatchWorkItem { [weak self] in
+            guard let self = self, self.running else { return }
+            dlog("verdict=global_dictation_time_limit s=\(Int(limit))")
+            self.finish(tooLong: true)
+        }
+        limitWork?.cancel(); limitWork = lw
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: lw)
         bar?.recording(true)
         chime("Tink")
         let t0 = Date()
-        let h = hints
+        let h = expected
         Task { @MainActor in
             do {
                 let t: DictationTake
@@ -251,6 +335,8 @@ final class GlobalDictation {
                 if self.stopAsked { self.finish() }
             } catch {
                 self.running = false
+                self.holdEscape(false)
+                self.limitWork?.cancel()
                 self.stopMic()
                 self.bar?.recording(false)
                 let why = (error as? DictationError)?.errorDescription ?? error.localizedDescription
@@ -260,10 +346,12 @@ final class GlobalDictation {
         }
     }
 
-    private func finish() {
+    private func finish(tooLong: Bool = false) {
         guard #available(macOS 26.0, *), running else { return }
         guard let t = take as? DictationTake else { stopAsked = true; return }
-        let stopAt = Date()
+        let stopAt = Date(), cancelled = cancelAsked
+        limitWork?.cancel()
+        holdEscape(false)
         stopMic()
         lock.lock(); take = nil; lock.unlock()
         bar?.recording(false)
@@ -273,18 +361,39 @@ final class GlobalDictation {
                 let r = try await t.finish()
                 self.running = false
                 self.prepare()
+                let ms = Int(stopAt.timeIntervalSince(self.pressedAt) * 1000)
                 guard !r.text.isEmpty else {
-                    dlog("verdict=global_dictation_empty ms=\(r.ms)")
-                    self.bar?.say("Heard nothing")
+                    dlog("verdict=global_dictation_\(cancelled ? "cancelled" : "empty") ms=\(r.ms)")
+                    self.bar?.say(cancelled ? "Cancelled" : "Heard nothing")
                     return
                 }
-                let pasted = self.paste(r.text)
-                if pasted { self.watchEdits(of: r.text) }
+                let text = dictApply(r.text, self.dictionary)
+                let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
+                if cancelled {
+                    // Not typed and not stored: you threw it away. Undo does both.
+                    dlog("verdict=global_dictation_cancelled words=\(words) ms=\(ms)")
+                    self.bar?.say("Cancelled \u{00B7} click to undo", seconds: 5) { [weak self] in
+                        guard let self = self, !self.running else { return }
+                        self.target = NSWorkspace.shared.frontmostApplication
+                        let pasted = self.paste(text)
+                        dlog("verdict=global_dictation_cancel_undone words=\(words) pasted=\(pasted ? 1 : 0)")
+                        self.save(r, ms: ms)
+                    }
+                    return
+                }
+                // Past the limit you may be anywhere by now: it is kept, not typed.
+                if tooLong {
+                    self.lastText = text
+                    self.bar?.say("Stopped after 15 minutes. It is in Dictation history", seconds: 8)
+                    self.save(r, ms: ms)
+                    return
+                }
+                let pasted = self.paste(text)
+                if pasted { self.watchEdits(of: text) }
                 self.lastStopToTextMs = Int(Date().timeIntervalSince(stopAt) * 1000)
-                let words = r.text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
-                let ms = Int(stopAt.timeIntervalSince(self.pressedAt) * 1000)
-                dlog("verdict=global_dictation_done words=\(words) ms=\(ms) finish_ms=\(r.finishMs) stop_to_text_ms=\(Int(Date().timeIntervalSince(stopAt) * 1000)) pasted=\(pasted ? 1 : 0) app=\(self.target?.bundleIdentifier ?? "-")")
+                dlog("verdict=global_dictation_done words=\(words) ms=\(ms) finish_ms=\(r.finishMs) stop_to_text_ms=\(self.lastStopToTextMs) pasted=\(pasted ? 1 : 0) dict_words=\(self.dictionary.count) dict_changed=\(text == r.text ? 0 : 1) app=\(self.target?.bundleIdentifier ?? "-")")
                 self.save(r, ms: ms)
+                self.refreshDictionary()
             } catch {
                 self.running = false
                 self.prepare()
@@ -360,6 +469,9 @@ final class GlobalDictation {
             ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
         return base.appendingPathComponent("Amux/DictationOutbox")
     }
+    /// The server may take 8 s to lay a take out before it stores it, and the
+    /// app's calls give up after 8: those takes were sent again every 30 s.
+    private static let saveTimeout: TimeInterval = 60
     private var sending = Set<String>()
     private var flushTimer: Timer?
 
@@ -375,7 +487,7 @@ final class GlobalDictation {
         } catch {
             // No disk: send it once from memory, as before.
             dlog("verdict=global_dictation_outbox_write_failed error=\(error.localizedDescription)")
-            (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body) { obj in
+            (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body, timeout: Self.saveTimeout) { obj in
                 if obj == nil { dlog("verdict=global_dictation_save_failed queued=0") }
             }
             return
@@ -391,7 +503,7 @@ final class GlobalDictation {
         let file = Self.outboxDir.appendingPathComponent(clip + ".json")
         guard let data = try? Data(contentsOf: file), let body = try? JSONSerialization.jsonObject(with: data) else { return }
         sending.insert(clip)
-        (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body) { [weak self] obj in
+        (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body, timeout: Self.saveTimeout) { [weak self] obj in
             guard let self else { return }
             self.sending.remove(clip)
             let o = obj as? [String: Any]
@@ -457,18 +569,34 @@ final class DictationBar {
     private let panel: NSPanel
     private let view: BarView
     private var zones: NSPanel?
-    private(set) var place: DictBarPlace
+    private(set) var place = DictBarPlace.bottom
+    private var spots: DictBarSpots
+    private var onID = ""          // the display it is on now
     private(set) var shows = Shows.idle
     private var messageWork: DispatchWorkItem?
     private var startedAt = Date()
     private var ticker: Timer?
     var onClick: (() -> Void)?
 
+    /// The bar as drawn, for a test's screenshot: taken from the view, so a test
+    /// copy's bar never has to appear on the owner's screen.
+    func picture(to path: String) {
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        if let d = rep.representation(using: .png, properties: [:]) { try? d.write(to: URL(fileURLWithPath: path)) }
+    }
+
     static let gap: CGFloat = 6
     static let zoneLength: CGFloat = 240, zoneThickness: CGFloat = 44, zoneGap: CGFloat = 8
 
     init() {
-        place = DictBarPlace(rawValue: UserDefaults.standard.string(forKey: "dictationBarPlace") ?? "") ?? .bottom
+        if let d = UserDefaults.standard.data(forKey: "dictationBarSpots"), let s = try? JSONDecoder().decode(DictBarSpots.self, from: d) {
+            spots = s
+        } else {
+            // Before 2026-12-17 one of three docks, the same on every display.
+            spots = DictBarSpots()
+            spots.last.place = UserDefaults.standard.string(forKey: "dictationBarPlace") ?? DictBarPlace.bottom.rawValue
+        }
         panel = floatingPanel(NSRect(x: 0, y: 0, width: 60, height: 20))
         view = BarView(frame: panel.contentView!.bounds)
         view.autoresizingMask = [.width, .height]
@@ -477,11 +605,19 @@ final class DictationBar {
         panel.title = "amux dictation"
         panel.setAccessibilityLabel("amux dictation")
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.layout(animated: false)
+            guard let self = self else { return }
+            // Its display may have gone, or come back.
+            self.layout(animated: false, in: self.homeScreen())
         }
+        if desktopTestMode && ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_VISIBLE"] != "1" {
+            // A test copy's bar is laid out and drawn, never seen or clicked.
+            panel.alphaValue = 0
+            panel.ignoresMouseEvents = true
+        }
+        place = spots.spot(on: Self.id(homeScreen())).dock
     }
 
-    func show() { layout(animated: false); panel.orderFrontRegardless() }
+    func show() { layout(animated: false, in: homeScreen()); panel.orderFrontRegardless() }
     var frame: NSRect { panel.frame }
     var visible: Bool { panel.isVisible }
     var label: String { view.labelText }
@@ -501,12 +637,33 @@ final class DictationBar {
     }
     func hide() { panel.orderOut(nil) }
 
-    var vertical: Bool { place != .bottom }
+    var vertical: Bool { place == .left || place == .right }
 
-    /// The screen under the pointer: the bar follows you between displays.
+    /// The screen under the pointer: a take shows where you are working.
     private func screen() -> NSScreen {
         let m = pointer
         return NSScreen.screens.first(where: { NSMouseInRect(m, $0.frame, false) }) ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+    /// A display's name that outlives a replug and a restart.
+    private static func id(_ s: NSScreen) -> String {
+        guard let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let u = CGDisplayCreateUUIDFromDisplayID(CGDirectDisplayID(n.uint32Value))?.takeRetainedValue() else { return s.localizedName }
+        return CFUUIDCreateString(nil, u) as String
+    }
+    /// The display you put the bar on; until you have, the one under the pointer.
+    private func homeScreen() -> NSScreen {
+        let all = NSScreen.screens
+        let want = spots.display(of: all.map(Self.id), fallback: Self.id(screen()))
+        return all.first { Self.id($0) == want } ?? screen()
+    }
+    /// The display the bar is on now.
+    private func current() -> NSScreen { NSScreen.screens.first { Self.id($0) == onID } ?? homeScreen() }
+
+    private func put(_ pl: DictBarPlace, centre: NSPoint, in scr: NSScreen) {
+        spots.put(pl, centre: centre, in: scr.visibleFrame, display: Self.id(scr))
+        if let d = try? JSONEncoder().encode(spots) { UserDefaults.standard.set(d, forKey: "dictationBarSpots") }
+        UserDefaults.standard.set(pl.rawValue, forKey: "dictationBarPlace")
+        dlog("verdict=dictation_bar_moved place=\(pl.rawValue) displays=\(spots.displays.count)")
     }
 
     /// The pill's size for what it shows, before turning it upright at a side.
@@ -522,7 +679,11 @@ final class DictationBar {
     /// Where everything goes: the panel's frame on screen and, inside it, the
     /// pill and the label beside it (a hint, or a message).
     func layout(animated: Bool, in scr: NSScreen? = nil) {
-        let vf = (scr ?? screen()).visibleFrame
+        let at = scr ?? current()
+        onID = Self.id(at)
+        let spot = spots.spot(on: onID)
+        place = spot.dock
+        let vf = at.visibleFrame
         var p = pillSize()
         if vertical { p = NSSize(width: p.height, height: p.width) }
         let label = view.labelText
@@ -547,6 +708,9 @@ final class DictationBar {
             let px: CGFloat = place == .left ? 0 : w - p.width
             pill = NSRect(x: px, y: round((h - p.height) / 2), width: p.width, height: p.height)
             if l.width > 0 { lab = NSRect(x: place == .left ? p.width + 6 : 0, y: round((h - l.height) / 2), width: l.width, height: l.height) }
+        case .free:
+            let f = dictBarFreeLayout(spot: spot, pill: shows == .message ? .zero : p, label: l, in: vf)
+            frame = f.frame; pill = f.pill; lab = f.label
         }
         if shows == .message { pill = .zero }
         view.pillRect = pill
@@ -598,7 +762,10 @@ final class DictationBar {
             setShows(.recording)
         } else {
             ticker?.invalidate(); ticker = nil
-            setShows(view.mouseInside ? .hover : .idle)
+            // Back to where it lives, if the take showed on another display.
+            let away = !spots.home.isEmpty && onID != spots.home
+            if away { onID = "" }
+            setShows(view.mouseInside && !away ? .hover : .idle)
             if UserDefaults.standard.bool(forKey: "dictationBarHidden") { hide() }
         }
     }
@@ -629,12 +796,12 @@ final class DictationBar {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: w)
     }
 
-    // ── Dragging: the bar follows the pointer 1:1, the three drop zones show,
-    // and letting go snaps it to the nearest. ──
+    // ── Dragging: the bar follows the pointer 1:1 and stays where you let go.
+    // The three drop zones show, and letting go on one docks it there. ──
 
     private var dragFrom = NSPoint.zero, dragOrigin = NSPoint.zero
     private(set) var dragging = false
-    private var nearest = DictBarPlace.bottom
+    private var over = DictBarPlace.free
 
     func pressed() {
         dragFrom = pointer
@@ -646,9 +813,10 @@ final class DictationBar {
         let m = pointer
         let dx = m.x - dragFrom.x, dy = m.y - dragFrom.y
         if !dragging {
-            guard hypot(dx, dy) > 3, shows != .recording else { return }
+            guard hypot(dx, dy) > 3 else { return }
             dragging = true
-            if shows != .idle { shows = .idle; layout(animated: false) ; dragOrigin = NSPoint(x: m.x - panel.frame.width / 2, y: m.y - panel.frame.height / 2); dragFrom = m }
+            // Mid-take it moves as it is, still listening.
+            if shows != .idle && shows != .recording { shows = .idle; layout(animated: false) ; dragOrigin = NSPoint(x: m.x - panel.frame.width / 2, y: m.y - panel.frame.height / 2); dragFrom = m }
             showZones()
         }
         panel.setFrameOrigin(NSPoint(x: dragOrigin.x + dx, y: dragOrigin.y + dy))
@@ -671,13 +839,12 @@ final class DictationBar {
         if !dragging { onClick?(); return }
         dragging = false
         let scr = screen()
-        place = nearest
-        UserDefaults.standard.set(place.rawValue, forKey: "dictationBarPlace")
+        let pill = view.pillRect.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
+        put(over, centre: NSPoint(x: pill.midX, y: pill.midY), in: scr)
         zones?.orderOut(nil)
         zones = nil
-        shows = view.mouseInside ? .hover : .idle
+        if shows != .recording { shows = view.mouseInside ? .hover : .idle }
         layout(animated: true, in: scr)
-        dlog("verdict=dictation_bar_moved place=\(place.rawValue)")
     }
 
     private func zoneRects(_ area: NSRect) -> [(DictBarPlace, NSRect)] {
@@ -699,6 +866,7 @@ final class DictationBar {
         p.orderFrontRegardless()
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { c in c.duration = 0.12; p.animator().alphaValue = 1 }
+        if panel.alphaValue == 0 { p.contentView?.isHidden = true }   // a test copy's, unseen
         zones = p
     }
 
@@ -708,13 +876,9 @@ final class DictationBar {
         let vf = screen().visibleFrame
         if z.frame != vf { z.setFrame(vf, display: false); zv.zones = zoneRects(vf) }
         let local = NSPoint(x: m.x - vf.minX, y: m.y - vf.minY)
-        var best = DictBarPlace.bottom, bestD = CGFloat.greatestFiniteMagnitude
-        for (pl, r) in zv.zones {
-            let d = hypot(local.x - r.midX, local.y - r.midY)
-            if d < bestD { bestD = d; best = pl }
-        }
-        nearest = best
-        if zv.hot != best { zv.hot = best; zv.needsDisplay = true }
+        // Docks only when you are on a zone (with a little slack around it).
+        over = zv.zones.first { $0.1.insetBy(dx: -10, dy: -10).contains(local) }?.0 ?? .free
+        if zv.hot != over { zv.hot = over; zv.needsDisplay = true }
     }
 
     func menu() -> NSMenu {
@@ -735,9 +899,9 @@ final class DictationBar {
     }
 
     func dock(_ pl: DictBarPlace) {
-        place = pl
-        UserDefaults.standard.set(pl.rawValue, forKey: "dictationBarPlace")
-        layout(animated: true)
+        let scr = current()
+        put(pl, centre: NSPoint(x: panel.frame.midX, y: panel.frame.midY), in: scr)
+        layout(animated: true, in: scr)
     }
 
     func setHidden(_ h: Bool) {
@@ -931,8 +1095,13 @@ extension GlobalDictation {
             // The correction rules on (dictated, before, after): what would be learned.
             let c = dictCorrections(dictated: v("d") ?? "", before: v("b") ?? "", after: v("a") ?? "")
             if let n = v("now") { lastText = dictRewritten(before: v("b") ?? "", now: n) ? "rewrite" : "edit"; break }
-            lastText = c.first.map { dictTaught(from: $0.0, to: $0.1) ? "\($0.0)->\($0.1)" : "untaught:\($0.0)->\($0.1)" } ?? "none"
+            lastText = c.isEmpty ? "none" : c.map { dictTaught(from: $0.0, to: $0.1) ? "\($0.0)->\($0.1)" : "untaught:\($0.0)->\($0.1)" }.joined(separator: "; ")
         case "click": bar?.onClick?()
+        case "press": bar?.pressed(); bar?.released()   // a real click on the bar: Undo, or start and stop
+        case "esc": cancel()
+        case "paste-last": pasteLast()
+        case "dict": refreshDictionary()
+        case "picture": if let p = v("path") { bar?.picture(to: p) }
         case "hover": bar?.hover(v("on") != "0")
         case "dock": if let p = DictBarPlace(rawValue: v("place") ?? "") { bar?.dock(p) }
         case "drag":
@@ -948,7 +1117,7 @@ extension GlobalDictation {
         guard let path = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_STATE"], let b = bar else { return }
         let st: [String: Any] = ["shows": "\(b.shows)", "place": b.place.rawValue, "frame": NSStringFromRect(b.frame),
                                  "visible": b.visible, "running": running, "text": lastText,
-                                 "stop_to_text_ms": lastStopToTextMs, "label": b.label]
+                                 "stop_to_text_ms": lastStopToTextMs, "label": b.label, "dictionary": dictionary.count]
         if let d = try? JSONSerialization.data(withJSONObject: st) { try? d.write(to: URL(fileURLWithPath: path + ".dictbar")) }
     }
 }
@@ -959,8 +1128,7 @@ extension GlobalDictation {
 // SETTLES: Return (a new line, or a chat field emptied by its send, read from
 // the last text seen), focus leaving the field (Tab or a click away), or the
 // next dictation. Never on a pause: a timer learned half-typed words in Wispr
-// Flow and TypeWhisper. Rewrites end the watch (Wispr Flow's guard), and the
-// word must pass dictTaught and the server's meta model. A password field is
+// Flow and TypeWhisper. Each word must pass dictTaught and the server's meta model. A password field is
 // never read. Logs: verdict=global_dictation_learned / _learn_undone /
 // _learn_asked / _edit_watch_{started,ended why=}.
 extension GlobalDictation {
@@ -1010,9 +1178,13 @@ extension GlobalDictation {
     private func settle(_ w: (el: AXUIElement, dictated: String, base: String, until: Date, last: String), why: String) {
         endWatch(why)
         let now = w.last
-        guard now != w.base, !dictRewritten(before: w.base, now: now),
-              let f = dictCorrections(dictated: w.dictated, before: w.base, after: now).first, dictTaught(from: f.0, to: f.1) else { return }
-        learn(from: f.0, to: f.1)
+        guard now != w.base else { return }
+        // A big edit used to end the watch. Its small swaps are still
+        // mishearings, and dictTaught keeps a rewritten sentence from teaching
+        // anything (as the page does since 2026-12-16).
+        let fixes = dictCorrections(dictated: w.dictated, before: w.base, after: now).filter { dictTaught(from: $0.0, to: $0.1) }
+        dlog("verdict=global_dictation_edit_settled rewrite=\(dictRewritten(before: w.base, now: now) ? 1 : 0) taught=\(fixes.count)")
+        for f in fixes.prefix(3) { learn(from: f.0, to: f.1) }
     }
 
     fileprivate func watchTick() {
@@ -1023,7 +1195,6 @@ extension GlobalDictation {
         guard let now = GlobalDictation.axValue(w.el) else { return settle(w, why: "field_gone") }
         // A chat field emptied by its send: Return, read from the last text seen.
         if now.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return settle(w, why: "sent") }
-        if dictRewritten(before: w.base, now: now) { return endWatch("rewrite") }
         let returned = now.count > w.last.count && now.hasSuffix("\n") && !w.last.hasSuffix("\n")
         if returned { w.last = String(now.dropLast()); return settle(w, why: "return") }
         if now != w.last { w.last = now; GlobalDictation.watch = w }
@@ -1050,6 +1221,7 @@ extension GlobalDictation {
             bar?.say("Add \u{201C}\(to)\u{201D} to the dictionary? Click to add", seconds: 8) { [weak self] in
                 app.api("/api/dictation/dict", method: "POST", body: ["word": from, "correct": to]) { r in
                     self?.learnLog.append(0)
+                    self?.refreshDictionary()
                     self?.bar?.say(r == nil ? "Could not add it" : "Added \u{201C}\(to)\u{201D}")
                 }
             }
@@ -1063,80 +1235,17 @@ extension GlobalDictation {
             let id = (d["id"] as? Int).map(String.init) ?? ""
             dlog("verdict=global_dictation_learned words=\(from.split(separator: " ").count)")
             self.learnLog.append(0)
+            self.refreshDictionary()
             self.bar?.say("Learned \u{201C}\(to)\u{201D} \u{00B7} click to undo", seconds: 6) { [weak self] in
                 self?.declined.append(key)
                 if var l = self?.learnLog, !l.isEmpty { l[l.count - 1] = 1; self?.learnLog = l }
                 guard !id.isEmpty else { return }
                 app.api("/api/dictation/dict/" + id, method: "DELETE") { r in
                     dlog("verdict=global_dictation_learn_\(r == nil ? "undo_failed" : "undone")")
+                    self?.refreshDictionary()
                     self?.bar?.say(r == nil ? "Could not undo" : "Removed \u{201C}\(to)\u{201D}")
                 }
             }
         }
     }
-}
-
-private func dictWordKey(_ w: Substring) -> String {
-    var s = String(w)
-    let lead = CharacterSet(charactersIn: " \"'([{"), trail = CharacterSet(charactersIn: " \"'.,;:!?)]}")
-    while let c = s.unicodeScalars.first, lead.contains(c) { s.removeFirst() }
-    while let c = s.unicodeScalars.last, trail.contains(c) { s.removeLast() }
-    return s
-}
-
-/// The words an edit replaced in dictated text, as app.js _dictCorrections.
-func dictCorrections(dictated: String, before: String, after: String) -> [(String, String)] {
-    let a = before.split(whereSeparator: { $0.isWhitespace }), b = after.split(whereSeparator: { $0.isWhitespace })
-    var i = 0
-    while i < a.count && i < b.count && a[i] == b[i] { i += 1 }
-    var ja = a.count, jb = b.count
-    while ja > i && jb > i && a[ja - 1] == b[jb - 1] { ja -= 1; jb -= 1 }
-    let from = a[i..<ja].map(dictWordKey).filter { !$0.isEmpty }, to = b[i..<jb].map(dictWordKey).filter { !$0.isEmpty }
-    if from.isEmpty || to.isEmpty || from.count > 3 || to.count > 3 { return [] }
-    if i == 0 && ja == a.count && a.count > 1 { return [] }
-    let heard = Set(dictated.split(whereSeparator: { $0.isWhitespace }).map { dictWordKey($0).lowercased() })
-    if !from.allSatisfy({ heard.contains($0.lowercased()) }) { return [] }
-    let f = from.joined(separator: " "), t = to.joined(separator: " ")
-    return f == t ? [] : [(f, t)]
-}
-
-/// 0 to 1: how alike two texts are (letters and digits, any case), as app.js _dictLikeness.
-func dictLikeness(_ a: String, _ b: String) -> Double {
-    func norm(_ s: String) -> [Character] { Array(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
-    let x = norm(a), y = norm(b)
-    guard !x.isEmpty, !y.isEmpty else { return 0 }
-    if x == y { return 1 }
-    var prev = Array(0...y.count)
-    for i in 1...x.count {
-        var cur = [i] + Array(repeating: 0, count: y.count)
-        for j in 1...y.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1)) }
-        prev = cur
-    }
-    return 1 - Double(prev[y.count]) / Double(max(x.count, y.count))
-}
-
-/// Wispr Flow's rewrite guard, as app.js _dictRewritten.
-func dictRewritten(before: String, now: String) -> Bool {
-    if before.count > 4000 || now.count > 4000 { return false }
-    return 1 - dictLikeness(before, now) > 0.2 + 0.4 / (1 + Double(before.count) / 30)
-}
-
-/// Whether heard -> typed teaches the dictionary, as app.js _dictTaught.
-func dictTaught(from: String, to: String) -> Bool {
-    let t = to.trimmingCharacters(in: .whitespaces)
-    if t.isEmpty || t == from.trimmingCharacters(in: .whitespaces) { return false }
-    // A possessive is never learned, added or taken off (as app.js _dictTaught).
-    func poss(_ x: String) -> String {
-        var y = x.trimmingCharacters(in: .whitespaces)
-        for suf in ["'s", "\u{2019}s", "'S", "\u{2019}S"] where y.hasSuffix(suf) { y.removeLast(2) }
-        return y
-    }
-    if t.hasSuffix("'s") || t.hasSuffix("\u{2019}s") || poss(t) == poss(from) { return false }
-    // A number edit ("90%" to "95%") is a change of mind, not a mishearing (TypeWhisper refuses them).
-    let digit = CharacterSet.decimalDigits
-    if t.rangeOfCharacter(from: digit) != nil,
-       from.rangeOfCharacter(from: digit) != nil || t.unicodeScalars.allSatisfy({ digit.contains($0) || " .,%$:+-".unicodeScalars.contains($0) }) { return false }
-    if dictLikeness(from, t) < 0.4 { return false }
-    return t.rangeOfCharacter(from: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&+#@._-")) != nil
-        || t.filter { !$0.isWhitespace }.count >= 6
 }

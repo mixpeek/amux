@@ -210,7 +210,9 @@ final class NativeDictation {
                 let words = r.text.split(whereSeparator: { $0.isWhitespace }).count
                 dlog("verdict=dictation_native_done words=\(words) ms=\(r.ms) finish_ms=\(r.finishMs) audio_bytes=\(r.audio?.count ?? 0) take=\(tag) running=\(self.sessions.count)")
                 self.send(["type": "done", "text": r.text, "audio": r.audio?.base64EncodedString() ?? "", "mime": "audio/mp4",
-                           "ms": r.ms, "finish_ms": r.finishMs], to: c, tag: tag)
+                           "ms": r.ms, "finish_ms": r.finishMs,
+                           // For a page whose save is slow: the words with your dictionary applied.
+                           "corrected": dictApply(r.text, GlobalDictation.shared.dictionary)], to: c, tag: tag)
             } catch {
                 dlog("verdict=dictation_native_failed stage=finish error=\(error.localizedDescription)")
                 self.send(["type": "error", "why": "Dictation failed: \(error.localizedDescription)"], to: c, tag: tag)

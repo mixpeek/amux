@@ -156,6 +156,25 @@ pub struct DictateQuery {
     /// already saved returns the saved row instead of a second one.
     #[serde(default)]
     clip: Option<String>,
+    /// Which caller this take came from, and the app its words went into
+    /// (migration 0203). The JSON shape may carry them in the body instead.
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    app: Option<String>,
+}
+
+/// A take's source as stored: a short lowercase name. A caller that names none
+/// is read from its user agent: the iPhone app's page, else a browser.
+fn source_name(raw: &str, user_agent: &str) -> String {
+    let s: String = raw.trim().to_lowercase().chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(24).collect();
+    if !s.is_empty() {
+        return s;
+    }
+    if user_agent.contains("AmuxApp") { "ios_app".into() }
+    else if user_agent.contains("Mozilla") { "web".into() }
+    else { String::new() }
 }
 
 /// A clip id as stored: letters, digits, `-` and `_`, at most 64. Anything
@@ -174,11 +193,27 @@ fn clip_id(raw: Option<&str>) -> String {
 /// makes whisper output usable; Gemini is the fallback. Same request
 /// shapes: raw binary body (preferred — base64 costs 33% more bytes on a
 /// phone) or JSON `{audio: base64}`.
+///
+/// The take runs on its own task. A handler is dropped when its caller hangs
+/// up, and the Mac bar's calls gave up after 8 s while the formatting model may
+/// take 8 s by itself: the take was transcribed, never stored, and sent again
+/// into the same wait. Once the take has arrived, it is stored.
 pub async fn dictate(
     State(state): State<AppState>,
     Query(q): Query<DictateQuery>,
     req: Request,
 ) -> Response {
+    match tokio::spawn(dictate_take(state, q, req)).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!(error = %e, measured = false, n_considered = 1, verdict = "dictation_take_crashed",
+                "[dictation] a take's task ended without an answer");
+            internal(e)
+        }
+    }
+}
+
+async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Response {
     let ctype = req
         .headers()
         .get(axum::http::header::CONTENT_TYPE)
@@ -190,6 +225,10 @@ pub async fn dictate(
         .trim()
         .to_lowercase();
     let q_session = truncate_chars(q.session.as_deref().unwrap_or("").trim(), 64);
+    let user_agent = req.headers().get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let mut source = q.source.clone().unwrap_or_default();
+    let mut into_app = q.app.clone().unwrap_or_default();
     let q_dur = q
         .dur_ms
         .as_deref()
@@ -249,6 +288,11 @@ pub async fn dictate(
         };
         // Python's `_read_body` tolerance: unparseable reads as `{}`.
         let body: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+        for (field, held) in [("source", &mut source), ("app", &mut into_app)] {
+            if let Some(v) = body.get(field).and_then(Value::as_str).filter(|v| !v.trim().is_empty()) {
+                *held = v.to_string();
+            }
+        }
         let audio = body
             .get("audio")
             .and_then(Value::as_str)
@@ -305,6 +349,9 @@ pub async fn dictate(
             .unwrap_or(0);
     }
 
+    let source = source_name(&source, &user_agent);
+    let into_app = truncate_chars(into_app.trim(), 80);
+
     // THE AUDIO IS KEPT (owner, 2026-10-29: a worker made from dictation
     // could not be retested against what was said, because the clip was gone
     // once transcribed). Saved under dictation-audio/<history id>.<ext> below.
@@ -351,7 +398,7 @@ pub async fn dictate(
         let raw = t.clone();
         let fixed = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
             let conn = store.read()?;
-            Ok(fix_names_with_targets(&raw, &dn_targets(&conn), 0.86))
+            Ok(correct_words(&raw, &dict_rows(&conn), &dn_targets(&conn)))
         })
         .await;
         text = match fixed {
@@ -403,10 +450,11 @@ pub async fn dictate(
             let outcome = read_local_result(&t, &werr);
             let outcome_was_no_speech = outcome == LocalResult::NoSpeech;
             if let LocalResult::Text(t) = outcome {
+                raw_text = Some(t.clone());   // history shows what was heard beside what was written
                 let store = state.store.clone();
                 let fixed = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
                     let conn = store.read()?;
-                    Ok(fix_names_with_targets(&t, &dn_targets(&conn), 0.86))
+                    Ok(correct_words(&t, &dict_rows(&conn), &dn_targets(&conn)))
                 })
                 .await;
                 match fixed {
@@ -526,7 +574,15 @@ pub async fn dictate(
             }
             return err(StatusCode::BAD_GATEWAY, json!({ "error": e }));
         }
-        text = t;
+        // The prompt asks Gemini to use the dictionary; this makes it so.
+        let store = state.store.clone();
+        let heard = t.clone();
+        raw_text = Some(t.clone());
+        text = tokio::task::spawn_blocking(move || store.read().map(|c| correct_words(&heard, &dict_rows(&c), &[])))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(t);
         engine = "gemini";
     }
 
@@ -550,14 +606,15 @@ pub async fn dictate(
     let ts = chrono::Utc::now().timestamp_millis();
     let slot: Arc<Mutex<Option<i64>>> = Arc::new(Mutex::new(None));
     let (slot_w, text_w, session_w, clip_w) = (slot.clone(), text.clone(), session.clone(), clip.clone());
+    let (source_w, app_w) = (source.clone(), into_app.clone());
     let raw_w = raw_text.unwrap_or_else(|| text.clone());
     let write = state
         .store
         .write_async(move |conn| {
             conn.execute(
-                "INSERT INTO dictation_history (session, ts, text, raw_text, words, dur_ms, clip) \
-                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                rusqlite::params![session_w, ts, text_w, raw_w, words, dur_ms, clip_w],
+                "INSERT INTO dictation_history (session, ts, text, raw_text, words, dur_ms, clip, source, app) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                rusqlite::params![session_w, ts, text_w, raw_w, words, dur_ms, clip_w, source_w, app_w],
             )?;
             let id = conn.last_insert_rowid();
             *slot_w.lock().expect("slot") = Some(id);
@@ -586,7 +643,9 @@ pub async fn dictate(
     };
     let audio = keep_audio.and_then(|bytes| save_audio(id, &mime, &bytes));
     let secs = (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0;
-    tracing::info!("[dictation] {words}w in {secs:.1}s via {engine}");
+    tracing::info!(id, source = %source, engine = %engine, words, secs, audio_kept = audio.is_some(),
+        measured = true, n_considered = 1, verdict = "dictation_take_stored",
+        "[dictation] {words}w in {secs:.1}s via {engine}");
     Json(json!({ "id": id, "text": text, "words": words, "engine": engine, "secs": secs, "audio": audio }))
         .into_response()
 }
@@ -705,7 +764,7 @@ pub struct HistoryParams {
     count: Option<String>,
 }
 
-const HISTORY_COLS: &str = "id, session, ts, text, raw_text, prev_text, ai_edited, words, dur_ms";
+const HISTORY_COLS: &str = "id, session, ts, text, raw_text, prev_text, ai_edited, words, dur_ms, source, app";
 
 pub async fn history(State(state): State<AppState>, Query(p): Query<HistoryParams>) -> Response {
     let sess = p.session.unwrap_or_default();
@@ -2751,6 +2810,140 @@ fn split_closing(item: &str) -> (&str, &str) {
     (item, "")
 }
 
+/// The dictionary as (heard, written) pairs, longest phrase first. A row with
+/// no correction is a term to spell exactly as entered.
+pub(crate) fn dict_rows(conn: &rusqlite::Connection) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT word, correct FROM dictation_dict ORDER BY created DESC, id DESC LIMIT 500") {
+        if let Ok(found) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            for (word, correct) in found.flatten() {
+                let word = word.split_whitespace().collect::<Vec<_>>().join(" ");
+                let correct = if correct.trim().is_empty() { word.clone() } else { correct.trim().to_string() };
+                if !word.is_empty() {
+                    rows.push((word, correct));
+                }
+            }
+        }
+    }
+    // Stable, so of two rows for one phrase the newest is tried first.
+    rows.sort_by_key(|(w, _)| std::cmp::Reverse(w.chars().count()));
+    rows
+}
+
+/// Where `phrase` (its words joined by single spaces) matches `text` from
+/// `at`, in any case and over any run of spaces: the index just past it.
+fn phrase_at(text: &[char], at: usize, phrase: &[char]) -> Option<usize> {
+    let mut i = at;
+    for &p in phrase {
+        if p == ' ' {
+            let from = i;
+            while i < text.len() && text[i].is_whitespace() {
+                i += 1;
+            }
+            if i == from {
+                return None;
+            }
+        } else {
+            if i >= text.len() || !text[i].to_lowercase().eq(p.to_lowercase()) {
+                return None;
+            }
+            i += 1;
+        }
+    }
+    Some(i)
+}
+
+/// What was heard, corrected. THE DICTIONARY OVERRIDES: a phrase it lists is
+/// written the way it says, whatever the engine heard, and nothing after may
+/// change it. Until 2026-12-17 a row only offered its spelling to the
+/// sound-alike pass below, so "a b testing" -> "A/B testing" or "pie torch" ->
+/// "PyTorch" in the dictionary changed nothing unless the two happened to score
+/// alike. The rest of the text gets that pass (worker names, near misses).
+/// The Mac app applies the same override before it pastes
+/// (desktop/amux-dictbar-core.swift dictApply); the two share their cases.
+pub(crate) fn correct_words(text: &str, dict: &[(String, String)], targets: &[(String, String, String)]) -> String {
+    let near = |part: &str| -> String {
+        // The sound-alike pass joins words by one space; keep the edges.
+        let inner = part.trim();
+        if inner.is_empty() {
+            return part.to_string();
+        }
+        let lead = &part[..part.len() - part.trim_start().len()];
+        let tail = &part[part.trim_end().len()..];
+        format!("{lead}{}{tail}", fix_names_with_targets(inner, targets, 0.86))
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let rows: Vec<(Vec<char>, &str)> = dict.iter().map(|(w, c)| (w.chars().collect(), c.as_str())).collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let (mut out, mut rest, mut i) = (String::new(), String::new(), 0usize);
+    while i < chars.len() {
+        let starts = i == 0 || !word(chars[i - 1]) || !word(chars[i]);
+        let hit = if starts {
+            rows.iter().find_map(|(w, c)| {
+                let end = phrase_at(&chars, i, w)?;
+                let whole = end >= chars.len() || !word(chars[end]) || !word(chars[end - 1]);
+                whole.then_some((end, *c))
+            })
+        } else {
+            None
+        };
+        match hit {
+            Some((end, written)) => {
+                out.push_str(&near(&std::mem::take(&mut rest)));
+                out.push_str(written);
+                i = end;
+            }
+            None => {
+                rest.push(chars[i]);
+                i += 1;
+            }
+        }
+    }
+    out.push_str(&near(&rest));
+    out
+}
+
+/// What the person said in a Converse call, kept in Dictation history like any
+/// other take (MSG-155286). Converse hears through its own realtime session, so
+/// its words never reached this table. One row per utterance, keyed by the
+/// conversation and the moment it was said, so each save of a growing
+/// conversation updates its rows and adds only the new ones. Returns
+/// (added, rewritten).
+pub(crate) fn store_converse_turns(conn: &rusqlite::Connection, worker: &str, id: &str, started_at: i64, turns: &[Value]) -> rusqlite::Result<(usize, usize)> {
+    let mut seen: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+    let (mut added, mut rewritten) = (0, 0);
+    for t in turns.iter().filter(|t| t["role"] == "user") {
+        let Some(text) = t["text"].as_str().map(str::trim).filter(|s| !s.is_empty()) else { continue };
+        let at = t["t_ms"].as_i64().unwrap_or(0);
+        let nth = seen.entry(at).and_modify(|n| *n += 1).or_insert(0);
+        let clip = converse_clip(id, &format!("{at}-{nth}"));
+        let words = text.split_whitespace().count() as i64;
+        let n = conn.execute(
+            "INSERT OR IGNORE INTO dictation_history (session, ts, text, raw_text, words, dur_ms, clip, source, app) \
+             VALUES (?1,?2,?3,?3,?4,0,?5,'converse','')",
+            rusqlite::params![worker, started_at + at, text, words, clip],
+        )?;
+        added += n;
+        if n == 0 {
+            rewritten += conn.execute(
+                "UPDATE dictation_history SET text=?1, raw_text=?1, words=?2 WHERE clip=?3 AND raw_text<>?1 AND ai_edited=0",
+                rusqlite::params![text, words, clip],
+            )?;
+        }
+    }
+    Ok((added, rewritten))
+}
+
+fn converse_clip(id: &str, rest: &str) -> String {
+    format!("cv:{id}:{rest}")
+}
+
+/// The utterances of a conversation its owner deleted go with it.
+pub(crate) fn delete_converse_turns(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<usize> {
+    let prefix = converse_clip(id, "");
+    conn.execute("DELETE FROM dictation_history WHERE substr(clip, 1, length(?1)) = ?1", [prefix])
+}
+
 pub(crate) fn fix_names_with_targets(
     text: &str,
     targets: &[(String, String, String)],
@@ -3050,6 +3243,89 @@ pub(crate) mod tests {
 
     /// AMUX-4627: the lookup prefers ~/.amux/models/whisper, still finds the
     /// old cache copy, and never counts another model's file.
+    fn dict_of(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE dictation_dict (id INTEGER PRIMARY KEY, word TEXT, correct TEXT, created INTEGER)").unwrap();
+        for (w, c) in rows {
+            conn.execute("INSERT INTO dictation_dict (word, correct, created) VALUES (?1, ?2, 1)", [w, c]).unwrap();
+        }
+        super::dict_rows(&conn)
+    }
+
+    /// The dictionary overrides the transcript, in the cases the Mac app's own
+    /// copy of the rule runs too (desktop/test/dictbar-core-test.swift).
+    #[test]
+    fn the_dictionary_overrides_what_was_heard() {
+        let f: Value = serde_json::from_str(include_str!("../../../../desktop/test/fixtures/dictionary-override.json")).unwrap();
+        let text = |v: &Value, i: usize| v[i].as_str().unwrap().to_string();
+        let rows: Vec<(String, String)> = f["dictionary"].as_array().unwrap().iter().map(|r| (text(r, 0), text(r, 1))).collect();
+        let dict = dict_of(&rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
+        let cases = f["cases"].as_array().unwrap();
+        assert!(cases.len() >= 10);
+        for c in cases {
+            assert_eq!(super::correct_words(&text(c, 0), &dict, &[]), text(c, 1), "heard {:?}", text(c, 0));
+        }
+        // The sound-alike pass keeps working around it, and cannot undo it.
+        let targets = super::targets_from_names(["mixpeek-research".to_string(), "claude-codex".to_string()]);
+        assert_eq!(super::correct_words("tell mix peak research that clod code is up", &dict, &targets),
+            "tell mixpeek-research that Claude Code is up");
+    }
+
+    #[test]
+    fn a_take_says_where_it_came_from() {
+        assert_eq!(super::source_name("mac_global", "x"), "mac_global");
+        assert_eq!(super::source_name(" Voice_Note'; --", ""), "voice_note");
+        assert_eq!(super::source_name("", "Mozilla/5.0 (iPhone) AmuxApp/1.1"), "ios_app");
+        assert_eq!(super::source_name("", "Mozilla/5.0 (Macintosh)"), "web");
+        assert_eq!(super::source_name("", "curl/8"), "");
+    }
+
+    /// Every utterance of a Converse call is one history row, however often the
+    /// growing conversation is saved; what the worker said is not.
+    #[test]
+    fn converse_speech_is_kept_once_in_dictation_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cv.db")).unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("cv.db")).unwrap();
+        let mut turns = vec![json!({"role": "user", "text": "ship the", "t_ms": 1000}), json!({"role": "worker", "text": "Done.", "t_ms": 2000})];
+        assert_eq!(super::store_converse_turns(&conn, "ops", "cv-1", 5_000_000, &turns).unwrap(), (1, 0));
+        assert_eq!(super::store_converse_turns(&conn, "ops", "cv-1", 5_000_000, &turns).unwrap(), (0, 0));
+        turns[0]["text"] = json!("ship the pricing page");
+        turns.push(json!({"role": "user", "text": "and tell me", "t_ms": 3000}));
+        assert_eq!(super::store_converse_turns(&conn, "ops", "cv-1", 5_000_000, &turns).unwrap(), (1, 1));
+        super::store_converse_turns(&conn, "ops", "cv-10", 5_000_000, &turns).unwrap();
+        let rows: Vec<(String, String, i64, i64)> = conn
+            .prepare("SELECT text, source, ts, words FROM dictation_history WHERE clip LIKE 'cv:cv-1:%' ORDER BY ts").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(rows, vec![("ship the pricing page".into(), "converse".into(), 5_001_000, 4), ("and tell me".into(), "converse".into(), 5_003_000, 3)]);
+        assert_eq!(super::delete_converse_turns(&conn, "cv-1").unwrap(), 2, "and only that conversation's go with it");
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM dictation_history", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        drop(store);
+    }
+
+    /// A caller that hangs up mid-take (the Mac bar's 8 s limit, a phone going
+    /// out of range) still gets its take stored.
+    #[tokio::test]
+    async fn a_take_is_stored_when_its_caller_hangs_up() {
+        let (app, dir) = app();
+        let body = json!({"text": "keep this one", "engine": "apple", "source": "mac_global", "app": "Notes"});
+        let req = Request::builder().method("POST").uri("/api/dictate?clip=hangup1").header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap();
+        // Polled once, then dropped, as hyper drops a handler.
+        assert!(tokio::time::timeout(std::time::Duration::ZERO, app.clone().oneshot(req)).await.is_err(), "the caller left before the answer");
+        let conn = rusqlite::Connection::open(dir.path().join("dictation-api-test.db")).unwrap();
+        let mut row = None;
+        for _ in 0..200 {
+            row = conn.query_row("SELECT text, source, app FROM dictation_history WHERE clip='hangup1'", [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).ok();
+            if row.is_some() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert_eq!(row, Some(("keep this one".into(), "mac_global".into(), "Notes".into())));
+        let (_, v) = send(&app, "GET", "/api/dictation/history", None).await;
+        assert_eq!((v["items"][0]["source"].as_str(), v["items"][0]["app"].as_str()), (Some("mac_global"), Some("Notes")), "{v}");
+    }
+
     #[test]
     fn a_dictated_clip_is_kept_by_history_id_and_goes_with_its_row() {
         let path = save_audio(990_001, "audio/mp4", b"clip").expect("the clip is saved");

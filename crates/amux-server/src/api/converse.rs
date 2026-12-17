@@ -1104,6 +1104,10 @@ fn clean_turns(v: &Value) -> Vec<Value> {
                     if let Some(ms) = t["first_audio_ms"].as_i64().filter(|m| (0..600_000).contains(m)) {
                         turn["first_audio_ms"] = json!(ms);
                     }
+                    // Typed during the call rather than said: not dictation.
+                    if t["typed"].as_bool() == Some(true) {
+                        turn["typed"] = json!(true);
+                    }
                     Some(turn)
                 })
                 .collect()
@@ -1228,7 +1232,36 @@ fn build_record(worker: &str, id: &str, body: &Value, prev: Option<&Value>, now:
     })
 }
 
-async fn upsert(AxPath(worker): AxPath<String>, Json(body): Json<Value>) -> Response {
+/// What was said in this save goes to Dictation history too
+/// (dictation::store_converse_turns). The conversation is already on disk, so a
+/// failure here is logged and does not fail the save: the next one writes the
+/// same rows.
+async fn log_dictated(state: &AppState, worker: &str, rec: &Value) {
+    let id = rec["id"].as_str().unwrap_or("").to_string();
+    let turns: Vec<Value> = rec["turns"].as_array().cloned().unwrap_or_default().into_iter()
+        .filter(|t| t["role"] == "user" && t["typed"] != true).collect();
+    if turns.is_empty() {
+        return;
+    }
+    let (w, cid, started, n) = (worker.to_string(), id.clone(), rec["started_at"].as_i64().unwrap_or(0), turns.len());
+    let slot = std::sync::Arc::new(std::sync::Mutex::new((0usize, 0usize)));
+    let kept = slot.clone();
+    let res = state.store.write_async(move |c| {
+        let out = super::dictation::store_converse_turns(c, &w, &cid, started, &turns)?;
+        *kept.lock().unwrap_or_else(|e| e.into_inner()) = out;
+        Ok(crate::db::WriteOutcome { applied: out != (0, 0), events: vec![] })
+    }).await;
+    let (added, rewritten) = *slot.lock().unwrap_or_else(|e| e.into_inner());
+    match res {
+        Ok(_) if added + rewritten > 0 => tracing::info!(worker = %worker, id = %id, source = "converse", added, rewritten,
+            measured = true, n_considered = n, verdict = "dictation_take_stored", "[converse] what was said is in Dictation history"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(worker = %worker, id = %id, error = %e, measured = false, n_considered = n,
+            verdict = "converse_dictation_not_stored", "[converse] what was said could not be added to Dictation history; the next save tries again"),
+    }
+}
+
+async fn upsert(State(state): State<AppState>, AxPath(worker): AxPath<String>, Json(body): Json<Value>) -> Response {
     if !valid_worker(&worker) {
         return err(StatusCode::BAD_REQUEST, "invalid worker name");
     }
@@ -1280,6 +1313,7 @@ async fn upsert(AxPath(worker): AxPath<String>, Json(body): Json<Value>) -> Resp
                     verdict = "conversation_ended", measured = true, n_considered = 1,
                     "[converse] conversation ended: usage and first-audio latency recorded");
             }
+            log_dictated(&state, &worker, &rec).await;
             let mut out = decorate(rec, &worker, days, now);
             out["created"] = json!(created);
             Json(out).into_response()
@@ -1321,7 +1355,7 @@ pub(crate) fn audio_files_for_test(dir: &Path, id: &str) -> Vec<PathBuf> {
     audio_files(dir, id)
 }
 
-async fn delete_one(AxPath((worker, id)): AxPath<(String, String)>) -> Response {
+async fn delete_one(State(state): State<AppState>, AxPath((worker, id)): AxPath<(String, String)>) -> Response {
     if !valid_worker(&worker) || !valid_id(&id) {
         return err(StatusCode::NOT_FOUND, "no such conversation");
     }
@@ -1344,6 +1378,14 @@ async fn delete_one(AxPath((worker, id)): AxPath<(String, String)>) -> Response 
     .unwrap_or(0);
     if removed == 0 {
         return err(StatusCode::NOT_FOUND, "no such conversation");
+    }
+    let gone = id.clone();
+    if let Err(e) = state.store.write_async(move |c| {
+        let n = super::dictation::delete_converse_turns(c, &gone)?;
+        Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
+    }).await {
+        tracing::warn!(worker = %worker, id = %id, error = %e, verdict = "converse_dictation_not_deleted",
+            "[converse] the conversation is deleted but its words are still in Dictation history");
     }
     tracing::info!(worker = %worker, id = %id, files = removed, "[converse] conversation deleted");
     Json(json!({"ok": true, "id": id, "files_removed": removed})).into_response()

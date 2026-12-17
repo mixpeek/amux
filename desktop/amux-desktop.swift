@@ -1171,7 +1171,7 @@ func registerHotKey() {
         var hk = EventHotKeyID()
         GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
                           MemoryLayout<EventHotKeyID>.size, nil, &hk)
-        DispatchQueue.main.async { if hk.id == 2 { recordHotKeyHandler?() } else if hk.id == 3 { stopComputerUseHotKey() } else if hk.id == 4 { QuickAsk.shared.toggle() } else { hotKeyHandler?() } }
+        DispatchQueue.main.async { if hk.id == 2 { recordHotKeyHandler?() } else if hk.id == 3 { stopComputerUseHotKey() } else if hk.id == 4 { QuickAsk.shared.toggle() } else if hk.id == 5 { GlobalDictation.shared.cancel() } else if hk.id == 6 { GlobalDictation.shared.pasteLast() } else { hotKeyHandler?() } }
         return noErr
     }, 1, &spec, nil, nil)
 }
@@ -1841,7 +1841,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         }
     }
 
-    func api(_ path: String, method: String = "GET", body: Any? = nil, _ done: @escaping (Any?) -> Void) {
+    func api(_ path: String, method: String = "GET", body: Any? = nil, timeout: TimeInterval = 8, _ done: @escaping (Any?) -> Void) {
         guard let s = serverURL, let url = URL(string: normalized(s.absoluteString) + path) else { done(nil); return }
         withAPIToken { [weak self] token in
             // A poll that would repeat a refused call waits out the backoff;
@@ -1849,7 +1849,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             if method == "GET", self?.unauthorized.holds(token) ?? false { done(nil); return }
             var req = URLRequest(url: url)
             req.httpMethod = method
-            req.timeoutInterval = 8
+            req.timeoutInterval = timeout
             if let token = token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
             if let b = body, let data = try? JSONSerialization.data(withJSONObject: b) {
                 req.httpBody = data

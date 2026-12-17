@@ -58,6 +58,8 @@ jobs:
 
       - name: Pane grid
         run: xcrun swiftc -parse-as-library -o /tmp/panegrid desktop/amux-panegrid.swift desktop/test/panegrid-test.swift && /tmp/panegrid
+      - name: Dictation bar rules (where it sits, the dictionary, what an edit teaches)
+        run: xcrun swiftc -parse-as-library -o /tmp/dictbarcore desktop/amux-dictbar-core.swift desktop/test/dictbar-core-test.swift && /tmp/dictbarcore
       - name: Tab colors
         run: xcrun swiftc -parse-as-library -o /tmp/tabcolors desktop/amux-tabcolors.swift desktop/test/tabcolors-test.swift && /tmp/tabcolors
       - name: Workspace server addresses
