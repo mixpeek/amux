@@ -2865,6 +2865,17 @@ pub(crate) fn read_messages_conn(
     out
 }
 
+/// The lane's messages from `since` (epoch seconds), oldest first, at most `limit`.
+pub(crate) fn read_messages_since(conn: &rusqlite::Connection, name: &str, since: f64, limit: i64) -> Vec<Value> {
+    let Ok(mut st) = conn.prepare(
+        "SELECT data FROM session_events WHERE session=?1 AND type=?2 AND ts>=?3 ORDER BY id ASC LIMIT ?4",
+    ) else {
+        return vec![];
+    };
+    let rows = st.query_map(rusqlite::params![name, CHAT_EVENT, since, limit], |r| r.get::<_, Option<String>>(0));
+    rows.map(|it| it.flatten().flatten().filter_map(|d| serde_json::from_str(&d).ok()).collect()).unwrap_or_default()
+}
+
 /// Raw-text surrogate for the fleet-list card preview (ACW-9): a coding
 /// worker's preview is a tmux capture; a chat worker has no pane at all, so
 /// it gets the tail of its own transcript instead, rendered through

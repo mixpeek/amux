@@ -335,6 +335,120 @@ fn reply_in_transcript(
     out
 }
 
+/// The answer to a message sent beside the worker. A Chat tab or Converse
+/// exchange is in that lane's `chat.message` events, a spoken turn in its
+/// conversation's own log. A sidecar's answer is only on its screen, which is
+/// said rather than answered from the worker's transcript.
+fn reply_beside(conn: &rusqlite::Connection, worker: &str, mtype: &str, text: &str, ts: f64, meta: Option<&str>) -> Value {
+    let meta: Value = meta.and_then(|m| serde_json::from_str(m).ok()).unwrap_or(Value::Null);
+    let answer = |found: bool, said: &str, considered: usize| json!({
+        "measured": true, "n_considered": considered, "found": found, "text": said,
+        "ended": if said.is_empty() { "" } else { "end_turn" },
+    });
+    if mtype == "sidecar" {
+        let name = meta["sidecar"].as_str().unwrap_or("sidecar");
+        return json!({"measured": false, "n_considered": 0,
+            "why_unmeasured": format!("sidecar '{name}' answers on its own screen; open it in {worker}'s Sidecars tab")});
+    }
+    if let Some(id) = meta["converse"].as_str() {
+        let turns = super::converse::turns_of(worker, id);
+        let Some(at) = turns.iter().position(|t| t["role"] == "user" && super::session_verbs::redact_secrets(t["text"].as_str().unwrap_or("")) == text) else {
+            return answer(false, "", turns.len());
+        };
+        let said = turns[at + 1..].iter().take_while(|t| t["role"] != "user")
+            .filter_map(|t| t["text"].as_str()).collect::<Vec<_>>().join("\n\n");
+        return answer(true, &said, turns.len());
+    }
+    let lane = if mtype == "converse" { super::chat_worker::converse_key(worker) } else { super::chat_worker::companion_key(worker) };
+    let events = super::chat_worker::read_messages_since(conn, &lane, ts / 1000.0 - 120.0, 400);
+    let Some(turn) = events.iter().find(|m| m["role"] == "user" && super::session_verbs::redact_secrets(m["text"].as_str().unwrap_or("")) == text)
+        .and_then(|m| m["turn_id"].as_str()) else {
+        return answer(false, "", events.len());
+    };
+    let said = events.iter().find(|m| m["role"] == "assistant" && m["turn_id"] == json!(turn));
+    answer(true, said.and_then(|m| m["text"].as_str()).unwrap_or("").trim(), events.len())
+}
+
+/// A message the owner sent beside a worker, for its Messages history.
+pub(crate) struct Beside {
+    pub ts_ms: i64,
+    pub text: String,
+    /// "converse" or "sidecar" ([`CHAT_TYPES`]).
+    pub mtype: &'static str,
+    /// The sender's identity header; empty for the owner.
+    pub origin: String,
+    pub client_meta: Value,
+    /// Skip a message already in the history because the text was also sent to
+    /// a chat lane, which recorded it: any row of this type within this many
+    /// milliseconds that starts with it.
+    pub unless_sent_within_ms: Option<i64>,
+}
+
+/// Record messages sent beside `worker`. A row is identified by (worker, type,
+/// time, text), so saving the same conversation again, before or after a server
+/// restart, adds nothing. Unlike a delivery to the worker itself this mints no
+/// card and does not change whom the worker acts for: it never received them.
+/// Returns the row ids added.
+pub(crate) async fn record_beside(state: &AppState, worker: &str, rows: Vec<Beside>) -> Result<Vec<i64>, String> {
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    let considered = rows.len();
+    let src = super::instruction_provenance::current();
+    let added = Arc::new(Mutex::new(Vec::<i64>::new()));
+    let (added_w, session) = (added.clone(), worker.to_string());
+    let wrote = state.store.write_async(move |conn| {
+        let mut ids = Vec::new();
+        for r in &rows {
+            let text = super::session_verbs::redact_secrets(&r.text);
+            let seen: bool = match r.unless_sent_within_ms {
+                Some(w) => conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM cmd_history WHERE session=?1 AND ts BETWEEN ?2 AND ?3 AND type=?4 AND substr(text,1,length(?5))=?5)",
+                    rusqlite::params![session, r.ts_ms - w, r.ts_ms + w, r.mtype, text], |x| x.get(0))?,
+                None => conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM cmd_history WHERE session=?1 AND ts=?2 AND type=?3 AND text=?4)",
+                    rusqlite::params![session, r.ts_ms, r.mtype, text], |x| x.get(0))?,
+            };
+            if seen {
+                continue;
+            }
+            let pv = super::instruction_provenance::classify(if r.origin.is_empty() { r.mtype } else { "session" }, &r.origin, &src);
+            conn.execute(
+                "INSERT INTO cmd_history (text, type, session, ts, origin, delivery, delivered_at, capture_pending, client_meta, source_kind, source_ref, relayed_from) \
+                 VALUES (?1,?2,?3,?4,?5,'direct',?4,0,?6,?7,?8,?9)",
+                rusqlite::params![text, r.mtype, session, r.ts_ms, r.origin, r.client_meta.to_string(), pv.kind, pv.reference, pv.relayed_from],
+            )?;
+            ids.push(conn.last_insert_rowid());
+        }
+        let events = ids.iter().map(|id| crate::db::PendingEvent {
+            entity_type: amux_core::revision::EntityType::Message,
+            entity_id: format!("MSG-{id}"),
+            mutation: amux_core::revision::MutationKind::Created,
+            payload: None,
+        }).collect::<Vec<_>>();
+        let applied = !ids.is_empty();
+        if let Ok(mut a) = added_w.lock() {
+            *a = ids;
+        }
+        Ok(crate::db::WriteOutcome { applied, events })
+    }).await;
+    let ids = added.lock().map(|a| a.clone()).unwrap_or_default();
+    match wrote {
+        Ok(_) => {
+            if !ids.is_empty() {
+                tracing::info!(session = %worker, added = ids.len(), measured = true, n_considered = considered,
+                    verdict = "beside_message_recorded", "messages sent beside the worker are in its Messages history");
+            }
+            Ok(ids)
+        }
+        Err(e) => {
+            tracing::warn!(session = %worker, error = %e, measured = true, n_considered = considered,
+                verdict = "beside_message_unrecorded", "messages sent beside the worker did not reach its Messages history");
+            Err(e.to_string())
+        }
+    }
+}
+
 /// GET /api/history/{id}/reply: what the worker answered, so "answered in chat"
 /// can be read without scrolling a terminal. It reads the transcript, which can
 /// be hundreds of MB, so it is its own route rather than part of the lookup
@@ -382,15 +496,22 @@ async fn message_reply(
     };
     let store = state.store.clone();
     let joined = crate::db::interactions::spawn_blocking(move || -> anyhow::Result<Option<Value>> {
-        let row: Option<(String, String, f64)> = {
-            let conn = store.read()?;
-            conn.query_row("SELECT text, session, ts FROM cmd_history WHERE id=?1", [nid], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        let conn = store.read()?;
+        let row: Option<(String, String, f64, String, Option<String>)> = conn
+            .query_row("SELECT text, session, ts, type, client_meta FROM cmd_history WHERE id=?1", [nid], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })
-            .ok()
-        };
-        let Some((text, session, ts)) = row else { return Ok(None) };
+            .ok();
+        let Some((text, session, ts, mtype, meta)) = row else { return Ok(None) };
         let base = json!({ "id": nid, "session": session });
+        // A message sent beside the worker was not answered in its transcript.
+        if CHAT_TYPES.contains(&mtype.as_str()) {
+            let mut v = reply_beside(&conn, &session, &mtype, &text, ts, meta.as_deref());
+            v["id"] = json!(nid);
+            v["session"] = json!(session);
+            return Ok(Some(v));
+        }
+        drop(conn);
         let unmeasured = |why: String| {
             let mut v = base.clone();
             v["measured"] = json!(false);
@@ -685,6 +806,12 @@ pub(crate) const AMUX_TYPES: [&str; 2] = ["system", "pickup"];
 /// one line above it.
 pub(crate) const UNSTAMPED_TYPES: [&str; 1] = ["raw-tmux-fallback"];
 
+/// Messages sent beside the worker rather than into its terminal: its Chat tab,
+/// a Converse conversation, and a named sidecar. One kind, so one filter finds
+/// them; the stored type (and a sidecar's `client_meta.sidecar`) says which.
+/// `converse` rows read "Unclassified" until 2026-12-17.
+pub(crate) const CHAT_TYPES: [&str; 3] = ["chat", "converse", "sidecar"];
+
 /// Canonical kind for a stored type.
 ///
 /// THE UNKNOWN ARM IS THE POINT (AMUX-3737). The owner: "youre confusing human vs
@@ -719,7 +846,7 @@ pub(crate) fn msg_kind(mtype: &str) -> &'static str {
         // show and filter Chat apart from the terminal; it read "Unclassified"
         // until 2026-10-14 (owner: "make sure chat messages are captured and
         // searchable in messages and they're classified as chat").
-        "chat" => "chat",
+        _ if CHAT_TYPES.contains(&t.as_str()) => "chat",
         // An MCP client (Muse, ChatGPT, an IDE) driving amux with the owner's
         // credential (mcp_lineage.rs). Its own kind, never `human`: the owner
         // did not type it (owner, 2026-12-09).
@@ -758,12 +885,14 @@ pub(crate) fn sender_sql() -> String {
         "(CASE \
            WHEN COALESCE(origin,'')='' THEN CASE \
              WHEN COALESCE(type,'') IN ({human}) THEN 'owner' \
+             WHEN COALESCE(type,'') IN ('converse','sidecar') THEN 'owner' \
              WHEN COALESCE(type,'') IN ({amux}) THEN 'harness' \
              ELSE 'unknown' END \
            WHEN origin LIKE 'member:%' THEN substr(origin, 8) \
            WHEN COALESCE(type,'')='mcp' AND origin LIKE 'mcp:%' THEN substr(origin, 5) || ' via MCP' \
            WHEN COALESCE(type,'')='mcp' AND origin LIKE 'converse:%' THEN 'owner via Converse (' || substr(origin, 10) || ')' \
            WHEN COALESCE(type,'')='chat' AND origin='chat-companion' THEN 'owner' \
+           WHEN COALESCE(type,'')='converse' AND origin='converse-sidecar' THEN 'owner' \
            WHEN COALESCE(type,'')='schedule' AND origin LIKE '[SCHED-%]%' AND instr(origin, ']')>2 \
              THEN substr(origin, 2, instr(origin, ']')-2) \
            ELSE origin END)",
@@ -818,6 +947,7 @@ fn kind_predicate(raw: Option<&str>, params: &mut Vec<rusqlite::types::Value>) -
             "human" => ors.push(inlist(&HUMAN_TYPES, params)),
             "amux" => ors.push(inlist(&AMUX_TYPES, params)),
             "unstamped" => ors.push(inlist(&UNSTAMPED_TYPES, params)),
+            "chat" => ors.push(inlist(&CHAT_TYPES, params)),
             // Anything this build does not classify. Selecting it is how
             // you FIND the types nobody taught msg_kind about, which is
             // the whole reason `unknown` exists as a kind.
@@ -826,7 +956,8 @@ fn kind_predicate(raw: Option<&str>, params: &mut Vec<rusqlite::types::Value>) -
                     .iter()
                     .chain(AMUX_TYPES.iter())
                     .chain(UNSTAMPED_TYPES.iter())
-                    .chain(["session", "schedule", "chat", "mcp"].iter())
+                    .chain(CHAT_TYPES.iter())
+                    .chain(["session", "schedule", "mcp"].iter())
                     .copied()
                     .collect();
                 ors.push(format!("NOT {}", inlist(&known, params)));
@@ -2460,6 +2591,8 @@ mod tests {
         // verified) and not `amux` (a person probably did type it).
         assert_eq!(msg_kind("raw-tmux-fallback"), "unstamped");
         assert_eq!(msg_kind("chat"), "chat", "a Chat tab message is its own kind, not Unclassified");
+        assert_eq!(msg_kind("converse"), "chat", "so is a Converse one");
+        assert_eq!(msg_kind("sidecar"), "chat", "and a sidecar's");
         // THE SPECIMEN: the type on MSG-33250, the row in the owner's screenshot.
         assert_eq!(
             msg_kind("pickup"),

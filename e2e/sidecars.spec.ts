@@ -157,3 +157,135 @@ test('a worker\'s sidecars: named live terminals in an accordion, with history, 
     await cleanup('delete the test worker', () => page.request.delete(`/api/sessions/${name}`, { headers: auth }), info);
   }
 });
+
+// Search and delete (owner, MSG-155286: "make them searchable ... and
+// deletable"). The list is served here, so it needs no terminal; the server's
+// half (what a search reads, what a delete removes, across a restart) is
+// e2e/chaos/messages-beside-restart.mjs.
+test('sidecars: search by content, select several, delete after one question', async ({ page }, info) => {
+  const W = 'sc-fixture';
+  let list = [['a1b2c1', 'review'], ['a1b2c2', 'tests'], ['a1b2c3', 'notes'], ['a1b2c4', 'deploy check']]
+    .map(([id, name]) => ({ id, name, created: 1797000000, provider: 'claude', running: false, has_history: true }));
+  const deleted: string[] = [], asked: string[] = [];
+  await page.route(/\/api\/sessions(\?.*)?$/, r => r.request().method() === 'GET'
+    ? r.fulfill({ json: [{ name: W, dir: '/tmp', running: true, status: 'idle' }] }) : r.fallback());
+  await page.route(/\/api\/sessions\/sc-fixture\/sidecars/, r => {
+    const u = new URL(r.request().url()), id = u.pathname.split('/')[5];
+    if (r.request().method() === 'DELETE') {
+      if (id === 'a1b2c2' && !deleted.includes('refused')) { deleted.push('refused'); return r.fulfill({ status: 502, json: { error: 'its terminal did not stop, so it was kept; try again' } }); }
+      deleted.push(id); list = list.filter(s => s.id !== id);
+      return r.fulfill({ json: { ok: true } });
+    }
+    if (id) return r.fulfill({ json: { ok: true, running: false, from: 'history', output: 'old screen' } });
+    const q = u.searchParams.get('q') || ''; asked.push(q);
+    const hit: any = { queue: ['tests', { in: 'terminal', text: 'the queue is stuck' }], gamma: ['notes', { in: 'message', text: 'compare gamma rates' }] }[q];
+    return r.fulfill({ json: { ok: true, measured: true, n_considered: list.length, converse: null,
+      sidecars: !q ? list : hit ? list.filter(s => s.name === hit[0]).map(s => ({ ...s, match: hit[1] })) : [] } });
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).openPeek === 'function' && (0, eval)('sessions').length === 1);
+  await page.evaluate(n => { (window as any).openPeek(n); (window as any).setPeekTab('sidecars'); }, W);
+  const panel = page.locator('#peek-sidecars-panel');
+  const rows = panel.locator('.sc-item');
+  await expect(rows).toHaveCount(4);
+  const phone = page.viewportSize()!.width <= 600;
+  // One row of controls, in both of its states.
+  const oneRow = async () => {
+    const bars = await panel.locator('.sc-head:visible').all();
+    expect(bars).toHaveLength(1);
+    if (!phone) return;
+    expect((await bars[0].boundingBox())!.height).toBeLessThanOrEqual(56);
+    for (const b of await bars[0].locator('button:visible, input:visible').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  };
+  await oneRow();
+  await page.screenshot({ path: info.outputPath('sidecars-list.png') });
+
+  const box = panel.getByRole('searchbox');
+  await box.fill('queue');
+  await expect(rows).toHaveCount(1);
+  await expect(panel.locator('.sc-match')).toContainText('Terminal: the queue is stuck');
+  await expect(page.locator('#peek-tab-sidecars-count'), 'a search narrows the list, not the count').toHaveText('4');
+  await page.screenshot({ path: info.outputPath('sidecars-search.png') });
+  await box.fill('gamma');
+  await expect(panel.locator('.sc-match')).toContainText('Message: compare gamma rates');
+  await page.evaluate(() => (window as any)._scLoad());   // a refresh keeps the search
+  await expect(rows).toHaveCount(1);
+  await box.fill('nowhere');
+  await expect(panel.locator('.pages-empty-box')).toContainText('No sidecar matches');
+  await box.fill('');
+  await expect(rows).toHaveCount(4);
+  expect(asked).toEqual(expect.arrayContaining(['queue', 'gamma', 'nowhere', '']));
+
+  // Select: the bar takes the search row's place; nothing to delete yet.
+  await panel.getByRole('button', { name: 'Select', exact: true }).click();
+  await oneRow();
+  const del = page.locator('#sc-seldelete');
+  await expect(del).toBeDisabled();
+  for (const n of ['review', 'tests']) await panel.getByRole('checkbox', { name: 'Select ' + n }).check();
+  await page.evaluate(() => (window as any)._scLoad());   // nor does a refresh lose the selection
+  await expect(panel.getByRole('checkbox', { name: 'Select tests' })).toBeChecked();
+  await expect(page.locator('#sc-selcount')).toHaveText('2 selected');
+  await expect(rows.first()).toHaveJSProperty('open', false);
+  // A range measures the text itself; an ellipsis can hide under a rounded scrollWidth.
+  expect(await rows.first().locator('.sc-name').evaluate(e => { const r = document.createRange(); r.selectNodeContents(e);
+    return r.getBoundingClientRect().width <= e.getBoundingClientRect().width + 0.01; }), 'the name being picked is readable').toBe(true);
+  await page.screenshot({ path: info.outputPath('sidecars-select.png') });
+  await del.click();
+  const ask = page.locator('#modal-backdrop.open');
+  await expect(ask).toContainText('Delete 2 sidecars (review, tests)?');
+  await expect(ask).toContainText('Their terminals stop, and the sidecars and their saved screens are removed.');
+  await expect(ask).toContainText('sc-fixture and its own conversation are not touched. What you sent stays in its Messages.');
+  await page.screenshot({ path: info.outputPath('sidecars-confirm.png') });
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  expect(deleted, 'Cancel deletes nothing').toEqual([]);
+  await del.click();
+  await ask.getByRole('button', { name: 'Delete' }).click();
+  // One was refused: it stays, still selected, and the toast says why.
+  await expect(page.locator('#toast')).toContainText('Deleted 1 sidecar; 1 not deleted: its terminal did not stop');
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator('#sc-selcount')).toHaveText('1 selected');
+  await del.click();
+  await ask.getByRole('button', { name: 'Delete' }).click();
+  await expect(rows).toHaveCount(2);
+  expect(deleted).toEqual(['a1b2c1', 'refused', 'a1b2c2']);
+  await expect(panel.getByRole('searchbox'), 'done: the search row is back').toBeVisible();
+
+  // One, from its own menu.
+  await rows.filter({ hasText: 'notes' }).locator('.pub-more').click();
+  await page.locator('#pub-menu [data-act="delete"]').click();
+  await expect(ask).toContainText('Delete notes?');
+  await ask.getByRole('button', { name: 'Delete' }).click();
+  await expect(rows).toHaveCount(1);
+});
+
+test('Messages names where a message beside the worker was sent, and shows it once', async ({ page }, info) => {
+  const W = 'sc-fixture', t = Date.now() - 60000;
+  const rows = [
+    { id: 11, text: 'why is the queue stuck', type: 'sidecar', client_meta: { sidecar: 'review', sidecar_id: 'a1b2c1' } },
+    { id: 12, text: 'how is the deploy', type: 'converse', client_meta: { converse: 'cv-1' } },
+    { id: 13, text: 'is the page public', type: 'chat' },
+  ].map((r, i) => ({ session: W, ts: t + i * 1000, origin: '', kind: 'chat', sender: 'owner', delivery: 'direct', ...r }));
+  await page.route(/\/api\/sessions(\?.*)?$/, r => r.request().method() === 'GET'
+    ? r.fulfill({ json: [{ name: W, dir: '/tmp', running: true, status: 'idle' }] }) : r.fallback());
+  await page.route(/\/api\/history\?/, r => r.request().url().includes('counts=1')
+    ? r.fulfill({ json: { all: 3, chat: 3 } }) : r.fulfill({ json: [...rows].reverse(), headers: { 'x-amux-total': '3' } }));
+  // This device's own copies, as the composer leaves them: keyed by the lane.
+  await page.addInitScript(([w, at]) => localStorage.setItem('amux_cmd_history', JSON.stringify([
+    { text: 'why is the queue stuck', type: 'direct', session: w + '@sc-a1b2c1', time: at },
+    { text: 'is the page public', type: 'direct', session: w + '@chat', time: at + 2000 }])), [W, t] as const);
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).openPeek === 'function' && (0, eval)('sessions').length === 1);
+  await page.evaluate(n => { (window as any).openPeek(n); (window as any).setPeekTab('messages'); (window as any)._peekMsgSetFilter('all'); }, W);
+  const list = page.locator('#peek-messages-panel [data-msg-key]');
+  await expect(list).toHaveCount(3);
+  await expect(list.filter({ hasText: 'queue stuck' })).toContainText('Sidecar \u00b7 review');
+  await expect(list.filter({ hasText: 'deploy' })).toContainText('Converse');
+  await expect(list.filter({ hasText: 'page public' })).toContainText('Chat');
+  await page.screenshot({ path: info.outputPath('messages-beside.png') });
+  // The fleet-wide copy holds each once as well, and Up in a sidecar recalls what went to it.
+  expect(await page.evaluate(() => (0, eval)('_cmdHistory').filter((e: any) => e.text === 'why is the queue stuck').length)).toBe(1);
+  expect(await page.evaluate(w => (window as any)._cmdRecallBuild(w + '@sc-a1b2c1'), W)).toEqual(['why is the queue stuck']);
+  expect(await page.evaluate(w => (window as any)._cmdRecallBuild(w + '@chat'), W)).toEqual(['is the page public']);
+  expect(await page.evaluate(w => (window as any)._cmdRecallBuild(w), W), 'the worker\'s own recall is unchanged').toEqual([]);
+});

@@ -1261,7 +1261,48 @@ async fn log_dictated(state: &AppState, worker: &str, rec: &Value) {
     }
 }
 
-async fn upsert(State(state): State<AppState>, AxPath(worker): AxPath<String>, Json(body): Json<Value>) -> Response {
+/// The stored turns of one conversation, oldest first; empty when it is gone.
+pub(crate) fn turns_of(worker: &str, id: &str) -> Vec<Value> {
+    if !valid_worker(worker) || !valid_id(id) {
+        return vec![];
+    }
+    read_record(&store_root(&crate::config::amux_home()).join(worker).join(format!("{id}.json")))
+        .and_then(|r| r["turns"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// The owner's turns this save adds to the worker's Messages history. With a
+/// Realtime engine only the turns that needed the worker were sent anywhere, so
+/// most of what the owner said was in no message list. The `browser` engine
+/// sends every utterance to the Converse lane, which records it, so there only
+/// a turn left unsent when the conversation ended is added. A final save checks
+/// every turn again, which repairs an earlier save whose write failed.
+fn spoken(rec: &Value, prev: Option<&Value>, origin: &str) -> Vec<super::history::Beside> {
+    let ended = rec["ended_at"].is_i64();
+    let browser = rec["engine"] == "browser";
+    if browser && !ended {
+        return vec![];
+    }
+    let known: std::collections::HashSet<(i64, &str)> = prev
+        .filter(|p| !ended && p["started_at"] == rec["started_at"])
+        .and_then(|p| p["turns"].as_array())
+        .map(|a| a.iter().filter_map(|t| Some((t["t_ms"].as_i64()?, t["text"].as_str()?))).collect())
+        .unwrap_or_default();
+    let started = rec["started_at"].as_i64().unwrap_or(0);
+    rec["turns"].as_array().into_iter().flatten().filter(|t| t["role"] == "user").filter_map(|t| {
+        let (at, text) = (t["t_ms"].as_i64()?, t["text"].as_str()?);
+        (!known.contains(&(at, text))).then(|| super::history::Beside {
+            ts_ms: started + at,
+            text: text.to_string(),
+            mtype: "converse",
+            origin: origin.to_string(),
+            client_meta: json!({"converse": rec["id"]}),
+            unless_sent_within_ms: browser.then_some(600_000),
+        })
+    }).collect()
+}
+
+async fn upsert(State(state): State<AppState>, AxPath(worker): AxPath<String>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     if !valid_worker(&worker) {
         return err(StatusCode::BAD_REQUEST, "invalid worker name");
     }
@@ -1283,17 +1324,22 @@ async fn upsert(State(state): State<AppState>, AxPath(worker): AxPath<String>, J
             if p["rev"].as_i64().is_some_and(|stored| rev < stored) {
                 tracing::info!(id = %id, rev, stored = p["rev"].as_i64().unwrap_or(0),
                     verdict = "stale_save_ignored", "[converse] an out-of-order save was ignored");
-                return Ok::<_, std::io::Error>((p.clone(), false));
+                return Ok::<_, std::io::Error>((p.clone(), false, None));
             }
         }
         let rec = build_record(&w, &id, &body, prev.as_ref(), now);
         let bytes = serde_json::to_vec_pretty(&rec).map_err(std::io::Error::other)?;
         write_atomic(&path, &bytes)?;
-        Ok::<_, std::io::Error>((rec, prev.is_none()))
+        Ok::<_, std::io::Error>((rec, prev.is_none(), Some(prev)))
     })
     .await;
     match res {
-        Ok(Ok((rec, created))) => {
+        Ok(Ok((rec, created, saved_over))) => {
+            if let Some(prev) = saved_over {
+                let origin = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).unwrap_or("").trim();
+                // A failure is logged there; the next save, or the final one, tries again.
+                let _ = super::history::record_beside(&state, &worker, spoken(&rec, prev.as_ref(), origin)).await;
+            }
             if created {
                 tracing::info!(worker = %worker, id = %rec["id"].as_str().unwrap_or(""),
                     engine = %rec["engine"].as_str().unwrap_or(""), "[converse] conversation started");

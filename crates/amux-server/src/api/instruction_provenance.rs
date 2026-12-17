@@ -136,7 +136,7 @@ pub fn classify(ctype: &str, origin: &str, src: &Source) -> Provenance {
         let reference = if proven || actor.is_empty() { name.to_string() } else { format!("{name} (unproven)") };
         return p("worker", reference);
     }
-    if o.is_empty() || matches!(o, "owner" | "pane" | "chat-companion") || actor == "owner" {
+    if o.is_empty() || matches!(o, "owner" | "pane" | "chat-companion" | "converse-sidecar") || actor == "owner" {
         return p("owner", "owner".into());
     }
     p("unknown", o.to_string())

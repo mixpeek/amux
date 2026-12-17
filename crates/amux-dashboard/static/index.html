@@ -4053,9 +4053,17 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="obp-view" class="ob-view-root ob-in-peek" data-where="peek"></div>
   </div>
   <div id="peek-sidecars-panel" class="peek-tasks-panel sc-panel">
-    <div class="sc-head">
+    <div class="sc-head" id="sc-head">
       <div class="sc-head-text"><b>Sidecars</b><span class="ui-help">Terminals beside this worker: its CLI, folder and tools, each on its own conversation. Nothing is delivered to them.</span></div>
-      <button class="btn primary sc-new" onclick="_scNew()">New sidecar</button>
+      <input id="sc-search" class="input sc-search" type="search" placeholder="Search sidecars" aria-label="Search sidecars by name, terminal or messages" autocomplete="off" oninput="_scSearch(this.value)">
+      <button class="btn" id="sc-select" onclick="_scSelecting(true)" hidden>Select</button>
+      <button class="btn primary sc-new" aria-label="New sidecar" onclick="_scNew()">New<span class="sc-new-noun"> sidecar</span></button>
+    </div>
+    <div class="sc-head" id="sc-selbar" role="toolbar" aria-label="Selected sidecars" hidden>
+      <b id="sc-selcount" class="sc-head-text" aria-live="polite"></b>
+      <button class="btn" onclick="_scSelectAll()">All</button>
+      <button class="btn danger" id="sc-seldelete" onclick="_scDelete([..._sc.sel])">Delete</button>
+      <button class="btn" onclick="_scSelecting(false)">Done</button>
     </div>
     <div id="sc-list" class="sc-list" aria-live="polite"></div>
   </div>

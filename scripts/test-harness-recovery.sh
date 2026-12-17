@@ -31,6 +31,7 @@ CHAOS_SCENARIOS=(
   e2e/chaos/auto-resume-handoff-recovery.mjs auto-resume-handoff
   e2e/chaos/conversation-recycle-recovery.mjs conversation-recycle
   e2e/chaos/maintenance-recovery.mjs maintenance
+  e2e/chaos/messages-beside-restart.mjs messages-beside
   e2e/chaos/native-launch.mjs native-launch
   e2e/chaos/observed-edits-identity-recovery.mjs observed-edits
   e2e/chaos/scheduler-dispatch-recovery.mjs scheduler-dispatch

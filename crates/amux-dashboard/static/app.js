@@ -31608,7 +31608,7 @@ function slashAcHighlight() {
 }
 
 // ── Command History (Up/Down arrow navigation in send inputs) ──
-let _cmdHistory = JSON.parse(localStorage.getItem('amux_cmd_history') || '[]');
+let _cmdHistory = JSON.parse(localStorage.getItem('amux_cmd_history') || '[]').map(_msgBesideOwner);
 let _cmdHistoryIdx = -1;   // -1 = not browsing history
 let _cmdHistoryDraft = ''; // saved current input when starting to browse
 let _cmdHistoryServerLoaded = false;
@@ -31642,13 +31642,25 @@ async function _loadCmdHistoryFromServer() {
 }
 _loadCmdHistoryFromServer();
 
+// A message sent beside a worker (`w@chat`, `w@converse`, `w@sc-a1b2c3`) is
+// stored under the worker with its own type. This device's copy says the same,
+// or it never matched the server's row and the message showed twice.
+function _msgBesideOwner(e) {
+  const m = e && typeof e === 'object' && /^(.+)@(chat|converse|sc-([0-9a-f]{6}))$/.exec(e.session || '');
+  if (!m) return e;
+  let side = null;
+  try { side = m[3] && _sc.list.find(s => s.id === m[3]); } catch (_) { /* called while the page loads, before the Sidecars tab exists */ }
+  return Object.assign({}, e, { session: m[1], type: m[3] ? 'sidecar' : m[2] },
+    m[3] ? { client_meta: { sidecar: side ? side.name : '', sidecar_id: m[3] } } : {});
+}
 function cmdHistoryAdd(text, opts) {
   if (!text.trim()) return;
-  const entry = { text, type: (opts && opts.type) || 'direct', session: (opts && opts.session) || peekSession || '', time: Date.now(), msg_id:opts?.msg_id };
+  const lane = (opts && opts.session) || peekSession || '';
+  const entry = _msgBesideOwner({ text, type: (opts && opts.type) || 'direct', session: lane, time: Date.now(), msg_id:opts?.msg_id });
   const prev = _cmdHistory[_cmdHistory.length - 1];
   if (!entry.msg_id && prev && typeof prev !== 'string' && prev.text === text && prev.session === entry.session && prev.type === entry.type) { _cmdHistoryIdx = -1; return; }
   _cmdHistory.push(entry);
-  if (entry.msg_id && _pendingSendsFor(entry.session).some(p => p.msg_id === entry.msg_id)) {
+  if (entry.msg_id && _pendingSendsFor(lane).some(p => p.msg_id === entry.msg_id)) {
     _outboxDiagnostic('message_display_joined', {measured:true,n_considered:1,msg_id:entry.msg_id});
   }
   if (_cmdHistory.length > 500) _cmdHistory = _cmdHistory.slice(-500);
@@ -31932,7 +31944,7 @@ function _msgKind(e) {
   const t = (typeof e === 'string' ? '' : (e.type || '')).toLowerCase();
   if (t === 'session') return 'session';
   if (t === 'schedule') return 'schedule';
-  if (t === 'chat') return 'chat';
+  if (t === 'chat' || t === 'converse' || t === 'sidecar') return 'chat';   // history.rs CHAT_TYPES
   if (t === 'mcp') return 'mcp';       // an MCP client (Muse, an IDE) with the owner's credential
   if (t === 'system') return 'amux';   // amux's own nudges, not a person
   // A send that went in via raw tmux while the server was unreachable, and was
@@ -31949,6 +31961,13 @@ function _msgKind(e) {
   // and does not put a person's name on a machine's text.
   if (t === 'direct' || t === 'steering' || t === 'user' || t === '') return 'human';
   return 'unknown';
+}
+// The badge's words: a message sent beside the worker says where it was sent.
+function _msgKindLabel(e, kind) {
+  const t = kind === 'chat' && e && typeof e === 'object' ? e.type : '';
+  if (t === 'converse') return 'Converse';
+  if (t === 'sidecar') return 'Sidecar' + (e.client_meta?.sidecar ? ' \u00b7 ' + e.client_meta.sidecar : '');
+  return (_MSG_KIND[kind] || _MSG_KIND.unknown).label;
 }
 // Queued vs direct is a DELIVERY detail of a human message, not a fourth kind:
 // same person, same authority, one just waited for the session to free up.
@@ -32648,9 +32667,10 @@ function _cmdHistItemHTML(e, ctx) {
   // In a worker's own Messages tab every row is "-> this worker", and under a
   // kind filter every row wears that kind's badge: both repeat the screen.
   const _ownTarget = !!(ctx.ownTab && session && typeof peekSession !== 'undefined' && session === peekSession);
-  const _kindIsFilter = !!(ctx.ownTab && typeof _peekMsgFilter !== 'undefined' && _peekMsgFilter === kind && !originTxt);
+  const _kindIsFilter = !!(ctx.ownTab && typeof _peekMsgFilter !== 'undefined' && _peekMsgFilter === kind && !originTxt
+    && !(kind === 'chat' && e.type !== 'chat'));
   const senderTag = _msgSenderTag(sender, origin, !!session && !_ownTarget);
-  const tag = _kindIsFilter ? '' : `<span style="display:inline-block;font-size:var(--fs-xs);font-weight:600;padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:${km.bg};color:${km.color};margin-right:var(--space-1-5);">${km.label}${originTxt}</span>`;
+  const tag = _kindIsFilter ? '' : `<span style="display:inline-block;font-size:var(--fs-xs);font-weight:600;padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:${km.bg};color:${km.color};margin-right:var(--space-1-5);">${esc(_msgKindLabel(e, kind))}${originTxt}</span>`;
   // On the global Messages page the worker name OPENS THAT WORKER and does
   // nothing else; the row's own click inserts the text into its composer, and
   // a click on the name used to fall through to that (owner, 2026-10-11).
@@ -32680,7 +32700,7 @@ function _cmdHistItemHTML(e, ctx) {
   const _matches = _mq && safe.toLowerCase().includes(_mq.trim().toLowerCase());
   const _collapsed = _msgCollapsed.has(_pk) && !_matches;
   const caret = `<button class="msg-caret" aria-expanded="${!_collapsed}" title="${_collapsed ? 'Expand message' : 'Collapse message'}" onclick="_msgToggleCollapse(this,&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? '&#9656;' : '&#9662;'}</button>`;
-  return `<div class="${ctx.rowClass||''}" data-msg-key="${esc(_pk)}" onclick="${ctx.onOpen ? ctx.onOpen(e, enc) : `_pickCmdHistory(decodeURIComponent('${enc}'))`}" title="${esc(ctx.title || 'Click to insert into the composer')}" style="cursor:pointer;padding:var(--space-2) var(--space-3);background:${km.bg};border:1px solid var(--border);border-left:3px solid ${km.color};border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);transition:border-color 0.15s;display:flex;gap:var(--space-1-5);align-items:flex-start;position:relative;" onmouseenter="this.style.borderColor='${km.color}'" onmouseleave="this.style.borderColor='var(--border)'"><input type="checkbox" class="pm-check" ${_psel?"checked":""} onclick="${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)" title="Select for bulk resend">${caret}<div style="flex:1;min-width:0;">${meta?`<div style="margin-bottom:var(--space-1);">${meta}</div>`:''}${(ctx.taskChip !== false && session && e.ts) ? `<span class="msg-task-chip" data-task-at="${esc(session + '@' + Math.floor(e.ts / 1000))}" hidden></span>` : ''}<div class="msg-body${_collapsed?' collapsed':''}" style="white-space:pre-wrap;word-break:break-word;line-height:1.45;">${_hlSearch(_linkifyWorkerNames(_linkifyScheduleIds(_linkifyCardIds(safe))), _mq)}</div></div><div class="pm-actions"><button class="btn pm-dots" onclick="_msgMenu(this,event)" title="Actions">&#x22ef;</button><div class="msg-menu">${ctx.ownTab && _mid ? `<button class="pm-menu-pin" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_pmPin(${Number(_mid)},${!_pmPinned(_mid)})">${_pmPinned(_mid) ? 'Unpin' : 'Pin'}</button>` : ''}${ctx.ownTab ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)">${_psel ? 'Unselect' : 'Select'}</button><button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgToggleCollapse(this.closest('[data-msg-key]').querySelector('.msg-caret'),&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? 'Expand' : 'Collapse'}</button>${_mid ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_copyMsgId('${esc(_mid)}')">Copy MSG-${esc(_mid)}</button>` : ''}` : ''}${_mid && kind === 'human' ? `<button class="msg-menu-answer" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgShowAnswer(${Number(_mid)})">Show answer</button>` : ''}<button onclick="event.stopPropagation();${ctx.resend}([&#39;${escJs(_pk)}&#39;])">Resend to ${esc(_target || 'session')}</button><button onclick="event.stopPropagation();_msgCopyBtn(this,&#39;${enc}&#39;)">Copy text</button><button onclick="event.stopPropagation();_ttsSpeak(decodeURIComponent(&#39;${enc}&#39;),this)">Read aloud</button>${locSess ? `<button onclick="event.stopPropagation();_msgLocate(&#39;${escJs(locSess)}&#39;,&#39;${enc}&#39;)" title="Open that worker's peek and scroll to where this was sent">Find in ${esc(locSess)}</button>` : ''}</div></div></div>`;
+  return `<div class="${ctx.rowClass||''}" data-msg-key="${esc(_pk)}" onclick="${ctx.onOpen ? ctx.onOpen(e, enc) : `_pickCmdHistory(decodeURIComponent('${enc}'))`}" title="${esc(ctx.title || 'Click to insert into the composer')}" style="cursor:pointer;padding:var(--space-2) var(--space-3);background:${km.bg};border:1px solid var(--border);border-left:3px solid ${km.color};border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);transition:border-color 0.15s;display:flex;gap:var(--space-1-5);align-items:flex-start;position:relative;" onmouseenter="this.style.borderColor='${km.color}'" onmouseleave="this.style.borderColor='var(--border)'"><input type="checkbox" class="pm-check" ${_psel?"checked":""} onclick="${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)" title="Select for bulk resend">${caret}<div style="flex:1;min-width:0;">${meta?`<div style="margin-bottom:var(--space-1);">${meta}</div>`:''}${(ctx.taskChip !== false && session && e.ts) ? `<span class="msg-task-chip" data-task-at="${esc(session + '@' + Math.floor(e.ts / 1000))}" hidden></span>` : ''}<div class="msg-body${_collapsed?' collapsed':''}" style="white-space:pre-wrap;word-break:break-word;line-height:1.45;">${_hlSearch(_linkifyWorkerNames(_linkifyScheduleIds(_linkifyCardIds(safe))), _mq)}</div></div><div class="pm-actions"><button class="btn pm-dots" onclick="_msgMenu(this,event)" title="Actions">&#x22ef;</button><div class="msg-menu">${ctx.ownTab && _mid ? `<button class="pm-menu-pin" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_pmPin(${Number(_mid)},${!_pmPinned(_mid)})">${_pmPinned(_mid) ? 'Unpin' : 'Pin'}</button>` : ''}${ctx.ownTab ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)">${_psel ? 'Unselect' : 'Select'}</button><button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgToggleCollapse(this.closest('[data-msg-key]').querySelector('.msg-caret'),&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? 'Expand' : 'Collapse'}</button>${_mid ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_copyMsgId('${esc(_mid)}')">Copy MSG-${esc(_mid)}</button>` : ''}` : ''}${_mid && (kind === 'human' || kind === 'chat') ? `<button class="msg-menu-answer" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgShowAnswer(${Number(_mid)})">Show answer</button>` : ''}<button onclick="event.stopPropagation();${ctx.resend}([&#39;${escJs(_pk)}&#39;])">Resend to ${esc(_target || 'session')}</button><button onclick="event.stopPropagation();_msgCopyBtn(this,&#39;${enc}&#39;)">Copy text</button><button onclick="event.stopPropagation();_ttsSpeak(decodeURIComponent(&#39;${enc}&#39;),this)">Read aloud</button>${locSess ? `<button onclick="event.stopPropagation();_msgLocate(&#39;${escJs(locSess)}&#39;,&#39;${enc}&#39;)" title="Open that worker's peek and scroll to where this was sent">Find in ${esc(locSess)}</button>` : ''}</div></div></div>`;
 }
 // What the worker answered, read from its transcript, so an answer that scrolled
 // away or sat behind a compact can be read from the message that asked for it.
@@ -35218,12 +35238,14 @@ let _cmdRecallItems = [];     // that session's human messages, oldest -> newest
 
 function _cmdRecallBuild(session) {
   const out = [];
+  const to = _msgBesideOwner({ session });   // a Chat tab or sidecar recalls what was sent to it
   for (const e of _cmdHistory) {
     // Legacy string rows carry no session or kind, so they cannot be attributed
     // and are skipped rather than shown under an arbitrary session.
     if (typeof e === 'string') continue;
-    if ((e.session || '') !== session) continue;
-    if (_msgKind(e) !== 'human') continue;
+    if ((e.session || '') !== to.session) continue;
+    if (to.type ? e.type !== to.type || (to.client_meta && e.client_meta?.sidecar_id !== to.client_meta.sidecar_id)
+      : _msgKind(e) !== 'human') continue;
     // Strip a captured '\u276F' prompt glyph. Claude Code's prompt marker
     // sometimes lands in history alongside the same text without it, which made
     // recall show the identical prompt twice in a row. Only that glyph is
@@ -93854,12 +93876,14 @@ function _btRenderApi() {
 // #peek-body), and the worker view's ONE composer (dictation, chips and keys, history,
 // attachments, expand) moves into the sidecar it is typing to: _peekComposerTarget() is then
 // `<worker>@sc-<id>`, which /api/sessions/<key>/send|keys|peek serve (api/sidecars.rs).
-const _sc = { worker: '', list: [], converse: null, open: new Set(), timers: {}, seq: 0, active: null, home: null, creating: false, listTimer: null };
+const _sc = { worker: '', list: [], converse: null, open: new Set(), timers: {}, seq: 0, active: null, home: null, creating: false, listTimer: null, q: '', searchTimer: null, selecting: false, sel: new Set() };
 function _scUrl(id, tail) {
   return API + '/api/sessions/' + encodeURIComponent(_sc.worker) + '/sidecars' + (id ? '/' + encodeURIComponent(id) : '') + (tail || '');
 }
+// A change is made now or refused now: the offline outbox answered a refused
+// delete as accepted, and the page said "Deleted" over a sidecar still there.
 async function _scFetch(url, init) {
-  const r = await fetch(url, Object.assign({ headers: _authHeaders({ 'Content-Type': 'application/json' }) }, init || {}));
+  const r = await fetch(url, Object.assign({ headers: _authHeaders({ 'Content-Type': 'application/json' }), _skipOutbox: true }, init || {}));
   let d = null;
   try { d = await r.json(); } catch (e) { console.warn('[sidecars] a reply was not JSON', r.status, e); }
   if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
@@ -93875,10 +93899,10 @@ async function _scLoad() {
   const el = document.getElementById('sc-list');
   if (!el || !peekSession) return;
   if (!_scShowing() && _sc.worker === peekSession) return;
-  if (_sc.worker !== peekSession) { _scStopAll(); _scComposerHome(); _sc.open = new Set(); _sc.worker = peekSession; }
+  if (_sc.worker !== peekSession) { _scStopAll(); _scComposerHome(); _sc.open = new Set(); _sc.worker = peekSession; _scHeadReset(); }
   const seq = ++_sc.seq;
   let d;
-  try { d = await _scFetch(_scUrl()); } catch (e) { el.innerHTML = '<div class="ui-error">Sidecars could not be loaded: ' + esc(e.message) + '</div>'; return; }
+  try { d = await _scFetch(_scUrl() + (_sc.q ? '?q=' + encodeURIComponent(_sc.q) : '')); } catch (e) { if (seq !== _sc.seq) return; el.innerHTML = '<div class="ui-error">Sidecars could not be loaded: ' + esc(e.message) + '</div>'; return; }
   if (seq !== _sc.seq || _sc.worker !== peekSession) return;
   _sc.list = d.sidecars || [];
   _sc.converse = d.converse || null;
@@ -93889,9 +93913,37 @@ async function _scLoad() {
   // composer into a hidden sidecar.
   if (_sc.list.some(s => s.starting) && _scShowing()) _sc.listTimer = setTimeout(() => { if (_sc.worker === peekSession && _scShowing()) _scLoad(); }, 1500);
   const n = document.getElementById('peek-tab-sidecars-count');
-  if (n) n.textContent = _sc.list.length ? String(_sc.list.length) : '';
+  const all = d.n_considered || 0;   // a search narrows the list, not the count
+  if (n) n.textContent = all ? String(all) : '';
+  document.getElementById('sc-select').hidden = !all;
+  if (!_sc.q) for (const id of [..._sc.sel]) if (!_sc.list.some(s => s.id === id)) _sc.sel.delete(id);
+  if (!all && _sc.selecting) _sc.selecting = false;
+  _scHead();
   _scRender();
 }
+// Search by name, screen history and the messages sent (GET .../sidecars?q=).
+function _scSearch(q) {
+  _sc.q = String(q || '').trim();
+  clearTimeout(_sc.searchTimer);
+  _sc.searchTimer = setTimeout(_scLoad, 250);
+}
+function _scHeadReset() {
+  _sc.q = ''; _sc.selecting = false; _sc.sel.clear();
+  clearTimeout(_sc.searchTimer);
+  const box = document.getElementById('sc-search');
+  if (box) box.value = '';
+  _scHead();
+}
+// One control row: search and New, or while selecting, the selection's actions.
+function _scHead() {
+  document.getElementById('sc-head').hidden = _sc.selecting;
+  document.getElementById('sc-selbar').hidden = !_sc.selecting;
+  document.getElementById('sc-selcount').textContent = _sc.sel.size + ' selected';
+  document.getElementById('sc-seldelete').disabled = !_sc.sel.size;
+}
+function _scSelecting(on) { _sc.selecting = on; _sc.sel.clear(); _scHead(); _scRender(); }
+function _scPick(id, on) { if (on) _sc.sel.add(id); else _sc.sel.delete(id); _scHead(); }
+function _scSelectAll() { _sc.list.forEach(s => _sc.sel.add(s.id)); _scHead(); _scRender(); }
 function _scDot(s) {
   if (s.starting) return '<span class="sc-dot sc-starting" title="Starting"></span>';
   if (s.running === true) return '<span class="sc-dot sc-on" title="Running"></span>';
@@ -93909,16 +93961,17 @@ function _scRender() {
     const id = esc(s.id), J = escJs(s.id), open = _sc.open.has(s.id);
     const when = s.created ? timeAgo(s.created) : '';
     return `<details class="sc-item" data-sc="${id}"${open ? ' open' : ''} ontoggle="_scToggle('${J}', this.open)">
-      <summary><span class="sc-chev" aria-hidden="true">&#x25B8;</span>${_scDot(s)}<b class="sc-name">${esc(s.name || 'Sidecar')}</b>
+      <summary>${_sc.selecting ? `<label class="sc-pick" onclick="event.stopPropagation()"><input type="checkbox" aria-label="Select ${esc(s.name || 'sidecar')}"${_sc.sel.has(s.id) ? ' checked' : ''} onchange="_scPick('${J}', this.checked)"></label>` : ''}<span class="sc-chev" aria-hidden="true">&#x25B8;</span>${_scDot(s)}<b class="sc-name">${esc(s.name || 'Sidecar')}</b>
         <span class="ui-help sc-meta">${esc(s.provider || '')}${when ? ' &middot; ' + esc(when) : ''}${s.starting ? ' &middot; starting&hellip;' : s.running === false ? (s.error ? ' &middot; could not start: ' + esc(String(s.error).slice(0, 120)) : ' &middot; stopped') : ''}</span>
         <span class="sc-actions" onclick="event.preventDefault();event.stopPropagation()">
           ${s.starting ? `<button class="btn" disabled>Starting&hellip;</button>` : s.running === true ? `<button class="btn" onclick="_scStop('${J}')">Stop</button>` : `<button class="btn" onclick="_scStart('${J}')">Start</button>`}
           <button class="btn pub-more" aria-label="More for ${esc(s.name || 'sidecar')}" onclick="_scMenu(event,'${J}')">&#x22EE;</button>
-        </span></summary>
+        </span>
+        </summary>
       <div class="sc-body">
         <div class="overlay-body sc-term" id="sc-term-${id}" tabindex="0" aria-label="Terminal of ${esc(s.name || 'sidecar')}"></div>
         <div class="sc-compose" id="sc-compose-${id}">${_sc.active === s.id ? '' : `<button class="btn sc-type-here" onclick="_scActivate('${J}')">Type to ${esc(s.name || 'this sidecar')}</button>`}</div>
-      </div></details>`;
+      </div></details>${s.match ? `<div class="ui-help sc-match">${{ name: 'Name', message: 'Message', terminal: 'Terminal' }[s.match.in] || ''}: ${_hlSearch(esc(s.match.text), _sc.q)}</div>` : ''}`;
   });
   if (_sc.converse) {
     const open = _sc.open.has('converse');
@@ -93927,7 +93980,7 @@ function _scRender() {
         <span class="ui-help sc-meta">the voice's own sidecar &middot; read only here</span></summary>
       <div class="sc-body"><div class="sc-transcript" id="sc-term-converse"></div></div></details>`);
   }
-  el.innerHTML = items.length ? items.join('') : _pagesEmptyBox('&#x29C9;', 'No sidecars yet', 'A sidecar is a terminal beside this worker: its CLI and folder, on a conversation of its own, and nothing is delivered to it. Make one for a side question, a check or a second line of work, and name it.');
+  el.innerHTML = items.length ? items.join('') : _sc.q ? _pagesEmptyBox(_icon('search'), 'No sidecar matches', 'No name, terminal or message here holds every word of \u201c' + esc(_sc.q) + '\u201d.') : _pagesEmptyBox('&#x29C9;', 'No sidecars yet', 'A sidecar is a terminal beside this worker: its CLI and folder, on a conversation of its own, and nothing is delivered to it. Make one for a side question, a check or a second line of work, and name it.');
   for (const id of _sc.open) _scPoll(id, true);
   // The composer goes back into the sidecar it was in, else into the open
   // sidecar last opened: a details drawn already open fires no toggle, so
@@ -94048,11 +94101,24 @@ async function _scRename(id) {
   catch (e) { showToast('Not renamed: ' + e.message); }
   _scLoad();
 }
-async function _scDelete(id) {
-  const s = _sc.list.find(x => x.id === id);
-  if (!(await showConfirm('Delete ' + ((s && s.name) || 'this sidecar') + '? Its terminal stops and its history is removed.', 'Delete', true))) return;
-  try { await _scFetch(_scUrl(id), { method: 'DELETE' }); _sc.open.delete(id); }
-  catch (e) { showToast('Not deleted: ' + e.message); }
+// One sidecar (its menu) or the selected ones.
+async function _scDelete(ids) {
+  if (!ids.length) return;
+  const worker = _sc.worker, many = ids.length > 1;
+  const names = ids.map(id => (_sc.list.find(x => x.id === id) || {}).name || 'a sidecar the search hides');
+  const what = many ? ids.length + ' sidecars (' + names.slice(0, 6).join(', ') + (ids.length > 6 ? ' and ' + (ids.length - 6) + ' more' : '') + ')' : names[0];
+  if (!(await showConfirm('Delete ' + what + '?\n\n' + (many ? 'Their terminals stop, and the sidecars and their saved screens are removed.' : 'Its terminal stops, and the sidecar and its saved screen are removed.')
+    + '\n\n' + worker + ' and its own conversation are not touched. What you sent stays in its Messages.', 'Delete', true))) return;
+  const failed = [];
+  for (const id of ids) {
+    try {
+      await _scFetch(API + '/api/sessions/' + encodeURIComponent(worker) + '/sidecars/' + encodeURIComponent(id), { method: 'DELETE' });
+      _sc.open.delete(id); _sc.sel.delete(id);
+    } catch (e) { failed.push(e.message); }
+  }
+  const n = ids.length - failed.length;
+  showToast((n ? 'Deleted ' + n + (n === 1 ? ' sidecar' : ' sidecars') : 'Nothing deleted') + (failed.length ? '; ' + failed.length + ' not deleted: ' + failed[0] : ''));
+  if (!failed.length) _sc.selecting = false;
   _scLoad();
 }
 function _scMenu(e, id) {
@@ -94065,7 +94131,7 @@ function _scMenu(e, id) {
     const it = ev.target.closest('[data-act]');
     if (!it) return;
     ev.stopPropagation(); _pubMenuClose();
-    if (it.dataset.act === 'rename') _scRename(id); else _scDelete(id);
+    if (it.dataset.act === 'rename') _scRename(id); else _scDelete([id]);
   });
   document.body.appendChild(m);
   _placeMenuAtPointer(m, e);

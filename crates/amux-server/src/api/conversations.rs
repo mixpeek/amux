@@ -335,7 +335,7 @@ pub(crate) fn history_author(mtype: &str, origin: &str, names: &HashMap<String, 
     }
     match super::history::msg_kind(&t) {
         "human" | "chat" => {
-            if o.is_empty() || (t == "chat" && o == "chat-companion") || o == "owner" {
+            if o.is_empty() || (t == "chat" && o == "chat-companion") || (t == "converse" && o == "converse-sidecar") || o == "owner" {
                 return HistoryAuthor { key: "person:owner".into(), name: "owner".into(), verdict: "person" };
             }
             // The owner's words relayed by this worker's Chat tab companion

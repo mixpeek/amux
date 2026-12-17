@@ -6648,6 +6648,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_scSelectAll": {
+      "kind": "command._scSelectAll",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scSelecting": {
+      "kind": "command._scSelecting",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_scStart": {
       "kind": "command._scStart",
       "feedback_required": true,

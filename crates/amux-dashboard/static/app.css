@@ -12909,6 +12909,12 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .sc-panel { padding:var(--space-3); gap:var(--space-3); flex-direction:column; overflow-y:auto; }
 .sc-head { display:flex; align-items:center; gap:var(--space-3); }
 .sc-head-text { display:flex; flex-direction:column; gap:var(--space-1); flex:1; min-width:0; }
+/* The search and New row, or the selection row in its place: never both. */
+.sc-head[hidden] { display:none; }
+.sc-search { flex:0 1 260px; min-width:0; }
+.sc-pick { display:inline-flex; align-items:center; justify-content:center; flex:none; min-width:28px; cursor:pointer; }
+.sc-pick input { width:18px; height:18px; margin:0; accent-color:var(--accent); }
+.sc-match { padding:0 var(--space-3) var(--space-2); overflow-wrap:anywhere; }
 .sc-list { display:flex; flex-direction:column; gap:var(--space-2); }
 .sc-item { border:1px solid var(--border); border-radius:var(--radius-dialog); background:var(--card); }
 .sc-item > summary { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-2) var(--space-3); min-height:44px; cursor:pointer; list-style:none; }
@@ -12916,7 +12922,8 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .sc-chev { display:inline-block; transition:transform .15s; color:var(--dim); }
 .sc-item[open] > summary .sc-chev { transform:rotate(90deg); }
 .sc-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.sc-meta { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+/* The name gives way last: rows are picked and deleted by it. */
+.sc-meta { flex:1 1 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .sc-actions { margin-left:auto; display:flex; gap:var(--space-1-5); flex:none; }
 .sc-dot { width:8px; height:8px; border-radius:var(--radius-round); background:var(--dim); flex:none; }
 .sc-dot.sc-on { background:var(--green); }
@@ -12934,7 +12941,10 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .sc-msg { white-space:pre-wrap; }
 @media (max-width: 600px) {
   .sc-head { flex-wrap:nowrap; }
-  .sc-head .ui-help { display:none; }
+  .sc-head .ui-help, #sc-head .sc-head-text, .sc-new-noun { display:none; }
+  .sc-head .btn, .sc-pick { min-height:44px; }
+  .sc-pick { min-width:44px; margin-left:calc(-1 * var(--space-2)); }
+  .sc-search { flex:1 1 0; }
   .sc-actions .btn, .sc-type-here { min-height:44px; }
   .sc-term { min-height:200px; }
 }

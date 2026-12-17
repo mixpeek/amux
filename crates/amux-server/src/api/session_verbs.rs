@@ -11079,7 +11079,7 @@ fn acceptance_is_uncertain(now: i64, reserved_at: i64, boot_at: Option<f64>) -> 
 /// Reserve one transport identity before acting, then acknowledge it only once
 /// the terminal accepted it or the server queue durably stored it. A concurrent
 /// retry must never turn the first request's reservation into "already sent".
-async fn send_dedup_gate(state: &AppState, name: &str, msg_id: &str) -> Option<Response> {
+pub(crate) async fn send_dedup_gate(state: &AppState, name: &str, msg_id: &str) -> Option<Response> {
     if msg_id.is_empty() {
         return None;
     }
@@ -11145,7 +11145,7 @@ async fn send_dedup_gate(state: &AppState, name: &str, msg_id: &str) -> Option<R
 
 // Read the durable acceptance fact without repeating the send or waiting for
 // downstream semantic board intake to finish the original HTTP request.
-fn send_receipt(state: &AppState, name: &str, msg_id: &str) -> Response {
+pub(crate) fn send_receipt(state: &AppState, name: &str, msg_id: &str) -> Response {
     if msg_id.is_empty() || msg_id.len() > 256 {
         return jresp(
             StatusCode::BAD_REQUEST,
@@ -11759,7 +11759,7 @@ fn send_dedup_at_reservation(
     Ok(changed)
 }
 
-async fn send_dedup_accept(state: &AppState, name: &str, msg_id: &str, receipt_id: &str) {
+pub(crate) async fn send_dedup_accept(state: &AppState, name: &str, msg_id: &str, receipt_id: &str) {
     if msg_id.is_empty() {
         return;
     }
@@ -11792,7 +11792,7 @@ async fn send_dedup_accept(state: &AppState, name: &str, msg_id: &str, receipt_i
     }
 }
 
-async fn send_dedup_forget(state: &AppState, name: &str, msg_id: &str) {
+pub(crate) async fn send_dedup_forget(state: &AppState, name: &str, msg_id: &str) {
     if msg_id.is_empty() {
         return;
     }
@@ -28414,7 +28414,7 @@ async fn dispatch_named(
     // A sidecar (`<worker>@sc-<id>`) is not a worker either: the worker view's
     // composer and keys reach it here (api/sidecars.rs session_route).
     if let Some((worker, id)) = super::sidecars::parse_key(&name) {
-        return super::sidecars::session_route(&headers, worker, id, method == Method::POST, &action, &body).await;
+        return super::sidecars::session_route(&state, &headers, worker, id, method == Method::POST, &action, qs_get(&qs, "msg_id"), &body).await;
     }
     if super::chat_worker::companion_parent(&name).is_some() {
         let receipt = qs_get(&qs, "msg_id");
