@@ -3256,7 +3256,10 @@ pub(crate) mod tests {
     /// copy of the rule runs too (desktop/test/dictbar-core-test.swift).
     #[test]
     fn the_dictionary_overrides_what_was_heard() {
-        let f: Value = serde_json::from_str(include_str!("../../../../desktop/test/fixtures/dictionary-override.json")).unwrap();
+        let f: Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../desktop/test/fixtures/dictionary-override.json")).unwrap()).unwrap();
+        // Read when the test runs, never include_str!: the cloud image does not
+        // ship desktop/, and a compile-time include there failed its Docker
+        // build-inputs check on main (AMUX-9157).
         let text = |v: &Value, i: usize| v[i].as_str().unwrap().to_string();
         let rows: Vec<(String, String)> = f["dictionary"].as_array().unwrap().iter().map(|r| (text(r, 0), text(r, 1))).collect();
         let dict = dict_of(&rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
