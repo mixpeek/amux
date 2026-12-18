@@ -35,4 +35,15 @@ final class DeepLinkTests: XCTestCase {
             XCTAssertNil(DeepLink.parse(URL(string: s)!), s)
         }
     }
+
+    /// Doron, 2026-12-18: a blackspruce.amux.io link in sandbox.amux.io's
+    /// Messages switched the app to Black Spruce's sign-in with no way back.
+    func testALinkToAnotherServerRemembersTheOneToGoBackTo() {
+        let sandbox = URL(string: "https://sandbox.amux.io/#view=messages")!
+        let bsp = URL(string: "https://blackspruce.amux.io")!
+        XCTAssertEqual(DeepLink.returnTo(before: sandbox, opened: bsp)?.absoluteString, "https://sandbox.amux.io")
+        XCTAssertNil(DeepLink.returnTo(before: URL(string: "https://Sandbox.amux.io/f/x")!, opened: URL(string: "https://sandbox.amux.io")!),
+                     "a link to the same server needs no way back")
+        XCTAssertNil(DeepLink.returnTo(before: nil, opened: bsp), "no server was open: nothing to go back to")
+    }
 }

@@ -37,6 +37,7 @@ struct ContentView: View {
 /// One server's dashboard and the native controls around it: the offline strip, the way
 /// back from a page that is not the dashboard, and the error screen.
 struct ServerPaneView: View {
+    @EnvironmentObject var serverManager: ServerManager
     let pane: ServerPanes.Pane
     let isActive: Bool
     @Binding var showSettings: Bool
@@ -89,10 +90,13 @@ struct ServerPaneView: View {
             // controls of its own. A password-protected app left the owner
             // with no way out but quitting (2026-11-05), so any page that is
             // not the dashboard gets a way back to it.
-            if offDashboard && loadError == nil {
+            // A link from another server switched the app here (DeepLink.returnTo):
+            // its sign-in or dashboard is "the dashboard" to this pane, so the
+            // way back is to the server the link came from.
+            if (offDashboard || linkBack != nil) && loadError == nil {
                 HStack {
-                    Button(action: backToDashboard) {
-                        Label("amux", systemImage: "chevron.left")
+                    Button(action: { if offDashboard { backToDashboard() } else { serverManager.returnFromLink() } }) {
+                        Label(offDashboard ? "amux" : (linkBack?.host ?? "amux"), systemImage: "chevron.left")
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 12)
                             .frame(minHeight: 44)
@@ -189,6 +193,13 @@ struct ServerPaneView: View {
         .background(Color(red: 0.129, green: 0.129, blue: 0.129).ignoresSafeArea(edges: .top))
         .accessibilityLabel(OfflineCopy.label(savedAt: badge.savedAt) + ". Retry or switch server")
         .accessibilityIdentifier("offline-badge")
+    }
+
+    /// The server to go back to when a link opened this pane from another one.
+    private var linkBack: URL? {
+        guard isActive, let from = serverManager.linkedFrom,
+              ServerPanes.key(of: from) != ServerPanes.key(of: pane.url) else { return nil }
+        return from
     }
 
     /// Back to the newest dashboard page in this web view's history, which

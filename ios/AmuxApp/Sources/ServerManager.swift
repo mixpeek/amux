@@ -11,6 +11,10 @@ class ServerManager: ObservableObject {
     /// The page the server on screen was asked to load.
     var serverURL: URL? { panes.active?.url }
     @Published var serverStatus: [String: ServerStatus] = [:]  // url -> status
+    /// The server a link switched away from (DeepLink.returnTo). The pane it
+    /// opened shows a back button to it until the owner goes back or picks a
+    /// server themselves.
+    @Published private(set) var linkedFrom: URL?
 
     @Published var savedServers: [SavedServer] {
         didSet {
@@ -56,6 +60,7 @@ class ServerManager: ObservableObject {
 
     func selectServer(_ urlString: String) {
         guard let url = URL(string: urlString) else { return }
+        linkedFrom = nil
         let (verdict, closed) = panes.show(url, navigate: false)
         guard verdict != .refused else {
             logger.warning("ios_server_switch verdict=refused url=\(urlString, privacy: .public)")
@@ -65,6 +70,13 @@ class ServerManager: ObservableObject {
         AmuxStore.defaults.set(url.absoluteString, forKey: AmuxStore.serverURLKey)
         refreshQuickActions()
         logger.info("ios_server_switch verdict=\(verdict.rawValue, privacy: .public) host=\(url.host ?? "-", privacy: .public) open=\(self.panes.panes.count) closed=\(closed ?? "-", privacy: .public)")
+    }
+
+    /// Back to the server a link switched away from.
+    func returnFromLink() {
+        guard let from = linkedFrom else { return }
+        selectServer(from.absoluteString)
+        logger.info("deep_link verdict=returned host=\(from.host ?? "-", privacy: .public)")
     }
 
     /// Loads `url` in its server's pane (a deep link, a sign-in link), opening the pane if needed.
@@ -93,6 +105,7 @@ class ServerManager: ObservableObject {
             return false
         }
         let origin = link.server.absoluteString
+        let before = serverURL
         let known = savedServers.contains { DeepLink.origin(of: URL(string: $0.url) ?? link.server)?.absoluteString == origin }
             || serverURL.flatMap { DeepLink.origin(of: $0) }?.absoluteString == origin
         let universal = url.scheme?.lowercased() == "https"
@@ -103,7 +116,8 @@ class ServerManager: ObservableObject {
         if !known { _ = addServer(name: link.server.host ?? origin, urlString: origin) }
         selectServer(origin)
         navigate(link.load)
-        logger.info("deep_link verdict=opened host=\(link.server.host ?? "-", privacy: .public)")
+        linkedFrom = DeepLink.returnTo(before: before, opened: link.server)
+        logger.info("deep_link verdict=opened host=\(link.server.host ?? "-", privacy: .public) back_to=\(self.linkedFrom?.host ?? "-", privacy: .public)")
         return true
     }
 
