@@ -123,7 +123,7 @@ signed in, with no "Not signed in" bar. On the server:
 grep -a cf_access ~/.amux/logs/server-rs.log | tail -3
 ```
 
-`verdict="cf_access_owner_session_established" who="you@example.com"` means it worked. After that
+`verdict="owner_shell_session_established" via="cloudflare_access" who="you@example.com"` means it worked. After that
 the browser carries amux's own session cookie, and loads show `owner_session="valid"`.
 
 ## Phones

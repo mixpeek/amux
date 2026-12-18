@@ -605,6 +605,10 @@
   .branch-badge.on-main { color: var(--yellow); }
   .branch-badge.on-branch { color: var(--green); }
   .branch-badge.conflict { color: var(--red) !important; }
+  .owner-device { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; border-bottom: 1px solid var(--border); }
+  .owner-device > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .owner-device small { display: block; color: var(--dim); }
+  #owner-devices .btn { min-height: 44px; flex-shrink: 0; }
   .branch-popover {
     position: fixed; z-index: 9999; width: 240px;
     background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg);

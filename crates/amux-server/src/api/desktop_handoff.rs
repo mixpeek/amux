@@ -37,7 +37,7 @@ use axum::Router;
 use base64::Engine as _;
 use serde::Deserialize;
 
-use super::static_files::{cf_access, has_owner_session, owner_session_value};
+use super::static_files::{cf_access, has_owner_session};
 use super::AppState;
 
 pub const SCHEME: &str = "amux-handoff";
@@ -284,7 +284,8 @@ async fn complete(State(state): State<AppState>, headers: HeaderMap, Form(p): Fo
         return refused(StatusCode::FORBIDDEN, reason, "This sign-in was already used or has expired",
             "<p>Start the sign-in again from the Amux app.</p>");
     }
-    let Some(session) = owner_session_value(&state) else {
+    let max_age = cf_access::expires_in(&headers).map_or(super::owner_sessions::MAX_AGE_S, |s| s.min(super::owner_sessions::MAX_AGE_S));
+    let Some(session) = super::owner_sessions::issue(&state, &headers, "desktop_handoff", max_age).await else {
         return not_signed_in();
     };
     let payload = serde_json::json!({
@@ -375,8 +376,17 @@ pub(crate) mod tests {
         use tower::ServiceExt;
         cf_access::install_for_test(cf::cfg("owner@example.com"), cf::keys("k1"));
         let st = app_state(Some("tok123"));
-        let session = owner_session_value(&st).unwrap();
-        let app = public_routes().with_state(st);
+        let session = crate::api::owner_sessions::issue(&st, &HeaderMap::new(), "bearer", 600).await.unwrap();
+        let app = public_routes().with_state(st.clone());
+        // The app gets a session of its own (#558): live, and not the browser's,
+        // so signing one out leaves the other.
+        let own_live_session = |v: &serde_json::Value| {
+            let got = v["owner_session"].as_str().expect("a session is handed over").to_string();
+            assert_ne!(got, session, "the browser's session is not shared");
+            let mut h = HeaderMap::new();
+            h.insert(header::COOKIE, format!("__Host-amux_owner={got}").parse().unwrap());
+            assert!(has_owner_session(&st, &h), "the handed-over session works");
+        };
         let app_priv = [42u8; 32];
         let state = "st-0123456789abcdef";
         let key = b64(&public_of(&app_priv));
@@ -452,7 +462,7 @@ pub(crate) mod tests {
         assert_eq!(ask("POST", vec![cookie.clone(), origin.clone()], format!("state=st-second-0123456789&key={other_key}&ticket={}", ticket_in(&p2))).await.0,
             StatusCode::FORBIDDEN, "a ticket for one key cannot hand off to another");
         let v = opened(&loc.unwrap());
-        assert_eq!(v["owner_session"], session.as_str());
+        own_live_session(&v);
         assert_eq!(v["state"], state);
         assert!(v["cf_authorization"].is_null(), "no Access sign-in, nothing to pass on");
         assert!(v["exp"].as_i64().unwrap() > chrono::Utc::now().timestamp());
@@ -472,7 +482,7 @@ pub(crate) mod tests {
         assert_eq!(s, StatusCode::SEE_OTHER);
         let v = opened_for(st3, &loc.unwrap());
         assert_eq!(v["cf_authorization"], good.as_str());
-        assert_eq!(v["owner_session"], session.as_str());
+        own_live_session(&v);
         // An Access sign-in that is not the owner, or not Access's, gets nothing.
         let stranger = cf::token("k1", cf::claims(cf::ISS, "aud-tag", "someone@example.com", 600));
         assert_eq!(ask("POST", vec![origin.clone(), ("cf-access-jwt-assertion", stranger)], q.clone()).await.0, StatusCode::UNAUTHORIZED);

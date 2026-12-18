@@ -1701,6 +1701,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST", "DELETE"],
     },
     RouteEntry {
+        path: "/api/connection/sessions",
+        methods: &["GET", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/connection/sessions/{id}",
+        methods: &["DELETE"],
+    },
+    RouteEntry {
+        path: "/desktop/handoff",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
         path: "/api/connection/certificate",
         methods: &["POST"],
     },

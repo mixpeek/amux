@@ -47,7 +47,7 @@ async fn call(method: &str, path: &str, owner: bool, body: Option<&str>, cookie:
 }
 
 /// The owner's browser session cookie, as the server derives it from the owner
-/// token (static_files.rs owner_session_value). A worker holds the bearer at
+/// token (owner_sessions.rs shared_value). A worker holds the bearer at
 /// most, never this cookie, so this is what "a person approved it" means here.
 fn owner_cookie() -> String {
     use sha2::Digest;

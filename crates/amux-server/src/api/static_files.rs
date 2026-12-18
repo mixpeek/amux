@@ -252,7 +252,7 @@ async fn serve_path(
 // Every `cookie` field, not the first: over HTTP/2 a browser may send each
 // cookie as its own field (RFC 7540 8.1.2.5), and reading only the first
 // missed the owner cookie whenever another cookie came ahead of it.
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(crate) fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -264,23 +264,8 @@ fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         })
 }
 
-pub(crate) fn owner_session_value(state: &AppState) -> Option<String> {
-    let owner_auth = state.auth_token.as_deref()?;
-    let mut hash = sha2::Sha256::new();
-    hash.update(format!("amux-owner-session:{owner_auth}"));
-    Some(hex::encode(hash.finalize()))
-}
-
 pub(crate) fn has_owner_session(state: &AppState, headers: &HeaderMap) -> bool {
-    match (
-        owner_session_value(state),
-        cookie_value(headers, OWNER_COOKIE),
-    ) {
-        (Some(expected), Some(provided)) => {
-            super::auth::constant_time_eq(provided.as_bytes(), expected.as_bytes())
-        }
-        _ => false,
-    }
+    super::owner_sessions::current(state, headers).is_some()
 }
 
 // A cookie proves access to the bootstrap, not to API mutations. Keep that
@@ -295,8 +280,8 @@ pub(crate) fn owner_session_status(state: &AppState, headers: &HeaderMap) -> &'s
     }
 }
 
-pub(crate) fn establish_owner_session(state: &AppState) -> Response {
-    let Some(value) = owner_session_value(state) else {
+pub(crate) async fn establish_owner_session(state: &AppState, headers: &HeaderMap, via: &'static str) -> Response {
+    let Some(value) = super::owner_sessions::issue(state, headers, via, super::owner_sessions::MAX_AGE_S).await else {
         return Redirect::to("/").into_response();
     };
     let cookie =
@@ -441,7 +426,7 @@ async fn serve_shell(
     // worker starts. The resulting HttpOnly cookie survives the SW's canonical
     // `/` fetch and reload without leaving the bearer in history or caches.
     if super::auth::has_owner_query_token(state, uri) {
-        return establish_owner_session(state);
+        return establish_owner_session(state, headers, "bearer").await;
     }
     // Same-owner Tailscale devices may opt into the existing HttpOnly owner
     // session. Use the real socket peer and daemon identity, never a forwarded
@@ -452,7 +437,7 @@ async fn serve_shell(
     {
         if let Some(ip) = peer {
             if tailnet_auth::verified(ip).await {
-                return establish_owner_session(state);
+                return establish_owner_session(state, headers, "tailnet").await;
             }
         }
         // A Cloudflare Access sign-in, verified against the team's signing
@@ -460,33 +445,39 @@ async fn serve_shell(
         // than a redirect: an installed app's service worker refreshes `/` in
         // the background and would cache a redirect's landing page as the shell.
         if let Some(email) = cf_access::verified(headers).await {
-            return owner_shell_with_new_session(state, legacy, headers, uri, peer, &email);
+            return owner_shell_with_new_session(state, legacy, headers, uri, peer, &email, "cloudflare_access").await;
         }
+    }
+    // A device still holding the cookie all devices shared gets its own (#558).
+    if super::owner_sessions::current(state, headers).is_some_and(|s| s.shared) {
+        return owner_shell_with_new_session(state, legacy, headers, uri, peer, "shared cookie", "upgrade").await;
     }
     serve_index(state, legacy, headers, uri, peer)
 }
 
 /// The owner shell for a request whose identity was just verified, carrying
 /// the Set-Cookie that makes the owner session stick for later loads.
-fn owner_shell_with_new_session(
+async fn owner_shell_with_new_session(
     state: &AppState,
     legacy: Option<u16>,
     headers: &HeaderMap,
     uri: &Uri,
     peer: Option<IpAddr>,
     who: &str,
+    via: &'static str,
 ) -> Response {
-    let Some(value) = owner_session_value(state) else {
+    // No longer than the Access session that signed this browser in.
+    let max_age = cf_access::expires_in(headers).map_or(super::owner_sessions::MAX_AGE_S, |s| s.min(super::owner_sessions::MAX_AGE_S));
+    let Some(value) = super::owner_sessions::issue(state, headers, via, max_age).await else {
         return serve_index(state, legacy, headers, uri, peer);
     };
     let mut with_session = headers.clone();
     let Ok(cookie_header) = HeaderValue::from_str(&format!("{OWNER_COOKIE}={value}")) else {
         return serve_index(state, legacy, headers, uri, peer);
     };
-    with_session.append(header::COOKIE, cookie_header);
+    // Replace, not append: the first cookie of a name is the one read.
+    with_session.insert(header::COOKIE, cookie_header);
     let mut response = serve_index(state, legacy, &with_session, uri, peer);
-    // No longer than the Access session that signed this browser in.
-    let max_age = cf_access::expires_in(headers).map_or(2_592_000, |s| s.min(2_592_000));
     let cookie =
         format!("{OWNER_COOKIE}={value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={max_age}");
     response.headers_mut().insert(
@@ -496,10 +487,11 @@ fn owner_shell_with_new_session(
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     tracing::info!(
         target: "amux::auth",
-        verdict = "cf_access_owner_session_established",
+        verdict = "owner_shell_session_established",
+        via,
         who,
         max_age,
-        "a verified Cloudflare Access sign-in was exchanged for the HttpOnly owner session"
+        "a verified sign-in was exchanged for this device's HttpOnly owner session"
     );
     response
 }

@@ -25,6 +25,8 @@ pub fn routes(dir: PathBuf) -> Router<AppState> {
                 .delete(sign_out)
                 .layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
+        .route("/api/connection/sessions", get(sessions).delete(end_session))
+        .route("/api/connection/sessions/{id}", axum::routing::delete(end_session))
         .route(
             "/api/connection/certificate",
             post(certificate).layer(axum::extract::DefaultBodyLimit::max(100_000)),
@@ -101,7 +103,7 @@ pub async fn sign_in(
     }) {
         return refusal(StatusCode::UNAUTHORIZED, "invalid_owner_token");
     }
-    let established = super::static_files::establish_owner_session(&state);
+    let established = super::static_files::establish_owner_session(&state, &headers, "bearer").await;
     let mut response = (
         [("cache-control", "no-store")],
         Json(json!({"ok":true,"reload":"/api/_clear_sw"})),
@@ -120,9 +122,17 @@ pub async fn sign_in(
 /// end, so the next load asks for credentials again (the Connect tab's Sign out,
 /// 2026-10-17). Same-origin only, like sign-in, so another site cannot sign you out.
 /// It needs no credential: it only removes the caller's own cookies.
-pub async fn sign_out(OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Response {
+pub async fn sign_out(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Response {
     if !same_origin(&headers, &uri) {
         return refusal(StatusCode::FORBIDDEN, "same_origin_required");
+    }
+    // End it on the server too, so a copied cookie stops working. The cookie
+    // all devices shared is only dropped here: ending it signs out the others.
+    if let Some(s) = super::owner_sessions::current(&state, &headers).filter(|s| !s.shared) {
+        if let Err(e) = super::owner_sessions::revoke(&state, Some(s.id), "sign_out").await {
+            tracing::error!(target: "amux::auth", error = %e, verdict = "owner_session_revoke_failed", "sign out could not end the session");
+            return refusal(StatusCode::INTERNAL_SERVER_ERROR, "session_not_ended");
+        }
     }
     tracing::info!(target: "amux::auth", verdict = "owner_session_ended", "connection signed out on this device");
     let mut response = (
@@ -139,6 +149,39 @@ pub async fn sign_out(OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Resp
             .append("set-cookie", HeaderValue::from_static(cookie));
     }
     response
+}
+/// The devices signed in as the owner (#558).
+async fn sessions(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !owner(&state, &headers) {
+        return refusal(StatusCode::FORBIDDEN, "owner_required");
+    }
+    let mine = super::owner_sessions::current(&state, &headers).map(|s| s.id);
+    match super::owner_sessions::list(&state, mine.as_deref()) {
+        Ok(v) => ([("cache-control", "no-store")], Json(json!({"ok": true, "measured": true, "n_considered": v.len(), "sessions": v}))).into_response(),
+        Err(e) => {
+            tracing::warn!(target: "amux::auth", error = %e, verdict = "owner_sessions_unlisted", "the device list could not be read");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "measured": false, "why_unmeasured": "store unreadable"}))).into_response()
+        }
+    }
+}
+async fn end_session(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap,
+    id: Option<axum::extract::Path<String>>) -> Response {
+    if !same_origin(&headers, &uri) {
+        return refusal(StatusCode::FORBIDDEN, "same_origin_required");
+    }
+    if !owner(&state, &headers) {
+        return refusal(StatusCode::FORBIDDEN, "owner_required");
+    }
+    let one = id.map(|p| p.0);
+    let named = one.is_some();
+    match super::owner_sessions::revoke(&state, one, if named { "device_list" } else { "everywhere" }).await {
+        Ok(0) if named => refusal(StatusCode::NOT_FOUND, "no_such_session"),
+        Ok(n) => ([("cache-control", "no-store")], Json(json!({"ok": true, "ended": n}))).into_response(),
+        Err(e) => {
+            tracing::error!(target: "amux::auth", error = %e, verdict = "owner_session_revoke_failed", "a device could not be signed out");
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "session_not_ended")
+        }
+    }
 }
 async fn status(
     State(state): State<AppState>,
@@ -511,6 +554,47 @@ mod tests {
             snapshot,
             std::fs::read(tls_dir.join("connection.pem")).unwrap()
         );
+    }
+
+    /// #558: two devices sign in, one is signed out from the list, and its
+    /// cookie stops working while the other's keeps working.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_device_can_be_signed_out_from_the_list_and_sign_out_ends_it_on_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let router = app(Some("owner-secret"), dir.path());
+        let send = |method: &'static str, path: String, cookie: String, origin: &'static str, body: Option<serde_json::Value>| {
+            let router = router.clone();
+            async move {
+                let mut b = Request::builder().uri(path).method(method).header("host", "localhost:18972").header("origin", origin);
+                if !cookie.is_empty() { b = b.header("cookie", cookie); }
+                if body.is_some() { b = b.header("content-type", "application/json"); }
+                let mut req = b.body(body.map_or(Body::empty(), |v| Body::from(v.to_string()))).unwrap();
+                req.extensions_mut().insert(ConnectInfo("127.0.0.1:12345".parse::<std::net::SocketAddr>().unwrap()));
+                let r = router.oneshot(req).await.unwrap();
+                let set = r.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok())
+                    .find(|c| c.starts_with("__Host-amux_owner=")).map(|c| c.split(';').next().unwrap().to_string());
+                let status = r.status();
+                let bytes = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
+                (status, set, serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default())
+            }
+        };
+        let here = "https://localhost:18972";
+        let login = || send("POST", "/api/connection/session".into(), String::new(), here, Some(json!({"token": "owner-secret"})));
+        let (phone, mac) = (login().await.1.unwrap(), login().await.1.unwrap());
+        assert_ne!(phone, mac, "each device has its own cookie");
+        let all = "/api/connection/sessions".to_string();
+        let (st, _, v) = send("GET", all.clone(), mac.clone(), here, None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let other = v["sessions"].as_array().unwrap().iter().find(|s| s["current"] == false && s["shared"] == false).expect("the phone")["id"]
+            .as_str().unwrap().to_string();
+        let one = format!("{all}/{other}");
+        assert_eq!(send("DELETE", one.clone(), mac.clone(), "https://evil.test", None).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(send("DELETE", one.clone(), String::new(), here, None).await.0, StatusCode::FORBIDDEN, "no credential, no sign-out of others");
+        assert_eq!(send("DELETE", one.clone(), mac.clone(), here, None).await.0, StatusCode::OK);
+        assert_eq!(send("DELETE", one, mac.clone(), here, None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(send("GET", all.clone(), phone, here, None).await.0, StatusCode::FORBIDDEN, "the phone's cookie is dead");
+        assert_eq!(send("DELETE", "/api/connection/session".into(), mac.clone(), here, None).await.0, StatusCode::OK);
+        assert_eq!(send("GET", all, mac, here, None).await.0, StatusCode::FORBIDDEN, "a copy of a signed-out cookie is dead too");
     }
 
     #[tokio::test]

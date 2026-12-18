@@ -221,6 +221,7 @@ pub(crate) mod send_probe;
 pub mod session_verbs;
 pub mod sessions_git;
 pub mod worker_worktrees;
+pub(crate) mod owner_sessions;
 pub mod sessions_legacy;
 pub mod worker_files;
 pub mod artifacts;

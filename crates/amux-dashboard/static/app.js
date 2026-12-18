@@ -3329,6 +3329,45 @@ async function _connectionSignOut() {
   } catch (e) { _connectionSecurityError('Sign out did not complete. ' + e.message); return; }
   location.assign('/api/_clear_sw');
 }
+// Every device signed in as the owner, each with its own session (#558).
+function _ownerDeviceName(s) {
+  if (s.shared) return 'Devices signed in before this update';
+  const ua = s.user_agent || '';
+  const on = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Macintosh/.test(ua) ? 'Mac'
+    : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
+  const app = s.via === 'desktop_handoff' ? 'amux app' : /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox'
+    : /Chrome\/|CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return [on, app].filter(Boolean).join(' · ') || 'Unknown device';
+}
+async function _ownerDevicesLoad() {
+  const el = document.getElementById('owner-devices');
+  if (!el) return;
+  try {
+    const r = await fetch(location.origin + '/api/connection/sessions', { headers: _authHeaders(), credentials: 'same-origin', cache: 'no-store' });
+    const d = await r.json();
+    if (r.status === 403) { el.textContent = 'Only the owner can see signed-in devices.'; return; }
+    if (!r.ok) throw new Error(d.why_unmeasured || d.error || r.status);
+    const via = { bearer: 'owner token', tailnet: 'Tailscale', cloudflare_access: 'Cloudflare Access', desktop_handoff: 'browser sign-in', upgrade: 'moved from the old sign-in' };
+    const list = d.sessions || [];
+    el.innerHTML = list.map(s => '<div class="owner-device" data-id="' + esc(s.id) + '"><div>' + esc(_ownerDeviceName(s)) + (s.current ? ' (this device)' : '')
+      + '<small>' + (s.shared ? 'Each moves to its own entry when it next opens amux. Signing this out ends all of them.'
+        : 'Signed in with ' + esc(via[s.via] || s.via) + ' · used ' + esc(timeAgo(s.last_seen))) + '</small></div>'
+      + '<button type="button" class="btn" onclick="_ownerDeviceEnd(this.closest(\'.owner-device\').dataset.id,' + !!s.current + ')">Sign out</button></div>').join('')
+      + (list.length ? '<button type="button" class="btn danger" onclick="_ownerDeviceEnd(null,true)">Sign out everywhere</button>' : '<p class="connection-help">No device is signed in.</p>');
+  } catch (e) { el.textContent = 'Signed-in devices could not be read: ' + (e.message || e); }
+}
+async function _ownerDeviceEnd(id, here) {
+  if (!await showConfirm(id ? 'Sign this device out? It needs to sign in again to open amux.'
+    : 'Sign out every device, including this one? Each needs to sign in again.', 'Sign out', true)) return;
+  try {
+    const r = await fetch(location.origin + '/api/connection/sessions' + (id ? '/' + encodeURIComponent(id) : ''),
+      { method: 'DELETE', headers: _authHeaders(), credentials: 'same-origin', cache: 'no-store' });
+    if (!r.ok && r.status !== 404) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    showToast(id ? 'Signed out.' : 'Signed out everywhere.');
+    if (here) { location.assign('/api/_clear_sw'); return; }
+  } catch (e) { showToast('Not signed out: ' + (e.message || e)); }
+  _ownerDevicesLoad();
+}
 async function _connectionSignIn() {
   if(_connectionSecurityBusy) return;
   const input=document.getElementById('connection-owner-token');

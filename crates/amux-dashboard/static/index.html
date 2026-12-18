@@ -594,6 +594,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <button class="btn" id="connection-cloud-account" style="display:none" onclick="_appBridge('settings')">amux Cloud account</button>
           <a class="btn" id="connection-allowlist" style="display:none" href="/_door/allowlist">Address allowlist</a>
           <p class="connection-help" id="connection-sign-out-help">Ends this connection on this device. Then sign in again, or connect to another server by its address.</p>
+          <details class="settings-fold" id="owner-devices-fold" ontoggle="if(this.open)_ownerDevicesLoad()"><summary class="settings-section-label">Signed-in devices</summary>
+            <div id="owner-devices" aria-live="polite"></div>
+          </details>
         </section>
         <div class="settings-sep"></div>
         <section class="settings-section" id="tailnet-join">
