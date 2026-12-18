@@ -200,12 +200,11 @@ self.addEventListener('fetch', e => {
     // a clean URL. Never answer that one-time exchange from the canonical `/`
     // cache: doing so drops the query before the server sees it and leaves the
     // correct owner credential looking exactly like an unauthenticated peer.
-    // `fetch(e.request)` follows the server redirect on the network, applying
-    // Set-Cookie before the clean owner shell is returned.
-    if (url.searchParams.has('_token') || url.searchParams.has('_fresh')) {
-      e.respondWith(fetch(e.request));
-      return;
-    }
+    // The browser takes these loads itself: it applies Set-Cookie, and follows
+    // a sign-in proxy's redirect to another site. Answered from here, that
+    // redirect failed in WebKit ("internal error", nightly run 50329640463)
+    // and left the saved copy up with no login page.
+    if (url.searchParams.has('_token') || url.searchParams.has('_fresh')) return;
     const canonical = new Request('/', { headers: { 'Accept': 'text/html' } });
     // STALE-WHILE-REVALIDATE, not network-first. The shell is ~1.6MB of inline
     // HTML/CSS/JS; network-first meant every single load blocked on that full

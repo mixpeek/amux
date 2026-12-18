@@ -2036,6 +2036,10 @@ const _DELIVERY_STEAL_MS = 30000;
 // A visible window takes it over; the work reads the queue when it runs, so a
 // holder that wakes later applies its change to the current queue.
 const _STORAGE_STEAL_MS = 3000;
+// Did a request whose only signal is AbortSignal.timeout() run out of time?
+// Safari rejects it as AbortError "Fetch is aborted", so a check for
+// TimeoutError alone showed iPhones that text (nightly iOS run, 2026-12-18).
+function _isTimeoutError(e) { return !!e && (e.name === 'TimeoutError' || e.name === 'AbortError'); }
 function _outboxStorageLock(work) {
   const name = 'amux-outbox-storage';
   if (!navigator.locks || typeof AbortSignal === 'undefined' || !AbortSignal.timeout) return _outboxLock(name, work);
@@ -23137,7 +23141,7 @@ async function _pcuDecide(decision) {
     if (!r.ok) { showToast('Not saved: ' + (out.error || ('HTTP ' + r.status))); return; }
     showToast(decision === 'approve' ? _pcuAppName(d.ask.resource) + ' allowed for ' + w + '; it was told to retry' : 'Kept refused: ' + w + ' still may not use ' + _pcuAppName(d.ask.resource));
   } catch (e) {
-    showToast('Not saved: ' + (e && e.name === 'TimeoutError' ? 'amux did not answer in 15s' : 'amux is unreachable'));
+    showToast('Not saved: ' + (_isTimeoutError(e) ? 'amux did not answer in 15s' : 'amux is unreachable'));
   } finally {
     btns.forEach(b => b.disabled = false);
     await _peekComputerHeadLoad();
@@ -88043,7 +88047,7 @@ async function _drawSave(opts) {
       _drawRememberRecent(false);
     }
   } catch (e) {
-    const msg = (e && e.name === 'TimeoutError') ? 'the server did not answer in 20s' : String(e && e.message || e);
+    const msg = _isTimeoutError(e) ? 'the server did not answer in 20s' : String(e && e.message || e);
     if (path === d.path) _drawSaveFailed(msg, {});
   } finally {
     d.saving = false;
@@ -94722,7 +94726,7 @@ async function _facEnter() {
   try { await Promise.all([_facTemplates(), _facLoad(), _facAppsLoad()]); }
   catch (e) {
     window._clientDebug && window._clientDebug('factory', { verdict: 'factories_load_failed', error: String(e.message).slice(0, 160), measured: true, n_considered: 1 });
-    root.innerHTML = '<div class="fac-wrap"><div class="ui-error">Could not load factories: ' + esc(e.name === 'TimeoutError' ? 'the server did not answer in time' : e.message)
+    root.innerHTML = '<div class="fac-wrap"><div class="ui-error">Could not load factories: ' + esc(_isTimeoutError(e) ? 'the server did not answer in time' : e.message)
       + '</div><button class="btn" onclick="_facEnter()">Try again</button></div>';
     return;
   }

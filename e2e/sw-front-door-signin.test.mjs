@@ -29,10 +29,10 @@ function worker({ cached, net }) {
   });
   return {
     posted, asked, put,
-    async load(mode = 'navigate') {
+    async load(mode = 'navigate', url = 'https://x/') {
       let answer; const waits = [];
       on.fetch({
-        request: { method: 'GET', url: 'https://x/', mode },
+        request: { method: 'GET', url, mode },
         respondWith: p => { answer = p; }, waitUntil: p => waits.push(p), resultingClientId: 'new-window',
       });
       const r = await answer;
@@ -64,4 +64,10 @@ test('with nothing saved, the app goes to the login page instead of "Offline"', 
   const w = worker({ cached: undefined, net: async (req, opts) => (opts && opts.redirect === 'manual' ? REDIRECT : LOGIN) });
   assert.equal(await w.load('navigate'), LOGIN, 'the navigation takes the redirect itself');
   assert.equal(w.asked.length, 2);
+});
+
+test('a sign-in load is the browser\'s own: the worker does not answer it', async () => {
+  const w = worker({ cached: SAVED, net: async () => REDIRECT });
+  for (const q of ['_fresh=signin', '_fresh=proxy', '_token=x']) assert.equal(await w.load('navigate', 'https://x/?' + q), undefined, q);
+  assert.deepEqual(w.asked, [], 'nothing was fetched from the worker');
 });

@@ -16,7 +16,7 @@ test.use({ serviceWorkers: 'allow' });
 const listen = (s: http.Server) => new Promise<number>(r =>
   s.listen(0, '127.0.0.1', () => r((s.address() as AddressInfo).port)));
 
-test('an expired proxy login says so, and Sign in reaches the login page past the cached shell', async ({ page, baseURL }, info) => {
+test('an expired proxy login opens the login page by itself, and Sign in reaches it when that just ran', async ({ page, baseURL }, info) => {
   test.setTimeout(150_000);
   const upstream = new URL(baseURL!);
   let signedIn = true, origin = '';
@@ -53,9 +53,23 @@ test('an expired proxy login says so, and Sign in reaches the login page past th
     await expect.poll(() => page.evaluate(async () => !!navigator.serviceWorker?.controller
       && !!(await caches.match('/'))), { timeout: 15000 }).toBe(true);
 
-    signedIn = false;
-    proxy.closeAllConnections();
-    await page.reload();
+    // The worker sees the redirect and the app goes to the login page with no
+    // click. That navigation replaces the reload, so do not wait for its load.
+    const expire = async () => {
+      signedIn = false;
+      proxy.closeAllConnections();
+      await page.reload({ waitUntil: 'commit' });
+    };
+    const heading = page.getByRole('heading', { name: 'Proxy login' });
+    await expire();
+    await expect(heading).toBeVisible({ timeout: 15000 });
+    await page.getByRole('link', { name: 'Continue' }).click();
+    await expect(pill).toHaveText(/Live|Polling/, { timeout: 45000 });
+
+    // It goes by itself at most once a minute. Inside that minute the app
+    // says so and offers the button.
+    await page.evaluate(() => sessionStorage.setItem('amux_front_door_signin', String(Date.now())));
+    await expire();
     await expect(pill).toHaveText('Sign in again', { timeout: 15000 });
     // Still the cached shell: the reload did not reach the login page.
     expect(new URL(page.url()).origin).toBe(origin);
@@ -70,7 +84,7 @@ test('an expired proxy login says so, and Sign in reaches the login page past th
     // The notice re-renders on each automatic retry, so hold the button.
     const button = await notice.getByRole('button', { name: 'Sign in', exact: true }).elementHandle();
     await button!.evaluate((b: HTMLElement) => b.click());
-    await expect(page.getByRole('heading', { name: 'Proxy login' })).toBeVisible({ timeout: 15000 });
+    await expect(heading).toBeVisible({ timeout: 15000 });
     await page.getByRole('link', { name: 'Continue' }).click();
     await expect(pill).toHaveText(/Live|Polling/, { timeout: 45000 });
   } finally {
@@ -88,8 +102,11 @@ test('signing in from another tab recovers without a click', async ({ page }) =>
   await page.goto('/#view=workers');
   const pill = page.locator('#conn-status').first();
   await expect(pill).toHaveText(/Live|Polling/, { timeout: 45000 });
-  await page.evaluate(() => (window as any)._sessionReadFailed(0, 'proxy_login'));
-  await expect(pill).toHaveText('Sign in again');
+  // Read in the same turn: a list read already in flight can recover at once.
+  expect(await page.evaluate(() => {
+    (window as any)._sessionReadFailed(0, 'proxy_login');
+    return document.getElementById('conn-status')!.textContent;
+  })).toBe('Sign in again');
   // The automatic retry backs off up to 10 s (_scheduleSessionReadRetry), so
   // a retry already backed off plus a slow fetch can pass 15 s on a busy host.
   await expect(pill).toHaveText(/Live|Polling/, { timeout: 45000 });
