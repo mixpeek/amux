@@ -204,29 +204,51 @@ esac
 # went from 34.7 to 46.2 min. Critical is the resources boundary's test
 # (5-min load per core at or above 2.5), read here without a server call.
 # AMUX_CARGO_LOAD_PER_CORE stands in for the measured load (tests).
-_load_pc="${AMUX_CARGO_LOAD_PER_CORE:-}"
-if [ -z "$_load_pc" ]; then
-  if [ -r /proc/loadavg ]; then
-    _load_pc=$(awk -v n="$(nproc 2>/dev/null || echo 1)" '{printf "%.2f", $2 / (n > 0 ? n : 1)}' /proc/loadavg 2>/dev/null || true)
-  else
-    _ncpu=$({ /usr/sbin/sysctl -n hw.ncpu || sysctl -n hw.ncpu; } 2>/dev/null || echo 0)
-    _load_pc=$({ /usr/sbin/sysctl -n vm.loadavg || sysctl -n vm.loadavg; } 2>/dev/null \
-      | awk -v n="$_ncpu" '{ if (n > 0) printf "%.2f", $3 / n }' || true)
+#
+# READ AGAIN ON EVERY POLL WHILE WAITING (12-18). It was read once, before the
+# wait, so a build that began waiting on a critical host kept the one-build
+# rule after the load fell: it needed both slots empty in the same poll, and
+# newer builds on the calm host kept taking them. AMUX_CARGO_LOAD_FILE names a
+# file holding the load, for a test that changes it during a wait.
+_load_per_core() {
+  local l="${AMUX_CARGO_LOAD_PER_CORE:-}" n
+  if [ -n "${AMUX_CARGO_LOAD_FILE:-}" ]; then
+    l=$(cat "$AMUX_CARGO_LOAD_FILE" 2>/dev/null || true)
+  elif [ -z "$l" ] && [ -r /proc/loadavg ]; then
+    l=$(awk -v n="$(nproc 2>/dev/null || echo 1)" '{printf "%.2f", $2 / (n > 0 ? n : 1)}' /proc/loadavg 2>/dev/null || true)
+  elif [ -z "$l" ]; then
+    n=$({ /usr/sbin/sysctl -n hw.ncpu || sysctl -n hw.ncpu; } 2>/dev/null || echo 0)
+    l=$({ /usr/sbin/sysctl -n vm.loadavg || sysctl -n vm.loadavg; } 2>/dev/null \
+      | awk -v n="$n" '{ if (n > 0) printf "%.2f", $3 / n }' || true)
   fi
-fi
+  printf '%s' "$l"
+}
 _crit_pc="${AMUX_CARGO_CRITICAL_LOAD_PER_CORE:-2.5}"
-if [ -n "$_load_pc" ] && awk -v l="$_load_pc" -v c="$_crit_pc" 'BEGIN { exit !(l + 0 >= c + 0) }'; then
-  _throttle_max=1
-  _crit_single=1
-  [ "${CARGO_BUILD_JOBS:-2}" -gt 1 ] 2>/dev/null && export CARGO_BUILD_JOBS=1
-  [ "${RUST_TEST_THREADS:-2}" -gt 1 ] 2>/dev/null && export RUST_TEST_THREADS=1
-  echo "safe-cargo.sh: the host is critical (load ${_load_pc} per core, limit ${_crit_pc}); one build at a time with ${CARGO_BUILD_JOBS} job (verdict=cargo_host_critical_single_slot)" >&2
-fi
+_crit_single=0
+_calm_max="$_throttle_max"; _calm_jobs="${CARGO_BUILD_JOBS:-2}"; _calm_threads="${RUST_TEST_THREADS:-2}"
+_judge_load() {
+  local l; l=$(_load_per_core)
+  if [ -n "$l" ] && awk -v l="$l" -v c="$_crit_pc" 'BEGIN { exit !(l + 0 >= c + 0) }'; then
+    [ "$_crit_single" = 0 ] || return 0
+    _throttle_max=1
+    _crit_single=1
+    [ "$_calm_jobs" -gt 1 ] 2>/dev/null && export CARGO_BUILD_JOBS=1
+    [ "$_calm_threads" -gt 1 ] 2>/dev/null && export RUST_TEST_THREADS=1
+    echo "safe-cargo.sh: the host is critical (load ${l} per core, limit ${_crit_pc}); one build at a time with ${CARGO_BUILD_JOBS} job (verdict=cargo_host_critical_single_slot)" >&2
+  elif [ "$_crit_single" = 1 ]; then
+    _throttle_max="$_calm_max"
+    _crit_single=0
+    export CARGO_BUILD_JOBS="$_calm_jobs" RUST_TEST_THREADS="$_calm_threads"
+    echo "safe-cargo.sh: the host is no longer critical (load ${l:-unread} per core, limit ${_crit_pc}); ${_throttle_max} build(s) at a time again (verdict=cargo_host_calm_again)" >&2
+  fi
+  return 0
+}
 _throttle_dir="$HOME/.amux/cargo-throttle"
 mkdir -p "$_throttle_dir" 2>/dev/null || true
 _throttle_slot=""
 _throttle_announced=0
 while [ -z "$_throttle_slot" ]; do
+  _judge_load
   _n=1
   while [ "$_n" -le "$_throttle_max" ]; do
     _cand="$_throttle_dir/slot-$_n"
