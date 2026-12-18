@@ -53,7 +53,8 @@ HIST = [{"id": 101, "ts": $NOW - 3600000, "session": "w-other", "sender": "owner
         {"id": 202, "ts": $NOW - 3600000, "session": "w-srv", "sender": "owner", "kind": "human", "text": "fix the card count"},
         {"id": 303, "ts": $NOW - 1800000, "session": "w-other", "sender": "owner", "kind": "human", "text": "hows mac perf?"},
         {"id": 404, "ts": $NOW - 1700000, "session": "w-other", "sender": "owner", "kind": "human", "text": "make sure u fix it"},
-        {"id": 505, "ts": $NOW - 1600000, "session": "w-other", "sender": "owner", "kind": "human", "text": "add the export button"}]
+        {"id": 505, "ts": $NOW - 1600000, "session": "w-other", "sender": "owner", "kind": "human", "text": "add the export button"},
+        {"id": 707, "ts": $NOW - 1500000, "session": "w-other", "sender": "owner", "kind": "human", "delivery": "voided", "text": "review and merge each PR"}]
 OLD = {"606": {"id": 606, "ts": $NOW - 30 * 86400000, "session": "w-other", "sender": "owner", "kind": "human", "text": "the gate re-creates its checkout"}}
 # The server's answered rule (AF-1059), as GET /api/task-history/requests reports it.
 REQS = {"w-other": [{"id": "MSG-303", "status": "answered", "evidence": "replied: The Mac is healthy"}]}
@@ -97,6 +98,10 @@ pass=$((pass+1))
 echo "$OUT" | grep -E '^answered +w-other +MSG-303 ' >/dev/null && echo "$OUT" | grep -q 'replied: The Mac is healthy' || fail "an answered question reads answered with its reply: $OUT"
 pass=$((pass+1))
 echo "$OUT" | grep -E '^open +w-other +MSG-404' >/dev/null || fail "an unanswered ask stays open: $OUT"
+pass=$((pass+1))
+# MSG-155775: a message removed from the queue before the worker got it asked
+# nothing, so it is not an open request.
+echo "$OUT" | grep -q 'MSG-707' && fail "a removed message is not a request: $OUT"
 pass=$((pass+1))
 echo "$OUT" | grep -q ', 1 answered, ' || fail "the summary counts answered: $OUT"
 pass=$((pass+1))

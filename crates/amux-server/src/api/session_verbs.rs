@@ -11041,10 +11041,12 @@ async fn steer_enqueue_precond_with_id(
                         return Ok(crate::db::WriteOutcome {applied:false,events:vec![]});
                     }
                 }
+                // A row someone REMOVED was never delivered: sending the same
+                // text again is a new request, not a duplicate.
                 let delivered = conn
                     .query_row(
-                        "SELECT 1 FROM steering_history WHERE id=?1 LIMIT 1",
-                        rusqlite::params![fixed],
+                        "SELECT 1 FROM steering_history WHERE id=?1 AND COALESCE(outcome,'')<>?2 LIMIT 1",
+                        rusqlite::params![fixed, STEER_REMOVED],
                         |_| Ok(true),
                     )
                     .unwrap_or(false);
@@ -14217,12 +14219,20 @@ pub(crate) fn all_lane_names() -> Vec<String> {
     names
 }
 
+/// [`queue_boot_prompt_with_id`] for a caller that records no Messages row.
+async fn queue_boot_prompt(state: &AppState, name: &str, text: &str, origin: SendOrigin) -> (bool, String) {
+    queue_boot_prompt_with_id(state, name, text, origin, &mut None).await
+}
+
 /// A deferred boot prompt is durable input, not a confirmed submission.
-async fn queue_boot_prompt(
+/// `queue_id` names the queued row, so the send's Messages row is linked to it
+/// and reads delivered, or removed, when the row is.
+async fn queue_boot_prompt_with_id(
     state: &AppState,
     name: &str,
     text: &str,
     origin: SendOrigin,
+    queue_id: &mut Option<String>,
 ) -> (bool, String) {
     // Empty input is a control probe, never future model work. In particular,
     // a startup picker cannot consume a suggested prompt that does not exist.
@@ -14248,6 +14258,7 @@ async fn queue_boot_prompt(
                 verdict = "boot_delivery_queued",
                 "exact boot prompt retained for the single durable delivery claimant"
             );
+            *queue_id = Some(row.id);
             (
                 true,
                 "queued (steering) — waiting for fresh boot readiness".into(),
@@ -15217,7 +15228,7 @@ async fn send_text_inner_bound_body(
                 "boot readiness not freshly observed; durable message remains queued".into(),
             );
         } else {
-            return queue_boot_prompt(state, name, text, origin).await;
+            return queue_boot_prompt_with_id(state, name, text, origin, queue_id).await;
         }
     } else if boot_pending {
         update_meta(name, &[("boot_readiness_pending", json!(false))]);
@@ -15309,7 +15320,7 @@ async fn send_text_inner_bound_body(
         tracing::warn!(session = name, measured = false, n_considered = 1,
             verdict = "send_held_tmux_unanswered",
             "tmux did not answer, so the send queued instead of starting the worker");
-        let (ok, msg) = queue_boot_prompt(state, name, text, origin).await;
+        let (ok, msg) = queue_boot_prompt_with_id(state, name, text, origin, queue_id).await;
         return if ok && !text.trim().is_empty() {
             (true, "queued (steering) — tmux did not answer, worker left as it is".into())
         } else {
@@ -15327,7 +15338,7 @@ async fn send_text_inner_bound_body(
             return (false, "not running".into());
         }
         // Persist before boot; failure/restart cannot lose the accepted bytes.
-        let queued = queue_boot_prompt(state, name, text, origin).await;
+        let queued = queue_boot_prompt_with_id(state, name, text, origin, queue_id).await;
         if !queued.0 {
             return queued;
         }
@@ -30327,6 +30338,29 @@ pub(crate) fn steer_guard_is_system(guard: &str) -> bool {
     !guard.is_empty() && guard != "selector-answer"
 }
 
+/// The outcome of a queued message somebody removed before it was delivered.
+pub(crate) const STEER_REMOVED: &str = "void:removed by request";
+
+/// Record queued rows about to be deleted as removed. Without this the delete
+/// left no trace: the Messages row read `queued` for good, `amux requests` kept
+/// the request open, and a removed message looked exactly like a lost one
+/// (MSG-155775, velocity audit 2026-12-18). The 0086 trigger turns the `void:`
+/// outcome into delivery `voided` on the linked Messages row.
+fn record_steer_removed(conn: &rusqlite::Connection, filter: &'static str, key: &str) -> rusqlite::Result<()> {
+    let rows: Vec<(String, String)> = conn
+        .prepare(&format!("SELECT id, text FROM steering_queue WHERE {filter}"))?
+        .query_map([key], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, text) in rows {
+        conn.execute(
+            "INSERT OR REPLACE INTO steering_history(id,session,text,queued_at,delivered_at,outcome,guard,sender) \
+             SELECT id,session,?2,queued_at,?3,?4,guard,sender FROM steering_queue WHERE id=?1",
+            rusqlite::params![id, redact_secrets(&text), now_f64(), STEER_REMOVED],
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn steer_mutate(
     state: &AppState,
     name: &str,
@@ -30377,8 +30411,12 @@ pub(crate) async fn steer_mutate(
                         )
                         .ok();
                     sent_src = steer_row_source(conn, &id2);
+                    if !sent {
+                        record_steer_removed(conn, "id=?1", &id2)?;
+                    }
                     removed = conn.execute("DELETE FROM steering_queue WHERE id=?", [&id2])? as i64;
                 } else if include_system {
+                    record_steer_removed(conn, "session=?1", &session)?;
                     removed = conn.execute("DELETE FROM steering_queue WHERE session=?", [&session])? as i64;
                 } else {
                     // Clear-all spares SYSTEM rows (board pushes, schedules —
@@ -30392,6 +30430,8 @@ pub(crate) async fn steer_mutate(
                         [&session],
                         |r| r.get::<_, i64>(0),
                     )?;
+                    record_steer_removed(
+                        conn, "session=?1 AND (COALESCE(guard,'')='' OR guard = 'selector-answer')", &session)?;
                     removed = conn.execute(
                         "DELETE FROM steering_queue WHERE session=? \
                          AND (COALESCE(guard,'')='' OR guard = 'selector-answer')",
@@ -30432,6 +30472,11 @@ pub(crate) async fn steer_mutate(
         return match reply {
             Ok(_) => {
                 let cleared = n_cleared.load(std::sync::atomic::Ordering::SeqCst);
+                if cleared > 0 && !sent {
+                    tracing::info!(session = %name, queue_id = %msg_id, cleared, measured = true, n_considered = cleared,
+                        verdict = "steering_removed_by_request",
+                        "queued messages were removed before delivery; their Messages rows read voided");
+                }
                 let spared = n_spared.load(std::sync::atomic::Ordering::SeqCst);
                 // `spared` rides along so `cleared: 0` explains itself. A
                 // clear-all on a lane holding nothing but system rows is a
@@ -42655,6 +42700,54 @@ mod tests {
         .unwrap();
         assert_eq!(body["cleared"], 4, "the full sweep takes the system rows: {body}");
         assert_eq!(body["spared_system"], 0, "nothing was spared: {body}");
+    }
+
+    /// MSG-155775: the owner's message to a paused worker, removed from its
+    /// queue on resume, read `queued` with no queue row, so it looked lost.
+    #[tokio::test]
+    async fn a_removed_message_reads_voided_and_the_same_text_can_be_sent_again() {
+        let (st, dir) = state();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("napping.env"), "CC_DIR=/tmp\nCC_PAUSED=1\n").unwrap();
+        let text = "Review and merge each PR";
+        let queue = |text: &'static str| {
+            let st = st.clone();
+            async move {
+                let mut id = None;
+                let (ok, msg) = queue_boot_prompt_with_id(&st, "napping", text, SendOrigin::Owner, &mut id).await;
+                assert!(ok, "{msg}");
+                id.expect("a queued boot prompt names its row")
+            }
+        };
+        let count = |sql: &'static str| st.store.read().unwrap().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+
+        let id = queue(text).await;
+        let linked = id.clone();
+        st.store.write_async(move |c| {
+            c.execute("INSERT INTO cmd_history(id,text,type,session,ts,origin,delivery) VALUES(7,'Review and merge each PR','user','napping',1,'','queued')", [])?;
+            c.execute("UPDATE cmd_history SET queue_id=?1 WHERE id=7", [&linked])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+
+        let r = steer_mutate(&st, "napping", &Method::DELETE, &HeaderMap::new(), &json!({"id": id})).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(count("SELECT COUNT(*) FROM steering_queue"), 0);
+        assert_eq!(count("SELECT COUNT(*) FROM steering_history WHERE outcome='void:removed by request'"), 1, "the removal is on record");
+        assert_eq!(count("SELECT COUNT(*) FROM cmd_history WHERE id=7 AND delivery='voided' AND delivered_at IS NULL"), 1,
+            "the message says it was removed, not that it is still queued");
+
+        // The same text again is a new request, not a duplicate of a delivery.
+        assert_eq!(queue(text).await, id);
+        assert_eq!(count("SELECT COUNT(*) FROM steering_queue"), 1, "a removed message can be sent again");
+
+        // Clear-all records every row it takes, and "Send now" is a delivery.
+        steer_mutate(&st, "napping", &Method::DELETE, &HeaderMap::new(), &json!({})).await;
+        let sent = queue("a second message").await;
+        steer_mutate(&st, "napping", &Method::DELETE, &HeaderMap::new(), &json!({"id": sent, "sent": true})).await;
+        assert_eq!(count("SELECT COUNT(*) FROM steering_history WHERE outcome='void:removed by request'"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM steering_history WHERE outcome LIKE 'sent%'"), 1, "a sent row is never recorded as removed");
     }
 
     #[tokio::test]

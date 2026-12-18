@@ -617,6 +617,8 @@ async fn get_history_item(
                 // A row the restart reconciler resolved as INTERRUPTED carries a
                 // stamp but no delivery (MSG-69352 read "delivered" this way).
                 let interrupted = hist_row.as_ref().and_then(|(_, o)| o.as_deref()).is_some_and(|o| o.starts_with("interrupted"));
+                // Removed, or dropped as out of date: stamped, never delivered.
+                let voided = hist_row.as_ref().and_then(|(_, o)| o.clone()).filter(|o| o.starts_with("void:"));
                 let hist: Option<Option<f64>> = hist_row.map(|(t, _)| t);
                 if waiting {
                     d["delivered"] = json!("waiting in queue");
@@ -625,6 +627,10 @@ async fn get_history_item(
                 } else if interrupted {
                     d["delivered"] = json!("interrupted");
                     d["delivered_source"] = json!(format!("steering_history row {qid} — the server restarted mid-delivery and could not confirm it landed"));
+                    d["queued"] = json!(false);
+                } else if let Some(why) = voided {
+                    d["delivered"] = json!("removed");
+                    d["delivered_source"] = json!(format!("steering_history row {qid}: {why}; it never reached the worker"));
                     d["queued"] = json!(false);
                 } else if let Some(Some(t)) = hist {
                     d["delivered"] = json!("delivered");

@@ -12178,6 +12178,8 @@ for w in workers:
             continue  # listed once, under the worker that received it
         if now - h.get("ts", 0) > days * 86400000:
             continue
+        if h.get("delivery") == "voided":
+            continue  # removed from the queue before the worker got it: nothing was asked
         text = (h.get("text") or "").strip()
         if len(text) < 4 or ACK.match(text):
             dropped += 1

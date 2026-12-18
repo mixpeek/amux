@@ -1634,7 +1634,7 @@ async fn compute_owner_requests(state: AppState, session: String, days: f64, key
         let human = crate::api::history::HUMAN_TYPES.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(",");
         let mut st = c.prepare(&format!(
             "SELECT id, ts, COALESCE(text,'') FROM cmd_history WHERE session = ?1 AND ts >= ?2 \
-             AND COALESCE(type,'') IN ({human}) AND {} = 'owner' ORDER BY ts DESC",
+             AND COALESCE(type,'') IN ({human}) AND COALESCE(delivery,'') <> 'voided' AND {} = 'owner' ORDER BY ts DESC",
             crate::api::history::sender_sql()
         ))?;
         let rows = st.query_map(rusqlite::params![who, since_ms], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?
