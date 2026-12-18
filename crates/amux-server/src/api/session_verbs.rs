@@ -32105,6 +32105,67 @@ pub(crate) fn peer_lifecycle_verdict(
     }
 }
 
+/// A paused worker's scripts keep running, and what they send the worker is
+/// about its own work: deploy alerts, a check that failed. That was refused as
+/// automation, so the content was dropped and a sender that keeps a note until
+/// it goes retried it every minute: 17,488 refusals in a day, 63 distinct
+/// notes, 85% of the error log (velocity audit 2026-12-18, B5).
+fn own_note_hold(name: &str, headers: &HeaderMap) -> Option<PeerHold> {
+    let own = super::org::local_member_actor(headers).is_none() && hdr_worker(headers).trim() == name;
+    (own && lane_lifecycle(name) == "paused"
+        && paused_send_queue_enabled_in(&home(), name, crate::environment::process(PAUSED_SEND_QUEUE_KEY).as_deref()))
+    .then(|| PeerHold { reason: "paused", since: Some(meta_i64(&load_meta(name), "paused_at")).filter(|t| *t > 0) })
+}
+
+/// How much of its own notes a paused worker is handed on resume.
+const OWN_NOTES_MAX_CHARS: usize = 24_000;
+const OWN_NOTES_FULL: &str = "\n\n---\n\n[amux] More notes came while you were paused and were not kept here. Check the schedules that sent these.";
+
+/// Keep a paused worker's note to itself in ONE row per pause, so resuming
+/// costs one turn and not one per note (AMUX-4574 refused automation here after
+/// 48 callbacks landed at once). True when the note was already waiting.
+async fn hold_own_note(state: &AppState, name: &str, text: &str, hold: &PeerHold) -> anyhow::Result<(String, bool)> {
+    use rusqlite::OptionalExtension;
+    let id = format!("own-notes:{name}:{}", hold.since.unwrap_or(0));
+    let (row, session, note) = (id.clone(), name.to_string(), text.trim().to_string());
+    let known = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let known_w = known.clone();
+    state.store.write_async(move |conn| {
+        ensure_fleet_tables(conn)?;
+        let held: Option<String> = conn
+            .query_row("SELECT text FROM steering_queue WHERE id=?1", [&row], |r| r.get(0))
+            .optional()?;
+        let applied = match held {
+            None => {
+                super::steering_store::insert(conn, &super::steering_store::NewSteer {
+                    id: &row, session: &session, text: &note, queued_at: now_f64(), guard: "", sender: &session, precond: None,
+                })?;
+                true
+            }
+            Some(held) if held.split("\n\n---\n\n").any(|n| n == note) || held.ends_with(OWN_NOTES_FULL) => {
+                known_w.store(true, std::sync::atomic::Ordering::SeqCst);
+                false
+            }
+            Some(held) => {
+                let more = if held.chars().count() + note.chars().count() > OWN_NOTES_MAX_CHARS {
+                    OWN_NOTES_FULL.to_string()
+                } else {
+                    format!("\n\n---\n\n{note}")
+                };
+                conn.execute("UPDATE steering_queue SET text=?1 WHERE id=?2", rusqlite::params![held + &more, row])?;
+                true
+            }
+        };
+        Ok(crate::db::WriteOutcome { applied, events: vec![] })
+    }).await?;
+    let known = known.load(std::sync::atomic::Ordering::SeqCst);
+    if !known {
+        tracing::info!(session = name, queue_id = %id, measured = true, n_considered = 1, verdict = "own_note_held_for_resume",
+            "a paused worker's own script reported to it; kept in one row for its resume");
+    }
+    Ok((id, known))
+}
+
 /// The sentence a held send answers with. Starts with "queued" on purpose:
 /// `submission_verdict` and the history row read that prefix as a deferred
 /// delivery, which is exactly what this is.
@@ -32595,6 +32656,9 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
         Ok(hold) => hold,
         Err(refusal) => return refusal,
     };
+    let own_note = own_note_hold(name, headers);
+    let is_own_note = own_note.is_some();
+    let hold = hold.or(own_note);
     // GROUP SCOPING, before anything is delivered or recorded. The origin is the
     // SERVER-VERIFIED stamp (AMUX-1768), never a body-supplied claim, so a lane
     // cannot talk its way across a group boundary.
@@ -32923,7 +32987,22 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     }
     let mut queue_id = None;
     let goal_sent_at = now_f64();
-    let (ok, msg) = if let Some(h) = hold.as_ref() {
+    let (ok, msg) = if let (true, Some(h)) = (is_own_note, hold.as_ref()) {
+        match hold_own_note(state, name, &text, h).await {
+            Ok((id, true)) => {
+                // Already waiting: one history row says it, not one per retry.
+                send_dedup_accept(state, name, &msg_id, &send_response_id(name, &msg_id)).await;
+                return j200(json!({"ok": true, "message": held_send_message(name, h), "id": send_response_id(name, &msg_id),
+                    "queue_id": id, "submitted": null, "submission": "deferred", "held_for_resume": true,
+                    "already_held": true, "target_lifecycle": "paused", "paused_since": h.since}));
+            }
+            Ok((id, false)) => {
+                queue_id = Some(id);
+                (true, held_send_message(name, h))
+            }
+            Err(error) => (false, format!("could not hold the note for resume: {error}")),
+        }
+    } else if let Some(h) = hold.as_ref() {
         // EMPTY guard, the sender recorded: this is a verified peer's own
         // words, not an automated producer, so the AMUX-4574 refusal of
         // automation into paused lanes does not apply. The row waits under
@@ -42519,6 +42598,59 @@ mod tests {
         // Resume clears the stamp, so the next pause records its own time.
         set_legacy_paused("mixpeek-observability", false).unwrap();
         assert_eq!(meta_i64(&load_meta("mixpeek-observability"), "paused_at"), 0);
+    }
+
+    /// B5 of the 2026-12-18 velocity audit, through the shipped handler: the
+    /// worker's own schedules report while it is paused.
+    #[tokio::test]
+    async fn a_paused_workers_own_notes_wait_in_one_row_and_a_repeat_adds_nothing() {
+        let (state, dir) = state();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("cicd.env"), "CC_TAGS=ops\n").unwrap();
+        set_legacy_paused("cicd", true).unwrap();
+        let mut own = axum::http::HeaderMap::new();
+        own.insert("x-amux-session", "cicd".parse().unwrap());
+        let send = |text: String| {
+            let (state, own) = (state.clone(), own.clone());
+            async move {
+                let r = send_post(&state, "cicd", &own, &json!({"text": text})).await;
+                let status = r.status();
+                let b: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap()).unwrap();
+                (status, b)
+            }
+        };
+        let rows = || {
+            let c = state.store.read().unwrap();
+            let n: i64 = c.query_row("SELECT COUNT(*) FROM steering_queue WHERE session='cicd'", [], |r| r.get(0)).unwrap();
+            let t: String = c.query_row("SELECT text FROM steering_queue WHERE session='cicd'", [], |r| r.get(0)).unwrap();
+            let h: i64 = c.query_row("SELECT COUNT(*) FROM cmd_history WHERE session='cicd'", [], |r| r.get(0)).unwrap();
+            (n, t, h)
+        };
+
+        let (status, b) = send("deploy 41 failed its probe".into()).await;
+        assert_eq!((status, &b["ok"], &b["held_for_resume"]), (StatusCode::OK, &json!(true), &json!(true)), "{b}");
+        let (_, b) = send("deploy 41 failed its probe".into()).await;
+        assert_eq!(b["already_held"], json!(true), "the sender is told it is kept, so it stops retrying: {b}");
+        send("deploy 42 failed its probe".into()).await;
+        let (n, text, history) = rows();
+        assert_eq!(n, 1, "one row, one turn on resume");
+        assert_eq!(text.matches("deploy 41").count(), 1, "{text}");
+        assert!(text.contains("deploy 42"), "{text}");
+        assert_eq!(history, 2, "a repeat writes no history row");
+
+        // Bounded, and it says when it stopped keeping them.
+        send("x".repeat(OWN_NOTES_MAX_CHARS)).await;
+        send("after the cap".into()).await;
+        let (n, text, _) = rows();
+        assert!(n == 1 && text.ends_with(OWN_NOTES_FULL) && !text.contains("after the cap"), "{}", text.len());
+
+        // On resume the drain delivers it: a worker's own row is not a refused peer.
+        assert!(queued_peer_input_refusal("cicd", "cicd").is_none());
+        // An active worker's note to itself is not held.
+        set_legacy_paused("cicd", false).unwrap();
+        assert!(own_note_hold("cicd", &own).is_none());
     }
 
     /// Holding does not route around the group boundary: a paused target in a
