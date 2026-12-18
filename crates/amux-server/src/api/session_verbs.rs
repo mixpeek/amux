@@ -31613,6 +31613,15 @@ pub(crate) fn peer_input_refusal(origin: &str, target: &str) -> Option<PeerInput
     if owner_mention_grant_allows(origin, target) {
         return None;
     }
+    // GitHub #528: `target` wrote to `origin` across a group boundary, so
+    // `origin` may answer it (one way, REPLY_TTL_SECS). Quiet when a roster asks.
+    if let Some(g) = super::mention_grants::active_reply(&crate::config::amux_home(), origin, target, now_f64() as i64) {
+        if !super::worker_messaging::quiet() {
+            tracing::info!(origin, target, expires = g.expires, verdict = "reply_grant_used", measured = true,
+                n_considered = 1, "worker input allowed outside a shared group: an answer to a message the target sent");
+        }
+        return None;
+    }
     // CC_PEERS (09baa60a2): when both lanes name each other the group boundary
     // does not apply. This sits after the receiver's explicit CC_RECEIVE_DENY,
     // which stays the strongest rule, and before the shared-group check, which
@@ -31678,6 +31687,30 @@ pub(crate) fn refused_reply_notice(
          with `amux peek {origin}` and answer it there. (verdict=admin_reply_refused)"
     );
     Some((text, format!("admin-reply-refused-{origin}-{target}-{}", at_unix / 3600)))
+}
+
+#[cfg(test)]
+mod reply_grant_tests {
+    use super::*;
+
+    /// GitHub #528, through the real boundary check: a worker outside a sender's
+    /// groups may answer it after the sender's message, and only it.
+    #[test]
+    fn a_worker_may_answer_a_message_from_outside_its_groups_and_start_nothing_new() {
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        for (n, g) in [("coord", "admin"), ("studio", "plg"), ("other", "gtm")] {
+            std::fs::write(home.path().join("sessions").join(format!("{n}.env")), format!("CC_DIR=\"/tmp\"\nCC_TAGS=\"{g}\"\n")).unwrap();
+        }
+        assert_eq!(peer_input_refusal("studio", "coord").map(|r| r.code), Some("worker_group_boundary"),
+            "before any message, the answer is refused, as today");
+        super::super::mention_grants::record_reply(home.path(), "studio", "coord", now_f64() as i64);
+        assert!(peer_input_refusal("studio", "coord").is_none(), "the answer now goes through");
+        assert_eq!(peer_input_refusal("studio", "other").map(|r| r.code), Some("worker_group_boundary"),
+            "no one else is opened");
+        assert_eq!(peer_input_refusal("other", "studio").map(|r| r.code), Some("worker_group_boundary"));
+    }
 }
 
 #[cfg(test)]
@@ -32519,9 +32552,19 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
         !send_origin.is_empty() && !crate::db::board_store::board_delegation_allowed(Some(name));
     // Group membership is checked before any send/queue mutation. No legacy
     // environment toggle or one-off grant can authorize worker cross-group input.
+    // A message that crosses a group boundary lets its receiver answer the
+    // sender (GitHub #528). Recorded only after both group checks passed.
+    // A reply sent on a reply grant opens no grant back, so a crossing the
+    // owner allowed cannot become a standing conversation.
+    let crossed = !send_origin.is_empty() && send_origin != name
+        && lane_groups(&send_origin).is_disjoint(&lane_groups(name))
+        && super::mention_grants::active_reply(&home(), &send_origin, name, now_i64()).is_none();
     if let Err(reason) = cross_group_policy_ok(&send_origin, name) {
         return jresp(StatusCode::FORBIDDEN,
             json!({"ok":false,"code":"worker_group_boundary","error":reason,"submitted":false}));
+    }
+    if crossed {
+        super::mention_grants::record_reply(&home(), name, &send_origin, now_i64());
     }
     let isolated = session_is_isolated(name);
     let mut text = body_str(body, "text");

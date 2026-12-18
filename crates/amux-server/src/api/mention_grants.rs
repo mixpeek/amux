@@ -105,6 +105,55 @@ pub(crate) fn active(home: &Path, from: &str, to: &str, now: i64) -> Option<Gran
     load(home).into_iter().find(|g| g.from == from && g.to == to && g.expires > now)
 }
 
+/// REPLY GRANTS (GitHub #528). A worker that received a message from a worker
+/// outside its groups (through an owner @-mention grant, an open group, admin
+/// reach or an owner-set capability) could not answer it: three answers to an
+/// admin coordinator were refused and read as unanswered for three hours, and
+/// the owner relayed by hand. Delivering such a message now lets the receiver
+/// answer that sender, one way, for REPLY_TTL_SECS. It opens no new
+/// conversation: only the worker that was written to may answer, and only the
+/// worker that wrote. A receiver's CC_RECEIVE_DENY, isolation and lifecycle
+/// refusals still apply, as for an owner grant. Kept in its own file so the
+/// two kinds never read as each other.
+pub(crate) const REPLY_TTL_SECS: i64 = 24 * 3600;
+
+fn reply_path(home: &Path) -> PathBuf {
+    home.join("reply-grants.json")
+}
+
+/// `sender`'s message reached `receiver` across a group boundary: `receiver`
+/// may answer `sender` until expiry. A later message renews it.
+pub(crate) fn record_reply(home: &Path, receiver: &str, sender: &str, now: i64) -> Option<Grant> {
+    if receiver.is_empty() || sender.is_empty() || receiver == sender {
+        return None;
+    }
+    let _g = lock().lock().unwrap_or_else(|p| p.into_inner());
+    let p = reply_path(home);
+    let mut all: Vec<Grant> = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    all.retain(|g| g.expires > now && !(g.from == receiver && g.to == sender));
+    let g = Grant { from: receiver.to_string(), to: sender.to_string(), created: now, expires: now + REPLY_TTL_SECS };
+    all.push(g.clone());
+    let tmp = p.with_extension(format!("json.{}", std::process::id()));
+    let saved = std::fs::write(&tmp, serde_json::to_vec(&all).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &p));
+    if let Err(e) = saved {
+        tracing::warn!(error = %e, receiver, sender, verdict = "reply_grant_unsaved", measured = true, n_considered = 1,
+            "a reply grant could not be saved; the receiver cannot answer across the group boundary");
+        return None;
+    }
+    tracing::info!(receiver, sender, expires = g.expires, verdict = "reply_grant_created", measured = true, n_considered = 1,
+        "a message crossed a group boundary; its receiver may answer the sender until expiry");
+    Some(g)
+}
+
+/// The live reply grant letting `from` answer `to`, if any.
+pub(crate) fn active_reply(home: &Path, from: &str, to: &str, now: i64) -> Option<Grant> {
+    if from.is_empty() || to.is_empty() {
+        return None;
+    }
+    std::fs::read(reply_path(home)).ok().and_then(|b| serde_json::from_slice::<Vec<Grant>>(&b).ok())?
+        .into_iter().find(|g| g.from == from && g.to == to && g.expires > now)
+}
+
 /// The note appended to the message the receiver gets, so it knows the grant
 /// exists and when it ends.
 pub(crate) fn delivery_note(made: &[Grant]) -> String {
@@ -118,6 +167,27 @@ pub(crate) fn delivery_note(made: &[Grant]) -> String {
         names.join(", "),
         if names.len() == 1 { "them" } else { "each of them" }
     )
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_grant_lets_only_the_receiver_answer_only_the_sender_until_it_expires() {
+        let d = tempfile::tempdir().unwrap();
+        let h = d.path();
+        assert!(active_reply(h, "studio", "meta", 100).is_none(), "no message, no reply path");
+        record_reply(h, "studio", "meta", 100).expect("saved");
+        assert!(active_reply(h, "studio", "meta", 100 + REPLY_TTL_SECS - 1).is_some(), "the receiver answers the sender");
+        assert!(active_reply(h, "meta", "studio", 200).is_none(), "one way: it adds nothing for the sender");
+        assert!(active_reply(h, "studio", "other", 200).is_none(), "only the sender, no one else");
+        assert!(active_reply(h, "studio", "meta", 100 + REPLY_TTL_SECS).is_none(), "it expires");
+        assert!(active(h, "studio", "meta", 200).is_none(), "never read as an owner grant");
+        record_reply(h, "studio", "meta", 100 + REPLY_TTL_SECS);
+        assert!(active_reply(h, "studio", "meta", 100 + REPLY_TTL_SECS + 5).is_some(), "a new message renews it");
+        assert!(record_reply(h, "same", "same", 1).is_none() && record_reply(h, "", "x", 1).is_none());
+    }
 }
 
 #[cfg(test)]
