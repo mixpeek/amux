@@ -161,7 +161,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
-        with: { node-version: '22' }
+        # 22.24.0 drops fresh `localhost` connections made by Playwright's API
+        # client ("socket hang up"); e2e/playwright.config.ts says how.
+        with: { node-version: '22.23.5' }
       - name: Install Playwright
         run: |
           npm ci --ignore-scripts 2>/dev/null || npm install
