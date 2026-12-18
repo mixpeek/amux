@@ -220,6 +220,8 @@ pub mod self_update;
 pub(crate) mod repeat_ask;
 pub(crate) mod send_probe;
 pub mod session_verbs;
+#[cfg(test)]
+mod shell_owner_proof_independent;
 pub mod sessions_git;
 pub mod worker_worktrees;
 pub(crate) mod owner_sessions;
