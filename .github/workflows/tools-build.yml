@@ -138,6 +138,9 @@ jobs:
       - name: What this app's web release uses
         id: web
         if: matrix.kind == 'web'
+        # bash runs with pipefail, so a failed lookup fails the step instead of
+        # passing an empty fonts_ref on (tests/workflow_pipefail_guard.rs).
+        shell: bash
         run: python3 amux-src/scripts/tools/amux_tools.py web-inputs src | tee -a "$GITHUB_OUTPUT"
       - name: craft-fonts
         if: matrix.kind == 'web' && steps.web.outputs.fonts_ref != ''
