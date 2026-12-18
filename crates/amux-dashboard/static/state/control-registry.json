@@ -7914,6 +7914,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxRtRespond": {
+      "kind": "command._vxRtRespond",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxRtSend": {
       "kind": "command._vxRtSend",
       "feedback_required": true,

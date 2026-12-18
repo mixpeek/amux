@@ -210,3 +210,36 @@ changed-facts diff.
 Status: built 2026-12-13. The native pieces (idle end, context polling,
 typing, releasing the audio session after dictation) reach the phone with
 the next iOS app build.
+
+## 11. The voice reaches everything its worker has
+
+Set by the owner, 2026-12-18: "converse in worker is still buggy ... it can
+access everything a worker can it can open sidecar review peek outputs
+everything".
+
+- Sidecars. `worker_sidecar` lists, opens, reads, types to, presses keys in,
+  stops and starts the worker's named sidecars, through the routes the
+  Sidecars tab uses. Opened with a task, it types the task once the sidecar's
+  prompt is drawn. A name that fits none or several is answered with the
+  choices.
+- The newest lines. A terminal read (the worker's or a sidecar's) keeps its
+  newest end when it is too long for voice. It used to keep the oldest.
+- Nothing is out of reach because it is long. A cut result says which part it
+  is, and `read_more` reads the next one from the conversation's tool log.
+- Every tab of the worker view (messages, steering, outputs, files, tasks,
+  memory, schedules, outbound, git, logs, transcripts) reads through
+  `amux_call` as the worker.
+- A result is always spoken. A tool that answered before the reply that called
+  it had finished asked OpenAI for the next reply too early and was refused.
+  The page now asks once that reply is done.
+- A question to the sidecar agent (`ask_worker`) no longer holds back the
+  answers of the quick tools called with it.
+
+How to verify: `e2e/converse-reach.spec.ts` drives the real tool route with
+nothing stubbed (with `AMUX_E2E_TMUX_SPAWN=1` the sidecars are live
+terminals). `e2e/converse.spec.ts` checks the reply order in a call. On a live
+call, say "open a sidecar called review and have it review the last change",
+then "what did the review say".
+
+Status: built 2026-12-18. Open item: the native iOS call asks for its next
+reply in its own code, so the reply-order fix there needs an iOS build.

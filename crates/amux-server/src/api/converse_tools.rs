@@ -16,6 +16,10 @@
 //!   for the companion's reply.
 //! - `tell_worker`: the worker's own terminal, through the ordinary send path
 //!   (queued if the worker is busy). Only when the owner says so.
+//! - `worker_sidecar`: the worker's named sidecars (converse_sidecar.rs).
+//! - `read_more`: the next part of a result that was cut for voice, from the
+//!   conversation's tool log. Terminal reads keep their NEWEST end; everything
+//!   else keeps its start.
 //! - `amux_<tool>`: amux's own MCP tool set (`discover::tool_defs`:
 //!   discover, search, call, troubleshoot, events), derived from the MCP
 //!   server's list so a new MCP tool reaches voice on the next build.
@@ -56,6 +60,8 @@ use std::time::{Duration, Instant};
 
 /// What the model hears of one tool result.
 pub(crate) const VOICE_OUTPUT_CHARS: usize = 2000;
+/// A screen is mostly short rows and box drawing, so it gets more room.
+const VOICE_TERMINAL_CHARS: usize = 4000;
 /// A tool description the model reads every turn: one or two sentences.
 const DESC_MAX_CHARS: usize = 220;
 /// A whole function description, effect label included.
@@ -162,6 +168,19 @@ pub(crate) fn voice_tools() -> Vec<Value> {
                 "required": ["action"],
             },
         }),
+        super::converse_sidecar::tool(),
+        json!({
+            "type": "function",
+            "name": "read_more",
+            "description": "Read only. The rest of a tool result that was cut for voice: part 2, then 3 and so on. A terminal goes back to older lines; anything else goes forward.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "part": {"type": "number", "description": "Which part, from 2 (default 2)."},
+                    "tool": {"type": "string", "description": "Whose result, such as amux_call; the latest one if left out."},
+                },
+            },
+        }),
     ];
     if let Some(defs) = super::discover::tool_defs().as_array() {
         for d in defs {
@@ -242,6 +261,8 @@ pub(crate) fn tool_manifest() -> Vec<Value> {
             "read_terminal" => ("read_only", "the worker's terminal, read", "owner"),
             "tell_worker" => ("changes_state", "the worker: via send, its terminal through POST /api/sessions/{worker}/send (queued if busy); via steer, its steering queue through POST /api/sessions/{worker}/steer, delivered at the next turn boundary", "owner"),
             "worker_board" => ("changes_state", "the worker's own board (/api/board); list reads, add/note/move write", "worker"),
+            "worker_sidecar" => ("changes_state", "the worker's sidecars (/api/sessions/{worker}/sidecars); list and read only read", "owner"),
+            "read_more" => ("read_only", "this conversation's own tool log", "owner"),
             n if n.starts_with("amux_") => (effect_of_annotations(&mcp_annotations(&n[5..])),
                 "the amux MCP server (POST /api/mcp-server, JSON-RPC 2.0 over HTTP), on loopback with the worker's identity and a run token", "worker"),
             _ => ("unknown", "unlabelled", "unknown"),
@@ -266,6 +287,10 @@ pub(crate) enum Plan {
     Tell { text: String, via: &'static str },
     /// The worker's terminal, read only.
     Peek { lines: u32 },
+    /// One of the worker's sidecars, as the owner.
+    Sidecar(super::converse_sidecar::Ask),
+    /// Another part of an earlier result in this conversation.
+    More { part: usize, tool: String },
     /// The worker's live state, computed from amux's records.
     Status,
     /// The worker's own board, as the worker. `method`/`path`/`body` is the
@@ -446,6 +471,11 @@ pub(crate) fn plan_with(registry: &[toml::Table], worker: &str, name: &str, raw_
             }
         }
         "worker_status" => Plan::Status,
+        "worker_sidecar" => match super::converse_sidecar::parse(&args) {
+            Ok(ask) => Plan::Sidecar(ask),
+            Err(why) => Plan::Refuse { code: "converse_tool_bad_args", why },
+        },
+        "read_more" => Plan::More { part: args.get("part").and_then(Value::as_f64).unwrap_or(2.0).clamp(1.0, 500.0) as usize, tool: s("tool") },
         "read_terminal" => {
             let n = args.get("lines").and_then(Value::as_f64).unwrap_or(120.0).clamp(20.0, 400.0) as u32;
             Plan::Peek { lines: n }
@@ -592,22 +622,67 @@ pub(crate) fn lane_caller_refusal(headers: &HeaderMap, worker: &str, route: &'st
 /// The text the model hears: the result as compact JSON (or its text),
 /// truncated with a note when it was longer.
 pub(crate) fn voice_output(result: &Value) -> (String, bool, usize) {
-    voice_output_capped(result, VOICE_OUTPUT_CHARS)
+    voice_output_capped(result, voice_cap(result))
 }
 
 /// [`voice_output`] with a cap of its own: `worker_status` is the voice's
 /// whole picture of the worker and is already bounded where it is built.
 pub(crate) fn voice_output_capped(result: &Value, cap: usize) -> (String, bool, usize) {
-    let full = match result {
-        Value::String(s) => s.clone(),
-        v => serde_json::to_string(v).unwrap_or_default(),
+    voice_part(result, cap, 1)
+}
+
+/// Part `part` (from 1) of a result, `cap` characters each. A terminal is cut
+/// from its newest end: kept from the start, a read answered "what is on screen"
+/// with the oldest lines and dropped the ones being asked about (2026-12-18).
+fn voice_part(result: &Value, cap: usize, part: usize) -> (String, bool, usize) {
+    let (cap, part) = (cap.max(1), part.max(1));
+    let terminal = result["terminal"].as_str();
+    let full = match (terminal, result) {
+        (Some(t), _) => t.to_string(),
+        (None, Value::String(s)) => s.clone(),
+        (None, v) => serde_json::to_string(v).unwrap_or_default(),
+    };
+    let head = match result["sidecar"].as_str().filter(|_| terminal.is_some()) {
+        Some(name) => format!("[sidecar {name}, {}]\n", if result["running"] == true { "running" } else { "stopped; this is its last screen" }),
+        None => String::new(),
     };
     let n = full.chars().count();
-    if n <= cap {
-        return (full, false, n);
+    if terminal.is_some() && n == 0 {
+        return (format!("{head}(the screen is empty)"), false, 0);
     }
-    let head: String = full.chars().take(cap).collect();
-    (format!("{head} ... (truncated for voice: {n} characters in full, kept in the conversation log)"), true, n)
+    if n <= cap && part == 1 {
+        return (format!("{head}{full}"), false, n);
+    }
+    let parts = n.div_ceil(cap).max(1);
+    if part > parts {
+        return (format!("(there are only {parts} parts; nothing more to read)"), false, n);
+    }
+    let (from, to) = if terminal.is_some() {
+        let to = n - (part - 1) * cap;
+        (to.saturating_sub(cap), to)
+    } else {
+        ((part - 1) * cap, (part * cap).min(n))
+    };
+    let text: String = full.chars().skip(from).take(to - from).collect();
+    let which = if terminal.is_some() { "older lines" } else { "the rest" };
+    let note = if part < parts {
+        format!("(truncated for voice: part {part} of {parts}; read_more part {} has {which}. {n} characters in full, kept in the conversation log)", part + 1)
+    } else {
+        format!("(part {part} of {parts}, the last)")
+    };
+    (if terminal.is_some() { format!("{head}{note}\n{text}") } else { format!("{text} ... {note}") }, part < parts, n)
+}
+
+fn voice_cap(result: &Value) -> usize {
+    if result["terminal"].is_string() { VOICE_TERMINAL_CHARS } else { VOICE_OUTPUT_CHARS }
+}
+
+/// The earlier result `read_more` continues: the latest call of this conversation
+/// (of `tool`, when named), never another `read_more`.
+fn earlier_result(log: &[Value], tool: &str) -> Option<Value> {
+    let e = log.iter().rev().find(|e| e["name"] != "read_more" && (tool.is_empty() || e["name"] == tool))?;
+    // Kept past the log's size limit, a result is its text.
+    Some(if e["result"]["truncated_at_bytes"].is_number() { e["result"]["text"].clone() } else { e["result"].clone() })
 }
 
 fn log_path(dir: &Path, conversation_id: &str) -> std::path::PathBuf {
@@ -699,6 +774,7 @@ pub(crate) async fn tool_route(
 
     let plan = plan(&registry, &worker, &name, &raw_args);
     let is_status = matches!(plan, Plan::Status);
+    let mut more: Option<(String, bool, usize)> = None;
     let (ok, refused, code, status, result): (bool, bool, String, u16, Value) = match plan {
         Plan::Refuse { code, why } => (false, true, code.to_string(), 0, json!({"error": why, "code": code})),
         Plan::Mcp { .. } if member => (false, true, "converse_tool_member_refused".into(), 0,
@@ -734,10 +810,28 @@ pub(crate) async fn tool_route(
             let (status, r) = super::discover::local(&ident, "GET", &format!("/api/sessions/{enc}/peek?lines={lines}"), None).await;
             let ok = (200..300).contains(&status);
             let text = r["history"].as_str().filter(|h| !h.trim().is_empty()).or_else(|| r["output"].as_str()).unwrap_or("").to_string();
-            let tail: Vec<&str> = text.lines().collect();
-            let tail = tail[tail.len().saturating_sub(lines as usize)..].join("\n");
+            let tail = super::converse_sidecar::tail(&text, lines as usize);
             (ok, false, r["code"].as_str().unwrap_or("").to_string(), status,
              if ok { json!({"terminal": tail, "lines": lines}) } else { json!({"status": status, "body": r}) })
+        }
+        Plan::Sidecar(_) if member => (false, true, "converse_tool_member_refused".into(), 0,
+            json!({"error": "sidecars are the owner's; a member can ask or tell the worker", "code": "converse_tool_member_refused"})),
+        Plan::Sidecar(ask) => {
+            let ident = caller_ident(&state, &headers, &uri, &worker);
+            let (ok, code, status, r) = super::converse_sidecar::run(&state, &ident, &worker, &ask).await;
+            (ok, false, code, status, r)
+        }
+        Plan::More { part, tool } => {
+            let log = conversation_id.as_deref()
+                .map(|c| read_tool_log(&super::converse::store_root(&crate::config::amux_home()).join(&worker), c)).unwrap_or_default();
+            match earlier_result(&log, &tool) {
+                Some(r) => {
+                    more = Some(voice_part(&r, voice_cap(&r), part));
+                    (true, false, String::new(), 200, json!({"part": part, "tool": tool}))
+                }
+                None => (false, false, "converse_nothing_to_continue".into(), 0,
+                    json!({"error": "no earlier result in this conversation to read more of", "code": "converse_nothing_to_continue"})),
+            }
         }
         Plan::Board { .. } if member => (false, true, "converse_tool_member_refused".into(), 0,
             json!({"error": "acting as the worker is the owner's; a member can ask or tell the worker", "code": "converse_tool_member_refused"})),
@@ -789,7 +883,9 @@ pub(crate) async fn tool_route(
         measured = true, n_considered = 1, verdict = "converse_tool_call",
         "[converse] a voice tool call ran as the worker (via converse:{worker})");
     // The model hears the status block alone (the keyed facts repeat it).
-    let (output, truncated, full_chars) = if is_status {
+    let (output, truncated, full_chars) = if let Some(m) = more {
+        m
+    } else if is_status {
         voice_output_capped(&result["state"], super::converse::CONTEXT_MAX_CHARS + 50)
     } else {
         voice_output(&result)
@@ -809,7 +905,7 @@ pub(crate) async fn tool_route(
     Json(json!({
         "ok": ok, "refused": refused, "code": code, "status": status, "tool": name, "call_id": call_id,
         "output": output, "truncated": truncated, "full_chars": full_chars, "ms": ms,
-        "as": if matches!(name.as_str(), "ask_worker" | "ask_chat" | "tell_worker" | "read_terminal" | "worker_status") { "owner".to_string() } else { worker.clone() },
+        "as": if matches!(name.as_str(), "ask_worker" | "ask_chat" | "tell_worker" | "read_terminal" | "worker_status" | "worker_sidecar" | "read_more") { "owner".to_string() } else { worker.clone() },
         "via": format!("{}{worker}", super::mcp_lineage::CONVERSE_PREFIX),
     }))
     .into_response()
@@ -828,8 +924,8 @@ mod tests {
         let tools = voice_tools();
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         let mcp: Vec<String> = super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())).collect();
-        assert_eq!(&names[..6], ["ask_worker", "ask_chat", "worker_status", "tell_worker", "read_terminal", "worker_board"]);
-        assert_eq!(names[6..].iter().map(|s| s.to_string()).collect::<Vec<_>>(), mcp, "every MCP tool reaches voice");
+        assert_eq!(&names[..8], ["ask_worker", "ask_chat", "worker_status", "tell_worker", "read_terminal", "worker_board", "worker_sidecar", "read_more"]);
+        assert_eq!(names[8..].iter().map(|s| s.to_string()).collect::<Vec<_>>(), mcp, "every MCP tool reaches voice");
         for t in &tools {
             assert!(t["description"].as_str().unwrap().chars().count() <= 240, "{t}");
         }
@@ -1033,6 +1129,30 @@ mod tests {
             let p = plan_with(&registry(), "w1", tool, &json!({"worker": "deleted-or-misspelled", "text": "hi"}), &|_: &str| None);
             assert_eq!(p, Plan::Refuse { code: "converse_tool_bad_args", why: "no worker named deleted-or-misspelled".into() }, "{tool}");
         }
+    }
+
+    #[test]
+    fn a_long_screen_is_heard_from_its_newest_line_and_read_more_walks_back() {
+        let screen = (0..900).map(|i| format!("row {i}")).collect::<Vec<_>>().join("\n");
+        let r = json!({"sidecar": "Review", "running": true, "terminal": screen});
+        let (first, cut, n) = voice_output(&r);
+        assert!(cut && n == screen.chars().count());
+        assert!(first.ends_with("row 899"), "the newest line is kept: {first}");
+        assert!(first.starts_with("[sidecar Review, running]") && first.contains("read_more part 2 has older lines"), "{first}");
+        let (second, _, _) = voice_part(&r, voice_cap(&r), 2);
+        assert!(!second.contains("row 899"));
+        let body = |t: &str| t.splitn(3, '\n').nth(2).unwrap().to_string();
+        assert!(screen.ends_with(&format!("{}{}", body(&second), body(&first))), "the parts meet with nothing lost");
+        // Anything else is read forward, and the parts make the whole.
+        let long = Value::String("abcdefghij".repeat(450));
+        let parts: String = (1..=3).map(|p| voice_part(&long, VOICE_OUTPUT_CHARS, p).0.split(" ... (").next().unwrap().to_string()).collect();
+        assert_eq!(json!(parts), long);
+        assert!(voice_part(&long, VOICE_OUTPUT_CHARS, 4).0.contains("only 3 parts"));
+        assert_eq!(voice_output(&json!({"terminal": ""})).0, "(the screen is empty)");
+        let log = [json!({"name": "amux_call", "result": {"a": 1}}), json!({"name": "read_terminal", "result": r}), json!({"name": "read_more", "result": {}})];
+        assert_eq!(earlier_result(&log, "").unwrap()["sidecar"], "Review");
+        assert_eq!(earlier_result(&log, "amux_call").unwrap(), json!({"a": 1}));
+        assert!(earlier_result(&[], "").is_none());
     }
 
     #[test]

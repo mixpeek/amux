@@ -464,6 +464,11 @@ pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) 
            something failed, what a file says, a summary of progress, a plan. Phrase the request fully; \
            the sidecar hears the recent conversation with it. While it works, tell the owner you asked \
            and that you will say when it answers.\n\
+         - worker_sidecar: {worker}'s sidecars, agents in named terminals beside it. open one with a name \
+           and a task (a review, a check, some research), read what one says now, send it a follow-up, press \
+           keys, stop or start it. Use read whenever the owner asks what a sidecar found or is doing.\n\
+         - read_more: the next part when a result says it was truncated for voice. Read on before you say \
+           something is not there.\n\
          - ask_chat: the worker's Chat tab, where the owner reads it. Only when the owner asks to use the chat.\n\
          - worker_board: list, add, note or move {worker}'s own cards. Adding or moving a card is a write. \
            Tasks the owner gives you go on this board, the one shared record; if {worker} has no board, \
@@ -480,7 +485,8 @@ pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) 
            is refused with the reason.\n\n\
          # Confirmation\n\
          - Reads: just do them.\n\
-         - Writes (sending a message, adding or moving a card, creating or changing a schedule, any \
+         - Writes (sending a message, adding or moving a card, creating or changing a schedule, opening, \
+           typing to or stopping a sidecar, any \
            amux_call that is not a GET): state the action in one sentence and do it once the owner agrees. \
            When the owner already said exactly what to do, that is the agreement.\n\
          - Owner-only actions such as approving a send, a payment or a grant are refused for you; tell the \
@@ -1834,7 +1840,7 @@ mod tests {
         assert!(ctx.chars().count() <= CONTEXT_MAX_CHARS);
         let s = realtime_session("m", "v", "t", &instructions("no-such-worker-xyz", &ctx));
         let names: Vec<&str> = s["session"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        let mut want: Vec<String> = ["ask_worker", "ask_chat", "worker_status", "tell_worker", "read_terminal", "worker_board"].map(String::from).to_vec();
+        let mut want: Vec<String> = ["ask_worker", "ask_chat", "worker_status", "tell_worker", "read_terminal", "worker_board", "worker_sidecar", "read_more"].map(String::from).to_vec();
         want.extend(super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())));
         assert_eq!(names, want);
         assert!(names.contains(&"amux_call"));

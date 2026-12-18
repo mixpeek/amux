@@ -260,7 +260,7 @@ fn spawn_in_background(worker: &str, id: &str, verdict_ok: &'static str) -> bool
 const SAME_NAME_WINDOW_S: f64 = 30.0;
 
 /// A captured screen as its words: colour and cursor codes out.
-fn plain(raw: &str) -> String {
+pub(crate) fn plain(raw: &str) -> String {
     let (mut out, mut it) = (String::with_capacity(raw.len()), raw.chars().peekable());
     while let Some(c) = it.next() {
         if c != '\u{1b}' {

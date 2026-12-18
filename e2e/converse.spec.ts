@@ -730,6 +730,17 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     await expect(log.locator('.vx-log-row', { hasText: 'running together' })).toHaveCount(1);
     await expect(log.locator('.vx-log-row', { hasText: 'worker_board: board list' })).toHaveCount(1);
     await expect(log.locator('.vx-log-run'), 'every finished step stops running').toHaveCount(0);
+    // ── an answer that beats the reply that asked for it ─────────────────
+    // OpenAI refuses response.create while a reply is being made, so the result
+    // was never spoken (2026-12-18). It is asked for once that reply is done.
+    const creates = () => page.evaluate(() => ((window as any).__dcSent as any[]).filter(e => e.type === 'response.create').length);
+    const before = await creates();
+    await rt({ type: 'response.created', response: { id: 'r_fast' } });
+    await call('call_fast', 'worker_status', {});
+    expect(await creates(), 'not while the reply is still being made').toBe(before);
+    await rt({ type: 'response.done', response: { status: 'completed', output: [{ type: 'function_call', call_id: 'call_fast', name: 'worker_status', arguments: '{}' }] } });
+    await expect.poll(creates, { message: 'asked once it is done' }).toBe(before + 1);
+
     const transcriptText = await page.locator('#vx-live').evaluate(el => el.textContent || '');
     expect(transcriptText, 'no tool call in the transcript').not.toContain('/api/board');
     expect(transcriptText, 'no refusal in the transcript').not.toContain('Refused');
@@ -749,10 +760,10 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     }, { timeout: 15_000 }).toBe('final');
     const ids = full.tool_calls.map((t: any) => t.call_id);
     expect(ids.slice(0, 6), `record ${full.id} keys ${Object.keys(full).join(',')}`).toEqual(['call_board', 'call_list', 'call_approve', 'call_unknown', 'call_out', 'call_peer']);
-    expect(ids.slice(6).sort(), 'the two parallel calls').toEqual(['call_cards', 'call_term']);
+    expect(ids.slice(6).sort(), 'the two parallel calls and the fast one').toEqual(['call_cards', 'call_fast', 'call_term']);
     expect(full.tool_calls[1].result.status).toBe(200);
     expect(JSON.stringify(full.tool_calls[1].result)).toContain(worker);
-    expect(full.usage.tool_calls).toBe(8);
+    expect(full.usage.tool_calls).toBe(9);
     // The record keeps both: the transcript, and the log as `events`.
     expect(full.turns.every((t: any) => t.role !== 'system')).toBe(true);
     expect(full.turns.some((t: any) => t.text.includes('File a card for the converse test'))).toBe(true);

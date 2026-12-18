@@ -87473,7 +87473,7 @@ function _vxRtTyped(text) {
   _vx.turns.push({ role: 'user', text, t_ms: _vxT(), typed: true });
   _vx.rtUtterEnd = Date.now();
   _vxRtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
-  _vxRtSend({ type: 'response.create' });
+  _vxRtRespond();
   _vxPaintLive();
   _vxSave();
 }
@@ -87519,6 +87519,7 @@ function _vxRtEvent(m) {
       break;
     }
     case 'response.created':
+      _vx.rtActive = true;
       _vx.replyEv = _vxEventStart('model', 'Working out a reply');
       break;
     case 'response.output_item.added': {
@@ -87589,6 +87590,8 @@ function _vxRtEvent(m) {
       _vxEventUpdate(_vx.replyEv, { pending: false, kind: r.status === 'cancelled' ? 'cut' : 'model',
         text: r.status === 'cancelled' ? 'Reply cut off' : calls ? 'Reply needs ' + calls + ' tool call' + (calls > 1 ? 's, running together' : '') : 'Reply finished' });
       _vx.replyEv = null;
+      _vx.rtActive = false;
+      if (_vx.rtWant && _vx.rtOpen.size === 0) _vxRtRespond();
       break;
     }
     case 'error':
@@ -87612,7 +87615,7 @@ function _vxTouch() { if (_vx && _vx.active) _vx.lastActiveAt = Date.now(); }
 function _vxIdleCheck() {
   if (!_vx.active || !_vx.idleMs || _vx.engine === 'openai-native') return;
   const now = Date.now();
-  if (_vx.speaking || (_vx.rtOpen && _vx.rtOpen.size) || (_vx.link && Object.keys(_vx.link.waiters || {}).length)) { _vx.lastActiveAt = now; return; }
+  if (_vx.speaking || (_vx.rtOpen && _vx.rtOpen.size) || _vx.rtAsks || (_vx.link && Object.keys(_vx.link.waiters || {}).length)) { _vx.lastActiveAt = now; return; }
   if (now - (_vx.lastActiveAt || now) < _vx.idleMs) return;
   const mins = _vx.idleMs / 60000;
   _vxEvent('note', 'Ended after ' + _vxIdleLabel(mins) + ' with no one talking (auto end; change it in Voice settings)');
@@ -87677,10 +87680,18 @@ function _vxRtCallRow(callId, kind, text, extra) {
   if (ev) { _vxEventUpdate(ev, Object.assign({ kind, text }, extra || {})); return ev; }
   return (_vx.rtCallEv[callId] = _vxEventStart(kind, text, extra));
 }
+// OpenAI refuses a second reply while one is being made. A tool that answered
+// before the reply that called it had finished asked too early, the request was
+// refused, and the result was never spoken (2026-12-18). So wait for response.done.
+function _vxRtRespond() {
+  if (_vx.rtActive) { _vx.rtWant = true; return; }
+  _vx.rtWant = false;
+  _vxRtSend({ type: 'response.create' });
+}
 function _vxRtOutput(callId, output) {
   _vxRtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output } });
   _vx.rtOpen.delete(callId);
-  if (_vx.rtOpen.size === 0) _vxRtSend({ type: 'response.create' });
+  if (_vx.rtOpen.size === 0) _vxRtRespond();
   else _vxEvent('model', 'Waiting for ' + _vx.rtOpen.size + ' more tool call' + (_vx.rtOpen.size > 1 ? 's' : '') + ' before replying');
 }
 async function _vxRtTool(callId, name, args) {
@@ -87693,19 +87704,23 @@ async function _vxRtTool(callId, name, args) {
   if (name !== 'ask_worker') request = request || String(args || '');
   _vx.usage.tool_calls += 1;
   const worker = _vx.worker;
-  const row = _vxRtCallRow(callId, 'tool', 'ask_worker: asking ' + worker + "'s chat", { tool: 'ask_worker', call_id: callId, detail: request, pending: true });
+  // Its answer can take minutes, so the quick calls beside it are spoken without it.
+  _vx.rtOpen.delete(callId);
+  _vx.rtAsks = (_vx.rtAsks || 0) + 1;
+  const row = _vxRtCallRow(callId, 'tool', 'ask_worker: asking ' + worker + "'s Converse sidecar", { tool: 'ask_worker', call_id: callId, detail: request, pending: true });
   _vxSetState('Asking ' + worker + '...');
   _vxPaintLive();
   // The chat's answer streams into the same row as it is written.
   const heard = _vxHeard(3000);
   const res = await _vxAskChat((request || 'What is your status?') + '\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)'
       + (heard ? '\n\n(The voice conversation so far, for context:\n' + heard + ')' : ''),
-    (sofar) => _vxEventUpdate(row, { text: 'ask_worker: ' + worker + "'s chat is answering", detail: String(sofar || '').slice(-2000) }));
+    (sofar) => _vxEventUpdate(row, { text: 'ask_worker: ' + worker + "'s Converse sidecar is answering", detail: String(sofar || '').slice(-2000) }));
+  _vx.rtAsks -= 1;
   if (!_vx.active) return;
   // The start row stays (the log keeps the call AND its outcome); it stops
   // running, and the outcome is its own row.
-  _vxEventUpdate(row, { pending: false, text: 'ask_worker: asked ' + worker + "'s chat", detail: request });
-  _vxEvent(res.text ? 'result' : 'error', worker + "'s chat " + (res.text ? 'answered' : 'did not answer'), { tool: 'ask_worker', call_id: callId, ok: !!res.text, detail: (res.text || res.error || '(nothing)').slice(0, 2000) });
+  _vxEventUpdate(row, { pending: false, text: 'ask_worker: asked ' + worker + "'s Converse sidecar", detail: request });
+  _vxEvent(res.text ? 'result' : 'error', worker + "'s Converse sidecar " + (res.text ? 'answered' : 'did not answer'), { tool: 'ask_worker', call_id: callId, ok: !!res.text, detail: (res.text || res.error || '(nothing)').slice(0, 2000) });
   _vxRtOutput(callId, JSON.stringify(res.text ? { reply: res.text.slice(0, 8000) } : { error: res.error || 'no answer' }));
   _vxPaintLive();
   _vxSave();
@@ -87719,7 +87734,7 @@ async function _vxRtServerTool(callId, name, args) {
   const worker = _vx.worker, id = _vx.id;
   _vx.usage.tool_calls += 1;
   let label = name;
-  try { const a = JSON.parse(args || '{}'); if (name === 'amux_call') label = (a.method || 'GET') + ' ' + (a.path || ''); else if (name === 'tell_worker') label = (a.via === 'steer' ? 'steer ' + worker + ' (next turn): ' : 'tell ' + worker + ': ') + (a.text || ''); else if (name === 'worker_board') label = 'board ' + (a.action || '') + (a.id ? ' ' + a.id : '') + (a.title ? ': ' + a.title : ''); else if (name === 'read_terminal') label = 'read ' + worker + "'s terminal"; else if (a.q) label = name + ' ' + a.q; } catch (e) { label = name + ' (arguments were not JSON)'; }
+  try { const a = JSON.parse(args || '{}'); if (name === 'amux_call') label = (a.method || 'GET') + ' ' + (a.path || ''); else if (name === 'tell_worker') label = (a.via === 'steer' ? 'steer ' + worker + ' (next turn): ' : 'tell ' + worker + ': ') + (a.text || ''); else if (name === 'worker_board') label = 'board ' + (a.action || '') + (a.id ? ' ' + a.id : '') + (a.title ? ': ' + a.title : ''); else if (name === 'read_terminal') label = 'read ' + worker + "'s terminal"; else if (name === 'worker_sidecar') label = 'sidecar ' + (a.action || '') + (a.name ? ' ' + a.name : '') + (a.text ? ': ' + a.text : a.keys ? ': ' + a.keys : ''); else if (name === 'read_more') label = 'part ' + (a.part || 2) + ' of ' + (a.tool || 'the last result'); else if (a.q) label = name + ' ' + a.q; } catch (e) { label = name + ' (arguments were not JSON)'; }
   const row = _vxRtCallRow(callId, name === 'tell_worker' ? 'send' : 'tool', (name === 'tell_worker' ? label : name + ': ' + label), { tool: name, call_id: callId, detail: String(args || '{}').slice(0, 2000), pending: true });
   // A steer is labelled as one (owner, 2026-12-15: a steer read as terminal input).
   let steer = false;
