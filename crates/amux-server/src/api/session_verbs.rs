@@ -30501,6 +30501,9 @@ pub(crate) async fn steer_mutate(
         if text.is_empty() {
             return jresp(StatusCode::BAD_REQUEST, json!({"error": "missing 'text'"}));
         }
+        if let Some(refusal) = goal_length_refusal(name, &text) {
+            return refusal;
+        }
         let client_id: String = body_str(body, "msg_id").trim().chars().take(64).collect();
         // Strip [no-board] before ENQUEUE (AC-183): decide, then strip.
         //
@@ -32546,6 +32549,20 @@ async fn send_post_detached(
 /// and no record_history: `amux send` from outside any worker, or a script.
 const UNIDENTIFIED_SEND_ORIGIN: &str = "api (no worker identity)";
 
+/// Refuse a `/goal` Claude Code would not take, with the count and the limit,
+/// before anything is typed or queued.
+fn goal_length_refusal(name: &str, text: &str) -> Option<Response> {
+    let got = super::goal_loop::goal_over_limit(text)?;
+    if provider_of(&parse_env(name)) != "claude" {
+        return None;
+    }
+    let max = super::goal_loop::GOAL_MAX_CHARS;
+    tracing::warn!(session = name, got, max, measured = true, n_considered = 1, verdict = "goal_too_long_refused",
+        "a /goal over the provider's limit was refused before it was typed");
+    Some(jresp(StatusCode::BAD_REQUEST, json!({"ok": false, "code": "goal_too_long", "submitted": false, "got": got, "max": max,
+        "error": format!("this /goal is {got} characters; Claude Code takes at most {max}. Shorten it by {} or point it at a file.", got - max)})))
+}
+
 pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap, body: &Value) -> Response {
     if let Some(refusal) = probe_refusal(state, name, headers, &body_str(body, "text")).await {
         return refusal;
@@ -32656,6 +32673,9 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     // recorded is what the worker reads.
     if let Some(with_notes) = attach_ask_owner_notes(state, name, &text).await {
         text = with_notes;
+    }
+    if let Some(refusal) = goal_length_refusal(name, &body_str(body, "text")) {
+        return refusal;
     }
     let msg_id: String = body_str(body, "msg_id").trim().chars().take(64).collect();
     if let Some(response) = send_dedup_gate(state, name, &msg_id).await {
@@ -42619,6 +42639,31 @@ mod tests {
     ///
     /// The second half is that `cleared` was `if applied { 1 } else { 0 }`, a
     /// bool wearing a count's clothes: a 21-row drain reported 1.
+    #[tokio::test]
+    async fn an_over_long_goal_is_refused_on_both_send_paths_and_only_for_claude() {
+        let (st, dir) = state();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("goaler.env"), "CC_DIR=/tmp\nCC_PAUSED=1\n").unwrap();
+        std::fs::write(sessions.join("cx.env"), "CC_DIR=/tmp\nCC_PAUSED=1\nCC_PROVIDER=codex\n").unwrap();
+        let long = json!({"text": format!("/goal {}", "x".repeat(4026))});
+        let sent = send_post(&st, "goaler", &HeaderMap::new(), &long).await;
+        let steered = steer_mutate(&st, "goaler", &Method::POST, &HeaderMap::new(), &long).await;
+        for r in [sent, steered] {
+            assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+            let b: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap()).unwrap();
+            assert_eq!((&b["code"], &b["got"], &b["max"]), (&json!("goal_too_long"), &json!(4026), &json!(4000)), "{b}");
+        }
+        let queued = || st.store.read().unwrap()
+            .query_row("SELECT COUNT(*) FROM steering_queue", [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+        assert_eq!(queued(), 0, "a refused goal leaves nothing queued");
+        assert!(goal_length_refusal("cx", long["text"].as_str().unwrap()).is_none(), "another provider has its own limits");
+        let fits = json!({"text": format!("/goal {}", "x".repeat(4000))});
+        assert_eq!(steer_mutate(&st, "goaler", &Method::POST, &HeaderMap::new(), &fits).await.status(), StatusCode::OK);
+        assert_eq!(queued(), 1, "a goal at the limit is queued");
+    }
+
     #[tokio::test]
     async fn a_clear_all_reports_what_it_removed_and_what_it_spared() {
         let (st, dir) = state();

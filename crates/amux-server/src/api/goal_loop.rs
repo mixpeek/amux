@@ -717,6 +717,23 @@ pub(crate) fn sets_goal(text: &str) -> bool {
     parts.next() == Some("/goal") && parts.next().is_some_and(|a| !a.trim().is_empty() && !a.trim().eq_ignore_ascii_case("clear"))
 }
 
+/// The longest condition Claude Code takes: over it, it answers "Goal condition
+/// is limited to 4000 characters (got N)" and sets nothing.
+pub(crate) const GOAL_MAX_CHARS: usize = 4000;
+
+/// The length of a `/goal` condition Claude Code would refuse, or None. The
+/// keys land and the command record is written either way, so such a send read
+/// "confirmed" and the goal watcher called it registered; the owner sent one
+/// goal four times before shortening it (velocity audit 2026-12-18, B4).
+/// Counted in UTF-16 units, as Claude Code counts.
+pub(crate) fn goal_over_limit(text: &str) -> Option<usize> {
+    if !sets_goal(text) {
+        return None;
+    }
+    let n = text.trim_start().split_once(char::is_whitespace)?.1.trim().encode_utf16().count();
+    (n > GOAL_MAX_CHARS).then_some(n)
+}
+
 /// A `/goal` that went in as plain text is delivered, confirmed and inert, so
 /// the send cannot prove it. Watch the transcript for the command record and
 /// say so loudly if it never comes. A lane mid-turn or holding a queued send
@@ -839,6 +856,15 @@ mod tests {
         assert!(!super::sets_goal("/goal clear"));
         assert!(!super::sets_goal("/goal"));
         assert!(!super::sets_goal("/goals ship it"));
+    }
+
+    #[test]
+    fn a_goal_over_the_provider_limit_is_measured() {
+        let goal = |n: usize| format!("/goal {}", "x".repeat(n));
+        assert_eq!(super::goal_over_limit(&goal(4000)), None, "the limit itself is accepted");
+        assert_eq!(super::goal_over_limit(&goal(4026)), Some(4026), "the owner's goal of 12-18");
+        assert_eq!(super::goal_over_limit(&"x".repeat(5000)), None, "a long message is not a goal");
+        assert_eq!(super::goal_over_limit("/goal clear"), None);
     }
 
     use super::*;

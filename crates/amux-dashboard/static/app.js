@@ -16715,6 +16715,32 @@ function _stampSendTime(text, now, author) {
   return `[${ts}${author ? ` ${author}` : ''}] ${text}`;
 }
 
+// Asked before a composer sends, while the draft is still in the box. False
+// means nothing was sent and the draft stays.
+// - A /goal over Claude Code's limit is typed, refused by Claude and read as
+//   sent: the owner sent one four times (velocity audit 2026-12-18).
+// - A message to a paused worker waits until somebody resumes it, and nothing
+//   said so: one waited 22 hours while the owner asked two other workers.
+const _GOAL_MAX_CHARS = 4000;
+async function _sendPreflight(name, text) {
+  const s = sessions.find(x => x.name === name);
+  const goal = /^\s*\/goal\s+([\s\S]+)$/.exec(text || '');
+  const len = goal ? goal[1].trim().length : 0;
+  if (len > _GOAL_MAX_CHARS && (s?.provider || 'claude') === 'claude') {
+    await showAlert(`This /goal is ${len} characters. Claude Code takes at most ${_GOAL_MAX_CHARS}, so shorten it by ${len - _GOAL_MAX_CHARS} or point it at a file.`);
+    return false;
+  }
+  if (!s || s.lifecycle !== 'paused' || s.running) return true;
+  const pick = await showChoice(`${name} is paused, so it will not read this until you resume it.`,
+    [{ value: 'resume', label: 'Resume and send' }, { value: 'hold', label: 'Send, keep it paused' }]);
+  if (pick === 'hold') return true;
+  if (pick !== 'resume') return false;
+  await resumeWorker(name);
+  if (sessions.find(x => x.name === name)?.lifecycle !== 'paused') return true;
+  showToast(name + ' did not resume. Your draft is kept.');
+  return false;
+}
+
 async function doSend(name, text, identity = {}) {
   if (/^\/[a-z]/.test(text.trim())) showSendingIndicator();
   // Slash commands (e.g. /clear, /compact) must be sent verbatim — no timestamp prefix
@@ -17268,6 +17294,7 @@ async function sendFromInput(name) {
   const original = inp.value;
   const queued = _sendMode === 'queue' && !_waitingNow(name);
   if (_composerPendingSends.has(name)) return;
+  if (!await _sendPreflight(name, msg)) return;
   const draftRevision = _draftSave(name, original);
   const lock = _composerLockTake(name, original);
   _syncComposerPending();
@@ -28748,6 +28775,7 @@ async function sendPeekCmd() {
     }
     message = _expandAtMentions(message);
   }
+  if (!await _sendPreflight(session, message)) return;
   // Persist text and upload references in the local outbox before clearing.
   // A network refusal remains reviewable in Sync and pending Messages.
   const draftRevision = _draftSave(session, original);
@@ -66046,6 +66074,7 @@ async function sendGridCmd(name) {
     _submitSuggestion(name, false, 'Enter');
     return;
   }
+  if (!await _sendPreflight(name, text)) return;
   const identity = {};
   inp.value = '';
   autoGrow(inp);

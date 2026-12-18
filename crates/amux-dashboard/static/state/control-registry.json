@@ -6870,6 +6870,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_sendPreflight": {
+      "kind": "command._sendPreflight",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_sessionReadFailed": {
       "kind": "command._sessionReadFailed",
       "feedback_required": true,
