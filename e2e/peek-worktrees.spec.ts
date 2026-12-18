@@ -9,6 +9,7 @@ import path from 'node:path';
 import { scratchpadDir } from './scratchpad-dir';
 
 test('the folder bar lists the worktrees, and a link into one opens', async ({ page, request }, info) => {
+  test.setTimeout(90000);
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openPeek === 'function');
   const [token, ui] = await page.evaluate(() => [(window as any)._AMUX_AUTH_TOKEN, (window as any)._AMUX_UI_TOKEN]);
@@ -27,8 +28,13 @@ test('the folder bar lists the worktrees, and a link into one opens', async ({ p
   const name = `wtree-${base}`;
   expect((await request.post('/api/sessions', { headers: auth, data: { name, dir: launch, start: false } })).status()).toBe(201);
   try {
-    await page.reload();
-    await page.waitForFunction(n => (window as any).sessions?.some?.((s: any) => s.name === n) ?? eval('sessions').some((s: any) => s.name === n), name);
+    // The list refreshes on its own; ask for it so a slow machine does not wait a poll.
+    await page.waitForFunction(n => {
+      const list = (0, eval)('typeof sessions !== "undefined" ? sessions : []');
+      if (list.some((s: any) => s.name === n)) return true;
+      (0, eval)('typeof fetchSessions === "function" && fetchSessions()');
+      return false;
+    }, name, { timeout: 45000, polling: 1000 });
     await page.evaluate(n => (window as any).openPeek(n), name);
     const chip = page.locator('#peek-dir-trees');
     await expect(chip).toHaveText('2 worktrees');
