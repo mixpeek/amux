@@ -161,6 +161,22 @@ jobs:
           trunk --version
       # VectorCraft's build compiled, then the runner died with no error in
       # wasm-opt, five runs out of five (12-17 and 12-18): 16 GB was not enough.
+      # With swap it ran 53 minutes beside Trunk and hit the 90 minute limit
+      # (run 50313600133). Its own release defers wasm-opt until the build's
+      # processes are gone, where it takes 13 minutes; this is that script.
+      - name: Defer wasm-opt until the build has exited
+        if: matrix.kind == 'web'
+        env:
+          REV: ccc6c8f69c14bd7c4e8ee6af0c13da6cdf466f61
+          TRUNK_VERSION: ${{ steps.web.outputs.trunk_version }}
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/craft-actions"
+          git -C "$RUNNER_TEMP/craft-actions" fetch -q --depth 1 https://github.com/storytold/craft-common-actions "$REV"
+          git -C "$RUNNER_TEMP/craft-actions" checkout -q FETCH_HEAD
+          defer="$RUNNER_TEMP/craft-actions/actions/defer-wasm-opt/defer_wasm_opt.py"
+          echo "DEFER=$defer" >> "$GITHUB_ENV"
+          python3 "$defer" prepare --state "$RUNNER_TEMP/defer" --root "$GITHUB_WORKSPACE/src" --trunk-version "$TRUNK_VERSION"
       - name: Swap for wasm-opt
         if: matrix.kind == 'web'
         run: |
@@ -180,7 +196,13 @@ jobs:
           FIGCRAFT_WASM_MAX_BYTES: "67108864"
         run: |
           set -euo pipefail
-          bash "${{ matrix.web }}"
+          "$DEFER_WASM_OPT_BUILD" bash "${{ matrix.web }}"
+          if [ -s "$RUNNER_TEMP/defer/calls.jsonl" ]; then
+            python3 "$DEFER" finish --state "$RUNNER_TEMP/defer" --root "$PWD" --out "$RUNNER_TEMP/defer-site"
+            python3 "$DEFER" replay --root "$PWD" --out "$RUNNER_TEMP/defer-site"
+            rm -f "${DIST:?}"/*-web-*.zip   # packaged with the unoptimized wasm
+            bash "${{ matrix.web }}" --skip-build
+          fi
           mkdir -p "$RUNNER_TEMP/out"
           zip=$(ls "$DIST"/*-web-*.zip | head -1)
           (cd "$RUNNER_TEMP/out" && unzip -q "$zip" && mv "$(ls -d *-web-*/ | head -1)" web)
