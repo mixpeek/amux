@@ -447,12 +447,16 @@ pub(crate) fn compose_project_name(name: &str) -> String {
     format!("amux-{n}")
 }
 
+/// Every read-modify-write of ~/.amux/port-blocks.json holds this one lock,
+/// so an assignment and a delete cannot each write a map missing the other's
+/// change (land review F1).
+static PORT_BLOCKS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The worker's port block, kept in ~/.amux/port-blocks.json so it stays the
 /// same across restarts and no two workers share one. None when every block is
 /// taken or the file cannot be written.
 pub(crate) fn port_block(name: &str) -> Option<u16> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _g = LOCK.lock().ok()?;
+    let _g = PORT_BLOCKS_LOCK.lock().ok()?;
     let path = home().join("port-blocks.json");
     let mut m: std::collections::BTreeMap<String, u16> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     if let Some(b) = m.get(name) {
@@ -476,6 +480,28 @@ pub(crate) fn port_block(name: &str) -> Option<u16> {
     tracing::info!(session = name, base, measured = true, n_considered = m.len(), verdict = "port_block_assigned",
         "an isolated worker got its own block of ports");
     Some(base)
+}
+
+/// Change a worker's entry in the port-block registry: `to = None` frees its
+/// block (the worker was deleted), `Some(new)` moves it (renamed). Without
+/// this a deleted worker kept its block for good, and the 400 blocks would
+/// run out. Returns whether an entry changed.
+pub(crate) fn port_block_update(name: &str, to: Option<&str>) -> bool {
+    let Ok(_g) = PORT_BLOCKS_LOCK.lock() else { return false };
+    let path = home().join("port-blocks.json");
+    let Some(mut m) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<std::collections::BTreeMap<String, u16>>(&b).ok()) else {
+        return false;
+    };
+    let Some(base) = m.remove(name) else { return false };
+    if let Some(new) = to {
+        m.insert(new.to_string(), base);
+    }
+    let tmp = path.with_extension("json.tmp");
+    let saved = serde_json::to_vec_pretty(&m).ok().is_some_and(|b| std::fs::write(&tmp, b).is_ok() && std::fs::rename(&tmp, &path).is_ok());
+    tracing::info!(session = name, to = ?to, base, saved, measured = true, n_considered = m.len(),
+        verdict = if to.is_some() { "port_block_moved" } else { "port_block_released" },
+        "a worker's port block followed its delete or rename");
+    saved
 }
 
 fn runtime_isolation_exports(name: &str) -> String {
@@ -35513,6 +35539,7 @@ async fn delete_post_inner(state: &AppState, name: &str, headers: &HeaderMap) ->
     // reaper for that, which this origin does not run.
     kill_tmux_session(name).await;
     let _ = std::fs::remove_file(env_path(name));
+    port_block_update(name, None);
     let _ = std::fs::remove_file(mem_file(name));
     let _ = std::fs::remove_file(meta_path(name));
     let _ = std::fs::remove_file(log_path(name));
@@ -37503,6 +37530,9 @@ async fn rename_session(state: &AppState, name: &str, raw_new: &str) -> Response
         &mut steps,
     ) {
         return fail(&steps, e);
+    }
+    if port_block_update(name, Some(&new_name)) {
+        steps.push("port-block: moved".into());
     }
     // 7. Claude project symlink repair (py:76354) — best-effort, reported.
     if !work_dir.is_empty() {
@@ -62065,6 +62095,13 @@ mod workspace_isolation_tests {
         assert_eq!(port_block("lane"), Some(20_000), "the same block on every start");
         assert_eq!(port_block("other"), Some(20_100), "no two workers share a block");
         assert_eq!(compose_project_name("Mxp.Lane 2"), "amux-mxp-lane-2");
+        // A rename keeps the block under the new name; a delete frees it for
+        // the next worker.
+        assert!(port_block_update("other", Some("renamed")));
+        assert_eq!(port_block("renamed"), Some(20_100), "the renamed worker keeps its ports");
+        assert!(port_block_update("renamed", None));
+        assert_eq!(port_block("third"), Some(20_100), "a freed block is given out again");
+        assert!(!port_block_update("never-had-one", None));
 
         // The kube identity knob rewrites every user in a copy of the kubeconfig.
         let src = home.path().join("kubeconfig");
