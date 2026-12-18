@@ -679,9 +679,45 @@ pub(crate) fn spawn_allowed_here() -> Result<(), String> {
     r
 }
 
+const SETTLE_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+const SETTLE_STEP: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Look again while a server holds the socket but does not answer.
+///
+/// The probe and lsof are two readings. When another start is creating the
+/// server between them, the probe finds no socket and lsof finds its owner,
+/// which reads exactly like a stuck server. Three sidecars started together on
+/// a fresh server lost one that way, with nothing to retry it (AMUX-9178). A
+/// server that is really stuck still reads so after `max`, and is refused.
+async fn settled<F, Fut>(mut look: F, max: std::time::Duration, step: std::time::Duration) -> (Observation, usize)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Observation>,
+{
+    let t0 = std::time::Instant::now();
+    let mut o = look().await;
+    let mut looks = 1;
+    while o.verdict == "live_server_unreachable" && t0.elapsed() < max {
+        tokio::time::sleep(step).await;
+        o = look().await;
+        looks += 1;
+    }
+    (o, looks)
+}
+
 /// Whether new-session may create a server. False means pass tmux's -N flag.
 pub async fn may_create_server() -> Result<bool, String> {
-    let observation = observe().await;
+    let t0 = std::time::Instant::now();
+    let (observation, looks) = settled(|| observe_with_evidence(false), SETTLE_FOR, SETTLE_STEP).await;
+    if looks > 1 {
+        let settled = !socket_ownership_failure(&observation.verdict);
+        tracing::info!(target: "amux::tmux", verdict = if settled { "tmux_server_start_settled" } else { "tmux_server_start_not_settled" },
+            looks, ms = t0.elapsed().as_millis() as u64, reading = %observation.verdict, measured = true, n_considered = looks,
+            "a tmux server that did not answer yet was looked at again before a worker start was decided");
+    }
+    if socket_ownership_failure(&observation.verdict) {
+        capture_stall_evidence(&observation, "socket_ownership", None).await;
+    }
     let _ = observation.invariant();
     let result = observation.may_create_server();
     if let Err(error) = &result {
@@ -936,6 +972,48 @@ bogus  1G 1G 1.0 unparseable
         assert_eq!(o.may_create_server(), Ok(true));
         o.measured = false;
         assert!(o.may_create_server().is_err());
+    }
+
+    fn unreachable_server() -> Observation {
+        Observation {
+            measured: true,
+            n_considered: 1,
+            why_unmeasured: None,
+            socket_path: "/socket/default".into(),
+            responding_pid: None,
+            probe_error: Some("No such file or directory".into()),
+            owners: vec![SocketOwner { pid: 3179, path: "/socket/default".into() }],
+            verdict: "live_server_unreachable".into(),
+        }
+    }
+
+    /// AMUX-9178: a server another start is still creating answers a moment later.
+    #[tokio::test]
+    async fn a_server_still_starting_is_looked_at_again_and_a_stuck_one_is_refused() {
+        use std::time::Duration;
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let (o, looks) = settled(
+            || {
+                let i = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async move {
+                    let mut o = unreachable_server();
+                    if i >= 2 {
+                        o.responding_pid = Some(3179);
+                        o.verdict = "ok".into();
+                    }
+                    o
+                }
+            },
+            Duration::from_secs(5),
+            Duration::from_millis(1),
+        )
+        .await;
+        assert_eq!(looks, 3);
+        assert_eq!(o.may_create_server(), Ok(false), "join the server that came up");
+
+        let (o, looks) = settled(|| async { unreachable_server() }, Duration::from_millis(20), Duration::from_millis(1)).await;
+        assert!(looks > 1);
+        assert!(o.may_create_server().is_err(), "a stuck server's socket is never replaced");
     }
 
     fn lsof_output(code: i32, stdout: &str, stderr: &str) -> std::process::Output {

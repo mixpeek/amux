@@ -92,7 +92,7 @@ if [ "$_split" != 0 ]; then
   done
   case "${1:-}" in test) _sub=test ;; nextest) [ "${2:-}" = run ] && _sub=nextest ;; esac
   if [ "$_split" = auto ]; then
-    _hm="${AMUX_CARGO_HOST_MB:-$(( $( { /usr/sbin/sysctl -n hw.memsize || sysctl -n hw.memsize; } 2>/dev/null || awk '/^MemTotal:/ {print $2*1024}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))}"
+    _hm="${AMUX_CARGO_HOST_MB:-$(( $( { /usr/sbin/sysctl -n hw.memsize || sysctl -n hw.memsize; } 2>/dev/null || awk '/^MemTotal:/ {printf "%.0f", $2*1024}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))}"
     case "$_hm" in ''|*[!0-9]*) _hm=0 ;; esac
     [ "$_hm" -gt 0 ] && [ "$_hm" -lt 136192 ] || _sub=""
   fi

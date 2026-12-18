@@ -56,7 +56,24 @@ jobs:
       # the same reason; panics keep file:line without it.
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+      CARGO_PROFILE_TEST_STRIP: symbols
     steps:
+      # A workspace test build compiles amux-server's library and its test
+      # harness side by side, near 9 GB each, on a 16 GB runner: the compile
+      # was killed with exit 143 (run 50245389106). Swap as in rust.yml, and
+      # the harness built first so only one of the two runs at a time.
+      - name: Free runner disk for the swap file and the test binaries
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          echo "free after cleanup: $(df -BG --output=avail / | tail -1 | tr -d ' ')"
+      - name: Add swap for the test-binary links
+        run: |
+          sudo fallocate -l 16G /swap-test-build
+          sudo chmod 600 /swap-test-build
+          sudo mkswap /swap-test-build >/dev/null
+          sudo swapon /swap-test-build
+          free -m
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { components: clippy }
@@ -64,6 +81,9 @@ jobs:
 
       - name: clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build the library test harnesses first
+        run: cargo test --no-run --workspace --lib
 
       - name: cargo test (workspace)
         run: cargo test --workspace

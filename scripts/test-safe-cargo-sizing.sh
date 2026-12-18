@@ -6,7 +6,11 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
-cap() { AMUX_CARGO_HOST_MB="$1" bash "$ROOT/scripts/safe-cargo.sh" --version 2>&1 >/dev/null | sed -n 's/.*each capped at \([0-9]*\) MB.*/\1/p' | head -1; }
+# A private HOME keeps the live builds' slots out of the test: the small hosts
+# allow one build at a time, so it waited behind a land gate for as long as it ran.
+export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+H="$(mktemp -d)"; trap 'rm -rf "${H:?}"' EXIT
+cap() { HOME="$H" AMUX_CARGO_HOST_MB="$1" bash "$ROOT/scripts/safe-cargo.sh" --version 2>&1 >/dev/null | sed -n 's/.*each capped at \([0-9]*\) MB.*/\1/p' | head -1; }
 [ "$(cap 8192)" = 5734 ] && ok "an 8 GB host: 70% of RAM" || bad "8 GB host capped at $(cap 8192)"
 [ "$(cap 16384)" = 11468 ] && ok "a 16 GB host: 70%, under 12 GB" || bad "16 GB host capped at $(cap 16384)"
 [ "$(cap 32768)" = 12288 ] && ok "a 32 GB host: still the 12 GB floor of the ceiling" || bad "32 GB host capped at $(cap 32768)"
