@@ -8,10 +8,12 @@ const read = path => readFileSync(new URL(path, root), 'utf8');
 
 const app = read('crates/amux-dashboard/static/app.js');
 const serviceWorker = read('crates/amux-dashboard/static/sw.js');
-assert.ok(serviceWorker.includes("url.searchParams.has('_token')"),
-  'the service worker must send remote-owner token exchange navigations to the server');
-assert.ok(serviceWorker.includes('e.respondWith(fetch(e.request))'),
-  'the remote-owner token exchange must preserve the original request and redirect cookies');
+const shellRoute = serviceWorker.slice(serviceWorker.indexOf("if (url.pathname === '/') {"));
+const tokenExit = shellRoute.search(/if \(url\.searchParams\.has\('_token'\)[^\n]*\) return;/);
+assert.ok(tokenExit > 0,
+  'the service worker must leave remote-owner token exchange navigations to the browser, which keeps the request, its cookies and its redirects');
+assert.ok(tokenExit < shellRoute.indexOf('e.respondWith('),
+  'the token exchange must leave before the shell is answered from the cache');
 const appVersion = app.match(/const APP_VER = '([^']+)'/)?.[1];
 const cacheVersion = serviceWorker.match(/const CACHE = 'amux-v([^']+)'/)?.[1];
 assert.equal(appVersion, cacheVersion, 'app and service-worker cache versions must move together');

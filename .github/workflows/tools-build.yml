@@ -71,7 +71,9 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     name: ${{ matrix.id }} ${{ matrix.kind }}
     runs-on: ${{ matrix.kind == 'cli' && 'macos-15' || 'ubuntu-latest' }}
-    timeout-minutes: 90
+    # VectorCraft from a cold cache: 37 min to compile, 47 in wasm-bindgen, then
+    # 13 in wasm-opt. It was cancelled at 90 with wasm-opt running (run 50342975930).
+    timeout-minutes: 150
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
