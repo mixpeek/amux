@@ -116,6 +116,13 @@ pub(crate) type Refusal = (&'static str, String, String);
 
 /// Why an outward touch may not be planned for this person now.
 pub(crate) fn guard(conn: &rusqlite::Connection, contact: &str, channel: &str, action: &str, sequence: &str, force: bool) -> Option<Refusal> {
+    guard_before(conn, contact, channel, action, sequence, i64::MAX, force)
+}
+
+/// [`guard`] for step `step` of `sequence`: a touch that same sequence already
+/// opened for a LATER step is no duplicate, since that one waits for this step
+/// ([`earlier_open`]).
+fn guard_before(conn: &rusqlite::Connection, contact: &str, channel: &str, action: &str, sequence: &str, step: i64, force: bool) -> Option<Refusal> {
     if contact.is_empty() || !outward(action) {
         return None;
     }
@@ -141,8 +148,8 @@ pub(crate) fn guard(conn: &rusqlite::Connection, contact: &str, channel: &str, a
     let open: Option<String> = conn
         .query_row(
             &format!("SELECT id FROM crm_touches WHERE contact_id=?1 AND channel=?2 AND deleted IS NULL AND status IN ('planned','drafted','approved') \
-             AND action NOT IN ({}) LIMIT 1", auto_sql()),
-            [contact, channel],
+             AND action NOT IN ({}) AND NOT (sequence<>'' AND sequence=?3 AND step>?4) LIMIT 1", auto_sql()),
+            rusqlite::params![contact, channel, sequence, step],
             |r| r.get(0),
         )
         .ok();
@@ -297,8 +304,8 @@ pub(crate) fn repeat_first_touch(conn: &rusqlite::Connection, touch: &str) -> Op
 }
 
 /// [`guard`], and for a `comment` step the post it comments on.
-fn step_guard(conn: &rusqlite::Connection, contact: &str, channel: &str, action: &str, sequence: &str) -> Option<Refusal> {
-    guard(conn, contact, channel, action, sequence, false).or_else(|| {
+fn step_guard(conn: &rusqlite::Connection, contact: &str, channel: &str, action: &str, sequence: &str, step: usize) -> Option<Refusal> {
+    guard_before(conn, contact, channel, action, sequence, step as i64, false).or_else(|| {
         (action == "comment" && !contact.is_empty() && comment_target(conn, "contact", contact, channel).is_none()).then(|| no_comment_target(channel))
     })
 }
@@ -817,7 +824,7 @@ pub(crate) fn advance(conn: &rusqlite::Connection, touch: &str) -> rusqlite::Res
     while n <= steps.len() {
         if planned_step(conn, &seq, &contact, n) {
             n += 1;
-        } else if waits_for_accept(&steps[n - 1]) && !connect_accepted(conn, &seq, &contact, n - 1) {
+        } else if waits_on_connection(conn, &steps, &seq, &contact, n) {
             held.get_or_insert(n);
             n += 1;
         } else if needs_address(steps[n - 1]["channel"].as_str().unwrap_or("")) && !reachable(conn, &contact, steps[n - 1]["channel"].as_str().unwrap_or("")) {
@@ -892,6 +899,15 @@ fn planned_step(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize)
         .unwrap_or(false)
 }
 
+/// Step `n` (1-based) cannot go out until a connect is accepted: it says so, or
+/// it is a LinkedIn DM after a step that does. LinkedIn takes a DM only from a
+/// connection, and a DM planned ahead of the accept stopped the sequence when
+/// the accept came (SEQ-54, 2026-12-18).
+fn waits_on_connection(conn: &rusqlite::Connection, steps: &[Value], seq: &str, contact: &str, n: usize) -> bool {
+    let dm = steps[n - 1]["channel"] == "linkedin" && steps[n - 1]["action"] == "dm";
+    (2..=n).any(|k| (k == n || dm) && waits_for_accept(&steps[k - 1]) && !connect_accepted(conn, seq, contact, k - 1))
+}
+
 /// The connect at step `n` (1-based) was accepted.
 fn connect_accepted(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize) -> bool {
     conn.query_row("SELECT 1 FROM crm_touches WHERE sequence=?1 AND contact_id=?2 AND step=?3 AND deleted IS NULL AND accepted_at IS NOT NULL",
@@ -950,7 +966,7 @@ fn plan_next(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize, as
         }
         let Some(next) = steps_of(conn, seq).and_then(|(s, _)| s.get(n - 1).cloned()) else { break };
         let (ch, ac) = (next["channel"].as_str().unwrap_or(""), next["action"].as_str().unwrap_or(""));
-        let Some((verdict, why, existing)) = step_guard(conn, contact, ch, ac, seq) else { break };
+        let Some((verdict, why, existing)) = step_guard(conn, contact, ch, ac, seq, n) else { break };
         // A comment with no post to comment on is that step's problem, not the
         // person's: pass it over and go on. Stopping here stopped every SEQ-33
         // and SEQ-34 enrollment waiting on a connect (12-13: 8 at 06:16, 15 at
@@ -1066,10 +1082,27 @@ pub(crate) fn autoreply_away(t: &str) -> bool {
     auto && !long
 }
 
+/// The connect whose accept stopped this person instead of planning the step
+/// waiting for it (the planner before 2026-12-18). The stop was written with the
+/// accept, so the two times agree; a stop by hand does not carry that time, and
+/// stays stopped.
+fn stopped_by_accept(conn: &rusqlite::Connection, seq: &str, contact: &str) -> Option<String> {
+    let (id, step): (String, i64) = conn
+        .query_row("SELECT t.id, t.step FROM crm_enrollments e JOIN crm_touches t ON t.sequence=e.sequence_id AND t.contact_id=e.contact_id \
+             WHERE e.sequence_id=?1 AND e.contact_id=?2 AND e.status='stopped' AND t.deleted IS NULL AND t.status='done' AND ABS(e.updated-t.accepted_at)<=1",
+            [seq, contact], |r| Ok((r.get(0)?, r.get(1)?)))
+        .ok()?;
+    let n = step as usize + 1;
+    let waits = steps_of(conn, seq).and_then(|(s, _)| s.get(n - 1).cloned()).is_some_and(|s| waits_for_accept(&s));
+    (waits && !planned_step(conn, seq, contact, n)).then_some(id)
+}
+
 /// Put a person back in a sequence that a reply stopped (a reply that turned out
 /// not to need one): the enrollment is active again, the steps the reply skipped
 /// are planned again, and a person with nothing open gets their next step
-/// ([`replan`]). Every send keeps its usual approval.
+/// ([`replan`]). Also takes a person their own accept stopped
+/// ([`stopped_by_accept`]), and plans the step that accept was for. Every send
+/// keeps its usual approval.
 async fn reopen(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
     let cid = body.get("contact_id").and_then(Value::as_str).unwrap_or("").to_string();
     if cid.is_empty() {
@@ -1081,6 +1114,14 @@ async fn reopen(State(state): State<AppState>, Path(id): Path<String>, Json(body
         .store
         .write_async(move |conn| {
             let now = now_secs();
+            if let Some(connect) = stopped_by_accept(conn, &id, &cid) {
+                conn.execute("UPDATE crm_enrollments SET status='active', updated=?3 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![&id, &cid, now])?;
+                let planned: Vec<String> = on_accepted(conn, &connect)?.into_iter().collect();
+                tracing::info!(target: "amux::crm", sequence = %id, contact = %cid, accepted = %connect, steps_planned = planned.len(),
+                    measured = true, n_considered = 1, verdict = "crm_sequence_reopened_after_accept", "a person their accept had stopped is back in the sequence");
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = (1, 0, planned);
+                return Ok(WriteOutcome { applied: true, events: vec![ev("crm_sequence", &id, MutationKind::Updated), ev("crm_contact", &cid, MutationKind::Updated)] });
+            }
             let n = conn.execute("UPDATE crm_enrollments SET status='active', updated=?3 WHERE sequence_id=?1 AND contact_id=?2 AND status='replied'", rusqlite::params![&id, &cid, now])?;
             if n > 0 {
                 let touches = conn.execute("UPDATE crm_touches SET status='planned', result='', updated=?3 WHERE sequence=?1 AND contact_id=?2 AND deleted IS NULL \
@@ -1098,7 +1139,7 @@ async fn reopen(State(state): State<AppState>, Path(id): Path<String>, Json(body
         .await;
     let (n, touches, planned) = out.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match res {
-        Ok(_) if n == 0 => err(StatusCode::CONFLICT, json!({ "error": "this person is not stopped by a reply in this sequence", "code": "crm_reopen_not_replied" })),
+        Ok(_) if n == 0 => err(StatusCode::CONFLICT, json!({ "error": "this person is not stopped by a reply, or by their own accept, in this sequence", "code": "crm_reopen_not_replied" })),
         Ok(_) => Json(json!({ "ok": true, "touches_replanned": touches, "steps_planned": planned })).into_response(),
         Err(e) => internal(e),
     }
@@ -1647,7 +1688,7 @@ pub(crate) fn enroll_people_with(conn: &rusqlite::Connection, seq: &str, ids: &[
             continue;
         };
         let (ch, ac) = (steps[k]["channel"].as_str().unwrap_or(""), steps[k]["action"].as_str().unwrap_or(""));
-        if let Some((v, why, existing)) = step_guard(conn, cid, ch, ac, seq) {
+        if let Some((v, why, existing)) = step_guard(conn, cid, ch, ac, seq, k + 1) {
             skipped.push(json!({ "contact_id": cid, "verdict": v, "why": why, "existing": existing }));
             continue;
         }
@@ -2234,6 +2275,75 @@ mod tests {
         call(&app, "POST", &format!("/touches/{em}/done"), &w, Some(json!({"result": "sent"}))).await;
         let (_, a) = call(&app, "POST", &format!("/touches/{c2}/accepted"), &w, None).await;
         assert!(a["planned"].as_str().is_some(), "a late accept plans the held DM: {a}");
+    }
+
+    /// mxp-generated-video, 2026-12-18 (SEQ-54): connect, a DM on the accept, a
+    /// second DM. The second was planned before the accept, so the accept found
+    /// it open, stopped the person, and the first DM never went out.
+    #[tokio::test]
+    async fn an_accept_plans_its_dm_when_another_dm_follows_and_reopen_takes_who_it_had_stopped() {
+        let (app, state, _) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "ops")];
+        let (_, s) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "two dms", "steps": [
+            {"day": 0, "channel": "linkedin", "action": "connect", "template": "Hi {first_name}."},
+            {"day": 1, "channel": "linkedin", "action": "dm", "after": "accepted", "template": "Thanks for connecting."},
+            {"day": 4, "channel": "linkedin", "action": "dm", "template": "One more thing."}]}))).await;
+        let seq = s["id"].as_str().unwrap().to_string();
+        let sql = |q: String| { let st = state.clone(); async move {
+            st.store.write_async(move |c| { c.execute_batch(&q)?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap(); } };
+        let open = |c: String| { let app = app.clone(); async move {
+            let (_, t) = call(&app, "GET", &format!("/touches?contact_id={c}"), &[("x-amux-session", "ops")], None).await;
+            let mut v: Vec<(i64, String)> = t.as_array().unwrap().iter().filter(|x| x["status"] != "done").map(|x| (x["step"].as_i64().unwrap(), x["id"].as_str().unwrap().to_string())).collect();
+            v.sort();
+            v } };
+        let status = |c: String| { let (app, seq) = (app.clone(), seq.clone()); async move {
+            let (_, q) = call(&app, "GET", &format!("/sequences/{seq}"), &[("x-amux-session", "ops")], None).await;
+            q["enrollments"].as_array().unwrap().iter().find(|e| e["contact_id"] == c.as_str()).unwrap()["status"].as_str().unwrap().to_string() } };
+        let mut people = vec![];
+        for slug in ["ann-x", "bo-x", "cy-x"] {
+            let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": slug, "linkedin": format!("linkedin.com/in/{slug}")}))).await;
+            let id = p["id"].as_str().unwrap().to_string();
+            let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [id]}))).await;
+            let connect = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+            call(&app, "POST", &format!("/touches/{connect}/approve"), &owner, None).await;
+            call(&app, "POST", &format!("/touches/{connect}/done"), &w, Some(json!({"result": "sent"}))).await;
+            assert!(open(id.clone()).await.is_empty(), "no DM is planned before the accept");
+            assert_eq!(status(id.clone()).await, "active");
+            people.push((id, connect));
+        }
+
+        // Accepted: step 2 is planned, and step 3 only once step 2 is done.
+        let (ann, c) = people[0].clone();
+        call(&app, "POST", &format!("/touches/{c}/accepted"), &w, None).await;
+        let t = open(ann.clone()).await;
+        assert_eq!((t.iter().map(|x| x.0).collect::<Vec<_>>(), status(ann.clone()).await.as_str()), (vec![2], "active"));
+        call(&app, "POST", &format!("/touches/{}/approve", t[0].1), &owner, None).await;
+        call(&app, "POST", &format!("/touches/{}/done", t[0].1), &w, Some(json!({"result": "sent"}))).await;
+        assert_eq!(open(ann.clone()).await.iter().map(|x| x.0).collect::<Vec<_>>(), vec![3]);
+
+        // A step 3 the old planner already opened: the accept still plans step 2.
+        let (bo, c) = people[1].clone();
+        sql(format!("INSERT INTO crm_touches (id,contact_id,channel,action,body,due_date,status,sequence,step,source,created,updated) \
+            VALUES ('TCH-9001','{bo}','linkedin','dm','x','2020-01-01','drafted','{seq}',3,'',1,1)")).await;
+        call(&app, "POST", &format!("/touches/{c}/accepted"), &w, None).await;
+        assert_eq!((open(bo.clone()).await.iter().map(|x| x.0).collect::<Vec<_>>(), status(bo.clone()).await.as_str()), (vec![2, 3], "active"));
+        let due = Arc::new(Mutex::new(vec![]));
+        let d = due.clone();
+        state.store.write_async(move |c| { *d.lock().unwrap() = take_due(c, "2026-12-31")?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+        assert!(!due.lock().unwrap().iter().any(|t| t["id"] == "TCH-9001"), "step 3 is not handed out before step 2");
+
+        // Someone the old planner stopped comes back; someone stopped by hand does not.
+        let (cy, c) = people[2].clone();
+        sql(format!("UPDATE crm_touches SET accepted_at=1000 WHERE id='{c}'; UPDATE crm_enrollments SET status='stopped', updated=500 WHERE contact_id='{cy}'")).await;
+        let reopen_path = format!("/sequences/{seq}/reopen");
+        let reopen = || call(&app, "POST", &reopen_path, &w, Some(json!({"contact_id": cy})));
+        assert_eq!(reopen().await.0, StatusCode::CONFLICT, "stopped by hand before the accept");
+        sql(format!("UPDATE crm_enrollments SET updated=1000 WHERE contact_id='{cy}'")).await;
+        let (st, r) = reopen().await;
+        assert_eq!((st, r["steps_planned"].as_array().map(Vec::len)), (StatusCode::OK, Some(1)), "{r}");
+        assert_eq!((open(cy.clone()).await.iter().map(|x| x.0).collect::<Vec<_>>(), status(cy.clone()).await.as_str()), (vec![2], "active"));
+        assert_eq!(reopen().await.0, StatusCode::CONFLICT, "once");
     }
 
     #[tokio::test]
