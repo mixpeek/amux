@@ -6,15 +6,12 @@
 // job runs. Live transcription and the jobs themselves are proven on real
 // speech by desktop/test/recorder-live-e2e.py.
 import { test, expect, Page } from './fixtures';
+import { useRecordingsDir } from './recordings-dir';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
 declare function switchView(view: string): void;
-
-async function token(page: Page): Promise<string> {
-  return page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
-}
 
 function seed(dir: string, id: string) {
   const base = `2026-10-28_10-00-00_${id}`;
@@ -46,12 +43,10 @@ function seed(dir: string, id: string) {
 }
 
 async function setup(page: Page) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amux-e2e-recpanes-'));
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); });
   await page.goto('/');
-  const tok = await token(page);
+  const { dir, token: tok } = await useRecordingsDir(page);
   const h = { Authorization: `Bearer ${tok}` };
-  expect((await page.request.post('/api/recordings/config', { headers: h, data: { dir } })).status()).toBe(200);
   // A worker to suggest and send to (created stopped: nothing starts).
   await page.request.post('/api/sessions', { headers: h, data: { name: 'rec-panes-w', dir: os.tmpdir(), desc: 'Catalogues meetings for presales.' } });
   const id = 'rpanes' + Date.now().toString(36);

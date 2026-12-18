@@ -5,9 +5,9 @@
 // engine Dictate uses. Gemini is a local stub (playwright.config.ts points every
 // e2e server's AMUX_GEMINI_BASE at its own stub port), so nothing is billed.
 import { test, expect, Page } from './fixtures';
+import { useRecordingsDir } from './recordings-dir';
 import * as fs from 'fs';
 import * as http from 'http';
-import * as os from 'os';
 import * as path from 'path';
 import { geminiStubPort } from './test-env';
 import { cleanup } from './teardown';
@@ -94,8 +94,7 @@ test('Settings > Connect > Transcription is the one engine setting', async ({ pa
 
 test('a recording that failed is transcribed again through the engine Dictate uses', async ({ page }, info) => {
   tok = await token(page);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amux-e2e-recordings-'));
-  await api(page, tok, 'POST', '/api/recordings/config', { dir });
+  const { dir } = await useRecordingsDir(page);
   await api(page, tok, 'POST', '/api/transcription', { engine: 'gemini' });
   await api(page, tok, 'POST', '/api/dictation/config', { key: 'e2e-not-a-real-gemini-key' });
   const port = geminiStubPort(Number(new URL(String(info.project.use.baseURL)).port));
