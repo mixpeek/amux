@@ -49,7 +49,7 @@ test('the calendar reads, edits, answers, deletes and creates Google events the 
   await expect(ev('Team standup')).toBeVisible({ timeout: 20_000 });
   await expect(ev('Dinner with Sam')).toBeVisible();
 
-  const mobile = info.project.name === 'mobile';
+  const mobile = info.project.name !== 'desktop';   // ios-safari is a phone too
   if (!mobile) {
     // LAYOUT: Google's left side and its views.
     const side = page.locator('#cal-side');

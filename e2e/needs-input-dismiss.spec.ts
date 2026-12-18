@@ -32,6 +32,11 @@ for (const start of ['needsyou', 'backlog']) test(`the X asks first, sends nothi
   const worker = { name: 'nid-worker', running: true, status: 'idle', lifecycle: 'active', tags: [], dir: '/tmp', provider: 'claude' };
   await page.route('**/api/events**', r => r.abort());
   allowUnusedRoute(page, '**/api/events**');
+  // Answering opens the next card waiting on you, so this must be the only one:
+  // the server is shared and other specs leave cards waiting.
+  const boardList = /\/api\/board(?:\?.*)?$/;
+  await page.route(boardList, r => r.request().method() === 'GET' ? r.fulfill({ json: [card] }) : r.fallback());
+  allowUnusedRoute(page, boardList);
   const sessionsList = /\/api\/sessions(?:\?.*)?$/;
   await page.route(sessionsList, r => r.request().method() === 'GET' ? r.fulfill({ json: [worker] }) : r.fallback());
   allowUnusedRoute(page, sessionsList);

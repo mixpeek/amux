@@ -42,7 +42,8 @@ test('Outbound updates live: a held message appears, its approval removes it, an
   const ids: string[] = [];
   const file = async (text: string) => {
     const r = await request.post('/api/outbound', { headers: asWorker, data: {
-      channel: 'x', action: 'dm', to: '@live', target_url: 'https://x.com/messages/compose', text, reason: 'live view probe' } });
+      // A second message to one person just messaged is refused, so each goes to its own.
+      channel: 'x', action: 'dm', to: `@live${ids.length}`, target_url: `https://x.com/messages/compose?recipient_id=${ids.length}`, text, reason: 'live view probe' } });
     expect(r.status(), await r.text()).toBe(202);
     const id = (await r.json()).id as string;
     ids.push(id);

@@ -20,7 +20,10 @@ test('active cards stand out, Needs you is a named column beside In Progress, an
   const fix = (x: any) => (x && want[x.id] ? { ...x, status: want[x.id] } : x);
   await page.route(/\/api\/board(\/[A-Z0-9]+-\d+)?(\?|$)/, async route => {
     if (route.request().method() !== 'GET') return route.continue();
-    const r = await route.fetch();
+    // Unconditional: a 304 has no body to rewrite, and the page would keep the
+    // board it already had, without these statuses.
+    const { 'if-none-match': _tag, ...headers } = route.request().headers();
+    const r = await route.fetch({ headers });
     let body: any;
     try { body = await r.json(); } catch { return route.fulfill({ response: r }); }
     body = Array.isArray(body) ? body.map(fix) : fix(body);
@@ -62,4 +65,6 @@ test('active cards stand out, Needs you is a named column beside In Progress, an
   expect(html).toContain('<a href="x">' + prefix + '-2</a>');
   expect(html).toContain('ZZQ-5');
   expect(html).not.toContain('ZZQ-5</a>');
+  // A board poll can still be in the route when the test ends.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

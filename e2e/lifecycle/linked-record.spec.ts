@@ -88,7 +88,8 @@ test('LC-LINKED-RECORD: epic, children, criteria, evidence and real file/URL/com
     await expect(page.locator('#commits-detail-diff')).toContainText('Verified invoice total: 42');
     await checkpoint(page, info, 'linked-git-commit');
     await page.getByRole('button', { name: 'Close worker', exact: true }).click();
-    await page.goto('/'); await page.locator('#tab-board').click();
+    // By address: at plain / the tab reopens the card it was last on, over the board.
+    await page.goto('/#view=board'); await page.locator('#tab-board').click();
     await page.locator('#bo-agent').click(); await page.locator('#bv-status').click();
     await page.locator('#board-search').fill('worker:' + worker);
     await expect(page.locator('#board-columns')).toContainText(card.title);

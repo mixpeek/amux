@@ -7,7 +7,7 @@ import * as http from 'http';
 // fetched first and opened itself, so what opens is the app's own amux_t link, never a blank page.
 test('Open on an app inside amux opens its own link in the Mac app, never a blank window', async ({ page }, info) => {
   // The Mac app is a desktop window; a phone-sized page takes the browser path (_boxUiMacApp).
-  test.skip(info.project.name === 'mobile', 'the Mac app is desktop only');
+  test.skip(info.project.name !== 'desktop', 'the Mac app is desktop only');
   const srv = http.createServer((_q, r) => { r.setHeader('Content-Type', 'text/html'); r.end('<h1>mac open</h1>'); });
   await new Promise<void>(res => srv.listen(0, '127.0.0.1', () => res()));
   const port = (srv.address() as any).port;

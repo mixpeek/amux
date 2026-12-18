@@ -95012,7 +95012,10 @@ async function _facLive(id, seq) {
     if (!here()) return;
     const last = msgs[msgs.length - 1], lr = last && _fac.replies[last.id];
     const working = ['active', 'working'].includes(st.status);
-    busy = working || !!(st.running !== false && last && !(lr && lr.text) && Date.now() - last.ts < 600000);
+    // The set-up brief is amux's own message: waiting on it hid "Give it
+    // something to read" for ten minutes on a factory nobody had asked anything.
+    const asked = last && (last.kind === 'schedule' || !_facSaid(f, last).sys);
+    busy = working || !!(st.running !== false && asked && !(lr && lr.text) && Date.now() - last.ts < 600000);
     const limited = st.credit_limited;
     const pill = document.getElementById('fac-state');
     if (pill) { const t = limited ? 'Paused' : busy ? 'Working' : st.running === false ? 'Stopped' : f.asks.length ? 'Needs you' : 'Ready'; if (pill.textContent !== t) pill.textContent = t; pill.classList.toggle('on', t === 'Working'); }

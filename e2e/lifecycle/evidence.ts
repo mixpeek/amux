@@ -76,8 +76,14 @@ export async function deleteOwnedWorkers(page: Page, request: APIRequestContext,
     await page.locator('#tab-sessions').click();
     const card = page.locator(`.card[data-session="${name}"]`).locator('visible=true').first();
     await expect(card).toBeVisible();
-    await card.locator('.card-menu-btn').click();
-    await page.locator('.card-menu.open [data-worker-action="delete"]').click();
+    // A worker arriving in the list moves the cards, and a click already aimed
+    // can land on the next card's button. Go on only with this worker's menu.
+    const menu = page.locator(`[id="menu-${name}"]`);
+    await expect(async () => {
+      if (!(await menu.isVisible())) await card.locator('.card-menu-btn').click({ timeout: 3_000 });
+      await expect(menu).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 20_000 });
+    await menu.locator('[data-worker-action="delete"]').click();
     await expect(page.locator('#modal-msg')).toHaveText(`Delete worker "${name}"?`);
     await page.locator('#modal-btns').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect.poll(async () => {
