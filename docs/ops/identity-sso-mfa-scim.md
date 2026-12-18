@@ -29,6 +29,10 @@ The email must be an existing member's; anyone else is refused unless their doma
 just-in-time provisioning. An offboarded member is refused. If the token's `amr` names a second
 factor (`mfa`, `otp`, `hwk`, ...), the session counts as having proved one.
 
+A sign-in finishes only in the browser that started it: `/sso/login` sets a `__Host-` cookie
+holding the `state`, and `/sso/callback` refuses a `state` the browser does not hold. Each of the
+two routes answers 30 requests a minute from one address, then 429.
+
 `AMUX_SSO_REQUIRED=enforce` sends a member whose session came from an invite link to
 `/sso/login` (API calls get 403 `sso_required`). It never touches the owner: the owner's bearer,
 or the sign-in door's owner proof, is the break-glass path and always works.
@@ -38,7 +42,9 @@ or the sign-in door's owner proof, is the break-glass path and always works.
 Anyone signed in (a member, or the owner) opens `/mfa` or uses `amux mfa enroll` / `amux mfa
 confirm <code>`: the key goes into any authenticator app, the first code turns it on, and ten
 recovery codes are shown once. The secret is sealed with the at-rest key (PR 18) and bound to
-its person; recovery codes are kept as SHA-256 only; a code is good once.
+its person; recovery codes are kept as SHA-256 only; a code is good once. After 5 wrong codes in a row the
+factor locks for 30 seconds, doubling with each further wrong code up to an hour (429
+`mfa_too_many_tries`); a right code clears the count.
 
 | key | values |
 |---|---|
@@ -78,7 +84,9 @@ gives the provider `https://<host>/scim/v2` with that bearer.
 
 A person or group made through SCIM starts with no access (`AMUX_SCIM_DEFAULT_TEAM` names a team
 to start people in instead). The provider decides who is in; the owner decides what each team
-sees, in Team settings. The Everyone team cannot be deleted through SCIM.
+sees, in Team settings. A provider changes only the teams it made: the owner's own teams,
+Everyone included, answer 403. It can bring back only a person a provider removed; someone the
+owner offboarded stays out until the owner reverses it.
 
 ## What is recorded
 

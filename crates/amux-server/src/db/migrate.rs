@@ -1084,6 +1084,16 @@ const MIGRATIONS: &[Migration] = &[
         name: "0204_owner_sessions",
         sql: include_str!("../../migrations/0204_owner_sessions.sql"),
     },
+    Migration {
+        version: 205,
+        name: "0205_mfa_attempts",
+        sql: include_str!("../../migrations/0205_mfa_attempts.sql"),
+    },
+    Migration {
+        version: 206,
+        name: "0206_org_teams_provisioned_by",
+        sql: include_str!("../../migrations/0206_org_teams_provisioned_by.sql"),
+    },
 ];
 
 /// The migration that drops `interaction_log`. Before it runs,

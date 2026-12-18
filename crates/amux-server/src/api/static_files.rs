@@ -234,6 +234,14 @@ async fn serve_path(
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
             resp
         }
+        // A missing FILE is a 404. Serving the shell there let a link to
+        // /x/a.css put the owner's shell, bearer included, under a name a
+        // caching proxy stores as a stylesheet (mixpeek-security, 2026-12-18).
+        None if path.rsplit('/').next().is_some_and(|last| last.contains('.')) => {
+            tracing::info!(target: "amux::auth", measured = true, n_considered = 1, verdict = "shell_refused_for_file_path",
+                "a missing file path was answered 404, not with the dashboard shell");
+            (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], "not found\n").into_response()
+        }
         // SPA fallback: unknown NON-API paths get the shell so client routing
         // works offline-first.
         None => {
@@ -514,7 +522,7 @@ pub(crate) fn owner_access(state: &AppState, headers: &HeaderMap, uri: &Uri, pee
 /// standalone page host), decided the same way as for the shell.
 pub(crate) fn bootstrap_for(html: &str, state: &AppState, headers: &HeaderMap, uri: &Uri, peer: Option<IpAddr>) -> String {
     let owner = owner_bootstrap_allowed(state, headers, uri, peer);
-    inject_bootstrap(html, state, None, owner)
+    inject_bootstrap(html, state, None, owner, super::org::is_verified_local_member(headers))
 }
 
 fn owner_bootstrap_allowed(
@@ -676,9 +684,15 @@ fn serve_index(
         // Deliberately no URL/query, cookie, or credential values.
         "dashboard bootstrap access decision"
     );
-    let injected = inject_bootstrap(&html, state, legacy, owner_access);
+    let injected = inject_bootstrap(&html, state, legacy, owner_access, member_verified);
+    // The shell can carry the owner bearer, and who gets it depends on the
+    // cookie: never stored by a cache, and never served to another cookie.
     (
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::VARY, "Cookie"),
+        ],
         injected,
     )
         .into_response()
@@ -712,6 +726,7 @@ fn inject_bootstrap(
     state: &AppState,
     legacy: Option<u16>,
     owner_access: bool,
+    member: bool,
 ) -> String {
     const BEGIN: &str = "<!-- AMUX-BOOTSTRAP-BEGIN";
     const END: &str = "<!-- AMUX-BOOTSTRAP-END -->";
@@ -727,7 +742,16 @@ fn inject_bootstrap(
     } else {
         String::new()
     };
-    let ui_token = if owner_auth.is_empty() {
+    // An anonymous visitor gets none of the owner's details: the iCal URL's
+    // token is its access control, and HOME, email, ids and data paths say
+    // who and where the owner is. A signed-in member keeps the UI guard its
+    // own actions send, and the folder roots its Files and document views
+    // join paths onto; never the iCal URL, the email or the id.
+    // With no owner token configured nothing is withheld from anyone.
+    let owners = owner_access || owner_auth.is_empty();
+    let mine = |v: String| if owners { v } else { String::new() };
+    let paths = |v: String| if owners || member { v } else { String::new() };
+    let ui_token = if owner_auth.is_empty() || !(owner_access || member) {
         String::new()
     } else {
         let mut h = sha2::Sha256::new();
@@ -742,7 +766,7 @@ fn inject_bootstrap(
     // second is worth a human's attention, and the client cannot derive which
     // one it is from the empty string alone.
     let auth_withheld = !owner_access && !owner_auth.is_empty();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = paths(std::env::var("HOME").unwrap_or_default());
     let jstr = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
     let block = format!(
         "<!-- AMUX-BOOTSTRAP-BEGIN (injected at serve time) -->\n<script>\
@@ -751,13 +775,13 @@ fn inject_bootstrap(
          window._AMUX_USER_ID={};window._AMUX_UI_TOKEN={};window._AMUX_DEFAULT_MODEL={};\
          window._AMUX_LEGACY_PORT={};window._AMUX_CANONICAL_PORT={};\
          window._AMUX_AUTH_WITHHELD={};window._AMUX_MDAI_ROOT={};window._AMUX_DATA_DIR={};</script>\n",
-        jstr(&ical_subscribe_url()),
+        jstr(&mine(ical_subscribe_url())),
         jstr(&auth),
         jstr(&home),
         jstr(&std::env::var("POSTHOG_KEY").unwrap_or_default()),
         jstr(&std::env::var("POSTHOG_HOST").unwrap_or_else(|_| "https://us.i.posthog.com".into())),
-        jstr(&std::env::var("AMUX_USER_EMAIL").unwrap_or_default()),
-        jstr(&std::env::var("AMUX_USER_ID").unwrap_or_default()),
+        jstr(&mine(std::env::var("AMUX_USER_EMAIL").unwrap_or_default())),
+        jstr(&mine(std::env::var("AMUX_USER_ID").unwrap_or_default())),
         jstr(&ui_token),
         // The REAL configured default, not a hardcoded guess — the settings
         // sweep caught the select showing sonnet after a PATCH (finding #2).
@@ -775,11 +799,11 @@ fn inject_bootstrap(
         // The `.mdai` scan root, so the client joins list paths onto the right
         // root instead of $HOME when a `mdai_root` pref points elsewhere
         // (AMUX-4477).
-        jstr(&crate::api::mdai::mdai_root_str()),
+        jstr(&paths(crate::api::mdai::mdai_root_str())),
         // The amux data directory (AMUX_HOME, default ~/.amux). The Draw tab
         // keeps its shared library and recent-drawings list under `draw/`
         // here, so they follow the server rather than one browser.
-        jstr(&crate::config::amux_home().to_string_lossy()),
+        jstr(&paths(crate::config::amux_home().to_string_lossy().into_owned())),
     );
     let with_bootstrap = format!("{}{}{}", &html[..b], block, &html[e..]);
     // Client update adoption is the SSE ping's job, exactly like Python
@@ -984,7 +1008,7 @@ mod tests {
     #[test]
     fn bootstrap_injects_auth_and_derived_ui_token() {
         let html = "<head><!-- AMUX-BOOTSTRAP-BEGIN x -->STALE-BOOTSTRAP-PLACEHOLDER<!-- AMUX-BOOTSTRAP-END --></head>";
-        let out = inject_bootstrap(html, &state(Some("tok123")), None, true);
+        let out = inject_bootstrap(html, &state(Some("tok123")), None, true, false);
         assert!(out.contains("window._AMUX_AUTH_TOKEN=\"tok123\""));
         // Python-parity UI token: sha256("amux-ui-guard:tok123")[..40]
         let mut h = sha2::Sha256::new();
@@ -1001,10 +1025,33 @@ mod tests {
     }
 
     #[test]
+    fn an_anonymous_shell_carries_none_of_the_owners_details() {
+        std::env::set_var("AMUX_USER_EMAIL", "owner-test@example.invalid");
+        let html = "<head><!-- AMUX-BOOTSTRAP-BEGIN x -->STALE-BOOTSTRAP-PLACEHOLDER<!-- AMUX-BOOTSTRAP-END --></head>";
+        let owner = inject_bootstrap(html, &state(Some("tok123")), None, true, false);
+        let anon = inject_bootstrap(html, &state(Some("tok123")), None, false, false);
+        let member = inject_bootstrap(html, &state(Some("tok123")), None, false, true);
+        assert!(owner.contains("owner-test@example.invalid"), "{owner}");
+        let owners_only = ["_AMUX_S3_ICAL_URL", "_AMUX_USER_EMAIL", "_AMUX_USER_ID"];
+        let folders = ["_AMUX_HOME", "_AMUX_MDAI_ROOT", "_AMUX_DATA_DIR"];
+        for key in owners_only.iter().chain(&folders) {
+            assert!(anon.contains(&format!("window.{key}=\"\";")), "anonymous gets {key}: {anon}");
+        }
+        for key in owners_only {
+            assert!(member.contains(&format!("window.{key}=\"\";")), "a member gets {key}: {member}");
+        }
+        for key in ["_AMUX_MDAI_ROOT", "_AMUX_DATA_DIR"] {
+            assert!(!member.contains(&format!("window.{key}=\"\";")), "a member's views need {key}: {member}");
+        }
+        assert!(anon.contains("window._AMUX_UI_TOKEN=\"\";"), "{anon}");
+        assert!(!member.contains("window._AMUX_UI_TOKEN=\"\";"), "a member keeps the UI guard: {member}");
+    }
+
+    #[test]
     fn invited_member_bootstrap_withholds_owner_bearer_but_keeps_ui_guard() {
         let html = "<head><!-- AMUX-BOOTSTRAP-BEGIN x -->STALE-BOOTSTRAP-PLACEHOLDER<!-- AMUX-BOOTSTRAP-END --></head>";
-        let owner = inject_bootstrap(html, &state(Some("tok123")), None, true);
-        let member = inject_bootstrap(html, &state(Some("tok123")), None, false);
+        let owner = inject_bootstrap(html, &state(Some("tok123")), None, true, false);
+        let member = inject_bootstrap(html, &state(Some("tok123")), None, false, true);
         assert!(member.contains("window._AMUX_AUTH_TOKEN=\"\""), "{member}");
         assert!(
             !member.contains("window._AMUX_AUTH_TOKEN=\"tok123\""),
@@ -1084,7 +1131,7 @@ mod tests {
         // And the shell built from that decision really is tokenless, so the
         // record describes a window that will 401 rather than a hypothesis.
         let html = "<head><!-- AMUX-BOOTSTRAP-BEGIN x -->STALE-BOOTSTRAP-PLACEHOLDER<!-- AMUX-BOOTSTRAP-END --></head>";
-        let shell = inject_bootstrap(html, &state(Some("tok123")), None, allowed);
+        let shell = inject_bootstrap(html, &state(Some("tok123")), None, allowed, false);
         assert!(shell.contains("window._AMUX_AUTH_TOKEN=\"\""), "{shell}");
         assert!(
             shell.contains("window._AMUX_AUTH_WITHHELD=true;"),
@@ -1115,9 +1162,9 @@ mod tests {
     #[test]
     fn the_shell_says_whether_an_empty_token_means_withheld_or_auth_disabled() {
         let html = "<head><!-- AMUX-BOOTSTRAP-BEGIN x -->STALE-BOOTSTRAP-PLACEHOLDER<!-- AMUX-BOOTSTRAP-END --></head>";
-        let owner = inject_bootstrap(html, &state(Some("tok123")), None, true);
-        let withheld = inject_bootstrap(html, &state(Some("tok123")), None, false);
-        let no_auth = inject_bootstrap(html, &state(None), None, false);
+        let owner = inject_bootstrap(html, &state(Some("tok123")), None, true, false);
+        let withheld = inject_bootstrap(html, &state(Some("tok123")), None, false, true);
+        let no_auth = inject_bootstrap(html, &state(None), None, false, false);
 
         assert!(
             owner.contains("window._AMUX_AUTH_WITHHELD=false;"),
@@ -1149,7 +1196,7 @@ mod tests {
     #[test]
     fn the_injected_script_carries_no_run_of_spaces_from_a_dropped_continuation() {
         let html = "<head><!-- AMUX-BOOTSTRAP-BEGIN x -->STALE-BOOTSTRAP-PLACEHOLDER<!-- AMUX-BOOTSTRAP-END --></head>";
-        let out = inject_bootstrap(html, &state(Some("tok123")), None, true);
+        let out = inject_bootstrap(html, &state(Some("tok123")), None, true, false);
         let script = out
             .split("<script>")
             .nth(1)
@@ -1171,7 +1218,7 @@ mod tests {
         // or a backend-only deploy shows UI Python never showed.
         let html = "<head><!-- AMUX-BOOTSTRAP-BEGIN x -->STALE-BOOTSTRAP-PLACEHOLDER<!-- AMUX-BOOTSTRAP-END --></head><body></body>";
         let s = state(Some("tok"));
-        let out = inject_bootstrap(html, &s, None, true);
+        let out = inject_bootstrap(html, &s, None, true, false);
         assert!(!out.contains("AMUX-UPDATE-WATCH"));
         assert!(!out.contains("amux-update-bar"));
         // The CRM tab is shown again (2026-11-23): nothing hides it.
@@ -1195,14 +1242,14 @@ mod tests {
         let html = "<head><!-- AMUX-BOOTSTRAP-BEGIN x -->STALE-BOOTSTRAP-PLACEHOLDER<!-- AMUX-BOOTSTRAP-END --></head><body></body>";
         let s = state(Some("tok"));
 
-        let canonical = inject_bootstrap(html, &s, None, true);
+        let canonical = inject_bootstrap(html, &s, None, true, false);
         assert!(
             canonical.contains("window._AMUX_LEGACY_PORT=0"),
             "a document served on the canonical port must report legacy 0, or every \
              already-migrated client is told to migrate: {canonical}"
         );
 
-        let from_legacy = inject_bootstrap(html, &s, Some(8822), true);
+        let from_legacy = inject_bootstrap(html, &s, Some(8822), true, false);
         assert!(
             from_legacy.contains("window._AMUX_LEGACY_PORT=8822"),
             "a document served on the retired port must say so — this is the ONLY \
@@ -1223,7 +1270,7 @@ mod tests {
     #[test]
     fn missing_markers_serve_untouched() {
         let html = "<head>no markers</head>";
-        assert_eq!(inject_bootstrap(html, &state(None), None, false), html);
+        assert_eq!(inject_bootstrap(html, &state(None), None, false, false), html);
     }
 
     async fn shell(app: &Router, uri: &str, cookie: Option<&str>, peer: Option<&str>) -> String {
@@ -1374,6 +1421,31 @@ mod tests {
             StatusCode::METHOD_NOT_ALLOWED,
             "no SPA shell for a POST"
         );
+    }
+
+    /// A caching proxy in front must never store the shell: it can carry the
+    /// owner bearer, and a missing file's name must not get it at all.
+    #[tokio::test]
+    async fn the_shell_is_never_cached_and_a_missing_file_is_a_404() {
+        use tower::ServiceExt;
+        let app = routes().with_state(state(Some("tok123")));
+        let get = |uri: &str| {
+            let mut r = axum::http::Request::builder().uri(uri).body(axum::body::Body::empty()).unwrap();
+            r.extensions_mut().insert(ConnectInfo("127.0.0.1:50000".parse::<SocketAddr>().unwrap()));
+            app.clone().oneshot(r)
+        };
+        for uri in ["https://amux.example.com/", "https://amux.example.com/some/route"] {
+            let res = get(uri).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{uri}");
+            assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store", "{uri}");
+            assert_eq!(res.headers()[header::VARY], "Cookie", "{uri}");
+        }
+        for uri in ["https://amux.example.com/x/a.css", "https://amux.example.com/old-icon.png"] {
+            let res = get(uri).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            assert!(!String::from_utf8_lossy(&body).contains("tok123"), "{uri}");
+        }
     }
 
     /// A tunnel (cloudflared, ngrok, Caddy) connects from loopback. Its

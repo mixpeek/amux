@@ -348,11 +348,18 @@ pub fn patch_user_change(body: &Value) -> Result<UserChange, String> {
 /// Apply a change inside the write, except deactivation, which is returned
 /// for `offboard_run` (it does its own write and the apps file).
 fn apply_user_change(conn: &Connection, token_id: &str, id: &str, c: &UserChange) -> rusqlite::Result<Value> {
-    let row: Option<(String, Option<i64>)> =
-        conn.query_row("SELECT email, offboarded_at FROM org_members WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-    let Some((email, off)) = row else {
+    let row: Option<(String, Option<i64>, Option<String>)> = conn
+        .query_row("SELECT email, offboarded_at, offboarded_by FROM org_members WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    let Some((email, off, off_by)) = row else {
         return Ok(fail(404, "no such User", None));
     };
+    // A provider brings back only someone a provider removed. The owner's
+    // offboarding stands until the owner reverses it.
+    if c.active == Some(true) && off.is_some() && !off_by.as_deref().is_some_and(|b| b.starts_with("policy:scim:")) {
+        record(conn, token_id, "scim_user_reactivate_refused", &format!("member:{email}"), "refused_owner_offboarded");
+        return Ok(fail(403, "the owner removed this person; only the owner can bring them back", Some("mutability")));
+    }
     if c.user_name.as_deref().is_some_and(|u| u != email) {
         return Ok(fail(400, "userName is the person's identity here and cannot change; deprovision and provision again", Some("mutability")));
     }
@@ -569,8 +576,8 @@ fn create_group(conn: &Connection, token_id: &str, body: &Value) -> rusqlite::Re
     let id = format!("team_{}", ulid::Ulid::new().to_string().to_lowercase());
     // No access until the owner gives the team a scope in Team settings.
     conn.execute(
-        "INSERT INTO org_teams (id,name,scope_level,scope_name,created_at) VALUES (?1,?2,'worker',?3,?4)",
-        rusqlite::params![id, name, UNASSIGNED, now()],
+        "INSERT INTO org_teams (id,name,scope_level,scope_name,created_at,provisioned_by) VALUES (?1,?2,'worker',?3,?4,?5)",
+        rusqlite::params![id, name, UNASSIGNED, now(), actor(token_id)],
     )?;
     record(conn, token_id, "scim_group_created", &format!("team:{id}"), "applied");
     for m in body["members"].as_array().into_iter().flatten() {
@@ -587,9 +594,22 @@ fn path_member(path: &str) -> Option<String> {
     parse_filter(inner).filter(|(a, _)| a == "value").map(|(_, v)| v)
 }
 
+/// A team a provider may change: one a provider made. `Err` is the answer.
+fn provider_team(conn: &Connection, token_id: &str, id: &str, what: &str) -> rusqlite::Result<Result<(), Value>> {
+    let by: Option<String> = conn.query_row("SELECT provisioned_by FROM org_teams WHERE id=?1", [id], |r| r.get(0)).optional()?;
+    Ok(match by {
+        None => Err(fail(404, "no such Group", None)),
+        Some(b) if b.starts_with("policy:scim:") => Ok(()),
+        Some(_) => {
+            record(conn, token_id, "scim_group_change_refused", &format!("team:{id}"), "refused_owner_team");
+            Err(fail(403, &format!("this team is the owner's; a provider cannot {what} it"), Some("mutability")))
+        }
+    })
+}
+
 fn patch_group(conn: &Connection, token_id: &str, id: &str, body: &Value) -> rusqlite::Result<Value> {
-    if conn.query_row("SELECT 1 FROM org_teams WHERE id=?1", [id], |_| Ok(())).optional()?.is_none() {
-        return Ok(fail(404, "no such Group", None));
+    if let Err(v) = provider_team(conn, token_id, id, "change")? {
+        return Ok(v);
     }
     let Some(ops) = body["Operations"].as_array() else {
         return Ok(fail(400, "a PatchOp needs Operations", Some("invalidSyntax")));
@@ -642,8 +662,8 @@ fn delete_group(conn: &Connection, token_id: &str, id: &str) -> rusqlite::Result
     if id == "team_global" {
         return Ok(fail(400, "the Everyone team is the owner's and cannot be deleted by a provider", Some("mutability")));
     }
-    if conn.query_row("SELECT 1 FROM org_teams WHERE id=?1", [id], |_| Ok(())).optional()?.is_none() {
-        return Ok(fail(404, "no such Group", None));
+    if let Err(v) = provider_team(conn, token_id, id, "delete")? {
+        return Ok(v);
     }
     let members: Vec<String> = conn.prepare("SELECT id FROM org_members WHERE team_id=?1")?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
     for m in &members {
@@ -917,7 +937,10 @@ mod tests {
         let id = v["body"]["id"].as_str().unwrap().to_string();
         let r = apply_user_change(&c, "t1", &id, &UserChange { active: Some(false), ..Default::default() }).unwrap();
         assert_eq!(r["deactivate"], true, "deactivation goes through offboard_run");
-        c.execute("UPDATE org_members SET offboarded_at=5", []).unwrap();
+        c.execute("UPDATE org_members SET offboarded_at=5, offboarded_by='owner'", []).unwrap();
+        let r = apply_user_change(&c, "t1", &id, &UserChange { active: Some(true), ..Default::default() }).unwrap();
+        assert_eq!(r["error"]["status"], 403, "the owner's offboarding stands: {r}");
+        c.execute("UPDATE org_members SET offboarded_by='policy:scim:t1'", []).unwrap();
         let r = apply_user_change(&c, "t1", &id, &UserChange { active: Some(true), ..Default::default() }).unwrap();
         assert_eq!(r["deactivate"], false);
         let off: Option<i64> = c.query_row("SELECT offboarded_at FROM org_members", [], |r| r.get(0)).unwrap();
@@ -942,6 +965,25 @@ mod tests {
         assert_eq!(delete_group(&c, "t1", "team_global").unwrap()["error"]["status"], 400);
         assert_eq!(delete_group(&c, "t1", &gid).unwrap()["status"], 204);
         assert_eq!(create_group(&c, "t1", &json!({"displayName": "everyone"})).unwrap()["error"]["status"], 409);
+    }
+
+    #[test]
+    fn a_provider_cannot_change_the_owners_teams() {
+        let c = db();
+        let a = create_user(&c, "t1", &json!({"userName": "a@x.io"})).unwrap()["body"]["id"].as_str().unwrap().to_string();
+        c.execute("INSERT INTO org_teams (id,name,scope_level,scope_name,created_at) VALUES ('team_owner','Admins','global','',1)", []).unwrap();
+        let add = json!({"Operations": [{"op": "add", "path": "members", "value": [{"value": a}]}]});
+        assert_eq!(patch_group(&c, "t1", "team_owner", &add).unwrap()["error"]["status"], 403);
+        let team: String = c.query_row("SELECT team_id FROM org_members WHERE id=?1", [&a], |r| r.get(0)).unwrap();
+        assert_ne!(team, "team_owner", "nobody was added to the owner's team");
+        let rename = json!({"Operations": [{"op": "replace", "path": "displayName", "value": "Mine"}]});
+        assert_eq!(patch_group(&c, "t1", "team_owner", &rename).unwrap()["error"]["status"], 403);
+        assert_eq!(delete_group(&c, "t1", "team_owner").unwrap()["error"]["status"], 403);
+        let name: String = c.query_row("SELECT name FROM org_teams WHERE id='team_owner'", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Admins");
+        // Its own team it can still change.
+        let g = create_group(&c, "t1", &json!({"displayName": "Finance"})).unwrap()["body"]["id"].as_str().unwrap().to_string();
+        assert_eq!(patch_group(&c, "t1", &g, &add).unwrap()["status"], 200);
     }
 
     #[test]

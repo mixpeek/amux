@@ -1,0 +1,5 @@
+-- Who made a team: '' for the owner, policy:scim:<token> for an identity
+-- provider. A provider may change only the teams it made (mixpeek-security,
+-- 2026-12-18): before this it could add members to, rename and delete the
+-- owner's own teams.
+-- ADDCOL: org_teams provisioned_by TEXT NOT NULL DEFAULT ''

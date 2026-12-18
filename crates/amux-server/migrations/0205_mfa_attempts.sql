@@ -1,0 +1,6 @@
+-- Failed second-factor attempts per subject (mixpeek-security, 2026-12-18): a
+-- TOTP code had no attempt limit, so step-up, verify, reset and recovery-codes
+-- could be brute-forced. After MFA_FREE_TRIES failures the factor locks for a
+-- time that doubles with each further failure; a right code resets both.
+-- ADDCOL: mfa_factors failed_count INTEGER NOT NULL DEFAULT 0
+-- ADDCOL: mfa_factors locked_until INTEGER NOT NULL DEFAULT 0

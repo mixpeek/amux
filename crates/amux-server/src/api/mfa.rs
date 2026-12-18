@@ -104,6 +104,10 @@ pub(crate) mod counters {
     pub static STEP_UP_PASSED: AtomicU64 = AtomicU64::new(0);
     pub static STEP_UP_WOULD_REFUSE: AtomicU64 = AtomicU64::new(0);
     pub static STEP_UP_REFUSED: AtomicU64 = AtomicU64::new(0);
+    /// A step-up asked of a caller that proved no identity at all.
+    pub static STEP_UP_UNPROVEN: AtomicU64 = AtomicU64::new(0);
+    /// A code refused unchecked because the factor was locked.
+    pub static ATTEMPT_LOCKED: AtomicU64 = AtomicU64::new(0);
     pub static SESSION_CONSIDERED: AtomicU64 = AtomicU64::new(0);
     pub static SESSION_WOULD_REFUSE: AtomicU64 = AtomicU64::new(0);
     pub static SESSION_REFUSED: AtomicU64 = AtomicU64::new(0);
@@ -240,6 +244,8 @@ pub enum Refusal {
     BadCode,
     Replayed,
     Locked(String),
+    /// Too many wrong codes: no code is checked until this many seconds pass.
+    TooManyTries(i64),
 }
 
 impl Refusal {
@@ -250,6 +256,7 @@ impl Refusal {
             Refusal::BadCode => "mfa_bad_code",
             Refusal::Replayed => "mfa_code_used",
             Refusal::Locked(_) => "mfa_locked",
+            Refusal::TooManyTries(_) => "mfa_too_many_tries",
         }
     }
     fn message(&self) -> String {
@@ -259,6 +266,7 @@ impl Refusal {
             Refusal::BadCode => "that code is not right".into(),
             Refusal::Replayed => "that code was already used; wait for the next one".into(),
             Refusal::Locked(e) => format!("the second-factor secret cannot be opened here: {e}"),
+            Refusal::TooManyTries(s) => format!("too many wrong codes; try again in {s} seconds"),
         }
     }
 }
@@ -300,6 +308,53 @@ fn factor(conn: &Connection, subject: &str) -> rusqlite::Result<Option<(String, 
     .optional()
 }
 
+/// Wrong codes a subject may send before its factor locks.
+pub const MFA_FREE_TRIES: i64 = 5;
+/// The first lock, in seconds; each further wrong code doubles it, up to the cap.
+const MFA_LOCK_FIRST_SECS: i64 = 30;
+const MFA_LOCK_MAX_SECS: i64 = 3600;
+
+/// Refuse before any code is checked while the subject's factor is locked.
+fn attempt_open(conn: &Connection, subject: &str, at: i64) -> Result<(), Refusal> {
+    let until: i64 = conn
+        .query_row("SELECT locked_until FROM mfa_factors WHERE subject=?1", [subject], |r| r.get(0))
+        .optional()
+        .map_err(|e| Refusal::Locked(e.to_string()))?
+        .unwrap_or(0);
+    if until > at {
+        counters::bump(&counters::ATTEMPT_LOCKED);
+        return Err(Refusal::TooManyTries(until - at));
+    }
+    Ok(())
+}
+
+/// A wrong code: count it, and past the free tries lock for a doubling time.
+fn attempt_failed(conn: &Connection, subject: &str, at: i64) -> Result<(), Refusal> {
+    let n: i64 = conn
+        .query_row(
+            "UPDATE mfa_factors SET failed_count=failed_count+1 WHERE subject=?1 RETURNING failed_count",
+            [subject],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Refusal::Locked(e.to_string()))?
+        .unwrap_or(0);
+    if n >= MFA_FREE_TRIES {
+        let secs = MFA_LOCK_FIRST_SECS.saturating_mul(1i64 << (n - MFA_FREE_TRIES).min(20)).min(MFA_LOCK_MAX_SECS);
+        conn.execute("UPDATE mfa_factors SET locked_until=?1 WHERE subject=?2", rusqlite::params![at + secs, subject])
+            .map_err(|e| Refusal::Locked(e.to_string()))?;
+        tracing::warn!(subject = %subject, failed = n, locked_secs = secs, verdict = "mfa_factor_locked", measured = true, n_considered = 1,
+            "too many wrong second-factor codes; the factor is locked");
+    }
+    Ok(())
+}
+
+fn attempt_ok(conn: &Connection, subject: &str) -> Result<(), Refusal> {
+    conn.execute("UPDATE mfa_factors SET failed_count=0, locked_until=0 WHERE subject=?1", [subject])
+        .map_err(|e| Refusal::Locked(e.to_string()))?;
+    Ok(())
+}
+
 fn check_totp(conn: &Connection, home: &Path, subject: &str, code: &str, at: i64, want_confirmed: bool) -> Result<(), Refusal> {
     let Some((sealed, confirmed, last)) = factor(conn, subject).map_err(|e| Refusal::Locked(e.to_string()))? else {
         return Err(Refusal::NotEnrolled);
@@ -307,15 +362,20 @@ fn check_totp(conn: &Connection, home: &Path, subject: &str, code: &str, at: i64
     if want_confirmed && confirmed.is_none() {
         return Err(Refusal::NotEnrolled);
     }
+    attempt_open(conn, subject, at)?;
     let secret = open_secret(home, subject, &sealed).map_err(Refusal::Locked)?;
     match match_step(&secret, code, at, last) {
         Some(step) => {
             conn.execute("UPDATE mfa_factors SET last_step=?1 WHERE subject=?2", rusqlite::params![step, subject])
                 .map_err(|e| Refusal::Locked(e.to_string()))?;
-            Ok(())
+            attempt_ok(conn, subject)
         }
+        // A used code is a right code: it does not count toward the lock.
         None if match_step(&secret, code, at, -1).is_some() => Err(Refusal::Replayed),
-        None => Err(Refusal::BadCode),
+        None => {
+            attempt_failed(conn, subject, at)?;
+            Err(Refusal::BadCode)
+        }
     }
 }
 
@@ -359,6 +419,7 @@ pub fn verify(conn: &Connection, home: &Path, subject: &str, code: &str, at: i64
     if !enrolled(conn, subject).map_err(|e| Refusal::Locked(e.to_string()))? {
         return Err(Refusal::NotEnrolled);
     }
+    attempt_open(conn, subject, at)?;
     let n = conn
         .execute(
             "UPDATE mfa_recovery_codes SET used_at=?1 WHERE subject=?2 AND code_hash=?3 AND used_at IS NULL",
@@ -366,8 +427,10 @@ pub fn verify(conn: &Connection, home: &Path, subject: &str, code: &str, at: i64
         )
         .map_err(|e| Refusal::Locked(e.to_string()))?;
     if n == 1 {
+        attempt_ok(conn, subject)?;
         Ok("recovery")
     } else {
+        attempt_failed(conn, subject, at)?;
         Err(Refusal::BadCode)
     }
 }
@@ -478,7 +541,20 @@ pub fn step_up_gate_with(headers: &HeaderMap, action: &str, mode: Mode, at: i64)
     if mode == Mode::Off {
         return None;
     }
-    let subject = subject_of(headers)?;
+    // An automated policy the owner configured is exempt by name. A caller
+    // that proved nothing has no second factor to give, so in enforce mode it
+    // is refused like anyone else without a fresh one; letting it through
+    // made the gate stricter on the owner than on no credential at all
+    // (mixpeek-security, 2026-12-18).
+    let subject = match super::human_proof::proven(headers) {
+        Some(super::human_proof::Proven::Policy(_)) => return None,
+        Some(super::human_proof::Proven::Owner) => "owner".to_string(),
+        Some(super::human_proof::Proven::Member(m)) => if m.starts_with("member:") { m } else { format!("member:{m}") },
+        None => {
+            counters::bump(&counters::STEP_UP_UNPROVEN);
+            "unproven".to_string()
+        }
+    };
     if step_up_valid(headers, &subject, at) {
         counters::bump(&counters::STEP_UP_PASSED);
         return None;
@@ -651,6 +727,7 @@ fn refusal_value(r: &Refusal) -> Value {
     let status = match r {
         Refusal::Locked(_) => 503,
         Refusal::AlreadyEnrolled => 409,
+        Refusal::TooManyTries(_) => 429,
         _ => 403,
     };
     json!({"ok": false, "code": r.code(), "error": r.message(), "status": status})
@@ -872,6 +949,8 @@ pub fn report() -> Value {
             "step_up_passed": get(&STEP_UP_PASSED),
             "step_up_would_refuse": get(&STEP_UP_WOULD_REFUSE),
             "step_up_refused": get(&STEP_UP_REFUSED),
+            "step_up_unproven": get(&STEP_UP_UNPROVEN),
+            "attempt_locked": get(&ATTEMPT_LOCKED),
             "session_would_refuse": get(&SESSION_WOULD_REFUSE),
             "session_refused": get(&SESSION_REFUSED),
         },
@@ -1041,5 +1120,63 @@ mod tests {
         assert!(step_up_valid(&h, "owner", 1000));
         assert!(!step_up_valid(&h, "member:a@x.io", 1000));
         assert!(!step_up_valid(&h, "owner", exp));
+    }
+
+    #[test]
+    fn step_up_refuses_a_caller_with_no_credential_in_enforce_mode() {
+        let none = HeaderMap::new();
+        let r = step_up_gate_with(&none, "a test power", Mode::Enforce, 1000).expect("no credential is refused");
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        assert!(step_up_gate_with(&none, "a test power", Mode::Report, 1000).is_none(), "report mode only logs");
+        assert!(step_up_gate_with(&none, "a test power", Mode::Off, 1000).is_none());
+        // An owner-configured policy is exempt by name.
+        let policy = super::super::org::policy_headers("test-policy");
+        assert!(step_up_gate_with(&policy, "a test power", Mode::Enforce, 1000).is_none());
+        // The owner without a fresh factor is refused, with one passes.
+        let mut owner = HeaderMap::new();
+        owner.insert(super::super::human_proof::OWNER_PROOF_HEADER, "1".parse().unwrap());
+        assert!(step_up_gate_with(&owner, "a test power", Mode::Enforce, 1000).is_some());
+        let (tok, _) = issue_step_up("owner", 1000).unwrap();
+        owner.insert(STEP_UP_HEADER, tok.parse().unwrap());
+        assert!(step_up_gate_with(&owner, "a test power", Mode::Enforce, 1000).is_none());
+    }
+
+    #[test]
+    fn wrong_codes_lock_the_factor_and_a_right_one_resets_it() {
+        let home = tempfile::tempdir().unwrap();
+        let c = db();
+        let s = "owner";
+        let (b32, _) = start(&c, home.path(), s).unwrap();
+        let secret = base32_decode(&b32).unwrap();
+        let t = 1_700_000_000;
+        let codes = confirm(&c, home.path(), s, &format!("{:06}", totp_at(&secret, t)), t).unwrap();
+        let wrong = |at: i64| format!("{:06}", (totp_at(&secret, at) + 500_000) % 1_000_000);
+        let mut at = t + 30;
+        for _ in 0..MFA_FREE_TRIES {
+            assert_eq!(verify(&c, home.path(), s, &wrong(at), at), Err(Refusal::BadCode));
+            at += 1;
+        }
+        // Locked now: even the right code and a recovery code are not checked.
+        let right = format!("{:06}", totp_at(&secret, at));
+        assert!(matches!(verify(&c, home.path(), s, &right, at), Err(Refusal::TooManyTries(n)) if n > 0 && n <= 30));
+        assert!(matches!(verify(&c, home.path(), s, &codes[0], at), Err(Refusal::TooManyTries(_))));
+        // After the lock a right code works and clears the count.
+        at += 31;
+        assert_eq!(verify(&c, home.path(), s, &format!("{:06}", totp_at(&secret, at)), at), Ok("totp"));
+        let (n, until): (i64, i64) = c.query_row("SELECT failed_count, locked_until FROM mfa_factors WHERE subject=?1", [s], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((n, until), (0, 0));
+        // Each failure past the free tries doubles the lock.
+        at += 60;
+        for _ in 0..MFA_FREE_TRIES { let _ = verify(&c, home.path(), s, &wrong(at), at); }
+        at += 31;
+        assert_eq!(verify(&c, home.path(), s, &wrong(at), at), Err(Refusal::BadCode));
+        assert!(matches!(verify(&c, home.path(), s, &wrong(at), at), Err(Refusal::TooManyTries(n)) if n > 30 && n <= 60));
+        // Wrong recovery codes count too.
+        let c2 = db();
+        let (b2, _) = start(&c2, home.path(), "member:r@x.io").unwrap();
+        let k2 = base32_decode(&b2).unwrap();
+        confirm(&c2, home.path(), "member:r@x.io", &format!("{:06}", totp_at(&k2, t)), t).unwrap();
+        for _ in 0..MFA_FREE_TRIES { assert_eq!(verify(&c2, home.path(), "member:r@x.io", "aaaaa-bbbbb", t + 1), Err(Refusal::BadCode)); }
+        assert!(matches!(verify(&c2, home.path(), "member:r@x.io", "aaaaa-bbbbb", t + 1), Err(Refusal::TooManyTries(_))));
     }
 }

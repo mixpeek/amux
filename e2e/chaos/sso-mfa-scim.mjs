@@ -156,8 +156,11 @@ const sso = async (user, mode = 'good', next = '/') => {
   if (a.status !== 303) return {stage: 'login', a};
   const b = await raw('GET', a.headers.location);
   if (b.status !== 302) return {stage: 'authorize', b};
-  const c = await raw('GET', b.headers.location);
-  return {stage: 'callback', status: c.status, cookie: cookieOf(c), location: c.headers.location, text: c.text, callback: b.headers.location};
+  const state = (a.headers['set-cookie'] || []).map(x => x.split(';')[0]).find(x => x.startsWith('__Host-amux-sso-state='));
+  // The callback link opened in a browser that did not start this sign-in.
+  const elsewhere = await raw('GET', b.headers.location);
+  const c = await raw('GET', b.headers.location, {headers: {Cookie: state || ''}});
+  return {stage: 'callback', state, elsewhere, status: c.status, cookie: cookieOf(c), location: c.headers.location, text: c.text, callback: b.headers.location};
 };
 const whoami = async cookie => (await amux.req('GET', '/api/mfa/status', undefined, 10000, {Cookie: cookie}));
 const restart = async env => { await amux.down(); Object.assign(amux.env, env); await amux.up(); };
@@ -188,7 +191,9 @@ try {
   check('a. the SSO cookie names Ann', w.status === 200 && w.body.subject === 'member:' + ANN, w);
   const row = db("select via, mfa_at, expires_at - created_at ttl from org_invites where token=?", [annSso.split('=')[1]])[0];
   check('a. it is an ordinary member session marked sso, expiring in 12 hours, no factor', row.via === 'sso' && row.ttl === 43200 && row.mfa_at === null, row);
-  const replay = await raw('GET', s.callback);
+  check('a. the same link in another browser is refused, and does not spend the sign-in', s.elsewhere.status === 403
+    && !cookieOf(s.elsewhere) && s.elsewhere.text.includes('another browser'), s.elsewhere);
+  const replay = await raw('GET', s.callback, {headers: {Cookie: s.state}});
   check('a. the same state is refused the second time', replay.status === 403 && !cookieOf(replay), replay.status);
   for (const [mode, why] of [['badnonce', 'nonce'], ['forged', 'id token'], ['unverified', 'verified'], ['deny', 'access_denied']]) {
     const r = await sso({email: ANN}, mode);
@@ -321,6 +326,10 @@ try {
   r = await raw('POST', amux.base + '/scim/v2/Groups', {headers: S, body: {displayName: 'Finance', members: [{value: carolId}]}});
   check('e. a group is a team with her in it', r.status === 201 && r.body.members[0].value === carolId
     && db("select scope_name from org_teams where id=?", [r.body.id])[0].scope_name === '__unassigned__', r);
+  const everyone = await raw('PATCH', amux.base + '/scim/v2/Groups/team_global', {headers: S, body: {
+    Operations: [{op: 'add', path: 'members', value: [{value: carolId}]}]}});
+  check("e. the provider cannot add her to one of the owner's teams", everyone.status === 403
+    && db('select team_id from org_members where id=?', [carolId])[0].team_id !== 'team_global', everyone);
   const carol = (await sso({email: CAROL})).cookie;
   check('e. Carol signs in through the provider', (await whoami(carol)).body.subject === 'member:' + CAROL, null);
   r = await raw('PATCH', amux.base + `/scim/v2/Users/${carolId}`, {headers: S, body: {schemas: ['urn:ietf:params:scim:api:messages:2.0:PatchOp'],
