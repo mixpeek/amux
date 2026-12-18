@@ -546,7 +546,7 @@ pub(crate) async fn on_turn_end(state: &AppState, name: &str, isolated: bool, re
 /// What the owner is told when the stall guard clears a goal (GitHub #547:
 /// the owner learned of it only by asking why the goal "has stopped", and a
 /// goal set again was judged by the same stuck checker and cleared again).
-pub(crate) fn stall_notice(lane: &str, goal: &str, span_s: f64, checker: Option<&str>) -> String {
+pub(crate) fn stall_notice(lane: &str, goal: &str, span_s: f64, checker: Option<&str>, reading: &str) -> String {
     let mins = (span_s / 60.0).round().max(1.0) as i64;
     // The whole goal, never clipped: this is the command the owner copies,
     // and a cut one sets a different goal (land review F1).
@@ -557,7 +557,7 @@ pub(crate) fn stall_notice(lane: &str, goal: &str, span_s: f64, checker: Option<
     );
     if let Some(c) = checker.map(str::trim).filter(|c| !c.is_empty()) {
         out.push_str(&format!(
-            "\n\nA goal set again is judged by the same checker, AMUX_GOAL_CHECK = {}. If its count is what is stuck, \
+            "\n\nA goal set again is judged by the same checker, AMUX_GOAL_CHECK = {}. {reading} If its count is what is stuck, \
              setting the goal again will stall the same way: fix the check or its rows first.",
             clip(c, 200)
         ));
@@ -565,17 +565,69 @@ pub(crate) fn stall_notice(lane: &str, goal: &str, span_s: f64, checker: Option<
     out
 }
 
+/// What a worker's checker reads now, in one sentence, from
+/// `goal_check::view`. A checker with no verdict says so, never "0".
+pub(crate) fn checker_reading(v: &Value, now: f64) -> String {
+    if v["measured"].as_bool() != Some(true) {
+        return format!("It has no reading now: {}.", clip(v["why_unmeasured"].as_str().unwrap_or("the last run gave no verdict"), 200));
+    }
+    let count = match (v["done"].as_u64(), v["total"].as_u64()) {
+        (Some(d), Some(t)) => format!("{d} of {t}"),
+        _ => clip(v["summary"].as_str().unwrap_or("no summary"), 200),
+    };
+    let met = if v["met"].as_bool() == Some(true) { "met" } else { "not met" };
+    let since = v["progress_changed_at"].as_f64().filter(|t| *t > 0.0)
+        .map(|t| format!(", unchanged for {:.1} h", ((now - t) / 3600.0).max(0.0))).unwrap_or_default();
+    format!("It reads {count} ({met}){since}.")
+}
+
+/// Said when a `/goal` is set on a worker whose checker will judge it, so a
+/// goal set again cannot silently inherit a stuck count (GitHub #547). `None`
+/// when the worker has no checker.
+pub(crate) fn set_notice(lane: &str, v: &Value, now: f64) -> Option<String> {
+    if v["configured"].as_bool() != Some(true) {
+        return None;
+    }
+    let mut out = format!("{lane}'s new /goal is judged by its checker, AMUX_GOAL_CHECK = {}. {}",
+        v["command"].as_str().unwrap_or("?"), checker_reading(v, now));
+    if v["stalled"].as_bool() == Some(true) {
+        out.push_str(" That count is stuck, so this goal can stall the same way: fix the check or its rows first.");
+    }
+    Some(out)
+}
+
+/// The channel the owner reads for a worker: its first group, or #general.
+fn owner_channel(name: &str) -> String {
+    super::conversations::fleet_directory()
+        .into_iter()
+        .find(|(n, _, _)| n == name)
+        .and_then(|(_, g, _)| g.into_iter().next())
+        .unwrap_or_else(|| "general".to_string())
+}
+
+/// Post `set_notice` once the goal registered.
+async fn tell_owner_goal_checker(state: &AppState, name: &str) {
+    let now = crate::config::now_f64();
+    let view = crate::runtime_jobs::goal_check::view(&crate::config::amux_home(), name, now);
+    let Some(body) = set_notice(name, &view, now) else { return };
+    let group = owner_channel(name);
+    match super::conversations::guard_post(state, &group, &body).await {
+        Ok(()) => tracing::info!(session = %name, group = %group, stalled = view["stalled"].as_bool().unwrap_or(false), measured = true,
+            n_considered = 1, verdict = "goal_set_checker_told", "a new /goal's checker and its reading were posted for the owner"),
+        Err(e) => tracing::warn!(session = %name, group = %group, error = %e, measured = true, n_considered = 1,
+            verdict = "goal_set_checker_not_told", "a new /goal is judged by a checker, and the notice could not be posted"),
+    }
+}
+
 /// Post the notice where the owner reads it: the worker's first group's
 /// channel (#general when it has none), with no @mention, so it wakes no
 /// worker. A failed post is logged, never retried into a loop.
 async fn tell_owner_goal_cleared(state: &AppState, name: &str, goal: &str, span_s: f64) {
     let checker = sv::scoped_setting_in(&crate::config::amux_home(), name, crate::runtime_jobs::goal_check::KEY);
-    let group = super::conversations::fleet_directory()
-        .into_iter()
-        .find(|(n, _, _)| n == name)
-        .and_then(|(_, g, _)| g.into_iter().next())
-        .unwrap_or_else(|| "general".to_string());
-    let body = stall_notice(name, goal, span_s, checker.as_deref());
+    let group = owner_channel(name);
+    let now = crate::config::now_f64();
+    let reading = checker_reading(&crate::runtime_jobs::goal_check::view(&crate::config::amux_home(), name, now), now);
+    let body = stall_notice(name, goal, span_s, checker.as_deref(), &reading);
     match super::conversations::guard_post(state, &group, &body).await {
         Ok(()) => tracing::info!(session = %name, group = %group, checker = checker.is_some(), measured = true, n_considered = 1,
             verdict = "goal_stall_owner_told", "goal-loop guard: the owner was told the goal was cleared and how to set it again"),
@@ -679,6 +731,7 @@ pub(crate) fn watch_goal_registration(state: AppState, name: String, sent_at: f6
             if goal_command_since(&records, sent_at, |a| !a.is_empty()) {
                 tracing::info!(session = %name, verdict = "goal_command_registered", measured = true, n_considered = 1,
                     "the /goal sent to this worker registered as a command");
+                tell_owner_goal_checker(&state, &name).await;
                 return;
             }
         }
@@ -754,15 +807,29 @@ pub(crate) fn stamped(meta: &serde_json::Map<String, Value>) -> bool {
 mod tests {
     #[test]
     fn a_cleared_goal_tells_the_owner_how_to_restore_it_and_names_the_checker() {
-        let n = super::stall_notice("gs12", "row 6 passes on prod", 1260.0, None);
+        let n = super::stall_notice("gs12", "row 6 passes on prod", 1260.0, None, "");
         assert!(n.contains("amux cleared gs12's /goal") && n.contains("21 min"), "{n}");
         assert!(n.contains("send gs12:\n/goal row 6 passes on prod"), "{n}");
         let long = "x".repeat(900);
-        assert!(super::stall_notice("w", &long, 60.0, None).ends_with(&format!("/goal {long}")), "a long goal is restored whole");
+        assert!(super::stall_notice("w", &long, 60.0, None, "").ends_with(&format!("/goal {long}")), "a long goal is restored whole");
         assert!(!n.contains("AMUX_GOAL_CHECK"), "no checker, nothing to say about one: {n}");
-        let n = super::stall_notice("gs12", "row 6", 30.0, Some("scripts/gs12-check.sh"));
-        assert!(n.contains("1 min") && n.contains("AMUX_GOAL_CHECK = scripts/gs12-check.sh"), "{n}");
+        let n = super::stall_notice("gs12", "row 6", 30.0, Some("scripts/gs12-check.sh"), "It reads 1 of 17 (not met).");
+        assert!(n.contains("1 min") && n.contains("AMUX_GOAL_CHECK = scripts/gs12-check.sh. It reads 1 of 17"), "{n}");
         assert!(!n.contains('@'), "a notice mentions no worker");
+    }
+
+    #[test]
+    fn a_new_goal_names_its_checker_and_what_it_reads_now() {
+        let now = 100_000.0;
+        assert_eq!(super::set_notice("gs12", &json!({"configured": false}), now), None);
+        let mut v = json!({"configured": true, "command": "check.sh", "measured": true, "met": false, "done": 1, "total": 17,
+            "progress_changed_at": now - 7200.0, "stalled": true});
+        let n = super::set_notice("gs12", &v, now).unwrap();
+        assert!(n.contains("AMUX_GOAL_CHECK = check.sh. It reads 1 of 17 (not met), unchanged for 2.0 h.") && n.contains("is stuck"), "{n}");
+        v["stalled"] = json!(false);
+        assert!(!super::set_notice("gs12", &v, now).unwrap().contains("is stuck"), "a moving count is not called stuck");
+        let n = super::set_notice("gs12", &json!({"configured": true, "command": "check.sh", "measured": false, "why_unmeasured": "exit 127"}), now).unwrap();
+        assert!(n.contains("no reading now: exit 127") && !n.contains("It reads"), "{n}");
     }
 
     #[test]
