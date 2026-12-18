@@ -2380,6 +2380,15 @@ pub(crate) async fn recorder_post(state: &AppState, group: &str, body: &str) -> 
         None, None, json!([]), None, None).await.map(|_| ()).map_err(|_| format!("the post into #{group} was refused"))
 }
 
+/// amux's goal-loop guard telling the owner it cleared a goal (goal_loop.rs):
+/// its own author, and no @mention, so it wakes no worker.
+pub(crate) async fn guard_post(state: &AppState, group: &str, body: &str) -> Result<(), String> {
+    let conv = Conv::Group(group.to_string());
+    let me = Who::Person { email: "owner".into(), scope: MemberScope::Global };
+    post_inner(state, conv, &me, "amux:guard".into(), AMUX_AUTHOR_NAME.into(), body.replace('@', ""), HeaderMap::new(),
+        None, None, json!([]), None, None).await.map(|_| ()).map_err(|_| format!("the post into #{group} was refused"))
+}
+
 /// The author of event-subscription notices (`event_subs::notify`).
 pub(crate) const EVENTS_AUTHOR: &str = "amux:events";
 

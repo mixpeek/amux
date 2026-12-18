@@ -435,9 +435,12 @@ pub(crate) async fn on_turn_end(state: &AppState, name: &str, isolated: bool, re
                              clearing the /goal to stop the spin");
                         if !isolated {
                             match park(state, name).await {
-                                Ok(how) => tracing::warn!(session = %name,
-                                    verdict = "goal_stall_parked", how = %how, measured = true,
-                                    "goal-loop guard: /goal cleared after a no-progress stall"),
+                                Ok(how) => {
+                                    tracing::warn!(session = %name,
+                                        verdict = "goal_stall_parked", how = %how, measured = true,
+                                        "goal-loop guard: /goal cleared after a no-progress stall");
+                                    tell_owner_goal_cleared(state, name, &goal, span_s).await;
+                                }
                                 Err(e) => tracing::warn!(session = %name,
                                     verdict = "goal_stall_park_failed", error = %e,
                                     "goal-loop guard: could not clear /goal after stall"),
@@ -538,6 +541,47 @@ pub(crate) async fn on_turn_end(state: &AppState, name: &str, isolated: bool, re
             "goal-loop guard: /goal clear did not land; the loop continues, the status and card still show it"),
     }
     true
+}
+
+/// What the owner is told when the stall guard clears a goal (GitHub #547:
+/// the owner learned of it only by asking why the goal "has stopped", and a
+/// goal set again was judged by the same stuck checker and cleared again).
+pub(crate) fn stall_notice(lane: &str, goal: &str, span_s: f64, checker: Option<&str>) -> String {
+    let mins = (span_s / 60.0).round().max(1.0) as i64;
+    // The whole goal, never clipped: this is the command the owner copies,
+    // and a cut one sets a different goal (land review F1).
+    let goal = goal.trim();
+    let mut out = format!(
+        "amux cleared {lane}'s /goal: its last {REPEATS} turns were the same status with no work done, over {mins} min.\n\n\
+         To set it again, send {lane}:\n/goal {goal}"
+    );
+    if let Some(c) = checker.map(str::trim).filter(|c| !c.is_empty()) {
+        out.push_str(&format!(
+            "\n\nA goal set again is judged by the same checker, AMUX_GOAL_CHECK = {}. If its count is what is stuck, \
+             setting the goal again will stall the same way: fix the check or its rows first.",
+            clip(c, 200)
+        ));
+    }
+    out
+}
+
+/// Post the notice where the owner reads it: the worker's first group's
+/// channel (#general when it has none), with no @mention, so it wakes no
+/// worker. A failed post is logged, never retried into a loop.
+async fn tell_owner_goal_cleared(state: &AppState, name: &str, goal: &str, span_s: f64) {
+    let checker = sv::scoped_setting_in(&crate::config::amux_home(), name, crate::runtime_jobs::goal_check::KEY);
+    let group = super::conversations::fleet_directory()
+        .into_iter()
+        .find(|(n, _, _)| n == name)
+        .and_then(|(_, g, _)| g.into_iter().next())
+        .unwrap_or_else(|| "general".to_string());
+    let body = stall_notice(name, goal, span_s, checker.as_deref());
+    match super::conversations::guard_post(state, &group, &body).await {
+        Ok(()) => tracing::info!(session = %name, group = %group, checker = checker.is_some(), measured = true, n_considered = 1,
+            verdict = "goal_stall_owner_told", "goal-loop guard: the owner was told the goal was cleared and how to set it again"),
+        Err(e) => tracing::warn!(session = %name, group = %group, error = %e, measured = true, n_considered = 1,
+            verdict = "goal_stall_owner_not_told", "goal-loop guard: the goal was cleared but the owner's notice could not be posted"),
+    }
 }
 
 async fn generating(name: &str) -> bool {
@@ -708,6 +752,19 @@ pub(crate) fn stamped(meta: &serde_json::Map<String, Value>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cleared_goal_tells_the_owner_how_to_restore_it_and_names_the_checker() {
+        let n = super::stall_notice("gs12", "row 6 passes on prod", 1260.0, None);
+        assert!(n.contains("amux cleared gs12's /goal") && n.contains("21 min"), "{n}");
+        assert!(n.contains("send gs12:\n/goal row 6 passes on prod"), "{n}");
+        let long = "x".repeat(900);
+        assert!(super::stall_notice("w", &long, 60.0, None).ends_with(&format!("/goal {long}")), "a long goal is restored whole");
+        assert!(!n.contains("AMUX_GOAL_CHECK"), "no checker, nothing to say about one: {n}");
+        let n = super::stall_notice("gs12", "row 6", 30.0, Some("scripts/gs12-check.sh"));
+        assert!(n.contains("1 min") && n.contains("AMUX_GOAL_CHECK = scripts/gs12-check.sh"), "{n}");
+        assert!(!n.contains('@'), "a notice mentions no worker");
+    }
+
     #[test]
     fn only_a_goal_with_a_condition_is_watched() {
         assert!(super::sets_goal("/goal ship it"));
