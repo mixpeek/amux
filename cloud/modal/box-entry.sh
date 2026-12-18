@@ -15,7 +15,8 @@ set -euo pipefail
 umask 077
 install -d -m 700 /etc/amux-door /var/log/caddy
 H=/home/amux
-install -d -m 700 -o amux -g amux "$H/.amux"
+# Anything under $H is the user's: opened as the user, so a link there leads root nowhere.
+sudo -u amux -H install -d -m 700 "$H/.amux"
 printf '%s %s\n' "$AMUX_BOX_OWNER_EMAIL" "$AMUX_BOX_OWNER_HASH" > /etc/amux-door/users
 [[ -s /etc/amux-door/secret ]] || openssl rand -hex 32 > /etc/amux-door/secret
 : > /etc/amux-door/members
@@ -32,8 +33,10 @@ sudo -u amux -H env AMUX_RS_BIND=127.0.0.1 AMUX_RS_PORT=8824 nohup /usr/local/bi
 
 # The owner proof amux mints at startup; the door hands it to amux on the owner's requests.
 for _ in $(seq 1 60); do [[ -s "$H/.amux/front-door-owner" ]] && break; sleep 1; done
-[[ -s "$H/.amux/front-door-owner" ]] && install -m 600 "$H/.amux/front-door-owner" /etc/amux-door/front-door-owner \
+proof=$(sudo -u amux -H head -c 4096 "$H/.amux/front-door-owner" 2>/dev/null || true)
+[[ -n "$proof" ]] && printf '%s' "$proof" | install -m 600 /dev/stdin /etc/amux-door/front-door-owner \
   || echo "box-entry: WARN amux wrote no front-door-owner proof in 60 s" >&2
+unset proof
 
 nohup python3 /opt/amux-door/door.py serve > /var/log/amux-door.log 2>&1 &
 

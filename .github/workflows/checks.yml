@@ -579,6 +579,8 @@ jobs:
         run: python3 cloud/desktop/test_door_backlog.py
       - name: A Cloud server's update, run as root, follows no link a worker planted in its home
         run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_home_writes.sh
+      - name: Re-running a Cloud server's setup, as root, follows no link a worker planted in its home
+        run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_bootstrap_home_writes.sh
       - name: The same update script against a second test, written from the previous script alone
         run: >-
           docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash -c
