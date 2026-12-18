@@ -30,6 +30,12 @@ exec 9>"$STATE/lock"; flock -n 9 || { echo "another update is running"; exit 0; 
 UID_N=$(id -u "$USER_NAME")
 as_user() { runuser -u "$USER_NAME" -- env HOME="$HOME_DIR" "$@"; }
 ucl() { as_user XDG_RUNTIME_DIR="/run/user/$UID_N" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_N/bus" systemctl --user "$@"; }
+# ROOT NEVER OPENS A PATH UNDER THE USER'S HOME (security review 2026-12-18). Every worker runs as
+# that user and can put a link at any name there, so a root write, chmod or chown follows it out of
+# the home, and a root read copies what it points at. These helpers do the work as the user; root
+# touches only what it owns. test_update_home_writes.sh plants the links and checks.
+user_has() { as_user grep -q "$@" 2>/dev/null; }
+user_append() { printf '%s\n' "$2" | as_user tee -a "$1" >/dev/null; }
 say() { logger -t amux-update -- "$*"; echo "$*"; }
 health() { curl -sk --max-time 5 https://127.0.0.1:8824/health; }
 
@@ -83,7 +89,7 @@ if [[ ! -d "$ROOT_SRC/.git" ]]; then
   if git clone -q --depth 1 --branch main "$ROOT_REMOTE" "$ROOT_SRC.new" && mv "$ROOT_SRC.new" "$ROOT_SRC"; then
     say "verdict=root_src_cloned from $ROOT_REMOTE"
   else
-    say "WARN verdict=root_src_unavailable: could not clone $ROOT_REMOTE; this run uses $SRC once more"
+    say "WARN verdict=root_src_unavailable: could not clone $ROOT_REMOTE; nothing from the checkout runs as root until it can"
   fi
 elif git -C "$ROOT_SRC" fetch -q --depth 1 origin main && git -C "$ROOT_SRC" reset -q --hard FETCH_HEAD; then
   :
@@ -91,7 +97,8 @@ else
   say "WARN verdict=root_src_fetch_failed: keeping $ROOT_SRC at $(git -C "$ROOT_SRC" rev-parse --short HEAD 2>/dev/null)"
 fi
 chown -R root:root "$ROOT_SRC" 2>/dev/null; chmod -R go-w "$ROOT_SRC" 2>/dev/null
-[[ -d "$ROOT_SRC/.git" ]] && RSRC="$ROOT_SRC" || RSRC="$SRC"
+# Never $SRC in its place: that would run the user's files as root.
+RSRC="$ROOT_SRC"
 # The timer runs this script from ROOT_SRC; a server set up before this still points at $SRC.
 UNIT=/etc/systemd/system/amux-update.service
 if [[ "$RSRC" == "$ROOT_SRC" && -f $UNIT ]] && grep -q "^ExecStart=/bin/bash $SRC/cloud/desktop/update.sh" $UNIT; then
@@ -204,24 +211,25 @@ fi
 # Pull from remote sends local amux changes upstream as a pull request before replacing them
 # (bootstrap.sh sets it on new servers). Added once; an owner who sets it to 0 keeps 0.
 EF="$HOME_DIR/.amux/server.env"
-if [[ -f "$EF" ]] && ! grep -q '^AMUX_PULL_SENDS_LOCAL_AS_PR=' "$EF"; then
-  printf 'AMUX_PULL_SENDS_LOCAL_AS_PR=1\n' >> "$EF" && say "verdict=pull_sends_local_as_pr_enabled"
+if as_user test -f "$EF" && ! user_has '^AMUX_PULL_SENDS_LOCAL_AS_PR=' "$EF"; then
+  user_append "$EF" 'AMUX_PULL_SENDS_LOCAL_AS_PR=1' && say "verdict=pull_sends_local_as_pr_enabled"
 fi
 
 # amux on loopback on every host (security review 2026-12-14 #3; bootstrap.sh sets it on new ones).
 # Caddy reaches it at 127.0.0.1, so nothing legitimate needs the public bind. Restarted here only
 # when the line changed, and checked: a server that does not answer on loopback afterwards gets its
 # previous env back.
-if [[ -f "$EF" ]] && ! grep -qx 'AMUX_RS_BIND=127.0.0.1' "$EF"; then
-  cp -p "$EF" "$EF.prev-bind"
-  { grep -v '^AMUX_RS_BIND=' "$EF.prev-bind"; echo 'AMUX_RS_BIND=127.0.0.1'; } > "$EF.tmp" && chown "$USER_NAME:$USER_NAME" "$EF.tmp" \
-    && chmod --reference="$EF.prev-bind" "$EF.tmp" && mv "$EF.tmp" "$EF"
+if as_user test -f "$EF" && ! user_has -x 'AMUX_RS_BIND=127.0.0.1' "$EF"; then
+  as_user bash -c 'set -e; umask 077; cp -p "$1" "$1.prev-bind"
+    { grep -v "^AMUX_RS_BIND=" "$1.prev-bind" || true; echo "AMUX_RS_BIND=127.0.0.1"; } > "$1.tmp"
+    chmod --reference="$1.prev-bind" "$1.tmp"; mv "$1.tmp" "$1"' _ "$EF" \
+    || say "WARN verdict=amux_loopback_bind_unwritten: $EF could not be rewritten as $USER_NAME"
   ucl restart amux-server.service
   ok=0; for _ in $(seq 1 60); do [[ -n "$(commit_of)" ]] && { ok=1; break; }; sleep 2; done
   if [[ $ok == 1 ]]; then
     say "verdict=amux_bound_to_loopback"
   else
-    mv "$EF.prev-bind" "$EF"; ucl restart amux-server.service
+    as_user mv "$EF.prev-bind" "$EF"; ucl restart amux-server.service
     say "verdict=amux_loopback_bind_reverted: the server did not answer on 127.0.0.1 after the change"
   fi
 fi
@@ -264,10 +272,12 @@ fi
 # amux can tell the owner from a local process. Copied to the door (0600, amux-door) when it
 # changes; an older Caddyfile gains the strip and copy lines once, validated, reverted if refused.
 PROOF_SRC="$HOME_DIR/.amux/front-door-owner"
-if [[ -s "$PROOF_SRC" ]] && ! cmp -s "$PROOF_SRC" /etc/amux-door/front-door-owner; then
-  install -m 600 -o amux-door -g amux-door "$PROOF_SRC" /etc/amux-door/front-door-owner \
+proof=$(as_user head -c 4096 "$PROOF_SRC" 2>/dev/null)
+if [[ -n "$proof" && "$proof" != "$(cat /etc/amux-door/front-door-owner 2>/dev/null)" ]]; then
+  printf '%s' "$proof" | install -m 600 -o amux-door -g amux-door /dev/stdin /etc/amux-door/front-door-owner \
     && say "verdict=front_door_owner_proof_installed"
 fi
+unset proof
 if [[ -f $CF ]] && grep -q 'copy_headers X-Door-User X-Amux-Member$' $CF; then
   cp -p $CF $CF.prev
   sed -i -e 's|^\( *\)request_header -X-Amux-Member$|\1request_header -X-Amux-Member\n\1request_header -X-Amux-Front-Door-Owner|' \
@@ -340,28 +350,26 @@ if [[ -f $CF && -f "$APPS" ]]; then
   # server (bootstrap.sh AMUX_PRIVATE=1) opens none.
   [[ "$(cat /etc/amux/edge 2>/dev/null)" =~ ^(cloudflare|private)$ ]] || { command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^8443/tcp' || ufw allow 8443/tcp >/dev/null 2>&1 || true; }
   ENVA="$HOME_DIR/.amux/server.env"
-  if [[ -n "$site" && -f "$ENVA" ]] && ! grep -q '^AMUX_APPS_URL=' "$ENVA"; then
-    printf 'AMUX_APPS_URL=https://%s:8443\n' "$site" >> "$ENVA" && say "verdict=apps_url_set url=https://$site:8443"
+  if [[ -n "$site" ]] && as_user test -f "$ENVA" && ! user_has '^AMUX_APPS_URL=' "$ENVA"; then
+    user_append "$ENVA" "AMUX_APPS_URL=https://$site:8443" && say "verdict=apps_url_set url=https://$site:8443"
   fi
 fi
 
 # The address workers build their links from, for servers bootstrapped before bootstrap.sh wrote
 # it: the site name Caddy serves. Read per call by the server, so no restart is needed.
 ENVF="$HOME_DIR/.amux/server.env"
-if [[ -f $CF && -f $ENVF ]] && ! grep -q '^AMUX_PUBLIC_URL=' "$ENVF"; then
+if [[ -f $CF ]] && as_user test -f "$ENVF" && ! user_has '^AMUX_PUBLIC_URL=' "$ENVF"; then
   site=$(grep -m1 -E '^[A-Za-z0-9.-]+\.[A-Za-z]{2,} *\{' $CF | cut -d' ' -f1)
   if [[ -n "$site" ]]; then
-    printf 'AMUX_PUBLIC_URL=https://%s\n' "$site" >> "$ENVF"
-    say "verdict=public_url_set url=https://$site"
+    user_append "$ENVF" "AMUX_PUBLIC_URL=https://$site" && say "verdict=public_url_set url=https://$site"
   fi
 fi
 # Where connector sign-ins (Google, Slack) return, for servers bootstrapped before bootstrap.sh
 # wrote it. Taken from AMUX_PUBLIC_URL, which the block above guarantees on a Caddy server.
-if [[ -f $CF && -f $ENVF ]] && ! grep -q '^AMUX_OAUTH_ORIGIN=' "$ENVF"; then
-  pub=$(grep -m1 '^AMUX_PUBLIC_URL=' "$ENVF" | cut -d= -f2-)
+if [[ -f $CF ]] && as_user test -f "$ENVF" && ! user_has '^AMUX_OAUTH_ORIGIN=' "$ENVF"; then
+  pub=$(as_user grep -m1 '^AMUX_PUBLIC_URL=' "$ENVF" | cut -d= -f2-)
   if [[ $pub == https://* ]]; then
-    printf 'AMUX_OAUTH_ORIGIN=%s\n' "$pub" >> "$ENVF"
-    say "verdict=oauth_origin_set url=$pub"
+    user_append "$ENVF" "AMUX_OAUTH_ORIGIN=$pub" && say "verdict=oauth_origin_set url=$pub"
   fi
 fi
 
@@ -382,8 +390,8 @@ if command -v npm >/dev/null && [[ -z $(find "$STATE/clis-updated" -mmin -1380 2
   fi
 fi
 CS="$HOME_DIR/.claude/settings.json"
-if [[ -s $CS ]] && ! jq -e '.env.DISABLE_AUTOUPDATER == "1"' "$CS" >/dev/null 2>&1; then
-  jq '.env = ((.env // {}) + {"DISABLE_AUTOUPDATER": "1"})' "$CS" > "$CS.tmp" && chown "$USER_NAME:$USER_NAME" "$CS.tmp" && mv "$CS.tmp" "$CS" \
+if as_user test -s "$CS" && ! as_user jq -e '.env.DISABLE_AUTOUPDATER == "1"' "$CS" >/dev/null 2>&1; then
+  as_user bash -c 'jq ".env = ((.env // {}) + {\"DISABLE_AUTOUPDATER\": \"1\"})" "$1" > "$1.tmp" && mv "$1.tmp" "$1"' _ "$CS" \
     && say "verdict=claude_self_update_off the agent CLIs are updated by this script"
 fi
 
@@ -391,7 +399,7 @@ fi
 # AMUX_REPO_DIR) builds main itself with rust-auto-build.sh and has no image to follow; this script
 # still keeps its checkout, door, Caddy snippets and agent CLIs current (sandbox, 2026-10-27: the
 # public-links Caddy change never reached it because nothing ran this script there).
-if grep -q '^AMUX_REPO_DIR=' "$HOME_DIR/.amux/server.env" 2>/dev/null; then
+if user_has '^AMUX_REPO_DIR=' "$HOME_DIR/.amux/server.env"; then
   VERDICT="source_mode"; DETAIL="the builder follows main here (scripts/rust-auto-build.sh); no image to install"
 else
 TOKEN=$(curl -fsS --max-time 20 "https://ghcr.io/token?scope=repository:$IMAGE_REPO:pull" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])' 2>/dev/null)
@@ -453,26 +461,30 @@ else
   trap cleanup EXIT
   if docker pull -q "ghcr.io/$IMAGE_REPO@$LATEST" >/dev/null && CID=$(docker create "ghcr.io/$IMAGE_REPO@$LATEST"); then
     ok=1
+    # Out of the image into a directory only root can write, then into the home as the user.
+    STAGE="$STATE/stage"; rm -rf "$STAGE"; install -d -o root -g root -m 755 "$STAGE"
     for b in amux-server-rs amux-rs; do
-      docker cp "$CID:/usr/local/bin/$b" "$BIN_DIR/$b.new" || ok=0
+      { docker cp "$CID:/usr/local/bin/$b" "$STAGE/$b" && chmod 755 "$STAGE/$b" \
+        && as_user rm -f "$BIN_DIR/$b.new" && as_user install -m 755 "$STAGE/$b" "$BIN_DIR/$b.new"; } || ok=0
     done
+    rm -rf "$STAGE"
     if [[ $ok == 1 ]]; then
       for b in amux-server-rs amux-rs; do
-        [[ -x "$BIN_DIR/$b" ]] && cp -p "$BIN_DIR/$b" "$BIN_DIR/$b.prev"
-        chown "$USER_NAME:$USER_NAME" "$BIN_DIR/$b.new"; mv "$BIN_DIR/$b.new" "$BIN_DIR/$b"
+        as_user test -x "$BIN_DIR/$b" && as_user cp -p "$BIN_DIR/$b" "$BIN_DIR/$b.prev"
+        as_user mv "$BIN_DIR/$b.new" "$BIN_DIR/$b"
       done
       ucl restart amux-server.service
       if wait_healthy; then
         echo "$LATEST" > "$STATE/digest"
         VERDICT="updated"; DETAIL="installed ${LATEST:7:12}"
       else
-        for b in amux-server-rs amux-rs; do [[ -x "$BIN_DIR/$b.prev" ]] && mv "$BIN_DIR/$b.prev" "$BIN_DIR/$b"; done
+        for b in amux-server-rs amux-rs; do as_user test -x "$BIN_DIR/$b.prev" && as_user mv "$BIN_DIR/$b.prev" "$BIN_DIR/$b"; done
         ucl restart amux-server.service; wait_healthy
         echo "$LATEST" > "$STATE/failed_digest"
         VERDICT="failed_rolled_back"; DETAIL="${LATEST:7:12} did not pass /health in 120 s; previous binaries restored and that image held"
       fi
     else
-      rm -f "$BIN_DIR"/amux-*.new
+      as_user rm -f "$BIN_DIR/amux-server-rs.new" "$BIN_DIR/amux-rs.new"
       VERDICT="failed_copy"; DETAIL="image ${LATEST:7:12} is missing a binary"
     fi
   else

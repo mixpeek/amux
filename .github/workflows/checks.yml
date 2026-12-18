@@ -577,6 +577,8 @@ jobs:
         run: ./scripts/test-amux-cloud.sh
       - name: The Cloud sign-in door queues a page load's burst instead of dropping it
         run: python3 cloud/desktop/test_door_backlog.py
+      - name: A Cloud server's update, run as root, follows no link a worker planted in its home
+        run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_home_writes.sh
       - name: The sign-in door throttles password guessing and enforces the owner's address allowlist
         run: python3 -m unittest cloud/desktop/test_door_page.py cloud/desktop/test_door_throttle.py cloud/desktop/test_door_allowlist.py cloud/desktop/test_door_owner_proof.py cloud/desktop/test_door_totp.py
       - name: Python reading a shared site-packages defaults grpc to fork-safe (Mac crashes RCA 20261018-105230)
