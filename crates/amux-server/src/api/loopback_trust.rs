@@ -193,10 +193,21 @@ pub fn front_door_active() -> bool {
 /// Remove any `X-Amux-Front-Door-Owner` from the request and say whether it
 /// matched the secret. Removed either way: handlers never see it, and only
 /// `require_bearer` (which calls this first) can turn it into the owner mark.
-pub fn take_front_door_proof(headers: &mut HeaderMap) -> bool {
+pub fn take_front_door_proof(headers: &mut HeaderMap, peer: Option<std::net::IpAddr>) -> bool {
     let Some(v) = headers.remove(FRONT_DOOR_HEADER) else { return false };
     let presented = v.to_str().unwrap_or("").trim().to_string();
     if presented.is_empty() {
+        return false;
+    }
+    // Only the local sign-in proxy may present it (host review 12-18, item 4).
+    // The secret was compared alone, so anyone who read ~/.amux/front-door-owner
+    // was the owner from any address, the tailnet included. Taken off the
+    // request either way; from any other peer it is ignored and named.
+    if !peer.is_some_and(|p| p.is_loopback()) {
+        let matched = with_front_door(|fd| fd.secret.as_deref().is_some_and(|s| super::auth::constant_time_eq(s.as_bytes(), presented.as_bytes())));
+        tracing::warn!(target: "amux::auth", peer = ?peer, matched, measured = true, n_considered = 1,
+            verdict = "front_door_owner_proof_remote_ignored",
+            "a front-door owner proof came from a peer that is not this machine's sign-in proxy; ignored");
         return false;
     }
     let (ok, home) = with_front_door(|fd| {

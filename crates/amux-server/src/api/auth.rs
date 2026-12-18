@@ -71,7 +71,8 @@ pub async fn require_bearer(State(state): State<AppState>, mut req: Request, nex
     req.headers_mut().remove(super::human_proof::OWNER_PROOF_HEADER);
     // The sign-in door's owner proof (loopback_trust.rs). Taken off the request
     // either way; only a match becomes the owner mark.
-    let door_owner = super::loopback_trust::take_front_door_proof(req.headers_mut());
+    let door_peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|ci| ci.0.ip());
+    let door_owner = super::loopback_trust::take_front_door_proof(req.headers_mut(), door_peer);
     if door_owner {
         super::loopback_trust::stamp_owner(req.headers_mut());
     }
@@ -753,12 +754,15 @@ mod tests {
             .layer(axum::middleware::from_fn_with_state(st.clone(), require_bearer))
             .with_state(st);
         async fn ask(app: &Router, method: &str, proof: Option<&str>) -> (StatusCode, String) {
+            ask_from(app, method, proof, "127.0.0.1:55555").await
+        }
+        async fn ask_from(app: &Router, method: &str, proof: Option<&str>, peer: &str) -> (StatusCode, String) {
             let mut b = HttpRequest::builder().method(method).uri("/api/who");
             if let Some(p) = proof {
                 b = b.header(FRONT_DOOR_HEADER, p);
             }
             let mut req = b.body(Body::empty()).unwrap();
-            req.extensions_mut().insert(ConnectInfo("127.0.0.1:55555".parse::<SocketAddr>().unwrap()));
+            req.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
             let r = app.clone().oneshot(req).await.unwrap();
             let s = r.status();
             (s, String::from_utf8(axum::body::to_bytes(r.into_body(), 4096).await.unwrap().to_vec()).unwrap())
@@ -769,6 +773,11 @@ mod tests {
             "before any door has proven the owner, a token-less host cannot refuse anyone");
         assert_eq!(ask(&app, "POST", Some("wrong")).await, (StatusCode::OK, "unproven".to_string()),
             "a wrong proof is not the owner");
+        // Host review 12-18, item 4: the right secret from any peer but this
+        // machine's sign-in proxy is ignored (a tailnet or LAN address here).
+        assert_eq!(ask_from(&app, "POST", Some("door-secret-1"), "100.64.1.2:44444").await,
+            (StatusCode::OK, "unproven".to_string()), "a remote peer presenting the real secret is not the owner");
+        assert!(!front_door_active(), "and it does not arm the door either");
         assert!(!front_door_active());
         assert_eq!(ask(&app, "POST", Some("door-secret-1")).await, (StatusCode::OK, "owner".to_string()));
         assert!(front_door_active(), "the first valid proof makes the host enforceable");
