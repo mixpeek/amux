@@ -5383,7 +5383,29 @@ fn overlay_rows(json: &str, pending: &[(String, serde_json::Map<String, Value>)]
     serde_json::to_string(&rows).ok()
 }
 
+/// A build that raced a structural change is rebuilt once before the reader
+/// is refused: the change has already happened, so the rebuild includes it.
+/// Only a second race in a row answers 503. The dashboard got 198 of these
+/// 503s in a day, each after a ~12 s build, almost all of them the first and
+/// only race (GitHub #487).
 fn legacy_sessions_array_built(store: &crate::db::SharedStore) -> anyhow::Result<String> {
+    retry_once_on_race(|| legacy_sessions_array_built_once(store))
+}
+
+fn retry_once_on_race(mut build: impl FnMut() -> anyhow::Result<String>) -> anyhow::Result<String> {
+    match build() {
+        Err(e) if e.downcast_ref::<DiscoveryRaced>().is_some() => {
+            let again = build();
+            tracing::warn!(target: "amux::sessions", served = again.is_ok(), measured = true, n_considered = 2,
+                verdict = "sessions_build_race_retried",
+                "a session-list build raced a structural change; it was rebuilt once instead of refusing the reader");
+            again
+        }
+        other => other,
+    }
+}
+
+fn legacy_sessions_array_built_once(store: &crate::db::SharedStore) -> anyhow::Result<String> {
     let store_key = std::sync::Arc::downgrade(store);
     let ttl = env_secs("AMUX_SESSIONS_CACHE_TTL_S", 2.0);
     let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
@@ -12501,6 +12523,21 @@ Checked, nothing of mine was at risk, no action needed from you.
                 "{bad} must not reach the payload"
             );
         }
+    }
+
+    /// GitHub #487: one race is rebuilt, not refused; two in a row still 503.
+    #[test]
+    fn a_raced_build_is_rebuilt_once_before_the_reader_is_refused() {
+        let mut calls = 0;
+        let got = retry_once_on_race(|| { calls += 1; if calls == 1 { Err(DiscoveryRaced.into()) } else { Ok("[]".into()) } });
+        assert_eq!((got.unwrap(), calls), ("[]".to_string(), 2));
+        let mut calls = 0;
+        let got = retry_once_on_race(|| { calls += 1; Err(DiscoveryRaced.into()) });
+        assert!(got.unwrap_err().downcast_ref::<DiscoveryRaced>().is_some());
+        assert_eq!(calls, 2, "a second race is refused, never a loop");
+        let mut calls = 0;
+        let got = retry_once_on_race(|| { calls += 1; Err(BuilderBusy { waited_s: 30.0 }.into()) });
+        assert!(got.is_err() && calls == 1, "a busy builder is not retried: that would pile scans on it");
     }
 
     #[test]
