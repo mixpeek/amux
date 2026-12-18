@@ -55,6 +55,8 @@ targets:
       - path: AmuxShare/Sources/ShareOutbox.swift
       # The native recorder's core, shared with the Mac app (RecorderBridge.swift).
       - path: ../desktop/amux-recorder-core.swift
+      # The recorder's requests use its cookie and redirect helpers.
+      - path: ../desktop/amux-webcookies.swift
       # The app drains screen recordings the broadcast extension queued.
       - path: AmuxBroadcast/Sources/ScreenRecordingQueue.swift
       - path: AmuxBroadcast/Sources/ScreenRecordingUpload.swift
@@ -187,6 +189,8 @@ targets:
       - path: AmuxApp/Sources/BluetoothBridge.swift
       # The native recorder's shared core, tested on the iOS runtime (RecorderCoreTests).
       - path: ../desktop/amux-recorder-core.swift
+      # The recorder's requests use its cookie and redirect helpers.
+      - path: ../desktop/amux-webcookies.swift
       # Screen recording queue, upload URL and audio mixing (ScreenRecordingTests).
       - path: AmuxBroadcast/Sources/ScreenRecordingQueue.swift
       - path: AmuxBroadcast/Sources/AudioTimeline.swift

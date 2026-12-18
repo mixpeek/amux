@@ -8,7 +8,8 @@ name: iOS — build on change
 #
 # SCOPED HARD, ON PURPOSE. macos runners bill at a 10x minute multiplier, so
 # this must not behave like the Rust workflow:
-#   - paths: ios/** only. Nothing else can start it.
+#   - paths: ios/** and the desktop/ files ios/project.yml compiles in. A change
+#     to those broke this build on main for a day (2026-12-17) and nothing ran.
 #   - concurrency cancels superseded runs, the same shape rust.yml already uses.
 #   - one job, one destination, no matrix.
 # ios/ changes rarely, so the expected cost is a handful of runs a month.
@@ -20,10 +21,14 @@ on:
     branches: [main]
     paths:
       - 'ios/**'
+      - 'desktop/amux-recorder-core.swift'
+      - 'desktop/amux-webcookies.swift'
       - '.github/workflows/ios-build.yml'
   pull_request:
     paths:
       - 'ios/**'
+      - 'desktop/amux-recorder-core.swift'
+      - 'desktop/amux-webcookies.swift'
       - '.github/workflows/ios-build.yml'
   workflow_dispatch:
 
