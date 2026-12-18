@@ -956,6 +956,32 @@ pub fn deploy_red_hold_threshold_s() -> i64 {
         .unwrap_or(3_600)
 }
 
+/// GitHub #548: is the process that starts every worker (the tmux server) on
+/// macOS's Developer Tools list? Without it Gatekeeper scans each fresh test
+/// binary on its first run and shows a "Verifying" panel over the owner's work.
+/// `rows` is TCC's own (client, auth_value) list for that permission; `Err` is
+/// why it or the launcher could not be read, which is unknown, never a pass.
+pub fn worker_launcher_is_developer_tool(read: Result<(String, Vec<(String, i64)>), String>) -> Vec<InvariantResult> {
+    const ID: &str = "host.worker_launcher_is_developer_tool";
+    let (launcher, rows) = match read {
+        Ok(r) => r,
+        Err(why) => return vec![InvariantResult::unknown(ID, why)],
+    };
+    let allowed = rows.iter().any(|(c, auth)| *c == launcher && *auth == 2);
+    let evidence = json!({"launcher": launcher, "measured": true, "n_considered": rows.len()});
+    if allowed {
+        return vec![InvariantResult::pass(ID).evidence(evidence)];
+    }
+    vec![InvariantResult::fail(
+        ID,
+        format!("{launcher} is allowed under Developer Tools, so macOS does not scan each new test binary"),
+        format!("{launcher} is not allowed there, so builds show \"Verifying\" panels. To stop them: System Settings > \
+            Privacy & Security > Developer Tools, press +, press Cmd-Shift-G, paste {launcher}, add it and turn it on. \
+            An upgrade of tmux changes this path and needs it added again."),
+    )
+    .evidence(evidence)]
+}
+
 /// DOES THE SERVED COMMIT ADVANCE WHEN origin/main MOVES? (AMUX-4957)
 ///
 /// The check that would have caught AMUX-4947 on day one and did not exist.
@@ -11810,6 +11836,19 @@ mod served_commit_tests {
     /// AF-1099: behind past the threshold, but the gate's green target is the
     /// served commit, so the newer commits are still in CI. Not a builder stall;
     /// with no target named at all, the age rule still fails.
+    #[test]
+    fn the_worker_launcher_must_be_an_allowed_developer_tool() {
+        let tmux = "/usr/local/Cellar/tmux/3.6a/bin/tmux".to_string();
+        let run = |rows: &[(&str, i64)]| worker_launcher_is_developer_tool(Ok((tmux.clone(),
+            rows.iter().map(|(c, a)| (c.to_string(), *a)).collect())))[0].clone();
+        assert_eq!(run(&[(&tmux, 2)]).status, Status::Pass);
+        assert_eq!(run(&[(&tmux, 0)]).status, Status::Fail, "listed but turned off");
+        let old = run(&[("/usr/local/Cellar/tmux/3.5/bin/tmux", 2)]);
+        assert_eq!(old.status, Status::Fail, "the previous tmux version's entry does not cover this one");
+        assert!(old.observed.contains("Developer Tools") && old.observed.contains(&tmux), "{}", old.observed);
+        assert_eq!(worker_launcher_is_developer_tool(Err("TCC.db is not readable".into()))[0].status, Status::Unknown);
+    }
+
     #[test]
     fn lag_while_the_served_commit_is_the_green_target_is_ci_not_a_stall() {
         let mut ci = lag(1, 1811);

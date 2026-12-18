@@ -485,6 +485,13 @@ pub async fn evaluate_all(state: &AppState) -> Vec<InvariantResult> {
 
     tm.mark(&out, "1. route contract");
 
+    // -- 1b. (macOS) does every fresh test binary put a panel on the owner's
+    // screen? (GitHub #548)
+    if cfg!(target_os = "macos") {
+        out.extend(checks::worker_launcher_is_developer_tool(worker_launcher_developer_tool().await));
+        tm.mark(&out, "1b. developer tools exemption");
+    }
+
     // -- 1a. do the routes that EXIST actually answer? (AF-453)
     //
     // Section 1 checks existence and passes `GET /api/workers/{id}` cleanly
@@ -3845,6 +3852,42 @@ async fn served_commit_check() -> Vec<InvariantResult> {
         "",
         checks::deploy_lag_threshold_s(),
     )
+}
+
+/// The tmux server's real binary (a symlink in /usr/local/bin is not what
+/// macOS records) and TCC's Developer Tools list.
+async fn worker_launcher_developer_tool() -> Result<(String, Vec<(String, i64)>), String> {
+    let pid = crate::backend::tmux_health::observe().await.responding_pid.ok_or("no tmux server to check")?;
+    tokio::task::spawn_blocking(move || Ok((pid_path(pid)?, developer_tool_rows()?)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(target_os = "macos")]
+fn pid_path(pid: u32) -> Result<String, String> {
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer is owned here and its true length is passed.
+    let n = unsafe { libc::proc_pidpath(pid as i32, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if n <= 0 {
+        return Err(format!("macOS did not name the binary of the tmux server (pid {pid})"));
+    }
+    buf.truncate(n as usize);
+    String::from_utf8(buf).map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pid_path(_pid: u32) -> Result<String, String> {
+    Err("only macOS scans new binaries".into())
+}
+
+/// Read only. Needs Full Disk Access; without it this is unknown.
+fn developer_tool_rows() -> Result<Vec<(String, i64)>, String> {
+    let why = |e: rusqlite::Error| format!("macOS's permission list could not be read (the server needs Full Disk Access): {e}");
+    let c = rusqlite::Connection::open_with_flags("/Library/Application Support/com.apple.TCC/TCC.db",
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(why)?;
+    let mut st = c.prepare("SELECT client, auth_value FROM access WHERE service = 'kTCCServiceDeveloperTool'").map_err(why)?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(why)?;
+    rows.collect::<Result<_, _>>().map_err(why)
 }
 
 /// The installed build, when it is not the served one and was installed within
