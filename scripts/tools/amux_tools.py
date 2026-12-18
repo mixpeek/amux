@@ -8,12 +8,14 @@ functions what it should be running.
 
     amux_tools.py plan [--own-repo OWNER/NAME] [--force]   # the build matrix, as JSON
     amux_tools.py resolve [ID...]                     # each tool's upstream tag and commit
+    amux_tools.py web-inputs SRC                      # trunk and fonts SRC's own release uses
 
 A tool's build is named by its upstream commit, never by a date or a run, so
 "is this built?" is a lookup by name and a rebuild of the same commit is a no-op.
 """
 import json
 import os
+import re
 import sys
 import urllib.request
 
@@ -116,10 +118,54 @@ def plan(tools, exists, force=False, get=gh_get):
     return rows, report
 
 
+# The Trunk releases a build may use, each with its published sha256. An app that
+# asks for another one fails by name until its checksum is added here.
+TRUNK_SHA256 = {
+    "0.21.14": "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b",
+    "0.22.2": "26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f",
+}
+# craft-common-actions release.yml's default, used by every app that names none.
+TRUNK_DEFAULT = "0.21.14"
+
+
+def web_inputs(release_yml):
+    """The Trunk version and craft-fonts commit an app's own release builds its
+    browser version with, read from its release workflow.
+
+    One Trunk for every app broke two of them in turn: MaterialCraft and
+    TextureCraft need 0.22.2, and PhotoCraft's package script expects the file
+    names 0.21.14 writes. FilmCraft's refuses a build without the fonts."""
+    def value(key):
+        m = re.search(rf"^\s*{key}:\s*[\"']?([^\s\"'#]+)", release_yml, re.M)
+        return m.group(1) if m else None
+    trunk = value("trunk-version") or TRUNK_DEFAULT
+    if trunk not in TRUNK_SHA256:
+        raise LookupError(f"this app's release uses Trunk {trunk}; add its sha256 to TRUNK_SHA256 in scripts/tools/amux_tools.py")
+    fonts = value("craft-fonts-ref") if value("web-craft-fonts") == "true" else None
+    if fonts and not re.fullmatch(r"[0-9a-f]{40}", fonts):
+        raise LookupError(f"craft-fonts-ref is not a commit: {fonts}")
+    return {"trunk_version": trunk, "trunk_sha256": TRUNK_SHA256[trunk], "fonts_ref": fonts or ""}
+
+
 def main(argv):
-    if not argv or argv[0] not in ("plan", "resolve"):
+    if not argv or argv[0] not in ("plan", "resolve", "web-inputs"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
+    if argv[0] == "web-inputs":
+        path = os.path.join(argv[1], ".github", "workflows", "release.yml")
+        text = ""
+        if os.path.exists(path):
+            with open(path) as f:
+                text = f.read()
+        else:
+            print(f"::warning::{path} is missing; using Trunk {TRUNK_DEFAULT} and no fonts", file=sys.stderr)
+        try:
+            got = web_inputs(text)
+        except LookupError as e:
+            print(f"::error::{e}", file=sys.stderr)
+            return 1
+        print("".join(f"{k}={v}\n" for k, v in got.items()), end="")
+        return 0
     tools = load_registry()
     if argv[0] == "resolve":
         for tid in argv[1:] or sorted(tools):

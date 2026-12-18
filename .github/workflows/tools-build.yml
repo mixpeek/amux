@@ -125,17 +125,51 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out/bin"
           cp "$CARGO_TARGET_DIR/release/${{ matrix.cli_bin }}" "$RUNNER_TEMP/out/bin/"
           "$RUNNER_TEMP/out/bin/${{ matrix.cli_bin }}" --version || true
+      # The Trunk version and fonts come from the app's own release workflow
+      # (amux_tools.py web_inputs): one pin for every app broke some of them.
+      - uses: actions/checkout@v4
+        if: matrix.kind == 'web'
+        with:
+          sparse-checkout: scripts/tools
+          path: amux-src
+          persist-credentials: false
+      - name: What this app's web release uses
+        id: web
+        if: matrix.kind == 'web'
+        run: python3 amux-src/scripts/tools/amux_tools.py web-inputs src | tee -a "$GITHUB_OUTPUT"
+      - name: craft-fonts
+        if: matrix.kind == 'web' && steps.web.outputs.fonts_ref != ''
+        env:
+          FONTS_REF: ${{ steps.web.outputs.fonts_ref }}
+        run: |
+          set -euo pipefail
+          git init -q "$GITHUB_WORKSPACE/craft-fonts"
+          git -C "$GITHUB_WORKSPACE/craft-fonts" fetch -q --depth 1 https://github.com/storytold/craft-fonts "$FONTS_REF"
+          git -C "$GITHUB_WORKSPACE/craft-fonts" checkout -q FETCH_HEAD
+          echo "CRAFT_FONTS_DIR=$GITHUB_WORKSPACE/craft-fonts" >> "$GITHUB_ENV"
       - name: Install trunk
+        if: matrix.kind == 'web'
+        env:
+          TRUNK_VERSION: ${{ steps.web.outputs.trunk_version }}
+          TRUNK_SHA256: ${{ steps.web.outputs.trunk_sha256 }}
+        run: |
+          set -euo pipefail
+          url="https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          curl --proto '=https' -fsSL -o "$RUNNER_TEMP/trunk.tar.gz" "$url"
+          echo "$TRUNK_SHA256  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
+          tar -xz -C "$HOME/.cargo/bin" -f "$RUNNER_TEMP/trunk.tar.gz" trunk
+          trunk --version
+      # VectorCraft's build compiled, then the runner died with no error in
+      # wasm-opt, five runs out of five (12-17 and 12-18): 16 GB was not enough.
+      - name: Swap for wasm-opt
         if: matrix.kind == 'web'
         run: |
           set -euo pipefail
-          # 0.22.2 or newer: MaterialCraft and TextureCraft refuse an older
-          # Trunk ("missing Trunk gzip loader", 12-14).
-          url=https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz
-          curl --proto '=https' -fsSL -o "$RUNNER_TEMP/trunk.tar.gz" "$url"
-          echo "26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
-          tar -xz -C "$HOME/.cargo/bin" -f "$RUNNER_TEMP/trunk.tar.gz" trunk
-          trunk --version
+          sudo fallocate -l 16G /mnt/amux-swap
+          sudo chmod 600 /mnt/amux-swap
+          sudo mkswap /mnt/amux-swap > /dev/null
+          sudo swapon /mnt/amux-swap
+          free -h; df -h / /mnt
       - name: Build the browser version
         if: matrix.kind == 'web'
         working-directory: src

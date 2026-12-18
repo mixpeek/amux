@@ -44,6 +44,29 @@ for line in sys.stdin:
 '''
 
 
+class WebInputs(unittest.TestCase):
+    """Each app's browser build uses the Trunk and fonts its own release uses."""
+    REF = "b076417b5880bd4154bd22f00695b1d28c6bea83"
+
+    def test_reads_what_the_apps_release_declares(self):
+        from amux_tools import TRUNK_SHA256, web_inputs
+        film = web_inputs(f"    with:\n      craft-fonts-ref: {self.REF}\n      web-craft-fonts: true\n")
+        self.assertEqual((film["trunk_version"], film["fonts_ref"]), ("0.21.14", self.REF))
+        # PhotoCraft: fonts for its desktop builds only, and the default Trunk.
+        photo = web_inputs(f"      craft-fonts-ref: {self.REF}\n")
+        self.assertEqual((photo["trunk_version"], photo["fonts_ref"]), ("0.21.14", ""))
+        material = web_inputs('      trunk-version: "0.22.2" # release WASM compression\n')
+        self.assertEqual(material["trunk_version"], "0.22.2")
+        self.assertEqual(material["trunk_sha256"], TRUNK_SHA256["0.22.2"])
+
+    def test_an_unknown_trunk_or_fonts_branch_is_refused_by_name(self):
+        from amux_tools import web_inputs
+        with self.assertRaisesRegex(LookupError, "0.99.0"):
+            web_inputs("trunk-version: 0.99.0\n")
+        with self.assertRaisesRegex(LookupError, "not a commit: main"):
+            web_inputs("craft-fonts-ref: main\nweb-craft-fonts: true\n")
+
+
 class Plan(unittest.TestCase):
     def setUp(self):
         import amux_tools
