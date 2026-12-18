@@ -12,13 +12,14 @@ import { E2E_ANTHROPIC_KEY, geminiStubPort } from './test-env';
 import { reapStaleTmp } from './tmp-reap';
 
 // A NODE THAT DROPS GOOD CONNECTIONS (2026-12-18). Node 22.24.0 destroys a new
-// agent socket that already holds unread bytes (`hasPendingRead` in its http agent).
+// agent socket that already holds unread bytes (`onSocketNT` in _http_client).
 // Playwright's API client hands its `localhost` sockets over when TCP connects,
 // so TLS handshake bytes count as unread and `request.post` fails with "socket
 // hang up" before anything reaches the server. Measured on Linux with the CI
 // binary: 9 of 1,500 requests failed on 22.24.0 and 0 of 3,000 on 22.23.5.
 // CI pins 22.23.5; a run on an affected Node says so here.
-if (require('http').Agent.prototype.addRequest.toString().includes('hasPendingRead') && process.env.TEST_WORKER_INDEX === undefined) {
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+if (nodeMajor === 22 && nodeMinor >= 24 && process.env.TEST_WORKER_INDEX === undefined) {
   console.warn(`[e2e] verdict=e2e_node_drops_connections node=${process.version}: a "socket hang up" from request.* in this run can be Node's, not the server's. Use Node 22.23.5.`);
 }
 
