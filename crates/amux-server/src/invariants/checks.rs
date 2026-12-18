@@ -1326,6 +1326,7 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("org_invites", "mfa_at", false),
     ("mfa_factors", "created_at", false),
     ("mfa_factors", "confirmed_at", false),
+    ("mfa_factors", "locked_until", false),
     ("mfa_recovery_codes", "created_at", false),
     ("mfa_recovery_codes", "used_at", false),
     ("scim_tokens", "created_at", false),

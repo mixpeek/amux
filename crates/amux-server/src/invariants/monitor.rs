@@ -2166,6 +2166,7 @@ fn scan_timestamp_shaped(conn: &rusqlite::Connection, found: &mut Vec<(String, S
             let name_matches = c == "ts"
                 || c.ends_with("_ts")
                 || c.ends_with("_at")
+                || c.ends_with("_until")
                 || c == "time"
                 || c == "timestamp";
             let up = ty.to_ascii_uppercase();

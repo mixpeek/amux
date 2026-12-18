@@ -85,8 +85,12 @@ gives the provider `https://<host>/scim/v2` with that bearer.
 A person or group made through SCIM starts with no access (`AMUX_SCIM_DEFAULT_TEAM` names a team
 to start people in instead). The provider decides who is in; the owner decides what each team
 sees, in Team settings. A provider changes only the teams it made: the owner's own teams,
-Everyone included, answer 403. It can bring back only a person a provider removed; someone the
-owner offboarded stays out until the owner reverses it.
+Everyone included, and another provider's teams answer 403. It can bring back only a person it
+removed itself; someone the owner or another provider offboarded stays out until they reverse it.
+
+A provider is its token. To rotate one, issue the new token with the **same label** and revoke
+the old one: the new token then keeps the old one's teams and people. A new label, or no label,
+makes a new provider.
 
 ## What is recorded
 
