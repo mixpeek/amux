@@ -1,5 +1,7 @@
 //! Connection setup: existing owner-session exchange and TLS material only.
 //! Public read/exchange routes deliberately do not inherit loopback bypass.
+//! GET /api/connection/sessions lists the owner's signed-in devices; DELETE on it
+//! or on /api/connection/sessions/{id} signs out all others, or one.
 use super::AppState;
 use axum::{
     extract::{OriginalUri, State},
@@ -8,7 +10,7 @@ use axum::{
     Json,
 };
 use axum::{
-    routing::{get, post},
+    routing::{delete, get, post},
     Extension, Router,
 };
 use serde::Deserialize;
@@ -26,7 +28,7 @@ pub fn routes(dir: PathBuf) -> Router<AppState> {
                 .layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
         .route("/api/connection/sessions", get(sessions).delete(end_session))
-        .route("/api/connection/sessions/{id}", axum::routing::delete(end_session))
+        .route("/api/connection/sessions/{id}", delete(end_session))
         .route(
             "/api/connection/certificate",
             post(certificate).layer(axum::extract::DefaultBodyLimit::max(100_000)),

@@ -1259,6 +1259,10 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     // off the migrations. 44 numeric timestamp columns; 5 are milliseconds and
     // they are the whole trap.
     ("_amux_invariant_incident", "resolved_at", false),
+    // 0204: one row per signed-in device (api/owner_sessions.rs), epoch seconds.
+    ("owner_sessions", "created_at", false),
+    ("owner_sessions", "expires_at", false),
+    ("owner_sessions", "revoked_at", false),
     // 0169: the CRM (api/crm.rs, api/crm_accounts.rs) writes epoch seconds.
     ("crm_contacts", "icp_scored_at", false),
     // 0190: the owner approved a person's own copy (api/crm_outbound.rs approve_copy), epoch seconds.
