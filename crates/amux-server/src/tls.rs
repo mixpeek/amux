@@ -261,13 +261,49 @@ pub fn http_head_path(head: &[u8]) -> Option<String> {
 /// only completed because a human curl'd it. These paths are deliberately
 /// public (single-use state is the guard), so serving them over loopback
 /// plain HTTP adds no exposure the registered http URI did not already have.
+///
+/// The path is matched whole, never by prefix and suffix: `proxy_oauth_callback`
+/// hands it to a URL parser, which reads `%2e%2e` as `..` and cuts at `#`, so a
+/// loose match let any peer fetch any GET route as 127.0.0.1 (2026-12-18).
 pub fn is_oauth_callback_path(path: &str) -> bool {
-    let bare = path.split('?').next().unwrap_or(path);
-    if bare.contains("..") {
+    if path.contains('#') {
         return false;
     }
-    bare == "/api/gmail/callback"
-        || (bare.starts_with("/api/connectors/") && bare.ends_with("/callback"))
+    let bare = path.split('?').next().unwrap_or(path);
+    if bare == "/api/gmail/callback" {
+        return true;
+    }
+    bare.strip_prefix("/api/connectors/")
+        .and_then(|rest| rest.strip_suffix("/callback"))
+        .is_some_and(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+}
+
+/// The callback path to serve in place, or None to redirect. The registered URI
+/// is `http://localhost:<port>`, so a real one is a GET from this machine that
+/// names this machine; the replay below arrives as loopback, and no other peer
+/// may borrow that.
+fn local_oauth_callback(head: &[u8], peer: Option<std::net::IpAddr>) -> Option<String> {
+    let text = std::str::from_utf8(head).ok()?;
+    let path = http_head_path(head)?;
+    let get = text.split_whitespace().next() == Some("GET");
+    let local_peer = peer.is_some_and(|ip| ip.to_canonical().is_loopback());
+    if !get || !local_peer || !is_oauth_callback_path(&path) {
+        return None;
+    }
+    let host = text
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.eq_ignore_ascii_case("host"))?
+        .1
+        .trim();
+    let url = reqwest::Url::parse(&format!("http://{host}")).ok()?;
+    local_setup_authority(&url).then_some(path)
 }
 
 #[cfg(test)]
@@ -316,6 +352,46 @@ mod redirect_tests {
     }
 
     #[test]
+    fn a_callback_path_the_url_parser_would_rewrite_is_refused() {
+        for path in [
+            "/api/connectors/%2e%2e/%2e%2e/#/callback",
+            "/api/connectors/%2E%2E/health#/callback",
+            "/api/connectors/.%2e/callback",
+            "/api/connectors/a/b/callback",
+            "/api/connectors//callback",
+            "/api/connectors/callback",
+            "/api/connectors/a\\..\\callback",
+            "/api/connectors/a%2fb/callback",
+            "/api/gmail/callback#/x",
+            "/api/gmail/callback?code=1#/x",
+        ] {
+            assert!(!is_oauth_callback_path(path), "{path}");
+        }
+        assert!(is_oauth_callback_path(
+            "/api/connectors/my-app_2/callback?code=4%2F0A&state=a%23b"
+        ));
+    }
+
+    #[test]
+    fn a_callback_is_served_only_to_this_machine() {
+        let head = |method: &str, host: &str| {
+            format!("{method} /api/gmail/callback?code=1 HTTP/1.1\r\nHost: {host}\r\n\r\n")
+                .into_bytes()
+        };
+        let at = |ip: &str| Some(ip.parse::<std::net::IpAddr>().unwrap());
+        let get = head("GET", "localhost:8824");
+        for ip in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            assert!(local_oauth_callback(&get, at(ip)).is_some(), "{ip}");
+        }
+        for ip in ["192.168.1.20", "100.64.0.5", "::ffff:192.168.1.20"] {
+            assert!(local_oauth_callback(&get, at(ip)).is_none(), "{ip}");
+        }
+        assert!(local_oauth_callback(&get, None).is_none());
+        assert!(local_oauth_callback(&head("POST", "localhost:8824"), at("127.0.0.1")).is_none());
+        assert!(local_oauth_callback(&head("GET", "evil.example:8824"), at("127.0.0.1")).is_none());
+    }
+
+    #[test]
     fn head_path_parses_the_request_line() {
         assert_eq!(
             http_head_path(b"GET /api/gmail/callback?state=x HTTP/1.1\r\nHost: h\r\n\r\n")
@@ -339,6 +415,8 @@ async fn proxy_oauth_callback(path: &str, fallback_host: &str) -> Result<Vec<u8>
         .unwrap_or_else(crate::config::canonical_port);
     let client = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
+        // A redirect would be followed as loopback, to a route nobody matched.
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())?;
@@ -421,17 +499,15 @@ where
                 .await
                 .unwrap_or(Ok(0))
                 .unwrap_or(0);
-                let path = http_head_path(&head[..read]);
-                let resp = if let Some(help) =
-                    local_setup_response(&head[..read], stream.peer_addr().ok().map(|a| a.ip()))
-                {
+                let peer = stream.peer_addr().ok().map(|a| a.ip());
+                let resp = if let Some(help) = local_setup_response(&head[..read], peer) {
                     help
                 } else {
-                    match path.as_deref().filter(|p| is_oauth_callback_path(p)) {
-                        Some(p) => match proxy_oauth_callback(p, &fallback).await {
+                    match local_oauth_callback(&head[..read], peer) {
+                        Some(p) => match proxy_oauth_callback(&p, &fallback).await {
                             Ok(r) => {
                                 tracing::info!(
-                                path = p.split('?').next().unwrap_or(p),
+                                path = p.split('?').next().unwrap_or(&p),
                                 "plain-http oauth callback served in place (no TLS interstitial)"
                             );
                                 r
