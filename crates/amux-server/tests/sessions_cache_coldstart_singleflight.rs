@@ -256,3 +256,27 @@ fn structural_changes_fail_closed_instead_of_returning_the_raced_snapshot() {
         "a response that raced an isolation/delete/config change must not be returned"
     );
 }
+
+/// Dropping the list makes the next reader wait for a full fleet build. On
+/// 2026-12-18 four of five list races followed a finished Chat tab turn and the
+/// fifth a queued message, neither of which changes which workers exist.
+#[test]
+fn a_chat_turn_or_a_queued_message_does_not_drop_the_worker_list() {
+    let section = |src: &'static str, from: &str, to: &str| {
+        let tail = src.split(from).nth(1).unwrap_or_else(|| panic!("{from:?} moved or disappeared"));
+        let (body, _) = tail.split_once(to).unwrap_or_else(|| panic!("{to:?} moved or disappeared"));
+        body
+    };
+    let chat = include_str!("../src/api/chat_worker.rs");
+    let verbs = include_str!("../src/api/session_verbs.rs");
+    let turn_end = section(chat, "// Turn end: the same edge a provider Stop hook reports", "\n}\n");
+    assert!(turn_end.contains("invalidate_sessions_runtime_cache()"));
+    let queued = section(verbs, "send_dedup_accept(state, name, &dedup_id, &msg_id).await;\n        // The sessions list", "verdict = \"steering_queued\"");
+    let edited = section(verbs, "async fn steer_edit_response(", "verdict = \"steering_edited\"");
+    for (what, body) in [("a chat turn's end", turn_end), ("queueing a message", queued), ("editing a queued message", edited)] {
+        assert!(!body.contains("invalidate_sessions_cache()"), "{what} drops the worker list for every reader");
+    }
+    for body in [queued, edited] {
+        assert!(body.contains("overlay_steering_queue("));
+    }
+}

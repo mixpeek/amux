@@ -30629,10 +30629,12 @@ pub(crate) async fn steer_mutate(
         // as for the edit in steer_edit_response: the dashboard refetches once
         // on message.queued, and without this it got the list from before the
         // message and had no reason to ask again (steering-edit red on main,
-        // runs 44856032789 and 44866191571, 2026-11-21).
-        crate::api::sessions_legacy::invalidate_sessions_cache();
+        // runs 44856032789 and 44866191571, 2026-11-21). The new queue is laid
+        // over the list being served, so the refetch has it at once and no
+        // reader waits for a fleet build (5 to 15 s live, 2026-12-18).
+        let overlaid = crate::api::sessions_legacy::overlay_steering_queue(&state.store, name).await;
         tracing::info!(session = name, id = %msg_id, measured = true, n_considered = 1,
-            sessions_cache_invalidated = true, verdict = "steering_queued", "a steering message was queued");
+            sessions_queue_overlaid = overlaid, verdict = "steering_queued", "a steering message was queued");
         let deliver_at = steer_deliver_at_from(body, now_f64()).unwrap_or(0.0);
         if deliver_at > 0.0 {
             let id2 = msg_id.clone();
@@ -30863,12 +30865,10 @@ async fn steer_edit_response(state: &AppState, name: &str, msg_id: &str, text: &
     // The sessions list carries each worker's queue and is cached for 2s: an
     // edit that does not invalidate it is painted back to the old text by the
     // dashboard's next poll (steering-edit flaked red on main, 2026-10-25).
-    let invalidated = matches!(outcome, Some(SteerEdit::Edited(_)));
-    if invalidated {
-        crate::api::sessions_legacy::invalidate_sessions_cache();
-    }
+    let overlaid = matches!(outcome, Some(SteerEdit::Edited(_)))
+        && crate::api::sessions_legacy::overlay_steering_queue(&state.store, name).await;
     tracing::info!(session = name, id = msg_id, outcome = ?outcome, measured = reply.is_ok(), n_considered = 1,
-        sessions_cache_invalidated = invalidated, verdict = "steering_edited", "a queued steering message was edited");
+        sessions_queue_overlaid = overlaid, verdict = "steering_edited", "a queued steering message was edited");
     match (reply, outcome) {
         (Err(e), _) => jresp(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e.to_string()})),
         (Ok(_), Some(SteerEdit::Edited(h))) => {

@@ -1215,7 +1215,12 @@ async fn finish_turn(
         extra["limit"] = a.limit.clone();
     }
     report_state_with(state, name, st, ev, &turn_id, extra).await;
-    crate::api::sessions_legacy::invalidate_sessions_cache();
+    // Status only, so the last fleet list stays served. Dropping it here made
+    // every reader wait for a full fleet build after each Chat tab answer: four
+    // of five list races on 2026-12-18 followed one, and one became a 30 s 503
+    // for every dashboard. A Chat tab has no row in the list, and a chat
+    // worker's report above is already laid over the list being served.
+    crate::api::sessions_legacy::invalidate_sessions_runtime_cache();
 }
 
 /// What a companion is told before the owner's message (AMUX-5350, the owner

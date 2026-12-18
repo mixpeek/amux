@@ -2244,7 +2244,9 @@ fn registry_fingerprint_at(dir: &std::path::Path) -> Option<u64> {
 ///
 /// Cheap by construction — it clears one string; the next reader pays the
 /// rebuild it would have paid 2s later anyway.
+#[track_caller]
 pub fn invalidate_sessions_cache() {
+    let caller = std::panic::Location::caller();
     // Epoch first: an in-flight builder checks it AFTER building, so bumping
     // before the clear means no interleaving lets a pre-bump build survive.
     SESSIONS_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2254,7 +2256,12 @@ pub fn invalidate_sessions_cache() {
         c.stamp = 0.0;
         c.json.clear();
     }
-    tracing::debug!(target: "amux::sessions", "sessions list cache invalidated by a config write");
+    // At INFO and naming its caller: each of these makes the next reader wait
+    // for a full fleet build, and on 2026-12-18 finding which write did it took
+    // matching the request log against build windows by hand.
+    tracing::info!(target: "amux::sessions", by = %format_args!("{}:{}", caller.file(), caller.line()),
+        measured = true, n_considered = 1, verdict = "sessions_list_dropped",
+        "the cached worker list was dropped; the next reader waits for a full build");
 }
 
 /// Invalidate status/model/token evidence without erasing the last safe fleet
@@ -5357,6 +5364,33 @@ pub fn overlay_session_fields(name: &str, fields: serde_json::Map<String, Value>
         let e = o.entry(name.to_string()).or_insert((now, serde_json::Map::new()));
         e.0 = now;
         e.1.extend(fields);
+    }
+}
+
+/// A worker's message queue changed: lay the queue as it is now over the list
+/// being served. Returns false when the queue could not be read, and then the
+/// list is dropped instead, so a reader never sees the queue from before.
+pub async fn overlay_steering_queue(store: &crate::db::SharedStore, name: &str) -> bool {
+    // One at a time: two messages queued together must not publish the older
+    // reading last and hide the newer message until the next build.
+    static ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _order = ORDER.lock().await;
+    let lane = name.to_string();
+    match store.read_async(move |conn| Ok(steering_with_transport(conn)?.remove(&lane).unwrap_or_default())).await {
+        Ok(queue) => {
+            let mut f = serde_json::Map::new();
+            f.insert("steering".into(), json!(queue));
+            overlay_session_fields(name, f);
+            invalidate_sessions_runtime_cache();
+            true
+        }
+        Err(error) => {
+            tracing::warn!(target: "amux::sessions", session = name, %error, measured = false, n_considered = 0,
+                verdict = "sessions_queue_overlay_unread",
+                "the queue could not be read back; the worker list is rebuilt instead");
+            invalidate_sessions_cache();
+            false
+        }
     }
 }
 
@@ -12929,6 +12963,37 @@ mod config_overlay_tests {
         assert_eq!(v[0]["tags"], json!(["x"]));
         assert_eq!(v[0]["desc"], json!("d"));
         assert_eq!(v[1]["tags"], json!(["x"]));
+    }
+
+    /// A queued message reaches the list being served without a fleet build,
+    /// and the last one gone leaves an empty queue, not the old one.
+    #[tokio::test]
+    async fn a_queue_change_is_laid_over_the_served_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(crate::db::Store::open(&dir.path().join("t.db")).unwrap());
+        let lane = "overlay-queue-lane";
+        let served = format!(r#"[{{"name":"{lane}","steering":[],"desc":"d"}},{{"name":"other","steering":[]}}]"#);
+        let laid = || {
+            let f = config_overlays().lock().unwrap().get(lane).unwrap().1.clone();
+            let rows: Vec<Value> = serde_json::from_str(&overlay_rows(&served, &[(lane.into(), f)]).unwrap()).unwrap();
+            rows
+        };
+        let write = |sql: &'static str| {
+            let store = store.clone();
+            async move {
+                store.write_async(move |c| { c.execute_batch(sql)?; Ok(crate::db::WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+            }
+        };
+        write("INSERT INTO steering_queue(id,session,text,queued_at,guard) VALUES('q1','overlay-queue-lane','first',1,''),('q2','overlay-queue-lane','second',2,''),('q3','other','not mine',3,'')").await;
+        assert!(overlay_steering_queue(&store, lane).await);
+        let rows = laid();
+        let texts: Vec<_> = rows[0]["steering"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["first", "second"]);
+        assert_eq!(rows[0]["desc"], json!("d"));
+        assert_eq!(rows[1]["steering"], json!([]), "another worker's row is untouched");
+        write("DELETE FROM steering_queue WHERE session='overlay-queue-lane'").await;
+        assert!(overlay_steering_queue(&store, lane).await);
+        assert_eq!(laid()[0]["steering"], json!([]));
     }
 }
 
