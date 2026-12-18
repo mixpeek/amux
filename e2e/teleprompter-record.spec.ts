@@ -14,7 +14,8 @@ declare let _fileData: { path: string; content: string } | null;
 declare const _tp: { running: boolean };
 declare function _filesOpenTeleprompter(): void;
 
-test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] } });
+// --mute-audio as in playwright.config.ts: this option replaces the config's args.
+test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', ...(process.env.AMUX_E2E_AUDIO === '1' ? [] : ['--mute-audio'])] } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'MediaRecorder is only dependable in the Chromium build');
 
 test.beforeEach(async ({ context }) => {

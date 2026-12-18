@@ -26,7 +26,7 @@
 
 use super::AppState;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::Engine as _;
@@ -265,7 +265,7 @@ fn say_voices(bin: &str) -> Vec<Value> {
 }
 
 /// `POST /api/tts` — synth `text` to audio, returned as a `data:` URL.
-pub async fn synth(State(_state): State<AppState>, Json(body): Json<Value>) -> Response {
+pub async fn synth(State(_state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let raw = body
         .get("text")
         .and_then(Value::as_str)
@@ -277,6 +277,7 @@ pub async fn synth(State(_state): State<AppState>, Json(body): Json<Value>) -> R
     }
     // Cap on characters, not bytes.
     let text: String = raw.chars().take(MAX_CHARS).collect();
+    let text_len = text.chars().count();
     let voice = body
         .get("voice_id")
         .and_then(Value::as_str)
@@ -305,6 +306,15 @@ pub async fn synth(State(_state): State<AppState>, Json(body): Json<Value>) -> R
 
     match result {
         Ok(Ok((bytes, mime, used_voice, eng))) => {
+            // WHO ASKED (owner, 2026-12-17: speech and tones from the Mac's
+            // speakers, and nobody could say what played them). The audio is
+            // played by whatever page asked for it; this names it. A test
+            // server's home is a temp folder, so a test run reads as one.
+            let h = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(120).collect::<String>();
+            tracing::info!(target: "amux::tts", caller = %h("x-amux-session"), user_agent = %h("user-agent"),
+                home = %crate::config::amux_home().display(), engine = eng, chars = text_len, bytes = bytes.len(),
+                measured = true, n_considered = 1, verdict = "tts_synthesized",
+                "speech made for a caller that will play it");
             let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
             let url = format!("data:{mime};base64,{b64}");
             Json(json!({

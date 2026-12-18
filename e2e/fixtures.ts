@@ -177,7 +177,27 @@ function assertRoutesUsed(st: RouteState): void {
 // Those used to skip this, so a phone-width second context showed the Cloud
 // offer and wrote the server-wide cloud_offer pref while cloud-offer.spec.ts,
 // in the other worker, had just reset it (run 39968514404).
+/** Silence every media element a test page plays (playwright.config.ts, "NO
+ * SOUND FROM A TEST BROWSER"). Volume, not `muted`: specs read `muted` as the
+ * app's own state. Chromium is also muted at launch; this is what reaches WebKit. */
+async function muteMedia(context: BrowserContext, testInfo: TestInfo): Promise<void> {
+  // WebKit only: Chromium is muted at launch, and zeroing volume there made the
+  // recording specs capture silence (land gate, 2026-12-17).
+  if (process.env.AMUX_E2E_AUDIO === '1' || testInfo.project.name !== 'ios-safari') return;
+  await context.addInitScript(() => {
+    const P = HTMLMediaElement.prototype as any;
+    if (P.__amuxSilent) return;
+    P.__amuxSilent = true;
+    const play = P.play;
+    P.play = function (this: HTMLMediaElement, ...args: unknown[]) {
+      try { this.volume = 0; } catch { /* a read-only volume (iOS) keeps its value */ }
+      return play.apply(this, args);
+    };
+  });
+}
+
 async function seedFirstRunOff(context: BrowserContext, testInfo: TestInfo): Promise<void> {
+  await muteMedia(context, testInfo);
   // FIRST-RUN WALKTHROUGH OFF unless a test asks for it. The scratch server
   // starts with no workers, and the walkthrough correctly opens for an empty
   // fleet ~1.5s after load (_wtMaybeStart). On slower ios-safari runners it

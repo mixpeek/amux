@@ -288,6 +288,16 @@ export default defineConfig({
       // specs AMUX-4967 catalogued were ios-safari). Widening it to the others
       // is a one-line change if a desktop failure ever needs it.
       ...(t.name === 'ios-safari' ? { trace: 'retain-on-failure' as const } : {}),
+      // NO SOUND FROM A TEST BROWSER (owner, 2026-12-17: "what are these deep
+      // beep sounds i hear from my mac speakers"). converse.spec.ts fakes a
+      // call's remote voice with a 220 Hz tone, and the dashboard plays call
+      // audio as it should, so every run hummed through the owner's speakers,
+      // several times a day from land gates. Chromium is muted at launch, which
+      // leaves every element's `muted` as the app set it (converse.spec checks
+      // it); WebKit has no such flag, so fixtures.ts zeroes media volume there.
+      // AMUX_E2E_AUDIO=1 lets a person hear a run on purpose.
+      ...(t.name !== 'ios-safari' && process.env.AMUX_E2E_AUDIO !== '1'
+        ? { launchOptions: { args: ['--mute-audio'] } } : {}),
       // WALKTHROUGH OFF BY DEFAULT — opt-OUT, like serviceWorkers above and for
       // the same reason (AMUX-4986/4987). `_wtMaybeStart` opens it 1500ms after
       // load when `sessions.length === 0`, which is the NORMAL state of every CI

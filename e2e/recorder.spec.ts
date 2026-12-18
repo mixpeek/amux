@@ -20,7 +20,8 @@ declare function _recorderGet(id: string): Promise<Record<string, unknown> | und
 declare function switchView(view: string): void;
 declare function _uiComponentCheck(root: Element | null): { measured: boolean; n_considered: number; issues: string[] };
 
-test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] } });
+// --mute-audio as in playwright.config.ts: this option replaces the config's args.
+test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', ...(process.env.AMUX_E2E_AUDIO === '1' ? [] : ['--mute-audio'])] } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'MediaRecorder is only dependable in the Chromium build');
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
