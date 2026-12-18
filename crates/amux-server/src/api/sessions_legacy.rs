@@ -679,7 +679,8 @@ struct ListSnapshot {
     stamp: f64,
     /// The serialized array; empty = no snapshot (cold or invalidated).
     json: String,
-    /// `SESSIONS_EPOCH` at build start — serving requires it unchanged.
+    /// `SESSIONS_EPOCH` at build start. Serving needs it at or after the
+    /// reader's own: see [`ListSnapshot::answers`].
     epoch: u64,
     /// Runtime/report epoch. Unlike `epoch`, this may be stale-while-
     /// revalidate because it cannot change who a caller is allowed to see.
@@ -691,6 +692,22 @@ struct ListSnapshot {
     /// [`snapshot_fresh`].
     published: f64,
     build_s: f64,
+}
+
+impl ListSnapshot {
+    /// Whether this list may answer a reader who arrived at epoch `asked`.
+    ///
+    /// AT OR AFTER, never only equal. A reader's epoch is fixed when it
+    /// arrives. If a worker is created while it waits, the builder publishes a
+    /// list at a newer epoch that holds everything the reader asked about;
+    /// comparing for equality rejected it, and no later list could match
+    /// either, so the reader sat out the whole wait (30 s, sessions_cache_stuck)
+    /// and then each such reader rebuilt the list it had just refused (velocity
+    /// audit 2026-12-18; GitHub #487). A later structural change clears `json`,
+    /// and the registry must still match, so an old list is never served.
+    fn answers(&self, store: &std::sync::Weak<crate::db::Store>, asked: u64, registry: impl FnOnce() -> Option<u64>) -> bool {
+        self.store.ptr_eq(store) && !self.json.is_empty() && self.epoch >= asked && registry().is_some_and(|f| self.registry == f)
+    }
 }
 
 /// Whether a published fleet snapshot may still be served.
@@ -5503,11 +5520,7 @@ fn legacy_sessions_array_built_once(store: &crate::db::SharedStore) -> anyhow::R
     let stall_s = env_secs("AMUX_SESSIONS_BUILDER_STALL_S", 120.0);
     let served = || {
         let c = build_array_cache().lock().ok()?;
-        (c.store.ptr_eq(&store_key)
-            && !c.json.is_empty()
-            && c.epoch == epoch_now
-            && registry_fingerprint().is_some_and(|f| c.registry == f))
-        .then(|| c.json.clone())
+        c.answers(&store_key, epoch_now, registry_fingerprint).then(|| c.json.clone())
     };
     // THE CALLER THAT WOULD BUILD SERVES THE LAST SNAPSHOT TOO (AF-1011).
     // Waiters already got the previous snapshot; the one request that won
@@ -5589,10 +5602,7 @@ fn legacy_sessions_array_built_once(store: &crate::db::SharedStore) -> anyhow::R
     // refreshed, and rebuilding immediately would waste its work.
     if let Ok(c) = build_array_cache().lock() {
         if snapshot_fresh(chrono::Utc::now().timestamp_millis() as f64 / 1000.0, c.published, c.build_s, ttl)
-            && c.store.ptr_eq(&store_key)
-            && !c.json.is_empty()
-            && c.epoch == epoch_now
-            && registry_fingerprint().is_some_and(|f| c.registry == f)
+            && c.answers(&store_key, epoch_now, registry_fingerprint)
         {
             return Ok(c.json.clone());
         }
@@ -12526,6 +12536,21 @@ Checked, nothing of mine was at risk, no action needed from you.
     }
 
     /// GitHub #487: one race is rebuilt, not refused; two in a row still 503.
+    #[test]
+    fn a_list_newer_than_the_reader_answers_it_and_an_older_one_never_does() {
+        let none = std::sync::Weak::new();
+        let at = |epoch: u64, json: &str| ListSnapshot {
+            store: std::sync::Weak::new(), stamp: 0.0, json: json.into(), epoch, runtime_epoch: 0, registry: 5, published: 0.0, build_s: 0.0,
+        };
+        assert!(at(7, "[]").answers(&none, 7, || Some(5)));
+        assert!(at(8, "[]").answers(&none, 7, || Some(5)),
+            "a worker was created while this reader waited: the newer list holds all it asked for");
+        assert!(!at(6, "[]").answers(&none, 7, || Some(5)), "a list from before the reader's change is refused");
+        assert!(!at(8, "").answers(&none, 7, || Some(5)), "an invalidated list is refused");
+        assert!(!at(8, "[]").answers(&none, 7, || Some(6)), "the set of workers on disk must still match");
+        assert!(!at(8, "[]").answers(&none, 7, || None), "an unreadable registry confirms nothing");
+    }
+
     #[test]
     fn a_raced_build_is_rebuilt_once_before_the_reader_is_refused() {
         let mut calls = 0;
