@@ -89700,6 +89700,7 @@ async function _mdxLiveStart(data) {
       onReady: (doc, _h, m) => {
         if (_mdxLive.h !== h) return;
         const ta = document.getElementById('file-edit-ta');
+        const shown = ta ? ta.value : null;
         const server = doc.getText('content').toString();
         // Until the server names a save, the file as this page opened it.
         _mdxLive.saved = { text: _fileData.content || '', etag: _fileData.etag || null };
@@ -89717,7 +89718,10 @@ async function _mdxLiveStart(data) {
         }
         _mdxLive.text = ta ? ta.value : server;
         if (_fileData && _fileData.path === path) { _fileData.rtLive = true; _fileData.content = _mdxLive.text; }
-        _mdxHighlight(); _mdxStatus(); _mdxRenderPreview();
+        _mdxHighlight(); _mdxStatus();
+        // The same text is already on the page. Drawing it again dropped the
+        // reader's selection and cancelled a jump to a heading.
+        if (!ta || ta.value !== shown) _mdxRenderPreview();
         try { window._clientDebug?.('file-collab', { verdict: 'md_live_joined', peers: h.peers().length, measured: true, n_considered: 1 }); } catch (e) { console.warn('[rt] md_live_joined beacon failed', e); }
       },
       // Keep each caret where it was in the text, through other people's edits.

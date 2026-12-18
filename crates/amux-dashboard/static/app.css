@@ -11404,7 +11404,9 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 .hk-fixed { flex: 0 0 auto; color: var(--dim); font-size: var(--fs-xs); min-width: 72px; text-align: right; }
 .hk-more { min-width: 44px; min-height: 44px; }
 .hk-empty { padding: var(--space-3); color: var(--dim); font-size: var(--fs-sm); }
-.hk-modal { max-width: 520px; width: calc(100vw - 24px); display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
+/* Taller than a phone screen: it scrolls inside, or Save sits off the screen. */
+.hk-modal { max-width: 520px; width: calc(100vw - 24px); display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); overflow-y: auto; }
+.hk-modal > * { flex-shrink: 0; }
 .hk-modal-head { display: flex; align-items: center; justify-content: space-between; }
 .hk-modal-head h3 { margin: 0; }
 .hk-types { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
