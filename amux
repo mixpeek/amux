@@ -8838,7 +8838,7 @@ print("%d item(s); values are never shown here" % len(d.get("items") or []), fil
 
 cmd_order() {
   local amount="" merchant="" purpose="" session="${AMUX_SESSION:-}" item_name=""
-  local url="" quantity="1" auto_submit="" profile="default"
+  local url="" quantity="1" auto_submit="" dry_run="" profile="default"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --amount)      amount="${2:-}"; shift 2 ;;
@@ -8849,6 +8849,7 @@ cmd_order() {
       --url)         url="${2:-}"; shift 2 ;;
       --quantity)    quantity="${2:-}"; shift 2 ;;
       --auto-submit) auto_submit="true"; shift ;;
+      --dry-run)     dry_run="true"; shift ;;
       --profile)     profile="${2:-}"; shift 2 ;;
       --help|-h)
         cat <<'HELP'
@@ -8866,6 +8867,10 @@ ever enters your session.
   --url          product/event page URL (harness drives full checkout)
   --quantity     ticket/item quantity (default: 1)
   --auto-submit  click the submit/place-order button after filling
+  --dry-run      do everything up to the submit button, report what was filled
+                 and where the button is, then clear the page. Nothing is
+                 charged. The card's rules still apply: above the approval
+                 limit it asks the owner, and it uses that approval.
   --item         vault item name filter (optional; uses the first active item)
   --profile      Chrome profile to use (default: default)
   --session      override session (default: $AMUX_SESSION)
@@ -8878,9 +8883,10 @@ HELP
   [[ -n "$amount" ]]   || die "amux order: --amount is required"
   [[ -n "$merchant" ]] || die "amux order: --merchant is required"
   [[ -n "$purpose" ]]  || die "amux order: --purpose is required"
+  [[ -z "$dry_run" || -z "$auto_submit" ]] || die "amux order: --dry-run and --auto-submit exclude each other"
   local body result
   body=$(A="$amount" M="$merchant" P="$purpose" S="$session" I="$item_name" \
-    U="$url" Q="$quantity" AS="$auto_submit" PR="$profile" python3 -c '
+    U="$url" Q="$quantity" AS="$auto_submit" DR="$dry_run" PR="$profile" python3 -c '
 import json, os
 d = {
   "amount_usd": float(os.environ["A"]),
@@ -8896,6 +8902,8 @@ if os.environ["U"]:
   d["url"] = os.environ["U"]
 if os.environ["AS"]:
   d["auto_submit"] = True
+if os.environ["DR"]:
+  d["dry_run"] = True
 print(json.dumps(d))' 2>/dev/null) || die "amux order: bad --amount (must be a number)"
   result=$(_curl -sk -X POST -H 'Content-Type: application/json' \
     -H "X-Amux-Session: ${AMUX_SESSION:-}" \
@@ -8910,6 +8918,28 @@ print(json.dumps(d))' 2>/dev/null) || die "amux order: bad --amount (must be a n
       return 1
     fi
     echo "order form filled by the harness (fields: $filled)"
+    if [[ -n "$dry_run" ]]; then
+      echo "$result" | python3 -c '
+import json,sys
+d=json.load(sys.stdin); s=d.get("submit") or {}
+if not d.get("dry_run"):
+  print("amux order: this server does not know --dry-run; it filled the form and did not submit it", file=sys.stderr); sys.exit(1)
+fr=d.get("frames") or []
+print("  frames reached: " + (", ".join(str(f.get("host") or f) if isinstance(f,dict) else str(f) for f in fr) or "none"))
+if d.get("not_found"): print("  not found: " + ", ".join(d["not_found"]))
+ok=bool(s.get("located"))
+if ok: print("  submit button: \"%s\" in %s" % (s.get("button") or "?", s.get("where") or "page"))
+else: print("  submit button: not found (%s)" % (s.get("reason") or "no answer"))
+if s.get("link_unticked"): print("  save-my-information box: unticked")
+for e in s.get("errors") or []: print("  form error: " + e)
+for f in s.get("fields") or []:
+  flags=[k for k in ("empty","invalid") if f.get(k)]
+  if flags: print("  field %s \"%s\" [%s]" % (f.get("name") or "?", f.get("label") or "", ", ".join(flags)))
+if d.get("cleared"): print("dry run done: nothing was submitted, the page was cleared, and nothing counts against the card")
+else: print("dry run done: nothing was submitted, but the page could not be confirmed clear (%s); the amount stays counted against the card limits" % d.get("not_cleared_why"))
+sys.exit(0 if ok and not s.get("errors") and d.get("cleared") else 1)'
+      return $?
+    fi
     local submitted
     submitted=$(echo "$result" | python3 -c 'import json,sys; d=json.load(sys.stdin); s=d.get("submit",{}); print("yes" if s.get("submitted") else "no")' 2>/dev/null || echo "?")
     local form_errors

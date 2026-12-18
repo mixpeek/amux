@@ -815,7 +815,11 @@ pub(crate) async fn fill_with_frames(
 /// The submit button inside a payment provider's frame: a real submit button,
 /// named by Stripe's test id or by a pay verb. "Pay with" (Link) is a plain
 /// button and is never clicked.
+///
+/// `LIVE` is false here and only `live_script` makes it true, so a run that was
+/// never told to buy stops before the click (GitHub #525, `--dry-run`).
 pub(crate) const FRAME_SUBMIT_JS: &str = r#"(async () => {
+  const LIVE = false;
   const btn = document.querySelector('button[type="submit"][data-testid="payment-form-submit-button"]')
     || [...document.querySelectorAll('button[type="submit"]')].find(
       b => !b.disabled && /^\s*(subscribe|pay\b|place order|complete|confirm|start trial|submit)/i.test(b.innerText || b.textContent || ''));
@@ -838,19 +842,79 @@ pub(crate) const FRAME_SUBMIT_JS: &str = r#"(async () => {
     || /stripepass/i.test(c.id || c.name || ''));
   let link_unticked = false;
   if (link && link.checked) { link.click(); link_unticked = true; await new Promise(r => setTimeout(r, 400)); }
+  // Which button it pressed, so an outcome nobody can explain names it (MF-5243).
+  const button = (btn.innerText || btn.textContent || '').trim().slice(0, 40);
+  const testid = btn.getAttribute('data-testid') || '';
+  const seen = () => [...new Set([...document.querySelectorAll('[role="alert"], .p-FieldError, .p-Error, .Error')]
+    .map(e => (e.innerText || e.textContent || '').trim()).filter(t => t))].slice(0, 6);
+  if (!LIVE) return { submitted: false, located: true, button, testid, link_unticked, errors: seen(), fields: fields(),
+    reason: "dry run: stopped before the click" };
   btn.click();
   // What the form says after the click: a refused field or a decline shows
   // as an alert or a field error inside this frame (AF-1617, run 29 read
   // "order submitted" while the session stayed open).
-  const seen = () => [...new Set([...document.querySelectorAll('[role="alert"], .p-FieldError, .p-Error, .Error')]
-    .map(e => (e.innerText || e.textContent || '').trim()).filter(t => t))].slice(0, 6);
   let errors = [];
   for (let i = 0; i < 12; i++) { await new Promise(r => setTimeout(r, 500)); errors = seen(); if (errors.length) break; }
-  // Which button it pressed, so an outcome nobody can explain names it (MF-5243).
-  const button = (btn.innerText || btn.textContent || '').trim().slice(0, 40);
-  return { submitted: true, errors, link_unticked, button, testid: btn.getAttribute('data-testid') || '',
+  return { submitted: true, errors, link_unticked, button, testid,
     fields: errors.length ? fields() : [] };
 })()"#;
+
+/// The submit button on the checkout page itself. `LIVE` as in FRAME_SUBMIT_JS.
+pub(crate) const PAGE_SUBMIT_JS: &str = r#"(async () => {
+  const LIVE = false;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const btn = document.querySelector(
+    '#place_order, button[name="woocommerce_checkout_place_order"], ' +
+    'input[type="submit"][name="woocommerce_checkout_place_order"], ' +
+    'button[type="submit"][class*="place-order"], ' +
+    'button[type="submit"][class*="checkout"]'
+  ) || [...document.querySelectorAll('button[type="submit"]')].find(
+    b => /place order|complete|pay now|submit order|confirm/i.test(b.textContent)
+  );
+  if (!btn) return { submitted: false, reason: "no submit button found" };
+  if (!LIVE) return { submitted: false, located: true, button: (btn.innerText || btn.textContent || btn.value || '').trim().slice(0, 40),
+    errors: [...new Set([...document.querySelectorAll('[role="alert"], .woocommerce-error, .Error')]
+      .map(e => (e.innerText || e.textContent || '').trim()).filter(t => t && t.length < 300))].slice(0, 6),
+    reason: "dry run: stopped before the click" };
+  btn.click();
+  await sleep(2000);
+  return { submitted: true, url: location.href };
+})()"#;
+
+/// A submit script that clicks. The scripts ship unable to click, so a missed
+/// replacement submits nothing rather than charging a dry run.
+fn live_script(js: &str, live: bool) -> String {
+    if live { js.replacen("const LIVE = false;", "const LIVE = true;", 1) } else { js.to_string() }
+}
+
+/// After a dry run: take the filled card off the page. The page is in the
+/// worker's own browser, so a form left filled could be submitted by hand
+/// after its spend was given back. Leaves the page, drops the tab's history
+/// (Back would restore the form), and reads the address to confirm. `Ok` only
+/// when the page had not moved or confirmed an order first.
+async fn wipe_dry_run(cdp: &mut crate::integrations::browser::CdpClient, filled_at: &str) -> Result<(), String> {
+    let seen = cdp.eval(ORDER_OUTCOME_JS, 10).await;
+    cdp.call("Page.navigate", json!({"url": "about:blank"}), std::time::Duration::from_secs(15)).await.map_err(|e| format!("could not leave the page: {e}"))?;
+    let mut fresh = cdp.reopen().await.map_err(|e| format!("could not check the page was left: {e}"))?;
+    let mut at = String::new();
+    for _ in 0..10 {
+        at = fresh.eval("location.href", 5).await.ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        if at == "about:blank" { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    if at != "about:blank" {
+        return Err("the filled page is still open".into());
+    }
+    fresh.call("Page.resetNavigationHistory", json!({}), std::time::Duration::from_secs(10)).await.map_err(|e| format!("could not clear the tab's history: {e}"))?;
+    let seen = seen.map_err(|e| format!("could not read the page before leaving it: {e}"))?;
+    if dry_run_untouched(&seen, filled_at) { Ok(()) } else { Err("the page moved or showed a confirmation during the dry run".into()) }
+}
+
+/// Did the checkout stay where the fill left it, with no sign of an order?
+fn dry_run_untouched(seen: &Value, filled_at: &str) -> bool {
+    let now = seen["url"].as_str().unwrap_or("");
+    !now.is_empty() && !filled_at.is_empty() && page_of(now) == page_of(filled_at) && seen["success"].as_bool() != Some(true)
+}
 
 /// What the page says after a submit (AF-1831): its address, any refusal shown
 /// as an alert or field error, and whether a heading reads as a confirmation.
@@ -990,6 +1054,7 @@ async fn order_outcome(
 async fn submit_in_payment_frames(
     cdp: &mut crate::integrations::browser::CdpClient,
     allowed: &[String],
+    live: bool,
 ) -> (Option<Value>, usize) {
     let Ok(attached) = cdp.attach_frames(std::time::Duration::from_millis(600)).await else {
         return (None, 0);
@@ -1003,7 +1068,7 @@ async fn submit_in_payment_frames(
         let Some(host) = payment_frame_host(url, allowed) else { continue };
         tried += 1;
         let page = url.split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("").split('-').take(3).collect::<Vec<_>>().join("-");
-        let mut r = match cdp.eval_in(sid, FRAME_SUBMIT_JS, 30).await {
+        let mut r = match cdp.eval_in(sid, &live_script(FRAME_SUBMIT_JS, live), 30).await {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(host = %host, error = %e, verdict = "order_submit_frame_unreachable",
@@ -1015,7 +1080,7 @@ async fn submit_in_payment_frames(
         r["where"] = json!(host);
         answers.push(format!("{page}: {}", if r["submitted"].as_bool() == Some(true) { "submitted" }
             else { r["reason"].as_str().unwrap_or("no answer") }));
-        if r["submitted"].as_bool() == Some(true) {
+        if r["submitted"].as_bool() == Some(true) || r["located"].as_bool() == Some(true) {
             r["frames"] = json!(answers);
             return (Some(r), tried);
         }
@@ -1411,12 +1476,16 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
     let url = body["url"].as_str().unwrap_or("").trim().to_string();
     let quantity = body["quantity"].as_u64().unwrap_or(1).max(1);
     let auto_submit = body["auto_submit"].as_bool().unwrap_or(false);
+    let dry_run = body["dry_run"].as_bool().unwrap_or(false);
     let profile = body["profile"].as_str().unwrap_or("default").to_string();
     if merchant.is_empty() || purpose.is_empty() {
         return err(
             StatusCode::BAD_REQUEST,
             json!({"error": "merchant and purpose are required"}),
         );
+    }
+    if dry_run && auto_submit {
+        return err(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "dry_run and auto_submit exclude each other"}));
     }
     // AF-1831: a url that is not a web address is refused before any spend.
     // On 12-12 a caller passed a log line as its url; the navigation to it
@@ -1451,7 +1520,7 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
     let id = item["id"].as_str().unwrap_or("").to_string();
     let base_audit = json!({"ts": now_f64(), "event": "complete_order", "item": id,
         "session": session, "amount_usd": amount, "currency": currency,
-        "merchant": merchant, "purpose": purpose, "url": url});
+        "merchant": merchant, "purpose": purpose, "url": url, "dry_run": dry_run});
     let spend = match gate_charge(&home, &id, &item, &session, amount, &currency, &merchant, &purpose, "complete_order", &base_audit) {
         Ok(s) => s,
         Err(r) => return *r,
@@ -1520,26 +1589,12 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
 
     // Optionally click submit/place-order
     let fill_complete = fill_result.as_ref().map(|r| fill_outcome(r).complete).unwrap_or(false);
-    let submit_result = if auto_submit {
+    let submit_result = if auto_submit || dry_run {
         if fill_complete {
-            let submit_js = r#"(async () => {
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const btn = document.querySelector(
-    '#place_order, button[name="woocommerce_checkout_place_order"], ' +
-    'input[type="submit"][name="woocommerce_checkout_place_order"], ' +
-    'button[type="submit"][class*="place-order"], ' +
-    'button[type="submit"][class*="checkout"]'
-  ) || [...document.querySelectorAll('button[type="submit"]')].find(
-    b => /place order|complete|pay now|submit order|confirm/i.test(b.textContent)
-  );
-  if (!btn) return { submitted: false, reason: "no submit button found" };
-  btn.click();
-  await sleep(2000);
-  return { submitted: true, url: location.href };
-})()"#;
-            let top = cdp.eval(submit_js, 30).await.ok();
+            let top = cdp.eval(&live_script(PAGE_SUBMIT_JS, !dry_run), 30).await.ok();
             let mut tried = 1usize;
-            let r = if top.as_ref().and_then(|t| t["submitted"].as_bool()) == Some(true) {
+            let hit = |t: &Value| t["submitted"].as_bool() == Some(true) || t["located"].as_bool() == Some(true);
+            let r = if top.as_ref().is_some_and(hit) {
                 top.map(|mut t| {
                     t["where"] = json!("page");
                     t
@@ -1560,17 +1615,17 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     }
                     let (f, n) = match cdp.reopen().await {
-                        Ok(mut fresh) => submit_in_payment_frames(&mut fresh, &payment_frame_hosts()).await,
+                        Ok(mut fresh) => submit_in_payment_frames(&mut fresh, &payment_frame_hosts(), !dry_run).await,
                         Err(e) => {
                             tracing::warn!(error = %e, verdict = "order_submit_reopen_failed", "submit: could not open a fresh connection; using the fill's");
-                            submit_in_payment_frames(&mut cdp, &payment_frame_hosts()).await
+                            submit_in_payment_frames(&mut cdp, &payment_frame_hosts(), !dry_run).await
                         }
                     };
                     tried += n;
                     if let Some(fs) = f.as_ref().and_then(|v| v["frames"].as_array()) {
                         all_frames.extend(fs.iter().map(|x| json!(format!("attempt {}: {}", attempt + 1, x.as_str().unwrap_or("?")))));
                     }
-                    let done = f.as_ref().and_then(|v| v["submitted"].as_bool()) == Some(true);
+                    let done = f.as_ref().is_some_and(hit);
                     found = f.or(found);
                     if done {
                         break;
@@ -1608,7 +1663,7 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                 place = %r["where"].as_str().unwrap_or("-"), reason = %r["reason"].as_str().unwrap_or(""),
                 form_errors = %r["errors"], frames = %r["frames"],
                 link_unticked = %r["link_unticked"], fields = %r["fields"],
-                measured = true, n_considered = tried, verdict = "order_submit",
+                dry_run, measured = true, n_considered = tried, verdict = "order_submit",
                 "order auto-submit (values not logged)");
             Some(r)
         } else {
@@ -1620,10 +1675,31 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
 
     let mut a = base_audit;
     a["spend"] = json!(spend);
+    // A dry run ends with the card off the page. Its spend is given back only
+    // once that is confirmed; otherwise it stays counted against the limits.
+    let wiped = if dry_run {
+        let at = fill_result.as_ref().ok().and_then(|f| f["url"].as_str()).unwrap_or("").to_string();
+        let w = wipe_dry_run(&mut cdp, &at).await;
+        match &w {
+            Ok(()) => {
+                super::vault_spend::release(&home, &spend, "dry run: nothing was submitted and the form was cleared");
+                a["spend_released"] = json!(true);
+                tracing::info!(item = %id, session = %session, measured = true, n_considered = 1, verdict = "order_dry_run_cleared",
+                    "dry run: the filled page was cleared and its spend given back");
+            }
+            Err(why) => tracing::warn!(item = %id, session = %session, why = %why, measured = true, n_considered = 1,
+                verdict = "order_dry_run_not_cleared", "dry run: the page could not be confirmed clear, so its spend stays counted"),
+        }
+        Some(w)
+    } else {
+        None
+    };
     match fill_result {
         Ok(r) => {
             let o = fill_outcome(&r);
-            release_if_nothing_typed(&home, &spend, &o, &mut a);
+            if wiped.is_none() {
+                release_if_nothing_typed(&home, &spend, &o, &mut a);
+            }
             a["decision"] = json!(if o.complete { "filled" } else { "fill_incomplete" });
             a["filled"] = o.filled.clone();
             a["not_found"] = o.not_found.clone();
@@ -1652,6 +1728,14 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                 "note": "the harness filled the order form. Values are not returned."});
             if let Some(sr) = submit_result {
                 resp["submit"] = sr;
+            }
+            if let Some(w) = wiped {
+                resp["dry_run"] = json!(true);
+                resp["frames"] = r.get("frames").cloned().unwrap_or(Value::Null);
+                resp["cleared"] = json!(w.is_ok());
+                resp["spend_released"] = json!(w.is_ok());
+                if let Err(why) = w { resp["not_cleared_why"] = json!(why); }
+                resp["note"] = json!("dry run: nothing was submitted. Values are not returned.");
             }
             Json(resp).into_response()
         }
@@ -1772,6 +1856,22 @@ mod tests {
     /// heading confirms even when the same heading also matched a failure
     /// word ("you can cancel anytime"); a failure page rejects though it moved;
     /// a plain new page confirms; nothing yet keeps watching until time is up.
+    #[test]
+    fn a_dry_run_cannot_click_and_gives_spend_back_only_for_an_untouched_page() {
+        for js in [FRAME_SUBMIT_JS, PAGE_SUBMIT_JS] {
+            assert_eq!(js.matches("const LIVE = false;").count(), 1);
+            assert_eq!(live_script(js, false), js, "a dry run gets the script that cannot click");
+            assert!(live_script(js, true).contains("const LIVE = true;"));
+            let stop = js.find("if (!LIVE) return").expect("the dry-run stop");
+            assert!(stop < js.find("btn.click()").expect("the click"), "the stop comes before the click");
+        }
+        let at = "https://pay.example/c/1?x=1";
+        assert!(dry_run_untouched(&json!({"url": at, "success": false}), at));
+        assert!(!dry_run_untouched(&json!({"url": at, "success": true}), at), "a confirmation is a purchase");
+        assert!(!dry_run_untouched(&json!({"url": "https://pay.example/thanks", "success": false}), at), "the page moved");
+        assert!(!dry_run_untouched(&json!({}), at), "an unread page proves nothing");
+    }
+
     #[test]
     fn a_submit_outcome_ranks_error_success_failure_then_a_new_page() {
         //                         error  success failed moved  timed_out

@@ -138,7 +138,11 @@ test('nothing is clicked when no card is wanted, a card field already shows, or 
 // The server runs FRAME_SUBMIT_JS (copied here from vault.rs, the shipped bytes)
 // in that frame: it must press Subscribe and never the "Pay with" Link button.
 const rs = fs.readFileSync('crates/amux-server/src/api/vault.rs', 'utf8');
-const FRAME_SUBMIT_JS = rs.match(/pub\(crate\) const FRAME_SUBMIT_JS: &str = r#"([\s\S]*?)"#;/)[1];
+// As shipped the script cannot click; the server flips LIVE for a real order.
+const FRAME_DRY_JS = rs.match(/pub\(crate\) const FRAME_SUBMIT_JS: &str = r#"([\s\S]*?)"#;/)[1];
+const PAGE_DRY_JS = rs.match(/pub\(crate\) const PAGE_SUBMIT_JS: &str = r#"([\s\S]*?)"#;/)[1];
+const live = js => js.replace('const LIVE = false;', 'const LIVE = true;');
+const FRAME_SUBMIT_JS = live(FRAME_DRY_JS);
 const STRIPE_FRAME = `<form onsubmit="event.preventDefault(); document.body.dataset.sub='form'">
   <button type="button" class="LinkButton" onclick="document.body.dataset.sub='link'">Pay with</button>
   <button type="submit" data-testid="payment-form-submit-button" class="p-Button">Subscribe</button>
@@ -160,6 +164,31 @@ test('the payment-frame submit presses Subscribe, never Pay with', async () => {
     await page.setContent('<button type="button">Pay with</button>');
     const none = await page.evaluate(FRAME_SUBMIT_JS);
     assert.equal(none.submitted, false, JSON.stringify(none));
+  } finally {
+    await browser.close();
+  }
+});
+
+// GitHub #525: a dry run names the button and the form's state, and never clicks.
+test('a dry run finds the submit button, unticks Link, reports errors, and clicks nothing', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<form onsubmit="event.preventDefault(); document.body.dataset.sub='form'">
+      <label><input type="checkbox" id="link" checked> Save my information for faster checkout</label>
+      <input name="postalCode" aria-label="ZIP"><p role="alert">Your ZIP is incomplete.</p>
+      <button type="submit" data-testid="payment-form-submit-button">Subscribe</button></form>`);
+    const r = await page.evaluate(FRAME_DRY_JS);
+    assert.deepEqual([r.submitted, r.located, r.button, r.link_unticked], [false, true, 'Subscribe', true], JSON.stringify(r));
+    assert.deepEqual(r.errors, ['Your ZIP is incomplete.']);
+    assert.ok(r.fields.some(f => f.name === 'postalCode' && f.empty), JSON.stringify(r.fields));
+    assert.equal(await page.evaluate(() => document.body.dataset.sub), undefined, 'the form was submitted');
+    await page.setContent('<form onsubmit="event.preventDefault(); document.body.dataset.sub=\'form\'"><button type="submit" id="place_order">Place order</button></form>');
+    const top = await page.evaluate(PAGE_DRY_JS);
+    assert.deepEqual([top.submitted, top.located, top.button], [false, true, 'Place order'], JSON.stringify(top));
+    assert.equal(await page.evaluate(() => document.body.dataset.sub), undefined, 'the page form was submitted');
+    assert.equal((await page.evaluate(live(PAGE_DRY_JS))).submitted, true);
+    assert.equal(await page.evaluate(() => document.body.dataset.sub), 'form', 'a live run still clicks');
   } finally {
     await browser.close();
   }
