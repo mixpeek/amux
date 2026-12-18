@@ -579,6 +579,11 @@ jobs:
         run: python3 cloud/desktop/test_door_backlog.py
       - name: A Cloud server's update, run as root, follows no link a worker planted in its home
         run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_home_writes.sh
+      - name: The same update script against a second test, written from the previous script alone
+        run: >-
+          docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash -c
+          'apt-get update -qq && apt-get install -y -qq jq git python3 make >/dev/null &&
+          bash /w/cloud/desktop/test_update_home_attacks_independent.sh /w/cloud/desktop/update.sh'
       - name: The sign-in door throttles password guessing and enforces the owner's address allowlist
         run: python3 -m unittest cloud/desktop/test_door_page.py cloud/desktop/test_door_throttle.py cloud/desktop/test_door_allowlist.py cloud/desktop/test_door_owner_proof.py cloud/desktop/test_door_totp.py
       - name: Python reading a shared site-packages defaults grpc to fork-safe (Mac crashes RCA 20261018-105230)
