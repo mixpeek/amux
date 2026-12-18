@@ -53,6 +53,8 @@ async function comment(page: Page, words: string, text: string, worker: string) 
   const pop = page.locator('#fv-ann-pop button');
   await expect(pop).toBeVisible({ timeout: 5000 });
   await pop.click();
+  // This comment's form, not the last one's on its way out.
+  await expect(page.locator('.fv-ann-quote')).toContainText(words);
   await page.locator('#fv-ann-text').fill(text);
   await page.locator('#fv-ann-worker').fill(worker);
   await page.locator('#modal-btns .btn.primary').click();

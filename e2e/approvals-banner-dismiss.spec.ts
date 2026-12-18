@@ -21,10 +21,13 @@ test('the approvals banner X hides it across reloads until something new is held
   const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
   const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   const ids: string[] = [];
+  // One held email per recipient (9a1be8b98), so each hold has its own.
+  let buyers = 0;
+  const buyer = () => `buyer-${buyers++}-${lane}@customer.example`;
   const hold = async (subject: string) => {
     const r = await request.post('/api/email/send', {
       headers: { ...auth, 'X-Amux-Session': lane },
-      data: { from: acct, to: 'buyer@customer.example', subject: `${subject} ${lane}`, body: 'held by the dismiss spec', force_new_thread: true },
+      data: { from: acct, to: buyer(), subject: `${subject} ${lane}`, body: 'held by the dismiss spec', force_new_thread: true },
     });
     const id = (await r.json()).approval_id as string;
     expect(id, 'premise: a worker\'s external send is held').toMatch(/^apr_/);
@@ -94,7 +97,7 @@ test('the approvals banner starts folded to one line and remembers being opened'
   try {
     const r = await request.post('/api/email/send', {
       headers: { ...auth, 'X-Amux-Session': lane },
-      data: { from: acct, to: 'buyer@customer.example', subject: `Fold ${lane}`, body: 'held by the fold spec', force_new_thread: true },
+      data: { from: acct, to: `buyer-${lane}@customer.example`, subject: `Fold ${lane}`, body: 'held by the fold spec', force_new_thread: true },
     });
     id = (await r.json()).approval_id as string;
     expect(id, 'premise: a worker\'s external send is held').toMatch(/^apr_/);

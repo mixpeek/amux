@@ -308,16 +308,17 @@ test('a sequence mixes online and offline steps: step 1 drafted from a template,
   expect([dup.status, dup.body.code]).toEqual([409, 'crm_touch_duplicate']);
   // The owner sees the filled draft, with its sequence and step, and approves it.
   const t1 = en.body.enrolled[0].touch_id;
-  await crmOutbound(page, 'Seq Target ' + R);
-  const card = obRow(page, t1);
-  await card.click();
-  await expect(page.locator('#ob-detail')).toContainText('step 1 of sequence');
-  await page.locator('#ob-detail .ob-crm-review').click();
-  const review = page.locator('#crm-drawer .crm-touch-detail');
-  await expect(review).toContainText('Outbound ' + R + ' · Step 1 of 2 · drafted by amux-gtm');
-  await expect(review.locator('.crm-msg')).toHaveText('Hi Seq, a note for the CTO of Acme ' + R + ' ' + R);
-  await expect(review.locator('.crm-check', { hasText: 'Channel verified' })).toHaveClass(/\bok\b/);
-  await review.locator('.crm-approve').click();
+  // The sequence's item is named for the sequence, not the person.
+  await crmOutbound(page, 'Outbound ' + R);
+  // A sequence is one Outbound item, approved once for every step (186005a81).
+  await expect(obRow(page, t1), 'its drafts are not listed one by one').toHaveCount(0);
+  await obRow(page, seq.body.id).click();
+  const ap = page.locator('#ob-detail .seq-ap');
+  await expect(ap.locator('.seq-ap-step')).toHaveCount(2);
+  await expect(ap.locator('.seq-ap-step').first()).toContainText('Email email · day +0');
+  await expect(page.locator('#ob-detail')).toContainText(t1);
+  expect((await api(page, 'GET', '/touches?contact_id=' + id)).body.find((x: any) => x.id === t1).body).toBe('Hi Seq, a note for the CTO of Acme ' + R + ' ' + R);
+  await ap.locator('.seq-approve').click();
   await expect.poll(async () => (await api(page, 'GET', '/touches?contact_id=' + id)).body.find((x: any) => x.id === t1)?.status).toBe('approved');
   expect((await asWorker('POST', '/touches/' + en.body.enrolled[0].touch_id + '/done', { result: 'sent' })).body.touch.next_touch).toBeTruthy();
   // Step 2, a letter by post, is planned; drafted, approved, then recorded done from the tab.
@@ -547,7 +548,7 @@ test('closing: a reply read as interested, a booking to demo, won only with its 
   }, [m, p, b, W] as const);
   const acct = (await api(page, 'POST', '/accounts', { name: 'Closeco ' + R, domain: `closeco-${R}.io` })).body.id;
   const nina = (await api(page, 'POST', '/contacts', { name: 'Nina Close ' + R, email: `nina.${R}@closeco.io`, linkedin: 'linkedin.com/in/nina-' + R, account_id: acct })).body.id;
-  const seq = (await asWorker('POST', '/sequences', { name: 'Close ' + R, steps: [{ channel: 'linkedin', action: 'dm', template: 'Hi {first_name}' }, { day: 3, channel: 'linkedin', action: 'comment' }] })).body.id;
+  const seq = (await asWorker('POST', '/sequences', { name: 'Close ' + R, steps: [{ channel: 'linkedin', action: 'dm', template: 'Hi {first_name}' }, { day: 3, channel: 'email', action: 'email', template: 'Hi {first_name}, following up' }] })).body.id;
   const en = await asWorker('POST', '/sequences/' + seq + '/enroll', { contact_ids: [nina], cohort: 'cohort-' + R, signal: 'hiring-' + R });
   const t1 = en.body.enrolled[0].touch_id;
   expect((await api(page, 'POST', '/touches/' + t1 + '/approve')).status).toBe(200);

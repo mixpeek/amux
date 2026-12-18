@@ -107,7 +107,7 @@ test('status polling reaches older receipts and server queues while newer comman
       id:'int_poll_'+n,command:{id:'cmd_'+n,kind:'board.patch',target:{primitive:'board',id:'poll-'+n}},
       request:{method:'PATCH',path:'/api/board/poll-'+n},
       phase:n===0?'queued':'unknown',acknowledgement:{locally_queued:false},effects:[],
-      feedback:{required:true,message:'Awaiting confirmation'},created_at:n,updated_at:Date.now(),
+      feedback:{required:true,message:'Awaiting confirmation'},created_at:Date.now()-60000+n, /* an unknown receipt over ten minutes old is no longer polled (128c1c49c) */ updated_at:Date.now(),
     }));
     localStorage.setItem('amux_interactions_v2',JSON.stringify(receipts));
   });
