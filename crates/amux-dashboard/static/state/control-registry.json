@@ -5112,6 +5112,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_outboxSettleLifecycle": {
+      "kind": "command._outboxSettleLifecycle",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_outboxStorageLock": {
       "kind": "command._outboxStorageLock",
       "feedback_required": true,

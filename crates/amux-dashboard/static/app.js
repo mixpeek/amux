@@ -2500,8 +2500,7 @@ function showConnHistory() {
   let pendingHtml = '';
   if (pending) {
     const itemRows = offlineQueue.map(q => {
-      const age = Math.floor((Date.now() - q.timestamp) / 60000);
-      const timeStr = age < 1 ? 'just now' : age + 'm ago';
+      const timeStr = _agoLabel(_outboxAgeMs(q));
       const uncertain = _outboxUncertainMessage(q);
       const blocked = q.state === 'blocked' && !uncertain;
       const ico = blocked ? _icon('octagon-x', 'ic-err', 'Failed') : uncertain ? _icon('circle-alert', 'ic-warn', 'Checking') : _icon('clock', 'ic-dim', 'Queued');
@@ -2525,13 +2524,13 @@ function showConnHistory() {
     ).join('');
     // Dictation clips, the same rows: what is waiting, its error, one tap to send again.
     const clipRows = _dictPendingRows.map(c => {
-      const age = Math.floor((Date.now() - (c.last || c.started || Date.now())) / 60000);
+      const age = _agoLabel(Date.now() - (c.last || c.started || Date.now()));
       return '<div class="conn-clip-row">'
         + '<span class="conn-clip-ico">' + (c.error ? _icon('octagon-x', 'ic-err', 'Failed') : _icon('mic', 'ic-dim')) + '</span>'
         + '<div class="conn-clip-body"><div>' + esc(_dictClipLabel(c)) + '</div>'
         + (c.error ? '<div class="conn-clip-err">' + esc(c.error).substring(0, 100) + '</div>' : '')
         + '</div>'
-        + '<span class="conn-clip-age">' + (age < 1 ? 'just now' : age + 'm ago') + '</span>'
+        + '<span class="conn-clip-age">' + age + '</span>'
         // An unreadable clip has nothing to send again; it can only be deleted.
         + (_dictNoResend(c) ? '' : ' <button type="button" class="btn conn-op-retry" onclick="_dictRetry(\'' + escJs(c.id) + '\');document.getElementById(\'conn-hist-modal\')?.remove();" title="Send this recording again">Send again</button>')
         + '</div>';
@@ -5032,6 +5031,8 @@ function describeOp(item) {
   const url = item.url || '';
   const method = (item.options && item.options.method) || 'GET';
   // Parse: /api/sessions/<name>/<action>
+  const turn = _lifecyclePress(item);
+  if (turn) return (turn.action === 'pause' ? 'Pause ' : 'Resume ') + turn.worker;
   const m = url.match(/\/api\/sessions\/([^/]+)(?:\/(\w+))?/);
   if (!m) return method + ' ' + url;
   const name = decodeURIComponent(m[1]);
@@ -5079,12 +5080,17 @@ const _OUTBOX_STALLED_MS = 600000;   // 10 minutes; the send deadline is 600s
 function _outboxIsStalled(q) {
   return q.state !== 'blocked' && _outboxAgeMs(q) > _OUTBOX_STALLED_MS;
 }
-function _outboxAgeLabel(q) {
-  const m = Math.floor(_outboxAgeMs(q) / 60000);
+// The one age label for anything waiting on this device. Minutes alone read as a
+// wrong time after a few hours ("5037m ago", owner, 2026-12-18).
+function _ageLabel(ms) {
+  const m = Math.max(0, Math.floor(ms / 60000));
   if (m < 60) return m + 'm';
-  const h = Math.floor(m / 60);
-  return h < 24 ? h + 'h ' + (m % 60) + 'm' : Math.floor(h / 24) + 'd';
+  const h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d) return d + 'd' + (h % 24 ? ' ' + (h % 24) + 'h' : '');
+  return h + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '');
 }
+function _agoLabel(ms) { return ms < 60000 ? 'just now' : _ageLabel(ms) + ' ago'; }
+function _outboxAgeLabel(q) { return _ageLabel(_outboxAgeMs(q)); }
 // Connection status
 // Set when the service worker cannot install (see _swOfferGoodOrigin). Declared
 // up here because updateConnectionStatus runs during startup, long before the
@@ -5722,6 +5728,7 @@ async function _runSyncBanner(quiet = false, token = null) {
   // reload, timeout, or second replay must never erase an in-flight write.
   _syncSetPhase('queue_settle');
   await _mutateQueue(current => { _outboxSettleDecisions(current); });
+  await _outboxSettleLifecycle();
   const blockedResources = new Set();
   const queue = offlineQueue.filter(q => {
     if (_outboxNeedsDecision(q)) return false;   // waits for the reader, holds nothing
@@ -6259,6 +6266,51 @@ function _outboxSettleDecisions(list, now = Date.now()) {
   }
   return changed;
 }
+// PAUSE AND RESUME DO NOT KEEP. A waiting press is a wish about a worker's state
+// now: replayed days later it starts or stops a worker someone has since handled.
+// Four Resume presses up to 3.5 days old sat under "Pending operations" and
+// "Retry now" would have sent every one (owner, 2026-12-18). So only the newest
+// press per worker waits, and none waits longer than _LIFECYCLE_KEEP_MS.
+const _LIFECYCLE_KEEP_MS = 30 * 60_000;
+function _lifecyclePress(q) {
+  const m = String(q && q.url || '').split('?')[0].match(/\/api\/workers\/([^/]+)\/(pause|resume)$/);
+  return m ? {worker: decodeURIComponent(m[1]), action: m[2]} : null;
+}
+// Takes the ones that no longer apply out of `list`; returns them with why.
+function _outboxDropLifecycle(list, now = Date.now()) {
+  const newest = new Map();
+  for (const q of list) {
+    const p = _lifecyclePress(q);
+    if (p && (!newest.has(p.worker) || (q.timestamp || 0) >= (newest.get(p.worker).timestamp || 0))) newest.set(p.worker, q);
+  }
+  const dropped = [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const q = list[i], p = _lifecyclePress(q);
+    if (!p || _outboxActive.has(q.id)) continue;
+    const why = newest.get(p.worker) !== q ? 'newer_press' : now - (q.timestamp || 0) > _LIFECYCLE_KEEP_MS ? 'too_old' : '';
+    if (why) { dropped.push({...p, why, age_ms: now - (q.timestamp || 0)}); list.splice(i, 1); }
+  }
+  return dropped;
+}
+async function _outboxSettleLifecycle() {
+  if (!offlineQueue.some(_lifecyclePress)) return;
+  const dropped = await _mutateQueue(_outboxDropLifecycle);
+  if (!dropped || !dropped.length) return;
+  for (const d of dropped) _outboxDiagnostic('outbox_lifecycle_dropped', {target: d.worker, action: d.action, reason: d.why, age_ms: d.age_ms});
+  if (!offlineQueue.length && !drafts.length) _writeError = '';
+  updateConnectionStatus();
+  // Say it when the worker is still not in the state that was asked for.
+  const unmet = dropped.filter(d => {
+    if (d.why !== 'too_old') return false;
+    const w = sessions.find(s => s.name === d.worker);
+    return w && (w.lifecycle === 'paused') !== (d.action === 'pause');
+  });
+  if (unmet.length) showToast(unmet.map(d => (d.action === 'pause' ? 'Pause ' : 'Resume ') + d.worker + ' from ' + _ageLabel(d.age_ms) + ' ago').join(', ')
+    + (unmet.length > 1 ? ' were' : ' was') + ' never sent. Press it again if you still want it.');
+}
+// A queue of only failed changes schedules no sync pass, so this has its own tick.
+setTimeout(() => { _outboxSettleLifecycle().catch(e => console.warn('amux: outbox lifecycle sweep failed', e)); }, 4000);
+setInterval(() => { _outboxSettleLifecycle().catch(e => console.warn('amux: outbox lifecycle sweep failed', e)); }, 30000);
 async function _outboxRetryNow(id) {
   if (typeof id !== 'string' || !id) return;
   let found = false;
@@ -6365,6 +6417,7 @@ async function clearQueue() {
 }
 async function forceRetry() {
   closeQueueModal();
+  await _outboxSettleLifecycle();
   if (!offlineQueue.length && !drafts.length && !_dictPendingN) return;
   const rearmed = offlineQueue.filter(q => q.state === 'blocked').length;
   if (rearmed) {
@@ -6382,6 +6435,9 @@ async function forceRetry() {
   // Retry now is the reader's decision for everything listed, including
   // messages waiting for one (needs_decision): send them again, same msg_id.
   await _mutateQueue(current => current.forEach(q => {
+    // A change that gave up has used its 5 attempts; without a fresh count it was
+    // marked failed again unsent, so Retry now did nothing (2026-12-18).
+    if (q.state === 'blocked') q.attempts = 0;
     q.state = 'pending'; q.reviewed_at = Date.now();
     if (q.needs_decision) Object.assign(q, {needs_decision: '', error: '', attempts: 0, checking_since: 0});
   }));
@@ -11504,8 +11560,7 @@ function render() {
 
   // Render draft cards at the top
   const draftCards = drafts.map(d => {
-    const age = Math.floor((Date.now() - d.created_at) / 60000);
-    const timeStr = age < 1 ? 'just now' : age + 'm ago';
+    const timeStr = _agoLabel(Date.now() - d.created_at);
     return `<div class="card" style="border-color:var(--yellow);opacity:${d.syncing?'0.6':'1'}">
       <div class="card-header">
         <div class="card-name">${esc(d.name)}</div>
@@ -21346,9 +21401,9 @@ function _paintCachedPeek(cached) {
   _lastLiveHTML = cached.output ? _peekLiveHtml(cached.output) : '';
   lastPeekHTML = _peekEarlierHTML() + _peekHistoryHTML + _lastLiveHTML;
   applyPeekSearch();
-  const ago = Math.floor((Date.now() - (cached.time || Date.now())) / 60000);
+  const ago = _agoLabel(Date.now() - (cached.time || Date.now()));
   const st = document.getElementById('peek-status');
-  if (st) st.textContent = 'Cached ' + (ago < 1 ? 'just now' : ago + 'm ago');
+  if (st) st.textContent = 'Cached ' + ago;
   return true;
 }
 // ── Worker types and the chat renderer (ACW-5/7) ──
