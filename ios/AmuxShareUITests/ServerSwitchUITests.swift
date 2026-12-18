@@ -38,6 +38,49 @@ final class ServerSwitchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Add Server"].waitForExistence(timeout: 5), "the switcher opens on a two-finger tap")
     }
 
+    /// A link to another server offers a way back to the one it came from, above
+    /// the page and not over it; the owner can take it or close it (Doron,
+    /// 2026-12-18: "there's no back button. I can't get back to amux").
+    @available(iOS 16.4, *)  // XCUIApplication.open
+    func testALinkToAnotherServerOffersAWayBack() throws {
+        guard ProcessInfo.processInfo.environment["SWITCH_E2E"] == "1" else {
+            throw XCTSkip("set TEST_RUNNER_SWITCH_E2E=1 to run against real servers")
+        }
+        // An amux:// link opens only a saved server, so both are saved first.
+        let saved = try JSONSerialization.data(withJSONObject: [["name": "First", "url": first], ["name": "Second", "url": second]])
+        let app = XCUIApplication()
+        app.launchArguments = ["-serverURL", first, "-savedServers", "<" + saved.map { String(format: "%02x", $0) }.joined() + ">"]
+        app.launch()
+        XCTAssertTrue(waitForPage(app, timeout: 30), "the first server's page renders")
+        let back = app.buttons["link-back"]
+        XCTAssertFalse(back.exists, "no link was followed yet")
+
+        let link = URL(string: "amux://open?server=" + second)!
+        app.open(link)
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the linked server has a way back")
+        XCTAssertEqual(back.label, "Back to " + URL(string: first)!.host!)
+        XCTAssertTrue(waitForPage(app, timeout: 30), "the linked server's page renders")
+        // The page that takes touches: the server left behind stays loaded underneath.
+        var top: CGFloat = -1
+        let end = Date().addingTimeInterval(5)
+        repeat {
+            top = app.webViews.allElementsBoundByIndex.filter { $0.isHittable }.map { $0.frame.minY }.min() ?? -1
+        } while top < back.frame.maxY - 1 && Date() < end
+        XCTAssertGreaterThanOrEqual(top, back.frame.maxY - 1, "the strip is above the page, not over it")
+        shot(app, "1-link-back")
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5), "back on the first server, the strip is gone")
+        XCTAssertTrue(waitForPage(app, timeout: 5))
+        shot(app, "2-returned")
+
+        app.open(link)
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        app.buttons["link-back-close"].tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5), "closed, the strip stays away")
+        XCTAssertTrue(waitForPage(app, timeout: 5))
+        shot(app, "3-stayed")
+    }
+
     func testSwitchBetweenTwoServers() throws {
         guard ProcessInfo.processInfo.environment["SWITCH_E2E"] == "1" else {
             throw XCTSkip("set TEST_RUNNER_SWITCH_E2E=1 to run against real servers")

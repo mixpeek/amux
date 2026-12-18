@@ -12,8 +12,8 @@ class ServerManager: ObservableObject {
     var serverURL: URL? { panes.active?.url }
     @Published var serverStatus: [String: ServerStatus] = [:]  // url -> status
     /// The server a link switched away from (DeepLink.returnTo). The pane it
-    /// opened shows a back button to it until the owner goes back or picks a
-    /// server themselves.
+    /// opened shows a way back to it until the owner goes back, closes it or
+    /// picks a server themselves.
     @Published private(set) var linkedFrom: URL?
 
     @Published var savedServers: [SavedServer] {
@@ -77,6 +77,12 @@ class ServerManager: ObservableObject {
         guard let from = linkedFrom else { return }
         selectServer(from.absoluteString)
         logger.info("deep_link verdict=returned host=\(from.host ?? "-", privacy: .public)")
+    }
+
+    /// The owner chose to stay on the server a link opened.
+    func dismissLinkBack() {
+        linkedFrom = nil
+        logger.info("deep_link verdict=stayed")
     }
 
     /// Loads `url` in its server's pane (a deep link, a sign-in link), opening the pane if needed.
