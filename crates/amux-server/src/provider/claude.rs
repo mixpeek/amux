@@ -459,10 +459,10 @@ pub async fn probe_usage_for_config_dir(config_dir: &str) -> UsageProbe {
     let now = chrono::Utc::now().timestamp();
     let suffix = service.rsplit('-').next().unwrap_or("profile");
     let path = crate::config::amux_home().join(format!("cache/claude-usage-{suffix}.json"));
-    if guard.as_ref().is_none_or(|c| !c.credential_matches(&credential)) {
-        *guard = Some(usage_cache::UsageCache::load(&path, &credential, now));
+    if guard.as_ref().is_some_and(|c| !c.credential_matches(&credential)) {
+        *guard = None;
     }
-    let cache = guard.as_mut().expect("initialized usage cache");
+    let cache = guard.get_or_insert_with(|| usage_cache::UsageCache::load(&path, &credential, now));
     cache.refresh(&path, now, || fetch_usage(&token)).await
 }
 
