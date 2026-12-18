@@ -1146,7 +1146,7 @@ async fn owner_list(State(state): State<AppState>, headers: HeaderMap, uri: Uri)
             // The relay has one mode now (MSG-95893), so `tunnel_mcp_only` is
             // always true; kept for clients that read it.
             Json(json!({"ok": true, "measured": true, "n_considered": items.len(), "items": items,
-                "public_mcp_url": mcp_url, "tunnel_running": tun.running, "tunnel_mcp_only": true})).into_response()
+                "public_mcp_url": mcp_url, "reachable": tun.running && tun.url.is_some(), "tunnel_error": tun.error, "tunnel_running": tun.running, "tunnel_mcp_only": true})).into_response()
         }
         _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "measured": false, "why_unmeasured": "store unreadable"}))).into_response(),
     }

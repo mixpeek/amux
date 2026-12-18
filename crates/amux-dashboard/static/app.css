@@ -3500,6 +3500,13 @@
   .peek-dir-bar span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-family: var(--font-mono); }
   /* Git branch for the working directory — pushed to the right of the path. */
   .peek-dir-branch { margin-left: auto; flex-shrink: 0; cursor: pointer; overflow: visible; }
+  .peek-dir-trees { flex-shrink: 0; background: none; border: 0; padding: 0 var(--space-1); color: var(--accent); font: inherit;
+    font-family: var(--font-mono); cursor: pointer; white-space: nowrap; }
+  .peek-dir-branch[style*="none"] + .peek-dir-trees { margin-left: auto; }
+  .branch-popover.peek-trees-pop { width: min(92vw, 560px); max-height: 60vh; overflow: auto; }
+  .peek-tree-row { display: block; width: 100%; min-height: 44px; padding: var(--space-1) 0; background: none; border: 0; color: var(--text);
+    text-align: left; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+  .peek-tree-row small { display: block; color: var(--dim); }
   .peek-dir-branch.on-main { color: var(--yellow); }
   .peek-dir-branch.on-branch { color: var(--green); }
   .peek-dir-branch.conflict { color: var(--red); }

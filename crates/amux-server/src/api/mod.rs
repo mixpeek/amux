@@ -220,6 +220,7 @@ pub(crate) mod repeat_ask;
 pub(crate) mod send_probe;
 pub mod session_verbs;
 pub mod sessions_git;
+pub mod worker_worktrees;
 pub mod sessions_legacy;
 pub mod worker_files;
 pub mod artifacts;
@@ -666,6 +667,10 @@ pub fn router_with_connector_transport(
         .route(
             "/api/sessions-git",
             axum::routing::get(sessions_git::sessions_git),
+        )
+        .route(
+            "/api/worker-worktrees",
+            axum::routing::get(worker_worktrees::worker_worktrees),
         )
         .route(
             "/api/board/themes",

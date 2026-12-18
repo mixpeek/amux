@@ -2756,6 +2756,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/sessions-git",
         methods: &["GET"],
     },
+    RouteEntry {
+        path: "/api/worker-worktrees",
+        methods: &["GET"],
+    },
     // The git hooks' endpoint. Listed here because "is it routed?" was the
     // question nobody could answer for the whole cutover: the hook's
     // `except: return 0` hid the 405, so the only visible symptom was silence.

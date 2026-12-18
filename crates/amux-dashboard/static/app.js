@@ -11989,6 +11989,53 @@ function _peekUpdateBranch() {
   el.style.display = '';
 }
 
+// The git worktrees the open worker works in (#549): the dir bar names only the
+// folder it was launched in. Read from its tool calls by /api/worker-worktrees.
+let _peekTrees = { name: '', list: [] };
+async function _peekTreesLoad(name) {
+  if (_peekTrees.name !== name) _peekTrees = { name, list: [] };
+  _peekTreesPaint();
+  try {
+    const r = await fetch(API + '/api/worker-worktrees?name=' + encodeURIComponent(name), { headers: _authHeaders() });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (peekSession !== name) return;
+    _peekTrees = { name, list: (d.worktrees || []).filter(t => t.path !== peekSessionDir) };
+  } catch (e) { console.warn('[peek] worktrees not read:', e); }
+  _peekTreesPaint();
+}
+function _peekTreesPaint() {
+  const el = document.getElementById('peek-dir-trees');
+  if (!el) return;
+  const l = _peekTrees.name === peekSession ? _peekTrees.list : [];
+  el.style.display = l.length ? '' : 'none';
+  el.textContent = l.length === 1 ? l[0].path.split('/').pop() : l.length + ' worktrees';
+  el.title = 'Where this worker is working: ' + l.map(t => t.path).join(', ');
+}
+function _peekTreeState(t) {
+  const out = [t.branch || 'detached', t.head || 'HEAD not read'];
+  out.push(t.behind == null ? 'not compared with main' : !t.behind && !t.ahead ? 'same as main'
+    : [t.ahead ? t.ahead + ' ahead' : '', t.behind ? t.behind + ' behind main' : ''].filter(Boolean).join(', '));
+  out.push(t.changed_files == null ? 'changes not read' : t.changed_files ? t.changed_files + ' changed' : 'no changes');
+  return out.join(' · ');
+}
+function _peekTreesOpen(e) {
+  e.stopPropagation();
+  document.querySelectorAll('.branch-popover').forEach(p => p.remove());
+  const pop = document.createElement('div');
+  pop.className = 'branch-popover peek-trees-pop';
+  pop.onclick = ev => ev.stopPropagation();
+  pop.innerHTML = _peekTrees.list.map((t, i) => '<button type="button" class="peek-tree-row" data-i="' + i + '">' + esc(t.path)
+    + '<small>' + esc(_peekTreeState(t)) + '</small></button>').join('');
+  pop.querySelectorAll('.peek-tree-row').forEach(b => { b.onclick = () => { pop.remove(); openExplore(_peekTrees.list[+b.dataset.i].path, peekSession); }; });
+  document.body.appendChild(pop);
+  const r = e.currentTarget.getBoundingClientRect();
+  pop.style.position = 'fixed';
+  pop.style.top = (r.bottom + 4) + 'px';
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+  setTimeout(() => document.addEventListener('click', () => pop.remove(), { once: true }), 0);
+}
+
 function showBranchPopover(name, e) {
   e.stopPropagation();
   document.querySelectorAll('.branch-popover').forEach(p => p.remove());
@@ -22232,6 +22279,7 @@ function openPeek(name, opts) {
   // Update dir bar
   document.getElementById('peek-dir-text').textContent = peekSessionDir || '(unknown)';
   _peekUpdateBranch();
+  _peekTreesLoad(name);
   // If we don't yet know this session's branch (cold load / new session), fetch
   // it now so the badge appears promptly instead of after the next 20s cycle.
   if (peekSessionDir && !(gitInfo[peekSession] || {}).branch) { _gitBranchesLast = 0; _fetchGitBranches(sessions); }
@@ -24418,11 +24466,15 @@ async function _resolveLinkedPath(p) {
     const raw = String(p || '').replace(/:\d+$/, '');
     const cwd = (typeof peekSessionDir === 'string' && peekSessionDir) || '';
     if (!raw.startsWith('/') && !raw.startsWith('~/') && cwd) {
-      const r = await fetch(API + '/api/fs/resolve?cwd=' + encodeURIComponent(cwd)
-        + '&rel=' + encodeURIComponent(raw), { headers: _authHeaders() });
-      if (r.ok) {
-        const d = await r.json();
-        if (d && d.resolved) full = d.resolved;
+      // The launch folder first, then each worktree the worker works in (#549).
+      const trees = _peekTrees.name === peekSession ? _peekTrees.list.map(t => t.path) : [];
+      for (const dir of [cwd, ...trees]) {
+        const r = await fetch(API + '/api/fs/resolve?cwd=' + encodeURIComponent(dir)
+          + '&rel=' + encodeURIComponent(raw), { headers: _authHeaders() });
+        const d = r.ok ? await r.json() : null;
+        // With nothing found the answer is a blind join; the launch folder's wins.
+        if (d && d.resolved && (d.exists || dir === cwd)) full = d.resolved;
+        if (d && d.exists) break;
       }
     }
   } catch (e) {}
@@ -68598,6 +68650,10 @@ async function _chatgptAppLoad() {
     let h = url
       ? '<p class="connection-help">Connector URL for ChatGPT: <code class="chatgpt-url">' + esc(url) + '</code> '
         + '<button class="btn" onclick="_tunnelCopyURL(this,\'' + escJs(url) + '\')">Copy</button></p>'
+      // The relay runs but has no address (#527): Publish would change nothing.
+      : d.tunnel_running && d.reachable === false
+      ? '<p class="connection-help chatgpt-unreachable">No public address: the relay is running but could not register, so ChatGPT and Codex cannot reach this amux.'
+        + (d.tunnel_error ? ' <span class="ui-help">' + esc(d.tunnel_error) + '</span>' : '') + '</p>'
       : '<p class="connection-help">Not published. ChatGPT needs a public HTTPS address; this publishes only the connector (not the dashboard) through your amux cloud tunnel.</p>'
         + '<button class="btn primary" onclick="_chatgptPublish(this)">Publish connector</button>';
     h += pending.map(i => '<div class="vault-item chatgpt-pending">'

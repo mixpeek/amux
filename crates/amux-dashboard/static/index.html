@@ -3725,6 +3725,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <span style="flex-shrink:0;opacity:0.6;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>
     <span id="peek-dir-text" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-directory')" title="Browse directory" style="cursor:pointer;text-decoration:underline;text-decoration-color:var(--dim);text-underline-offset:2px;"></span>
     <span id="peek-dir-branch" class="peek-dir-branch" style="display:none;"></span>
+    <button type="button" id="peek-dir-trees" class="peek-dir-trees" style="display:none;" onclick="_peekTreesOpen(event)"></button>
   </div>
   <!-- Split wrap: terminal + optional file browser side-by-side -->
   <!-- Header grip: drag up to shrink the header in stages, down to expand (_peekHeadSet). -->

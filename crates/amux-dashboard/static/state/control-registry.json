@@ -5754,6 +5754,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_peekTreesOpen": {
+      "kind": "command._peekTreesOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_peekUpdateTabCounts": {
       "kind": "command._peekUpdateTabCounts",
       "feedback_required": true,
