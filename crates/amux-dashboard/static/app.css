@@ -12130,6 +12130,39 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .crm-seq-preview { margin-top: var(--space-2); }
 .crm-seq-body { white-space: pre-wrap; }
 @media (max-width: 600px) { .crm-seq-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* A sequence's sections, its people, and one person's messages in order. */
+.seq-ap-more > summary { cursor: pointer; color: var(--accent); padding: var(--space-2) 0; }
+@media (max-width: 600px) { .seq-ap-more > summary { min-height: 44px; padding: var(--space-3) 0; } }
+.crm-stabs { display: flex; flex-wrap: nowrap; gap: var(--space-2); overflow-x: auto; scrollbar-width: none; padding: 0 var(--space-4) var(--space-2-5); border-bottom: 1px solid var(--border); flex: none; }
+.crm-stabs .cx-filter { flex: none; }
+.crm-stab-n { opacity: .7; }
+.crm-sperson { min-height: 56px; }
+.crm-sperson > svg { flex: none; color: var(--dim); }
+.crm-sperson .crm-line { justify-content: space-between; }
+.crm-sdots { display: inline-flex; gap: var(--space-1); flex: none; }
+.crm-sdot { width: 8px; height: 8px; border-radius: var(--radius-round); border: 1px solid var(--dim); }
+.crm-sdot.sent { background: var(--accent); border-color: var(--accent); }
+.crm-sdot.reply { background: var(--green); border-color: var(--green); }
+.crm-sdot.next { border-color: var(--accent); }
+.crm-sdot.wait { background: var(--yellow); border-color: var(--yellow); }
+.crm-sdot.bad { background: var(--red); border-color: var(--red); }
+.crm-sdot.off { background: var(--border); border-color: var(--border); }
+.crm-swho { flex-wrap: wrap; margin-bottom: var(--space-3); }
+.crm-swho .btn { margin-left: auto; }
+.crm-stls { list-style: none; margin: 0; padding: 0; }
+.crm-stl { display: flex; gap: var(--space-3); position: relative; padding-bottom: var(--space-5); }
+.crm-stl:not(:last-child)::before { content: ''; position: absolute; left: 11px; top: 28px; bottom: 4px; width: 2px; background: var(--border); }
+.crm-stl > .crm-main { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1-5); }
+.crm-stl-h { flex-wrap: wrap; min-height: 24px; }
+.crm-stl:not(.sent) .crm-sstep-n { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+.crm-stl.not_sent .crm-smsg, .crm-stl.skipped .crm-smsg, .crm-stl.unreachable .crm-smsg { opacity: .6; }
+.crm-smsg { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); padding: var(--space-3); }
+.crm-smsg.in { border-color: var(--green); }
+.crm-smsg-subj { font-weight: 650; margin: var(--space-1) 0 var(--space-2); overflow-wrap: anywhere; }
+.crm-smsg-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.crm-smsg-foot { color: var(--dim); }
+.crm-stl-warn { color: var(--yellow); font-size: var(--fs-sm); }
+@media (max-width: 600px) { .crm-stabs .cx-filter, .crm-swho .btn, .crm-stl .btn { min-height: 44px; } }
 .crm-chips { display: flex; flex-wrap: nowrap; gap: var(--space-1-5); flex: 1 0 auto; }
 .crm-chips .cx-filter { white-space: nowrap; flex: 0 0 auto; }
 .crm-chip-n { color: var(--dim); font-weight: 400; margin-left: var(--space-1); }

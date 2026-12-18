@@ -51,6 +51,7 @@ test('a sequence shows each person by step with per-step totals, and opens and c
   await page.locator('#crm-q').fill(R);
   await page.locator('#crm-list .crm-row', { hasText: 'Progress ' + R }).click();
   const rec = page.locator('#crm-drawer .cx-drawer');
+  await rec.locator('.crm-stabs button', { hasText: 'Results' }).click();
   const table = rec.locator('table.crm-prog');
   await expect(table).toBeVisible();
   await expect(rec).toContainText('Opens and clicks are not tracked');

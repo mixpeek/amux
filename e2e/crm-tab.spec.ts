@@ -737,8 +737,10 @@ test('a sequence is built in the CRM across rotating From emails, LinkedIn and X
   await page.locator('#crm-drawer .btn.primary', { hasText: 'Add' }).click();
   const rec = page.locator('#crm-drawer .cx-drawer');
   await expect(rec.locator('.cx-dhead .crm-name')).toHaveText('Full GTM ' + R);
+  await rec.locator('.crm-stabs button', { hasText: 'Settings' }).click();
   await expect(rec.locator('.crm-from-chips .crm-chip')).toHaveCount(3);
   await expect(rec.locator('.crm-mbox')).toHaveCount(3);   // each joins the pool, warming
+  await rec.locator('.crm-stabs button', { hasText: 'Steps' }).click();
   await expect(rec.locator('.crm-sstep')).toHaveCount(1);
   await expect(rec.locator('.crm-sstep').first()).toContainText('rotates across');
 
@@ -767,6 +769,7 @@ test('a sequence is built in the CRM across rotating From emails, LinkedIn and X
   // company cooldown (AMUX_CRM_ACCOUNT_COOLDOWN_DAYS) holds the next run's Ana back.
   const a = (await api(page, 'POST', '/contacts', { name: 'Ana Seq ' + R, email: `ana.${R}@acme-${R}.io`, company: 'Acme ' + R, role: 'CTO', linkedin: 'linkedin.com/in/ana-' + R, icp_grade: 'A' })).body.id;
   await api(page, 'POST', '/contacts', { name: 'Dee Seq ' + R, email: `dee.${R}@acme-${R}.io`, icp_grade: 'D' });
+  await rec.locator('.crm-stabs button', { hasText: 'People' }).click();
   await rec.locator('#crm-seq-limit').fill('500');
   // Enroll names who it will add and asks first (a test click once enrolled 20
   // outside prospects, 12-08); Cancel enrolls nobody.
@@ -788,6 +791,7 @@ test('a sequence is built in the CRM across rotating From emails, LinkedIn and X
   expect(t.body).toBe('Subject: search Acme ' + R + ' footage\n\nHi Ana, as CTO you might like this.');
 
   // The preview fills a step for an enrolled person, From one of the pool.
+  await rec.locator('.crm-stabs button', { hasText: 'Steps' }).click();
   await rec.locator('.crm-sstep-row').first().click();
   await rec.locator('.crm-sstep.open button', { hasText: 'Preview' }).click();
   await expect(rec.locator('#crm-seq-preview')).toContainText('From: one of');

@@ -70,6 +70,8 @@ test('the Outbound tab asks once for a sequence and its Approve approves every t
 
     // The kill switch, from the sequence in the CRM.
     await page.evaluate(`switchView('crm'); _crmOpen('sequence', '${seq}')`);
+    // An approved sequence opens on its people; the approval itself is on Results.
+    await page.locator('#crm-drawer .crm-stabs button', { hasText: 'Results' }).click();
     const ap = page.locator('#crm-drawer .seq-ap');
     await expect(ap).toContainText('Approved');
     await ap.locator('.seq-pause').click();
