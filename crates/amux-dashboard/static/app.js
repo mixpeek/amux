@@ -72852,6 +72852,12 @@ function usageProviderMeta(provider) {
     }
   }
   if (provider.auth_type) bits.push(String(provider.auth_type).replace(/-/g, ' '));
+  // One Claude row per login (CLAUDE_CONFIG_DIR): say whose it is and who runs on it.
+  if (provider.profile) {
+    if (typeof provider.workers === 'number') bits.push(provider.workers + ' worker' + (provider.workers === 1 ? '' : 's') + ' on this profile');
+    if (provider.organization) bits.push(provider.organization);
+    if (provider.config_dir) bits.push(provider.config_dir);
+  }
   return [...new Set(bits)];
 }
 function usageWindowRow(window, stale = false) {
@@ -72976,6 +72982,9 @@ async function loadUsage() {
           + (signedIn ? 'Switch ' + esc(login.label) + ' account' : 'Sign in with ' + esc(login.label)) + '</button>'
           + _usagePinButton(provider, signedIn)
         : provider.metered === false || login ? ''
+        // A second Claude profile signs in from its own folder, not from the dashboard.
+        : provider.provider === 'claude' && provider.config_dir
+          ? '<div class="usage-reset usage-no-login">Signed in from ' + esc(provider.config_dir) + ': run <code>/login</code> in a Claude session on this profile to switch.</div>'
         : '<div class="usage-reset usage-no-login">No dashboard sign-in for ' + esc(provider.label || provider.id) + ' yet: sign in with its own CLI on this server.</div>';
       const detail = (!provider.available
         ? '<div class="usage-unavailable">' + esc(pending ? 'Waiting for the provider’s usage report.' : provider.reason || 'Connect this provider to see usage.') + '</div>'

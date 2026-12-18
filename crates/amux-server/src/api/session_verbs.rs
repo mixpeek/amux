@@ -1614,6 +1614,18 @@ pub(crate) async fn running_workers() -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// [`running_workers`], or `None` when tmux did not answer, so a caller can
+/// say "not counted" rather than "none running".
+pub(crate) async fn running_workers_measured() -> Option<std::collections::BTreeSet<String>> {
+    Some(
+        tmux_sessions_measured()
+            .await?
+            .into_iter()
+            .filter_map(|s| s.strip_prefix("amux-").map(str::to_string))
+            .collect(),
+    )
+}
+
 async fn tmux_sessions_set() -> std::collections::BTreeSet<String> {
     tmux_sessions_measured().await.unwrap_or_default()
 }

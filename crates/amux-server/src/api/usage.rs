@@ -320,11 +320,21 @@ type AccountFn =
 /// (no process, no credential): it keys the route's cache, so a switch shows at once.
 type LoginFn = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
+/// Every Claude login other than the server's own, each probed (owner,
+/// 2026-12-18: the Teams and personal profiles share one provider and must be
+/// told apart). See `usage_profiles`.
+type ProfilesFn = Arc<
+    dyn Fn() -> Pin<Box<dyn Future<Output = super::usage_profiles::ClaudeProfiles> + Send>>
+        + Send
+        + Sync,
+>;
+
 #[derive(Clone)]
 struct UsageProbes {
     claude: ProbeFn,
     claude_account: AccountFn,
     login: LoginFn,
+    profiles: ProfilesFn,
     codex: ProviderProbeFn,
     gemini: ProviderProbeFn,
 }
@@ -393,6 +403,7 @@ pub fn routes() -> Router<AppState> {
         claude: Arc::new(|| Box::pin(probe_usage_raw())),
         claude_account: Arc::new(|| Box::pin(probe_claude_account())),
         login: Arc::new(claude_login_account),
+        profiles: Arc::new(|| Box::pin(super::usage_profiles::read_profiles())),
         codex: Arc::new(|| Box::pin(probe_codex_usage())),
         gemini: Arc::new(|| Box::pin(probe_gemini_usage())),
     })
@@ -415,6 +426,7 @@ pub fn routes_with(probe: ProbeFn) -> Router<AppState> {
         claude: probe,
         claude_account: Arc::new(|| Box::pin(async { None })),
         login: Arc::new(|| None),
+        profiles: Arc::new(|| Box::pin(async { Default::default() })),
         codex: unavailable("Codex"),
         gemini: unavailable("Gemini"),
     })
@@ -472,13 +484,26 @@ async fn get_usage(
     }
     if !fresh {
         c.creds = Some(creds);
-        let (claude, claude_account, codex, gemini) = tokio::join!(
+        let (claude, claude_account, codex, gemini, profiles) = tokio::join!(
             (probes.claude)(),
             (probes.claude_account)(),
             (probes.codex)(),
-            (probes.gemini)()
+            (probes.gemini)(),
+            (probes.profiles)()
         );
         let mut shaped = shape_all_providers(claude, codex, gemini);
+        add_profile_rows(&mut shaped, &profiles);
+        for p in &profiles.others {
+            // A fresh reading only (exact_body), stamped with when it was observed.
+            if let (Some(account), Some(_)) = (&p.account, p.probe.exact_body()) {
+                let mut env = shape_probe(p.probe.clone());
+                env["account_email"] = json!(account);
+                if let Some(reading) = super::usage_accounts::reading_from_usage(&env) {
+                    let state = state.clone();
+                    tokio::spawn(async move { super::usage_accounts::record_logged(&state, reading).await });
+                }
+            }
+        }
         // `claude auth status` is the authority; the config file answers when it times out.
         if let Some(email) = claude_account.or_else(|| login.clone()) {
             // Stored on the envelope so the stale fallback below serves the
@@ -561,12 +586,45 @@ async fn get_usage(
     }
     // Keep the provider row's age/recovery metadata alongside its own numbers.
     let claude = shape_claude_provider(&body);
+    let own_profile = body.get("claude_profile").cloned();
     if let Some(providers) = body.get_mut("providers").and_then(Value::as_array_mut) {
         if let Some(row) = providers.iter_mut().find(|p| p["id"] == "claude") {
             *row = claude;
+            // Which profile the server's own row is, once there is more than one.
+            if let Some(Value::Object(own)) = own_profile {
+                for (k, v) in own {
+                    row[k] = v.clone();
+                }
+            }
         }
     }
     Json(body).into_response()
+}
+
+/// Put one row per extra Claude profile right after the `claude` row, and
+/// record on the envelope what the `claude` row itself is. `profile_count`
+/// says how many Claude logins were looked at, so "one Claude row" reads as
+/// measured rather than as a scan that never ran.
+fn add_profile_rows(shaped: &mut Value, profiles: &super::usage_profiles::ClaudeProfiles) {
+    use super::usage_profiles::{default_profile, shape_row};
+    let rows: Vec<Value> = profiles
+        .others
+        .iter()
+        .map(|p| shape_row(p, shape_probe, shape_claude_provider))
+        .collect();
+    if let Some(providers) = shaped.get_mut("providers").and_then(Value::as_array_mut) {
+        let at = providers.iter().position(|p| p["id"] == "claude").map_or(providers.len(), |i| i + 1);
+        for (i, row) in rows.into_iter().enumerate() {
+            providers.insert(at + i, row);
+        }
+        let count = providers.len();
+        shaped["provider_count"] = json!(count);
+    }
+    shaped["claude_profile_count"] = json!(1 + profiles.others.len());
+    shaped["claude_profiles_skipped"] = json!(profiles.truncated);
+    if let Some(own) = default_profile(profiles) {
+        shaped["claude_profile"] = own;
+    }
 }
 
 /// Read Codex's supported account/rateLimits/read and account/read JSON-RPC
@@ -2485,6 +2543,7 @@ mod tests {
             claude: probe,
             claude_account: Arc::new(|| Box::pin(async { Some("b@example.com".to_string()) })),
             login: Arc::new(|| None),
+            profiles: Arc::new(|| Box::pin(async { Default::default() })),
             codex: unavailable.clone(),
             gemini: unavailable,
         }));
@@ -2496,6 +2555,75 @@ mod tests {
             .find(|p| p["id"] == "claude")
             .unwrap();
         assert_eq!(claude["account"], "b@example.com");
+    }
+
+    /// Two Claude profiles (personal in ~/.claude, Teams in ~/.claude-team):
+    /// each gets its own row, through the real handler, right after the
+    /// server's own, and each says which login and how many workers it is.
+    /// One profile leaves the `claude` row exactly as it was.
+    #[tokio::test]
+    async fn each_claude_profile_gets_its_own_usage_row() {
+        use super::super::usage_profiles::{ClaudeProfiles, ProfileReading};
+        let unavailable: ProviderProbeFn = Arc::new(|| {
+            Box::pin(async { ProviderProbe::Unavailable { cause: "test", reason: "test".into() } })
+        });
+        let mut team_body = live_shaped_body();
+        team_body["limits"][0]["percent"] = json!(91.0);
+        let profiles = ClaudeProfiles {
+            default_dir: "/Users/x/.claude".into(),
+            default_workers: Some(33),
+            others: vec![ProfileReading {
+                config_dir: "/Users/x/.claude-team".into(),
+                account: Some("me@team.example".into()),
+                organization: Some("Team Org".into()),
+                workers: Some(17),
+                probe: UsageProbe::Ok(team_body),
+            }],
+            truncated: 0,
+        };
+        let (probe, _) = probe_sequence(vec![UsageProbe::Ok(live_shaped_body())]);
+        let app = app_routes(routes_with_probes(UsageProbes {
+            claude: probe,
+            claude_account: Arc::new(|| Box::pin(async { Some("me@personal.example".to_string()) })),
+            login: Arc::new(|| None),
+            profiles: Arc::new(move || {
+                let p = profiles.clone();
+                Box::pin(async move { p })
+            }),
+            codex: unavailable.clone(),
+            gemini: unavailable,
+        }));
+        let (_, body) = get(&app).await;
+        let rows = body["providers"].as_array().unwrap();
+        let ids: Vec<&str> = rows.iter().map(|p| p["id"].as_str().unwrap()).collect();
+        let at = ids.iter().position(|i| *i == "claude").unwrap();
+        let team_id = format!("claude:{}", crate::provider::claude::keychain_service_for("/Users/x/.claude-team").rsplit('-').next().unwrap());
+        assert_eq!(ids.get(at + 1).copied(), Some(team_id.as_str()), "the team row follows the claude row: {ids:?}");
+        let own = &rows[at];
+        let team = &rows[at + 1];
+        assert_eq!((own["profile"].as_str(), own["workers"].as_u64()), (Some("default"), Some(33)));
+        assert_eq!(own["label"], "Claude · default");
+        assert_eq!(own["account"], "me@personal.example");
+        assert_eq!(team["label"], "Claude · team");
+        assert_eq!(team["account"], "me@team.example");
+        assert_eq!(team["organization"], "Team Org");
+        assert_eq!(team["workers"], 17);
+        assert_eq!(team["available"], true);
+        assert_eq!(team["windows"][0]["used_percent"], 91.0, "the team row carries the team's numbers");
+        assert_eq!(own["windows"][0]["used_percent"], 34.4, "the default row keeps its own");
+        assert_eq!(body["claude_profile_count"], 2);
+        assert_eq!(body["provider_count"], json!(rows.len()));
+    }
+
+    #[tokio::test]
+    async fn one_claude_profile_leaves_the_claude_row_unchanged() {
+        let (probe, _) = probe_sequence(vec![UsageProbe::Ok(live_shaped_body())]);
+        let app = app_routes(routes_with(probe));
+        let (_, body) = get(&app).await;
+        let own = body["providers"].as_array().unwrap().iter().find(|p| p["id"] == "claude").unwrap().clone();
+        assert_eq!(own["label"], "Claude");
+        assert!(own.get("profile").is_none());
+        assert_eq!(body["claude_profile_count"], 1, "the scan is reported even when it found nothing extra");
     }
 
     /// A live probe of the signed-in account lands in the per-account history
@@ -2515,6 +2643,7 @@ mod tests {
             claude: probe,
             claude_account: Arc::new(|| Box::pin(async { Some("b@example.com".to_string()) })),
             login: Arc::new(|| None),
+            profiles: Arc::new(|| Box::pin(async { Default::default() })),
             codex: unavailable.clone(),
             gemini: unavailable,
         }));
@@ -2814,6 +2943,7 @@ mod tests {
                 Box::pin(async move { Some(a) })
             }),
             login: Arc::new(move || Some(l.lock().unwrap().clone())),
+            profiles: Arc::new(|| Box::pin(async { Default::default() })),
             codex: unavailable.clone(),
             gemini: unavailable,
         }))
@@ -2932,6 +3062,7 @@ mod tests {
             claude,
             claude_account: Arc::new(|| Box::pin(async { None })),
             login: Arc::new(|| None),
+            profiles: Arc::new(|| Box::pin(async { Default::default() })),
             codex,
             gemini: Arc::new(|| {
                 Box::pin(async {
