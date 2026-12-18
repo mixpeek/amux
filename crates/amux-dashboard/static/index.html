@@ -180,6 +180,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="btn primary" id="model-login-claude" onclick="modelLogin('claude')" style="min-height:44px;justify-content:center;">Sign in with Claude</button>
       <button class="btn" id="model-login-codex" onclick="modelLogin('codex')" style="min-height:44px;justify-content:center;">Sign in with ChatGPT</button>
       <button class="btn" id="model-login-gemini" onclick="modelLogin('gemini')" style="min-height:44px;justify-content:center;">Sign in with Google (Gemini)</button>
+      <button class="btn" id="apikey-setup-credits" onclick="_aiCreditsOpen(this)" style="min-height:44px;justify-content:center;display:none;">No account? Prepay AI credits</button>
     </div>
     <div id="model-login-panel" style="display:none;margin-bottom:var(--space-3-5);padding:var(--space-3);border:1px solid color-mix(in srgb, var(--shade) 80%, var(--on-solid));border-radius:var(--radius-lg);" aria-live="polite">
       <div id="model-login-status" style="font-size:var(--fs-lg);color:var(--dim);margin-bottom:var(--space-2-5);"></div>
@@ -404,6 +405,15 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-2);">Change your card, see invoices, cancel, or delete this server and everything on it.</div>
           <a class="btn" id="settings-account-link" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;min-height:44px;">Manage billing or delete account</a>
           <div style="font-size:var(--fs-xs);color:var(--dim);margin-top:var(--space-2);">amux Cloud checks usage counts on this server (sign-ins, workers, errors), never content, to spot setup problems.</div>
+        </div>
+        <!-- Prepaid AI credits on an amux Cloud server (/api/ai-credits). Owner only. -->
+        <div class="settings-section" id="settings-ai-credits" style="display:none;">
+          <div class="settings-section-label">AI credits</div>
+          <div id="ai-credits-body" style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-2);" aria-live="polite">Loading…</div>
+          <div style="display:flex;gap:var(--space-2);flex-wrap:wrap;">
+            <button class="btn" id="ai-credits-add" onclick="_aiCreditsOpen(this)" style="min-height:44px;">Add credit or see usage</button>
+            <button class="btn" id="ai-credits-switch" onclick="_aiCreditsSwitch(this)" style="min-height:44px;display:none;"></button>
+          </div>
         </div>
         <!-- amux Cloud offer for a self-hosted server's owner. Shown by
              _cloudOfferInit from /api/identity; never on a Cloud server or to

@@ -16,6 +16,14 @@
 //                            snapshot owner's address (?peek=1 describes it without acting)
 //   POST /webhooks/stripe    checkout.session.completed: create the server and its DNS record
 //                            customer.subscription.deleted: snapshot it, then (cron) delete it
+//                            checkout.session.completed (mode payment): add prepaid AI credit
+//                            charge.refunded, disputes, fraud warnings: take the credit back
+//   POST /ai/v1/responses    (a server's amxk_ token) AI calls paid from prepaid credit: credits.mjs
+//   GET  /ai/balance         (a server's amxk_ token) what its Settings shows
+//   POST /ai/portal          (a server's amxk_ token) -> {url}: an hour's link to /start/credits/
+//   POST /api/credits        {t} -> balance, spending by worker, history
+//   POST /api/credits/topup  {t, amount} -> {url} of a Stripe Checkout session
+//   GET  /admin              the operator's page: concierge servers and their AI (admin.mjs)
 //   GET  /api/ops            (x-ops-key) the operator audit: books against servers, margin, funnel
 //   cron 13:00 UTC daily     the operator audit; emails hello@amux.io only when something is wrong (and Mondays)
 //                            A new subscription from the same email within those 30 days gets a
@@ -32,6 +40,10 @@
 // APPLE_BUNDLE_ID, DOOR_ENTRY_SECRET, CF_TOKEN, CF_ZONE_ID, GMAIL_OAUTH, GOLDEN_IMAGE, PLANS (JSON), MODE (live|test), TEST_KEY,
 // OPS_KEY, POSTHOG_KEY and POSTHOG_PROJECT (the operator audit), NUDGES (on = send activation emails to customers; default off),
 // RATE_KV (a KV namespace for the mail endpoints' rate limits; without it they count per isolate).
+
+import { Ledger, ledger, aiToken, aiRoute, TOPUPS, topupFee, NANO, CENT, usd } from './credits.mjs';
+import { adminRoute, isConcierge } from './admin.mjs';
+export { Ledger };
 
 const SITE = 'https://amux.io';
 const DOMAIN = 'amux.io';
@@ -64,11 +76,11 @@ function form(obj, prefix = '', out = []) {
   return out;
 }
 
-async function stripe(env, method, path, params) {
+async function stripe(env, method, path, params, idem) {
   const q = params ? new URLSearchParams(form(params)).toString() : '';
   const url = 'https://api.stripe.com/v1' + path + (method === 'GET' && q ? '?' + q : '');
   const r = await fetch(url, { method, headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
-    'content-type': 'application/x-www-form-urlencoded' }, body: method === 'GET' ? undefined : q });
+    'content-type': 'application/x-www-form-urlencoded', ...(idem ? { 'idempotency-key': idem } : {}) }, body: method === 'GET' ? undefined : q });
   const d = await r.json();
   if (!r.ok) throw new Error(`stripe ${r.status}: ${d.error?.message || JSON.stringify(d)}`);
   return d;
@@ -295,7 +307,7 @@ function userDataProblem(slug, email, pwHash) {
   if (!/^scrypt\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$/.test(pwHash || '')) return 'pw_hash';
   return '';
 }
-function userData(env, slug, email, pwHash, entryKey, allowIp) {
+function userData(env, slug, email, pwHash, entryKey, allowIp, credits) {
   // Standalone: the golden image's bootstrap gets its domain and its one owner login. The
   // password arrives already hashed (door.py scrypt format); nothing else about the customer.
   // `owner`: no member token, so amux treats this login as the host owner (Settings can invite teammates).
@@ -304,6 +316,8 @@ function userData(env, slug, email, pwHash, entryKey, allowIp) {
   const envFile = [`AMUX_DOMAIN=${shq(host(slug))}`, `AMUX_WEB_USERS=${shq(`${email}:${pwHash}:${email}:owner`)}`,
     `AMUX_ACCOUNT_URL=${shq(accountUrl(env, email))}`,
     `AMUX_SKIP_PACKAGES=1`, ...(entryKey ? [`AMUX_ENTRY_SECRET=${shq(entryKey)}`] : []),
+    // Prepaid AI credits: this server's own token, good only for its own balance (credits.mjs).
+    ...(credits && env.SELF_URL ? [`AMUX_AI_URL=${shq(env.SELF_URL)}`, `AMUX_AI_TOKEN=${shq(credits)}`] : []),
     // "Only let my current address reach my server" at signup: the door's allowlist starts on, with it.
     ...(validIp(allowIp) ? [`AMUX_IP_ALLOWLIST=${shq(allowIp)}`] : [])].join('\n');
   return `#cloud-config
@@ -419,7 +433,7 @@ async function provision(env, { sub, meta, email }) {
     const srv = existing.servers[0];
     if (!live.restore_image || srv.labels['amux-restored-from'] === String(live.restore_image)) {
       log('provision.resume', { sub, server: srv.id });   // a redelivery, or a retry after a partial failure
-      const done = await finish(env, sub, srv.labels['amux-slug'], srv);
+      const done = await finish(env, sub, srv.labels['amux-slug'], srv, email);
       if (!live.restore_image) await offerRestore(env, sub, srv.labels['amux-slug'], email, live)
         .catch(e => log('restore.offer_failed', { sub, error: String(e).slice(0, 200) }));
       return done;
@@ -449,7 +463,7 @@ async function provision(env, { sub, meta, email }) {
   let image = prior ? prior.id : golden;
   let srv, lastErr;
   const create = async location => (await hetzner(env, 'POST', '/servers', { name: `amux-${slug}`, server_type: plan.server_type, image,
-    location, labels, user_data: userData(env, slug, email, pwHash, await entryKey(env, slug), meta.allow_ip || live.allow_ip),
+    location, labels, user_data: userData(env, slug, email, pwHash, await entryKey(env, slug), meta.allow_ip || live.allow_ip, await aiToken(env, sub)),
     start_after_create: true })).server;
   // Hetzner sometimes has no capacity for a type in a location (412 resource_unavailable, seen
   // 2026-10-17 for cx43 in all three at once). Try each; if all refuse, throw, and the cron
@@ -476,18 +490,19 @@ async function provision(env, { sub, meta, email }) {
   if (!srv) { log('provision.no_capacity', { sub, slug, type: plan.server_type, error: String(lastErr).slice(0, 200) }); throw lastErr; }
   log('provision.created', { sub, slug, server: srv.id, plan: plan.id, mode: env.MODE, restored_from: labels['amux-restored-from'] || null });
   if (labels['amux-restored-from']) log('restore.done', { sub, slug, server: srv.id, image: labels['amux-restored-from'] });
-  const done = await finish(env, sub, slug, srv);
+  const done = await finish(env, sub, slug, srv, email);
   if (!live.restore_image) await offerRestore(env, sub, slug, email, live)
     .catch(e => log('restore.offer_failed', { sub, error: String(e).slice(0, 200) }));
   return done;
 }
 
-async function finish(env, sub, slug, srv) {
+async function finish(env, sub, slug, srv, email) {
   // Hetzner's daily backups (7 kept, +20% of the server price): a restorable copy of the whole disk
   // without anything on the server to maintain. The monitor re-enables them if this fails.
   if (!srv.backup_window)
     await hetzner(env, 'POST', `/servers/${srv.id}/actions/enable_backup`).catch(e => log('backup.enable_failed', { slug, error: String(e).slice(0, 200) }));
   await ensureDns(env, sub, slug, srv);
+  if (env.LEDGER) await ledger(env, sub, 'open', { sub, slug, email });   // an empty credit balance, ready for a first top-up
   // The hash has done its job (it is on the server now); an empty value removes it from Stripe and
   // marks the signup finished, so reconcile() stops looking at this subscription. A restore is
   // finished too: restore_done keeps a second click on its link answering "already restored".
@@ -525,10 +540,11 @@ async function ensureDns(env, sub, slug, srv) {
 async function reconcile(env) {
   const since = Math.floor(Date.now() / 1000) - 7 * 86400;
   const subs = (await stripe(env, 'GET', '/subscriptions', { status: 'active', 'created[gte]': since, limit: 100,
-                                                              expand: ['data.customer'] })).data;
+                                                              expand: ['data.customer', 'data.latest_invoice'] })).data;
   for (const s of subs) {
     const m = s.metadata || {};
     if (!m.slug || !m.pw_hash) continue;
+    if (s.latest_invoice?.amount_paid === 0 && env.PROMO_CODES !== 'on') { log('reconcile.unpaid', { sub: s.id, slug: m.slug }); continue; }
     const age = Date.now() / 1000 - s.created;
     if (age < 90) continue;
     try {
@@ -625,7 +641,12 @@ async function tick(env) {
       }
       continue;
     }
-    if (s.labels['amux-ready'] !== '1' && await isUp(slug)) {
+    if (s.labels['amux-ready'] !== '1' && isConcierge(s.labels['amux-sub'])) {
+      if (!(await isUp(slug))) continue;
+      await hetzner(env, 'PUT', `/servers/${s.id}`, { labels: { ...s.labels, 'amux-ready': '1' } });
+      await sendMail(env, OPERATOR, `[amux cloud ${env.MODE}] ${slug} is ready`, `Concierge server https://${host(slug)} is ready. The customer has not been emailed.`);
+      log('provision.ready', { slug, concierge: true, ms_since_create: Date.now() - Date.parse(s.created) });
+    } else if (s.labels['amux-ready'] !== '1' && await isUp(slug)) {
       const sub = await stripe(env, 'GET', `/subscriptions/${s.labels['amux-sub']}`, { expand: ['customer'] });
       const email = sub.customer?.email;
       if (email && !email.startsWith('synthetic+')) {
@@ -646,6 +667,9 @@ async function tick(env) {
   }
   await monitor(env, d.servers);
   await reconcile(env);
+  const minute = new Date().getUTCMinutes();
+  if (env.LEDGER && minute % 5 === 0) await creditReconcile(env).catch(e => log('credits.reconcile_failed', { error: String(e).slice(0, 200) }));
+  if (minute === 30) await overdue(env).catch(e => log('overdue.failed', { error: String(e).slice(0, 200) }));
   const imgs = await hetzner(env, 'GET', '/images?type=snapshot&label_selector=amux-cloud-final=1');
   for (const i of imgs.images) {
     if (Number(i.labels['amux-expires'] || 0) * 1000 < Date.now()) {
@@ -653,6 +677,150 @@ async function tick(env) {
       log('snapshot.expired', { image: i.id, slug: i.labels['amux-slug'] });
     }
   }
+}
+
+// ------------------------------------------------------------------ prepaid AI credits (credits.mjs)
+// Credit exists only after Stripe reports the payment as paid. Stripe's id for the checkout is the
+// entry's id in the ledger, so the webhook, a redelivery and the cron's check add it once between them.
+async function grantTopup(env, o) {
+  const sub = o.metadata?.ai_sub, cents = Number(o.metadata?.ai_cents);
+  if (o.mode !== 'payment' || !sub || o.payment_status !== 'paid') return null;
+  const pay = typeof o.payment_intent === 'string' ? o.payment_intent : o.payment_intent?.id;
+  if (!TOPUPS.includes(cents / 100) || !pay || o.currency !== 'usd' || (o.amount_total || 0) < cents) {
+    log('credits.refused', { sub, session: o.id, cents, total: o.amount_total }); return null;
+  }
+  const r = await ledger(env, sub, 'grant', { id: o.id, amount: cents * CENT, pay });
+  if (!r.existed) log('credits.granted', { sub, session: o.id, usd: cents / 100, ok: r.ok, why: r.why, status: r.status });
+  // Paid, but the account closed while the checkout was open: the money goes straight back.
+  if (!r.ok || (r.status === 'closed' && !r.existed)) await stripe(env, 'POST', '/refunds', { payment_intent: pay }, `late:${pay}`);
+  return r;
+}
+async function creditReconcile(env) {
+  const since = Math.floor(Date.now() / 1000) - 2 * 86400;
+  for (const o of (await stripe(env, 'GET', '/checkout/sessions', { status: 'complete', 'created[gte]': since, limit: 100 })).data)
+    if (o.mode === 'payment' && o.metadata?.ai_sub) await grantTopup(env, o);
+}
+// The server is gone for good: stop its credit and return what was not used to the card it came from.
+// Throws if a refund fails, so Stripe redelivers the webhook and it is tried again; each refund is
+// recorded in the ledger and carries an idempotency key, so it is never paid twice.
+async function closeCredits(env, sub) {
+  if (!env.LEDGER) return 0;
+  const r = await ledger(env, sub, 'close');
+  let cents = 0;
+  for (const x of r.refunds) {
+    try { await stripe(env, 'POST', '/refunds', { payment_intent: x.pay, amount: x.cents, reason: 'requested_by_customer' }, `close:${sub}:${x.pay}`); }
+    catch (e) { if (!/already been refunded/.test(String(e))) throw e; }
+    await ledger(env, sub, 'refunded', { pay: x.pay });
+    cents += x.cents;
+  }
+  if (!r.none) log('credits.closed', { sub, refunded_usd: cents / 100, payments: r.refunds.length });
+  if (cents && r.email) await sendMail(env, r.email, `Your unused AI credit is refunded: $${(cents / 100).toFixed(2)}`,
+    `Your server ${host(r.slug)} has ended, so we returned the AI credit you had not used, $${(cents / 100).toFixed(2)}, to the card you paid with. ` +
+    `Banks usually show it within 5 to 10 days.`);
+  return cents;
+}
+// A payment came back. Credit payments carry ai_sub: take the credit away, and for a dispute or a
+// fraud warning stop the account's AI calls too. A dispute of the server's own monthly payment ends
+// the subscription (its snapshot is kept 30 days, as with any cancellation).
+async function paymentReturned(env, type, o) {
+  const pay = typeof o.payment_intent === 'string' ? o.payment_intent : o.payment_intent?.id;
+  if (!pay) return;
+  const pi = await stripe(env, 'GET', `/payment_intents/${pay}`);
+  const sub = pi.metadata?.ai_sub, hostile = type !== 'charge.refunded';
+  if (sub) {
+    const total = (hostile ? o.amount || pi.amount : o.amount_refunded) * CENT;
+    const r = await ledger(env, sub, 'claw', { pay, total, freeze: hostile ? type : '' });
+    log('credits.returned', { sub, type, took_usd: (r.took || 0) / NANO, status: r.status });
+    if (hostile) await sendMail(env, OPERATOR, `[amux cloud ${env.MODE}] AI credits frozen: ${sub}`,
+      `Stripe reported ${type} on a credit payment (${pay}).\r\n\r\nIts credit was taken back and the account's AI calls are stopped. Balance now ${usd(r.left || 0)}.`);
+    return;
+  }
+  if (type !== 'charge.dispute.created' || !pi.customer) return;
+  for (const s of (await stripe(env, 'GET', '/subscriptions', { customer: pi.customer, status: 'all', limit: 20 })).data) {
+    if (!s.metadata?.slug || !LIVE.includes(s.status)) continue;
+    await ledger(env, s.id, 'set', { status: 'frozen' });
+    await stripe(env, 'DELETE', `/subscriptions/${s.id}`);
+    log('dispute.server_ended', { sub: s.id, slug: s.metadata.slug });
+    await sendMail(env, OPERATOR, `[amux cloud ${env.MODE}] ${s.metadata.slug}: payment disputed, subscription ended`,
+      `The customer disputed a server payment (${pay}).\r\n\r\nThe subscription is canceled and the server is being snapshotted; the snapshot is kept for 30 days.`);
+  }
+}
+// A server whose monthly payment fails keeps running for a week, with an email on the first day, and
+// then ends like any cancellation. Without this it ran for as long as Stripe kept the subscription.
+const OVERDUE_DAYS = 7;
+async function overdue(env) {
+  const now = Math.floor(Date.now() / 1000);
+  for (const status of ['past_due', 'unpaid'])
+    for (const s of (await stripe(env, 'GET', '/subscriptions', { status, limit: 100, expand: ['data.customer', 'data.latest_invoice'] })).data) {
+      const m = s.metadata || {};
+      if (!m.slug || m.overdue_ok) continue;                      // overdue_ok: an arrangement the operator made
+      const since = Number(m.overdue_at || 0);
+      if (!since || since < (s.latest_invoice?.created || 0)) {
+        const ends = new Date((now + OVERDUE_DAYS * 86400) * 1000).toISOString().slice(0, 10);
+        if (!(await sendMail(env, (m.email || s.customer?.email || '').toLowerCase(), 'Your amux Cloud payment did not go through',
+          `We could not charge your card for https://${host(m.slug)}.\r\n\r\nUpdate your card here: ${SITE}/start/billing/\r\n\r\n` +
+          `If it is not paid by ${ends}, the server stops. We then keep a snapshot of it for 30 days, so nothing is lost straight away.`))) continue;
+        await stripe(env, 'POST', `/subscriptions/${s.id}`, { metadata: { overdue_at: String(now) } });
+        log('overdue.told', { sub: s.id, slug: m.slug });
+      } else if (now - since > OVERDUE_DAYS * 86400) {
+        await stripe(env, 'DELETE', `/subscriptions/${s.id}`);     // the webhook snapshots and deletes the server
+        log('overdue.ended', { sub: s.id, slug: m.slug, days: Math.round((now - since) / 86400) });
+      }
+    }
+}
+// At most one operator email an hour for each kind of trouble.
+async function operatorOnce(env, kind, subject, text) {
+  const k = `op:${kind}:${Math.floor(Date.now() / 3600e3)}`;
+  if (await rlGet(env, k)) return;
+  await rlPut(env, k, 1);
+  await sendMail(env, OPERATOR, `[amux cloud ${env.MODE}] ${subject}`, text);
+}
+const aiNotify = env => async (kind, r) => {
+  if (kind === 'house') return operatorOnce(env, kind, 'AI credits stopped: our daily spending ceiling was reached',
+    `Every customer's credits are paused until 00:00 UTC, or until HOUSE_DAY_USD is raised and deployed.\r\n\r\nCeiling: ${usd(r.cap || 0)} a day. Balances are unchanged.`);
+  if (r.kind === 'concierge') return operatorOnce(env, `con-${r.slug}`, `${r.slug}: included AI is ${kind === 'low' ? 'nearly' : ''} used up`.replace('  ', ' '),
+    `${host(r.slug)} has used ${kind === 'low' ? 'almost ' : ''}all of this month's included AI. Raise it at ${env.SELF_URL}/admin, or it renews on the 1st (UTC). The customer was not emailed.`);
+  if (kind === 'provider') return operatorOnce(env, kind, 'AI credits: our OpenAI key was refused', `OpenAI answered: ${r.why}. Customers see "busy, try again".`);
+  if (!r.email) return;
+  const where = `Add credit on your server: https://${host(r.slug)} > Settings > AI credits.`;
+  return kind === 'low'
+    ? sendMail(env, r.email, 'Your amux AI credit is running low', `${usd(Math.max(0, r.left))} of AI credit is left on ${host(r.slug)}. When it reaches zero, workers using credits pause until you add more. Nothing is charged automatically.\r\n\r\n${where}`)
+    : sendMail(env, r.email, 'Your amux AI credit is used up', `Workers using credits on ${host(r.slug)} are paused. Nothing was charged beyond what you prepaid.\r\n\r\n${where}`);
+};
+async function creditRoute(req, env, p) {
+  const b = await req.json().catch(() => ({}));
+  const c = await verifyToken(env, b.t || '').catch(() => null);
+  if (!c || c.purpose !== 'credits') return json({ error: 'This link has expired. Open AI credits again from your server\'s Settings.' }, 401, cors(req));
+  if (p === '/api/credits') {
+    const v = await ledger(env, c.sub, 'view', { days: 30 });
+    if (!v.ok) return json({ error: 'No credits account for this server.' }, 404, cors(req));
+    return json({ ...v, server: host(v.slug), topups: v.kind === 'concierge' ? [] : TOPUPS.map(a => ({ amount: a, fee: topupFee(a) / 100 })) }, 200, cors(req));
+  }
+  const amount = Number(b.amount);
+  if (!TOPUPS.includes(amount)) return json({ error: 'Pick one of the listed amounts.' }, 400, cors(req));
+  const k = `rl:topup:${c.sub}:${Math.floor(Date.now() / 3600e3)}`, n = await rlGet(env, k);
+  if (n >= 10) return tooMany(req);
+  await rlPut(env, k, n + 1);
+  const ok = await ledger(env, c.sub, 'topupok', { amount: amount * NANO });
+  if (!ok.ok) {
+    log('credits.topup_refused', { sub: c.sub, why: ok.why });
+    return json({ error: ok.why === 'topup_cap' ? `This account can add up to ${usd(ok.cap)} in any 7 days, and has added ${usd(ok.used)}. Write to hello@amux.io to raise it.`
+      : 'Credits are paused on this account. Write to hello@amux.io.' }, 403, cors(req));
+  }
+  const s = await stripe(env, 'GET', `/subscriptions/${c.sub}`).catch(() => null);
+  if (!s || s.status !== 'active' || s.metadata?.erase === '1')
+    return json({ error: 'Credit can be added while the server\'s monthly plan is paid and active. Check your card on the billing page.' }, 409, cors(req));
+  const meta = { ai_sub: c.sub, ai_cents: String(amount * 100) };
+  const back = `${SITE}/start/credits/?t=${encodeURIComponent(b.t)}${env.MODE === 'test' ? '&api=' + encodeURIComponent(env.SELF_URL || '') : ''}`;
+  const line = (name, cents) => ({ quantity: 1, price_data: { currency: 'usd', unit_amount: cents, product_data: { name } } });
+  const cs = await stripe(env, 'POST', '/checkout/sessions', { mode: 'payment', customer: typeof s.customer === 'string' ? s.customer : s.customer?.id,
+    line_items: [line(`amux AI credit for ${host(s.metadata.slug)}`, amount * 100), line('Card processing', topupFee(amount))],
+    'payment_method_types[0]': 'card',                                               // settles at once: no bank debit that can fail days later
+    payment_method_options: { card: { request_three_d_secure: 'any' } },              // the bank confirms the buyer, and carries a fraud dispute
+    branding_settings: BRANDING, metadata: meta, payment_intent_data: { metadata: meta, statement_descriptor_suffix: 'AI CREDIT' },
+    expires_at: Math.floor(Date.now() / 1000) + 3600, success_url: `${back}&paid=1`, cancel_url: back });
+  log('credits.checkout', { sub: c.sub, usd: amount });
+  return json({ url: cs.url }, 200, cors(req));
 }
 
 // ------------------------------------------------------------------ monitor
@@ -804,6 +972,7 @@ function nudgeText(kind, slug) {
     `To stop these setup emails, reply "stop".`];
 }
 async function nudge(env, s, rep, labels) {
+  if (isConcierge(s.labels['amux-sub'])) return;      // we talk to a concierge customer ourselves
   const slug = s.labels['amux-slug'], ageH = ageHours(s), now = Math.floor(Date.now() / 1000);
   const sent = new Set((labels['amux-nudged'] || '').split('-').filter(Boolean));
   let due = '';
@@ -869,6 +1038,11 @@ async function audit(env) {
     const price = (s.server_type?.prices || []).find(x => x.location === s.datacenter?.location?.name) || (s.server_type?.prices || [])[0];
     const monthly = Number(price?.price_monthly?.gross || 0);
     cost += monthly;
+    if (isConcierge(s.labels['amux-sub'])) {          // paid by contract, so there is nothing in Stripe to match
+      if (Number(s.labels['amux-fail'] || 0) >= 2) problems.push(`${slug}: failing its checks (${s.labels['amux-fail']} in a row)`);
+      if (s.labels['amux-ready'] === '1') activation.push(activationRow(slug, ageHours(s), await fetchReport(env, slug)));
+      continue;
+    }
     if (!sub) { problems.push(`${slug}: server ${s.id} has no subscription Stripe knows (${s.labels['amux-sub']})`); continue; }
     if (['canceled', 'incomplete_expired'].includes(sub.status) && sub.metadata?.erase === '1') {
       await erase(env, sub.id, slug);   // the customer deleted the account: no snapshot is kept
@@ -1043,11 +1217,27 @@ async function verifyToken(env, t) {
 }
 
 // ------------------------------------------------------------------ routes
-async function route(req, env) {
+async function route(req, env, ctx) {
   const url = new URL(req.url);
   const p = url.pathname;
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
   if (p === '/health') return json({ ok: true, mode: env.MODE, measured: true });
+
+  if (p === '/admin/scrypt.js' && req.method === 'GET')      // the browser's password hashing (site/start/scrypt.js, packed by deploy.sh)
+    return new Response((await import('./scrypt-text.mjs')).default, { headers: { 'content-type': 'text/javascript', 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' } });
+  if (p === '/admin' || p.startsWith('/api/admin/'))
+    return adminRoute(req, env, p, { log, host, plans, hetzner, sendMail, mailLimited, signToken, verifyToken, slugProblem, slugTaken, paidOrder, userData, entryKey,
+                                     goldenImage, ensureDns, deprovision, closeCredits, EMAIL_RE, PW_HASH_RE });
+  if (p === '/ai/portal' && req.method === 'POST') {
+    const me = await aiRoute(new Request(url.origin + '/ai/balance', { headers: req.headers }), env, ctx);
+    if (!me.ok) return me;
+    const v = await me.json();
+    if (!v.ok) return json({ error: 'no credits account' }, 404);
+    const t = await signToken(env, { purpose: 'credits', sub: v.sub, exp: Date.now() + 3600e3 });
+    return json({ url: `${SITE}/start/credits/?t=${encodeURIComponent(t)}${env.MODE === 'test' ? '&api=' + encodeURIComponent(url.origin) : ''}` });
+  }
+  if (p.startsWith('/ai/')) return aiRoute(req, env, ctx, aiNotify(env));
+  if ((p === '/api/credits' || p === '/api/credits/topup') && req.method === 'POST') return creditRoute(req, env, p);
 
   if (p === '/api/slug' && req.method === 'GET') {
     const name = (url.searchParams.get('name') || '').toLowerCase();
@@ -1067,6 +1257,10 @@ async function route(req, env) {
       (!/^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email) && 'Enter a valid email address.') ||
       (!/^scrypt\$[A-Za-z0-9+/=]{20,40}\$[A-Za-z0-9+/=]{40,50}$/.test(b.pw_hash || '') && 'Password could not be prepared; reload and try again.');
     if (problem) return json({ error: problem }, 400, cors(req));
+    const buyerIp = req.headers.get('cf-connecting-ip') || '';
+    const rk = `rl:checkout:${(await sha('i|' + buyerIp)).slice(0, 32)}:${Math.floor(Date.now() / 3600e3)}`, tries = await rlGet(env, rk);
+    if (tries >= 20) { log('ratelimit.refused', { route: 'checkout', scope: 'ip', count: tries }); return tooMany(req); }
+    await rlPut(env, rk, tries + 1);
     if (await slugTaken(env, slug)) return json({ error: 'That name is taken.' }, 409, cors(req));
     const prior = await paidOrder(env, slug);
     if (prior) {
@@ -1087,7 +1281,9 @@ async function route(req, env) {
     const buyer = (await sha(`buyer|${env.STRIPE_WEBHOOK_SECRET}|${email}|${signupIp}`)).slice(0, 24);
     const s = await stripe(env, 'POST', '/checkout/sessions', {
       mode: 'subscription', line_items: [{ price: price.id, quantity: 1 }], customer_email: email,
-      allow_promotion_codes: true, billing_address_collection: 'auto',   // no automatic tax: amux Cloud does not collect EU VAT
+      // Codes are off: FIRSTMONTH made the first month free, and Stripe counts every new email as a new
+      // customer, so one person could hold free servers for ever (owner, 2026-12-18).
+      ...(env.PROMO_CODES === 'on' ? { allow_promotion_codes: true } : {}), billing_address_collection: 'auto',   // no automatic tax: amux Cloud does not collect EU VAT
       branding_settings: BRANDING, metadata: { ...meta, buyer }, subscription_data: { metadata: meta },
       success_url: `${SITE}/start/welcome/?session_id={CHECKOUT_SESSION_ID}${api}`,
       cancel_url: `${SITE}/start/?canceled=1`,
@@ -1202,6 +1398,7 @@ async function route(req, env) {
         await stripe(env, 'DELETE', `/subscriptions/${s.id}`);   // the webhook erases; doing it here too is idempotent
       }
       await erase(env, s.id, s.metadata?.slug);
+      await closeCredits(env, s.id).catch(e => log('credits.refund_retry', { sub: s.id, error: String(e).slice(0, 200) }));   // the webhook tries again
     }
     await sendMail(env, claims.email, 'Your amux Cloud account is deleted',
       `Your server${hosts.length > 1 ? 's are' : ' is'} deleted, with ${hosts.length > 1 ? 'their' : 'its'} backups and snapshots, ` +
@@ -1247,7 +1444,7 @@ async function route(req, env) {
     const ev = JSON.parse(body);
     const o = ev.data.object;
     if (ev.type === 'checkout.session.completed' && o.mode === 'subscription' && o.metadata?.pw_hash &&
-        ['paid', 'no_payment_required'].includes(o.payment_status)) {
+        (o.payment_status === 'paid' || (o.payment_status === 'no_payment_required' && env.PROMO_CODES === 'on'))) {
       const sub = typeof o.subscription === 'string' ? o.subscription : o.subscription?.id;
       await track(env, 'cloud_paid', 'paid:' + sub, o.metadata, { amount_usd: (o.amount_total || 0) / 100 });
       await provision(env, { sub, meta: o.metadata, email: (o.customer_details?.email || o.metadata?.email || '').toLowerCase() });
@@ -1255,6 +1452,11 @@ async function route(req, env) {
       await track(env, 'cloud_canceled', 'canceled:' + o.id, o.metadata,
                   { days_active: Math.round((Date.now() / 1000 - (o.created || Date.now() / 1000)) / 86400), erase: o.metadata?.erase === '1' });
       await deprovision(env, o.id, o.metadata?.erase === '1', o.metadata?.slug);
+      await closeCredits(env, o.id);
+    } else if (ev.type === 'checkout.session.completed' && o.mode === 'payment') {
+      await grantTopup(env, o);
+    } else if (env.LEDGER && ['charge.refunded', 'charge.dispute.created', 'radar.early_fraud_warning.created'].includes(ev.type)) {
+      await paymentReturned(env, ev.type, o);
     }
     return json({ received: true });
   }
@@ -1265,8 +1467,8 @@ async function route(req, env) {
 }
 
 export default {
-  async fetch(req, env) {
-    try { return await route(req, env); }
+  async fetch(req, env, ctx) {
+    try { return await route(req, env, ctx); }
     catch (e) { log('error', { path: new URL(req.url).pathname, error: String(e.message || e).slice(0, 300) });
                 return json({ error: 'Something went wrong on our side. Please try again.' }, 500, cors(req)); }
   },

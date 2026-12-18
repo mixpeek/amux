@@ -7101,7 +7101,10 @@ pub(crate) fn default_model_for_provider(provider: &str) -> String {
         // 2026-11-02): a pinned gpt-5.5 overrode `model = ...` in
         // ~/.codex/config.toml, and a ChatGPT login refuses gpt-5.5, so a
         // worker created with no model failed its first prompt.
-        "codex" => codex_config_model().unwrap_or_else(|| "gpt-5.5".into()),
+        "codex" => {
+            super::ai_credits::sync();   // on prepaid credits the default model comes from there
+            codex_config_model().unwrap_or_else(|| "gpt-5.5".into())
+        }
         "gemini" => "auto".into(),
         // Ollama runs via `codex --oss --local-provider ollama --model <model>`.
         "ollama" => crate::provider::static_providers::ollama_default_model(),
@@ -18281,6 +18284,7 @@ pub(crate) async fn start_session(
     let cmd = match provider.as_str() {
         "codex" => {
             codex_login_with_saved_key(name).await;
+            super::ai_credits::sync();
             // py:24380 — codex command construction (trust-db side effect not
             // ported).
             let codex_session_id = if skip_conv_id {

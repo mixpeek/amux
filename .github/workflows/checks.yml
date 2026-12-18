@@ -159,6 +159,10 @@ jobs:
       # gateway handler against fake workspaces: no cloud, Clerk or Docker.
       - name: Cloud gateway ChatGPT front door (tenant rules)
         run: python3 cloud/tests/test_chatgpt_front.py
+      # Prepaid AI credits: no spending past the balance, no credit without a payment,
+      # refunds and disputes taken back, and the concierge admin page's sign-in.
+      - name: Cloud signup, AI credits and concierge (offline fakes)
+        run: node --no-warnings cloud/start/test-worker.mjs && node --no-warnings cloud/start/test-credits.mjs
       # The amux Cloud Stripe account move (cloud/start/STRIPE-ACCOUNT-MOVE.md):
       # the real CLI against fake Stripe and Hetzner. Mixpeek's subscriptions are
       # never written, and no customer is billed twice.

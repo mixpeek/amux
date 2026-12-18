@@ -4,8 +4,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 
-const src = fs.readFileSync(new URL('./worker.mjs', import.meta.url), 'utf8');
-const { default: worker } = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+const { default: worker } = await import('./worker.mjs');
 
 function world() {
   const w = { servers: [], dns: [], subs: {}, sessions: [], mail: [], logs: [], images: [],

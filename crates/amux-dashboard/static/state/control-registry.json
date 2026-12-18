@@ -6,6 +6,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_aiCreditsOpen": {
+      "kind": "command._aiCreditsOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_aiCreditsSwitch": {
+      "kind": "command._aiCreditsSwitch",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_annMount": {
       "kind": "command._annMount",
       "feedback_required": true,

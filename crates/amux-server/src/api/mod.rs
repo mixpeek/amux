@@ -6,6 +6,7 @@
 
 pub mod account_switch;
 pub mod agent_limit_resume;
+pub mod ai_credits;
 pub mod alerts;
 pub mod aliases;
 pub mod auth;
@@ -446,6 +447,8 @@ pub fn router_with_connector_transport(
         // this server already reads — NATIVE, not a fleet capability
         // (AMUX-2597 addendum: the SPA's _initIdentity boot call 404'd here).
         .route("/api/identity", axum::routing::get(identity))
+        .route("/api/ai-credits", axum::routing::get(ai_credits::read).post(ai_credits::switch))
+        .route("/api/ai-credits/portal", axum::routing::post(ai_credits::portal))
         // Uniform per-capability scope read/write — NATIVE (AMUX-2608: the
         // LAST python-proxied family; its cutover emptied PROXIED_FAMILIES).
         .nest("/api/scope", scope::routes())
@@ -1545,6 +1548,9 @@ async fn identity(headers: axum::http::HeaderMap) -> axum::Json<serde_json::Valu
     // python answers before its first validation — null/"" — rather than
     // inventing a verdict (Invariant 20: never invent state).
     let is_local_member = org::is_verified_local_member(&headers);
+    // Prepaid credits (an amux Cloud server): true when Codex workers use them, false when they
+    // are there and switched off. Not a model sign-in: an empty balance runs nothing.
+    let ai_credits = if is_local_member { None } else { ai_credits::sync().map(|r| r.unwrap_or(false)) };
     let access_scope = org::local_member_scope(&headers)
         .map(|scope| serde_json::json!({"level": scope.level(), "name": scope.name()}));
     let team = org::local_member_team(&headers);
@@ -1568,6 +1574,7 @@ async fn identity(headers: axum::http::HeaderMap) -> axum::Json<serde_json::Valu
         "key_valid": serde_json::Value::Null,
         "key_error": "",
         "account_url": account_url(&env_text_all, is_local_member),
+        "ai_credits": ai_credits,
     }))
 }
 
