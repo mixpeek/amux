@@ -423,6 +423,23 @@ pub(crate) mod public_origin;
 pub(crate) mod cf_access;
 pub(crate) mod tailnet_auth;
 
+#[cfg(test)]
+tokio::task_local! {
+    /// Test seam: the request comes from the owner's own tailnet device.
+    pub(crate) static TEST_TAILNET_OWNER: ();
+}
+
+async fn tailnet_owner(peer: Option<IpAddr>) -> bool {
+    #[cfg(test)]
+    if TEST_TAILNET_OWNER.try_with(|_| ()).is_ok() {
+        return true;
+    }
+    match peer {
+        Some(ip) => tailnet_auth::verified(ip).await,
+        None => false,
+    }
+}
+
 async fn serve_shell(
     state: &AppState,
     legacy: Option<u16>,
@@ -439,14 +456,18 @@ async fn serve_shell(
     // Same-owner Tailscale devices may opt into the existing HttpOnly owner
     // session. Use the real socket peer and daemon identity, never a forwarded
     // IP, hostname, or a claim supplied by the browser. Invitees remain scoped.
+    //
+    // Only a member cookie that VERIFIES keeps the member's session here. An
+    // unverified one is no member at all, and anything served on this origin
+    // (/pages/<name>, /pub/<id>) can set one, so honouring it let any page
+    // lock the owner's own browser out of the owner sign-in (mixpeek-security,
+    // 2026-12-18).
     if state.auth_token.is_some()
         && !has_owner_session(state, headers)
-        && !super::org::has_local_member_cookie(headers)
+        && !super::org::is_verified_local_member(headers)
     {
-        if let Some(ip) = peer {
-            if tailnet_auth::verified(ip).await {
-                return establish_owner_session(state, headers, "tailnet").await;
-            }
+        if tailnet_owner(peer).await {
+            return establish_owner_session(state, headers, "tailnet").await;
         }
         // A Cloudflare Access sign-in, verified against the team's signing
         // keys (cf_access.rs). Answered with the owner shell itself rather
@@ -744,14 +765,17 @@ fn inject_bootstrap(
     };
     // An anonymous visitor gets none of the owner's details: the iCal URL's
     // token is its access control, and HOME, email, ids and data paths say
-    // who and where the owner is. A signed-in member keeps the UI guard its
-    // own actions send, and the folder roots its Files and document views
-    // join paths onto; never the iCal URL, the email or the id.
+    // who and where the owner is. A signed-in member keeps the folder roots
+    // its Files and document views join paths onto; never the iCal URL, the
+    // email, the id or the UI guard. The guard is the owner's proof: it is
+    // derived from the owner token, so a copy outlives the member's removal
+    // (mixpeek-security, 2026-12-18). A member's own actions pass on the
+    // verified member cookie instead.
     // With no owner token configured nothing is withheld from anyone.
     let owners = owner_access || owner_auth.is_empty();
     let mine = |v: String| if owners { v } else { String::new() };
     let paths = |v: String| if owners || member { v } else { String::new() };
-    let ui_token = if owner_auth.is_empty() || !(owner_access || member) {
+    let ui_token = if owner_auth.is_empty() || !owner_access {
         String::new()
     } else {
         let mut h = sha2::Sha256::new();
@@ -1044,11 +1068,11 @@ mod tests {
             assert!(!member.contains(&format!("window.{key}=\"\";")), "a member's views need {key}: {member}");
         }
         assert!(anon.contains("window._AMUX_UI_TOKEN=\"\";"), "{anon}");
-        assert!(!member.contains("window._AMUX_UI_TOKEN=\"\";"), "a member keeps the UI guard: {member}");
+        assert!(member.contains("window._AMUX_UI_TOKEN=\"\";"), "the UI guard is the owner's alone: {member}");
     }
 
     #[test]
-    fn invited_member_bootstrap_withholds_owner_bearer_but_keeps_ui_guard() {
+    fn invited_member_bootstrap_withholds_owner_bearer_and_ui_guard() {
         let html = "<head><!-- AMUX-BOOTSTRAP-BEGIN x -->STALE-BOOTSTRAP-PLACEHOLDER<!-- AMUX-BOOTSTRAP-END --></head>";
         let owner = inject_bootstrap(html, &state(Some("tok123")), None, true, false);
         let member = inject_bootstrap(html, &state(Some("tok123")), None, false, true);
@@ -1062,8 +1086,9 @@ mod tests {
             .nth(1)
             .and_then(|value| value.split(';').next())
             .unwrap();
+        assert!(owner_guard.len() > 2, "{owner}");
         assert!(
-            member.contains(&format!("window._AMUX_UI_TOKEN={owner_guard}")),
+            !member.contains(&format!("window._AMUX_UI_TOKEN={owner_guard}")),
             "{member}"
         );
     }

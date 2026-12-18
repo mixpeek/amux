@@ -2562,6 +2562,68 @@ mod tests {
         assert_ne!(identity["is_local_member"], true, "{identity}");
     }
 
+    /// mixpeek-security, 2026-12-18. A member's page carries no copy of the
+    /// owner's UI proof, so nothing a member kept passes `owner_ui_proof`
+    /// after removal: the guard on unattributed email and on mention grants.
+    /// And on the owner's own tailnet device a forged member cookie no longer
+    /// blocks the owner sign-in, while a real member's cookie still does.
+    #[tokio::test]
+    async fn a_member_page_holds_no_owner_proof_and_a_forged_cookie_blocks_nothing() {
+        use crate::api::static_files::TEST_TAILNET_OWNER;
+        let (app, dir) = full_app();
+        let (_, _, body) = raw_send(&app, "POST", "/api/org/invites",
+            r#"{"email":"kept@example.com","scope_level":"global","grant_host_access":true}"#,
+            &[("authorization", "Bearer owner-token"), ("content-type", "application/json")]).await;
+        let token = serde_json::from_str::<Value>(&body).unwrap()["token"].as_str().unwrap().to_string();
+        let (_, headers, _) = raw_send(&app, "POST", &format!("/invite/{token}"),
+            "email=kept%40example.com&name=Kept", &[("content-type", "application/x-www-form-urlencoded")]).await;
+        let cookie = headers[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+
+        let (_, _, shell) = raw_send(&app, "GET", "/", "", &[("cookie", &cookie)]).await;
+        let kept = shell.split("window._AMUX_UI_TOKEN=").nth(1).and_then(|v| v.split(';').next())
+            .map(|v| v.trim_matches('"').to_string()).expect("the shell names a UI token");
+        let owner_guard = crate::api::session_verbs::ui_token_of(Some("owner-token"));
+        assert!(!shell.contains(&owner_guard), "the member's page carries the owner's UI proof");
+
+        // A real member's cookie on the owner's tailnet device keeps the member session.
+        let (status, headers, _) = TEST_TAILNET_OWNER
+            .scope((), raw_send(&app, "GET", "/", "", &[("cookie", &cookie)])).await;
+        assert_eq!(status, StatusCode::OK, "a verified member was signed in as the owner");
+        assert!(headers.get(header::SET_COOKIE).is_none());
+
+        let (_, _, members) = raw_send(&app, "GET", "/api/org/members", "", &[("authorization", "Bearer owner-token")]).await;
+        let members: Value = serde_json::from_str(&members).unwrap();
+        let id = members.get("members").unwrap_or(&members).as_array().unwrap().iter()
+            .find(|m| m["email"] == "kept@example.com").unwrap()["id"].as_str().unwrap().to_string();
+        let (deleted, _, _) = raw_send(&app, "DELETE", &format!("/api/org/members/{id}"), "", &[("authorization", "Bearer owner-token")]).await;
+        assert_eq!(deleted, StatusCode::OK);
+        let state = AppState {
+            store: Arc::new(Store::open(&dir.path().join("org-full-test.db")).unwrap()),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: Some("owner-token".into()),
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let mut with_kept = HeaderMap::new();
+        with_kept.insert("x-amux-ui-token", kept.parse().unwrap());
+        assert!(!crate::api::session_verbs::owner_ui_proof(&state, &with_kept),
+            "what a removed member kept still proves the owner");
+        let mut with_owner = HeaderMap::new();
+        with_owner.insert("x-amux-ui-token", owner_guard.parse().unwrap());
+        assert!(crate::api::session_verbs::owner_ui_proof(&state, &with_owner), "control: the owner's guard passes");
+
+        // The removed member's cookie, and a forged one, no longer block the owner.
+        for planted in [cookie.as_str(), "amux_member=forged-by-a-page"] {
+            let (status, headers, _) = TEST_TAILNET_OWNER
+                .scope((), raw_send(&app, "GET", "/", "", &[("cookie", planted)])).await;
+            assert_eq!(status, StatusCode::SEE_OTHER, "{planted}: the owner was not signed in");
+            assert!(headers[header::SET_COOKIE].to_str().unwrap().starts_with(crate::api::static_files::OWNER_COOKIE), "{planted}");
+        }
+        // Control: without the tailnet owner, a forged cookie gets no owner session.
+        let (_, headers, shell) = raw_send(&app, "GET", "/", "", &[("cookie", "amux_member=forged-by-a-page")]).await;
+        assert!(headers.get(header::SET_COOKIE).is_none() && !shell.contains(&owner_guard));
+    }
+
     #[tokio::test]
     async fn invite_acceptance_authenticates_attributes_and_revokes_a_local_member() {
         let (app, dir) = full_app();
