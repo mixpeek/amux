@@ -228,6 +228,29 @@ def main():
         check("a new failing case in an already-red test is refused", r.returncode != 0, True)
         check("the refusal names the new case", "test_gadget_says_good" in tail, True)
         check("and not the case the remote shares", "test_always_red_here" in tail, False)
+
+        # A changed source file runs the script test that names its full path,
+        # and a `node scripts/test-x.mjs` step is wired (velocity audit 12-18:
+        # a service worker change reddened main's checks for three commits).
+        git(work, "checkout", "--", ".")
+        write(work, "scripts/gadget.sh", "#!/usr/bin/env bash\necho GOOD\n")
+        write(work, "app/static/sw.js", "// exit: leave it to the browser\n")
+        write(work, "lib/static/sw.js", "// another file of the same name\n")
+        write(work, "scripts/test-contract.mjs",
+              "import { readFileSync } from 'node:fs';\n"
+              "if (!readFileSync('app/static/sw.js', 'utf8').includes('exit:')) { console.error('FAIL: the contract'); process.exit(1); }\n")
+        write(work, ".github/workflows/checks.yml", CHECKS + "      - run: node scripts/test-contract.mjs\n")
+        commit(work, "adds a contract test", ".")
+        check("adding the contract test is allowed", git(work, "push", "origin", "main").returncode, 0)
+        write(work, "lib/static/sw.js", "// changed\n")
+        commit(work, "changes a same-named file", "lib")
+        r = git(work, "push", "origin", "main")
+        check("a same-named file elsewhere selects nothing", "script tests on" in r.stderr, False)
+        write(work, "app/static/sw.js", "// answered from the cache\n")
+        commit(work, "breaks the contract", "app")
+        r = git(work, "push", "origin", "main")
+        check("a source change its script test rejects is refused", r.returncode != 0, True)
+        check("the refusal names that test", "scripts/test-contract.mjs" in r.stderr.split("BLOCKED")[-1], True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
