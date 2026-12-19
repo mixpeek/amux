@@ -28,8 +28,14 @@ test('a banner above the list leaves an open worker menu open; scrolling the lis
 
     const at = await page.evaluate(() => scrollY);
     expect(at, 'the list is scrolled').toBeGreaterThan(0);
-    await page.locator('#email-approvals-banner').evaluate((el: HTMLElement) => { el.style.display = 'block'; el.innerHTML = '<div style="height:240px">A request</div>'; });
-    await expect.poll(() => page.evaluate(() => scrollY), { message: 'the browser scrolled to hold the list in place' }).toBeGreaterThan(at + 200);
+    // Measured in one step: another test's worker leaving the list scrolls it too.
+    const scrolled = await page.evaluate(async () => {
+      const el = document.getElementById('email-approvals-banner')!, before = scrollY;
+      el.style.display = 'block'; el.innerHTML = '<div style="height:240px">A request</div>';
+      for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
+      return scrollY - before;
+    });
+    expect(scrolled, 'the browser scrolled to hold the list in place').toBeGreaterThan(200);
     await frames();
     await expect(open, 'the button did not move').toBeVisible();
 

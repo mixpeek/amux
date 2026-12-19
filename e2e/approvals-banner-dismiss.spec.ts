@@ -17,7 +17,9 @@ async function onlyHeldBy(page: any, lane: string) {
     const answer = await r.fetch().catch(() => null);
     if (!answer) return r.abort();
     if (!answer.ok()) return r.fulfill({ response: answer });
-    const json = await answer.json();
+    // The page can close while an answer is being read, at the end of a test.
+    const json = await answer.json().catch((e: Error) => { if (/disposed|closed/i.test(e.message)) return null; throw e; });
+    if (!json) return r.abort().catch(() => {});
     json.pending = (json.pending || []).filter((x: any) => JSON.stringify(x).includes(lane));
     return r.fulfill({ response: answer, json });
   });

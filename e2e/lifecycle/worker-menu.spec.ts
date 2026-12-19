@@ -17,7 +17,10 @@ test('LC-WORKER-MENU: unrelated panel scrolling preserves actions; anchor scroll
     await expect(action).toBeVisible();
     await page.locator('.card-menu.open').dispatchEvent('scroll');
     await expect(action).toBeVisible();
-    await page.evaluate(()=>document.dispatchEvent(new Event('scroll')));
+    // A real scroll, which moves the menu's button. One that moves nothing (a
+    // banner appearing above the list) keeps the menu: card-menu-banner.spec.ts.
+    await page.evaluate(()=>{document.body.style.minHeight='300vh';window.scrollBy(0,150);});
+    expect(await page.evaluate(()=>scrollY),'the page scrolled').toBeGreaterThan(50);
     await expect(action).toHaveCount(0);
   } finally {await deleteOwnedWorkers(page,request,headers,[name]);}
 });
