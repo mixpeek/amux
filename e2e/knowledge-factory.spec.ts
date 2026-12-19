@@ -120,9 +120,12 @@ test('a new person starts the five factories, sees each result and ask in one pl
       await expect(pg.locator('#fac-needs')).toContainText(`Is the ${m.name} result right?`);
       const n = await page.evaluate(() => {
         const vis = (el: Element) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-        return [...document.querySelectorAll('#factories-view button, #factories-view a[href], #factories-view input, #factories-view select, #factories-view summary')].filter(vis).length;
+        // Not the list of factories beside the page: it holds one button for every factory
+        // on the server, so factories other tests made counted against this page.
+        return [...document.querySelectorAll('#factories-view button, #factories-view a[href], #factories-view input, #factories-view select, #factories-view summary')]
+          .filter(e => vis(e) && !e.matches('.fac-card')).map(e => (e.textContent || '').trim().slice(0, 30) || e.className);
       });
-      expect(n, 'controls on the factory page').toBeLessThan(30);
+      expect(n.length, 'controls on the factory page: ' + n.join(' / ')).toBeLessThan(25);
       const text = await pg.textContent() || '';
       for (const j of JARGON) expect(text, 'no developer terms on the factory page: ' + j).not.toMatch(j);
       await factoriesHome(page);
