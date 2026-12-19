@@ -1818,7 +1818,7 @@ pub async fn approve(
     // FINDING: `approved_by` is that identity and `approver_verified: true`.
     // Without one, the old rule stands: the request must NAME its approver,
     // and the ledger records the name as a claim (`approver_verified: false`).
-    // AMUX_ANONYMOUS_IS_OWNER=enforce refuses the unproven outright.
+    // That is only with AMUX_ANONYMOUS_IS_OWNER=off; otherwise it is refused.
     let claimed = headers
         .get("x-amux-approver")
         .and_then(|v| v.to_str().ok())
@@ -4844,15 +4844,16 @@ mod tests {
         let row = ledger_row(home.path(), &id);
         assert_eq!(row["approved_by"], json!("owner-token"), "{row}");
         assert_eq!(row["approver_verified"], json!(true), "{row}");
-        // A bare name in report mode: released as before, recorded as a claim.
+        // A bare name with the check off: released, recorded as a claim.
+        let _g = test_override::set(Mode::Off, true);
         let (app, _d, home, id) = held("autodesk").await;
         let (st, ok) = send_req(&app, "POST", &format!("/api/email/approve/{id}"), None,
             &[("x-amux-approver", "dashboard")]).await;
         assert_eq!(st, StatusCode::OK, "{ok}");
         let row = ledger_row(home.path(), &id);
         assert_eq!((row["approved_by"].clone(), row["approver_verified"].clone()), (json!("dashboard"), json!(false)), "{row}");
-        // Enforce: the bare name is refused, and the draft is still pending.
-        let _g = test_override::set(Mode::Enforce, true);
+        // The default: the bare name is refused, and the draft is still pending.
+        let _g = test_override::set(Mode::Report, true);
         let (app, _d, _home, id) = held("autodesk").await;
         let (st, e) = send_req(&app, "POST", &format!("/api/email/approve/{id}"), None,
             &[("x-amux-approver", "dashboard")]).await;
@@ -4957,7 +4958,13 @@ mod tests {
         assert_eq!((st, e["code"].clone()), (StatusCode::FORBIDDEN, json!("unproven_caller")), "{e}");
         let (st, e) = send_req(&app, "POST", &format!("/api/email/approve/{a1}"), None,
             &[(crate::api::app_identity::ACTOR_HEADER, "app:e2e"), ("x-amux-approver", "dashboard")]).await;
+        assert_eq!((st, e["code"].clone()), (StatusCode::FORBIDDEN, json!("anonymous_refused")), "{e}");
+        // With that check turned off, an app is still refused as an app.
+        let _p = proof_mode::set(Mode::Off, true);
+        let (st, e) = send_req(&app, "POST", &format!("/api/email/approve/{a1}"), None,
+            &[(crate::api::app_identity::ACTOR_HEADER, "app:e2e"), ("x-amux-approver", "dashboard")]).await;
         assert_eq!((st, e["code"].clone()), (StatusCode::FORBIDDEN, json!("app_cannot_decide")), "{e}");
+        let _p = proof_mode::set(Mode::Report, true);
 
         // REPORT: the worker's view is as before (both drafts), and counted.
         let _s = scope_mode::set(Mode::Report);

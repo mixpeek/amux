@@ -708,7 +708,11 @@ pub async fn dispatch(state: &AppState, headers: HeaderMap, link: &Link, approve
             }
         }
         "chat" => {
-            let by = super::human_proof::proven(&headers).map(|p| p.actor()).unwrap_or_else(|| "unproven".into());
+            let by = match super::human_proof::check(&headers, "chat_decide") {
+                super::human_proof::Verdict::Refused => return super::human_proof::refusal("chat_decide"),
+                super::human_proof::Verdict::Proven(p) => p.actor(),
+                super::human_proof::Verdict::Unproven => "unproven".into(),
+            };
             let r = if approve { crate::bridge::approve_by(state, &id, &by).await } else { crate::bridge::reject(state, &id, &by).await };
             match r {
                 Ok(v) => Json(v).into_response(),

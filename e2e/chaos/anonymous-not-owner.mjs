@@ -10,10 +10,10 @@
 //   b. the owner (the bearer the dashboard sends on every call) activates a
 //      vault item and approves a grant, recorded as `owner-token`, verified;
 //   c. a worker cannot activate the vault item or approve its own grant;
-//   d. a headerless request is let through and counted would_refuse in the
-//      default report mode, with one log line per gate;
-//   e. after a restart with AMUX_ANONYMOUS_IS_OWNER=enforce the same headerless
-//      requests are refused 403 anonymous_refused, a headerless vault card is
+//   d. a headerless decision is refused and counted in the default mode, with
+//      one log line per gate;
+//   e. after a restart with AMUX_ANONYMOUS_IS_OWNER=enforce headerless
+//      requests are still refused, a headerless vault card is
 //      held for the owner rather than going live, the owner still works, and
 //      the shipped `amux` CLI run outside a worker proves itself as the owner;
 //   f. AMUX_ANONYMOUS_IS_OWNER=off takes the check away again.
@@ -74,14 +74,22 @@ try {
   const byWorker = await amux.req('PATCH', `/api/vault/${item}`, {activate: true}, 10000, WORKER);
   check('c. a worker cannot activate it', byWorker.status === 403, byWorker);
 
-  // d. Report mode: a headerless request still acts, and is counted.
+  // d. The default mode: a headerless decision is refused, and counted.
+  check('d. the diagnostic says decisions are refused', c.decisions === 'enforce', c);
   const before = (await counters()).requests;
   const anon = await amux.req('PATCH', `/api/vault/${item}`, {rules: {max_usd_without_approval: 5}}, 10000, {});
-  check('d. report mode lets a headerless vault change through', anon.status === 200, anon);
+  check('d. a headerless vault change is refused', anon.status === 403 && anon.body.code === 'anonymous_refused', anon);
   c = await counters();
-  check('d. it was counted would_refuse', c.requests.would_refuse > before.would_refuse, {before, after: c.requests});
-  await waitFor('would-refuse log line', () => logLines('anonymous_would_be_refused').some(l => l.includes('vault_update')), 10000);
-  check('d. one log line for the vault gate', logLines('anonymous_would_be_refused').filter(l => l.includes('vault_update')).length === 1);
+  check('d. it was counted refused', c.requests.refused > before.refused, {before, after: c.requests});
+  await waitFor('refused log line', () => logLines('anonymous_refused').some(l => l.includes('vault_update')), 10000);
+  check('d. one log line for the vault gate', logLines('anonymous_refused').filter(l => l.includes('vault_update')).length === 1);
+  // A worker gives itself, or a peer, no reach: by name, or by leaving its name off.
+  fs.mkdirSync(path.join(amux.home, 'sessions'), {recursive: true});
+  fs.writeFileSync(path.join(amux.home, 'sessions', 'e2e-worker.env'), `CC_DIR="${amux.root}"\n`);
+  for (const headers of [WORKER, {}]) for (const change of [{peers: ['x']}, {tags: ['admin']}, {external_email_allowed: true}]) {
+    const r = await amux.req('PATCH', '/api/sessions/e2e-worker/config', change, 10000, headers);
+    check(`d. ${Object.keys(change)[0]} is refused ${headers === WORKER ? 'to a worker' : 'with no name'}`, r.status === 403, r);
+  }
 
   // b. The owner activates it, recorded as the owner bearer.
   const byOwner = await amux.req('PATCH', `/api/vault/${item}`, {activate: true}, 10000, OWNER());
@@ -89,8 +97,6 @@ try {
   const audit = fs.readFileSync(path.join(amux.home, 'logs', 'vault-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   const activation = audit.filter(r => r.event === 'item_updated' && r.item === item && r.change?.activate).pop();
   check('b. the vault audit names the verified owner, not "owner" by default', activation?.by === 'owner-token', activation);
-  const anonRow = audit.filter(r => r.event === 'item_updated' && r.item === item && r.change?.rules).pop();
-  check('d. the headerless change is recorded as unproven', anonRow?.by === 'unproven (no worker header)', anonRow);
 
   // b/c. A grant the worker asked for.
   const g1 = grant('e2e-worker');

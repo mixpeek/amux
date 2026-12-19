@@ -24,7 +24,7 @@ test('the view is checked as YAML before it is applied, and a mistake names itse
   await expect(plan.locator('.ui-error')).toContainText('nobody here is called');
 
   // Applying it says the same: the part that was skipped comes back as an error, never as done.
-  const skipped = await page.evaluate(async () => (await fetch('/api/env/apply', { method: 'POST', headers: { ...(window as any)._authHeaders(), 'Content-Type': 'application/yaml' },
+  const skipped = await page.evaluate(async () => (await fetch('/api/env/apply', { method: 'POST', headers: { ...(window as any)._authHeaders(), 'Content-Type': 'text/yaml' },
     body: 'version: 1\nview:\n  people:\n    Nobody Here: results\n' })).json());
   expect(JSON.stringify(skipped.errors)).toContain('nobody here is called');
 

@@ -839,8 +839,11 @@ mod tests {
         owner.insert(OWNER_PROOF_HEADER, axum::http::HeaderValue::from_static("1"));
         let (st, v) = code(approve(owner, AxPath("grn_nonexistent".into())).await).await;
         assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
-        // REPORT MODE allows the unproven, as before.
+        // The default mode refuses a decision too; only `off` allows it.
         let _g = test_override::set(Mode::Report, true);
+        let (st, v) = code(approve(HeaderMap::new(), AxPath("grn_nonexistent".into())).await).await;
+        assert_eq!((st, v["code"].clone()), (StatusCode::FORBIDDEN, json!("anonymous_refused")), "{v}");
+        let _g = test_override::set(Mode::Off, true);
         let (st, v) = code(approve(HeaderMap::new(), AxPath("grn_nonexistent".into())).await).await;
         assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
         test_override::clear();
