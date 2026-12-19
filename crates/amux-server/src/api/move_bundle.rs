@@ -1155,10 +1155,11 @@ mod tests {
         let added: Vec<&str> = p.env_added.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(added, ["CC_DESC"], "a worker carries only the keys it may set");
         assert_eq!(p.report["env"]["unchanged"], 1);
-        assert_eq!(p.report["env"]["conflicts_kept_target"][0]["kept"], "mac");
         let skipped: Vec<&str> = p.report["env"]["skipped"].as_array().unwrap().iter()
             .map(|s| s["key"].as_str().unwrap()).collect();
         assert!(skipped.contains(&"NEW") && skipped.contains(&"GH_TOKEN") && skipped.contains(&"AMUX_CAP_PAY") && skipped.contains(&"CC_DIR"), "{skipped:?}");
+        // Groups are the owner's: a worker's bundle cannot hand itself one.
+        assert!(skipped.contains(&"CC_TAGS"), "{skipped:?}");
         assert_eq!(p.report["files"]["memory"], "created");
         assert_eq!(p.goal.as_deref(), Some("ship it"));
 
@@ -1169,6 +1170,8 @@ mod tests {
         assert!(p.env_added.iter().any(|(k, v)| k == "CC_DIR" && v == d));
         assert!(p.env_added.iter().any(|(k, _)| k == "AMUX_CAP_PAY"));
         assert!(!p.env_added.iter().any(|(k, _)| k == "GH_TOKEN"));
+        // The target's value wins a conflict, and is reported.
+        assert_eq!(p.report["env"]["conflicts_kept_target"][0]["kept"], "mac");
 
         // Applied, then planned again: nothing left to do.
         assert!(apply_worker_files(home.path(), &p).is_empty());

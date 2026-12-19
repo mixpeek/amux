@@ -232,11 +232,16 @@ global:
 #[tokio::test]
 async fn files_are_seeded_idempotently_and_relative_paths_error() {
     let (app, _store) = app("files");
-    // An absolute path under the temp home so the test never writes outside it.
-    let doc = home().join("seed").join("welcome.md");
+    // A seeded file must sit in the `dir` of a worker the document declares,
+    // outside the amux home.
+    let work = tempfile::tempdir().unwrap();
+    let doc = work.path().join("seed").join("welcome.md");
     let doc_s = doc.to_string_lossy().to_string();
+    let undeclared = home().join("seed").join("nope.md");
     let yaml = format!(
-        "files:\n  - path: {doc_s}\n    content: |\n      hello vertical\n  - path: relative/nope.md\n    content: x\n"
+        "workers:\n  - name: env2977-files-lane\n    dir: {}\nfiles:\n  - path: {doc_s}\n    content: |\n      hello vertical\n  - path: relative/nope.md\n    content: x\n  - path: {}\n    content: x\n",
+        work.path().display(),
+        undeclared.display()
     );
 
     // Dry run: the absolute file reports create, the relative one errors, and
@@ -248,7 +253,7 @@ async fn files_are_seeded_idempotently_and_relative_paths_error() {
     assert_eq!(file_row["action"], "create");
     let rel_row = report
         .iter()
-        .find(|e| e["kind"] == "file" && e["action"] == "error")
+        .find(|e| e["kind"] == "file" && e["action"] == "error" && e["path"] == "relative/nope.md")
         .unwrap();
     assert!(rel_row["detail"].as_str().unwrap().contains("absolute"));
     assert!(!doc.exists(), "dry run must not write the file");
@@ -258,6 +263,7 @@ async fn files_are_seeded_idempotently_and_relative_paths_error() {
     assert_eq!(st, StatusCode::OK);
     let written = std::fs::read_to_string(&doc).expect("seed file written");
     assert_eq!(written, "hello vertical\n");
+    assert!(!undeclared.exists(), "a file outside the declared folder is not written");
 
     // Re-apply the same spec: the file reports unchanged.
     let (_, body) = apply(&app, &yaml, false).await;

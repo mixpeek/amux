@@ -4230,6 +4230,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/connectors/{id}/approve-send",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/connectors/{family}/callback",
         methods: &["GET"],
     },
