@@ -11393,7 +11393,7 @@ _land_cancel_for() {
     else
       kill -TERM "$want" 2>/dev/null || true
     fi
-    sleep 2; kill -0 "$want" 2>/dev/null && { kill -KILL -- "-${pg:-$want}" 2>/dev/null || kill -KILL "$want" 2>/dev/null || true; }
+    _land_await_exit "$want" "${pg:-$want}"
     rm -f -- "${tk:?}"
     [ -n "$pg" ] && rm -f -- "$HOME/.amux/locks/detached/$pg"
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "cancelled $lane's queued land (waiter pid $want, pgid ${pg:-?}, ticket ${tk##*/}); reason: $reason" >> "$HOME/.amux/logs/land.log"
@@ -11429,8 +11429,7 @@ _land_cancel_for() {
     for k in $(printf '%s\n' $kids | awk 'NF' | tail -r 2>/dev/null || printf '%s\n' $kids | awk 'NF' | tac); do
       [ "$k" = "$$" ] || kill -TERM "$k" 2>/dev/null || true
     done
-    sleep 3
-    kill -0 "$want" 2>/dev/null && kill -KILL "$want" 2>/dev/null
+    _land_await_exit "$want"
     [ "$(cat "$lk/pid" 2>/dev/null)" = "$want" ] && rm -rf -- "${lk:?}"
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "cancelled $lane's HOLD on ${lk##*/} (holder pid $want and its children); the queue moves on; reason: $reason" >> "$HOME/.amux/logs/land.log"
     echo "amux land: cancelled $lane's hold (holder pid $want); the lock is released and queued waiters keep their place; $lane is told"
@@ -11600,6 +11599,25 @@ _land_cancel_in_batch() {
   return 0
 }
 
+# _land_await_exit <pid> [pgid of its own]: after a TERM, wait for the land to finish its
+# own cleanup, then KILL what is left. Its cleanup releases the remote lease
+# over the network; killed after 3 s on a busy CI machine it left the lease to
+# expire, and every other machine waited for that (2026-12-19).
+_land_await_exit() {
+  local pid="$1" pg="${2:-}" max="${AMUX_LAND_CANCEL_GRACE_S:-30}" t0; t0="$(date +%s)"
+  # Never our own group: a land started from this shell shares it.
+  [ "$pg" = "$(ps -o pgid= -p $$ | tr -d ' ')" ] && pg=""
+  while { [ -n "$pg" ] && kill -0 -- "-$pg" 2>/dev/null; } || kill -0 "$pid" 2>/dev/null; do
+    if [ $(( $(date +%s) - t0 )) -ge "$max" ]; then
+      { [ -n "$pg" ] && kill -KILL -- "-$pg" 2>/dev/null; } || kill -KILL "$pid" 2>/dev/null || true
+      echo "amux land: WARN verdict=land_cancel_killed: land pid $pid was still cleaning up after ${max}s and was killed; a lease it held on the remote stays until it expires" >&2
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "WARN verdict=land_cancel_killed pid=$pid waited=${max}s" >> "$HOME/.amux/logs/land.log"
+      return 0
+    fi
+    sleep 0.2
+  done
+}
+
 _land_cancel() {
   local want="${1:-}" me="${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" d="$HOME/.amux/locks/detached" f pid who where here n=0 all=0
   # --all: every detached land of this session, whatever checkout it came from
@@ -11632,6 +11650,8 @@ _land_cancel() {
       echo "amux land: cancelled detached land pid $pid (process group) for $me in ${where:-unknown checkout}"
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "cancelled detached land (pid $pid, ${where:-unknown checkout})" >> "$HOME/.amux/logs/land.log"
       _land_cancel_in_batch "$pid" "$me" "$_ib"
+      # Gone before the search below: it found this same land mid-cleanup.
+      _land_await_exit "$pid" "$pid"
       n=$((n + 1))
     fi
     rm -f -- "${f:?}"
@@ -11669,8 +11689,7 @@ _land_cancel() {
       local _ibu; _ibu="$(_land_inbatch "$pgid")"
       kill -TERM -- "-$pgid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
       _land_cancel_in_batch "$pid" "$me" "$_ibu"
-      sleep 3
-      kill -0 "$pid" 2>/dev/null && { kill -KILL -- "-$pgid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true; }
+      _land_await_exit "$pid" "$pgid"
       echo "amux land: cancelled unrecorded land pid $pid (process group $pgid) in $here"
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "cancelled unrecorded land (pid $pid, pgid $pgid, $here)" >> "$HOME/.amux/logs/land.log"
       n=$((n + 1))
@@ -11691,7 +11710,7 @@ _land_cancel() {
         local _ibw; _ibw="$(_land_inbatch "$want")"
         kill -TERM -- "-${_pg:-$want}" 2>/dev/null || kill -TERM "$want" 2>/dev/null || true
         _land_cancel_in_batch "$want" "$me" "$_ibw"
-        sleep 2; kill -0 "$want" 2>/dev/null && { kill -KILL -- "-${_pg:-$want}" 2>/dev/null || kill -KILL "$want" 2>/dev/null || true; }
+        _land_await_exit "$want" "${_pg:-$want}"
         rm -f -- "${_t:?}"
         [ -n "$_pg" ] && rm -f -- "$d/$_pg"
         echo "amux land: cancelled the queued land of $me with waiter pid $want (process group ${_pg:-?}); ticket ${_t##*/} removed"

@@ -330,11 +330,15 @@ else grep -q 'verdict=land_remote_lease_yield: .* and .*(m2) waits' "$H/m1-secon
 # cancel: `amux land --cancel` on a detached land. INT: a land started the way a
 # terminal starts one (its own process group, SIGINT at its default, which a
 # background job in a non-interactive shell does not have), then INT to the group.
+# The canceled land's pushes are slow, so its cleanup outlasts a few seconds
+# (2026-12-19: cancel killed it after 3 s and the lease stayed on the remote).
+mkdir -p "$H/slowbin"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = push ] && [ -e "%s/slow-push" ] && sleep 6; done\nexec "%s" "$@"\n' "$H" "$(command -v git)" > "$H/slowbin/git"; chmod +x "$H/slowbin/git"
 for sig in cancel INT; do
   git -C "$H/a" push -q --no-verify origin ":$REF" 2>/dev/null
   commit a f "sig-$sig"; echo 30 > "$H/gate-s"; rm -f "$H/lease-during-gate"
   if [ "$sig" = cancel ]; then
-    (cd "$H/a" && HOME="$H" AMUX_LAND_NOTIFY=0 AMUX_WORKER="sig-$sig" AMUX_LAND_REMOTE_LEASE_POLL_S=1 bash "$AM" land --detach --no-batch >/dev/null 2>&1)
+    (cd "$H/a" && PATH="$H/slowbin:$PATH" HOME="$H" AMUX_LAND_NOTIFY=0 AMUX_WORKER="sig-$sig" AMUX_LAND_REMOTE_LEASE_POLL_S=1 bash "$AM" land --detach --no-batch >/dev/null 2>&1)
   else
     (cd "$H/a" && HOME="$H" AMUX_LAND_NOTIFY=0 AMUX_WORKER="sig-$sig" AMUX_LAND_REMOTE_LEASE_POLL_S=1 python3 -c '
 import os, signal, subprocess, sys
@@ -344,7 +348,9 @@ open(sys.argv[2], "w").write(str(p.pid))' "$AM" "$H/int.pgid" &)
   fi
   for _ in $(seq 1 80); do [ -s "$H/lease-during-gate" ] && break; sleep 0.25; done   # inside the gate
   if [ "$sig" = cancel ]; then
+    touch "$H/slow-push"
     (cd "$H/a" && HOME="$H" AMUX_WORKER="sig-$sig" bash "$AM" land --cancel >/dev/null 2>&1)
+    rm -f "$H/slow-push"
   else
     kill -INT -- "-$(cat "$H/int.pgid")" 2>/dev/null
   fi
