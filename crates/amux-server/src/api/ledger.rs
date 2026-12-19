@@ -47,6 +47,8 @@ pub const DEFAULT_RETAIN_DAYS: f64 = 365.0;
 
 const SEAL_BATCH: i64 = 500;
 const MAX_LIMIT: i64 = 1000;
+/// Where a page stops counting matches. Above MAX_LIMIT, so paging never ends early.
+const COUNT_CAP: i64 = 10_000;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -680,29 +682,54 @@ pub fn query(conn: &Connection, q: &ListQuery) -> rusqlite::Result<Value> {
             .unwrap_or(0)
     });
     let limit = q.limit.unwrap_or(200).clamp(1, MAX_LIMIT);
-    let filter = "ts >= ?1 AND (?2 = '' OR actor = ?2 OR claimed = ?2 OR on_behalf_of = ?2)
-        AND (?3 = '' OR resource = ?3 OR resource LIKE ?3 || '/%') AND (?4 = '' OR trace_id = ?4)
-        AND (?5 = '' OR kind = ?5)";
-    let p = rusqlite::params![
-        since,
-        q.actor.clone().unwrap_or_default(),
-        q.resource.clone().unwrap_or_default(),
-        q.trace_id.clone().unwrap_or_default(),
-        q.kind.clone().unwrap_or_default(),
-        q.before_seq.unwrap_or(i64::MAX),
-        limit
-    ];
+    // Only the filters that were asked for, so each one can use its index.
+    let mut wheres: Vec<&str> = vec![];
+    let mut args: Vec<rusqlite::types::Value> = vec![];
+    let text = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
+    if since > 0 {
+        wheres.push("ts >= ?");
+        args.push(since.into());
+    }
+    if let Some(v) = text(&q.actor) {
+        wheres.push("(actor = ? OR claimed = ? OR on_behalf_of = ?)");
+        args.extend([v.clone().into(), v.clone().into(), v.into()]);
+    }
+    if let Some(v) = text(&q.resource) {
+        wheres.push("(resource = ? OR resource LIKE ? || '/%')");
+        args.extend([v.clone().into(), v.into()]);
+    }
+    if let Some(v) = text(&q.trace_id) {
+        wheres.push("trace_id = ?");
+        args.push(v.into());
+    }
+    if let Some(v) = text(&q.kind) {
+        wheres.push("kind = ?");
+        args.push(v.into());
+    }
+    if let Some(v) = q.before_seq {
+        wheres.push("seq < ?");
+        args.push(v.into());
+    }
+    let filter = if wheres.is_empty() { "1".to_string() } else { wheres.join(" AND ") };
+    // Counting every match read 4.6 million rows for a page of three: 52 s on
+    // the owner's Mac (2026-12-19). The count stops at COUNT_CAP and says so.
     let total: i64 = conn.query_row(
-        &format!("SELECT COUNT(*) FROM _amux_ledger WHERE {filter} AND seq < ?6 AND ?7 > 0"), p, |r| r.get(0))?;
+        &format!("SELECT COUNT(*) FROM (SELECT 1 FROM _amux_ledger WHERE {filter} LIMIT {})", COUNT_CAP + 1),
+        rusqlite::params_from_iter(args.iter()), |r| r.get(0))?;
+    // Few matches: `+seq` finds them by their own index and sorts them. In seq
+    // order SQLite walks back through the whole table looking for the last one.
+    let order = if total > COUNT_CAP { "seq" } else { "+seq" };
     let mut st = conn.prepare(&format!(
-        "SELECT {ROW_COLS} FROM _amux_ledger WHERE {filter} AND seq < ?6 ORDER BY seq DESC LIMIT ?7"))?;
-    let events: Vec<Value> = st.query_map(p, row_json)?.collect::<rusqlite::Result<_>>()?;
+        "SELECT {ROW_COLS} FROM _amux_ledger WHERE {filter} ORDER BY {order} DESC LIMIT {limit}"))?;
+    let events: Vec<Value> = st.query_map(rusqlite::params_from_iter(args.iter()), row_json)?.collect::<rusqlite::Result<_>>()?;
     let next = if (events.len() as i64) < total { events.last().map(|e| e["seq"].clone()) } else { None };
     Ok(json!({
         "events": events,
         "next_before_seq": next,
         "measured": true,
-        "n_considered": total,
+        "n_considered": total.min(COUNT_CAP),
+        // True: at least n_considered rows match, and counting stopped there.
+        "n_considered_capped": total > COUNT_CAP,
         "enabled": enabled(),
     }))
 }
@@ -938,6 +965,24 @@ mod tests {
         let next = v["next_before_seq"].as_i64().unwrap();
         let v2 = query(&c, &ListQuery { actor: Some("owner".into()), before_seq: Some(next), ..Default::default() }).unwrap();
         assert_eq!(v2["events"][0]["event_id"], "e0");
+    }
+
+    /// 2026-12-19: the page counted the whole ledger, 4.6 million rows, first.
+    #[test]
+    fn a_page_of_a_long_ledger_stops_counting_and_still_pages() {
+        let c = db();
+        let n = COUNT_CAP + 5;
+        c.execute_batch("BEGIN").unwrap();
+        for i in 0..n {
+            append(&c, &ev(&format!("e{i}"), 10 + i, "owner"));
+        }
+        c.execute_batch("COMMIT").unwrap();
+        let v = query(&c, &ListQuery { limit: Some(2), ..Default::default() }).unwrap();
+        assert_eq!((&v["n_considered"], &v["n_considered_capped"]), (&json!(COUNT_CAP), &json!(true)));
+        assert_eq!(v["events"][0]["event_id"], format!("e{}", n - 1), "newest first");
+        assert!(v["next_before_seq"].is_i64());
+        let few = query(&c, &ListQuery { since: Some(10 + n - 3), actor: Some("owner".into()), ..Default::default() }).unwrap();
+        assert_eq!((&few["n_considered"], &few["n_considered_capped"], &few["next_before_seq"]), (&json!(3), &json!(false), &Value::Null));
     }
 
     #[test]
