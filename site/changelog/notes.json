@@ -1,5 +1,113 @@
 [
   {
+    "hash": "698e6b01edb8f355289a084942685d7da83be119",
+    "short": "698e6b01",
+    "title": "Files opens on your home folder",
+    "date": "2026-12-19",
+    "type": "fix",
+    "tags": [
+      "files",
+      "dashboard"
+    ],
+    "description": "Files used to show the root folder if it opened before the server said where home was. It now moves to your home folder when that answer arrives, unless you already opened another one. A recording filed in one window also stays synced in the others."
+  },
+  {
+    "hash": "57dbbc47276a5fb28a36308572fe8d7074bcb3dd",
+    "short": "57dbbc47",
+    "title": "Sign out one lost device without signing out the rest",
+    "date": "2026-12-18",
+    "type": "feat",
+    "tags": [
+      "security",
+      "devices"
+    ],
+    "description": "Each phone, laptop or browser now signs in with its own session. Settings lists every signed-in device, with Sign out for one or for all, so a lost phone no longer means changing the owner token everywhere. Sessions end after 14 days unused."
+  },
+  {
+    "hash": "fcb7ee075625a6b0215b6f95850707af5be051d8",
+    "short": "fcb7ee07",
+    "title": "Open a CRM sequence on the people in it",
+    "date": "2026-12-18",
+    "type": "feat",
+    "tags": [
+      "crm",
+      "outreach"
+    ],
+    "description": "A sequence now has People, Steps, Results and Settings. People lists everyone by status with a dot per step; open a person to read every message they got or will get, filled in for them, with the sending address, the date and any reply or bounce."
+  },
+  {
+    "hash": "5a43b7b8945ccf4e25f68ee8ca6180fa8516b3c3",
+    "short": "5a43b7b8",
+    "title": "Craft starts from what you are making",
+    "date": "2026-12-18",
+    "type": "feat",
+    "tags": [
+      "craft",
+      "creative"
+    ],
+    "description": "The Craft tab now asks what you are making and shows a tile for each kind of asset, then your newest files across all of them. Each kind is a folder with New, Upload, filters and previews, and saving never overwrites a file that already has that name."
+  },
+  {
+    "hash": "dbaa05505ea859616915aef5e0637e1f70215a45",
+    "short": "dbaa0550",
+    "title": "Converse runs in a real terminal sidecar",
+    "date": "2026-12-18",
+    "type": "feat",
+    "tags": [
+      "sidecars",
+      "workers"
+    ],
+    "description": "Converse's sidecar is now drawn as a terminal, with each tool call, its result and working links. You type to it from the worker's composer and stop a reply with Esc. /google-notebook now answers with a link to a local notebook file."
+  },
+  {
+    "hash": "bb434b35a1b9a86228e9683de802442e9a369f16",
+    "short": "bb434b35",
+    "title": "A message to a paused worker asks before it waits",
+    "date": "2026-12-18",
+    "type": "feat",
+    "tags": [
+      "workers",
+      "composer"
+    ],
+    "description": "Sending to a paused worker used to queue the message silently until someone resumed it. The composer now asks whether to resume and send, send and keep it paused, or cancel. A /goal longer than Claude Code accepts is stopped with the character count instead of failing quietly."
+  },
+  {
+    "hash": "0bae205b92027314a53002022097d960c61db5a6",
+    "short": "0bae205b",
+    "title": "See which worktrees a worker is working in",
+    "date": "2026-12-18",
+    "type": "feat",
+    "tags": [
+      "workers",
+      "git"
+    ],
+    "description": "The folder bar above a worker now lists the git worktrees its recent work touched, each with how far it is from origin/main. File links in its output open from those worktrees too."
+  },
+  {
+    "hash": "91a28e62f393000861255cb2800f7c1179054398",
+    "short": "91a28e62",
+    "title": "The iPhone app keeps a way back to your server",
+    "date": "2026-12-18",
+    "type": "fix",
+    "tags": [
+      "ios",
+      "mobile"
+    ],
+    "description": "Tapping a link to another amux server in the iPhone app used to switch servers with no way back. The app now shows a back button named for the server you came from until you return or pick another."
+  },
+  {
+    "hash": "240133c772cfbc1acb9e17e7011f1875045de83a",
+    "short": "240133c7",
+    "title": "The Mac app signs in through your browser",
+    "date": "2026-12-16",
+    "type": "feat",
+    "tags": [
+      "desktop",
+      "security"
+    ],
+    "description": "The Mac app now signs in by opening your browser and taking the sign-in back from it, including behind Cloudflare Access, so it needs no token of its own. The phone app also works through a Cloudflare Access tunnel."
+  },
+  {
     "hash": "412981fda99970451e59678e85f3d9193cb74adb",
     "short": "412981fd",
     "title": "An open document survives a dropped connection",
