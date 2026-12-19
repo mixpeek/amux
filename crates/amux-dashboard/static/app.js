@@ -87704,7 +87704,9 @@ function _vxRtClose(c) {
   try { if (c.dc) c.dc.close(); } catch (e) {}
   try { if (c.pc) c.pc.close(); } catch (e) {}
   try { if (c.remoteEl) { c.remoteEl.srcObject = null; c.remoteEl.remove(); } } catch (e) {}
-  c.dc = null; c.pc = null; c.remoteEl = null;
+  // An answer in flight died with the connection: a reconnect starts with none,
+  // or the next question would wait forever for it (land review F1).
+  c.dc = null; c.pc = null; c.remoteEl = null; c.rtActive = false;
 }
 function _vxRtTyped(text) {
   _vxTouch();

@@ -1116,3 +1116,18 @@ test('Converse (GPT-Live): the server opens the call, its tool model uses the wo
     await cleanup();
   }
 });
+
+// Land review F1 (2026-12-19): a Realtime call that dropped while the model was
+// answering kept rtActive set through the reconnect, so the next question
+// waited forever for an answer that died with the old connection.
+test('Converse (OpenAI Realtime): closing a call clears an answer in flight', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._vxRtClose === 'function');
+  const after = await page.evaluate(() => {
+    const c: any = { rtActive: true, usage: {}, dc: { close() {} }, pc: { close() {} } };
+    (window as any)._vxRtClose(c);
+    return { rtActive: c.rtActive, pc: c.pc, dc: c.dc };
+  });
+  expect(after).toEqual({ rtActive: false, pc: null, dc: null });
+});
