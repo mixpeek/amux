@@ -7100,3 +7100,14 @@ CARD: none (the fix is in scripts/land_gate.py, an [owner]-tier path); adds the 
 SYMPTOM: Changing crates/amux-server/tests/fixtures/boundary/live_recorded.json made the gate add `binary(=fixtures)` to its nextest filter. No test binary has that name, nextest refuses the whole filter (exit 94, "no binary names matched this"), and the receipt reads rust_unmeasured with no test run.
 COST: one full gate run (530 s of e2e) that could not pass, and a fixture repair made in the test instead of the fixture.
 FIX: not made. scripts/land_gate.py maps tests/<dir>/ to a binary of that name: keep the clause only when tests/<dir>.rs or tests/<dir>/main.rs exists, and for a fixture run the test files that name it.
+
+## A land test ended other lanes' processes with `pkill -f 'sleep 120'`
+AREA: tests
+SEVERITY: wrong-result
+STATUS: fixed
+DATE: 2026-12-19
+SESSION: amux-frustrations
+CARD: none (this lane's board is off); fixed in the commit that adds this entry
+SYMPTOM: scripts/test-land-cancel-holder.sh cleaned up with `pkill -f 'sleep 120'`, which matches every process of this user. It ended the sleep inside another script on this Mac that was waiting to land a commit.
+COST: one waiting land stopped and had to be started again.
+FIX: the test sleeps 120.<its pid> and kills only that.
