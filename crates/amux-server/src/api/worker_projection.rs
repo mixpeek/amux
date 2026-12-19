@@ -639,16 +639,13 @@ impl FleetSignals {
         // The raw capture, not pane_of: a frozen prompt does not repaint, and the
         // detector only accepts a prompt drawn at the bottom with no status bar
         // below it. No capture this pass leaves the record as it was.
+        // The status itself is decided below, after every hook, rollout and
+        // transcript edge: set here, a fresh native report overwrote it.
+        let mut prompt_drawn = false;
         if let Some(raw) = self.panes.get(name).map(String::as_str).filter(|r| !r.trim().is_empty()) {
             if let Some((line, since)) = crate::api::prompt_block::observe(name, Some(raw), self.now) {
                 ex.insert("permission_prompt".into(), json!({"line": line, "since": since}));
-                // `idle` too: once the edge ages past the heartbeat it is
-                // demoted to idle, which would invite dispatch into a lane that
-                // cannot take a prompt.
-                if matches!(status.as_str(), "active" | "idle") {
-                    decided = "pane_permission_prompt";
-                    status = "waiting".into();
-                }
+                prompt_drawn = true;
             }
         }
         // CONTRADICTION (AMUX-2646). `idle` survives silence, never
@@ -973,6 +970,14 @@ impl FleetSignals {
         {
             status = "active".into();
             decided = "structured_live_children";
+        }
+        // The prompt drawn now (observed above) outranks every edge so far, a
+        // seconds-old native one too. `idle` would invite dispatch into a lane
+        // that cannot take a prompt.
+        if prompt_drawn && matches!(status.as_str(), "active" | "idle") {
+            ex["permission_prompt"]["outranked"] = json!({"status": status, "decided_by": decided});
+            status = "waiting".into();
+            decided = "pane_permission_prompt";
         }
         // CLI-owned menus (/hooks, /model, approval) can open without a model
         // turn and therefore without UserPromptSubmit. A current structural

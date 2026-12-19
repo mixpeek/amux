@@ -3548,9 +3548,11 @@ impl FleetSignals {
     }
 
     /// An `active` report whose last hook edge is over 5 minutes old: the lane
-    /// may be frozen on a prompt that fires no hook.
+    /// may be frozen on a prompt that fires no hook. A prompt already seen is
+    /// looked at every pass until it is gone: it does not repaint, so between one
+    /// and five minutes nothing else captured it and the lane read active again.
     fn active_report_quiet(&self, name: &str) -> bool {
-        self.reports.get(name).is_some_and(|r| {
+        crate::api::prompt_block::current(name).is_some() || self.reports.get(name).is_some_and(|r| {
             r["state"].as_str() == Some("active") && self.now - r["ts"].as_f64().unwrap_or(self.now) > 300.0
         })
     }
@@ -10137,6 +10139,37 @@ pub(crate) mod tests {
         // Answered: the same lane back at a live turn reads its report again.
         s.panes.insert("pb-x".into(), "\u{23fa} Running the tests\n\u{276f}\n\u{23f5}\u{23f5} bypass permissions on \u{b7} esc to interrupt".into());
         assert_ne!(s.derive_status_explain("pb-x", true).1["decided_by"], "pane_permission_prompt");
+    }
+
+    /// The same prompt under a native report seconds old (mixpeek-security,
+    /// 2026-12-19): the report was applied after the prompt and hid it for 120 s.
+    #[test]
+    fn a_drawn_permission_prompt_outranks_a_fresh_native_report() {
+        let prompt = " This shell -c script runs rm and could not be checked\n\n Do you want to proceed?\n \u{276f} 1. Yes\n   2. No\n\n Esc to cancel";
+        for (lane, state) in [("pb-native-idle", "idle"), ("pb-native-active", "active")] {
+            let mut s = signals();
+            s.started.insert(lane.into(), s.now - 100.0);
+            s.reports = json!({lane: {"native_status": true, "state": state, "ts": s.now - 5.0, "event": "Stop"}});
+            // No prompt on screen: the native report decides.
+            let (status, ex) = s.derive_status_explain(lane, true);
+            assert_eq!((status.as_str(), &ex["decided_by"]), (state, &json!("native_hook")), "{ex}");
+            s.panes.insert(lane.into(), prompt.into());
+            let (status, ex) = s.derive_status_explain(lane, true);
+            assert_eq!(status, "waiting", "{ex}");
+            assert_eq!(ex["decided_by"], "pane_permission_prompt", "{ex}");
+            assert_eq!(ex["permission_prompt"]["outranked"], json!({"status": state, "decided_by": "native_hook"}));
+            assert!(s.active_report_quiet(lane), "a prompt on record keeps its pane captured");
+            // An interrupt from before this prompt does not hide it either.
+            s.reports[lane]["transcript_interrupt_ts"] = json!(s.now - 50.0);
+            assert_eq!(s.derive_status_explain(lane, true).0, "waiting");
+        }
+        // A native `blocked` already says the lane needs a person.
+        let lane = "pb-native-blocked";
+        let mut s = signals();
+        s.started.insert(lane.into(), s.now - 100.0);
+        s.reports = json!({lane: {"native_status": true, "state": "blocked", "ts": s.now - 5.0, "event": "PermissionRequest"}});
+        s.panes.insert(lane.into(), prompt.into());
+        assert_eq!(s.derive_status_explain(lane, true).0, "blocked");
     }
 
     #[test]
