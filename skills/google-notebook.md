@@ -166,6 +166,28 @@ $G pull "$NB" [dir]   # everything: notebook.json, sources/<title>.txt, notes.js
                       # dir defaults to ~/.amux/google-notebook/notebooks/<id>
 ```
 
+Every notebook gets one local file, `notebook.md`, in the folder its outputs go
+to. Write it as soon as the sources are in, before any audio or video is done,
+and add each output when it arrives:
+
+```markdown
+# <notebook title>
+
+Notebook: [<title>](https://notebook.google.com/notebook/<id>), created <date>.
+
+## Sources
+- <title>: <path or URL>
+
+## Prompts
+- <each prompt, or the file it is in>
+
+## Output
+- [<file name>](<file name>): <length or size>, or "generating, started <time>"
+```
+
+If the folder the owner keeps these in has its own rules (a README beside the
+other notebooks), follow them.
+
 Text outputs (reports, notes, chat) can go in the repo the work belongs to and
 be committed there. Audio, video and slide files are large: keep them out of
 git (the default folder, or a path the owner names). Give the owner the
@@ -173,6 +195,21 @@ absolute path of each file.
 
 ## 5. Report
 
-Name the notebook and its link (`https://notebook.google.com/notebook/<id>`),
-what went in, what came out and where it is on disk. If a step failed, say
-which one and the line `~/.amux/google-notebook/gnb.log` recorded for it.
+Answer with a link to the local `notebook.md`: its absolute path, alone on its
+own line, which amux shows as a link that opens the file.
+
+```
+/abs/path/to/<subject>/notebook.md
+```
+
+Put each finished output's absolute path on its own line the same way. The
+Google address is in `notebook.md`; do not give it as the answer, since it
+needs the owner's Google sign-in and is not the local copy. Then say what went
+in and what came out.
+
+Audio and video take minutes. If one is still generating, say so, then finish
+the job: wait for it (`$G artifact wait <id> -n "$NB"`), download it, add it to
+`notebook.md`, and report again with its path.
+
+If a step failed, say which one and the line `~/.amux/google-notebook/gnb.log`
+recorded for it.

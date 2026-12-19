@@ -289,3 +289,90 @@ test('Messages names where a message beside the worker was sent, and shows it on
   expect(await page.evaluate(w => (window as any)._cmdRecallBuild(w + '@chat'), W)).toEqual(['is the page public']);
   expect(await page.evaluate(w => (window as any)._cmdRecallBuild(w), W), 'the worker\'s own recall is unchanged').toEqual([]);
 });
+
+// Owner, 2026-12-18, on a screenshot of Converse's sidecar: "sidecars should be terminal sidecars",
+// and the answer "should be a link to the local notebook file". It was a plain list: no links, long
+// paths cut at the edge, nothing to type in.
+test('Converse\'s sidecar is a terminal: the same painting, links that open, and the composer', async ({ page }, info) => {
+  const W = 'sc-fixture', FILE = '/Users/owner/Learn/Audio/Stoic philosophy/notebook.md';
+  const sent: any[] = [], pressed: string[] = [], opened: string[] = [];
+  let busy = false;
+  const messages: any[] = [
+    { role: 'user', text: '[08:20 PM] make me a notebook on Heraclitus' },
+    { role: 'assistant', tools: ['Bash'], tool_calls: [{ id: 't1', name: 'Bash', args: '{"command":"gnb create Heraclitus"}', result: 'one\ntwo\nthree\nfour\nfive', done: true }],
+      text: 'Your **notebook** is ready:\n\n' + FILE + '\n\nThe guide is [here](/Users/owner/Learn/Audio/Stoic%20philosophy/Companion%20dialogue.md), and `/Users/owner/Learn/Audio/Heraclitus/prompt-01.txt` is the prompt.\n' + 'a-long-unbroken-token'.repeat(12) },
+  ];
+  await page.route(/\/api\/sessions(\?.*)?$/, r => r.request().method() === 'GET'
+    ? r.fulfill({ json: [{ name: W, dir: '/tmp', running: true, status: 'idle', provider: 'claude' }] }) : r.fallback());
+  await page.route(/\/api\/sessions\/sc-fixture\/sidecars/, r => {
+    const id = new URL(r.request().url()).pathname.split('/')[5];
+    return r.fulfill({ json: id ? { ok: true, running: true, from: 'live', output: 'review screen' }
+      : { ok: true, measured: true, n_considered: 1, converse: { key: W + '@converse', name: 'Converse', open: true },
+        sidecars: [{ id: 'a1b2c1', name: 'review', created: 1797000000, provider: 'claude', running: true }] } });
+  });
+  await page.route(/\/api\/sessions\/sc-fixture(@|%40)converse\//, r => {
+    const path = new URL(r.request().url()).pathname;
+    if (path.endsWith('/chat/interrupt')) { pressed.push('interrupt'); busy = false; return r.fulfill({ json: { ok: true, interrupted: true } }); }
+    if (path.endsWith('/send') && r.request().method() === 'POST') {
+      const b = r.request().postDataJSON(); sent.push(b); busy = true;
+      messages.push({ role: 'user', text: b.text });
+      return r.fulfill({ json: { ok: true, msg_id: b.msg_id, submitted: true, submission: 'confirmed' } });
+    }
+    if (path.endsWith('/chat')) return r.fulfill({ json: { messages, busy, queue: [], streaming: busy ? { text: 'Reading the sou', tools: [] } : null } });
+    return r.fulfill({ status: 404, json: { error: 'not a lane route: ' + path } });
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).openPeek === 'function' && (0, eval)('sessions').length === 1);
+  await page.evaluate(n => { (window as any).openPeek(n); (window as any).setPeekTab('sidecars'); }, W);
+  const row = page.locator('#peek-sidecars-panel .sc-converse'), term = row.locator('#sc-term-converse');
+  await row.locator('summary .sc-name').click();
+  await expect(term).toContainText('make me a notebook on Heraclitus');
+  // The terminal's own component and its words: prompt, call, start of the result, answer.
+  await expect(term).toHaveClass(/overlay-body/);
+  await expect(term).toContainText('Bash(gnb create Heraclitus)');
+  await expect(term).toContainText('+2 lines');
+  await expect(term).not.toContainText('four');
+  await expect(term).not.toContainText('08:20 PM');
+  await expect(term).not.toContainText('**');
+  await expect(term.locator('[data-msg-kind="unknown"]'), 'who asked is never unknown here').toHaveCount(0);
+  // The local file is one link, spaces and all; so is a link with other words on it.
+  const link = term.locator(`[data-path="${FILE}"]`).first();
+  await expect(link).toHaveText(FILE);
+  await expect(term.locator('[data-path$="Stoic philosophy/Companion dialogue.md"]')).toHaveText('here');
+  await expect(term.locator('[data-path="/Users/owner/Learn/Audio/Heraclitus/prompt-01.txt"]')).toHaveCount(1);
+  expect(await term.locator('[data-path$="Audio/Stoic"], [data-path="philosophy/notebook.md"]').count(), 'no half links').toBe(0);
+  await page.evaluate(() => { (window as any).__opened = []; (window as any)._openLinkedPath = (a: any, e: any) => { e?.preventDefault?.(); (window as any).__opened.push(a.dataset.path); }; });
+  await link.click();
+  opened.push(...await page.evaluate(() => (window as any).__opened));
+  expect(opened).toEqual([FILE]);
+  // Nothing is cut off: the long token wraps inside the terminal.
+  expect(await term.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'no sideways scroll').toBe(true);
+  await page.screenshot({ path: info.outputPath('converse-terminal.png') });
+
+  // The worker view's own composer types to it, and Esc stops the reply.
+  await expect(row.locator('#peek-cmd-row')).toBeVisible();
+  await expect.poll(() => page.evaluate('_peekComposerTarget()')).toBe(W + '@converse');
+  await page.locator('#peek-cmd-input').fill('what is fragment 53');
+  await page.locator('#peek-overlay .send-split-main').click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0].text).toContain('what is fragment 53');
+  await expect(term).toContainText('Reading the sou');
+  await expect(term).toContainText('Working');
+  await page.evaluate(() => (window as any).peekQuickKeys('Escape'));
+  await expect.poll(() => pressed).toEqual(['interrupt']);
+  await expect(term).not.toContainText('Working');
+  await page.screenshot({ path: info.outputPath('converse-terminal-typed.png') });
+
+  // Opening another sidecar takes the composer there; Converse offers it back.
+  await page.locator('.sc-item', { hasText: 'review' }).locator('summary .sc-name').click();
+  await expect.poll(() => page.evaluate('_peekComposerTarget()')).toBe(W + '@sc-a1b2c1');
+  await row.getByRole('button', { name: 'Type to Converse' }).click();
+  await expect.poll(() => page.evaluate('_peekComposerTarget()')).toBe(W + '@converse');
+  // A redraw of the list keeps it there, and the Terminal tab gives it back to the worker.
+  await page.evaluate(() => (window as any)._scLoad());
+  await page.waitForTimeout(300);   // the redraw's own toggle events
+  await expect(row.locator('#peek-cmd-row')).toBeVisible();
+  await page.evaluate(() => (window as any).setPeekTab('terminal'));
+  expect(await page.evaluate('_peekComposerTarget()')).toBe(W);
+  if (page.viewportSize()!.width <= 600) expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+});

@@ -18788,9 +18788,17 @@ function _peekComposerTarget() {
   return _peekSidecarTarget() || (typeof _peekChatTarget === 'function' && _peekChatTarget()) || peekSession;
 }
 // The open sidecar the composer sits in (Sidecars tab), as a session key
-// `<worker>@sc-<id>` that /api/sessions/<key>/send|keys|peek serve.
+// `<worker>@sc-<id>` that /api/sessions/<key>/send|keys|peek serve. Converse's
+// own sidecar is `<worker>@converse`.
 function _peekSidecarTarget() {
-  return (_peekTab === 'sidecars' && peekSession && typeof _sc !== 'undefined' && _sc.active) ? peekSession + '@sc-' + _sc.active : null;
+  if (_peekTab !== 'sidecars' || !peekSession || typeof _sc === 'undefined' || !_sc.active) return null;
+  return peekSession + (_sc.active === 'converse' ? '@converse' : '@sc-' + _sc.active);
+}
+// The lane the composer types to when no pane is behind it: the Chat tab's, or
+// Converse's sidecar. Keys mean the same in both (Esc stops the reply).
+function _peekPanelessTarget() {
+  const sc = _peekSidecarTarget();
+  return sc && sc.endsWith('@converse') ? sc : _peekChatTarget();
 }
 function _peekComposerSwap() {
   const t = _peekComposerTarget();
@@ -24205,6 +24213,20 @@ function _detectTextLinks(plain) {
     }
     add(m.index, end, 'url', val);
   }
+  // A PATH WITH SPACES IS ONE LINK (owner, 2026-12-18: the answer should be "a link to the local
+  // notebook file"). ".../Audio/Stoic philosophy/notebook.md" linked as the folder ".../Audio/Stoic"
+  // and a file "philosophy/notebook.md", neither of which exists. Text gives a space no meaning, so
+  // it counts as part of the path only where the path's ends are certain: between backticks, or
+  // alone on its line. An option or a second path on the line makes it a command, not a path.
+  const spaced = new RegExp(String.raw`(\x60|^[ \t]*(?:[⏺•*-][ \t]+)?)((?:\/(?:Users|home|Volumes|private|tmp|opt|mnt|srv)|~)\/[^\n\x60<>"|:;$]* [^\n\x60<>"|:;$]*\w` + fileEnd + String.raw`)(\x60|[ \t]*$)`, 'gm');
+  while ((m = spaced.exec(plain))) {
+    const v = m[2], st = m.index + m[1].length;
+    if ((m[1] === '\x60') !== (m[3] === '\x60')) continue;
+    if (/ [-~/@(]|\.[A-Za-z0-9]{1,8} /.test(v)) continue;
+    // With no slash after the space it may be a program and its argument.
+    if (m[1] !== '\x60' && !v.slice(v.lastIndexOf(' ')).includes('/') && !/\.(?:md|pdf|mp3|m4a|mp4|wav|docx?|pptx?|xlsx?|png|jpe?g|html)$/i.test(v)) continue;
+    add(st, st + v.length, 'file', v);
+  }
   // A WRAPPED PATH IS ONE LINK (owner, 2026-12-10: "Sometimes split by pane is
   // not visible here"). Claude Code wraps a long path at the pane width and
   // indents the rest: ".../customers/tubescience/stratrat/" then
@@ -28816,13 +28838,13 @@ async function sendPeekCmd() {
   const original = inp.value;
   const text = original.trim();
   const files = peekFiles.filter(f => f.path);
-  if (!text && !files.length) { _submitSuggestion(session, true, 'Enter'); return; }
+  if (!text && !files.length) { if (!session.endsWith('@converse')) _submitSuggestion(session, true, 'Enter'); return; }
   let message = text;
   if (files.length) message = [text, ...files.map(f => '@' + f.path)].filter(Boolean).join(' ');
   const atSelector = _waitingNow(session);
   // The Chat tab's chat queues turns itself and has no steering queue; a sidecar
   // has none either (it receives nothing but what is typed to it): both send.
-  const queued = _sendMode === 'queue' && !atSelector && !_chatCompanionOf(session) && !String(session).includes('@sc-');
+  const queued = _sendMode === 'queue' && !atSelector && !_chatCompanionOf(session) && !/@(sc-|converse$)/.test(session);
   if (!queued) {
     const routed = _atRoute(message);
     if (routed && routed.target !== session) {
@@ -28929,6 +28951,7 @@ function _peekVisibleCols() {
 async function peekQuickKeys(keys) {
   if (!peekSession) return;
   const sidecar = _peekSidecarTarget();
+  if (sidecar && sidecar.endsWith('@converse')) return _chipChatAction({ action: 'keys', value: keys }, sidecar);
   const result = await doKeys(sidecar || peekSession, keys);
   if (sidecar) { _scPoll(_sc.active, true); return result; }
   _refreshPeekSoon();
@@ -30345,7 +30368,7 @@ async function _chipKeySequence(name, keys, isPeek) {
 }
 function _chipAction(chip, sessionName, isPeek) {
   const chatTarget = isPeek && (chip.action === 'send' || chip.action === 'keys')
-    && typeof _peekChatTarget === 'function' && _peekChatTarget();
+    && typeof _peekPanelessTarget === 'function' && _peekPanelessTarget();
   if (chatTarget) return _chipChatAction(chip, chatTarget);
   if (chip.action === 'send') {
     if (isPeek) peekQuickSend(chip.value);
@@ -30423,7 +30446,7 @@ function renderChips(container, sessionName, isPeek) {
   // terminal (chat) has nothing for them to press. Indexes stay the originals.
   const who = sessionName || (isPeek ? peekSession : '');
   const noKeys = !!who && !_peekShowsTerminal(who);
-  const chatTab = isPeek && !sessionName && typeof _peekChatTarget === 'function' && !!_peekChatTarget();
+  const chatTab = isPeek && !sessionName && typeof _peekPanelessTarget === 'function' && !!_peekPanelessTarget();
   let html = '';
   chips.forEach((chip, i) => {
     if (chatTab ? (chip.action === 'keys' && !_CHAT_CHIP_KEYS[chip.value]) : (noKeys && chip.action === 'keys')) return;
@@ -94673,8 +94696,11 @@ function _scRender() {
     const open = _sc.open.has('converse');
     items.unshift(`<details class="sc-item sc-converse" data-sc="converse"${open ? ' open' : ''} ontoggle="_scToggle('converse', this.open)">
       <summary><span class="sc-chev" aria-hidden="true">&#x25B8;</span><span class="sc-dot sc-on"></span><b class="sc-name">Converse</b>
-        <span class="ui-help sc-meta">the voice's own sidecar &middot; read only here</span></summary>
-      <div class="sc-body"><div class="sc-transcript" id="sc-term-converse"></div></div></details>`);
+        <span class="ui-help sc-meta">the voice's own sidecar</span></summary>
+      <div class="sc-body">
+        <div class="overlay-body sc-term" id="sc-term-converse" tabindex="0" aria-label="Terminal of Converse"></div>
+        <div class="sc-compose" id="sc-compose-converse">${_sc.active === 'converse' ? '' : `<button class="btn sc-type-here" onclick="_scActivate('converse')">Type to Converse</button>`}</div>
+      </div></details>`);
   }
   el.innerHTML = items.length ? items.join('') : _sc.q ? _pagesEmptyBox(_icon('search'), 'No sidecar matches', 'No name, terminal or message here holds every word of \u201c' + esc(_sc.q) + '\u201d.') : _pagesEmptyBox('&#x29C9;', 'No sidecars yet', 'A sidecar is a terminal beside this worker: its CLI and folder, on a conversation of its own, and nothing is delivered to it. Make one for a side question, a check or a second line of work, and name it.');
   for (const id of _sc.open) _scPoll(id, true);
@@ -94682,21 +94708,71 @@ function _scRender() {
   // sidecar last opened: a details drawn already open fires no toggle, so
   // coming back to this tab left the composer under the worker's terminal,
   // out of sight (2026-12-16 e2e).
-  const target = (keep && _sc.open.has(keep) && _sc.list.some(x => x.id === keep)) ? keep
-    : [..._sc.open].reverse().find(x => x !== 'converse' && _sc.list.some(s => s.id === x));
+  const target = (keep && _sc.open.has(keep) && _scName(keep)) ? keep
+    : [..._sc.open].reverse().find(_scName);
   if (target && _scShowing()) _scActivate(target);
 }
 function _scToggle(id, open) {
   if (open) {
+    // Redrawing the list fires a toggle for each row drawn open. Only a row the reader just opened
+    // takes the composer; with two open, every redraw gave it to the last one.
+    if (_sc.open.has(id)) return;
     _sc.open.add(id); _scPoll(id, true);
-    if (id !== 'converse') _scActivate(id);
+    _scActivate(id);
   } else {
     _sc.open.delete(id); clearTimeout(_sc.timers[id]); delete _sc.timers[id];
     if (_sc.active === id) {
-      const next = [..._sc.open].reverse().find(x => x !== 'converse' && _sc.list.some(s => s.id === x));
+      const next = [..._sc.open].reverse().find(_scName);
       if (next) _scActivate(next); else _scComposerHome();
     }
   }
+}
+// A sidecar's name while it is in the list, else ''.
+function _scName(id) {
+  if (id === 'converse') return _sc.converse ? 'Converse' : '';
+  const s = _sc.list.find(x => x.id === id);
+  return s ? s.name || 'Sidecar' : '';
+}
+// CONVERSE'S SIDECAR IS A TERMINAL LIKE THE OTHERS (owner, 2026-12-18: "sidecars should be terminal
+// sidecars"). Its turns run headless, so the voice can stream them, and there is no pane to capture:
+// this writes the same conversation the way the CLI prints one (the prompt, each tool call with the
+// start of its result, the answer), and the terminal's own pipeline paints it. Links, colours and
+// search behave as in any terminal. It used to be a plain list with no links, cut at the edge.
+function _scLaneAnsi(d) {
+  const E = '\x1b[', dim = t => E + '2m' + t + E + '0m', hang = (t, n) => String(t).replace(/\n/g, '\n' + ' '.repeat(n));
+  const link = (label, url) => '\x1b]8;;' + url + '\x1b\\' + label + '\x1b]8;;\x1b\\';
+  const local = p => 'file://' + p.split('/').map(encodeURIComponent).join('/');
+  const isPath = v => /^\/[^\n]*\.[A-Za-z0-9]{1,8}$/.test(v);
+  const text = t => String(t || '').replace(/\x1b/g, '').trim()
+    .replace(/\[([^\]\n]+)\]\(<?(https?:\/\/[^)\s>]+|\/[^)\n>]+)>?\)/g, (m, label, to) => {
+      const at = /^\//.test(to) ? to.replace(/%20/g, ' ') : '';
+      return at ? (isPath(at) ? link(label, local(at)) : label + ' ' + at) : link(label, to);
+    })
+    .replace(/\x60([^\x60\n]+)\x60/g, (m, v) => isPath(v) && v.includes(' ') ? link(v, local(v)) : E + '38;5;153m' + v + E + '39m')
+    .replace(/\*\*([^*\n]+)\*\*/g, E + '1m$1' + E + '22m')
+    .replace(/^#{1,6} +(.+)$/gm, E + '1m$1' + E + '22m');
+  const out = [];
+  const turn = m => {
+    // A saved turn has its calls in tool_calls (an old one only their names in tools); a live one has them in tools.
+    for (const c of (m.tool_calls && m.tool_calls.length ? m.tool_calls : m.tools || [])) {
+      const t = typeof c === 'string' ? { name: c } : c;
+      const did = _chatToolSummary(t), lines = String(t.result == null ? '' : t.result).trim().split('\n');
+      let row = '⏺ ' + E + '1m' + (t.name || 'tool') + E + '22m' + (did ? '(' + did + ')' : '');
+      if (lines[0]) row += '\n' + dim('  ⎿  ' + (t.is_error ? 'Error: ' : '') + hang(lines.slice(0, 3).join('\n'), 5) + (lines.length > 3 ? '\n     … +' + (lines.length - 3) + ' lines' : ''));
+      out.push(row);
+    }
+    if (m.text) out.push('⏺ ' + hang(text(m.text), 2));
+    if (m.error) out.push(E + '31m⏺ ' + hang(m.error, 2) + E + '0m');
+  };
+  for (const m of d.messages || []) {
+    if (m.role !== 'user') { turn(m); continue; }
+    const said = String(m.text || '');
+    out.push('❯ ' + hang((_hasSendTimeStamp(said) ? said.replace(/^\[[^\]]*\]\s/, '') : said).trim(), 2));
+  }
+  if (d.streaming) turn(d.streaming);
+  if (d.streaming || d.busy) out.push(dim('✻ Working…'));
+  for (const q of d.queue || []) out.push(dim('❯ ' + hang(q.text || '', 2) + '  (next)'));
+  return out.join('\n\n');
 }
 // The composer moves into this sidecar and types to it.
 function _scActivate(id) {
@@ -94705,8 +94781,7 @@ function _scActivate(id) {
   if (!_sc.home) _sc.home = { parent: row.parentNode, next: row.nextSibling };
   if (_sc.active && _sc.active !== id) {
     const prev = document.getElementById('sc-compose-' + _sc.active);
-    const s = _sc.list.find(x => x.id === _sc.active);
-    if (prev && !prev.querySelector('.sc-type-here')) prev.innerHTML = '<button class="btn sc-type-here" onclick="_scActivate(\'' + escJs(_sc.active) + '\')">Type to ' + esc((s && s.name) || 'this sidecar') + '</button>';
+    if (prev && !prev.querySelector('.sc-type-here')) prev.innerHTML = '<button class="btn sc-type-here" onclick="_scActivate(\'' + escJs(_sc.active) + '\')">Type to ' + esc(_scName(_sc.active) || 'this sidecar') + '</button>';
   }
   _sc.active = id;
   slot.innerHTML = '';
@@ -94732,25 +94807,33 @@ function _scComposerFollow() {
   try { const c = document.getElementById('peek-chips'); if (c) renderChips(c, '', true); } catch (e) { console.warn('[sidecars] chips not rendered', e); }
   try { _syncComposerPending(); } catch (e) { console.warn('[sidecars] send button not synced', e); }
 }
+// The newest line stays in view unless the reader scrolled up.
+function _scPaint(el, html, now) {
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  if (html !== el._lastHTML) { el._lastHTML = html; el.innerHTML = html; }
+  if (atBottom || now) el.scrollTop = el.scrollHeight;
+}
 async function _scPoll(id, now) {
   clearTimeout(_sc.timers[id]);
   if (!_sc.open.has(id) || !document.getElementById('peek-sidecars-panel')?.classList.contains('active')) return;
   const worker = _sc.worker;
+  let working = false;
   try {
     if (id === 'converse') {
-      const r = await fetch(API + '/api/sessions/' + encodeURIComponent(_sc.converse.key) + '/chat?limit=40', { headers: _authHeaders() });
-      const d = await r.json();
+      const d = await _scFetch(API + '/api/sessions/' + encodeURIComponent(_sc.converse.key) + '/chat?limit=40');
       const el = document.getElementById('sc-term-converse');
-      const msgs = (d.messages || d.history || d.items || []);
-      if (el && worker === _sc.worker) el.innerHTML = msgs.length ? msgs.map(m => '<div class="sc-msg sc-' + esc(m.role || '') + '"><b>' + esc(m.role === 'user' ? 'Converse' : 'Sidecar') + '</b> ' + esc(String(m.text || m.content || '')) + '</div>').join('') : '<div class="ui-help">Nothing asked yet.</div>';
+      working = !!(d.busy || d.streaming);
+      if (el && worker === _sc.worker) {
+        const shown = _scLaneAnsi(d);
+        // Only the voice and the owner can ask here, so a prompt the ledger has no row for is still known.
+        const html = _peekLiveHtml(shown).replace(/peek-prompt-unknown" data-msg-kind="unknown" data-msg-label="[^"]*"/g, 'peek-prompt-chat" data-msg-kind="chat" data-msg-label="Converse"');
+        _scPaint(el, shown ? html : '<span class="ui-help">Nothing asked yet.</span>', now);
+      }
     } else {
       const d = await _scFetch(_scUrl(id, '/peek'));
       const el = document.getElementById('sc-term-' + id);
       if (el && worker === _sc.worker) {
-        const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-        const html = d.output ? _peekLiveHtml(d.output) : '<span class="ui-help">' + (d.running === false ? 'Stopped. Start it to type here.' : 'Starting&hellip;') + '</span>';
-        if (html !== el._lastHTML) { el._lastHTML = html; el.innerHTML = html; }
-        if (atBottom || now) el.scrollTop = el.scrollHeight;
+        _scPaint(el, d.output ? _peekLiveHtml(d.output) : '<span class="ui-help">' + (d.running === false ? 'Stopped. Start it to type here.' : 'Starting&hellip;') + '</span>', now);
         const item = _sc.list.find(s => s.id === id);
         if (item && item.running !== d.running) { item.running = d.running; const dot = el.closest('.sc-item')?.querySelector('.sc-dot'); if (dot) dot.outerHTML = _scDot(item); }
       }
@@ -94758,7 +94841,7 @@ async function _scPoll(id, now) {
   } catch (e) {
     console.warn('[sidecars] could not read', id, e);
   }
-  if (_sc.open.has(id) && worker === _sc.worker) _sc.timers[id] = setTimeout(() => _scPoll(id), id === 'converse' ? 4000 : 1500);
+  if (_sc.open.has(id) && worker === _sc.worker) _sc.timers[id] = setTimeout(() => _scPoll(id), id === 'converse' && !working && _sc.active !== id ? 4000 : 1500);
 }
 // One create at a time: a slow start used to look like nothing happened, and
 // each further press saved another sidecar of the same name.

@@ -85,3 +85,15 @@ test('a folder path in output is a folder link', () => {
   assert.deepEqual(paths(f), ['/Users/javan/x/shot.png']);
   assert.deepEqual(dirs(f), []);
 });
+
+// Owner, 2026-12-18: the answer should be a link to the local notebook file, and
+// that file's folder has a space in its name.
+test('a path with spaces is one link when its ends are certain', () => {
+  const N = '/Users/owner/Learn/Audio/Stoic philosophy/notebook.md';
+  for (const t of [N, '  ' + N, '- ' + N, '⏺ ' + N, 'saved in `' + N + '`, next to', 'a\n' + N + '\nb']) assert.deepEqual(paths(html(t)), [N], t);
+  assert.deepEqual(paths(html('/Users/owner/Audio/Heraclitus on Flux Strife and Fate.mp3')), ['/Users/owner/Audio/Heraclitus on Flux Strife and Fate.mp3']);
+  // Commands and prose on a line of their own are not one path.
+  assert.deepEqual(paths(html('/Users/owner/a/x.sh --out b/c.md')).filter(p => p.includes(' ')), []);
+  assert.deepEqual(paths(html('/Users/owner/a/x.md and /Users/owner/b/y.md')), ['/Users/owner/a/x.md', '/Users/owner/b/y.md']);
+  assert.deepEqual(paths(html('/Users/owner/bin/tool notes.txt')).filter(p => p.includes(' ')), []);
+});

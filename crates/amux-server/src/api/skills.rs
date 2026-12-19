@@ -808,6 +808,10 @@ mod write_tests {
         for part in ["~/.amux/google-notebook/gnb", "notebooklm-py==$V", "amux cdp open", "import-cookies", "gnb pull", "verdict=auth_ok"] {
             assert!(g.contains(part), "the skill lacks {part}");
         }
+        // The answer is the local file, not the Google address (owner, 2026-12-18).
+        let report = g.split("## 5. Report").nth(1).unwrap_or("");
+        assert!(report.contains("notebook.md") && !report.contains("https://notebook.google.com"),
+            "the report step links the local notebook file: {report}");
     }
 
     /// Governance PR 21: the compliance skill ships, names the three CLI reads
