@@ -5298,6 +5298,9 @@ mod tests {
             std::process::Command::new("git")
                 .args(args)
                 .current_dir(&d)
+                // A worker's own commit identity would win over the config below.
+                .env_remove("GIT_AUTHOR_NAME")
+                .env_remove("GIT_COMMITTER_NAME")
                 .output()
                 .unwrap()
         };
