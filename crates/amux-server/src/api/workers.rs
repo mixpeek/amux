@@ -2208,7 +2208,11 @@ async fn resolve_key(state: &AppState, key: String) -> Result<String, Response> 
     })
     .await;
     match joined {
-        Ok(Ok(Some(row))) if !row.display_name.is_empty() && !crate::api::worker_control::name_leaves_its_folder(&row.display_name) => Ok(row.display_name),
+        Ok(Ok(Some(row))) if crate::api::worker_control::name_leaves_its_folder(&row.display_name) => Err(err(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "invalid session name", "code": "invalid_worker_name", "why": "this worker's stored name is a path; rename it from the dashboard"}),
+        )),
+        Ok(Ok(Some(row))) if !row.display_name.is_empty() => Ok(row.display_name),
         // A row with no display name has no env file to address either, so the
         // key the caller used is the best remaining handle; the verb's own
         // existence gate then reports the miss under the name they asked for.
@@ -2926,8 +2930,15 @@ mod tests {
         std::fs::create_dir_all(home.path().join("sessions")).unwrap();
         std::fs::write(home.path().join("escaped.env"), "CC_DIR=/tmp\n").unwrap();
         let _home = crate::api::settings::test_env::set_home(home.path());
-        let (app, _dir) = app();
-        let id = create(&app, "../escaped").await;
+        let (app, dir) = app();
+        // A new worker can no longer take such a name (worker_control.rs), so this is one
+        // stored before that rule.
+        let id = create(&app, "fine").await;
+        let changed = rusqlite::Connection::open(dir.path().join("amux-test.db"))
+            .unwrap()
+            .execute("UPDATE _amux_workers SET display_name='../escaped' WHERE id=?1", [&id])
+            .unwrap();
+        assert_eq!(changed, 1, "the old name is on record");
 
         let (st, _, v) = send(
             &app,

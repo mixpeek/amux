@@ -46,9 +46,10 @@ fn decoded(seg: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A name becomes part of a file path, so it may not be a path.
+/// A name becomes part of a file path, so it may not be a path. A `%` left
+/// after decoding is a path still wrapped, and no worker has one in its name.
 pub(crate) fn name_leaves_its_folder(name: &str) -> bool {
-    name == "." || name == ".." || name.contains(['/', '\\', '\0'])
+    name == "." || name == ".." || name.contains(['/', '\\', '\0', '%'])
 }
 
 /// The worker a path names and what is asked of it: `("w", "git/push")`.
@@ -125,7 +126,13 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
             return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"ok": false, "error": "that request is too large"}))).into_response();
         };
         // Not JSON: the handler answers it, and changes nothing.
-        let field = serde_json::from_slice::<Value>(&bytes).ok().and_then(|b| widens(&b, creating));
+        let parsed = serde_json::from_slice::<Value>(&bytes).ok();
+        // A new or changed name becomes a file path too.
+        if parsed.as_ref().is_some_and(|b| ["display_name", "name"].iter().any(|k| b[*k].as_str().is_some_and(name_leaves_its_folder))) {
+            return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "code": "invalid_worker_name",
+                "error": "a worker's name may not be a path"}))).into_response();
+        }
+        let field = parsed.and_then(|b| widens(&b, creating));
         if let Some(refusal) = field.and_then(|f| not_the_owner(&parts.headers, &name, f)) {
             return refusal;
         }
@@ -155,7 +162,7 @@ mod tests {
                           ("/api/workers", Some(("", ""))), ("/api/board", None), ("/api/workersfoo/x", None), ("/api/workers/%zz/x", Some(("%zz", "x")))] {
             assert_eq!(addressed(p), want.map(|(a, b)| (a.to_string(), b.to_string())), "{p}");
         }
-        for (n, bad) in [("w", false), ("a.b-c_d", false), ("wk_01ab", false), ("../amux", true), ("..", true), ("a/", true), ("a\\b", true)] {
+        for (n, bad) in [("w", false), ("a.b-c_d", false), ("wk_01ab", false), ("../amux", true), ("..", true), ("a/", true), ("a\\b", true), ("..%2Famux", true)] {
             assert_eq!(name_leaves_its_folder(n), bad, "{n}");
         }
     }

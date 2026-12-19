@@ -23856,7 +23856,7 @@ fn owner_asked_to_stop(state: &AppState, headers: &HeaderMap, caller: &str) -> O
     let text: String = conn.query_row(
         "SELECT text FROM cmd_history WHERE id=?1 AND session=?2 AND source_kind='owner' \
          AND type IN ('user','chat','converse') AND ts > ?3",
-        rusqlite::params![id, caller, (now_f64() - 86_400.0) as i64], |r| r.get(0)).ok()?;
+        rusqlite::params![id, caller, ((now_f64() - 86_400.0) * 1000.0) as i64], |r| r.get(0)).ok()?;
     let text = text.to_lowercase();
     ["stop", "pause", "freeze"].iter().any(|w| text.contains(w)).then_some(id)
 }
