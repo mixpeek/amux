@@ -51622,6 +51622,11 @@ const _DEEPLINK_HASH_RE = /^#(?:peek|issue|menu|view|path|edit|browser|bq|task|r
 // Named once, by the address or the tab's iframe (_chromeTabIdentity).
 const _isInTab = !!_listViewTabId;
 if (_isInTab) document.body.classList.add('in-tab');
+// A PAGE SHOWN INSIDE ANOTHER ONE HAS NO TAB (a split's Files pane, a worker in a
+// tile). It read itself as the page's own tab, so a Files pane that started first
+// wrote its folder as that tab's address and the page left its worker for the
+// folder, or it added a tab to the bar (red on main's CI, 2026-12-19).
+const _embedPage = !_isInTab && !!(window._peekEmbed || window._embedView);
 // A LINK OPENED IN A NEW BROWSER TAB IS A VIEWER, NOT A WINDOW (owner,
 // 2026-11-23: a middle-clicked path "shows the markdown under one of your
 // existing tabs ... that may not even correlate with where the relative link
@@ -51726,7 +51731,7 @@ function _chromeStripRead() {
 function _chromeStripJson(tabs) { return JSON.stringify({ tabs: tabs.map(t => ({ id: t.id, name: t.name || '' })) }); }
 let _chromeStripLast = '';
 function _chromeStripWrite() {
-  if (_isInTab || _linkViewer || _nativeTabs) return;
+  if (_isInTab || _embedPage || _linkViewer || _nativeTabs) return;
   const v = _chromeStripJson(_chromeTabs);
   if (v === _chromeStripLast) return;
   _chromeStripLast = v;
@@ -51845,7 +51850,7 @@ if (!_chromeTabs.some(t => t.id === _chromeActiveId)) _chromeActiveId = _chromeP
 let _chromeLinkBootFrom = 0;
 let _chromeLinkBootAdded = 0;
 (function _chromeBootOnLink() {
-  if (_isInTab || _nativeTabs || _linkViewer) return;
+  if (_isInTab || _embedPage || _nativeTabs || _linkViewer) return;
   if (!_DEEPLINK_HASH_RE.test(location.hash) && !/[?&]view=/.test(location.search)) return;
   let nav = '';
   try { nav = (performance.getEntriesByType('navigation')[0] || {}).type || ''; } catch (e) { console.warn('[amux] chrome_tab_link_boot: navigation type unreadable, keeping the saved tab', e); }
@@ -51875,7 +51880,7 @@ let _chromeBootAdopted = '';
 // did nothing (2026-12-15; land-approve.spec.ts failed whenever the timing allowed).
 const _CHROME_ACTION_LINKS = ['#land-approve=', '#bridge-approve=', '#digest-veto=', '#task=', '#issue=', '#messages=', '#menu='];
 (function _chromePageAdoptView() {
-  if (_isInTab || _nativeTabs || _linkViewer || _chromeLinkBootFrom) return;
+  if (_isInTab || _embedPage || _nativeTabs || _linkViewer || _chromeLinkBootFrom) return;
   const opened = location.hash || '';
   if (_CHROME_ACTION_LINKS.some(p => opened.startsWith(p))) {
     console.info('[amux] chrome_tab_boot_view', { verdict: 'page_kept_opened_action_link', tab: _chromePageId, link: opened.slice(0, opened.indexOf('=') + 1) });
@@ -52222,7 +52227,7 @@ let _chromeSaveFailed = 0;
 // ownOnly: this browser tab's state, not the shared strip (adopting another
 // window's strip must not write it back).
 function _chromeSave(ownOnly) {
-  if (_isInTab || _linkViewer) return;
+  if (_isInTab || _embedPage || _linkViewer) return;
   try {
     sessionStorage.setItem(_CHROME_STATE_KEY, JSON.stringify({ tabs: _chromeTabs, active: _chromeActiveId, page: _chromePageId }));
   } catch (e) {
@@ -52246,7 +52251,7 @@ function _chromeTabWhere() {
   return { active: _chromeActiveId, active_at: at, page: _chromePageId, page_at: _chromeTabs.findIndex(t => t.id === _chromePageId), n_tabs: _chromeTabs.length };
 }
 function _chromeTabBeacon(verdict, extra) {
-  if (_isInTab || _linkViewer || _nativeTabs) return;
+  if (_isInTab || _embedPage || _linkViewer || _nativeTabs) return;
   try {
     // A report, not a command: through the shared beacon (keepalive, so the
     // report of a page being left outlives the page).
@@ -52334,7 +52339,7 @@ if (!_isInTab) {
 // before), and if it was this page, the page moves to that neighbour, as a
 // close made here does.
 function _chromeAdoptStrip(tabs, why) {
-  if (_isInTab || _linkViewer || _nativeTabs || !tabs || !tabs.length) return;
+  if (_isInTab || _embedPage || _linkViewer || _nativeTabs || !tabs || !tabs.length) return;
   const ids = new Set(tabs.map(t => t.id));
   const old = _chromeTabs;
   const near = id => {
@@ -52372,7 +52377,7 @@ function _chromeAdoptStrip(tabs, why) {
 // Read the shared strip now, for a browser tab that may have missed a change
 // (back from the background, about to hand out a new tab id).
 function _chromeStripCatchUp(why) {
-  if (_isInTab || _linkViewer || _nativeTabs) return;
+  if (_isInTab || _embedPage || _linkViewer || _nativeTabs) return;
   const cur = _chromeStripRead();
   if (cur && _chromeStripJson(cur) !== _chromeStripLast && _chromeStripJson(cur) !== _chromeStripJson(_chromeTabs)) _chromeAdoptStrip(cur, why);
 }
@@ -52382,7 +52387,7 @@ function _chromeStripCatchUp(why) {
 // without a hashchange, so it is read on a timer too) and follows the address
 // another browser tab writes there. A followed address is not written back.
 function _chromeMyTabId() {
-  if (_nativeTabs || _linkViewer) return null;
+  if (_nativeTabs || _linkViewer || _embedPage) return null;
   if (_isInTab) { const n = parseInt(_listViewTabId, 10); return Number.isInteger(n) ? n : null; }
   return _chromePageId;
 }
@@ -52404,7 +52409,7 @@ function _chromeOwnHash() {
   return (!_isInTab && _chromePageHash !== null) ? _chromePageHash : (location.hash || '');
 }
 function _chromeAddressShow() {
-  if (_isInTab || _nativeTabs || _linkViewer || !_chromeAddressReady) return;
+  if (_isInTab || _embedPage || _nativeTabs || _linkViewer || !_chromeAddressReady) return;
   try {
     const cur = location.hash || '';
     if (_chromeActiveId === _chromePageId) {
