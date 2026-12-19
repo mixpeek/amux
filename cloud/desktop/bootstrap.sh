@@ -230,11 +230,21 @@ user_append() { printf '%s\n' "$2" | as_user tee -a "$1" >/dev/null; }
 user_put() {  # stdin becomes this file, mode $2; whatever held the name is replaced, never followed
   as_user bash -c 'set -e; umask 077; rm -f -- "$1.new"; cat > "$1.new"; chmod "$2" "$1.new"; mv -fT -- "$1.new" "$1"' _ "$1" "${2:-644}"
 }
+# A named pipe or a device where one of these files belongs would leave setup waiting on it for ever.
+user_plain_files() {
+  local f
+  for f in "$@"; do
+    as_user test ! -e "$HOME_DIR/$f" || as_user test -f "$HOME_DIR/$f" || {
+      echo "FATAL verdict=bootstrap_refused_not_a_file: $HOME_DIR/$f is not a regular file; remove it, then run this again" >&2; return 1; }
+  done
+}
 user_jq() {  # file, then jq's own arguments
   as_user bash -c 'set -e; f=$1; shift; [ -s "$f" ] || echo "{}" > "$f"; jq "$@" "$f" > "$f.tmp"; mv -fT -- "$f.tmp" "$f"' _ "$@"
 }
 # Every directory under the user's home is the USER's, including parents. A root-owned ~/.local made
 # Chrome die with "mkdir ~/.local/share: Permission denied" (first run).
+user_plain_files .profile .gitconfig .claude.json .claude.json.tmp .claude/settings.json .claude/settings.json.tmp \
+  .amux/server.env .amux/server.env.tmp .ssh/authorized_keys .ssh/known_hosts .ssh/config || exit 1
 for d in .local .local/bin .local/share .config .cache; do as_user mkdir -p "$HOME_DIR/$d"; done
 
 # ── Grok Build CLI: xAI's own installer into the user's ~/.grok, linked onto the system PATH that

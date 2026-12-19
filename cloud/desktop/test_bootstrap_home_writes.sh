@@ -61,7 +61,7 @@ home() {
 run() {
   env AMUX_SKIP_PACKAGES=1 AMUX_SKIP_GROK=1 AMUX_DOMAIN=box.example.com AMUX_WEB_USERS='ann:pw:ann@example.com' \
     ANTHROPIC_API_KEY=key-0123456789abcdefghijklmnop GITHUB_TOKEN="${GH-secret-github}" TS_AUTHKEY=secret-tailnet AMUX_SSH_KEYS='ssh-ed25519 AAAAtest ann' AMUX_GITHUB_REPOS=o/r "$@" \
-    bash "$BOOT" > /tmp/out.log 2>&1; rc=$?
+    timeout -k 5 "${LIMIT:-600}" bash "$BOOT" > /tmp/out.log 2>&1; rc=$?
 }
 fail=0; checks=0
 ok() { checks=$((checks+1)); if eval "$2"; then :; else echo "FAIL $1"; fail=1; fi; }
@@ -90,6 +90,16 @@ for at in .xsession .profile .config/autostart/chrome-cdp.desktop .amux/server.e
   ok "a link at ~/$at had its root-owned content copied out" '! grep -rqs "ROOT ONLY $n" $H /etc/amux-door /etc/caddy /root/amux-deploy-keys.txt /tmp/out.log'
   ok "with ~/$at planted, root left a file it owns in the home" '[[ -z "$(find $H -user root -print -quit)" ]]'
 done
+
+# 1b. A named pipe where a file belongs: setup refuses it, and never waits on it. A name setup replaces
+# without reading is no reason to stop.
+for at in .profile .gitconfig .amux/server.env .amux/server.env.tmp .claude/settings.json .claude.json.tmp .ssh/authorized_keys .ssh/config; do
+  home; runuser -u amux -- bash -c 'mkdir -p "$(dirname "$1")"; rm -rf "$1"; mkfifo "$1"' _ "$H/$at"
+  LIMIT=120 run
+  ok "a pipe at ~/$at: rc=$rc, not refused by name" '[[ $rc == 1 ]] && grep -q "verdict=bootstrap_refused_not_a_file: $H/$at " /tmp/out.log'
+done
+home; runuser -u amux -- mkfifo $H/.xsession; LIMIT=120 run
+ok "a pipe at a name setup replaces stopped it (rc=$rc)" '[[ $rc == 0 && "$(cat $H/.xsession)" == startxfce4 ]]'
 
 # 2. Nothing of the user's runs or is installed as root: the script alone, beside none of its files.
 home; mkdir -p $H/Dev/amux/cloud/desktop /srv/alone; cp $BOOT /srv/alone/bootstrap.sh

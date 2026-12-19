@@ -581,6 +581,13 @@ jobs:
         run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_update_home_writes.sh
       - name: Re-running a Cloud server's setup, as root, follows no link a worker planted in its home
         run: docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_bootstrap_home_writes.sh
+      - name: The same setup script against a second test, written from the previous script alone
+        run: >-
+          docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash -c
+          'apt-get update -qq && apt-get install -y -qq jq git python3 sudo gettext-base openssl make >/dev/null &&
+          git config --global --add safe.directory "*" &&
+          mkdir /tree && cp -r /w/cloud /w/scripts /tree/ && rm /tree/cloud/desktop/test_bootstrap_*.sh &&
+          bash /w/cloud/desktop/test_bootstrap_attacks_independent.sh /tree'
       - name: The same update script against a second test, written from the previous script alone
         run: >-
           docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash -c
