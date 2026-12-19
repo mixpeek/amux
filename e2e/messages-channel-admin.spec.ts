@@ -111,7 +111,7 @@ test('an admin creates a channel, adds and removes people, renames and archives 
   await page.locator('#cv-ch-new').fill('Launch');
   await page.locator('#cv-ch-new-private').check();
   await page.locator('#cv-ch-create').click();
-  expect(calls.find(c => c.method === 'POST' && c.path === '')!.body).toEqual({ name: 'launch', private: true });
+  await expect.poll(() => calls.find(c => c.method === 'POST' && c.path === '')?.body).toEqual({ name: 'launch', private: true });
   const mate = page.locator('#cv-ch-body .cv-ch-person[data-email="mate@example.com"]');
   await expect(mate.locator('button')).toHaveText('Add');
   if (phone) await atLeast44(mate.locator('button'));

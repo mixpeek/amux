@@ -54393,7 +54393,12 @@ async function _crmDrawerRender() {
   if (!o) return;
   const gen = _crm.drawerGen = (_crm.drawerGen || 0) + 1;
   const el = _crmDrawerEl();
-  if (o.kind === 'new') { _crm.shown = 'new'; el.innerHTML = _crmNewHtml(o.id); return; }
+  if (o.kind === 'new') {
+    // An add form holds nothing a refresh could change, so one already open stays put.
+    const shown = 'new:' + o.id;
+    if (_crm.shown !== shown || !el.querySelector('.crm-form')) { _crm.shown = shown; el.innerHTML = _crmNewHtml(o.id); }
+    return;
+  }
   if (o.kind === 'campaign') {
     let c = null, seqs = [];
     let pool = null;

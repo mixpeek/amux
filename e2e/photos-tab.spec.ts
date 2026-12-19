@@ -84,13 +84,14 @@ test('Explore opens a collection; the viewer navigates, shows Info, and closing 
   // Back to the library, scrolled well down.
   await page.locator('[data-nav="photos"]:visible').first().click();
   await page.locator('.ph-body').evaluate((b) => { b.scrollTop = 4000; });
-  await page.waitForTimeout(150);
-  // A tile in the middle of the screen, so clicking it does not scroll.
-  const first = await page.evaluate(() => {
+  // The grid draws its tiles after the scroll. A tile in the middle of the screen, so clicking it does not scroll.
+  const middleTile = () => page.evaluate(() => {
     const b = document.querySelector('.ph-body')!.getBoundingClientRect();
     const t = [...document.querySelectorAll('.ph-tile')].find((x) => { const r = x.getBoundingClientRect(); return r.top > b.top + 80 && r.bottom < b.bottom - 80; }) as HTMLElement | undefined;
     return t ? t.dataset.id || null : null;
   });
+  await expect.poll(middleTile).toBeTruthy();
+  const first = await middleTile();
   expect(first).toBeTruthy();
   await page.locator('.ph-tile[data-id="' + first + '"]').click();
   const viewer = page.locator('.ph-viewer');
