@@ -6,7 +6,7 @@ import { test, expect } from './fixtures';
 import { cleanup } from './teardown';
 
 test('the voice reads every part of its worker, and opens, types to, reads and stops a sidecar', async ({ page }, info) => {
-  test.setTimeout(240_000);
+  test.setTimeout(480_000);
   await page.goto('/');
   await page.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN, { timeout: 20000 });
   const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
@@ -38,8 +38,19 @@ test('the voice reads every part of its worker, and opens, types to, reads and s
       log: `/api/sessions/${w}/log`, transcripts: `/api/sessions/${w}/transcripts`, 'last reply': `/api/sessions/${w}/last-message`,
       git: `/api/sessions/${w}/git`, sidecars: `/api/sessions/${w}/sidecars`, files: '/api/ls?path=/tmp', apps: '/api/pages',
     };
-    // A worker's log file appears a moment after it starts.
-    await expect.poll(async () => (await page.request.get(reads.log, { headers: auth })).status(), { timeout: 60_000 }).toBe(200);
+    // A worker's log file appears a moment after it starts. On a busy machine its
+    // shell setup can time out (up to 55 s seen), which leaves it stopped with no
+    // log: one that is still down after a minute is started again.
+    let downSince = Date.now();
+    await expect.poll(async () => {
+      const log = (await page.request.get(reads.log, { headers: auth })).status();
+      if (log !== 200 && Date.now() - downSince > 60_000) {
+        const me = await (await page.request.get(`/api/sessions/${w}`, { headers: auth })).json();
+        if (!me.running) await page.request.post(`/api/sessions/${w}/start`, { headers: auth, timeout: 90_000 });
+        downSince = Date.now();
+      }
+      return log;
+    }, { timeout: 240_000, intervals: [1000, 3000] }).toBe(200);
     const refused: string[] = [];
     for (const [what, path] of Object.entries(reads)) {
       const r = await say('amux_call', { method: 'GET', path });
