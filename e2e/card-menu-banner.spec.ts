@@ -2,6 +2,7 @@
 // scrolls to keep the list where it is, and that scroll closed the menu although its
 // button had not moved. A scroll that does move the button still closes it.
 import { test, expect } from './fixtures';
+import { cleanup } from './teardown';
 
 test('a banner above the list leaves an open worker menu open; scrolling the list closes it', async ({ page, request }, info) => {
   test.setTimeout(150_000);
@@ -34,5 +35,7 @@ test('a banner above the list leaves an open worker menu open; scrolling the lis
 
     await page.evaluate(() => scrollBy(0, -120));
     await expect(open, 'the button moved').toHaveCount(0);
-  } finally { for (const n of names) await request.delete('/api/sessions/' + n, { headers }).catch(() => {}); }
+  } finally {
+    for (const n of names) await cleanup('delete worker ' + n, () => request.delete('/api/sessions/' + n, { headers }), info);
+  }
 });
