@@ -48,10 +48,17 @@ for at in .amux/server.env .amux/server.env.prev-bind .amux/server.env.tmp .amux
   ok "a link at ~/$at reached the root-owned file" '[[ "$(sha256sum < $V) $(stat -c "%u:%g:%a" $V)" == "$before" ]]'
   ok "a link at ~/$at had its root-owned content copied out" '! grep -rqs "ROOT ONLY $n" $H/.amux $H/.local /etc/amux-door /var/lib/amux-update'
   ok "with ~/$at planted, root left a file it owns in the home" '[[ -z "$(find $H/.amux $H/.local -user root -print -quit)" ]]'
+  case $at in *.prev-bind|*.env.tmp)
+    ok "with ~/$at planted, the failed bind change was reported as done" 'grep -q verdict=amux_loopback_bind_unwritten /tmp/out.log && ! grep -q verdict=amux_bound_to_loopback /tmp/out.log';;
+  esac
 done
 
 # 2. A clean home: the job is still done, by the user.
-home; run clean
+UNIT=/etc/systemd/system/amux-update.service; mkdir -p ${UNIT%/*} /opt/amux/src/cloud/desktop
+unit() { echo "ExecStart=/bin/bash $H/Dev/amux/cloud/desktop/update.sh" > $UNIT; }
+home; unit; echo : > /opt/amux/src/cloud/desktop/update.sh; run clean
+ok "the timer runs the root-owned copy" 'grep -qx "ExecStart=/bin/bash /opt/amux/src/cloud/desktop/update.sh" $UNIT'
+ok "a written bind is reported as done" 'grep -q verdict=amux_bound_to_loopback /tmp/out.log'
 ok "loopback bind written" 'grep -qx AMUX_RS_BIND=127.0.0.1 $H/.amux/server.env && grep -qx KEEP=1 $H/.amux/server.env && ! grep -q 0.0.0.0 $H/.amux/server.env'
 ok "server.env keeps owner and mode" '[[ "$(stat -c "%U %a" $H/.amux/server.env)" == "amux 600" ]]'
 ok "public address written" 'grep -qx AMUX_PUBLIC_URL=https://box.example.com $H/.amux/server.env && grep -qx AMUX_OAUTH_ORIGIN=https://box.example.com $H/.amux/server.env'
@@ -61,7 +68,8 @@ ok "outcome recorded" 'grep -q "\"updated\"" /var/lib/amux-update/status.json'
 
 # 3. No root-owned checkout: nothing of the user's runs as root in its place.
 home; mkdir -p $H/Dev/amux/cloud/desktop; echo 'touch /root/ran-as-root' > $H/Dev/amux/cloud/desktop/edge-harden.sh; chown -R amux:amux $H
-mv /opt/amux/src /opt/amux/src.off; stub git 'case "$*" in *clone*) exit 1;; *rev-parse*) echo abc1234;; esac; exit 0'; run noroot
+mv /opt/amux/src /opt/amux/src.off; stub git 'case "$*" in *clone*) exit 1;; *rev-parse*) echo abc1234;; esac; exit 0'; unit; run noroot
+ok "the timer was pointed at a copy that does not exist" 'grep -q "$H/Dev/amux/cloud/desktop/update.sh" $UNIT'
 ok "the user's checkout ran as root" '[[ ! -e /root/ran-as-root ]]'
 if [[ $fail == 0 ]]; then echo "PASS $checks checks"; else echo "--- last run"; tail -20 /tmp/out.log; fi
 exit $fail

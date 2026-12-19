@@ -101,7 +101,8 @@ chown -R root:root "$ROOT_SRC" 2>/dev/null; chmod -R go-w "$ROOT_SRC" 2>/dev/nul
 RSRC="$ROOT_SRC"
 # The timer runs this script from ROOT_SRC; a server set up before this still points at $SRC.
 UNIT=/etc/systemd/system/amux-update.service
-if [[ "$RSRC" == "$ROOT_SRC" && -f $UNIT ]] && grep -q "^ExecStart=/bin/bash $SRC/cloud/desktop/update.sh" $UNIT; then
+# Only once that copy exists: a first clone that failed would otherwise leave the timer on a missing file.
+if [[ -f "$ROOT_SRC/cloud/desktop/update.sh" && -f $UNIT ]] && grep -q "^ExecStart=/bin/bash $SRC/cloud/desktop/update.sh" $UNIT; then
   sed -i "s|^ExecStart=/bin/bash $SRC/cloud/desktop/update.sh|ExecStart=/bin/bash $ROOT_SRC/cloud/desktop/update.sh|" $UNIT \
     && systemctl daemon-reload && say "verdict=update_unit_runs_root_owned_copy"
 fi
@@ -220,17 +221,20 @@ fi
 # when the line changed, and checked: a server that does not answer on loopback afterwards gets its
 # previous env back.
 if as_user test -f "$EF" && ! user_has -x 'AMUX_RS_BIND=127.0.0.1' "$EF"; then
-  as_user bash -c 'set -e; umask 077; cp -p "$1" "$1.prev-bind"
+  if ! as_user bash -c 'set -e; umask 077; cp -p "$1" "$1.prev-bind"
     { grep -v "^AMUX_RS_BIND=" "$1.prev-bind" || true; echo "AMUX_RS_BIND=127.0.0.1"; } > "$1.tmp"
-    chmod --reference="$1.prev-bind" "$1.tmp"; mv "$1.tmp" "$1"' _ "$EF" \
-    || say "WARN verdict=amux_loopback_bind_unwritten: $EF could not be rewritten as $USER_NAME"
-  ucl restart amux-server.service
-  ok=0; for _ in $(seq 1 60); do [[ -n "$(commit_of)" ]] && { ok=1; break; }; sleep 2; done
-  if [[ $ok == 1 ]]; then
-    say "verdict=amux_bound_to_loopback"
+    chmod --reference="$1.prev-bind" "$1.tmp"; mv "$1.tmp" "$1"' _ "$EF"; then
+    # Nothing changed, so no restart: the old public bind answers on 127.0.0.1 too and would read as done.
+    say "WARN verdict=amux_loopback_bind_unwritten: $EF could not be rewritten as $USER_NAME"
   else
-    as_user mv "$EF.prev-bind" "$EF"; ucl restart amux-server.service
-    say "verdict=amux_loopback_bind_reverted: the server did not answer on 127.0.0.1 after the change"
+    ucl restart amux-server.service
+    ok=0; for _ in $(seq 1 60); do [[ -n "$(commit_of)" ]] && { ok=1; break; }; sleep 2; done
+    if [[ $ok == 1 ]]; then
+      say "verdict=amux_bound_to_loopback"
+    else
+      as_user mv "$EF.prev-bind" "$EF"; ucl restart amux-server.service
+      say "verdict=amux_loopback_bind_reverted: the server did not answer on 127.0.0.1 after the change"
+    fi
   fi
 fi
 
