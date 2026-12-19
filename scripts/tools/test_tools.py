@@ -208,8 +208,10 @@ class Proxy(unittest.TestCase):
                                            "cli": {"path": bad, "tag": "v1", "mcp_tools": 2}}}},
                   open(os.path.join(self.home, "tools", "state.json"), "w"))
         self.craft = os.path.realpath(tempfile.mkdtemp())
+        self.lib = os.path.realpath(tempfile.mkdtemp())
         env = dict(os.environ, AMUX_HOME=self.home, AMUX_SESSION="tester", TMPDIR="/tmp", AMUX_TOOLS_CALL_TIMEOUT_S="2",
-                   AMUX_CRAFT_DIR=self.craft)
+                   AMUX_CRAFT_DIR=self.craft,
+                   AMUX_CRAFT_ROOTS=":".join([self.lib, "relative/x", "/no/such/library", self.home]))
         self.p = subprocess.Popen([sys.executable, os.path.join(HERE, "mcp_proxy.py")], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True, env=env, cwd=self.work)
         self.n = 0
@@ -220,6 +222,7 @@ class Proxy(unittest.TestCase):
         self.p.wait(10)
         shutil.rmtree(self.home, ignore_errors=True)
         shutil.rmtree(self.work, ignore_errors=True)
+        shutil.rmtree(self.lib, ignore_errors=True)
 
     def test_calls_in_flight_still_answer_after_the_client_closes(self):
         msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
@@ -249,9 +252,13 @@ class Proxy(unittest.TestCase):
         r, out = self.call("craft_call", {"app": "figcraft", "tool": "echo", "arguments": {"x": 1}})
         got = json.loads(out)
         self.assertEqual(got["args"], {"name": "echo", "arguments": {"x": 1}})
-        self.assertEqual(set(got["roots"]), {self.work, os.path.join(self.craft, "figcraft")},
-                         "the app is confined to the worker's own folder and its shared Craft folder")
+        self.assertEqual(set(got["roots"]), {self.work, os.path.join(self.craft, "figcraft"), self.lib},
+                         "the app is confined to the worker's own folder, its shared Craft folder and the owner's library; "
+                         "a relative, missing or amux-home root is left out")
         self.assertEqual(json.loads(apps)[0]["folder"], os.path.join(self.craft, "figcraft"))
+        self.assertEqual(json.loads(apps)[0]["library"], [self.lib])
+        skipped = [json.loads(l) for l in open(os.path.join(self.home, "logs", "tools-mcp.jsonl")) if "tools_library_root_skipped" in l]
+        self.assertEqual(sorted(e["reason"] for e in skipped[:3]), ["missing", "not absolute", "overlaps amux's home"], skipped)
         r, out = self.call("craft_call", {"app": "deckcraft", "tool": "x"})
         self.assertTrue(r["isError"])
         self.assertIn("not installed", out)

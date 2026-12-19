@@ -60,6 +60,28 @@ def roots():
     return out
 
 
+def library_roots():
+    """Owner-set folders every app may open, edit and create files in
+    (AMUX_CRAFT_ROOTS, colon-separated absolute paths; owner, 2026-12-19: the
+    Mixpeek asset library is the source of truth for every Craft app). A path
+    that is relative, missing, or overlaps amux's own home is left out and
+    logged, so a typo or a wide value says so instead of failing quietly."""
+    out, home = [], os.path.realpath(AMUX_HOME)
+    for raw in (os.environ.get("AMUX_CRAFT_ROOTS") or "").split(":"):
+        raw = raw.strip()
+        if not raw:
+            continue
+        real = os.path.realpath(raw)
+        why = ("not absolute" if not os.path.isabs(raw) else "missing" if not os.path.isdir(real)
+               else "overlaps amux's home" if real == home or home.startswith(real.rstrip(os.sep) + os.sep)
+               or real.startswith(home + os.sep) else "")
+        if why:
+            log("tools_library_root_skipped", path=raw, reason=why, measured=True)
+        elif real not in out:
+            out.append(real)
+    return out
+
+
 def craft_dir(tid):
     """The app's shared folder: the owner sees it in the Craft tab
     (AMUX_CRAFT_DIR/<id>, default ~/Craft/<id>)."""
@@ -118,7 +140,7 @@ class App:
         # The app's shared folder, so a worker can save where the owner looks.
         shared = craft_dir(self.tid)
         os.makedirs(shared, exist_ok=True)
-        rs = rs + [shared]
+        rs = rs + [shared] + [r for r in library_roots() if r not in rs and r != shared]
         # Every extra root is readable and writable, as the worker's own folder is.
         for extra in rs[1:]:
             argv += ["--automation-read-root", extra, "--automation-write-root", extra]
@@ -239,8 +261,9 @@ TOOLS = [
     {"name": "craft_apps",
      "description": "The outside design, document, image, audio and video apps installed on this machine "
                     "(FigCraft, VectorCraft, DeckCraft, WordCraft, PdfCraft, FilmCraft, ...): each one's id, what it "
-                    "is for, the file extensions it opens, its version, and its shared `folder`. Each runs headless on "
-                    "files in your own folder and in its shared folder. Save work meant for the owner in the shared "
+                    "is for, the file extensions it opens, its version, its shared `folder`, and the owner's `library` "
+                    "folders. Each runs headless on files in your own folder, its shared folder and the library, and "
+                    "can open, edit and create files in all of them. Save work meant for the owner in the shared "
                     "folder: the owner sees it in the amux Craft tab and opens it in the app there.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "craft_tools",
@@ -255,7 +278,8 @@ TOOLS = [
          "required": ["app"]}},
     {"name": "craft_call",
      "description": "Call one of an app's tools. The app keeps its open documents between calls, so open_file, "
-                    "edit, then save_file. Paths must be inside your folder (or your scratch folder). Its answer, "
+                    "edit, then save_file. Paths must be inside your folder, your scratch folder, the app's shared folder "
+                    "or a `library` folder from craft_apps. Its answer, "
                     "images included, is returned as the app gave it. An app idle for 30 minutes is stopped and "
                     "loses unsaved changes: save before a long pause.",
      "inputSchema": {"type": "object", "properties": {
@@ -278,7 +302,7 @@ def handle_call(name, args):
             out = [{"id": k, "label": v.get("label"), "group": v.get("group"),
                     "opens": (v.get("native") or []) + (v.get("also") or []),
                     "version": (v.get("cli") or {}).get("tag"), "tools": (v.get("cli") or {}).get("mcp_tools"),
-                    "folder": craft_dir(k)}
+                    "folder": craft_dir(k), "library": library_roots()}
                    for k, v in sorted(inst.items())]
             note = "" if out else " None installed yet: scripts/tools/sync.py installs them."
             return text(json.dumps(out, indent=1) + note)
