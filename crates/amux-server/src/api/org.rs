@@ -39,8 +39,8 @@ use std::sync::{Arc, Mutex};
 
 const MEMBER_COOKIE: &str = "amux_member";
 const VERIFIED_MEMBER_HEADER: &str = "x-amux-local-member-verified";
-const MEMBER_SCOPE_LEVEL_HEADER: &str = "x-amux-local-member-scope-level";
-const MEMBER_SCOPE_NAME_HEADER: &str = "x-amux-local-member-scope-name";
+pub(crate) const MEMBER_SCOPE_LEVEL_HEADER: &str = "x-amux-local-member-scope-level";
+pub(crate) const MEMBER_SCOPE_NAME_HEADER: &str = "x-amux-local-member-scope-name";
 const MEMBER_ACTOR_HEADER: &str = "x-amux-local-member-actor";
 const MEMBER_TEAM_ID_HEADER: &str = "x-amux-local-member-team-id";
 const MEMBER_TEAM_NAME_B64_HEADER: &str = "x-amux-local-member-team-name-b64";

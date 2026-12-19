@@ -37220,7 +37220,8 @@ pub(crate) async fn report_post(
 // ---------------------------------------------------------------------------
 
 async fn patch_dispatch(state: &AppState, name: &str, action: &str, body: &Value, headers: &HeaderMap) -> Response {
-    if let Some(refusal) = membership_patch_refusal(headers, body.get("tags").is_some() || body.get("tag_expires").is_some()) { return refusal; }
+    if let Some(refusal) = membership_patch_refusal(headers, body.get("tags").is_some() || body.get("tag_expires").is_some())
+        .or_else(|| reach_patch_refusal(headers, body)) { return refusal; }
     if action == "config" && body.get("board_enabled").is_some() {
         let caller = hdr_worker(headers);
         let owner = caller.is_empty() || super::org::local_member_actor(headers).is_some() || speaks_for_owner(&caller);
@@ -38702,12 +38703,62 @@ pub(crate) fn board_grant_decision(caller: &str, owner: bool, target: &str, body
 }
 
 pub(crate) fn membership_patch_refusal(headers: &HeaderMap, membership_named: bool) -> Option<Response> {
-    if !membership_named || hdr_worker(headers).is_empty() || super::org::local_member_actor(headers).is_some()
-        || admin_origin(headers, "group_membership").is_some() { return None; }
+    if !membership_named { return None; }
+    if hdr_worker(headers).is_empty() { return unproven_config_refusal(headers); }
+    if super::org::local_member_actor(headers).is_some() { return None; }
+    if is_admin_worker(&hdr_worker(headers)) { return unproven_admin_refusal(headers, "group_membership"); }
     tracing::warn!(verdict="worker_group_membership_refused", measured=true, n_considered=1,
         "worker cannot widen messaging authority by editing group membership");
     Some(jresp(StatusCode::FORBIDDEN,json!({"ok":false,"code":"worker_group_membership_refused",
         "error":"Group membership changes require direct owner input."})))
+}
+
+/// An admin-group worker keeps the owner's reach over these fields, and proves
+/// it is that worker with its own token. A name in a header is anybody's, so a
+/// lane with no token yet is refused too (mixpeek-security, 2026-12-18).
+fn unproven_admin_refusal(headers: &HeaderMap, gate: &str) -> Option<Response> {
+    use super::worker_identity::{check, Check, TOKEN_ENV, TOKEN_HEADER};
+    let lane = hdr_worker(headers);
+    let token = headers.get(TOKEN_HEADER).and_then(|v| v.to_str().ok());
+    let why = match check(&super::groups::amux_home(), &lane, token) {
+        Check::Valid => {
+            admin_origin(headers, gate); // records who passed, and at which gate
+            return None;
+        }
+        Check::Unminted => "this worker has no token yet; it gets one the next time it starts",
+        Check::Unenforced => "worker tokens are switched off on this server (AMUX_WORKER_IDENTITY=off)",
+        Check::Invalid => "the request carried no valid token for this worker",
+    };
+    tracing::warn!(caller = %lane, gate, why, verdict = "admin_worker_unproven_refused", measured = true, n_considered = 1,
+        "a request in an admin worker's name did not prove it; refused");
+    Some(jresp(StatusCode::FORBIDDEN, json!({"ok": false, "code": "admin_worker_unproven", "gate": gate,
+        "error": format!("only the owner, or admin worker '{lane}' proving who it is, may change this: {why}"),
+        "how_to_fix": format!("send X-Amux-Worker-Token: ${TOKEN_ENV} from the worker's own shell (the amux CLI does)")})))
+}
+
+/// No worker name on a change to groups or reach: the owner, or a worker that
+/// left its name off. Only proof tells them apart (human_proof.rs).
+fn unproven_config_refusal(headers: &HeaderMap) -> Option<Response> {
+    matches!(super::human_proof::check(headers, "worker_config"), super::human_proof::Verdict::Refused)
+        .then(|| super::human_proof::refusal("worker_config"))
+}
+
+/// The other config fields that decide who a worker reaches or what it may do
+/// unasked. The scope layer refuses a worker the same keys (`WORKER_ENV_KEYS`);
+/// this route wrote them for any worker that asked, its own or a peer's.
+const OWNER_ONLY_CONFIG_FIELDS: &[&str] = &["external_email_allowed", "peers", "isolated", "send_allow", "spans_groups",
+    "toggle_yolo", "toggle_auto_continue"];
+
+pub(crate) fn reach_patch_refusal(headers: &HeaderMap, body: &Value) -> Option<Response> {
+    let field = OWNER_ONLY_CONFIG_FIELDS.iter().find(|k| body.get(**k).is_some())?;
+    let caller = hdr_worker(headers);
+    if caller.is_empty() { return unproven_config_refusal(headers); }
+    if super::org::local_member_actor(headers).is_some() { return None; }
+    if is_admin_worker(&caller) { return unproven_admin_refusal(headers, "worker_reach"); }
+    tracing::warn!(caller = %caller, field, verdict = "worker_reach_change_refused", measured = true, n_considered = 1,
+        "a worker tried to change who a worker may reach or what it may do unasked");
+    Some(jresp(StatusCode::FORBIDDEN, json!({"ok": false, "code": "owner_only_setting", "field": field,
+        "error": format!("'{field}' is the owner's to set, from the dashboard.")})))
 }
 
 pub(crate) async fn config_patch(state: &AppState, name: &str, body: &Value) -> Response {
@@ -42981,11 +43032,34 @@ mod tests {
             let mut h = HeaderMap::new();
             h.insert("x-amux-session", who.parse().unwrap());
             assert_eq!(admin_origin(&h, "test").is_some(), admin, "{who}");
-            assert_eq!(membership_patch_refusal(&h, true).is_none(), admin, "group membership: {who}");
+            // Groups and reach want the worker's own token beside the name.
+            use crate::api::worker_identity::{mint, TOKEN_HEADER};
+            let open = |h: &HeaderMap| membership_patch_refusal(h, true).is_none()
+                && OWNER_ONLY_CONFIG_FIELDS.iter().all(|f| reach_patch_refusal(h, &json!({*f: true})).is_none());
+            let shut = |h: &HeaderMap| membership_patch_refusal(h, true).is_some()
+                && OWNER_ONLY_CONFIG_FIELDS.iter().all(|f| reach_patch_refusal(h, &json!({*f: true})).is_some());
+            assert!(shut(&h), "a name, and no token minted: {who}");
+            let token = mint(dir.path(), who).unwrap();
+            assert!(shut(&h), "a name alone: {who}");
+            let mut t = h.clone();
+            t.insert(TOKEN_HEADER, "wrong".parse().unwrap());
+            assert!(shut(&t), "a wrong token: {who}");
+            t.insert(TOKEN_HEADER, token.parse().unwrap());
+            assert!(if admin { open(&t) } else { shut(&t) }, "its own token: {who}");
+            assert!(reach_patch_refusal(&h, &json!({"desc": "x"})).is_none(), "an ordinary setting: {who}");
             assert_eq!(crate::api::standing_approvals::is_owner_request(&h), admin, "owner request: {who}");
             assert_eq!(crate::api::needs_input::refuse_worker(&h, "snooze").is_none(), admin, "triage: {who}");
         }
         assert!(admin_origin(&HeaderMap::new(), "test").is_none(), "the owner is not an admin worker");
+        // No name at all: refused where the owner has a credential to show.
+        use crate::api::human_proof::{test_override, Mode, OWNER_PROOF_HEADER};
+        let _o = test_override::set(Mode::Report, true);
+        let mut owner = HeaderMap::new();
+        owner.insert(OWNER_PROOF_HEADER, axum::http::HeaderValue::from_static("1"));
+        for (h, ok) in [(HeaderMap::new(), false), (owner, true)] {
+            assert_eq!(membership_patch_refusal(&h, true).is_none(), ok);
+            assert_eq!(reach_patch_refusal(&h, &json!({"peers": []})).is_none(), ok);
+        }
     }
 
     /// The owner, 2026-10-21: "those two should be peers". A bilateral CC_PEERS pair

@@ -671,6 +671,14 @@ async fn write_connectors(
     Ok(())
 }
 
+/// The one connector change a worker may make: turning connectors off in its
+/// own layer, by merge. Adding one, naming an account, replacing the layer or
+/// clearing it all widen what it can reach, an admin-group worker included.
+fn turns_own_connectors_off(level: &str, name: &str, actor: &str, value: &Value) -> bool {
+    level == "worker" && name == actor && value["merge"] == json!(true)
+        && value["connectors"].as_object().is_some_and(|m| !m.is_empty() && m.values().all(|v| *v == json!({"enabled": false})))
+}
+
 fn session_gate_key(level: &str, name: &str) -> String {
     if level == "group" {
         format!("group:{name}")
@@ -1125,10 +1133,17 @@ async fn scope_write(
             tracing::warn!(actor = %actor, level, name, key = %k, verdict = "scope_owner_only_key_refused",
                 "a session tried to change an owner-only scope key");
             return j(403, json!({"error": format!(
-                "'{k}' is owner-only: it widens what this worker may do without the owner \
-                 (auto-approval, auto-proceed, browser profiles, approval types, outside email). \
-                 Change it from the dashboard."), "code": "owner_only_key", "key": k}));
+                "'{k}' is the owner's to set, from the dashboard. A worker may change only: {}. \
+                 A variable for your own project goes in your shell or your repo.", WORKER_ENV_KEYS.join(", ")),
+                "code": "owner_only_key", "key": k, "worker_may_set": WORKER_ENV_KEYS}));
         }
+    }
+    if key == "connectors" && member.is_none() && !actor.is_empty() && !turns_own_connectors_off(level, name, actor, &value) {
+        tracing::warn!(actor = %actor, level, name, verdict = "scope_connectors_owner_only", measured = true, n_considered = 1,
+            "a worker tried to change which connectors or accounts a scope may use; refused");
+        return j(403, json!({"error": "which connectors a worker may use, and as which account, is the owner's to set, from the dashboard. \
+            A worker may only turn one of its own off: {\"connectors\": {\"<id>\": {\"enabled\": false}}, \"merge\": true}.",
+            "code": "owner_only_connectors"}));
     }
     // A board switch written at any scope can turn a worker's board on or off;
     // note each affected worker's answer first so a flip can refresh its rules
@@ -1268,32 +1283,34 @@ fn write_memory(
 
 /// env: whole-file replace for a string value; merge-by-key for an object
 /// (null deletes a key). 0600 — env files carry credentials.
-/// Env keys a session may never set for itself, even in its own worker layer:
-/// each widens what the worker may do WITHOUT the owner. Measured 2026-09-27:
-/// the auto-approve policy (AMUX-5301) resolved worker > group > global, and
-/// scope_write_allowed lets a session write its own worker layer, so a lane
-/// could have raised its own spend cap or switched on outbound auto-approval.
-const OWNER_ONLY_ENV_PREFIXES: &[&str] = &[
-    "AMUX_NEEDS_INPUT_AUTO",
-    "AMUX_DECISION_DIGEST",
-    "AMUX_DIRECTIVE_SENDERS",
-    "AMUX_BROWSER_PROFILES_",
-    "AMUX_APPROVAL_TYPES",
-    "AMUX_EMAIL_EXTERNAL_ALLOW",
-    // Governance PR 11: a capability is a grant, so only the owner sets one.
-    "AMUX_CAP_",
-    // Computer use on the owner's Mac: which apps, foreground input, and the
-    // outside-content window are grants, so a worker cannot set its own.
-    "AMUX_MAC_",
-    // Governance PR 20: who signs in, how, and with what second factor.
-    "AMUX_OIDC_",
-    "AMUX_SSO_",
-    "AMUX_MFA_",
-    "AMUX_SCIM_",
+/// The settings a worker may change in its own layer: how it paces its own
+/// work. Everything else is the owner's, named here or not, so a setting added
+/// tomorrow starts closed. This was a list of refused prefixes, and a key
+/// nobody had listed was open: CC_TAGS put a worker in the admin group
+/// (security review, 2026-12-18). A variable for the worker's own project
+/// belongs in its shell or its repo.
+const WORKER_ENV_KEYS: &[&str] = &[
+    "AMUX_BOARD_GROOM",
+    "AMUX_DEPLOY_WAKE",
+    "AMUX_DISPATCH_BACKLOG_WHEN_IDLE",
+    "AMUX_GOAL_CHECK",
+    "AMUX_GOAL_CHECK_INTERVAL_S",
+    "AMUX_GOAL_CHECK_TIMEOUT_S",
+    "AMUX_GOAL_CONTINUE",
+    "AMUX_GOAL_STALL_H",
+    "AMUX_MEMORY_DREAM",
+    "AMUX_NEW_CONVERSATION_PER_TASK",
+    "AMUX_PICKUP_DELEGATED_ONLY",
+    "AMUX_SIGNAL_WAKE",
+    "CC_AUTO_CONTINUE",
+    "CC_AUTO_PICKUP",
+    "CC_BOARD_CONTINUE",
+    "CC_DESC",
+    "CC_MODEL",
 ];
 
 pub(crate) fn is_owner_only_env_key(k: &str) -> bool {
-    OWNER_ONLY_ENV_PREFIXES.iter().any(|p| k.starts_with(p))
+    !WORKER_ENV_KEYS.contains(&k)
 }
 
 #[cfg(test)]
@@ -1307,42 +1324,44 @@ pub(crate) fn owner_only_key_changed(home: &Path, level: &str, name: &str, value
     key_changed_where(home, level, name, value, is_owner_only_env_key)
 }
 
-/// The first key matching `pick` whose value this write would change.
+/// The first key matching `pick` whose value this write would change. Compares
+/// the file as it is with the file as the write would leave it, line by line as
+/// its readers do, and keeps every line of a repeated key: a value carrying a
+/// line break, or a second line for one key, is seen as the settings it makes.
 pub(crate) fn key_changed_where(home: &Path, level: &str, name: &str, value: &Value, pick: fn(&str) -> bool) -> Option<String> {
-    let parse = |text: &str| -> std::collections::BTreeMap<String, String> {
-        text.lines()
-            .filter_map(|l| {
-                let l = l.trim().trim_start_matches("export ").trim();
-                if l.starts_with('#') { return None; }
-                let (k, v) = l.split_once('=')?;
-                Some((k.trim().to_string(), v.trim().trim_matches('"').trim_matches('\'').to_string()))
-            })
-            .collect()
-    };
-    let current = parse(&std::fs::read_to_string(env_file(home, level, name)).unwrap_or_default());
-    match value {
-        Value::String(text) => {
-            let next = parse(text);
-            let keys: BTreeSet<String> = current.keys().chain(next.keys()).cloned().collect();
-            keys.into_iter()
-                .find(|k| pick(k) && current.get(k) != next.get(k))
+    let parse = |text: &str| -> std::collections::BTreeMap<String, Vec<String>> {
+        let mut m: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for l in text.split(['\n', '\r']) {
+            let l = l.trim().trim_start_matches("export ").trim();
+            if l.starts_with('#') { continue; }
+            if let Some((k, v)) = l.split_once('=') {
+                m.entry(k.trim().to_string()).or_default().push(v.trim().trim_matches('"').trim_matches('\'').to_string());
+            }
         }
-        Value::Object(obj) => obj
-            .iter()
-            .find(|(k, v)| {
-                pick(k) && {
-                    let nv = match v {
-                        Value::Null => None,
-                        Value::String(s) => Some(s.clone()),
-                        Value::Bool(b) => Some(if *b { "True".into() } else { "False".into() }),
-                        other => Some(other.to_string()),
-                    };
-                    current.get(k.as_str()).cloned() != nv
-                }
-            })
-            .map(|(k, _)| k.clone()),
-        _ => None,
-    }
+        m
+    };
+    let now = std::fs::read_to_string(env_file(home, level, name)).unwrap_or_default();
+    let after = match value {
+        Value::String(text) => text.clone(),
+        _ => crate::api::session_verbs::EnvFile::merge_plain_text(&now, &env_updates(value)),
+    };
+    let (current, next) = (parse(&now), parse(&after));
+    let keys: BTreeSet<&String> = current.keys().chain(next.keys()).collect();
+    let changed = keys.into_iter().find(|k| pick(k) && current.get(*k) != next.get(*k)).cloned();
+    changed
+}
+
+/// A key/value write as the line edits it makes; null removes a key.
+fn env_updates(value: &Value) -> Vec<(String, Option<String>)> {
+    value.as_object().map(|obj| obj.iter().map(|(k, v)| {
+        let v = match v {
+            Value::Null => None,
+            Value::String(s) => Some(s.clone()),
+            Value::Bool(b) => Some(if *b { "True".into() } else { "False".into() }),
+            other => Some(other.to_string()),
+        };
+        (k.clone(), v)
+    }).collect()).unwrap_or_default()
 }
 
 fn write_env(home: &Path, level: &str, name: &str, value: &Value) -> Result<(), (u16, String)> {
@@ -1358,19 +1377,7 @@ fn write_env(home: &Path, level: &str, name: &str, value: &Value) -> Result<(), 
                 .map_err(|e| (500, e.to_string()))?;
         }
         _ => {
-            let mut updates = Vec::new();
-            if let Some(obj) = value.as_object() {
-                for (k, v) in obj {
-                    let value = match v {
-                        Value::Null => None,
-                        Value::String(s) => Some(s.clone()),
-                        Value::Bool(b) => Some(if *b { "True".into() } else { "False".into() }),
-                        other => Some(other.to_string()),
-                    };
-                    updates.push((k.clone(), value));
-                }
-            }
-            crate::api::session_verbs::EnvFile::merge_plain(&f, &updates)
+            crate::api::session_verbs::EnvFile::merge_plain(&f, &env_updates(value))
                 .map_err(|e| (500, e.to_string()))?;
         }
     }
@@ -1664,6 +1671,41 @@ mod tests {
         )
     }
 
+    /// mixpeek-security, 2026-12-18: connectors are the owner's at every level.
+    #[tokio::test]
+    async fn a_worker_may_only_turn_its_own_connectors_off() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        for (w, tags) in [("w1", "alpha"), ("boss", "admin")] {
+            std::fs::write(home.path().join(format!("sessions/{w}.env")), format!("CC_TAGS={tags}\n")).unwrap();
+        }
+        let app = app(&state());
+        let put = |level: &str, name: &str, value: Value| json!({"level": level, "name": name, "capability": "connectors", "value": value});
+        let pinned = json!({"gmail": {"enabled": true, "account": "a@x.io"}});
+        for w in ["w1", "boss"] {
+            assert_eq!(call(&app, "PUT", "/api/scope", Some(put("worker", w, pinned.clone())), None).await.0, StatusCode::OK, "the owner");
+            for v in [json!({"slack": {"enabled": true}}), json!({}), Value::Null,
+                json!({"connectors": {"slack": {"enabled": true}}, "merge": true}),
+                json!({"connectors": {"gmail": {"account": "b@x.io"}}, "merge": true}),
+                json!({"connectors": {"gmail": {"enabled": false, "account": "b@x.io"}}, "merge": true}),
+                json!({"connectors": {"gmail": null}, "merge": true}),
+                json!({"connectors": {"gmail": {"enabled": false}}}),
+                json!({"gmail": {"enabled": false}})] {
+                let (s, b) = call(&app, "PUT", "/api/scope", Some(put("worker", w, v.clone())), Some(w)).await;
+                assert_eq!((s, b["code"].as_str()), (StatusCode::FORBIDDEN, Some("owner_only_connectors")), "{w} {v}");
+            }
+            for (level, name) in [("global", ""), ("group", "alpha"), ("worker", if w == "w1" { "boss" } else { "w1" })] {
+                let off = json!({"connectors": {"gmail": {"enabled": false}}, "merge": true});
+                assert_eq!(call(&app, "PUT", "/api/scope", Some(put(level, name, off)), Some(w)).await.0, StatusCode::FORBIDDEN, "{w} {level}");
+            }
+            let off = json!({"connectors": {"gmail": {"enabled": false}}, "merge": true});
+            let (s, b) = call(&app, "PUT", "/api/scope", Some(put("worker", w, off)), Some(w)).await;
+            assert_eq!(s, StatusCode::OK, "{b}");
+            assert_eq!(b["value"]["connectors"]["gmail"], json!({"enabled": false, "account": "a@x.io"}), "off, and the account kept");
+        }
+    }
+
     // amux-security, 2026-11-23: leaving the session header off is not the
     // owner. Without the owner bearer the write is refused before it is read.
     #[tokio::test]
@@ -1757,6 +1799,34 @@ mod tests {
         // Its ordinary keys, and a rewrite that leaves the owner key as it was: allowed.
         assert_eq!(owner_only_key_changed(home, "worker", "lane-a", &json!({"CC_MODEL": "sonnet"})), None);
         assert_eq!(owner_only_key_changed(home, "worker", "lane-a", &json!("CC_MODEL=sonnet\nAMUX_NEEDS_INPUT_AUTO_MONEY_CAP=50\n")), None);
+    }
+
+    /// Security review, 2026-12-18: a worker's own layer also holds its groups
+    /// and reach. Every way of writing one is the owner's, a new key included.
+    #[test]
+    fn a_worker_cannot_give_itself_a_group_or_any_setting_not_on_its_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        std::fs::write(env_file(home, "worker", "w"), "CC_TAGS=\"ops\"\nCC_DESC=old\n").unwrap();
+        let changed = |v: Value| owner_only_key_changed(home, "worker", "w", &v);
+        for (what, v) in [
+            ("a merge", json!({"CC_TAGS": "admin"})),
+            ("a removal", json!({"CC_TAGS": null})),
+            ("a whole-file write", json!("CC_TAGS=admin\nCC_DESC=old\n")),
+            ("a second line before the old one", json!("CC_TAGS=admin\nCC_TAGS=ops\nCC_DESC=old\n")),
+            ("an exported line", json!("CC_TAGS=ops\nexport\tCC_TAGS=admin\n")),
+            ("a line inside an allowed value", json!({"CC_DESC": "x\nCC_TAGS=admin"})),
+            ("a line inside a key", json!({"CC_DESC=x\nCC_TAGS": "admin"})),
+            ("peers", json!({"CC_PEERS": "other"})),
+            ("a key nobody has thought of", json!({"AMUX_NOT_YET_INVENTED": "1"})),
+        ] {
+            assert!(changed(v.clone()).is_some(), "{what}: {v}");
+        }
+        for v in [json!({"CC_DESC": "new words, with 'quotes'"}), json!({"AMUX_GOAL_CHECK": "scripts/goals/x.sh"}),
+                  json!("CC_TAGS=ops\nCC_DESC=new\n")] {
+            assert_eq!(changed(v.clone()), None, "{v}");
+        }
     }
 
     fn fleet(home: &Path, sessions: &[(&str, &str, bool)]) {

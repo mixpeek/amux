@@ -89,6 +89,14 @@ async fn set_pref(State(state): State<AppState>, headers: HeaderMap, Json(body):
         )
             .into_response();
     }
+    // A scope's connector grants live in this table, and this route asks nobody
+    // who they are. /api/scope is the one way to write them.
+    if body.key.starts_with("connectors:") {
+        tracing::warn!(measured = true, n_considered = 1, verdict = "pref_connector_scope_refused",
+            "a connector grant was written as a preference; refused");
+        return (StatusCode::FORBIDDEN, Json(json!({"code": "owner_only_connectors",
+            "error": "connector access is set with PUT /api/scope, by the owner"}))).into_response();
+    }
     let key = match super::org::local_member_actor(&headers) {
         Some(a) if PERSONAL.contains(&body.key.as_str()) => personal_key(&body.key, a),
         _ => body.key.clone(),
@@ -136,6 +144,17 @@ async fn set_pref(State(state): State<AppState>, headers: HeaderMap, Json(body):
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_connector_grant_is_not_a_preference() {
+        use tower::ServiceExt;
+        let app = routes().with_state(crate::api::standing_approvals::tests::test_state());
+        for (key, want) in [("connectors:worker:w1", StatusCode::FORBIDDEN), ("connectors:global", StatusCode::FORBIDDEN), ("home", StatusCode::OK)] {
+            let req = axum::http::Request::builder().method("POST").uri("/").header("content-type", "application/json")
+                .body(axum::body::Body::from(json!({"key": key, "value": "{}"}).to_string())).unwrap();
+            assert_eq!(app.clone().oneshot(req).await.unwrap().status(), want, "{key}");
+        }
+    }
 
     #[test]
     fn each_person_keeps_their_own_layer_and_everyone_else_the_servers() {

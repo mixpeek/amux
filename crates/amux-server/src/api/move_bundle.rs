@@ -888,7 +888,9 @@ fn plan_worker(
             skipped.push(json!({"key": k, "reason": "looks like a credential; carry it by hand"}));
             continue;
         }
-        if agent && super::scope::is_owner_only_env_key(k) {
+        // Where it works and on which CLI come with a move; groups, peers and
+        // grants do not, or a bundle would be a way to hand them to oneself.
+        if agent && super::scope::is_owner_only_env_key(k) && !matches!(k.as_str(), "CC_DIR" | "CC_PROVIDER") {
             skipped.push(json!({"key": k, "reason": "owner-only key; only the owner may set it"}));
             continue;
         }
@@ -1143,20 +1145,20 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let cc = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join("sessions")).unwrap();
-        std::fs::write(home.path().join("sessions/w.env"), "CC_TAGS=mac\nSAME=1\n").unwrap();
+        std::fs::write(home.path().join("sessions/w.env"), "CC_TAGS=mac\nCC_MODEL=opus\n").unwrap();
         let w = json!({"name": "w", "memory": "remember this", "env": {
-            "CC_TAGS": "devbox", "SAME": "1", "NEW": "yes", "GH_TOKEN": "x",
+            "CC_TAGS": "devbox", "CC_MODEL": "opus", "CC_DESC": "yes", "NEW": "yes", "GH_TOKEN": "x",
             "AMUX_CAP_PAY": "1", "CC_DIR": "/home/nobody/does-not-exist"},
             "goal": {"condition": "ship it"}});
         let w = w.as_object().unwrap();
         let p = plan_worker(home.path(), w, "s", true, None);
         let added: Vec<&str> = p.env_added.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(added, ["NEW"]);
+        assert_eq!(added, ["CC_DESC"], "a worker carries only the keys it may set");
         assert_eq!(p.report["env"]["unchanged"], 1);
         assert_eq!(p.report["env"]["conflicts_kept_target"][0]["kept"], "mac");
         let skipped: Vec<&str> = p.report["env"]["skipped"].as_array().unwrap().iter()
             .map(|s| s["key"].as_str().unwrap()).collect();
-        assert!(skipped.contains(&"GH_TOKEN") && skipped.contains(&"AMUX_CAP_PAY") && skipped.contains(&"CC_DIR"), "{skipped:?}");
+        assert!(skipped.contains(&"NEW") && skipped.contains(&"GH_TOKEN") && skipped.contains(&"AMUX_CAP_PAY") && skipped.contains(&"CC_DIR"), "{skipped:?}");
         assert_eq!(p.report["files"]["memory"], "created");
         assert_eq!(p.goal.as_deref(), Some("ship it"));
 
@@ -1173,7 +1175,7 @@ mod tests {
         let again = plan_worker(home.path(), w, "s", false, Some(d));
         assert!(again.env_added.is_empty() && again.writes.is_empty(), "{:?}", again.report);
         let env = std::fs::read_to_string(home.path().join("sessions/w.env")).unwrap();
-        assert!(env.starts_with("CC_TAGS=mac\nSAME=1\n"), "target lines kept: {env}");
+        assert!(env.starts_with("CC_TAGS=mac\nCC_MODEL=opus\n"), "target lines kept: {env}");
     }
 
     /// A key or value that would write a line of its own is refused before
@@ -1182,10 +1184,10 @@ mod tests {
     fn an_env_key_or_value_cannot_smuggle_a_second_line() {
         let home = tempfile::tempdir().unwrap();
         let w = json!({"name": "w", "env": {
-            "SAFE\nAMUX_CAP_PAY": "1", "OK": "1\nAMUX_CAP_PAY=1", "BAD KEY": "x", "1X": "x", "GOOD_1": "yes"}});
+            "SAFE\nAMUX_CAP_PAY": "1", "OK": "1\nAMUX_CAP_PAY=1", "BAD KEY": "x", "1X": "x", "CC_DESC": "yes"}});
         let p = plan_worker(home.path(), w.as_object().unwrap(), "s", true, None);
         let added: Vec<&str> = p.env_added.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(added, ["GOOD_1"], "{:?}", p.report);
+        assert_eq!(added, ["CC_DESC"], "{:?}", p.report);
         let refused = p.report["env"]["skipped"].as_array().unwrap().iter()
             .filter(|s| s["reason"].as_str().unwrap_or("").contains("plain NAME=value")).count();
         assert_eq!(refused, 4);
