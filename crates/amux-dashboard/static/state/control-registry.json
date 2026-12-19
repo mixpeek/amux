@@ -1446,6 +1446,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_connectorAgree": {
+      "kind": "command._connectorAgree",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_connectorAuth": {
       "kind": "command._connectorAuth",
       "feedback_required": true,

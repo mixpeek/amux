@@ -43,6 +43,9 @@ pub(super) async fn begin(ctx: &ConnectorsCtx, d: &Def, account: Option<&str>) -
         )
         .into_response();
     }
+    if !d.may_send() {
+        return Json(d.send_refused()).into_response();
+    }
     let account = account.unwrap_or("").trim();
     if !oauth_store::valid_account(account) {
         return (
@@ -125,6 +128,7 @@ pub(super) async fn complete(
     let secret = env_val(&env, &d.env_keys[1]).unwrap_or_default();
     let redirect = redirect_uri(&ctx.home, &d.id).unwrap_or_default();
     if d.kind != "oauth2"
+        || !d.may_send()
         || secret.is_empty()
         || binding["client_id"] != client_id
         || binding["redirect_uri"] != redirect
@@ -239,6 +243,9 @@ pub(super) async fn test(ctx: &ConnectorsCtx, d: &Def) -> Response {
 }
 
 async fn probe(ctx: &ConnectorsCtx, d: &Def, account: &str) -> Value {
+    if !d.may_send() {
+        return json!({"account":account,"status":"needs_owner_approval","measured":false,"checked_at":now_ts()});
+    }
     let minted = minted_json(ctx, d, Some(account)).await;
     if minted["ok"] != true {
         return json!({"account":account,"status":minted["status"].as_str().unwrap_or("error"),"http":minted["http"],"measured":false,"checked_at":now_ts()});

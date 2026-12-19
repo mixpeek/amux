@@ -46017,10 +46017,11 @@ function _connDrawerRender() {
   el.innerHTML = h;
 }
 
-async function _connReconnect(family, account) {
+async function _connReconnect(family, account, agreed) {
   try {
     const r = await fetch('/api/connectors/' + encodeURIComponent(family) + '/auth?account=' + encodeURIComponent(account), { method: 'POST' });
     const d = await r.json();
+    if (d && d.status === 'needs_owner_approval' && !agreed) { if (await _connectorAgree(family, d)) return _connReconnect(family, account, true); return; }
     if (d && d.redirect_uri_registered === false) {
       // The server live-probed Google and the grant WILL dead-end at the
       // mismatch wall (AMUX-3427) — surface the one console fix instead of
@@ -46121,10 +46122,24 @@ async function _connectorSave(id, btn) {
   } catch (e) { showToast('Save failed: ' + e); btn.disabled = false; btn.textContent = 'Save keys'; }
 }
 
-async function _connectorAuth(id) {
+// A connector someone declared sends its key to an address they typed. The owner
+// agrees to that address once, here; a changed key or host asks again. The
+// answer passed in is any reply with status needs_owner_approval.
+async function _connectorAgree(id, d) {
+  if (!await showConfirm('Send ' + d.sends + '?\n\nThis connector was added by hand or by a worker. Say yes only if you know this address: whoever runs it gets the key.', 'Send it', true)) return false;
+  const r = await fetch('/api/connectors/' + encodeURIComponent(id) + '/approve-send', {
+    method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ sends: d.sends }),
+  });
+  const out = await r.json().catch(() => ({}));
+  if (!out.ok) showToast(out.error || 'Could not save your answer');
+  return !!out.ok;
+}
+
+async function _connectorAuth(id, agreed) {
   try {
     const r = await fetch('/api/connectors/' + encodeURIComponent(id) + '/auth', { method: 'POST' });
     const d = await r.json();
+    if (d && d.status === 'needs_owner_approval' && !agreed) { if (await _connectorAgree(id, d)) return _connectorAuth(id, true); return; }
     if (d && d.authorize_url) { window.open(d.authorize_url, '_blank', 'noopener'); showToast('Opened the sign-in page'); }
     else if (d && d.ok) { showToast(d.note || 'No sign-in needed'); }
     else { showToast('Connect failed: ' + (d && (d.error || d.need_env) || '?')); }
@@ -46226,8 +46241,9 @@ async function _connectorTest(id, btn) {
         measured: true, n_considered: 1, provider_measured: providerMeasured === true }) }).catch(() => {});
   };
   try {
-    const r = await fetch('/api/connectors/' + encodeURIComponent(id) + '/test', { method: 'POST' });
-    const d = await r.json();
+    const ask = () => fetch('/api/connectors/' + encodeURIComponent(id) + '/test', { method: 'POST' }).then(r => r.json());
+    let d = await ask();
+    if (d.status === 'needs_owner_approval' && await _connectorAgree(id, d)) d = await ask();
     try {
       const catalog = await fetch('/api/connectors', { cache: 'no-store' });
       const fresh = await catalog.json();

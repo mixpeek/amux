@@ -2328,6 +2328,9 @@ fn run_node(ctx: &mut RunCtx, abs_path: &Path) -> Result<String, MdaiError> {
                 f.connector
             )));
         }
+        if bearer.is_some() {
+            super::connectors::key_may_go_to(&crate::config::amux_home(), f.connector.trim(), &f.url).map_err(MdaiError::Fetch)?;
+        }
         let t0 = std::time::Instant::now();
         let raw = ctx
             .fetcher

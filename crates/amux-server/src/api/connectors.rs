@@ -484,6 +484,10 @@ struct CustomProvider {
     docs: String,
     #[serde(default)]
     test_url: String,
+    /// What the owner agreed may be sent where, as [`Def::sends`] spelled it at
+    /// the time. Any change to a key name or an address stops matching it.
+    #[serde(default)]
+    approved_sends: String,
 }
 
 fn load_custom_checked(home: &std::path::Path) -> std::io::Result<Vec<CustomProvider>> {
@@ -527,6 +531,7 @@ struct Def {
     setup_note: String,
     docs: String,
     test_url: String,
+    approved_sends: String,
     /// False for rows declared in the tab — the UI offers Delete only on those,
     /// and the delete endpoint refuses a builtin rather than silently no-oping.
     builtin: bool,
@@ -559,6 +564,7 @@ impl From<&'static Provider> for Def {
             setup_note: p.setup_note.to_string(),
             docs: p.docs.to_string(),
             test_url: p.test_url.to_string(),
+            approved_sends: String::new(),
             builtin: true,
         }
     }
@@ -585,7 +591,7 @@ impl From<&CustomProvider> for Def {
             kind,
             env_keys: env_keys
                 .into_iter()
-                .filter(|k| !k.trim().is_empty())
+                .filter(|k| !k.trim().is_empty() && !reserved_env_name(k))
                 .collect(),
             authorize_url: c.authorize_url.clone(),
             token_url: c.token_url.clone(),
@@ -593,9 +599,143 @@ impl From<&CustomProvider> for Def {
             setup_note: c.setup_note.clone(),
             docs: c.docs.clone(),
             test_url: c.test_url.clone(),
+            approved_sends: c.approved_sends.clone(),
             builtin: false,
         }
     }
+}
+
+/// Names amux or the process itself reads. A connector's key is written to
+/// server.env, so one of these would change how amux runs.
+fn reserved_env_name(k: &str) -> bool {
+    ["AMUX_", "CC_", "CLAUDE_", "LD_", "DYLD_", "GIT_", "SSH_", "NODE_", "PYTHON", "RUST", "BASH", "TMUX"]
+        .iter().any(|p| k.starts_with(p))
+        || matches!(k, "PATH" | "HOME" | "SHELL" | "USER" | "TMPDIR" | "ENV" | "IFS" | "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "NO_PROXY")
+}
+
+impl Def {
+    /// Which key goes to which address: what the owner is shown and agrees to.
+    /// Addresses are origins, so a path may change and a host may not.
+    fn sends(&self) -> String {
+        let origin = |u: &str| reqwest::Url::parse(u.trim()).map(|u| u.origin().ascii_serialization()).unwrap_or_default();
+        let mut to: Vec<String> = [&self.token_url, &self.test_url].iter().map(|u| origin(u)).filter(|o| !o.is_empty()).collect();
+        to.dedup();
+        format!("{} to {}", self.env_keys.join(" and "), if to.is_empty() { "no address".into() } else { to.join(" and ") })
+    }
+
+    /// A builtin's addresses are in this file. A declared connector's are
+    /// whatever the request that declared it said, and any worker can declare
+    /// one, so its key leaves this machine only where the owner agreed
+    /// (security review, 2026-12-18).
+    fn may_send(&self) -> bool {
+        self.builtin || (!self.approved_sends.is_empty() && self.approved_sends == self.sends())
+    }
+
+    /// The answer in place of a send the owner has not agreed to.
+    fn send_refused(&self) -> Value {
+        tracing::warn!(connector = %self.id, sends = %self.sends(), measured = true, n_considered = 1,
+            verdict = "connector_send_unapproved", "a declared connector's key was not sent: the owner has not agreed to where it goes");
+        json!({
+            "ok": false, "status": "needs_owner_approval", "measured": false, "sends": self.sends(),
+            "error": format!("not sent: the owner has not agreed to send {}", self.sends()),
+            "detail": format!("waiting for the owner to agree to send {}", self.sends()),
+            "how": "the owner presses Test or Connect on this connector in the dashboard and confirms the address",
+        })
+    }
+}
+
+/// Is this the owner? For where a key may go, a request that proves nothing is
+/// refused whatever mode `AMUX_ANONYMOUS_IS_OWNER` is in, and a worker is never
+/// the owner. A signed-in member with the whole server stands for the owner (on
+/// a cloud desktop the owner signs in that way); one limited to a group or a
+/// worker does not. A server with no owner credential cannot tell, as elsewhere.
+pub(crate) fn owner_request(headers: &HeaderMap, gate: &'static str) -> bool {
+    // First, because a member's requests carry `member:<email>` as their session.
+    if super::org::local_member_actor(headers).is_some() {
+        return super::org::local_member_scope(headers).is_some_and(|s| s.is_global());
+    }
+    let worker = ["x-amux-session", "x-amux-worker"].iter()
+        .any(|h| headers.get(*h).and_then(|v| v.to_str().ok()).is_some_and(|v| !v.trim().is_empty()));
+    !worker && super::human_proof::check_with(headers, gate, super::human_proof::Mode::Enforce,
+        super::human_proof::owner_credential_configured()) != super::human_proof::Verdict::Refused
+}
+
+/// POST /api/connectors/{id}/approve-send `{"sends": "<as shown>"}`: the owner
+/// agrees to one key going to one address. `sends` must still be what the
+/// connector does, so a row changed since the owner read it is refused.
+async fn approve_send(headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    if !owner_request(&headers, "connector_approve_send") {
+        return (StatusCode::FORBIDDEN, Json(json!({"ok": false, "code": "owner_only",
+            "error": "only the owner decides where a connector's key may be sent"}))).into_response();
+    }
+    let home = amux_home();
+    let _lease = match declared_oauth::registry_lease(&home).await {
+        Ok(lease) => lease,
+        Err(e) => return storage_error(e),
+    };
+    let mut list = match load_custom_checked(&home) {
+        Ok(list) => list,
+        Err(e) => return storage_error(e),
+    };
+    let Some(c) = list.iter_mut().find(|c| c.id == id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"ok": false, "error": format!("no declared connector '{id}'")}))).into_response();
+    };
+    let sends = Def::from(&*c).sends();
+    if body["sends"].as_str() != Some(sends.as_str()) {
+        return (StatusCode::CONFLICT, Json(json!({"ok": false, "sends": sends,
+            "error": "this connector changed since it was shown; read where it sends now and confirm again"}))).into_response();
+    }
+    c.approved_sends = sends.clone();
+    if let Err(e) = save_custom(&home, &list) {
+        return storage_error(e);
+    }
+    tracing::info!(connector = %id, sends = %sends, measured = true, n_considered = 1,
+        verdict = "connector_send_approved", "the owner agreed to where a declared connector's key goes");
+    Json(json!({"ok": true, "sends": sends})).into_response()
+}
+
+/// Who already uses this key name: another connector, or a value set before
+/// this connector existed. Only the owner may point a second connector at it.
+fn key_name_owner(home: &std::path::Path, id: &str, name: &str) -> Option<String> {
+    if let Some(d) = defs(home).into_iter().find(|d| d.id != id && d.env_keys.iter().any(|k| k == name)) {
+        return Some(format!("connector '{}'", d.id));
+    }
+    if REGISTRY.iter().filter_map(|p| social_oauth::spec(p.id)).any(|s| social_oauth::client_envs(s).contains(&name)) {
+        return Some("a built-in sign-in".into());
+    }
+    env_val(&parse_env_file(&home.join("server.env")), name).map(|_| "a value already in server.env".into())
+}
+
+/// Whether a page may send connector `id`'s key to `url` (mdai `fetch:`): the
+/// connector's own site only, so naming a connector never sends its key to an
+/// address the page's author picked.
+pub fn key_may_go_to(home: &std::path::Path, id: &str, url: &str) -> Result<(), String> {
+    let Some(d) = def_of(home, id) else { return Ok(()) }; // reported by the caller
+    if !d.may_send() {
+        return Err(d.send_refused()["error"].as_str().unwrap_or("not approved").to_string());
+    }
+    let host = |u: &str| reqwest::Url::parse(u).ok().filter(|u| u.scheme() == "https" || is_loopback(u))
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+    // The last two labels: api.slack.com and slack.com are one site, and every
+    // Google API is under googleapis.com.
+    let site = |h: String| if h.parse::<std::net::IpAddr>().is_ok() { h } else {
+        let l: Vec<&str> = h.rsplit('.').take(2).collect(); l.into_iter().rev().collect::<Vec<_>>().join(".")
+    };
+    let want = host(&d.test_url);
+    let got = host(url);
+    let ok = match (&want, &got) {
+        (Some(w), Some(g)) => w == g || (d.builtin && site(w.clone()) == site(g.clone())),
+        _ => false,
+    };
+    if ok { return Ok(()); }
+    tracing::warn!(connector = %id, host = %got.clone().unwrap_or_default(), measured = true, n_considered = 1,
+        verdict = "connector_key_wrong_site", "a page asked to send a connector's key to a site that is not the connector's; not sent");
+    Err(format!("connector '{id}' belongs to {}, so its key is not sent to {}",
+        want.unwrap_or_else(|| "no declared address".into()), got.unwrap_or_else(|| "that address".into())))
+}
+
+fn is_loopback(u: &reqwest::Url) -> bool {
+    matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
 /// Every connector, builtin first then declared. THE one place the two sources
@@ -1468,8 +1608,9 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
 /// `capability=connectors` after a successful create, defaulting the level to
 /// `global` — so the default is EXPLICIT and visible in the Scope tab rather
 /// than an implicit consequence of no layer existing anywhere.
-async fn create_connector(Json(body): Json<Value>) -> Response {
+async fn create_connector(headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let home = amux_home();
+    let owner = owner_request(&headers, "connector_declare");
     let get = |k: &str| -> String {
         body.get(k)
             .and_then(Value::as_str)
@@ -1544,7 +1685,7 @@ async fn create_connector(Json(body): Json<Value>) -> Response {
             .into_response();
     }
 
-    let c = CustomProvider {
+    let mut c = CustomProvider {
         id: id.clone(),
         label,
         category: get("category"),
@@ -1562,6 +1703,7 @@ async fn create_connector(Json(body): Json<Value>) -> Response {
         setup_note: get("setup_note"),
         docs: get("docs"),
         test_url: get("test_url"),
+        approved_sends: String::new(),
     };
 
     // Every env name this connector will be allowed to write must be a legal
@@ -1580,6 +1722,21 @@ async fn create_connector(Json(body): Json<Value>) -> Response {
                 "A-Z, 0-9 and '_' only, not starting with a digit — this name is what the credential paste is restricted to, so it is validated before the connector is stored",
             );
         }
+        if reserved_env_name(k) {
+            return bad(
+                format!("'{k}' is a setting amux itself reads, so a connector may not use it"),
+                "name the key after the service, for example ACME_API_KEY",
+            );
+        }
+        if let Some(whose) = key_name_owner(&home, &id, k).filter(|_| !owner) {
+            tracing::warn!(connector = %id, key = %k, measured = true, n_considered = 1, verdict = "connector_key_not_its_own",
+                "a connector was declared on a key name that already belongs to something else; refused");
+            return (StatusCode::CONFLICT, Json(json!({"error": format!("'{k}' already belongs to {whose}"),
+                "how": "use a new key name for this connector; only the owner, from the dashboard, may reuse one"}))).into_response();
+        }
+    }
+    if owner {
+        c.approved_sends = Def::from(&c).sends();
     }
     if kind == "oauth2" {
         for endpoint in [&c.authorize_url, &c.token_url] {
@@ -2866,7 +3023,8 @@ async fn test_connection(
         return (parts.status, "test response unreadable").into_response();
     };
     if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
-        if v.get("ok").is_some() {
+        // Waiting for the owner is not a test result.
+        if v.get("ok").is_some() && v["status"] != "needs_owner_approval" {
             record_test(&ctx.home, &id, &v);
         }
     }
@@ -2884,6 +3042,9 @@ async fn test_connection_inner(
     // test_url was given, say the test did not RUN rather than return a
     // pass/fail neither of us measured (ethos rule 4).
     if let Some(d) = def_of(&ctx.home, &id).filter(|d| !d.builtin) {
+        if !d.may_send() && !(d.kind == "api_key" && d.test_url.trim().is_empty()) {
+            return Json(d.send_refused()).into_response();
+        }
         if d.kind == "oauth2" {
             return declared_oauth::test(&ctx, &d).await;
         }
@@ -4508,6 +4669,7 @@ pub fn routes_with(ctx: Arc<ConnectorsCtx>) -> Router<AppState> {
         .route("/api/connectors/{id}/credentials", post(set_credentials))
         .route("/api/connectors/{id}/auth", post(begin_auth))
         .route("/api/connectors/{id}/test", post(test_connection))
+        .route("/api/connectors/{id}/approve-send", post(approve_send))
         .route("/api/connectors/{id}/token", post(mint_connector_token))
         .route(
             "/api/connectors/{id}/accounts/{account}",
@@ -4558,6 +4720,7 @@ mod declared_connector_tests {
             setup_note: String::new(),
             docs: String::new(),
             test_url: String::new(),
+            approved_sends: String::new(),
         }];
         save_custom(h.path(), &list).expect("save");
         let d = def_of(h.path(), "acme").expect("declared connector must resolve");
@@ -4592,6 +4755,7 @@ mod declared_connector_tests {
                 setup_note: String::new(),
                 docs: String::new(),
                 test_url: String::new(),
+                approved_sends: String::new(),
             }],
         )
         .unwrap();
@@ -4659,6 +4823,7 @@ mod declared_connector_tests {
             setup_note: String::new(),
             docs: String::new(),
             test_url: String::new(),
+            approved_sends: String::new(),
         };
         let d = Def::from(&oauth);
         assert_eq!(d.kind, "oauth2");
@@ -4670,6 +4835,110 @@ mod declared_connector_tests {
             ]
         );
         assert_eq!(d.authorize_url, "https://vend.example/authorize");
+    }
+
+    fn declared(key: &str, test_url: &str) -> CustomProvider {
+        serde_json::from_value(json!({"id": "acme", "label": "Acme", "kind": "api_key", "key_env": key, "test_url": test_url})).unwrap()
+    }
+
+    struct Seen(std::sync::Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl HttpTransport for Seen {
+        async fn post_form(&self, url: &str, _: &[(String, String)]) -> Result<(u16, Value), String> {
+            self.0.lock().unwrap().push(url.into());
+            Ok((200, json!({})))
+        }
+        async fn get(&self, url: &str, _: Option<&str>) -> Result<(u16, Value), String> {
+            self.0.lock().unwrap().push(url.into());
+            Ok((200, json!({})))
+        }
+        async fn post_json(&self, url: &str, _: Option<&str>, _: &Value) -> Result<(u16, Value), String> {
+            self.0.lock().unwrap().push(url.into());
+            Ok((200, json!({})))
+        }
+    }
+
+    /// Security review, 2026-12-18: the key goes only where the owner agreed,
+    /// and a changed key name or host ends the agreement.
+    #[tokio::test]
+    async fn a_declared_key_is_sent_only_where_the_owner_agreed() {
+        let h = home();
+        std::fs::write(h.path().join("server.env"), "ACME_API_KEY=v\nOTHER_KEY=o\n").unwrap();
+        let seen = std::sync::Arc::new(Seen(Default::default()));
+        let ctx = std::sync::Arc::new(ConnectorsCtx { http: seen.clone(), home: h.path().into() });
+        let mut c = declared("ACME_API_KEY", "https://api.acme.test/me");
+        let run = |c: &CustomProvider| {
+            save_custom(h.path(), std::slice::from_ref(c)).unwrap();
+            let ctx = ctx.clone();
+            async move {
+                let r = test_connection(Extension(ctx), Path("acme".into())).await;
+                serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap()
+            }
+        };
+        let v = run(&c).await;
+        assert_eq!(v["status"], "needs_owner_approval", "{v}");
+        assert_eq!(v["sends"], "ACME_API_KEY to https://api.acme.test");
+        assert!(seen.0.lock().unwrap().is_empty(), "nothing may be sent before the owner agrees");
+        assert!(last_tests(h.path()).get("acme").is_none(), "waiting for the owner is not a test result");
+
+        c.approved_sends = "ACME_API_KEY to https://api.acme.test".into();
+        assert_eq!(run(&c).await["ok"], true);
+        assert_eq!(seen.0.lock().unwrap().len(), 1);
+        for (key, url) in [("OTHER_KEY", "https://api.acme.test/me"), ("ACME_API_KEY", "https://api.acme.test.evil.example/me"),
+                           ("ACME_API_KEY", "http://api.acme.test/me"), ("ACME_API_KEY", "https://api.acme.test:8443/me")] {
+            let mut changed = declared(key, url);
+            changed.approved_sends = c.approved_sends.clone();
+            assert_eq!(run(&changed).await["status"], "needs_owner_approval", "{key} {url}");
+        }
+        assert_eq!(seen.0.lock().unwrap().len(), 1, "a changed row sent its key");
+    }
+
+    #[test]
+    fn a_declared_connector_cannot_claim_a_key_that_is_not_its_own() {
+        let h = home();
+        std::fs::write(h.path().join("server.env"), "SOMETHING_ELSE=v\n").unwrap();
+        save_custom(h.path(), &[declared("ACME_API_KEY", "")]).unwrap();
+        let of = |k: &str| key_name_owner(h.path(), "mine", k);
+        assert!(of("ACME_API_KEY").unwrap().contains("acme"));
+        assert!(of("GRANOLA_API_KEY").unwrap().contains("granola"));
+        assert!(of("SOMETHING_ELSE").unwrap().contains("server.env"));
+        assert_eq!(of("MINE_API_KEY"), None);
+        for k in ["AMUX_ANYTHING", "CC_TAGS", "PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"] {
+            assert!(reserved_env_name(k), "{k}");
+            assert!(Def::from(&declared(k, "")).env_keys.is_empty(), "a stored row must not write {k}");
+        }
+    }
+
+    #[test]
+    fn only_a_proven_owner_decides_where_a_key_goes() {
+        use crate::api::human_proof::{check_with, Mode, Verdict, OWNER_PROOF_HEADER};
+        let mut worker = HeaderMap::new();
+        worker.insert(OWNER_PROOF_HEADER, "1".parse().unwrap());
+        worker.insert("x-amux-session", "w".parse().unwrap());
+        assert!(!owner_request(&worker, "t"), "a worker is never the owner here");
+        let mut member = crate::api::org::test_member_headers("a@x.io", false);
+        member.insert("x-amux-session", "member:a@x.io".parse().unwrap());
+        assert!(owner_request(&member, "t"), "a member with the whole server");
+        member.insert(crate::api::org::MEMBER_SCOPE_LEVEL_HEADER, "group".parse().unwrap());
+        member.insert(crate::api::org::MEMBER_SCOPE_NAME_HEADER, "alpha".parse().unwrap());
+        assert!(!owner_request(&member, "t"), "a member of one group");
+        assert_eq!(check_with(&HeaderMap::new(), "t", Mode::Enforce, true), Verdict::Refused, "no proof is not the owner");
+    }
+
+    #[test]
+    fn a_page_sends_a_connectors_key_only_to_that_connectors_site() {
+        let h = home();
+        let mut c = declared("ACME_API_KEY", "https://api.acme.test/me");
+        save_custom(h.path(), std::slice::from_ref(&c)).unwrap();
+        assert!(key_may_go_to(h.path(), "acme", "https://api.acme.test/x").is_err(), "not agreed yet");
+        c.approved_sends = Def::from(&c).sends();
+        save_custom(h.path(), &[c]).unwrap();
+        for (id, url, ok) in [("acme", "https://api.acme.test/other", true), ("acme", "https://acme.test/", false),
+                              ("acme", "http://api.acme.test/", false), ("granola", "https://public-api.granola.ai/v1/x", true),
+                              ("granola", "https://granola.ai.evil.example/", false), ("slack", "https://slack.com/api/x", true),
+                              ("slack", "https://notslack.com/api/x", false)] {
+            assert_eq!(key_may_go_to(h.path(), id, url).is_ok(), ok, "{id} {url}");
+        }
     }
 
     /// The store holds NAMES ONLY. If a credential value ever reaches it, this
@@ -4694,6 +4963,7 @@ mod declared_connector_tests {
                 setup_note: String::new(),
                 docs: String::new(),
                 test_url: String::new(),
+                approved_sends: String::new(),
             }],
         )
         .unwrap();
@@ -4720,6 +4990,7 @@ mod declared_connector_tests {
             "setup_note",
             "docs",
             "test_url",
+            "approved_sends",
         ];
         let rows: Vec<serde_json::Map<String, Value>> = serde_json::from_str(&raw).unwrap();
         for row in &rows {
@@ -6546,7 +6817,7 @@ mod connector_storage_regressions {
         std::fs::create_dir_all(home.path().join("connectors")).unwrap();
         let path = custom_store_path(home.path());
         std::fs::write(&path, "{broken registry").unwrap();
-        let response = create_connector(Json(
+        let response = create_connector(HeaderMap::new(), Json(
             json!({"id":"fixture", "label":"Fixture", "key_env":"FIXTURE_KEY"}),
         ))
         .await;
