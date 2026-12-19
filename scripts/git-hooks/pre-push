@@ -406,6 +406,8 @@ def _harness_guard_gate(refs):
 # and main's checks was red for three commits (velocity audit 2026-12-18, B3).
 _SCRIPT_TEST_STEP = re.compile(
     r"(?:\./|\bbash\s+|\bpython3\s+|\bnode\s+(?:--test\s+)?)(scripts/test-[A-Za-z0-9_.-]+\.(?:sh|py|mjs|js))\b")
+_RUNS_TEST_FILE = re.compile(
+    r"(?:\bbash|\bpython3|\bnode(?:\s+--test)?)\s+(?:\./)?(tests/[A-Za-z0-9_./-]+\.(?:sh|py|mjs|js))\b")
 # The failing cases a test names: unittest's `FAIL: test_x (...)` and
 # `ERROR: ...`, and the `FAIL: ...` lines of the shell tests. A test that
 # already fails on the remote for one case must not hide a new case: on a Mac
@@ -448,6 +450,10 @@ def _script_tests_for(sha, touched):
             picked.append(t)
             continue
         body = _git_show(sha, t)
+        # A wrapper names only the file it runs: test-cli-install.sh is one line
+        # over tests/cli_install.py, so 797ea13a1 changed install-cli.sh, never
+        # ran it, and main's checks went red. Read the file it runs as well.
+        body += "".join(_git_show(sha, f) for f in dict.fromkeys(_RUNS_TEST_FILE.findall(body)))
         if any(os.path.basename(c) in body for c in changed) or any(p in body for p in sources):
             picked.append(t)
     if hooks:

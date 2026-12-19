@@ -251,6 +251,23 @@ def main():
         r = git(work, "push", "origin", "main")
         check("a source change its script test rejects is refused", r.returncode != 0, True)
         check("the refusal names that test", "scripts/test-contract.mjs" in r.stderr.split("BLOCKED")[-1], True)
+
+        # A one-line wrapper that only names the file it runs is selected by what
+        # that file names (797ea13a1: test-cli-install.sh over tests/cli_install.py).
+        git(work, "checkout", "--", ".")
+        write(work, "app/static/sw.js", "// exit: leave it to the browser\n")
+        write(work, "scripts/installer.sh", WIDGET)
+        write(work, "scripts/test-wrapper.sh", "#!/usr/bin/env bash\npython3 tests/wrapped.py\n")
+        write(work, "tests/wrapped.py",
+              "import sys\nsys.exit('BAD' in open('scripts/installer.sh').read())\n")
+        write(work, ".github/workflows/checks.yml", CHECKS + "      - run: ./scripts/test-wrapper.sh\n")
+        commit(work, "adds a wrapped test", ".")
+        check("adding the wrapped test is allowed", git(work, "push", "origin", "main").returncode, 0)
+        write(work, "scripts/installer.sh", "#!/usr/bin/env bash\necho BAD\n")
+        commit(work, "breaks the installer", "scripts")
+        r = git(work, "push", "origin", "main")
+        check("a change the wrapped test rejects is refused", r.returncode != 0, True)
+        check("the refusal names the wrapper", "scripts/test-wrapper.sh" in r.stderr.split("BLOCKED")[-1], True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
