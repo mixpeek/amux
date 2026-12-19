@@ -53520,7 +53520,7 @@ async function _crmEnroll(personId) {
 }
 
 function _crmOpen(kind, id) {
-  if (!(_crm.open && _crm.open.kind === kind && _crm.open.id === id)) _crm.editing = '';
+  if (!(_crm.open && _crm.open.kind === kind && _crm.open.id === id)) { _crm.editing = ''; _crm.schedSaved = null; }
   _crm.open = { kind, id };
   _crmMarkOpen();
   _crmDrawerRender();
@@ -53777,7 +53777,12 @@ function _crmScheduleFields(c, p) {
 async function _crmSaveSchedule(path, part, value) {
   const ids = ['hours', 'days', 'tz'];
   const sc = {};
-  ids.forEach(k => { const el = document.getElementById('crmf-sched-' + k); sc[k] = (k === part ? value : (el ? el.value : '')).trim(); });
+  // A field saved a moment ago keeps its value: a refresh that left before that
+  // save landed redraws the old one, and reading the screen sent it back
+  // (hours went to 9-16 and back to 8-17, CI on main 2026-12-19).
+  const mine = _crm.schedSaved && _crm.schedSaved.path === path ? _crm.schedSaved.sc : {};
+  ids.forEach(k => { const el = document.getElementById('crmf-sched-' + k); sc[k] = (k === part ? value : k in mine ? mine[k] : (el ? el.value : '')).trim(); });
+  _crm.schedSaved = { path, sc: Object.assign({}, mine, { [part]: sc[part] }) };
   const empty = ids.every(k => !sc[k]);
   try {
     await _crmApi(path, { method: 'PATCH', body: JSON.stringify({ schedule: empty ? {} : sc }) });
