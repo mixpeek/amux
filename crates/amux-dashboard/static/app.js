@@ -12315,6 +12315,7 @@ async function fetchStats(name) {
 
 // ═══════ MODALS & MENUS ═══════
 let openMenu = null;
+let _menuAnchor = null;   // the open menu's button and where it was when the menu opened
 function toggleMenu(name) {
   if (openMenu === name) { closeAllMenus(); return; }
   closeAllMenus();
@@ -12357,6 +12358,7 @@ function toggleMenu(name) {
   el.style.right = 'auto';
   el.style.visibility = '';
   openMenu = name;
+  _menuAnchor = { btn, top: r.top, left: r.left };
   // Mobile menu-geometry beacon (AMUX-1731): the ⋯ menu detaches on iPhone
   // with no desktop repro. Compare the intended placement against where the
   // fixed box ACTUALLY landed one frame later — that drift, plus the
@@ -12400,6 +12402,13 @@ function _menuScrollClose(e) {
     // scroll in a closed terminal or another panel must not dismiss this menu.
     const anchor = el._menuOrigParent;
     if (anchor && !e.target.contains(anchor)) return;
+    // A banner appearing above the list makes the browser scroll to keep the list
+    // where it is: the button has not moved, so the menu still belongs to it. It
+    // used to close under the person's finger (nightly CI, 2026-12-19).
+    if (_menuAnchor && _menuAnchor.btn.isConnected) {
+      const now = _cssRect(_menuAnchor.btn);
+      if (Math.abs(now.top - _menuAnchor.top) < 4 && Math.abs(now.left - _menuAnchor.left) < 4) return;
+    }
   }
   closeAllMenus();
 }
