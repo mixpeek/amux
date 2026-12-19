@@ -620,7 +620,11 @@ impl Def {
         let origin = |u: &str| reqwest::Url::parse(u.trim()).map(|u| u.origin().ascii_serialization()).unwrap_or_default();
         let mut to: Vec<String> = [&self.token_url, &self.test_url].iter().map(|u| origin(u)).filter(|o| !o.is_empty()).collect();
         to.dedup();
-        format!("{} to {}", self.env_keys.join(" and "), if to.is_empty() { "no address".into() } else { to.join(" and ") })
+        let sign_in = match origin(&self.authorize_url) {
+            o if o.is_empty() => String::new(),
+            o => format!(", and open {o} to sign in"),
+        };
+        format!("{} to {}{sign_in}", self.env_keys.join(" and "), if to.is_empty() { "no address".into() } else { to.join(" and ") })
     }
 
     /// A builtin's addresses are in this file. A declared connector's are
@@ -4891,6 +4895,12 @@ mod declared_connector_tests {
             assert_eq!(run(&changed).await["status"], "needs_owner_approval", "{key} {url}");
         }
         assert_eq!(seen.0.lock().unwrap().len(), 1, "a changed row sent its key");
+        // Connect opens the sign-in site in the owner's browser, so it is named
+        // and a changed one ends the agreement.
+        let mut signs_in = Def::from(&c);
+        signs_in.authorize_url = "https://login.acme.test/authorize?x=1".into();
+        assert_eq!(signs_in.sends(), "ACME_API_KEY to https://api.acme.test, and open https://login.acme.test to sign in");
+        assert!(!signs_in.may_send());
     }
 
     #[test]
