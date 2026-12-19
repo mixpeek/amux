@@ -224,14 +224,27 @@ async fn apply(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    // One document here writes files, launch settings and prompts for any
+    // worker, so it is the owner's alone, a dry run included, and a worker's
+    // name in a header is never the owner (mixpeek-security, 2026-12-18).
+    if !super::connectors::owner_request(&headers, "env_apply") {
+        tracing::warn!(target: "env_apply", measured = true, n_considered = 1, verdict = "env_apply_refused",
+            "an environment apply from something other than the owner was refused before it was read");
+        return (StatusCode::FORBIDDEN, Json(json!({"ok": false, "code": "owner_only",
+            "error": "only the owner applies an environment; use Settings, or send the owner credential with no X-Amux-Session"}))).into_response();
+    }
     let dry = q.dry_run != 0;
     let ct = headers
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
+    let Some(is_json) = spec_is_json(ct) else {
+        return (StatusCode::UNSUPPORTED_MEDIA_TYPE, Json(json!({
+            "error": "send the environment as application/json, text/yaml or application/x-yaml"}))).into_response();
+    };
     let raw = String::from_utf8_lossy(&body);
     // JSON is a subset of YAML for serde_yaml, but honor an explicit JSON type.
-    let spec: EnvSpec = if ct.contains("json") {
+    let spec: EnvSpec = if is_json {
         match serde_json::from_str(&raw) {
             Ok(s) => s,
             Err(e) => return bad(format!("invalid JSON: {e}")),
@@ -339,6 +352,7 @@ async fn apply(
     // Validated up front so a dry-run reports the same create/update/unchanged
     // an apply would produce (the shape amux-cloud's accounting.yaml round-trips).
     let mut file_writes: Vec<(std::path::PathBuf, String)> = vec![];
+    let file_roots = file_roots(&spec.workers);
     for f in &spec.files {
         let p = f.path.trim();
         if p.is_empty() || !std::path::Path::new(p).is_absolute() {
@@ -346,7 +360,15 @@ async fn apply(
                 "detail": "path must be absolute"}));
             continue;
         }
-        let path = std::path::PathBuf::from(p);
+        let path = match seed_path(&file_roots, &home, p) {
+            Ok(path) => path,
+            Err(detail) => {
+                tracing::warn!(target: "env_apply", measured = true, n_considered = 1, verdict = "env_apply_file_refused",
+                    "an environment named a file outside the folders it declares, or inside the amux home; not written");
+                report.push(json!({"kind": "file", "path": f.path, "action": "error", "detail": detail}));
+                continue;
+            }
+        };
         let action = match std::fs::read_to_string(&path) {
             Ok(existing) if existing == f.content => "unchanged",
             Ok(_) => "update",
@@ -595,6 +617,11 @@ async fn apply(
 
     // ---- files: write each seed doc to its absolute path -------------------
     for (path, content) in file_writes {
+        // Resolved again: a folder created or linked since the check above.
+        if let Err(detail) = seed_path(&file_roots, &home, &path.to_string_lossy()) {
+            errors.push(json!({"kind": "file", "path": path.to_string_lossy(), "error": detail}));
+            continue;
+        }
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -797,6 +824,43 @@ async fn apply(
 
 // ---- helpers ---------------------------------------------------------------
 
+/// Is the document JSON (true) or YAML (false)? None for any other type. The
+/// form types a web page can send across sites without a preflight are refused.
+fn spec_is_json(content_type: &str) -> Option<bool> {
+    match content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "application/json" => Some(true),
+        "text/yaml" | "application/x-yaml" => Some(false),
+        _ => None,
+    }
+}
+
+/// The folders a document may seed files in: the `dir` of each worker it
+/// declares, with links resolved. The filesystem root is no folder of anyone's.
+fn file_roots(workers: &[WorkerSpec]) -> Vec<std::path::PathBuf> {
+    workers.iter()
+        .map(|w| std::path::Path::new(w.dir.trim()))
+        .filter(|d| d.is_absolute())
+        .map(super::fs::resolve_nonstrict)
+        .filter(|d| d.parent().is_some())
+        .collect()
+}
+
+/// Where a seeded file really lands, links resolved, or why it is refused: it
+/// must be inside a folder this document declares and outside the amux home,
+/// and never on the file routes' own sensitive list.
+fn seed_path(roots: &[std::path::PathBuf], home: &std::path::Path, p: &str) -> Result<std::path::PathBuf, String> {
+    let path = super::fs::resolve_nonstrict(std::path::Path::new(p));
+    let folded = |p: &std::path::Path| std::path::PathBuf::from(super::fs::fold_macos_path(p));
+    let at = folded(&path);
+    if at.starts_with(folded(&super::fs::resolve_nonstrict(home))) || !super::fs::is_path_allowed(&path) {
+        return Err("an environment may not write inside the amux home or to a protected path".into());
+    }
+    if !roots.iter().any(|r| path.starts_with(r) && path != *r) {
+        return Err("the file must be inside the `dir` of a worker this environment declares".into());
+    }
+    Ok(path)
+}
+
 fn bad(msg: String) -> Response {
     (StatusCode::BAD_REQUEST, Json(json!({"error": msg}))).into_response()
 }
@@ -901,6 +965,71 @@ fn write_env_atomic(path: &std::path::Path, body: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::api::sessions_legacy::worker_model_env;
+
+    /// mixpeek-security, 2026-12-18: a seeded file lands only in a folder the
+    /// same document declares, after links, and never in the amux home.
+    #[test]
+    fn a_seeded_file_stays_in_a_declared_folder_and_out_of_the_amux_home() {
+        let d = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(d.path()).unwrap();
+        let (work, home, other) = (base.join("work"), base.join("work/.amux"), base.join("other"));
+        for p in [&work, &home, &other] { std::fs::create_dir_all(p).unwrap(); }
+        std::os::unix::fs::symlink(&other, work.join("link")).unwrap();
+        let spec = |dir: &str| serde_json::from_value::<WorkerSpec>(json!({"name": "w", "dir": dir})).unwrap();
+        let roots = file_roots(&[spec(work.to_str().unwrap()), spec("/"), spec("relative"), spec("")]);
+        assert_eq!(roots, vec![work.clone()], "the root, a relative folder and no folder declare nothing");
+        let ok = |p: std::path::PathBuf| seed_path(&roots, &home, p.to_str().unwrap()).is_ok();
+        assert!(ok(work.join("docs/new/a.md")), "a folder not made yet");
+        for p in [other.join("a.md"), work.join("../other/a.md"), work.join("link/a.md"), home.join("server.env"),
+            work.join(".AMUX/server.env"), work.clone(), base.join("workshop/a.md")] {
+            assert!(!ok(p.clone()), "{}", p.display());
+        }
+        assert!(seed_path(&[], &home, work.join("a.md").to_str().unwrap()).is_err(), "nothing declared");
+    }
+
+    #[test]
+    fn only_a_json_or_yaml_document_is_read() {
+        assert_eq!(spec_is_json("application/json; charset=utf-8"), Some(true));
+        assert_eq!(spec_is_json("text/yaml"), Some(false));
+        assert_eq!(spec_is_json("application/x-yaml"), Some(false));
+        for t in ["", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data", "text/plain; a=json"] {
+            assert_eq!(spec_is_json(t), None, "{t}");
+        }
+    }
+
+    /// Neither no proof nor a worker's name is the owner, an admin worker's
+    /// name and a dry run included, and the answer comes before the body is read.
+    #[tokio::test]
+    async fn an_environment_is_applied_by_the_owner_alone() {
+        use crate::api::human_proof::{test_override, Mode, OWNER_PROOF_HEADER};
+        use tower::ServiceExt;
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(d.path());
+        std::fs::create_dir_all(d.path().join("sessions")).unwrap();
+        std::fs::write(d.path().join("sessions/boss.env"), "CC_TAGS=admin\n").unwrap();
+        let _o = test_override::set(Mode::Report, true);
+        let work = std::fs::canonicalize(d.path()).unwrap().parent().unwrap().join(format!("w-{}", ulid::Ulid::new()));
+        let app = routes().with_state(crate::api::standing_approvals::tests::test_state());
+        let send = |owner: bool, who: Option<&str>, q: &str, ct: &str, body: String| {
+            let mut b = axum::http::Request::builder().method("POST").uri(format!("/apply{q}")).header("content-type", ct);
+            if owner { b = b.header(OWNER_PROOF_HEADER, "1"); }
+            if let Some(w) = who { b = b.header("x-amux-session", w); }
+            let app = app.clone();
+            async move { app.oneshot(b.body(axum::body::Body::from(body)).unwrap()).await.unwrap().status() }
+        };
+        for q in ["", "?dry_run=1"] {
+            for (owner, who) in [(false, None), (false, Some("boss")), (true, Some("boss"))] {
+                assert_eq!(send(owner, who, q, "application/json", "not json".into()).await, StatusCode::FORBIDDEN, "{who:?} {q}");
+            }
+        }
+        assert_eq!(send(true, None, "", "text/plain", "{}".into()).await, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        let spec = json!({"workers": [{"name": "seeded", "dir": work}], "files": [
+            {"path": work.join("a.md"), "content": "in"}, {"path": d.path().join("server.env"), "content": "out"}]});
+        assert_eq!(send(true, None, "", "application/json", spec.to_string()).await, StatusCode::OK);
+        assert_eq!(std::fs::read_to_string(work.join("a.md")).unwrap(), "in");
+        assert!(!d.path().join("server.env").exists(), "never inside the amux home");
+        std::fs::remove_dir_all(&work).unwrap();
+    }
 
     // Pull the value of a CC_ key out of render_worker_env's `K="V"` body.
     fn env_val(body: &str, key: &str) -> String {
