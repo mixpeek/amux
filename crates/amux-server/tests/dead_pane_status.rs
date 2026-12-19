@@ -122,6 +122,11 @@ async fn retained_dead_pane_cannot_remain_idle_in_worker_api() {
     // let this specimen attach to the developer/fleet tmux socket.
     if std::env::var_os("AMUX_DEAD_PANE_TEST_CHILD").is_none() {
         let socket_dir = tempfile::tempdir().unwrap();
+        // With the developer's home, one worker read scanned every transcript on
+        // the machine: 70 GB and over nine minutes on 2026-12-19, in both land
+        // gate slots. With an empty one the same binary takes 7 seconds.
+        let home = socket_dir.path().join("home");
+        std::fs::create_dir_all(home.join(".amux")).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -132,6 +137,9 @@ async fn retained_dead_pane_cannot_remain_idle_in_worker_api() {
             .env_remove("ENV")
             .env_remove("BASH_ENV")
             .env("TMUX_TMPDIR", socket_dir.path())
+            .env("HOME", &home)
+            .env("AMUX_HOME", home.join(".amux"))
+            .env("CC_HOME", home.join(".amux"))
             .env("AMUX_DEAD_PANE_TEST_CHILD", "1")
             .env("AMUX_REQUIRE_TMUX", "1")
             .output()

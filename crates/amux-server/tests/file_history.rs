@@ -27,9 +27,14 @@ async fn get(dir: &std::path::Path, uri: String) -> (StatusCode, Value) {
     (status, v)
 }
 
-/// git in `repo` with a fixed identity, so commits work on any machine.
+/// git in `repo` with a fixed identity, so commits work on any machine. A worker
+/// carries its own in GIT_AUTHOR_* and GIT_COMMITTER_*, which outrank `-c user.*`.
 fn git(repo: &std::path::Path, args: &[&str]) {
     let ok = Command::new("git")
+        .env_remove("GIT_AUTHOR_NAME")
+        .env_remove("GIT_AUTHOR_EMAIL")
+        .env_remove("GIT_COMMITTER_NAME")
+        .env_remove("GIT_COMMITTER_EMAIL")
         .arg("-C")
         .arg(repo)
         .args(["-c", "user.name=Tester", "-c", "user.email=tester@localhost", "-c", "commit.gpgsign=false"])
