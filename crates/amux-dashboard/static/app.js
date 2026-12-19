@@ -90108,10 +90108,17 @@ async function _rtFlushUp() {
   } catch (e) {}
   if (_rt.upq.length && !_rt.upTimer) _rt.upTimer = setTimeout(_rtFlushUp, 30);
 }
+// EACH JOIN HAS A NUMBER, and the server says it back in `joined`. A room is known
+// by name, so a reply to an earlier join of it, still on its way when the file was
+// closed and opened again, landed in the new document. A markdown room is rebuilt
+// from the file each time it opens: the two histories merged into the whole text
+// twice, and that was saved to the file (nightly CI, 2026-12-19).
+let _rtJoinN = 0;
+function _rtSendJoin(h) { h.joined = false; h.joinN = ++_rtJoinN; _rtSend({ t: 'join', room: h.room, v: 2, n: h.joinN }); }
 function _rtDispatch(m) {
   if (m.type === 'hello') {
     _rt.cid = m.cid; _rt.me = m; _rt.open = true; _rt.retry = 0;
-    for (const [room, h] of _rt.rooms) { h.last = null; h.joined = false; _rtSend({ t: 'join', room, v: 2 }); }
+    for (const [room, h] of _rt.rooms) { h.last = null; _rtSendJoin(h); }
     if (!_rt.statsTimer) _rt.statsTimer = setInterval(_rtReportStats, 10000);
     return;
   }
@@ -90124,6 +90131,10 @@ function _rtDispatch(m) {
     return;
   }
   if (!h) return;
+  if (m.type === 'joined' ? (m.n != null && m.n !== h.joinN) : !h.joined) {
+    if (m.type === 'y_state') _rtBeacon('stale-join-reply', { room_kind: String(m.room).split(':')[0] });
+    return;
+  }
   switch (m.type) {
     case 'joined': h.last = m.seq; h.joined = true; h.you = m.you; h.canWrite = !!m.can_write; if (h.onJoined) h.onJoined(m); break;
     case 'members': h.members = m.members || []; h.saver = m.saver; if (h.onMembers) h.onMembers(m); break;
@@ -90195,7 +90206,7 @@ function rtJoin(room, handlers) {
     _rtSend({ t: 'leave', room });
   };
   _rt.rooms.set(room, h);
-  if (_rt.open) _rtSend({ t: 'join', room, v: 2 }); else _rtConnect();
+  if (_rt.open) _rtSendJoin(h); else _rtConnect();
   return h;
 }
 

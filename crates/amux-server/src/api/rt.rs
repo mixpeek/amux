@@ -643,7 +643,7 @@ impl Hub {
                 let peers = r.members.len() - 1;
                 g.clients[&cid].out.reset_chain(&room, seq);
                 let you = from_of(cid, &g.clients[&cid]);
-                g.send(cid, Item::state(Some(&room), None, json!({"type": "joined", "room": room, "asked": raw_room, "seq": seq,
+                g.send(cid, Item::state(Some(&room), None, json!({"type": "joined", "room": room, "asked": raw_room, "n": msg.get("n"), "seq": seq,
                     "you": you, "can_write": access == Access::Write, "peers": peers})));
                 g.broadcast_members(&room);
                 let fresh = msg.get("v").and_then(Value::as_u64).unwrap_or(0) >= Y_FRESH_JOIN;
