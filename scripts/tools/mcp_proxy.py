@@ -60,14 +60,29 @@ def roots():
     return out
 
 
+def repo_assets(base):
+    """The asset library of the repo `base` sits in: `assets/` at its root, or
+    None. A worktree counts as its own repo, so work there stays there."""
+    at = os.path.realpath(base)
+    while not os.path.exists(os.path.join(at, ".git")):
+        up = os.path.dirname(at)
+        if up == at:
+            return None
+        at = up
+    lib = os.path.join(at, "assets")
+    return lib if os.path.isdir(lib) else None
+
+
 def library_roots():
-    """Owner-set folders every app may open, edit and create files in
-    (AMUX_CRAFT_ROOTS, colon-separated absolute paths; owner, 2026-12-19: the
-    Mixpeek asset library is the source of truth for every Craft app). A path
-    that is relative, missing, or overlaps amux's own home is left out and
-    logged, so a typo or a wide value says so instead of failing quietly."""
+    """Asset libraries every app may open, edit and create files in. First the
+    worker's own repo's `assets/` (owner, 2026-12-19: "each monorepo has its
+    own craft roots"), then any folder in AMUX_CRAFT_ROOTS (colon-separated
+    absolute paths, set at any scope). A path that is relative, missing, or
+    overlaps amux's own home is left out and logged, so a typo or a wide value
+    says so instead of failing quietly."""
     out, home = [], os.path.realpath(AMUX_HOME)
-    for raw in (os.environ.get("AMUX_CRAFT_ROOTS") or "").split(":"):
+    own = repo_assets(roots()[0])
+    for raw in ([own] if own else []) + (os.environ.get("AMUX_CRAFT_ROOTS") or "").split(":"):
         raw = raw.strip()
         if not raw:
             continue
@@ -261,8 +276,8 @@ TOOLS = [
     {"name": "craft_apps",
      "description": "The outside design, document, image, audio and video apps installed on this machine "
                     "(FigCraft, VectorCraft, DeckCraft, WordCraft, PdfCraft, FilmCraft, ...): each one's id, what it "
-                    "is for, the file extensions it opens, its version, its shared `folder`, and the owner's `library` "
-                    "folders. Each runs headless on files in your own folder, its shared folder and the library, and "
+                    "is for, the file extensions it opens, its version, its shared `folder`, and the `library` "
+                    "folders (your repo's `assets/` first). Each runs headless on files in your own folder, its shared folder and the library, and "
                     "can open, edit and create files in all of them. Save work meant for the owner in the shared "
                     "folder: the owner sees it in the amux Craft tab and opens it in the app there.",
      "inputSchema": {"type": "object", "properties": {}}},
