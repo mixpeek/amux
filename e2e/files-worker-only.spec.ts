@@ -299,3 +299,27 @@ test('on a phone each pinned folder is a More menu row with its name, and tappin
     }, info);
   }
 });
+
+// CI, 2026-12-19: the menu listed the pins once, when it opened, so pins that
+// arrived a moment later never showed.
+test('on a phone pins that arrive after the More menu opened still appear in it', async ({ page }, info) => {
+  test.skip(info.project.name === 'desktop', 'phone layout');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'amux-wf-late-')));
+  const worker = `late-pins-${info.project.name}`;
+  let release = () => {};
+  const held = new Promise<void>(r => { release = r; });
+  await page.route(u => u.pathname === '/api/prefs' && u.searchParams.get('key') === 'files_bookmarks::' + worker, async r => {
+    await held;
+    await r.fulfill({ json: { value: JSON.stringify([{ path: dir, label: 'late-pin', type: 'dir' }]) } });
+  });
+  try {
+    await boot(page);
+    await page.evaluate(([d, w]) => (window as any).openExplore(d, w), [dir, worker]);
+    await page.locator('#files-overflow-btn').click();
+    const rows = page.locator('#files-pins-omenu .fe-tb-oitem');
+    await expect(rows.filter({ hasText: 'Pin this folder' })).toBeVisible();
+    await expect(rows.filter({ hasText: 'late-pin' })).toHaveCount(0);
+    release();
+    await expect(rows.filter({ hasText: 'late-pin' })).toBeVisible();
+  } finally { release(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

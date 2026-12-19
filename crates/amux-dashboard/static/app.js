@@ -43510,12 +43510,24 @@ function toggleFilesHidden() {
   fetch(API + '/api/prefs', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({key:'files_show_hidden', value:_filesShowHidden?'1':'0'})}).catch(()=>{});
   loadFiles(_filesPath);
 }
+let _filesPinsWatch = null;
 function _filesOverflowToggle() {
   const menu = document.getElementById('files-overflow-menu');
   if (!menu) return;
   menu.classList.toggle('open');
   if (menu.classList.contains('open')) {
     _filesPinsIntoMenu();
+    // Pins that arrive after the menu opened belong in it too.
+    const chips = document.getElementById('files-bookmarks-list');
+    if (chips && !_filesPinsWatch) {
+      let shown = chips.innerHTML;
+      _filesPinsWatch = new MutationObserver(() => {
+        if (chips.innerHTML === shown) return;
+        shown = chips.innerHTML;
+        if (menu.classList.contains('open')) _filesPinsIntoMenu();
+      });
+      _filesPinsWatch.observe(chips, { childList: true });
+    }
     // Refresh the "Clear downloaded files" label with the live count + size.
     _idb.cacheStats().then(s => {
       const lbl = document.getElementById('files-clearcache-label');
