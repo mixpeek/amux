@@ -9748,8 +9748,11 @@ cmd_grid() {
 # A cloud machine for one goal that expires (TTL enforced by the cloud, goal
 # check, idle). The implementation is scripts/amux-box.py beside this CLI, found
 # the same way as grid's helper; `amux box --help` lists the verbs.
-cmd_box() {
-  local src="${BASH_SOURCE[0]}" dir
+# The installed CLI's real path (symlinks followed) and its folder, where
+# make install-cli puts the helpers it ships (scripts/amux-box.py,
+# scripts/vision_review.py). Prints "<cli path>\n<folder>".
+_amux_cli_dir() {
+  local src="${BASH_SOURCE[0]}"
   while [ -L "$src" ]; do
     local target; target="$(readlink "$src")"
     case "$target" in
@@ -9757,7 +9760,11 @@ cmd_box() {
       *)  src="$(dirname -- "$src")/$target" ;;
     esac
   done
-  dir="$(cd -- "$(dirname -- "$src")" && pwd)"
+  printf '%s\n%s\n' "$src" "$(cd -- "$(dirname -- "$src")" && pwd)"
+}
+cmd_box() {
+  local src dir
+  { IFS= read -r src; IFS= read -r dir; } < <(_amux_cli_dir)
   # The helper's own amux API calls come back through here, so they carry the
   # same identity every CLI request does (_curl: worker token, owner bearer or
   # door secret). Body on stdin; prints the reply, a newline and the status.
@@ -10289,6 +10296,62 @@ _land_precheck_release() {
   _LAND_PC_SLOT=""
 }
 
+# VISION TRAILER AND REVIEW (owner, 2026-12-19, through mixpeek-vision: "build
+# vision-adherence review into amux land"). A repository opts in by having
+# ci/vision-review/ on its main. Then:
+#   - every commit a land carries names the VISION.md invariants it serves in a
+#     `Vision:` line, or the land is refused before anything runs. One local git
+#     call, no network: it is on the hot path.
+#   - once a land has pushed, scripts/vision_review.py reviews each new commit on
+#     main against VISION.md, detached; it starts after this land exits, so it
+#     adds nothing to the land, and one review runs per repo at a time.
+# AMUX_VISION_REVIEW=0 turns the review off for a process; the trailer check has
+# no switch, because the repository asked for it by having ci/vision-review/.
+_land_vision_trailers() { # <remote> <branch> <head>: 0 when every commit names its invariants
+  # One git call when every commit complies: a process start is most of the cost
+  # (40-70 ms each on this Mac under load). A line anywhere in the body counts,
+  # because a hook that appends its own block leaves `Vision:` outside what git
+  # calls the trailers.
+  local all rec body missing="" n=0 re=$'\n''Vision:[[:blank:]]*[^[:space:]]'
+  all="$(git log --no-merges --format='%x1e%h %s%x1f%B' "$1/$2..$3" 2>/dev/null)" || return 0
+  while IFS= read -r -d $'\x1e' rec || [ -n "$rec" ]; do
+    [ -n "$rec" ] || continue
+    body=$'\n'"${rec#*$'\x1f'}"
+    [[ "$body" =~ $re ]] || { missing="$missing  ${rec%%$'\x1f'*}"$'\n'; n=$((n + 1)); }
+  done <<< "$all"
+  [ -n "${missing//[[:space:]]/}" ] || return 0
+  git cat-file -e "$1/$2:ci/vision-review/prompt.md" 2>/dev/null || return 0
+  {
+    echo "amux land: refused: this repository has ci/vision-review/, so every commit names the VISION.md invariants it serves in a \`Vision:\` line, and these do not (verdict=land_vision_trailer_missing commits=$n):"
+    printf '%s' "$missing"
+    echo "The invariants, from $1/$2:VISION.md:"
+    git show "$1/$2:VISION.md" 2>/dev/null | sed -nE 's/^### ([A-Z][0-9]+)\. /  \1 /p'
+    if [ "$n" = 1 ] && [ "$(git log -1 --no-merges --format=%h "$3")" = "$(printf '%s' "$missing" | awk 'NR==1{print $1}')" ]; then
+      echo "Add it: AMUX_AMEND_EXPECT=$(git rev-parse "$3") git commit --amend --no-edit --trailer 'Vision: <ids>'"
+    else
+      echo "Add it to every commit of this land: git rebase --exec \"git commit --amend --no-edit --trailer 'Vision: <ids>'\" $1/$2"
+    fi
+    echo "A commit that touches no invariant says so: Vision: none (<why>)."
+  } >&2
+  mkdir -p "$HOME/.amux/logs" && printf '%s WARN verdict=land_vision_trailer_missing lane=%s commits=%s repo=%s\n' \
+    "$(date '+%Y-%m-%dT%H:%M:%S')" "${AMUX_SESSION:-$(whoami)}" "$n" "$PWD" >> "$HOME/.amux/logs/land.log" 2>/dev/null
+  return 3
+}
+_land_vision_review() { # <landed tip> <main before the push>
+  [ "${AMUX_VISION_REVIEW:-1}" != 0 ] || return 0
+  git cat-file -e "$1:ci/vision-review/prompt.md" 2>/dev/null || return 0
+  local py; py="$(_amux_cli_dir | sed -n 2p)/scripts/vision_review.py"
+  if [ ! -f "$py" ]; then
+    _land_log "WARN verdict=vision_review_missing: $py is not installed (make install-cli ships it), so $(git rev-parse --short "$1") was not reviewed"
+    return 0
+  fi
+  if python3 "$py" enqueue --repo . --tip "$1" ${2:+--from "$2"} --after-pid $$ --detach >/dev/null 2>&1; then
+    _land_log "verdict=vision_review_enqueued: $(git rev-parse --short "$1") is reviewed against VISION.md once this land exits"
+  else
+    _land_log "WARN verdict=vision_review_not_started rc=$?: $(git rev-parse --short "$1") was not queued for review"
+  fi
+  return 0
+}
 _land_precheck() {
   local remote="$1" branch="$2" tip="$3" me="$4" log="$5" phase="${6:-enqueue}" chk top out rc t0 full budget="${AMUX_LAND_PRECHECK_TIMEOUT_S:-900}"
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
@@ -14815,6 +14878,11 @@ cmd_land() {
   # AMUX_LAND_UNJUDGED comes from this land's own precheck (or an adopted
   # ticket); one inherited from a shell says nothing about these commits.
   [ "${AMUX_LAND_PRECHECKED:-}" = 1 ] || [ -n "${AMUX_LAND_ADOPT:-}" ] || unset AMUX_LAND_UNJUDGED
+  # The Vision: trailer check: milliseconds, so before the precheck and the gate.
+  if [ "${AMUX_LAND_GUARDED:-0}" != 1 ] && [ "${AMUX_LAND_VISION_CHECKED:-}" != 1 ]; then
+    _land_vision_trailers "$remote" "$branch" "${land_sha:-HEAD}" || return 3
+    export AMUX_LAND_VISION_CHECKED=1
+  fi
   # PRECHECK FIRST: the repository's land precheck takes seconds and the gate
   # takes minutes, so a range the precheck refuses comes back before the gate
   # builds anything. On 2026-11-12 PR #448 passed a full gate and was then
@@ -17490,6 +17558,7 @@ $f"
     # Inside the retry loop: a network retry must not push on a lease the
     # heartbeat declared lost while this loop slept (land gate review, F1/F2).
     _land_rl_check || return 7
+    _vr_from="$(git rev-parse -q --verify "$remote/$branch^{commit}" 2>/dev/null || true)"
     # The push runs in the background with its pid on file, so a heartbeat
     # that loses the lease can stop it before it updates the branch. Its gate
     # hook runs for minutes, which is progress: a beat keeps the stamp fresh.
@@ -17559,6 +17628,7 @@ $f"
         _land_timeline landed "$stack_tip"
       fi
       printf '%s\n' "$out" | tail -3
+      _land_vision_review "$stack_tip" "${_vr_from:-}"
       date +%s > "$lock.lastpush" 2>/dev/null || true
       _AHEAD_START=""; _AHEAD_MINE=""
       # The push has landed; what follows is bookkeeping and must not turn a

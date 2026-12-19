@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "One vision-review verdict: one invariant, one commit",
+  "type": "object",
+  "required": ["commit", "invariant", "verdict", "reason"],
+  "additionalProperties": false,
+  "properties": {
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$", "description": "The landed commit reviewed"},
+    "invariant": {"type": "string", "pattern": "^A[0-9]+$", "description": "A ### A<n>. heading in VISION.md"},
+    "verdict": {"enum": ["pass", "violation", "unsure"]},
+    "path": {"type": "string", "description": "Repo-relative file of the line, for a violation"},
+    "line": {"type": "string", "description": "The diff line that breaks the rule, quoted, for a violation"},
+    "reason": {"type": "string", "description": "Why, in one or two sentences, citing the rule's words"},
+    "fix": {"type": "string", "description": "For a violation: the one change that keeps the rule, for the authoring lane"},
+    "needs": {"type": "string", "description": "For unsure: what the reviewer would need to read"}
+  },
+  "allOf": [
+    {"if": {"properties": {"verdict": {"const": "violation"}}},
+     "then": {"required": ["path", "line", "fix"]}},
+    {"if": {"properties": {"verdict": {"const": "unsure"}}},
+     "then": {"required": ["needs"]}}
+  ]
+}

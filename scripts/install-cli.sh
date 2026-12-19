@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install a validated snapshot of the Bash client, never a symlink into edits.
 # Usage: scripts/install-cli.sh [BIN_DIR [SOURCE]]
-# SOURCE defaults to this checkout's amux. An amux source includes its grid and box helpers
+# SOURCE defaults to this checkout's amux. An amux source includes its grid, box and vision-review helpers
 # and, when present beside it, amux-remote and amux-cloud.
 set -euo pipefail
 
@@ -18,6 +18,8 @@ if [[ "$(basename "$source_cli")" == amux ]]; then
   destinations+=("$bin_dir/scripts/amux-grid.sh")
   source_files+=("$(dirname "$source_cli")/scripts/amux-box.py")
   destinations+=("$bin_dir/scripts/amux-box.py")
+  source_files+=("$(dirname "$source_cli")/scripts/vision_review.py")
+  destinations+=("$bin_dir/scripts/vision_review.py")
   # The remote clients ship beside it when the checkout has them
   # (amux-cloud runs the amux-remote installed next to it).
   for extra in amux-remote amux-cloud; do

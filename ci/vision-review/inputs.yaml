@@ -1,0 +1,10 @@
+# The fixed inputs of the vision review (prompt.md). Repo-relative globs.
+# The reviewer adds, for each commit, its diff and message and the CLAUDE.md of every
+# folder between the root and each changed file; those are not listed here.
+inputs:
+  - VISION.md
+  - CLAUDE.md
+  - .claude/rules/ethos.md
+# Gets a copy of every violation. VISION.md names its owner as amux-vision, which does
+# not exist yet, so this lane stands in until the owner names one (mixpeek-vision, 2026-12-19).
+notify: amux-frustrations

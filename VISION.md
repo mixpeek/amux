@@ -216,11 +216,11 @@ write (A14).
 | A10 | `scripts/check_rules_tree.py` |
 | A12 | `boundaries.toml` and its guard (email, payments, credentials); the outbound and email holds |
 | A13 | the server's origin stamp on sends; commit trailers written by the hooks |
-| A2, A7, A9, A11, A14, A15, A16 | none yet: held by review alone |
+| A2, A7, A9, A11, A14, A15, A16 | none yet: held by the after-land vision review alone |
 
-**Direction:** the land review reads this file and flags a change that breaks an invariant,
-and the land precheck refuses a commit whose body names none. Both are changes to `[owner]`
-paths, so they wait for the owner's approval of the diff.
+`amux land` refuses a commit whose body has no `Vision:` line. After a land, a fresh model
+judges each commit against this file (`ci/vision-review/`, `scripts/vision_review.py`) and
+sends any violation to the lane that wrote it. That review blocks nothing.
 
 ## Where it is going
 
