@@ -3369,7 +3369,7 @@ impl FleetSignals {
             claude_waiting_shells,
             background_jobs,
             panes: BTreeMap::new(),
-            subagent_activity: scan_subagent_activity(),
+            subagent_activity: subagent_activity_for_request(),
             now: chrono::Utc::now().timestamp() as f64,
         }
     }
@@ -3922,13 +3922,9 @@ impl FleetSignals {
 /// flight now returns the previous answer; [`subagent_cache_step`] decides.
 pub(crate) fn scan_subagent_activity() -> BTreeMap<String, f64> {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Mutex, OnceLock};
-    type Cache = (f64, BTreeMap<String, f64>);
-    static C: OnceLock<Mutex<Cache>> = OnceLock::new();
     static SCANNING: AtomicBool = AtomicBool::new(false);
     let now = chrono::Utc::now().timestamp() as f64;
-    let cache = C.get_or_init(|| Mutex::new((0.0, BTreeMap::new())));
-    let cached = cache.lock().map(|g| (g.0, g.1.clone())).unwrap_or((0.0, BTreeMap::new()));
+    let cached = SUBAGENT_CACHE.lock().map(|g| (g.0, g.1.clone())).unwrap_or((0.0, BTreeMap::new()));
     match subagent_cache_step(now, cached.0, SCANNING.load(Ordering::SeqCst)) {
         SubagentCacheStep::Fresh => return cached.1,
         SubagentCacheStep::InFlight => {
@@ -3958,10 +3954,35 @@ pub(crate) fn scan_subagent_activity() -> BTreeMap<String, f64> {
             verdict = "subagent_scan_slow", measured = true, n_considered = n_conv,
             "subagent activity scan was slow; callers in the meantime got the previous answer");
     }
-    if let Ok(mut g) = cache.lock() {
+    if let Ok(mut g) = SUBAGENT_CACHE.lock() {
         *g = (now, out.clone());
     }
     out
+}
+
+/// When the last scan started, and what it found.
+static SUBAGENT_CACHE: std::sync::Mutex<(f64, BTreeMap<String, f64>)> = std::sync::Mutex::new((0.0, BTreeMap::new()));
+
+/// [`scan_subagent_activity`] for a request: the last answer now, and a scan in
+/// the background when it is stale. The request that found it stale used to run
+/// the walk itself, so one worker list every 30 s waited for it: 72 walks over a
+/// second in two hours, median 4.8 s, one 104 s (2026-12-19).
+pub(crate) fn subagent_activity_for_request() -> BTreeMap<String, f64> {
+    let (at, last) = SUBAGENT_CACHE.lock().map(|g| (g.0, g.1.clone())).unwrap_or((0.0, BTreeMap::new()));
+    last_answer_and_refresh(chrono::Utc::now().timestamp() as f64, at, last, || {
+        // A second caller's scan returns at once: one runs at a time.
+        if let Err(e) = std::thread::Builder::new().name("subagent-scan".into()).spawn(scan_subagent_activity) {
+            tracing::warn!(error = %e, verdict = "subagent_scan_not_started", measured = false, n_considered = 0,
+                "could not start the subagent activity scan; the worker list keeps the previous answer");
+        }
+    })
+}
+
+fn last_answer_and_refresh<T>(now: f64, cached_at: f64, last: T, refresh: impl FnOnce()) -> T {
+    if subagent_cache_step(now, cached_at, false) == SubagentCacheStep::Scan {
+        refresh();
+    }
+    last
 }
 
 /// How long a subagent activity scan is reused (was 10s).
@@ -13071,6 +13092,17 @@ mod subagent_scan_cache_tests {
     }
 
     use super::{subagent_cache_step, SubagentCacheStep, SUBAGENT_SCAN_TTL_S};
+
+    #[test]
+    fn a_request_gets_the_last_answer_and_a_stale_one_starts_a_scan() {
+        let t = 1_000_000.0;
+        let mut started = 0;
+        assert_eq!(super::last_answer_and_refresh(t, t - 1.0, "kept", || started += 1), "kept");
+        assert_eq!(started, 0, "a fresh answer starts nothing");
+        assert_eq!(super::last_answer_and_refresh(t, t - SUBAGENT_SCAN_TTL_S - 1.0, "old", || started += 1), "old");
+        assert_eq!(super::last_answer_and_refresh(t, 0.0, "", || started += 1), "", "the first request does not wait either");
+        assert_eq!(started, 2);
+    }
 
     /// Mac hog RCA 20261026-235522: callers that find the cache stale while a
     /// scan is already running reuse the old answer instead of starting a
