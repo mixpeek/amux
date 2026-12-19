@@ -3197,7 +3197,7 @@ function _renderOrgSwitcher() {
     wsList.innerHTML = _gatewayOrgs.map(o => {
       const isCurrent = current && o.id === current.id;
       const label = o.is_personal ? 'My workspace' : (o.name || o.id);
-      return `<div onclick="_switchOrg('${esc(o.id)}');closeSettings();" style="padding:var(--space-2) var(--space-3);border-radius:var(--radius-md);cursor:pointer;font-size:var(--fs-md);${isCurrent ? 'background:color-mix(in srgb, color-mix(in srgb, var(--accent) 92%, var(--shade)) 12%, transparent);font-weight:600;border:1px solid var(--accent);' : 'border:1px solid var(--border);'}display:flex;justify-content:space-between;align-items:center;-webkit-tap-highlight-color:transparent;" onmouseover="if(!${isCurrent})this.style.background='var(--card)'" onmouseout="if(!${isCurrent})this.style.background=''">
+      return `<div onclick="_switchOrg('${escJs(o.id)}');closeSettings();" style="padding:var(--space-2) var(--space-3);border-radius:var(--radius-md);cursor:pointer;font-size:var(--fs-md);${isCurrent ? 'background:color-mix(in srgb, color-mix(in srgb, var(--accent) 92%, var(--shade)) 12%, transparent);font-weight:600;border:1px solid var(--accent);' : 'border:1px solid var(--border);'}display:flex;justify-content:space-between;align-items:center;-webkit-tap-highlight-color:transparent;" onmouseover="if(!${isCurrent})this.style.background='var(--card)'" onmouseout="if(!${isCurrent})this.style.background=''">
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(label)}</span>
         ${isCurrent ? '<span style="color:var(--accent);font-size:var(--fs-3xs);">current</span>' : ''}
       </div>`;
@@ -11359,9 +11359,9 @@ function _renderSessionCard(s) {
       ${provider && provider !== 'claude' ? `<span class="badge provider ${provider}" onclick="event.stopPropagation();editField('${s.name}','provider','${escJs(provider)}')" title="Change provider">${pLabel}</span>` : ''}
       ${s.worktree_active ? '<span class="badge worktree" title="Running in an isolated git worktree">worktree</span>' : ''}
       ${s.ephemeral ? `<span class="badge ephemeral" title="Ephemeral fan-out worker${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}">eph${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}</span>` : ''}
-      ${effort ? `<span class="badge effort" onclick="event.stopPropagation();editField('${s.name}','model','${esc(model)}','${esc(provider)}')" title="Reasoning effort — click to change">${esc(effort)}</span>` : ''}
+      ${effort ? `<span class="badge effort" onclick="event.stopPropagation();editField('${s.name}','model','${escJs(model)}','${escJs(provider)}')" title="Reasoning effort — click to change">${esc(effort)}</span>` : ''}
       ${(s.tags||[]).map(g => `<span class="grp-chip" title="Filter by group ${esc(g)}" onclick="event.stopPropagation();toggleTagFilter('${escJs(g)}')">${esc(g)}</span>`).join('')}
-      ${model ? `<span class="badge model card-model-inline" onclick="event.stopPropagation();editField('${s.name}','model','${esc(model)}','${esc(provider)}')" title="Change model">${esc(_modelChangePending(s) && s.active_model ? s.active_model : model)}</span>` : ''}
+      ${model ? `<span class="badge model card-model-inline" onclick="event.stopPropagation();editField('${s.name}','model','${escJs(model)}','${escJs(provider)}')" title="Change model">${esc(_modelChangePending(s) && s.active_model ? s.active_model : model)}</span>` : ''}
       ${_modelChangeBadge(s)}
     </div>` : ''}
     ${!s.running ? `<div style="padding:var(--space-1-5) 0 var(--space-0-5);" onclick="event.stopPropagation()">
@@ -11566,7 +11566,7 @@ function render() {
         <div class="card-name">${esc(d.name)}</div>
         <span class="draft-badge">${d.syncing ? 'syncing' : 'draft'}</span>
         <span class="last-active">${timeStr}</span>
-        <button class="card-menu-btn" onclick="event.stopPropagation();removeDraft('${esc(d.name)}');render();" title="Remove draft">${_icon('x')}</button>
+        <button class="card-menu-btn" onclick="event.stopPropagation();removeDraft('${escJs(d.name)}');render();" title="Remove draft">${_icon('x')}</button>
       </div>
       ${d.dir ? '<div class="card-dir">' + esc(d.dir) + '</div>' : ''}
       ${d.creator ? '<div class="card-dir" style="font-size:var(--fs-xs);">' + esc(d.creator) + '</div>' : ''}
@@ -13553,12 +13553,12 @@ function _renderPausedSection() {
       html += `<div class="paused-card${_workerSel.has(s.name) ? ' wsel-on' : ''}" data-session="${esc(s.name)}">
         <div class="paused-card-top">
           ${_wselBox(s.name)}
-          <span class="paused-card-name" onclick="openPeek('${esc(s.name)}')">${esc(s.name)}</span>
+          <span class="paused-card-name" onclick="openPeek('${escJs(s.name)}')">${esc(s.name)}</span>
           ${model ? `<span class="paused-card-chip model">${esc(model)}</span>` : ''}
           <span class="paused-card-spacer"></span>
           <div class="paused-card-actions">
-            <button class="paused-resume-btn" ${_workerLifecyclePending.has(s.name) ? 'disabled' : ''} onclick="${s.running ? 'pauseWorker' : 'resumeWorker'}('${esc(s.name)}')">${_workerLifecyclePending.get(s.name) || (s.running ? 'Retry Pause' : 'Resume')}</button>
-            <button class="paused-archive-btn" onclick="archiveSession('${esc(s.name)}')">Archive</button>
+            <button class="paused-resume-btn" ${_workerLifecyclePending.has(s.name) ? 'disabled' : ''} onclick="${s.running ? 'pauseWorker' : 'resumeWorker'}('${escJs(s.name)}')">${_workerLifecyclePending.get(s.name) || (s.running ? 'Retry Pause' : 'Resume')}</button>
+            <button class="paused-archive-btn" onclick="archiveSession('${escJs(s.name)}')">Archive</button>
           </div>
         </div>
         ${meta.length ? `<div class="paused-card-meta">${meta.join('<span style="opacity:0.4;">&middot;</span>')}</div>` : ''}
@@ -13755,13 +13755,13 @@ function _renderArchivedSectionBody() {
       html += `<div class="archived-card${_workerSel.has(s.name) ? ' wsel-on' : ''}" data-session="${esc(s.name)}">
         <div class="archived-card-top">
           ${_wselBox(s.name)}
-          <span class="archived-card-name" onclick="openPeek('${esc(s.name)}')">${esc(s.name)}</span>
+          <span class="archived-card-name" onclick="openPeek('${escJs(s.name)}')">${esc(s.name)}</span>
           ${model ? `<span class="archived-card-chip model">${esc(model)}</span>` : ''}
           ${provider ? `<span class="archived-card-chip provider-${esc(provider)}">${esc(provider)}</span>` : ''}
           <span class="archived-card-spacer"></span>
           <div class="archived-card-actions">
-            <button class="archived-wake-btn" onclick="wakeSession('${esc(s.name)}')">Wake</button>
-            <button class="archived-del-btn" onclick="deleteSession('${esc(s.name)}')">${_icon('x')}</button>
+            <button class="archived-wake-btn" onclick="wakeSession('${escJs(s.name)}')">Wake</button>
+            <button class="archived-del-btn" onclick="deleteSession('${escJs(s.name)}')">${_icon('x')}</button>
           </div>
         </div>
         ${meta.length ? `<div class="archived-card-meta">${meta.join('<span style="opacity:0.4;">&middot;</span>')}</div>` : ''}
@@ -15539,7 +15539,7 @@ function _homeTodosHtml() {
   if (!t.length) return '';
   return '<div class="home-pane-head"><span class="home-pane-title home-sub-title">To-dos</span></div><div class="home-list">'
     + t.map(x => '<div class="home-card"><div class="home-card-top"><span class="home-card-title">' + esc(x.title) + '</span>'
-      + '<button type="button" class="btn" onclick="_homeTodoDone(\'' + esc(x.id) + '\',this)">Done</button></div>'
+      + '<button type="button" class="btn" onclick="_homeTodoDone(\'' + escJs(x.id) + '\',this)">Done</button></div>'
       + (x.due ? '<div class="home-card-from">Due ' + esc(_homeLocalDate(x.due).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })) + '</div>' : '')
       + '</div>').join('') + '</div>';
 }
@@ -15599,8 +15599,8 @@ function _homeRenderOutcome(o) {
     + '<div class="home-thread-head"><button type="button" class="btn home-back" onclick="_homeBack()" aria-label="Back to all requests">&#x2039; All</button>'
     + '<span class="home-thread-title">' + esc(o.title || 'Request') + '</span></div>'
     + '<div class="home-receipt" id="home-receipt">' + esc(working ? (o.receipt || '') : String(o.receipt || '').replace(/ is on it$/, ' answered'))
-    + (canChange ? ' · <button type="button" class="home-link" onclick="_homeChange(\'' + esc(o.id) + '\')">Change</button>' : '')
-    + (o.worker ? ' · <button type="button" class="home-link" onclick="_homeDetails(\'' + esc(o.id) + '\')">Details</button>' : '')
+    + (canChange ? ' · <button type="button" class="home-link" onclick="_homeChange(\'' + escJs(o.id) + '\')">Change</button>' : '')
+    + (o.worker ? ' · <button type="button" class="home-link" onclick="_homeDetails(\'' + escJs(o.id) + '\')">Details</button>' : '')
     + '</div>'
     + '<div class="home-msgs" id="home-msgs">' + posts
     // Below the request that asked for them, not above it (walkthrough).
@@ -15675,7 +15675,7 @@ async function _homeDetails(id) {
     : 'Still working. The emails and calendar it looks at show up here as it goes.') + '</div>');
   el.innerHTML = '<div class="home-thread"><div class="home-thread-head"><button type="button" class="btn home-back" onclick="_homeCloseDetails()" aria-label="Back to the conversation">&#x2039; Back</button>'
     + '<span class="home-thread-title">What it looked at</span></div>' + parts.join('')
-    + (w ? '<div class="home-workspace-link"><button type="button" class="home-link" onclick="_homeShowWork(\'' + esc(w) + '\')">See everything behind this</button></div>' : '') + '</div>';
+    + (w ? '<div class="home-workspace-link"><button type="button" class="home-link" onclick="_homeShowWork(\'' + escJs(w) + '\')">See everything behind this</button></div>' : '') + '</div>';
 }
 function _homeCloseDetails() {
   _home.detailsFor = null;
@@ -15778,8 +15778,8 @@ function _homeRenderIdeas(v) {
     + _homeIco(_homeIdeaIco(it)) + '<div class="home-item-text"><div class="home-card-title">' + esc(it.title) + '</div>'
     + '<div class="home-card-from" title="' + esc(_homeSourcesText(it.sources)) + '">' + esc(_homeIdeaSub(it)) + '</div>'
     + '<div class="home-item-more"><div class="home-card-body">' + esc(it.body || '') + '</div>'
-    + '<div class="home-card-actions"><button type="button" class="btn" onclick="_homeIdeaDismiss(\'' + esc(it.id) + '\')">Not now</button></div></div></div>'
-    + '<button type="button" class="home-play" aria-label="Do it" title="Do it" onclick="_homeIdeaStart(\'' + esc(it.id) + '\')">'
+    + '<div class="home-card-actions"><button type="button" class="btn" onclick="_homeIdeaDismiss(\'' + escJs(it.id) + '\')">Not now</button></div></div></div>'
+    + '<button type="button" class="home-play" aria-label="Do it" title="Do it" onclick="_homeIdeaStart(\'' + escJs(it.id) + '\')">'
     + '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">' + _HOME_ICO.play + '</svg></button></div>').join('')
     + '</div><div class="home-sec-foot">' + refresh + '</div></div>';
 }
@@ -15814,7 +15814,7 @@ function _homeGoalCard(g) {
   const badge = g.pending_ask ? '<span class="home-badge wait">Awaiting you</span>'
     : days ? '<span class="home-badge' + (/past|today|^1 day/.test(days) ? ' wait' : '') + '">' + esc(days) + '</span>' : '';
   const ask = g.pending_ask ? '<div class="home-ask"><div>' + esc(g.pending_ask) + '</div>'
-    + '<button type="button" class="btn primary" onclick="_homeGoalApprove(\'' + esc(g.id) + '\')">Yes, go ahead</button>'
+    + '<button type="button" class="btn primary" onclick="_homeGoalApprove(\'' + escJs(g.id) + '\')">Yes, go ahead</button>'
     + '<div class="ui-help">An email still waits for your OK in its conversation.</div></div>' : '';
   return '<div class="home-card home-item' + (_homeRowOpen(g.id) ? ' open' : '') + '" data-goal="' + esc(g.id) + '" role="button" tabindex="0" aria-expanded="' + _homeRowOpen(g.id) + '" onclick="_homeToggleRow(event,this)"'
     + ' onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();_homeToggleRow(event,this)}">'
@@ -15822,9 +15822,9 @@ function _homeGoalCard(g) {
     + '<div class="home-status-line">' + esc(g.status_line || 'Getting started...') + '</div>'
     + '<div class="home-item-more">' + (g.status_at ? '<div class="home-card-from">Checked ' + esc(_homeAgo(g.status_at)) + '</div>' : '')
     + ask + '<div class="home-card-actions">'
-    + (g.outcome_id ? '<button type="button" class="btn" onclick="_homeSetPane(\'chat\',true);_homeOpenOutcome(\'' + esc(g.outcome_id) + '\')">Open</button>' : '')
-    + '<button type="button" class="btn" onclick="_homeGoalRename(\'' + esc(g.id) + '\')">Reword</button>'
-    + '<button type="button" class="btn" onclick="_homeGoalDismiss(\'' + esc(g.id) + '\')">Stop</button></div></div></div>'
+    + (g.outcome_id ? '<button type="button" class="btn" onclick="_homeSetPane(\'chat\',true);_homeOpenOutcome(\'' + escJs(g.outcome_id) + '\')">Open</button>' : '')
+    + '<button type="button" class="btn" onclick="_homeGoalRename(\'' + escJs(g.id) + '\')">Reword</button>'
+    + '<button type="button" class="btn" onclick="_homeGoalDismiss(\'' + escJs(g.id) + '\')">Stop</button></div></div></div>'
     + badge + '</div>';
 }
 // Goals with a deadline (Tracking) and standing ones (Ongoing), one at a time.
@@ -15939,7 +15939,7 @@ async function _peekConvsLoad() {
   if (peekSession !== who) return;
   const mine = ((v && v.outcomes) || []).filter(o => o.worker === who);
   el.innerHTML = !mine.length ? '<div class="dict-empty">No conversations from Intent for this worker.</div>' : '<div class="home-list">'
-    + mine.slice(0, 8).map(o => '<button type="button" class="home-row" onclick="_homeOpenFromPeek(\'' + esc(o.id) + '\')">'
+    + mine.slice(0, 8).map(o => '<button type="button" class="home-row" onclick="_homeOpenFromPeek(\'' + escJs(o.id) + '\')">'
       + '<span class="home-row-top"><span class="home-row-title">' + esc(o.title) + '</span><span class="home-pill ' + (o.status === 'ready' ? 'ready' : 'working') + '">' + _homeStatusLabel(o.status) + '</span></span>'
       + '<span class="home-row-when">' + esc(_homeAgo(o.updated_ms)) + (o.overridden ? ' · moved here by Change' : '') + '</span></button>').join('') + '</div>';
 }
@@ -29938,10 +29938,10 @@ async function _approvalsRefresh() {
         + ('' + _icon('key-round') + ' <b>') + esc(g.requested_by || '?') + '</b> wants to message <b>'
         + esc(gp.target || '?') + '</b> across a group boundary</span>'
         + '<span style="opacity:0.7;font-size:var(--fs-sm);">expires in ' + gmins + 'm</span>'
-        + '<button onclick="event.preventDefault();_grantApprove(\'' + esc(g.id) + '\',this)" '
+        + '<button onclick="event.preventDefault();_grantApprove(\'' + escJs(g.id) + '\',this)" '
         + 'style="background:color-mix(in srgb, var(--green) 84%, var(--shade));color:var(--on-solid);border:none;border-radius:var(--radius-md);'
         + 'padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;min-height:34px;">Allow once</button>'
-        + '<button onclick="event.preventDefault();_grantReject(\'' + esc(g.id) + '\',this)" '
+        + '<button onclick="event.preventDefault();_grantReject(\'' + escJs(g.id) + '\',this)" '
         + 'style="background:transparent;color:var(--on-solid);border:1px solid color-mix(in srgb, var(--on-solid) 45%, transparent);'
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;'
         + 'min-height:34px;min-width:44px;">Deny</button>'
@@ -29982,14 +29982,14 @@ async function _approvalsRefresh() {
         + '<b>' + esc(p.session || '?') + '</b> &middot; '
         + (pv.endpoint === 'reply' ? (pv.reply_all ? 'reply all' : 'reply') : 'new email') + '</span>'
         + '<span style="opacity:0.7;font-size:var(--fs-sm);">' + esc(apprWhen) + '</span>'
-        + '<button onclick="event.preventDefault();_apprApprove(\'' + esc(p.id) + '\',this)" '
+        + '<button onclick="event.preventDefault();_apprApprove(\'' + escJs(p.id) + '\',this)" '
         + 'style="background:color-mix(in srgb, var(--green) 84%, var(--shade));color:var(--on-solid);border:none;border-radius:var(--radius-md);'
         + 'padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;min-height:34px;">' + (_sched ? 'Send now' : 'Approve') + '</button>'
         // SCHEDULE (owner, 2026-11-08: "when i approve outbound email there
         // should be another button to schedule for a date/time"). Opens a date
         // and time row under the draft; the server holds the draft and sends
         // it then (runtime_jobs/email_scheduled_send.rs).
-        + '<button class="appr-schedule appr-btn-outline" onclick="event.preventDefault();_apprSchedule(\'' + esc(p.id) + '\')">'
+        + '<button class="appr-schedule appr-btn-outline" onclick="event.preventDefault();_apprSchedule(\'' + escJs(p.id) + '\')">'
         + (_sched ? 'Reschedule' : 'Schedule') + '</button>'
         // EDIT (owner, 2026-09-23: "just make it Approve, Discard and Edit. and
         // then make edit enter edit mode where i can edit it manually"). The
@@ -29998,7 +29998,7 @@ async function _approvalsRefresh() {
         // gate is protecting, and wanting a different recipient is a different
         // message rather than an edit of this one.
         + '<button ' + (_full ? '' : 'disabled title="The full draft is not available here, so it cannot be edited safely" ')
-        + 'onclick="event.preventDefault();_apprEdit(\'' + esc(p.id) + '\',this)" '
+        + 'onclick="event.preventDefault();_apprEdit(\'' + escJs(p.id) + '\',this)" '
         + 'style="background:transparent;color:var(--on-solid);border:1px solid color-mix(in srgb, var(--on-solid) 45%, transparent);'
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;'
         + 'min-height:34px;min-width:44px;">Edit</button>'
@@ -30007,7 +30007,7 @@ async function _approvalsRefresh() {
         // one move: wait an hour. The owner hit it directly — two of autodesk's
         // example.invalid gate probes sitting in his banner, approve-or-wait.
         // 44x34 keeps it over the mobile touch floor (css-mobile.md).
-        + '<button onclick="event.preventDefault();_apprReject(\'' + esc(p.id) + '\',this)" '
+        + '<button onclick="event.preventDefault();_apprReject(\'' + escJs(p.id) + '\',this)" '
         + 'style="background:transparent;color:var(--on-solid);border:1px solid color-mix(in srgb, var(--on-solid) 45%, transparent);'
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;'
         + 'min-height:34px;min-width:44px;">Discard</button>'
@@ -30110,7 +30110,7 @@ function _apprAttachHtml(p) {
   return '<div class="appr-attach" aria-label="Attachments">' + list.map(a => {
     const size = a.ok ? _apprSize(a.size) : 'cannot be read, so it will not send';
     return '<button type="button" class="appr-attach-chip' + (a.ok ? '' : ' appr-attach-bad') + '" '
-      + 'onclick="event.preventDefault();event.stopPropagation();_apprAttachOpen(\'' + esc(p.id) + '\',' + a.index + ',this)" '
+      + 'onclick="event.preventDefault();event.stopPropagation();_apprAttachOpen(\'' + escJs(p.id) + '\',' + a.index + ',this)" '
       + 'title="Preview ' + esc(a.filename) + '">' + _fileIcon(a.filename) + ' <span class="appr-attach-name">'
       + esc(a.filename) + '</span> <span class="appr-attach-size">' + esc(size) + '</span></button>';
   }).join('') + '</div>';
@@ -30326,8 +30326,8 @@ function _apprSchedule(id) {
   _apprEditing.add('sched:' + id);
   row.innerHTML = '<label class="appr-sched-form"><span class="appr-sched-label">Send at</span>'
     + '<input type="datetime-local" class="input appr-sched-at" id="appr-sched-at-' + esc(id) + '" value="' + _apprLocalInput(when) + '" min="' + _apprLocalInput(new Date()) + '">'
-    + '<button class="appr-sched-confirm" onclick="event.preventDefault();_apprScheduleConfirm(\'' + esc(id) + '\',this)">Schedule send</button>'
-    + '<button class="appr-btn-outline appr-sched-cancel" onclick="event.preventDefault();_apprScheduleClose(\'' + esc(id) + '\')">Cancel</button>'
+    + '<button class="appr-sched-confirm" onclick="event.preventDefault();_apprScheduleConfirm(\'' + escJs(id) + '\',this)">Schedule send</button>'
+    + '<button class="appr-btn-outline appr-sched-cancel" onclick="event.preventDefault();_apprScheduleClose(\'' + escJs(id) + '\')">Cancel</button>'
     + '</label>';
   row.hidden = false;
 }
@@ -30516,7 +30516,7 @@ function renderChips(container, sessionName, isPeek) {
     if (chatTab ? (chip.action === 'keys' && !_CHAT_CHIP_KEYS[chip.value]) : (noKeys && chip.action === 'keys')) return;
     const cls = chip.danger ? 'chip danger' : 'chip';
     html += '<div class="' + cls + '" data-chip-idx="' + i + '" data-chip-action="' + esc(chip.action || '') + '"'
-      + ' onclick="_chipPress(this,\'' + esc(sessionName || '') + '\',' + !!isPeek + ')">'
+      + ' onclick="_chipPress(this,\'' + escJs(sessionName || '') + '\',' + !!isPeek + ')">'
       + (_chipEditing ? ('<span class="chip-drag-handle">' + _icon('menu') + '</span>') : '')
       + esc(chip.label)
       + (_chipEditing ? '<span class="chip-remove-btn" onclick="event.stopPropagation();removeChip(' + i + ')">\u00D7</span>' : '')
@@ -30639,7 +30639,7 @@ function openChipPicker() {
       const added = existingIds.has(item.id);
       html += '<div class="chip-picker-item' + (added ? ' added' : '') + '" data-search="' + esc((item.label + ' ' + item.desc + ' ' + item.value).toLowerCase()) + '"'
         + ' onclick="' + (added ? '' : 'addChipFromPicker(this)') + '"'
-        + ' data-chip=\'' + esc(JSON.stringify({id:item.id,label:item.label,action:item.action,value:item.value,danger:item.danger||false})) + '\'>'
+        + ' data-chip="' + esc(JSON.stringify({id:item.id,label:item.label,action:item.action,value:item.value,danger:item.danger||false})) + '">'
         + '<span>' + esc(item.label) + '</span>'
         + '<span class="cpd">' + esc(item.desc || '') + '</span>'
         + (added ? ('<span style="color:var(--dim);font-size:var(--fs-sm);">' + _icon('check') + '</span>') : '')
@@ -33154,7 +33154,7 @@ function _cmdHistItemHTML(e, ctx) {
   // "undefined" is worse than no chip.
   const _mid = (typeof e === 'string') ? '' : (e.id !== undefined && e.id !== null ? String(e.id) : '');
   const idTag = _mid
-    ? `<code class="msg-id-badge" title="Message id — click to copy" onclick="event.stopPropagation();_copyMsgId('${esc(_mid)}')">MSG-${esc(_mid)}</code>`
+    ? `<code class="msg-id-badge" title="Message id — click to copy" onclick="event.stopPropagation();_copyMsgId('${escJs(_mid)}')">MSG-${esc(_mid)}</code>`
     : '';
   const pinTag = ctx.ownTab && _mid && _pmPinned(_mid) ? ('<span class="pm-pin-mark" title="Pinned">' + _icon('pin') + '</span>') : '';
   const meta = pinTag + tag + _msgDeliveryChip(e) + _msgSubmitChip(e) + senderTag + sessTag + tsTag
@@ -33170,7 +33170,7 @@ function _cmdHistItemHTML(e, ctx) {
   const _matches = _mq && safe.toLowerCase().includes(_mq.trim().toLowerCase());
   const _collapsed = _msgCollapsed.has(_pk) && !_matches;
   const caret = `<button class="msg-caret" aria-expanded="${!_collapsed}" title="${_collapsed ? 'Expand message' : 'Collapse message'}" onclick="_msgToggleCollapse(this,&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? '&#9656;' : '&#9662;'}</button>`;
-  return `<div class="${ctx.rowClass||''}" data-msg-key="${esc(_pk)}" onclick="${ctx.onOpen ? ctx.onOpen(e, enc) : `_pickCmdHistory(decodeURIComponent('${enc}'))`}" title="${esc(ctx.title || 'Click to insert into the composer')}" style="cursor:pointer;padding:var(--space-2) var(--space-3);background:${km.bg};border:1px solid var(--border);border-left:3px solid ${km.color};border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);transition:border-color 0.15s;display:flex;gap:var(--space-1-5);align-items:flex-start;position:relative;" onmouseenter="this.style.borderColor='${km.color}'" onmouseleave="this.style.borderColor='var(--border)'"><input type="checkbox" class="pm-check" ${_psel?"checked":""} onclick="${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)" title="Select for bulk resend">${caret}<div style="flex:1;min-width:0;">${meta?`<div style="margin-bottom:var(--space-1);">${meta}</div>`:''}${(ctx.taskChip !== false && session && e.ts) ? `<span class="msg-task-chip" data-task-at="${esc(session + '@' + Math.floor(e.ts / 1000))}" hidden></span>` : ''}<div class="msg-body${_collapsed?' collapsed':''}" style="white-space:pre-wrap;word-break:break-word;line-height:1.45;">${_hlSearch(_linkifyWorkerNames(_linkifyScheduleIds(_linkifyCardIds(safe))), _mq)}</div></div><div class="pm-actions"><button class="btn pm-dots" onclick="_msgMenu(this,event)" title="Actions">&#x22ef;</button><div class="msg-menu">${ctx.ownTab && _mid ? `<button class="pm-menu-pin" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_pmPin(${Number(_mid)},${!_pmPinned(_mid)})">${_pmPinned(_mid) ? 'Unpin' : 'Pin'}</button>` : ''}${ctx.ownTab ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)">${_psel ? 'Unselect' : 'Select'}</button><button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgToggleCollapse(this.closest('[data-msg-key]').querySelector('.msg-caret'),&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? 'Expand' : 'Collapse'}</button>${_mid ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_copyMsgId('${esc(_mid)}')">Copy MSG-${esc(_mid)}</button>` : ''}` : ''}${_mid && (kind === 'human' || kind === 'chat') ? `<button class="msg-menu-answer" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgShowAnswer(${Number(_mid)})">Show answer</button>` : ''}<button onclick="event.stopPropagation();${ctx.resend}([&#39;${escJs(_pk)}&#39;])">Resend to ${esc(_target || 'session')}</button><button onclick="event.stopPropagation();_msgCopyBtn(this,&#39;${enc}&#39;)">Copy text</button><button onclick="event.stopPropagation();_ttsSpeak(decodeURIComponent(&#39;${enc}&#39;),this)">Read aloud</button>${locSess ? `<button onclick="event.stopPropagation();_msgLocate(&#39;${escJs(locSess)}&#39;,&#39;${enc}&#39;)" title="Open that worker's peek and scroll to where this was sent">Find in ${esc(locSess)}</button>` : ''}</div></div></div>`;
+  return `<div class="${ctx.rowClass||''}" data-msg-key="${esc(_pk)}" onclick="${ctx.onOpen ? ctx.onOpen(e, enc) : `_pickCmdHistory(decodeURIComponent('${enc}'))`}" title="${esc(ctx.title || 'Click to insert into the composer')}" style="cursor:pointer;padding:var(--space-2) var(--space-3);background:${km.bg};border:1px solid var(--border);border-left:3px solid ${km.color};border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);transition:border-color 0.15s;display:flex;gap:var(--space-1-5);align-items:flex-start;position:relative;" onmouseenter="this.style.borderColor='${km.color}'" onmouseleave="this.style.borderColor='var(--border)'"><input type="checkbox" class="pm-check" ${_psel?"checked":""} onclick="${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)" title="Select for bulk resend">${caret}<div style="flex:1;min-width:0;">${meta?`<div style="margin-bottom:var(--space-1);">${meta}</div>`:''}${(ctx.taskChip !== false && session && e.ts) ? `<span class="msg-task-chip" data-task-at="${esc(session + '@' + Math.floor(e.ts / 1000))}" hidden></span>` : ''}<div class="msg-body${_collapsed?' collapsed':''}" style="white-space:pre-wrap;word-break:break-word;line-height:1.45;">${_hlSearch(_linkifyWorkerNames(_linkifyScheduleIds(_linkifyCardIds(safe))), _mq)}</div></div><div class="pm-actions"><button class="btn pm-dots" onclick="_msgMenu(this,event)" title="Actions">&#x22ef;</button><div class="msg-menu">${ctx.ownTab && _mid ? `<button class="pm-menu-pin" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_pmPin(${Number(_mid)},${!_pmPinned(_mid)})">${_pmPinned(_mid) ? 'Unpin' : 'Pin'}</button>` : ''}${ctx.ownTab ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)">${_psel ? 'Unselect' : 'Select'}</button><button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgToggleCollapse(this.closest('[data-msg-key]').querySelector('.msg-caret'),&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? 'Expand' : 'Collapse'}</button>${_mid ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_copyMsgId('${escJs(_mid)}')">Copy MSG-${esc(_mid)}</button>` : ''}` : ''}${_mid && (kind === 'human' || kind === 'chat') ? `<button class="msg-menu-answer" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgShowAnswer(${Number(_mid)})">Show answer</button>` : ''}<button onclick="event.stopPropagation();${ctx.resend}([&#39;${escJs(_pk)}&#39;])">Resend to ${esc(_target || 'session')}</button><button onclick="event.stopPropagation();_msgCopyBtn(this,&#39;${enc}&#39;)">Copy text</button><button onclick="event.stopPropagation();_ttsSpeak(decodeURIComponent(&#39;${enc}&#39;),this)">Read aloud</button>${locSess ? `<button onclick="event.stopPropagation();_msgLocate(&#39;${escJs(locSess)}&#39;,&#39;${enc}&#39;)" title="Open that worker's peek and scroll to where this was sent">Find in ${esc(locSess)}</button>` : ''}</div></div></div>`;
 }
 // What the worker answered, read from its transcript, so an answer that scrolled
 // away or sat behind a compact can be read from the message that asked for it.
@@ -35804,7 +35804,7 @@ function cardSlashAcUpdate(name) {
   _cardAcSelected = -1;
   if (!_cardAcItems.length) { el.classList.remove('open'); return; }
   el.innerHTML = _cardAcItems.map((c, i) =>
-    `<div class="ac-item${c.example ? ' ac-example' : ''}" onmousedown="cardSlashAcPick('${esc(name)}',${i})">${_slashAcRow(c)}</div>`
+    `<div class="ac-item${c.example ? ' ac-example' : ''}" onmousedown="cardSlashAcPick('${escJs(name)}',${i})">${_slashAcRow(c)}</div>`
   ).join('');
   el.classList.add('open');
 }
@@ -43212,7 +43212,7 @@ function _filesRenderBookmarks() {
       return '<span class="files-bm-chip" data-source="pinned" oncontextmenu="event.preventDefault();_filesRemoveBookmark(' + i + ')" '
         + 'style="display:inline-flex;align-items:center;gap:var(--space-0-5);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:var(--space-0-5) var(--space-0-5) var(--space-0-5) var(--space-2);font-size:var(--fs-xs);color:var(--text);white-space:nowrap;flex-shrink:0;" '
         + 'title="' + esc(b.path) + '">'
-        + '<span style="cursor:pointer;" onclick="_filesBookmarkOpen(\'' + esc(b.path) + '\',\'' + t + '\')">' + ic + esc(b.label) + '</span>'
+        + '<span style="cursor:pointer;" onclick="_filesBookmarkOpen(\'' + escJs(b.path) + '\',\'' + t + '\')">' + ic + esc(b.label) + '</span>'
         + '<button onclick="event.stopPropagation();_filesRemoveBookmark(' + i + ')" title="Remove shortcut" aria-label="Remove ' + esc(b.label) + '" '
         + 'style="border:none;background:none;color:var(--dim);cursor:pointer;font-size:var(--fs-2xl);line-height:1;padding:var(--space-0-5) var(--space-1);min-width:24px;min-height:24px;border-radius:var(--radius-sm);">×</button>'
         + '</span>';
@@ -43257,7 +43257,7 @@ function _filesInheritedChips(own) {
       html += '<span class="files-bm-chip files-bm-inherited" '
         + 'style="display:inline-flex;align-items:center;gap:var(--space-0-5);background:transparent;border:1px dashed var(--border);border-radius:var(--radius-md);padding:var(--space-0-5) var(--space-0-5) var(--space-0-5) var(--space-2);font-size:var(--fs-xs);color:var(--text);white-space:nowrap;flex-shrink:0;" '
         + 'title="' + esc(b.path) + ' (shortcut for ' + esc(layer.scopeLabel) + ')">'
-        + '<span style="cursor:pointer;" onclick="_filesBookmarkOpen(\'' + esc(b.path) + '\',\'' + t + '\')">' + ic + esc(b.label)
+        + '<span style="cursor:pointer;" onclick="_filesBookmarkOpen(\'' + escJs(b.path) + '\',\'' + t + '\')">' + ic + esc(b.label)
         + ' <span style="color:var(--dim);font-size:var(--fs-3xs);">' + esc(layer.scopeLabel) + '</span></span>'
         + '<button onclick="event.stopPropagation();_filesRemoveBookmarkFrom(\'' + escJs(layer.key) + '\',\'' + escJs(b.path) + '\')" title="Remove this shortcut for ' + esc(layer.scopeLabel) + '" aria-label="Remove ' + esc(b.label) + ' for ' + esc(layer.scopeLabel) + '" '
         + 'style="border:none;background:none;color:var(--dim);cursor:pointer;font-size:var(--fs-2xl);line-height:1;padding:var(--space-0-5) var(--space-1);min-width:24px;min-height:24px;border-radius:var(--radius-sm);">×</button>'
@@ -45228,7 +45228,7 @@ function _emailRenderSubtabs(accounts, health) {
   el.innerHTML = accounts.map(a => {
     const on = a === _emailAccount;
     const bad = health[a] && health[a] !== 'ok';
-    return '<button class="conn-scope-btn" onclick="_emailPick(\'' + esc(a) + '\')" '
+    return '<button class="conn-scope-btn" onclick="_emailPick(\'' + escJs(a) + '\')" '
       + 'style="min-height:34px;' + (on ? 'background:var(--accent);color:var(--on-solid);' : '') + '">'
       + esc(a) + (bad ? (' ' + _icon('triangle-alert', 'ic-warn')) : '') + '</button>';
   }).join('');
@@ -48717,7 +48717,7 @@ async function openConnect() {
       return;
     }
     el.innerHTML = items.map(s =>
-      `<div class="connect-item" onclick="doConnect('${esc(s.tmux_name)}')">
+      `<div class="connect-item" onclick="doConnect('${escJs(s.tmux_name)}')">
         <div class="connect-item-info">
           <div class="connect-item-name">${esc(s.tmux_name)}</div>
           ${s.dir ? `<div class="connect-item-dir">${esc(s.dir)}</div>` : ''}
@@ -48768,7 +48768,7 @@ async function openConnectIterm2() {
     }
     list.innerHTML = panes.map(p => `
       <div class="connect-item iterm2-pane-item" data-id="${esc(p.id)}" data-name="${esc(p.name)}"
-           onclick="_selectIterm2Pane(this, '${esc(p.id)}', '${esc(p.name)}')"
+           onclick="_selectIterm2Pane(this, '${escJs(p.id)}', '${escJs(p.name)}')"
            style="cursor:pointer;padding:var(--space-2-5) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-md);transition:border-color 0.15s;"
            onmouseenter="this.style.borderColor='var(--accent)'" onmouseleave="if(!this.classList.contains('selected'))this.style.borderColor='var(--border)'">
         <div style="font-weight:500;font-size:var(--fs-xl);">${esc(p.name)}</div>
@@ -49288,7 +49288,7 @@ function _filterBranches() {
   if (!filtered.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
   el.innerHTML = '<span style="font-size:var(--fs-xs);color:var(--dim);width:100%;">' + (q ? `Matching branches (${filtered.length}):` : `Existing branches (${_allBranches.length}):`) + '</span>' +
     filtered.slice(0, 20).map(b =>
-      `<span class="chip" style="cursor:pointer;font-size:var(--fs-sm);" onclick="document.getElementById('create-branch').value='${esc(b)}';_createBranchEdited=true;_filterBranches();">${esc(b)}</span>`
+      `<span class="chip" style="cursor:pointer;font-size:var(--fs-sm);" onclick="document.getElementById('create-branch').value='${escJs(b)}';_createBranchEdited=true;_filterBranches();">${esc(b)}</span>`
     ).join('') + (filtered.length > 20 ? `<span style="font-size:var(--fs-xs);color:var(--dim);">+${filtered.length - 20} more</span>` : '');
   el.style.display = 'flex';
 }
@@ -49395,7 +49395,7 @@ async function _suggestBranch() {
     const d = await r.json();
     if (d.suggestions && d.suggestions.length) {
       sugg.innerHTML = d.suggestions.map(s =>
-        `<span class="chip" style="cursor:pointer;" onclick="document.getElementById('create-branch').value='${esc(s)}';_createBranchEdited=true;document.getElementById('create-branch-suggestions').style.display='none';">${esc(s)}</span>`
+        `<span class="chip" style="cursor:pointer;" onclick="document.getElementById('create-branch').value='${escJs(s)}';_createBranchEdited=true;document.getElementById('create-branch-suggestions').style.display='none';">${esc(s)}</span>`
       ).join('');
       sugg.style.display = 'flex';
     }
@@ -51403,7 +51403,7 @@ function _renderBoardArchivedSection(container) {
           + esc(st) + ' (' + g.length + ')</div>';
         g.forEach(function (i) {
           const trig = String(i.source_ref || '').trim();
-          html += '<div class="board-archived-row" onclick="openBoardDetail(\'' + esc(i.id) + '\')">'
+          html += '<div class="board-archived-row" onclick="openBoardDetail(\'' + escJs(i.id) + '\')">'
             + '<span class="board-archived-id">' + esc(i.id) + '</span> '
             + '<span class="board-archived-title">' + esc(i.title || '') + '</span>'
             + (trig
@@ -58821,7 +58821,7 @@ function renderSystemJobs() {
     const toggle = (pf && pf.editable)
       ? `<label class="sysjob-toggle" title="${esc(pf.effect || '')}">
           <input type="checkbox" ${pf.on ? 'checked' : ''}
-            onchange="_sysJobToggle('${esc(pf.key)}', this.checked)">
+            onchange="_sysJobToggle('${escJs(pf.key)}', this.checked)">
           <span>${esc(pf.key)}</span></label>`
       : '';
     const envs = (j.env || []).map(c =>
@@ -61511,7 +61511,7 @@ function _issueRowHTML(item, opts) {
   const _rq = (typeof _peekIssuesQuery !== 'undefined' && _peekIssuesQuery)
     ? _peekIssuesQuery
     : (typeof boardSearchQuery !== 'undefined' ? boardSearchQuery : '');
-  return '<div class="peek-issue-item' + (activity ? (activity.linked ? ' board-card-live' : ' board-card-observed') : '') + '" data-id="' + esc(item.id) + '" style="min-height:44px;" onclick="openBoardDetail(\'' + esc(item.id) + '\')" oncontextmenu="return _boardCtxMenu(event,\'' + escJs(item.id) + '\')">' +
+  return '<div class="peek-issue-item' + (activity ? (activity.linked ? ' board-card-live' : ' board-card-observed') : '') + '" data-id="' + esc(item.id) + '" style="min-height:44px;" onclick="openBoardDetail(\'' + escJs(item.id) + '\')" oncontextmenu="return _boardCtxMenu(event,\'' + escJs(item.id) + '\')">' +
     dot +
     '<span class="peek-issue-key">' + _hlSearch(esc(item.id), _rq) + '</span>' +
     // The PEEK query, not the global board query. This read boardSearchQuery,
@@ -62079,7 +62079,7 @@ function _renderBoardBySession(visible, container) {
       else defaultOpenGroups++;
     }
     html += '<div class="board-session-group">';
-    html += '<div class="board-session-header" onclick="toggleSessionGroup(\'' + esc(groupKey) + '\',' + collapsed + ')">';
+    html += '<div class="board-session-header" onclick="toggleSessionGroup(\'' + escJs(groupKey) + '\',' + collapsed + ')">';
     html += '<span class="board-session-chevron' + (collapsed ? '' : ' open') + '">\u25B6</span>';
     html += '<span class="board-session-name">' + (name ? esc(name) : '<span style="color:var(--dim)">Unassigned</span>') + '</span>';
     html += '<div class="board-session-counts">' + _sessionCountsHtml(items) + '</div></div>';
@@ -62089,7 +62089,7 @@ function _renderBoardBySession(visible, container) {
       const _sVisible = items.slice(0, _sPage);
       const _sRem = items.length - _sPage;
       _sVisible.forEach(function(item) { html += _renderBoardCard(item); });
-      if (_sRem > 0) html += '<button class="board-add-btn" style="color:var(--accent);border-color:var(--accent);opacity:0.8;" onclick="event.stopPropagation();_boardShowMore(\'' + esc(groupKey) + '\',20)">Show ' + Math.min(_sRem, 20) + ' more (' + _sRem + ' remaining)</button>';
+      if (_sRem > 0) html += '<button class="board-add-btn" style="color:var(--accent);border-color:var(--accent);opacity:0.8;" onclick="event.stopPropagation();_boardShowMore(\'' + escJs(groupKey) + '\',20)">Show ' + Math.min(_sRem, 20) + ' more (' + _sRem + ' remaining)</button>';
       html += '</div>';
     }
     html += '</div>';
@@ -68340,14 +68340,14 @@ function _skillsRender(q, countEl, container) {
         '<span class="sk-ago" title="Last used">' + esc(u && u.last_ts ? _skillsAgo(u.last_ts) : 'never') + '</span></span>' +
         '<span class="sk-actions" onclick="event.stopPropagation()">' +
           (it.editable
-            ? '<button class="btn sk-edit" onclick="editSkill(\'' + esc(it.cmd.replace(/^\//, '')) + '\')">Edit</button>'
+            ? '<button class="btn sk-edit" onclick="editSkill(\'' + escJs(it.cmd.replace(/^\//, '')) + '\')">Edit</button>'
             : '<button class="btn sk-edit" onclick="_skillToggle(\'' + id + '\',\'' + fk + '\')">View</button>') +
           '<span class="sk-menu-wrap"><button class="btn sk-more" aria-haspopup="menu" aria-label="More actions for ' + esc(it.cmd) + '" onclick="_skillsMenu(this)">⋯</button>' +
             '<span class="sk-menu" role="menu">' +
               '<button role="menuitem" onclick="_skillsMenuClose();_skillPinToggle(\'' + safeCmd + '\')">' + (pin ? 'Unpin' : 'Pin to quick bar') + '</button>' +
               '<button role="menuitem" onclick="_skillsMenuClose();_skillCopy(\'' + safeCmd + '\',\'' + escJs(it.hint) + '\')">Copy command</button>' +
               '<button role="menuitem" onclick="_skillsMenuClose();_skillToggle(\'' + id + '\',\'' + fk + '\')">Details and examples</button>' +
-              (it.editable ? '<button role="menuitem" onclick="_skillsMenuClose();editSkill(\'' + esc(it.cmd.replace(/^\//, '')) + '\')">Edit</button>' : '') +
+              (it.editable ? '<button role="menuitem" onclick="_skillsMenuClose();editSkill(\'' + escJs(it.cmd.replace(/^\//, '')) + '\')">Edit</button>' : '') +
             '</span></span>' +
           '<button class="btn sk-expand" title="Expand" aria-label="Expand ' + esc(it.cmd) + '" onclick="_skillToggle(\'' + id + '\',\'' + fk + '\')">▾</button>' +
         '</span>' +
@@ -71125,7 +71125,7 @@ async function loadTeamSection() {
         html += invites.map(inv => `
           <div style="display:flex;justify-content:space-between;align-items:center;padding:var(--space-0-5) 0;">
             <span style="font-size:var(--fs-xs);color:var(--dim);">expires ${new Date(inv.expires_at*1000).toLocaleDateString()}</span>
-            <button onclick="deleteInvite('${esc(inv.token)}')" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:var(--fs-3xs);">revoke</button>
+            <button onclick="deleteInvite('${escJs(inv.token)}')" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:var(--fs-3xs);">revoke</button>
           </div>`).join('');
       }
       teamsList.innerHTML = '<span>Cloud workspace roles are managed by the gateway.</span>';
@@ -71166,7 +71166,7 @@ async function loadTeamSection() {
         html += invites.map(inv => `
           <div style="display:flex;justify-content:space-between;align-items:center;padding:var(--space-0-5) 0;">
             <span style="font-size:var(--fs-xs);color:var(--dim);">${esc(inv.email || 'Anyone with link')} → ${esc(inv.team_name || 'Legacy access')} · expires ${new Date(inv.expires_at*1000).toLocaleDateString()}</span>
-            <button onclick="deleteInvite('${esc(inv.token)}')" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:var(--fs-3xs);">revoke</button>
+            <button onclick="deleteInvite('${escJs(inv.token)}')" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:var(--fs-3xs);">revoke</button>
           </div>`).join('');
       }
       list.innerHTML = html || '<span style="color:var(--dim);font-size:var(--fs-sm);">No members yet — invite someone!</span>';
@@ -78857,7 +78857,7 @@ function _dbRenderSidebar(q) {
   const list = _dbTables.filter(t => !ql || t.name.toLowerCase().includes(ql));
   el.innerHTML = '<h4>Tables (' + list.length + ')</h4>' + list.map(t =>
     '<div class="db-tbl' + (t.writable ? ' wb' : '') + (t.name === _dbTable ? ' active' : '') + '" ' +
-      'title="' + esc(t.columns.map(c => c.name + ' ' + c.type).join(', ')) + '" onclick="_dbSelectTable(\'' + esc(t.name) + '\')">' +
+      'title="' + esc(t.columns.map(c => c.name + ' ' + c.type).join(', ')) + '" onclick="_dbSelectTable(\'' + escJs(t.name) + '\')">' +
       '<span class="n">' + esc(t.name) + '</span><span class="c">' + (t.rows == null ? '' : t.rows) + '</span></div>').join('');
 }
 
@@ -78934,7 +78934,7 @@ function _dbRenderGrid(grid, columns, rows, sortable) {
   if (!rows.length) { grid.innerHTML = '<div style="padding:var(--space-4);color:var(--dim);font-size:var(--fs-md);">0 rows.</div>'; return; }
   const th = columns.map(c => {
     const arrow = sortable && _dbSort === c ? (_dbDir === 'asc' ? ' ▲' : ' ▼') : '';
-    return '<th' + (sortable ? ' class="sortable" onclick="_dbSortBy(\'' + esc(c) + '\')"' : '') + '>' + esc(c) + arrow + '</th>';
+    return '<th' + (sortable ? ' class="sortable" onclick="_dbSortBy(\'' + escJs(c) + '\')"' : '') + '>' + esc(c) + arrow + '</th>';
   }).join('');
   const body = rows.map((r, i) => '<tr class="db-row" tabindex="0" data-row="' + i + '">' + r.map(v => '<td>' + (v === null ? '<span class="sql-null">NULL</span>' : esc(String(v))) + '</td>').join('') + '</tr>').join('');
   grid.innerHTML = '<table class="sqlr"><thead><tr>' + th + '</tr></thead><tbody>' + body + '</tbody></table>';
@@ -81804,7 +81804,7 @@ function _jrnlRenderTags() {
     const sorted = Object.entries(tags).sort((a, b) => b[1] - a[1]);
     if (!sorted.length) { bar.innerHTML = ''; return; }
     bar.innerHTML = '<span class="jrnl-tag-chip' + (!_jrnlActiveTag ? ' active' : '') + '" onclick="_jrnlFilterTag(\'\')">All</span>' +
-      sorted.map(([t, c]) => '<span class="jrnl-tag-chip' + (t === _jrnlActiveTag ? ' active' : '') + '" onclick="_jrnlFilterTag(\'' + esc(t) + '\')">' + esc(t) + ' (' + c + ')</span>').join('');
+      sorted.map(([t, c]) => '<span class="jrnl-tag-chip' + (t === _jrnlActiveTag ? ' active' : '') + '" onclick="_jrnlFilterTag(\'' + escJs(t) + '\')">' + esc(t) + ' (' + c + ')</span>').join('');
   }).catch(() => {});
 }
 
@@ -83716,7 +83716,7 @@ function _recRenderDetail() {
     if (n.status === 'done' && n.text) h += '<div class="rec-notes md-body">' + renderMarkdown(n.text) + '</div>';
     else if (n.status === 'pending') h += '<div class="recorder-empty">Writing meeting notes…</div>';
     else h += '<div class="recorder-empty">' + esc(n.status === 'failed' ? 'Notes failed: ' + (n.error || '') : 'No meeting notes yet.') + '</div>'
-      + (t.status === 'done' ? '<button type="button" class="btn primary" onclick="_recorderWriteNotes(\'' + esc(d.id) + '\')">Write notes</button>' : '');
+      + (t.status === 'done' ? '<button type="button" class="btn primary" onclick="_recorderWriteNotes(\'' + escJs(d.id) + '\')">Write notes</button>' : '');
     if (d.user_notes && !(n.status === 'done' && n.text)) h += '<div class="recorder-live-label">Your notes</div><div class="rec-usernotes">' + esc(d.user_notes) + '</div>';
     body.innerHTML = h;
   } else if (_recTab === 'audio') {
@@ -83761,12 +83761,12 @@ function _recRenderSide() {
   if (_recSideTab === 'summary') {
     if (d.live) h = '<div class="ui-help">The summary is written when the recording ends' + (_recorderOptions && _recorderOptions.notes ? '.' : ', if meeting notes are on in Settings.') + '</div>';
     else if (n.status === 'done') {
-      h = '<div class="rec-side-head"><b>Summary</b><button type="button" class="btn" onclick="_recorderWriteNotes(\'' + esc(d.id) + '\')">Regenerate</button></div>'
+      h = '<div class="rec-side-head"><b>Summary</b><button type="button" class="btn" onclick="_recorderWriteNotes(\'' + escJs(d.id) + '\')">Regenerate</button></div>'
         + '<div class="rec-summary">' + esc(n.summary || '') + '</div>'
         + ((n.key_points || []).length ? '<div class="rec-side-sub">Key points</div><ul class="rec-points">' + n.key_points.map(k => '<li>' + esc(k) + '</li>').join('') + '</ul>' : '')
         + ((n.decisions || []).length ? '<div class="rec-side-sub">Decisions</div><ul class="rec-points">' + n.decisions.map(k => '<li>' + esc(k) + '</li>').join('') + '</ul>' : '');
     } else h = '<div class="ui-help">' + esc(n.status === 'pending' ? 'Writing the summary…' : n.status === 'failed' ? 'The summary failed: ' + (n.error || '') : 'No summary yet.') + '</div>'
-      + (d.transcript && d.transcript.status === 'done' && n.status !== 'pending' ? '<button type="button" class="btn primary" onclick="_recorderWriteNotes(\'' + esc(d.id) + '\')">Write summary and notes</button>' : '');
+      + (d.transcript && d.transcript.status === 'done' && n.status !== 'pending' ? '<button type="button" class="btn primary" onclick="_recorderWriteNotes(\'' + escJs(d.id) + '\')">Write summary and notes</button>' : '');
   } else if (_recSideTab === 'actions') {
     const items = n.action_items || [];
     h = items.length ? '<div class="rec-actions-list">' + items.map((it, i) => '<label class="rec-action"><input type="checkbox" ' + (it.done ? 'checked ' : '')
@@ -83786,7 +83786,7 @@ function _recRenderSide() {
       const w = _recWorkerInfo(p.worker);
       h += '<div class="rec-worker"><div class="rec-worker-name">@' + esc(p.worker) + '<button type="button" class="btn" aria-label="Remove" onclick="_recRemoveWorker(' + i + (')">' + _icon('x') + '</button></div>')
         + (w.desc ? '<div class="ui-help">' + esc(w.desc) + '</div>' : '')
-        + '<input class="input" placeholder="Instructions for this worker (optional)" value="' + esc(p.instructions || '') + '" oninput="_recPick[\'' + esc(d.id) + '\'][' + i + '].instructions=this.value"></div>';
+        + '<input class="input" placeholder="Instructions for this worker (optional)" value="' + esc(p.instructions || '') + '" oninput="_recPick[\'' + escJs(d.id) + '\'][' + i + '].instructions=this.value"></div>';
     });
     h += '<div class="rec-addworker"><input id="rec-worker-input" class="input" list="rec-worker-names" placeholder="@worker" aria-label="Add a worker">'
       + '<datalist id="rec-worker-names">' + ((_recorderOptions && _recorderOptions.workers) || []).map(w => '<option value="@' + esc(w.name) + '">' + esc((w.desc || '').slice(0, 80)) + '</option>').join('') + '</datalist>'
@@ -83796,7 +83796,7 @@ function _recRenderSide() {
     if (sug.length) {
       h += '<div class="rec-side-sub">Suggested workers' + (d.about.why ? ' <span class="ui-help">(' + esc(d.about.why) + ')</span>' : '') + '</div>';
       h += sug.map(w => '<div class="rec-worker rec-suggest"><div><div class="rec-worker-name">@' + esc(w) + '</div><div class="ui-help">' + esc(_recWorkerInfo(w).desc || '') + '</div></div>'
-        + '<button type="button" class="btn" onclick="_recAddWorker(\'' + esc(w) + '\')">Add</button></div>').join('');
+        + '<button type="button" class="btn" onclick="_recAddWorker(\'' + escJs(w) + '\')">Add</button></div>').join('');
     }
   } else {
     const m = d.meeting;

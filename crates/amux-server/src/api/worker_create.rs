@@ -43,6 +43,8 @@ const GIT_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 /// A helper-model branch suggestion is user-initiated and interactive; past
 /// this the deterministic fallback is a better answer than a spinner.
 const SUGGEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// As much of each field as naming a branch needs.
+const FIELD_CHARS: usize = 4000;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -120,61 +122,26 @@ async fn templates() -> Response {
 // ---------------------------------------------------------------------------
 
 /// The sparse profiles the create modal offers under "Use worktree"
-/// (AMUX-5341): the repo's own `scripts/worktree.sh profiles`, run from its
-/// committed bytes at origin/main. `supported: false` (not an error) for a
-/// repo without the script, which hides the picker.
+/// (AMUX-5341), read from the repo's committed `.worktree-profiles`.
+/// `supported: false` (not an error) for a repo without
+/// `scripts/worktree.sh`, which hides the picker.
+///
+/// NOTHING FROM THE REPO IS RUN. `dir` is whatever the caller typed, and this is
+/// a GET, so any page open in the owner's browser can send it. It used to run
+/// the repo's own `scripts/worktree.sh profiles`, which made naming a folder
+/// enough to run the code in it (security review, 2026-12-19). The script still
+/// runs when a worker is started in the repo.
 async fn worktree_profiles(RawQuery(q): RawQuery) -> Response {
-    use crate::api::session_verbs::{
-        parse_worktree_profiles, repo_toplevel, run_worktree_script, worktree_script_at,
-    };
     let dir = qs_dir(&q);
     if dir.is_empty() || !std::path::Path::new(&dir).is_dir() {
         return Json(json!({"measured": false, "n_considered": 0, "supported": false,
             "profiles": [], "why_unmeasured": "dir is not a directory"})).into_response();
     }
-    let Some(repo) = repo_toplevel(&dir).await else {
+    let Some(repo) = crate::api::session_verbs::repo_toplevel(&dir).await else {
         return Json(json!({"measured": true, "n_considered": 0, "supported": false,
             "profiles": [], "why": "not a git repository"})).into_response();
     };
-    // CACHED PER (repo, origin/main sha): `profiles` sums tracked bytes over the
-    // whole tree (7.5s on Mixpeek, measured 2026-09-30), and its output only
-    // changes when origin/main moves. The sha lookup is the cheap part.
-    let sha = run("git", &["-C", &repo, "rev-parse", "--verify", "--quiet", "origin/main"], GIT_CHECK_TIMEOUT)
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    static CACHE: std::sync::Mutex<Option<(String, String, Value)>> = std::sync::Mutex::new(None);
-    if !sha.is_empty() {
-        if let Some((r, s, v)) = CACHE.lock().ok().and_then(|g| g.clone()) {
-            if r == repo && s == sha {
-                let mut v = v;
-                v["cached"] = json!(true);
-                return Json(v).into_response();
-            }
-        }
-    }
-    let Some(script) = worktree_script_at(&repo, "origin/main").await else {
-        return Json(json!({"measured": true, "n_considered": 0, "supported": false,
-            "profiles": [], "why": "no scripts/worktree.sh at origin/main"})).into_response();
-    };
-    let out = run_worktree_script(&script, &repo, &["profiles"], Duration::from_secs(30)).await;
-    let stdout = out
-        .as_ref()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let profiles = parse_worktree_profiles(&stdout);
-    let body = json!({
-        "measured": out.is_some(), "n_considered": profiles.len(), "supported": true,
-        "profiles": profiles, "repo": repo, "at": sha,
-        "why_unmeasured": if out.is_none() { json!("worktree.sh profiles timed out") } else { Value::Null },
-    });
-    if out.is_some() && !sha.is_empty() {
-        if let Ok(mut g) = CACHE.lock() {
-            *g = Some((repo.clone(), sha.clone(), body.clone()));
-        }
-    }
-    Json(body).into_response()
+    Json(super::worktree_profiles::listing(&repo).await).into_response()
 }
 
 // ---------------------------------------------------------------------------
@@ -255,9 +222,10 @@ fn sort_branches(raw: &str) -> Vec<String> {
 ///   pattern. With a goal, naming a branch after an intent IS judgment, and the
 ///   user pressed a button asking for it.
 async fn suggest_branch(Json(body): Json<Value>) -> Response {
-    let name = body["name"].as_str().unwrap_or("").trim().to_string();
-    let dir = body["dir"].as_str().unwrap_or("").trim().to_string();
-    let prompt = body["prompt"].as_str().unwrap_or("").trim().to_string();
+    let field = |k: &str| -> String { body[k].as_str().unwrap_or("").trim().chars().take(FIELD_CHARS).collect() };
+    let name = field("name");
+    let dir = field("dir");
+    let prompt = field("prompt");
     let fallback = deterministic_branches(&name);
 
     if prompt.is_empty() {
@@ -276,30 +244,26 @@ async fn suggest_branch(Json(body): Json<Value>) -> Response {
          'feat/', one with 'session/', one descriptive without prefix, one short.",
     );
 
-    let cli = std::env::var("AMUX_HELPER_CLI").unwrap_or_else(|_| "claude".into());
-    let model = std::env::var("AMUX_HELPER_MODEL").unwrap_or_default();
-    let mut cmd = tokio::process::Command::new(&cli);
-    cmd.arg("--print").arg(&ask);
-    if !model.trim().is_empty() {
-        cmd.arg("--model").arg(model.trim());
-    }
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-
-    let out = tokio::time::timeout(SUGGEST_TIMEOUT, cmd.output()).await;
-    let lines = match out {
-        Ok(Ok(o)) if o.status.success() => parse_suggestions(&String::from_utf8_lossy(&o.stdout)),
-        _ => vec![],
+    // `helper_answer` is the one helper-model path: no tools, no MCP, a neutral
+    // working directory. The goal is the caller's text, so a helper that could
+    // act on it would be a shell for whoever can post here. This route built its
+    // own command line and left the tools on (security review, 2026-12-19).
+    static RUNNING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let answer = match RUNNING.try_acquire() {
+        Ok(_slot) => tokio::time::timeout(SUGGEST_TIMEOUT, super::lookup::helper_answer(&ask))
+            .await
+            .ok()
+            .and_then(Result::ok),
+        Err(_) => None,
     };
+    let (via, lines) = answer.map(|(via, text)| (via, parse_suggestions(&text))).unwrap_or_default();
     if lines.is_empty() {
         // Never a spinner and never an error: the deterministic names are a
         // real answer, and the caller is told which one it got rather than
         // being left to guess whether the model ran.
         return Json(json!({"suggestions": fallback, "via": "deterministic"})).into_response();
     }
-    Json(json!({"suggestions": lines, "via": cli})).into_response()
+    Json(json!({"suggestions": lines, "via": via})).into_response()
 }
 
 fn slugify(name: &str) -> String {
@@ -476,6 +440,10 @@ fn parse_iterm2_panes(raw: &str) -> Vec<Value> {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "worker_create_independent.rs"]
+mod independent;
 
 #[cfg(test)]
 mod tests {

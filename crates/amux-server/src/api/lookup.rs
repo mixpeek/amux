@@ -339,10 +339,16 @@ fn helper_exhausted_message(total_s: u64, attempts: &[String]) -> String {
     )
 }
 
+/// Claude named by a path (`/opt/homebrew/bin/claude`) is still Claude, and has to
+/// get the flags that turn its tools off.
+fn is_claude_cli(cli: &str) -> bool {
+    std::path::Path::new(cli).file_name().is_some_and(|n| n == "claude")
+}
+
 fn helper_cli_command(cli: &str, prompt: &str, model: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new(cli);
     cmd.arg("--print");
-    if cli == "claude" {
+    if is_claude_cli(cli) {
         // Bulk-read prompts can exceed the platform's argv limit after line
         // numbering. Claude print mode accepts its prompt on stdin, so the
         // default helper never turns the documented 512 KiB request limit into
@@ -356,7 +362,7 @@ fn helper_cli_command(cli: &str, prompt: &str, model: &str) -> std::process::Com
     if !model.is_empty() {
         cmd.arg("--model").arg(model);
     }
-    if cli == "claude" {
+    if is_claude_cli(cli) {
         cmd.arg("--strict-mcp-config").arg("--tools").arg("");
         // The fallback after a failed API call must not reuse the same key: a
         // workspace key over its spend limit failed both attempts while the
@@ -448,7 +454,7 @@ pub(crate) async fn helper_answer(prompt: &str) -> Result<(String, String), (Sta
     // A fired timeout drops the future; without kill_on_drop the child is left
     // unreaped (DESKT-30). A helper CLI that hangs is exactly when this fires.
     cmd.kill_on_drop(true);
-    let prompt_stdin = (cli == "claude").then_some(prompt.as_bytes());
+    let prompt_stdin = is_claude_cli(&cli).then_some(prompt.as_bytes());
     let output = async {
         let mut child = cmd.spawn()?;
         if let Some(bytes) = prompt_stdin {

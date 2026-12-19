@@ -272,6 +272,7 @@ pub mod usage_accounts;
 pub mod verify;
 pub mod why;
 pub mod worker_create;
+pub(crate) mod worktree_profiles;
 pub mod outcome_plan;
 pub mod intent;
 pub mod intent_store;

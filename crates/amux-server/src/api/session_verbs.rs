@@ -20266,25 +20266,6 @@ pub(crate) async fn run_worktree_script(
     run_cmd("env", &argv, timeout).await
 }
 
-/// Parse `worktree.sh profiles`: `name  0.87G  dir dir ...` per line.
-pub(crate) fn parse_worktree_profiles(stdout: &str) -> Vec<serde_json::Value> {
-    let re = cached_re!(r"^(\S+)\s+([0-9.]+)G\s+(.*)$");
-    stdout
-        .lines()
-        .filter_map(|l| re.captures(l.trim_end()))
-        .map(|c| {
-            let rest = c[3].trim();
-            let full = rest == "(everything)" || rest == "*";
-            json!({
-                "name": &c[1],
-                "tracked_gb": c[2].parse::<f64>().unwrap_or(0.0),
-                "full": full,
-                "folders": if full { vec![] } else { rest.split_whitespace().collect::<Vec<_>>() },
-            })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod worktree_profile_tests {
     use super::*;
@@ -20297,20 +20278,6 @@ mod worktree_profile_tests {
         for bad in ["", "a,,b", "../x", "--ref", "a b", "a;rm", "x/y"] {
             assert!(!valid_worktree_profile(bad), "{bad:?} must be refused");
         }
-    }
-
-    #[test]
-    fn profiles_output_parses_sizes_folders_and_full() {
-        let out = "server        0.87G  .githooks .github docs/api-reference server\n\
-                   full          3.93G  (everything)\n\
-                   (tracked bytes at origin/main; untracked build output is extra)\n";
-        let p = parse_worktree_profiles(out);
-        assert_eq!(p.len(), 2, "the trailing note is not a profile");
-        assert_eq!(p[0]["name"], "server");
-        assert_eq!(p[0]["tracked_gb"], 0.87);
-        assert_eq!(p[0]["folders"][3], "server");
-        assert_eq!(p[1]["full"], true);
-        assert_eq!(p[1]["folders"].as_array().unwrap().len(), 0);
     }
 
     fn git(dir: &Path, args: &[&str]) {
@@ -29764,18 +29731,9 @@ async fn worktree_get_verb(name: &str, subid: &str) -> Response {
     if subid == "profiles" {
         let dir = cfg.get_or("CC_DIR", "").to_string();
         let repo = repo_toplevel(&dir).await.unwrap_or(dir);
-        let Some(script) = worktree_script_at(&repo, "origin/main").await else {
-            return j200(json!({"measured": true, "n_considered": 0, "supported": false,
-                "profiles": [], "why": format!("{repo} has no {WORKTREE_SCRIPT} at origin/main")}));
-        };
-        let out = run_worktree_script(&script, &repo, &["profiles"], OP_TIMEOUT * 6).await;
-        let stdout = out.as_ref().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-        let profiles = parse_worktree_profiles(&stdout);
-        return j200(json!({
-            "measured": out.is_some(), "n_considered": profiles.len(), "supported": true,
-            "profiles": profiles, "current": profile,
-            "why_unmeasured": if out.is_none() { json!("worktree.sh profiles timed out") } else { Value::Null },
-        }));
+        let mut v = super::worktree_profiles::listing(&repo).await;
+        v["current"] = json!(profile);
+        return j200(v);
     }
     let Some(path) = worker_worktree(name) else {
         return j200(json!({"measured": true, "n_considered": 0, "worktree": false, "profile": profile}));

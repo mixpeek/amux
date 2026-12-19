@@ -2562,3 +2562,40 @@ fn the_goal_met_notification_tag_matches_the_servers_push() {
     assert!(app.contains("kind === 'goal' && session ? 'goal-met:' + session"), "app.js no longer tags a goal notification goal-met:<name>");
     assert!(sw.contains("tag.startsWith('goal-met:')") && sw.contains("renotify: !shown.some(repeat)"), "sw.js no longer replaces an already-shown notification quietly");
 }
+
+/// `esc()` leaves `'` alone, so inside `onclick="f('...')"` a value holding one
+/// ends the string and the rest runs as script in the page that holds the owner's
+/// token. A git branch may be named `x');alert(1);('`, and a program in a terminal
+/// picks its own title; both were listed this way until 2026-12-19. `escJs()` is
+/// the one for that place.
+#[test]
+fn values_inside_an_inline_handler_string_are_escaped_for_javascript() {
+    let template = regex::Regex::new(r"'\$\{esc\((?:[^()]|\([^()]*\))*\)\}'").unwrap();
+    let joined = regex::Regex::new(r"\\'' *\+ *esc\(").unwrap();
+    let handler = regex::Regex::new(r#"\bon[a-z]+=""#).unwrap();
+    let hole = regex::Regex::new(r"\$\{[^}]*\}").unwrap();
+    // A single-quoted attribute has the same hole, and needs no click.
+    let attribute = regex::Regex::new(r"\b[a-z-]+=(?:\\'' *\+ *esc\(|'\$\{ *esc\()").unwrap();
+    let find = |src: &str| -> Vec<String> {
+        let mut bad = vec![];
+        for (n, line) in src.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
+            bad.extend(attribute.find_iter(line).map(|m| format!("{}: {}", n + 1, m.as_str())));
+            for m in template.find_iter(line).chain(joined.find_iter(line)) {
+                let before = &line[..m.start()];
+                let open = handler.find_iter(before).last()
+                    .is_some_and(|h| !hole.replace_all(&before[h.end()..], "").contains('"'));
+                if open {
+                    bad.push(format!("{}: {}", n + 1, m.as_str()));
+                }
+            }
+        }
+        bad
+    };
+    // The check itself: both spellings are seen, and neither safe use is.
+    assert_eq!(find(r#"`<b onclick="f('${esc(b)}')">`"#).len(), 1);
+    assert_eq!(find(r#"'<b onclick="f(\'' + esc(b) + '\')">'"#).len(), 1);
+    assert_eq!(find(r#"'<b data-x=\'' + esc(b) + '\'>'"#).len(), 1);
+    assert!(find(r#"`<b onclick="f('${escJs(b)}')" title="'${esc(b)}'">`"#).is_empty());
+    let bad = find(&asset("app.js"));
+    assert!(bad.is_empty(), "use escJs() inside a handler's quoted string, and double quotes around an attribute:\n{}", bad.join("\n"));
+}
