@@ -13378,8 +13378,13 @@ Plain markdown with headings, short paragraphs, no filler. Say plainly when some
 # waiting for. A waiting gate now leaves a ticket, wait-<start>-<pid>, and
 # takes a free slot only while its place among the live tickets is within the
 # free slots. A gone waiter's ticket is dropped by whoever finds it.
-land_gate_slot_take() { # <slots> <dir> <holder pid> -> prints the slot dir taken
-  local slots=$1 dir=$2 me=$3 i s pid waited=0 said=0 m w free place live_w ticket="" eff swp busy narrowed=0
+#
+# LIGHT GATES QUEUE APART (12-19). The slots exist to hold compiles to two, and
+# a gate that compiles nothing (scripts/land_gate_weight.py) stood in the same
+# line: 13 of 43 waits in one day, 20.3 h, for browser tests of 42 s. Those have
+# AMUX_LAND_GATE_LIGHT_SLOTS (default 1; 0 puts them back in the one line).
+land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot dir taken
+  local slots=$1 dir=$2 me=$3 kind=${4:+$4 } i s pid waited=0 said=0 m w free place live_w ticket="" eff swp busy narrowed=0
   mkdir -p "$dir"
   while :; do
     # ONE GATE AT A TIME WHILE SWAP IS HIGH (Mac cpu RCA 20261209-083459). Two
@@ -13448,7 +13453,7 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> -> prints the slot dir take
       place=$((live_w + 1)); live_w=$place
     fi
     if [ "$said" = 0 ] || [ $(( waited % 300 )) -lt "${AMUX_LAND_GATE_SLOT_POLL_S:-10}" ]; then
-      echo "amux land: $free of $slots land gate slots on this machine are free and this gate is at place $place of $live_w in line; held by $(cat "$dir"/slot-*/owner 2>/dev/null | awk '{printf "%s%s (pid %s)", sep, $2, $1; sep=", "}'); waiting ${waited}s so far (verdict=land_gate_slot_wait)" >&2
+      echo "amux land: $free of $slots ${kind}land gate slots on this machine are free and this gate is at place $place of $live_w in line; held by $(cat "$dir"/slot-*/owner 2>/dev/null | awk '{printf "%s%s (pid %s)", sep, $2, $1; sep=", "}'); waiting ${waited}s so far (verdict=land_gate_slot_wait)" >&2
       said=1
     fi
     sleep "${AMUX_LAND_GATE_SLOT_POLL_S:-10}"; waited=$(( waited + ${AMUX_LAND_GATE_SLOT_POLL_S:-10} ))
@@ -13456,13 +13461,18 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> -> prints the slot dir take
 }
 land_gate_run() {
   local jobs=${AMUX_LAND_BUILD_JOBS:-12} threads=${AMUX_LAND_TEST_THREADS:-8} slots=${AMUX_LAND_GATE_SLOTS:-2}
+  local dir="$HOME/.amux/locks/land-gate" kind=""
+  if [ "${AMUX_LAND_GATE_WEIGHT:-}" = light ] && [ "$slots" -gt 0 ] 2>/dev/null && [ "${AMUX_LAND_GATE_LIGHT_SLOTS:-1}" -gt 0 ] 2>/dev/null; then
+    slots=${AMUX_LAND_GATE_LIGHT_SLOTS:-1} dir="$dir-light" kind=light
+    echo "amux land: this change compiles nothing, so its gate waits only for other light gates (verdict=land_gate_light)" >&2
+  fi
   (
     slot="" me=""
     if [ "$slots" -gt 0 ] 2>/dev/null; then
       # The holder is this subshell, which lives as long as the gate does. bash
       # 3.2 (macOS's /bin/bash) has no BASHPID; an exec'd sh's parent is us.
       me=${BASHPID:-$(exec sh -c 'echo $PPID')}
-      slot=$(land_gate_slot_take "$slots" "$HOME/.amux/locks/land-gate" "$me") || exit 1
+      slot=$(land_gate_slot_take "$slots" "$dir" "$me" "$kind") || exit 1
       trap 'rm -rf "$slot"' EXIT
       trap 'rm -rf "$slot"; exit 143' TERM INT HUP
     fi
@@ -14864,8 +14874,10 @@ cmd_land() {
        && [ -f "$_lg_dir/scripts/land_gate.py" ]; then
       [ -x "$_lg_dir/scripts/safe-cargo.sh" ] \
         || echo "amux land: WARN origin/main has no executable scripts/safe-cargo.sh; the gate's cargo runs bare (verdict=land_gate_bare_cargo)" >&2
-      local _lg_t0; _lg_t0="$(date +%s)"
-      land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?
+      local _lg_t0 _lg_w=build; _lg_t0="$(date +%s)"
+      [ ! -f "$_lg_dir/scripts/land_gate_weight.py" ] \
+        || _lg_w="$(AMUX_LAND_GATE_MAIN="$remote/$branch" python3 "$_lg_dir/scripts/land_gate_weight.py")" || _lg_w=build
+      AMUX_LAND_GATE_WEIGHT="$_lg_w" land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?
       AMUX_LAND_GATE_S=$(( $(date +%s) - _lg_t0 )); export AMUX_LAND_GATE_S
     else
       _lg_rc=5

@@ -94,5 +94,39 @@ rc=0; AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'exit 7' 2>/dev/null || rc=$?
 AMUX_LAND_GATE_SLOTS=0 land_gate_run true 2> "$H/z.err"
 if ! grep -q 'slot' "$H/z.err"; then ok "0 slots: no limit, no slot"; else bad "0 slots took one: $(cat "$H/z.err")"; fi
 
+# 6. A gate that compiles nothing does not wait behind one that does (12-19),
+# two light gates still run one at a time, and AMUX_LAND_GATE_LIGHT_SLOTS=0
+# puts them back in the one line.
+: > "$H/runs"; rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"
+sleep 61 & holder=$!
+echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
+export AMUX_LAND_GATE_SLOTS=1
+AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'gate l1' 2> "$H/l1.err" & l1=$!
+sleep 0.5
+AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'gate l2' 2> "$H/l2.err" & l2=$!
+AMUX_LAND_GATE_WEIGHT=build land_gate_run bash -c 'gate h1' 2> "$H/h1.err" & h1=$!
+AMUX_LAND_GATE_WEIGHT=light AMUX_LAND_GATE_LIGHT_SLOTS=0 land_gate_run bash -c 'gate h2' 2> "$H/h2.err" & h2=$!
+wait "$l1" "$l2"
+l1_end=$(awk '$1=="end" && $2=="l1"{print $3}' "$H/runs"); l2_start=$(awk '$1=="start" && $2=="l2"{print $3}' "$H/runs")
+{ [ -n "$l1_end" ] && kill -0 "$holder" && grep -q 'verdict=land_gate_light' "$H/l1.err"; } && ok "a light gate runs while a build holds the only slot" || bad "light gate waited: $(cat "$H/runs" "$H/l1.err")"
+{ [ -n "$l2_start" ] && [ "$l2_start" -ge "$l1_end" ] && grep -q '0 of 1 light land gate slots' "$H/l2.err"; } && ok "two light gates run one at a time" || bad "light overlap: $(cat "$H/runs" "$H/l2.err")"
+! grep -qE 'start h[12]' "$H/runs" && ok "a build, and a light gate with no light slots, still wait" || bad "ran past the held slot: $(cat "$H/runs")"
+kill "$holder"; wait "$holder" 2>/dev/null || true
+wait "$h1" "$h2"
+grep -q 'end h1' "$H/runs" && grep -q 'end h2' "$H/runs" && ok "and run once it is free" || bad "never ran: $(cat "$H/runs")"
+unset AMUX_LAND_GATE_SLOTS
+
+# 7. What counts as light, judged by the gate's own rules.
+WT="$(cd "$(dirname "$AM")" && pwd)"
+w() { (cd "$WT" && AMUX_LAND_GATE_PREBUILT_SERVER="${SRV:-/bin/sh}" python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
+for f in e2e/a.spec.ts docs/x.md amux scripts/x.sh frustrations.md .github/workflows/checks.yml; do
+  [ "$(w "$f")" = light ] && ok "light: $f" || bad "$f reads $(w "$f")"
+done
+for f in crates/amux-server/src/api/board.rs crates/amux-dashboard/static/app.js crates/amux-server/migrations/1.sql Cargo.lock .cargo/config.toml rust-toolchain.toml; do
+  [ "$(w e2e/a.spec.ts "$f")" = build ] && ok "build: a test beside $f" || bad "$f reads $(w e2e/a.spec.ts "$f")"
+done
+[ "$(w)" = build ] && ok "build: no files to judge" || bad "no files read light"
+[ "$(SRV=/nonexistent w docs/x.md)" = build ] && ok "build: no built server to borrow" || bad "light with no server"
+
 [ "$fail" = 0 ] && echo "PASS: land gate slots" || echo "FAIL: land gate slots"
 exit $fail

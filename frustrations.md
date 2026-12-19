@@ -7111,3 +7111,14 @@ CARD: none (this lane's board is off); fixed in the commit that adds this entry
 SYMPTOM: scripts/test-land-cancel-holder.sh cleaned up with `pkill -f 'sleep 120'`, which matches every process of this user. It ended the sleep inside another script on this Mac that was waiting to land a commit.
 COST: one waiting land stopped and had to be started again.
 FIX: the test sleeps 120.<its pid> and kills only that.
+
+## A gate that compiles nothing waits hours behind gates that compile
+AREA: gates
+SEVERITY: slows
+STATUS: fixed
+DATE: 2026-12-19
+SESSION: amux-frustrations
+CARD: none (this lane's board is off); docs/velocity-audits/2026-12-19.md B1
+SYMPTOM: Two gate slots hold compiles to two, and every gate stood in their one line. 13 of 43 slot waits on 12-18/19 were changes with no Rust test and no server build; they waited 20.3 h, 91 min at the median, for 42 s of browser tests.
+COST: 20 h of waiting in a day; a one-line test fix (8c7d54983) waited 49 min and was landed by amux meanwhile (ba0f8c419), so it was written twice.
+FIX: the commit that adds this entry: a light gate queues on AMUX_LAND_GATE_LIGHT_SLOTS (verdict=land_gate_light)
