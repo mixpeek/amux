@@ -32137,42 +32137,59 @@ enum OwnNote { Held, AlreadyHeld, Full }
 /// 48 callbacks landed at once).
 async fn hold_own_note(state: &AppState, name: &str, text: &str, hold: &PeerHold) -> anyhow::Result<(String, OwnNote)> {
     use rusqlite::OptionalExtension;
-    let id = format!("own-notes:{name}:{}", hold.since.unwrap_or(0));
-    let (row, session, note) = (id.clone(), name.to_string(), text.trim().to_string());
-    let fate = std::sync::Arc::new(std::sync::Mutex::new(OwnNote::Held));
-    let fate_w = fate.clone();
+    // One note at a time: queueing a stable id that is already waiting replaces its text, so a
+    // second first note would overwrite the first.
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let base = format!("own-notes:{name}:{}", hold.since.unwrap_or(0));
+    let note = text.trim().to_string();
+    // The row this pause's notes already wait in, if there is one.
+    let (row, text) = (base.clone(), note.clone());
+    let found = std::sync::Arc::new(std::sync::Mutex::new(None::<(String, OwnNote)>));
+    let found_w = found.clone();
     state.store.write_async(move |conn| {
         ensure_fleet_tables(conn)?;
-        let held: Option<String> = conn
-            .query_row("SELECT text FROM steering_queue WHERE id=?1", [&row], |r| r.get(0))
+        let held: Option<(String, String)> = conn
+            .query_row("SELECT id, text FROM steering_queue WHERE id=?1 OR substr(id,1,length(?1)+1)=?1||':' ORDER BY queued_at DESC LIMIT 1",
+                [&row], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let applied = match held {
-            None => {
-                super::steering_store::insert(conn, &super::steering_store::NewSteer {
-                    id: &row, session: &session, text: &note, queued_at: now_f64(), guard: "", sender: &session, precond: None,
-                })?;
-                true
-            }
-            Some(held) if held.split("\n\n---\n\n").any(|n| n == note) => {
-                if let Ok(mut f) = fate_w.lock() { *f = OwnNote::AlreadyHeld; }
-                false
-            }
-            Some(held) => {
-                let full = held.ends_with(OWN_NOTES_FULL);
-                let fits = !full && held.chars().count() + note.chars().count() <= OWN_NOTES_MAX_CHARS;
-                if !fits {
-                    if let Ok(mut f) = fate_w.lock() { *f = OwnNote::Full; }
-                }
-                if !full {
-                    let more = if fits { format!("\n\n---\n\n{note}") } else { OWN_NOTES_FULL.to_string() };
-                    conn.execute("UPDATE steering_queue SET text=?1 WHERE id=?2", rusqlite::params![held + &more, row])?;
-                }
-                !full
-            }
+        let Some((id, held)) = held else { return Ok(crate::db::WriteOutcome { applied: false, events: vec![] }) };
+        let (fate, more) = if held.split("\n\n---\n\n").any(|n| n == text) {
+            (OwnNote::AlreadyHeld, None)
+        } else if held.ends_with(OWN_NOTES_FULL) {
+            (OwnNote::Full, None)
+        } else if held.chars().count() + text.chars().count() > OWN_NOTES_MAX_CHARS {
+            (OwnNote::Full, Some(OWN_NOTES_FULL.to_string()))
+        } else {
+            (OwnNote::Held, Some(format!("\n\n---\n\n{text}")))
         };
-        Ok(crate::db::WriteOutcome { applied, events: vec![] })
+        if let Some(more) = &more {
+            conn.execute("UPDATE steering_queue SET text=text||?1 WHERE id=?2", rusqlite::params![more, id])?;
+        }
+        if let Ok(mut f) = found_w.lock() { *f = Some((id, fate)); }
+        Ok(crate::db::WriteOutcome { applied: more.is_some(), events: vec![] })
     }).await?;
-    let fate = fate.lock().map(|f| *f).map_err(|_| anyhow::anyhow!("the note's outcome could not be read"))?;
+    let found = found.lock().map(|f| f.clone()).map_err(|_| anyhow::anyhow!("the note's outcome could not be read"))?;
+    let (id, fate) = match found {
+        Some(f) => f,
+        // The first of this pause goes through the queue's chokepoint, with its refusals. An empty
+        // guard: a deliberate message of the worker's own, not amux automation.
+        None => {
+            let queue = |id: String| {
+                let note = note.clone();
+                async move {
+                    steer_enqueue_precond_with_id(&state.store, name, &note, "", name, None, Some(&id)).await
+                        .map_err(|why| anyhow::anyhow!("not queued: {why}"))
+                }
+            };
+            let mut queued = queue(base.clone()).await?;
+            // Sent by hand during this same pause: a new note is a new row.
+            if queued.disposition == StableEnqueueDisposition::AlreadyDelivered {
+                queued = queue(format!("{base}:{}", chrono::Utc::now().timestamp_micros())).await?;
+            }
+            (queued.id, OwnNote::Held)
+        }
+    };
     match fate {
         OwnNote::Held => tracing::info!(session = name, queue_id = %id, measured = true, n_considered = 1, verdict = "own_note_held_for_resume",
             "a paused worker's own script reported to it; kept in one row for its resume"),
@@ -42671,6 +42688,20 @@ mod tests {
         assert_eq!(b["already_held"], json!(true), "one kept before the cap still reads as held: {b}");
         let (n, text, _) = rows();
         assert!(n == 1 && text.ends_with(OWN_NOTES_FULL) && !text.contains("after the cap"), "{}", text.len());
+
+        // The owner delivers the row by hand during the same pause: the next notes wait in a new one,
+        // and two arriving together are both kept.
+        state.store.write_async(|c| {
+            c.execute("INSERT INTO steering_history (id, session, text, delivered_at, outcome) SELECT id, session, text, queued_at, 'sent' FROM steering_queue WHERE session='cicd'", [])?;
+            c.execute("DELETE FROM steering_queue WHERE session='cicd'", [])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let hold = own_note_hold("cicd", &own).unwrap();
+        let (a, b) = tokio::join!(hold_own_note(&state, "cicd", "deploy 43", &hold), hold_own_note(&state, "cicd", "deploy 44", &hold));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!((a.1, b.1, &a.0), (OwnNote::Held, OwnNote::Held, &b.0), "both held, in one row");
+        let (n, text, _) = rows();
+        assert!(n == 1 && text.contains("deploy 43") && text.contains("deploy 44"), "{text}");
 
         // On resume the drain delivers it: a worker's own row is not a refused peer.
         assert!(queued_peer_input_refusal("cicd", "cicd").is_none());
