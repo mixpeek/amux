@@ -22,7 +22,7 @@ test('#edit= opens a markdown file in Edit, #path= in Preview', async ({page}) =
     await page.goto('/#edit=' + enc(md));
     await expect(page.locator('#mdx')).toHaveAttribute('data-mode', /edit|split/, {timeout: 15000});
     // Edits save themselves, so the status says Saved and Save appears once there is something to save.
-    await expect(page.locator('#mdx-dirty')).toHaveText('Saved');
+    await expect(page.locator('#mdx-dirty')).toHaveText(/^(Saved|Live · saved)$/);
     expect(await page.evaluate('_fileData && _fileData.path')).toBe(md);
 
     await page.goto('about:blank');

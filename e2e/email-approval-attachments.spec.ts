@@ -67,9 +67,13 @@ test('on a phone the chips fit the card and meet the touch floor', async ({ page
   await open(page, false);
   const chip = page.locator('#email-approvals-banner .appr-attach-chip').first();
   await expect(chip).toBeVisible();
-  const box = await chip.boundingBox();
-  expect(box!.height).toBeGreaterThanOrEqual(44);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+  // The banner redraws when the server's list changes, and a chip being replaced has no box.
+  await expect(async () => {
+    const box = await chip.boundingBox();
+    expect(box, 'the chip is on the page').toBeTruthy();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+  }).toPass({ timeout: 10_000 });
 });
 
 // The link check the server ran when it held the draft is on the card
