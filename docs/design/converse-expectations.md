@@ -243,3 +243,27 @@ then "what did the review say".
 
 Status: built 2026-12-18. Open item: the native iOS call asks for its next
 reply in its own code, so the reply-order fix there needs an iOS build.
+
+## 12. GPT-Live is the voice, and it can be shown things
+
+Set by the owner, 2026-12-19: "integrate gpt-live-1.2 the new voice model (this
+one has differences from the realtime model we used)".
+
+- The voice is `gpt-live-1.2` (`AMUX_CONVERSE_REALTIME_MODEL`). It listens while
+  it speaks. The server opens the call from the page's offer, so the OpenAI key
+  and the session setup stay on the server (`converse_live.rs`).
+- The voice has no tools. It hands work to a second model
+  (`AMUX_CONVERSE_BACKEND_MODEL`, default `gpt-6-sol`), which has the same worker
+  tools and the same refusals as before.
+- **Show** shares the camera, or a screen or window, with the voice during a
+  call. Nothing is captured until it is pressed, and Stop turns the camera off.
+- A refused Live session continues on `gpt-realtime-2.1`, and the log says so.
+- The iPhone app's own call stays on `gpt-realtime-2.1`. Live over a WebSocket
+  takes only the real API key, so the app would need a relay on this server.
+- Cost (OpenAI, 2026-12-19): $0.05 a minute, $0.07 while sharing a view, plus the
+  tokens of the second model. The saved conversation shows the minutes used.
+
+How to verify: `e2e/converse.spec.ts` ("Converse (GPT-Live)"), then one real
+call: ask for the worker's status, talk over the answer, and show it a screen.
+
+Status: built 2026-12-19.

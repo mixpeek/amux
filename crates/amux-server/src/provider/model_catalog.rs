@@ -268,6 +268,7 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "realtime",
         false,
         &[
+            "gpt-live-1.2",
             "gpt-live-1.1",
             "gpt-live-1",
             "gpt-realtime",

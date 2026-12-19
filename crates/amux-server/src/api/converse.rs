@@ -22,8 +22,10 @@
 //! it expires and the `converse-retention` job deletes its files on its next
 //! tick, logging one `verdict=` line per sweep.
 //!
-//! ENGINES. `openai` (default when `OPENAI_API_KEY` is set) is OpenAI's
-//! Realtime API over browser WebRTC. This server mints a short-lived client
+//! ENGINES. `openai` (default when `OPENAI_API_KEY` is set) is GPT-Live over
+//! browser WebRTC (`converse_live.rs`), or OpenAI's Realtime API when the model
+//! setting names a Realtime model, the caller is the iOS app, or OpenAI refuses
+//! the Live session. What follows describes Realtime. This server mints a short-lived client
 //! secret per conversation (`POST /api/converse/{worker}/realtime-session`)
 //! carrying instructions built from the worker's own records (no model call)
 //! and the worker's tools (`converse_tools.rs`): `ask_worker` (the worker's
@@ -55,7 +57,9 @@ pub const VOICE_KEY: &str = "AMUX_CONVERSE_REALTIME_VOICE";
 pub const TRANSCRIBE_KEY: &str = "AMUX_CONVERSE_TRANSCRIBE_MODEL";
 /// Overrides the OpenAI API base (tests point it at a local stub).
 pub const BASE_KEY: &str = "AMUX_CONVERSE_OPENAI_BASE";
-const DEFAULT_MODEL: &str = "gpt-realtime-2.1";
+const DEFAULT_MODEL: &str = "gpt-live-1.2";
+/// Used where Live is not: the iOS app's own WebSocket call, and a refused Live session.
+const REALTIME_MODEL: &str = "gpt-realtime-2.1";
 const DEFAULT_VOICE: &str = "marin";
 const DEFAULT_TRANSCRIBE: &str = "gpt-4o-mini-transcribe";
 const OPENAI_BASE: &str = "https://api.openai.com/v1";
@@ -254,13 +258,18 @@ async fn config() -> Response {
     let has_key = openai_key(&home).is_some();
     let model = knob(&home, MODEL_KEY, DEFAULT_MODEL);
     let voice = knob(&home, VOICE_KEY, DEFAULT_VOICE);
+    let live = super::converse_live::is_live(&model);
+    let backend = knob(&home, super::converse_live::BACKEND_KEY, super::converse_live::DEFAULT_BACKEND);
     Json(json!({
         "measured": true,
         "n_considered": 2,
         "engines": [
-            {"id": "openai", "label": "OpenAI Realtime", "available": has_key, "default": true,
+            {"id": "openai", "label": if live { "OpenAI GPT-Live" } else { "OpenAI Realtime" }, "available": has_key, "default": true,
+             "api": if live { "live" } else { "realtime" }, "native_model": if live { REALTIME_MODEL } else { model.as_str() },
              "model": model, "voice": voice,
-             "reason": if has_key {
+             "reason": if has_key && live {
+                 format!("{model} talks and can see a camera or screen you share; {backend} runs the worker's tools. Billed per minute of call, plus the tool model.")
+             } else if has_key {
                  format!("Speech to speech over WebRTC with {model}; billed per audio minute.")
              } else {
                  format!("{OPENAI_KEY} is not set in ~/.amux/server.env, so browser speech is used.")
@@ -432,29 +441,15 @@ pub(crate) fn instructions(worker: &str, context: &str) -> String {
     instructions_with(worker, context, "default")
 }
 
-/// The instructions with the worker's chosen personality as the tone.
-pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) -> String {
-    let tone = PERSONALITIES.iter().find(|(k, _, _)| *k == personality).unwrap_or(&PERSONALITIES[0]).2;
+/// How a personality talks.
+pub(crate) fn tone(personality: &str) -> &'static str {
+    PERSONALITIES.iter().find(|(k, _, _)| *k == personality).unwrap_or(&PERSONALITIES[0]).2
+}
+
+/// When to use each tool, for whichever model calls them.
+pub(crate) fn tools_text(worker: &str) -> String {
     format!(
-        "# Role and objective\n\
-         You are the voice of the amux worker \"{worker}\", talking hands-free with its owner. You know what \
-         {worker} is doing and you act with its tools. Success is the owner hearing the true, current state \
-         and getting things done without touching a screen.\n\n\
-         # Personality and tone\n\
-         {tone} No \
-         markdown, lists, code, ids read letter by letter, or URLs unless asked. Say numbers and card ids \
-         naturally (\"card forty-two\"). Vary your phrasing; do not repeat the same opener.\n\n\
-         # Keeping current\n\
-         - The context below was true when the call began. Messages that start with \"[live update]\" arrive \
-           during the call and replace older facts on the same topic; the newest one wins.\n\
-         - For anything about what {worker} is doing right now, its status, its card or its latest reply, \
-           call worker_status first unless a live update in the last minute already answers it. It is instant.\n\
-         - Never guess at progress, files or results. If the context and worker_status do not say, find out \
-           with a tool.\n\n\
-         # Tools\n\
-         Before a tool, say one short preamble such as \"Checking.\" or \"One moment, asking its chat.\" \
-         Call several tools in the same turn when a request needs more than one.\n\
-         - worker_status: instant, read only. The worker's status, card, open cards, recent messages and \
+        "- worker_status: instant, read only. The worker's status, card, open cards, recent messages and \
            latest reply, as of now. Use proactively.\n\
          - read_terminal: read only. What the terminal shows now. Use when the owner asks what is on screen, \
            what it is running, or when status says it is waiting or blocked and you need the question.\n\
@@ -482,9 +477,13 @@ pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) 
            amux_session says whether a worker is working or waiting, amux_ask asks a worker in reach and \
            waits, amux_troubleshoot says what is wrong. You may act on other workers {worker} may message \
            (all of them for an admin worker, else its groups and open groups); a call outside that reach \
-           is refused with the reason.\n\n\
-         # Confirmation\n\
-         - Reads: just do them.\n\
+           is refused with the reason."
+    )
+}
+
+/// What needs the owner's yes first.
+pub(crate) fn confirmation_text() -> &'static str {
+    "- Reads: just do them.\n\
          - Writes (sending a message, adding or moving a card, creating or changing a schedule, opening, \
            typing to or stopping a sidecar, any \
            amux_call that is not a GET): state the action in one sentence and do it once the owner agrees. \
@@ -492,7 +491,33 @@ pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) 
          - Owner-only actions such as approving a send, a payment or a grant are refused for you; tell the \
            owner to do those in the dashboard.\n\
          - Only say something was done after a tool said it succeeded. If a tool fails, say what failed in \
-           plain words and do not retry the same call with the same arguments.\n\n\
+           plain words and do not retry the same call with the same arguments."
+}
+
+/// The instructions with the worker's chosen personality as the tone.
+pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) -> String {
+    let (tone, tools, confirmation) = (tone(personality), tools_text(worker), confirmation_text());
+    format!(
+        "# Role and objective\n\
+         You are the voice of the amux worker \"{worker}\", talking hands-free with its owner. You know what \
+         {worker} is doing and you act with its tools. Success is the owner hearing the true, current state \
+         and getting things done without touching a screen.\n\n\
+         # Personality and tone\n\
+         {tone} No \
+         markdown, lists, code, ids read letter by letter, or URLs unless asked. Say numbers and card ids \
+         naturally (\"card forty-two\"). Vary your phrasing; do not repeat the same opener.\n\n\
+         # Keeping current\n\
+         - The context below was true when the call began. Messages that start with \"[live update]\" arrive \
+           during the call and replace older facts on the same topic; the newest one wins.\n\
+         - For anything about what {worker} is doing right now, its status, its card or its latest reply, \
+           call worker_status first unless a live update in the last minute already answers it. It is instant.\n\
+         - Never guess at progress, files or results. If the context and worker_status do not say, find out \
+           with a tool.\n\n\
+         # Tools\n\
+         Before a tool, say one short preamble such as \"Checking.\" or \"One moment, asking its chat.\" \
+         Call several tools in the same turn when a request needs more than one.\n\
+         {tools}\n\n\
+         # Confirmation\n{confirmation}\n\n\
          # Unclear audio\n\
          If you did not catch what the owner said, or it was background noise, ask them to repeat it in a \
          few words. Do not act on a guess.\n\n\
@@ -508,7 +533,10 @@ pub(crate) fn instructions_resumed(worker: &str, context: &str, resume: &str) ->
 }
 
 pub(crate) fn instructions_resumed_with(worker: &str, context: &str, resume: &str, personality: &str) -> String {
-    let base = instructions_with(worker, context, personality);
+    with_resume(instructions_with(worker, context, personality), resume)
+}
+
+pub(crate) fn with_resume(base: String, resume: &str) -> String {
     let r = resume.trim();
     if r.is_empty() {
         return base;
@@ -597,21 +625,22 @@ pub(crate) fn ws_url(base: &str, model: &str) -> String {
     format!("{b}/realtime?model={}", urlencode(model))
 }
 
+/// The exact key, and any key-shaped token: OpenAI's own 401 echoes a masked
+/// form ("sk-proj-****Dv0A"), and even its last four characters have no
+/// business on the page.
+pub(crate) fn scrub_key(key: &str, s: &str) -> String {
+    static KEYISH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    KEYISH
+        .get_or_init(|| regex::Regex::new(r"sk-[A-Za-z0-9_*\-]{4,}").expect("static key pattern"))
+        .replace_all(&s.replace(key, "[redacted]"), "[redacted]")
+        .into_owned()
+}
+
 /// Mint a short-lived client secret. Only `value`, `expires_at` and the
 /// session id come back out; the API key never leaves this function, and an
 /// upstream error is scrubbed of it before it is reported.
 pub(crate) async fn mint(base: &str, key: &str, body: &Value) -> Result<Value, (u16, String)> {
-    // The exact key, and any key-shaped token: OpenAI's own 401 echoes a
-    // masked form ("sk-proj-****Dv0A"), and even its last four characters
-    // have no business on the page.
-    let scrub = |s: String| {
-        let s = s.replace(key, "[redacted]");
-        static KEYISH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        KEYISH
-            .get_or_init(|| regex::Regex::new(r"sk-[A-Za-z0-9_*\-]{4,}").expect("static key pattern"))
-            .replace_all(&s, "[redacted]")
-            .into_owned()
-    };
+    let scrub = |s: String| scrub_key(key, &s);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
@@ -665,10 +694,13 @@ async fn realtime_session_route(
             "reason": format!("{OPENAI_KEY} is not set in ~/.amux/server.env."),
         }))).into_response();
     };
-    let model = knob(&home, MODEL_KEY, DEFAULT_MODEL);
+    let chosen = knob(&home, MODEL_KEY, DEFAULT_MODEL);
+    let live = super::converse_live::is_live(&chosen);
+    let model = if live { REALTIME_MODEL.to_string() } else { chosen.clone() };
     // The worker's own settings: its voice, personality and idle timeout.
     let cfg = settings(&home, &worker);
-    let voice = cfg["voice"].as_str().unwrap_or(DEFAULT_VOICE).to_string();
+    let live_voice = cfg["voice"].as_str().unwrap_or(DEFAULT_VOICE).to_string();
+    let voice = if live && !REALTIME_VOICES.contains(&live_voice.as_str()) { DEFAULT_VOICE.to_string() } else { live_voice.clone() };
     let personality = cfg["personality"].as_str().unwrap_or("default").to_string();
     let transcribe = knob(&home, TRANSCRIBE_KEY, DEFAULT_TRANSCRIBE);
     let base = knob(&home, BASE_KEY, OPENAI_BASE);
@@ -676,6 +708,34 @@ async fn realtime_session_route(
     let context = tokio::task::spawn_blocking(move || render_facts(&live_facts(&st, &w)))
     .await
     .unwrap_or_else(|_| format!("Worker: {worker}"));
+    let sdp = req["sdp"].as_str().unwrap_or("").trim();
+    let mut live_refused = Value::Null;
+    if live && transport == "webrtc" && !sdp.is_empty() {
+        use super::converse_live as gl;
+        let backend = knob(&home, gl::BACKEND_KEY, gl::DEFAULT_BACKEND);
+        let session = gl::live_session(&chosen, &backend, &live_voice, &gl::live_instructions(&worker, &context, &resume, &personality),
+            &gl::backend_instructions(&worker, &context), req["sdp"].as_str().unwrap_or(""));
+        let started = std::time::Instant::now();
+        match gl::create(&base, &key, &session).await {
+            Ok(mut out) => {
+                tracing::info!(worker = %worker, model = %chosen, backend = %backend, voice = %live_voice, personality = %personality,
+                    context_chars = context.chars().count(), resumed = !resume.trim().is_empty(),
+                    create_ms = started.elapsed().as_millis() as u64, measured = true, n_considered = 1, verdict = "live_session_created",
+                    "[converse] GPT-Live session created (key not logged)");
+                for (k, v) in [("ok", json!(true)), ("api", json!("live")), ("model", json!(chosen)), ("backend_model", json!(backend)),
+                    ("voice", json!(live_voice)), ("personality", json!(personality)), ("idle_minutes", cfg["idle_minutes"].clone()),
+                    ("transport", json!(transport)), ("context_chars", json!(context.chars().count())), ("resumed", json!(!resume.trim().is_empty()))] {
+                    out[k] = v;
+                }
+                return Json(out).into_response();
+            }
+            Err((status, message)) => {
+                tracing::warn!(worker = %worker, model = %chosen, upstream_status = status, measured = true, n_considered = 1,
+                    verdict = "live_refused_using_realtime", "[converse] GPT-Live session refused, trying {REALTIME_MODEL}: {message}");
+                live_refused = json!(format!("{chosen} refused ({status}): {message}"));
+            }
+        }
+    }
     let body = realtime_session(&model, &voice, &transcribe, &instructions_resumed_with(&worker, &context, &resume, &personality));
     let tool_names: Vec<Value> = body["session"]["tools"].as_array().map(|a| a.iter().map(|t| t["name"].clone()).collect()).unwrap_or_default();
     let started = std::time::Instant::now();
@@ -687,6 +747,8 @@ async fn realtime_session_route(
                 mint_ms = started.elapsed().as_millis() as u64, verdict = "realtime_secret_minted",
                 "[converse] OpenAI Realtime client secret minted (key not logged)");
             out["ok"] = json!(true);
+            out["api"] = json!("realtime");
+            if !live_refused.is_null() { out["live_refused"] = live_refused; }
             out["model"] = json!(model);
             out["voice"] = json!(voice);
             out["personality"] = json!(personality);
@@ -720,7 +782,13 @@ async fn realtime_session_route(
 // missing key is the default, so changing a default changes every worker that
 // never set it.
 
-/// The OpenAI Realtime voices a worker may speak with.
+/// The voices a worker may speak with: the Realtime ones, and Live's own when
+/// the model is a Live one.
+fn voices(home: &Path) -> Vec<&'static str> {
+    let mut v = REALTIME_VOICES.to_vec();
+    if super::converse_live::is_live(&knob(home, MODEL_KEY, DEFAULT_MODEL)) { v.extend_from_slice(super::converse_live::LIVE_VOICES); }
+    v
+}
 pub(crate) const REALTIME_VOICES: &[&str] = &["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
 /// How the voice talks: the tone section of its instructions.
 pub(crate) const PERSONALITIES: &[(&str, &str, &str)] = &[
@@ -748,7 +816,7 @@ fn stored_settings(home: &Path, worker: &str) -> serde_json::Map<String, Value> 
 pub(crate) fn settings(home: &Path, worker: &str) -> Value {
     let set = stored_settings(home, worker);
     let voice_default = knob(home, VOICE_KEY, DEFAULT_VOICE);
-    let voice = set.get("voice").and_then(Value::as_str).filter(|v| REALTIME_VOICES.contains(v)).map(str::to_string).unwrap_or(voice_default);
+    let voice = set.get("voice").and_then(Value::as_str).filter(|v| voices(home).contains(v)).map(str::to_string).unwrap_or(voice_default);
     let personality = set.get("personality").and_then(Value::as_str)
         .filter(|p| PERSONALITIES.iter().any(|(k, _, _)| k == p)).unwrap_or("default").to_string();
     let idle = set.get("idle_minutes").and_then(Value::as_f64).filter(|m| (0.0..=MAX_IDLE_MINUTES).contains(m)).unwrap_or(DEFAULT_IDLE_MINUTES);
@@ -763,7 +831,7 @@ fn settings_body(home: &Path, worker: &str) -> Value {
         "set": {"voice": set.contains_key("voice"), "personality": set.contains_key("personality"), "idle_minutes": set.contains_key("idle_minutes")},
         "defaults": {"voice": knob(home, VOICE_KEY, DEFAULT_VOICE), "personality": "default", "idle_minutes": DEFAULT_IDLE_MINUTES},
         "options": {
-            "voices": REALTIME_VOICES,
+            "voices": voices(home),
             "personalities": PERSONALITIES.iter().map(|(k, l, _)| json!({"id": k, "label": l})).collect::<Vec<_>>(),
             "idle_minutes": IDLE_CHOICES,
         },
@@ -783,8 +851,8 @@ pub(crate) fn patch_settings(current: &serde_json::Map<String, Value>, patch: &V
         match k.as_str() {
             "voice" => {
                 let s = v.as_str().unwrap_or("");
-                if !REALTIME_VOICES.contains(&s) {
-                    return Err(format!("voice must be one of {}", REALTIME_VOICES.join(", ")));
+                if !REALTIME_VOICES.contains(&s) && !super::converse_live::LIVE_VOICES.contains(&s) {
+                    return Err(format!("voice must be one of {}", REALTIME_VOICES.iter().chain(super::converse_live::LIVE_VOICES).copied().collect::<Vec<_>>().join(", ")));
                 }
             }
             "personality" => {
@@ -1167,7 +1235,9 @@ fn clean_events(events: &Value, turns: &Value) -> Vec<Value> {
 fn clean_usage(v: &Value) -> Value {
     let Some(o) = v.as_object() else { return Value::Null };
     let keys = ["audio_in_ms", "audio_out_ms", "input_audio_tokens", "output_audio_tokens",
-                "input_text_tokens", "output_text_tokens", "cached_tokens", "responses", "tool_calls"];
+                "input_text_tokens", "output_text_tokens", "cached_tokens", "responses", "tool_calls",
+                // GPT-Live bills by the second, and more while a view is shared.
+                "voice_ms", "video_ms"];
     let mut out = serde_json::Map::new();
     for k in keys {
         if let Some(n) = o.get(k).and_then(Value::as_i64).filter(|n| *n >= 0) {

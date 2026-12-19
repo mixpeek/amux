@@ -7824,6 +7824,30 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxLiveAppend": {
+      "kind": "command._vxLiveAppend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxLiveEvent": {
+      "kind": "command._vxLiveEvent",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxLiveSaid": {
+      "kind": "command._vxLiveSaid",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxLiveSettle": {
+      "kind": "command._vxLiveSettle",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxLoadHistory": {
       "kind": "command._vxLoadHistory",
       "feedback_required": true,
@@ -7896,6 +7920,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxRtClose": {
+      "kind": "command._vxRtClose",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxRtEvent": {
       "kind": "command._vxRtEvent",
       "feedback_required": true,
@@ -7904,6 +7934,12 @@
     },
     "_vxRtOutput": {
       "kind": "command._vxRtOutput",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxRtPeer": {
+      "kind": "command._vxRtPeer",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7982,6 +8018,18 @@
     },
     "_vxSendUtterance": {
       "kind": "command._vxSendUtterance",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxShareStop": {
+      "kind": "command._vxShareStop",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxShareToggle": {
+      "kind": "command._vxShareToggle",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

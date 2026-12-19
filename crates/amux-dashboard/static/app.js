@@ -86469,6 +86469,7 @@ function _vxSkeleton(worker) {
     +   '<div class="vx-wave-row"><span class="vx-elapsed" id="vx-elapsed">0:00</span>'
     +     '<canvas class="vx-wave" id="vx-wave" height="44" aria-hidden="true"></canvas>'
     +     '<span class="vx-state" id="vx-state">Ready</span></div>'
+    +   '<div class="vx-share-view" id="vx-share-view" hidden><video id="vx-share-video" autoplay muted playsinline aria-label="What the voice sees"></video></div>'
     +   '<div class="vx-live" id="vx-live" aria-live="polite" aria-label="Transcript"></div>'
     +   '<div class="vx-log" id="vx-log" role="log" aria-label="Log: what happened"></div>'
     +   '<div class="vx-controls">'
@@ -86478,6 +86479,7 @@ function _vxSkeleton(worker) {
     // write the previous press started (the session mint, a save) was still
     // bound to the button.
     +     ('<div class="vx-ctl"><button class="vx-round vx-call" id="vx-call" data-repeatable onclick="_vxCallButton()" aria-label="Start conversation">' + _icon('phone') + '</button><span id="vx-call-lbl">Start</span></div>')
+    +     ('<div class="vx-ctl" id="vx-share-ctl" hidden><button class="vx-round" id="vx-share" data-repeatable onclick="_vxShareToggle()" aria-label="Show the voice your camera or screen" aria-pressed="false">' + _icon('camera') + '</button><span id="vx-share-lbl">Show</span></div>')
     +     ('<div class="vx-ctl"><button class="vx-round" id="vx-voice-btn" onclick="_vxToggleSettings()" aria-label="Voice settings" aria-expanded="false">' + _icon('settings') + '</button><span>Voice</span></div>')
     +     ('<div class="vx-ctl vx-ctl-log"><button class="vx-round" id="vx-log-btn" data-repeatable onclick="_vxToggleLog()" aria-label="Show log" aria-pressed="false">' + _icon('menu') + '</button><span id="vx-log-lbl">Log</span></div>')
     // On a phone the typing bar takes the controls row's place while open, so
@@ -86659,12 +86661,12 @@ function _vxEngineNote() {
   const sel = document.getElementById('vx-engine');
   const chosen = (_vx && _vx.active && _vx.engine) || (sel ? sel.value : 'browser');
   if (badge) badge.innerHTML = chosen === 'openai'
-    ? 'Powered by <b>OpenAI Realtime</b>' + (oa && oa.model ? ' (' + esc(oa.model) + ')' : '')
+    ? 'Powered by <b>' + esc((oa && oa.label) || 'OpenAI Realtime') + '</b>' + (oa && oa.model ? ' (' + esc(oa.model) + ')' : '')
     : 'Engine: <b>Browser speech</b>';
   if (!note) return;
-  let html = '<div>Questions about the worker go to its chat, which answers beside it, so a conversation never interrupts the worker. With OpenAI Realtime the voice can also use amux as this worker (board, schedules, messages, other workers), and type into the worker itself when you say so.</div>';
-  if (chosen === 'openai' && _vxNativeAvail()) html += '<div>In this app the call runs natively, so it keeps going with the phone locked.</div>';
-  if (oa && !oa.available) html += '<div>OpenAI Realtime: ' + esc(oa.reason || 'unavailable') + '</div>';
+  let html = '<div>Questions about the worker go to its chat, which answers beside it, so a conversation never interrupts the worker. With OpenAI the voice can also use amux as this worker (board, schedules, messages, other workers), and type into the worker itself when you say so.</div>';
+  if (chosen === 'openai' && _vxNativeAvail()) html += '<div>In this app the call runs natively' + (oa && oa.native_model ? ' with ' + esc(oa.native_model) : '') + ', so it keeps going with the phone locked.</div>';
+  if (oa && !oa.available) html += '<div>' + esc(oa.label || 'OpenAI Realtime') + ': ' + esc(oa.reason || 'unavailable') + '</div>';
   if (chosen === 'openai' && oa && oa.available) html += '<div>' + esc(oa.reason || '') + '</div>';
   if (chosen === 'browser' && !_vxRecognitionCtor()) html += '<div>This browser has no speech recognition, so speak-to-send is off. Type below instead, or use Chrome, Edge or Safari.</div>';
   note.innerHTML = html;
@@ -86776,6 +86778,7 @@ function _vxPaintLive() {
     mute.setAttribute('aria-pressed', _vx.muted ? 'true' : 'false');
   }
   if (muteLbl) muteLbl.textContent = _vx.muted ? 'Unmute' : 'Mute';
+  _vxPaintShare();
   _vxSetState(_vx.active ? (_vx.state && _vx.state !== 'Ready' ? _vx.state : 'Listening...') : 'Ready');
   const live = document.getElementById('vx-live');
   if (!live) return;
@@ -87271,72 +87274,284 @@ function _vxInterrupt() {
 // ── OpenAI Realtime engine: WebRTC speech to speech ─────────────────────────
 // The server mints a short-lived client secret per conversation with the
 // worker's context and one tool, ask_worker; the browser opens the WebRTC call
-// with it. The real API key never reaches this page. Barge-in is the model's
+// with it. GPT-Live has no such secret, so there the page sends its offer and
+// the server opens the call. The real API key never reaches this page. Barge-in is the model's
 // own server VAD (interrupt_response). Both audio sides go into the recording.
+// The peer connection both APIs use: the microphone out, the voice in, and one
+// event channel. Live also offers video, so a camera or screen can be shared
+// later without a second offer; nothing is captured until the owner asks.
+function _vxRtPeer(id, live) {
+  const pc = new RTCPeerConnection();
+  _vx.pc = pc;
+  // A network change (Wi-Fi to cellular, a tunnel) drops the call: re-mint
+  // and carry on with the transcript so far.
+  pc.onconnectionstatechange = () => {
+    if (_vx.id !== id || _vx.pc !== pc || !_vx.active) return;
+    const st = pc.connectionState;
+    clearTimeout(_vx.rtDropTimer);
+    if (st === 'failed') _vxRtReconnect('connection_failed');
+    else if (st === 'disconnected') _vx.rtDropTimer = setTimeout(() => { if (_vx.pc === pc && pc.connectionState === 'disconnected') _vxRtReconnect('connection_disconnected'); }, 4000);
+  };
+  const el = document.createElement('audio');
+  el.autoplay = true;
+  el.setAttribute('playsinline', '');
+  _vx.remoteEl = el;
+  pc.ontrack = e => {
+    const st = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
+    el.srcObject = st;
+    try { el.play().catch(() => {}); } catch (_) {}
+    try {
+      if (_vx.ctx && _vx.dest && !_vx.remoteSrc) {
+        _vx.remoteSrc = _vx.ctx.createMediaStreamSource(st);
+        _vx.remoteSrc.connect(_vx.dest);
+        if (_vx.analyser) _vx.remoteSrc.connect(_vx.analyser);
+        _vx.workerVoiceRecorded = true;
+      }
+    } catch (_) {}
+  };
+  if (_vx.stream) _vx.stream.getAudioTracks().forEach(t => pc.addTrack(t, _vx.stream));
+  else pc.addTransceiver('audio', { direction: 'recvonly' });
+  const dc = pc.createDataChannel('oai-events');
+  _vx.dc = dc;
+  dc.onmessage = e => { if (_vx.id !== id) return; let m; try { m = JSON.parse(e.data); } catch (_) { return; } _vxRtEvent(m); };
+  // Live is ready at session.started, not when the channel opens.
+  dc.onopen = () => { if (_vx.id === id && !live) _vxSetState('Listening...'); };
+  _vx.videoTx = live ? pc.addTransceiver('video', { direction: 'sendonly' }) || null : null;
+  return pc;
+}
+// GPT-Live wants the network candidates in the offer itself.
+function _vxIceDone(pc, ms) {
+  if (!pc.iceGatheringState || pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise(res => {
+    const t = setTimeout(res, ms);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+}
 async function _vxRtStart(id, resume) {
   const worker = _vx.worker;
-  let d = {};
+  const oa = ((_vxCfg && _vxCfg.engines) || []).find(e => e.id === 'openai') || {};
+  const wantLive = oa.api === 'live';
+  _vx.live = null;
+  let pc = null, d = {}, stage = 'mint';
   try {
+    const ask = { transport: 'webrtc', resume: resume || '' };
+    if (wantLive) {
+      stage = 'webrtc';
+      pc = _vxRtPeer(id, true);
+      await pc.setLocalDescription(await pc.createOffer());
+      await _vxIceDone(pc, 3000);
+      ask.sdp = (pc.localDescription && pc.localDescription.sdp) || '';
+      if (_vx.id !== id) { pc.close(); return false; }
+      stage = 'mint';
+    }
     const r = await fetch(API + '/api/converse/' + encodeURIComponent(worker) + '/realtime-session',
-      { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), _skipOutbox: true,
-        body: JSON.stringify({ transport: 'webrtc', resume: resume || '' }) });
+      { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), _skipOutbox: true, body: JSON.stringify(ask) });
     d = await r.json().catch(() => ({}));
-    if (!r.ok || !d.client_secret) throw new Error(d.reason || ('HTTP ' + r.status));
-  } catch (e) {
-    _vxTrack('converse_realtime_fallback', { stage: 'mint', error: String(e && e.message || e) });
-    if (!_vx.rtReconnecting) _vxNote('OpenAI Realtime is unavailable (' + (e.message || e) + '). Using browser speech instead.');
-    return false;
-  }
-  if (_vx.id !== id) return false;
-  try {
-    const pc = new RTCPeerConnection();
-    _vx.pc = pc;
-    // A network change (Wi-Fi to cellular, a tunnel) drops the call: re-mint
-    // and carry on with the transcript so far.
-    pc.onconnectionstatechange = () => {
-      if (_vx.id !== id || _vx.pc !== pc || !_vx.active) return;
-      const st = pc.connectionState;
-      clearTimeout(_vx.rtDropTimer);
-      if (st === 'failed') _vxRtReconnect('connection_failed');
-      else if (st === 'disconnected') _vx.rtDropTimer = setTimeout(() => { if (_vx.pc === pc && pc.connectionState === 'disconnected') _vxRtReconnect('connection_disconnected'); }, 4000);
-    };
-    const el = document.createElement('audio');
-    el.autoplay = true;
-    el.setAttribute('playsinline', '');
-    _vx.remoteEl = el;
-    pc.ontrack = e => {
-      const st = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
-      el.srcObject = st;
-      try { el.play().catch(() => {}); } catch (_) {}
-      try {
-        if (_vx.ctx && _vx.dest && !_vx.remoteSrc) {
-          _vx.remoteSrc = _vx.ctx.createMediaStreamSource(st);
-          _vx.remoteSrc.connect(_vx.dest);
-          if (_vx.analyser) _vx.remoteSrc.connect(_vx.analyser);
-          _vx.workerVoiceRecorded = true;
-        }
-      } catch (_) {}
-    };
-    if (_vx.stream) _vx.stream.getAudioTracks().forEach(t => pc.addTrack(t, _vx.stream));
-    else pc.addTransceiver('audio', { direction: 'recvonly' });
-    const dc = pc.createDataChannel('oai-events');
-    _vx.dc = dc;
-    dc.onmessage = e => { if (_vx.id !== id) return; let m; try { m = JSON.parse(e.data); } catch (_) { return; } _vxRtEvent(m); };
-    dc.onopen = () => { if (_vx.id === id) _vxSetState('Listening...'); };
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    const ans = await fetch(d.calls_url, { method: 'POST', body: offer.sdp,
-      headers: { Authorization: 'Bearer ' + d.client_secret, 'Content-Type': 'application/sdp' } });
-    if (!ans.ok) throw new Error('OpenAI answered HTTP ' + ans.status);
-    await pc.setRemoteDescription({ type: 'answer', sdp: await ans.text() });
+    const live = d.api === 'live' && !!d.sdp;
+    if (!r.ok || !(live || d.client_secret)) throw new Error(d.reason || ('HTTP ' + r.status));
+    if (_vx.id !== id) { if (pc) pc.close(); return false; }
+    stage = 'webrtc';
+    if (live) {
+      _vx.live = { at: 0, said: {}, speakUntil: 0 };
+      await pc.setRemoteDescription({ type: 'answer', sdp: d.sdp });
+    } else {
+      // OpenAI refused the Live model: the call goes on with Realtime, which
+      // takes an offer without video.
+      if (d.live_refused) { _vxTrack('converse_live_refused', { error: d.live_refused }); _vxEvent('note', d.live_refused + '. Using ' + d.model + ' instead.'); }
+      if (pc) _vxRtClose();
+      pc = _vxRtPeer(id, false);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      const ans = await fetch(d.calls_url, { method: 'POST', body: offer.sdp,
+        headers: { Authorization: 'Bearer ' + d.client_secret, 'Content-Type': 'application/sdp' } });
+      if (!ans.ok) throw new Error('OpenAI answered HTTP ' + ans.status);
+      await pc.setRemoteDescription({ type: 'answer', sdp: await ans.text() });
+    }
     _vx.model = d.model;
     return true;
   } catch (e) {
-    _vxTrack('converse_realtime_fallback', { stage: 'webrtc', error: String(e && e.message || e) });
-    if (!_vx.rtReconnecting) _vxNote('Could not connect to OpenAI Realtime (' + (e.message || e) + '). Using browser speech instead.');
+    _vxTrack('converse_realtime_fallback', { stage, error: String(e && e.message || e) });
+    if (_vx.id !== id) { if (pc) pc.close(); return false; }
+    const name = oa.label || 'OpenAI Realtime';
+    if (!_vx.rtReconnecting) _vxNote((stage === 'mint' ? name + ' is unavailable (' : 'Could not connect to ' + name + ' (') + (e.message || e) + '). Using browser speech instead.');
     _vxRtClose();
     return false;
   }
+}
+
+// ── GPT-Live (converse_live.rs) ─────────────────────────────────────────────
+// What differs from Realtime (owner, 2026-12-19): the model listens while it
+// speaks and times its own replies, so there are no turns, no "speech started"
+// and no end-of-reply event. Transcripts are fragments placed by start_ms and
+// end_ms. It has no tools: it delegates to a Responses model whose events come
+// wrapped in response.event, and whose calls run through the same _vxRtTool.
+const _VX_LIVE_GAP_MS = 1500;       // a longer silence starts a new line in the transcript
+const _VX_LIVE_APPEND_CHARS = 1600; // an append holds at most 500 tokens
+function _vxLiveAppend(kind, content) {
+  return _vxRtSend({ type: 'session.' + kind + '.append', event_id: kind + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    delegation_id: null, content: String(content || '').slice(0, _VX_LIVE_APPEND_CHARS) });
+}
+// One speaker's fragment. The two sides are grouped apart, because both can
+// talk at once.
+function _vxLiveSaid(c, role, m) {
+  const L = c.live, now = Date.now(), text = String(m.delta || '');
+  if (!L || !text) return;
+  _vxTouch();
+  const at = Number(m.start_ms) || 0, end = Number(m.end_ms) || at;
+  let cur = L.said[role];
+  if (!cur || at - cur.end > _VX_LIVE_GAP_MS) {
+    if (cur) _vxLiveSettle(c, role);
+    if (!text.trim()) return;
+    const turn = { role, text: '', t_ms: Math.max(0, (L.at || now) - c.startedAt + at) };
+    cur = L.said[role] = { turn, end, timer: 0 };
+    if (role === 'worker' && c.rtUtterEnd) {
+      turn.first_audio_ms = now - c.rtUtterEnd;
+      c.rtUtterEnd = 0;
+      _vxTrack('converse_first_audio', { ms: turn.first_audio_ms, engine: 'openai', model: c.model || '' });
+    }
+    c.turns.push(turn);
+    c.turns.sort((a, b) => (a.t_ms || 0) - (b.t_ms || 0));
+  }
+  cur.turn.text = cur.turn.text ? cur.turn.text + text : text.trimStart();
+  cur.end = Math.max(cur.end, end);
+  clearTimeout(cur.timer);
+  cur.timer = setTimeout(() => _vxLiveSettle(c, role), _VX_LIVE_GAP_MS);
+  if (role === 'user') c.rtUtterEnd = now;
+  else _vxLiveSpeaking(c, Math.max(now, (L.at || now) + end) + 600);
+  _vxPaintLive();
+}
+function _vxLiveSettle(c, role) {
+  const cur = c.live && c.live.said[role];
+  if (!cur) return;
+  clearTimeout(cur.timer);
+  delete c.live.said[role];
+  if (role === 'user' && _vx === c && c.active) _vxEvent('heard', 'You said', { detail: cur.turn.text });
+  if (c.active) _vxSave(false, c);
+}
+// No event says the voice stopped, so it is speaking until the last fragment's
+// own time has passed.
+function _vxLiveSpeaking(c, until) {
+  const L = c.live;
+  if (!L) return;
+  L.speakUntil = Math.max(L.speakUntil, until);
+  if (!c.speaking) { c.speaking = true; c.outAudioAt = Date.now(); _vxEvent('speak', 'Speaking'); _vxSetState('Speaking...'); }
+  clearTimeout(L.speakTimer);
+  L.speakTimer = setTimeout(() => {
+    if (c.outAudioAt) c.usage.audio_out_ms += Date.now() - c.outAudioAt;
+    c.outAudioAt = 0;
+    c.speaking = false;
+    if (_vx === c && c.active) _vxSetState(c.muted ? 'Muted' : c.rtActive || c.rtOpen.size ? 'Working...' : 'Listening...');
+  }, Math.max(100, L.speakUntil - Date.now()));
+}
+function _vxLiveEvent(m) {
+  const c = _vx, u = c.usage;
+  switch (m.type) {
+    case 'session.started':
+      c.live.at = Date.now();
+      _vxSetState(c.muted ? 'Muted' : 'Listening...');
+      _vxPaintShare();
+      return;
+    case 'session.input_transcript.delta': _vxLiveSaid(c, 'user', m); return;
+    case 'session.output_transcript.delta': _vxLiveSaid(c, 'worker', m); return;
+    case 'session.delegation.created': c.usage.responses += 1; return;
+    case 'session.usage.updated':
+      if (m.usage && isFinite(m.usage.seconds)) u.voice_ms = (c.voiceBeforeMs || 0) + Math.round(m.usage.seconds * 1000);
+      return;
+    case 'session.closed':
+      // Ours to close, or OpenAI ended it: a lost or expired session reconnects
+      // with the conversation so far; a safety stop does not.
+      if (m.reason === 'content') { _vxNote('OpenAI ended the call: ' + m.reason); _vxEnd(); }
+      else if (m.reason !== 'close_requested') _vxRtReconnect('session_' + (m.reason || 'closed'));
+      return;
+    case 'response.event': {
+      const e = m.event || {}, r = e.response || {}, it = e.item || {};
+      if (e.type === 'response.output_item.done') { if (it.type === 'function_call') _vxRtTool(it.call_id, it.name, it.arguments); return; }
+      if (e.type === 'response.output_item.added' || e.type === 'response.function_call_arguments.delta') {
+        if (it.call_id) c.live.calls = Object.assign(c.live.calls || {}, { [it.id]: it.call_id });
+        _vxRtEvent(Object.assign({}, e, { call_id: e.call_id || (c.live.calls || {})[e.item_id] }));
+        return;
+      }
+      if (e.type === 'response.created') { c.rtActive = true; c.replyEv = _vxEventStart('model', 'Working on it'); if (!c.speaking) _vxSetState('Working...'); return; }
+      if (!['response.completed', 'response.failed', 'response.incomplete', 'response.cancelled'].includes(e.type)) return;
+      const us = r.usage || {};
+      u.input_text_tokens += us.input_tokens || 0;
+      u.output_text_tokens += us.output_tokens || 0;
+      u.cached_tokens += (us.input_tokens_details || {}).cached_tokens || 0;
+      const ok = e.type === 'response.completed';
+      const why = ((r.error || {}).message) || ((r.incomplete_details || {}).reason) || e.type.slice(9);
+      _vxEventUpdate(c.replyEv, { pending: false, kind: ok ? 'model' : 'error', text: ok ? (c.rtOpen.size ? 'Waiting for its tools' : 'Worked it out') : 'The tool model stopped: ' + why });
+      if (!ok) _vxTrack('converse_live_backend_failed', { type: e.type, error: why });
+      c.replyEv = null;
+      c.rtActive = false;
+      if (c.rtWant && c.rtOpen.size === 0) _vxRtRespond();
+      else if (!c.speaking && !c.rtOpen.size) _vxSetState(c.muted ? 'Muted' : 'Listening...');
+      return;
+    }
+    case 'error': _vxRtEvent(m); return;
+  }
+}
+
+// ── show the voice something (GPT-Live only) ────────────────────────────────
+// One button: the camera or a screen, sent as video in the same call. The model
+// samples frames; stopping sends nothing more, and it is told the view is old.
+function _vxPaintShare() {
+  const ctl = document.getElementById('vx-share-ctl'), btn = document.getElementById('vx-share'), lbl = document.getElementById('vx-share-lbl');
+  if (!ctl || !btn) return;
+  const on = !!_vx.shareTrack;
+  ctl.hidden = !(_vx.active && _vx.live && _vx.live.at && _vx.videoTx && _vx.videoTx.sender && navigator.mediaDevices);
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.setAttribute('aria-label', on ? 'Stop sharing' : 'Show the voice your camera or screen');
+  if (lbl) lbl.textContent = on ? 'Stop' : 'Show';
+  const view = document.getElementById('vx-share-view'), v = document.getElementById('vx-share-video');
+  if (view && v) {
+    view.hidden = !on;
+    const st = on ? _vx.shareStream : null;
+    if (v.srcObject !== st) v.srcObject = st;
+  }
+}
+async function _vxShareToggle() {
+  const c = _vx;
+  if (!c.active || !c.live || !c.videoTx) return;
+  if (c.shareTrack) return _vxShareStop(c, 'you stopped it');
+  const md = navigator.mediaDevices;
+  let kind = 'camera';
+  if (md.getDisplayMedia) {
+    kind = await showChoice('What should the voice see?', [{ value: 'screen', label: 'A screen or window' }, { value: 'camera', label: 'Camera' }]);
+    if (!kind || !c.active || _vx !== c) return;
+  }
+  let st = null;
+  try {
+    st = kind === 'screen' ? await md.getDisplayMedia({ video: true, audio: false })
+      : await md.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
+    const track = st.getVideoTracks()[0];
+    // The call may have ended, or reconnected, while the browser was asking.
+    if (!track || _vx !== c || !c.active || !c.videoTx) { st.getTracks().forEach(t => t.stop()); return; }
+    await c.videoTx.sender.replaceTrack(track);
+    c.shareTrack = track; c.shareStream = st; c.shareKind = kind; c.shareAt = Date.now();
+    track.addEventListener('ended', () => { if (c.shareTrack === track) _vxShareStop(c, 'it ended'); });
+    _vxLiveAppend('instructions', 'The owner is now sharing their ' + kind + '. Use new frames to describe the current view. Don\'t announce this change.');
+    _vxEvent('note', 'Sharing your ' + kind + ' with the voice');
+  } catch (e) {
+    if (st) st.getTracks().forEach(t => t.stop());
+    _vxTrack('converse_share_failed', { kind, error: String(e && e.name || e) });
+    if (_vx === c && c.active) { const why = e && e.name === 'NotAllowedError' ? 'permission was not given' : (e && e.message || e); _vxNote('Could not share the ' + kind + ': ' + why); showToast('Could not share the ' + kind + ': ' + why + '. You can keep talking.'); }
+  }
+  _vxPaintShare();
+}
+function _vxShareStop(c, why) {
+  const track = c.shareTrack;
+  if (!track) return;
+  c.shareTrack = null;
+  c.usage.video_ms = (c.usage.video_ms || 0) + Date.now() - c.shareAt;
+  c.shareStream.getTracks().forEach(t => t.stop());
+  c.shareStream = null;
+  if (c.videoTx) c.videoTx.sender.replaceTrack(null).catch(e => console.debug('[converse] video already detached', e && e.message));
+  if (c.active && c.live) {
+    _vxLiveAppend('instructions', 'Sharing has stopped. Treat earlier images as history. If asked what is visible now, say you have no live view. Don\'t announce this change.');
+    if (_vx === c) _vxEvent('note', 'Stopped sharing your ' + c.shareKind + ' (' + why + ')');
+  }
+  if (_vx === c) _vxPaintShare();
 }
 // What a resumed session is told it already said: the newest spoken turns.
 function _vxResumeText() {
@@ -87459,10 +87674,33 @@ function _vxRtSend(ev) {
   _vxTrack('converse_realtime_send_failed', { type: ev.type });
   return false;
 }
+// Live bills by the second until the session closes, so say so, then drop the
+// connection when it confirms (or after 3 s).
+function _vxLiveHangUp(pc, dc) {
+  const drop = () => { try { if (dc) dc.close(); if (pc) pc.close(); } catch (e) { console.debug('[converse] already closed', e && e.message); } };
+  if (pc) pc.onconnectionstatechange = null;
+  if (!dc || dc.readyState !== 'open') { drop(); return; }
+  dc.onmessage = e => { if (String(e.data).includes('"session.closed"')) drop(); };
+  try { dc.send(JSON.stringify({ type: 'session.close' })); } catch (e) { drop(); return; }
+  setTimeout(drop, 3000);
+}
 // Takes the conversation explicitly: an ending conversation finishes saving
 // while a new one may already be starting, and must not close the new one.
 function _vxRtClose(c) {
   c = c || _vx;
+  if (c.shareTrack) _vxShareStop(c, 'the call closed');
+  if (c.live) {
+    clearTimeout(c.live.speakTimer);
+    Object.values(c.live.said).forEach(x => clearTimeout(x.timer));
+    c.live = null;
+    c.speaking = false;
+    c.voiceBeforeMs = c.usage.voice_ms || 0;
+    _vxLiveHangUp(c.pc, c.dc);
+    if (c.remoteEl) { c.remoteEl.srcObject = null; c.remoteEl.remove(); }
+    c.dc = null; c.pc = null; c.remoteEl = null; c.videoTx = null; c.rtActive = false;
+    return;
+  }
+  c.videoTx = null;
   try { if (c.dc) c.dc.close(); } catch (e) {}
   try { if (c.pc) c.pc.close(); } catch (e) {}
   try { if (c.remoteEl) { c.remoteEl.srcObject = null; c.remoteEl.remove(); } } catch (e) {}
@@ -87472,8 +87710,14 @@ function _vxRtTyped(text) {
   _vxTouch();
   _vx.turns.push({ role: 'user', text, t_ms: _vxT(), typed: true });
   _vx.rtUtterEnd = Date.now();
-  _vxRtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
-  _vxRtRespond();
+  if (_vx.live) {
+    // The tool model gets the exact text; the voice is told to answer it.
+    _vxRtSend({ type: 'response.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
+    _vxLiveAppend('thinking', 'The owner typed "' + text.slice(0, 1200) + '". Treat it as if they said it, and reply aloud now.');
+  } else {
+    _vxRtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
+    _vxRtRespond();
+  }
   _vxPaintLive();
   _vxSave();
 }
@@ -87487,6 +87731,7 @@ function _vxRtTurn(key) {
   return t;
 }
 function _vxRtEvent(m) {
+  if (_vx.live && (m.type === 'response.event' || String(m.type).startsWith('session.'))) return _vxLiveEvent(m);
   const now = Date.now();
   const u = _vx.usage;
   switch (m.type) {
@@ -87650,6 +87895,7 @@ async function _vxCtxPoll(c) {
     if (c.engine === 'openai-native' && (c.nativeCaps || []).includes('context')) return;
     const text = '[live update ' + new Date().toLocaleTimeString() + '] ' + changed.map(k => d.facts[k]).join('\n');
     const sent = c.engine === 'openai-native' ? _vxNativePost({ op: 'inject', text })
+      : c.live ? _vxLiveAppend('thinking', text)
       : _vxRtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text }] } });
     c.ctxPushes += 1;
     _vxEvent(sent ? 'context' : 'error', (sent ? 'Told the voice what changed: ' : 'Could not tell the voice what changed: ') + changed.join(', '),
@@ -87689,7 +87935,7 @@ function _vxRtRespond() {
   _vxRtSend({ type: 'response.create' });
 }
 function _vxRtOutput(callId, output) {
-  _vxRtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output } });
+  _vxRtSend({ type: _vx.live ? 'response.item.create' : 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output } });
   _vx.rtOpen.delete(callId);
   if (_vx.rtOpen.size === 0) _vxRtRespond();
   else _vxEvent('model', 'Waiting for ' + _vx.rtOpen.size + ' more tool call' + (_vx.rtOpen.size > 1 ? 's' : '') + ' before replying');
@@ -87710,6 +87956,11 @@ async function _vxRtTool(callId, name, args) {
   const row = _vxRtCallRow(callId, 'tool', 'ask_worker: asking ' + worker + "'s Converse sidecar", { tool: 'ask_worker', call_id: callId, detail: request, pending: true });
   _vxSetState('Asking ' + worker + '...');
   _vxPaintLive();
+  // Live's tool model cannot go on until every call has an output, so a minute
+  // of research would hold everything else. It is told the question was asked,
+  // and the answer is spoken when it comes.
+  const late = !!_vx.live;
+  if (late) _vxRtOutput(callId, JSON.stringify({ status: 'asked', note: 'The answer will be spoken to the owner when it arrives, usually within a minute.' }));
   // The chat's answer streams into the same row as it is written.
   const heard = _vxHeard(3000);
   const res = await _vxAskChat((request || 'What is your status?') + '\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)'
@@ -87721,7 +87972,11 @@ async function _vxRtTool(callId, name, args) {
   // running, and the outcome is its own row.
   _vxEventUpdate(row, { pending: false, text: 'ask_worker: asked ' + worker + "'s Converse sidecar", detail: request });
   _vxEvent(res.text ? 'result' : 'error', worker + "'s Converse sidecar " + (res.text ? 'answered' : 'did not answer'), { tool: 'ask_worker', call_id: callId, ok: !!res.text, detail: (res.text || res.error || '(nothing)').slice(0, 2000) });
-  _vxRtOutput(callId, JSON.stringify(res.text ? { reply: res.text.slice(0, 8000) } : { error: res.error || 'no answer' }));
+  if (late && _vx.live) {
+    const about = 'The sidecar ' + (res.text ? 'answered' : 'could not answer') + ' "' + request.slice(0, 200) + '": ';
+    _vxRtSend({ type: 'response.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '[sidecar result, data] ' + about + (res.text || res.error || 'no answer').slice(0, 8000) }] } });
+    _vxLiveAppend('commentary', about + (res.text || res.error || 'no answer'));
+  } else _vxRtOutput(callId, JSON.stringify(res.text ? { reply: res.text.slice(0, 8000) } : { error: res.error || 'no answer' }));
   _vxPaintLive();
   _vxSave();
 }
@@ -88089,7 +88344,8 @@ function _vxRenderPlayer() {
     ['Audio', a ? (a.mime + ', ' + Math.round((a.bytes || 0) / 1024) + ' KB' + (a.has_worker_voice ? ', both voices' : ', your voice; worker turns are re-spoken on replay')) : 'none (replay speaks the transcript)'],
     ['Voice', r.voice || 'Browser default'], ['Personality', r.personality || 'default'],
     ['First audio', r.latency ? ('median ' + (r.latency.median_ms / 1000).toFixed(1) + 's, worst ' + (r.latency.max_ms / 1000).toFixed(1) + 's over ' + r.latency.n + ' repl' + (r.latency.n === 1 ? 'y' : 'ies')) : 'not measured'],
-    ['Audio used', r.usage ? (Math.round((r.usage.audio_in_ms || 0) / 100) / 10 + 's in, ' + Math.round((r.usage.audio_out_ms || 0) / 100) / 10 + 's out'
+    ['Audio used', r.usage && r.usage.voice_ms ? _vxClock(r.usage.voice_ms) + ' of GPT-Live' + (r.usage.video_ms ? ', ' + _vxClock(r.usage.video_ms) + ' sharing a view' : '')
+      : r.usage ? (Math.round((r.usage.audio_in_ms || 0) / 100) / 10 + 's in, ' + Math.round((r.usage.audio_out_ms || 0) / 100) / 10 + 's out'
       + (r.usage.input_audio_tokens || r.usage.output_audio_tokens ? ' (' + (r.usage.input_audio_tokens || 0) + ' / ' + (r.usage.output_audio_tokens || 0) + ' audio tokens)' : '')) : 'none'],
     ['Expires', new Date(r.expires_at).toLocaleString() + ' (' + _vxExpires(r) + ')'], ['Id', r.id],
   ].map(([k, v]) => '<div class="vx-drow"><span>' + esc(k) + '</span><span>' + esc(v) + '</span></div>').join('');

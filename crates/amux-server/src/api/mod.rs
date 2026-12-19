@@ -250,6 +250,7 @@ pub mod conversations;
 pub(crate) mod steering_store;
 pub(crate) mod conversation_carry;
 pub mod converse;
+mod converse_live;
 mod converse_sidecar;
 pub mod converse_tools;
 pub mod static_files;
