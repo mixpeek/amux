@@ -38236,6 +38236,19 @@ function _toolsFor(path) {
   const e = _toolExt(path), ts = (_toolsCache || []).filter(t => t.web && t.web_url);
   return { own: ts.filter(t => (t.native || []).includes(e)), other: ts.filter(t => (t.also || []).includes(e)) };
 }
+// EXCEL OPENS IN THE SPREADSHEET APP (owner, 2026-12-19: "replace how we view
+// them ... with the corresponding craft app", then "only do excel"). A file in
+// one of these formats opens in the installed app that takes it instead of the
+// built-in spreadsheet viewer (_openXlsxPreview). That viewer stays: it shows when
+// no app takes the format, when the app never answers (_toolMount's onSilent),
+// and from the ⋯ menu's Quick view.
+const _TOOL_VIEW_EXTS = ['.xlsx', '.xls'];
+let _fileQuickView = '';   // the path the owner asked to see in the built-in viewer
+function _toolViewerFor(path) {
+  if (!_TOOL_VIEW_EXTS.includes(_toolExt(path)) || _fileQuickView === path) return null;
+  const { own, other } = _toolsFor(path);
+  return own[0] || other[0] || null;
+}
 function _toolBeacon(verdict, extra) {
   try { window._clientDebug && window._clientDebug('tool-editor', Object.assign({ measured: true, n_considered: 1, verdict }, extra || {})); } catch (e) { console.warn('[tools] beacon not sent', verdict, e); }
 }
@@ -38268,22 +38281,44 @@ function _toolsMenuSync(data) {
   const menu = document.getElementById('file-actions');
   if (!menu) return;
   menu.querySelectorAll('.file-tab-tool').forEach(b => b.remove());
-  if (!data || !data.path) return;
+  if (!data || !data.path) {
+    // The spreadsheet viewer keeps no _fileData; the overlay names the file.
+    const open = (document.getElementById('file-overlay') || {}).dataset || {};
+    if (!_TOOL_VIEW_EXTS.includes(_toolExt(open.path))) return;
+    data = { path: open.path };
+  }
   const { own, other } = _toolsFor(data.path);
   const anchor = document.getElementById('file-tab-worker');
+  const viewing = _toolViewerFor(data.path), excel = _TOOL_VIEW_EXTS.includes(_toolExt(data.path));
   [...own, ...other].forEach(t => {
+    if (viewing && viewing.id === t.id) return;   // it is already showing this file
     const b = document.createElement('button');
     b.className = 'file-view-tab file-tab-tool';
     b.type = 'button';
-    b.textContent = own.length + other.length > 1 ? 'Edit as ' + _craftKindOf(t).one : 'Edit';
+    b.textContent = excel ? 'Open in ' + _craftKindOf(t).name : own.length + other.length > 1 ? 'Edit as ' + _craftKindOf(t).one : 'Edit';
     b.title = 'Edit this file here; saves go back to this file';
-    b.onclick = () => _toolMount(_fileData, document.getElementById('file-body'), t);
+    b.onclick = () => {
+      if (excel) { _fileQuickView = ''; _openXlsxPreview(data.path); return; }
+      _toolMount(_fileData, document.getElementById('file-body'), t);
+    };
     if (anchor && anchor.parentNode === menu) menu.insertBefore(b, anchor.nextSibling); else menu.appendChild(b);
   });
+  // While the app shows an Excel file, the built-in viewer is one tap away.
+  if (viewing) {
+    const q = document.createElement('button');
+    q.className = 'file-view-tab file-tab-tool';
+    q.type = 'button';
+    q.textContent = 'Quick view';
+    q.title = 'Show this file in the simple built-in viewer';
+    q.onclick = () => { _fileQuickView = data.path; _openXlsxPreview(data.path); };
+    if (anchor && anchor.parentNode === menu) menu.insertBefore(q, anchor.nextSibling); else menu.appendChild(q);
+  }
 }
 // `create` ({dir, nameFor, onSaved, onDirty}) starts a new file instead of opening
 // one: nothing is sent, and the first save makes it in `dir`.
-function _toolMount(data, body, tool, create) {
+// `opts.onSilent` replaces the "cannot open files" note when the app never
+// says it is ready: the caller shows the file another way.
+function _toolMount(data, body, tool, create, opts) {
   if (!create) _toolTeardown();
   if (!data || !body || !tool) return null;
   const app = tool.id, what = _craftKindOf(tool).one, name = create ? '' : data.path.split('/').pop();
@@ -38386,6 +38421,7 @@ function _toolMount(data, body, tool, create) {
   const silent = () => {
     _toolBeacon('tool_host_silent', { app, tag: tool.web_tag || '', create: !!create });
     _toolSilentSet(tool, true);
+    if (opts && opts.onSilent) { _toolDrop(s); opts.onSilent(); return; }
     say(create ? 'This editor cannot save into amux yet: saving downloads the file to this device. Use Upload afterwards to keep it here.'
                : 'This editor cannot open files from amux yet, so what it shows is not your file. Use Download to work on it elsewhere.');
   };
@@ -41433,7 +41469,12 @@ function _xlsxBeacon(verdict, changed, error) {
       cells: changed && changed.cells, sheets: changed && changed.sheets, error, ver: APP_VER }) }).catch(() => {});
 }
 
+// The built-in viewer's render in flight, and which open is current. A render
+// writes the body when it finishes, so the app waits for it rather than being
+// written over (Quick view, then "Open in Spreadsheets" before it loaded).
+let _xlsxBuiltinRun = null, _xlsxOpenGen = 0;
 async function _openXlsxPreview(path) {
+  const gen = ++_xlsxOpenGen;
   _xlsxCanvasOpen = true; _zoomFontModeSync();   // before the editor measures its canvas
   _fileData = null;
   _fileViewMode = 'preview';
@@ -41458,6 +41499,30 @@ async function _openXlsxPreview(path) {
     dlBtn.dataset.filename = path.split('/').pop();
     dlBtn.style.display = '';
   }
+  // An installed spreadsheet app shows it (_toolViewerFor); the built-in viewer
+  // below is the fallback when it never answers, and the ⋯ menu's Quick view.
+  _toolTeardown();
+  if (_toolsCache === null) await _toolsList();
+  if (gen !== _xlsxOpenGen) return;
+  const viewer = _toolViewerFor(path);
+  if (viewer) {
+    if (_xlsxBuiltinRun) { await _xlsxBuiltinRun.catch(() => {}); if (gen !== _xlsxOpenGen) return; }
+    _xlsxEditorTeardown();
+    _xlsxCanvasOpen = false; _zoomFontModeSync();
+    _toolMount({ path }, body, viewer, null, { onSilent: () => {
+      if (document.getElementById('file-overlay').dataset.path !== path) return;
+      _fileQuickView = path;
+      _toolBeacon('tool_viewer_fell_back', { app: viewer.id, ext: _toolExt(path) });
+      _openXlsxPreview(path);
+    } });
+    return;
+  }
+  const run = _xlsxBuiltin(path, body);
+  _xlsxBuiltinRun = run;
+  try { await run; } finally { if (_xlsxBuiltinRun === run) _xlsxBuiltinRun = null; }
+}
+
+async function _xlsxBuiltin(path, body) {
   // .xlsx/.xlsm open in the Excel-like editor; .xls/.ods (and any failure to
   // load the editor) keep the read-only viewer below.
   if (/\.(xlsx|xlsm)$/i.test(path)) {
