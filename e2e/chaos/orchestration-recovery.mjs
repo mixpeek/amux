@@ -77,11 +77,14 @@ try {
   const begun = await amux.req('POST', `/api/schedules/${interrupted.body.id}/run`, {});
   check('long job accepted', begun.status < 300, begun.body);
   await waitFor('in-flight run persisted', async () => (await runs(interrupted.body.id)).some(r => r.status === 'running'), 15000);
+  // The row is written before the process starts, and the process writes its own
+  // pid: stopping in between left no pid to kill (CI on 7163d51b6, 2026-12-19).
+  const runDir = path.join(amux.home, 'shell-runs', interrupted.body.id);
+  await waitFor('in-flight run wrote its pid', async () => fs.existsSync(runDir) && fs.readdirSync(runDir).some(f => f.endsWith('.pid') && fs.readFileSync(path.join(runDir, f), 'utf8').trim()), 15000);
   await amux.down();
   // A shell run outlives the server now (393951d4a) and is adopted on restart.
   // Kill this one while no server watches, so it ends with no exit code: the
   // lost-run path, recorded interrupted, which is what this case checks.
-  const runDir = path.join(amux.home, 'shell-runs', interrupted.body.id);
   const pidFile = fs.readdirSync(runDir).find(f => f.endsWith('.pid'));
   check('in-flight run left its pid', !!pidFile, fs.readdirSync(runDir));
   try {process.kill(-Number(fs.readFileSync(path.join(runDir, pidFile), 'utf8').trim()), 'SIGKILL');} catch {}
