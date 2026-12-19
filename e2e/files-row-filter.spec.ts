@@ -96,10 +96,15 @@ test('the Files row: no Up, a bare ⋮, and a remembered All/Pinned/Recent/Modif
     expect(paths.length, 'each path once').toBe(new Set(paths).size);
     await page.screenshot({ path: info.outputPath('files-row-all.png') });
 
-    // One row: every chip and the filter sit in the row's single line.
-    const row = (await page.locator('#files-bookmarks').boundingBox())!;
-    for (const b of [selBox, ...(await chips(page).evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { y: r.y, height: r.height }; })))]) {
-      const mid = b.y + b.height / 2;
+    // One row: every chip and the filter sit in the row's single line. Measured in
+    // one step: a banner from another test's held email moves the whole row.
+    const { row, mids } = await page.evaluate(() => {
+      const box = (e: Element) => { const r = e.getBoundingClientRect(); return { y: r.y, height: r.height }; };
+      const els = [document.getElementById('files-row-filter')!, ...document.querySelectorAll('#files-bookmarks-list .files-bm-chip')];
+      return { row: box(document.getElementById('files-bookmarks')!), mids: els.map(box).map(b => b.y + b.height / 2) };
+    });
+    expect(mids.length, 'the filter and at least one chip of each kind').toBeGreaterThan(4);
+    for (const mid of mids) {
       expect(mid).toBeGreaterThanOrEqual(row.y);
       expect(mid).toBeLessThanOrEqual(row.y + row.height);
     }

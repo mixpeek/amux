@@ -28,10 +28,12 @@ test('a banner above the list leaves an open worker menu open; scrolling the lis
 
     const at = await page.evaluate(() => scrollY);
     expect(at, 'the list is scrolled').toBeGreaterThan(0);
-    // Measured in one step: another test's worker leaving the list scrolls it too.
+    // The test's own block, where the banners go: the app redraws its banners, and
+    // other tests' emails and workers come and go. Tall enough to outweigh those.
     const scrolled = await page.evaluate(async () => {
-      const el = document.getElementById('email-approvals-banner')!, before = scrollY;
-      el.style.display = 'block'; el.innerHTML = '<div style="height:240px">A request</div>';
+      const before = scrollY, el = document.createElement('div');
+      el.style.height = '600px'; el.textContent = 'A request';
+      document.getElementById('email-approvals-banner')!.before(el);
       for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
       return scrollY - before;
     });
