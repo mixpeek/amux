@@ -41720,6 +41720,9 @@ async function openFilePreview(path, options = {}) {
   if (options.readOnly && !/\.(md|json|txt|png|webm)$/i.test(path)) return;
   if (!/\.mdai$/i.test(path || '') || options.raw) _feRecordOpen(path);
   if (!options.readOnly) _navVisit('file', path, String(path || '').split('/').pop());
+  // Quick view holds for the file it was chosen on until another file opens;
+  // coming back to that file opens it in its app again.
+  if (_fileQuickView && _fileQuickView !== path) _fileQuickView = '';
   // .mdai files open in the dedicated MDAI viewer (owner, AMUX-3317): it shows
   // the node's metadata (model / date / cached), lets you scroll the run
   // versions, and RUNS THE CHAIN on open — none of which the generic file body

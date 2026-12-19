@@ -65,6 +65,17 @@ test('an Excel file opens in the spreadsheet app; Quick view and back; CSV uncha
   await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'sales.csv'));
   await expect(page.locator('#file-body')).toHaveClass(/file-csv/);
   await expect(frame).toHaveCount(0);
+
+  // Quick view is for that one opening: after another file, the workbook opens in its app again.
+  await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'old.xls'));
+  await expect(app.locator('#status')).toHaveText('opened old.xls');
+  await page.locator('#file-menu-btn').click();
+  await page.locator('#file-actions .file-tab-tool', { hasText: 'Quick view' }).click();
+  await expect(frame).toHaveCount(0);
+  await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'sales.csv'));
+  await expect(page.locator('#file-body')).toHaveClass(/file-csv/);
+  await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'old.xls'));
+  await expect(app.locator('#status')).toHaveText('opened old.xls');
 });
 
 test('an Excel file falls back to the built-in viewer when the app never answers', async ({ page }, info) => {
