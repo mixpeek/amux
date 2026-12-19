@@ -477,13 +477,37 @@ pub(crate) fn mirror_skills_to_codex(src: &std::path::Path, dst: &std::path::Pat
             if name.to_string_lossy().starts_with('.') || ft.is_symlink() {
                 continue;
             }
+            let target = to.join(&name);
             if ft.is_dir() {
-                copy_tree(&e.path(), &to.join(&name))?;
+                if target.is_file() {
+                    std::fs::remove_file(&target)?;
+                }
+                copy_tree(&e.path(), &target)?;
             } else if ft.is_file() {
-                let target = to.join(&name);
+                if target.is_dir() {
+                    std::fs::remove_dir_all(&target)?;
+                }
                 let same = std::fs::read(&target).ok() == std::fs::read(e.path()).ok();
                 if !same {
                     std::fs::copy(e.path(), &target)?;
+                }
+            }
+        }
+        // `to` is amux's copy, so a file gone from the skill goes from the
+        // copy too (land review F1/F2: a deleted helper stayed, and the
+        // trees differed on every start). Hidden entries hold the marker.
+        for e in std::fs::read_dir(to)?.flatten() {
+            let name = e.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let theirs = from.join(&name);
+            let keep = std::fs::symlink_metadata(&theirs).map(|m| !m.file_type().is_symlink()).unwrap_or(false);
+            if !keep {
+                if e.file_type()?.is_dir() {
+                    std::fs::remove_dir_all(e.path())?;
+                } else {
+                    std::fs::remove_file(e.path())?;
                 }
             }
         }
@@ -933,6 +957,13 @@ mod write_tests {
         std::fs::write(s.join("asset-library/SKILL.md"), "v2").unwrap();
         assert_eq!(mirror_skills_to_codex(s, d).0, 1);
         assert_eq!(std::fs::read_to_string(d.join("asset-library/SKILL.md")).unwrap(), "v2");
+
+        // A file deleted from the skill goes from the copy, once.
+        std::fs::remove_file(s.join("asset-library/scripts/find.sh")).unwrap();
+        assert_eq!(mirror_skills_to_codex(s, d).0, 1);
+        assert!(!d.join("asset-library/scripts/find.sh").exists(), "a deleted helper is not left in the copy");
+        assert!(d.join("asset-library").join(MIRROR_MARKER).is_file(), "the marker stays");
+        assert_eq!(mirror_skills_to_codex(s, d), (0, 0, 2), "the trees agree after the prune");
 
         std::fs::remove_dir_all(s.join("asset-library")).unwrap();
         assert_eq!(mirror_skills_to_codex(s, d), (0, 1, 1));
