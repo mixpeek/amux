@@ -144,7 +144,7 @@ pub fn boundary_in_text(text: &str) -> Option<&'static str> {
     // The plan's limits, ahead of the general read so the digest names them.
     static LIMITS: std::sync::LazyLock<Vec<(&'static str, Option<regex::Regex>)>> = std::sync::LazyLock::new(|| {
         [
-            ("tubescience_systems", r"\b(tubescience|ts-api)\b"),
+            ("tailspin_systems", r"\b(tailspin|ts-api)\b"),
             ("new_spend", r"\b(new|more|extra|additional) (spend|cost|charge)|\bspend\w*\b"),
             ("repo_gate", r"\b(new (endpoints?|primitives?))\b"),
             ("gate_loss", r"\b(remov\w*|disabl\w*|bypass\w*|skip\w*|drop\w*|turn\w* off)\b[^.?!]{0,40}\b(gates?|guards?|checks?)\b"),
@@ -582,7 +582,7 @@ fn reason_words(why: &str) -> String {
     match why {
         "money" => "money".into(),
         "new_spend" => "new spend, which needs a yes and a USD figure".into(),
-        "tubescience_systems" => "TubeScience's systems".into(),
+        "tailspin_systems" => "Tailspin's systems".into(),
         "gate_loss" => "removes or weakens a gate".into(),
         "outside_send" | "outbound" => "goes outside the company".into(),
         "customer_or_production_data" | "prod_data" => "customer or production data".into(),

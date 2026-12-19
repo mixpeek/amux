@@ -1196,8 +1196,8 @@ async fn get_logs(
     // above, `worker=` is the forbidden half on its own, and `amux_session=`
     // was not a param, so it was dropped and the answer was the whole log.
     //
-    // Measured 2026-09-06: `session=nissan` returned 146 rows of which 137 have
-    // an EMPTY amux_session; nissan made 9. `amux_session=nissan` returned
+    // Measured 2026-09-06: `session=fourthcoffee` returned 146 rows of which 137 have
+    // an EMPTY amux_session; fourthcoffee made 9. `amux_session=fourthcoffee` returned
     // 46,729 — every row in the window. The drop fails toward the accusation,
     // which is the one direction this step must never fail in.
     if let Some(a) = q.get("amux_session").filter(|s| !s.is_empty()) {
@@ -8373,7 +8373,7 @@ mod tests {
         // dominant pair is a MAJORITY of a mixed group, not the whole of a
         // pure one. A verdict that only fires on a homogeneous group would
         // miss the real incident, which was 349 of 494.
-        for (i, who) in ["tubescience", "backend"].iter().enumerate() {
+        for (i, who) in ["tailspin", "backend"].iter().enumerate() {
             seed(
                 &store,
                 now - 50.0 - i as f64,
@@ -9373,37 +9373,37 @@ mod tests {
     /// deep dive the same step routes you to for the rows — did not have the
     /// param at all, so it was dropped and the answer was the entire log.
     ///
-    /// THE FIXTURE IS THE TEST. Two rows about lane `nissan` that `nissan` did
-    /// not make (an unattributed report ABOUT it, tagged worker=nissan by the
+    /// THE FIXTURE IS THE TEST. Two rows about lane `fourthcoffee` that `fourthcoffee` did
+    /// not make (an unattributed report ABOUT it, tagged worker=fourthcoffee by the
     /// path) and one row it did. That is the live shape measured 2026-09-06:
-    /// `session=nissan` returned 146 rows of which 137 had an empty
+    /// `session=fourthcoffee` returned 146 rows of which 137 had an empty
     /// `amux_session`. A fixture where caller and worker agree passes against
     /// every one of the three filters, including the broken one.
     #[tokio::test]
     async fn amux_session_selects_the_caller_and_never_falls_back_to_worker() {
         let (store, _dir) = store();
         let now = unix_now();
-        // Two reports ABOUT nissan, made by nobody (the 7,708/day unattributed class).
+        // Two reports ABOUT fourthcoffee, made by nobody (the 7,708/day unattributed class).
         seed_attributed(
             &store,
             now - 30.0,
-            "/api/sessions/nissan/report",
+            "/api/sessions/fourthcoffee/report",
             "",
-            Some("nissan"),
+            Some("fourthcoffee"),
         )
         .await;
         seed_attributed(
             &store,
             now - 29.0,
-            "/api/sessions/nissan/report",
+            "/api/sessions/fourthcoffee/report",
             "",
-            Some("nissan"),
+            Some("fourthcoffee"),
         )
         .await;
-        // One write BY nissan, against a path that names nobody.
-        seed_attributed(&store, now - 28.0, "/api/board", "nissan", None).await;
+        // One write BY fourthcoffee, against a path that names nobody.
+        seed_attributed(&store, now - 28.0, "/api/board", "fourthcoffee", None).await;
         // One write by someone else entirely, so "everything" is distinguishable
-        // from "the whole log happens to be nissan's".
+        // from "the whole log happens to be fourthcoffee's".
         seed_attributed(&store, now - 27.0, "/api/board", "backend", None).await;
 
         let api = logs_api(store.clone());
@@ -9428,9 +9428,9 @@ mod tests {
         assert_eq!(all["total_matched"], 4, "control: four seeded rows: {all}");
 
         // THE ASSERTION THAT FAILS PRE-FIX. Without the clause the param is
-        // dropped and this is 4 — every row in the log, read as nissan's writes.
+        // dropped and this is 4 — every row in the log, read as fourthcoffee's writes.
         let mine = get(format!(
-            "/api/logs?since={since}&amux_session=nissan&limit=100"
+            "/api/logs?since={since}&amux_session=fourthcoffee&limit=100"
         ))
         .await;
         assert_eq!(
@@ -9439,20 +9439,20 @@ mod tests {
         );
         for e in mine["events"].as_array().unwrap() {
             assert_eq!(
-                e["amux_session"], "nissan",
-                "a row nissan did not make leaked through: {e}"
+                e["amux_session"], "fourthcoffee",
+                "a row fourthcoffee did not make leaked through: {e}"
             );
         }
 
         // The other two filters are unchanged, and the numbers differ from each
         // other — which is what proves `amux_session` is a third predicate and
         // not an alias that happens to agree on this fixture.
-        let by_worker = get(format!("/api/logs?since={since}&worker=nissan&limit=100")).await;
+        let by_worker = get(format!("/api/logs?since={since}&worker=fourthcoffee&limit=100")).await;
         assert_eq!(
             by_worker["total_matched"], 2,
             "worker= stays path-derived: {by_worker}"
         );
-        let by_session = get(format!("/api/logs?since={since}&session=nissan&limit=100")).await;
+        let by_session = get(format!("/api/logs?since={since}&session=fourthcoffee&limit=100")).await;
         assert_eq!(
             by_session["total_matched"], 3,
             "session= stays the documented OR: {by_session}"
@@ -9484,7 +9484,7 @@ mod tests {
         let (store, _dir) = store();
         let now = unix_now();
         seed_attributed(&store, now - 30.0, "/api/board", "backend", None).await;
-        seed_attributed(&store, now - 29.0, "/api/board", "nissan", None).await;
+        seed_attributed(&store, now - 29.0, "/api/board", "fourthcoffee", None).await;
         let api = logs_api(store.clone());
         let get = |uri: String| {
             let api = api.clone();
@@ -9503,7 +9503,7 @@ mod tests {
         // A typo that reads like a filter. It still returns both rows — that is
         // the AF-402 decision standing — but the body now says which key did
         // nothing, in the same payload as the rows.
-        let typo = get(format!("/api/logs?since={since}&sesion=nissan&limit=100")).await;
+        let typo = get(format!("/api/logs?since={since}&sesion=fourthcoffee&limit=100")).await;
         assert_eq!(
             typo["total_matched"], 2,
             "the drop still happens (AF-402 stands): {typo}"
@@ -9518,7 +9518,7 @@ mod tests {
         // as None to `.get()` and as "nothing was dropped" to a human, and those
         // are the same three characters as the honest answer (ethos rule 4).
         let clean = get(format!(
-            "/api/logs?since={since}&amux_session=nissan&limit=100"
+            "/api/logs?since={since}&amux_session=fourthcoffee&limit=100"
         ))
         .await;
         assert_eq!(

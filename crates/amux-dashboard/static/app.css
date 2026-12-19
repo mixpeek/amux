@@ -7506,7 +7506,7 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 .xlsx-trunc { color: var(--yellow); font-size: var(--fs-sm); margin-top: var(--space-2-5); }
 @media (max-width: 600px) { .xlsx-tab { min-height: 44px; } .xlsx-table th, .xlsx-table td { max-width: 220px; } }
 
-/* ARCHIVED SECTION (AMUX-3715, requested by tubescience).
+/* ARCHIVED SECTION (AMUX-3715, requested by tailspin).
    Read-only and appended after the columns — never a drop target, because they
    archive deliberately via the CLI in bulk and a drag affordance would be a
    footgun for that usage. */
@@ -7551,7 +7551,7 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 .board-archived-row:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
 .board-archived-id { color: var(--dim); font-variant-numeric: tabular-nums; }
 .board-archived-title { color: var(--text); }
-/* The trigger is the field tubescience acts on: archiving DE-ARMS it, so for a
+/* The trigger is the field tailspin acts on: archiving DE-ARMS it, so for a
    card parked on a condition this is the only path back to it. Styled to be
    findable by eye when scanning, not decorative. */
 .board-archived-trigger {

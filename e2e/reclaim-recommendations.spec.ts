@@ -21,7 +21,7 @@ const findings = [
   // git-tracked customer data. Large, regenerable-looking, and never selectable.
   { id: 10, category: 'build', bytes: 31 * GB, file_count: 9, path: '/Users/x/.amux/tmp/mxp-gs12', detail: 'tmp', regenerable: true,
     protected: { class: 'live_worker_scratch', reason: 'scratch space of running worker mxp-gs12' } },
-  { id: 11, category: 'large', bytes: 17 * GB, file_count: 9, path: '/Users/x/Dev/mixpeek/customers/tubescience/parity', detail: 'data', regenerable: false,
+  { id: 11, category: 'large', bytes: 17 * GB, file_count: 9, path: '/Users/x/Dev/mixpeek/customers/tailspin/parity', detail: 'data', regenerable: false,
     protected: { class: 'git_tracked', reason: '1747 git-tracked file(s) in /Users/x/Dev/mixpeek' } },
 ];
 

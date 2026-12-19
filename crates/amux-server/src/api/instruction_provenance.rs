@@ -262,8 +262,8 @@ mod tests {
         assert_eq!(classify("user", "pane", &src("", None)).kind, "owner");
         let m = classify("user", "member:d@x.io", &src("member:d@x.io", None));
         assert_eq!((m.kind, m.reference.as_str()), ("member", "d@x.io"));
-        let w = classify("session", "wexus", &src("worker:wexus", None));
-        assert_eq!((w.kind, w.reference.as_str()), ("worker", "wexus"));
+        let w = classify("session", "contoso", &src("worker:contoso", None));
+        assert_eq!((w.kind, w.reference.as_str()), ("worker", "contoso"));
         let s = classify("schedule", "[SCHED-12] daily digest", &src("", None));
         assert_eq!((s.kind, s.reference.as_str()), ("schedule", "SCHED-12"));
         let a = classify("user", "", &src("app:abc", None));
@@ -275,8 +275,8 @@ mod tests {
 
     #[test]
     fn a_claimed_worker_name_is_recorded_as_unproven() {
-        let w = classify("session", "wexus", &src("anonymous", None));
-        assert_eq!((w.kind, w.reference.as_str()), ("worker", "wexus (unproven)"));
+        let w = classify("session", "contoso", &src("anonymous", None));
+        assert_eq!((w.kind, w.reference.as_str()), ("worker", "contoso (unproven)"));
     }
 
     #[test]

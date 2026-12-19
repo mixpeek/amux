@@ -33,7 +33,7 @@ review." Build this first.
 The views above expose the problem; this is the *engine* problem underneath, and it is the
 "still not there" you are seeing. Measured 2026-08-12:
 
-- **tubescience: 51 backlog · 0 todo · 0 doing** — a full queue and nothing moving.
+- **tailspin: 51 backlog · 0 todo · 0 doing** — a full queue and nothing moving.
 - **backend: 220 backlog · 5 todo · 1 doing · 18 review · 10 done** — the drive works the
   5 todos while 220 sit.
 

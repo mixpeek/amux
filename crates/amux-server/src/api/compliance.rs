@@ -846,12 +846,12 @@ mod tests {
 
     #[test]
     fn git_log_args_select_by_trailer_and_author() {
-        let q = TimelineQuery { trace: Some("AB".repeat(16)), worker: Some("wexus".into()), since: Some(5000), ..Default::default() };
+        let q = TimelineQuery { trace: Some("AB".repeat(16)), worker: Some("contoso".into()), since: Some(5000), ..Default::default() };
         let a = git_log_args(&q);
         assert!(a.contains(&format!("--grep=Amux-Trace: {}", "ab".repeat(16))));
-        assert!(a.contains(&"--author=wexus+".to_string()));
+        assert!(a.contains(&"--author=contoso+".to_string()));
         assert!(a.contains(&"--since=@5".to_string()));
-        let parsed = parse_git_log("/r", "abc\x1f1700000000\x1fwexus (amux)\x1fwexus+h@agents.noreply.amux.io\x1ffix\x1ftid\x1fowner\x1fhost1\x1e");
+        let parsed = parse_git_log("/r", "abc\x1f1700000000\x1fcontoso (amux)\x1fcontoso+h@agents.noreply.amux.io\x1ffix\x1ftid\x1fowner\x1fhost1\x1e");
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0]["ts"], 1_700_000_000_000i64);
         assert_eq!(parsed[0]["trace_id"], "tid");

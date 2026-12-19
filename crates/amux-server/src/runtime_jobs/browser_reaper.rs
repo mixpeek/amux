@@ -869,9 +869,9 @@ pub fn closing_notice(profile: &str, left_s: i64) -> String {
 /// AND THE CARD MUST BE THE HANDOFF, not an older ask that happens to be open:
 /// a handoff parks its card as the worker walks away from the page, so it
 /// entered needsyou no earlier than [`HANDOFF_SLACK_S`] before the browser was
-/// last driven. Live on the first deploy, tubescience-parity's TP-212 (a
+/// last driven. Live on the first deploy, tailspin-parity's TP-212 (a
 /// production-data decision parked 7.8 h earlier, with the browser driven
-/// since) was holding ethan-tubescience open.
+/// since) was holding ethan-tailspin open.
 pub const HANDOFF_SLACK_S: i64 = 600;
 
 pub fn parked_for_owner(store: &crate::db::SharedStore, owner: &str, now: i64, last_verb: i64) -> Option<String> {

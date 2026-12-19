@@ -2,7 +2,7 @@
 //
 // A rotating refresh-token login (Supabase, Auth0, MSAL, Okta) must never be
 // copied from the owner's Chrome into an amux profile: two holders of one token
-// sign each other out (flawless-footage.ts.app, 2026-10-20). These tests run the
+// sign each other out (sample-footage.ts.app, 2026-10-20). These tests run the
 // shipped capture() and syncSite() against a fake CDP connection.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,17 +38,17 @@ test('rotating session keys are recognised by name and by value', () => {
 });
 
 test('capture leaves the rotating token out and keeps the rest of localStorage', async () => {
-  const cap = await ps.capture(fakeCdp({ href: 'https://flawless-footage.ts.app/x', ls: [SB, ['theme', 'dark']], cookies: [posthog] }));
+  const cap = await ps.capture(fakeCdp({ href: 'https://sample-footage.ts.app/x', ls: [SB, ['theme', 'dark']], cookies: [posthog] }));
   assert.deepEqual(cap.rotatingSessionKeys, [SB[0]]);
   assert.deepEqual(cap.localStorage, [['theme', 'dark']]);
 });
 
 test('a login that is only a rotating token is refused, with the sign-in instruction', async () => {
-  const out = await ps.syncSite(null, fakeCdp({ href: 'https://flawless-footage.ts.app/x', ls: [SB], cookies: [posthog] }), 's',
-    { profile: 'owner-tubescience', reason: 'explicit save-profile', list: [] });
+  const out = await ps.syncSite(null, fakeCdp({ href: 'https://sample-footage.ts.app/x', ls: [SB], cookies: [posthog] }), 's',
+    { profile: 'owner-tailspin', reason: 'explicit save-profile', list: [] });
   assert.equal(out.verdict, 'cdp_sync_rotating_session_not_copied');
   assert.deepEqual(out.rotating_session_not_copied, [SB[0]]);
-  assert.match(out.sign_in_instead, /amux browser start owner-tubescience https:\/\/flawless-footage\.ts\.app --headed/);
+  assert.match(out.sign_in_instead, /amux browser start owner-tailspin https:\/\/sample-footage\.ts\.app --headed/);
   assert.equal(out.profile, undefined, 'nothing was imported into a profile');
   const logged = readFileSync(join(home, '.cache', 'cdp', 'profile-sync.log'), 'utf8');
   assert.match(logged, /cdp_sync_rotating_session_not_copied/);

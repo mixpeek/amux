@@ -599,8 +599,8 @@ mod tests {
         assert!(glob_match("*", "anything"));
         assert!(glob_match("persona-*", "persona-alice"));
         assert!(glob_match("persona-*", "persona-"));
-        assert!(!glob_match("persona-*", "owner-tubescience"));
-        assert!(glob_match("*-tubescience", "owner-tubescience"));
+        assert!(!glob_match("persona-*", "owner-tailspin"));
+        assert!(glob_match("*-tailspin", "owner-tailspin"));
         assert!(glob_match("p?rsona-*", "PERSONA-x"), "case-insensitive");
         assert!(glob_match("a*b*c", "axxbyyc"));
         assert!(!glob_match("a*b*c", "axxbyy"));
@@ -668,9 +668,9 @@ mod tests {
         let h = home_with(
             "AMUX_BROWSER_PROFILES_DENY=owner-*\n",
             &[],
-            ("w1", "AMUX_BROWSER_PROFILES_ALLOW=owner-tubescience\n"),
+            ("w1", "AMUX_BROWSER_PROFILES_ALLOW=owner-tailspin\n"),
         );
-        let v = profile_allowed_in(h.path(), "w1", "owner-tubescience").unwrap();
+        let v = profile_allowed_in(h.path(), "w1", "owner-tailspin").unwrap();
         assert_eq!(v.rule.scope, "worker:w1");
     }
 
@@ -689,11 +689,11 @@ mod tests {
             &[],
             ("w1", ""),
         );
-        for p in ["persona-a", "persona-b", "owner-tubescience"] {
+        for p in ["persona-a", "persona-b", "owner-tailspin"] {
             std::fs::create_dir_all(h.path().join("playwright-auth/profiles").join(p)).unwrap();
         }
         std::fs::create_dir_all(h.path().join("playwright-auth/profile")).unwrap();
-        let e = profile_allowed_in(h.path(), "w1", "owner-tubescience").unwrap_err();
+        let e = profile_allowed_in(h.path(), "w1", "owner-tailspin").unwrap_err();
         let b = e.body();
         assert_eq!(b["code"], "profile_not_in_scope");
         assert_eq!(b["rule"]["scope"], "global");

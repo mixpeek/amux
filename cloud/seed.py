@@ -17,7 +17,7 @@ Two intended modes, both driven by the same plan format:
                  hand-authored (or edited from a template) and applied here.
 
 Usage:
-  python3 cloud/seed.py --plan plans/capital-express.json            # provision + seed
+  python3 cloud/seed.py --plan plans/woodgrove.json            # provision + seed
   python3 cloud/seed.py --plan p.json --org org_abc123               # seed existing org
   python3 cloud/seed.py --plan p.json --run --verify                 # + run once + check
   python3 cloud/seed.py --emit-template > plans/new.json
@@ -157,8 +157,14 @@ def upload_docs(org, docs):
         directory = directory or "/root"
         # content_file is read as BYTES so real artifacts (a customer's .xlsx)
         # survive the upload intact; inline content stays text.
+        # A path may name $AMUX_PLAN_FILES (or ~), so a plan can point at a
+        # private folder without writing the folder's name into this repo.
         if "content_file" in doc:
-            blob = open(doc["content_file"], "rb").read()
+            src = os.path.expanduser(os.path.expandvars(doc["content_file"]))
+            if not os.path.isfile(src):
+                sys.exit(f"seed: content_file {doc['content_file']!r} resolved to {src!r}, "
+                         "which is not a file (set AMUX_PLAN_FILES to the folder holding it)")
+            blob = open(src, "rb").read()
             ctype_part = "application/octet-stream"
         else:
             blob = doc.get("content", "").encode()
@@ -324,7 +330,7 @@ def create_schedules(org, sessions):
     """Attach amux schedules, idempotently.
 
     A plan DECLARES what should exist, so applying it twice must converge, not
-    accumulate. This used to POST unconditionally: the Wexus prospect workspace
+    accumulate. This used to POST unconditionally: the Contoso prospect workspace
     ended up running 14 schedules for a 7-schedule plan — exactly 2x, one extra
     copy per re-seed — and because four of them recur every 15m, the duplicates
     doubled the workspace's burn rate until the $25 trial budget was gone

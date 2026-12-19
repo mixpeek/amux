@@ -7,11 +7,11 @@
 //!   level: results             # results | builder | everything; or say home and tabs yourself
 //!   people:                    # who sees another level, by email or name
 //!     sam@example.com: builder
-//!   home: factories            # a tab id, or "app: Black Spruce" to open one app
+//!   home: factories            # a tab id, or "app: Acme Property" to open one app
 //!   tabs: [factories, pages]   # the bar, or `all`
 //!   theme: amux-light
 //!   dark_mode: false           # false removes dark mode for everyone on this server
-//!   name: Black Spruce         # the sign-in page and the browser tab
+//!   name: Acme Property         # the sign-in page and the browser tab
 //!   tagline: Property operations
 //!   color: "#b93f2c"
 //! resources:
@@ -27,7 +27,7 @@
 //!   - name: Unit turnover      # an outcome over workers and apps that already exist
 //!     about: Every empty unit, from move-out to sign-off
 //!     workers: [unit-turnover]
-//!     apps: [Black Spruce]
+//!     apps: [Acme Property]
 //!     results: ~/files/Reports
 //!     reads: ~/files/Exports
 //! ```
@@ -616,9 +616,9 @@ mod tests {
 
     #[test]
     fn a_view_becomes_the_prefs_the_dashboard_reads() {
-        let p = view_prefs(&view("home: 'app: Black Spruce'\ntabs: [Factories, apps, files]\ndark_mode: false\nname: Black Spruce\ncolor: '#b93f2c'\n")).unwrap();
+        let p = view_prefs(&view("home: 'app: Acme Property'\ntabs: [Factories, apps, files]\ndark_mode: false\nname: Acme Property\ncolor: '#b93f2c'\n")).unwrap();
         let g = |k: &str| p.iter().find(|x| x.0 == k).map(|x| x.1.as_str());
-        assert_eq!(g("view_home"), Some("app:Black Spruce"));
+        assert_eq!(g("view_home"), Some("app:Acme Property"));
         assert_eq!(g("home"), Some("intent"), "a list of tabs is the short bar");
         assert_eq!(g("tabs_shown"), Some(r#"["factories","pages","files"]"#), "Apps is the tab people see; pages is its id");
         assert_eq!((g("view_dark_mode"), g("ui_theme")), (Some("off"), Some("amux-light")), "no dark mode means the light theme");

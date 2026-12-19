@@ -862,7 +862,7 @@ fn google_redirect_uri() -> String {
 /// The Workspace user an SA-minted token should impersonate. In CLOUD the
 /// gateway authenticates the user and injects `X-Amux-User-Email` (and strips any
 /// client-supplied copy), so binding to it means a caller can only mint a token
-/// for THEMSELVES, never the whole domain — the primis/nissan caution. LOCALLY
+/// for THEMSELVES, never the whole domain — the wingtip/fourthcoffee caution. LOCALLY
 /// the header is absent, so we fall back to the single configured subject
 /// (`GOOGLE_SA_SUBJECT`), which is the box owner. Single codebase: no cloud
 /// branch, just presence/absence of the gateway-injected header.
@@ -1459,7 +1459,7 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
             };
             // The actionable half of the status. "connected" meant only
             // "credentials exist somewhere" and handed a session nothing — a
-            // caller had to know a key path existed (nissan, AMUX-3362). When a
+            // caller had to know a key path existed (fourthcoffee, AMUX-3362). When a
             // token CAN be minted right now — from the SA or from a stored user
             // grant — name the endpoint that returns one, so "connected" comes
             // with the door, not just the label.
@@ -3355,7 +3355,7 @@ fn connector_entitlement_decision(
 }
 
 /// POST /api/connectors/{id}/token — hand the caller a ready-to-use bearer for a
-/// Google connector, so a SESSION never has to know a key path exists (nissan,
+/// Google connector, so a SESSION never has to know a key path exists (fourthcoffee,
 /// AMUX-3362). The token is minted through the service-account domain-wide
 /// delegation, impersonating the requesting Workspace user (see
 /// [`impersonation_subject`]). The raw SA key is NEVER returned or logged, and

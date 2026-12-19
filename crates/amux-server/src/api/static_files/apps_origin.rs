@@ -631,7 +631,7 @@ fn dashboard_origins(headers: &HeaderMap, uri: &Uri) -> Vec<String> {
 /// Pages shows an app in a frame on the dashboard's origin, a different port
 /// from this one. An app that forbids framing (`X-Frame-Options: SAMEORIGIN`,
 /// or a CSP `frame-ancestors`) rendered as a blank box in the Apps tab (sandbox,
-/// 2026-10-26: mtp-demo's sign-in page). The owner chose to open it inside
+/// 2026-10-26: lakeshore-demo's sign-in page). The owner chose to open it inside
 /// amux, so the dashboard may frame it, and nothing else may.
 pub(crate) fn frameable_by_dashboard(mut r: Response, headers: &HeaderMap, uri: &Uri, id: &str) -> Response {
     let h = r.headers_mut();

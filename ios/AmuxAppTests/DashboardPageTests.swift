@@ -22,7 +22,7 @@ final class DashboardPageTests: XCTestCase {
         for s in ["https://sandbox.amux.io/",
                   "https://sandbox.amux.io",
                   "https://sandbox.amux.io/#view=apps&open=abc",
-                  "https://sandbox.amux.io:443/?x=1#peek=mtp-demo",
+                  "https://sandbox.amux.io:443/?x=1#peek=lakeshore-demo",
                   "https://SANDBOX.amux.io/sign-in",
                   "https://sandbox.amux.io/_door/login?next=%2F"] {
             XCTAssertTrue(DashboardPage.isDashboard(URL(string: s)!, server: server), s)

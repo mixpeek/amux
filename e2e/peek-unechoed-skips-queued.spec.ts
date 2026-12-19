@@ -101,7 +101,7 @@ test('a message taken mid-turn is drawn above the input box, for the current tur
   expect(order).toBe(true);
 });
 
-// The owner, 2026-10-25, "this is still stuck": tubescience-parity's 6:21 PM
+// The owner, 2026-10-25, "this is still stuck": tailspin-parity's 6:21 PM
 // message stayed above the input box as "taken mid-turn" under a turn that
 // printed "done 7:33 PM", because no newer printed prompt came from the ledger.
 // A message sent before the newest finished turn went to a turn that is over.

@@ -10,7 +10,7 @@
 //
 //   AMUX_REMOTE=https://sandbox.amux.io USER=ethan PASS=... \
 //   LOCAL=https://<your-local-amux>:8824 \
-//   HTML_FILE=/home/amux/mtp/index.html OUT_DIR=/tmp/shots \
+//   HTML_FILE=/home/amux/lakeshore/index.html OUT_DIR=/tmp/shots \
 //   node cloud/desktop/sandbox-ui-test.mjs
 //
 // Step 2 uses a scratch worker (qa-scratch) it declares and archives itself, so

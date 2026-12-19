@@ -1396,7 +1396,7 @@ pub fn last_report() -> Option<StorageReport> {
 }
 
 /// The directories the storage sweep REAPS BY AGE — the single authority on what
-/// "ephemeral" means on this box (nissan, AMUX-3386). Each entry is (dir name
+/// "ephemeral" means on this box (fourthcoffee, AMUX-3386). Each entry is (dir name
 /// under home, retain-days env var, default days). `settings::is_ephemeral_path`
 /// reads the NAMES from here so a config value persisted into ANY of them is
 /// refused, and the reaper and the guard cannot drift: whatever gets pruned is,

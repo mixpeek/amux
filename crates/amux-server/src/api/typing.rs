@@ -1,7 +1,7 @@
 //! `/api/sessions/{name}/typing` — who else is typing to this worker right now.
 //!
 //! Multiplayer presence for the composer (AC-474): when two people share an
-//! amux (invited members on a dedicated host), each one sees "elliot is
+//! amux (invited members on a dedicated host), each one sees "morgan is
 //! typing…" on the worker the other is writing to, so they do not send
 //! crossing instructions.
 //!
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn label_is_the_email_local_part() {
-        assert_eq!(label("member:ejdaniel@wexusllc.com"), "ejdaniel");
+        assert_eq!(label("member:ops@example.com"), "ops");
         assert_eq!(label("owner"), "owner");
         assert_eq!(label("amux-cloud"), "amux-cloud");
     }

@@ -63,15 +63,15 @@ const nowS = () => Math.floor(Date.now() / 1000);
 
 // A worker with its own folder (a git repo) and token.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amux-gov21-'));
-const wdir = path.join(root, 'customers', 'wexus');
+const wdir = path.join(root, 'customers', 'contoso');
 fs.mkdirSync(wdir, {recursive: true});
 fs.mkdirSync(path.join(amux.home, 'sessions'), {recursive: true});
 fs.mkdirSync(path.join(amux.home, 'worker-tokens'), {recursive: true});
-fs.writeFileSync(path.join(amux.home, 'sessions', 'wexus.env'), `CC_DIR=${wdir}\nCC_TAGS=customers\nCC_ARCHIVED=0\n`);
+fs.writeFileSync(path.join(amux.home, 'sessions', 'contoso.env'), `CC_DIR=${wdir}\nCC_TAGS=customers\nCC_ARCHIVED=0\n`);
 const wtoken = crypto.randomBytes(24).toString('hex');
-fs.writeFileSync(path.join(amux.home, 'worker-tokens', 'wexus.sha256'),
+fs.writeFileSync(path.join(amux.home, 'worker-tokens', 'contoso.sha256'),
   crypto.createHash('sha256').update(wtoken).digest('hex'), {mode: 0o600});
-const WEXUS = {'X-Amux-Session': 'wexus', 'X-Amux-Worker-Token': wtoken};
+const CONTOSO = {'X-Amux-Session': 'contoso', 'X-Amux-Worker-Token': wtoken};
 const TRACE = crypto.randomBytes(16).toString('hex');
 const SPAN = crypto.randomBytes(8).toString('hex');
 const TP = `00-${TRACE}-${SPAN}-01`;
@@ -103,17 +103,17 @@ try {
   const audCookie = await member(AUD);
   check('a. two members accept and hold cookies', !!annCookie && !!audCookie, {annCookie, audCookie});
   const ANNH = {Cookie: annCookie}, AUDH = {Cookie: audCookie};
-  for (const h of [{...WEXUS, traceparent: TP}, {...WEXUS, traceparent: TP}, ANNH]) {
-    const r = await amux.req('POST', '/api/board', {title: 'card', status: 'todo', session: 'wexus'}, 10000, h);
+  for (const h of [{...CONTOSO, traceparent: TP}, {...CONTOSO, traceparent: TP}, ANNH]) {
+    const r = await amux.req('POST', '/api/board', {title: 'card', status: 'todo', session: 'contoso'}, 10000, h);
     check('a. an action is answered', r.status > 0 && r.status < 500, r);
   }
   await sleep(500);
-  const traced = db('select count(*) n from _amux_ledger where trace_id=? and actor=?', [TRACE, 'worker:wexus'])[0].n;
+  const traced = db('select count(*) n from _amux_ledger where trace_id=? and actor=?', [TRACE, 'worker:contoso'])[0].n;
   check('a. the worker\'s traced actions are ledger rows', traced >= 2, db('select actor, trace_id from _amux_ledger order by seq desc limit 8'));
   git('init', '-q');
   fs.writeFileSync(path.join(wdir, 'note.md'), 'hello\n');
   git('add', 'note.md');
-  git('-c', 'user.name=wexus (amux)', '-c', 'user.email=wexus+e2e00001@agents.noreply.amux.io', 'commit', '-q',
+  git('-c', 'user.name=contoso (amux)', '-c', 'user.email=contoso+e2e00001@agents.noreply.amux.io', 'commit', '-q',
     '-m', 'agent work', '-m', `Amux-Trace: ${TRACE}\nOn-behalf-of: owner\nAmux-Host: e2e00001`);
   const sha = git('rev-parse', 'HEAD').trim();
 
@@ -128,7 +128,7 @@ try {
   // public-links.json is {"links": [...]} (static_files/public_links.rs load()).
   const links = fs.existsSync(linksFile) ? JSON.parse(fs.readFileSync(linksFile, 'utf8')) : {links: []};
   links.links = links.links || [];
-  links.links.push({id: 'a'.repeat(32), kind: 'app', port: 3999, title: 'stale demo', created_by: 'wexus', created_at: old, approved_by: ''});
+  links.links.push({id: 'a'.repeat(32), kind: 'app', port: 3999, title: 'stale demo', created_by: 'contoso', created_at: old, approved_by: ''});
   fs.writeFileSync(linksFile, JSON.stringify(links), {mode: 0o600});
 
   let r = await amux.req('GET', '/api/compliance/access-review?stale_days=90', undefined, 60000, OWNER());
@@ -139,14 +139,14 @@ try {
   }
   check('b. the member gone 200 days is flagged inactive', finding(rv, 'person_inactive', 'member:' + OLD), rv.findings);
   check('b. the member who just acted is not', !finding(rv, 'person_inactive', 'member:' + ANN), rv.findings);
-  check('b. the active worker is not flagged inactive', !finding(rv, 'worker_inactive', 'worker:wexus'), rv.findings);
+  check('b. the active worker is not flagged inactive', !finding(rv, 'worker_inactive', 'worker:contoso'), rv.findings);
   check('b. the unused SCIM token is flagged', finding(rv, 'scim_token_unused', 'scim_token:st_old'), rv.findings);
   check('b. the standing approval with no expiry is flagged',
     (rv.findings || []).some(f => f.rule === 'standing_approval_no_expiry'), rv.findings);
   check('b. the long-pending link is flagged', finding(rv, 'link_pending_long', 'app:' + 'a'.repeat(32)), rv.findings);
-  const w = (rv.workers.items || []).find(x => x.worker === 'wexus');
+  const w = (rv.workers.items || []).find(x => x.worker === 'contoso');
   check('b. the worker carries its effective capabilities and last activity',
-    w && w.capabilities?.worker === 'wexus' && w.capabilities?.measured === true && w.days_since_seen === 0, w);
+    w && w.capabilities?.worker === 'contoso' && w.capabilities?.measured === true && w.days_since_seen === 0, w);
   check('b. findings are counted by rule', Object.keys(rv.findings_by_rule || {}).length >= 4 && rv.n_considered === rv.findings.length, rv.findings_by_rule);
 
   // c. Who may read.
@@ -157,7 +157,7 @@ try {
   for (const p of ['/api/compliance/access-review', `/api/compliance/timeline?trace=${TRACE}`]) {
     r = await amux.req('GET', p, undefined, 60000, AUDH);
     check(`c. the auditor reads ${p.split('?')[0]}`, r.status === 200, {status: r.status, body: r.body});
-    for (const [who, h] of [['a plain member', ANNH], ['a worker', WEXUS]]) {
+    for (const [who, h] of [['a plain member', ANNH], ['a worker', CONTOSO]]) {
       r = await amux.req('GET', p, undefined, 60000, h);
       check(`c. ${who} is refused ${p.split('?')[0]}`, r.status === 403, {status: r.status, body: r.body});
     }
@@ -177,7 +177,7 @@ try {
   check('d. events are oldest first', ts.every((t, i) => i === 0 || ts[i - 1] <= t), ts);
   check('d. the chain verified beside it', tl.chain?.chain_ok === true, tl.chain);
   check('d. each source says it measured', tl.sources?.ledger?.measured === true && tl.sources?.commits?.measured === true, tl.sources);
-  r = await amux.req('GET', '/api/compliance/timeline?worker=wexus', undefined, 60000, OWNER());
+  r = await amux.req('GET', '/api/compliance/timeline?worker=contoso', undefined, 60000, OWNER());
   check('d. by worker it finds the agent-authored commit',
     r.status === 200 && (r.body.events || []).some(e => e.source === 'commit' && e.commit === sha), r.body.sources);
   r = await amux.req('GET', '/api/compliance/timeline', undefined, 10000, OWNER());
@@ -211,7 +211,7 @@ try {
   check('e. the CLI timeline prints the commit and a verified chain', c.status === 0 && c.out.includes(sha.slice(0, 9)) && /chain: ok/.test(c.out), c);
 
   // f. Tamper with a row behind the triggers: the pack must say so.
-  const target = db('select event_id from _amux_ledger where actor=? order by seq limit 1', ['worker:wexus'])[0].event_id;
+  const target = db('select event_id from _amux_ledger where actor=? order by seq limit 1', ['worker:contoso'])[0].event_id;
   dbScript(`DROP TRIGGER IF EXISTS amux_ledger_no_update; DROP TRIGGER IF EXISTS amux_ledger_erase_only;
             UPDATE _amux_ledger SET actor='owner' WHERE event_id='${target}';`);
   c = cli('evidence', '--out', path.join(root, 'pack-tampered'));

@@ -311,7 +311,7 @@ for code in (408,409,425,429):
 print("ok   transient 408/409/425/429 responses retry without reordering")
 PY
 
-# Main-turn reports are latest-wins, but still durable. Reproduce Primis at
+# Main-turn reports are latest-wins, but still durable. Reproduce Wingtip at
 # 15:22: active was already stored, Stop got http=000 during a rebuild, and the
 # prompt stayed WORKING until the active trust window expired. The detached
 # drain must replay the idle row without a later hook, while the older active

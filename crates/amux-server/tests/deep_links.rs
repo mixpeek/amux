@@ -43,10 +43,10 @@ async fn get(path: &str, bearer: bool) -> (StatusCode, String, String) {
 
 #[tokio::test]
 async fn copied_links_open_their_file_or_worker_and_the_app_can_claim_them() {
-    let (st, loc, _) = get("/f/home/amux/rothco/deck%20v2.html", false).await;
-    assert_eq!((st, loc.as_str()), (StatusCode::FOUND, "/?via=link#path=/home/amux/rothco/deck%20v2.html"));
-    let (st, loc, _) = get("/w/mtp-demo", false).await;
-    assert_eq!((st, loc.as_str()), (StatusCode::FOUND, "/?via=link#peek=mtp-demo"));
+    let (st, loc, _) = get("/f/home/amux/fabrikam/deck%20v2.html", false).await;
+    assert_eq!((st, loc.as_str()), (StatusCode::FOUND, "/?via=link#path=/home/amux/fabrikam/deck%20v2.html"));
+    let (st, loc, _) = get("/w/lakeshore-demo", false).await;
+    assert_eq!((st, loc.as_str()), (StatusCode::FOUND, "/?via=link#peek=lakeshore-demo"));
     let (st, loc, _) = get("/w/a%26tab%3Dx", false).await;
     assert!(st == StatusCode::NOT_FOUND && loc.is_empty(), "{st} {loc}");
 

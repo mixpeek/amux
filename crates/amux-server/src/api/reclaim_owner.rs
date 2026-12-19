@@ -11,7 +11,7 @@
 //!    owner was alive.
 //! 2. 20:13Z: a generated `disk-cleanup.sh` removed every "clean" Mixpeek
 //!    worktree regardless of owner, a customer test-data directory with 74
-//!    git-tracked files (customers/tubescience/ff-e2e), and every
+//!    git-tracked files (customers/tailspin/ff-e2e), and every
 //!    `~/.amux/tmp/<worker>` over 10 MB including live workers.
 //!
 //! So a path is OWNED, and refused, when moving it would take work from

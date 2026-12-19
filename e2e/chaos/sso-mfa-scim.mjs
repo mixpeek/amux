@@ -285,8 +285,8 @@ try {
   r = await amux.req('POST', '/api/audit/kill-switch', {engaged: true, reason: 'e2e'}, 10000, OWNER());
   check('d. enforce: the kill switch needs a fresh factor', r.status === 403 && r.body.code === 'step_up_required', r);
   fs.mkdirSync(path.join(amux.home, 'sessions'), {recursive: true});
-  fs.writeFileSync(path.join(amux.home, 'sessions', 'wexus.env'), 'CC_TAGS=customers\nCC_ARCHIVED=0\n');
-  r = await amux.req('PUT', '/api/scope', {level: 'worker', name: 'wexus', capability: 'env', value: {AMUX_CAP_PUBLISH: 'off'}}, 10000, OWNER());
+  fs.writeFileSync(path.join(amux.home, 'sessions', 'contoso.env'), 'CC_TAGS=customers\nCC_ARCHIVED=0\n');
+  r = await amux.req('PUT', '/api/scope', {level: 'worker', name: 'contoso', capability: 'env', value: {AMUX_CAP_PUBLISH: 'off'}}, 10000, OWNER());
   check('d. enforce: so does a capability change', r.status === 403 && r.body.code === 'step_up_required', r);
   r = await amux.req('POST', '/api/mfa/step-up', {code: '123456'}, 10000, OWNER());
   check('d. a wrong code gets no token', r.status === 403 && !r.body.token, r);
@@ -297,7 +297,7 @@ try {
   check('d. with it the kill switch engages', r.status === 200, r);
   r = await amux.req('POST', '/api/audit/kill-switch', {engaged: false}, 10000, SU);
   check('d. and lifts', r.status === 200, r);
-  r = await amux.req('PUT', '/api/scope', {level: 'worker', name: 'wexus', capability: 'env', value: {AMUX_CAP_PUBLISH: 'off'}}, 10000, SU);
+  r = await amux.req('PUT', '/api/scope', {level: 'worker', name: 'contoso', capability: 'env', value: {AMUX_CAP_PUBLISH: 'off'}}, 10000, SU);
   check('d. and the capability changes', r.status === 200, r);
   r = await amux.req('POST', '/api/audit/kill-switch', {engaged: true}, 10000, {Cookie: bobSso, 'X-Amux-Step-Up': SU['X-Amux-Step-Up']});
   check('d. the owner\'s token does nothing for a member', r.status === 403 && r.body.code === 'owner_only', r);

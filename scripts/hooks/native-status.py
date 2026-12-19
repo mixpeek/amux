@@ -155,7 +155,7 @@ def observe(data, root, worker, run, provider, occurred_at):
     # A subagent's lifecycle is not the lane's: its Stop must not mark a
     # working lane idle. But a subagent's permission prompt or question
     # blocks the whole lane on the human, so those edges ARE the lane's
-    # (tubescience-parity, 2026-09-30: WORKING over a subagent's "Do you want
+    # (tailspin-parity, 2026-09-30: WORKING over a subagent's "Do you want
     # to proceed?"). The same subagent's next active edge clears its own block.
     agent = data.get('agent_id') or data.get('subagent_id') or ''
     if agent and state not in ('blocked', 'waiting', 'active'):

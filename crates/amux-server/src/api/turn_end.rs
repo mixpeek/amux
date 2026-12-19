@@ -338,9 +338,9 @@ fn is_ask_sentence(s: &str) -> bool {
         // gs-4-gke-minimization, 2026-09-26: "Still waiting for your answers:
         // the six permission lines, the re-login, and the ten decisions".
         rx!(r"\bstill (waiting|blocked) (on|for) (you|your)\b"),
-        // tubescience-parity, 2026-09-27, 2,206 turns in a row: "The only
+        // tailspin-parity, 2026-09-27, 2,206 turns in a row: "The only
         // thing left is TP-37: sign in once at https://... in the
-        // `ethan-tubescience` Chrome profile." An imperative sign-in aimed at
+        // `ethan-tailspin` Chrome profile." An imperative sign-in aimed at
         // a URL or a browser profile has no "you" in it and is still an ask.
         sign_in_at_re(),
     ];
@@ -394,7 +394,7 @@ pub(crate) fn boundary_of(context: &str) -> Option<Boundary> {
     let outside = rx!(r"\b(customer|customers|client|clients|prospect|prospects|lead|leads|vendor|partner|investor|contact|contacts|recipient|recipients|external|outside|public|publicly|linkedin|twitter|buffer|ghost|blog|newsletter|campaign|instantly|apollo|inbox|thread|them|him|her|upstream|mailing list)\b");
     // AN ADDRESS OR A MESSAGE CHANNEL IS OUTBOUND ON ITS OWN. With in-boundary
     // asks now auto-answered "proceed" (owner policy), "Want me to send the
-    // welcome email to partners@thefasttrackgirl.com?" must never read as
+    // welcome email to partners@example.com?" must never read as
     // in-boundary just because no word from the `outside` list appears.
     let address = rx!(r"[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z0-9.-]+");
     let channel = rx!(r"\b(email|e-mail|emails|dm|dms|message|messages|inmail|tweet|post|posts|reply|newsletter|campaign|sequence)\b");
@@ -514,7 +514,7 @@ pub(crate) fn classify_owner_ask(text: &str) -> OwnerAsk {
         (None, None) => return OwnerAsk::None,
     };
     let sentence = original_sentence(text, &sentence);
-    // The sign-in can sit in the list BELOW the ask sentence. tubescience-parity,
+    // The sign-in can sit in the list BELOW the ask sentence. tailspin-parity,
     // 12:41Z 2026-09-27: "...TP-37 is still waiting on you." then "1. TP-37:
     // sign in at https://...". Reading only the ask sentence steered it to
     // "proceed" on a password only the owner can type. A false boundary costs
@@ -748,7 +748,7 @@ async fn claim_once(state: &AppState, session: &str, etype: &str, idem: String, 
 /// its data was recorded in the last `window_s` seconds. True only for the call
 /// that inserted.
 ///
-/// Why a window and not the turn uuid (tubescience-parity, 2026-09-27): a lane
+/// Why a window and not the turn uuid (tailspin-parity, 2026-09-27): a lane
 /// looping under a /goal ends a NEW turn every five seconds on the same ask, so
 /// a per-turn claim steered it "proceed" at 12:41:27Z and again at 12:42:22Z,
 /// and each steer fed the loop another turn.
@@ -1008,7 +1008,7 @@ async fn file_ask_card_via(
                     .map(|id| (id, true)),
                 None => {
                     // REPHRASED REPEATS UPDATE THE OPEN CARD ON EVERY LANE, not
-                    // only isolated ones. tubescience-parity filed TP-38..TP-48 on
+                    // only isolated ones. tailspin-parity filed TP-38..TP-48 on
                     // 2026-09-27: "Still blocked on your OK to spend about $16 on
                     // Gemini embedding?", "Still waiting on your go for about $16
                     // of Gemini embedding?", and so on, each a new needsyou card
@@ -1179,7 +1179,7 @@ pub(crate) async fn on_turn_end(state: AppState, name: String, session_id: Strin
     let records = sv::iter_jsonl_tail(&path, 2_000_000);
     let Some(turn) = final_turn(&records) else {
         // Under a looping /goal the next turn can already have started by the
-        // time this reads (tubescience-parity turned over every ~5s), so the
+        // time this reads (tailspin-parity turned over every ~5s), so the
         // goal-loop guard still gets the last turn END it can see.
         if let Some(end) = super::goal_loop::turn_ends(&records).pop() {
             if crate::config::now_f64() - end.ts < 30.0 {
@@ -1220,7 +1220,7 @@ pub(crate) async fn on_turn_end(state: AppState, name: String, session_id: Strin
     let named = super::goal_loop::card_ids(&turn.text);
     sv::update_meta(&name, &[("last_turn_cards", json!(named)), ("last_turn_ts", json!(turn.ts))]);
     // AMUX-5277: a lane goal-looping on the owner is not steered. Steering it
-    // "proceed" only bought tubescience-parity another turn of the same ask.
+    // "proceed" only bought tailspin-parity another turn of the same ask.
     if super::goal_loop::on_turn_end(&state, &name, false, &records, &turn).await {
         super::promise_nudge::forget_promise(&name);
         return;
@@ -1488,7 +1488,7 @@ mod tests {
     }
 
     #[test]
-    fn tubescience_sign_in_needs_one_thing_from_you() {
+    fn tailspin_sign_in_needs_one_thing_from_you() {
         let t = "Backfill is at 1,200 of 3,310 vectors.\n\n\
                  Needs one thing from you: a semantic-search sign-in so I can validate parity.";
         assert_eq!(boundary(t), Some(Boundary::OwnerOnly));
@@ -1874,16 +1874,16 @@ mod tests {
         }
     }
 
-    /// AMUX-5277: the exact sentences tubescience-parity looped on. Both were
+    /// AMUX-5277: the exact sentences tailspin-parity looped on. Both were
     /// steered "proceed" (12:41:27Z, 12:42:22Z); a sign-in only the owner can
     /// type is OwnerOnly, so it becomes a card and is never steered.
     #[test]
     fn tp37_sign_in_at_a_url_is_an_owner_only_ask() {
-        let tp37 = "The results still don't match production. The only thing left is TP-37: sign in once at https://semantic-search-tawny.vercel.app in the `owner-tubescience` Chrome profile.";
+        let tp37 = "The results still don't match production. The only thing left is TP-37: sign in once at https://semantic-search-tawny.vercel.app in the `owner-tailspin` Chrome profile.";
         assert_eq!(boundary(tp37), Some(Boundary::OwnerOnly));
         let listed = "The results still don't match production. The semantic-search token still returns 401, and TP-37 is still waiting on you.\n\n\
-            1. **TP-37:** sign in at https://semantic-search-tawny.vercel.app in the `owner-tubescience` Chrome profile.\n\
-            2. **gs-3:** decide what happens to commit 804e1a5 on TubeScience's GitHub: push it, rebase it, or close it.";
+            1. **TP-37:** sign in at https://semantic-search-tawny.vercel.app in the `owner-tailspin` Chrome profile.\n\
+            2. **gs-3:** decide what happens to commit 804e1a5 on Tailspin's GitHub: push it, rebase it, or close it.";
         assert_eq!(boundary(listed), Some(Boundary::OwnerOnly));
         // First person is a plan, not an ask.
         assert_eq!(ask("Token refreshed. I'll sign in at https://x.example once the build is green."), OwnerAsk::None);
@@ -1896,8 +1896,8 @@ mod tests {
         let claim = |uuid: &'static str| {
             let (state, key) = (state.clone(), key.clone());
             async move {
-                claim_within(&state, "tubescience-parity", "turn_end.owner_ask_steer", &key, OWNER_ASK_STEER_WINDOW_S,
-                    format!("owner-ask:tubescience-parity:{uuid}"), json!({"uuid": uuid})).await
+                claim_within(&state, "tailspin-parity", "turn_end.owner_ask_steer", &key, OWNER_ASK_STEER_WINDOW_S,
+                    format!("owner-ask:tailspin-parity:{uuid}"), json!({"uuid": uuid})).await
             }
         };
         assert!(claim("turn-1").await, "the first steer goes out");
@@ -1905,11 +1905,11 @@ mod tests {
         // Another lane, or another question, is its own claim.
         assert!(claim_within(&state, "other-lane", "turn_end.owner_ask_steer", &key, OWNER_ASK_STEER_WINDOW_S,
             "owner-ask:other-lane:t".into(), json!({})).await);
-        assert!(claim_within(&state, "tubescience-parity", "turn_end.owner_ask_steer", &question_key("Want me to rerun it?"),
-            OWNER_ASK_STEER_WINDOW_S, "owner-ask:tubescience-parity:turn-3".into(), json!({})).await);
+        assert!(claim_within(&state, "tailspin-parity", "turn_end.owner_ask_steer", &question_key("Want me to rerun it?"),
+            OWNER_ASK_STEER_WINDOW_S, "owner-ask:tailspin-parity:turn-3".into(), json!({})).await);
         // Outside the window the same question may be steered again.
-        assert!(claim_within(&state, "tubescience-parity", "turn_end.owner_ask_steer", &key, -1.0,
-            "owner-ask:tubescience-parity:turn-4".into(), json!({})).await);
+        assert!(claim_within(&state, "tailspin-parity", "turn_end.owner_ask_steer", &key, -1.0,
+            "owner-ask:tailspin-parity:turn-4".into(), json!({})).await);
     }
 
     #[test]
@@ -1933,8 +1933,8 @@ mod tests {
         // The live in-boundary specimens stay in-boundary, the boundary ones do not.
         assert!(matches!(classify_owner_ask("Done.\n\nWant me to start on 1 and 2?"), OwnerAsk::InBoundary { .. }));
         assert!(matches!(classify_owner_ask("Say the word and I'll update in one pass."), OwnerAsk::InBoundary { .. }));
-        assert!(!matches!(classify_owner_ask("Approve the welcome email to partners@thefasttrackgirl.com?"), OwnerAsk::InBoundary { .. }));
-        assert_eq!(boundary("Want me to send the welcome email to partners@thefasttrackgirl.com?"), Some(Boundary::ExternalSend));
+        assert!(!matches!(classify_owner_ask("Approve the welcome email to partners@example.com?"), OwnerAsk::InBoundary { .. }));
+        assert_eq!(boundary("Want me to send the welcome email to partners@example.com?"), Some(Boundary::ExternalSend));
         assert_eq!(boundary("Shall I post the 15 drafts to LinkedIn?"), Some(Boundary::ExternalSend));
         assert_eq!(boundary("Want me to reply to the thread?"), Some(Boundary::ExternalSend));
     }
@@ -1942,20 +1942,20 @@ mod tests {
     #[test]
     fn rephrased_repeats_are_one_ask_and_different_asks_are_not() {
         let spend = [
-            "May tubescience-parity proceed with this: The only remaining step needs your OK: about $16 of Gemini embedding?",
-            "May tubescience-parity proceed with this: I'm waiting for your OK on about $16 of Gemini embedding: roughly $15 to vector the ~750 remaining scenes and under $1 for search text on the 1,116 new ones?",
-            "May tubescience-parity proceed with this: Still waiting on your go for about $16 of Gemini embedding?",
-            "May tubescience-parity proceed with this: I'm still blocked on your OK to spend about $16 on Gemini embedding?",
-            "May tubescience-parity proceed with this: Still blocked on your OK to spend about $16 on Gemini embedding?",
+            "May tailspin-parity proceed with this: The only remaining step needs your OK: about $16 of Gemini embedding?",
+            "May tailspin-parity proceed with this: I'm waiting for your OK on about $16 of Gemini embedding: roughly $15 to vector the ~750 remaining scenes and under $1 for search text on the 1,116 new ones?",
+            "May tailspin-parity proceed with this: Still waiting on your go for about $16 of Gemini embedding?",
+            "May tailspin-parity proceed with this: I'm still blocked on your OK to spend about $16 on Gemini embedding?",
+            "May tailspin-parity proceed with this: Still blocked on your OK to spend about $16 on Gemini embedding?",
         ];
         let signin = [
-            "May tubescience-parity proceed with this: Still blocked on your sign-in (TP-37) and the gs-3 push decision?",
-            "May tubescience-parity proceed with this: Still blocked on your sign-in (TP-37) and the gs-3 decision?",
+            "May tailspin-parity proceed with this: Still blocked on your sign-in (TP-37) and the gs-3 push decision?",
+            "May tailspin-parity proceed with this: Still blocked on your sign-in (TP-37) and the gs-3 decision?",
         ];
         for a in &spend { for b in &spend { assert!(same_ask(a, b), "should merge:\n{a}\n{b}"); } }
         for a in &signin { for b in &signin { assert!(same_ask(a, b), "should merge:\n{a}\n{b}"); } }
         for a in &spend { for b in &signin { assert!(!same_ask(a, b), "must stay apart:\n{a}\n{b}"); } }
-        assert!(!same_ask("Want me to start on 1 and 2?", "Approve the welcome email to partners@thefasttrackgirl.com?"));
+        assert!(!same_ask("Want me to start on 1 and 2?", "Approve the welcome email to partners@example.com?"));
     }
 
     #[test]

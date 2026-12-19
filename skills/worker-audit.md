@@ -1,5 +1,5 @@
 ---
-description: Audit one or more amux workers - are they turning time, tokens, compute and human attention into validated progress, and if not, why. Read-only. e.g. /worker-audit workers=mxp-gs12,tubescience-parity since=72h depth=deep compare=true
+description: Audit one or more amux workers - are they turning time, tokens, compute and human attention into validated progress, and if not, why. Read-only. e.g. /worker-audit workers=mxp-gs12,tailspin-parity since=72h depth=deep compare=true
 argument-hint: workers=<w1,w2,...> [since=72h] [depth=quick|deep] [compare=true|false]
 allowed-tools: Bash, Read, Write
 amux-managed: true
@@ -18,7 +18,7 @@ Parse `$ARGUMENTS` as `key=value` pairs (order free, commas separate list items)
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `workers` | list | required | Worker names, e.g. `mxp-gs12,tubescience-parity` |
+| `workers` | list | required | Worker names, e.g. `mxp-gs12,tailspin-parity` |
 | `since` | duration | `72h` | Lookback window: `24h`, `7d`, `30d` |
 | `depth` | `quick` or `deep` | `deep` | `quick` reads the collected summary only; `deep` also reads transcripts, commits and diffs |
 | `compare` | bool | `true` | With 2+ workers, add the cross-worker synthesis |

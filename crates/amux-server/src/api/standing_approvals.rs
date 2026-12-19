@@ -478,7 +478,7 @@ const OWNER_PRESENCE_TERMS: &[&str] = &[
 /// Phrases that mean the ask reports a live INCIDENT. An incident page is the
 /// fire alarm `amux alert` exists for, never a "may I?" an approval can
 /// answer. Found 2026-10-01 (AH-280): mixpeek-override paged the owner about
-/// MO-4009, the TubeScience MVS recovery shard OOMKilled on every boot, and
+/// MO-4009, the Tailspin MVS recovery shard OOMKilled on every boot, and
 /// SA-6 (a ChatGPT-directory decision) answered it twice, so the owner was
 /// not paged on a customer-plane outage. Lowercase substrings.
 const INCIDENT_TERMS: &[&str] = &[
@@ -1844,7 +1844,7 @@ pub fn memory_section_from(
         .filter(|a| a.is_active(now) && scope_applies(&a.scope, session, groups))
         .collect();
     // LEARNED APPROVALS ARE COUNTED, NOT LISTED (owner, 2026-12-14: "make
-    // those fixes", after the section was measured at 36 KB of mxp-tubescience's
+    // those fixes", after the section was measured at 36 KB of mxp-tailspin's
     // 78 KB context, every row a one-off card decision such as SA-41's
     // Microsoft Partner Center enrolment). The server matches an escalation
     // against each of them (`match_ask`, run by `amux alert` and `needsyou`), so

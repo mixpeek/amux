@@ -258,7 +258,7 @@ async fn refusals_never_apply_and_say_why() {
     seed(&s, "CUST-2", "decision", "agent", SAFE_Q, "this rewrites customer data");
     recommend(&s, "CUST-2", SAFE_REC, SAFE_SCOPE);
     seed(&s, "CUST-3", "decision", "agent", SAFE_Q, "sidebar");
-    recommend(&s, "CUST-3", "Email the TubeScience customer the new order", SAFE_SCOPE);
+    recommend(&s, "CUST-3", "Email the Tailspin customer the new order", SAFE_SCOPE);
     seed(&s, "UNCL-1", "", "agent", SAFE_Q, "sidebar");
     recommend(&s, "UNCL-1", SAFE_REC, SAFE_SCOPE);
     // Clean text and no declaration: absence of a keyword proves nothing.
@@ -523,7 +523,7 @@ fn apply_is_default_on_and_every_off_switch_wins() {
 fn the_plans_limits_are_hard_stops() {
     for (text, why) in [
         ("We should spend on a bigger runner", "new_spend"),
-        ("Write the corrected rows into TubeScience Supabase", "tubescience_systems"),
+        ("Write the corrected rows into Tailspin Supabase", "tailspin_systems"),
         ("Delete the stale snapshot rows", "customer_or_production_data"),
         ("Purge the old sidebar cache", "destructive"),
         ("Add a new endpoint for the sidebar", "repo_gate"),

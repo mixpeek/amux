@@ -5307,7 +5307,7 @@ pub fn decomposed_tasks_have_comprehensive_details(
             // CLAUDE.md INSTRUCTS every lane to use the second: "Register every
             // file, URL, commit, PR, screenshot or test asset". Reading only the
             // field reported cards as evidence-free that had done exactly what
-            // they were told. Measured: TUBES-2484 and TUBES-2493, each with an
+            // they were told. Measured: TSPIN-2484 and TSPIN-2493, each with an
             // implementation artifact naming a path and a commit.
             let no_field = row.evidence.as_deref().is_none_or(|v| v.trim().is_empty());
             if no_field && row.artifact_count == 0 {
@@ -5460,8 +5460,8 @@ mod decomposition_detail_tests {
     /// instructs lanes to use the second: "Register every file, URL, commit,
     /// PR, screenshot or test asset with `amux board artifact <ID> <ref>`".
     /// Reading only the `evidence` field reported cards as evidence-free that
-    /// had done exactly what they were told. Measured: TUBES-2484 and
-    /// TUBES-2493, each carrying an implementation artifact naming a path and a
+    /// had done exactly what they were told. Measured: TSPIN-2484 and
+    /// TSPIN-2493, each carrying an implementation artifact naming a path and a
     /// commit, both reported as missing terminal evidence.
     #[test]
     fn a_registered_artifact_satisfies_terminal_evidence() {
@@ -7277,7 +7277,7 @@ mod negative_controls {
             },
             // one card is enough to prove the pipeline works for the lane.
             SessionPromptStats {
-                session: "tubescience".into(),
+                session: "tailspin".into(),
                 cardable: 6,
                 carded: 2,
                 distinct_cardable: 6,
@@ -8326,7 +8326,7 @@ mod negative_controls {
     // -- session.self_reports_landing (the 2026-08-13 reporting outage) --------
 
     /// THE INCIDENT'S OWN ARTIFACT: the 2026-08-13 fleet, freshest report from
-    /// `primis` at 7379s and everything else 40h+. The check must FAIL and name
+    /// `wingtip` at 7379s and everything else 40h+. The check must FAIL and name
     /// the freshest lane and its age — the fleet MINIMUM is what discriminates a
     /// dead control plane from a legitimately quiet lane.
     #[test]
@@ -8341,7 +8341,7 @@ mod negative_controls {
             })
             .collect();
         lanes.push(LaneReport {
-            name: "primis".into(),
+            name: "wingtip".into(),
             report_age_s: Some(7_379.0),
             last_state: "active".into(),
         });
@@ -8354,7 +8354,7 @@ mod negative_controls {
         );
         // Names the freshest lane and age, so the reader does not re-derive it.
         assert!(
-            rs[0].observed.contains("primis"),
+            rs[0].observed.contains("wingtip"),
             "must name freshest lane: {}",
             rs[0].observed
         );

@@ -2,7 +2,7 @@
 // END-TO-END (governance PR 12): every approval waits on a person as ONE
 // Needs-you card, and deciding the card runs the item's own approve or reject.
 //
-// A private amux with two customer workers (wexus, rothco, group customers),
+// A private amux with two customer workers (contoso, fabrikam, group customers),
 // an owner-added vault card (rule: approval above $100), and no mail account,
 // so nothing reaches a provider (a held email is released with "schedule for
 // later", which records the decision without sending).
@@ -12,7 +12,7 @@
 //   b. the board refuses moving an undecided approval card to todo, and names
 //      how to decide it;
 //   c. the creating worker cannot decide (decide endpoint or board PATCH);
-//   d. a member scoped to rothco cannot decide wexus's spend;
+//   d. a member scoped to fabrikam cannot decide contoso's spend;
 //   e. the owner decides each through the card: email (scheduled), spend
 //      (approve and remember), publish (board PATCH status=done), capability
 //      (approve writes the grant, the next read is allowed), land (reject);
@@ -49,7 +49,7 @@ const PERSON = () => ({...OWNER(), Cookie: '__Host-amux_owner=' + crypto.createH
 
 // Workers, folders, tokens.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amux-appr-'));
-const dirs = {wexus: path.join(root, 'customers', 'wexus'), rothco: path.join(root, 'customers', 'rothco')};
+const dirs = {contoso: path.join(root, 'customers', 'contoso'), fabrikam: path.join(root, 'customers', 'fabrikam')};
 fs.mkdirSync(path.join(amux.home, 'sessions'), {recursive: true});
 fs.mkdirSync(path.join(amux.home, 'worker-tokens'), {recursive: true});
 const tokens = {};
@@ -82,7 +82,7 @@ const holdEmail = async (w, subject) => {
   return r.body.approval_id;
 };
 const fill = (item, amount, merchant) => amux.req('POST', `/api/vault/${item}/fill`,
-  {amount_usd: amount, merchant, purpose: 'e2e charge'}, 15000, AS('wexus'));
+  {amount_usd: amount, merchant, purpose: 'e2e charge'}, 15000, AS('contoso'));
 // A form POST (the invite accept is a browser form) that returns the Set-Cookie.
 const formPost = (p, form) => new Promise((resolve, reject) => {
   const data = Buffer.from(new URLSearchParams(form).toString());
@@ -103,7 +103,7 @@ fs.writeFileSync(path.join(amux.home, 'mailboxes', 'e2e-cards@example.com.json')
 let ok = false;
 try {
   // a. Five kinds, one card each.
-  const apr = await holdEmail('wexus', 'e2e approval card');
+  const apr = await holdEmail('contoso', 'e2e approval card');
   check('a. the external email is held', /^apr_/.test(apr || ''), apr);
   await waitFor('email card', async () => (await cardsOf('email')).length === 1, 10000);
   const card = await amux.req('POST', '/api/vault', {name: 'Test Mastercard',
@@ -114,23 +114,23 @@ try {
   check('a. a $250 charge needs approval', g1.status === 403 && g1.body.requires_approval === true && g1.body.grant_id, g1.body);
   const grant1 = g1.body.grant_id;
   await waitFor('grant card', async () => (await cardsOf('grant')).length === 1, 10000);
-  const pub = await amux.req('POST', '/api/page-links', {kind: 'file', path: path.join(dirs.wexus, 'lead.md'), title: 'lead'}, 10000, AS('wexus'));
+  const pub = await amux.req('POST', '/api/page-links', {kind: 'file', path: path.join(dirs.contoso, 'lead.md'), title: 'lead'}, 10000, AS('contoso'));
   check('a. a worker publish is pending', pub.status === 201 && pub.body.pending === true, pub.body);
   await waitFor('publish card', async () => (await cardsOf('publish')).length === 1, 10000);
   const patchId = crypto.randomBytes(20).toString('hex');
   const land = await amux.req('POST', '/api/land/approvals/request', {patch_id: patchId, files: ['scripts/review-tiers.txt'],
-    diffstat: '1 file changed', subjects: ['e2e']}, 10000, AS('wexus'));
+    diffstat: '1 file changed', subjects: ['e2e']}, 10000, AS('contoso'));
   check('a. an owner-gated land is requested with a card', land.status === 200 && land.body.card, land.body);
   await restart({AMUX_CAPABILITIES: 'enforce'});
-  const cross = await amux.req('GET', '/api/fs/read?path=' + encodeURIComponent(path.join(dirs.rothco, 'lead.md')), undefined, 10000, AS('wexus'));
-  check('a. enforce: reading rothco\'s folder is refused', cross.status === 403 && cross.body.code === 'capability_refused', cross);
-  await waitFor('capability card linked', async () => !!(await linkOf('capability:wexus:folders')), 10000);
-  await holdEmail('wexus', 'e2e approval card');  // the same draft again
+  const cross = await amux.req('GET', '/api/fs/read?path=' + encodeURIComponent(path.join(dirs.fabrikam, 'lead.md')), undefined, 10000, AS('contoso'));
+  check('a. enforce: reading fabrikam\'s folder is refused', cross.status === 403 && cross.body.code === 'capability_refused', cross);
+  await waitFor('capability card linked', async () => !!(await linkOf('capability:contoso:folders')), 10000);
+  await holdEmail('contoso', 'e2e approval card');  // the same draft again
   await new Promise(r => setTimeout(r, 1000));
   check('a. a re-requested draft files no second card', (await cardsOf('email')).length === 1, await cardsOf('email'));
   const open = (await links(true)).items || [];
   const refs = open.map(x => x.approval_ref).sort();
-  const want = [`email:${apr}`, `grant:${grant1}`, `publish:${pub.body.id}`, `land:${patchId}`, 'capability:wexus:folders'].sort();
+  const want = [`email:${apr}`, `grant:${grant1}`, `publish:${pub.body.id}`, `land:${patchId}`, 'capability:contoso:folders'].sort();
   check('a. five open approvals, one per item, each linked to a card', JSON.stringify(refs) === JSON.stringify(want)
     && open.every(x => x.card), {refs, want});
   const q = (await amux.req('GET', '/api/needs-input', undefined, 10000, OWNER())).body.items || [];
@@ -148,21 +148,21 @@ try {
     && mv.body.approve?.body?.approval_ref === `grant:${grant1}`, mv);
 
   // c. The creating worker never decides.
-  let r = await decide(`grant:${grant1}`, 'approve', AS('wexus'));
-  check('c. wexus cannot approve its own spend', r.status === 403, r);
-  r = await amux.req('PATCH', `/api/board/${grantCard}`, {status: 'done'}, 10000, AS('wexus'));
+  let r = await decide(`grant:${grant1}`, 'approve', AS('contoso'));
+  check('c. contoso cannot approve its own spend', r.status === 403, r);
+  r = await amux.req('PATCH', `/api/board/${grantCard}`, {status: 'done'}, 10000, AS('contoso'));
   check('c. nor close the card on the board', r.status === 403, r);
   check('c. the grant is still pending', fs.existsSync(path.join(amux.home, 'grants', grant1 + '.json')));
 
-  // d. A member scoped to rothco.
-  const inv = await amux.req('POST', '/api/org/invites', {email: 'ann@e2e.invalid', scope_level: 'worker', scope_name: 'rothco'}, 10000, OWNER());
-  check('d. the owner invites a member scoped to rothco', inv.status === 201 || inv.status === 200, inv.body);
+  // d. A member scoped to fabrikam.
+  const inv = await amux.req('POST', '/api/org/invites', {email: 'ann@e2e.invalid', scope_level: 'worker', scope_name: 'fabrikam'}, 10000, OWNER());
+  check('d. the owner invites a member scoped to fabrikam', inv.status === 201 || inv.status === 200, inv.body);
   const tok = inv.body.token || String(inv.body.url || '').split('/invite/')[1];
   const acc = await formPost(`/invite/${tok}`, {email: 'ann@e2e.invalid', name: 'Ann'});
   const cookie = (acc.headers['set-cookie'] || []).map(c => c.split(';')[0]).find(c => c.startsWith('amux_member='));
   check('d. the member accepts and holds a cookie', !!cookie, acc);
   r = await decide(`grant:${grant1}`, 'approve', {Cookie: cookie});
-  check('d. a member outside wexus\'s scope cannot decide its spend', r.status === 403, r);
+  check('d. a member outside contoso\'s scope cannot decide its spend', r.status === 403, r);
 
   // e. The owner decides each through its card.
   const later = Date.now() / 1000 + 30 * 86400;
@@ -179,9 +179,9 @@ try {
   const links1 = await amux.req('GET', '/api/page-links', undefined, 10000, OWNER());
   const pl = (Array.isArray(links1.body) ? links1.body : (links1.body.links || links1.body.items || [])).find(l => l.id === pub.body.id);
   check('e. ...the link is approved by the owner', pl && pl.pending === false, pl);
-  r = await decide('capability:wexus:folders', 'approve', OWNER());
+  r = await decide('capability:contoso:folders', 'approve', OWNER());
   check('e. capability: approve writes the grant', r.status === 200, r);
-  const again = await amux.req('GET', '/api/fs/read?path=' + encodeURIComponent(path.join(dirs.rothco, 'lead.md')), undefined, 10000, AS('wexus'));
+  const again = await amux.req('GET', '/api/fs/read?path=' + encodeURIComponent(path.join(dirs.fabrikam, 'lead.md')), undefined, 10000, AS('contoso'));
   check('e. ...and the next read is allowed', again.status === 200, again);
   r = await decide(`land:${patchId}`, 'reject', OWNER(), {reason: 'not this diff'});
   check('e. land: rejected from its card', r.status === 200 && r.body.rejected === true, r);
@@ -212,7 +212,7 @@ try {
   check('f. a larger charge still asks', bigger.status === 403 && bigger.body.requires_approval === true, bigger.body);
   const uses = await amux.req('GET', '/api/approvals/standing/uses', undefined, 10000, OWNER());
   const useRows = JSON.stringify(uses.body);
-  check('f. the standing approval\'s use is logged', uses.status === 200 && useRows.includes('"approval"') && useRows.includes('wexus'), uses.body);
+  check('f. the standing approval\'s use is logged', uses.status === 200 && useRows.includes('"approval"') && useRows.includes('contoso'), uses.body);
   const audit = fs.readFileSync(path.join(amux.home, 'logs', 'vault-audit.jsonl'), 'utf8');
   check('f. the vault audit names the standing approval', audit.includes('"decision":"standing_approval"'));
   const rv = await amux.req('DELETE', `/api/approvals/standing/${sa}`, undefined, 10000, OWNER());
@@ -224,7 +224,7 @@ try {
   // g. Off.
   await restart({AMUX_APPROVAL_CARDS: 'off'});
   const before = (await cardsOf('email')).length;
-  const apr2 = await holdEmail('rothco', 'e2e off');
+  const apr2 = await holdEmail('fabrikam', 'e2e off');
   await new Promise(r2 => setTimeout(r2, 1500));
   check('g. off: the email is still held, and no card is filed', /^apr_/.test(apr2 || '') && (await cardsOf('email')).length === before);
   const c = (await amux.req('GET', '/api/contract/counters', undefined, 10000, OWNER())).body.approval_cards || {};

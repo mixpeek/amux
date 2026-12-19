@@ -54,8 +54,8 @@ run() { export CAPTURE="$1"; : > "$CAPTURE"; shift; "$AMUX_BIN" board needsyou T
 
 # 1. A sign-in ask gets the resume deep link into THIS session's browser.
 run "$TMP/c1" --actor Sam --ask credential \
-  --question "please sign in to Wexus so I can continue the NetSuite export?" \
-  --unblocks "The owner completes the Wexus sign-in"
+  --question "please sign in to Contoso so I can continue the NetSuite export?" \
+  --unblocks "The owner completes the Contoso sign-in"
 has "$TMP/c1" 'NEEDS-YOU:'                              "signin ask recorded"
 has "$TMP/c1" '/#browser=wtest'                         "signin ask gets resume deep link for this session"
 

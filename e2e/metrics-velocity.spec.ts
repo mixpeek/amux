@@ -7,12 +7,12 @@ import { test, expect, Page } from './fixtures';
 const fleet = {
   window_days: 30, measured: true, n_considered: 120,
   workers: [
-    { worker: 'tubescience-parity', attempts: 80, finished_cards: 12, finished_per_day: 0.4, finished_share_of_time: 31, attempts_per_card: 3.1, wasted_hours: 41.2, top_bottleneck: 'parked_waiting' },
+    { worker: 'tailspin-parity', attempts: 80, finished_cards: 12, finished_per_day: 0.4, finished_share_of_time: 31, attempts_per_card: 3.1, wasted_hours: 41.2, top_bottleneck: 'parked_waiting' },
     { worker: 'mxp-gs12', attempts: 40, finished_cards: 20, finished_per_day: 0.67, finished_share_of_time: 58, attempts_per_card: 1.6, wasted_hours: 25.3, top_bottleneck: 'review' },
   ],
   // Each worker with a goal checker: its number over time (goal_samples).
   goals: { measured: true, n_considered: 1, workers: [
-    { worker: 'tubescience-parity', measured: true, met: false, stalled: false,
+    { worker: 'tailspin-parity', measured: true, met: false, stalled: false,
       now: { measured: true, done: 44, total: 56, at: 1762950000 },
       hour_ago: { measured: true, done: 41, total: 56, at: 1762946400 },
       today_start: { measured: false, why_unmeasured: 'no reading retained since midnight' },
@@ -21,7 +21,7 @@ const fleet = {
   ] },
 };
 const detail = {
-  worker: 'tubescience-parity', window_days: 30, attempts: 80, cards: 26, finished_cards: 12, finished_per_day: 0.4,
+  worker: 'tailspin-parity', window_days: 30, attempts: 80, cards: 26, finished_cards: 12, finished_per_day: 0.4,
   attempts_per_card: 3.1, finished_share_of_time: 31, hours: { total: 60, finished: 18.8 },
   per_finished_card: { minutes: { p25: 20, p50: 45, p75: 90, n: 12 }, tokens: { p50: 180000 } },
   waste: [
@@ -31,7 +31,7 @@ const detail = {
   waited_on: [{ waiting: 'after the b13b roll serves on the TS shard', attempts: 50, hours: 23.7 }],
 };
 const projection = {
-  worker: 'tubescience-parity', measured: true, n_considered: 2, include_backlog: true,
+  worker: 'tailspin-parity', measured: true, n_considered: 2, include_backlog: true,
   cards: [
     { card: 'TP-201', title: 'move 4a', status: 'doing', minutes_p50: 45, minutes_p75: 90, blocked_by: [], over_estimate: { elapsed_minutes: 140, expected_minutes_p75: 90 } },
     { card: 'TP-202', title: 'move 1', status: 'todo', minutes_p50: 45, minutes_p75: 90, blocked_by: ['MG-2292'], over_estimate: null },
@@ -77,7 +77,7 @@ test('the fleet ranks by wasted hours and a worker opens its waste and projectio
   await expect(page.locator('#usage-savings')).toContainText('$96.4');
   await expect(page.locator('.usage-opportunity[data-owner="amux"]')).toContainText('$60.5/mo');
   // The goal trend, moved here from the retired Scoreboard page.
-  const goal = page.locator('.velocity-goal[data-velocity-worker="tubescience-parity"]');
+  const goal = page.locator('.velocity-goal[data-velocity-worker="tailspin-parity"]');
   await expect(goal).toContainText('44/56 now');
   await expect(goal).toContainText('41/56 1 h ago');
   await expect(goal).toContainText('unmeasured today start');
@@ -85,7 +85,7 @@ test('the fleet ranks by wasted hours and a worker opens its waste and projectio
   await expect(goal).toContainText('+3/h');
   const rows = page.locator('.velocity-row');
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText('tubescience-parity');
+  await expect(rows.first()).toContainText('tailspin-parity');
   await expect(rows.first()).toContainText('41.2 h wasted');
   await rows.first().click();
   await expect(page.locator('#velocity-summary')).toContainText('Finished 12 of 26 cards');

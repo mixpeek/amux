@@ -530,38 +530,38 @@ test('rapid worker switch and reconnect cannot cross output, draft, status, card
 });
 
 test('one source message renders every durable task link and child opens exact detail', async ({ page }) => {
-  await page.route('**/api/board/TUBES-2501', route => route.fulfill({ json: {
-    id: 'TUBES-2501', title: 'Build offline serving-coverage planner and receipt verifier',
-    desc: 'child detail', status: 'doing', session: 'tubescience', archived: false,
+  await page.route('**/api/board/TSPIN-2501', route => route.fulfill({ json: {
+    id: 'TSPIN-2501', title: 'Build offline serving-coverage planner and receipt verifier',
+    desc: 'child detail', status: 'doing', session: 'tailspin', archived: false,
     deleted: null, gate: [], tags: [], log: '', due: '', due_time: '',
   } }));
   await page.evaluate(() => {
     (window as any).closePeek();
     eval('boardItems = [];');
     const message = {
-      id: 46222, text: 'Decompose the TubeScience acceptance work', type: 'direct',
-      session: 'tubescience', ts: Date.now(), card_id: 'TUBES-2474',
-      card_title: 'TubeScience acceptance epic', card_status: 'backlog',
+      id: 46222, text: 'Decompose the Tailspin acceptance work', type: 'direct',
+      session: 'tailspin', ts: Date.now(), card_id: 'TSPIN-2474',
+      card_title: 'Tailspin acceptance epic', card_status: 'backlog',
       linked_cards: [
-        { id: 'TUBES-2474', title: 'TubeScience acceptance epic', status: 'backlog', archived: false },
-        { id: 'TUBES-2501', title: 'Build offline serving-coverage planner and receipt verifier', status: 'doing', archived: false },
+        { id: 'TSPIN-2474', title: 'Tailspin acceptance epic', status: 'backlog', archived: false },
+        { id: 'TSPIN-2501', title: 'Build offline serving-coverage planner and receipt verifier', status: 'doing', archived: false },
       ],
     };
     const host = document.createElement('div');
     host.id = 'lineage-message-probe';
     host.innerHTML = (window as any)._cmdHistItemHTML(message, {
       sel: new Set(), key: () => 'MSG-46222', toggle: '_msgSelToggle', resend: '_msgResend',
-      searchId: 'msgs-search', rowClass: 'msg-row', target: () => 'tubescience',
+      searchId: 'msgs-search', rowClass: 'msg-row', target: () => 'tailspin',
     });
     document.body.appendChild(host);
   });
 
-  await expect(page.getByRole('button', { name: 'Open task TUBES-2474, backlog' })).toHaveCount(1);
-  const child = page.getByRole('button', { name: 'Open task TUBES-2501, doing' });
+  await expect(page.getByRole('button', { name: 'Open task TSPIN-2474, backlog' })).toHaveCount(1);
+  const child = page.getByRole('button', { name: 'Open task TSPIN-2501, doing' });
   await expect(child).toHaveCount(1);
   await child.click();
   await expect(page.locator('#board-detail-overlay')).toHaveClass(/active/);
-  await expect(page.locator('#bd-key')).toHaveText('TUBES-2501');
+  await expect(page.locator('#bd-key')).toHaveText('TSPIN-2501');
   await expect(page.locator('#bd-title')).toHaveValue('Build offline serving-coverage planner and receipt verifier');
 });
 
@@ -727,14 +727,14 @@ test('earlier output uses complete conversation pages and a stable cursor', asyn
       'X-Log-Source': 'conversation', 'X-Log-Conversation': 'conversation-one',
       'X-Log-Remaining': older ? '0' : '4200',
     }, body: older ? '❯ Earlier complete request\n\n⏺ Earlier complete answer'
-      : '❯ Review the import rails\n\n⏺ Complete TubeScience response without spinner fragments' });
+      : '❯ Review the import rails\n\n⏺ Complete Tailspin response without spinner fragments' });
   });
   await page.evaluate(() => {
-    eval('_peekHistoryRaw = "⏺ Complete TubeScience response without spinner fragments"; _peekHistoryHTML = _peekHtml(_peekHistoryRaw); _lastLiveHTML = "";');
+    eval('_peekHistoryRaw = "⏺ Complete Tailspin response without spinner fragments"; _peekHistoryHTML = _peekHtml(_peekHistoryRaw); _lastLiveHTML = "";');
   });
   expect(await page.evaluate(() => (window as any)._peekLoadEarlier())).toBe('loaded');
   let content = await page.locator('#peek-body').innerText();
-  expect(content.match(/Complete TubeScience response/g)).toHaveLength(1);
+  expect(content.match(/Complete Tailspin response/g)).toHaveLength(1);
   expect(content).not.toMatch(/\* d i|\+ e n 4/);
   expect(await page.evaluate(() => (window as any)._peekLoadEarlier())).toBe('loaded');
   expect(requests[1].searchParams.get('before')).toBe('4200');
@@ -760,7 +760,7 @@ test('conversation overlap removes only the exact shared tail and keeps new outp
 
 test('live worker composer is a preserved draft, never a delivered message', async ({ page }) => {
   const raw = '⏺ Completed response\n\x1b[38;5;114mUpdate installed · Restart to update\x1b[39m\n'
-    + '\x1b[38;5;244m──────────────── tubescience ─\n\x1b[39m❯\u00a0[Pasted text #401 +11 lines][Pasted text #402 +11 lines] A partial message\n'
+    + '\x1b[38;5;244m──────────────── tailspin ─\n\x1b[39m❯\u00a0[Pasted text #401 +11 lines][Pasted text #402 +11 lines] A partial message\n'
     + '  with an internal marker. [AMUX-INJECT-END]\n\n────────────────────────\n⏵⏵ bypass permissions on · 1 shell · 1 feedback draft\n/rc failed';
   await page.route('**/api/sessions/nav-probe/peek?*', route => route.fulfill({json:{name:'nav-probe',live:raw,history:'❯ Delivered message mentioning [Pasted text #9 +2 lines]\n\n⏺ Saved answer'}}));
   await page.evaluate(async () => {

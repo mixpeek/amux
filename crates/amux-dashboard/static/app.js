@@ -257,7 +257,7 @@ function _amuxClientIdentity() {
 
 // ── A renamed worker's old name follows to the new one (2026-11-06) ──
 //
-// `workflows` became `wexus`; a phone that still had `workflows` open kept
+// `workflows` became `contoso`; a phone that still had `workflows` open kept
 // sending to it, and its outbox said "the worker did not accept it" with a
 // Send again that retried the same dead name. The server now serves an old
 // name as the worker it became (and says so in `x-amux-renamed-to`), and
@@ -8523,7 +8523,7 @@ function _waitingLabel(s) {
   return 'waiting';
 }
 // NEEDS INPUT (AMUX-5277). The owner, 2026-09-27: "there should've been a status
-// indicator so i can see clearly". tubescience-parity read "working" for 27
+// indicator so i can see clearly". tailspin-parity read "working" for 27
 // minutes while every turn ended on "The only thing left is TP-37: sign in
 // once...". Its own colour, the card id, the one-line ask, and tapping it opens
 // the card, because answering the card is the whole remedy.
@@ -9506,8 +9506,8 @@ function _reportWorkFrontier(s, w, verdict) {
 }
 
 // The badge, or '' when this lane is not idle with ready-but-unclaimable work.
-// Holding work is a queue explanation, not a stall: TubeScience's detached
-// import legitimately held TUBES-2418 while TUBES-2419 waited behind WIP-1.
+// Holding work is a queue explanation, not a stall: Tailspin's detached
+// import legitimately held TSPIN-2418 while TSPIN-2419 waited behind WIP-1.
 // With no holding work, preserve the alarming verdict because nothing in the
 // board explains why an idle lane cannot claim its ready card.
 function _stalledChip(s) {
@@ -11255,10 +11255,10 @@ function _renderSessionCard(s) {
   // read task_source to dim a STALE BOARD title, so the fallback rendered
   // identically to a live task: same weight, same colour, no badge.
   //
-  // Found by the frustration sweep on its first run. The owner asked tubescience
+  // Found by the frustration sweep on its first run. The owner asked tailspin
   // "what's the status?" three times in 34 hours; that lane has 652 cards, 0
   // in doing/review, 50 blocked — so the task slot was showing its job
-  // description ("The TubeScience customer account: product requirements…"),
+  // description ("The Tailspin customer account: product requirements…"),
   // which reads exactly like a current task. He had no way to tell "working on
   // this" from "no task, here is what this lane is for", so he asked.
   //
@@ -11288,7 +11288,7 @@ function _renderSessionCard(s) {
           /* Bare numbers, no chips (owner: "just numbers no outline ...
              conservative with real estate"). Keep runtime status and board
              state separate: "idle · 11 active" called parked/human-blocked
-             and even done cards active, making Primis's correctly parked
+             and even done cards active, making Wingtip's correctly parked
              queue look like a stalled worker. Spell out the nonzero board
              columns from the SSE-synced boardItems instead. */
           if (s.isolated) return '';
@@ -11310,7 +11310,7 @@ function _renderSessionCard(s) {
           const driveFresh = drive && drive.checked_at && (Date.now()/1000 - drive.checked_at) < 180;
           // A non-empty queue plus an idle badge is never left unexplained.
           // This applies to backlog-only and doing/review lanes too, not only
-          // todo: Primis was parked on a live trigger and looked abandoned;
+          // todo: Wingtip was parked on a live trigger and looked abandoned;
           // rtsp-connection had a dependency chain and looked identical.
           if (s.status === 'idle' && (todo || backlog || d || review) && driveFresh) {
             const ready = Number(drive.eligible_todos || 0);
@@ -16366,7 +16366,7 @@ function _spansLabel(s) {
 //
 // The toast says what it will and will NOT do, because the honest answer to
 // "why is nothing draining" is usually the skip rule rather than the switch:
-// tubescience had this ON with 20 backlog cards and drained none, every one of
+// tailspin had this ON with 20 backlog cards and drained none, every one of
 // them re-confirmed as waiting on an external condition within the last day.
 async function toggleAutoDrain(session) {
   closeAllMenus();
@@ -17178,7 +17178,7 @@ document.addEventListener('click', e => {
 }, true);
 
 // ── Multiplayer typing presence (AC-474, server: api/typing.rs) ──
-// Another account typing to a worker shows as "elliot is typing…" under that
+// Another account typing to a worker shows as "morgan is typing…" under that
 // worker's composers. The server owns identity (member email, lane, owner)
 // and expires entries after ttl_ms; this client re-arms on every event and
 // drops anything not refreshed in time, so a lost "stopped" can leave an
@@ -20888,7 +20888,7 @@ function peekMemoryTab(tab) {
 // DIRECTORY (~/.claude/projects/<dir>/memory/MEMORY.md); amux stores it per
 // session NAME. So every worker in the same work dir captures the same file into
 // its own, and the tab then labels shared text as this worker's own — which is
-// how tubescience displayed "# custom-plugins session memory".
+// how tailspin displayed "# custom-plugins session memory".
 function _peekMemorySharedBanner(data) {
   const el = document.getElementById('peek-memory-shared');
   const note = document.getElementById('peek-memory-note');
@@ -22005,7 +22005,7 @@ async function _chatReadAloud(btn) {
 // do; a send the server refused (or could not confirm) says so in the same words as
 // the Messages tab and offers the same Send again / Remove. It used to read
 // "waiting to send" whatever happened: on the sandbox (2026-10-25) two messages
-// to mtp-demo's Chat tab sat that way for hours after the server had refused both.
+// to lakeshore-demo's Chat tab sat that way for hours after the server had refused both.
 function _chatPendingBubble(p) {
   const text = esc(p.text).replace(/\n/g, '<br>');
   if (!online) return _chatBubble('user', text, 'saved offline &middot; sends when connected', 'chat-pending');
@@ -24246,7 +24246,7 @@ function _detectTextLinks(plain) {
     out.push({ start, end, type, value });
   };
   const trim = v => v.replace(/[.,;:!?)\]}'"`]+$/, '');
-  // Rules below were each earned by a false link in tubescience-parity's real
+  // Rules below were each earned by a false link in tailspin-parity's real
   // output (click test, 2026-09-24): Mozilla/5.0, Chrome/153.0.8010.54,
   // git/2.39.0 (a version is not an extension), 70s/json.loads( (a call is not
   // a file), Chrome.app / asyncio.run / s.tech (not domains), 127.0.0.1:$PORT\.
@@ -24294,7 +24294,7 @@ function _detectTextLinks(plain) {
   }
   // A WRAPPED PATH IS ONE LINK (owner, 2026-12-10: "Sometimes split by pane is
   // not visible here"). Claude Code wraps a long path at the pane width and
-  // indents the rest: ".../customers/tubescience/stratrat/" then
+  // indents the rest: ".../customers/tailspin/stratrat/" then
   // "  BACKEND-GAP-2026-12-10.md". The head linked alone as a FOLDER, so the
   // link opened the folder and its menu had no "Open in split pane". A path that
   // runs to the end of a line takes the next line's first token when that token
@@ -24353,7 +24353,7 @@ function _detectTextLinks(plain) {
     add(st, en, 'dir', m[2]);
   }
   // Bare domains: lowercase only; a one-label host (x.com) only on the common
-  // TLDs, anything else needs two labels (flawless-footage.ts.app).
+  // TLDs, anything else needs two labels (sample-footage.ts.app).
   const dom = new RegExp('(^|[^\\w@/.:-])((?:[a-z0-9-]+\\.)+(?:' + _LINK_TLDS + ')(?:/[^\\s<>"\'`)\\]]*)?)(?![\\w.-]*\\w)', 'g');
   while ((m = dom.exec(plain))) {
     const st = m.index + m[1].length, v = trim(m[2]);
@@ -24502,7 +24502,7 @@ function ansiToHtml(text) {
   // LINKS ARE FOUND ON THE PLAIN TEXT, THEN MAPPED ONTO THE COLOURED SPANS.
   // Detecting per SGR chunk broke as soon as text was syntax-coloured
   // (6cc350e5): a URL or path split across colour codes was in no single chunk,
-  // so nothing linked (tubescience-parity, 2026-09-24). A link that crosses a
+  // so nothing linked (tailspin-parity, 2026-09-24). A link that crosses a
   // colour boundary is emitted as adjacent anchors to the same target.
   const _plain=t.split(/(\x1b\[[0-9;]*m)/).filter(x=>!(x.startsWith('\x1b[')&&x.endsWith('m'))).join('');
   const _links=_detectTextLinks(_plain);
@@ -24636,7 +24636,7 @@ function _osc8Resolve(html, urls) {
 }
 
 // Resolve a path as it appeared in a session's OUTPUT into something the file
-// APIs can use. Output is written from the worker's cwd, so `customers/rothco/
+// APIs can use. Output is written from the worker's cwd, so `customers/fabrikam/
 // data/x.csv` is only meaningful relative to that session's dir — which is what
 // `peekSessionDir` holds. An absolute path is returned untouched.
 function _resolveOutputPath(p) {
@@ -24657,7 +24657,7 @@ function _resolveOutputPath(p) {
 // `/abs/x.py` and `./rel/x.py` and wires them straight to `openFilePreview`, and
 // `_linkifyPaths` skips what is already inside a tag. So absolute paths have
 // always opened the file. This handler serves what that regex cannot see — the
-// bare `customers/rothco/data/x.csv` a worker writes inside its own cwd — and
+// bare `customers/fabrikam/data/x.csv` a worker writes inside its own cwd — and
 // THAT branch sent every click to the browser instead. Same blue span, two
 // behaviours, decided by whether the path happened to start with a slash.
 //
@@ -24877,7 +24877,7 @@ async function _openPathFromOutput(p) {
 // Capability that reaches nobody does not improve when anything else does.
 //
 // It also could not have matched the reported case. Its regex required a leading
-// `/` or `./`, and real output says `Contacts are in customers/rothco/data/
+// `/` or `./`, and real output says `Contacts are in customers/fabrikam/data/
 // jewishlink-prospects.csv.` — a BARE relative path, which is how a worker
 // naturally writes a path inside its own cwd.
 //
@@ -24892,7 +24892,7 @@ function _linkifyPaths(safeHtml) {
     // word characters, which is what stops a URL's own path (`https://h/a/b.js`)
     // being re-linkified inside the anchor ansiToHtml just built for it.
     // `(?:\.?\/)?` covers all three shapes seen in real output: `/abs/x.py`,
-    // `./rel/x.py` and the bare `customers/rothco/data/x.csv` that started this.
+    // `./rel/x.py` and the bare `customers/fabrikam/data/x.csv` that started this.
     // The segment class excludes quotes on purpose — a path containing `'` would
     // break out of the inline onclick below, so such a path is simply not linked
     // rather than linked unsafely.
@@ -25472,7 +25472,7 @@ let _peekKindHintsFor = '';
 // navigation and the kind colours treat them like any prompt.
 const _PEEK_UNECHOED_GRACE_MS = 8000;   // a prompt sent at idle takes a moment to draw
 // A FINISHED TURN TOOK ITS MESSAGES WITH IT (owner, 2026-10-25, "this is still
-// stuck"): tubescience-parity's 6:21 PM message stayed above the input box
+// stuck"): tailspin-parity's 6:21 PM message stayed above the input box
 // under a turn that printed "done 7:33 PM". Its later turns began from input
 // the ledger does not hold as this worker's prompt, so the newest printed
 // prompt stayed at 6:21 and kept claiming the message for the running turn.
@@ -26180,7 +26180,7 @@ function _peekLeaseStart() { /* removed — no more resize-on-peek to lease (AMU
 // ── "Load earlier output" — scrollback for the alt-screen ──
 // Claude history comes from complete conversation records. Terminal pipe logs
 // contain cursor paint deltas: stripping ANSI turns spinners and partial word
-// updates into vertical gibberish (TubeScience). Other providers retain logs.
+// updates into vertical gibberish (Tailspin). Other providers retain logs.
 let _lastLiveHTML = '';
 let _peekEarlier = { chunks: [], loadedKb: 0, done: false, hidden: false, loading: false };
 const _PEEK_LOG_CHUNK_KB = 192;
@@ -30005,7 +30005,7 @@ async function _approvalsRefresh() {
         + 'min-height:34px;min-width:44px;">Edit</button>'
         // DISCARD (AMUX-3698). Until this existed the only button here was
         // "Approve & send", so a human looking at a draft they did not want had
-        // one move: wait an hour. The owner hit it directly — two of autodesk's
+        // one move: wait an hour. The owner hit it directly — two of proseware's
         // example.invalid gate probes sitting in his banner, approve-or-wait.
         // 44x34 keeps it over the mobile touch floor (css-mobile.md).
         + '<button onclick="event.preventDefault();_apprReject(\'' + escJs(p.id) + '\',this)" '
@@ -32790,7 +32790,7 @@ function _msgCardChip(cardId, message, linkedCard) {
   // Message history can outlive the board's deliberately capped working set.
   // Treat the history API's authoritative issues-table metadata as a real card,
   // rather than claiming an archived/older card is "gone" merely because this
-  // browser has not loaded it into `boardItems` (MSG-38618 / TUBES-2372).
+  // browser has not loaded it into `boardItems` (MSG-38618 / TSPIN-2372).
   const recorded = linkedCard || (message && typeof message === 'object'
     && (message.card_title != null || message.card_status != null) ? {
     id: cardId,
@@ -35684,7 +35684,7 @@ function _dictRenderSettings() {
     + '<div class="dict-set-row"><span><input type="checkbox" checked disabled> Dictionary' + count(src.dictionary, 'word', 'words') + '</span>'
     + '<button type="button" class="btn" onclick="_dictOpenSettings(\'settings-dictionary-section\')">Edit</button></div>'
     + '<div class="dict-sethint">About you and what you talk about: names, products, jargon. Dictation uses it to settle unclear words.</div>'
-    + '<textarea id="dict-context" class="input dict-context" rows="4" maxlength="4000" placeholder="e.g. I run Mixpeek; I talk about amux workers, Rust, GKE and our customers TubeScience and Wexus.">' + esc(ds.context || '') + '</textarea>'
+    + '<textarea id="dict-context" class="input dict-context" rows="4" maxlength="4000" placeholder="e.g. I run Mixpeek; I talk about amux workers, Rust, GKE and our customers Tailspin and Contoso.">' + esc(ds.context || '') + '</textarea>'
     + '<div class="dict-set-actions"><button class="btn primary" id="dict-context-save" onclick="_dictSettingsSave({context:(document.getElementById(\'dict-context\')||{}).value||\'\'})">Save context</button></div>'
     + _dictEngineRows()
     + '<div class="dict-sethint">Which engine Dictate and Recordings use is one setting: '
@@ -38162,7 +38162,7 @@ function _fileEbookFrame(data, body) {
   // document is about:srcdoc while links resolve against the DASHBOARD's
   // URL, so an in-page "#plan" or a sibling "page2.html" navigated the frame
   // to the dashboard (the sign-in page behind a door): The owner,
-  // /home/amux/mtp/index.html, 2026-10-07. From /api/file/raw-path/<file>,
+  // /home/amux/lakeshore/index.html, 2026-10-07. From /api/file/raw-path/<file>,
   // anchors scroll in place and relative links reach sibling files. The
   // sandbox attribute above and the route's CSP keep it an opaque origin.
   const _previewUrl = _htmlPreviewUrl(data.path, data.etag);
@@ -49090,7 +49090,7 @@ const _WFW_STEPS = [
     ex: 'Every customer payment from last week is matched to its invoice, and anything that does not match is listed with the reason.' },
   { id: 'success', title: 'How you will know it worked', q: 'How will you know it worked?',
     help: 'A check, a number, or the person who signs off.',
-    ex: 'Elliot reviews the list and finds nothing missed. It takes him under 30 minutes instead of 8 hours.' },
+    ex: 'Morgan reviews the list and finds nothing missed. It takes him under 30 minutes instead of 8 hours.' },
   { id: 'when', title: 'When it runs', q: 'When should it run, and how much work is it?',
     help: 'Only when you ask, daily, weekly, or when something arrives. Roughly how many items each time.',
     ex: 'Every Monday morning, about 200 payments.' },
@@ -49923,7 +49923,7 @@ const _peekScrollBody = document.getElementById('peek-body');
 // wheel or key moving down at the bottom asks for exactly what following
 // already shows. Treating those as "reading history" left the view parked
 // while new output grew under it, then locked it and flashed "New output"
-// (The owner's recording, 2026-09-14, tubescience). bottom-follow-paused still
+// (The owner's recording, 2026-09-14, tailspin). bottom-follow-paused still
 // reports every real pause with its input and gap.
 _peekScrollBody.addEventListener('wheel', e => { if (e.deltaY < 0) _peekStopFollowing(e); }, {passive: true});
 // The touch half of the same rule the wheel handler above already follows.
@@ -51261,7 +51261,7 @@ function _mergeArchived(data) {
   const have = new Set(data.map(i => i.id));
   return data.concat(boardArchived.filter(i => !have.has(i.id)));
 }
-// ARCHIVED AS A VISIBLE GROUP (AMUX-3715, requested by tubescience).
+// ARCHIVED AS A VISIBLE GROUP (AMUX-3715, requested by tailspin).
 //
 // `amux board archive` sets archived=1 and leaves `status` alone, so archived
 // work keeps its old status and scatters — they archived 81 cards in one
@@ -51287,10 +51287,10 @@ let _archivedCountN = null;
 let _archivedCountAt = 0;
 
 // The server scope the Archived section should fetch with, derived from the
-// board's OWN parsed query (AMUX-3716, found by tubescience co-verifying 3715).
+// board's OWN parsed query (AMUX-3716, found by tailspin co-verifying 3715).
 //
 // The section used to fetch a global head-200 of 3008 archived cards, so which
-// lane's cards you saw was an accident of archive ordering. tubescience's 81
+// lane's cards you saw was an accident of archive ordering. tailspin's 81
 // all landed inside the slice (last index 145) purely because theirs were the
 // most recently archived — the moment another lane bulk-archives 200, theirs
 // fall off and the section stops answering the question it exists for.
@@ -51322,7 +51322,7 @@ function _archivedScope() {
 function _archivedQuery(extra) {
   const sc = _archivedScope();
   // `done_limit=0` HERE TOO, or the count and the list describe different
-  // populations (found while verifying tubescience's co-verification numbers).
+  // populations (found while verifying tailspin's co-verification numbers).
   //
   // The count query already passed it. This one did not, and unscoped that is a
   // real disagreement: the count returns 3008 (uncapped) while the list is drawn
@@ -51333,7 +51333,7 @@ function _archivedQuery(extra) {
   //
   // The scoped branch was already correct by accident: a scoped query is not
   // capped by default (the ts-gke fix — "A SCOPED query must answer
-  // completely"), which is exactly why scoping surfaced 154 of tubescience's
+  // completely"), which is exactly why scoping surfaced 154 of tailspin's
   // cards where the fleet view showed 81. Correct-by-accident in one branch is
   // still wrong in the other.
   return '/api/board?archived=1' + (sc ? '&session=' + encodeURIComponent(sc) : '')
@@ -51384,7 +51384,7 @@ async function _ensureArchivedCount() {
 // 200 rows with prose is 142KB gzipped and is roughly the limit of what a human
 // reviews in one sitting, so the bound is a UX bound that happens to be a
 // payload bound. `full=1` because slim DROPS source_ref, and the trigger is the
-// one field tubescience said they would act on.
+// one field tailspin said they would act on.
 let _archivedSliceAt = 0;
 let _archivedSliceScope = null;
 async function _loadArchivedSlice() {
@@ -51420,7 +51420,7 @@ function _toggleArchivedSection() {
   renderBoard();
 }
 
-// Render the section. Grouped BY UNDERLYING STATUS, because tubescience's
+// Render the section. Grouped BY UNDERLYING STATUS, because tailspin's
 // second answer was explicit that a flat list is the visibility problem
 // relocated rather than solved: "79 flat is the visibility problem relocated".
 //
@@ -51510,7 +51510,7 @@ function _renderBoardArchivedSection(container) {
       // saying so would read as "this is everything archived" — which is the
       // same false completeness the whole feature exists to fix.
       // NO SILENT CAP, AND NAME THE FILTER (AMUX-3716's acceptance criterion,
-      // tubescience's words: a scoped view that silently truncates is the same
+      // tailspin's words: a scoped view that silently truncates is the same
       // false-completeness bug one scope down).
       //
       // The count is the true size of the SCOPED population; the rows are a
@@ -59857,7 +59857,7 @@ function _renderMarkdownInner(raw, basePath) {
         return '<h' + depth + ' id="' + _mdSlug(text) + '">' + text + '</h' + depth + '>\n';
       };
       // A link to ANOTHER FILE opens IN the viewer (The owner 2026-08-13: click a
-      // link in a .md and go to that file — the tubescience master absorption
+      // link in a .md and go to that file — the tailspin master absorption
       // doc links to many files). Rendered as a data-attr link (onclick is
       // stripped by DOMPurify); a delegated handler (_bindMdFileLinks) does the
       // openFilePreview. External links keep normal behaviour (new tab), anchors
@@ -59867,7 +59867,7 @@ function _renderMarkdownInner(raw, basePath) {
         const target = _resolveFileLink(basePath, href);
         if (target) {
           // A trailing-slash link is a DIRECTORY -> open the explorer, not the
-          // file viewer (the tubescience doc links to `migration/` as well as
+          // file viewer (the tailspin doc links to `migration/` as well as
           // files).
           const isDir = (href || '').split('#')[0].split('?')[0].endsWith('/');
           return '<a href="#" class="md-file-link" data-file="' + esc(target) + '"' +
@@ -71449,7 +71449,7 @@ function openTeamEditor(teamId) {
   const team = _workspaceTeams.find(value => value.id === teamId) || null;
   const modal = _teamScopeDialog(team ? 'Edit team' : 'Create team', '', team ? team.scope_level : 'worker', team ? team.scope_name : '', 'Save team', true);
   const heading = modal.querySelector('h3');
-  if (heading) heading.insertAdjacentHTML('afterend', `<label style="display:block;color:var(--dim);font-size:var(--fs-xs);margin-bottom:var(--space-1);">Team name</label><input id="team-name" value="${esc(team ? team.name : '')}" placeholder="e.g. TubeScience" style="width:100%;box-sizing:border-box;padding:var(--space-2) var(--space-2-5);border-radius:var(--radius-md);border:1px solid var(--border);background:var(--bg);color:inherit;margin-bottom:var(--space-3);">`);
+  if (heading) heading.insertAdjacentHTML('afterend', `<label style="display:block;color:var(--dim);font-size:var(--fs-xs);margin-bottom:var(--space-1);">Team name</label><input id="team-name" value="${esc(team ? team.name : '')}" placeholder="e.g. Tailspin" style="width:100%;box-sizing:border-box;padding:var(--space-2) var(--space-2-5);border-radius:var(--radius-md);border:1px solid var(--border);background:var(--bg);color:inherit;margin-bottom:var(--space-3);">`);
   if (team) {
     const actions = modal.querySelector('#team-scope-submit').parentElement;
     actions.insertAdjacentHTML('afterbegin', '<button id="team-delete" class="btn" style="margin-right:auto;color:var(--red);">Delete</button>');
@@ -73195,7 +73195,7 @@ const _TREND_THEMES = [
   { key: 'cost', label: 'Cost / billing', re: /bill|cost|token|budget|pric|arrears|credit|revenue|projection/i },
   { key: 'browser', label: 'Browser / profiles', re: /browser|profile|sign.?in|chrome|playwright|outbound/i },
   { key: 'creative', label: 'Creative-DNA / campaigns', re: /creative dna|campaign|linkedin|social|signal app|carousel|ad\b|ads\b|face/i },
-  { key: 'poc', label: 'POCs / demos', re: /pluralsight|plural site|canvas|universal extractor|capital express|wexus|prospect|demo/i },
+  { key: 'poc', label: 'POCs / demos', re: /lucerne|lucerne|canvas|universal extractor|woodgrove|contoso|prospect|demo/i },
 ];
 function _msgSetMode(mode) {
   _msgMode = mode;
@@ -75567,7 +75567,7 @@ function _tierFormHtml() {
   return `<div class="metrics-card reclaim-safe-card" id="tier-add" style="margin-top:var(--space-2-5);">
     <div class="reclaim-safe-head">Watch a folder</div>
     <div class="reclaim-actions-row">
-      <input class="input" id="tier-add-path" placeholder="~/Dev/mixpeek/customers/primis" spellcheck="false" autocapitalize="off" style="flex:1 1 180px;min-width:0;" onkeydown="if(event.key==='Enter')_tierAdd()">
+      <input class="input" id="tier-add-path" placeholder="~/Dev/mixpeek/customers/wingtip" spellcheck="false" autocapitalize="off" style="flex:1 1 180px;min-width:0;" onkeydown="if(event.key==='Enter')_tierAdd()">
       <label class="reclaim-safe-text" style="display:flex;align-items:center;gap:var(--space-1-5);white-space:nowrap;">Move after <input class="input" id="tier-add-days" type="number" min="1" max="3650" value="14" style="width:72px;"> idle days</label>
       <button class="btn" id="tier-add-btn" onclick="_tierAdd()">Watch</button>
     </div>
@@ -78851,7 +78851,7 @@ async function _pagesOpen(name) {
   _pagesFit();
 }
 // The page frame fills the window below it. The views sit in a block body, so
-// flex:1 never stretched it and an open page got its 320px minimum (MTP page,
+// flex:1 never stretched it and an open page got its 320px minimum (LAKESHORE page,
 // 2026-10-21). The root zoom on Chromium scales rects, not the height we set.
 function _pagesFit() {
   const el = document.getElementById('pages-frame');
@@ -85636,7 +85636,7 @@ function _cvThumbFailed(img) {
   img.replaceWith(chip);
 }
 // PATHS IN A POST ARE LINKS (AA-51, the owner 2026-10-28). _linkifyPaths needs a
-// file extension, so a folder such as /home/amux/wexus/runs/x/for-elliot was
+// file extension, so a folder such as /home/amux/contoso/runs/x/for-morgan was
 // plain text, and it stops at a space, so a worker's
 // `/home/.../Coeur Wine Co - AR Reconciliation.xlsx` was not linked at all.
 // Here an absolute or ~/ path links with or without an extension. A path with

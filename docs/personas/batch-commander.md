@@ -69,9 +69,9 @@ doing -> review -> done -> verified. Cards show their worker. A card jammed at a
 gate IS the bottleneck — I don't need to ask "what's blocking this?" because the
 gate tells me.
 
-**Failure mode without this:** I know I'm working on "Wexus onboarding." It has
+**Failure mode without this:** I know I'm working on "Contoso onboarding." It has
 cards across amux-gtm, amux-cloud, backend, and cold-outbound. I open the board
-and see 300+ cards sorted by session. I ctrl-F "wexus" and find 6 cards in 4
+and see 300+ cards sorted by session. I ctrl-F "contoso" and find 6 cards in 4
 different statuses across 3 views. I cannot tell if the initiative is 80% done or
 10% done. I piece it together manually by reading each card's description, which
 takes 10 minutes and yields a fuzzy answer.

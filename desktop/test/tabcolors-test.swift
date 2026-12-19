@@ -16,7 +16,7 @@ func check(_ label: String, _ want: String, _ got: String) {
         check("the first server keeps blue", "blue", color("sandbox.amux.io:0"))
         check("a second amux.io server gets its own color", "orange", color("mixpeek-dev.amux.io:0"))
         check("a server seen again keeps its color", "blue", color("sandbox.amux.io:0"))
-        check("a third server takes the next free one", "purple", color("tubescience.amux.io:0"))
+        check("a third server takes the next free one", "purple", color("tailspin.amux.io:0"))
 
         // Saved and loaded again (a relaunch): nothing moves, and the next new server is still distinct.
         let saved = a
@@ -25,7 +25,7 @@ func check(_ label: String, _ want: String, _ got: String) {
         check("a new server after a relaunch takes a free color", "pink", color("box.example.com:8822"))
 
         // A color freed by a forgotten server is reused before any is shared.
-        a.removeValue(forKey: "tubescience.amux.io:0")
+        a.removeValue(forKey: "tailspin.amux.io:0")
         check("a freed color is taken again", "purple", color("other.example.com:0"))
 
         // Every server distinct until the palette runs out.

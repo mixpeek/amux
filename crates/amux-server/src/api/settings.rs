@@ -92,7 +92,7 @@ pub(crate) fn effective_env(home: &Path, key: &str) -> Option<String> {
 /// is a time bomb: the file is cleaned up long after the config stops being
 /// looked at, so a working config silently breaks later — exactly the
 /// GOOGLE_SA_KEY_FILE 502 (AMUX-3383). "Ephemeral" is DEFINED by the storage
-/// reaper (`storage::AGE_PRUNED_DIRS`), not duplicated here (nissan, AMUX-3386):
+/// reaper (`storage::AGE_PRUNED_DIRS`), not duplicated here (fourthcoffee, AMUX-3386):
 /// whatever it age-prunes is by definition unsafe to persist durable config into,
 /// so adding a scratch dir there extends this guard automatically instead of
 /// leaving a second copy of the knowledge to drift. Today that is media-cache,

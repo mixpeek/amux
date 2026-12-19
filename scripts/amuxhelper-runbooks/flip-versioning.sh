@@ -11,9 +11,9 @@ bucket="${AMUXHELPER_ARG_BUCKET:-}"
 # was explicitly written for. A new bucket needs a new line here (a
 # reviewed change), never an argument alone.
 case "$bucket" in
-  gs://mvs-snapshots | gs://mvs-snapshots-tubescience) : ;;
+  gs://mvs-snapshots | gs://mvs-snapshots-tailspin) : ;;
   *)
-    echo "flip-versioning: '$bucket' is not on the allow-list (mvs-snapshots, mvs-snapshots-tubescience)" >&2
+    echo "flip-versioning: '$bucket' is not on the allow-list (mvs-snapshots, mvs-snapshots-tailspin)" >&2
     exit 1
     ;;
 esac

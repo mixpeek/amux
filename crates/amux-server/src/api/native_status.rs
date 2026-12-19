@@ -64,7 +64,7 @@ fn sh_word(s: &str) -> String {
 ///
 /// Only install.sh and the cloud bootstrap/update scripts used to register it,
 /// so a host that missed them had no hooks: on the sandbox (2026-10-25) every
-/// worker read "unknown" with "hooks are not reaching amux", mtp-demo included
+/// worker read "unknown" with "hooks are not reaching amux", lakeshore-demo included
 /// while five of its subagents were running. Settings that already carry every
 /// entry are left byte-for-byte alone; otherwise only amux's own entries are
 /// replaced, never another hook.

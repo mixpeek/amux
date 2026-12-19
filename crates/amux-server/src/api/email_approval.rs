@@ -5,8 +5,8 @@
 //!
 //! # The incident this encodes
 //!
-//! At 13:49:52Z the autodesk lane POSTed /api/email/reply and a 4KB message
-//! reached four external Autodesk addresses on a live customer thread. Its
+//! At 13:49:52Z the proseware lane POSTed /api/email/reply and a 4KB message
+//! reached four external Proseware addresses on a live customer thread. Its
 //! authorization was a general "do them all" about a board queue. The lane
 //! had read the outbound-comms rules and had itself flagged the send as
 //! needing the owner — and still sent. Their own words in the request that led
@@ -50,7 +50,7 @@ use crate::integrations::email::OUR_DOMAINS;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// An approval not consumed within this window expires (autodesk's sketch:
+/// An approval not consumed within this window expires (proseware's sketch:
 /// "an hour seems right"). Outbound email is EXEMPT since AMUX-5240: see
 /// [`never_expires`].
 pub const APPROVAL_TTL_S: f64 = 3600.0;
@@ -526,7 +526,7 @@ pub enum Consume {
 /// gate did exactly that: it consumed to learn the creator, then refused, and the
 /// human's draft was gone.
 ///
-/// autodesk bisected it, one probe per fresh approval, checking the pending list
+/// proseware bisected it, one probe per fresh approval, checking the pending list
 /// before and after:
 ///
 /// ```text
@@ -685,7 +685,7 @@ pub fn fate(home: &Path, id: &str) -> String {
                 GET /api/email/log shows who released it and when."
             .into();
     }
-    // NAME THE REJECTER, NEVER INFER ONE (autodesk, third instance of this
+    // NAME THE REJECTER, NEVER INFER ONE (proseware, third instance of this
     // defect in one day). This said "a human rejected it" — while the ledger row
     // for a headerless discard correctly reads `rejected_by: "unidentified"`.
     // So the MESSAGE asserted what the ROW refuses to assert, and pointed the
@@ -745,7 +745,7 @@ pub fn discard(home: &Path, id: &str, by: &str) -> Option<Value> {
     let dir = approvals_dir(home);
     let live = dir.join(format!("{id}.json"));
     let mut doc = serde_json::from_str::<Value>(&std::fs::read_to_string(&live).ok()?).ok()?;
-    // WHO, RECORDED IN THE DOC ITSELF (autodesk, third instance). `fate()` reads
+    // WHO, RECORDED IN THE DOC ITSELF (proseware, third instance). `fate()` reads
     // the directory and nothing else, so without this it could only GUESS who
     // discarded a draft — and it guessed "a human", which is exactly the
     // assertion this endpoint spent the morning learning not to make.
@@ -1380,7 +1380,7 @@ mod tests {
         ];
         // The incident's own recipients: all external.
         let ext = external_recipients(
-            "hilmar.koch@autodesk.com, jonathan.brooks@autodesk.com",
+            "pat.lee@example.com, sam.ortiz@example.com",
             &internal,
             &connected,
         );
@@ -1453,7 +1453,7 @@ mod tests {
         let home = dir.path();
         let id = create_approval(
             home,
-            "autodesk",
+            "proseware",
             "reply",
             json!({"message_id": "<x@y>", "body": "hi"}),
             json!({"to": "a@ext.com"}),
@@ -1573,27 +1573,27 @@ mod tests {
             (json!({"from": "owner@mixpeek.com", "to": to, "cc": cc, "subject": subject, "body": "b"}),
              json!({"endpoint": "send", "to": to, "cc": cc, "subject": subject, "body": "b"}))
         };
-        let (p, v) = send("Ali <Ali@TryProfound.com>", "owner@mixpeek.com", "Profound x Mixpeek");
+        let (p, v) = send("Ali <Ali@Examplevendor.com>", "owner@mixpeek.com", "Vendor x Mixpeek");
         let first = parked(request_approval(home, "gtm-campaigns", "send", p, v).unwrap());
         // Same lane, same draft: still reused, never refused.
-        let (p, v) = send("ali@tryprofound.com", "owner@mixpeek.com", "Re: Profound x Mixpeek");
+        let (p, v) = send("ali@examplevendor.com", "owner@mixpeek.com", "Re: Vendor x Mixpeek");
         let again = parked(request_approval(home, "gtm-campaigns", "send", p, v).unwrap());
         assert!(again.reused && again.id == first.id);
         // Same lane, new subject; another lane; recipient only on cc; a reply.
         for (lane, to, cc, subj) in [
-            ("gtm-campaigns", "ali@tryprofound.com", "", "A better subject"),
-            ("gtm-ticker", "ali@tryprofound.com", "", "Profound x Mixpeek"),
-            ("refresh-house", "bob@else.com", "ALI@tryprofound.com", "Hi"),
+            ("gtm-campaigns", "ali@examplevendor.com", "", "A better subject"),
+            ("gtm-ticker", "ali@examplevendor.com", "", "Vendor x Mixpeek"),
+            ("refresh-house", "bob@else.com", "ALI@examplevendor.com", "Hi"),
         ] {
             let (p, v) = send(to, cc, subj);
             let b = busy(request_approval(home, lane, "send", p, v).unwrap());
             assert_eq!((b.id.as_str(), b.session.as_str(), b.subject.as_str()),
-                (first.id.as_str(), "gtm-campaigns", "Profound x Mixpeek"), "{lane} {to} {cc} {subj}");
-            assert_eq!(b.overlap, vec!["ali@tryprofound.com".to_string()]);
+                (first.id.as_str(), "gtm-campaigns", "Vendor x Mixpeek"), "{lane} {to} {cc} {subj}");
+            assert_eq!(b.overlap, vec!["ali@examplevendor.com".to_string()]);
         }
         let b = busy(request_approval(home, "gtm-ticker", "reply", json!({"message_id": "<m@x>", "body": "r"}),
-            json!({"endpoint": "reply", "to": "ali@tryprofound.com", "subject": "Re: other", "in_reply_to": "<m@x>",
-                   "external_recipients": ["ali@tryprofound.com"]})).unwrap());
+            json!({"endpoint": "reply", "to": "ali@examplevendor.com", "subject": "Re: other", "in_reply_to": "<m@x>",
+                   "external_recipients": ["ali@examplevendor.com"]})).unwrap());
         assert_eq!(b.id, first.id);
         assert_eq!(list_pending(home).len(), 1, "nothing new was parked");
         // An internal address shared by two drafts is not a waiting person.
@@ -1601,7 +1601,7 @@ mod tests {
         parked(request_approval(home, "gtm-campaigns", "send", p, v).unwrap());
         // A scheduled draft still counts as waiting.
         schedule(home, &first.id, now_f64() + 3600.0, "owner", None, None).unwrap();
-        let (p, v) = send("ali@tryprofound.com", "", "Later");
+        let (p, v) = send("ali@examplevendor.com", "", "Later");
         assert!(busy(request_approval(home, "gtm-ticker", "send", p, v).unwrap()).scheduled);
         // Withdrawn: the recipient is free again.
         let dir2 = tempfile::tempdir().unwrap();

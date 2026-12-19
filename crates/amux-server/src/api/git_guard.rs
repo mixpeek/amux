@@ -292,7 +292,7 @@ async fn git_out(dir: &str, args: &[&str]) -> Option<String> {
 /// commit. That claim needs the lane to have authored something here, and the
 /// only input behind it is an edit record — which on a shared cwd records
 /// whoever was ACTIVE, not whoever WROTE. mixpeek-general received the full
-/// alarm about a tubescience iconik daily tick they had never opened.
+/// alarm about a tailspin iconik daily tick they had never opened.
 ///
 /// The exact answer is already on every commit, and the local hook has asked it
 /// since MC-1561 (`_never_wrote`). This is the same question, server-side.
@@ -809,7 +809,7 @@ pub(crate) fn victim_path_line(
         // peer's write in the same window: the hook walks the command's cwd and
         // claims every file whose mtime moved, with no check that the command
         // touched it. Live specimen (AMUX-3763): mixpeek-general was warned
-        // about radio-canada's brand-new file and both lanes lost a turn.
+        // about humongous's brand-new file and both lanes lost a turn.
         //
         // Still flagged, still `true` for the at-risk count — the guard exists
         // because absorption is real and under-warning is the expensive
@@ -921,7 +921,7 @@ pub(crate) async fn path_fate(
         //     181  worktree byte-identical to origin/main (landed)
         //       5  reached LandedOnOrigin
         //     176  landed, NOT STAGED AT ALL, reported "your WORK is at risk"
-        // Their specimen, customers/tubescience/archived/2026-07-07-iconik-sync-
+        // Their specimen, customers/tailspin/archived/2026-07-07-iconik-sync-
         // evidence.md: worktree and origin/main both bdf5759be7, index and local
         // HEAD both d3c6f395b0. Cond1 passes, cond2 fails, and the file is one
         // they had never opened.
@@ -4688,7 +4688,7 @@ mod tests {
     }
 
     /// AF-420, mixpeek-general: the mirror told them their WORK was at risk about
-    /// a tubescience iconik daily tick they had never opened. The local hook has
+    /// a tailspin iconik daily tick they had never opened. The local hook has
     /// asked "has this session ever written this path" since MC-1561; the mirror
     /// AF-422's OTHER ARM, which the card asked for and nothing held.
     ///
@@ -4957,10 +4957,10 @@ mod tests {
         git(&["config", "user.email", "t@t"]);
         git(&["config", "user.name", "t"]);
 
-        // The path's whole history belongs to tubescience.
+        // The path's whole history belongs to tailspin.
         std::fs::write(dir.path().join("tick.md"), "iconik tick v1\n").unwrap();
         git(&["add", "tick.md"]);
-        git(&["commit", "-q", "-m", "tick\n\nAmux-Session: tubescience"]);
+        git(&["commit", "-q", "-m", "tick\n\nAmux-Session: tailspin"]);
         // Someone is mid-edit, so the path is genuinely dirty and NOT on origin.
         std::fs::write(dir.path().join("tick.md"), "iconik tick v1\nedit\n").unwrap();
 
@@ -4976,7 +4976,7 @@ mod tests {
         match path_fate(&d, "tick.md", "mixpeek-general", 0, "firsthand").await {
             PathFate::NotTheirWork(writers) => {
                 assert!(
-                    writers.contains(&"tubescience".to_string()),
+                    writers.contains(&"tailspin".to_string()),
                     "name the real writers: {writers:?}"
                 );
             }
@@ -4986,7 +4986,7 @@ mod tests {
         // CONTROL 1 — the lane that DID write it still gets the full warning.
         // Without this the fix would have deleted the signal, not sharpened it.
         assert_eq!(
-            path_fate(&d, "tick.md", "tubescience", 0, "firsthand").await,
+            path_fate(&d, "tick.md", "tailspin", 0, "firsthand").await,
             PathFate::AtRisk,
             "the actual author's work IS at risk and must stay loud"
         );
@@ -7144,7 +7144,7 @@ mod tests {
     #[test]
     fn an_observed_claim_reads_as_circumstantial_and_a_firsthand_one_does_not() {
         let mut inp = GuardInputs::default();
-        let p = "/repo/customers/radio-canada/pipeline/s04_faces.py".to_string();
+        let p = "/repo/customers/humongous/pipeline/s04_faces.py".to_string();
         apply_observed(
             &mut inp,
             &HashMap::new(),

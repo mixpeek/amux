@@ -368,7 +368,7 @@ def main():
                 # else fell through exactly as the comment said it would not.
                 #
                 # Live specimen, 2026-08-24 sweep: id 31240 to `random` and id
-                # 31973 to `tubescience`, both "whats the status?", 31.4h apart.
+                # 31973 to `tailspin`, both "whats the status?", 31.4h apart.
                 # Reported as `random` repeating itself with jaccard 1.00 — the
                 # top-scoring candidate of the run. Two different lanes each
                 # being asked for status is ordinary operation, and the finding
@@ -415,7 +415,7 @@ def main():
                     else:
                         # SAME SESSION OR IT IS NOT A DELIVERY DEFECT. Measured
                         # 2026-08-23: ids 31157/31158 are the SAME text 12s apart to
-                        # nissan and autodesk — the owner fanning one instruction to two
+                        # fourthcoffee and proseware — the owner fanning one instruction to two
                         # lanes, which is ordinary operation. This branch called it
                         # "a DELIVERY defect, not frustration" and told the reader to
                         # go check send_dedup, which is a confident wrong answer
@@ -432,7 +432,7 @@ def main():
                         # verdicts are sitting on these very messages.
                         #
                         # Measured 2026-08-29 on the pair this caught: ids
-                        # 34662/34664, same text 16s apart to tubescience. Exactly
+                        # 34662/34664, same text 16s apart to tailspin. Exactly
                         # ONE of them reached the lane — steer-1787938118562,
                         # delivered 13:32:29, matching 34664's ts to within 562ms.
                         # Two sends, one delivery: that is the DEDUPE WORKING, and

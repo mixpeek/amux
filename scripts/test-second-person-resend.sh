@@ -64,16 +64,16 @@ out=$(fire ts-gke mixpeek-frustrations "mixpeek-frustrations: your six messages.
               || bad "REAL: fired on correct multi-lane correspondence: $out"
 
 # ---------------------------------------------------------------------------
-# CASE 2 — REAL. ts-gke -> tubescience, then the SAME file to mvs-infra. mvs-infra
+# CASE 2 — REAL. ts-gke -> tailspin, then the SAME file to mvs-infra. mvs-infra
 # read "YOUR 01:00-03:00 peak is confirmed" as theirs and flagged it; they had never
 # run an executions-by-hour scan. The analysis landed on their record and in a card.
 # ---------------------------------------------------------------------------
 fresh
 B="Your 01:00-03:00 peak is confirmed, and you wrote that the scan was clean."
-fire ts-gke tubescience "$B" >/dev/null
+fire ts-gke tailspin "$B" >/dev/null
 out=$(fire ts-gke mvs-infra "$B")
 case "$out" in
-  *"you already sent this body to tubescience"*) FIRED=$((FIRED+1)); ok "REAL: same body to a NEW lane -> warns, naming the prior lane" ;;
+  *"you already sent this body to tailspin"*) FIRED=$((FIRED+1)); ok "REAL: same body to a NEW lane -> warns, naming the prior lane" ;;
   "") bad "REAL: the reported incident produced NO warning" ;;
   *)  bad "REAL: warned with unexpected wording: $out" ;;
 esac
@@ -86,7 +86,7 @@ case "$out" in *"2 second-person reference"*) ok "counts the references so the a
 # PURPOSE and therefore the one most worth pinning — a warning the author has already
 # acted on is how a check gets tuned out (ethos rule 5).
 # ---------------------------------------------------------------------------
-out=$(fire ts-gke tubescience "$B")
+out=$(fire ts-gke tailspin "$B")
 [ -z "$out" ] && ok "CONSTRUCTED: retry to a lane that already has it -> silent" \
               || bad "CONSTRUCTED: warned on a retry the author already acted on: $out"
 

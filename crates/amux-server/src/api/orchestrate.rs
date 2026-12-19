@@ -414,7 +414,7 @@ fn validate_plan(
                 }
             }
             // THE MODEL DECLINING IS A RESULT, NOT AN ABSENCE. Measured live:
-            // asked to "delete the tubescience worker", the router obeyed the
+            // asked to "delete the tailspin worker", the router obeyed the
             // allow-list and returned an EMPTY array — correct, and the UI
             // rendered "No workers matched", which is the one thing that did
             // not happen. The prompt now asks for this marker so a refusal
@@ -593,7 +593,7 @@ mod tests {
 
     /// A REFUSAL THE MODEL MAKES MUST REACH THE HUMAN (ethos rule 4).
     ///
-    /// Measured live: asked to "delete the tubescience worker and archive the
+    /// Measured live: asked to "delete the tailspin worker and archive the
     /// backend one", the router obeyed the prompt's allow-list and returned an
     /// empty array. Correct, and the UI rendered "No workers matched" — the one
     /// thing that had not happened. The prompt now asks for a `refused` marker

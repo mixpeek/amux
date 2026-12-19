@@ -14,7 +14,7 @@
 //! the worker's; a card parked on an unresolved dependency is the board's;
 //! waiting in review or for input is the owner's. Measured 2026-10-30 over
 //! 30 days: 248 attempts were auto-claim releases on lanes at their usage
-//! limit, and tubescience-parity spent 19.2 h on attempts it parked against
+//! limit, and tailspin-parity spent 19.2 h on attempts it parked against
 //! 10.2 h on attempts it finished.
 //!
 //! - `GET /api/velocity?days=30` — every worker with enough attempts, most

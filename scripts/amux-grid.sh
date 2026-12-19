@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # amux grid — tile N worker terminals into a grid, Rectangle-style.
 #
-#   amux grid mvs-infra byo-ray tubescience desktop --cols 2
+#   amux grid mvs-infra byo-ray tailspin desktop --cols 2
 #   amux grid --rows 1 backend frontend            # one row, side by side
 #   amux grid --remote --cols 3 $(amux ls --names | head -6)
 #   amux grid --cols 2 a b c d --dry-run           # print the plan, open nothing

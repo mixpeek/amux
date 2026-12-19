@@ -600,7 +600,7 @@ pub fn category_of(item: &Value) -> String {
 /// reads like a production or customer change is scored as `prod_data`, so the
 /// owner's own `prod_data` switch decides it (off by default). 2026-10-02: the
 /// policy approved MO-4149 (disable a webhook in the owner's org), MO-4150
-/// (TubeScience ts-api replicas) and MO-4160 (promote through the TubeScience
+/// (Tailspin ts-api replicas) and MO-4160 (promote through the Tailspin
 /// production ring), all filed as "other". 2026-10-23: MF-4425, "May I set
 /// role=admin on the creating user in each of the 37 production orgs", was
 /// approved three times because no verb in the list wrote a role.
@@ -618,7 +618,7 @@ fn effective_category(item: &Value) -> String {
     let t = ask_text(item).to_ascii_lowercase();
     let hit = |re: &str| regex::Regex::new(re).map(|r| r.is_match(&t)).unwrap_or(false);
     let action = r"\b(disabl|delet|drop|purg|remov|migrat|mov|retir|backfill|overwrit|restor|promot|roll ?out|rollout|scal|replica|deploy|cut ?over|rotat|set|grant|revok|assign|writ|updat|chang|modif|elevat|demot|insert)\w*";
-    let target = r"\b(production|prod\b|prod plane|customer|tenant|tubescience|primis|live (data|plane|cluster)|your own org)";
+    let target = r"\b(production|prod\b|prod plane|customer|tenant|tailspin|wingtip|live (data|plane|cluster)|your own org)";
     if hit(action) && hit(target) {
         tracing::info!(target: "amux::needs_input_auto", verdict = "scored_as_prod_data",
             "an ask filed as other reads like a production or customer change");

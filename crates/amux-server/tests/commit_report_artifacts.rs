@@ -123,7 +123,7 @@ async fn explicit_subject_task_gets_commit_and_file_rows_not_newest_doing_task()
     let exact = create_card(&app, lane, "task named by commit", "todo").await;
     let wrong = create_card(&app, lane, "newest current task", "doing").await;
 
-    let dotenv = repo.path().join("customers/tubescience/.env");
+    let dotenv = repo.path().join("customers/tailspin/.env");
     let source = repo.path().join("src/output.rs");
     std::fs::create_dir_all(dotenv.parent().unwrap()).unwrap();
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
@@ -131,7 +131,7 @@ async fn explicit_subject_task_gets_commit_and_file_rows_not_newest_doing_task()
     std::fs::write(&source, "pub const CAPTURED: bool = true;\n").unwrap();
     git(
         repo.path(),
-        &["add", "-f", "customers/tubescience/.env", "src/output.rs"],
+        &["add", "-f", "customers/tailspin/.env", "src/output.rs"],
     );
     git(
         repo.path(),
@@ -169,7 +169,7 @@ async fn explicit_subject_task_gets_commit_and_file_rows_not_newest_doing_task()
         3,
         "files and full commit must be durable rows: {exact_detail}"
     );
-    assert!(refs.contains("customers/tubescience/.env"));
+    assert!(refs.contains("customers/tailspin/.env"));
     assert!(refs.contains("src/output.rs"));
     assert!(refs.contains(full_sha.as_str()));
     assert!(
@@ -183,7 +183,7 @@ async fn explicit_subject_task_gets_commit_and_file_rows_not_newest_doing_task()
         .as_array()
         .unwrap()
         .iter()
-        .find(|artifact| artifact["ref"] == json!("customers/tubescience/.env"))
+        .find(|artifact| artifact["ref"] == json!("customers/tailspin/.env"))
         .unwrap()["resolved_ref"]
         .as_str()
         .unwrap();

@@ -1,6 +1,6 @@
 // A renamed worker's old name follows to the worker it became.
 //
-// 2026-11-06: `workflows` was renamed to `wexus` while a phone (the AmuxApp
+// 2026-11-06: `workflows` was renamed to `contoso` while a phone (the AmuxApp
 // WebView) had `workflows` open. Its two sends went to /api/sessions/workflows,
 // the server answered "session not found", and the Messages tab said "Not sent,
 // the worker did not accept it" with a Send again that retried the dead name.

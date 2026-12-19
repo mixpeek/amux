@@ -7,7 +7,7 @@
 //
 // It also could not have matched the reported case: its regex required a leading
 // `/` or `./`, while real output says "Contacts are in
-// customers/rothco/data/jewishlink-prospects.csv." — a BARE relative path, which
+// customers/fabrikam/data/jewishlink-prospects.csv." — a BARE relative path, which
 // is how a worker naturally writes a path inside its own cwd.
 //
 // These load the SHIPPED functions straight out of app.js and run them, rather
@@ -44,12 +44,12 @@ let pass=0, fail=0;
 const t=(label,cond,extra='')=>{ if(cond){pass++;} else {fail++; console.log('FAIL:',label, extra);} };
 
 // (a) THE REPORTED SPECIMEN — a bare relative path, which the old regex could not match.
-let out = fn._linkifyPaths(esc('  Contacts are in customers/rothco/data/jewishlink-prospects.csv.'));
+let out = fn._linkifyPaths(esc('  Contacts are in customers/fabrikam/data/jewishlink-prospects.csv.'));
 t('(a) bare relative path is linked', out.includes('class="file-link"'), out);
-t('(a) full path captured', out.includes('customers/rothco/data/jewishlink-prospects.csv</a>'), out);
+t('(a) full path captured', out.includes('customers/fabrikam/data/jewishlink-prospects.csv</a>'), out);
 t('(a) trailing sentence period left OUTSIDE the link', out.endsWith('</a>.'), out);
 t('(a) resolves against the session cwd for the title',
-  out.includes('/Users/d/Projects/amux-gtm/customers/rothco/data/jewishlink-prospects.csv'), out);
+  out.includes('/Users/d/Projects/amux-gtm/customers/fabrikam/data/jewishlink-prospects.csv'), out);
 
 // (b) absolute and ./ forms still work
 t('(b) absolute', fn._linkifyPaths(esc('see /Users/d/x/y.py now')).includes('file-link'));
@@ -94,8 +94,8 @@ const noCwd = new Function('esc','escJs','peekSessionDir','peekSession',
   grab('_resolveOutputPath') + '\n' + LINK + '\n' + grab('_linkifyPaths') + '\n return {_linkifyPaths};')
   (esc, escJs, '', '');
 t('(g) relative path not linked without a session cwd',
-  !noCwd._linkifyPaths(esc('see customers/rothco/x.csv now')).includes('file-link'),
-  noCwd._linkifyPaths(esc('see customers/rothco/x.csv now')));
+  !noCwd._linkifyPaths(esc('see customers/fabrikam/x.csv now')).includes('file-link'),
+  noCwd._linkifyPaths(esc('see customers/fabrikam/x.csv now')));
 t('(g) absolute path still linked without a session cwd',
   noCwd._linkifyPaths(esc('see /Users/d/x/y.py now')).includes('file-link'));
 

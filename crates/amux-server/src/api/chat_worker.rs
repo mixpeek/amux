@@ -266,7 +266,7 @@ pub(crate) async fn companion_route(
     // A PERSON IS NOT A LANE (sandbox, 2026-10-25). On a cloud server every
     // request from the signed-in owner carries `x-amux-session:
     // member:<email>`, so the rule above read the owner as automation, and
-    // automation may not start a stopped Chat tab: every message to mtp-demo's
+    // automation may not start a stopped Chat tab: every message to lakeshore-demo's
     // Chat tab was refused with "chat worker is not running". `person` is the
     // server-verified member actor, which no lane can forge.
     let from_owner = person || caller.trim().is_empty();
@@ -1198,7 +1198,7 @@ async fn finish_turn(
             limited, measured = true, n_considered = 1, verdict = "chat_turn_failed", "chat turn failed"),
     }
     // A companion that ran no tool and SAYS it did not check skipped the
-    // escalation ladder (primis@chat, 2026-10-06: asked why a mention had no
+    // escalation ladder (wingtip@chat, 2026-10-06: asked why a mention had no
     // Wikidata item, it answered from general knowledge with tools=0 and
     // "I haven't checked the worker's output"). Counted so a sweep can see it.
     if error.is_none() && !interrupted && a.tools.is_empty() && reply_admits_unchecked(&a.text) {
@@ -1762,7 +1762,7 @@ mod unchecked_reply_tests {
 
     #[test]
     fn an_admission_of_not_checking_is_detected() {
-        // The 2026-10-06 primis@chat reply, verbatim fragment.
+        // The 2026-10-06 wingtip@chat reply, verbatim fragment.
         assert!(reply_admits_unchecked(
             "I haven't checked the worker's output or searched Wikidata, so I can't tell you which parents exist."
         ));
@@ -3597,7 +3597,7 @@ mod companion_tests {
     }
 
     // Sandbox, 2026-10-25: every Chat tab message the signed-in owner sent to
-    // mtp-demo was refused with "chat worker is not running", because the
+    // lakeshore-demo was refused with "chat worker is not running", because the
     // member's session header made the send look like a lane's.
     #[tokio::test]
     async fn a_signed_in_member_starts_a_stopped_chat_tab_and_a_lane_does_not() {

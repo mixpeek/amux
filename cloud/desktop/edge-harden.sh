@@ -14,7 +14,7 @@
 # When the host is behind Cloudflare: /etc/amux/edge says "cloudflare" (bootstrap.sh writes it for
 # AMUX_BEHIND_CLOUDFLARE=1), or, with no such file, the site's name resolves only to Cloudflare
 # addresses. So proxying a host's DNS record is enough: its next update locks the origin, and an
-# un-proxied record opens it again (2026-10-31: TubeScience and every new amux Cloud server).
+# un-proxied record opens it again (2026-10-31: Tailspin and every new amux Cloud server).
 #   - ufw admits 80, 443 and 8443 only from Cloudflare's published ranges. Nobody reaches the web
 #     server except through Cloudflare. SSH (22) and tailscale0 are unchanged.
 #   - Caddy trusts Cloudflare's addresses for CF-Connecting-IP, and only theirs.

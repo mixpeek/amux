@@ -2256,7 +2256,7 @@ mod tests {
         let h1 = "Homepage DOWN from outside. (uptime canary exit 1)";
         let h2 = "Homepage DOWN from outside.    RE-NOTIFY: same condition, still unresolved after 61 min. (uptime canary exit 1)";
         assert_eq!(alert_shape(h1), alert_shape(h2));
-        assert_ne!(alert_shape(a), alert_shape("TubeScience search down since 14:10Z"));
+        assert_ne!(alert_shape(a), alert_shape("Tailspin search down since 14:10Z"));
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE owner_alerts (id INTEGER PRIMARY KEY, ts REAL, origin TEXT, claimed TEXT, message TEXT, reason TEXT, channels TEXT, deduped INTEGER)").unwrap();
         // The live table stores ts as INTEGER seconds; the fixture must too.

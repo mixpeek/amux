@@ -261,7 +261,7 @@ pub fn resolve_for_site(site: &str, cands: &[Candidate], default_profile: &str) 
     let bound = crate::integrations::browser_login_sync::is_session_bound(site);
     // The cookies cannot decide the PICK either: no profile holds a live
     // session for a bound site, so the one that happens to keep its cookies
-    // was chosen. Live, that was `ethan-tubescience`, a customer profile, for
+    // was chosen. Live, that was `ethan-tailspin`, a customer profile, for
     // every google.com task. Pick by registration, then the default.
     let mut choice = resolve_by_cookies(site, cands, default_profile, !bound);
     // A DEVICE-BOUND SESSION IS NEVER REPORTED AS SIGNED IN (AF-1022). Google

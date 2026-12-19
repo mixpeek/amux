@@ -948,7 +948,7 @@ test('successful sync clears stale offline feedback without hiding unrelated fai
 test('repeated Stop clicks across tabs retain one durable intent and one replay', async () => {
   const shared = sharedStorage();
   const a = fixture([], shared), b = fixture([], shared);
-  const url = '/api/sessions/tubescience/stop';
+  const url = '/api/sessions/tailspin/stop';
   await Promise.all([a.ctx._queueOp(url, {method:'POST'}), b.ctx._queueOp(url, {method:'POST'})]);
   assert.equal(JSON.parse(a.stored.get('amux_offline_queue')).length, 1);
   let calls = 0;

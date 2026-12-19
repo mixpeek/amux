@@ -1743,7 +1743,7 @@ fn clean_path(raw: &str) -> Result<PathBuf, String> {
     let s = s.trim_end_matches('/');
     let p = PathBuf::from(if s.is_empty() { "/" } else { s });
     if !p.is_absolute() {
-        return Err("give an absolute path, like ~/Dev/mixpeek/customers/primis".into());
+        return Err("give an absolute path, like ~/Dev/mixpeek/customers/wingtip".into());
     }
     if p.components().any(|c| c.as_os_str() == "..") {
         return Err("the path may not contain ..".into());

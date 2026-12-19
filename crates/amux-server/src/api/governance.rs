@@ -897,17 +897,17 @@ mod tests {
     }
 
     fn seed(c: &Connection) {
-        ledger::append(c, &ev("a1", 100, "member:ann@x.io", "worker:wexus"));
-        ledger::append(c, &ev("w1", 200, "worker:wexus", "worker:wexus/send"));
+        ledger::append(c, &ev("a1", 100, "member:ann@x.io", "worker:contoso"));
+        ledger::append(c, &ev("w1", 200, "worker:contoso", "worker:contoso/send"));
         ledger::append(c, &ev("a2", 300, "owner", "member:ann@x.io"));
-        ledger::append(c, &ev("b1", 400, "member:bob@x.io", "worker:rothco"));
+        ledger::append(c, &ev("b1", 400, "member:bob@x.io", "worker:fabrikam"));
     }
 
     #[test]
     fn a_held_row_stops_the_retention_prune_and_cannot_be_deleted() {
         let c = db();
         seed(&c);
-        place(&c, &HoldBody { actor: Some("worker:wexus".into()), ..Default::default() }, &owner()).unwrap();
+        place(&c, &HoldBody { actor: Some("worker:contoso".into()), ..Default::default() }, &owner()).unwrap();
         // Everything is past the cutoff; the prune stops before the held row.
         let n = ledger::prune(&c, 10_000).unwrap();
         assert_eq!(n, 1, "only a1, before the held w1, is pruned");
@@ -924,7 +924,7 @@ mod tests {
     fn a_lifted_hold_lets_the_prune_through_and_both_are_in_the_ledger() {
         let c = db();
         seed(&c);
-        let h = place(&c, &HoldBody { worker: Some("wexus".into()), ..Default::default() }, &owner()).unwrap();
+        let h = place(&c, &HoldBody { worker: Some("contoso".into()), ..Default::default() }, &owner()).unwrap();
         assert_eq!(h["held_rows"], 2, "{h}");
         lift(&c, h["id"].as_str().unwrap(), &owner()).unwrap();
         assert_eq!(lift(&c, h["id"].as_str().unwrap(), &owner()).unwrap()["ok"], false, "lifted once");
@@ -975,7 +975,7 @@ mod tests {
     fn erasing_ann_leaves_joann_whose_address_contains_hers() {
         let c = db();
         seed(&c);
-        ledger::append(&c, &ev("j1", 500, "member:joann@x.io", "worker:rothco"));
+        ledger::append(&c, &ev("j1", 500, "member:joann@x.io", "worker:fabrikam"));
         let ann = subject("ann@x.io").unwrap();
         let export = person(&c, &ann).unwrap();
         assert!(!export.to_string().contains("joann"), "ann's export holds only ann: {export}");
@@ -1045,7 +1045,7 @@ mod tests {
     fn export_marks_rows_past_a_break_as_unverified_and_filters_by_worker() {
         let c = db();
         seed(&c);
-        let (rows, s) = export_rows(&c, &ExportQuery { worker: Some("wexus".into()), ..Default::default() }).unwrap();
+        let (rows, s) = export_rows(&c, &ExportQuery { worker: Some("contoso".into()), ..Default::default() }).unwrap();
         let ids: Vec<&str> = rows.iter().map(|r| r["event_id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["a1", "w1"]);
         assert_eq!(s["chain_ok"], true);
@@ -1113,6 +1113,6 @@ mod tests {
     fn a_subject_is_a_person() {
         assert_eq!(subject("member:Ann@X.io").unwrap().actor, "member:ann@x.io");
         assert!(subject("owner").is_none());
-        assert!(subject("worker:wexus").is_none());
+        assert!(subject("worker:contoso").is_none());
     }
 }

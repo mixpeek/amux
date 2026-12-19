@@ -545,7 +545,7 @@ mod tests {
 
     #[test]
     fn path_shapes_hide_ids() {
-        assert_eq!(path_shape("/api/sessions/wexus/report"), "/api/sessions/*/report");
+        assert_eq!(path_shape("/api/sessions/contoso/report"), "/api/sessions/*/report");
         assert_eq!(path_shape("/api/board"), "/api/board");
         assert_eq!(path_shape("/api/board/AMUX-36"), "/api/board/*");
     }

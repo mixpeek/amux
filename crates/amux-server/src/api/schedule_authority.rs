@@ -743,22 +743,22 @@ mod tests {
     #[test]
     fn an_active_member_with_scope_keeps_authority_and_loses_it_when_scope_moves() {
         let dir = tempfile::tempdir().unwrap();
-        worker(dir.path(), "wexus");
+        worker(dir.path(), "contoso");
         let c = conn();
-        member(&c, "m@x.io", "worker", "wexus");
-        assert_eq!(decide(&c, dir.path(), "member:m@x.io", true, "wexus"), Decision::Allow("member:m@x.io".into()));
-        c.execute("UPDATE org_members SET scope_name='rothco' WHERE email='m@x.io'", []).unwrap();
-        assert!(matches!(decide(&c, dir.path(), "member:m@x.io", true, "wexus"), Decision::Lapsed(w) if w.contains("no longer has scope")));
+        member(&c, "m@x.io", "worker", "contoso");
+        assert_eq!(decide(&c, dir.path(), "member:m@x.io", true, "contoso"), Decision::Allow("member:m@x.io".into()));
+        c.execute("UPDATE org_members SET scope_name='fabrikam' WHERE email='m@x.io'", []).unwrap();
+        assert!(matches!(decide(&c, dir.path(), "member:m@x.io", true, "contoso"), Decision::Lapsed(w) if w.contains("no longer has scope")));
     }
 
     #[test]
     fn a_revoked_sign_in_or_offboarded_member_has_no_authority() {
         let dir = tempfile::tempdir().unwrap();
-        worker(dir.path(), "wexus");
+        worker(dir.path(), "contoso");
         let c = conn();
         member(&c, "m@x.io", "global", "");
         c.execute("UPDATE org_invites SET used_at=NULL WHERE email='m@x.io'", []).unwrap();
-        assert!(matches!(decide(&c, dir.path(), "member:m@x.io", true, "wexus"), Decision::Lapsed(w) if w.contains("no longer an active member")));
+        assert!(matches!(decide(&c, dir.path(), "member:m@x.io", true, "contoso"), Decision::Lapsed(w) if w.contains("no longer an active member")));
     }
 
     #[test]
@@ -766,10 +766,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let c = conn();
         assert!(matches!(decide(&c, dir.path(), "owner", true, "gone"), Decision::Lapsed(_)));
-        worker(dir.path(), "wexus");
-        assert_eq!(decide(&c, dir.path(), "owner", true, "wexus"), Decision::Allow("owner".into()));
-        assert!(matches!(decide(&c, dir.path(), "api-create", false, "wexus"), Decision::Unverified(_)));
-        assert!(matches!(decide(&c, dir.path(), "worker:gone", true, "wexus"), Decision::Lapsed(_)));
+        worker(dir.path(), "contoso");
+        assert_eq!(decide(&c, dir.path(), "owner", true, "contoso"), Decision::Allow("owner".into()));
+        assert!(matches!(decide(&c, dir.path(), "api-create", false, "contoso"), Decision::Unverified(_)));
+        assert!(matches!(decide(&c, dir.path(), "worker:gone", true, "contoso"), Decision::Lapsed(_)));
     }
 
     #[test]

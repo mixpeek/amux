@@ -11,7 +11,7 @@ test('an approval the server could not send reads as failed and is not queued', 
   const approves: string[] = [];
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.route(/\/api\/email\/approvals(?:\?.*)?$/, (r: any) => r.fulfill({ json: { pending: [{
-    id: ID, session: 'wexus', age_s: 60, expires: false, expires_in_s: null, requests: 1,
+    id: ID, session: 'contoso', age_s: 60, expires: false, expires_in_s: null, requests: 1,
     preview: { endpoint: 'send', from: '', to: 'buyer@example.org', subject: 'Agreement', body: 'Attached.',
       external_recipients: ['buyer@example.org'] },
   }], scheduled: [] } }));

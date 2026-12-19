@@ -7,7 +7,7 @@ Why this exists
 real bugs shipped unnoticed: the board's gate 409 on todo->doing, and the
 read-after-write hole where a just-created card was invisible for one GET. A
 human clicking through hits both immediately. An API seeder sails past both and
-reports success — which is how Capital Express ended up looking provisioned
+reports success — which is how Woodgrove ended up looking provisioned
 while its workspace was empty.
 
 So the same script both seeds a demo and serves as regression QA: the demo path

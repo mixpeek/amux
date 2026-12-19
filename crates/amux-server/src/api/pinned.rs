@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn a_worker_name_is_one_safe_path_segment() {
-        assert_eq!(worker_slug("mxp-tubescience").as_deref(), Some("mxp-tubescience"));
+        assert_eq!(worker_slug("mxp-tailspin").as_deref(), Some("mxp-tailspin"));
         assert!(worker_slug("../etc").is_none());
         assert!(worker_slug("a/b").is_none());
         assert!(worker_slug(".hidden").is_none());
@@ -423,12 +423,12 @@ mod tests {
     fn a_pinned_passage_is_saved_under_its_worker_and_never_overwrites() {
         let home = tempfile::tempdir().unwrap();
         let now = chrono::Local::now();
-        let a = save_passage(home.path(), Some("mxp-tubescience"), "SLO goal\nline two", now).unwrap();
-        let b = save_passage(home.path(), Some("mxp-tubescience"), "second", now).unwrap();
+        let a = save_passage(home.path(), Some("mxp-tailspin"), "SLO goal\nline two", now).unwrap();
+        let b = save_passage(home.path(), Some("mxp-tailspin"), "second", now).unwrap();
         assert_ne!(a, b);
-        assert!(a.starts_with(home.path().join("pins").join("mxp-tubescience")));
+        assert!(a.starts_with(home.path().join("pins").join("mxp-tailspin")));
         let body = std::fs::read_to_string(&a).unwrap();
-        assert!(body.contains("from mxp-tubescience") && body.contains("SLO goal\nline two"));
+        assert!(body.contains("from mxp-tailspin") && body.contains("SLO goal\nline two"));
         assert_eq!(passage_title("\n  SLO goal: plan and owners\nmore"), "SLO goal: plan and owners");
     }
 }

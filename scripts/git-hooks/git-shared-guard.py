@@ -162,7 +162,7 @@ DANGER = [
     # a 15:41 commit became a parentless root. For four hours every lane asking "is
     # fix X in sha Y" from that tree got a wrong NO for anything older than that
     # afternoon — with no error and no output — while GitHub's compare said
-    # ahead=163/141/318 for the same three pairs (tubescience, TUBES-2339).
+    # ahead=163/141/318 for the same three pairs (tailspin, TSPIN-2339).
     #
     # The caller is still unknown, and that is exactly why this belongs in the
     # guard: nothing in the repo does this (scripts/, .githooks/, server/scripts/

@@ -1122,10 +1122,10 @@ mod tests {
         // (Spamhaus PBL), which read as "no such mailbox" and refused 58
         // approvals. A blocklist refusal leaves the mailbox unmeasured.
         let pbl = "550 zen.mimecast.org Listed by PBL, see https://check.spamhaus.org/query/ip/1.2.3.4".to_string();
-        let v = with_mailbox(email_verdict("jane@elfbeauty.com", Some(true)), Some((Some(false), false, pbl)));
+        let v = with_mailbox(email_verdict("jane@example.com", Some(true)), Some((Some(false), false, pbl)));
         assert_eq!((v["ok"].as_bool(), v["mailbox_measured"].as_bool(), v["mailbox"].is_null()), (Some(true), Some(false), true), "{v}");
         assert!(v["mailbox_unmeasured_why"].as_str().unwrap_or("").contains("blocklist"), "{v}");
-        let v = with_mailbox(email_verdict("jane@elfbeauty.com", Some(true)), Some((Some(false), false, "550 5.1.1 User unknown".into())));
+        let v = with_mailbox(email_verdict("jane@example.com", Some(true)), Some((Some(false), false, "550 5.1.1 User unknown".into())));
         assert_eq!(v["ok"].as_bool(), Some(false), "a real no-such-user still fails: {v}");
     }
 

@@ -445,7 +445,7 @@ def modal_cases(home: str, boundaries: list[dict]) -> None:
     bare = os.path.join(home, "no-orchestrators.toml")
     with open(REGISTRY) as src, open(bare, "w") as fh:
         text = src.read()
-        fh.write(text.replace('orchestrators = ["amux-helper", "mxp-gs12", "tubescience-parity"]', "orchestrators = []"))
+        fh.write(text.replace('orchestrators = ["amux-helper", "mxp-gs12", "tailspin-parity"]', "orchestrators = []"))
     expect("orchestrator-modal: test fixture emptied the orchestrators list", "orchestrators = []" in open(bare).read())
     code, ev = run_payload(ASK, home, {"AMUX_SESSION": listed}, registry=bare)
     expect("orchestrator-modal: with nothing configured AskUserQuestion is allowed", code == 0 and not modal(ev), f"exit {code} {ev}")
@@ -469,12 +469,12 @@ def scheduling_cases(home: str, boundaries: list[dict]) -> None:
         hit = [e for e in ev if e.get("verdict") == "claude_scheduler_refused" and e.get("tool") == tool]
         expect(f"scheduling: {tool} is refused for an isolated worker (as launched)", code == 2 and bool(hit), f"exit {code} {ev}")
         expect(f"scheduling: the {tool} refusal names `{cmd}`", cmd in last_stderr, last_stderr)
-    code, ev = run_payload({"tool_name": "ScheduleWakeup", "tool_input": {}}, home, {"AMUX_SESSION": "wexus"})
+    code, ev = run_payload({"tool_name": "ScheduleWakeup", "tool_input": {}}, home, {"AMUX_SESSION": "contoso"})
     expect("scheduling: ScheduleWakeup is refused for a non-isolated worker", code == 2, f"exit {code} {ev}")
     code, ev = run_payload({"tool_name": "ScheduleWakeup", "tool_input": {}}, home,
                            {"AMUX_SESSION": None, "AMUX_ISOLATED_WORKER": None})
     expect("scheduling: a Claude session that is not an amux worker keeps ScheduleWakeup", code == 0, f"exit {code} {ev}")
-    code, ev = run_payload({"tool_name": "Monitor", "tool_input": {}}, home, {"AMUX_SESSION": "wexus"})
+    code, ev = run_payload({"tool_name": "Monitor", "tool_input": {}}, home, {"AMUX_SESSION": "contoso"})
     expect("scheduling: other tools (Monitor) are untouched", code == 0, f"exit {code} {ev}")
 
 

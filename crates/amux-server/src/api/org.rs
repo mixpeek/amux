@@ -462,8 +462,8 @@ pub(crate) fn authorize_local_member_request(
         return None;
     }
     // READ access to files under the working directories of the workers the
-    // grant covers (AC-482): a group member ("Elliot sees everything in the
-    // wexus group", the owner 2026-10-07) needs the group's documents, not only
+    // grant covers (AC-482): a group member ("Morgan sees everything in the
+    // contoso group", the owner 2026-10-07) needs the group's documents, not only
     // its workers and cards. GET only; uploads, renames and deletes stay
     // denied below. The path is canonicalized, so ".." cannot climb out.
     if *method == Method::GET {
@@ -3464,14 +3464,14 @@ mod member_file_tests {
 
     #[test]
     fn file_targets_come_from_the_right_place_and_dotdot_cannot_climb() {
-        let u: Uri = "/api/file/raw?path=%2Fhome%2Famux%2Fwexus%2Fa.md".parse().unwrap();
-        assert_eq!(member_file_target("/api/file/raw", &u).unwrap(), std::path::PathBuf::from("/home/amux/wexus/a.md"));
-        let u: Uri = "/api/file/raw-path/home/amux/wexus/a%20b+c.html".parse().unwrap();
-        assert_eq!(member_file_target("/api/file/raw-path/home/amux/wexus/a%20b+c.html", &u).unwrap(),
-            std::path::PathBuf::from("/home/amux/wexus/a b+c.html"));
+        let u: Uri = "/api/file/raw?path=%2Fhome%2Famux%2Fcontoso%2Fa.md".parse().unwrap();
+        assert_eq!(member_file_target("/api/file/raw", &u).unwrap(), std::path::PathBuf::from("/home/amux/contoso/a.md"));
+        let u: Uri = "/api/file/raw-path/home/amux/contoso/a%20b+c.html".parse().unwrap();
+        assert_eq!(member_file_target("/api/file/raw-path/home/amux/contoso/a%20b+c.html", &u).unwrap(),
+            std::path::PathBuf::from("/home/amux/contoso/a b+c.html"));
         let u: Uri = "/api/fs/delete?path=/x".parse().unwrap();
         assert!(member_file_target("/api/fs/delete", &u).is_none(), "only read routes are file targets");
-        assert!(canonical_or_lexical(std::path::Path::new("/nonexistent-amux/wexus/../../etc/passwd")).is_none());
+        assert!(canonical_or_lexical(std::path::Path::new("/nonexistent-amux/contoso/../../etc/passwd")).is_none());
         assert!(canonical_or_lexical(std::path::Path::new("relative/path")).is_none());
     }
 }

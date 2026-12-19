@@ -12,7 +12,7 @@ import type { AddressInfo } from 'net';
 
 test('Apps provisions an app and a file inside amux, a public app and a public folder', async ({ page, playwright }, testInfo) => {
   const app = http.createServer((req, res) => {
-    // Like mtp-demo's sign-in page: an app that forbids framing still shows in Apps.
+    // Like lakeshore-demo's sign-in page: an app that forbids framing still shows in Apps.
     res.writeHead(200, { 'Content-Type': 'text/html', 'X-Frame-Options': 'SAMEORIGIN' });
     res.end(`<h1>shared app</h1><p id="cookie">${(req.headers.cookie || '').replace(/</g, '')}</p>`);
   });
@@ -22,7 +22,7 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
   const dir = fs.mkdtempSync(path.join(os.homedir(), 'pagesfiles-'));
   fs.writeFileSync(path.join(dir, 'report.txt'), 'quarterly report');
   fs.writeFileSync(path.join(dir, '.secret'), 'never public');
-  // A deck in its own folder, beside its build script (sandbox rothco, 2026-10-26).
+  // A deck in its own folder, beside its build script (sandbox fabrikam, 2026-10-26).
   const deckDir = fs.mkdtempSync(path.join(os.homedir(), 'pagesdeck-'));
   fs.writeFileSync(path.join(deckDir, 'deck.html'), '<h1>the deck</h1>');
   fs.writeFileSync(path.join(deckDir, 'build_deck.py'), 'print(1)');

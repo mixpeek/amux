@@ -115,7 +115,7 @@ fn expand(home_dir: &Path, raw: &str) -> PathBuf {
 }
 
 /// The path with `.` and `..` folded and symlinks resolved as far as the path
-/// exists, so `customers/wexus/../rothco` and a link into another folder are
+/// exists, so `customers/contoso/../fabrikam` and a link into another folder are
 /// judged where they land.
 pub fn normalize(p: &Path) -> PathBuf {
     let mut lexical = PathBuf::new();
@@ -1003,8 +1003,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         let r = root.path();
-        worker(home.path(), "wexus", &r.join("customers/wexus"), "customers", "");
-        worker(home.path(), "rothco", &r.join("customers/rothco"), "customers", "");
+        worker(home.path(), "contoso", &r.join("customers/contoso"), "customers", "");
+        worker(home.path(), "fabrikam", &r.join("customers/fabrikam"), "customers", "");
         worker(home.path(), "helper", r, "amux", "");
         (home, root)
     }
@@ -1014,25 +1014,25 @@ mod tests {
         let (home, root) = fleet();
         let r = root.path();
         assert_eq!(
-            folder_decision(home.path(), "wexus", &r.join("customers/wexus/data/x.csv")),
+            folder_decision(home.path(), "contoso", &r.join("customers/contoso/data/x.csv")),
             FolderDecision::Allowed("the worker's own folder".into())
         );
-        assert!(matches!(folder_decision(home.path(), "wexus", &r.join("notes.md")), FolderDecision::Allowed(_)),
-            "the helper's root folder contains wexus's own: shared ground");
-        assert!(matches!(folder_decision(home.path(), "wexus", Path::new("/usr/share")), FolderDecision::Allowed(_)));
+        assert!(matches!(folder_decision(home.path(), "contoso", &r.join("notes.md")), FolderDecision::Allowed(_)),
+            "the helper's root folder contains contoso's own: shared ground");
+        assert!(matches!(folder_decision(home.path(), "contoso", Path::new("/usr/share")), FolderDecision::Allowed(_)));
     }
 
     #[test]
     fn another_customers_folder_is_a_boundary_even_through_dot_dot() {
         let (home, root) = fleet();
         let r = root.path();
-        let via = r.join("customers/wexus/../rothco/lead.md");
-        match folder_decision(home.path(), "wexus", &via) {
-            FolderDecision::Boundary { owner, .. } => assert_eq!(owner, "rothco"),
-            other => panic!("expected the rothco boundary, got {other:?}"),
+        let via = r.join("customers/contoso/../fabrikam/lead.md");
+        match folder_decision(home.path(), "contoso", &via) {
+            FolderDecision::Boundary { owner, .. } => assert_eq!(owner, "fabrikam"),
+            other => panic!("expected the fabrikam boundary, got {other:?}"),
         }
         // A worker whose folder holds everything still meets the deeper owner.
-        assert!(matches!(folder_decision(home.path(), "helper", &r.join("customers/rothco")),
+        assert!(matches!(folder_decision(home.path(), "helper", &r.join("customers/fabrikam")),
             FolderDecision::Boundary { .. }));
     }
 
@@ -1042,8 +1042,8 @@ mod tests {
         let r = root.path();
         std::fs::create_dir_all(home.path().join("env")).unwrap();
         std::fs::write(home.path().join("env/customers.env"),
-            format!("{FOLDERS_KEY}={}\n", r.join("customers/rothco").display())).unwrap();
-        match folder_decision(home.path(), "wexus", &r.join("customers/rothco/lead.md")) {
+            format!("{FOLDERS_KEY}={}\n", r.join("customers/fabrikam").display())).unwrap();
+        match folder_decision(home.path(), "contoso", &r.join("customers/fabrikam/lead.md")) {
             FolderDecision::Allowed(why) => assert!(why.contains("group customers"), "{why}"),
             other => panic!("expected a grant, got {other:?}"),
         }
@@ -1117,18 +1117,18 @@ mod tests {
     #[test]
     fn publish_and_message_levels() {
         let (home, _root) = fleet();
-        assert_eq!(publish_level(home.path(), "wexus").0, "public");
+        assert_eq!(publish_level(home.path(), "contoso").0, "public");
         assert!(publish_allows("internal", "internal") && !publish_allows("internal", "app"));
         assert!(!publish_allows("none", "internal"));
-        let env = home.path().join("sessions/wexus.env");
+        let env = home.path().join("sessions/contoso.env");
         let mut t = std::fs::read_to_string(&env).unwrap();
         t.push_str(&format!("{PUBLISH_KEY}=internal\n{MESSAGE_KEY}=group:ops,helper\n"));
         std::fs::write(&env, t).unwrap();
-        assert_eq!(publish_level(home.path(), "wexus"), ("internal".into(), "worker wexus".into()));
+        assert_eq!(publish_level(home.path(), "contoso"), ("internal".into(), "worker contoso".into()));
         let ops: BTreeSet<String> = ["ops".to_string()].into();
-        assert!(message_granted(home.path(), "wexus", "x", &ops).is_some());
-        assert!(message_granted(home.path(), "wexus", "helper", &BTreeSet::new()).is_some());
-        assert!(message_granted(home.path(), "wexus", "rothco", &BTreeSet::new()).is_none());
+        assert!(message_granted(home.path(), "contoso", "x", &ops).is_some());
+        assert!(message_granted(home.path(), "contoso", "helper", &BTreeSet::new()).is_some());
+        assert!(message_granted(home.path(), "contoso", "fabrikam", &BTreeSet::new()).is_none());
     }
 
     #[test]

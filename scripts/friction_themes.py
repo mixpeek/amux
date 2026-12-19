@@ -96,9 +96,9 @@ def lane_repo(session: str) -> str:
     if s.startswith("amux"):
         return "amux"
     if s.startswith("mixpeek") or s in {
-        "backend", "ts-gke", "tubescience", "mvs-infra", "mvs-research",
+        "backend", "ts-gke", "tailspin", "mvs-infra", "mvs-research",
         "studio-plg", "gtm-engine", "gtm-ticker", "cold-outbound", "primer",
-        "primis", "nissan", "autodesk", "radio-canada", "creative-dna",
+        "wingtip", "fourthcoffee", "proseware", "humongous", "creative-dna",
         "ai-video-editor", "general-canvas-apps", "social-media", "paid-social",
         "gtm-videos", "gtm-playbooks", "gtm-media-assets", "launch-videos",
     }:

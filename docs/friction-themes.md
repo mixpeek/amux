@@ -193,8 +193,8 @@ and no channel that lets real ones out — and the file previously only tracked 
 first. AF-510 carries the second.
 
 What made this visible: The owner sent "whats the status?" five times in three days to
-primis and tubescience. primis had 8 of 9 non-terminal cards in `needsyou` aged
-40-120h; tubescience 42 non-terminal, mostly blocked/needsyou at 70-259h. The
+wingtip and tailspin. wingtip had 8 of 9 non-terminal cards in `needsyou` aged
+40-120h; tailspin 42 non-terminal, mostly blocked/needsyou at 70-259h. The
 answer to his question was "it is waiting on you", and asking a lane was the only
 way to find that out.
 
@@ -302,7 +302,7 @@ WHAT THE EVIDENCE SAYS THE MECHANISM IS. The owner names it himself in MSG-37657
 "figure out why this wasn't automatically verified as part of the board gate". The
 gate is not the missing piece and adding prose is not either. Measured across the
 fleet the same day: 2260 cards are `verified`, so the gate is satisfiable at scale,
-and tubescience runs 95% verified across 619 of them. The distribution is bimodal,
+and tailspin runs 95% verified across 619 of them. The distribution is bimodal,
 not low: amux-cloud 75%, amux-gtm 64%, amux-homepage 39%, amux-frustrations 16%,
 amux 3%, all under the SAME group gate. The lanes with huge `done` piles are the
 ones that never ASK a peer, and nothing in the system asks for them. Verification
@@ -384,7 +384,7 @@ list to be written into a README so a human can enable them up front. That is th
 preflight this theme has been asking for, requested by the owner in his own words.
 
 Re-measured 2026-09-04: `rule-restatement:permissions` n=4 against a 1.08/day
-baseline, 3.7x, and ALL FOUR are the same lane (tubescience) on the same day.
+baseline, 3.7x, and ALL FOUR are the same lane (tailspin) on the same day.
 Scope reads MIXPEEK this pass rather than both. The specimens are the shape this
 theme names, every one mid-task: "why do I need this permission" (18:20), and
 "you should have GitHub access, access to the app ... and supabase credentials
@@ -552,7 +552,7 @@ found one of my three instances stale:
                          against whatever tsc-baseline.json was on disk, so a
                          peer's in-flight baseline decided your push.
   AUTOD-116 graft-push   CLAIM correct, CITATION does not resolve: that id is an
-                         unrelated Autodesk email card. Held on their memory, not
+                         unrelated Proseware email card. Held on their memory, not
                          on a card, and recorded that way rather than dropped.
 
 THE DISTINCTION THAT WORDING MISSED, and it changed the global rule. In Mixpeek
@@ -674,8 +674,8 @@ baseline (43x) across BOTH repos — 15 amux, 8 mixpeek — with the scanner
 reporting `prose_exists: false` and `already_written_in: []`.
 The messages are not complaints about the pile. They ask for a switch:
 "Toggle this worker so that it automatically drains the backlog. There should be
-an environment variable in the scope" (MSG-40011, primis) and "there should be a
-flag" (MSG-40009, tubescience). That switch already existed:
+an environment variable in the scope" (MSG-40011, wingtip) and "there should be a
+flag" (MSG-40009, tailspin). That switch already existed:
 `AMUX_DISPATCH_BACKLOG_WHEN_IDLE`, shipped by AMUX-4055 in 16eaeae0 at 22:00 on
 2026-09-02, default off, scoped worker > group > global.
 It was named in no prompt file, no doc, and no nudge text — checked, not assumed:
@@ -725,11 +725,11 @@ Two independent specimens in two days, at two different tiers of the same walk:
 - AF-570 (2026-09-07): the `group:amux` verified gate demands "functionality
   change is live and exercised" from card types that produce no functionality
   change.
-- AF-586 (2026-09-08), reported live by the `tubescience` lane during this
+- AF-586 (2026-09-08), reported live by the `tailspin` lane during this
   sweep: its WORKER-scope done gate is `["Implemented and merged", "Tests / lint
   pass", "Peer reviewed"]` and applies to every card type. Confirmed by reading
-  `GET /api/board/session-gates`. Four forced closes in one day (TUBES-2483,
-  TUBES-2484, TUBES-2493 research; TUBES-2503 relaying a verbal authorization),
+  `GET /api/board/session-gates`. Four forced closes in one day (TSPIN-2483,
+  TSPIN-2484, TSPIN-2493 research; TSPIN-2503 relaying a verbal authorization),
   because acking "merged/tested/peer-reviewed" for a source-read or an
   authorization relay would be false.
 

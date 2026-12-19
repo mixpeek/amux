@@ -312,8 +312,8 @@ If disk pressure prevents writing this audit, the installer reports
      deliberately `(worker OR amux_session)`, so it hands you the forbidden
      fallback under the name that reads like the safe one. Until 2026-09-06 the
      right filter did not exist at all and was silently dropped, which returned
-     the WHOLE LOG: measured that morning, `session=nissan` gave 146 rows of
-     which 137 were not nissan's, and `amux_session=nissan` gave 46,729 — every
+     the WHOLE LOG: measured that morning, `session=fourthcoffee` gave 146 rows of
+     which 137 were not fourthcoffee's, and `amux_session=fourthcoffee` gave 46,729 — every
      row in the window, under one lane's name. Every response now carries
      `ignored_params`; a non-empty one means your filter did not run and the
      rows you are holding are a superset, not an answer. Note that the old headline for this step said
@@ -338,7 +338,7 @@ If disk pressure prevents writing this audit, the installer reports
      probing whether a commit is safe, so it is a mutating METHOD against a
      read-shaped endpoint, and a lane that only ran `git commit` shows up with
      nothing else. It has manufactured a false silent-worker flag in three
-     consecutive sweeps (2026-08-16 creative-dna + radio-canada, 08-17
+     consecutive sweeps (2026-08-16 creative-dna + humongous, 08-17
      cold-outbound, 08-18 amux-cloud + random — the last two did *nothing else*
      all day). Exclude it before flagging, the same way GETs are excluded.
 

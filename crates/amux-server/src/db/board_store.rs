@@ -1421,7 +1421,7 @@ pub fn effective_gate_scoped(
 /// type — set its type", and that is true only when the TYPE DEFAULT is what
 /// refused. For a card in a scope with a custom gate, retyping changes nothing
 /// and the operator gets a retyped card and the same refusal. AF-168's reporter
-/// retyped TUBES-2053 code -> research, watched the done gate not re-derive, and
+/// retyped TSPIN-2053 code -> research, watched the done gate not re-derive, and
 /// concluded the override was pinned per-card; the hint is what sent them there.
 ///
 /// The precedence walk already knows which tier won — it returns the moment one
@@ -1431,7 +1431,7 @@ pub fn effective_gate_scoped(
 /// `KNOWN_TYPES` comment warns about one type over.
 ///
 /// It varies by TRANSITION, not just by scope: measured 2026-08-23,
-/// `group:amux` pins only `verified`, `tubescience` only `done`, `amux-cloud`
+/// `group:amux` pins only `verified`, `tailspin` only `done`, `amux-cloud`
 /// both `review` and `verified`. So the same card can have a type-derived gate
 /// at one transition and a scope-derived one at the next, and a hint keyed on
 /// "does this scope have an override" would be wrong half the time.
@@ -1967,7 +1967,7 @@ pub fn append_log(existing: Option<&str>, hhmm: &str, line: &str) -> String {
 /// chars`; these notes are copied because an answer to the ask must carry them.
 ///
 /// MG-2017, 2026-10-10: the owner's condition ("3eed662 must never delete
-/// TubeScience") sat in the card's desc, written by the Chat tab, and the
+/// Tailspin") sat in the card's desc, written by the Chat tab, and the
 /// approval clicked later reached the worker as a bare "Approved (MG-2017):
 /// ... Proceed." The worker landed the DSAR executor without the exclusion
 /// (274a2ec1e96). The desc could not say which lines were the owner's, so
@@ -2426,7 +2426,7 @@ impl IssueRow {
                 "prompt": self.callback_prompt,
                 "trigger": "dependency_resolution",
                 // AF-681: this used to be called `resolution_status`, which reads
-                // as "how did THIS card resolve" -- primis reported it reading
+                // as "how did THIS card resolve" -- wingtip reported it reading
                 // "verified" on a card that was actually `discarded`. It never
                 // answered that question: it is `verified_is_meaningful(item_type)`,
                 // a constant for the TYPE, computed the same way whether this card
@@ -5400,8 +5400,8 @@ mod tests {
         assert!(!has_asset_link("finished in 42.7s"));
         assert!(!has_asset_link("processed 1.93M rows"));
         assert_eq!(
-            asset_refs("customers/tubescience/.env"),
-            vec!["customers/tubescience/.env"],
+            asset_refs("customers/tailspin/.env"),
+            vec!["customers/tailspin/.env"],
             "a hidden dotfile is still a produced file"
         );
         assert_eq!(
@@ -6632,7 +6632,7 @@ mod tests {
         assert!(stored.callback_message_id.is_none());
     }
 
-    /// AF-681, reported by primis: `resolution_status` (now
+    /// AF-681, reported by wingtip: `resolution_status` (now
     /// `completion_label_for_type`) read "verified" on a card that had
     /// actually DISCARDED, which looks like a false claim about the outcome.
     /// It is not an outcome at all -- it is `verified_is_meaningful(item_type)`,
@@ -7382,12 +7382,12 @@ mod tests {
         let mut log = append_log(None, "08:00", &ask_note_log_line("old@chat", "stale condition"));
         log = append_log(Some(&log), "08:05", "mxp-gs12: todo -> needsyou");
         log = append_log(Some(&log), "08:10", "mxp-gs12: desc +40 chars");
-        log = append_log(Some(&log), "08:20", &ask_note_log_line("mxp-gs12@chat", "approved only if\nit never deletes TubeScience"));
+        log = append_log(Some(&log), "08:20", &ask_note_log_line("mxp-gs12@chat", "approved only if\nit never deletes Tailspin"));
         log = append_log(Some(&log), "08:30", &ask_note_log_line("api-anonymous", "also: card moved -> needsyou is fine"));
         assert_eq!(
             owner_notes_since_ask(&log),
             [
-                "mxp-gs12@chat: approved only if it never deletes TubeScience",
+                "mxp-gs12@chat: approved only if it never deletes Tailspin",
                 "api-anonymous: also: card moved -> needsyou is fine",
             ]
         );
@@ -7998,7 +7998,7 @@ column=silent type:code=outranked(2)"
     /// nothing would go red.
     ///
     /// That matters because the WRONG answer here is the incident: AF-168's
-    /// reporter retyped TUBES-2053 on a worker-scoped gate, watched it not
+    /// reporter retyped TSPIN-2053 on a worker-scoped gate, watched it not
     /// re-derive, and concluded the override was pinned per-card. Worker and
     /// Group are exactly the rungs that were never asserted.
     ///
@@ -8616,7 +8616,7 @@ everything to a clean machine.";
         );
 
         // WORKER — beats the group, and names the worker so the reader can go
-        // look. This is TUBES-2053's shape exactly.
+        // look. This is TSPIN-2053's shape exactly.
         scope_gate(&c, "backend", "done", r#"["Worker rule"]"#);
         let (g, src) = effective_gate_with_source(
             &c,

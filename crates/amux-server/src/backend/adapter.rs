@@ -2237,7 +2237,7 @@ Running 1 shell command · 5s…
 
     #[test]
     fn a_completed_turn_after_a_background_wait_is_idle() {
-        // ATE-45, Primis at 15:40. tmux keeps the provider-owned waiting row
+        // ATE-45, Wingtip at 15:40. tmux keeps the provider-owned waiting row
         // in scrollback after the child and parent have both completed. The
         // later completed-turn row is the ordered terminal edge; counting the
         // older row by presence pinned this exact frame WORKING for minutes.

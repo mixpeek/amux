@@ -12,7 +12,7 @@ A summary of the themes of what you tasked amux to do this week. ~443 substantiv
 
 **Browser / profiles (24).** Agents browsing as you for outbound. A real foundation bug found and fixed to a green round trip; increment 2 pending. Blocked, with POCs, on the cloud outage.
 
-**Creative-DNA / campaigns (11)** and **POCs / demos (7).** Earlier-stage: the creative manifest vision and the Pluralsight/prospect canvas apps. Both downstream of the browser work and the cloud host returning.
+**Creative-DNA / campaigns (11)** and **POCs / demos (7).** Earlier-stage: the creative manifest vision and the Lucerne/prospect canvas apps. Both downstream of the browser work and the cloud host returning.
 
 **The trend to act on:** your attention is heavily on making amux the source of truth (epic 1, mostly self-shipping) while the revenue-facing epics (infra, cost, POCs) sit blocked on either your decision or the cloud outage. The single unblock with the widest fan-out remains the AC-162 host-down.
 

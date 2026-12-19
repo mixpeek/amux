@@ -12,7 +12,7 @@ function stubServer(page: any, admin: boolean) {
   const calls: { method: string; path: string; body: any }[] = [];
   const channels: any[] = [
     { conv: 'g:general', name: 'general', title: '', private: false, archived: false, people: 2, workers: [] },
-    { conv: 'g:wexus', name: 'wexus', title: '', private: false, archived: false, people: 2, workers: ['ed'] },
+    { conv: 'g:contoso', name: 'contoso', title: '', private: false, archived: false, people: 2, workers: ['ed'] },
   ];
   const people: Record<string, Person[]> = {};
   const peopleFor = (name: string) => (people[name] ||= [
@@ -73,10 +73,10 @@ async function atLeast44(loc: any) {
 test('a member sees no channel settings', async ({ page }) => {
   const calls = stubServer(page, false);
   await openMessages(page);
-  await expect(page.locator('#cv-channels [data-cv="g:wexus"]')).toBeVisible();
+  await expect(page.locator('#cv-channels [data-cv="g:contoso"]')).toBeVisible();
   await expect(page.locator('#cv-manage-channels')).toHaveCount(0);
-  await page.locator('#cv-channels [data-cv="g:wexus"]').click();
-  await expect(page.locator('#cv-title')).toHaveText('#wexus');
+  await page.locator('#cv-channels [data-cv="g:contoso"]').click();
+  await expect(page.locator('#cv-title')).toHaveText('#contoso');
   await expect(page.locator('#cv-chan-gear')).toHaveCount(0);
   expect(calls, 'the page never called a settings route for a member').toEqual([]);
 });
@@ -87,7 +87,7 @@ test('an admin creates a channel, adds and removes people, renames and archives 
   const phone = page.viewportSize()!.width <= 600;
 
   // From a channel's header (one row on a phone too).
-  await page.locator('#cv-channels [data-cv="g:wexus"]').click();
+  await page.locator('#cv-channels [data-cv="g:contoso"]').click();
   const gear = page.locator('#cv-chan-gear');
   await expect(gear).toBeVisible();
   if (phone) {
@@ -99,7 +99,7 @@ test('an admin creates a channel, adds and removes people, renames and archives 
   await expect(page.locator('#cv-ch-body .cv-ch-person[data-email="mate@example.com"]')).toBeVisible();
   await page.locator('#cv-ch-body .cv-ch-person[data-email="mate@example.com"] button').click();
   await expect(page.locator('#cv-ch-body .cv-ch-person[data-email="mate@example.com"] button')).toHaveText('Add');
-  expect(calls.at(-2)).toEqual({ method: 'DELETE', path: '/wexus/members/mate%40example.com', body: null });
+  expect(calls.at(-2)).toEqual({ method: 'DELETE', path: '/contoso/members/mate%40example.com', body: null });
   await page.locator('#modal-btns .btn.primary').click();
 
   // From the sidebar: create a private channel and add someone.

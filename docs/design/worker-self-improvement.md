@@ -21,7 +21,7 @@ counts only time inside attempts and the biggest loss is outside them.
 | worker | busy h / 168 | busy h by day, 10-24 .. 10-30 | open cards now |
 |---|---|---|---|
 | mxp-gs12 | 74.6 | 12.8 12.8 12.6 13.6 8.1 7.0 4.8 | 83 backlog, 1 doing |
-| tubescience-parity | 64.2 | 4.6 7.7 13.9 12.5 7.1 11.4 6.2 | 28 backlog, 7 todo, 1 doing |
+| tailspin-parity | 64.2 | 4.6 7.7 13.9 12.5 7.1 11.4 6.2 | 28 backlog, 7 todo, 1 doing |
 
 Both were idle more than half the week with full boards. mxp-gs12 fell from
 ~13 busy hours a day to 4.8 while 79 of its 83 cards sat parked on
@@ -32,7 +32,7 @@ Both were idle more than half the week with full boards. mxp-gs12 fell from
 | worker | finished | share of attempt time on finished work | top waste |
 |---|---|---|---|
 | mxp-gs12 | 9 of 48 cards | 18% of 41.3 h | parked_waiting 14.7 h, review 11.3 h, blocked 6.1 h |
-| tubescience-parity | 40 of 79 cards | 21% of 49.1 h | parked_waiting 22.6 h, lease_expired 11.5 h |
+| tailspin-parity | 40 of 79 cards | 21% of 49.1 h | parked_waiting 22.6 h, lease_expired 11.5 h |
 
 Today nothing reads these numbers: no worker called `/api/velocity` or ran
 `amux velocity` in today's server log. The "Your velocity" section reaches a
@@ -161,7 +161,7 @@ the kind the harness fixes. Same scores as iteration 2 for what ships now
   decides.
 - Signals: `verdict=trigger_fired_unparked`, `verdict=wait_freed_slot`,
   `verdict=idle_lane_prose_park_prompt`, each with the card.
-- Proof: busy hours and parked_waiting hours on mxp-gs12 and tubescience-parity
+- Proof: busy hours and parked_waiting hours on mxp-gs12 and tailspin-parity
   against the baseline above, re-measured 2026-11-06.
 
 Why it compounds: the harness stops holding work back on things it can check,

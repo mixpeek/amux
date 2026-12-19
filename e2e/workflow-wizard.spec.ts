@@ -90,18 +90,18 @@ test('answers become a brief and start the New Worker dialog with it', async ({ 
   await expect(page.locator('#wfw-name')).toHaveValue('match-last-week-s');
 
   // Hand-off: the existing dialog, prefilled; the create request carries the brief.
-  await page.locator('#wfw-name').fill('wexus-payments');
+  await page.locator('#wfw-name').fill('contoso-payments');
   await page.locator('#wfw-create').click();
   await expect(page.locator('#wfw-overlay')).not.toHaveClass(/active/);
   await expect(page.locator('#create-overlay')).toHaveClass(/active/);
-  await expect(page.locator('#create-name')).toHaveValue('wexus-payments');
+  await expect(page.locator('#create-name')).toHaveValue('contoso-payments');
   await expect(page.locator('#create-prompt')).toHaveValue(/Save this brief as WORKFLOW\.md/);
   await page.evaluate(async () => {
     (document.getElementById('create-dir') as HTMLInputElement).value = '/';
     await submitCreate();
   });
   await expect.poll(() => body).not.toBeNull();
-  expect(body.name).toBe('wexus-payments');
+  expect(body.name).toBe('contoso-payments');
   expect(body.prompt).toBe(brief.trim());
   expect(errors, errors.join('\n')).toEqual([]);
 });

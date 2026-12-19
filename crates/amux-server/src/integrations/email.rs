@@ -161,7 +161,7 @@ pub fn sig_html_to_text(sig_html: &str) -> String {
     // `<[^>]+>` stripper below and were DELETED, so every line break in a real
     // signature silently vanished.
     //
-    // What the recipient saw, from the primis reply of that evening, read back
+    // What the recipient saw, from the wingtip reply of that evening, read back
     // off the SENT message rather than reasoned about:
     //
     //   Alex Owner
@@ -485,7 +485,7 @@ pub fn compose_bodies(body: &str, sig_html: &str) -> (String, String, bool) {
     // (owner, 2026-08-25, with a rendered screenshot).
     //
     // `pre-wrap` ALONE was not enough, and the proof is inside one delivered
-    // message. The welcome email to siripuru.v@media.net went out with a correct
+    // message. The welcome email to v.reddy@example.com went out with a correct
     // MIME — 11 blank-line breaks in text/plain, `pre-wrap` plus raw newlines in
     // the HTML, both verified by reading the SENT message back. It rendered as a
     // wall of text, breaks lost mid-sentence ("adtech-platform-docs You work in
@@ -1670,7 +1670,7 @@ impl GmailClient {
     /// Fetch ONE message with `format=full` and return its FULL parsed body (not
     /// the snippet) plus the attachment list. The read-one endpoint reused the
     /// LIST path (metadata + `snippet`), so bodies were truncated and attachments
-    /// invisible (AMUX-3354, autodesk).
+    /// invisible (AMUX-3354, proseware).
     pub async fn get_message_full(&self, account: &str, gmail_id: &str) -> Result<Value, String> {
         let url = format!("{GMAIL_BASE}/messages/{}?format=full", urlencode(gmail_id));
         let full = self.api(account, "GET", &url, None).await?;
@@ -1774,7 +1774,7 @@ impl GmailClient {
     }
 
     /// Download one attachment's raw bytes by its Gmail `attachmentId` (from
-    /// `get_message_full`'s attachments list) — AMUX-3354/autodesk.
+    /// `get_message_full`'s attachments list) — AMUX-3354/proseware.
     pub async fn get_attachment(
         &self,
         account: &str,
@@ -2517,7 +2517,7 @@ pub fn attachment_kind(mime: &str, size: i64, inline: bool) -> &'static str {
 /// a non-empty `filename`). Each entry names the filename, mime type, size and
 /// the Gmail `attachmentId` (fetchable at
 /// `/messages/{id}/attachments/{attachmentId}`). Used by the read-one endpoint
-/// (AMUX-3354/autodesk): a snippet-only read hid attachments entirely.
+/// (AMUX-3354/proseware): a snippet-only read hid attachments entirely.
 pub fn collect_attachments(payload: &Value) -> Vec<Value> {
     fn header(node: &Value, name: &str) -> String {
         node.get("headers")
@@ -2539,7 +2539,7 @@ pub fn collect_attachments(payload: &Value) -> Vec<Value> {
         if !filename.is_empty() {
             // `filename` is set on INLINE images too (signature logos, cid: images
             // in the HTML), so "has a filename" is not "is a real attachment"
-            // (autodesk, AMUX-3354: 9 of 13 parts were one repeated inline logo).
+            // (proseware, AMUX-3354: 9 of 13 parts were one repeated inline logo).
             // Inline iff Content-Disposition says so, or it is absent but the part
             // carries a Content-ID the HTML body references.
             let disp = header(node, "Content-Disposition").to_lowercase();
@@ -2977,7 +2977,7 @@ mod tests {
 
         // THE REAL SIGNATURE, not a convenient one (owner, 2026-08-24:
         // "formatting wasn't retained"). Lifted from the sent MIME of the
-        // primis reply — Gmail's editor puts an inline style on EVERY break,
+        // wingtip reply — Gmail's editor puts an inline style on EVERY break,
         // and the old `<\s*br\s*/?>` matched none of them, so they fell through
         // to the tag stripper and were deleted.
         //
@@ -3026,15 +3026,15 @@ mod tests {
     #[test]
     fn address_parsing_handles_quoted_names_and_lists() {
         assert_eq!(
-            parse_addresses(r#""Howard, Mark" <mhoward@lucihub.com>, jane@x.co, Bob <bob@y.z>"#),
-            vec!["mhoward@lucihub.com", "jane@x.co", "bob@y.z"]
+            parse_addresses(r#""Howard, Mark" <mhoward@example.com>, jane@x.co, Bob <bob@y.z>"#),
+            vec!["mhoward@example.com", "jane@x.co", "bob@y.z"]
         );
         assert_eq!(parse_addresses(""), Vec::<String>::new());
     }
 
     /// Structure must survive a client that strips CSS (owner, 2026-08-25).
     ///
-    /// THE SPECIMEN: the welcome email to siripuru.v@media.net rendered as a
+    /// THE SPECIMEN: the welcome email to v.reddy@example.com rendered as a
     /// wall of text — "adtech-platform-docs You work in adtech", breaks lost
     /// mid-sentence — while its MIME was correct: 11 blank-line breaks in
     /// text/plain and `pre-wrap` with raw newlines in the HTML, both read back
@@ -3342,7 +3342,7 @@ mod tests {
     fn inline_phone_photos_are_content_and_small_logos_are_signature() {
         // John Goodman's iPhone email: 9 inline JPEG photos, ~150 KB each.
         assert_eq!(attachment_kind("image/jpeg", 157_757, true), "content");
-        // The Nissan Outlook spacer: an 823-byte inline JPEG.
+        // The Fourthcoffee Outlook spacer: an 823-byte inline JPEG.
         assert_eq!(attachment_kind("image/jpeg", 823, true), "signature");
         assert_eq!(attachment_kind("application/pdf", 900, true), "content");
         assert_eq!(

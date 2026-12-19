@@ -244,7 +244,7 @@ def walk(cookie, org, label):
     # pasted prompt is the specific failure mode seen on the local board (AMUX-2474),
     # and flagging it tells the reviewer where to look without deciding for them.
     # NO archived filter. The first version asked for archived=0 and reported
-    # "0 open issues" for Capital Express (jacob@) — which has SEVEN, all archived
+    # "0 open issues" for Woodgrove (jacob@) — which has SEVEN, all archived
     # and all still in `todo`, including QA scaffolding ("Reply with exactly:
     # QUOTA-OK"). That is the ethos rule-1 trap in its purest form: a view that
     # does not share the predicate of the thing it claims to describe, reporting
@@ -286,12 +286,19 @@ def walk(cookie, org, label):
     # /api/fs/list, not /api/files — the latter does not exist and 404s, which
     # reads as "no files" rather than "wrong endpoint". A reviewer would have
     # taken that as evidence the workflow produced nothing.
-    # Try each env's own layout. Wexus keeps its workbooks in /root/wexus while
-    # the Capital Express envs use /root/demo — assuming one path reports a
-    # populated environment as empty, which is the worst direction for a demo
-    # review: it reads as "the workflow produced nothing".
+    # Try each env's own layout. A plan seeds its workbooks under /root/<plan stem>
+    # (cloud/plans/northpeak.json uses /root/northpeak) or under /root/demo.
+    # Assuming one path reports a populated environment as empty, which is the
+    # worst direction for a demo review: it reads as "the workflow produced
+    # nothing". The stem comes from the local org label, so no customer name
+    # lives in this repo.
+    _stem = re.sub(r"[^a-z0-9]+", "-", str(label).lower()).strip("-")
+    # "Northpeak (demo)" slugs to northpeak-demo; the plan seeds /root/northpeak,
+    # so the label's first word is tried too.
+    _first = _stem.split("-")[0]
+    _cands = ["/root/demo"] + [f"/root/{x}" for x in dict.fromkeys((_stem, _first)) if x] + ["/root"]
     st, files = 0, None
-    for _cand in ("/root/demo", "/root/wexus", "/root"):
+    for _cand in _cands:
         st, files = get(cookie, f"/api/fs/list?path={_cand}", org)
         if isinstance(files, dict) and any(isinstance(files.get(k), list)
                                            for k in ("entries", "files", "items", "list")):
@@ -306,6 +313,9 @@ def walk(cookie, org, label):
                 ents = files[k]
                 break
     if ents is not None:
+        if demo_dir == "/root":
+            print("\n  WARNING: no workspace folder found (tried "
+                  + ", ".join(_cands[:-1]) + "); /root below is the system root, not workflow output")
         print(f"\n  FILES in {demo_dir}: {len(ents)} — the workflow's inputs and outputs")
         for f in ents[:14]:
             nm = f.get("name") if isinstance(f, dict) else str(f)

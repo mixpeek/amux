@@ -289,7 +289,7 @@ const LONG_BY_DESIGN: &[(&str, f64)] = &[
     // batch-above-20 path, and its Gmail quota bound. `search` additionally fans
     // out across every connected account concurrently when no `account=` is
     // given, and `join_all` waits for the slowest, so a wide query pays the
-    // worst account's latency. The filed row was `q=primis&days=120` with no
+    // worst account's latency. The filed row was `q=wingtip&days=120` with no
     // account: three mailboxes, 120 days, 10.076s.
     //
     // Measured over 7 days: 3226 requests, min 131ms, mean 657ms, worst 11.35s,
@@ -4799,7 +4799,7 @@ pub fn detect_silent(
                 let _ = stale_s;
                 // A RATE LIMIT IS TEMPORARY, AND CLAUDE'S BANNER SAYS WHEN
                 // (AMUX-3815). This card used to tell the board "this queue will
-                // not drain on its own" about `tubescience`, whose own pane read
+                // not drain on its own" about `tailspin`, whose own pane read
                 // "continuing automatically at 8:30pm" — 35 minutes away. The
                 // claim was not merely unhelpful, it contradicted
                 // `lane_block_reason_from`'s own comment ("a rate limit is by
@@ -13299,7 +13299,7 @@ mod tests {
 
     /// AMUX-3815: a rate limit lifts by itself, and Claude's banner says when.
     ///
-    /// THE SPECIMEN IS `tubescience`. This detector filed "steering queue
+    /// THE SPECIMEN IS `tailspin`. This detector filed "steering queue
     /// cannot drain (rate-limited), oldest 91 min" with the verdict "This queue
     /// will not drain on its own", while the lane's own pane read "Usage limit
     /// reached · continuing automatically at 8:30pm" — 35 minutes out. amux had
@@ -16234,7 +16234,7 @@ mod tests {
     /// `email::inbox_messages`, so both inherit its 8-wide concurrency, its
     /// batch-above-20 path and its Gmail quota bound. `inbox` had a 30s budget
     /// since AMUX-3519; `search` did not, and filed at 10.076s on
-    /// `q=primis&days=120` with no account, which fans out across three
+    /// `q=wingtip&days=120` with no account, which fans out across three
     /// mailboxes concurrently and waits for the slowest.
     ///
     /// THE SPECIMEN IS THE FIXTURE: 10_076ms is the filed row, and 11_350ms is

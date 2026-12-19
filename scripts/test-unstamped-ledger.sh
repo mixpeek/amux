@@ -253,7 +253,7 @@ esac
 #    FEATURE THAT NO LONGER EXISTS.
 #
 #    ./amux says so itself, right above the ledger: "direct terminal pasting was
-#    removed after the TubeScience stacked-draft incident (AMUX-4359)". There is
+#    removed after the Tailspin stacked-draft incident (AMUX-4359)". There is
 #    no `-l "$marked"` line, no `local marked=`, and no `_record_unstamped_send`
 #    call site anywhere in the CLI.
 #

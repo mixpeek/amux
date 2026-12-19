@@ -7282,7 +7282,7 @@ mod tests {
                     conn,
                     &make_row(
                         "SCHED-419",
-                        "tubescience",
+                        "tailspin",
                         Some("0 * * * *"),
                         "2020-01-01T00:00",
                     ),

@@ -24,7 +24,7 @@ One row of controls on top, the list below. On a phone the controls scroll sidew
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │ RUNNING (3)                                                                          │
 │ ┌──────────────────────────────────────────────────────────────────────────────────┐ │
-│ │ ● box-mxp-tubescience-565c15         mxp-tubescience · customers                 │ │
+│ │ ● box-mxp-tailspin-565c15         mxp-tailspin · customers                 │ │
 │ │ StratRat on Mixpeek in production, verified                                     │ │
 │ │ n2-standard-16 · on-demand · us-east1-b       $0.97/h · $11.40 so far           │ │
 │ │ ████████████████████░░░░░░  20 h 57 m left        idle stop: active 2 min ago   │ │
@@ -63,7 +63,7 @@ Connections), in a browser a new tab, on iPhone a full-screen sheet. In every ca
 own amux through its door, over the IAP tunnel, behind this server's sign-in.
 
 ```
-┌ ← Boxes   box-mxp-tubescience-565c15 ● ready   20 h 57 m · $11.40   [Files] [⋯] ─────┐
+┌ ← Boxes   box-mxp-tailspin-565c15 ● ready   20 h 57 m · $11.40   [Files] [⋯] ─────┐
 │                                                                                      │
 │                 the box's own amux: its workers, terminals, board, files             │
 │                                                                                      │
@@ -85,7 +85,7 @@ A modal (the shared `.modal`), one screen, with the price updating as you choose
 │ Capacity    (Spot, retry then on-demand) (On-demand) (Keep)  │
 │ Ends after  [ 4 h ▾ ]   and when "done when" passes          │
 │ Bring       + Folder  + Repo  + Secret  + GitHub access      │
-│             ~/Dev/primis/data  → ~/data   2.1 GB via bucket  │
+│             ~/Dev/wingtip/data  → ~/data   2.1 GB via bucket  │
 │             mixpeek/mixpeek:push                             │
 │ Owner       [ mxp-presales ▾ ]                               │
 │ ──────────────────────────────────────────────────────────── │

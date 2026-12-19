@@ -424,7 +424,7 @@ def parse_grant(s: str):
                              "scoped to that resource; allowed project roles: " + ", ".join(ROLE_ALLOW))
         return {"kind": "role", "role": role}
     if kind == "secret" and rest:
-        # One Secret Manager secret, by name (owner via mxp-tubescience, 2026-12-14): the only other
+        # One Secret Manager secret, by name (owner via mxp-tailspin, 2026-12-14): the only other
         # route to a secret was a project role that reads every secret, which the role allowlist refuses.
         name, _, proj = rest.partition("@")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", name) or (proj and not re.fullmatch(r"[a-z][a-z0-9-]{4,29}", proj)):
@@ -2790,7 +2790,7 @@ def cmd_ls(a):
 
 def remote_cmd(rest: list) -> str:
     """One argument is a command line for the remote shell, as with ssh: `amux box ssh ID -- 'a; b'`
-    runs both (shlex.join had quoted it into one program name, mxp-presales and mxp-tubescience,
+    runs both (shlex.join had quoted it into one program name, mxp-presales and mxp-tailspin,
     2026-12-14). Several arguments keep each one whole, so `-- sh -c 'a; b'` and the dashboard's
     `bash -lc '<cmd>'` reach the box with their script as one argument."""
     return rest[0] if len(rest) == 1 else shlex.join(rest)

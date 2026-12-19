@@ -52,8 +52,8 @@ intended worker, or move to backlog, and never bulk-assign into one queue.
 | AMHC-2 | amux-meta-helper-chat | Structure request: unblock everything yourself | Discard (same relay) |
 | MOC-1 | mixpeek-override-chat | Structure request: questions about the md | Discard (questions, answered in chat) |
 | MOC-2 | mixpeek-override-chat | Structure request: monthly min/max | Discard (question) |
-| TPC-2 | tubescience-parity-chat | Audit existing Mixpeek resources and data import strategy | Reassign → tubescience-parity |
-| TPC-3 | tubescience-parity-chat | Design and document collection/namespace schema | Reassign → tubescience-parity |
+| TPC-2 | tailspin-parity-chat | Audit existing Mixpeek resources and data import strategy | Reassign → tailspin-parity |
+| TPC-3 | tailspin-parity-chat | Design and document collection/namespace schema | Reassign → tailspin-parity |
 | CD-106 | chat-demo | Verify message sent to @amux regarding chat rendering | Discard (demo) |
 | CD-107 | chat-demo | Create task for chat output rendering in amux | Discard (demo) |
 

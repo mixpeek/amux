@@ -115,7 +115,7 @@ delivery and card moves all stand in for dispatch").
 The audit's single most expensive harness pattern: lanes sat idle with full
 boards, and the owner found out by asking. Idle with todo waiting showed in
 36, 23, 17 and 8 of 171 samples (Part 5, quantities). In the 344-minute
-overnight window on 10-28, tubescience-parity was idle 295 minutes, mxp-gs12
+overnight window on 10-28, tailspin-parity was idle 295 minutes, mxp-gs12
 248, mixpeek-cicd 315. Owner status questions were 86 of 465 rows on
 mxp-gs12. Two scheduled wakers (SCHED-813, 106 fires; SCHED-880, 24 turns)
 were built to cover it and did not.
@@ -254,7 +254,7 @@ were built to cover it and did not.
 
 - **Challenge:** on 10-31 about 10,900 USD of rate-card attribution in 24
   hours, 87.7% background. Board-drive nudges 3,385 USD and peer messages
-  3,065 USD against 1,338 USD of typed owner prompts. tubescience-parity took
+  3,065 USD against 1,338 USD of typed owner prompts. tailspin-parity took
   761 USD of nudges (Part 1, theme 7).
 - **Change:** attribute every turn to its trigger (owner, peer, nudge,
   schedule, goal keeper) and show the split per lane. A lane whose
@@ -314,7 +314,7 @@ were built to cover it and did not.
 ### 14. Owner rulings are recorded once and superseded explicitly (build)
 
 - **Challenge:** rulings had to be repeated: scale to zero 7 times, primitives
-  4, "do not depend on TubeScience" 4, local first twice 10 days apart. The
+  4, "do not depend on Tailspin" 4, local first twice 10 days apart. The
   local-first ruling of 10-21 was in memory and still came back as an
   outburst on 10-31 (Part 5). Spend rules changed six times in five days.
 - **Change:** built on the memories primitive. When the owner
@@ -389,7 +389,7 @@ were built to cover it and did not.
 ### 19. A restarted worker gets its open work back (build)
 
 - **Challenge:** "Restarted with no memory of the prior turn" (Part 5);
-  29 compactions on tubescience-parity in 14 days; handoff state in
+  29 compactions on tailspin-parity in 14 days; handoff state in
   `~/.amux/tmp`; the 10-30 tmux crash lost a wake that was delivered by hand.
 - **Change:** on start or restart, amux delivers one context message: the
   lane's `doing` card, its open owner requests (`amux requests --open`), and

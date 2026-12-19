@@ -35,9 +35,9 @@ struct DeepLink: Equatable {
 
     /// The server to offer a way back to after a link switched the app to
     /// another server: the one on screen before, when it was a different one.
-    /// A link to blackspruce.amux.io tapped in sandbox.amux.io's Messages goes
+    /// A link to acmeproperty.amux.io tapped in sandbox.amux.io's Messages goes
     /// out to iOS, comes back as a universal link, and switched the app to
-    /// Black Spruce's sign-in, which counts as a dashboard page, so no back
+    /// Acme Property's sign-in, which counts as a dashboard page, so no back
     /// button showed (Doron, 2026-12-18: "there's no back button. I can't get
     /// back to amux").
     static func returnTo(before: URL?, opened: URL) -> URL? {

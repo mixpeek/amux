@@ -844,7 +844,7 @@ mod tests {
         assert_eq!(classify("budget", "anything"), ("other", 1));
         // Live 2026-09-27 specimens: real spend stays money...
         assert_eq!(classify("budget", "Do you approve a TS indexer node (about $90-130/mo spot or $390-425/mo on-demand), or hold?"), ("money", 0));
-        assert_eq!(classify("budget", "Do you approve GPU spend to re-extract the two broken TubeScience indexes?"), ("money", 0));
+        assert_eq!(classify("budget", "Do you approve GPU spend to re-extract the two broken Tailspin indexes?"), ("money", 0));
         assert_eq!(classify("budget", "This spends money (3 extra paid canary batches, cents each): may mixpeek-cicd raise today's allowance so the P0 credential-leak fix ships before 00:00?"), ("money", 0));
         // GC-12, auto-approved as `other` on 2026-09-30 before this was money.
         assert_eq!(classify("budget", "May the ephemeral-plane workflow bring up a throwaway GCP plane (pools from 0, Mongo, MVS and Ray for one run, torn down after), and what is the per-run dollar budget?"), ("money", 0));
@@ -853,7 +853,7 @@ mod tests {
         assert_eq!(classify("budget", "What are the per-million rates for the codex and gemini model families?"), ("other", 1));
         assert_eq!(classify("budget", "Six registered goal-spec lanes (gs-2, gs-3, gs-5) are dead; archive them?"), ("other", 1));
         // Outbound to a person outside stays outbound.
-        assert_eq!(classify("external", "Approve the welcome email to partners@thefasttrackgirl.com?"), ("outbound", 0));
+        assert_eq!(classify("external", "Approve the welcome email to partners@example.com?"), ("outbound", 0));
         assert_eq!(classify("customer_outbound", "x"), ("outbound", 0));
         assert_eq!(
             classify("decision", "Approve about $1,000 of API spend?"),

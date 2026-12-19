@@ -1102,7 +1102,7 @@ mod tests {
     #[test]
     fn one_card_per_item_and_the_decision_closes_it() {
         let (_d, _store, c) = conn();
-        let a = ask("grant", "g1", "wexus", json!({"key": "merchant:acme", "amount_usd": 20.0}));
+        let a = ask("grant", "g1", "contoso", json!({"key": "merchant:acme", "amount_usd": 20.0}));
         let card = file_in(&c, &a, 100.0).unwrap().expect("first ask files a card");
         assert_eq!(status(&c, &card), "needsyou");
         assert!(file_in(&c, &a, 101.0).unwrap().is_none(), "the same item never files a second card");
@@ -1114,7 +1114,7 @@ mod tests {
         assert!(resolve_in(&c, "grant", "g1", "rejected", "x", None, None, None, 103.0).unwrap().is_none(),
             "a decided item is never decided twice");
         assert_eq!(status(&c, &card), "done");
-        let rej = file_in(&c, &ask("publish", "p1", "wexus", json!({})), 104.0).unwrap().unwrap();
+        let rej = file_in(&c, &ask("publish", "p1", "contoso", json!({})), 104.0).unwrap().unwrap();
         resolve_in(&c, "publish", "p1", "rejected", "owner-token", Some("no"), None, None, 105.0).unwrap();
         assert_eq!(status(&c, &rej), "discarded");
     }
@@ -1151,9 +1151,9 @@ mod tests {
     #[test]
     fn workers_apps_and_the_requesting_member_never_decide() {
         let home = tempfile::tempdir().unwrap();
-        let l = link("grant", "wexus");
+        let l = link("grant", "contoso");
         let mut w = HeaderMap::new();
-        w.insert("x-amux-session", "rothco".parse().unwrap());
+        w.insert("x-amux-session", "fabrikam".parse().unwrap());
         assert!(duties_for(&l, &w, home.path()).is_some(), "a worker claim is refused");
         let mut app = HeaderMap::new();
         app.insert(super::super::app_identity::ACTOR_HEADER, "app:abc".parse().unwrap());
@@ -1175,32 +1175,32 @@ mod tests {
         let r = duties_for(&own, &member("ann@x.co", "global", ""), home.path());
         assert!(r.is_some_and(|r| r.status() == StatusCode::FORBIDDEN), "a member never decides their own request");
         assert!(duties_for(&l, &member("bob@x.co", "global", ""), home.path()).is_none(), "a global member decides a worker's request");
-        assert!(duties_for(&l, &member("bob@x.co", "worker", "rothco"), home.path()).is_some(),
-            "a member scoped to rothco cannot decide wexus's request");
-        assert!(duties_for(&l, &member("bob@x.co", "worker", "wexus"), home.path()).is_none(),
-            "a member scoped to wexus can");
+        assert!(duties_for(&l, &member("bob@x.co", "worker", "fabrikam"), home.path()).is_some(),
+            "a member scoped to fabrikam cannot decide contoso's request");
+        assert!(duties_for(&l, &member("bob@x.co", "worker", "contoso"), home.path()).is_none(),
+            "a member scoped to contoso can");
     }
 
     #[test]
     fn a_remembered_approval_matches_exactly_and_logs_its_use() {
         let (_d, _store, c) = conn();
-        let mut l = link("grant", "wexus");
+        let mut l = link("grant", "contoso");
         l.meta = json!({"key": "merchant:acme", "amount_usd": 40.0});
         assert!(remember_in(&c, &l, "owner-token", None, 1000).is_err(), "an undecided item cannot be remembered");
         l.decision = Some("approved".into());
         let id = remember_in(&c, &l, "owner-token", Some(5000), 1000).unwrap();
-        assert_eq!(standing_in(&c, "grant", "wexus", "merchant:acme", Some(40.0), 2000).unwrap(), Some(id));
-        assert_eq!(standing_in(&c, "grant", "wexus", "merchant:acme", Some(40.01), 2000).unwrap(), None, "above the remembered amount");
-        assert_eq!(standing_in(&c, "grant", "rothco", "merchant:acme", Some(1.0), 2000).unwrap(), None, "another worker");
-        assert_eq!(standing_in(&c, "grant", "wexus", "merchant:other", Some(1.0), 2000).unwrap(), None, "another merchant");
-        assert_eq!(standing_in(&c, "grant", "wexus", "merchant:acme", Some(1.0), 6000).unwrap(), None, "past its end");
-        note_use_in(&c, id, "wexus", "grant:g2", "charge", 2000).unwrap();
+        assert_eq!(standing_in(&c, "grant", "contoso", "merchant:acme", Some(40.0), 2000).unwrap(), Some(id));
+        assert_eq!(standing_in(&c, "grant", "contoso", "merchant:acme", Some(40.01), 2000).unwrap(), None, "above the remembered amount");
+        assert_eq!(standing_in(&c, "grant", "fabrikam", "merchant:acme", Some(1.0), 2000).unwrap(), None, "another worker");
+        assert_eq!(standing_in(&c, "grant", "contoso", "merchant:other", Some(1.0), 2000).unwrap(), None, "another merchant");
+        assert_eq!(standing_in(&c, "grant", "contoso", "merchant:acme", Some(1.0), 6000).unwrap(), None, "past its end");
+        note_use_in(&c, id, "contoso", "grant:g2", "charge", 2000).unwrap();
         let uses: i64 = c.query_row("SELECT COUNT(*) FROM standing_approval_uses WHERE approval_id = ?1 AND door = 'approval'",
             [id], |r| r.get(0)).unwrap();
         assert_eq!(uses, 1);
         c.execute("UPDATE standing_approvals SET revoked = 1 WHERE id = ?1", [id]).unwrap();
-        assert_eq!(standing_in(&c, "grant", "wexus", "merchant:acme", Some(1.0), 2000).unwrap(), None, "revoked");
-        let mut land = link("land", "wexus");
+        assert_eq!(standing_in(&c, "grant", "contoso", "merchant:acme", Some(1.0), 2000).unwrap(), None, "revoked");
+        let mut land = link("land", "contoso");
         land.decision = Some("approved".into());
         assert!(remember_in(&c, &land, "owner-token", None, 1000).is_err(), "a land approval is per diff");
     }
@@ -1208,8 +1208,8 @@ mod tests {
     #[test]
     fn an_email_card_folds_into_its_email_item() {
         let (_d, _store, c) = conn();
-        let card = file_in(&c, &ask("email", "apr_1", "wexus", json!({"key": "to:a@b.co"})), 1.0).unwrap().unwrap();
-        let g = file_in(&c, &ask("grant", "g9", "wexus", json!({})), 1.0).unwrap().unwrap();
+        let card = file_in(&c, &ask("email", "apr_1", "contoso", json!({"key": "to:a@b.co"})), 1.0).unwrap().unwrap();
+        let g = file_in(&c, &ask("grant", "g9", "contoso", json!({})), 1.0).unwrap().unwrap();
         let mut items = vec![
             json!({"kind": "card", "card": card}),
             json!({"kind": "card", "card": g}),

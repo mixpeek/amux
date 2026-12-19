@@ -17,8 +17,8 @@
 #     TS_AUTHKEY was given.
 #
 # Run as root on a fresh Ubuntu 24.04:
-#   AMUX_DOMAIN=wexus.amux.io \
-#   AMUX_WEB_USERS='ethan:<pw>:owner@x.com elliot:<pw>:elliot@y.com:group=wexus' \
+#   AMUX_DOMAIN=contoso.amux.io \
+#   AMUX_WEB_USERS='ethan:<pw>:owner@x.com morgan:<pw>:morgan@y.com:group=contoso' \
 #   ANTHROPIC_API_KEY=sk-ant-... \
 #   bash bootstrap.sh          (from a folder only root can write, such as /root)
 # Optional: AMUX_UPDATES=source (self-updating source install, see below),
@@ -134,7 +134,7 @@ curl_line() {
 }
 IMAGE_BUILD="${AMUX_IMAGE_BUILD:-0}"
 [[ -n "$DOMAIN" || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_DOMAIN is required (the name Caddy gets a cert for)" >&2; exit 1; }
-[[ -n "$WEB_USERS" || "$FLEET" == 1 || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_WEB_USERS is required, e.g. 'ethan:pw:owner@x.com elliot:pw:elliot@y.com'" >&2; exit 1; }
+[[ -n "$WEB_USERS" || "$FLEET" == 1 || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_WEB_USERS is required, e.g. 'ethan:pw:owner@x.com morgan:pw:morgan@y.com'" >&2; exit 1; }
 [[ "$FLEET" == 0 || -n "${AMUX_OWNER_EMAIL:-}" ]] || { echo "fleet.env has no AMUX_OWNER_EMAIL" >&2; exit 1; }
 
 # ── Swap ──

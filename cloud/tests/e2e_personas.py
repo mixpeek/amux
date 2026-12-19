@@ -18,7 +18,7 @@ suite does what a user does after logging in: switch into the workspace, wake it
 container, list its workers, open each worker to read its transcript, look at its
 files, and read the board it produced. Each of those becomes an assertion, per
 environment and per persona (a persona = a preconfigured worker role, e.g.
-wtso-support / wtso-campaigns / wtso-ops).
+litware-support / litware-campaigns / litware-ops).
 
 SAFETY (ethos rule 8). Real customer orgs (budget_usd < 25, a real owner email) are
 checked READ-ONLY — the suite never sends a message into a paying customer's worker
@@ -29,7 +29,7 @@ USAGE
   python3 cloud/tests/e2e_personas.py                 # all environments, read-only
   python3 cloud/tests/e2e_personas.py --send-probe    # + active reply probe on DEMO envs only
   python3 cloud/tests/e2e_personas.py --json          # machine-readable summary to stdout
-  python3 cloud/tests/e2e_personas.py wtso            # one plan by name/file stem
+  python3 cloud/tests/e2e_personas.py litware            # one plan by name/file stem
 
 Exit code 0 = every PROVISIONED environment passed; 1 = at least one failed or the
 cloud gateway is unreachable. NOT_PROVISIONED environments do not fail the run (a plan
@@ -50,7 +50,7 @@ import godmode_walkthrough as gm  # noqa: E402
 PLANS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plans")
 
 # A demo environment is one it is safe to actively probe: our own demo mailbox and the
-# $25 demo budget convention (wtso.json:2 states $5 = real customer, $25 = demo).
+# $25 demo budget convention (litware.json:2 states $5 = real customer, $25 = demo).
 def _is_demo(org):
     email = (org.get("email") or "").lower()
     return email.startswith("demo+") or int(org.get("budget_usd") or 0) >= 25
@@ -112,7 +112,7 @@ def _evidence_for(cookie, org, worker):
     hist_lines = d.get("history_lines") if isinstance(d, dict) else 0
     # A prompt DELIVERED but never SUBMITTED sits in the TUI's input box (`❯ ...`)
     # with an empty history — the send reported 200, the Enter was swallowed by a
-    # boot/welcome modal, and every counter above reads 0. capital-express's
+    # boot/welcome modal, and every counter above reads 0. woodgrove's
     # compliance-audit sat like that for 10 days (AC-405); three daily WARNs said
     # "no logs and no files" without once naming the cause, which was VISIBLE in
     # the viewport the whole time. Read the current frame for it, so the verdict

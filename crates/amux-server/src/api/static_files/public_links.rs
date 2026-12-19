@@ -19,7 +19,7 @@
 //!
 //! Links are built from the server's own address ([`public_url`]), so a worker
 //! never hands the owner `https://<raw ip>:8824/...` (sandbox, 2026-10-25:
-//! mtp-demo did exactly that, because nothing told it the address).
+//! lakeshore-demo did exactly that, because nothing told it the address).
 use super::app_relay;
 use super::AppState;
 use axum::body::Body;
@@ -544,7 +544,7 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
         }
         // A file or folder: public ("file"), or for the owner inside amux
         // ("internal" with a path), served from the apps origin with no server
-        // to start (2026-10-26: rothco ran `python3 -m http.server` over a
+        // to start (2026-10-26: fabrikam ran `python3 -m http.server` over a
         // whole folder of build scripts to show the owner one HTML file).
         "file" | "internal" => {
             let raw = body.path.as_deref().unwrap_or("").trim();
@@ -1266,7 +1266,7 @@ mod tests {
         let _home = crate::api::settings::test_env::set_home(dir.path());
         let home = dir.path();
         std::fs::create_dir_all(home.join("sessions")).unwrap();
-        std::fs::write(home.join("sessions").join("black-spruce.env"), "").unwrap();
+        std::fs::write(home.join("sessions").join("acme-property.env"), "").unwrap();
         let by = |c: &str| Link { id: format!("app-{}", c.len()), kind: "app".into(), port: 8896, created_by: c.into(), ..Default::default() };
         assert_eq!(by("bsp-super-desk").worker_of(), "bsp-super-desk");
         assert_eq!(by("owner").worker_of(), "");
@@ -1279,13 +1279,13 @@ mod tests {
         assert_eq!(assign_worker(home, id, "owner", "../x").status(), StatusCode::BAD_REQUEST);
         assert_eq!(read().worker_of(), "bsp-super-desk", "a refused assignment changes nothing");
 
-        assert_eq!(assign_worker(home, id, "owner", "black-spruce").status(), StatusCode::OK);
-        assert_eq!(read().worker_of(), "black-spruce");
-        assert_eq!(link_json(home, &read())["worker"], "black-spruce", "the list carries it");
+        assert_eq!(assign_worker(home, id, "owner", "acme-property").status(), StatusCode::OK);
+        assert_eq!(read().worker_of(), "acme-property");
+        assert_eq!(link_json(home, &read())["worker"], "acme-property", "the list carries it");
 
         assert_eq!(assign_worker(home, id, "owner", "").status(), StatusCode::OK);
         assert_eq!(read().worker_of(), "bsp-super-desk", "clearing goes back to the publisher");
-        assert_eq!(assign_worker(home, "nope", "owner", "black-spruce").status(), StatusCode::NOT_FOUND);
+        assert_eq!(assign_worker(home, "nope", "owner", "acme-property").status(), StatusCode::NOT_FOUND);
     }
 
     #[test]
@@ -1315,7 +1315,7 @@ mod tests {
     #[test]
     fn a_public_link_is_live_only_once_a_person_approved_it() {
         let mut l = Link { id: new_id().unwrap(), kind: "file".into(), port: 0, path: "/x".into(), title: String::new(), aliases: Vec::new(),
-            created_by: "mtp-demo".into(), created_at: 0, approved_by: String::new(), ..Default::default() };
+            created_by: "lakeshore-demo".into(), created_at: 0, approved_by: String::new(), ..Default::default() };
         assert!(!l.is_live(), "asked for by a worker: pending, served to nobody");
         l.approved_by = "member:owner@mixpeek.com".into();
         assert!(l.is_live());

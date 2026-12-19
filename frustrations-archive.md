@@ -2237,7 +2237,7 @@ NOTE (2026-08-24, amux-frustrations — author): ROOT CAUSE FIXED (6a518e41), EN
     new body (op present)     -> hook_outdated = False
   WHY IT STAYS OPEN. The COST recorded above is WARN VOLUME, and I cannot show that dropped:
   (a) the warn is rate-limited to once per session per hour, so an hour of silence is the
-  minimum informative window and I have one minute; (b) the newest two WARNs name `nissan`
+  minimum informative window and I have one minute; (b) the newest two WARNs name `fourthcoffee`
   and `mixpeek-docs` in ~/Dev/mixpeek/* — OTHER CHECKOUTS with their own installed copies of
   this hook, which my sync did not touch. So the volume decays only as each checkout updates,
   and archiving now would be archiving on an unrealized fix.
@@ -2262,7 +2262,7 @@ NOTE (2026-08-27, amux-frustrations — author). THE OBSERVABLE STILL HAS NOT DR
     2026-08-26 342
     2026-08-27 272
   So the cost this entry records is undiminished. But THIS checkout now emits ZERO of them:
-  all 272 of today's come from lanes whose cwd is under /Users/owner/Dev/mixpeek/* — nissan,
+  all 272 of today's come from lanes whose cwd is under /Users/owner/Dev/mixpeek/* — fourthcoffee,
   mixpeek-docs, social-media, paid-social, mvs-infra, mixpeek-security and ~10 more. The
   amux-side fix works; it simply never reached the population.
   AND THEY ARE NOT FIFTEEN CHECKOUTS. `git rev-parse --show-toplevel` from
@@ -3061,7 +3061,7 @@ DATE: 2026-08-26
 SESSION: amux
 CARD: AMUX-3756
 SYMPTOM: `derive_status` applies a real trust model to a stored self-report — previous life, `stale_active`, trust window — and publishes `applied:false` for one it refuses. `steer_lane_at_boundary`, the gate on auto-pickup, board nudges and steering delivery, read the SAME row and asked only `state == "idle"`. So a lane whose Stop hook never fired kept a stuck `active` report, its dashboard badge correctly read IDLE (`decided_by: activity_fallback`), and the drive loop skipped it as `mid-turn` forever. The two halves of amux disagreed about the same fact, and the correct half was the one nobody acted on.
-COST: 4 of 52 running lanes held out of the work loop, every one with `auto_pickup: true` and eligible cards waiting: creative-dna 61.4h, ai-video-editor 59.5h, mixpeek-autopilot 6.4h, primer 1.0h. Self-perpetuating, because only a turn writes a new report and only a human starts a turn on a lane the loop refuses to touch — so the sole exit was the owner typing at it, which is exactly what he reported ("why do i need to push @tubescience to continue"), and doing so destroyed the evidence. The `mid-turn` skip reason read identically for a lane genuinely generating and one deadlocked for two and a half days.
+COST: 4 of 52 running lanes held out of the work loop, every one with `auto_pickup: true` and eligible cards waiting: creative-dna 61.4h, ai-video-editor 59.5h, mixpeek-autopilot 6.4h, primer 1.0h. Self-perpetuating, because only a turn writes a new report and only a human starts a turn on a lane the loop refuses to touch — so the sole exit was the owner typing at it, which is exactly what he reported ("why do i need to push @tailspin to continue"), and doing so destroyed the evidence. The `mid-turn` skip reason read identically for a lane genuinely generating and one deadlocked for two and a half days.
 FIX: 7e4682f0 — `report_applies()` is the one predicate, called by the badge and the gate; `lane_report()` is the one read, replacing two unjudged copies. A refused report WARNs `stuck_self_report` once per lane per report ts, and the board-drive trace's `mid-turn` detail now names the report's state, age and verdict.
 
 ## A gate that reads the real filesystem from inside a pure board function turns three unrelated tests red on every host
@@ -3221,7 +3221,7 @@ NOTE: This is the SECOND defect in this cell in four days and they point opposit
   two-states shape on the arm that prescribes the destructive remedy.
 
 ## Nothing owned the WORKERS at boot — a reboot left 56 of 58 down, holding 69 `doing` cards
-VALIDATED: amux | VALIDATED by the ORIGINATING session (amux, 2026-08-31), EXERCISED rather than believed, at my request: this was one of the three I named from the four they had flagged as having no traceable card id. Is anything scheduled: YES, `com.amux.fleet-start`, RunAtLoad=true, runs=1, last exit 0, running scripts/fleet-boot.sh which calls `$AMUX_BIN start-all`. Does start_all get past the first worker: YES, and established from a REAL boot rather than by reading the loop, the 2026-08-30 run logging `55 started, 2 already running, 0 failed, 66 archived`, i.e. it walked all 112 entries. THEIR OWN FIRST PROBE WAS A FALSE NEGATIVE AND THEY SAID SO: grepping every LaunchAgent plist for `start-all` found nothing, because the plist runs a wrapper and the string lives one level down; the measured negative was wrong and looked exactly like a measured negative. RESIDUAL, deliberately NOT counted against this entry and filed as its own card AMUX-3965: the same boot's independent verdict three lines later reads `51/58 non-archived running, still down: opencode-test-1, refresh-house, self, social-media, studio-plg, ts-gke, tubescience`, and six of those seven appear in start-all's OWN `started` list. `tmux new-session -d` returns immediately, so `started` is a claim about the call and the verdict is a claim about the world. fleet-boot.sh already PUBLISHES that discriminator and its comment says so; what nothing does is act on it, and the boot exits rc=0 over the divergence.
+VALIDATED: amux | VALIDATED by the ORIGINATING session (amux, 2026-08-31), EXERCISED rather than believed, at my request: this was one of the three I named from the four they had flagged as having no traceable card id. Is anything scheduled: YES, `com.amux.fleet-start`, RunAtLoad=true, runs=1, last exit 0, running scripts/fleet-boot.sh which calls `$AMUX_BIN start-all`. Does start_all get past the first worker: YES, and established from a REAL boot rather than by reading the loop, the 2026-08-30 run logging `55 started, 2 already running, 0 failed, 66 archived`, i.e. it walked all 112 entries. THEIR OWN FIRST PROBE WAS A FALSE NEGATIVE AND THEY SAID SO: grepping every LaunchAgent plist for `start-all` found nothing, because the plist runs a wrapper and the string lives one level down; the measured negative was wrong and looked exactly like a measured negative. RESIDUAL, deliberately NOT counted against this entry and filed as its own card AMUX-3965: the same boot's independent verdict three lines later reads `51/58 non-archived running, still down: opencode-test-1, refresh-house, self, social-media, studio-plg, ts-gke, tailspin`, and six of those seven appear in start-all's OWN `started` list. `tmux new-session -d` returns immediately, so `started` is a claim about the call and the verdict is a claim about the world. fleet-boot.sh already PUBLISHES that discriminator and its comment says so; what nothing does is act on it, and the boot exits rc=0 over the divergence.
 AREA: cli
 SEVERITY: blocks
 STATUS: fixed
@@ -3430,7 +3430,7 @@ DATE: 2026-08-31
 SESSION: amux-frustrations
 CARD: AF-366
 SYMPTOM: Auto-pickup handed this lane `AF-364 [ts-gke] tenant-deploy engine skipped
-  on 75ad074eab7c` to work, alongside `AF-363 Test card from tubescience`. Both are
+  on 75ad074eab7c` to work, alongside `AF-363 Test card from tailspin`. Both are
   stamped `creator: amux-frustrations` and `session: amux-frustrations`, created 8
   seconds apart with empty descs. I did not create either. Nothing anywhere can say
   who did:
@@ -6383,7 +6383,7 @@ STATUS: fixed
 DATE: 2026-09-08
 SESSION: amux-testing-e2e
 CARD: ATE-92
-SYMPTOM: TubeScience and Primis were skipped as mid-turn by board-drive after Workers had refused their stale Codex activity using structured FleetSignals.
+SYMPTOM: Tailspin and Wingtip were skipped as mid-turn by board-drive after Workers had refused their stale Codex activity using structured FleetSignals.
 COST: Eligible continuation remained blocked despite the visible runtime correction; another user intervention was required.
 FIX: Board-drive reads one FleetSignals snapshot per tick. General steering and send-time race checks probe only the target worker through the same derivation. An unavailable process probe holds instead of inventing no children. boundary_stale_codex_footer_refused announces the recovered class in amux logs.
 
@@ -6812,7 +6812,7 @@ STATUS: fixed
 DATE: 2026-09-04
 SESSION: amux-testing-e2e
 CARD: ATE-45
-SYMPTOM: Primis visibly returned to its final prompt after
+SYMPTOM: Wingtip visibly returned to its final prompt after
  `CLAUDE-POSTFIX-COMPLETE`, with zero live subagents and an idle stop report,
  but status-explain still set `provider_background_working=true` because an
  older provider-owned "Waiting for 1 background agent to finish" row remained
@@ -6822,9 +6822,9 @@ COST: Workers stayed WORKING and turn-boundary-safe Board drive remained
 FIX: ATE-45 reads Claude's provider rows as ordered lifecycle edges: a newer
  completed-turn marker terminates every older wait, while a newer wait still
  wins. The status path logs `superseded_by_completed_turn`, and exact-frame
- adapter, detector and status-explain regressions cover the live Primis pane.
+ adapter, detector and status-explain regressions cover the live Wingtip pane.
 
-## A lost Stop report left a finished Primis turn WORKING for 139 seconds
+## A lost Stop report left a finished Wingtip turn WORKING for 139 seconds
 VALIDATED: amux-testing-e2e | VALIDATED by amux-testing-e2e 2026-09-09 (originating session). A missing main Stop report replays the latest idle state after an outage without waiting for another hook; a newer state replaces old pending state. Fresh local script evidence: ate-validation-status-hooks.log.
 AREA: hooks
 SEVERITY: wrong-conclusion
@@ -6832,10 +6832,10 @@ STATUS: fixed
 DATE: 2026-09-04
 SESSION: amux-testing-e2e
 CARD: ATE-45
-SYMPTOM: Root's live browser saw both Primis subagents finish and Claude return
+SYMPTOM: Root's live browser saw both Wingtip subagents finish and Claude return
  to its prompt at 15:22, but the worker card and input still said WORKING. The
  status explanation chose a fresh `prompt-hook` active report with zero live
- subagents; the hook log showed the missing edge exactly: `15:22:22 primis
+ subagents; the hook log showed the missing edge exactly: `15:22:22 wingtip
  source=stop-hook http=000` during a server rebuild.
 COST: the production UI contradicted the provider for 139 seconds and Board
  pickup remained suppressed after all work was terminal. It self-cleared only
@@ -6998,7 +6998,7 @@ STATUS: fixed
 DATE: 2026-09-04
 SESSION: amux-testing-e2e
 CARD: ATE-45
-SYMPTOM: Primis SubagentStart and SubagentStop hooks both recorded `http=000`
+SYMPTOM: Wingtip SubagentStart and SubagentStop hooks both recorded `http=000`
  during a server rebuild. The callbacks were one-shot, so the server retained
  neither the active agent identity nor its final stop after coming back.
 COST: the authoritative live-agent count read zero during real work and could
@@ -7019,7 +7019,7 @@ STATUS: fixed
 DATE: 2026-09-04
 SESSION: amux-testing-e2e
 CARD: ATE-45
-SYMPTOM: Primis visibly showed the provider-owned `Waiting for 1 background
+SYMPTOM: Wingtip visibly showed the provider-owned `Waiting for 1 background
  agent to finish` row and an active Explore agent, while the dashboard header
  said IDLE. `backend/adapter.rs` classified the row active, but the legacy
  session projection called a second parser that omitted it.
@@ -7058,15 +7058,15 @@ STATUS: fixed
 DATE: 2026-09-04
 SESSION: amux-testing-e2e
 CARD: ATE-43
-SYMPTOM: TubeScience was idle at its main prompt while detached work continued
- on TUBES-2418 and TUBES-2419 correctly waited behind WIP-1. The worker header
+SYMPTOM: Tailspin was idle at its main prompt while detached work continued
+ on TSPIN-2418 and TSPIN-2419 correctly waited behind WIP-1. The worker header
  rendered the red `STALLED · 1 READY` chip even though `/api/board/ready` named
- TUBES-2418 as the current WIP holder.
+ TSPIN-2418 as the current WIP holder.
 COST: a healthy, intentionally serialized queue looked like a broken autonomy
  loop. The label hid both card identities, so the user could neither see what
  was waiting nor open the task that explained the wait.
 FIX: ATE-43 (this commit). The ready frontier retains card identities and renders
- TUBES-2419 as queued behind a clickable TUBES-2418 control. Only ready work with
+ TSPIN-2419 as queued behind a clickable TSPIN-2418 control. Only ready work with
  zero claimable cards and no holding work keeps the stalled verdict. A one-shot
  `idle-ready-work` client beacon records which classification rendered.
 
@@ -7126,8 +7126,8 @@ STATUS: fixed
 DATE: 2026-09-04
 SESSION: amux-testing-e2e
 CARD: ATE-39
-SYMPTOM: TUBES-2426 evidence named `customers/tubescience/.env` but Board details
- returned no asset link. TUBES-2428 named the same file yet returned only `1.93M`,
+SYMPTOM: TSPIN-2426 evidence named `customers/tailspin/.env` but Board details
+ returned no asset link. TSPIN-2428 named the same file yet returned only `1.93M`,
  a decimal measurement, as a clickable missing-file asset. The parser required a
  non-empty stem before the final dot and accepted alphabetic measurement suffixes.
 COST: the actual customer configuration artifact disappeared from two task records,
@@ -7644,7 +7644,7 @@ SYMPTOM: Both `--max-time` curls in `scripts/rust-auto-build.sh` (2 of 2) conver
 COST: 10 STAMP DRIFT verdicts and 3 OVERLAP GUARD refusals today, each costing a
   redundant release build of an already-installed revision; watchdog /health
   timeouts at 10:03, 10:14, 10:15, 10:26 and 10:28; `/api/sessions` returning zero
-  bytes after 20s at 10:34; TubeScience independently blocked registering handoffs
+  bytes after 20s at 10:34; Tailspin independently blocked registering handoffs
   on a 20s localhost read timeout. Two lanes spent the morning diagnosing a loop
   whose trigger is its own remedy.
 FIX: Not mine to write. `amux` (isolated) has the fix already written and
@@ -7929,7 +7929,7 @@ DATE: 2026-08-26
 SESSION: amux
 CARD: AMUX-3757
 SYMPTOM: Every prompt is auto-captured as a `doing` card whose desc is still literally `**Prompt:** <what was typed>`, and that card counted against the WIP-1 cap. An unanswered prompt is not work in progress — the decompose nudge exists precisely to make the lane dispose of it — but the pickup query could not tell the two apart. The exemption list already carried tripwire, watch, epic and needs:you for the same reason and had never been extended to the cards amux mints itself.
-COST: The specimen is TUBES-2225, titled "Why are you stopping": the owner's complaint about tubescience stopping was itself the card holding the WIP slot that kept it stopped. A frustrated re-prompt is the likeliest prompt to arrive at a stalled lane, so the loop closed on exactly the lanes already in trouble. This lane's own board held 11 capture shells in `doing` at once, all of them his prompts.
+COST: The specimen is TSPIN-2225, titled "Why are you stopping": the owner's complaint about tailspin stopping was itself the card holding the WIP slot that kept it stopped. A frustrated re-prompt is the likeliest prompt to arrive at a stalled lane, so the loop closed on exactly the lanes already in trouble. This lane's own board held 11 capture shells in `doing` at once, all of them his prompts.
 FIX: 7e4682f0 — a capture shell joins the WIP exemption, using the same `substr(desc,1,11)` form as the fold query in board.rs so the two cannot disagree about what a capture shell is. Reshaping the desc, which is the exit the decompose nudge already asks for, makes it count again.
 
 ## "The tests pass" is load-dependent on this box, so a green suite is a weaker claim than it reads
@@ -8096,7 +8096,7 @@ SYMPTOM: Newly shipped runtime_job_blocking_poll logs measured individual
   commit-mention-notes, board-drive, orchestrator-runtime and autofix polls
   holding Tokio workers for 3914ms, 2484ms, 1128ms and 1078ms. Each job had its
   own task but shared executor threads with health, TLS and worker API calls.
-COST: Owner and TubeScience hit 20s coordination API timeouts; the earlier
+COST: Owner and Tailspin hit 20s coordination API timeouts; the earlier
   empty native stack sample could not name the synchronous work responsible.
 FIX: Existing registered jobs use a separate process-owned maintenance runtime,
   including the two loops that previously spawned before registration. Boot
@@ -8185,7 +8185,7 @@ SYMPTOM: `subagents_live` was null for 125 of 125 lanes. AMUX-3048 shipped
   fail on an event class nobody added.
 COST: Two wrong lane statuses reported by the owner in one afternoon, in opposite
   directions, both landing on the mtime fallback nobody knew was load-bearing:
-  tubescience read IDLE while blocked on a background agent, mvs-pitr read WORKING
+  tailspin read IDLE while blocked on a background agent, mvs-pitr read WORKING
   with an AGENTS badge over an empty composer. About 40 minutes of this session spent
   designing a fix keyed on the reported count before checking whether any lane
   reported one — the answer was none, and the first fix would have been green and
@@ -9653,7 +9653,7 @@ SYMPTOM: mixpeek-general measured conflict markers in ~/.local/bin/amux at lines
 COST: Fleet-wide CLI outage requiring a peer to restore the committed origin/main script; the installer recommendation initially pointed at a path that did not exist. Incident evidence is retained on MG-1716.
 FIX: make install-cli and install.sh now use one publisher: snapshot beside the destination, reject unmerged source/conflict markers/invalid Bash, then atomic rename of those validated bytes. Refusals and publication failures preserve the installed client and emit stage/reason to stderr and logs/cli-install.log. The grid helper is included and validated before either file is published, so replacing a symlink preserves that command. Freshness guidance uses the guarded publisher. Sixteen temporary-fixture tests cover ENOSPC, publication failure, open readers, source races, concurrent installs and installed grid dispatch; syntax and in-place-copy mutations fail named tests. This retires the publication mechanism only; resolving the separate shared merge remains its owner's work.
 
-## TubeScience earlier output rendered terminal redraw fragments as conversation
+## Tailspin earlier output rendered terminal redraw fragments as conversation
 VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4352 confirmed `done` via API. Session `codex-adhoc-fixes` absent from /api/sessions (unreachable). Detailed, specific fix description (byte-cursor paging, 119,599-char live verification) with no found correction. Retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: slows
@@ -9661,11 +9661,11 @@ STATUS: fixed
 DATE: 2026-09-10
 SESSION: codex-adhoc-fixes
 CARD: AMUX-4352
-SYMPTOM: the owner's screenshot showed rows such as `+ e n 4` and `* d i`, followed by individual spinner glyphs. The same missing-letter text and redraw fragments exist in tubescience.log; the worker's 220x50 live pane and structured transcript are readable. Load earlier output used the lossy pipe-pane log as if it were conversation history.
-COST: The owner could not read the TubeScience worker's earlier output and had to report a screenshot for diagnosis.
-FIX: Claude earlier output now pages complete structured transcript records using absolute byte cursors and conversation identity. It replaces the initial overlapping history tail and preserves new live output. Live verification exposed different blank-line normalization between peek and record pages; overlap matching now mirrors peek normalization, verified against 119,599 characters of real TubeScience output. Raw log downloads remain available. The server emits conversation_history_page with source, record count, bytes and remaining cursor, and warns on unavailable/read-failed conversation history.
+SYMPTOM: the owner's screenshot showed rows such as `+ e n 4` and `* d i`, followed by individual spinner glyphs. The same missing-letter text and redraw fragments exist in tailspin.log; the worker's 220x50 live pane and structured transcript are readable. Load earlier output used the lossy pipe-pane log as if it were conversation history.
+COST: The owner could not read the Tailspin worker's earlier output and had to report a screenshot for diagnosis.
+FIX: Claude earlier output now pages complete structured transcript records using absolute byte cursors and conversation identity. It replaces the initial overlapping history tail and preserves new live output. Live verification exposed different blank-line normalization between peek and record pages; overlap matching now mirrors peek normalization, verified against 119,599 characters of real Tailspin output. Raw log downloads remain available. The server emits conversation_history_page with source, record count, bytes and remaining cursor, and warns on unavailable/read-failed conversation history.
 
-## TubeScience unsent paste fragments appeared as delivered chat
+## Tailspin unsent paste fragments appeared as delivered chat
 VALIDATED: amux-frustrations | Verified 2026-09-11: board card AMUX-4359 confirmed `done` via API. Same unreachable session `codex-adhoc-fixes`. Specific, falsifiable claims (composer_excluded_from_messages event, shared msg_id) with no found correction. Retiring per the owner's retire-on-evidence policy.
 AREA: browser
 SEVERITY: slows

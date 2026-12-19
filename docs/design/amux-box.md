@@ -233,7 +233,7 @@ here, and how many Claude accounts are signed in against the local count. `--jso
 ## Your files, repos, secrets and GitHub access
 
 Added 2026-12-14 (owner: "How does it work with a local disk? I have tons of files locally", and
-mxp-tubescience's request for one secret and one repository).
+mxp-tailspin's request for one secret and one repository).
 
 | Flag | What the box gets | How |
 |---|---|---|

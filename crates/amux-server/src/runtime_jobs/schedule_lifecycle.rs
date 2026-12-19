@@ -172,7 +172,7 @@ pub fn is_fixed_date_cron(expr: &str) -> bool {
 ///
 /// Since 2026-10-19 such a row fires ONCE and ends (see [`Bounds::end_reason`]):
 /// the note used to say it "fires every YEAR", and that was what happened, so
-/// SCHED-694, a one-shot TubeScience production roll that ran on 10-16, sat
+/// SCHED-694, a one-shot Tailspin production roll that ran on 10-16, sat
 /// enabled with its next fire on 2027-10-16. A yearly reminder is still a
 /// legitimate thing to want; an explicit `max_runs` keeps it.
 pub fn fixed_date_note(expr: &str) -> String {

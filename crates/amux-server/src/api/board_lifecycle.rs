@@ -1525,7 +1525,7 @@ async fn commit_plan(
     // A staged owner message planned as TASKS used to stop here: the worker got
     // the cards when the dispatcher reached them, and never the owner's words.
     // The owner, 2026-10-28 ("this is wrong"): three instructions to
-    // tubescience-parity in eight minutes ("until then just get the capability
+    // tailspin-parity in eight minutes ("until then just get the capability
     // and latency/perf parity", "we need the commitments made to yossi done
     // overnight") each read "not sent -> board", and the lane kept working on
     // the card it had. The plan is committed first, so the worker that reads

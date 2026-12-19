@@ -615,9 +615,9 @@ mod tests {
     fn rules_parse_and_match_one_segment_per_star() {
         let r = parse_rules(&["post /api/sessions/*/send".into(), "GET /api/board/**".into()]).unwrap();
         assert_eq!(r, vec!["POST /api/sessions/*/send", "GET /api/board/**"]);
-        assert!(allows(&r, "POST", "/api/sessions/wexus/send"));
-        assert!(!allows(&r, "GET", "/api/sessions/wexus/send"), "the method is part of the rule");
-        assert!(!allows(&r, "POST", "/api/sessions/wexus/send/extra"), "a star is one segment");
+        assert!(allows(&r, "POST", "/api/sessions/contoso/send"));
+        assert!(!allows(&r, "GET", "/api/sessions/contoso/send"), "the method is part of the rule");
+        assert!(!allows(&r, "POST", "/api/sessions/contoso/send/extra"), "a star is one segment");
         assert!(allows(&r, "GET", "/api/board/AMUX-1/log"));
         assert!(!allows(&r, "GET", "/api/sessions"));
         assert!(!allows(&[], "GET", "/api/sessions"), "no rules, no access");
@@ -665,7 +665,7 @@ mod tests {
     fn resolve_drops_the_token_and_any_worker_claim() {
         let mut h = HeaderMap::new();
         h.insert(TOKEN_HEADER, HeaderValue::from_static("app_not_a_real_one"));
-        h.insert("x-amux-session", HeaderValue::from_static("wexus"));
+        h.insert("x-amux-session", HeaderValue::from_static("contoso"));
         h.insert(ACTOR_HEADER, HeaderValue::from_static("app:forged"));
         test_mode::set(Some(Mode::Report));
         resolve(&mut h);

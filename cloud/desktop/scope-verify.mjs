@@ -1,13 +1,13 @@
 // End-to-end check that a group-scoped account sees its group and nothing else.
 //
-// Signed in as SCOPED (e.g. elliot, provisioned with group=wexus) through the
+// Signed in as SCOPED (e.g. morgan, provisioned with group=contoso) through the
 // host's sign-in form, in a real browser, and over the API; GLOBAL (e.g. ethan)
 // is the control that must still see everything.
 //
-//   AMUX_REMOTE=https://sandbox.amux.io GROUP=wexus \
-//   SCOPED=elliot:<pw> GLOBAL=ethan:<pw> \
-//   INSIDE_FILE=/home/amux/wexus/docs/matching-rules.md \
-//   OUTSIDE_FILE=/home/amux/mtp/index.html OUT_DIR=/tmp/shots \
+//   AMUX_REMOTE=https://sandbox.amux.io GROUP=contoso \
+//   SCOPED=morgan:<pw> GLOBAL=ethan:<pw> \
+//   INSIDE_FILE=/home/amux/contoso/docs/matching-rules.md \
+//   OUTSIDE_FILE=/home/amux/lakeshore/index.html OUT_DIR=/tmp/shots \
 //   node cloud/desktop/scope-verify.mjs
 //
 // It creates one card on an in-group worker and deletes it; nothing else is

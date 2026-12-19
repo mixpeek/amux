@@ -512,7 +512,7 @@ mod tests {
         let hd = t.path().join("user");
         std::fs::create_dir_all(home.join("sessions")).unwrap();
         std::fs::create_dir_all(home.join("env")).unwrap();
-        for (w, d, tags) in [("wexus", "customers/wexus", "customers"), ("rothco", "customers/rothco", "customers"),
+        for (w, d, tags) in [("contoso", "customers/contoso", "customers"), ("fabrikam", "customers/fabrikam", "customers"),
                              ("helper", "", "amux")] {
             let dir = hd.join(d);
             std::fs::create_dir_all(&dir).unwrap();
@@ -533,57 +533,57 @@ mod tests {
     #[test]
     fn another_customers_folder_is_denied_and_the_own_folder_is_writable() {
         let (_t, home, hd) = setup();
-        let p = plan_in(&home, "wexus", &hd.join("customers/wexus"), &hd);
-        assert!(has(&p, "allowWrite", "customers/wexus"), "{p:?}");
-        assert!(has(&p, "denyWrite", "customers/rothco"), "{p:?}");
-        // The home-folder worker's folder CONTAINS wexus's: shared ground, not denied.
+        let p = plan_in(&home, "contoso", &hd.join("customers/contoso"), &hd);
+        assert!(has(&p, "allowWrite", "customers/contoso"), "{p:?}");
+        assert!(has(&p, "denyWrite", "customers/fabrikam"), "{p:?}");
+        // The home-folder worker's folder CONTAINS contoso's: shared ground, not denied.
         assert!(!p.entries.iter().any(|e| e.rule == "denyWrite" && Path::new(&e.path) == hd), "{p:?}");
         // Reads stay broad by default.
-        assert!(!has(&p, "denyRead", "customers/rothco"), "{p:?}");
+        assert!(!has(&p, "denyRead", "customers/fabrikam"), "{p:?}");
         assert_eq!(p.network, vec!["*".to_string()]);
     }
 
     #[test]
     fn secrets_and_other_workers_env_files_are_denied_but_its_own_is_not() {
         let (_t, home, hd) = setup();
-        let p = plan_in(&home, "wexus", &hd.join("customers/wexus"), &hd);
-        for s in ["auth_token", "server.env", "connectors", "gmail-tokens", "vault-secrets.json", "sessions/rothco.env", "env/ops.env"] {
+        let p = plan_in(&home, "contoso", &hd.join("customers/contoso"), &hd);
+        for s in ["auth_token", "server.env", "connectors", "gmail-tokens", "vault-secrets.json", "sessions/fabrikam.env", "env/ops.env"] {
             assert!(has(&p, "denyRead", s), "{s}: {p:?}");
         }
-        assert!(!has(&p, "denyRead", "sessions/wexus.env"), "{p:?}");
+        assert!(!has(&p, "denyRead", "sessions/contoso.env"), "{p:?}");
         assert!(!has(&p, "denyRead", "env/customers.env"), "{p:?}");
     }
 
     #[test]
     fn a_folder_grant_lifts_the_deny_and_the_owner_can_narrow_reads_and_network() {
         let (_t, home, hd) = setup();
-        std::fs::write(home.join("sessions/wexus.env"),
+        std::fs::write(home.join("sessions/contoso.env"),
             format!("CC_DIR={}\nCC_TAGS=customers\nAMUX_CAP_FOLDERS={}\nAMUX_CAP_NETWORK=api.github.com,*.amux.io\n",
-                hd.join("customers/wexus").display(), hd.join("customers/rothco").display())).unwrap();
+                hd.join("customers/contoso").display(), hd.join("customers/fabrikam").display())).unwrap();
         std::fs::write(home.join("env/customers.env"), "AMUX_CAP_READ_FOLDERS=own\n").unwrap();
-        let p = plan_in(&home, "wexus", &hd.join("customers/wexus"), &hd);
-        assert!(!has(&p, "denyWrite", "customers/rothco"), "{p:?}");
-        assert!(has(&p, "allowWrite", "customers/rothco"), "{p:?}");
+        let p = plan_in(&home, "contoso", &hd.join("customers/contoso"), &hd);
+        assert!(!has(&p, "denyWrite", "customers/fabrikam"), "{p:?}");
+        assert!(has(&p, "allowWrite", "customers/fabrikam"), "{p:?}");
         assert_eq!(p.network, vec!["api.github.com".to_string(), "*.amux.io".to_string()]);
-        assert!(p.network_source.contains("worker wexus"), "{}", p.network_source);
-        // rothco is granted, so nothing else is a boundary; add one to see the read deny.
-        std::fs::create_dir_all(hd.join("customers/wtso")).unwrap();
-        std::fs::write(home.join("sessions/wtso.env"), format!("CC_DIR={}\n", hd.join("customers/wtso").display())).unwrap();
-        let p = plan_in(&home, "wexus", &hd.join("customers/wexus"), &hd);
-        assert!(has(&p, "denyRead", "customers/wtso"), "{p:?}");
+        assert!(p.network_source.contains("worker contoso"), "{}", p.network_source);
+        // fabrikam is granted, so nothing else is a boundary; add one to see the read deny.
+        std::fs::create_dir_all(hd.join("customers/litware")).unwrap();
+        std::fs::write(home.join("sessions/litware.env"), format!("CC_DIR={}\n", hd.join("customers/litware").display())).unwrap();
+        let p = plan_in(&home, "contoso", &hd.join("customers/contoso"), &hd);
+        assert!(has(&p, "denyRead", "customers/litware"), "{p:?}");
     }
 
     #[test]
     fn write_folders_own_keeps_writes_to_the_workers_folder_temp_and_grants() {
         let (_t, home, hd) = setup();
-        let p = plan_in(&home, "wexus", &hd.join("customers/wexus"), &hd);
+        let p = plan_in(&home, "contoso", &hd.join("customers/contoso"), &hd);
         assert!(p.entries.iter().any(|e| e.rule == "allowWrite" && Path::new(&e.path) == hd), "broad by default: {p:?}");
-        std::fs::write(home.join("sessions/wexus.env"),
+        std::fs::write(home.join("sessions/contoso.env"),
             format!("CC_DIR={}\nCC_TAGS=customers\nAMUX_CAP_WRITE_FOLDERS=own\nAMUX_CAP_FOLDERS={}\n",
-                hd.join("customers/wexus").display(), hd.join("shared").display())).unwrap();
-        let p = plan_in(&home, "wexus", &hd.join("customers/wexus"), &hd);
+                hd.join("customers/contoso").display(), hd.join("shared").display())).unwrap();
+        let p = plan_in(&home, "contoso", &hd.join("customers/contoso"), &hd);
         assert!(!p.entries.iter().any(|e| e.rule == "allowWrite" && Path::new(&e.path) == hd), "home left out: {p:?}");
-        assert!(has(&p, "allowWrite", "customers/wexus"), "{p:?}");
+        assert!(has(&p, "allowWrite", "customers/contoso"), "{p:?}");
         assert!(has(&p, "allowWrite", "/tmp"), "{p:?}");
         assert!(has(&p, "allowWrite", "shared"), "a grant still writes: {p:?}");
         let rt = Runtime { available: true, missing: vec![], platform: "macos" };
@@ -597,9 +597,9 @@ mod tests {
     fn report_mode_writes_a_disabled_layer_and_passes_nothing() {
         let (_t, home, hd) = setup();
         let rt = Runtime { available: true, missing: vec![], platform: "linux" };
-        let (opts, o) = launch_opts_with(&home, "wexus", "claude", &hd.join("customers/wexus"), Mode::Report, &rt);
+        let (opts, o) = launch_opts_with(&home, "contoso", "claude", &hd.join("customers/contoso"), Mode::Report, &rt);
         assert_eq!((opts.as_str(), &o), ("", &Outcome::Reported));
-        let v: Value = serde_json::from_slice(&std::fs::read(settings_path(&home, "wexus")).unwrap()).unwrap();
+        let v: Value = serde_json::from_slice(&std::fs::read(settings_path(&home, "contoso")).unwrap()).unwrap();
         assert_eq!(v["sandbox"]["enabled"], false);
         assert!(v.get("permissions").is_none(), "{v}");
     }
@@ -609,25 +609,25 @@ mod tests {
         let (_t, home, hd) = setup();
         let rt = runtime_with("linux", |b| b == "bwrap");
         assert_eq!(rt.missing, vec!["socat".to_string()]);
-        let (opts, o) = launch_opts_with(&home, "wexus", "claude", &hd.join("customers/wexus"), Mode::Enforce, &rt);
-        assert!(opts.contains("--settings") && opts.contains("wexus.claude-settings.json"), "{opts}");
+        let (opts, o) = launch_opts_with(&home, "contoso", "claude", &hd.join("customers/contoso"), Mode::Enforce, &rt);
+        assert!(opts.contains("--settings") && opts.contains("contoso.claude-settings.json"), "{opts}");
         assert_eq!(o, Outcome::Enforced { runtime_available: false });
-        let v: Value = serde_json::from_slice(&std::fs::read(settings_path(&home, "wexus")).unwrap()).unwrap();
+        let v: Value = serde_json::from_slice(&std::fs::read(settings_path(&home, "contoso")).unwrap()).unwrap();
         assert_eq!(v["sandbox"]["enabled"], true);
         assert_eq!(v["sandbox"]["failIfUnavailable"], true);
         let deny = v["permissions"]["deny"].as_array().unwrap();
         assert!(deny.iter().any(|d| d.as_str().unwrap().contains("auth_token")), "{v}");
-        assert!(deny.iter().any(|d| d.as_str().unwrap().starts_with("Edit(/") && d.as_str().unwrap().contains("customers/rothco")), "{v}");
+        assert!(deny.iter().any(|d| d.as_str().unwrap().starts_with("Edit(/") && d.as_str().unwrap().contains("customers/fabrikam")), "{v}");
     }
 
     #[test]
     fn codex_and_off_never_claim_a_sandbox() {
         let (_t, home, hd) = setup();
         let rt = Runtime { available: true, missing: vec![], platform: "linux" };
-        let (opts, o) = launch_opts_with(&home, "wexus", "codex", &hd, Mode::Enforce, &rt);
+        let (opts, o) = launch_opts_with(&home, "contoso", "codex", &hd, Mode::Enforce, &rt);
         assert!(opts.is_empty() && matches!(o, Outcome::Unsupported(_)), "{o:?}");
-        let (opts, o) = launch_opts_with(&home, "wexus", "claude", &hd, Mode::Off, &rt);
+        let (opts, o) = launch_opts_with(&home, "contoso", "claude", &hd, Mode::Off, &rt);
         assert!(opts.is_empty() && o == Outcome::Off);
-        assert!(!settings_path(&home, "wexus").exists());
+        assert!(!settings_path(&home, "contoso").exists());
     }
 }

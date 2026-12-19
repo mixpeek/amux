@@ -957,7 +957,7 @@ mod tests {
 
     #[test]
     fn the_first_address_is_read_from_a_named_list() {
-        assert_eq!(first_email("Max <Max@EGYM.com>, d@egym.com").as_deref(), Some("max@egym.com"));
+        assert_eq!(first_email("Max <Max@TREYRESEARCH.com>, d@treyresearch.com").as_deref(), Some("max@treyresearch.com"));
         assert_eq!(first_email("@rio_longacre"), None);
     }
 
@@ -1267,7 +1267,7 @@ mod tests {
         let c = conn();
         let tmp = tempfile::tempdir().unwrap();
         c.execute_batch(
-            "INSERT INTO crm_contacts (id, name, email, created, updated) VALUES ('c1', 'James', 'james@hatz.ai', 1, 1);
+            "INSERT INTO crm_contacts (id, name, email, created, updated) VALUES ('c1', 'James', 'james@example.com', 1, 1);
              INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated, approved_at, done_at)
                VALUES ('TCH-1', 'c1', 'email', 'email', 'hi', 'gtm', 'done', 'SEQ-1', 1, 10, 20, 15, 20);
              INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
@@ -1275,7 +1275,7 @@ mod tests {
         ).unwrap();
         let dir = crate::api::email_approval::approvals_dir(tmp.path());
         let doc = |id: &str, touch: &str| json!({"id": id, "session": "gtm", "endpoint": "send", "created": 12.0,
-            "preview": {"to": "james@hatz.ai", "from": "owner@mixpeek.com", "subject": "the piece"},
+            "preview": {"to": "james@example.com", "from": "owner@mixpeek.com", "subject": "the piece"},
             "payload": {"body": "hi", "from": "owner@mixpeek.com", "crm_touch_id": touch}});
         std::fs::write(dir.join("apr_00000000000000a1.approved.json"), doc("apr_00000000000000a1", "TCH-1").to_string()).unwrap();
         // A held email for the next step is its own decision and stays a row.
@@ -1359,7 +1359,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = crate::api::email_approval::approvals_dir(tmp.path());
         let doc = json!({"id": "apr_00000000000000aa", "session": "gtm-engine", "endpoint": "reply", "created": now(),
-            "preview": {"to": "max@egym.com", "from": "owner@mixpeek.com", "subject": "Re: call", "body": "short", "reply_all": true,
+            "preview": {"to": "max@example.com", "from": "owner@mixpeek.com", "subject": "Re: call", "body": "short", "reply_all": true,
                 "outbound": {"reason": "answering his question", "parent": {"author": "Max", "text": "where is it live?"}}},
             "payload": {"body": "the whole body", "reply_all": true}});
         std::fs::write(dir.join("apr_00000000000000aa.json"), doc.to_string()).unwrap();

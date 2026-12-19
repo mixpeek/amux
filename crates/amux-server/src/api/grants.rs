@@ -538,8 +538,8 @@ mod tests {
             h,
             "cross_group_send",
             "ts-gke",
-            "ts-gke -> autodesk",
-            json!({"origin": "ts-gke", "target": "autodesk", "preview": "hello"}),
+            "ts-gke -> proseware",
+            json!({"origin": "ts-gke", "target": "proseware", "preview": "hello"}),
         )
         .expect("minted")
     }
@@ -551,7 +551,7 @@ mod tests {
         let id=mint(h.path());
         let response=approve(HeaderMap::new(),AxPath(id.clone())).await;
         assert_eq!(response.status(),StatusCode::FORBIDDEN);
-        assert!(take_allowance(h.path(),"ts-gke","autodesk").is_none());
+        assert!(take_allowance(h.path(),"ts-gke","proseware").is_none());
         assert!(grants_dir(h.path()).join(format!("{id}.json")).exists(),"preserve pending refusal evidence");
         assert!(!grants_dir(h.path()).join(format!("{id}.approved.json")).exists(),"no false approval audit");
     }
@@ -642,35 +642,35 @@ mod tests {
     fn an_allowance_is_single_use() {
         let h = home();
         let id = mint(h.path());
-        write_allowance(h.path(), "ts-gke", "autodesk", &id);
+        write_allowance(h.path(), "ts-gke", "proseware", &id);
         assert_eq!(
-            take_allowance(h.path(), "ts-gke", "autodesk").as_deref(),
+            take_allowance(h.path(), "ts-gke", "proseware").as_deref(),
             Some(id.as_str())
         );
         assert!(
-            take_allowance(h.path(), "ts-gke", "autodesk").is_none(),
+            take_allowance(h.path(), "ts-gke", "proseware").is_none(),
             "a second send must be refused again — one approval is one send"
         );
     }
 
-    /// An allowance is scoped to the PAIR. Approving ts-gke -> autodesk must not
+    /// An allowance is scoped to the PAIR. Approving ts-gke -> proseware must not
     /// let ts-gke reach anyone else, or the grant would be a general permission
     /// wearing a specific label.
     #[test]
     fn an_allowance_does_not_leak_to_another_target_or_origin() {
         let h = home();
         let id = mint(h.path());
-        write_allowance(h.path(), "ts-gke", "autodesk", &id);
+        write_allowance(h.path(), "ts-gke", "proseware", &id);
         assert!(
             take_allowance(h.path(), "ts-gke", "backend").is_none(),
             "other target"
         );
         assert!(
-            take_allowance(h.path(), "backend", "autodesk").is_none(),
+            take_allowance(h.path(), "backend", "proseware").is_none(),
             "other origin"
         );
         assert!(
-            take_allowance(h.path(), "ts-gke", "autodesk").is_some(),
+            take_allowance(h.path(), "ts-gke", "proseware").is_some(),
             "the granted pair still works"
         );
     }
@@ -800,7 +800,7 @@ mod tests {
         assert_eq!(p.len(), 1);
         assert_eq!(p[0]["requested_by"], json!("ts-gke"));
         assert_eq!(p[0]["kind"], json!("cross_group_send"));
-        assert_eq!(p[0]["payload"]["target"], json!("autodesk"));
+        assert_eq!(p[0]["payload"]["target"], json!("proseware"));
         assert!(
             p[0]["expires_in_s"].as_i64().unwrap_or(0) > 0,
             "a human needs the clock"

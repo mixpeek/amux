@@ -58,7 +58,7 @@ validate or complete the original Backlog tasks.
 | mixpeek-agent-memory-research | 0 | 0 | 0 | MAMR-3: queued behind live child work; execution unmeasured |
 | mvs-infra | 121 | 121 | 8 | Earlier live test: both plans rejected, no execution |
 | amux-helper | 15 | 15 | 0 | Isolated; board audit and driver refusal observed |
-| tubescience | 36 | 31 | 0 | TUBES-2813: correct artifact and Done, no evaluator repair |
+| tailspin | 36 | 31 | 0 | TSPIN-2813: correct artifact and Done, no evaluator repair |
 | gtm-research | 0 | 0 | 0 | Isolated; board audit and driver refusal observed |
 | studio-plg | 42 | 42 | 8 | SP-961: queued behind existing work; execution unmeasured |
 | mixpeek-ops-server | 38 | 27 | 7 | MOS-203: correct artifact and Done, no evaluator repair |
@@ -138,7 +138,7 @@ ask ordinary implementation choices. Reconciliation must read the actual ask
 and available capabilities; relabeling everything would not grant missing access
 or establish that a spending decision was authorized.
 
-The initial runtime/board join also flagged mvs-infra and tubescience as actively
+The initial runtime/board join also flagged mvs-infra and tailspin as actively
 running without a valid active-card attribution. These are observations of live
 state, not proof that the worker was performing the test request. Existing work
 that progressed during the run is not credited to these probes.

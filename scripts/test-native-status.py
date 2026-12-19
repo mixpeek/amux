@@ -106,7 +106,7 @@ class NativeStatus(unittest.TestCase):
                          ['active', 'idle'])
 
     def test_subagent_prompt_blocks_the_lane_and_only_its_own_edge_clears_it(self):
-        # tubescience-parity 2026-09-30: a subagent's permission prompt read as
+        # tailspin-parity 2026-09-30: a subagent's permission prompt read as
         # WORKING because every subagent edge was dropped.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

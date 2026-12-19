@@ -75,10 +75,10 @@ test('the microphone is saved on this device, sources and context on the server'
 
   await page.locator('#dict-src-workers').uncheck();
   await page.locator('#dict-src-contacts').check();
-  await page.locator('#dict-context').fill('I run Mixpeek and talk about TubeScience.');
+  await page.locator('#dict-context').fill('I run Mixpeek and talk about Tailspin.');
   await page.locator('#dict-context-save').click();
   await expect.poll(async () => (await serverSettings(page)).settings).toEqual({
-    mic: '', context: 'I run Mixpeek and talk about TubeScience.', workers: false, contacts: true });
+    mic: '', context: 'I run Mixpeek and talk about Tailspin.', workers: false, contacts: true });
 
   // This device after a reload: still its own microphone.
   await page.reload();
@@ -95,7 +95,7 @@ test('the microphone is saved on this device, sources and context on the server'
   await expect(page.locator('#dict-mic')).toHaveValue('');
   await expect(page.locator('#dict-src-workers')).not.toBeChecked();
   await expect(page.locator('#dict-src-contacts')).toBeChecked();
-  await expect(page.locator('#dict-context')).toHaveValue('I run Mixpeek and talk about TubeScience.');
+  await expect(page.locator('#dict-context')).toHaveValue('I run Mixpeek and talk about Tailspin.');
 });
 
 test('dictating in a browser opens the chosen microphone, and says so when it is not connected', async ({ page }) => {
@@ -159,29 +159,29 @@ test('the Mac app is asked for the chosen microphone, and worker names stay out 
 test('Teach turns a word in a past dictation into a dictionary correction on the server', async ({ page }) => {
   await settle(page);
   await page.route('**/api/dictation/history*', route => route.fulfill({ json: {
-    items: [{ id: 901, ts: Date.now(), text: 'ask tube science for the report', raw_text: 'ask tube science for the report', words: 6 }],
+    items: [{ id: 901, ts: Date.now(), text: 'ask tail spin for the report', raw_text: 'ask tail spin for the report', words: 6 }],
     total_words: 6 } }));
   await page.evaluate(() => { (window as any).openPeek('dict-worker'); (window as any).setPeekTab('dictation'); });
   const row = page.locator('#dict-row-901');
-  await expect(row).toContainText('tube science');
+  await expect(row).toContainText('tail spin');
 
   // Select the misheard words in the row, then Teach.
   await page.evaluate(() => {
     const t = document.querySelector('#dict-row-901 .dict-text')!.firstChild!;
-    const at = t.textContent!.indexOf('tube science');
-    const r = document.createRange(); r.setStart(t, at); r.setEnd(t, at + 'tube science'.length);
+    const at = t.textContent!.indexOf('tail spin');
+    const r = document.createRange(); r.setStart(t, at); r.setEnd(t, at + 'tail spin'.length);
     const sel = window.getSelection()!; sel.removeAllRanges(); sel.addRange(r);
   });
   await row.locator('button[title^="Teach"]').click();
-  await expect(page.locator('#dictm-mis')).toHaveValue('tube science');
-  await page.locator('#dictm-cor').fill('TubeScience');
+  await expect(page.locator('#dictm-mis')).toHaveValue('tail spin');
+  await page.locator('#dictm-cor').fill('Tailspin');
   await page.getByRole('button', { name: 'Add word' }).click();
 
   // The click starts the save; read the server until it has landed.
   const dictWord = () => page.evaluate(async () =>
     ((await (await fetch('/api/dictation/dict', { headers: (window as any)._authHeaders() })).json()) as any[])
-      .find((w: any) => w.word === 'tube science'));
-  await expect.poll(async () => (await dictWord())?.correct).toBe('TubeScience');
+      .find((w: any) => w.word === 'tail spin'));
+  await expect.poll(async () => (await dictWord())?.correct).toBe('Tailspin');
   const added = await dictWord();
   await page.evaluate(async (id) => {
     await fetch('/api/dictation/dict/' + id, { method: 'DELETE', headers: (window as any)._authHeaders() });

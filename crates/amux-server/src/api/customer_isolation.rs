@@ -724,8 +724,8 @@ mod tests {
         std::fs::create_dir_all(home.join("tls")).unwrap();
         std::fs::write(home.join("tls/cert.pem"), "c").unwrap();
         std::fs::write(home.join("tls/key.pem"), "k").unwrap();
-        for (w, d, tags) in [("wexus", "customers/wexus", "acme"), ("wexus-2", "customers/wexus/extra", "acme"),
-                             ("rothco", "customers/rothco", "beta"), ("helper", "tools", "amux")] {
+        for (w, d, tags) in [("contoso", "customers/contoso", "acme"), ("contoso-2", "customers/contoso/extra", "acme"),
+                             ("fabrikam", "customers/fabrikam", "beta"), ("helper", "tools", "amux")] {
             let dir = hd.join(d);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(home.join("sessions").join(format!("{w}.env")),
@@ -743,22 +743,22 @@ mod tests {
     #[test]
     fn a_boundary_comes_only_from_the_owner_marker_and_the_most_specific_layer_wins() {
         let f = setup();
-        assert_eq!(boundary_for(&f.home, "wexus").unwrap().group.as_deref(), Some("acme"));
+        assert_eq!(boundary_for(&f.home, "contoso").unwrap().group.as_deref(), Some("acme"));
         assert!(boundary_for(&f.home, "helper").is_none());
-        std::fs::write(f.home.join("sessions/wexus.env"),
-            format!("CC_DIR={}\nCC_TAGS=acme\n{KEY}=none\n", f.hd.join("customers/wexus").display())).unwrap();
-        assert!(boundary_for(&f.home, "wexus").is_none(), "a worker can opt out of its group's boundary");
+        std::fs::write(f.home.join("sessions/contoso.env"),
+            format!("CC_DIR={}\nCC_TAGS=acme\n{KEY}=none\n", f.hd.join("customers/contoso").display())).unwrap();
+        assert!(boundary_for(&f.home, "contoso").is_none(), "a worker can opt out of its group's boundary");
         assert!(crate::api::scope::is_owner_only_env_key_pub(KEY), "only the owner sets the marker");
     }
 
     #[test]
     fn the_plan_hides_home_and_amux_and_mounts_only_the_boundary_groups_folders() {
         let f = setup();
-        let p = plan_in(&f.home, "wexus", &f.hd.join("customers/wexus"), &f.hd, "").unwrap();
+        let p = plan_in(&f.home, "contoso", &f.hd.join("customers/contoso"), &f.hd, "").unwrap();
         assert!(p.mounts.iter().any(|m| m.kind == "hide" && Path::new(&m.path) == f.hd), "{p:?}");
-        assert!(has(&p, "rw", "customers/wexus"), "{p:?}");
-        assert!(has(&p, "rw", "customers/wexus/extra"), "same-group folder: {p:?}");
-        assert!(!p.mounts.iter().any(|m| m.path.ends_with("customers/rothco")), "another customer is absent: {p:?}");
+        assert!(has(&p, "rw", "customers/contoso"), "{p:?}");
+        assert!(has(&p, "rw", "customers/contoso/extra"), "same-group folder: {p:?}");
+        assert!(!p.mounts.iter().any(|m| m.path.ends_with("customers/fabrikam")), "another customer is absent: {p:?}");
         assert!(!p.mounts.iter().any(|m| m.path.ends_with("tools")), "a non-boundary worker's folder is absent: {p:?}");
         assert!(has(&p, "ro", "tls/cert.pem"), "{p:?}");
         assert!(!p.mounts.iter().any(|m| m.path.ends_with("key.pem")), "the certificate's key is absent: {p:?}");
@@ -770,12 +770,12 @@ mod tests {
     #[test]
     fn a_folder_grant_is_mounted_and_two_boundaries_get_different_tmps() {
         let f = setup();
-        std::fs::write(f.home.join("sessions/wexus.env"),
-            format!("CC_DIR={}\nCC_TAGS=acme\nAMUX_CAP_FOLDERS={}\n", f.hd.join("customers/wexus").display(),
+        std::fs::write(f.home.join("sessions/contoso.env"),
+            format!("CC_DIR={}\nCC_TAGS=acme\nAMUX_CAP_FOLDERS={}\n", f.hd.join("customers/contoso").display(),
                 f.hd.join("shared").display())).unwrap();
-        let a = plan_in(&f.home, "wexus", &f.hd.join("customers/wexus"), &f.hd, "").unwrap();
+        let a = plan_in(&f.home, "contoso", &f.hd.join("customers/contoso"), &f.hd, "").unwrap();
         assert!(a.mounts.iter().any(|m| m.kind == "rw" && m.path.ends_with("shared") && m.source.contains("AMUX_CAP_FOLDERS")), "{a:?}");
-        let b = plan_in(&f.home, "rothco", &f.hd.join("customers/rothco"), &f.hd, "").unwrap();
+        let b = plan_in(&f.home, "fabrikam", &f.hd.join("customers/fabrikam"), &f.hd, "").unwrap();
         let tmp = |p: &Plan| p.mounts.iter().find(|m| m.kind == "tmp").unwrap().path.clone();
         assert_ne!(tmp(&a), tmp(&b));
     }
@@ -783,12 +783,12 @@ mod tests {
     #[test]
     fn bwrap_args_empty_the_home_before_binding_and_bind_parents_before_children() {
         let f = setup();
-        let p = plan_in(&f.home, "wexus", &f.hd.join("customers/wexus"), &f.hd, "").unwrap();
+        let p = plan_in(&f.home, "contoso", &f.hd.join("customers/contoso"), &f.hd, "").unwrap();
         let a = bwrap_args(&p);
         let pos = |flag: &str, path: &str| a.windows(2).position(|w| w[0] == flag && w[1] == path);
         let hd = f.hd.to_string_lossy().into_owned();
-        let own = super::super::capabilities::normalize(&f.hd.join("customers/wexus")).to_string_lossy().into_owned();
-        let child = super::super::capabilities::normalize(&f.hd.join("customers/wexus/extra")).to_string_lossy().into_owned();
+        let own = super::super::capabilities::normalize(&f.hd.join("customers/contoso")).to_string_lossy().into_owned();
+        let child = super::super::capabilities::normalize(&f.hd.join("customers/contoso/extra")).to_string_lossy().into_owned();
         let hide = pos("--tmpfs", &hd).expect("home emptied");
         let bind = pos("--bind", &own).expect("own folder bound");
         let bind_child = pos("--bind", &child).expect("same-group folder bound");
@@ -800,17 +800,17 @@ mod tests {
     #[test]
     fn report_wraps_nothing_enforce_wraps_and_a_missing_runner_refuses() {
         let f = setup();
-        let wd = f.hd.join("customers/wexus");
-        let pl = || plan_in(&f.home, "wexus", &wd, &f.hd, "");
-        let (r, o, _) = wrap_with(&f.home, "wexus", &wd, "claude", Mode::Report, &Runner::Bwrap, pl);
+        let wd = f.hd.join("customers/contoso");
+        let pl = || plan_in(&f.home, "contoso", &wd, &f.hd, "");
+        let (r, o, _) = wrap_with(&f.home, "contoso", &wd, "claude", Mode::Report, &Runner::Bwrap, pl);
         assert_eq!((r, o), (Ok(None), Outcome::Reported { runner: "bwrap".into() }));
-        let (r, o, _) = wrap_with(&f.home, "wexus", &wd, "claude --x", Mode::Enforce, &Runner::Bwrap, pl);
+        let (r, o, _) = wrap_with(&f.home, "contoso", &wd, "claude --x", Mode::Enforce, &Runner::Bwrap, pl);
         let cmd = r.unwrap().unwrap();
         assert!(cmd.starts_with("bwrap ") && cmd.ends_with("/bin/sh -c 'claude --x'"), "{cmd}");
         assert_eq!(o, Outcome::Wrapped { runner: "bwrap".into() });
-        let (r, o, _) = wrap_with(&f.home, "wexus", &wd, "claude", Mode::Enforce,
+        let (r, o, _) = wrap_with(&f.home, "contoso", &wd, "claude", Mode::Enforce,
             &Runner::Unavailable("bwrap is not installed".into()), pl);
-        assert!(r.unwrap_err().contains("refusing to start wexus"));
+        assert!(r.unwrap_err().contains("refusing to start contoso"));
         assert!(matches!(o, Outcome::Refused(_)));
     }
 
@@ -821,7 +821,7 @@ mod tests {
         let (r, o, _) = wrap_with(&f.home, "helper", &wd, "claude", Mode::Enforce,
             &Runner::Unavailable("none".into()), || plan_in(&f.home, "helper", &wd, &f.hd, ""));
         assert_eq!((r, o), (Ok(None), Outcome::NotBoundary));
-        let (r, o, _) = wrap_with(&f.home, "wexus", &wd, "claude", Mode::Off, &Runner::Bwrap, || unreachable!());
+        let (r, o, _) = wrap_with(&f.home, "contoso", &wd, "claude", Mode::Off, &Runner::Bwrap, || unreachable!());
         assert_eq!((r, o), (Ok(None), Outcome::Off));
     }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Grant ONE IAM role to ONE principal on ONE allow-listed GCS bucket.
 #
-# args: bucket=gs://mvs-recovery-tubescience,role=roles/storage.legacyBucketReader,member=serviceAccount:x@y.iam.gserviceaccount.com
+# args: bucket=gs://mvs-recovery-tailspin,role=roles/storage.legacyBucketReader,member=serviceAccount:x@y.iam.gserviceaccount.com
 set -euo pipefail
 
 bucket="${AMUXHELPER_ARG_BUCKET:-}"
@@ -16,7 +16,7 @@ member="${AMUXHELPER_ARG_MEMBER:-}"
 # bucket this runbook was actually written for. A new bucket is a reviewed
 # line here, never an argument alone.
 case "$bucket" in
-  gs://mvs-snapshots | gs://mvs-snapshots-tubescience | gs://mvs-recovery-tubescience) : ;;
+  gs://mvs-snapshots | gs://mvs-snapshots-tailspin | gs://mvs-recovery-tailspin) : ;;
   *)
     echo "grant-bucket-role: '$bucket' is not on the allow-list" >&2
     exit 1

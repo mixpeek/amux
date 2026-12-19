@@ -2,12 +2,12 @@
 //!
 //! INCIDENT. On 2026-09-24 at 16:19:43Z the text
 //! `[send-pipeline-test] Delivery verification at ... Respond with:
-//! DELIVERY_CONFIRMED` was typed into the primis pane, a customer-facing lane
+//! DELIVERY_CONFIRMED` was typed into the wingtip pane, a customer-facing lane
 //! that was holding a draft to an external contact. Nothing in the repo sends
 //! it: the request log shows a headerless `curl/8.7.1` POST to
-//! `/api/sessions/primis/send` with no `record_history`, so it also left no
+//! `/api/sessions/wingtip/send` with no `record_history`, so it also left no
 //! Messages row. The transcript that issued it was an interactive session
-//! doing an RCA on primis' send path, which picked "an idle worker" as its
+//! doing an RCA on wingtip' send path, which picked "an idle worker" as its
 //! test target after probing `lc1-solo-haiku` fifteen seconds earlier.
 //!
 //! Nothing stopped a probe aimed at a real worker, so the guard lives at the
@@ -140,9 +140,9 @@ mod tests {
 
     #[test]
     fn only_designated_lanes_accept_probes() {
-        assert!(!is_probe_target("primis", None));
+        assert!(!is_probe_target("wingtip", None));
         assert!(!is_probe_target("lc1-solo-haiku", None));
-        assert!(!is_probe_target("primis", Some("0")));
+        assert!(!is_probe_target("wingtip", Some("0")));
         assert!(is_probe_target("lc1-solo-haiku", Some("1")));
         assert!(is_probe_target("probe-send-pipeline", None));
         assert!(is_probe_target("e2e-board", None));

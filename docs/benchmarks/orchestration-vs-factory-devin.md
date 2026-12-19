@@ -39,7 +39,7 @@ Baseline, the 7 days to 2026-10-31 ~08:30Z, read-only from `token_ledger`:
 | Lanes with a board | $81,816 | $28,782 (35.2%) |
 
 The largest unattributed lanes with a board: mxp-gs12 $25,967 (19% joined),
-tubescience-parity $7,523 (38%), mixpeek-cicd $5,143 (39%), amux $4,537 (8%,
+tailspin-parity $7,523 (38%), mixpeek-cicd $5,143 (39%), amux $4,537 (8%,
 its auto-pickup is off, so it rarely claims a card), and $1,403 under an empty
 session name.
 

@@ -750,8 +750,8 @@ pub(crate) struct EnvFile {
 /// failed: no path, no errno, nothing separating a full disk from a bad
 /// permission from a missing parent directory.
 ///
-/// TUBES-2497, reported by `tubescience` 2026-09-08: one PATCH
-/// /api/sessions/tubescience/config answered exactly that on 2026-09-07
+/// TSPIN-2497, reported by `tailspin` 2026-09-08: one PATCH
+/// /api/sessions/tailspin/config answered exactly that on 2026-09-07
 /// 15:59:05 and never reproduced. A one-shot 5xx whose body carries no operand
 /// cannot be diagnosed afterwards, and `runtime_jobs::autofix` files a card per
 /// distinct 5xx signature, so the card inherits the same silence and a lane
@@ -3457,7 +3457,7 @@ pub(crate) fn has_current_api_error(raw_output: &str) -> bool {
 /// (AMUX-3426). Claude Code's spinner cycles through ·✢✶✻✽* — the plain
 /// middle-dot and asterisk phases are ordinary characters, so a capture
 /// landing on one of them read a GENERATING turn as idle. The live specimen:
-/// autodesk, 21m48s into a turn, frame `· Befuddling… (21m 48s · ↓ 15.0k
+/// proseware, 21m48s into a turn, frame `· Befuddling… (21m 48s · ↓ 15.0k
 /// tokens)`, with the bar's esc-to-interrupt rightly discounted for its
 /// agents hint (AMUX-2959) — so nothing was left to say active, the ❯
 /// fallback said idle, and the idle->active contradiction rule (whose
@@ -9064,7 +9064,7 @@ fn prompt_card_refs(text: &str) -> Vec<String> {
 /// This is the bridge between `[no-board]` and the no-silent-work invariant.
 /// The marker may ask the ledger not to create a duplicate, but it cannot make
 /// a substantive delivered turn cease to be work. A unique existing reference
-/// (Primis's PRIMI-187 specimen) is reused; zero or ambiguous live references
+/// (Wingtip's PRIMI-187 specimen) is reused; zero or ambiguous live references
 /// fall back to a capture card the model can merge/decompose explicitly.
 fn associate_capture_card(
     conn: &rusqlite::Connection,
@@ -12175,7 +12175,7 @@ pub(crate) fn answers_visible_picker(text: &str, pane: &str) -> bool {
 pub(crate) fn at_picker_text(text: &str) -> bool {
     // py:25538 _AT_PICKER_RE = r'(?:^|\s)@\S' — an @ that STARTS a token, plus
     // a leading slash. NOT `contains('@')`: that also matches emails
-    // (mhoward@lucihub.com) and backticked `@backend` mentions, which
+    // (mhoward@example.com) and backticked `@backend` mentions, which
     // force-queued any such message while the session generated even in Send
     // mode (py's 2026-07-17 fix, dropped in the rust port and restored here).
     use std::sync::OnceLock;
@@ -13934,7 +13934,7 @@ async fn verify_submitted(
                 // buffered through boot), so one clear look is not proof.
                 // Require two.
                 //
-                // TWO IS NOT ENOUGH EITHER (AMUX-5090, 2026-09-24, primis
+                // TWO IS NOT ENOUGH EITHER (AMUX-5090, 2026-09-24, wingtip
                 // MSG-68747). Claude Code can ACCEPT Enter, CLEAR the composer,
                 // fail internally (model not ready after a /model swap, or @-path
                 // file reference error), and RESTORE the text to the composer.
@@ -16310,7 +16310,7 @@ fn direct_draft_watches() -> &'static std::sync::Mutex<std::collections::HashSet
 /// A SLASH COMMAND IS DELIVERED BARE (AMUX-5277). The stamp turns
 /// `/goal clear` into prose: Claude Code only runs a command when the input
 /// STARTS with it. Measured 2026-09-27 14:42:07Z: `amux send
-/// tubescience-parity "/goal clear"` reached the lane as "[amux-origin: amux
+/// tailspin-parity "/goal clear"` reached the lane as "[amux-origin: amux
 /// ...]\n\n/goal clear", and the lane answered "That's a Claude Code command
 /// I can't run for you". Provenance is not lost: `origin` still reaches the
 /// history row and the queue row; only the typed bytes skip the prefix.
@@ -20918,7 +20918,7 @@ pub(crate) async fn archive_session(state: &AppState, name: &str) -> (bool, Stri
     // early write, stop_session kills the Claude process, the watchdog fires
     // before kill_tmux_session runs, sees no CC_ARCHIVED flag, and restarts
     // the worker into a fresh tmux session that the subsequent kill misses.
-    // Confirmed live on page-mtp: watchdog restart at 19:11:49, archive env
+    // Confirmed live on page-lakeshore: watchdog restart at 19:11:49, archive env
     // write at 19:12:00, 11s gap.
     let cfg = parse_env(name);
     {
@@ -28290,7 +28290,7 @@ async fn session_verb_handler(
 }
 
 // A RENAMED WORKER'S OLD NAME STILL REACHES IT (2026-11-06). `workflows` was
-// renamed to `wexus`; a phone that still had `workflows` open sent two messages
+// renamed to `contoso`; a phone that still had `workflows` open sent two messages
 // to /api/sessions/workflows/send, both answered "session not found", and its
 // outbox showed "the worker did not accept it" with a Send again that retried
 // the same dead name. The rename journal (`session.renamed` {old,new}) already
@@ -28803,7 +28803,7 @@ fn subagent_silent_after_s() -> i64 {
 /// ("Report delivered to your caller"), so its transcript ends on a tool
 /// result. That is a finish too; reading it as waiting on the model listed
 /// every finished subagent of an idle worker as silent (owner, 2026-10-27:
-/// "there's no sub agents", mtp-demo showing 7 silent).
+/// "there's no sub agents", lakeshore-demo showing 7 silent).
 fn subagent_state(tail: &[Value], silent_s: i64, silent_after_s: i64) -> (Option<&'static str>, Option<String>) {
     let handed_back = tail
         .iter()
@@ -30292,7 +30292,7 @@ pub(crate) fn tracked_files_mutate(name: &str, method: &Method, body: &Value) ->
 /// Was this queue row enqueued by AMUX ITSELF (board-drive, a schedule,
 /// commit-nudge, auto-compact, status-request…) rather than by a human?
 ///
-/// The owner 2026-08-11, on a scheduler board-push sitting in tubescience's
+/// The owner 2026-08-11, on a scheduler board-push sitting in tailspin's
 /// user-facing queue as "1 queued": "board pushes should be system level not
 /// queues". The delivery mechanism is the same (turn-boundary steering); the
 /// SURFACE must not be — a system push counted with human messages reads as
@@ -31428,7 +31428,7 @@ pub(crate) fn approval_card_ref(text: &str) -> Option<String> {
 ///
 /// MG-2017, 2026-10-10: the approval reached mxp-gs12 as "Approved (MG-2017):
 /// May I land 3eed662 ... ? Proceed." while the owner's condition, "it must never
-/// delete a TubeScience organization or namespace", sat on the card. The DSAR
+/// delete a Tailspin organization or namespace", sat on the card. The DSAR
 /// executor landed without the exclusion (274a2ec1e96). Attaching here, at the
 /// one owner send path, covers every client, including a cached dashboard.
 pub(crate) fn approval_with_owner_notes(text: &str, card: &str, notes: &[String]) -> Option<(String, usize)> {
@@ -31490,11 +31490,11 @@ mod approval_owner_notes_tests {
         assert_eq!(approval_card_ref("Done (MM-84): I have provided it.").as_deref(), Some("MM-84"));
         assert_eq!(approval_card_ref("Declined (MG-2017): no."), None);
         assert_eq!(approval_card_ref("please look at Approved (MG-2017): x"), None);
-        let notes = vec!["mxp-gs12@chat: approved only if 3eed662 can never delete TubeScience".to_string()];
+        let notes = vec!["mxp-gs12@chat: approved only if 3eed662 can never delete Tailspin".to_string()];
         let (out, n) = approval_with_owner_notes(bare, "MG-2017", &notes).expect("notes attached");
         assert_eq!(n, 1);
         assert!(out.starts_with(bare));
-        assert!(out.contains("Owner notes on MG-2017") && out.contains("- mxp-gs12@chat: approved only if 3eed662 can never delete TubeScience"), "{out}");
+        assert!(out.contains("Owner notes on MG-2017") && out.contains("- mxp-gs12@chat: approved only if 3eed662 can never delete Tailspin"), "{out}");
         assert!(out.contains("do not proceed and say so"), "{out}");
         // The dashboard already carried it: nothing to add.
         assert!(approval_with_owner_notes(&out, "MG-2017", &notes).is_none());
@@ -31679,7 +31679,7 @@ pub(crate) fn ask_owner_for_refused_message(origin: &str, target: &str, refusal:
 
 /// AF-1621 (2026-12-05): an admin-group worker messages any worker, but the
 /// answer back crosses the same group boundary the other way and is refused.
-/// mixpeek-studio, mxp-tubescience and mxp-canvas-apps each answered
+/// mixpeek-studio, mxp-tailspin and mxp-canvas-apps each answered
 /// mixpeek-meta-worker's 18:00Z sweep at 18:47Z; every answer was refused and
 /// sat on its own screen until meta read the panes three hours later.
 ///
@@ -32301,7 +32301,7 @@ async fn lifecycle_peer_gate(
 
 /// Refuse a delivery probe aimed at a real worker (F8(d), AMUX-5241). See
 /// `send_probe` for the incident: a `[send-pipeline-test]` probe was typed into
-/// the primis pane, a customer-facing lane, by an ad-hoc curl. Checked before
+/// the wingtip pane, a customer-facing lane, by an ad-hoc curl. Checked before
 /// anything is reserved, queued or recorded, so a refused probe leaves no
 /// trace in the lane beyond the event that says it was refused.
 pub(crate) async fn probe_refusal(
@@ -32400,7 +32400,7 @@ pub(crate) fn admin_origin(headers: &HeaderMap, gate: &str) -> Option<String> {
 /// Owner input: a person (empty origin), a chat or an admin-group worker, and,
 /// into an ISOLATED worker, a lane the owner paired with it in CC_PEERS on both
 /// sides. The pairing is owner configuration, like admin membership.
-/// 2026-10-20/21: mxp-gs12 and tubescience-parity name each other and both are
+/// 2026-10-20/21: mxp-gs12 and tailspin-parity name each other and both are
 /// isolated; the group gate (`peer_input_refusal`) and the route's isolation
 /// gate (`isolated_peer_refusal`) already let the pair through, but the send
 /// was still classified as automation here and refused 403 at the layer that
@@ -32731,7 +32731,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     // belongs beside the answer, not in a payload nobody opens).
     //
     // PAIRED PEERS DO HAVE A PATH BACK (owner, 2026-10-22: "this should be
-    // solved even if isolated, peers should override"). tubescience-parity and
+    // solved even if isolated, peers should override"). tailspin-parity and
     // mxp-gs12 are both isolated and name each other in CC_PEERS, so a reply is
     // delivered (send_origin_for), yet every message carried "A peer send back
     // to it is REFUSED ... do not write a reply you cannot deliver", and
@@ -33234,7 +33234,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             // Codex app, a shell, a script) carries neither, so none of the
             // arms above ran and the delivered text had no row. The peek then
             // had nothing to classify it by and showed "Unclassified" (owner,
-            // 2026-10-23, tubescience-parity: a Codex-sent recovery check at
+            // 2026-10-23, tailspin-parity: a Codex-sent recovery check at
             // 21:03:30Z; its mxp-gs12 and mixpeek-cicd copies were unrecorded
             // too). send_origin_for already delivered it as owner input, so it
             // is recorded as owner input, with an origin that says how it came.
@@ -37378,7 +37378,7 @@ fn move_if(old: &Path, new: &Path, label: &str, steps: &mut Vec<String>) -> Resu
 /// CC_PARENT and CC_SPAWNED_BY its lineage, AMUX_GOAL_LOOP_NOTIFY who hears
 /// about its goal loop. Left on the old name they address a worker that no
 /// longer exists (2026-12-10: amux-helper -> amux-orchestrator left
-/// CC_PEERS="amux-helper,..." on mxp-gs12 and tubescience-parity, and the
+/// CC_PEERS="amux-helper,..." on mxp-gs12 and tailspin-parity, and the
 /// worker's own CC_DESC_BY on the old name).
 ///
 /// CC_TAGS is deliberately absent: a tag is a GROUP name, and a group can
@@ -41855,7 +41855,7 @@ mod tests {
         // Ordinary prose is untouched.
         let clean = "fix the login bug in auth.rs and rerun the tests";
         assert_eq!(r(clean), clean, "prose must not be redacted");
-        let assets = "~/tubescience-video-moderation-launch.mp4\n/Users/owner/work/video-moderation-launch-9x16.mp4";
+        let assets = "~/tailspin-video-moderation-launch.mp4\n/Users/owner/work/video-moderation-launch-9x16.mp4";
         assert_eq!(
             r(assets),
             assets,
@@ -42354,7 +42354,7 @@ mod tests {
         let log = crate::db::board_store::append_log(
             None,
             "08:00",
-            &crate::db::board_store::ask_note_log_line("notes-lane@chat", "only if it never deletes TubeScience"),
+            &crate::db::board_store::ask_note_log_line("notes-lane@chat", "only if it never deletes Tailspin"),
         );
         state.store.write(move |conn| {
             conn.execute(
@@ -42374,7 +42374,7 @@ mod tests {
             seen.extend(st.query_map([], |r| r.get::<_, String>(0)).unwrap().flatten());
         }
         assert!(seen.iter().any(|t| t.contains("Approved (NT-1)")), "the send recorded nothing to check: {seen:?}");
-        assert!(seen.iter().all(|t| !t.contains("Approved (NT-1)") || t.contains("- notes-lane@chat: only if it never deletes TubeScience")),
+        assert!(seen.iter().all(|t| !t.contains("Approved (NT-1)") || t.contains("- notes-lane@chat: only if it never deletes Tailspin")),
             "an approval was recorded without the owner's note: {seen:?}");
     }
 
@@ -42412,7 +42412,7 @@ mod tests {
 
     /// A send with no worker identity and no record_history (`amux send` from
     /// the owner's Codex app) left no cmd_history row, so the peek showed it
-    /// "Unclassified" (2026-10-23, tubescience-parity). It is recorded as owner
+    /// "Unclassified" (2026-10-23, tailspin-parity). It is recorded as owner
     /// input with an origin that says it came through the API.
     #[tokio::test]
     async fn a_send_with_no_identity_and_no_record_history_is_still_recorded() {
@@ -45874,8 +45874,8 @@ mod tests {
         /// The rule tells them apart by whether the message opens by POINTING
         /// BACK (a conjunction, a preposition, a reference phrase) or by
         /// stating its own directive. This specimen is measured — it arrived
-        /// 6 seconds after an unrelated prompt on `tubescience` and earned
-        /// TUBES-2854.
+        /// 6 seconds after an unrelated prompt on `tailspin` and earned
+        /// TSPIN-2854.
         #[tokio::test]
         async fn a_new_request_seconds_after_an_unrelated_one_still_gets_its_own_card() {
             let (st, _dir) = state();
@@ -46179,7 +46179,7 @@ mod tests {
         );
         drop(conn);
 
-        // 3. Primis's substantive CARDLESS TURN shape: `[no-board]` asks us
+        // 3. Wingtip's substantive CARDLESS TURN shape: `[no-board]` asks us
         //    not to mint a duplicate, not to erase work attribution. Reuse the
         //    unique live owned card named by the prompt and keep the runtime
         //    pending until its non-Doing lifecycle is honestly claimed.
@@ -46217,7 +46217,7 @@ mod tests {
             Some("PRIMI-187"),
             "substantive [no-board] work must link its unique existing card, not become cardless"
         );
-        let primis_cards: i64 = st
+        let wingtip_cards: i64 = st
             .store
             .read()
             .unwrap()
@@ -46228,7 +46228,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            primis_cards, 1,
+            wingtip_cards, 1,
             "the existing card must be reused; no duplicate capture card"
         );
         let invalid_cardless: i64 = st
@@ -46245,7 +46245,7 @@ mod tests {
             invalid_cardless, 0,
             "transport intent cannot license substantive cardless work"
         );
-        let primis_message_row: i64 = st
+        let wingtip_message_row: i64 = st
             .store
             .read()
             .unwrap()
@@ -46272,7 +46272,7 @@ mod tests {
             1,
             "the rejected transport-only exemption must leave one durable audit receipt"
         );
-        record_rejected_cardless_receipt(&st, "lane-nb", primis_message_row).await;
+        record_rejected_cardless_receipt(&st, "lane-nb", wingtip_message_row).await;
         assert_eq!(
             rejection_receipts(&st),
             1,
@@ -48726,7 +48726,7 @@ CLAUDE-POSTFIX-COMPLETE
     /// status bar returned "active" first.
     #[test]
     fn picker_with_background_agents_is_waiting() {
-        let pane = "  1. Yes promote tenant-tubescience, ack TUBES-1862\n\
+        let pane = "  1. Yes promote tenant-tailspin, ack TSPIN-1862\n\
   2. Defer\n\
   3. Hold platform\n\
 Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
@@ -52241,21 +52241,21 @@ with open(sys.argv[1],'ab',buffering=0) as log:
     // The owner, 2026-10-22: peers set from the Configurations tab. One side alone
     // opens nothing (bilateral_peers), so the PATCH writes both sides, and
     // removing a peer takes this worker off that peer's list too.
-    // The owner, 2026-10-22: tubescience-parity and mxp-gs12, both isolated and
+    // The owner, 2026-10-22: tailspin-parity and mxp-gs12, both isolated and
     // paired, were told "a peer send back to it is REFUSED" on every message.
     #[test]
     fn a_paired_isolated_peer_gets_a_reply_path_not_a_refusal() {
         // Isolated and paired: no refusal footer, a reply path naming the
         // recipient as sender and the origin as target.
-        assert!(no_reply_path_stamp("tubescience-parity", true && !true).is_none());
-        let line = paired_reply_path("tubescience-parity", "mxp-gs12", true, 8824).unwrap();
+        assert!(no_reply_path_stamp("tailspin-parity", true && !true).is_none());
+        let line = paired_reply_path("tailspin-parity", "mxp-gs12", true, 8824).unwrap();
         assert!(line.contains("paired peers"), "{line}");
         assert!(line.contains("X-Amux-Session: mxp-gs12"), "{line}");
-        assert!(line.contains("https://localhost:8824/api/sessions/tubescience-parity/send"), "{line}");
+        assert!(line.contains("https://localhost:8824/api/sessions/tailspin-parity/send"), "{line}");
         assert!(!line.contains("REFUSED"), "{line}");
         // Isolated and not paired: the refusal footer stands, no reply path.
-        assert!(no_reply_path_stamp("tubescience-parity", true).is_some());
-        assert!(paired_reply_path("tubescience-parity", "mxp-gs12", false, 8824).is_none());
+        assert!(no_reply_path_stamp("tailspin-parity", true).is_some());
+        assert!(paired_reply_path("tailspin-parity", "mxp-gs12", false, 8824).is_none());
         // Nobody isolated, or a self-send: nothing.
         assert!(paired_reply_path("", "mxp-gs12", true, 8824).is_none());
         assert!(paired_reply_path("a", "a", true, 8824).is_none());
@@ -52826,7 +52826,7 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         assert_eq!(st, StatusCode::METHOD_NOT_ALLOWED);
     }
     /// A RENAMED WORKER'S OLD NAME STILL REACHES IT (2026-11-06: a phone with
-    /// `workflows` open sent to it after it became `wexus`, and both sends were
+    /// `workflows` open sent to it after it became `contoso`, and both sends were
     /// refused as "session not found"). Talking to the old name is followed and
     /// says where it went; changing the worker by its old name is refused with
     /// `renamed_to`; and a new worker that takes the old name wins.
@@ -54671,7 +54671,7 @@ mod steer_boundary_tests {
     #[tokio::test]
     async fn subagent_lifecycle_is_idempotent_ordered_and_restart_durable() {
         async fn post(state: &AppState, ev: &str, body: Value) -> Value {
-            let response = subagent_event_post(state, "primis", ev, &body).await;
+            let response = subagent_event_post(state, "wingtip", ev, &body).await;
             assert_eq!(response.status(), StatusCode::OK);
             let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
@@ -54734,11 +54734,11 @@ mod steer_boundary_tests {
         assert_eq!(duplicate["live_ids"], json!(["explore-1", "explore-2"]));
 
         // A real Store replacement reads the durable set from SQLite. This is
-        // the server-rebuild boundary from the live Primis incident, not an
+        // the server-rebuild boundary from the live Wingtip incident, not an
         // in-memory clone of the first AppState.
         drop(state);
         let restarted = state_with(&db);
-        assert_eq!(read(&restarted)["primis"]["subagents"]["count"], json!(2));
+        assert_eq!(read(&restarted)["wingtip"]["subagents"]["count"], json!(2));
 
         let stale = post(
             &restarted,
@@ -54787,9 +54787,9 @@ mod steer_boundary_tests {
         );
 
         let stored = read(&restarted);
-        assert_eq!(stored["primis"]["subagents"]["live_ids"], json!([]));
+        assert_eq!(stored["wingtip"]["subagents"]["live_ids"], json!([]));
         assert!(
-            stored["primis"]["subagents"]["seen_events"]
+            stored["wingtip"]["subagents"]["seen_events"]
                 .as_array()
                 .unwrap()
                 .len()
@@ -56237,7 +56237,7 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         ));
         assert!(at_picker_text("@session please look"));
         assert!(at_picker_text("/compact"));
-        assert!(!at_picker_text("email mhoward@lucihub.com about it"));
+        assert!(!at_picker_text("email mhoward@example.com about it"));
         assert!(!at_picker_text("nothing special here"));
         assert!(
             !at_picker_text(GHOST),
@@ -56887,10 +56887,10 @@ mod composer_state_tests {
 
     #[test]
     fn a_peer_slash_command_is_delivered_without_the_origin_stamp() {
-        // AMUX-5277: the stamped form reached tubescience-parity as prose.
-        assert_eq!(origin_stamped("amux", "tubescience-parity", "/goal clear"), None);
-        assert_eq!(origin_stamped("amux", "tubescience-parity", "  /compact now"), None);
-        let prose = origin_stamped("amux", "tubescience-parity", "please clear the goal").unwrap();
+        // AMUX-5277: the stamped form reached tailspin-parity as prose.
+        assert_eq!(origin_stamped("amux", "tailspin-parity", "/goal clear"), None);
+        assert_eq!(origin_stamped("amux", "tailspin-parity", "  /compact now"), None);
+        let prose = origin_stamped("amux", "tailspin-parity", "please clear the goal").unwrap();
         assert!(prose.starts_with("[amux-origin: amux ") && prose.ends_with("\n\nplease clear the goal"));
         // A path is prose, not a command, so it keeps the stamp.
         assert!(origin_stamped("amux", "x", "/Users/owner/a.md is here").is_some());
@@ -58240,7 +58240,7 @@ mod steer_max_age_tests {
     /// AMUX-3815: the banner that says a lane IS limited also says WHEN it
     /// lifts, and amux read the first half and dropped the second.
     ///
-    /// The live specimen is `tubescience` at 19:55 on 2026-08-27, whose queue
+    /// The live specimen is `tailspin` at 19:55 on 2026-08-27, whose queue
     /// got a "will not drain on its own" card while its pane said it would
     /// resume at 8:30pm. Both phrasings are asserted because a pane shows both.
     #[test]
@@ -58369,7 +58369,7 @@ mod steer_max_age_tests {
         let lanes = [
             ("backend", now - 600),
             ("mixpeek-cicd", now - 300),
-            ("tubescience", now - 1),
+            ("tailspin", now - 1),
             ("mvs-infra", now),
         ];
         assert!(
@@ -58817,18 +58817,18 @@ mod steer_max_age_tests {
 mod plain_spinner_tests {
     use super::*;
 
-    /// The autodesk specimen (AMUX-3426), rebuilt from the owner's screenshot:
+    /// The proseware specimen (AMUX-3426), rebuilt from the owner's screenshot:
     /// middle-dot spinner phase, 21m48s elapsed, agents hint on the bar. The
     /// bar's esc-to-interrupt is rightly discounted (AMUX-2959), so the
     /// spinner line is the ONLY honest active signal in this frame — and the
     /// pre-fix parser fell through to `❯ present -> idle`.
-    const AUTODESK: &str = "  \u{b7} Befuddling\u{2026} (21m 48s \u{b7} \u{2193} 15.0k tokens)\n\
+    const PROSEWARE: &str = "  \u{b7} Befuddling\u{2026} (21m 48s \u{b7} \u{2193} 15.0k tokens)\n\
         \u{2500}\u{2500}\u{2500}\u{2500}\n\u{276f}\u{a0}\n\u{2500}\u{2500}\u{2500}\u{2500}\n  \
         \u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle) \u{b7} esc to interrupt \u{b7} \u{2190} 2 agents\n";
 
     #[test]
     fn the_middle_dot_spinner_phase_reads_active() {
-        assert_eq!(detect_claude_status(AUTODESK), "active");
+        assert_eq!(detect_claude_status(PROSEWARE), "active");
     }
 
     #[test]
@@ -59696,9 +59696,9 @@ mod refusal_status_tests {
     /// This is the check that CAN fail: it is built from the shipped source,
     /// not from a paraphrase of it, so it also fails if someone reworders an
     /// existing literal out from under the classifier.
-    /// A session-env write 500 must name WHICH write and WHY (TUBES-2497).
+    /// A session-env write 500 must name WHICH write and WHY (TSPIN-2497).
     ///
-    /// The reported instance was one PATCH /api/sessions/tubescience/config
+    /// The reported instance was one PATCH /api/sessions/tailspin/config
     /// answering `{"error":"could not write session env"}` on 2026-09-07
     /// 15:59:05, never reproduced. A 5xx that names the operation and no fact
     /// about the failure cannot be diagnosed after the fact, and the autofix
@@ -62995,7 +62995,7 @@ fn tmux_env_holds_api_key(show_env: &str) -> bool {
 ///
 /// A launch drops the key when a subscription is signed in, but a worker
 /// started BEFORE the sign-in keeps the key it was given until it restarts. On
-/// the sandbox (2026-10-24) mtp-demo hit "API Error: 400 You have reached your
+/// the sandbox (2026-10-24) lakeshore-demo hit "API Error: 400 You have reached your
 /// specified workspace API usage limits" nine times after the owner had signed in
 /// with usage to spare, and nothing would ever have moved it.
 ///

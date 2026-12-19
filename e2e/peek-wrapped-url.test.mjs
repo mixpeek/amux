@@ -49,7 +49,7 @@ test('prose after a link at a line end is not swallowed', () => {
 // indented the rest; the head linked alone as a folder (data-dir), so the link
 // opened the folder and its menu offered no split.
 const files = plain => detect(plain).filter(l => l.type === 'file' || l.type === 'dir');
-const HEAD = '/Users/owner/.amux/tmp/mxp-tubescience/wt-save/customers/tubescience/stratrat/';
+const HEAD = '/Users/owner/.amux/tmp/mxp-tailspin/wt-save/customers/tailspin/stratrat/';
 
 test('wrapped path joins: a folder head and an indented file name are one file link', () => {
   const plain = '  Saved to\n  ' + HEAD + '\n  BACKEND-GAP-2026-12-10.md\n\n  Next step.';

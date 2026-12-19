@@ -8,7 +8,7 @@
 # terminal-callback dispatcher, behind `let Some(target) = row.callback_session`,
 # and a lane cannot set that field by declaring a dependency. The card becomes
 # eligible and board-drive picks it up on a later tick, so the real behaviour is
-# latency, not loss — but nothing said so, and primis held a 45-minute heartbeat
+# latency, not loss — but nothing said so, and wingtip held a 45-minute heartbeat
 # as a fallback specifically because they could not tell which it was.
 #
 # ASSERTS ON THE RENDERED OUTPUT, not the source. Both usage blocks are

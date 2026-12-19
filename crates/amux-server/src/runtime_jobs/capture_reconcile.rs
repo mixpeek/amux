@@ -9,7 +9,7 @@
 //! interpreter gives up it files a "Structure request: ..." investigation
 //! instead. Nothing ever closed either kind. The fleet stall review of
 //! 2026-09-26 counted 11 on mixpeek-homepage-claude (MHC-923..944), six on
-//! primis (PRIMI-271..276) and TP-35 on tubescience-parity, all sitting in
+//! wingtip (PRIMI-271..276) and TP-35 on tailspin-parity, all sitting in
 //! `todo` after the work they asked for had shipped and been verified. A
 //! reader of the board saw a dozen open owner requests that were finished,
 //! and auto-pickup kept offering them.
@@ -1140,7 +1140,7 @@ mod tests {
         assert!(row(&st, "MHC-1").tags.is_empty());
         // Kill switch off for the lane: nothing marked.
         let (st2, _d2) = state();
-        seed(&st2, "P-1", "primis", 1, now - 48 * 3600, "investigation").await;
+        seed(&st2, "P-1", "wingtip", 1, now - 48 * 3600, "investigation").await;
         st2.store
             .write_async(move |conn| {
                 let (m, _, _, _) = mark_unreconciled(conn, now, 24 * 3600, &|_| false)?;
@@ -1237,9 +1237,9 @@ mod tests {
     #[tokio::test]
     async fn a_done_card_citing_the_msg_closes_its_lanes_capture_but_a_sibling_does_not() {
         let (st, _d) = state();
-        seed(&st, "PRIMI-271", "primis", 68754, 0, "investigation").await;
+        seed(&st, "PRIMI-271", "wingtip", 68754, 0, "investigation").await;
         // Intake sibling for the SAME message: cites it only via the intake log.
-        seed(&st, "PRIMI-272", "primis", 68754, 0, "code").await;
+        seed(&st, "PRIMI-272", "wingtip", 68754, 0, "code").await;
         st.store
             .write_async(|conn| {
                 conn.execute(
@@ -1265,7 +1265,7 @@ mod tests {
             .write_async(|conn| {
                 conn.execute(
                     "INSERT INTO issues (id,title,\"desc\",status,session,created,updated,archived,source,creator,type,evidence) \
-                     VALUES ('PRIMI-280','Paid pilot proposal','Structured from MSG-68754','done','primis',0,0,0,NULL,'primis','code','draft delivered')",
+                     VALUES ('PRIMI-280','Paid pilot proposal','Structured from MSG-68754','done','wingtip',0,0,0,NULL,'wingtip','code','draft delivered')",
                     [],
                 )?;
                 Ok(WriteOutcome { applied: true, events: vec![] })
@@ -1280,7 +1280,7 @@ mod tests {
             .write_async(|conn| {
                 conn.execute(
                     "INSERT INTO issues (id,title,\"desc\",status,session,created,updated,archived,source,creator,type,evidence) \
-                     VALUES ('PRIMI-281','Pilot follow-up','Structured from MSG-68754','done','primis',0,0,0,NULL,'primis','code','sent')",
+                     VALUES ('PRIMI-281','Pilot follow-up','Structured from MSG-68754','done','wingtip',0,0,0,NULL,'wingtip','code','sent')",
                     [],
                 )?;
                 Ok(WriteOutcome { applied: true, events: vec![] })

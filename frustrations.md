@@ -2943,7 +2943,7 @@ STATUS: fixed
 DATE: 2026-09-14
 SESSION: codex
 CARD: none — POST /api/board timed out after 30 seconds; the subsequent backlog read found no matching card
-SYMPTOM: TubeScience Pause returned success and lifecycle=paused while running=true and the terminal badge still said WORKING. Resume re-rendered the old card without a verified runtime transition.
+SYMPTOM: Tailspin Pause returned success and lifecycle=paused while running=true and the terminal badge still said WORKING. Resume re-rendered the old card without a verified runtime transition.
 COST: User could not stop running work; required process-tree, queue, provider-protocol and browser regression tests.
 FIX: Lifecycle integration stops owned provider/tool descendants, gates queued delivery and bootstrap, preserves the conversation reference, and acknowledges only verified transitions. Pending/failed transitions are visible and retryable. Signals: worker_lifecycle_applied, worker_lifecycle_failed, pause_process_stopped, protocol_turn_paused. Process fixtures cover Claude/Codex/Gemini and an unrelated process; browser checks cover desktop, phone and Safari.
 
@@ -2954,7 +2954,7 @@ STATUS: fixed
 DATE: 2026-09-14
 SESSION: codex
 CARD: none — filing the related lifecycle incident timed out; no matching backlog card was returned
-SYMPTOM: Ethan's recording shows mixpeek-finances briefly displaying history, then replacing it with a few native screen lines. TubeScience reproduces the same mostly blank terminal. Claude was on the normal screen (alternate_on=0), and the peek handler only hydrated its saved JSONL history in alternate-screen mode.
+SYMPTOM: Ethan's recording shows mixpeek-finances briefly displaying history, then replacing it with a few native screen lines. Tailspin reproduces the same mostly blank terminal. Claude was on the normal screen (alternate_on=0), and the peek handler only hydrated its saved JSONL history in alternate-screen mode.
 COST: User lost usable conversation navigation; required matching the recording to live tmux state and repeated refresh/resize browser tests.
 FIX: Load Claude conversation history in either terminal screen mode. Signal normal_screen_history_restored identifies the recovered path. A server regression test pins normal-screen history and a browser test covers reopen, refresh and resize from desktop to phone.
 
@@ -3055,7 +3055,7 @@ STATUS: open
 DATE: 2026-09-17
 SESSION: Ethan via Codex
 CARD: AF-911
-SYMPTOM: Two Stop tubescience rows appeared with a 15-second timeout. The two interaction IDs were attempted five and two times; both eventually reached the asynchronous handler and emitted stopped at 13:08:46 UTC. A separate start followed. The same interval had a 65-second health probe. Policy role lookup and legacy worker routing still acquired database readers synchronously on HTTP runtime threads; Stop also typed slash commands into a busy composer and waited for its shell.
+SYMPTOM: Two Stop tailspin rows appeared with a 15-second timeout. The two interaction IDs were attempted five and two times; both eventually reached the asynchronous handler and emitted stopped at 13:08:46 UTC. A separate start followed. The same interval had a 65-second health probe. Policy role lookup and legacy worker routing still acquired database readers synchronously on HTTP runtime threads; Stop also typed slash commands into a busy composer and waited for its shell.
 COST: Ethan could not tell whether Stop was accepted or effective, repeated the action, and waited through duplicate requests while tools continued running.
 FIX: Cache the running executable hash once per process: writer-origin telemetry measured invariant recording at 97.6s and 89.9s because roughly 700 result rows each rehashed the whole executable inside the serialized write. Candidate activation hashing stays uncached so replacement binaries are still checked. Yield during policy-role/routing reads, persist and coalesce pending Stop intent across tabs, preserve Stop/Start ordering, and route Stop through the existing process-tree termination used by Pause. Record confirmed stop/failure and final interaction progress. Fault-injection tests exercise exhausted readers, browser outage/replay on desktop and mobile, and descendant termination. Originator confirmation remains pending.
 
@@ -3110,9 +3110,9 @@ STATUS: open
 DATE: 2026-09-17
 SESSION: Ethan via Codex
 CARD: AF-914
-SYMPTOM: TubeScience TUBES-2461 acknowledged its Doing gate, then the next tick parked it against a Done census mis-typed as code. Old serial-order requirements survived in flat gate overrides and waiting fields after dependency edges had been removed. Active workers had 25 cross-board dependencies, including Studio waiting on paused backend work. Routed requests and peer-message capture bypassed the own-board create rule. Blocker-review identities included appended descriptions, so progress notes could rearm model turns.
+SYMPTOM: Tailspin TSPIN-2461 acknowledged its Doing gate, then the next tick parked it against a Done census mis-typed as code. Old serial-order requirements survived in flat gate overrides and waiting fields after dependency edges had been removed. Active workers had 25 cross-board dependencies, including Studio waiting on paused backend work. Routed requests and peer-message capture bypassed the own-board create rule. Blocker-review identities included appended descriptions, so progress notes could rearm model turns.
 COST: Workers ran without a valid highlighted card, or waited for other workers and repeated reviews instead of completing their own outcomes.
-FIX: Make boards self-contained by default: refuse cross-board assignments/dependency writes, retain peer messages as coordination without minting tasks, and correct fleet guidance. Keep the explicit legacy cooperative opt-in separate from the default. Reject unready Doing transitions atomically using the pickup predicate. Suppress blocker-review repeats on note-only changes. Repair TubeScience's measured census type, preserve outcome requirements in acceptance criteria with per-column gates, and turn active workers' foreign waits into owned next actions while preserving real access, spend and customer-outbound restrictions. Originator confirmation remains pending.
+FIX: Make boards self-contained by default: refuse cross-board assignments/dependency writes, retain peer messages as coordination without minting tasks, and correct fleet guidance. Keep the explicit legacy cooperative opt-in separate from the default. Reject unready Doing transitions atomically using the pickup predicate. Suppress blocker-review repeats on note-only changes. Repair Tailspin's measured census type, preserve outcome requirements in acceptance criteria with per-column gates, and turn active workers' foreign waits into owned next actions while preserving real access, spend and customer-outbound restrictions. Originator confirmation remains pending.
 
 ## Studio repeatedly waits for approval of the same variable-path cleanup pattern
 AREA: gates
@@ -3746,7 +3746,7 @@ STATUS: fixed
 DATE: 2026-09-23
 SESSION: amux
 CARD: AMUX-4934
-SYMPTOM: `board.todo_is_reachable_by_dispatch` asserts "every live todo card belongs to a lane board_drive will actually dispatch to" and derives "stranded" from `session_is_isolated` alone. board_drive does skip isolated lanes, so the claim is true about PUSH and silent about PULL. A running isolated lane serves its own board, so its `todo` card is the item it picks up next. The check failed for 19065 evaluations between 2026-09-06 and 2026-09-21 and did not self-heal. At re-check it named gs-1-tubescience-parity and gs-4-gke-minimization, which had moved their OWN cards 58 and 23 times, 22 of those to `done`, with no other actor in `board_change_log`. Each held 1 doing and 1 todo, plus 17 and 4 done. One was ACTIVE at the time.
+SYMPTOM: `board.todo_is_reachable_by_dispatch` asserts "every live todo card belongs to a lane board_drive will actually dispatch to" and derives "stranded" from `session_is_isolated` alone. board_drive does skip isolated lanes, so the claim is true about PUSH and silent about PULL. A running isolated lane serves its own board, so its `todo` card is the item it picks up next. The check failed for 19065 evaluations between 2026-09-06 and 2026-09-21 and did not self-heal. At re-check it named gs-1-tailspin-parity and gs-4-gke-minimization, which had moved their OWN cards 58 and 23 times, 22 of those to `done`, with no other actor in `board_change_log`. Each held 1 doing and 1 todo, plus 17 and 4 done. One was ACTIVE at the time.
 COST: The remedy printed in its own failure message is "reassign them to a lane that is dispatched, or move them to `backlog`", so following the instrument would have demoted the queued next item of two working lanes, one of them live. The population also refills by design, so the card can never be closed by draining it: AMUX-4850 was filed for the same signature, closed honestly by working the single card it named rather than sweeping, and the fault returned as AMUX-4934 with a different population two weeks later. Two full investigation cycles, and 15 days of an invariant surface carrying a permanent red that trains readers to discount it.
 FIX: 62f9e7ba. A lane must ALSO not be running to count as stranded, using `is_running`, the same probe `registered_lanes_running_check`, the sessions list and `amux start-all` already trust, resolved only for isolated lanes that hold todo cards rather than the whole fleet. The 2026-09-06 defect that justified the check (123 of 209 live todo cards parked on one lane) is still reported, because a lane nobody is running cannot pull either, and the test pins that half as an explicit control: excluding every isolated lane would satisfy the new assertion while silently retiring the old one. The general shape, and why this belongs with the other 38 `instruments` entries: the check measured the mechanism it knew about (dispatch) and reported it as the only mechanism, so a lane doing the same work by another route read as a failure with no truthful move (ethos rule 3).
 
@@ -6076,7 +6076,7 @@ SYMPTOM: at ~04:2xZ amux-helper asked the owner a question with Claude Code's
   ScheduleWakeup chain could not fire (the turn never ended), and its sessions
   API row kept reading status=active, turn_state=running, so no dashboard or
   sweep showed a stall.
-COST: ~8 h with no orchestration on a deadline night. The TubeScience chain
+COST: ~8 h with no orchestration on a deadline night. The Tailspin chain
   failed three times and aborted, a breaker re-tripped hourly, and three release
   decisions went unanswered until the owner noticed by hand.
 FIX: scripts/worker-stall-watch.sh, run every 5 min as a shell schedule for the
@@ -6094,9 +6094,9 @@ STATUS: fixed
 DATE: 2026-10-26
 SESSION: amux-helper
 CARD: none (amux-helper is isolated and has no board)
-SYMPTOM: tubescience-parity's hourly reminder SCHED-819 (kind shell, command
-  `amux send tubescience-parity ...`) never woke it. The scheduler row read
-  last_delivery=error, last_refusal_reason "send to tubescience-parity FAILED:
+SYMPTOM: tailspin-parity's hourly reminder SCHED-819 (kind shell, command
+  `amux send tailspin-parity ...`) never woke it. The scheduler row read
+  last_delivery=error, last_refusal_reason "send to tailspin-parity FAILED:
   target is an isolated (raw-agent) worker: amux automation is not delivered into
   it". The stall watchdog (scripts/worker-stall-watch.sh) woke idle lanes the same
   way, with output to /dev/null, and logged action=wake_sent whatever happened,
@@ -6120,7 +6120,7 @@ STATUS: open
 DATE: 2026-10-26
 SESSION: amux-helper
 CARD: none (amux-helper is isolated and has no board)
-SYMPTOM: the owner made TubeScience latency the #1 priority at 16:22Z and asked
+SYMPTOM: the owner made Tailspin latency the #1 priority at 16:22Z and asked
   for a sub-second design study. mxp-gs12 had 8 subagents running
   (AMUX_MAX_SUBAGENTS), two of them sub-agents spawned by a reviewer, and the
   boundary-guard refused the new Agent call. A stopped agent keeps its slot
@@ -6365,7 +6365,7 @@ STATUS: fixed
 DATE: 2026-11-28
 SESSION: mxp-presales
 CARD: AF-1451
-SYMPTOM: ~/.amux/tmp/mxp-presales/burst.HnLZ (103 MB: the runner, 200 fetched pages, state.json, events.jsonl and the per-leg reports for Primis's 11-27 burst proof) vanished, and so did its sibling e2e.7BQG a day earlier. The lane did not delete them and could not find what did; boundaries.jsonl had no rm of either path.
+SYMPTOM: ~/.amux/tmp/mxp-presales/burst.HnLZ (103 MB: the runner, 200 fetched pages, state.json, events.jsonl and the per-leg reports for Wingtip's 11-27 burst proof) vanished, and so did its sibling e2e.7BQG a day earlier. The lane did not delete them and could not find what did; boundaries.jsonl had no rm of either path.
 COST: the per-article timings for leg 2's two batches were lost unread, and about an hour went into rebuilding the runner from the transcript for a re-run.
 MECHANISM: scripts/mac-cleanup-tick.sh reap_lane_tmp (SCHED-465, hourly) removes a lane TMPDIR entry once nothing in it changed for LANE_TMP_IDLE_MIN, which ~/.amux/amux.env sets to 720. burst.HnLZ was last written 11-27 17:45Z and removed 11-28 06:58Z. Every removal was logged to ~/.amux/logs/mac-cleanup/lane-tmp-removed.log, but only entries of 500 MB or more were given notice, so a smaller entry went with no message to its lane, which did not know the ledger existed.
 FIX: an idle entry under the notice size is held in ~/.amux/tmp/.held/<lane>/<entry>.<epoch> for LANE_TMP_HOLD_H (48) hours instead of deleted, and the lane gets one message per tick naming where each held entry went and how to keep it (verdict=lane_tmp_entry_held). The ledger line carries held=<path>; past the hold it is deleted with verdict=lane_tmp_held_purged. LANE_TMP_HOLD_H=0 restores immediate deletion. scripts/test-mac-cleanup-lane-tmp.sh covers hold, message, purge and hold off.
@@ -6527,7 +6527,7 @@ STATUS: fixed
 DATE: 2026-11-29
 SESSION: mixpeek-meta-worker
 CARD: AF-1484
-SYMPTOM: the "Shared checkouts" section's READER recipe was `git show origin/main:scripts/graft-push.sh > "$GP" && bash "$GP" --from <sha> <paths>`. mxp-tubescience followed it five times in a week (96007f03311, 4ad594f286, 840c6e0b38, 8911979775, 75dcc14483), pushing straight to mixpeek's main with no merge-queue candidate.
+SYMPTOM: the "Shared checkouts" section's READER recipe was `git show origin/main:scripts/graft-push.sh > "$GP" && bash "$GP" --from <sha> <paths>`. mxp-tailspin followed it five times in a week (96007f03311, 4ad594f286, 840c6e0b38, 8911979775, 75dcc14483), pushing straight to mixpeek's main with no merge-queue candidate.
 COST: 96007f03311 reached main with its own infra gate red, and every server and infra land stalled 81.68 min.
 FIX: the recipe now uses a generic script, and a paragraph beside it says it is for running a script, that member paths land through `amux land`, and that graft-push.sh is not a landing path. mixpeek-cicd is changing graft-push.sh itself to refuse or hand off (due 11-30 12:00Z).
 
@@ -6539,7 +6539,7 @@ DATE: 2026-11-29
 SESSION: mixpeek-meta-worker
 CARD: AF-1486
 SYMPTOM: git-shared-guard.py matches graft-push.sh and `git push ... main` (contract rule 5) but refuses only when GET /api/land/policy answers queue=true. For mixpeek it answered {"declared":false,"gate":null,"queue":false,"tree_read":true}, because only amux.queueGate counted as a declaration, while mixpeek's land.conf sets landmergequeue = enforce.
-COST: with the CLAUDE.md recipe (AF-1484), five mxp-tubescience commits skipped the merge queue this week, and one stalled every server and infra land for 82 min.
+COST: with the CLAUDE.md recipe (AF-1484), five mxp-tailspin commits skipped the merge queue this week, and one stalled every server and infra land for 82 min.
 MECHANISM: one field, queue, meant both "the server lands this lane" (read by `amux land` to hand off) and "a push to main is refused" (read by the guard). An enforced client merge queue is the second without the first.
 FIX: /api/land/policy also answers push_refused (queue, or landMergeQueue = enforce at origin/main) and merge_queue; the guard refuses on push_refused with a reason naming the merge queue, and the refusal logs verdict=worker_push_refused via=. queue is unchanged, so mixpeek's lands stay on its merge queue.
 
@@ -6811,7 +6811,7 @@ STATUS: fixed
 DATE: 2026-12-05
 SESSION: mixpeek-meta-worker
 CARD: AF-1621
-SYMPTOM: mixpeek-meta-worker (groups admin, infra, mxp-cloud) messages any worker with owner reach. Its 18:00Z sweep reached mixpeek-studio, mxp-tubescience and mxp-canvas-apps; each answered at about 18:47Z and got "worker group boundary refused: mixpeek-studio [plg] -> mixpeek-meta-worker [admin, infra, mxp-cloud]". The refusal reached only the sender. The admin worker that asked saw silence and re-asked.
+SYMPTOM: mixpeek-meta-worker (groups admin, infra, mxp-cloud) messages any worker with owner reach. Its 18:00Z sweep reached mixpeek-studio, mxp-tailspin and mxp-canvas-apps; each answered at about 18:47Z and got "worker group boundary refused: mixpeek-studio [plg] -> mixpeek-meta-worker [admin, infra, mxp-cloud]". The refusal reached only the sender. The admin worker that asked saw silence and re-asked.
 COST: three answers unread for three hours, repeated re-asks to lanes that had already answered, and three lanes asking the owner to relay.
 FIX: when send_post refuses a worker's message to an admin-group worker on the group boundary, the admin worker gets a fixed notice naming the sender, the time and `amux peek <sender>`, with none of the sender's words (one per pair per hour, verdict=admin_reply_refused). The refusal itself is unchanged. An admin worker already reads any pane, so the notice reaches nothing it could not. Letting the answer through (a reply grant) is left to the owner: mention_grants.rs records the owner's rule that workers cannot open the boundary themselves.
 
@@ -7062,7 +7062,7 @@ AREA: browser
 SEVERITY: costs-correctness
 STATUS: fixed
 DATE: 2026-12-14
-SESSION: mxp-tubescience
+SESSION: mxp-tailspin
 CARD: AF-1884
 SYMPTOM: After the owner approved OUT-25 (a Slack direct message), the worker clicked the composer with `amux cdp click` ("Clicked <DIV>") and typed it with `amux cdp type`, which answered "Typed N characters" each time. The composer read back empty (0 of 1071 characters) twice. A script click does not move focus into a rich editor, so the text went to <body>, and Input.insertText answers {} whether or not anything took it.
 COST: the approved message was not sent; the owner sent it by hand, and the worker could not confirm where it landed. Only the worker's own read-back stopped a false "sent".

@@ -4,7 +4,7 @@ Owner asks, 2026-10-30 (MSG-101574, -576, -577, -580, -583, and 11:25 / 11:33):
 per-task token and time estimates from heuristics that update per worker;
 projections of when work finishes; where the waste is; metrics a worker reads
 to overcome its own bottlenecks; improve automatically. Reference workers:
-`mxp-gs12` and `tubescience-parity`. "The velocity shit is the top priority"
+`mxp-gs12` and `tailspin-parity`. "The velocity shit is the top priority"
 (12:10). Board is off for the `amux` lane, so this file is the tracking record.
 
 ## What others do (researched 2026-10-30)
@@ -34,7 +34,7 @@ attribution.
 
 ## Reference workers, 30 days (live, 2026-10-30)
 
-| | tubescience-parity | mxp-gs12 |
+| | tailspin-parity | mxp-gs12 |
 |---|---|---|
 | attempts / cards / finished | 103 / 77 / 38 | 53 / 47 / 9 |
 | finished per day | 1.27 | 0.30 |

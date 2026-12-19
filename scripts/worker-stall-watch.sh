@@ -6,7 +6,7 @@
 # AskUserQuestion tool, which blocks the whole turn until answered. The owner was
 # asleep, so from ~04:2xZ to 12:15Z peer messages queued unread, its ScheduleWakeup
 # chain could not fire (the turn never ended), and nothing steered while the
-# TubeScience chain failed three times and aborted. Nothing in amux noticed.
+# Tailspin chain failed three times and aborted. Nothing in amux noticed.
 #
 # Detection is by symptom, so it covers every cause (a blocking prompt, a turn that
 # ended without re-arming, a usage limit): the worker's last_progress_at is older

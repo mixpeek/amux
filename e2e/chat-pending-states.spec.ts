@@ -1,5 +1,5 @@
 // A Chat tab send still in this device's outbox shows what happened to it.
-// Sandbox, 2026-10-25: two messages to mtp-demo's Chat tab sat at "waiting to
+// Sandbox, 2026-10-25: two messages to lakeshore-demo's Chat tab sat at "waiting to
 // send" for hours after the server had refused both ("chat worker is not
 // running"), with no retry and no reason. A refused send now says "Not sent",
 // gives the server's reason, and offers Send again and Remove, as the Messages

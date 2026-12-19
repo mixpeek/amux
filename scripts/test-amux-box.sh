@@ -540,7 +540,7 @@ python3 "$BOX" pull "$ID" out --dest "$T/pulled" > "$T/out" 2>&1 && rc=0 || rc=$
 ok "pull never writes over an existing folder without --force" '[[ $rc != 0 ]] && grep -q "exists" "$T/out"'
 python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
 
-# 16. One secret and one repo (owner via mxp-tubescience, 2026-12-14).
+# 16. One secret and one repo (owner via mxp-tailspin, 2026-12-14).
 n_before=$(ls "$T"/boxes/box-*.json 2>/dev/null | wc -l)
 FAKE_NO_SECRET=1 up_host --no-accounts --grant secret:nope --check "exit 1"
 ok "a refused secret leaves no box record behind (review F1/F2)" '[[ $(ls "$T"/boxes/box-*.json 2>/dev/null | wc -l) == "$n_before" ]]'

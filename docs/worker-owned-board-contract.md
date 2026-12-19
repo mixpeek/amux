@@ -14,7 +14,7 @@ The existing worker/group/global setting `AMUX_APPROVAL_TYPES=budget,customer_ou
 
 `AMUX_BOARD_DELEGATION=1` retains legacy routed-task and peer-capture behavior; it never permits cross-board dependency edges. It is off by default. Workers must not grant themselves this exception to evade the owner-selected policy. It does not bypass lifecycle, isolation, authentication or cross-group restrictions.
 
-TubeScience's September 17 repair keeps its import census as an evidence-only investigation and preserves its existing Done evidence. Validation cards retain outcome requirements as acceptance criteria and use the existing per-column/type gates; a final result is not falsely acknowledged merely to start work. No repair claims unperformed parity or production verification.
+Tailspin's September 17 repair keeps its import census as an evidence-only investigation and preserves its existing Done evidence. Validation cards retain outcome requirements as acceptance criteria and use the existing per-column/type gates; a final result is not falsely acknowledged merely to start work. No repair claims unperformed parity or production verification.
 
 Fan-out keeps a prerequisite with its dependent tasks on the original board and assigns only independent ready outcomes. Completed inputs are consumed with an audit record before moving a card. Internal storage writes enforce the same rule as HTTP writes. Existing foreign edges can receive evidence and be removed without falsifying completion or removing actual artifact requirements; no new cross-worker edge is permitted.
 

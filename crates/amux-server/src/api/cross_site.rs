@@ -3,7 +3,7 @@
 //! On an amux Cloud server the API is authorized by the cloud door's cookie
 //! (`AMUX_AUTH_TOKEN=none` behind Caddy), and that cookie is `SameSite=Lax`.
 //! Every customer server lives under amux.io, so to a browser
-//! `tubescience.amux.io` and `sandbox.amux.io` are the SAME site: a page on one
+//! `tailspin.amux.io` and `sandbox.amux.io` are the SAME site: a page on one
 //! could make the owner's browser POST to the other's /api/ with the door
 //! cookie attached, and amux acted on it (2026-10-25: no Origin or Sec-Fetch
 //! check existed anywhere). A body-less POST such as an approve or a stop needs
@@ -119,11 +119,11 @@ mod tests {
         // Reads pass; a WebSocket handshake is checked like a write.
         assert_eq!(refusal(&Method::GET, api, None, &h(&[("sec-fetch-site", "cross-site")])), None);
         assert_eq!(refusal(&Method::GET, "/api/rt", None, &h(&[("upgrade", "websocket"), ("sec-fetch-site", "same-site")])), Some("same-site"));
-        assert_eq!(refusal(&Method::GET, "/api/rt", None, &h(&[("upgrade", "websocket"), ("origin", "https://tubescience.amux.io"), ("host", "sandbox.amux.io")])), Some("foreign-origin"));
+        assert_eq!(refusal(&Method::GET, "/api/rt", None, &h(&[("upgrade", "websocket"), ("origin", "https://tailspin.amux.io"), ("host", "sandbox.amux.io")])), Some("foreign-origin"));
         // Without Sec-Fetch-Site, Origin decides.
         assert_eq!(refusal(&post, api, None, &h(&[("origin", "https://sandbox.amux.io"), ("host", "sandbox.amux.io")])), None);
         assert_eq!(refusal(&post, api, None, &h(&[("origin", "https://sandbox.amux.io"), ("host", "127.0.0.1:8824"), ("x-forwarded-host", "sandbox.amux.io")])), None);
-        assert_eq!(refusal(&post, api, None, &h(&[("origin", "https://tubescience.amux.io"), ("host", "sandbox.amux.io")])), Some("foreign-origin"));
+        assert_eq!(refusal(&post, api, None, &h(&[("origin", "https://tailspin.amux.io"), ("host", "sandbox.amux.io")])), Some("foreign-origin"));
         assert_eq!(refusal(&post, api, None, &h(&[("origin", "https://sandbox.amux.io:8443"), ("host", "sandbox.amux.io")])), Some("foreign-origin"));
         assert_eq!(refusal(&post, api, None, &h(&[("origin", "null"), ("host", "sandbox.amux.io")])), Some("opaque-origin"));
         assert_eq!(refusal(&post, api, None, &h(&[("origin", "https://localhost:8824"), ("host", "localhost:8824")])), None);

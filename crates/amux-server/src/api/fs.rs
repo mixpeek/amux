@@ -432,7 +432,7 @@ async fn resolve_rel(method: Method, RawQuery(q): RawQuery) -> Response {
             _ => {
                 // Not under the cwd or an ancestor: the elided path may start
                 // BELOW the cwd (`ff-capture/...FLOW-MAP.md` from
-                // customers/tubescience, where ff-capture is under parity/).
+                // customers/tailspin, where ff-capture is under parity/).
                 // Bounded breadth-first with resolve_rel_descend's skip list
                 // and limits.
                 let mut frontier = vec![PathBuf::from(cwd.trim_end_matches('/'))];
@@ -855,9 +855,9 @@ pub(crate) fn segment_is_elided(seg: &str) -> bool {
 }
 
 /// Resolve a path a worker printed with part of a name elided, the way Claude
-/// Code shortens long paths (tubescience-parity, 2026-09-24:
-/// `customers/tubescience/parity/ff-capture/...FLOW-MAP.md` for
-/// `.../2026-09-24-FLAWLESS-FOOTAGE-FLOW-MAP.md`). An elided segment matches
+/// Code shortens long paths (tailspin-parity, 2026-09-24:
+/// `customers/tailspin/parity/ff-capture/...FLOW-MAP.md` for
+/// `.../2026-09-24-SAMPLE-FOOTAGE-FLOW-MAP.md`). An elided segment matches
 /// entries that start with the text before the marker and end with the text
 /// after it. Bases are the cwd, then its ancestors, nearest first. Returns the
 /// match when exactly one entry fits at the first base with any fit; several
@@ -923,7 +923,7 @@ pub(crate) fn resolve_rel_elided_at(
     Ok(None)
 }
 
-/// Normalise what a worker printed before resolving it (tubescience-parity's
+/// Normalise what a worker printed before resolving it (tailspin-parity's
 /// click test, 2026-09-24): `~/x` is the owner's home, and a LEADING pure
 /// ellipsis segment (`.../2026-09-24-FLOW-MAP.md`) means "somewhere below",
 /// so it is dropped and the rest is found by the ancestor walk and descent.
@@ -3640,21 +3640,21 @@ mod tests {
     #[test]
     fn an_elided_path_resolves_to_its_one_file_from_a_repo_ancestor() {
         let tree: std::collections::HashMap<&str, Vec<&str>> = [
-            ("/r/customers/tubescience/parity/ff-capture", vec!["2026-09-24-FLAWLESS-FOOTAGE-FLOW-MAP.md", "notes.md", "endpoint_inventory.json"]),
+            ("/r/customers/tailspin/parity/ff-capture", vec!["2026-09-24-SAMPLE-FOOTAGE-FLOW-MAP.md", "notes.md", "endpoint_inventory.json"]),
         ].into_iter().collect();
         let names = |d: &Path| tree.get(d.to_str().unwrap()).map(|v| v.iter().map(|s| s.to_string()).collect()).unwrap_or_default();
         let exists = |p: &Path| {
             let s = p.to_str().unwrap();
-            s == "/r/customers" || s == "/r/customers/tubescience" || s == "/r/customers/tubescience/parity" || s == "/r/customers/tubescience/parity/ff-capture"
+            s == "/r/customers" || s == "/r/customers/tailspin" || s == "/r/customers/tailspin/parity" || s == "/r/customers/tailspin/parity/ff-capture"
                 || tree.values().flatten().any(|n| s.ends_with(&format!("/{n}")))
         };
-        let got = resolve_rel_elided("/r/customers/tubescience", "customers/tubescience/parity/ff-capture/...FLOW-MAP.md", &names, &exists);
-        assert_eq!(got, Ok(Some(PathBuf::from("/r/customers/tubescience/parity/ff-capture/2026-09-24-FLAWLESS-FOOTAGE-FLOW-MAP.md"))));
+        let got = resolve_rel_elided("/r/customers/tailspin", "customers/tailspin/parity/ff-capture/...FLOW-MAP.md", &names, &exists);
+        assert_eq!(got, Ok(Some(PathBuf::from("/r/customers/tailspin/parity/ff-capture/2026-09-24-SAMPLE-FOOTAGE-FLOW-MAP.md"))));
         // The unicode ellipsis works the same way.
-        let got = resolve_rel_elided("/r/customers/tubescience", "parity/ff-capture/2026-09-24\u{2026}MAP.md", &names, &exists);
+        let got = resolve_rel_elided("/r/customers/tailspin", "parity/ff-capture/2026-09-24\u{2026}MAP.md", &names, &exists);
         assert!(matches!(got, Ok(Some(_))), "{got:?}");
         // Several fits are reported, never guessed between.
-        assert!(matches!(resolve_rel_elided("/r/customers/tubescience", "parity/ff-capture/....md", &names, &exists), Err(v) if v.len() == 2));
+        assert!(matches!(resolve_rel_elided("/r/customers/tailspin", "parity/ff-capture/....md", &names, &exists), Err(v) if v.len() == 2));
         // `..` is navigation, not elision.
         assert_eq!(resolve_rel_elided("/r", "../x/y.md", &names, &exists), Ok(None));
     }

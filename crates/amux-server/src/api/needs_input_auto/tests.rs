@@ -496,8 +496,8 @@ fn production_and_customer_changes_are_judged_as_prod_data() {
     // The three asks the policy approved on 2026-10-02, verbatim.
     for (id, q) in [
         ("MO-4149", "May gs12-compute disable webhook wh_eedaf761b44205c3 (brand_brain_ops_webhook, url placeholder.brand-brain.example.com, Bearer PLACEHOLDER_TOKEN) in your own org int_40ed22c1 (The owner Personal), which has failed every collection.documents.written delivery since at least 2026-09-27 (23,307 FAILED events, 17,062 in the last 24 h) and keeps WebhookDLQBacklog and WebhookSLOBurnRateCritical paging?"),
-        ("MO-4150", "Should the TubeScience ts-api Deployment stay at 1 replica under the HTTPScaledObject (0 to 1, hand-applied 2026-09-28 by mixpeek-finances and now declared in the model) or go back to the 3 replicas the chart rendered before?"),
-        ("MO-4160", "May gs12-gates run the 8.7 end-to-end pipeline test through the TubeScience tenant ring, which promotes a no-op change (identical image, no config change) to the TubeScience production plane and rolls it back on a planted verify failure, once the nine stages exist (after 8.2, 8.3 and 8.4), and in which window?"),
+        ("MO-4150", "Should the Tailspin ts-api Deployment stay at 1 replica under the HTTPScaledObject (0 to 1, hand-applied 2026-09-28 by mixpeek-finances and now declared in the model) or go back to the 3 replicas the chart rendered before?"),
+        ("MO-4160", "May gs12-gates run the 8.7 end-to-end pipeline test through the Tailspin tenant ring, which promotes a no-op change (identical image, no config change) to the Tailspin production plane and rolls it back on a planted verify failure, once the nine stages exist (after 8.2, 8.3 and 8.4), and in which window?"),
     ] {
         let it = item("card", "decision", "other", q);
         assert_eq!(never_reason(&it), None, "{id}: not a never-rule");
@@ -670,7 +670,7 @@ fn price_deletion_multiple_choice_and_expired_asks_stay_with_the_owner() {
 #[test]
 fn an_ask_carrying_an_owner_note_is_never_answered_by_the_policy() {
     let mut it = item("card", "other", "decision", "Rename the cache flag?");
-    it["owner_notes"] = json!(["mxp-gs12@chat: only if it never touches TubeScience"]);
+    it["owner_notes"] = json!(["mxp-gs12@chat: only if it never touches Tailspin"]);
     assert_eq!(decide(&Policy::default(), &it), Decision::Never("owner_noted"));
     it["owner_notes"] = json!([]);
     assert_eq!(decide(&Policy::default(), &it), Decision::Approve);

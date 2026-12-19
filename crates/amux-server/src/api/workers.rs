@@ -3619,7 +3619,7 @@ mod tests {
             ("linked", "ses-linked"),
             ("multiple", "ses-multiple"),
             ("sticky", "ses-sticky"),
-            ("tubescience", "ses-tubescience"),
+            ("tailspin", "ses-tailspin"),
             ("released", "ses-released"),
             ("conflict", "ses-conflict"),
             ("decomposed", "ses-decomposed"),
@@ -3643,7 +3643,7 @@ mod tests {
             ("MULTI-1", "multiple"),
             ("MULTI-2", "multiple"),
             ("STICKY-1", "sticky"),
-            ("TUBES-2459", "tubescience"),
+            ("TSPIN-2459", "tailspin"),
             ("CONFLICT-1", "conflict"),
             ("CONFLICT-2", "conflict"),
             ("DECOMP-1", "decomposed"),
@@ -3684,14 +3684,14 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO issues (id, title, status, session, creator, created, updated) \
-             VALUES ('TUBES-2496', 'renewed clearance', 'backlog', 'tubescience', 'test', ?1, ?1)",
+             VALUES ('TSPIN-2496', 'renewed clearance', 'backlog', 'tailspin', 'test', ?1, ?1)",
             rusqlite::params![now],
         )
         .unwrap();
         conn.execute(
-            "UPDATE issues SET depends_on='[\"TUBES-2496\"]', \
+            "UPDATE issues SET depends_on='[\"TSPIN-2496\"]', \
                     blocked_on='writer stopped at cursor 429000 pending renewed clearance' \
-             WHERE id='TUBES-2459'",
+             WHERE id='TSPIN-2459'",
             [],
         )
         .unwrap();
@@ -3699,7 +3699,7 @@ mod tests {
             ("linked", "LINKED-1"),
             ("multiple", "MULTI-1"),
             ("sticky", "STICKY-1"),
-            ("tubescience", "TUBES-2459"),
+            ("tailspin", "TSPIN-2459"),
             ("released", "RELEASED-1"),
             ("conflict", "CONFLICT-1"),
             ("conflict", "CONFLICT-2"),
@@ -3722,7 +3722,7 @@ mod tests {
             ("sticky", "control-prompt"),
             // The historical transport-only marker from the live specimen is
             // deliberately invalid. It cannot make substantive work cardless.
-            ("tubescience", "explicit-no-board"),
+            ("tailspin", "explicit-no-board"),
             ("released", "informational-query"),
         ] {
             conn.execute(
@@ -3811,45 +3811,45 @@ mod tests {
         );
         assert_eq!(sticky["task_board_id"], json!("STICKY-1"), "{sticky}");
 
-        let tubescience = rows
+        let tailspin = rows
             .iter()
-            .find(|row| row["name"] == "tubescience")
-            .expect("active TubeScience row");
+            .find(|row| row["name"] == "tailspin")
+            .expect("active Tailspin row");
         assert_eq!(
-            tubescience["status"],
+            tailspin["status"],
             json!("unattributed"),
-            "{tubescience}"
+            "{tailspin}"
         );
         assert_eq!(
-            tubescience["runtime_board"]["status"],
+            tailspin["runtime_board"]["status"],
             json!("active-card-invalid"),
-            "{tubescience}"
+            "{tailspin}"
         );
         assert_eq!(
-            tubescience["runtime_board"]["blocked_doing_count"],
+            tailspin["runtime_board"]["blocked_doing_count"],
             json!(1),
-            "{tubescience}"
+            "{tailspin}"
         );
         assert_eq!(
-            tubescience["runtime_board"]["card_count"],
+            tailspin["runtime_board"]["card_count"],
             json!(0),
-            "{tubescience}"
+            "{tailspin}"
         );
         assert!(
-            tubescience["runtime_board"]["card_id"].is_null(),
-            "{tubescience}"
+            tailspin["runtime_board"]["card_id"].is_null(),
+            "{tailspin}"
         );
         assert!(
-            tubescience["task_board_id"]
+            tailspin["task_board_id"]
                 .as_str()
                 .unwrap_or_default()
                 .is_empty(),
-            "{tubescience}"
+            "{tailspin}"
         );
         assert_eq!(
-            tubescience["runtime_board"]["observed_card_id"],
-            json!("TUBES-2459"),
-            "the rejected stale claim remains diagnostic evidence, never current truth: {tubescience}"
+            tailspin["runtime_board"]["observed_card_id"],
+            json!("TSPIN-2459"),
+            "the rejected stale claim remains diagnostic evidence, never current truth: {tailspin}"
         );
 
         let released = rows
@@ -3923,7 +3923,7 @@ mod tests {
 
         let conn = rusqlite::Connection::open(dir.path().join("amux-test.db")).unwrap();
         conn.execute(
-            "UPDATE _amux_workers SET state = '{\"state\":\"idle\"}' WHERE display_name = 'tubescience'",
+            "UPDATE _amux_workers SET state = '{\"state\":\"idle\"}' WHERE display_name = 'tailspin'",
             [],
         )
         .unwrap();
@@ -3937,35 +3937,35 @@ mod tests {
             "idle discovery-race control must execute"
         );
         assert_eq!(status, StatusCode::OK, "{idle_payload}");
-        let idle_tubescience = idle_payload
+        let idle_tailspin = idle_payload
             .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["name"] == "tubescience"))
-            .expect("idle TubeScience row");
+            .and_then(|rows| rows.iter().find(|row| row["name"] == "tailspin"))
+            .expect("idle Tailspin row");
         assert_eq!(
-            idle_tubescience["status"],
+            idle_tailspin["status"],
             json!("idle"),
-            "{idle_tubescience}"
+            "{idle_tailspin}"
         );
         assert_eq!(
-            idle_tubescience["runtime_board"]["status"],
+            idle_tailspin["runtime_board"]["status"],
             json!("runtime-not-active"),
-            "{idle_tubescience}"
+            "{idle_tailspin}"
         );
         assert!(
-            idle_tubescience["runtime_board"]["card_id"].is_null(),
-            "{idle_tubescience}"
+            idle_tailspin["runtime_board"]["card_id"].is_null(),
+            "{idle_tailspin}"
         );
         assert!(
-            idle_tubescience["task_board_id"]
+            idle_tailspin["task_board_id"]
                 .as_str()
                 .unwrap_or_default()
                 .is_empty(),
-            "{idle_tubescience}"
+            "{idle_tailspin}"
         );
         assert_eq!(
-            idle_tubescience["runtime_board"]["blocked_doing_count"],
+            idle_tailspin["runtime_board"]["blocked_doing_count"],
             json!(1),
-            "{idle_tubescience}"
+            "{idle_tailspin}"
         );
     }
 

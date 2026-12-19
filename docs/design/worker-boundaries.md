@@ -146,7 +146,7 @@ say which option it took, and keep working.
 A worker is an orchestrator when its scoped `AMUX_ORCHESTRATOR` is on (read
 live from `sessions/<worker>.env`, then the process env), or, when that is
 unset, when its name is in `[boundary.modal].orchestrators` (default
-`amux-helper`, `mxp-gs12`, `tubescience-parity`). `AMUX_ORCHESTRATOR=0`
+`amux-helper`, `mxp-gs12`, `tailspin-parity`). `AMUX_ORCHESTRATOR=0`
 releases a listed worker. Isolated workers are covered under
 `apply_to_isolated`. Verdict: `modal_prompt_refused` (WARN, with `tool` and
 `orchestrator_by`). The guard sees these tools only once

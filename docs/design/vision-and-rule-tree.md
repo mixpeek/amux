@@ -8,7 +8,7 @@ This is the plan. Nothing in it is built yet.
 ## What mixpeek-vision did, in one night
 
 The owner gave one worker one job, "the manager of the Mixpeek overarching vision", and
-the reason: the TubeScience work had built capabilities outside Mixpeek's primitives,
+the reason: the Tailspin work had built capabilities outside Mixpeek's primitives,
 which defeated the product. Over 17 messages (10-29 19:47 to 10-30 09:20) and 13 commits,
 the lane built five things:
 

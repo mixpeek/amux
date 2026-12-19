@@ -1,6 +1,6 @@
 // node --test skills/chrome-cdp/scripts/cdp-outbound.test.mjs
 //
-// The outbound hold on `amux cdp` (owner, 12-11 via mxp-tubescience). Every
+// The outbound hold on `amux cdp` (owner, 12-11 via mxp-tailspin). Every
 // command that can put words on a page asks POST /api/outbound/check first;
 // outboundAction decides which commands those are and what the server sees.
 import { test } from 'node:test';

@@ -24,7 +24,7 @@ remain intact. No worker restart or signal to protected tmux PIDs was used.
   10:29:07. A genuinely new `3e98c1fd` build began 10:26:41, installed, and was
   followed by another health-unmeasured STAMP DRIFT/overlap-guard failure.
 - Owner monitor: 10:34:xx sessions request returned zero bytes before a 20s
-  timeout. TubeScience independently timed out registering handoffs. Health
+  timeout. Tailspin independently timed out registering handoffs. Health
   answered normally again at 10:35:25. These stalls affect worker coordination.
 
 Private receipts are under `~/.amux/logs/amux-4225/`, including health/build

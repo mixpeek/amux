@@ -55,10 +55,10 @@ test('a member send from the worker page shows the same name and picture as thei
   expect(await pic.getAttribute('src')).toBe(await direct.locator('img.cv-av').getAttribute('src'));
 });
 
-const FOLDER = '/home/amux/wexus/runs/2026-10-24-prod/for-elliot';
-const TILDE = '~/wexus/runs/2026-10-24-prod';
+const FOLDER = '/home/amux/contoso/runs/2026-10-24-prod/for-morgan';
+const TILDE = '~/contoso/runs/2026-10-24-prod';
 const SPACED = [1, 2, 3].map(i => FOLDER + '/Coeur Wine Co - AR Reconciliation ' + i + '.xlsx');
-const LINE = '/home/amux/wexus/runs/a b/Report Q3.xlsx';
+const LINE = '/home/amux/contoso/runs/a b/Report Q3.xlsx';
 const FENCED = '/home/amux/in-fence/x.txt';
 const URL = 'https://host.example/f/home/amux/x';
 const BODY = [

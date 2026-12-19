@@ -111,7 +111,7 @@ test('a browser shows no Split button and never opens the old split, even a reme
 // naming the joined file.
 test('wrapped path: a path wrapped onto an indented line is one link with a split item', async ({ page }) => {
   await boot(page, true);
-  const head = DIR + '/customers/tubescience/stratrat/';
+  const head = DIR + '/customers/tailspin/stratrat/';
   const got = await page.evaluate(h => {
     const body = document.getElementById('peek-body')!;
     body.innerHTML = (window as any)._peekHtml('  Saved to\n  ' + h + '\n  BACKEND-GAP-2026-12-10.md\n');

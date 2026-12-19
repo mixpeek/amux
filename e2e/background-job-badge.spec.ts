@@ -1,6 +1,6 @@
 import { test, expect, Page } from './fixtures';
 
-// MSG-99658 (2026-10-28): tubescience-parity read idle for 16 minutes while
+// MSG-99658 (2026-10-28): tailspin-parity read idle for 16 minutes while
 // `bash etl_rest2.sh` had been running for 1h02m. The worker card's badge now
 // names the job and its age, and a watch loop alone does not count as a job.
 const base = { running: true, pinned: false, dir: '/tmp/', provider: 'claude', tags: [], status: 'active', activity: 'background_shell', turn_state: 'completed' };

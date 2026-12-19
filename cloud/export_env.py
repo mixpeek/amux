@@ -13,7 +13,7 @@ YAML round-trips: export org A -> edit the org specifics -> apply to org B.
 Usage:
     COOKIE_SECRET=... ADMIN_USER_ID=... \
       python3 cloud/export_env.py --org org_0000000000000000 > cloud/verticals/foo.yaml
-    # add --files-dir /root/rothco/docs to capture the seeded docs' content
+    # add --files-dir /root/fabrikam/docs to capture the seeded docs' content
 
 Env: same as seed.py (COOKIE_SECRET, ADMIN_USER_ID, E2E_GATEWAY). Reuses seed.py's
 gateway client so there is ONE authenticated path, not a second one.
@@ -267,7 +267,7 @@ def export(org, files_dir=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--org", required=True, help="org id to export (amux-user-<org>)")
-    ap.add_argument("--files-dir", help="container dir to capture as files[] (e.g. /root/rothco/docs)")
+    ap.add_argument("--files-dir", help="container dir to capture as files[] (e.g. /root/fabrikam/docs)")
     a = ap.parse_args()
     if not seed.COOKIE_SECRET:
         sys.exit("COOKIE_SECRET is required (same as seed.py)")

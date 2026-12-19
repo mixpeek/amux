@@ -20,8 +20,8 @@ class Page(unittest.TestCase):
         return door.PAGE % {"host": "h", "next": "/", "user": "", "note": "", "lock": "", "code": "", "focus": "", "err": "", **f, **over}
 
     def test_it_wears_the_servers_brand(self):
-        b = self.page(self.brand(name="Black Spruce", tagline="Property operations", color="#b93f2c", logo_url="/api/branding/logo.png"))
-        for want in ("<title>Sign in to Black Spruce</title>", "<h1>Black Spruce</h1>", "Property operations", "--c:#b93f2c;--on:#fff", 'src="/_door/logo"'):
+        b = self.page(self.brand(name="Acme Property", tagline="Property operations", color="#b93f2c", logo_url="/api/branding/logo.png"))
+        for want in ("<title>Sign in to Acme Property</title>", "<h1>Acme Property</h1>", "Property operations", "--c:#b93f2c;--on:#fff", 'src="/_door/logo"'):
             self.assertIn(want, b)
 
     def test_it_stands_without_a_brand_and_escapes_one(self):

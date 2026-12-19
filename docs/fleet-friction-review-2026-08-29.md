@@ -176,7 +176,7 @@ which is knowledge the worker should not need him to supply.
   Escalating to the owner now."
 - `mixpeek-cicd` → `backend`, 08-29 05:18: "One command with your staging SSH would
   settle MC-1424's last blocker."
-- `tubescience`, three separate 403 pastes from the owner on 08-28, plus "u shouldnt need
+- `tailspin`, three separate 403 pastes from the owner on 08-28, plus "u shouldnt need
   to be an admin to see usage".
 
 Two lanes independently burned time discovering the same missing Cloudflare scope.
@@ -272,8 +272,8 @@ remedy rather than a better detector.
 - "you do it you have my authority" (`mixpeek-cicd`)
 - "do whatever you think is best you dont need me. for BACKE-3654" (`backend`)
 - "you should be able to execute anything you think is best based on signals you found" (`amux-frustrations`)
-- "of the list of outstanding things, which are genuinely blocked by me? of the ones that are not, push them along" (`tubescience`)
-- "push all the relevant workers to continue so theyre not blcokers" (`tubescience`)
+- "of the list of outstanding things, which are genuinely blocked by me? of the ones that are not, push them along" (`tailspin`)
+- "push all the relevant workers to continue so theyre not blcokers" (`tailspin`)
 - "or push whoever is blcoking" (`backend`)
 - "you do it" (`byo-ray`)
 

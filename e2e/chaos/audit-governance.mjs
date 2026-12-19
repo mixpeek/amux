@@ -68,15 +68,15 @@ const restart = async env => { await amux.down(); Object.assign(amux.env, env); 
 
 // A worker with its own folder and token.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amux-gov19-'));
-const wdir = path.join(root, 'customers', 'wexus');
+const wdir = path.join(root, 'customers', 'contoso');
 fs.mkdirSync(wdir, {recursive: true});
 fs.mkdirSync(path.join(amux.home, 'sessions'), {recursive: true});
 fs.mkdirSync(path.join(amux.home, 'worker-tokens'), {recursive: true});
-fs.writeFileSync(path.join(amux.home, 'sessions', 'wexus.env'), `CC_DIR=${wdir}\nCC_TAGS=customers\nCC_ARCHIVED=0\n`);
+fs.writeFileSync(path.join(amux.home, 'sessions', 'contoso.env'), `CC_DIR=${wdir}\nCC_TAGS=customers\nCC_ARCHIVED=0\n`);
 const wtoken = crypto.randomBytes(24).toString('hex');
-fs.writeFileSync(path.join(amux.home, 'worker-tokens', 'wexus.sha256'),
+fs.writeFileSync(path.join(amux.home, 'worker-tokens', 'contoso.sha256'),
   crypto.createHash('sha256').update(wtoken).digest('hex'), {mode: 0o600});
-const WEXUS = {'X-Amux-Session': 'wexus', 'X-Amux-Worker-Token': wtoken};
+const CONTOSO = {'X-Amux-Session': 'contoso', 'X-Amux-Worker-Token': wtoken};
 // A fresh fake grant, so a mint never leaves the box.
 const X = 'x@e2e.invalid';
 fs.mkdirSync(path.join(amux.home, 'connectors', 'google'), {recursive: true});
@@ -102,15 +102,15 @@ try {
   const audCookie = await member(AUD);
   check('a. two members accept and hold cookies', !!annCookie && !!audCookie, {annCookie, audCookie});
   const ANNH = {Cookie: annCookie}, AUDH = {Cookie: audCookie};
-  for (const [h, t] of [[OWNER(), 'owner card'], [WEXUS, 'wexus card'], [ANNH, 'ann card'], [WEXUS, 'wexus card 2'], [ANNH, 'ann card 2']]) {
-    const r = await amux.req('POST', '/api/board', {title: t, status: 'todo', session: 'wexus'}, 10000, h);
+  for (const [h, t] of [[OWNER(), 'owner card'], [CONTOSO, 'contoso card'], [ANNH, 'ann card'], [CONTOSO, 'contoso card 2'], [ANNH, 'ann card 2']]) {
+    const r = await amux.req('POST', '/api/board', {title: t, status: 'todo', session: 'contoso'}, 10000, h);
     // Boards are off by default, so a worker's card may be refused; the command
     // is recorded under its proven actor either way.
     check(`a. ${t} is answered`, r.status > 0 && r.status < 500, r);
   }
   await sleep(500);
   check('a. the ledger names the worker and the member as proven actors',
-    ledgerRows("actor='worker:wexus'").length >= 2 && ledgerRows('actor=?', ['member:' + ANN]).length >= 2,
+    ledgerRows("actor='worker:contoso'").length >= 2 && ledgerRows('actor=?', ['member:' + ANN]).length >= 2,
     db('select actor, count(*) n from _amux_ledger group by actor'));
 
   // b. The auditor.
@@ -127,7 +127,7 @@ try {
   }
   for (const [m, p, b] of [['POST', '/api/board', {title: 'auditor card'}], ['GET', '/api/sessions'], ['GET', '/api/fs/list?path=/'],
                            ['POST', '/api/audit/holds', {all: true}], ['POST', '/api/audit/kill-switch', {engaged: true}],
-                           ['POST', '/api/audit/person/erase', {subject: ANN}], ['POST', '/api/sessions/wexus/send', {text: 'hi'}]]) {
+                           ['POST', '/api/audit/person/erase', {subject: ANN}], ['POST', '/api/sessions/contoso/send', {text: 'hi'}]]) {
     r = await amux.req(m, p, b, 10000, AUDH);
     check(`b. the auditor is refused ${m} ${p}`, r.status === 403, {status: r.status, body: r.body});
   }
@@ -140,12 +140,12 @@ try {
       && Number(r.headers['x-amux-ledger-rows']) === lines.length - 1 && lines.length > 5, {h: r.headers, head: lines.slice(0, 2)});
   check('c. every exported row is chain-verified', lines.slice(1).every(l => l.endsWith(',true')), lines.slice(-3));
   check('c. the CSV names the member', r.text.includes('member:' + ANN), lines.slice(0, 4));
-  r = await raw('/api/audit/export?format=ocsf&worker=wexus', OWNER());
+  r = await raw('/api/audit/export?format=ocsf&worker=contoso', OWNER());
   const ev = r.text.trim().split('\n').map(l => JSON.parse(l));
   check('c. OCSF JSON lines, API Activity, filtered to the worker',
     ev.length >= 2 && ev.every(e => e.class_uid === 6003 && e.unmapped.amux.chain_verified === true)
-      && ev.every(e => JSON.stringify(e).includes('wexus')), ev.slice(0, 2));
-  r = await amux.req('GET', '/api/audit/export?format=json', undefined, 10000, WEXUS);
+      && ev.every(e => JSON.stringify(e).includes('contoso')), ev.slice(0, 2));
+  r = await amux.req('GET', '/api/audit/export?format=json', undefined, 10000, CONTOSO);
   check('c. a worker cannot export the record', r.status === 403, r);
   check('c. each export is itself a ledger row', ledgerRows("kind='governance' and action='audit.export'").length >= 3,
     ledgerRows("kind='governance'"));
@@ -154,7 +154,7 @@ try {
   r = await amux.req('POST', '/api/audit/holds', {name: 'matter 7', actor: 'member:' + ANN}, 10000, OWNER());
   const hold = r.body.id;
   check('d. the owner places a hold, which counts her rows', r.status === 200 && r.body.held_rows >= 2, r);
-  r = await amux.req('POST', '/api/audit/holds', {all: true}, 10000, WEXUS);
+  r = await amux.req('POST', '/api/audit/holds', {all: true}, 10000, CONTOSO);
   check('d. a worker cannot place a hold', r.status === 403, r);
   r = await amux.req('POST', '/api/audit/person/erase', {subject: ANN}, 10000, OWNER());
   check('d. her erasure is refused under the hold, naming it', r.status === 409 && r.body.code === 'legal_hold' && r.body.holds.includes(hold), r);
@@ -187,7 +187,7 @@ try {
   check('e. a redacted row still cannot be changed', tamper && tamper.includes('append-only'), tamper);
 
   // f. Kill switch.
-  r = await amux.req('POST', '/api/audit/kill-switch', {engaged: true, reason: 'e2e incident'}, 10000, WEXUS);
+  r = await amux.req('POST', '/api/audit/kill-switch', {engaged: true, reason: 'e2e incident'}, 10000, CONTOSO);
   check('f. a worker cannot engage the kill switch', r.status === 403, r);
   r = await amux.req('POST', '/api/audit/kill-switch', {engaged: true, reason: 'e2e incident'}, 10000, OWNER());
   check('f. the owner engages it', r.status === 200 && r.body.engaged === true, r);
@@ -197,31 +197,31 @@ try {
     ['POST', `/api/connectors/google-gmail/token?account=${encodeURIComponent(X)}`, undefined, 'connector_mint'],
   ];
   for (const [m, p, b, kind] of outbound) {
-    r = await amux.req(m, p, b, 10000, WEXUS);
+    r = await amux.req(m, p, b, 10000, CONTOSO);
     check(`f. the worker's ${kind} is stopped`, r.status === 403 && r.body.code === 'kill_switch_engaged' && r.body.kind === kind, r);
   }
-  r = await amux.req('POST', '/api/board', {title: 'still working', status: 'todo', session: 'wexus'}, 10000, WEXUS);
+  r = await amux.req('POST', '/api/board', {title: 'still working', status: 'todo', session: 'contoso'}, 10000, CONTOSO);
   check('f. the worker\'s other work is not stopped by the switch', r.status < 500 && r.body.code !== 'kill_switch_engaged', r);
   r = await amux.req('POST', `/api/connectors/google-gmail/token?account=${encodeURIComponent(X)}`, undefined, 10000, OWNER());
   check('f. the owner is not stopped', r.status === 200 && r.body.access_token === 'FAKE-BEARER-X', r);
   const repo = path.join(root, 'repo');
   spawnSync('git', ['init', '-q', repo]);
   const hook = spawnSync('python3', [path.join(process.cwd(), 'scripts', 'git-hooks', 'pre-push'), 'origin', 'file:///dev/null'],
-    {cwd: repo, input: '', encoding: 'utf8', env: {...process.env, AMUX_HOME: amux.home, AMUX_SESSION: 'wexus', AMUX_URL: amux.base}});
+    {cwd: repo, input: '', encoding: 'utf8', env: {...process.env, AMUX_HOME: amux.home, AMUX_SESSION: 'contoso', AMUX_URL: amux.base}});
   check('f. the pre-push hook refuses the worker\'s push from the same switch',
     hook.status === 1 && hook.stderr.includes('kill_switch_refused') && hook.stderr.includes('e2e incident'), hook.stderr);
   const gc = (await amux.req('GET', '/api/contract/counters', undefined, 10000, OWNER())).body.governance || {};
   check('f. the counters show the switch engaged and the refusals', gc.kill_switch?.engaged === true && gc.kill_switch.refused >= 3 && gc.measured === true, gc);
   r = await amux.req('POST', '/api/audit/kill-switch', {engaged: false}, 10000, OWNER());
   check('f. the owner lifts it', r.status === 200 && r.body.engaged === false, r);
-  r = await amux.req('POST', `/api/connectors/google-gmail/token?account=${encodeURIComponent(X)}`, undefined, 10000, WEXUS);
+  r = await amux.req('POST', `/api/connectors/google-gmail/token?account=${encodeURIComponent(X)}`, undefined, 10000, CONTOSO);
   check('f. after the lift the worker is no longer stopped by the switch', r.body.code !== 'kill_switch_engaged', r);
 
   // g. Retention with a hold on the worker.
-  r = await amux.req('POST', '/api/audit/holds', {name: 'wexus matter', worker: 'wexus'}, 10000, OWNER());
+  r = await amux.req('POST', '/api/audit/holds', {name: 'contoso matter', worker: 'contoso'}, 10000, OWNER());
   check('g. a hold on the worker', r.status === 200 && r.body.held_rows >= 2, r);
-  const firstWexus = ledgerRows("actor='worker:wexus'")[0].seq;
-  check('g. there are unheld rows before the worker\'s first row', ledgerRows('seq < ?', [firstWexus]).length > 0);
+  const firstContoso = ledgerRows("actor='worker:contoso'")[0].seq;
+  check('g. there are unheld rows before the worker\'s first row', ledgerRows('seq < ?', [firstContoso]).length > 0);
   await restart({AMUX_LEDGER_RETAIN_DAYS: '0.00002'});
   await sleep(2500);
   // The retention sweep runs once per 1000 logged requests.
@@ -234,8 +234,8 @@ try {
     anchor = db('select upto_seq from _amux_ledger_anchor where id=1')[0].upto_seq;
   }
   check('g. the prune ran and moved the anchor', anchor > 0, anchor);
-  check('g. it stopped at the worker\'s first held row', anchor < firstWexus && ledgerRows("actor='worker:wexus'").length >= 2,
-    {anchor, firstWexus});
+  check('g. it stopped at the worker\'s first held row', anchor < firstContoso && ledgerRows("actor='worker:contoso'").length >= 2,
+    {anchor, firstContoso});
   const v2 = await verify();
   check('g. the chain verifies from the moved anchor', v2.chain_ok === true && v2.anchor.upto_seq === anchor, v2);
   const lc = (await amux.req('GET', '/api/contract/counters', undefined, 10000, OWNER())).body.ledger || {};

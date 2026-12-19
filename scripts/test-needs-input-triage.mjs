@@ -30,13 +30,13 @@ const blocked = (name, card, ask, since) => ({
   owner_block: { card, ask, since, source: 'goal_loop' },
 });
 const fixtureSessions = [
-  blocked('ni-fixture-parity', 'TP-37', 'Sign in once at the vercel app in the tubescience profile?', now - 7200),
+  blocked('ni-fixture-parity', 'TP-37', 'Sign in once at the vercel app in the tailspin profile?', now - 7200),
   blocked('ni-fixture-loop', 'GL-9', 'Which of the two retry policies should I ship?', now - 600),
   { ...blocked('ni-fixture-spend', 'NI-1', '', 0), status: 'idle', waiting_reason: '', owner_block: undefined, waiting_label: '' },
 ];
 const fixtureQueue = [
   { key: 'card:TP-37', kind: 'card', card: 'TP-37', worker: 'ni-fixture-parity', status: 'needsyou', ask_type: 'credential',
-    question: 'Sign in once at https://semantic-search-tawny.vercel.app in the ethan-tubescience Chrome profile, or reply defaults to skip auth checks?',
+    question: 'Sign in once at https://semantic-search-tawny.vercel.app in the ethan-tailspin Chrome profile, or reply defaults to skip auth checks?',
     unblocks: 'The parity run resumes and posts the scorecard.', context: 'TP-37 context: parity is 41/42 and the last query needs the signed-in view.',
     category: 'other', rank: 1, since: now - 7200, chips: [{ label: 'Defaults', text: 'Use the defaults. Proceed.' }], standing_category: 'credential' },
   { key: 'card:NI-1', kind: 'card', card: 'NI-1', worker: 'ni-fixture-spend', status: 'needsyou', ask_type: 'budget',

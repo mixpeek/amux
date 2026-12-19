@@ -25,7 +25,7 @@
 //! — an EDGE — and then had to add `_pickup_level_sweep` because the edge is
 //! fragile in exactly this process: it re-execs on every deploy, which clears
 //! the previous-status map, so an already-idle lane waits for a transition that
-//! may never come (primis: IDLE 142 minutes on 3 pickable todos, py:14308).
+//! may never come (wingtip: IDLE 142 minutes on 3 pickable todos, py:14308).
 //! Only the LEVEL sweep is ported. There is no edge to keep in step with it, so
 //! the asymmetry that let one half of the edge (advance) go unbackstopped for
 //! months (py:14326) cannot recur here.
@@ -1490,7 +1490,7 @@ mod drain_trigger_tests {
     ///
     /// THE CONTROL IS THE HALF THAT MATTERS. A term that simply silenced the
     /// nudge would pass a test that only checks the busy case, and would
-    /// re-open the bug this nudge exists for (tubescience: 51 backlog / 0 todo
+    /// re-open the bug this nudge exists for (tailspin: 51 backlog / 0 todo
     /// / 0 doing, idle forever because board-drive dispatches only `todo`).
     /// Both cells below are real observations from the same window.
     #[test]
@@ -1507,7 +1507,7 @@ mod drain_trigger_tests {
         // Same three original terms, zero activity: it MUST still fire.
         assert!(
             should_drain_nudge(0, 0, 51, 0),
-            "tubescience's 51-backlog/0-todo/0-doing case must still be nudged"
+            "tailspin's 51-backlog/0-todo/0-doing case must still be nudged"
         );
         // CONTROL 2 — this session's OTHER 2 nudges, which were correct: the
         // lane had 0 card events because it was waiting on a build. Those are
@@ -2045,7 +2045,7 @@ pub(crate) fn deps_blocking(conn: &Connection, row: &bs::IssueRow) -> Vec<String
 /// at `verified` (`dependency_is_resolved`). So the operator reads "unfinished",
 /// opens the card, sees `done`, and concludes the parker is broken.
 ///
-/// Measured 2026-09-08, reported by `primis` (AF-610): PRIMI-220 twice and
+/// Measured 2026-09-08, reported by `wingtip` (AF-610): PRIMI-220 twice and
 /// PRIMI-221 once were parked within the same second as a satisfied 2/2 gate,
 /// naming PRIMI-219, which had been `done` since that morning. PRIMI-219 has NO
 /// `type`, and `core_item_type("")` falls through to `ItemType::Code`, for which
@@ -4646,7 +4646,7 @@ pub fn select_pickup_with(
 ) -> Pickup {
     // WIP cap (py:14449). Pickup claimed via raw UPDATE, bypassing the limit the
     // PATCH path enforces — one session accumulated TWELVE doing cards, a lie
-    // every other session reads. Archived cards do NOT hold WIP (owner, primis
+    // every other session reads. Archived cards do NOT hold WIP (owner, wingtip
     // 2026-08-04: an archived `doing` card consumed a lane's entire WIP-1 budget
     // forever while the board hid it), and neither do dormant types — an armed
     // tripwire can never be completed by working it — and neither do `doing`
@@ -4666,8 +4666,8 @@ pub fn select_pickup_with(
     //
     // Counting it against WIP-1 made the act of TYPING AT A LANE disable that
     // lane's auto-pickup. The owner, 2026-08-26: "why do i need to push
-    // @tubescience to continue despite it having so many tasks in its
-    // backlog". tubescience was holding TUBES-2225, titled "Why are you
+    // @tailspin to continue despite it having so many tasks in its
+    // backlog". tailspin was holding TSPIN-2225, titled "Why are you
     // stopping" — his own complaint about the lane stopping, captured as a
     // `doing` card, which is what guaranteed it would keep stopping. The
     // frustrated re-prompt is the single most likely prompt to arrive at a
@@ -4820,7 +4820,7 @@ pub fn select_pickup_with(
         // reads backlog -> todo -> doing. The next tick claims it through the
         // same gates as anything else; nothing here bypasses them.
         //
-        // tubescience is the specimen: 21 backlog, 4 needsyou, 0 todo, a free
+        // tailspin is the specimen: 21 backlog, 4 needsyou, 0 todo, a free
         // WIP cap, and `backlog.drain_nudge` fired three times without the lane
         // acting on it. The nudge is advisory by design; this is the arm for an
         // owner who would rather it just happen.
@@ -4834,7 +4834,7 @@ pub fn select_pickup_with(
         // a drain was considered and declined, so "I turned auto-drain on and
         // nothing happened" has no answer anywhere in the product. The owner asked
         // three times in one morning; the third time the answer was that all 20
-        // of tubescience's backlog cards sat inside the 24h parked-trigger
+        // of tailspin's backlog cards sat inside the 24h parked-trigger
         // window, the oldest by 2.3 hours. That is a fine answer and it was
         // nowhere to be found (ethos rule 4).
         //
@@ -7145,8 +7145,8 @@ fn needsyou_renag_text(
 ///
 /// `blocked_on` and `depends_on` used to be selection-only fields: pickup would
 /// correctly refuse the card, but its stale `doing` label still consumed WIP
-/// and `/api/sessions` advertised it as the worker's current task. TubeScience's
-/// TUBES-2459 was the live specimen. The repair is a race-safe lifecycle write,
+/// and `/api/sessions` advertised it as the worker's current task. Tailspin's
+/// TSPIN-2459 was the live specimen. The repair is a race-safe lifecycle write,
 /// not a display exemption: `backlog` is the durable state for work that cannot
 /// run, and the existing dependency/revisit machinery is what brings it back.
 fn legacy_blocked_doing(conn: &rusqlite::Connection, row: &bs::IssueRow) -> bool {
@@ -8358,7 +8358,7 @@ async fn drive_lane<F: Fleet>(state: &AppState, fleet: &F, lane: &str) -> LaneTr
         // more than merely rendering an active spinner.  Reconcile its exact
         // parent claim before returning `mid-turn`, otherwise a model which
         // parked that card in To Do while waiting makes the board look idle
-        // for the entire delegated operation (the live Primis/TubeScience
+        // for the entire delegated operation (the live Wingtip/Tailspin
         // failure).  The helper refuses cardless turns, blockers and guesses.
         if fleet.active_child_work(lane) {
             match reconcile_child_task_claim(state, lane).await {
@@ -9414,7 +9414,7 @@ async fn drive_lane<F: Fleet>(state: &AppState, fleet: &F, lane: &str) -> LaneTr
                     //    dispatchable todo (`eligible == 0`), and holds DRAINABLE
                     //    backlog of any age. board-drive dispatches `todo`, never
                     //    `backlog`, so a lane handed only backlog sits idle forever
-                    //    (tubescience: 51 backlog / 0 todo / 0 doing). Short cooldown
+                    //    (tailspin: 51 backlog / 0 todo / 0 doing). Short cooldown
                     //    so a lane that stays idle keeps getting nudged until it drains.
                     // AF-334. `doing_count == 0` means "no card is in `doing`",
                     // NOT "the lane is doing nothing", and the comment above
@@ -10926,7 +10926,7 @@ mod tests {
     /// applied to this function's own first run).
     /// A park must name the dependency's STATE, not just call it unfinished.
     ///
-    /// AF-610, reported by `primis`. PRIMI-220 (twice) and PRIMI-221 were parked
+    /// AF-610, reported by `wingtip`. PRIMI-220 (twice) and PRIMI-221 were parked
     /// within the same second as a satisfied 2/2 gate, naming PRIMI-219 — which
     /// was `done`. The behaviour is correct: PRIMI-219 has no `type`,
     /// `core_item_type("")` falls through to ItemType::Code, and
@@ -14394,28 +14394,28 @@ mod tests {
         assert_eq!(drive_status(&store, "BLOCKED"), "todo");
     }
 
-    /// The live TubeScience topology: TUBES-2459 was Doing while both its
-    /// `blocked_on` text and TUBES-2496 dependency said it could not proceed.
+    /// The live Tailspin topology: TSPIN-2459 was Doing while both its
+    /// `blocked_on` text and TSPIN-2496 dependency said it could not proceed.
     /// It consumed WIP, appeared as current, and left independent queue work
     /// waiting for a human nudge. The sweep must durably park it first; the
     /// same tick can then dispatch eligible work without re-steering the block.
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
-    async fn blocked_tubescience_doing_is_parked_and_independent_work_keeps_draining() {
+    async fn blocked_tailspin_doing_is_parked_and_independent_work_keeps_draining() {
         let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let _home = crate::api::settings::test_env::set_home(home.path());
         let (_dir, state, store) = drive_state();
-        drive_card(&store, "TUBES-2459", "doing", "agent", "code");
-        drive_card(&store, "TUBES-2496", "backlog", "agent", "code");
-        drive_card(&store, "TUBES-NEXT", "todo", "agent", "code");
-        drive_claim(&store, "TUBES-2459");
+        drive_card(&store, "TSPIN-2459", "doing", "agent", "code");
+        drive_card(&store, "TSPIN-2496", "backlog", "agent", "code");
+        drive_card(&store, "TSPIN-NEXT", "todo", "agent", "code");
+        drive_claim(&store, "TSPIN-2459");
         store
             .write(|conn| {
                 conn.execute(
-                    "UPDATE issues SET depends_on='[\"TUBES-2496\"]', \
+                    "UPDATE issues SET depends_on='[\"TSPIN-2496\"]', \
                          blocked_on='writer stopped at cursor 429000 pending renewed clearance' \
-                     WHERE id='TUBES-2459'",
+                     WHERE id='TSPIN-2459'",
                     [],
                 )?;
                 Ok(crate::db::WriteOutcome {
@@ -14430,21 +14430,21 @@ mod tests {
         let before = store.read().unwrap();
         assert_eq!(
             claimed(&select_pickup_with(&before, "lane", now_f64(), false)),
-            Some("TUBES-NEXT"),
+            Some("TSPIN-NEXT"),
             "an unfinished dependency must not consume the WIP slot"
         );
         drop(before);
 
         assert_eq!(normalize_blocked_doing(&state).await, 1);
-        assert_eq!(drive_status(&store, "TUBES-2459"), "backlog");
+        assert_eq!(drive_status(&store, "TSPIN-2459"), "backlog");
         assert_eq!(drive_events(&store, "task.blocked_normalized"), 1);
 
         let fleet = BoundaryFleet::default();
         let trace = drive_lane(&state, &fleet, "lane").await;
         assert_eq!(trace.outcome, "assigned", "{trace:?}");
-        assert_eq!(trace.card.as_deref(), Some("TUBES-NEXT"), "{trace:?}");
-        assert_eq!(drive_status(&store, "TUBES-NEXT"), "doing");
-        assert_eq!(drive_status(&store, "TUBES-2496"), "backlog");
+        assert_eq!(trace.card.as_deref(), Some("TSPIN-NEXT"), "{trace:?}");
+        assert_eq!(drive_status(&store, "TSPIN-NEXT"), "doing");
+        assert_eq!(drive_status(&store, "TSPIN-2496"), "backlog");
         assert_eq!(
             drive_events(&store, "task.resumed"),
             0,
@@ -15424,7 +15424,7 @@ mod tests {
     fn a_lane_with_only_backlog_is_a_drain_candidate_a_lane_with_a_todo_is_not() {
         let conn = board_db();
         let now = now_f64();
-        // The tubescience shape: fresh backlog, nothing in todo/doing.
+        // The tailspin shape: fresh backlog, nothing in todo/doing.
         add_card(
             &conn,
             "B-1",
@@ -16482,7 +16482,7 @@ mod tests {
     /// The trace must SAY why a drain declined (AMUX-4055 follow-up).
     ///
     /// The owner asked "why hasn't it drained" three times in one morning. The
-    /// answer was good — all 20 of tubescience's backlog cards sat inside the
+    /// answer was good — all 20 of tailspin's backlog cards sat inside the
     /// 24h parked-trigger window, the oldest by 2.3 hours — and it existed
     /// nowhere in the product. The trace said `no-eligible-card` and never
     /// mentioned that a drain had been considered and declined.
@@ -16796,7 +16796,7 @@ mod tests {
         }
     }
 
-    /// The owner/primis 2026-08-04: an ARCHIVED `doing` card consumed a lane's whole
+    /// The owner/wingtip 2026-08-04: an ARCHIVED `doing` card consumed a lane's whole
     /// WIP-1 budget forever while the board hid it — the lane rendered
     /// "IN PROGRESS 0" while being structurally unable to take work. Archiving
     /// means CLEARED; a cleared card cannot be in progress.
@@ -16813,13 +16813,13 @@ mod tests {
         );
     }
 
-    /// AMUX-3757, the owner 2026-08-26: "why do i need to push @tubescience to
+    /// AMUX-3757, the owner 2026-08-26: "why do i need to push @tailspin to
     /// continue despite it having so many tasks in its backlog".
     ///
     /// Because typing at a lane disabled its auto-pickup. Every prompt is
     /// auto-captured as a `doing` card whose desc is still literally
     /// `**Prompt:** <what he typed>`, and that card counted against WIP-1. The
-    /// specimen is TUBES-2225, titled "Why are you stopping" — the complaint
+    /// specimen is TSPIN-2225, titled "Why are you stopping" — the complaint
     /// about the lane stopping was the thing holding the slot that kept it
     /// stopped. Measured that day: 14 of 52 running lanes idle at the cap with
     /// 281 cards stranded behind them.
@@ -17237,7 +17237,7 @@ mod tests {
     /// queue" to "Claimed <ID> —", the parser kept the old literal, and from
     /// that commit `pickup_card_id` returned None for every real pickup: the
     /// AMUX-3052 guard voided nothing for 17 hours across 97 deliveries. Three
-    /// were provably stale on arrival (AF-267/amux-frustrations 44s, TUBES-2242
+    /// were provably stale on arrival (AF-267/amux-frustrations 44s, TSPIN-2242
     /// 33s, NISSA-89 18s after their cards closed) and each cost a lane a turn
     /// being told to redo finished work.
     ///
@@ -18517,7 +18517,7 @@ mod tests {
     }
 
     /// ATE-45, live PRIMI-204. The preceding capture shell had just been
-    /// nudged, so its unchanged status put the whole Primis lane on cooldown.
+    /// nudged, so its unchanged status put the whole Wingtip lane on cooldown.
     /// A new prompt explicitly saying "do not create or retain a board task"
     /// was then captured as a second `doing` card and never received the one
     /// model-judgment prompt that could discard it. The exception is narrow:
@@ -18530,14 +18530,14 @@ mod tests {
         add_card(
             &conn,
             "PRIMI-203",
-            "primis",
+            "wingtip",
             "doing",
             "prior work",
             "SCOPE: real work",
         );
         conn.execute(
             "INSERT INTO session_events (ts,session,type,data,source) VALUES \
-             (?1,'primis','advance.nudged',\
+             (?1,'wingtip','advance.nudged',\
               '{\"issue\":\"PRIMI-203\",\"status\":\"doing\"}','board-drive')",
             rusqlite::params![now - 60.0],
         )
@@ -18545,7 +18545,7 @@ mod tests {
         add_card(
             &conn,
             "PRIMI-204",
-            "primis",
+            "wingtip",
             "doing",
             "Post-fix status verification only",
             "**Prompt:** Post-fix status verification only; do not create or retain a board task.",
@@ -18556,7 +18556,7 @@ mod tests {
         )
         .expect("capture source");
 
-        match select_advance(&conn, "primis", &[], now) {
+        match select_advance(&conn, "wingtip", &[], now) {
             Advance::Nudge { card, kind, .. } => {
                 assert_eq!(card, "PRIMI-204", "the new shell, not the cooldown holder");
                 assert_eq!(kind, "decompose-asked");
@@ -18568,13 +18568,13 @@ mod tests {
 
         conn.execute(
             "INSERT INTO session_events (ts,session,type,data,source,idem) VALUES \
-             (?1,'primis','advance.nudged',\
+             (?1,'wingtip','advance.nudged',\
               '{\"issue\":\"PRIMI-204\",\"status\":\"doing\"}',\
               'board-drive','decompose:PRIMI-204')",
             rusqlite::params![now],
         )
         .expect("durable per-card cleanup event");
-        match select_advance(&conn, "primis", &[], now + 1.0) {
+        match select_advance(&conn, "wingtip", &[], now + 1.0) {
             Advance::None { reason, .. } => assert_eq!(reason, "cooldown"),
             Advance::Nudge { text, .. } => {
                 panic!("the same shell must not be prompted twice: {text}")

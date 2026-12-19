@@ -998,7 +998,7 @@ fn last_exit_path(home: &Path) -> PathBuf {
 /// unrelated and usually minutes later: this box rebuilds and swaps the server on
 /// every commit, so the explanation evaporates long before anyone asks.
 ///
-/// Reported by tubescience 2026-08-31: two browsers on two ports, each dying
+/// Reported by tailspin 2026-08-31: two browsers on two ports, each dying
 /// within minutes, and all they saw was ConnectionRefusedError on the CDP socket
 /// mid-suite. `status()` would have explained it; a process watching a socket does
 /// not call `status()`, and by the time it did the record was gone.
@@ -1350,7 +1350,7 @@ async fn adopt_one(home: &Path, v: &serde_json::Value) -> bool {
             // a browser launched two hours before a deploy read as idle for two
             // hours the moment the new server adopted it, and the activity
             // reaper released it on its next tick unless a keepalive happened
-            // to land first: tubescience-parity's browser was reaped three
+            // to land first: tailspin-parity's browser was reaped three
             // times on 2026-10-16 ("since_verb_s=7215" six minutes after a
             // deploy) while its drivers sent /keepalive every 60s. The previous
             // process's last verb is unknown, and an unknown is not idleness,
@@ -2001,7 +2001,7 @@ impl Drop for StartingRecord<'_> {
 /// cloud VM) usually has no X or Wayland display. A headed launch there dies
 /// in ~250ms with "Missing X server or $DISPLAY", so `profile/create`, whose
 /// whole purpose is a human signing in, failed outright on the first such
-/// host it met (wexus.amux.io, 2026-10-06). macOS and Windows always have a
+/// host it met (contoso.amux.io, 2026-10-06). macOS and Windows always have a
 /// window server for a logged-in user, so only Linux is checked.
 pub fn headed_unavailable_reason() -> Option<&'static str> {
     if !cfg!(target_os = "linux") {
@@ -2094,7 +2094,7 @@ pub async fn start(
     // across every profile in that Chrome process. If the human Chrome is
     // running, spawning another `Google Chrome` does not fail harmlessly: it
     // hands the URL to the existing, non-debuggable process and exits 0. A
-    // retry loop therefore opens one real tab per retry (MO-3146: tubescience
+    // retry loop therefore opens one real tab per retry (MO-3146: tailspin
     // opened dozens before the user noticed).
     //
     // Fail BEFORE spawn. We neither stop the human's process nor remove its
@@ -4389,7 +4389,7 @@ pub(crate) fn choose_target(
         // The first fix taught the REBIND to prefer a real page, which stops the
         // drift happening — and does nothing for a session ALREADY stuck on a
         // blank tab, because a blank tab is listed and this arm kept it forever.
-        // tubescience was right to walk back the fix: their binding was already
+        // tailspin was right to walk back the fix: their binding was already
         // stuck, so preventing future drift could not help them, and I confirmed
         // it here — screenshot and eval BOTH returned about:blank on this
         // machine, agreeing with each other and both wrong.
@@ -4401,7 +4401,7 @@ pub(crate) fn choose_target(
             return (TargetChoice::KeepBound(tid.to_string()), false);
         }
     }
-    // PREFER A REAL PAGE OVER A BLANK ONE (AMUX-3834, tubescience).
+    // PREFER A REAL PAGE OVER A BLANK ONE (AMUX-3834, tailspin).
     //
     // This used to take the FIRST listed page, and `/json/list` order is
     // Chrome's, not ours. So when a bound tab died while a fresh `about:blank`
@@ -4414,7 +4414,7 @@ pub(crate) fn choose_target(
     // verb shared one drifted binding.
     //
     // The cost of the old behaviour was not a blank screenshot. It was a
-    // screenshot that LOOKS like evidence: tubescience cross-checked with eval
+    // screenshot that LOOKS like evidence: tailspin cross-checked with eval
     // and caught it, and someone who did not would have concluded their UI
     // change did not render.
     //
@@ -5322,7 +5322,7 @@ pub fn click_outcome(raw: &Value, what: &str, hint: &str) -> Value {
 }
 
 /// Click by CSS selector (Python `_bu_click_selector`).
-/// Attach local files to an `<input type=file>` (TUBES-2343).
+/// Attach local files to an `<input type=file>` (TSPIN-2343).
 ///
 /// # Why this is not an `eval`
 ///
@@ -6647,7 +6647,7 @@ mod tests {
     /// FOUR CELLS, and the last two are the ones that keep this honest. Without
     /// the no-avoid cell, dropping every binding unconditionally would pass. Without
     /// the peer cell, avoiding a target by hijacking a peer's tab would pass.
-    /// AMUX-3834 (tubescience): a rebind must not land on a blank tab while a
+    /// AMUX-3834 (tailspin): a rebind must not land on a blank tab while a
     /// real page is available, because a blank binding is PERMANENT.
     ///
     /// THE TRAP IS THE `KeepBound` ARM. Once the session is bound to an
@@ -6708,7 +6708,7 @@ mod tests {
         // THE SECOND PASS (AMUX-3834). Preventing bad rebinds does nothing for
         // a session ALREADY bound to a blank tab: that tab is listed, so the
         // KeepBound arm held it forever and only an explicit navigate escaped.
-        // tubescience walked back the first fix on exactly this, correctly — I
+        // tailspin walked back the first fix on exactly this, correctly — I
         // then reproduced it here, with screenshot and eval BOTH returning
         // about:blank, agreeing with each other and both wrong.
         let stuck = vec![
@@ -7082,7 +7082,7 @@ mod tests {
     fn chrome_profile_import_is_atomic_isolated_and_cache_free() {
         let home = fake_home();
         let chrome = home.path().join("fake-chrome-udd");
-        let source = chrome.join("owner-tubescience");
+        let source = chrome.join("owner-tailspin");
         std::fs::create_dir_all(source.join("Network")).unwrap();
         std::fs::create_dir_all(source.join("Cache")).unwrap();
         std::fs::write(source.join("Network/Cookies"), b"logged-in").unwrap();
@@ -7091,16 +7091,16 @@ mod tests {
         std::fs::write(source.join("LOCK"), b"held").unwrap();
         std::fs::write(
             chrome.join("Local State"),
-            r#"{"os_crypt":{"encrypted_key":"keep-me"},"profile":{"last_used":"owner-tubescience","last_active_profiles":["owner-tubescience"],"info_cache":{"owner-tubescience":{"name":"TubeScience"},"Other":{"name":"Other"}}}}"#,
+            r#"{"os_crypt":{"encrypted_key":"keep-me"},"profile":{"last_used":"owner-tailspin","last_active_profiles":["owner-tailspin"],"info_cache":{"owner-tailspin":{"name":"Tailspin"},"Other":{"name":"Other"}}}}"#,
         )
         .unwrap();
 
-        let imported = import_chrome_profile(home.path(), &chrome, "owner-tubescience")
+        let imported = import_chrome_profile(home.path(), &chrome, "owner-tailspin")
             .unwrap()
             .expect("first use imports the Chrome profile");
         let dest = home
             .path()
-            .join("playwright-auth/profiles/owner-tubescience");
+            .join("playwright-auth/profiles/owner-tailspin");
         assert_eq!(imported.source, source);
         assert_eq!(imported.destination, dest);
         assert_eq!(
@@ -7127,11 +7127,11 @@ mod tests {
         assert_eq!(state["profile"]["last_active_profiles"], json!(["Default"]));
         assert_eq!(
             state["profile"]["info_cache"]["Default"]["name"],
-            "TubeScience"
+            "Tailspin"
         );
         assert!(state["profile"]["info_cache"].get("Other").is_none());
 
-        let target = launch_target(home.path(), &chrome, "owner-tubescience");
+        let target = launch_target(home.path(), &chrome, "owner-tailspin");
         assert_eq!(target.user_data_dir, dest);
         assert!(is_amux_owned(home.path(), &target.user_data_dir));
         assert_eq!(target.profile_directory, None);
@@ -7139,11 +7139,11 @@ mod tests {
         assert!(
             inventory
                 .iter()
-                .any(|p| p.name == "owner-tubescience" && p.registered),
+                .any(|p| p.name == "owner-tailspin" && p.registered),
             "imported login state must be exempt from scratch-profile TTL cleanup"
         );
         assert!(
-            import_chrome_profile(home.path(), &chrome, "owner-tubescience")
+            import_chrome_profile(home.path(), &chrome, "owner-tailspin")
                 .unwrap()
                 .is_none(),
             "later starts reuse the durable isolated copy"
@@ -8144,7 +8144,7 @@ mod last_exit_persistence_tests {
     /// process, so the record does survive the restart that caused the death.
     /// What erases it is the NEXT restart, unrelated and usually minutes later,
     /// because this box swaps the server binary on every commit. Reported live by
-    /// tubescience: two browsers dying minutes apart, and all they saw was
+    /// tailspin: two browsers dying minutes apart, and all they saw was
     /// ConnectionRefusedError on the CDP socket, with `last_exit: null` by the
     /// time anyone looked.
     /// The CALL SITE, not just the record shape (AF-161's rule).

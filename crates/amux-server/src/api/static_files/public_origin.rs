@@ -7,7 +7,7 @@
 //! session: DocuSeal's signing form (Rails) needs its own session cookie for
 //! the CSRF check, its fetches from an opaque origin carry `Origin: null`, and
 //! its Vue code builds `fetch('/s/<slug>/...')` with no base, so the request
-//! leaves the `/pub/<id>/` prefix (2026-11-12, wexus). On a host of its own the
+//! leaves the `/pub/<id>/` prefix (2026-11-12, contoso). On a host of its own the
 //! app sees the paths it was written for and is isolated by origin instead:
 //!
 //! - The browser keeps the app's cookies to its own host. A `Domain=` attribute
@@ -197,8 +197,8 @@ mod tests {
     #[test]
     fn only_one_label_in_front_of_the_domain_is_an_app() {
         let d = "sandbox.amux.io";
-        assert_eq!(label_for("docuseal-wexus.sandbox.amux.io", d).as_deref(), Some("docuseal-wexus"));
-        assert_eq!(label_for("Docuseal-Wexus.Sandbox.amux.io:443", d).as_deref(), Some("docuseal-wexus"));
+        assert_eq!(label_for("docuseal-contoso.sandbox.amux.io", d).as_deref(), Some("docuseal-contoso"));
+        assert_eq!(label_for("Docuseal-Contoso.Sandbox.amux.io:443", d).as_deref(), Some("docuseal-contoso"));
         let hex = "0123456789abcdef0123456789abcdef";
         assert_eq!(label_for(&format!("{hex}.{d}"), d).as_deref(), Some(hex));
         for not_app in ["sandbox.amux.io", "a.b.sandbox.amux.io", "xsandbox.amux.io", "evil.com", "ab.sandbox.amux.io",

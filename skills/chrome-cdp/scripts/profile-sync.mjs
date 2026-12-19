@@ -60,9 +60,9 @@ export const isSessionBound = (site) => {
 // SDKs keep a REFRESH TOKEN that rotates on every refresh, and reusing a rotated
 // token revokes the whole session (Supabase "refresh token reuse detection",
 // Auth0 rotation, MSAL, Okta). Two browsers holding one copy race to refresh:
-// the loser's reuse signs out BOTH. Measured 2026-10-20: tubescience-parity
-// copied the owner's flawless-footage.ts.app sign-in (Supabase sb-*-auth-token) from
-// his Chrome into the amux profile 'ethan-tubescience'; hours later his Chrome
+// the loser's reuse signs out BOTH. Measured 2026-10-20: tailspin-parity
+// copied the owner's sample-footage.ts.app sign-in (Supabase sb-*-auth-token) from
+// his Chrome into the amux profile 'ethan-tailspin'; hours later his Chrome
 // read signed out and the copy landed on /auth, so he was asked to sign in again.
 // The durable shape is one session per browser: sign in once inside the amux
 // profile (`amux browser start <profile> <url> --headed`), which Supabase and

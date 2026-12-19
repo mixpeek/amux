@@ -175,7 +175,7 @@ def main():
     # returns a bare exit 1 that is indistinguishable from a real "not an
     # ancestor". 2026-08-29: rev-list --count on ~/Dev/mixpeek fell ~38,700 -> 50
     # and four hours of "is fix X in sha Y" answered wrongly, silently
-    # (TUBES-2339); the same trap produced a false "REVERT DETECTED" in CI the
+    # (TSPIN-2339); the same trap produced a false "REVERT DETECTED" in CI the
     # same day (MG-1532).
     A("fetch --depth=", "git fetch --depth=1 origin", True)
     A("fetch --depth space", "git fetch --depth 50 origin", True)
@@ -1267,7 +1267,7 @@ def main():
     # --- a RUNNING worker's ~/.amux/tmp/<worker> is not anyone else's to delete ----
     # 2026-10-20 18:45Z: a disk cleanup ran rm -rf ~/.amux/tmp/mxp-gs12 mid-run.
     _ah = tempfile.mkdtemp(prefix="guard-amuxhome-")
-    _live = {"AMUX_HOME": _ah, "AMUX_GUARD_LIVE_WORKERS": "mxp-gs12,tubescience-parity"}
+    _live = {"AMUX_HOME": _ah, "AMUX_GUARD_LIVE_WORKERS": "mxp-gs12,tailspin-parity"}
     _t = _ah + "/tmp"
     _scases = [
         ("the incident: unmanaged session rm -rf a live worker's tmp", "rm -rf %s/mxp-gs12" % _t, {}, True),

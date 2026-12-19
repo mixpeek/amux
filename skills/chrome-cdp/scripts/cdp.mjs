@@ -620,7 +620,7 @@ const FOCUS_PROBE = `(() => {
 // insertText answers {} whether or not anything took the text, so `type`
 // reported "Typed N characters" into a page whose focus was on <body>: on
 // 12-14 a worker typed an owner-approved Slack message six times into a
-// composer that read back empty (mxp-tubescience, OUT-25). It now refuses
+// composer that read back empty (mxp-tailspin, OUT-25). It now refuses
 // when nothing editable has focus, and fails when the focused field did not
 // grow. Focus inside an iframe cannot be read from here and says so.
 export async function typeStr(cdp, sid, text) {
@@ -670,7 +670,7 @@ async function loadAllStr(cdp, sid, selector, intervalMs = 1500) {
 
 // Send a raw CDP command and return the result as JSON
 // ---------------------------------------------------------------------------
-// The outbound hold (owner, 12-11 via mxp-tubescience: "make sure responses go
+// The outbound hold (owner, 12-11 via mxp-tailspin: "make sure responses go
 // thru the amux outbound approval flow"). A worker posted to Slack as the owner
 // through `cdp eval` (a fetch to chat.postMessage with the page's token) and
 // nothing held it: the hold covered only the amux browser. Every command that

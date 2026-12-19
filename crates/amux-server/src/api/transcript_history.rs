@@ -1,5 +1,5 @@
 //! Readable scrollback comes from conversation records. A pipe-pane log is a
-//! sequence of cursor updates, not lines of conversation (TubeScience incident).
+//! sequence of cursor updates, not lines of conversation (Tailspin incident).
 use super::*;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -440,12 +440,12 @@ mod tests {
         write!(
             file,
             "{}{}\n{{\"partial\":",
-            record("Readable TubeScience response ✓"),
+            record("Readable Tailspin response ✓"),
             json!({"type":"progress", "data":{"text":"* d i\n+ e n 4"}})
         )
         .unwrap();
         let page = read_page(file.path(), None, 192_000).unwrap();
-        assert!(page.text.contains("Readable TubeScience response ✓"));
+        assert!(page.text.contains("Readable Tailspin response ✓"));
         assert!(!page.text.contains("* d i") && !page.text.contains("partial"));
         assert_eq!(page.before, 0);
         assert!(read_page(file.path(), Some(u64::MAX), 1).is_err());

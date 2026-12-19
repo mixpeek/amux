@@ -146,7 +146,7 @@ fn open_db(dir: &Path) -> rusqlite::Result<rusqlite::Connection> {
 
 /// A blob that is UTF-8 comes back as text: a worker storing HTML with
 /// `readfile()` or a `X'..'` literal writes a BLOB, and the page then showed
-/// "<624 bytes>" in place of the draft (MTP page, 2026-10-21). Any other blob
+/// "<624 bytes>" in place of the draft (LAKESHORE page, 2026-10-21). Any other blob
 /// comes back as base64, so nothing a page stores is unreadable to it.
 fn cell(v: ValueRef<'_>) -> Value {
     match v {
@@ -943,9 +943,9 @@ mod tests {
 
     #[test]
     fn names_are_plain_segments() {
-        assert!(valid_name("mtp"));
+        assert!(valid_name("lakeshore"));
         assert!(valid_name("lead-research-2"));
-        for bad in ["", "MTP", "../x", "a/b", "-x", "a b", "a.b", &"x".repeat(49)] {
+        for bad in ["", "LAKESHORE", "../x", "a/b", "-x", "a b", "a.b", &"x".repeat(49)] {
             assert!(!valid_name(bad), "{bad:?} must be refused");
         }
     }
@@ -1006,7 +1006,7 @@ mod tests {
         mark_delivered(&d, 1).unwrap();
         conn.execute("INSERT INTO asks (kind, text) VALUES ('ask', 'four')", []).unwrap();
         assert_eq!(undelivered(&d).unwrap().iter().map(|x| x.0).collect::<Vec<_>>(), vec![4]);
-        let text = delivery_text("mtp", &d, &undelivered(&d).unwrap());
+        let text = delivery_text("lakeshore", &d, &undelivered(&d).unwrap());
         assert!(text.contains("#4 ask: four") && text.contains("status to 'done'"), "{text}");
     }
 

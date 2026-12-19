@@ -13,7 +13,7 @@ X-Amux-User-Email. This script is the "from here" half.
                               PASS/FAIL line per check
 
 Connection, from the environment:
-  AMUX_REMOTE        https://wexus.amux.io
+  AMUX_REMOTE        https://contoso.amux.io
   AMUX_REMOTE_USER   basic-auth user (becomes the identity amux records)
   AMUX_REMOTE_PASS   its password
   AMUX_SESSION       this machine's lane, sent as X-Amux-Session so the remote

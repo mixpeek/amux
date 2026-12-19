@@ -84,7 +84,7 @@ pub(crate) fn parse_screen(clean: &str) -> Option<Value> {
     // Up from the footer to option 1. Lines between options are their
     // descriptions (gathered below), and 60 lines is more than any menu
     // Claude Code draws. A rule between options does not end it: a question
-    // with several tabs draws one above "Chat about this" (mxp-tubescience,
+    // with several tabs draws one above "Chat about this" (mxp-tailspin,
     // 2026-12-10, where reading it as the end left only option 5).
     let mut options: Vec<(usize, String, String, bool)> = Vec::new();
     let mut first = foot;
@@ -210,10 +210,10 @@ mod tests {
     const MENU: &str = concat!(
         "\u{23fa} This turns on what you meant by \"done\".\n",
         "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n",
-        "  Ask \u{00b7} Primis 85%\n",
+        "  Ask \u{00b7} Wingtip 85%\n",
         "\n",
         "  \u{2502} The annotations goal is built. Should this lane\n",
-        "  \u{2502} also push Primis to 85%?\n",
+        "  \u{2502} also push Wingtip to 85%?\n",
         "  \u{276f} 1. Leave it to presales (Recommended)\n",
         "       Treat the annotations goal as done.\n",
         "    2. Push it here\n",
@@ -237,8 +237,8 @@ mod tests {
         assert_eq!(o[3]["label"], "Type something else");
         assert_eq!(q["selected"], 1);
         assert_eq!(q["complete"], true);
-        assert_eq!(q["header"], "Ask \u{00b7} Primis 85%");
-        assert!(q["question"].as_str().unwrap().contains("also push Primis to 85%?"), "{q}");
+        assert_eq!(q["header"], "Ask \u{00b7} Wingtip 85%");
+        assert!(q["question"].as_str().unwrap().contains("also push Wingtip to 85%?"), "{q}");
     }
 
     #[test]
@@ -261,7 +261,7 @@ mod tests {
             "  5. Chat about this\n",
             "\n",
             "Enter to select \u{00b7} Tab/Arrow keys to navigate \u{00b7} Esc to cancel\n",
-            "\u{2500}\u{2500}\u{2500}\u{2500} mxp-tubescience \u{2500}",
+            "\u{2500}\u{2500}\u{2500}\u{2500} mxp-tailspin \u{2500}",
         );
         let q = parse_screen(screen).expect("a menu");
         let labels: Vec<&str> = q["options"].as_array().unwrap().iter().map(|o| o["label"].as_str().unwrap()).collect();
@@ -283,14 +283,14 @@ mod tests {
     #[test]
     fn the_hook_record_supplies_full_descriptions_when_it_is_the_menu_on_screen() {
         let name = "pq-test-hook";
-        record_ask(name, &json!({"questions": [{"header": "Primis 85%", "question": "Should this lane also push Primis to 85%?",
+        record_ask(name, &json!({"questions": [{"header": "Wingtip 85%", "question": "Should this lane also push Wingtip to 85%?",
             "multiSelect": false, "options": [
                 {"label": "Leave it to presales (Recommended)", "description": "Treat the annotations goal as done. mxp-presales takes it."},
                 {"label": "Push it here", "description": "Build it here."},
                 {"label": "Coordinate with presales", "description": "You relay."}]}]}));
         let q = pending_question(name, MENU, crate::config::now_f64()).unwrap();
         assert_eq!(q["source"], "hook");
-        assert_eq!(q["question"], "Should this lane also push Primis to 85%?");
+        assert_eq!(q["question"], "Should this lane also push Wingtip to 85%?");
         assert_eq!(q["options"][0]["description"], "Treat the annotations goal as done. mxp-presales takes it.");
         assert_eq!(q["options"].as_array().unwrap().len(), 4, "the screen's own 'Type something else' stays");
         assert_eq!(q["answer"]["path"], format!("/api/sessions/{name}/answer"));

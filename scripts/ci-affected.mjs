@@ -84,6 +84,9 @@ export const TREE_GUARDS = {
   // identifier; the empty prefix matches any path. The regex is written so it
   // does not match itself.
   public_identifiers_guard: { prefixes: [''], lines: /ephemeral-r\d|\.svc\.cluster\.local|mixpeek-inference-\d|\b(?:org|col|bkt|ns)_[0-9a-f]{12}/i },
+  // Reads every tracked file for a customer's name (hashed in the test, so the
+  // list is not published); the empty prefix matches any path.
+  customer_names_guard: { prefixes: [''] },
   inv_tags: { prefixes: ['crates/', 'scripts/', 'e2e/', 'docs/rust-rebuild-plan.md'], lines: /INV-/ },
   e2e_route_stub_guard: { prefixes: ['e2e/'], lines: /\.route\(|@playwright\/test|fixtures/ },
   workflow_pipefail_guard: { prefixes: ['.github/workflows/'] },

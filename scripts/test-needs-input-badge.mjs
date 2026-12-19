@@ -21,11 +21,11 @@ mkdirSync(out, { recursive: true });
 const base = execFileSync('amux', ['url']).toString().trim();
 
 const fixture = {
-  name: 'tubescience-parity', running: true, status: 'waiting', waiting_reason: 'owner',
+  name: 'tailspin-parity', running: true, status: 'waiting', waiting_reason: 'owner',
   waiting_label: 'Needs input · TP-37', provider: 'claude', worker_type: 'coding', lifecycle: 'active',
-  agent_state: 'idle', dir: '/Users/owner/Dev/mixpeek/customers/tubescience', tags: [], preview: '', preview_lines: [],
-  task_name: 'TubeScience search parity', model: 'claude-opus-5', pinned: true,
-  owner_block: { card: 'TP-37', ask: 'Sign in once at https://semantic-search-tawny.vercel.app in the ethan-tubescience Chrome profile', since: 1790520000, source: 'goal_loop' },
+  agent_state: 'idle', dir: '/Users/owner/Dev/mixpeek/customers/tailspin', tags: [], preview: '', preview_lines: [],
+  task_name: 'Tailspin search parity', model: 'claude-opus-5', pinned: true,
+  owner_block: { card: 'TP-37', ask: 'Sign in once at https://semantic-search-tawny.vercel.app in the ethan-tailspin Chrome profile', since: 1790520000, source: 'goal_loop' },
 };
 
 const fail = [];

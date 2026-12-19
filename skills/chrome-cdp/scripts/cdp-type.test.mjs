@@ -2,7 +2,7 @@
 //
 // `amux cdp type` said "Typed N characters" while the page's focus was on
 // <body>, so an owner-approved Slack message read back empty six times
-// (mxp-tubescience, OUT-25, 12-14). A fake connection stands in for the page:
+// (mxp-tailspin, OUT-25, 12-14). A fake connection stands in for the page:
 // it answers the focus probe from `focus`, and Input.insertText grows the
 // focused field only when one is editable and `takes` is true.
 import { test } from 'node:test';

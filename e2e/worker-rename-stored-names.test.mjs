@@ -1,5 +1,5 @@
 // A renamed worker's old name, stored by the app, is rewritten to the new one
-// (2026-11-06: a phone kept sending to `workflows` after it became `wexus`).
+// (2026-11-06: a phone kept sending to `workflows` after it became `contoso`).
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -14,26 +14,26 @@ const slice = (name) => {
   }
 };
 const rewrite = new Function(slice('_workerRenameRewrite') + '\nreturn _workerRenameRewrite;')();
-const map = { workflows: 'wexus', 'mtp-demo': 'medical-talent-pros' };
+const map = { workflows: 'contoso', 'lakeshore-demo': 'medical-talent-pros' };
 
 test('a queued send to the old name is addressed to the new one', () => {
   const q = { id: 'a', url: '/api/sessions/workflows/send', state: 'blocked',
     options: { method: 'POST', body: JSON.stringify({ text: 'Draft the email Alan should send' }) } };
   const r = rewrite(q, map);
   assert.equal(r.changed, true);
-  assert.equal(r.value.url, '/api/sessions/wexus/send');
+  assert.equal(r.value.url, '/api/sessions/contoso/send');
   assert.equal(r.value.options.body, q.options.body, 'the message text is untouched');
 });
 
 test('the open worker, split panes and grid order follow', () => {
-  assert.deepEqual(rewrite({ session: 'workflows', tab: 'messages' }, map).value, { session: 'wexus', tab: 'messages' });
-  assert.deepEqual(rewrite(['mtp-demo', 'rothco'], map).value, ['medical-talent-pros', 'rothco']);
-  assert.equal(rewrite('#peek=workflows&tab=chat', map).value, '#peek=wexus&tab=chat');
-  assert.equal(rewrite('/api/workers/mtp-demo/peek?x=1', map).value, '/api/workers/medical-talent-pros/peek?x=1');
+  assert.deepEqual(rewrite({ session: 'workflows', tab: 'messages' }, map).value, { session: 'contoso', tab: 'messages' });
+  assert.deepEqual(rewrite(['lakeshore-demo', 'fabrikam'], map).value, ['medical-talent-pros', 'fabrikam']);
+  assert.equal(rewrite('#peek=workflows&tab=chat', map).value, '#peek=contoso&tab=chat');
+  assert.equal(rewrite('/api/workers/lakeshore-demo/peek?x=1', map).value, '/api/workers/medical-talent-pros/peek?x=1');
 });
 
 test('per-worker keys are renamed', () => {
-  assert.deepEqual(rewrite({ workflows: { draft: 'hi' } }, map).value, { wexus: { draft: 'hi' } });
+  assert.deepEqual(rewrite({ workflows: { draft: 'hi' } }, map).value, { contoso: { draft: 'hi' } });
 });
 
 test('names that merely contain an old name are left alone', () => {
@@ -43,7 +43,7 @@ test('names that merely contain an old name are left alone', () => {
 });
 
 test('a rename learned during a sync is read again, not dropped', async () => {
-  const lists = [{}, { workflows: 'wexus' }];
+  const lists = [{}, { workflows: 'contoso' }];
   const applied = [];
   const timers = [];
   const sync = new Function('fetch', '_applyWorkerRenames', 'setTimeout', 'console',
@@ -58,7 +58,7 @@ test('a rename learned during a sync is read again, not dropped', async () => {
   assert.deepEqual(applied, [{}], 'the first sync read the list from before the rename');
   timers.shift()();   // the hold ends
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(applied, [{}, { workflows: 'wexus' }], 'a second read picks up the rename');
+  assert.deepEqual(applied, [{}, { workflows: 'contoso' }], 'a second read picks up the rename');
   timers.shift()();
   assert.equal(timers.length, 0, 'and it stops there');
 });

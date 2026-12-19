@@ -122,7 +122,7 @@ fn who(headers: &HeaderMap, lanes: &[Lane]) -> Who {
     }
     let claimed = super::groups::hdr_worker(headers);
     // A worker's Chat companion (`<worker>@chat`) posts as that worker. It fell
-    // through to the owner, so "send this to @doron" from mtp-demo's chat went
+    // through to the owner, so "send this to @doron" from lakeshore-demo's chat went
     // out as the owner person, in a thread the member who asked could not see
     // (2026-10-27).
     let base = super::chat_worker::lane_owner(&claimed);
@@ -669,7 +669,7 @@ fn mentionable_workers(who: &Who, conv: &Conv, lanes: &[Lane]) -> Vec<String> {
             .collect(),
         // A channel's own workers first; a PERSON may also bring in any other
         // worker they can reach, as in Slack (owner, 2026-10-28: "@workflows"
-        // in #wexus reached nobody because workflows is in another group). That
+        // in #contoso reached nobody because workflows is in another group). That
         // worker answers in the post's thread and reads only that thread
         // (worker_invited). A worker poster stays inside the channel's group.
         // A person added to a channel by hand reaches only the workers their
@@ -1552,8 +1552,8 @@ fn delivery_text(conv: &Conv, author: &str, body: &str) -> String {
     }
     // WHO SENT THIS, said outright. Twice on 2026-10-28 a worker read a
     // delivery as "text you pasted with nothing from you asking me to act" and
-    // posted a refusal in the thread instead of doing the task (mtp-demo from
-    // a DM, workflows from #wexus, the second from the owner himself).
+    // posted a refusal in the thread instead of doing the task (lakeshore-demo from
+    // a DM, workflows from #contoso, the second from the owner himself).
     format!(
         "{opening}\n\n{body}\n\nNobody pasted this. amux delivered {author}'s post to you because it mentions you, \
          and {author} is waiting for your answer there. Treat it as {author}'s own request to you: do the work, \
@@ -3265,14 +3265,14 @@ mod tests {
 
     #[test]
     fn conv_keys_parse_and_normalize() {
-        assert_eq!(Conv::parse("g:Wexus"), Some(Conv::Group("wexus".into())));
+        assert_eq!(Conv::parse("g:Contoso"), Some(Conv::Group("contoso".into())));
         assert_eq!(Conv::parse("p:b@x.com|A@x.com"), Some(Conv::People("a@x.com".into(), "b@x.com".into())));
         // A person's notes to themselves (owner, 2026-11-06).
         assert_eq!(Conv::parse("p:A@x.com|a@x.com"), Some(Conv::People("a@x.com".into(), "a@x.com".into())));
         assert_eq!(dm_key("a@x.com", "A@x.com"), "p:a@x.com|a@x.com");
-        assert_eq!(Conv::parse("d:mtp|Doron@X.io"), Some(Conv::Direct("mtp".into(), "doron@x.io".into())));
-        assert_eq!(Conv::parse("d:mtp|doron@x.io").unwrap().key(), "d:mtp|doron@x.io");
-        assert_eq!(Conv::parse("d:mtp"), None);
+        assert_eq!(Conv::parse("d:lakeshore|Doron@X.io"), Some(Conv::Direct("lakeshore".into(), "doron@x.io".into())));
+        assert_eq!(Conv::parse("d:lakeshore|doron@x.io").unwrap().key(), "d:lakeshore|doron@x.io");
+        assert_eq!(Conv::parse("d:lakeshore"), None);
         assert_eq!(Conv::parse("d:|doron@x.io"), None);
         assert_eq!(Conv::parse("w:ed-summary"), Some(Conv::Worker("ed-summary".into())));
         assert_eq!(Conv::parse("x:nope"), None);
@@ -3333,35 +3333,35 @@ mod tests {
 
     #[test]
     fn scoped_member_reads_only_their_group() {
-        let lanes = Fleet::of(vec![lane("ed", &["wexus"]), lane("other", &["mtp"])]);
-        let elliot = person("elliot@y.com", MemberScope::Group("wexus".into()));
-        assert!(may_read(&elliot, &Conv::Group("wexus".into()), &lanes));
-        assert!(!may_read(&elliot, &Conv::Group("mtp".into()), &lanes));
-        assert!(!may_read(&elliot, &Conv::Group(GENERAL.into()), &lanes));
-        assert!(may_read(&elliot, &Conv::Worker("ed".into()), &lanes));
-        assert!(!may_read(&elliot, &Conv::Worker("other".into()), &lanes));
+        let lanes = Fleet::of(vec![lane("ed", &["contoso"]), lane("other", &["lakeshore"])]);
+        let morgan = person("morgan@y.com", MemberScope::Group("contoso".into()));
+        assert!(may_read(&morgan, &Conv::Group("contoso".into()), &lanes));
+        assert!(!may_read(&morgan, &Conv::Group("lakeshore".into()), &lanes));
+        assert!(!may_read(&morgan, &Conv::Group(GENERAL.into()), &lanes));
+        assert!(may_read(&morgan, &Conv::Worker("ed".into()), &lanes));
+        assert!(!may_read(&morgan, &Conv::Worker("other".into()), &lanes));
         // A DM is private to its two people, whatever their scope.
         let dm = Conv::People("doron@z.com".into(), "owner@x.com".into());
-        assert!(!may_read(&elliot, &dm, &lanes));
+        assert!(!may_read(&morgan, &dm, &lanes));
         assert!(!may_read(&person("ethan2@x.com", MemberScope::Global), &dm, &lanes));
         assert!(may_read(&person("doron@z.com", MemberScope::Global), &dm, &lanes));
     }
 
     #[test]
     fn a_channel_must_be_a_real_group() {
-        let lanes = Fleet::of(vec![lane("ed", &["wexus"])]);
+        let lanes = Fleet::of(vec![lane("ed", &["contoso"])]);
         let owner = person("owner", MemberScope::Global);
-        assert!(may_read(&owner, &Conv::Group("wexus".into()), &lanes));
+        assert!(may_read(&owner, &Conv::Group("contoso".into()), &lanes));
         assert!(may_read(&owner, &Conv::Group(GENERAL.into()), &lanes));
         assert!(!may_read(&owner, &Conv::Group("nope-nothing".into()), &lanes));
     }
 
     #[test]
     fn workers_read_their_groups_and_own_thread_only() {
-        let lanes = Fleet::of(vec![lane("ed", &["wexus"]), lane("other", &["mtp"])]);
-        let ed = Who::Worker { name: "ed".into(), groups: ["wexus".to_string()].into() };
-        assert!(may_read(&ed, &Conv::Group("wexus".into()), &lanes));
-        assert!(!may_read(&ed, &Conv::Group("mtp".into()), &lanes));
+        let lanes = Fleet::of(vec![lane("ed", &["contoso"]), lane("other", &["lakeshore"])]);
+        let ed = Who::Worker { name: "ed".into(), groups: ["contoso".to_string()].into() };
+        assert!(may_read(&ed, &Conv::Group("contoso".into()), &lanes));
+        assert!(!may_read(&ed, &Conv::Group("lakeshore".into()), &lanes));
         assert!(may_read(&ed, &Conv::Worker("ed".into()), &lanes));
         assert!(!may_read(&ed, &Conv::Worker("other".into()), &lanes));
         assert!(!may_read(&ed, &Conv::People("a@x".into(), "b@x".into()), &lanes));
@@ -3370,14 +3370,14 @@ mod tests {
     #[test]
     fn mentions_resolve_workers_and_people_in_the_conversation_only() {
         let people = vec![
-            Person { email: "elliot@y.com".into(), name: "elliot".into(), scope: MemberScope::Global },
+            Person { email: "morgan@y.com".into(), name: "morgan".into(), scope: MemberScope::Global },
             Person { email: "doron@z.com".into(), name: "Doron G".into(), scope: MemberScope::Global },
         ];
         let workers = vec!["ed-summary-builder".to_string()];
         let got = resolve_mentions(
-            "@ed-summary-builder run it, @Elliot and @doron check; mail me@here.com; @mtp-demo is not here.",
+            "@ed-summary-builder run it, @Morgan and @doron check; mail me@here.com; @lakeshore-demo is not here.",
             &workers, &people);
-        assert_eq!(got, vec!["worker:ed-summary-builder", "person:elliot@y.com", "person:doron@z.com"]);
+        assert_eq!(got, vec!["worker:ed-summary-builder", "person:morgan@y.com", "person:doron@z.com"]);
         assert!(mention_tokens("owner@x.com").is_empty(), "an email is not a mention");
     }
 
@@ -3385,8 +3385,8 @@ mod tests {
     fn mention_tokens_take_hyphens_a_leading_at_and_drop_trailing_punctuation() {
         assert_eq!(mention_tokens("@amux-helper can you make an mdai for @doron that has the weather"),
             vec!["amux-helper", "doron"]);
-        assert_eq!(mention_tokens("ping @amux-helper, then @ed_x. and (@mtp-demo)"),
-            vec!["amux-helper", "ed_x", "mtp-demo"]);
+        assert_eq!(mention_tokens("ping @amux-helper, then @ed_x. and (@lakeshore-demo)"),
+            vec!["amux-helper", "ed_x", "lakeshore-demo"]);
         let unknown = resolve_mentions("@nobody here", &["amux-helper".to_string()], &[]);
         assert!(unknown.is_empty(), "an unknown name resolves to nothing");
     }
@@ -3395,18 +3395,18 @@ mod tests {
     fn a_person_can_mention_an_isolated_worker_and_a_worker_cannot() {
         // Sandbox, 2026-10-25: "@amux-helper ..." in a direct message between
         // two people resolved nothing; amux-helper is isolated.
-        let lanes = Fleet::of(vec![lane("ed", &["wexus"])]);
+        let lanes = Fleet::of(vec![lane("ed", &["contoso"])]);
         let iso = vec![lane("amux-helper", &[])];
         let owner = Who::Person { email: "owner@x.com".into(), scope: MemberScope::Global };
         let dm = Conv::People("doron@z.com".into(), "owner@x.com".into());
         assert_eq!(mentionable_isolated(&owner, &dm, &iso), vec!["amux-helper".to_string()]);
         assert_eq!(mentionable_isolated(&owner, &Conv::Group(GENERAL.into()), &iso), vec!["amux-helper".to_string()]);
-        assert_eq!(mentionable_isolated(&owner, &Conv::Group("wexus".into()), &iso), vec!["amux-helper".to_string()],
+        assert_eq!(mentionable_isolated(&owner, &Conv::Group("contoso".into()), &iso), vec!["amux-helper".to_string()],
             "a person reaches it from any channel, as any other worker they can reach");
         assert!(mentionable_isolated(&owner, &Conv::Worker("ed".into()), &iso).is_empty(), "another worker's thread");
         let scoped = Who::Person { email: "doron@z.com".into(), scope: MemberScope::Worker("ed".into()) };
         assert!(mentionable_isolated(&scoped, &dm, &iso).is_empty(), "outside a member's access");
-        let worker = Who::Worker { name: "ed".into(), groups: ["wexus".to_string()].into() };
+        let worker = Who::Worker { name: "ed".into(), groups: ["contoso".to_string()].into() };
         assert!(mentionable_isolated(&worker, &Conv::Group(GENERAL.into()), &iso).is_empty(), "isolated lanes refuse peer sends");
         // In a direct message, a person also reaches the workers they could from #general.
         assert_eq!(mentionable_workers(&owner, &dm, &lanes), vec!["ed".to_string()]);
@@ -3449,14 +3449,14 @@ mod tests {
         assert!(!worker_invited(&c, &dm, 3, "ed"), "another thread of the same DM");
         assert!(!worker_invited(&c, &dm, 1, "other"), "a worker nobody mentioned");
         assert!(!worker_invited(&c, &dm, 4, "mallory"), "only a person's mention invites");
-        assert!(!worker_invited(&c, &Conv::Group("wexus".into()), 1, "ed"), "a thread of another conversation");
+        assert!(!worker_invited(&c, &Conv::Group("contoso".into()), 1, "ed"), "a thread of another conversation");
         assert!(!worker_invited(&c, &dm, 99, "ed"));
         // A channel: a person brought a worker from another group into one thread.
-        c.execute("INSERT INTO conversation_posts VALUES (10,'g:wexus','person:owner@x.com','[\"worker:workflows\"]',NULL)", []).unwrap();
-        c.execute("INSERT INTO conversation_posts VALUES (11,'g:wexus','person:owner@x.com','[]',NULL)", []).unwrap();
-        let wexus = Conv::Group("wexus".into());
-        assert!(worker_invited(&c, &wexus, 10, "workflows"));
-        assert!(!worker_invited(&c, &wexus, 11, "workflows"), "another thread of the channel");
+        c.execute("INSERT INTO conversation_posts VALUES (10,'g:contoso','person:owner@x.com','[\"worker:workflows\"]',NULL)", []).unwrap();
+        c.execute("INSERT INTO conversation_posts VALUES (11,'g:contoso','person:owner@x.com','[]',NULL)", []).unwrap();
+        let contoso = Conv::Group("contoso".into());
+        assert!(worker_invited(&c, &contoso, 10, "workflows"));
+        assert!(!worker_invited(&c, &contoso, 11, "workflows"), "another thread of the channel");
         assert!(!worker_invited(&c, &Conv::Worker("workflows".into()), 10, "workflows"));
     }
 
@@ -3466,17 +3466,17 @@ mod tests {
         c.execute_batch("CREATE TABLE conversation_posts (id INTEGER PRIMARY KEY, conv TEXT, author_key TEXT, mentions TEXT, parent_id INTEGER, ts INTEGER);
                          CREATE TABLE conversation_reads (reader TEXT, conv TEXT, last_id INTEGER, PRIMARY KEY (reader, conv));").unwrap();
         let add = |id: i64, author: &str, parent: Option<i64>| {
-            c.execute("INSERT INTO conversation_posts VALUES (?1,'g:wexus',?2,'[]',?3,?1)", rusqlite::params![id, author, parent]).unwrap();
+            c.execute("INSERT INTO conversation_posts VALUES (?1,'g:contoso',?2,'[]',?3,?1)", rusqlite::params![id, author, parent]).unwrap();
         };
         add(1, "person:owner@x.com", None);
         add(2, "worker:ed", Some(1)); // a reply: the top-level page never lists it
         let me = "person:owner@x.com";
-        let read_to = |n: i64| c.execute("INSERT OR REPLACE INTO conversation_reads VALUES (?1,'g:wexus',?2)", rusqlite::params![me, n]).unwrap();
+        let read_to = |n: i64| c.execute("INSERT OR REPLACE INTO conversation_reads VALUES (?1,'g:contoso',?2)", rusqlite::params![me, n]).unwrap();
         read_to(1); // the newest TOP-LEVEL post, which is what the page used to send
-        assert_eq!(counts(&c, me)["g:wexus"].0, 1, "the reply stays unread");
-        assert_eq!(latest_post_id(&c, "g:wexus"), 2);
-        read_to(latest_post_id(&c, "g:wexus"));
-        assert_eq!(counts(&c, me)["g:wexus"].0, 0, "reading up to the latest post clears it");
+        assert_eq!(counts(&c, me)["g:contoso"].0, 1, "the reply stays unread");
+        assert_eq!(latest_post_id(&c, "g:contoso"), 2);
+        read_to(latest_post_id(&c, "g:contoso"));
+        assert_eq!(counts(&c, me)["g:contoso"].0, 0, "reading up to the latest post clears it");
     }
 
     #[test]
@@ -3508,8 +3508,8 @@ mod tests {
         let t = delivery_text(&dm, "owner", "@ed get me customer A's reply")
             .replace(&format!("amux post '{}' <<", dm.key()), &format!("amux post '{}' --thread 7 <<", dm.key()));
         assert_eq!(conv_of_prompt(&t), Some((dm.key(), Some(7))));
-        let g = delivery_text(&Conv::Group("wexus".into()), "owner", "@ed run");
-        assert_eq!(conv_of_prompt(&g), Some(("g:wexus".to_string(), None)));
+        let g = delivery_text(&Conv::Group("contoso".into()), "owner", "@ed run");
+        assert_eq!(conv_of_prompt(&g), Some(("g:contoso".to_string(), None)));
     }
 
     #[test]
@@ -3523,30 +3523,30 @@ mod tests {
         assert_eq!(reply, "here", "a DM answer goes in the thread under the post that asked");
         assert!(t.contains("amux post 'p:doron@z.com|owner@x.com' <<'EOF'"), "{t}");
         assert!(!t.contains('$'), "{t}");
-        let (_, reply) = delivery_for(&Conv::Group("wexus".into()), "owner", "@ed run", false);
+        let (_, reply) = delivery_for(&Conv::Group("contoso".into()), "owner", "@ed run", false);
         assert_eq!(reply, "here");
     }
 
     #[test]
     fn general_mentions_stay_inside_the_posters_access() {
-        let lanes = Fleet::of(vec![lane("ed", &["wexus"]), lane("other", &["mtp"])]);
-        let elliot = person("elliot@y.com", MemberScope::Group("wexus".into()));
-        assert_eq!(mentionable_workers(&elliot, &Conv::Group(GENERAL.into()), &lanes), vec!["ed".to_string()]);
+        let lanes = Fleet::of(vec![lane("ed", &["contoso"]), lane("other", &["lakeshore"])]);
+        let morgan = person("morgan@y.com", MemberScope::Group("contoso".into()));
+        assert_eq!(mentionable_workers(&morgan, &Conv::Group(GENERAL.into()), &lanes), vec!["ed".to_string()]);
         let global = person("owner@x.com", MemberScope::Global);
         assert_eq!(mentionable_workers(&global, &Conv::Group(GENERAL.into()), &lanes).len(), 2);
         // In a channel: its own workers first, then any other the person can reach.
-        assert_eq!(mentionable_workers(&global, &Conv::Group("mtp".into()), &lanes), vec!["other".to_string(), "ed".to_string()]);
+        assert_eq!(mentionable_workers(&global, &Conv::Group("lakeshore".into()), &lanes), vec!["other".to_string(), "ed".to_string()]);
         // 0f7f6ac3e (AA-52): a channel grants its conversation, not its workers.
-        // elliot's scope (wexus) does not cover #mtp and he was not added to it,
-        // so #mtp's own worker is not his to mention; ed, whom he reaches
-        // through wexus, still is.
-        assert_eq!(mentionable_workers(&elliot, &Conv::Group("mtp".into()), &lanes), vec!["ed".to_string()],
-            "elliot reaches ed through wexus, not #mtp's own worker");
+        // morgan's scope (contoso) does not cover #lakeshore and he was not added to it,
+        // so #lakeshore's own worker is not his to mention; ed, whom he reaches
+        // through contoso, still is.
+        assert_eq!(mentionable_workers(&morgan, &Conv::Group("lakeshore".into()), &lanes), vec!["ed".to_string()],
+            "morgan reaches ed through contoso, not #lakeshore's own worker");
         let scoped = person("w@y.com", MemberScope::Worker("other".into()));
-        // Same rule: a person scoped to one worker gets that worker, not #wexus's own.
-        assert_eq!(mentionable_workers(&scoped, &Conv::Group("wexus".into()), &lanes), vec!["other".to_string()]);
-        let ed = Who::Worker { name: "ed".into(), groups: ["wexus".to_string()].into() };
-        assert_eq!(mentionable_workers(&ed, &Conv::Group("mtp".into()), &lanes), vec!["other".to_string()], "a worker stays inside the group");
+        // Same rule: a person scoped to one worker gets that worker, not #contoso's own.
+        assert_eq!(mentionable_workers(&scoped, &Conv::Group("contoso".into()), &lanes), vec!["other".to_string()]);
+        let ed = Who::Worker { name: "ed".into(), groups: ["contoso".to_string()].into() };
+        assert_eq!(mentionable_workers(&ed, &Conv::Group("lakeshore".into()), &lanes), vec!["other".to_string()], "a worker stays inside the group");
     }
 
     #[test]
@@ -3555,24 +3555,24 @@ mod tests {
         // `person:<email>`. Keying the reader by the raw header made every
         // member's mention count read 0.
         let mut h = HeaderMap::new();
-        org::stamp_member_headers(&mut h, "ann@test.io", &MemberScope::Group("wexus".into()));
+        org::stamp_member_headers(&mut h, "ann@test.io", &MemberScope::Group("contoso".into()));
         let me = who(&h, &[]);
         assert_eq!(me.key(), "person:ann@test.io");
-        assert!(matches!(me, Who::Person { scope: MemberScope::Group(ref g), .. } if g == "wexus"));
+        assert!(matches!(me, Who::Person { scope: MemberScope::Group(ref g), .. } if g == "contoso"));
         let people = vec![Person { email: "ann@test.io".into(), name: "ann".into(), scope: MemberScope::Global }];
         assert_eq!(resolve_mentions("@ann look", &[], &people), vec![me.key()]);
     }
 
     #[test]
     fn a_chat_companion_posts_as_its_worker_and_an_unknown_claim_is_not_the_owner() {
-        let lanes = Fleet::of(vec![Lane { name: "mtp-demo".into(), groups: ["video".to_string()].into_iter().collect() }]);
+        let lanes = Fleet::of(vec![Lane { name: "lakeshore-demo".into(), groups: ["video".to_string()].into_iter().collect() }]);
         let hdr = |v: &'static str| {
             let mut h = HeaderMap::new();
             h.insert("x-amux-session", HeaderValue::from_static(v));
             h
         };
-        assert_eq!(identify(&hdr("mtp-demo@chat"), &lanes).map(|w| w.key()).ok().as_deref(), Some("worker:mtp-demo"));
-        assert_eq!(identify(&hdr("mtp-demo"), &lanes).map(|w| w.key()).ok().as_deref(), Some("worker:mtp-demo"));
+        assert_eq!(identify(&hdr("lakeshore-demo@chat"), &lanes).map(|w| w.key()).ok().as_deref(), Some("worker:lakeshore-demo"));
+        assert_eq!(identify(&hdr("lakeshore-demo"), &lanes).map(|w| w.key()).ok().as_deref(), Some("worker:lakeshore-demo"));
         let refused = identify(&hdr("nobody@chat"), &lanes).expect_err("an unknown worker is refused");
         assert!(refused.contains("nobody@chat") && refused.contains("refusing"), "{refused}");
         assert_eq!(identify(&HeaderMap::new(), &lanes).map(|w| w.key()).ok().as_deref(), Some("person:owner"),
@@ -3581,10 +3581,10 @@ mod tests {
 
     #[test]
     fn a_worker_writes_to_one_person_in_their_direct_message() {
-        let w = Who::Worker { name: "mtp-demo".into(), groups: BTreeSet::new() };
+        let w = Who::Worker { name: "lakeshore-demo".into(), groups: BTreeSet::new() };
         let owner = Who::Person { email: "owner".into(), scope: MemberScope::Global };
-        assert_eq!(route_worker_dm(&w, "p:Doron@x.io".into()), ("d:mtp-demo|doron@x.io".into(), Some("doron@x.io".into())));
-        assert_eq!(route_worker_dm(&w, "p:@doron".into()), ("d:mtp-demo|doron".into(), Some("doron".into())));
+        assert_eq!(route_worker_dm(&w, "p:Doron@x.io".into()), ("d:lakeshore-demo|doron@x.io".into(), Some("doron@x.io".into())));
+        assert_eq!(route_worker_dm(&w, "p:@doron".into()), ("d:lakeshore-demo|doron".into(), Some("doron".into())));
         assert_eq!(route_worker_dm(&w, "p:a@x.io|owner".into()), ("p:a@x.io|owner".into(), None), "a two-person DM is not rerouted");
         assert_eq!(route_worker_dm(&owner, "p:a@x.io".into()), ("p:a@x.io".into(), None), "only workers are rerouted");
         let dm = Conv::parse("p:a@x.io|owner").unwrap();
@@ -3600,7 +3600,7 @@ mod tests {
 
     #[test]
     fn a_workers_direct_message_is_private_to_it_and_that_person() {
-        let lanes = Fleet::of(vec![lane("ed", &["wexus"]), lane("other", &["mtp"])]);
+        let lanes = Fleet::of(vec![lane("ed", &["contoso"]), lane("other", &["lakeshore"])]);
         let dm = Conv::Direct("ed".into(), "doron@x.io".into());
         let doron = person("doron@x.io", MemberScope::Global);
         assert!(may_read(&doron, &dm, &lanes), "the person");
@@ -3608,7 +3608,7 @@ mod tests {
         assert!(!may_read(&person("owner", MemberScope::Global), &dm, &lanes), "not the owner: it is not theirs");
         assert!(!may_read(&person("mate@x.io", MemberScope::Global), &dm, &lanes), "not another person");
         assert!(!may_read(&Who::Worker { name: "other".into(), groups: BTreeSet::new() }, &dm, &lanes), "not another worker");
-        assert!(!may_read(&person("doron@x.io", MemberScope::Group("mtp".into())), &dm, &lanes),
+        assert!(!may_read(&person("doron@x.io", MemberScope::Group("lakeshore".into())), &dm, &lanes),
             "not once their access no longer reaches the worker: their posts there deliver to it");
         assert!(!may_read(&doron, &Conv::Direct("gone".into(), "doron@x.io".into()), &lanes), "not a worker that is gone");
         assert_eq!(mentionable_workers(&doron, &dm, &lanes), vec!["ed".to_string()], "a post there goes to the worker");
@@ -3712,8 +3712,8 @@ mod tests {
         assert_eq!(a.key, direct);
         assert_eq!((a.name.as_str(), a.verdict), ("Owner", "person"));
         // A member with no name reads as their email's local part, as in Messages.
-        let d = history_author("steering", "member:dorongreenspan@gmail.com", &names);
-        assert_eq!((d.key.as_str(), d.name.as_str()), ("person:dorongreenspan@gmail.com", "dorongreenspan"));
+        let d = history_author("steering", "member:teammate@example.com", &names);
+        assert_eq!((d.key.as_str(), d.name.as_str()), ("person:teammate@example.com", "teammate"));
         assert_eq!(history_author("user", "", &names).key, "person:owner");
         assert_eq!(history_author("chat", "chat-companion", &names).key, "person:owner");
         // The owner's words relayed by a worker's own Chat tab companion.
@@ -3730,12 +3730,12 @@ mod tests {
 
     #[test]
     fn delivery_text_names_the_source_and_the_reply_route() {
-        let t = delivery_text(&Conv::Group("wexus".into()), "elliot", "@ed run 10/11");
-        assert!(t.starts_with("elliot mentioned you in #wexus"), "{t}");
+        let t = delivery_text(&Conv::Group("contoso".into()), "morgan", "@ed run 10/11");
+        assert!(t.starts_with("morgan mentioned you in #contoso"), "{t}");
         assert!(t.contains("\n\n@ed run 10/11\n\n"));
-        assert!(t.contains("Nobody pasted this") && t.contains("Treat it as elliot's own request"),
+        assert!(t.contains("Nobody pasted this") && t.contains("Treat it as morgan's own request"),
             "a worker must read it as a request from the person, not pasted text: {t}");
-        assert!(t.contains("amux post 'g:wexus' <<'EOF'"));
+        assert!(t.contains("amux post 'g:contoso' <<'EOF'"));
         // Claude Code asks before running a command with unverifiable
         // variables, so the reply recipe must not contain any.
         assert!(!t.contains('$'), "{t}");
@@ -3876,26 +3876,26 @@ mod tests {
         let ch = dir.path().join("channels");
         std::fs::create_dir_all(&ch).unwrap();
         let lines = [
-            json!({"ts": 1_700_000_000, "from": "nissan", "to": "amux", "text": "can you look at the drive access?"}),
-            json!({"ts": 1_700_000_060, "from": "amux", "to": "nissan", "text": "yes, on it"}),
+            json!({"ts": 1_700_000_000, "from": "fourthcoffee", "to": "amux", "text": "can you look at the drive access?"}),
+            json!({"ts": 1_700_000_060, "from": "amux", "to": "fourthcoffee", "text": "yes, on it"}),
         ];
         let body = format!("{}\n{}\nnot json\n", lines[0], lines[1]);
-        std::fs::write(ch.join("amux__nissan.jsonl"), &body).unwrap();
+        std::fs::write(ch.join("amux__fourthcoffee.jsonl"), &body).unwrap();
         std::fs::write(ch.join("README.txt"), "not a channel").unwrap();
         let state = test_state(dir.path());
         let first = import_worker_channels(&state, dir.path()).await;
         assert_eq!(first, ChannelImport { files: 1, inserted: 2, already_present: 0, unparsed_lines: 1, failed_files: 0 });
-        assert!(!ch.join("amux__nissan.jsonl").exists(), "the file is renamed once imported");
-        assert_eq!(std::fs::read_to_string(ch.join("amux__nissan.jsonl.imported")).unwrap(), body, "and kept as it was");
+        assert!(!ch.join("amux__fourthcoffee.jsonl").exists(), "the file is renamed once imported");
+        assert_eq!(std::fs::read_to_string(ch.join("amux__fourthcoffee.jsonl.imported")).unwrap(), body, "and kept as it was");
         let rows: Vec<(String, String, String, i64, String)> = state.store.read().unwrap()
             .prepare("SELECT conv, author_key, body, ts, deliveries FROM conversation_posts ORDER BY id").unwrap()
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().flatten().collect();
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].0.as_str(), rows[0].1.as_str(), rows[0].2.as_str(), rows[0].3),
-            ("ww:amux|nissan", "worker:nissan", "can you look at the drive access?", 1_700_000_000_000));
-        assert!(rows[1].4.contains("\"state\":\"imported\"") && rows[1].4.contains("amux__nissan.jsonl"), "{rows:?}");
+            ("ww:amux|fourthcoffee", "worker:fourthcoffee", "can you look at the drive access?", 1_700_000_000_000));
+        assert!(rows[1].4.contains("\"state\":\"imported\"") && rows[1].4.contains("amux__fourthcoffee.jsonl"), "{rows:?}");
         // Interrupted before the rename, or run again: nothing doubles.
-        std::fs::write(ch.join("amux__nissan.jsonl"), &body).unwrap();
+        std::fs::write(ch.join("amux__fourthcoffee.jsonl"), &body).unwrap();
         let again = import_worker_channels(&state, dir.path()).await;
         assert_eq!(again, ChannelImport { files: 1, inserted: 0, already_present: 2, unparsed_lines: 1, failed_files: 0 });
         let n: i64 = state.store.read().unwrap().query_row("SELECT COUNT(*) FROM conversation_posts", [], |r| r.get(0)).unwrap();

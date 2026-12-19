@@ -323,7 +323,7 @@ def restart_stopped_workers(env_result):
     a declared persona a recreate knocked down is continuity, not a new decision),
     over the container's internal API via SSH. Returns [(worker, http_code)].
 
-    Verified by hand 2026-09-01 on capital-express (org_37aa…, recreated 17:14 by a
+    Verified by hand 2026-09-01 on woodgrove (org_37aa…, recreated 17:14 by a
     non-deploy op): POST /api/sessions/<name>/start -> 202, workers returned to idle."""
     org = env_result.get("org_id")
     stopped = [p["name"] for p in env_result.get("personas", [])

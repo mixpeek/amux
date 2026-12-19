@@ -2711,7 +2711,7 @@ cmd_send() {
     # Reported by mixpeek-frustrations, 2026-09-06, reproduced on themselves: a
     # heredoc write to a scratchpad path failed ("Permission denied" — a 0400
     # file left on that exact name by a session two days earlier), and the send
-    # that followed read the STALE file and reported "sent". tubescience received
+    # that followed read the STALE file and reported "sent". tailspin received
     # a two-day-old commit message instead of the review finding meant for them.
     #
     # Two independent steps: the first fails loudly to stderr, the second
@@ -2764,7 +2764,7 @@ cmd_send() {
 # provenance, no record, could interrupt an in-flight turn — which is how the
 # 2026-07-22 ts-gke→mvs-infra→gtm-engine misroute happened (AMUX-1818). Raw
 # Unacknowledged requests remain unknown; direct terminal pasting was removed
-# after the TubeScience stacked-draft incident (AMUX-4359).
+# after the Tailspin stacked-draft incident (AMUX-4359).
 # ── Unstamped-send ledger (AMUX-2670) ───────────────────────────────────────
 #
 # A raw-tmux fallback happens precisely when the server cannot be told about it,
@@ -2854,7 +2854,7 @@ print(json.dumps({
 # all one mechanism — ONE second-person file sent to more than one recipient.
 # "your 01:00-03:00 peak is confirmed" reaches a lane that never ran the scan and
 # reads as theirs. The failure is not confusion, it is MISATTRIBUTION OF WORK, and
-# it lands on durable artifacts: one instance put tubescience's analysis onto
+# it lands on durable artifacts: one instance put tailspin's analysis onto
 # mvs-infra's record and into a board card, another nearly credited five of
 # ts-gke's findings to mixpeek-cicd and ran FOUR messages before anyone objected.
 #
@@ -3152,7 +3152,7 @@ PYEOF
   # A missing response is not proof that the request failed. The server may
   # already have queued it. Retrying with the same msg_id is safe; typing an
   # extra copy directly into the terminal bypasses dedupe and can splice it
-  # into an existing draft (TubeScience's stacked collapsed-paste incident).
+  # into an existing draft (Tailspin's stacked collapsed-paste incident).
   # Keep the terminal untouched and leave a local diagnostic when the server
   # cannot acknowledge any attempt. Historical fallback ledgers still flush.
   TARGET="$name" BODY="$body" SEND_HOME="$CC_HOME" SEND_ATTEMPTS="$((_retry + 1))" SEND_WAITED="$_waited" python3 - <<'PYEOF'

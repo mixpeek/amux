@@ -84,7 +84,7 @@ to CDP only if joining fails, or when a caller passes `"join": false`.
 
 A second finding came from replaying real commands. A route started without a
 profile always opened the saved default. `amux browser for` named
-`owner-tubescience` for the TubeScience app, yet the route opened `owner` and
+`owner-tailspin` for the Tailspin app, yet the route opened `owner` and
 landed on a sign-in page. Now a start with no profile uses the same selector
 as `amux browser for` (`site_choice` in `api/browser.rs`), and the receipt
 records `profile_chosen_by` (`named`, `site` or `default`).

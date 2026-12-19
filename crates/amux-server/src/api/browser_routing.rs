@@ -664,8 +664,8 @@ async fn request_inner(
     .unwrap_or(Value::Null);
     // A start that names no profile gets the profile chosen for its site, by
     // the same selector as `amux browser for` (found 2026-10-17: a route to the
-    // TubeScience app opened the saved default `ethan` and hit a sign-in page
-    // while `amux browser for` named `ethan-tubescience`). The saved native
+    // Tailspin app opened the saved default `ethan` and hit a sign-in page
+    // while `amux browser for` named `ethan-tailspin`). The saved native
     // profile is the fallback when the URL names no public site.
     let named = if r.verb == "start" {
         r.body.get("profile").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)

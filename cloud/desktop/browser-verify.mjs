@@ -6,8 +6,8 @@
 // reads the board back over the API and checks that each UI action is recorded
 // under the user who made it. Screenshots go to $OUT_DIR.
 //
-//   AMUX_REMOTE=https://wexus.amux.io \
-//   USERS='ethan:pw elliot:pw doron:pw' WORKER=ed-payment-matcher \
+//   AMUX_REMOTE=https://contoso.amux.io \
+//   USERS='ethan:pw morgan:pw doron:pw' WORKER=ed-payment-matcher \
 //   OUT_DIR=/tmp/shots node cloud/desktop/browser-verify.mjs
 //
 // Run from the repo root so e2e/node_modules resolves playwright.

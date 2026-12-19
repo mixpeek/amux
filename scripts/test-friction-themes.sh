@@ -59,7 +59,7 @@ def msg(text, session, hours_ago, type='user', origin=''):
                 (text, type, session, now - int(hours_ago * H), origin))
 
 # Cell D: the evening broadcast. Bare drives, both repos, inside the window.
-for lane in ("amux", "tubescience", "mixpeek-general"):
+for lane in ("amux", "tailspin", "mixpeek-general"):
     msg("continue", lane, 2)
 msg("[08:12 PM] continue", "backend", 2)
 
@@ -71,7 +71,7 @@ msg("[08:12 PM] continue", "backend", 2)
 PASTE = "\n\n" + "\n".join(
     "Them: the service account needs permission and a credential and api key access."
     for _ in range(60))
-msg("[01:12 PM] can you clear the backlog of anything not relevant" + PASTE, "tubescience", 3)
+msg("[01:12 PM] can you clear the backlog of anything not relevant" + PASTE, "tailspin", 3)
 msg("[01:20 PM] same, clear the backlog on your side" + PASTE, "amux", 3)
 
 # A genuine restatement of an already-written rule, in BOTH repos, n>=2.
@@ -146,7 +146,7 @@ cat > "$TMP/mixpeek/FRUSTRATIONS.md" <<'EOF'
 # Mixpeek Product Frustrations
 
 - [ ] **@TODAY@ | API/metrics (a latency percentile cannot see failed requests, so it reads fastest when the endpoint is broken)** *(backend)*: body text here.
-- [ ] **@TODAY@ | Engine/instrumentation (the probe reports zero when it never ran)** *(tubescience)*: body text here.
+- [ ] **@TODAY@ | Engine/instrumentation (the probe reports zero when it never ran)** *(tailspin)*: body text here.
 - [x] **@TODAY@ | API/closed (this one is done and must not be counted)** *(backend)*: body.
 EOF
 for _f in "$TMP/amux/frustrations.md" "$TMP/mixpeek/FRUSTRATIONS.md"; do

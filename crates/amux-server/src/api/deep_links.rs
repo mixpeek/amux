@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_worker_link_takes_only_a_worker_name() {
-        assert_eq!(worker_hash("mtp-demo").as_deref(), Some("/?via=link#peek=mtp-demo"));
+        assert_eq!(worker_hash("lakeshore-demo").as_deref(), Some("/?via=link#peek=lakeshore-demo"));
         for bad in ["", "a b", "x#y", "../x", "<s>", "a&tab=x"] {
             assert_eq!(worker_hash(bad), None, "{bad}");
         }

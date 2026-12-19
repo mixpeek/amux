@@ -450,7 +450,7 @@ pub(crate) fn goal_view(goal: Option<Goal>, footer: impl FnOnce() -> Option<bool
         // `active` is "Claude Code's /goal is set". After a clear by error it
         // is not, though the keeper still pursues it (`keeper_pursuing`): a
         // re-arm loop that read `active` true beside cleared_by_error never
-        // re-sent /goal (mxp-gs12, mxp-gs12-soak, tubescience-parity,
+        // re-sent /goal (mxp-gs12, mxp-gs12-soak, tailspin-parity,
         // 2026-11-13, after an account move).
         "active": res.active && !cleared,
         "keeper_pursuing": res.active,
@@ -557,7 +557,7 @@ pub fn work_since(records: &[Value], since: f64) -> usize {
 /// completions (`<task-notification>`), system reminders, slash-command
 /// echoes, and `isMeta` records. Counting those as someone writing to the
 /// worker reset the keeper on every finished background task, and the reset
-/// also cleared the interval: tubescience-parity was continued at 04:39,
+/// also cleared the interval: tailspin-parity was continued at 04:39,
 /// 04:44 and 04:54 on 2026-09-27 against a 10-minute minimum.
 pub fn foreign_input_since(records: &[Value], since: f64) -> bool {
     records.iter().any(|r| {
@@ -1222,7 +1222,7 @@ async fn tick(app: crate::api::AppState) {
         }
         // Auto-continue lanes used to be skipped here as "board-drive continues
         // these". Board-drive continues only a lane it has a card for, and it
-        // read tubescience-parity as `mid-turn` while a background shell ran:
+        // read tailspin-parity as `mid-turn` while a background shell ran:
         // on 2026-10-31 neither continued it for 18 min with its checker at
         // 4/10. Board-drive now records each delivery as a wake, so the
         // recent-wake check below is the deferral, and only when it acted.
@@ -1532,7 +1532,7 @@ mod tests {
         assert!(!wants_tail(&r("unmet", false)));
     }
 
-    /// mixpeek-dev 2026-10-31 21:43-22:01Z: tubescience-parity's turn had
+    /// mixpeek-dev 2026-10-31 21:43-22:01Z: tailspin-parity's turn had
     /// ended with one background shell open, its checker at 4/10, and the
     /// keeper skipped it for 18 min as not idle.
     #[test]

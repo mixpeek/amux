@@ -22,7 +22,7 @@
    },
    "method": "busy = sum of gaps under 300 s between consecutive session.native_status hook events"
   },
-  "tubescience-parity": {
+  "tailspin-parity": {
    "window_h": 168,
    "busy_h": 64.2,
    "idle_h": 103.8,

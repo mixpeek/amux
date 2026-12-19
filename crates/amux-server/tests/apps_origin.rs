@@ -188,7 +188,7 @@ async fn the_dashboard_no_longer_serves_proxy_links() {
 
 /// A file inside amux, added to the Apps tab by the owner: one HTML file with no
 /// server started, and only that file. Before this a worker served a whole
-/// folder with `python3 -m http.server` to show one deck (sandbox rothco,
+/// folder with `python3 -m http.server` to show one deck (sandbox fabrikam,
 /// 2026-10-26), which listed its build scripts beside it.
 ///
 /// A worker may not put a file for the owner in the Apps tab (owner, 2026-10-28: "it
@@ -209,7 +209,7 @@ async fn a_file_inside_amux_opens_from_pages_and_serves_only_itself() {
     let make = |cookie: bool| {
         let mut b = Request::builder().method("POST").uri("/api/page-links").header(header::HOST, "sandbox.amux.io")
             .header(header::AUTHORIZATION, format!("Bearer {TOKEN}")).header(header::CONTENT_TYPE, "application/json")
-            .header("x-amux-session", "rothco");
+            .header("x-amux-session", "fabrikam");
         if cookie {
             b = b.header(header::COOKIE, owner_cookie());
         }

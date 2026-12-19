@@ -37,7 +37,7 @@ account, for a named list of sites only.
 | `owner-money` | restricted | owner@mixpeek.com, money sites only | the finance lane |
 | `owner-personal` | personal | personal@example.com, events and social only | social-activities |
 | `mixpeek-studio-owner`, `mixpeek-studio-info` | | Studio test logins | every worker |
-| `owner-tubescience` | customer | TubeScience environment | customer lanes |
+| `owner-tailspin` | customer | Tailspin environment | customer lanes |
 | `persona-*` | test | synthetic Studio users | tests |
 | everything else | deprecated | | still usable, ranked last |
 

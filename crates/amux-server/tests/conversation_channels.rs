@@ -3,7 +3,7 @@
 //! Everyone else, workers included, gets 403 `channel_admin_only`.
 //!
 //! Through the real router, real invite cookies, a temp store and a temp amux
-//! home holding one worker (`ed`, group `wexus`). Never ~/.amux.
+//! home holding one worker (`ed`, group `contoso`). Never ~/.amux.
 
 use amux_server::api::{router, AppState};
 use amux_server::db::Store;
@@ -17,7 +17,7 @@ fn pin_home() {
     let home = HOME.get_or_init(|| {
         let h = tempfile::tempdir().unwrap().keep();
         std::fs::create_dir_all(h.join("sessions")).unwrap();
-        std::fs::write(h.join("sessions/ed.env"), "CC_TAGS=\"wexus\"\n").unwrap();
+        std::fs::write(h.join("sessions/ed.env"), "CC_TAGS=\"contoso\"\n").unwrap();
         h
     });
     std::env::set_var("AMUX_HOME", home);
@@ -91,10 +91,10 @@ async fn a_member_and_a_worker_are_refused_every_channel_setting() {
         for (method, path, body) in [
             ("GET", "/api/conversations/channels", None),
             ("POST", "/api/conversations/channels", Some(json!({"name": "sneaky"}))),
-            ("PATCH", "/api/conversations/channels/wexus", Some(json!({"archived": true}))),
-            ("GET", "/api/conversations/channels/wexus/members", None),
-            ("POST", "/api/conversations/channels/wexus/members", Some(json!({"email": "mate@example.com"}))),
-            ("DELETE", "/api/conversations/channels/wexus/members/mate@example.com", None),
+            ("PATCH", "/api/conversations/channels/contoso", Some(json!({"archived": true}))),
+            ("GET", "/api/conversations/channels/contoso/members", None),
+            ("POST", "/api/conversations/channels/contoso/members", Some(json!({"email": "mate@example.com"}))),
+            ("DELETE", "/api/conversations/channels/contoso/members/mate@example.com", None),
         ] {
             let (st, v) = send(&app, method, path, body, who).await;
             assert_eq!(st, StatusCode::FORBIDDEN, "{who:?} {method} {path}: {v}");
@@ -106,7 +106,7 @@ async fn a_member_and_a_worker_are_refused_every_channel_setting() {
     // Nothing a refused call asked for happened.
     let (_, owner_view) = send(&app, "GET", "/api/conversations/channels", None, &[]).await;
     assert!(!convs(&owner_view).contains(&"g:sneaky".to_string()), "{owner_view}");
-    assert!(convs(&list).contains(&"g:wexus".to_string()), "{list}");
+    assert!(convs(&list).contains(&"g:contoso".to_string()), "{list}");
 }
 
 #[tokio::test]
@@ -126,7 +126,7 @@ async fn the_owner_and_an_admin_create_and_manage_a_channel() {
     // Validation.
     let (st, v) = send(&app, "POST", "/api/conversations/channels", Some(json!({"name": "Bad Name!"})), &[]).await;
     assert_eq!((st, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("channel_name_invalid")), "{v}");
-    let (st, v) = send(&app, "POST", "/api/conversations/channels", Some(json!({"name": "wexus"})), &[]).await;
+    let (st, v) = send(&app, "POST", "/api/conversations/channels", Some(json!({"name": "contoso"})), &[]).await;
     assert_eq!((st, v["code"].as_str()), (StatusCode::CONFLICT, Some("channel_exists")), "{v}");
     let (st, v) = send(&app, "PATCH", "/api/conversations/channels/general", Some(json!({"archived": true})), &[]).await;
     assert_eq!((st, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("general_is_permanent")), "{v}");
@@ -159,19 +159,19 @@ async fn the_owner_and_an_admin_create_and_manage_a_channel() {
     assert_eq!(owner["via"], "owner", "{m}");
 
     // Removed from a channel their team covers.
-    let (st, v) = send(&app, "DELETE", "/api/conversations/channels/wexus/members/mate@example.com", None, &[]).await;
+    let (st, v) = send(&app, "DELETE", "/api/conversations/channels/contoso/members/mate@example.com", None, &[]).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     assert_eq!((v["member"].as_bool(), v["via"].as_str()), (Some(false), Some("removed")), "{v}");
     let (_, list) = send(&app, "GET", "/api/conversations", None, &as_mate).await;
-    assert!(!convs(&list).contains(&"g:wexus".to_string()), "{list}");
-    let (st, _) = send(&app, "GET", "/api/conversations/g:wexus/posts", None, &as_mate).await;
+    assert!(!convs(&list).contains(&"g:contoso".to_string()), "{list}");
+    let (st, _) = send(&app, "GET", "/api/conversations/g:contoso/posts", None, &as_mate).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
     // Re-adding returns them to the team rule: no row left behind.
-    let (_, v) = send(&app, "POST", "/api/conversations/channels/wexus/members", Some(json!({"email": "mate@example.com"})), &[]).await;
+    let (_, v) = send(&app, "POST", "/api/conversations/channels/contoso/members", Some(json!({"email": "mate@example.com"})), &[]).await;
     assert_eq!(v["via"], "team", "{v}");
-    let (st, v) = send(&app, "POST", "/api/conversations/channels/wexus/members", Some(json!({"email": "nobody@example.com"})), &[]).await;
+    let (st, v) = send(&app, "POST", "/api/conversations/channels/contoso/members", Some(json!({"email": "nobody@example.com"})), &[]).await;
     assert_eq!((st, v["code"].as_str()), (StatusCode::NOT_FOUND, Some("unknown_person")), "{v}");
-    let (st, v) = send(&app, "DELETE", "/api/conversations/channels/wexus/members/owner", None, &[]).await;
+    let (st, v) = send(&app, "DELETE", "/api/conversations/channels/contoso/members/owner", None, &[]).await;
     assert_eq!((st, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("owner_always_member")), "{v}");
 
     // Rename and archive. Archived: gone for everyone, and closed to posts.

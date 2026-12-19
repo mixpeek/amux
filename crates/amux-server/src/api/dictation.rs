@@ -3411,11 +3411,11 @@ pub(crate) mod tests {
         let (app, dir) = app();
         let conn = rusqlite::Connection::open(dir.path().join("dictation-api-test.db")).unwrap();
         assert_eq!(super::local_vocab_prompt(&conn), "", "an empty dictionary prompts nothing");
-        conn.execute("INSERT INTO dictation_dict (word, correct, created) VALUES ('TubeScience', '', 1), ('mixed peak', 'Mixpeek', 2)", []).unwrap();
+        conn.execute("INSERT INTO dictation_dict (word, correct, created) VALUES ('Tailspin', '', 1), ('mixed peak', 'Mixpeek', 2)", []).unwrap();
         let body = json!({"mic": "", "context": "I run amux.", "workers": true, "contacts": false});
         send(&app, "PUT", "/api/dictation/settings", Some(body)).await;
         let p = super::local_vocab_prompt(&conn);
-        assert!(p.contains("Mixpeek") && p.contains("TubeScience"), "{p}");
+        assert!(p.contains("Mixpeek") && p.contains("Tailspin"), "{p}");
         assert!(!p.contains("mixed peak"), "a correction prompts its right spelling only: {p}");
         assert!(p.ends_with("I run amux."), "{p}");
         assert!(!p.to_lowercase().contains("vocabulary") && !p.contains("EXACTLY"),

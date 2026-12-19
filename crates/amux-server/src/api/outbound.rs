@@ -332,7 +332,7 @@ pub fn action_writes(action: &str, body: &Value) -> bool {
                 .iter()
                 .any(|p| lower.contains(p));
             // Slack's web API takes even its reads as a POST form, so a POST
-            // that names only read methods is a read (mxp-tubescience, 12-11:
+            // that names only read methods is a read (mxp-tailspin, 12-11:
             // it reads a customer's replies with conversations.history).
             let posts = (lower.contains("fetch(") || lower.contains("fetch (")) && lower.contains("post") && !fetches_only_reads(&lower);
             dom || api || posts
@@ -909,7 +909,7 @@ async fn cancel_route(State(state): State<AppState>, headers: HeaderMap, AxPath(
 /// POST /api/outbound/<id>/withdraw {reason?}: the worker that filed a held
 /// message takes it back before the owner decides (owner, 2026-12-14: "Make
 /// sure workers can edit/delete their own outbound stuff just never approve").
-/// A worker could edit a held message and never drop one: mxp-tubescience
+/// A worker could edit a held message and never drop one: mxp-tailspin
 /// tried to withdraw OUT-24 and found no route, so it sat in the owner's queue.
 /// Only the filing worker, only while held. The record is kept as `withdrawn`,
 /// its approval card is resolved, and approving it afterwards is refused (the

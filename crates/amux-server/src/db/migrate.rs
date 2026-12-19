@@ -2815,7 +2815,7 @@ mod tests {
         conn.execute(
             "INSERT INTO org_members (id,email,role,joined_at,scope_level,scope_name) \
              VALUES ('member-group','g@example.com','member',1,'group','research'), \
-                    ('member-worker','w@example.com','member',2,'worker','tubescience'), \
+                    ('member-worker','w@example.com','member',2,'worker','tailspin'), \
                     ('member-global','a@example.com','member',3,'global','')",
             [],
         )
@@ -2853,7 +2853,7 @@ mod tests {
                 (
                     "member-worker".into(),
                     "worker".into(),
-                    "tubescience".into()
+                    "tailspin".into()
                 ),
             ]
         );

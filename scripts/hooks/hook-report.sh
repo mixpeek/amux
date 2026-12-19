@@ -286,7 +286,7 @@ REPORT_URL="$U/api/sessions/$AMUX_SESSION/report"
 # That is also why the count could not simply be switched on: an mtime cannot
 # tell "thinking, will write in 90s" from "finished 30s ago", and with no
 # events there was nothing better to prefer. Two live specimens, one in each
-# direction, on the same afternoon: tubescience read IDLE while blocked on a
+# direction, on the same afternoon: tailspin read IDLE while blocked on a
 # background agent, and mvs-pitr read WORKING with an AGENTS badge over an
 # empty composer, its subagents long finished and their transcripts still
 # inside the 240s window.
@@ -586,7 +586,7 @@ if [ -s "$QF" ]; then
   nohup bash "$0" --drain-subagents "$QF" "$REPORT_URL" "$AMUX_SESSION" \
     </dev/null >/dev/null 2>&1 &
 fi
-# Main-turn state has the same outage problem as lifecycle. Primis returned to
+# Main-turn state has the same outage problem as lifecycle. Wingtip returned to
 # a prompt at 15:22, but its Stop hook received http=000 during a rebuild; the
 # preceding active report remained authoritative for another 139 seconds. A
 # one-row atomic queue preserves the newest state through that outage. The

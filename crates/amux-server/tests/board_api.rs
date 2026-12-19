@@ -1236,7 +1236,7 @@ async fn gates_derive_from_type_and_retyping_is_the_honest_exit() {
 
 /// AMUX-3058: a gate OVERRIDE (`gate` field) pins the gate over the type, so
 /// ethos rule 3's "fix the type" escape was a DEAD END while an override stood
-/// (TUBES-1622: an override carrying code criteria on a non-code card). Retyping
+/// (TSPIN-1622: an override carrying code criteria on a non-code card). Retyping
 /// now clears a stale override so the gate re-derives from the new type. Both
 /// legs: the new type's gate becomes satisfiable, AND the gate is RE-DERIVED, not
 /// bypassed — a fresh card of the new type still refuses the old criteria.
@@ -2064,7 +2064,7 @@ async fn a_card_is_assigned_to_an_epic_and_can_be_cleared() {
     let (app, _dir) = app();
     let epic = create(
         &app,
-        json!({ "title": "TubeScience search reliability", "type": "epic" }),
+        json!({ "title": "Tailspin search reliability", "type": "epic" }),
     )
     .await;
     let epic_id = epic["id"].as_str().unwrap().to_string();
@@ -4711,7 +4711,7 @@ async fn a_gate_without_a_named_peer_criterion_needs_no_reviewer() {
 /// The 409 said "set its type — the gate is DERIVED from the type" on EVERY
 /// refusal. That is true only when the type default is what refused. For a card
 /// in a worker- or group-scoped gate, retyping changes nothing: AF-168's
-/// reporter retyped TUBES-2053 code -> research, watched the done gate not move,
+/// reporter retyped TSPIN-2053 code -> research, watched the done gate not move,
 /// and concluded the override was pinned per-card. The hint sent them there.
 ///
 /// Both branches are asserted. A fix that simply deleted `wrong_type?` would
@@ -4787,7 +4787,7 @@ async fn the_retype_hint_prints_only_when_retyping_would_actually_help() {
 /// retyping changes) from a scoped override (which it cannot).
 ///
 /// Per TRANSITION, not per card: `group:amux` pins only `verified`,
-/// `tubescience` only `done`. A card-level summary would be wrong for every
+/// `tailspin` only `done`. A card-level summary would be wrong for every
 /// transition it did not describe.
 #[tokio::test]
 async fn the_contract_says_which_tier_each_gate_came_from() {
@@ -5024,7 +5024,7 @@ async fn the_desc_shrink_refusal_shows_how_to_append_not_just_the_field_name() {
 /// never produced by any HTTP test; a mutation making `retype_would_help`
 /// return true for Worker and Group left the whole suite green.
 ///
-/// TUBES-2053's shape exactly: a card owned by a worker that carries its own
+/// TSPIN-2053's shape exactly: a card owned by a worker that carries its own
 /// `done` gate. Retyping it does nothing, and reading the contract must say so
 /// BEFORE the transition is refused, which is the entire point of the card.
 #[tokio::test]
@@ -6459,7 +6459,7 @@ async fn artifact_crud_is_exact_and_missing_targets_fail_honestly() {
     );
 }
 
-/// Live controls from TUBES-2426/TUBES-2428: `.env` is a file even though its
+/// Live controls from TSPIN-2426/TSPIN-2428: `.env` is a file even though its
 /// basename begins with a dot, while `1.93M` is a quantity even though it has
 /// a dot and an alphabetic suffix.
 #[tokio::test]
@@ -6480,7 +6480,7 @@ async fn evidence_assets_keep_hidden_files_and_reject_decimal_measurements() {
         "PATCH",
         &format!("/api/board/{id}"),
         Some(json!({
-            "evidence": "validated customers/tubescience/.env across 1.93M rows",
+            "evidence": "validated customers/tailspin/.env across 1.93M rows",
         })),
     )
     .await;
@@ -6495,7 +6495,7 @@ async fn evidence_assets_keep_hidden_files_and_reject_decimal_measurements() {
         .collect::<Vec<_>>();
     assert_eq!(
         refs,
-        vec!["customers/tubescience/.env"],
+        vec!["customers/tailspin/.env"],
         "parser regressed: {detail}"
     );
 }
@@ -6776,7 +6776,7 @@ async fn a_patch_whose_every_key_is_unwritable_is_422_and_a_real_noop_is_not() {
 /// AMUX-3715: `?count=1` agrees with the list it describes, and refuses to look
 /// like one.
 ///
-/// Requested by tubescience: they archive in bulk (81 cards in one session) and
+/// Requested by tailspin: they archive in bulk (81 cards in one session) and
 /// lost the ability to see that group, because `amux board archive` sets
 /// archived=1 and leaves `status` alone, so archived work scatters under its old
 /// status with nowhere to review it.
@@ -6963,7 +6963,7 @@ async fn change_feed_never_skips_a_row_written_during_the_read() {
 /// AMUX-3715: archiving a card that carries a live trigger says so, and one
 /// without a trigger does not.
 ///
-/// tubescience's finding, and it is about the primitive rather than the view
+/// tailspin's finding, and it is about the primitive rather than the view
 /// they asked for: `archived` hides a card from every board view AND every
 /// autonomy loop, so a `--trigger` in `source_ref` will never fire again. The
 /// card reads as parked-on-a-condition and is parked forever.

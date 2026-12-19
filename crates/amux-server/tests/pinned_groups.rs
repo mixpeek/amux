@@ -92,25 +92,25 @@ async fn files_pin_to_a_worker_and_list_under_it() {
     let app = app();
     let f = files(&["SLO-GOAL.md", "PLAN.md", "mine.md"]);
     let (st, named) = call(&app, Method::POST, "/api/pinned",
-        Some(json!({"file_paths": [f[0], f[1]], "session": "mxp-tubescience"}))).await;
+        Some(json!({"file_paths": [f[0], f[1]], "session": "mxp-tailspin"}))).await;
     assert_eq!(st, StatusCode::CREATED, "{named}");
-    assert_eq!(named["session"], "mxp-tubescience");
+    assert_eq!(named["session"], "mxp-tailspin");
 
     let (st, own) = call_as(&app, Method::POST, "/api/pinned", Some(json!({"file_path": f[2]})), Some("amux-app")).await;
     assert_eq!(st, StatusCode::CREATED, "{own}");
     assert_eq!(own["session"], "amux-app", "the caller's header names the worker: {own}");
 
-    let (st, list) = call(&app, Method::GET, "/api/pinned?session=mxp-tubescience", None).await;
+    let (st, list) = call(&app, Method::GET, "/api/pinned?session=mxp-tailspin", None).await;
     assert_eq!(st, StatusCode::OK);
     let rows = list.as_array().unwrap();
     assert_eq!(rows.len(), 2, "only that worker's pins: {list}");
-    assert!(rows.iter().all(|r| r["session"] == "mxp-tubescience"), "{list}");
+    assert!(rows.iter().all(|r| r["session"] == "mxp-tailspin"), "{list}");
 
     let (_, all) = call(&app, Method::GET, "/api/pinned", None).await;
     assert_eq!(all.as_array().unwrap().len(), 3, "no filter lists every pin: {all}");
 
     let (st, missing) = call(&app, Method::POST, "/api/pinned",
-        Some(json!({"file_path": "/nonexistent/x.md", "session": "mxp-tubescience"}))).await;
+        Some(json!({"file_path": "/nonexistent/x.md", "session": "mxp-tailspin"}))).await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{missing}");
     assert_eq!(missing["missing"][0], "/nonexistent/x.md");
 

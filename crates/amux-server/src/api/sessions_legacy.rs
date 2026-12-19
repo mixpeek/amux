@@ -148,8 +148,8 @@ pub(crate) fn capture_pane_bounded(pt: &str, lane: &str) -> Option<String> {
     // `SUPPRESS_FLEET_FOR_TEST` used to cover only `python_fleet_sessions`, the
     // env-file enumeration, so a unit test could still scrape the machine's
     // real tmux. `legacy_sessions_http_serializes_sticky_runtime_board_truth`
-    // inserts a fixture worker named `tubescience` with backend_ref
-    // `amux-tubescience`, which is the live TubeScience lane's actual session
+    // inserts a fixture worker named `tailspin` with backend_ref
+    // `amux-tailspin`, which is the live Tailspin lane's actual session
     // name on this box, so the test's verdict was whatever that lane happened
     // to be doing. It failed on 2026-09-15 with status "waiting" instead of
     // "unattributed", carrying the real pane verbatim
@@ -386,7 +386,7 @@ pub(crate) struct OwnerBlock {
 /// sources and the "a working lane does not flip" rule are pinned by a test.
 ///
 /// A goal-loop stamp wins even over `active`: the loop IS activity, which is
-/// how tubescience-parity read `active` for 27 minutes. Without a stamp only
+/// how tailspin-parity read `active` for 27 minutes. Without a stamp only
 /// an IDLE lane flips: a working lane with an unrelated needsyou card is
 /// working, and a picker, quota wait or error is its own, more specific state.
 pub(crate) fn owner_block_projection(
@@ -2388,7 +2388,7 @@ fn pane_root_key(tmux_session: &str) -> String {
 }
 
 /// One background job a Claude lane started: a Bash-tool shell under its
-/// `claude` process (MSG-99658: tubescience-parity read idle for 16 minutes
+/// `claude` process (MSG-99658: tailspin-parity read idle for 16 minutes
 /// while `bash etl_rest2.sh` ran for 1h02m, and the status said nothing about
 /// it). `waiting` is a watch loop (`until`/`while` … `sleep`, `sleep N`,
 /// `tail -f`), which only waits for something else; anything else is work,
@@ -2847,7 +2847,7 @@ pub struct FleetSignals {
     /// A lane's Stop hook fires when the MAIN turn ends, so a lane whose
     /// background agents are still working reports `idle` — correctly, about
     /// the main turn, and misleadingly about the lane. Measured 2026-08-11:
-    /// primis read `idle` while a subagent had written 20 seconds earlier.
+    /// wingtip read `idle` while a subagent had written 20 seconds earlier.
     ///
     /// This is the structured answer to that, not a pane marker: it is durable,
     /// survives a lane that is not painting, and does not break when Claude
@@ -3606,7 +3606,7 @@ impl FleetSignals {
         // or tool result — an xhigh-effort THINKING subagent can go minutes
         // between writes while very much working. Gating on the 60s window read
         // a lane whose subagent was "still thinking with xhigh effort" as IDLE
-        // while it was visibly crunching (primis, 2026-08-13: header IDLE over a
+        // while it was visibly crunching (wingtip, 2026-08-13: header IDLE over a
         // "✻ Crunching… still thinking" pane with 2 live agents). Use a window
         // sized to the subagent write cadence, not the pane's. idle -> active is
         // one-way, so the worst case of a generous window is a bounded LATE
@@ -8579,7 +8579,7 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
 
     // NEEDS INPUT (AMUX-5277). The owner, 2026-09-27: "amux should've understood
     // this and intervened or indicated via status" and "there should've been a
-    // status indicator so i can see clearly". tubescience-parity read `active`
+    // status indicator so i can see clearly". tailspin-parity read `active`
     // for 27 minutes while every turn ended on "The only thing left is TP-37:
     // sign in once at ...". A lane blocked on its own needsyou card reads
     // `waiting` / `owner`, with the card and the one-line ask.
@@ -8925,35 +8925,35 @@ pub(crate) mod tests {
     #[test]
     fn owner_block_projection_flips_blocked_lanes_and_leaves_working_ones() {
         let mut needsyou: BTreeMap<String, (String, String, i64)> = BTreeMap::new();
-        needsyou.insert("TP-37".into(), ("tubescience-parity".into(), "Sign in once at the semantic-search URL?".into(), 100));
-        needsyou.insert("TP-12".into(), ("tubescience-parity".into(), "older ask".into(), 50));
+        needsyou.insert("TP-37".into(), ("tailspin-parity".into(), "Sign in once at the semantic-search URL?".into(), 100));
+        needsyou.insert("TP-12".into(), ("tailspin-parity".into(), "older ask".into(), 50));
         needsyou.insert("GS-9".into(), ("gs-4".into(), "gs ask".into(), 10));
         let none = OwnerStamp { since: 0, card: "", ask: "" };
         let loop_stamp = OwnerStamp { since: 1_790_000_000, card: "TP-37", ask: "The only thing left is TP-37: sign in once" };
         // The incident: a goal-looping lane reads `active`; the stamp flips it.
-        let b = owner_block_projection("active", true, &loop_stamp, "tubescience-parity", &[], &needsyou, false).unwrap();
+        let b = owner_block_projection("active", true, &loop_stamp, "tailspin-parity", &[], &needsyou, false).unwrap();
         assert_eq!((b.card.as_str(), b.source), ("TP-37", "goal_loop"));
         assert!(b.ask.contains("sign in once"));
         // A working lane with its own needsyou card, no stamp: stays working.
-        assert_eq!(owner_block_projection("active", true, &none, "tubescience-parity", &["TP-37".into()], &needsyou, false), None);
+        assert_eq!(owner_block_projection("active", true, &none, "tailspin-parity", &["TP-37".into()], &needsyou, false), None);
         // Idle and the latest turn MENTIONS another lane's card: does not flip
         // (2026-09-27: amux-meta-helper read "Needs input · SP-1067", studio-plg's card).
         assert_eq!(owner_block_projection("idle", true, &none, "helper", &["GS-9".into()], &needsyou, false), None);
         // Idle and the latest turn names its OWN card: flips as named.
-        let b = owner_block_projection("idle", true, &none, "tubescience-parity", &["TP-12".into()], &needsyou, false).unwrap();
+        let b = owner_block_projection("idle", true, &none, "tailspin-parity", &["TP-12".into()], &needsyou, false).unwrap();
         assert_eq!((b.card.as_str(), b.source), ("TP-12", "named"));
         // Idle with its own card: the most recently updated one.
-        let b = owner_block_projection("idle", true, &none, "tubescience-parity", &[], &needsyou, false).unwrap();
+        let b = owner_block_projection("idle", true, &none, "tailspin-parity", &[], &needsyou, false).unwrap();
         assert_eq!((b.card.as_str(), b.source, b.ask.as_str()), ("TP-37", "linked", "Sign in once at the semantic-search URL?"));
         // An idle lane with no needsyou card of its own, a stopped lane, and the
         // more specific states never flip.
         assert_eq!(owner_block_projection("idle", true, &none, "backend", &[], &needsyou, false), None);
-        assert_eq!(owner_block_projection("idle", false, &loop_stamp, "tubescience-parity", &[], &needsyou, false), None);
+        assert_eq!(owner_block_projection("idle", false, &loop_stamp, "tailspin-parity", &[], &needsyou, false), None);
         for st in ["rate_limited", "api_error", "error", "blocked", "starting"] {
-            assert_eq!(owner_block_projection(st, true, &loop_stamp, "tubescience-parity", &[], &needsyou, false), None, "{st}");
+            assert_eq!(owner_block_projection(st, true, &loop_stamp, "tailspin-parity", &[], &needsyou, false), None, "{st}");
         }
         // A picker (waiting/user_input) keeps its own reason unless the loop fired.
-        assert_eq!(owner_block_projection("waiting", true, &none, "tubescience-parity", &[], &needsyou, false), None);
+        assert_eq!(owner_block_projection("waiting", true, &none, "tailspin-parity", &[], &needsyou, false), None);
     }
 
     /// AMUX-4703. The flag was a one-way switch and the pane read ignored it.
@@ -8979,7 +8979,7 @@ pub(crate) mod tests {
             // still scraped the machine's real tmux and inherited whatever a
             // live lane of the same name was doing.
             assert_eq!(
-                capture_pane_bounded(&pane_target("amux-tubescience"), "tubescience"),
+                capture_pane_bounded(&pane_target("amux-tailspin"), "tailspin"),
                 None,
                 "a suppressed pane read must not reach the host's tmux"
             );
@@ -9641,7 +9641,7 @@ pub(crate) mod tests {
         ] {
             assert!(
                 !cardless_event_allowed(&invalid),
-                "Primis's substantive CARDLESS TURN shape must be rejected: {invalid}"
+                "Wingtip's substantive CARDLESS TURN shape must be rejected: {invalid}"
             );
         }
     }
@@ -9751,7 +9751,7 @@ pub(crate) mod tests {
     /// AMUX-2904. A lane's Stop hook fires when the MAIN turn ends, so a lane
     /// whose background agents are still working self-reports `idle` —
     /// correctly about the turn, misleadingly about the lane. Measured
-    /// 2026-08-11: primis read `idle` with a subagent write 20s old.
+    /// 2026-08-11: wingtip read `idle` with a subagent write 20s old.
     ///
     /// One-way, like the pane contradiction beside it: idle -> active only, so
     /// a missed signal is a late correction and never a false "busy".
@@ -9761,13 +9761,13 @@ pub(crate) mod tests {
         sig.now = 1_000_000.0;
         // CONTROL FIRST: with no subagent activity the lane stays idle, or the
         // assertion below proves nothing.
-        assert!(!sig.subagents_working("primis"));
+        assert!(!sig.subagents_working("wingtip"));
 
         // A recent write contradicts `idle`.
         sig.subagent_activity
-            .insert("primis".into(), sig.now - 20.0);
+            .insert("wingtip".into(), sig.now - 20.0);
         assert!(
-            sig.subagents_working("primis"),
+            sig.subagents_working("wingtip"),
             "a 20s-old subagent write must contradict idle"
         );
 
@@ -9777,24 +9777,24 @@ pub(crate) mod tests {
         // 60s contradiction_window that used to gate this — the lane read IDLE
         // while crunching. It must now read as working (subagent cadence window).
         sig.subagent_activity
-            .insert("primis".into(), sig.now - 90.0);
+            .insert("wingtip".into(), sig.now - 90.0);
         assert!(
-            sig.subagents_working("primis"),
+            sig.subagents_working("wingtip"),
             "a 90s-old subagent write (a thinking agent between writes) must still contradict idle"
         );
 
         // Stale activity does NOT. An agent that finished an hour ago is not
         // evidence the lane is busy now — the window is generous, not unbounded.
         sig.subagent_activity
-            .insert("primis".into(), sig.now - 86_400.0);
+            .insert("wingtip".into(), sig.now - 86_400.0);
         assert!(
-            !sig.subagents_working("primis"),
+            !sig.subagents_working("wingtip"),
             "stale subagent activity must not pin a lane active"
         );
 
         // Scoped per lane.
         sig.subagent_activity.insert("other".into(), sig.now - 5.0);
-        assert!(!sig.subagents_working("primis"));
+        assert!(!sig.subagents_working("wingtip"));
         assert!(sig.subagents_working("other"));
     }
 
@@ -9807,31 +9807,31 @@ pub(crate) mod tests {
         let mut sig = signals();
         sig.now = 1_000_000.0;
         // CONTROL: no report, no mtime -> not working, or nothing below proves out.
-        assert!(!sig.subagents_working("primis"));
+        assert!(!sig.subagents_working("wingtip"));
 
         // A live count with NO transcript activity at all still reads working —
         // exactly what the mtime window missed.
         sig.reports = serde_json::json!({
-            "primis": {"state": "idle", "subagents": {
+            "wingtip": {"state": "idle", "subagents": {
                 "count": 2, "live_ids": ["explore-1", "explore-2"], "ts": sig.now - 5.0
             }}
         });
         assert!(
-            sig.subagents_working("primis"),
+            sig.subagents_working("wingtip"),
             "a reported live count must contradict idle even with a silent transcript"
         );
         assert_eq!(
-            sig.reported_subagent_ids("primis"),
+            sig.reported_subagent_ids("wingtip"),
             Some(vec!["explore-1".into(), "explore-2".into()]),
             "the identities behind the count must survive into status diagnostics"
         );
 
         // Count back to 0 with no mtime -> not working (the count invents nothing).
         sig.reports = serde_json::json!({
-            "primis": {"subagents": {"count": 0, "ts": sig.now - 5.0}}
+            "wingtip": {"subagents": {"count": 0, "ts": sig.now - 5.0}}
         });
         assert!(
-            !sig.subagents_working("primis"),
+            !sig.subagents_working("wingtip"),
             "count 0 with no mtime must read idle"
         );
 
@@ -10126,7 +10126,7 @@ pub(crate) mod tests {
         // report is the D1 authority and this is the report/repaint race.
         //
         // This control used to use a 4h-OLD idle report and expect "idle".
-        // That pinned the exact defect the owner hit live on tubescience
+        // That pinned the exact defect the owner hit live on tailspin
         // (2026-08-11): a stale idle outranking a visible AskUserQuestion
         // picker, with him pressing Enter into a lane nothing had flagged as
         // waiting. The waiting-contradiction now lets the pane show through
@@ -10735,20 +10735,20 @@ Claude usage limit reached. Your limit will reset at 3pm.
         assert_ne!(ex["decided_by"], json!("codex_rollout"));
     }
 
-    /// Primis live acceptance, 2026-09-08: the parent Codex turn had stopped
+    /// Wingtip live acceptance, 2026-09-08: the parent Codex turn had stopped
     /// producing provider events 56 minutes earlier and both named subagents
     /// were historical, but Codex kept repainting `Working (11h 27m)`. Pane
     /// mtime and churn therefore looked fresh forever. The worker is active
     /// only with a bounded rollout heartbeat or a process below native Codex.
     #[test]
     fn stale_codex_parent_and_historical_children_cannot_hold_working() {
-        let lane = "primis";
+        let lane = "wingtip";
         let frame = "\
 • Interacted with `/root/video_media_hydration_fix`
 • Interacted with `/root/cache_invalidation_root`
 • Working (11h 27m • esc to interrupt)
 › Ask Codex to do anything
-  gpt-6-astra xhigh · ~/Dev/mixpeek/customers/primis";
+  gpt-6-astra xhigh · ~/Dev/mixpeek/customers/wingtip";
         let mut s = signals();
         s.running.insert(format!("amux-{lane}"));
         s.started.insert(lane.into(), s.now - 12.0 * 3600.0);
@@ -10955,7 +10955,7 @@ Claude usage limit reached. Your limit will reset at 3pm.
 
     #[test]
     fn codex_tool_child_is_resolved_below_provider_not_from_provider_existence() {
-        let roots = vec![("primis".to_string(), "100".to_string())];
+        let roots = vec![("wingtip".to_string(), "100".to_string())];
         let idle = "100 1 S bash\n110 100 S node\n120 110 S /opt/codex\n";
         assert!(sessions_with_codex_tool_children(&roots, idle).is_empty());
         let sleeping_helper = format!("{idle}125 120 S mcp-server\n");
@@ -10963,7 +10963,7 @@ Claude usage limit reached. Your limit will reset at 3pm.
         let active = format!("{sleeping_helper}130 120 S cargo\n131 130 R rustc\n");
         assert_eq!(
             sessions_with_codex_tool_children(&roots, &active),
-            BTreeSet::from(["primis".to_string()])
+            BTreeSet::from(["wingtip".to_string()])
         );
     }
 
@@ -11025,7 +11025,7 @@ Claude usage limit reached. Your limit will reset at 3pm.
 
     // ── AMUX-3896: a FRESH idle claim is falsifiable too ────────────────────
     //
-    // The owner, 2026-08-29 22:54: "tubescience worker says idle but its not". That
+    // The owner, 2026-08-29 22:54: "tailspin worker says idle but its not". That
     // lane's own status-explain history holds the derivation: status=idle,
     // decided_by=report, a stop-hook `idle` 8.8s old, over a pane with a spinner
     // and 20 distinct content frames. It read idle for 49s while generating,
@@ -11096,7 +11096,7 @@ Claude usage limit reached. Your limit will reset at 3pm.
     /// pair, because yielding to a background agent ends the main turn and
     /// fires the stop hook while the agent keeps running.
     ///
-    /// The owner, 2026-08-30: tubescience read IDLE with its pane on "Waiting for 1
+    /// The owner, 2026-08-30: tailspin read IDLE with its pane on "Waiting for 1
     /// background agent to finish". The pane is deliberately IDLE_WITH_AGENTS
     /// here — no spinner, nothing for a string rule to find, which is what such
     /// a lane actually looks like once the main loop stops generating. The
@@ -11199,11 +11199,11 @@ Claude usage limit reached. Your limit will reset at 3pm.
 
     #[test]
     fn a_final_prompt_after_background_wait_does_not_override_idle() {
-        // ATE-45 live Primis acceptance, including the provider's retained
+        // ATE-45 live Wingtip acceptance, including the provider's retained
         // agent-count footer. The capture-shell card is attached later in
         // build_array and never participates in this derivation; its presence
         // cannot turn a terminal pane back into runtime work.
-        let lane = "ate45-primis-complete";
+        let lane = "ate45-wingtip-complete";
         let mut s = fresh_idle_lane(lane, 4.0);
         s.reports[lane]["subagents"] = json!({"count": 0, "live_ids": []});
         s.panes.insert(
@@ -11352,7 +11352,7 @@ CLAUDE-POSTFIX-COMPLETE
                 "active",
                 9.0,
                 true,
-                "tubescience — genuinely mid-turn, must stay held",
+                "tailspin — genuinely mid-turn, must stay held",
             ),
             // THE CELLS THAT ISOLATE `stale_active` FROM THE TRUST WINDOW.
             // Every measured lane above is also past the 1800s active window,
@@ -12206,12 +12206,12 @@ Checked, nothing of mine was at risk, no action needed from you.
 
     #[test]
     fn process_tree_results_are_keyed_by_worker_name_not_tmux_session() {
-        assert_eq!(super::pane_root_key("amux-tubescience-parity"), "tubescience-parity");
+        assert_eq!(super::pane_root_key("amux-tailspin-parity"), "tailspin-parity");
         assert_eq!(super::pane_root_key("amux-amux-helper"), "amux-helper");
         assert_eq!(super::pane_root_key("plain"), "plain");
     }
 
-    /// MSG-99658: tubescience-parity read idle while `bash etl_rest2.sh` ran
+    /// MSG-99658: tailspin-parity read idle while `bash etl_rest2.sh` ran
     /// for 1h02m. Its shell's children were `sleep` between writes, so it read
     /// exactly like a watch loop. The command line tells them apart, and the
     /// session row now names each job with its age.

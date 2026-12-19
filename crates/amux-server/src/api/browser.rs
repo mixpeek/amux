@@ -882,7 +882,7 @@ mod takeover_wording_tests {
     fn the_refusal_names_what_a_takeover_actually_destroys() {
         let v = takeover_refusal(
             "default",
-            "tubescience",
+            "tailspin",
             1_000,
             42,
             Some(0),
@@ -1805,7 +1805,7 @@ async fn status_inner() -> Response {
     // NEW process, so the record survives the restart that caused the death and
     // is then erased by the NEXT one. On this box the builder swaps the server on
     // every commit, so the explanation usually evaporates before anyone asks.
-    // Reported by tubescience: two browsers dying minutes apart, and all they saw
+    // Reported by tailspin: two browsers dying minutes apart, and all they saw
     // was ConnectionRefusedError on the CDP socket.
     //
     // The disk copy is tagged `from_disk` by `persisted_last_exit`, so a record
@@ -2427,7 +2427,7 @@ async fn stop(
     // mixpeek-homepage-claude measured it twice on 2026-09-14: it stopped
     // another lane's browser while the caller's stayed alive, and the second
     // time the body named the caller's own pid and profile and it still killed
-    // the other one. Victims were tubescience and ai-for-smbs.
+    // the other one. Victims were tailspin and ai-for-smbs.
     //
     // `stop_as`'s own doc says "The API layer always names one; this arm exists
     // for internal callers and tests". That was not true of this caller, which
@@ -3415,7 +3415,7 @@ async fn profile_create(
         launch_ms = launch_started.elapsed().as_millis();
     }
     // A requested sign-in window that never opened is a failure, not a 200
-    // with `launched:false` beside `ok:true` (wexus.amux.io, 2026-10-06: a
+    // with `launched:false` beside `ok:true` (contoso.amux.io, 2026-10-06: a
     // caller reading `ok` was told the window it asked for existed).
     let wants_launch = !body.url.trim().is_empty();
     let ok = !wants_launch || launched;
@@ -3598,11 +3598,11 @@ async fn screenshot(headers: HeaderMap, Query(q): Query<ShotQuery>) -> Response 
                 .unwrap_or(page.url);
             Json(json!({
                 "ok": true,
-                // WHICH SESSION'S BINDING THIS IS (AMUX-3834, tubescience).
+                // WHICH SESSION'S BINDING THIS IS (AMUX-3834, tailspin).
                 // `resolve_session` falls back explicit-param -> X-Amux-Session
                 // -> "amux", silently. A caller who omits the header on ONE verb
                 // drives a different binding than their other calls and has no
-                // way to see it: tubescience spent a session on "screenshot and
+                // way to see it: tailspin spent a session on "screenshot and
                 // eval are on different targets" that was two SESSIONS, not two
                 // resolvers, and only found it by curling both ways side by
                 // side. Echoing the resolved name makes the next occurrence
@@ -4490,7 +4490,7 @@ async fn action_inner(
                 ),
             }
         }
-        // TUBES-2343: attach local files to an <input type=file>.
+        // TSPIN-2343: attach local files to an <input type=file>.
         //
         // Every other action here drives the page through `Runtime.evaluate`,
         // and this one CANNOT: `input.files` is not assignable from page script
@@ -5194,7 +5194,7 @@ mod tests {
         let running = vec![
             (
                 "alpha".to_string(),
-                "tubescience".to_string(),
+                "tailspin".to_string(),
                 100i64,
                 111u32,
                 9001u16,
@@ -5230,11 +5230,11 @@ mod tests {
         // be cleanable by whoever notices. What changed is that it happens only
         // when asked for by name.
         let got = super::resolve_stop_target(&running, Some("alpha"), None, None);
-        assert_eq!(got, Some(("alpha".into(), "tubescience".into(), 111)));
+        assert_eq!(got, Some(("alpha".into(), "tailspin".into(), 111)));
 
         // BY SESSION, when that lane owns exactly one.
-        let got = super::resolve_stop_target(&running, None, None, Some("tubescience"));
-        assert_eq!(got, Some(("alpha".into(), "tubescience".into(), 111)));
+        let got = super::resolve_stop_target(&running, None, None, Some("tailspin"));
+        assert_eq!(got, Some(("alpha".into(), "tailspin".into(), 111)));
 
         // AMBIGUOUS: two running, nothing named. Stopping nothing is the whole
         // fix; the old code stopped the oldest and told the caller it had
@@ -5487,7 +5487,7 @@ mod tests {
         std::fs::write(h.join("sessions/w1.env"), "CC_TAGS=gtm\n").unwrap();
         std::fs::create_dir_all(h.join("env")).unwrap();
         std::fs::write(h.join("env/gtm.env"), "AMUX_BROWSER_PROFILES_ALLOW=persona-*\n").unwrap();
-        for p in ["netsuite", "persona-a", "owner-tubescience"] {
+        for p in ["netsuite", "persona-a", "owner-tailspin"] {
             std::fs::create_dir_all(h.join("playwright-auth/profiles").join(p)).unwrap();
         }
         let app = app();
@@ -6102,7 +6102,7 @@ mod tests {
         // agent's retry watcher from turning one locked profile into dozens of
         // user-visible tabs.
         let external = anyhow::Error::new(chrome::ExternalProfileInUse {
-            profile: "owner-tubescience".into(),
+            profile: "owner-tailspin".into(),
             user_data_dir: "/Users/owner/Library/Application Support/Google/Chrome".into(),
             owner_pid: 97230,
         });
@@ -6112,7 +6112,7 @@ mod tests {
         assert_eq!(body["retryable"], false);
         assert_eq!(body["spawned"], false);
         assert_eq!(body["lock_owner_pid"], 97230);
-        assert_eq!(body["profile"], "owner-tubescience");
+        assert_eq!(body["profile"], "owner-tailspin");
         assert!(body["use_instead"]["live_browser"]
             .as_str()
             .unwrap()
@@ -6853,7 +6853,7 @@ mod tests {
             ),
             (r#"{"action":"wait"}"#, "wait needs selector or text"),
             (r#"{"action":"dance"}"#, "unknown action: dance"),
-            // TUBES-2343.
+            // TSPIN-2343.
             (
                 r#"{"action":"files","files":["/tmp/x"]}"#,
                 "files needs a selector",
@@ -6890,7 +6890,7 @@ mod tests {
                 "{body}: {v}"
             );
         }
-        // A MISSING FILE IS A BAD REQUEST, NOT A BROKEN UPLOAD (TUBES-2343).
+        // A MISSING FILE IS A BAD REQUEST, NOT A BROKEN UPLOAD (TSPIN-2343).
         // `DOM.setFileInputFiles` accepts a path that is not there and reports
         // SUCCESS, leaving the page with an input whose file has no bytes — so
         // the fault surfaces later, inside whatever upload was under test,

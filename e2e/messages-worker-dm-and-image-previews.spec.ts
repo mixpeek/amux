@@ -8,12 +8,12 @@
 import { test, expect, Page } from './fixtures';
 
 const ME = { email: 'owner', key: 'person:owner', kind: 'person', name: 'owner', scope_level: 'global', scope_name: '' };
-const DM = 'd:mtp|owner';
+const DM = 'd:lakeshore|owner';
 const LIST = { measured: true, n_considered: 1, me: ME,
   channels: [{ conv: 'g:amux', name: 'amux', unread: 0, mentions: 0, last_ts: 0 }],
   people: [{ key: 'person:owner', conv: 'p:owner|owner', email: 'owner', name: 'owner', me: true, online: true, unread: 0, mentions: 0 }],
-  direct: [{ conv: DM, worker: 'mtp', unread: 1, mentions: 1, last_ts: Date.now() }],
-  workers: [{ name: 'mtp', conv: 'w:mtp', groups: [], unread: 0, mentions: 0 }],
+  direct: [{ conv: DM, worker: 'lakeshore', unread: 1, mentions: 1, last_ts: Date.now() }],
+  workers: [{ name: 'lakeshore', conv: 'w:lakeshore', groups: [], unread: 0, mentions: 0 }],
   totals: { unread: 1, mentions: 1 } };
 const TIFF = '/home/amux/.amux/uploads/2c8a20109408-IMG_5708.tiff';
 const WEB = 'https://images.example.com/shot.jpg';
@@ -24,7 +24,7 @@ async function setup(page: Page, body: string, conv = 'g:amux', images = false) 
   await page.route(/\/api\/conversations(\?.*)?$/, r => r.fulfill({ json: LIST }));
   await page.route(/\/api\/conversations\/[^/]+\/posts(\?.*)?$/, r => r.fulfill({ json: {
     measured: true, n_considered: 1, people: [ME], workers: [], mentionable_workers: [], typing: [],
-    posts: [{ id: 1, conv, author_key: 'worker:mtp', author_name: 'mtp', body, mentions: ['person:owner'], deliveries: [], ts: Date.now() }] } }));
+    posts: [{ id: 1, conv, author_key: 'worker:lakeshore', author_name: 'lakeshore', body, mentions: ['person:owner'], deliveries: [], ts: Date.now() }] } }));
   await page.route(/\/api\/conversations\/[^/]+\/(read|typing)$/, r => r.fulfill({ json: { ok: true } }));
   // Only a post with image links fetches images; a stub nothing requests fails the run (AF-47).
   if (images) {
@@ -45,8 +45,8 @@ test('a worker DM and your own conversation are in the people list and open', as
   await setup(page, 'the card is ready', DM);
   const dm = page.locator(`#cv-people .cv-item[data-cv="${DM}"]`);
   await expect(dm, 'the worker DM is listed with people').toHaveCount(1);
-  await expect(dm).toContainText('mtp');
-  await expect(page.locator('#cv-meta')).toContainText('Direct message with mtp');
+  await expect(dm).toContainText('lakeshore');
+  await expect(page.locator('#cv-meta')).toContainText('Direct message with lakeshore');
   const mine = page.locator('#cv-people .cv-item[data-cv="p:owner|owner"]');
   await expect(mine, 'your own entry is a button, not dead text').toHaveCount(1);
   // On a phone the open conversation covers the list; go back to it first.

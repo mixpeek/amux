@@ -4,7 +4,7 @@
 # WHY THIS EXISTS. The detector fired on `gap < 60s AND similarity > 0.98` with no
 # session check, so ONE INSTRUCTION FANNED TO TWO LANES read as a delivery defect.
 # Measured on the real store 2026-08-23: ids 31157/31158, identical text 12s apart,
-# to nissan and autodesk. The finding text told the reader "this is a DELIVERY
+# to fourthcoffee and proseware. The finding text told the reader "this is a DELIVERY
 # defect, not frustration: check send_dedup" — a confident wrong answer about a bug
 # that does not exist, which is worse than silence because it is actionable and the
 # action is wasted.
@@ -44,8 +44,8 @@ c.execute("CREATE TABLE cmd_history (id INTEGER PRIMARY KEY, text TEXT, type TEX
           "session TEXT, ts INTEGER, origin TEXT, card_id TEXT, delivery TEXT)")
 rows = [
     # A: SAME text, 12s apart, DIFFERENT sessions -> a fan-out, not a defect.
-    (1, "do them all nothing needed for me.", "user", "nissan",   now - 600_000,      "", "", "direct"),
-    (2, "do them all nothing needed for me.", "user", "autodesk", now - 588_000,      "", "", "direct"),
+    (1, "do them all nothing needed for me.", "user", "fourthcoffee",   now - 600_000,      "", "", "direct"),
+    (2, "do them all nothing needed for me.", "user", "proseware", now - 588_000,      "", "", "direct"),
     # B: SAME text, 8s apart, SAME session -> a real double-delivery candidate.
     (3, "test it with all the gsuite shit for a b and c", "user", "amux", now - 500_000, "", "", "direct"),
     (4, "test it with all the gsuite shit for a b and c", "user", "amux", now - 492_000, "", "", "direct"),
@@ -56,7 +56,7 @@ rows = [
     # cell asserting exactly the right property sat green through it because its
     # fixture could not reach the code that was wrong.
     (5, "whats the status?", "user", "random",      now - 112_000_000, "", "", "direct"),
-    (6, "whats the status?", "user", "tubescience", now -   1_000_000, "", "", "direct"),
+    (6, "whats the status?", "user", "tailspin", now -   1_000_000, "", "", "direct"),
     # D: SAME text, 31 hours apart, SAME session -> a genuine repeat, and it must
     # survive. Without this, deleting the repeat branch entirely passes cell C.
     (7, "make me a table of all the outstanding items", "user", "ts", now - 112_000_000, "", "", "direct"),
@@ -64,7 +64,7 @@ rows = [
     # E: a CONTINUATION 9s later — "and <more work>". Not a chase. The reprompt
     # kind means "a lane went quiet or a delivery did not land"; this is the owner
     # finishing one thought in two messages. Two real specimens on 2026-08-25
-    # (gtm-ticker 9s, primis 8s) both scored as reprompts under `and\?*`.
+    # (gtm-ticker 9s, wingtip 8s) both scored as reprompts under `and\?*`.
     (9,  "yes make the first touch land on contextual ad matching", "user", "gt", now - 600_000, "", "", "direct"),
     (10, "and send the email with the ns",                          "user", "gt", now - 591_000, "", "", "direct"),
     # F: a BARE prod 9s later — "and?" IS a chase and must still be caught, or
@@ -159,7 +159,7 @@ fi
 
 # Cell C: a cross-session pair with a LARGE gap must not be reported either.
 # This is the specimen from the 2026-08-24 sweep: id 31240 to `random` and id
-# 31973 to `tubescience`, both "whats the status?", 31.4h apart, reported as
+# 31973 to `tailspin`, both "whats the status?", 31.4h apart, reported as
 # `random` repeating itself with jaccard 1.00 — the top-scoring candidate of the
 # run, and a lane that had never repeated anything.
 if echo "$OUT" | python3 -c '

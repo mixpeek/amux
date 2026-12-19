@@ -1,5 +1,5 @@
 // Links in worker output render clickable, including across syntax colours.
-// Asked by tubescience-parity for the owner, 2026-09-24.
+// Asked by tailspin-parity for the owner, 2026-09-24.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const source = fs.readFileSync(new URL('../crates/amux-dashboard/static/app.js', import.meta.url), 'utf8');
 const slice = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
 const ctx = vm.createContext({ location: { origin: 'https://h', port: '8824' }, _osc8Resolve: (h) => h });
-vm.runInContext("var peekSessionDir = '/Users/owner/Dev/mixpeek/customers/tubescience/';", ctx);
+vm.runInContext("var peekSessionDir = '/Users/owner/Dev/mixpeek/customers/tailspin/';", ctx);
 vm.runInContext(slice('function rewriteLocalhostUrls(', '// ═══════ PEEK MODE'), ctx);
 { const a = source.indexOf('const _LINK_TLDS'); const f = source.indexOf('function ansiToHtml(', a);
   vm.runInContext(source.slice(a, source.indexOf('\n}\n', f) + 3), ctx); }
@@ -19,22 +19,22 @@ const C = n => `\x1b[38;2;${n};1;1m`;
 test('a URL split across colour codes is still one link target', () => {
   const h = html(`see ${C(1)}https://flawless-${C(2)}footage.ts.app/${C(3)}flow?x=1\x1b[0m now`);
   const hs = hrefs(h);
-  assert.ok(hs.length >= 1 && hs.every(x => x === 'https://flawless-footage.ts.app/flow?x=1'), JSON.stringify(hs));
-  assert.equal(h.replace(/<[^>]+>/g, ''), 'see https://flawless-footage.ts.app/flow?x=1 now');
+  assert.ok(hs.length >= 1 && hs.every(x => x === 'https://sample-footage.ts.app/flow?x=1'), JSON.stringify(hs));
+  assert.equal(h.replace(/<[^>]+>/g, ''), 'see https://sample-footage.ts.app/flow?x=1 now');
 });
 test('a bare domain on a real TLD links; an email does not', () => {
-  const h = html('Captured on production `flawless-footage.ts.app` as `owner.mixpeek@tubescience.com`');
-  assert.deepEqual(hrefs(h), ['https://flawless-footage.ts.app']);
+  const h = html('Captured on production `sample-footage.ts.app` as `owner.mixpeek@tailspin.com`');
+  assert.deepEqual(hrefs(h), ['https://sample-footage.ts.app']);
 });
 test('repo-relative paths and file:line refs link', () => {
-  const h = html('wrote customers/tubescience/parity/ff-capture/2026-09-24-FLAWLESS-FOOTAGE-FLOW-MAP.md and crates/amux-server/src/api/vault.rs:212 plus ./e2e/x.mjs');
-  assert.deepEqual(paths(h), ['customers/tubescience/parity/ff-capture/2026-09-24-FLAWLESS-FOOTAGE-FLOW-MAP.md',
+  const h = html('wrote customers/tailspin/parity/ff-capture/2026-09-24-SAMPLE-FOOTAGE-FLOW-MAP.md and crates/amux-server/src/api/vault.rs:212 plus ./e2e/x.mjs');
+  assert.deepEqual(paths(h), ['customers/tailspin/parity/ff-capture/2026-09-24-SAMPLE-FOOTAGE-FLOW-MAP.md',
     'crates/amux-server/src/api/vault.rs:212', './e2e/x.mjs']);
 });
 test('a path coloured in pieces still links whole', () => {
-  const h = html(`${C(1)}customers/${C(2)}tubescience/parity/${C(3)}MAP.md\x1b[0m`);
+  const h = html(`${C(1)}customers/${C(2)}tailspin/parity/${C(3)}MAP.md\x1b[0m`);
   const ps = paths(h);
-  assert.ok(ps.length >= 1 && ps.every(p => p === 'customers/tubescience/parity/MAP.md'), JSON.stringify(ps));
+  assert.ok(ps.length >= 1 && ps.every(p => p === 'customers/tailspin/parity/MAP.md'), JSON.stringify(ps));
 });
 test('an @-mention links the path without the @', () => {
   assert.deepEqual(paths(html('look at @/Users/owner/.amux/uploads/e88f-image.png please')), ['/Users/owner/.amux/uploads/e88f-image.png']);
@@ -45,7 +45,7 @@ test('the tail of a hard-wrapped path is not a link of its own', () => {
 test('with no known worker directory, a relative path stays plain', () => {
   vm.runInContext("peekSessionDir = '';", ctx);
   assert.deepEqual(paths(html('see a/b/c.md')), []);
-  vm.runInContext("peekSessionDir = '/Users/owner/Dev/mixpeek/customers/tubescience/';", ctx);
+  vm.runInContext("peekSessionDir = '/Users/owner/Dev/mixpeek/customers/tailspin/';", ctx);
 });
 test('absolute paths keep working', () => {
   assert.deepEqual(paths(html('open /Users/owner/Dev/amux/README.md:3 please')), ['/Users/owner/Dev/amux/README.md:3']);
@@ -55,14 +55,14 @@ test('no false links', () => {
   assert.deepEqual(hrefs(h), []);
   assert.deepEqual(paths(h), []);
 });
-test('no false links from real tubescience-parity output (click test 2026-09-24)', () => {
+test('no false links from real tailspin-parity output (click test 2026-09-24)', () => {
   const h = html('UA Mozilla/5.0 Chrome/153.0.8010.54 via /usr/local/Cellar/git/2.39.0 and /Users/owner/.nvm/versions/node/v22.22.0 took 70s/json.loads(raw) in Google Chrome.app/Contents asyncio.run(main()) and http://127.0.0.1:$PORT\\');
   assert.deepEqual(paths(h), [], JSON.stringify(paths(h)));
   assert.deepEqual(hrefs(h), [], JSON.stringify(hrefs(h)));
 });
 test('elided and home paths still link', () => {
-  assert.deepEqual(paths(html('see ff-capture/...FLOW-MAP.md and .../2026-09-24-FLAWLESS-FOOTAGE-FLOW-MAP.md and ~/.amux/github-app/get-token.sh')),
-    ['ff-capture/...FLOW-MAP.md', '.../2026-09-24-FLAWLESS-FOOTAGE-FLOW-MAP.md', '~/.amux/github-app/get-token.sh']);
+  assert.deepEqual(paths(html('see ff-capture/...FLOW-MAP.md and .../2026-09-24-SAMPLE-FOOTAGE-FLOW-MAP.md and ~/.amux/github-app/get-token.sh')),
+    ['ff-capture/...FLOW-MAP.md', '.../2026-09-24-SAMPLE-FOOTAGE-FLOW-MAP.md', '~/.amux/github-app/get-token.sh']);
 });
 test('a wrapped URL tail is not a separate domain', () => {
   assert.deepEqual(hrefs(html('https://api.flawles\ns.tech/rest/v1/x')), ['https://api.flawles']);

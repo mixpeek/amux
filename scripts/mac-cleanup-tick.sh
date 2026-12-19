@@ -1574,7 +1574,7 @@ check_limits() {
 # (no _sigtramp), for SIGSEGV, SIGBUS, SIGILL or SIGFPE, and macOS says the
 # process raised it. Mac crashes RCA 20261026-225543: "bash crashed 14 times"
 # was a test fixture, `kill -SEGV $$` in a fake psql that a lane's test suite
-# runs (customers/tubescience/dropin/tests/test_tspg_conn_retry.py, "crash"
+# runs (customers/tailspin/dropin/tests/test_tspg_conn_retry.py, "crash"
 # mode), once per run, in each of its worktrees. A real fault is
 # EXC_BAD_ACCESS, and a handler re-raising one carries _sigtramp, so neither
 # is matched. A report without thread frames is NOT matched: no evidence, it
