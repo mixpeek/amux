@@ -936,7 +936,7 @@ jobs:
         if: steps.scope.outputs.skip != 'true'
       - uses: actions/setup-node@v4
         if: steps.scope.outputs.skip != 'true'
-        with: { node-version: '22' }
+        with: { node-version: '22.23.5' }   # the shards' version, so the list it checks is theirs
       - run: npm ci --ignore-scripts
         if: steps.scope.outputs.skip != 'true'
       - name: Collect the expected population, the same selection the shards ran (no execution claim)
