@@ -6,6 +6,7 @@ Verifies Clerk JWTs, starts/stops Docker containers per user, reverse-proxies re
 
 import os, json, time, sqlite3, subprocess, threading, urllib.request, urllib.error, base64
 import hmac, hashlib, secrets, re, ssl, socket, queue as _queue
+from html import escape as _html_escape
 from http.server import HTTPServer, BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # ── Config ────────────────────────────────────────────────────────────────────
@@ -16,7 +17,12 @@ R2_SECRET_KEY         = os.environ["R2_SECRET_KEY"]
 CF_ACCOUNT_ID         = os.environ["CF_ACCOUNT_ID"]
 R2_ENDPOINT           = f"https://{CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
 R2_BUCKET             = "amux-cloud-users"
-COOKIE_SECRET         = os.environ.get("COOKIE_SECRET", "change-me")
+COOKIE_SECRET         = os.environ.get("COOKIE_SECRET", "")
+if len(COOKIE_SECRET) < 16:
+    # It signs every session and opens the admin routes, so a missing or short one is replaced by a random one: people
+    # sign in again after a restart, and nobody can forge a session.
+    print("[config] verdict=cookie_secret_missing: using a random one until COOKIE_SECRET is set", flush=True)
+    COOKIE_SECRET = secrets.token_hex(32)
 ANTHROPIC_API_KEY     = os.environ.get("ANTHROPIC_API_KEY", "")
 POSTHOG_KEY           = os.environ.get("POSTHOG_KEY", "")
 POSTHOG_HOST          = os.environ.get("POSTHOG_HOST", "https://us.i.posthog.com")
@@ -1063,8 +1069,16 @@ def _restore_user_files(user_id):
     except subprocess.TimeoutExpired:
         print(f"[docker] R2 restore timed out for {user_id} — continuing without restore", flush=True)
 
+def _api_key_ok(api_key):
+    """An empty value, or one key: server.env is line-based, so a newline would set any variable in the workspace."""
+    return not api_key or (isinstance(api_key, str) and bool(re.fullmatch(r"[A-Za-z0-9_\-]{16,256}", api_key)))
+
+
 def _push_key_to_container(ctr_name, api_key):
     """Write an API key into a single container's server.env and reload."""
+    if not _api_key_ok(api_key):
+        print(f"[org-key] verdict=org_key_refused container={ctr_name}: not a key", flush=True)
+        return False
     try:
         r = subprocess.run(
             ["docker", "exec", ctr_name, "cat", "/root/.amux/server.env"],
@@ -1632,12 +1646,24 @@ def verify_clerk_token(token):
                            options={"verify_aud": False})
     return payload["sub"], payload.get("email", "")
 
-_clerk_email_cache = {}  # user_id -> email, simple in-memory cache
+_clerk_email_cache = {}  # user_id -> (email, good until); '' is kept a minute, so a Clerk outage costs one slow request
+CLERK_EMAIL_TTL = 3600
 
-def _clerk_get_email(user_id):
-    """Fetch user email from Clerk API. Returns '' on failure."""
-    if user_id in _clerk_email_cache:
-        return _clerk_email_cache[user_id]
+
+def _clerk_verified_email(data):
+    """The primary address of a Clerk user record if Clerk verified it, else any address it verified, else ''."""
+    good = [a for a in data.get("email_addresses") or []
+            if (a.get("verification") or {}).get("status") == "verified" and a.get("email_address")]
+    primary = data.get("primary_email_address_id")
+    return next((a["email_address"] for a in good if a.get("id") == primary), good[0]["email_address"] if good else "")
+
+
+def _clerk_get_email(user_id, fresh=False):
+    """The user's verified email, from Clerk's API. '' on failure, or when Clerk verified none."""
+    hit = _clerk_email_cache.get(user_id)
+    if hit and not fresh and time.time() < hit[1]:
+        return hit[0]
+    email = ""
     try:
         req = urllib.request.Request(
             f"https://api.clerk.com/v1/users/{user_id}",
@@ -1645,21 +1671,11 @@ def _clerk_get_email(user_id):
             headers={"Authorization": f"Bearer {CLERK_SECRET_KEY}",
                      "User-Agent": "amux-gateway/1.0"}
         )
-        resp = urllib.request.urlopen(req, timeout=5)
-        data = json.loads(resp.read())
-        addrs = data.get("email_addresses", [])
-        primary_id = data.get("primary_email_address_id", "")
-        email = ""
-        for a in addrs:
-            if a.get("id") == primary_id:
-                email = a.get("email_address", "")
-                break
-        if not email and addrs:
-            email = addrs[0].get("email_address", "")
-        _clerk_email_cache[user_id] = email
-        return email
-    except Exception:
-        return ""
+        email = _clerk_verified_email(json.loads(urllib.request.urlopen(req, timeout=5).read()))
+    except Exception as e:
+        print(f"[auth] verdict=clerk_email_unread user={user_id} error={type(e).__name__}", flush=True)
+    _clerk_email_cache[user_id] = (email, time.time() + (CLERK_EMAIL_TTL if email else 60))
+    return email
 
 def _detect_zombie_containers(db):
     """LOG (do not stop) running workspace containers that no longer map to a DB
@@ -1860,13 +1876,47 @@ def _tunnel_relay(tid, method, path, qs, headers, body, org_id=None, timeout=35)
     return int(resp.get("status", 200)), (resp.get("headers") or {}), rbody
 
 
-def _tunnel_serve_public(handler, tid, path, qs):
-    """Relay a public /t/<tid>/... request down the tunnel and return the reply."""
+# Cookies that sign a person in to the gateway: ours, and the ones Clerk's script sets.
+_GATEWAY_COOKIE_RE = re.compile(r"^(?:__Host-|__Secure-)?(?:amux|__session|__client|__clerk|clerk)", re.I)
+
+
+def _tunnel_request_headers(headers, own_host):
+    """What a tunnel's owner may see of a visitor's request: never a gateway cookie, and no cookie at all on the
+    gateway's own host, where every one of them is the gateway's."""
+    out = {}
+    for k, v in headers.items():
+        if k.lower() == "cookie":
+            kept = [] if not own_host else [
+                c.strip() for c in v.split(";")
+                if c.strip() and not _GATEWAY_COOKIE_RE.match(c.strip().split("=", 1)[0].strip())]
+            if not kept:
+                continue
+            v = "; ".join(kept)
+        out[k] = v
+    return out
+
+
+def _tunnel_reply_header_ok(name, value, own_host):
+    """Whether a tunnel's reply header reaches the visitor. It sets no cookie beyond its own host, no gateway cookie,
+    and on the gateway's host no cookie and no service worker."""
+    name = name.lower()
+    if name == "service-worker-allowed":
+        return own_host
+    if name != "set-cookie":
+        return True
+    if not own_host or _GATEWAY_COOKIE_RE.match(value.split("=", 1)[0].strip()):
+        return False
+    return not any(a.split("=", 1)[0].strip().lower() == "domain" for a in value.split(";")[1:])
+
+
+def _tunnel_serve_public(handler, tid, path, qs, own_host=False):
+    """Relay a public tunnel request and return the reply. own_host: it arrived on <tid>.t.amux.io; /t/<tid>/ is on
+    the gateway's own host, so its page is sandboxed there and cannot act as the visitor."""
     length = int(handler.headers.get("Content-Length", 0))
     body = handler.rfile.read(length) if length else b""
     try:
         status, rheaders, rbody = _tunnel_relay(tid, handler.command, path, qs,
-                                                dict(handler.headers.items()), body)
+                                                _tunnel_request_headers(handler.headers, own_host), body)
     except LookupError:
         return handler._json({"error": "tunnel not found"}, 404)
     except TimeoutError:
@@ -1878,7 +1928,13 @@ def _tunnel_serve_public(handler, tid, path, qs):
             upstream_cl = v
         if k.lower() in ("transfer-encoding", "connection", "content-length"):
             continue
+        if not _tunnel_reply_header_ok(k, str(v), own_host):
+            continue
         handler.send_header(k, v)
+    if not own_host:
+        handler.send_header("Content-Security-Policy",
+                            "sandbox allow-scripts allow-forms allow-popups allow-downloads")
+        handler.send_header("X-Content-Type-Options", "nosniff")
     # A HEAD carries no body, so len(rbody) is 0 — but Content-Length must still
     # describe what a GET would return (RFC 9110 §9.3.2).
     if handler.command == "HEAD" and upstream_cl is not None:
@@ -2230,8 +2286,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _serve_invite_accept(self, token, owner_email):
         html = (_INVITE_ACCEPT_HTML
-                .replace("__OWNER_EMAIL__", owner_email or "someone")
-                .replace("__TOKEN__", token))
+                .replace("__OWNER_EMAIL__", _html_escape(owner_email or "someone"))
+                .replace("__TOKEN__", _html_escape(token)))
         self._html(html)
 
     def _read_body(self):
@@ -2254,6 +2310,18 @@ class Handler(BaseHTTPRequestHandler):
         scheme = "https" if self._is_https() else "http"
         host = self.headers.get("Host", f"localhost:{PORT}")
         return f"{scheme}://{host}"
+
+    def _same_origin(self):
+        """False when another site's page is using this visitor's cookie to change something or open a socket. Tunnel
+        pages live on t.amux.io, which SameSite counts as this site. Browsers send Origin on both; curl sends none."""
+        changes = self.command not in ("GET", "HEAD", "OPTIONS")
+        if not changes and (self.headers.get("Upgrade") or "").lower() != "websocket":
+            return True
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        from urllib.parse import urlparse
+        return urlparse(origin).netloc.lower() == (self.headers.get("Host") or "").lower()
 
     def _secure_cookie_flags(self):
         return "; Secure" if self._is_https() else ""
@@ -2301,7 +2369,7 @@ class Handler(BaseHTTPRequestHandler):
         # app, including /t/… and /tunnel/… which must never be intercepted here.
         _sub_tid = _tunnel_tid_from_host(self)
         if _sub_tid:
-            _tunnel_serve_public(self, _sub_tid, path, qs)
+            _tunnel_serve_public(self, _sub_tid, path, qs, own_host=True)
             return
 
         # ── Anthropic proxy: /anthropic/<org-token>/… (token-authed) ──
@@ -2523,7 +2591,6 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(length)) if length else {}
             token = body.get("token", "")
-            client_email = body.get("email", "").strip()  # email sent from Clerk.js
             try:
                 user_id, email = verify_clerk_token(token)
             except Exception as e:
@@ -2531,9 +2598,10 @@ class Handler(BaseHTTPRequestHandler):
                 ua = self.headers.get("User-Agent", "")[:80]
                 print(f"[auth-error] cloud-auth token verify failed: {e} ip={client_ip} ua={ua}", flush=True)
                 return self._json({"error": f"invalid token: {e}"}, 401)
-            # Prefer email from client (Clerk.js), then JWT, then Clerk API
+            # The body's "email" is the caller's word and is ignored: it made anyone an admin, or the holder of
+            # another person's invite (2026-12-18). Clerk's signed claim, or Clerk's API, says who this is.
             if not email:
-                email = client_email or _clerk_get_email(user_id)
+                email = _clerk_get_email(user_id, fresh=True)
             db = get_db()
             now = int(time.time())
             trial_end = now + TRIAL_DAYS * 86400
@@ -2559,7 +2627,8 @@ class Handler(BaseHTTPRequestHandler):
                     db.commit()
                     print(f"[signup] new user {email} ({user_id}) trial_ends={trial_end}", flush=True)
                 else:
-                    db.execute("UPDATE users SET last_seen=?, email=? WHERE id=?",
+                    # '' means Clerk could not be read, so the stored address stays
+                    db.execute("UPDATE users SET last_seen=?, email=COALESCE(NULLIF(?, ''), email) WHERE id=?",
                                (now, email, user_id))
                     db.commit()
             # Process referral if new user signed up via /ref/ link
@@ -2660,6 +2729,9 @@ class Handler(BaseHTTPRequestHandler):
         if not user_id:
             cookies = _parse_cookies(self.headers.get("Cookie", ""))
             session_val = cookies.get("amux_session", "")
+            if session_val and not self._same_origin():
+                print(f"[auth] verdict=cross_origin_refused method={self.command} path={path[:80]}", flush=True)
+                return self._json({"error": "cross-origin request refused"}, 403)
             if session_val:
                 try:
                     user_id = _verify_cookie(session_val)
@@ -2718,14 +2790,13 @@ class Handler(BaseHTTPRequestHandler):
                     (user_id, user_id, "owner", row["created_at"]))
                 db.commit()
 
-        user_email = row["email"] or email
-        # If we still don't have an email, fetch from Clerk API and persist it
-        if not user_email:
-            user_email = _clerk_get_email(user_id)
-            if user_email:
-                with _db_lock:
-                    db.execute("UPDATE users SET email=? WHERE id=?", (user_email, user_id))
-                    db.commit()
+        # Clerk's address, over the stored one: rows written before 2026-12-18 can hold whatever the caller typed.
+        clerk_email = email or _clerk_get_email(user_id)
+        user_email = clerk_email or row["email"]
+        if clerk_email and clerk_email != row["email"]:
+            with _db_lock:
+                db.execute("UPDATE users SET email=? WHERE id=?", (clerk_email, user_id))
+                db.commit()
 
         # ── God mode: ADMIN_EMAILS users get full access to every workspace.
         # The e2e secret (COOKIE_SECRET via X-E2E-Secret) grants the same for
@@ -2733,7 +2804,7 @@ class Handler(BaseHTTPRequestHandler):
         _e2e_hdr = self.headers.get("X-E2E-Secret", "")
         is_e2e_admin = bool(_e2e_hdr and COOKIE_SECRET
                             and hmac.compare_digest(_e2e_hdr, COOKIE_SECRET))
-        is_admin = _is_admin_email(user_email) or is_e2e_admin
+        is_admin = _is_admin_email(clerk_email) or is_e2e_admin  # never from the stored address
 
         # ── Gateway-level org/invite interceptors ─────────────────────────────
 
@@ -2781,7 +2852,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._serve_invite_accept(tok, org_label)
 
         # POST /api/gateway/invite/<token>/accept → accept invite, set amux_org, redirect
-        if path.startswith("/api/gateway/invite/") and path.endswith("/accept"):
+        if path.startswith("/api/gateway/invite/") and path.endswith("/accept") and self.command == "POST":
             tok = path[len("/api/gateway/invite/"):-len("/accept")]
             inv = db.execute(
                 "SELECT org_id, role, email FROM org_invites WHERE token=? AND used_at IS NULL AND expires_at > ?",
@@ -2994,6 +3065,8 @@ class Handler(BaseHTTPRequestHandler):
                 updates.append("slug=?")
                 params.append(body["slug"])
             if "api_key" in body:
+                if not _api_key_ok(body["api_key"]):
+                    return self._json({"error": "api_key must be one key: letters, digits, _ and -"}, 400)
                 updates.append("api_key=?")
                 params.append(body["api_key"])
             if updates:

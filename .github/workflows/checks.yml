@@ -163,6 +163,12 @@ jobs:
       # refunds and disputes taken back, and the concierge admin page's sign-in.
       - name: Cloud signup, AI credits and concierge (offline fakes)
         run: node --no-warnings cloud/start/test-worker.mjs && node --no-warnings cloud/start/test-credits.mjs
+      # Who a visitor is, and what a tunnel may see of them: attacks written from
+      # the findings of 2026-12-18 and the code before the fix.
+      - name: Cloud gateway identity and tunnel attacks
+        run: |
+          python3 -c 'import pytest' 2>/dev/null || pip install --quiet pytest
+          python3 -m pytest -q cloud/tests/test_gateway_identity_independent.py cloud/tests/test_gateway_tunnel_independent.py
       # The amux Cloud Stripe account move (cloud/start/STRIPE-ACCOUNT-MOVE.md):
       # the real CLI against fake Stripe and Hetzner. Mixpeek's subscriptions are
       # never written, and no customer is billed twice.
