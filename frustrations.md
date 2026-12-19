@@ -7122,3 +7122,14 @@ CARD: none (this lane's board is off); docs/velocity-audits/2026-12-19.md B1
 SYMPTOM: Two gate slots hold compiles to two, and every gate stood in their one line. 13 of 43 slot waits on 12-18/19 were changes with no Rust test and no server build; they waited 20.3 h, 91 min at the median, for 42 s of browser tests.
 COST: 20 h of waiting in a day; a one-line test fix (8c7d54983) waited 49 min and was landed by amux meanwhile (ba0f8c419), so it was written twice.
 FIX: the commit that adds this entry: a light gate queues on AMUX_LAND_GATE_LIGHT_SLOTS (verdict=land_gate_light)
+
+## The CLI put every credential header on curl's command line
+AREA: cli
+SEVERITY: blocks
+STATUS: fixed
+DATE: 2026-12-19
+SESSION: amux-frustrations (reported by mixpeek-funnel, relayed by mixpeek-frustrations)
+CARD: none (this lane's board is off); fixed in the commit that adds this entry
+SYMPTOM: an interrupted `amux subscribe --dry-run` printed the worker's auth header. `_curl` passed X-Amux-Worker-Token, the owner bearer, the front-door secret and the step-up token to curl as arguments, on every CLI call, so `ps` and any listing of a stalled process showed them. On origin/main the new test reads `curl ... -H X-Amux-Worker-Token: <value>` straight out of `ps`.
+COST: a credential exposed in a worker's output (S2); the reporter withheld the value. Also found: `amux subscribe` from the owner's own terminal sent nothing on bash 3.2 (an empty array under set -u).
+FIX: `_curl` takes every secret header, its own and any a caller passes with -H, off argv and hands it to curl through a pipe (-H @/dev/fd/N). scripts/test-curl-secret-argv.py stalls a real request, reads `ps`, interrupts it, and scans the CLI for a raw curl that passes a credential.
