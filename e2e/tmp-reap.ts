@@ -20,11 +20,38 @@
 // `--min-size-mb 200`, and 2,389 of these are zero bytes. A size floor is the
 // right guard for build-snapshot debris and it is exactly wrong for directory
 // litter, which costs inodes and `ls` time rather than space.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 /** Runs finish in minutes; anything idle this long belongs to a dead run. */
 export const STALE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Stop the private tmux server of one throwaway run folder, if it has one.
+ *
+ * Deleting the folder only removes the socket: the server and every terminal in
+ * it stay, with nothing left to reach them by. On 2026-12-19 such servers held
+ * 446 of this Mac's 511 terminals and no worker could start ("fork failed:
+ * Device not configured"). The socket is named in full, so this can only ever
+ * reach the server inside `dir`, never the fleet's.
+ */
+export function closeTmux(dir: string): number {
+  let closed = 0;
+  for (const base of [path.join(dir, 'tmux'), dir]) {
+    let names: string[] = [];
+    try { names = fs.readdirSync(base).filter(n => /^tmux-\d+$/.test(n)); } catch { /* no server was started here */ }
+    for (const n of names) {
+      const socket = path.join(base, n, 'default');
+      if (!fs.existsSync(socket)) continue;
+      try {
+        execFileSync('tmux', ['-S', socket, 'kill-server'], { stdio: 'ignore', timeout: 10_000, env: { ...process.env, TMUX: '' } });
+        closed++;
+      } catch { /* already gone */ }
+    }
+  }
+  return closed;
+}
 
 /**
  * Remove `<root>/<prefix>*` directories last modified more than `maxAgeMs` ago.
@@ -38,6 +65,7 @@ export function reapStaleTmp(root: string, prefix: string, maxAgeMs = STALE_MS):
   const cutoff = Date.now() - maxAgeMs;
   let removed = 0;
   let bytes = 0;
+  let tmux = 0;
   let names: string[];
   try {
     names = fs.readdirSync(root);
@@ -52,6 +80,7 @@ export function reapStaleTmp(root: string, prefix: string, maxAgeMs = STALE_MS):
       // Directories only. A symlink matching the prefix is not ours to follow.
       if (!st.isDirectory() || st.isSymbolicLink()) continue;
       if (st.mtimeMs >= cutoff) continue;
+      tmux += closeTmux(full);
       bytes += dirBytes(full);
       fs.rmSync(full, { recursive: true, force: true });
       removed++;
@@ -63,7 +92,7 @@ export function reapStaleTmp(root: string, prefix: string, maxAgeMs = STALE_MS):
   // up as this line reporting a steadily climbing `removed` every run, which is
   // the shape of "the leak is back", rather than as silence.
   if (removed) {
-    console.log(`[e2e] reaped ${removed} stale ${prefix}* temp dir(s) from ${root} (${(bytes / 1e6).toFixed(1)} MB)`);
+    console.log(`[e2e] reaped ${removed} stale ${prefix}* temp dir(s) from ${root} (${(bytes / 1e6).toFixed(1)} MB, ${tmux} tmux server(s) closed)`);
   }
   return { removed, bytes };
 }

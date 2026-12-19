@@ -154,10 +154,22 @@ dirty="$(git -C "$REPO" status --porcelain -- crates/ Cargo.toml Cargo.lock 2>/d
 # CI builds the server ONCE per run (rust.yml `server-bin`) and hands every
 # e2e shard the binary. Each shard used to compile it itself, about 6 of a
 # shard's ~20 minutes, seven times over.
+# THE SERVER'S HOME IS A THROWAWAY TOO. With the developer's own, each test server
+# read their Claude history (20,792 conversations, up to 14 s, and the first worker
+# list waits for it) and each test worker loaded their shell setup (up to 57 s), so
+# worker specs timed out on a fleet Mac and never in CI (2026-12-19). Only the
+# server gets it: cargo and the build cache above still use the real one. Beside
+# AMUX_HOME, since amux never publishes a file inside its own folder.
+serve() {
+  mkdir -p "$AMUX_HOME-user"
+  echo "[e2e] HOME: $AMUX_HOME-user for the server and its workers (verdict=e2e_home_private)."
+  HOME="$AMUX_HOME-user" exec "$1"
+}
+
 if [ -n "${AMUX_E2E_SERVER_BIN:-}" ]; then
   [ -x "$AMUX_E2E_SERVER_BIN" ] || { echo "[e2e] AMUX_E2E_SERVER_BIN is not an executable: $AMUX_E2E_SERVER_BIN" >&2; exit 1; }
   echo "[e2e] SOURCE: prebuilt server $AMUX_E2E_SERVER_BIN (built once for this CI run)."
-  exec "$AMUX_E2E_SERVER_BIN"
+  serve "$AMUX_E2E_SERVER_BIN"
 fi
 if [ "${AMUX_E2E_WORKING_TREE:-0}" = "1" ]; then
   echo "[e2e] SOURCE: the WORKING TREE at $REPO — NOT committed HEAD (AMUX_E2E_WORKING_TREE=1)."
@@ -305,7 +317,7 @@ if build_head; then
   # The server reads its working directory (self_update, fs), and it always ran
   # from the worktree.
   cd "$WT" 2>/dev/null || cd "$REPO"
-  exec "$BIN"
+  serve "$BIN"
 fi
 echo "[e2e] WARNING: could not prepare a HEAD worktree at $WT — falling back to the WORKING TREE."
 echo "[e2e] On CI the tree is HEAD so this is exact; on a shared checkout a peer mid-edit can fail this run."

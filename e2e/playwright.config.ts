@@ -233,6 +233,7 @@ function checkSeeded<P extends { name: string; use?: { storageState?: unknown } 
 
 export default defineConfig({
   testDir: '.',
+  globalTeardown: path.join(__dirname, 'global-teardown.ts'),
   reporter: process.env.AMUX_E2E_EVIDENCE_DIR
     ? [['line'], ['./ci-evidence-reporter.mjs']] : undefined,
   // Real providers and peer coordination require the dedicated lifecycle lab.
