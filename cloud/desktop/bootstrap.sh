@@ -126,7 +126,12 @@ STAGE=$(mktemp -d /var/lib/amux-bootstrap.XXXXXX); chmod 755 "$STAGE"; CID=""
 trap '[[ -z "$CID" ]] || docker rm -f "$CID" >/dev/null 2>&1 || true; rm -rf "$STAGE"' EXIT
 # NO SECRET IS EVER AN ARGUMENT: every worker can read every process's arguments. curl takes one as a
 # config line on stdin: curl_line header "Cookie: ..." | curl -K - ...
-curl_line() { local v="${2//\\/\\\\}"; printf '%s = "%s"\n' "$1" "${v//\"/\\\"}"; }
+# A value holding a line break is refused: the next line would be an option of its own, and
+# "output = /etc/cron.d/x" is a file written by root.
+curl_line() {
+  [[ "$2" != *[[:cntrl:]]* ]] || { echo "FATAL: verdict=curl_line_refused: a control character in a curl $1" >&2; return 1; }
+  local v="${2//\\/\\\\}"; printf '%s = "%s"\n' "$1" "${v//\"/\\\"}"
+}
 IMAGE_BUILD="${AMUX_IMAGE_BUILD:-0}"
 [[ -n "$DOMAIN" || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_DOMAIN is required (the name Caddy gets a cert for)" >&2; exit 1; }
 [[ -n "$WEB_USERS" || "$FLEET" == 1 || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_WEB_USERS is required, e.g. 'ethan:pw:owner@x.com elliot:pw:elliot@y.com'" >&2; exit 1; }
@@ -630,6 +635,8 @@ member_token() {  # user email scope -> token (reuse when the scope matches, els
     https://127.0.0.1:8824/api/org/invites \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("token") or d.get("url","").rsplit("/",1)[-1])')
   [[ -n "$tok" ]] || { log "FATAL: invite for $u ($email) was refused"; exit 1; }
+  # What answers on 8824 runs as the user, so a worker can be the one answering.
+  [[ "$tok" =~ ^[A-Za-z0-9_-]+$ ]] || { log "FATAL: verdict=invite_token_refused: the invite for $u is not a token"; exit 1; }
   curl_line url "https://127.0.0.1:8824/invite/$tok" \
     | curl -sk -m 10 -K - -o /dev/null -X POST --data-urlencode "email=$email" --data-urlencode "name=$u"
   member_ok "$tok" "$scope" || { log "FATAL: accepted invite for $u did not yield a member with scope $scope"; exit 1; }

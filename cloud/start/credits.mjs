@@ -100,7 +100,7 @@ export class Ledger {
     return a.kind === 'self' && !(first && Date.now() - first > NEW_DAYS * DAY) ? LIMITS.new : LIMITS.known;
   }
   // A call whose end was never seen (this Worker was replaced mid-call) is charged its input, which
-  // the provider billed whatever happened next.
+  // the provider billed whatever happened next. If its end is seen after all, settle charges the rest.
   sweep() {
     for (const h of this.all(`SELECT * FROM holds WHERE ts < ?`, Date.now() - STALE_HOLD))
       this.settle({ id: h.id, cost: h.floor, model: h.model, worker: h.worker, how: 'lost' });
@@ -118,8 +118,12 @@ export class Ledger {
     a = this.renew(a);
     const now = Math.floor(Date.now() / 60e3);
     if (this.minute[0] !== now) this.minute = [now, 0];
-    if (++this.minute[1] > MAX_PER_MINUTE) return { ok: false, why: 'rate' };
-    if (this.one(`SELECT COUNT(*) n FROM holds`).n >= MAX_OPEN_CALLS) return { ok: false, why: 'rate' };
+    // Limits on one customer. The house ledger holds every customer's calls, so on it they would let
+    // one customer's open calls stop everyone's.
+    if (a.kind !== 'house') {
+      if (++this.minute[1] > MAX_PER_MINUTE) return { ok: false, why: 'rate' };
+      if (this.one(`SELECT COUNT(*) n FROM holds`).n >= MAX_OPEN_CALLS) return { ok: false, why: 'rate' };
+    }
     const held = this.held, cap = a.day_cap || this.limits(a).day;
     const dayLeft = cap - this.spentOn(today()) - held;
     if (dayLeft < min) return { ok: false, why: 'day_cap', cap };
@@ -136,11 +140,21 @@ export class Ledger {
   }
   settle({ id, cost, worker, model, tin = 0, tcached = 0, twrite = 0, tout = 0, searches = 0, how = 'usage' }) {
     const h = this.one(`SELECT * FROM holds WHERE id=?`, id);
-    if (!h) return { ok: false, why: 'no such call' };          // settled already, or never held
+    // Swept as lost, and now its end is here: charge what the sweep did not.
+    const lost = h ? null : this.one(`SELECT * FROM calls WHERE id=? AND how='lost'`, id);
+    if (!h && !lost) return { ok: false, why: 'no such call' };  // settled already, or never held
+    if (lost) {
+      cost = Math.max(cost, lost.cost);
+      this.sql.exec(`UPDATE calls SET tin=?,tcached=?,twrite=?,tout=?,searches=?,cost=?,how=? WHERE id=?`, tin, tcached, twrite, tout, searches, cost, how, id);
+      return this.charge(cost - lost.cost);
+    }
     this.sql.exec(`DELETE FROM holds WHERE id=?`, id);
     if (how === 'refused') return { ok: true, cost: 0 };         // the provider never ran it
     this.sql.exec(`INSERT INTO calls(id,ts,day,worker,model,tin,tcached,twrite,tout,searches,cost,how) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
       id, Date.now(), today(), h.worker, h.model, tin, tcached, twrite, tout, searches, cost, how);
+    return this.charge(cost);
+  }
+  charge(cost) {
     const a = this.renew(this.acct);
     if (a.kind === 'house') return { ok: true, cost, day: this.spentOn(today()), cap: a.day_cap };
     const inc = Math.min(a.included, cost);
@@ -307,15 +321,28 @@ export function cleanRequest(b) {
   body.max_output_tokens = Math.min(MAX_OUTPUT, asked > 0 ? Math.floor(asked) : MAX_OUTPUT);
   return { body, model };
 }
-// An upper estimate of input tokens. Ordinary text is about 4 bytes a token, so half the bytes leaves
-// room; anything outside ASCII counts a token a byte. Images count a flat amount.
-export function inputEstimate(text) {
+// An upper estimate of a cleaned request's input tokens. Ordinary text is about 4 bytes a token, so half
+// the bytes leaves room; punctuation can be a token each, and anything outside ASCII a token a byte.
+// An image counts a flat amount, but only where the provider reads one: a content part of a message or
+// of a tool's output. The same text anywhere else is text, and is billed as text.
+const DATA_IMAGE = /^data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]*$/i;
+export function inputEstimate(body) {
   let images = 0;
-  const t = text.replace(/"data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]*"/gi, () => { images++; return '""'; });
-  images += (t.match(/"image_url":"http/g) || []).length;
-  let wide = 0;
-  for (let i = 0; i < t.length; i++) if (t.charCodeAt(i) > 127) wide++;
-  return Math.ceil((t.length - wide) / 2) + wide * 3 + images * IMAGE_TOKENS;
+  const part = p => {
+    if (p?.type !== 'input_image' || typeof p.image_url !== 'string') return p;
+    images++;
+    return DATA_IMAGE.test(p.image_url) ? { ...p, image_url: '' } : p;
+  };
+  const parts = v => Array.isArray(v) ? v.map(part) : v;
+  const input = Array.isArray(body.input) ? body.input.map(i => i && typeof i === 'object' ? { ...i, content: parts(i.content), output: parts(i.output) } : i) : body.input;
+  const t = JSON.stringify({ ...body, input });
+  let wide = 0, marks = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if (c > 127) wide++;
+    else if (!(c >= 97 && c <= 122) && !(c >= 65 && c <= 90) && !(c >= 48 && c <= 57) && c !== 32) marks++;
+  }
+  return Math.ceil((t.length - wide - marks) / 2) + marks + wide * 3 + images * IMAGE_TOKENS;
 }
 export function costOf(model, u) {
   const [pin, pcached, pwrite, pout] = PRICES[model];
@@ -366,9 +393,11 @@ export async function aiRoute(req, env, ctx, notify) {
   const who = (await mac(env, 'who|' + sub)).slice(0, 32);
   body.safety_identifier = who;                         // lets the provider act on one customer, not on all
   body.prompt_cache_key = (await mac(env, `cache|${sub}|${String(parsed.prompt_cache_key || '').slice(0, 200)}`)).slice(0, 48);
-  const est = inputEstimate(JSON.stringify(body));
+  const est = inputEstimate(body);
   if (est > LONG_INPUT * 2) return aiError(400, 'too_large', 'This conversation is too long. Start a new one or compact it.');
-  const [pin, , pwrite, pout] = PRICES[model], rate = Math.max(pin, pwrite);
+  // Over LONG_INPUT the provider charges more for the whole call, so a call that may be is held at that.
+  const long = est > LONG_INPUT, [pin, , pwrite] = PRICES[model], rate = Math.max(pin, pwrite) * (long ? 2 : 1);
+  const pout = PRICES[model][3] * (long ? 1.5 : 1);
   const searchHold = JSON.stringify(body).includes('"web_search"') ? 5 * SEARCH_NANO : 0;
   const outMin = Math.min(MIN_OUTPUT, body.max_output_tokens);
   const inHold = est * rate + searchHold;

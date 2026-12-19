@@ -7,6 +7,8 @@
 #   - SSH: no root password, 3 tries per connection, no X11; fail2ban bans guessers. Password
 #     sign-in is bootstrap.sh's call (00-amux-no-password.conf, read first, so it wins).
 #   - unattended security upgrades.
+#   - only root reaches the provider's metadata address. The server's first-boot data is served there to
+#     any process that asks, with this server's sign-in key, password hash and AI token in it.
 #   - Caddy hands the door the visitor's real address as X-Real-IP ({client_ip}), overwriting
 #     anything the client sent, so the door's wrong-password throttle counts the right address.
 # When the host is behind Cloudflare: /etc/amux/edge says "cloudflare" (bootstrap.sh writes it for
@@ -57,6 +59,43 @@ fi
 U=/etc/apt/apt.conf.d/20auto-upgrades
 want_u=$'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n'
 [[ "$(cat "$U" 2>/dev/null)"$'\n' == "$want_u" ]] || { printf '%s' "$want_u" > "$U"; notes+=("unattended upgrades on"); }
+
+# ── The provider's metadata address, for root only ──
+# In ufw's own files, so it holds from boot. First in the chain: ufw accepts loopback and known
+# connections next. Web ports alone, since on Google's servers the same address answers DNS.
+meta=unchanged
+if [[ -f /etc/ufw/before.rules ]]; then
+  meta=$(python3 - <<'EOF3'
+import os, re, sys
+out = "unchanged"
+for path, chain, addr in (("/etc/ufw/before.rules", "ufw-before-output", "169.254.169.254"),
+                          ("/etc/ufw/before6.rules", "ufw6-before-output", "fe80::a9fe:a9fe")):
+    try:
+        old = open(path).read()
+    except FileNotFoundError:
+        continue
+    s = re.sub(r"# amux-metadata begin\n.*?# amux-metadata end\n", "", old, flags=re.S)
+    rule = (f"# amux-metadata begin\n-A {chain} -d {addr} -p tcp -m multiport --dports 80,443 "
+            f"-m owner ! --uid-owner 0 -j REJECT\n# amux-metadata end\n")
+    first = re.search(rf"^-A {chain} ", s, re.M)
+    if not first:
+        sys.exit(print("failed"))
+    s = s[:first.start()] + rule + s[first.start():]
+    if s != old:
+        with open(path + ".amux", "w") as f:
+            f.write(s)
+        os.chmod(path + ".amux", os.stat(path).st_mode & 0o777)
+        os.replace(path + ".amux", path)
+        out = "changed"
+print(out)
+EOF3
+)
+  if [[ "$meta" == changed ]]; then
+    if ! ufw status 2>/dev/null | grep -q '^Status: active' || ufw reload >/dev/null 2>&1; then notes+=("metadata address for root only"); else meta=failed; fi
+  fi
+fi
+iptables -C ufw-before-output -d 169.254.169.254 -p tcp -m multiport --dports 80,443 -m owner ! --uid-owner 0 -j REJECT 2>/dev/null \
+  && meta=root_only || say "WARN verdict=edge_metadata_open rules=$meta any process can read this server's first-boot data"
 
 # ── Cloudflare ranges (always fetched: the detection below needs them) ──
 ranges=()
@@ -157,4 +196,4 @@ EOF
 fi
 
 web_open=$(ufw status 2>/dev/null | grep -cE '^(80|443|8443)/tcp( \(v6\))? +ALLOW +Anywhere' || true)
-say "verdict=edge_hardened edge=$EDGE edge_from=$how cloudflare_ranges=${#ranges[@]} web_rules_open_to_anyone=$web_open changes=\"${notes[*]:-none}\""
+say "verdict=edge_hardened edge=$EDGE edge_from=$how cloudflare_ranges=${#ranges[@]} web_rules_open_to_anyone=$web_open metadata=$meta changes=\"${notes[*]:-none}\""

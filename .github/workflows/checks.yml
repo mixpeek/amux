@@ -162,7 +162,7 @@ jobs:
       # Prepaid AI credits: no spending past the balance, no credit without a payment,
       # refunds and disputes taken back, and the concierge admin page's sign-in.
       - name: Cloud signup, AI credits and concierge (offline fakes)
-        run: node --no-warnings cloud/start/test-worker.mjs && node --no-warnings cloud/start/test-credits.mjs
+        run: node --no-warnings cloud/start/test-worker.mjs && node --no-warnings cloud/start/test-credits.mjs && node --no-warnings cloud/start/test-credits-independent.mjs
       # Who a visitor is, and what a tunnel may see of them: attacks written from
       # the findings of 2026-12-18 and the code before the fix.
       - name: Cloud gateway identity and tunnel attacks
@@ -599,6 +599,10 @@ jobs:
           docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash -c
           'apt-get update -qq && apt-get install -y -qq jq git python3 make >/dev/null &&
           bash /w/cloud/desktop/test_update_home_attacks_independent.sh /w/cloud/desktop/update.sh'
+      - name: A Cloud server's setup sends no invite token that could add a curl option
+        run: bash cloud/desktop/test_bootstrap_token_independent.sh
+      - name: On a Cloud server, only root reaches the provider's metadata address
+        run: docker run --rm --cap-add NET_ADMIN -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_edge_metadata_independent.sh
       - name: The sign-in door throttles password guessing and enforces the owner's address allowlist
         run: python3 -m unittest cloud/desktop/test_door_page.py cloud/desktop/test_door_throttle.py cloud/desktop/test_door_allowlist.py cloud/desktop/test_door_owner_proof.py cloud/desktop/test_door_totp.py
       - name: Python reading a shared site-packages defaults grpc to fork-safe (Mac crashes RCA 20261018-105230)

@@ -181,9 +181,15 @@ await test('requests are cleaned: no other models, stored objects, paid tools or
   eq(Object.keys(w.sent[0].headers).filter(h => /exclude|organization/.test(h)), [], 'headers not forwarded');
 });
 await test('the token estimate covers dense text and images', async () => {
-  eq([inputEstimate('a'.repeat(4000)) >= 1000, inputEstimate('漢'.repeat(100)) >= 300], [true, true], 'text');
-  const img = JSON.stringify({ image_url: 'data:image/png;base64,' + 'A'.repeat(400000) });
-  eq(inputEstimate(img) < 12000 && inputEstimate(img) >= 10000, true, 'image is flat');
+  eq([inputEstimate({ input: 'a'.repeat(4000) }) >= 1000, inputEstimate({ input: '漢'.repeat(100) }) >= 300, inputEstimate({ input: '{;'.repeat(500) }) >= 1000], [true, true, true], 'text');
+  const url = 'data:image/png;base64,' + 'A'.repeat(400000), img = { type: 'input_image', image_url: url };
+  for (const item of [{ role: 'user', content: [img] }, { type: 'function_call_output', output: [img] }]) {
+    const n = inputEstimate({ input: [item] });
+    eq(n < 12000 && n >= 10000, true, 'image is flat');
+  }
+  for (const b of [{ input: 'x', instructions: url }, { input: url }, { input: [{ role: 'user', content: [{ type: 'input_text', text: url }] }] },
+    { input: 'x', tools: [{ type: 'function', parameters: { type: 'input_image', image_url: url } }] }])
+    eq(inputEstimate(b) > 200000, true, 'an image anywhere else is text');
 });
 await test('the ceiling on our own bill stops every customer, and their balances are untouched', async () => {
   const w = world({ HOUSE_DAY_USD: '0.5' }), a = await account(w, 'sub_h1', 50), b = await account(w, 'sub_h2', 50);
