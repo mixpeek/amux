@@ -56,6 +56,12 @@ test('worker takes and global takes are labelled and filtered apart', async ({ p
     await expect(sel).toHaveValue(worker);
     await expect(body).not.toContainText(said.global);
 
+    // Deleting a take from History removes it there, not only from its worker's tab.
+    await page.evaluate(id => { (window as any)._dictDelete(id); }, ids[ids.length - 1]);
+    await page.locator('#modal-btns .btn.danger').click();
+    await sel.selectOption('*');
+    await expect.poll(async () => (await body.locator('.dict-row').allInnerTexts()).filter(t => t.includes(said.worker) || t.includes(said.global)).length).toBe(1);
+
     // Phone: the history controls are one row, touchable, inside the screen.
     const vp = page.viewportSize()!;
     if (vp.width <= 600) {

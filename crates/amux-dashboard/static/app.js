@@ -35526,6 +35526,11 @@ function _dictRenderGHistory() {
     : '<div class="dict-empty">' + (q ? 'No matches.' : _dictGScope === '' ? 'No global dictations yet. Takes from the Mac dictation bar, the iPhone keyboard and anywhere outside a worker land here.'
       : 'No dictations yet.') + '</div>';
 }
+// A take can be on screen twice: in its worker's tab and in the Dictation tab's History.
+function _dictChanged() {
+  _dictLoad();
+  if (document.getElementById('dict-g-body')) _dictGHistoryLoad();
+}
 function _dictById(id) { return _dictItems.find(i => i.id === id) || _dictGItems.find(i => i.id === id); }
 // Teach the dictionary from a past dictation: the word selected in that row becomes the
 // misspelling to correct, and every later dictation applies the fix (server prompt).
@@ -35548,19 +35553,20 @@ async function _dictAiEdit(id) {
     headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ instruction }) });
   const d = await r.json();
   if (d.error) { showToast('Edit failed: ' + d.error); return; }
-  showToast('AI edit applied'); _dictLoad();
+  showToast('AI edit applied'); _dictChanged();
 }
 async function _dictUndo(id) {
   const r = await fetch(API + '/api/dictation/history/' + id + '/edit', { method: 'POST',
     headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ undo: true }) });
   const d = await r.json();
   if (d.error) { showToast('Undo failed'); return; }
-  showToast('Reverted to the original'); _dictLoad();
+  showToast('Reverted to the original'); _dictChanged();
 }
 async function _dictDelete(id) {
   if (!(await showConfirm('Delete this transcription?', 'Delete', true))) return;
-  await fetch(API + '/api/dictation/history/' + id, { method: 'DELETE', headers: _authHeaders() });
-  _dictLoad();
+  const r = await fetch(API + '/api/dictation/history/' + id, { method: 'DELETE', headers: _authHeaders() }).catch(() => null);
+  if (!r || !r.ok) showToast('Not deleted: ' + (r ? 'the server answered ' + r.status : 'no connection'));
+  _dictChanged();
 }
 
 // ── Dictionary ──

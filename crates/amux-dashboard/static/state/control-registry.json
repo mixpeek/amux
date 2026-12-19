@@ -1854,6 +1854,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictChanged": {
+      "kind": "command._dictChanged",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictClearAll": {
       "kind": "command._dictClearAll",
       "feedback_required": true,
