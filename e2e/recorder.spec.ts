@@ -220,3 +220,19 @@ test('a second window never takes over a recording another window is still makin
   }, { timeout: 45_000, intervals: [3000] }).toBe('synced');
   expect((await other.evaluate(async (rid) => _recorderGet(rid), id))!.recovered).toBe(true);
 });
+
+test('a recording another window has just filed stays synced here, not "Nothing was captured"', async ({ page }) => {
+  await useTempFolder(page);
+  await openRecord(page);
+  const id = await record(page, 2);
+  await expect(page.locator(`.recorder-item[data-rec-id="${id}"]`)).toHaveAttribute('data-sync-state', 'synced', { timeout: 30_000 });
+  // This window read the list while the recording was still waiting; by the time it looks for
+  // the audio, the other window has filed it and removed the device copy.
+  const state = await page.evaluate(async (rid) => {
+    const w = window as any, stale = Object.assign({}, await _recorderGet(rid), { state: 'local' });
+    const left = (await _recorderChunks(rid)).length;
+    await w._recorderUpload(stale);
+    return { left, state: (await _recorderGet(rid))!.state };
+  }, id);
+  expect(state).toEqual({ left: 0, state: 'synced' });
+});

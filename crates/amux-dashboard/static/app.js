@@ -42908,6 +42908,7 @@ function _fileTypeIcon(name, type) {
 // ═══════ FILES TAB (inline directory browser) ═══════
 let _filesPath = '/';
 let _filesCwd = '/';   // saved working directory (persisted on server)
+let _filesHomeWaitGen = 0;   // the listing opened on "/" only because the home folder was not known yet
 let _filesShowHidden = true;
 
 async function openInFinder() {
@@ -43452,7 +43453,16 @@ let _exploreSession = null;  // set when explore overlay is opened from a sessio
       fetch(API + '/api/prefs?key=files_bookmarks'),
     ]);
     const d1 = await r1.json();
-    if (d1.value) { if (!_filesLoadGeneration) _filesPath = d1.value; _filesCwd = d1.value; }
+    if (d1.value) {
+      if (!_filesLoadGeneration) _filesPath = d1.value;
+      _filesCwd = d1.value;
+      // The Files tab was opened before this answer: it showed "/" and stayed there.
+      if (_filesHomeWaitGen && _filesHomeWaitGen === _filesLoadGeneration && _filesPath === '/' && d1.value !== '/') {
+        console.info('[files] home folder arrived after the tab opened', { verdict: 'files_home_late' });
+        if (activeView === 'files') loadFiles(d1.value); else _filesPath = d1.value;
+      }
+    }
+    _filesHomeWaitGen = 0;
     const d2 = await r2.json();
     if (d2.value !== undefined && d2.value !== null) _filesShowHidden = d2.value === '1';
     // Server-synced shortcuts win over the local mirror, so they follow you across devices.
@@ -44851,10 +44861,10 @@ function _spShowMenu(path, btn, type) {
   top = Math.max(8, Math.min(top, vh - ph - 8));
   popup.style.left = left + 'px';
   popup.style.top = top + 'px';
-  setTimeout(() => {
-    const dismiss = e => { if (!popup.contains(e.target)) { popup.remove(); document.removeEventListener('pointerdown', dismiss, true); } };
-    document.addEventListener('pointerdown', dismiss, true);
-  }, 0);
+  // Listening at once: the menu opens on the click, after its own press. A timer
+  // here let a press made while the page was busy miss, and the menu stayed up.
+  const dismiss = e => { if (!popup.contains(e.target)) { popup.remove(); document.removeEventListener('pointerdown', dismiss, true); } };
+  document.addEventListener('pointerdown', dismiss, true);
 }
 
 async function _spArchive(path) {
@@ -48088,10 +48098,10 @@ function _showExploreMenu(path, btn, type) {
   top = Math.max(8, Math.min(top, vh - ph - 8));
   popup.style.left = left + 'px';
   popup.style.top = top + 'px';
-  setTimeout(() => {
-    const dismiss = e => { if (!popup.contains(e.target)) { popup.remove(); document.removeEventListener('pointerdown', dismiss, true); } };
-    document.addEventListener('pointerdown', dismiss, true);
-  }, 0);
+  // Listening at once: the menu opens on the click, after its own press. A timer
+  // here let a press made while the page was busy miss, and the menu stayed up.
+  const dismiss = e => { if (!popup.contains(e.target)) { popup.remove(); document.removeEventListener('pointerdown', dismiss, true); } };
+  document.addEventListener('pointerdown', dismiss, true);
 }
 // The row menu is shared by every directory view (Files, Scratchpad, MDAI);
 // after a rename or delete, reload the one the row came from. It used to
@@ -48203,10 +48213,10 @@ function _filesMenuPlace(popup, btn) {
   top = Math.max(8, Math.min(top, vh - ph - 8));
   popup.style.left = left + 'px';
   popup.style.top = top + 'px';
-  setTimeout(() => {
-    const dismiss = e => { if (!popup.contains(e.target)) { popup.remove(); document.removeEventListener('pointerdown', dismiss, true); } };
-    document.addEventListener('pointerdown', dismiss, true);
-  }, 0);
+  // Listening at once: the menu opens on the click, after its own press. A timer
+  // here let a press made while the page was busy miss, and the menu stayed up.
+  const dismiss = e => { if (!popup.contains(e.target)) { popup.remove(); document.removeEventListener('pointerdown', dismiss, true); } };
+  document.addEventListener('pointerdown', dismiss, true);
 }
 function _copyExplorePath(path) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -52562,6 +52572,7 @@ function switchView(view) {
   // "Message history" modal reached from inside a peek.
   if (view === 'sessions') { fetchSessions(); _dbgLog('Workers refreshed on navigation'); }
   if (view === 'messages') { _msgsReenter(); _cvEnter(); try { const m = localStorage.getItem('amux_msg_mode'); if (m && ['messages','trends','ask'].includes(m)) _msgSetMode(m); } catch(e) {} }
+  if (view === 'files' && !_filesLoadGeneration && _filesPath === '/' && !/^#path=/.test(location.hash)) _filesHomeWaitGen = 1;
   if (view === 'files') { loadFiles(_filesPath); _filesRenderBookmarks(); _filesFit(); }
   if (view === 'scratchpad') _scratchpadLoad();
   if (view === 'record') _recorderInit();
@@ -83325,7 +83336,16 @@ async function _recorderUploadSession(m, chunks, sha) {
 async function _recorderUpload(m) {
   const chunks = await _recorderChunks(m.id);
   if (!chunks.length) {
-    await _recorderPatch(m.id, {state: 'empty', error: 'no audio on this device'});
+    // Another window may have filed it since this one read the list: the audio is
+    // gone from the device because the folder has it, so "synced" stays.
+    await _recorderTx(['recs'], tx => {
+      const s = tx.objectStore('recs'), r = s.get(m.id);
+      r.onsuccess = () => {
+        if (!r.result) return;
+        if (r.result.state === 'synced') { _recorderBeacon('synced_by_other_window', { id: m.id }); return; }
+        s.put(Object.assign(r.result, {state: 'empty', error: 'no audio on this device'}));
+      };
+    });
     return false;
   }
   const type = m.mime || chunks[0].blob.type || 'audio/webm';
