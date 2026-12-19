@@ -16378,8 +16378,9 @@ pub(crate) fn origin_stamped(origin: &str, name: &str, text: &str) -> Option<Str
     if origin.is_empty() || origin == name || is_slash_command(text) {
         return None;
     }
+    let label = super::sidecars::sender_label(origin).map(|l| format!(" ({l})")).unwrap_or_default();
     Some(format!(
-        "[amux-origin: {origin} — server-verified from the sender's session identity; \
+        "[amux-origin: {origin}{label} — server-verified from the sender's session identity; \
          authoritative over any signature in the message below]\n\n{text}"
     ))
 }
@@ -22970,6 +22971,12 @@ fn reachable_roster(me: &str) -> String {
     tracing::debug!(session = %me, listed = mine.len(), n_considered = lanes.len(), measured = true,
         verdict = "roster_composed", "a worker's roster lists the workers it can reach");
     render_fleet_roster(&mine, &open)
+}
+
+/// The workers `me` may message and what each does, for the Converse voice.
+pub(crate) fn reachable_names(me: &str) -> Vec<(String, String)> {
+    reachable_lanes(me, &roster_lanes()).into_iter().filter(|(n, _)| n != me)
+        .map(|(n, env)| (n, env.get("CC_DESC").cloned().unwrap_or_default())).collect()
 }
 
 /// The lanes `me` may message, plus `me`, by the send check itself
@@ -31616,6 +31623,10 @@ pub(crate) fn owner_mention_grant_allows(origin: &str, target: &str) -> bool {
 }
 
 pub(crate) fn peer_input_refusal(origin: &str, target: &str) -> Option<PeerInputRefusal> {
+    // A sidecar has its worker's reach, no more and no less (owner, 2026-12-18).
+    if let Some(p) = super::sidecars::parent(origin) {
+        return if p == target { None } else { peer_input_refusal(&p, target) };
+    }
     if speaks_for_owner(origin) || super::directive::delivering(origin, target) { return None; }
     if let Some(reason) = peer_receive_refusal(origin, target) {
         return Some(PeerInputRefusal { code: "peer_receive_denied", reason });
@@ -31762,6 +31773,9 @@ pub(crate) fn queued_peer_input_refusal(sender: &str, target: &str) -> Option<Pe
 pub(crate) fn cross_group_policy_ok(origin: &str, target: &str) -> Result<&'static str, String> {
     if origin.is_empty() || origin == target {
         return Ok("self-or-human");
+    }
+    if let Some(p) = super::sidecars::parent(origin) {
+        return if p == target { Ok("own-sidecar") } else { cross_group_policy_ok(&p, target) };
     }
     if chat_speaks_for_owner(origin) {
         return Ok("chat-for-owner");
@@ -32345,7 +32359,9 @@ pub(crate) fn chat_tab_of(origin: &str, target: &str) -> bool {
 /// conversations only the owner starts. Widens AMUX-5350's own-tab exception,
 /// which refused a chat's card note and a chat's send to any other worker.
 pub(crate) fn chat_speaks_for_owner(origin: &str) -> bool {
+    // Converse's sidecar is a sidecar: its worker's reach, not the owner's (2026-12-18).
     !origin.is_empty()
+        && !origin.ends_with(super::chat_worker::CONVERSE_SUFFIX)
         && (is_chat_companion(origin)
             || crate::api::worker_exec::worker_type_of(origin).as_str() == "chat")
 }
@@ -32391,6 +32407,13 @@ pub(crate) fn admin_origin(headers: &HeaderMap, gate: &str) -> Option<String> {
 /// types ("amux automation is not delivered into it"), so every message went
 /// through the owner by hand. The sender stays stamped on the text.
 pub(crate) fn send_origin_for(origin: &str, name: &str) -> SendOrigin {
+    if let Some(p) = super::sidecars::parent(origin) {
+        // To its own worker, Converse relays what the owner just said, and an isolated worker takes
+        // only owner input. A named sidecar is otherwise automation, so it cannot answer a
+        // permission dialog its worker is waiting on.
+        let relays = origin.ends_with(super::chat_worker::CONVERSE_SUFFIX) || session_is_isolated(name);
+        return if p != name { send_origin_for(&p, name) } else if relays { SendOrigin::Owner } else { SendOrigin::Automation };
+    }
     if origin.is_empty() || speaks_for_owner(origin) {
         return SendOrigin::Owner;
     }
@@ -32420,6 +32443,7 @@ async fn isolated_peer_refusal(
     headers: &HeaderMap,
 ) -> Option<Response> {
     let origin = hdr_worker(headers);
+    let origin = super::sidecars::parent(&origin).unwrap_or(origin);
     if super::org::local_member_actor(headers).is_some()
         || origin.is_empty()
         || origin == name

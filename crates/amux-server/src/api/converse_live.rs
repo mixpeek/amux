@@ -50,7 +50,8 @@ pub(crate) fn live_instructions(worker: &str, context: &str, resume: &str, perso
          Backend tools:\n\
          - Status: what {worker} is doing now, its terminal, its latest reply.\n\
          - Sidecar: a strong agent with {worker}'s files, code and tools, for anything that needs reading, \
-           reasoning or research. It may take a minute.\n\
+           reasoning or research, and for anything to be done for {worker}. It may take a minute. It closes \
+           when the call ends: if the owner is about to hang up while it works, say that ending the call stops it.\n\
          - Board: list, add, note or move {worker}'s cards.\n\
          - Messages: tell or steer {worker}, ask its chat, reach the other workers it may message.\n\
          - amux: schedules, memories, sessions and the rest of the amux API as {worker}.\n\n\

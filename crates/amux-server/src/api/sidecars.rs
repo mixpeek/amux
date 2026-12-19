@@ -8,8 +8,9 @@
 //! environment and its vault secrets, on a conversation of its own. It is keyed
 //! `<worker>@sc-<id>`, which can never be a worker name (`@` is refused by valid_session_name), so
 //! the fleet, the board, steering, schedules and messages never see it: nothing is delivered to it.
-//! Its pane runs without the worker's identity (`AMUX_SESSION` and friends are unset after the
-//! worker's prelude), so its hooks report nothing as the worker either.
+//! Its pane runs under its own name (`AMUX_SESSION=<worker>@sc-<id>`), so its hooks report nothing
+//! as the worker. By that name it messages whoever its worker may (`parent`) and reads only its
+//! worker (sidecar_scope.rs), and it starts with its worker's rules plus that scope (`scope_note`).
 //!
 //! History: the pane stays after its CLI exits (`remain-on-exit`), and every peek also writes the
 //! capture to `<amux home>/sidecars/<worker>/<id>.txt`, so a stopped or lost pane still shows what
@@ -34,7 +35,7 @@
 //! (`starting` in the list while it runs, `error` on the record if it failed).
 //!
 //! Verdicts: sidecar_saved, sidecar_created, sidecar_restarted, sidecar_create_repeated, sidecar_start_failed, sidecar_stopped, sidecar_deleted,
-//! sidecar_renamed, sidecar_send_failed, sidecar_refused.
+//! sidecar_renamed, sidecar_send_failed, sidecar_refused, converse_named_sidecars_stopped, converse_sidecar_left_running.
 
 use super::session_verbs::{self as sv, sh_quote};
 use super::AppState;
@@ -56,9 +57,135 @@ fn records_path(worker: &str) -> PathBuf {
 fn history_path(worker: &str, id: &str) -> PathBuf {
     dir().join(worker).join(format!("{id}.txt"))
 }
+/// The rules it starts with: its worker's, plus its own scope.
+fn rules_path(worker: &str, id: &str) -> PathBuf {
+    dir().join(worker).join(format!("{id}.rules.md"))
+}
 /// The lane key: tmux names its session `amux-<key>`; never a worker name.
 pub(crate) fn key(worker: &str, id: &str) -> String {
     format!("{worker}@sc-{id}")
+}
+
+/// The worker `origin` is a sidecar of: Converse's own, or a named one on that worker's record.
+/// A name alone proves nothing, so an id the worker does not have is nobody's.
+pub(crate) fn parent(origin: &str) -> Option<String> {
+    if let Some(w) = origin.strip_suffix(super::chat_worker::CONVERSE_SUFFIX) {
+        return sv::valid_session_name(w).then(|| w.to_string());
+    }
+    let (w, id) = parse_key(origin)?;
+    find(w, id).map(|_| w.to_string())
+}
+
+/// How a message from a sidecar names its sender, with who to answer: a sidecar takes no messages.
+pub(crate) fn sender_label(origin: &str) -> Option<String> {
+    let w = parent(origin)?;
+    let name = parse_key(origin).and_then(|(w, id)| find(w, id)).and_then(|(l, i)| l[i]["name"].as_str().map(String::from)).unwrap_or_else(|| "Converse".into());
+    Some(format!("{w}'s sidecar \"{name}\"; it is not the owner, and it takes no messages, so answer {w}"))
+}
+
+/// What a sidecar's CLI is told about its place: its worker's context, and the limit on reading.
+pub(crate) fn scope_note(worker: &str, folder: &str) -> String {
+    format!("# You are a sidecar of the amux worker {worker}\n\n\
+        You work beside {worker}, in its folder ({folder}), with its rules and tools, on a conversation of your own.\n\n\
+        Its current state, whenever you need it:\n\
+        - `amux peek {worker}`: its terminal now.\n\
+        - `amux info {worker}`: its settings and status.\n\
+        - `amux board grep <words> --session {worker}`: its cards.\n\n\
+        Your scope is {worker}. Read only its folder, its terminal, its cards and its messages. Do not read another \
+        worker's files, terminal, cards or state; the amux API refuses it. You may message the workers {worker} may \
+        message, with `amux send <name> --stdin`.\n")
+}
+
+/// The launch arguments with the scope note added to the worker's rules. Claude takes one appended
+/// prompt, so both travel in one file.
+fn with_scope_note(mut args: Vec<String>, provider: &str, note: &str, file: &std::path::Path) -> Result<Vec<String>, String> {
+    const FLAG: &str = "--append-system-prompt-file";
+    const DEV: &str = "developer_instructions=";
+    match provider {
+        "codex" => {
+            if let Some(a) = args.iter_mut().find(|a| a.starts_with(DEV)) {
+                let had: String = serde_json::from_str(&a[DEV.len()..]).map_err(|e| format!("the worker's rules could not be read: {e}"))?;
+                *a = format!("{DEV}{}", json!(format!("{had}\n\n{note}")));
+            } else {
+                args.extend(["-c".to_string(), format!("{DEV}{}", json!(note))]);
+            }
+        }
+        "claude" | "" => {
+            let at = args.iter().position(|a| a == FLAG).map(|i| i + 1).filter(|i| *i < args.len());
+            let had = match at {
+                Some(i) => std::fs::read_to_string(&args[i]).map_err(|e| format!("the worker's rules could not be read: {e}"))?,
+                None => String::new(),
+            };
+            std::fs::create_dir_all(file.parent().unwrap_or(&dir())).and_then(|()| std::fs::write(file, format!("{had}\n\n{note}")))
+                .map_err(|e| format!("the sidecar's context could not be written: {e}"))?;
+            let path = file.to_string_lossy().into_owned();
+            match at { Some(i) => args[i] = path, None => args.extend([FLAG.to_string(), path]) }
+        }
+        _ => {}
+    }
+    Ok(args)
+}
+
+/// The live conversation a sidecar was opened by, if a voice opened it.
+fn opened_by_voice(s: &Value) -> Option<&str> {
+    s["conversation"].as_str().filter(|_| s["conversation_ended"] != json!(true))
+}
+
+/// (worker, conversation) of every sidecar a voice opened whose call is not over.
+pub(crate) fn voice_opened() -> Vec<(String, String)> {
+    let workers = std::fs::read_dir(dir()).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(str::to_string));
+    let mut out: Vec<(String, String)> = workers.flat_map(|w| {
+        load(&w).iter().filter_map(opened_by_voice).map(|c| (w.clone(), c.to_string())).collect::<Vec<_>>()
+    }).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// A Converse conversation is over: the sidecars it opened by voice stop. Their screens are kept.
+/// Returns how many were stopped.
+pub(crate) async fn conversation_over(worker: &str, conversation: &str, why: &'static str) -> usize {
+    let ids: Vec<String> = {
+        let _held = records_lock();
+        let mut list = load(worker);
+        let mut ids = Vec::new();
+        for s in list.iter_mut().filter(|s| opened_by_voice(s) == Some(conversation)) {
+            ids.extend(s["id"].as_str().map(String::from));
+            // Once: one the owner starts again afterwards is theirs to stop.
+            s["conversation_ended"] = json!(true);
+        }
+        if !ids.is_empty() {
+            if let Err(e) = save(worker, &list) {
+                tracing::warn!(worker, error = %e, measured = true, n_considered = ids.len(), verdict = "sidecar_refused",
+                    "the end of a voice conversation could not be recorded on its sidecars; they are stopped all the same");
+            }
+        }
+        ids
+    };
+    let mut stopped = 0;
+    for id in &ids {
+        let k = key(worker, id);
+        // One still starting is waited for, or its terminal would open after the conversation.
+        for _ in 0..120 {
+            if !is_starting(&k) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        if sv::chat_terminal_alive(&k).await == Some(false) { continue; }
+        snapshot(worker, id).await;
+        sv::chat_terminal_kill(&k).await;
+        if sv::chat_terminal_alive(&k).await == Some(false) {
+            stopped += 1;
+        } else {
+            tracing::warn!(worker, id = %id, why, measured = true, n_considered = 1, verdict = "converse_sidecar_left_running",
+                "a sidecar opened by voice did not stop when its conversation ended");
+        }
+    }
+    if !ids.is_empty() {
+        tracing::info!(worker, conversation, why, stopped, measured = true, n_considered = ids.len(), verdict = "converse_named_sidecars_stopped",
+            "the sidecars a voice conversation opened were stopped with it");
+    }
+    stopped
 }
 
 /// `<worker>@sc-<id>` back into its worker and id, for the session routes.
@@ -168,15 +295,20 @@ async fn spawn(worker: &str, id: &str) -> Result<(), String> {
     let conv = if provider == "codex" { String::new() } else { super::chat_worker::new_conversation_id() };
     let mut args = super::chat_worker::terminal_args(&provider, &flags, &model, &conv, false);
     args.extend(sv::worker_rules_args(worker, &provider, isolated));
-    let launch = std::iter::once(super::chat_worker::provider_bin(&provider)).chain(args)
-        .map(|a| sh_quote(&a)).collect::<Vec<_>>().join(" ");
     let work_dir = {
         let d = cfg.get("CC_DIR").cloned().unwrap_or_default();
         if d.trim().is_empty() { std::env::var("HOME").unwrap_or_default() } else { sv::expanduser(&d).to_string_lossy().into_owned() }
     };
-    // The worker's environment, then without its identity: a sidecar is not the worker.
-    let prelude = format!("{}unset AMUX_SESSION AMUX_WORKER AMUX_WORKER_TOKEN AMUX_LANE; export AMUX_SIDECAR={}; ",
-        sv::headless_turn_prelude(worker, &provider, &work_dir), sh_quote(&k));
+    // An isolated worker receives no injected prompts, and neither does its sidecar.
+    if !isolated {
+        args = with_scope_note(args, &provider, &scope_note(worker, &work_dir), &rules_path(worker, id))?;
+    }
+    let launch = std::iter::once(super::chat_worker::provider_bin(&provider)).chain(args)
+        .map(|a| sh_quote(&a)).collect::<Vec<_>>().join(" ");
+    // The worker's environment under the sidecar's own name: it is not the worker, and a raw API
+    // call from it has to say so to be held to its scope (sidecar_scope.rs).
+    let prelude = format!("{}unset AMUX_WORKER_TOKEN AMUX_LANE; export AMUX_SESSION={k} AMUX_WORKER={k} AMUX_SIDECAR={k}; ",
+        sv::headless_turn_prelude(worker, &provider, &work_dir), k = sh_quote(&k));
     let secrets = super::vault_secrets::deliver(&crate::config::amux_home(), worker, super::vault_secrets::DeliveryPath::Launch)
         .map(|d| d.values).unwrap_or_default();
     sv::chat_terminal_spawn(&k, &work_dir, &prelude, &secrets, &launch).await?;
@@ -365,7 +497,7 @@ pub async fn list(State(state): State<AppState>, AxPath(worker): AxPath<String>,
     // Converse's lane has no name or screen to search; its messages are in Messages.
     let has_converse = has_converse && words.is_empty();
     Json(json!({"ok": true, "measured": true, "n_considered": total, "worker": worker, "sidecars": out,
-                "converse": if has_converse { json!({"key": converse, "name": "Converse"}) } else { Value::Null }})).into_response()
+                "converse": if has_converse { json!({"key": converse, "name": "Converse", "open": super::converse_session::is_open(&worker)}) } else { Value::Null }})).into_response()
 }
 
 const ID_TRIES: usize = 64;
@@ -404,8 +536,12 @@ pub async fn create(AxPath(worker): AxPath<String>, headers: HeaderMap, body: Op
             "a create repeated within moments returned the sidecar already made");
         return Json(json!({"ok": true, "sidecar": same, "existing": true})).into_response();
     }
-    let rec = json!({"id": id, "name": name, "created": now,
-                     "provider": super::chat_worker::provider_of(&worker)});
+    let mut rec = json!({"id": id, "name": name, "created": now,
+                         "provider": super::chat_worker::provider_of(&worker)});
+    // Opened by voice: it stops when that conversation ends.
+    if let Some(c) = body.as_ref().and_then(|b| b["conversation"].as_str()).filter(|c| super::converse::valid_id(c)) {
+        rec["conversation"] = json!(c);
+    }
     list.push(rec.clone());
     if let Err(e) = save(&worker, &list) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_start_failed", &e);
@@ -458,7 +594,7 @@ pub async fn stop(AxPath((worker, id)): AxPath<(String, String)>, headers: Heade
     Json(json!({"ok": true})).into_response()
 }
 
-pub async fn start(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap) -> Response {
+pub async fn start(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     if let Err(r) = admit(&worker, &headers) {
         return *r;
     }
@@ -471,6 +607,19 @@ pub async fn start(AxPath((worker, id)): AxPath<(String, String)>, headers: Head
     }
     if pane_state(&k).await == Some(true) {
         return Json(json!({"ok": true, "started": false})).into_response();
+    }
+    // The tab's Start sends a JSON header and no body, which Option<Json> refuses.
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    // One a voice opened, started by voice again, belongs to that call. One of the owner's does not.
+    if let Some(c) = body["conversation"].as_str().filter(|c| super::converse::valid_id(c)) {
+        let _held = records_lock();
+        if let Some((mut list, i)) = find(&worker, &id).filter(|(l, i)| l[*i]["conversation"].is_string()) {
+            list[i]["conversation"] = json!(c);
+            list[i]["conversation_ended"] = json!(false);
+            if let Err(e) = save(&worker, &list) {
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_refused", &e);
+            }
+        }
     }
     sv::chat_terminal_kill(&k).await;   // a dead pane kept for its history
     spawn_in_background(&worker, &id, "sidecar_restarted");
@@ -500,10 +649,11 @@ pub async fn delete(AxPath((worker, id)): AxPath<(String, String)>, headers: Hea
             return err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_refused", &format!("the sidecar list could not be saved: {e}"));
         }
     }
-    if let Err(e) = std::fs::remove_file(history_path(&worker, &id)) {
+    for file in [history_path(&worker, &id), rules_path(&worker, &id)] {
+        let Err(e) = std::fs::remove_file(&file) else { continue };
         if e.kind() != std::io::ErrorKind::NotFound {
-            tracing::warn!(worker, id, error = %e, measured = true, n_considered = 1, verdict = "sidecar_history_left",
-                "a deleted sidecar's history file could not be removed");
+            tracing::warn!(worker, id, file = %file.display(), error = %e, measured = true, n_considered = 1, verdict = "sidecar_history_left",
+                "a deleted sidecar's file could not be removed");
         }
     }
     tracing::info!(worker, id, measured = true, n_considered = 1, verdict = "sidecar_deleted", "a sidecar and its history were removed");
@@ -694,6 +844,49 @@ mod tests {
         h.insert("x-amux-session", "other".parse().unwrap());
         assert_eq!(admit("w1", &h).unwrap_err().status(), StatusCode::FORBIDDEN);
         assert_eq!(admit("nope", &HeaderMap::new()).unwrap_err().status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Owner, 2026-12-18: "the sidecar may message the same workers its parent worker can message".
+    #[test]
+    fn a_sidecar_messages_exactly_the_workers_its_parent_can() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let sessions = home.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        for (n, env) in [("w1", "CC_TAGS=gtm\n"), ("peer", "CC_TAGS=gtm\n"), ("far", "CC_TAGS=ops\n"), ("raw", "CC_TAGS=gtm\nCC_ISOLATED=1\n")] {
+            std::fs::write(sessions.join(format!("{n}.env")), env).unwrap();
+        }
+        save("w1", &[json!({"id": "a1b2c3", "name": "review"})]).unwrap();
+        save("raw", &[json!({"id": "d4e5f6", "name": "check"})]).unwrap();
+        for sc in ["w1@sc-a1b2c3", "w1@converse"] {
+            for to in ["peer", "far", "raw"] {
+                assert_eq!(sv::cross_group_policy_ok(sc, to).is_ok(), sv::cross_group_policy_ok("w1", to).is_ok(), "{sc} -> {to}");
+                assert_eq!(sv::peer_input_refusal(sc, to).is_none(), sv::peer_input_refusal("w1", to).is_none(), "{sc} -> {to}");
+            }
+            assert!(sv::cross_group_policy_ok(sc, "w1").is_ok(), "{sc} reaches its own worker");
+            assert!(sv::cross_group_policy_ok(sc, "far").is_err() && sv::cross_group_policy_ok(sc, "peer").is_ok(), "both answers occur");
+        }
+        assert!(sv::cross_group_policy_ok("raw@sc-d4e5f6", "raw").is_ok(), "an isolated worker's own sidecar");
+        assert!(sv::peer_input_refusal("w1@sc-ffffff", "peer").is_some(), "an id that is not on record is nobody");
+        let stamped = sv::origin_stamped("w1@sc-a1b2c3", "peer", "hello").unwrap();
+        assert!(stamped.contains("w1's sidecar \"review\"") && stamped.contains("answer w1"), "{stamped}");
+    }
+
+    #[test]
+    fn a_sidecar_starts_with_its_workers_rules_and_its_own_scope() {
+        let d = tempfile::tempdir().unwrap();
+        let (rules, mine) = (d.path().join("w1.md"), d.path().join("sc/a.rules.md"));
+        std::fs::write(&rules, "the worker's rules").unwrap();
+        let had = vec!["--append-system-prompt-file".to_string(), rules.to_string_lossy().into_owned()];
+        let note = scope_note("w1", "/repo");
+        let got = with_scope_note(had, "claude", &note, &mine).unwrap();
+        assert_eq!(got, vec!["--append-system-prompt-file".to_string(), mine.to_string_lossy().into_owned()], "one prompt file, not two");
+        let text = std::fs::read_to_string(&mine).unwrap();
+        assert!(text.contains("the worker's rules") && text.contains("amux peek w1") && text.contains("/repo"), "{text}");
+        assert_eq!(std::fs::read_to_string(&rules).unwrap(), "the worker's rules", "the worker's own file is untouched");
+        let codex = with_scope_note(vec!["-c".into(), "developer_instructions=\"old\"".into()], "codex", "new", &mine).unwrap();
+        assert_eq!(codex[1], "developer_instructions=\"old\\n\\nnew\"");
+        assert_eq!(with_scope_note(vec![], "claude", "n", &mine).unwrap().len(), 2, "a worker with no rules still gets the note");
     }
 
     #[test]

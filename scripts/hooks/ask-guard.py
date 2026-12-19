@@ -65,7 +65,9 @@ def main() -> int:
     # Only amux-managed, non-isolated workers. The installer wires this into
     # the operator's global Claude settings, so an unrelated Claude process
     # reaches here too and must be left alone.
-    if not session or env_on("CC_ISOLATED"):
+    # A worker name never holds an @: `<worker>@...` is a chat or a sidecar terminal, where the
+    # owner is present to answer the question on screen.
+    if not session or "@" in session or env_on("CC_ISOLATED"):
         return 0
     try:
         data = json.load(sys.stdin)

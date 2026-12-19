@@ -340,7 +340,7 @@ pub(crate) fn other_workers_named(worker: &str, path: &str, body: &Value, is_wor
     out
 }
 
-fn urldecode(s: &str) -> String {
+pub(crate) fn urldecode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -718,11 +718,11 @@ pub(crate) fn read_tool_log(dir: &Path, conversation_id: &str) -> Vec<Value> {
 
 /// `ask_worker` server-side: send to the chat companion as the owner, then
 /// wait for the assistant message of that turn.
-async fn ask_companion(state: &AppState, ident: &[(String, String)], key: &str, request: &str) -> (bool, u16, Value) {
+async fn ask_companion(state: &AppState, ident: &[(String, String)], key: &str, request: &str, conversation: Option<&str>) -> (bool, u16, Value) {
     let key = key.to_string();
     let msg_id = format!("cv-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
     let text = format!("{request}\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)");
-    let (code, body) = super::discover::local(ident, "POST", &format!("/api/sessions/{key}/send"), Some(json!({"text": text, "msg_id": msg_id}))).await;
+    let (code, body) = super::discover::local(ident, "POST", &format!("/api/sessions/{key}/send"), Some(json!({"text": text, "msg_id": msg_id, "conversation_id": conversation}))).await;
     if !(200..300).contains(&code) {
         return (false, code, json!({"error": "the chat companion did not take the question", "status": code, "body": body}));
     }
@@ -801,7 +801,7 @@ pub(crate) async fn tool_route(
             let heard = conversation_id.as_deref().map(|c| super::converse::recent_turns_text(&worker, c, ASK_CONTEXT_CHARS)).unwrap_or_default();
             // The sidecar by default; the Chat tab only when the owner asked for it.
             let key = if chat { super::chat_worker::companion_key(&worker) } else { super::chat_worker::converse_key(&worker) };
-            let (ok, status, r) = ask_companion(&state, &ident, &key, &with_conversation(&request, &heard)).await;
+            let (ok, status, r) = ask_companion(&state, &ident, &key, &with_conversation(&request, &heard), conversation_id.as_deref()).await;
             (ok, false, String::new(), status, r)
         }
         Plan::Peek { lines } => {
@@ -818,7 +818,7 @@ pub(crate) async fn tool_route(
             json!({"error": "sidecars are the owner's; a member can ask or tell the worker", "code": "converse_tool_member_refused"})),
         Plan::Sidecar(ask) => {
             let ident = caller_ident(&state, &headers, &uri, &worker);
-            let (ok, code, status, r) = super::converse_sidecar::run(&state, &ident, &worker, &ask).await;
+            let (ok, code, status, r) = super::converse_sidecar::run(&state, &ident, &worker, &ask, conversation_id.as_deref()).await;
             (ok, false, code, status, r)
         }
         Plan::More { part, tool } => {

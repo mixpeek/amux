@@ -120,14 +120,14 @@ async fn ready(ident: &[(String, String)], path: &str) -> Result<(), String> {
     Err(format!("it did not come up within {} seconds", READY_WAIT.as_secs()))
 }
 
-pub(crate) async fn run(_state: &AppState, ident: &[(String, String)], worker: &str, ask: &Ask) -> Out {
-    let out = act(ident, worker, ask).await;
+pub(crate) async fn run(_state: &AppState, ident: &[(String, String)], worker: &str, ask: &Ask, conversation: Option<&str>) -> Out {
+    let out = act(ident, worker, ask, conversation).await;
     tracing::info!(worker, action = %ask.action, ok = out.0, code = %out.1, measured = true, n_considered = 1,
         verdict = "converse_sidecar_used", "[converse] the voice used one of the worker's sidecars");
     out
 }
 
-async fn act(ident: &[(String, String)], worker: &str, ask: &Ask) -> Out {
+async fn act(ident: &[(String, String)], worker: &str, ask: &Ask, conversation: Option<&str>) -> Out {
     use super::discover::local;
     let base = format!("/api/sessions/{}/sidecars", urlencode(worker));
     let done = |(status, r): (u16, Value), yes: Value| -> Out {
@@ -135,7 +135,7 @@ async fn act(ident: &[(String, String)], worker: &str, ask: &Ask) -> Out {
         else { (false, r["code"].as_str().unwrap_or("").to_string(), status, json!({"status": status, "error": r["error"], "body": r})) }
     };
     if ask.action == "open" {
-        let (status, r) = local(ident, "POST", &base, Some(json!({"name": ask.name}))).await;
+        let (status, r) = local(ident, "POST", &base, Some(json!({"name": ask.name, "conversation": conversation}))).await;
         if !(200..300).contains(&status) {
             return done((status, r), Value::Null);
         }
@@ -175,7 +175,7 @@ async fn act(ident: &[(String, String)], worker: &str, ask: &Ask) -> Out {
         }
         "send" => done(local(ident, "POST", &format!("{path}/send"), Some(json!({"text": ask.text}))).await, json!({"sidecar": one["name"], "sent": true})),
         "keys" => done(local(ident, "POST", &format!("{path}/keys"), Some(json!({"keys": ask.keys}))).await, json!({"sidecar": one["name"], "pressed": ask.keys})),
-        a => done(local(ident, "POST", &format!("{path}/{a}"), Some(json!({}))).await, json!({"sidecar": one["name"], "action": a, "done": true})),
+        a => done(local(ident, "POST", &format!("{path}/{a}"), Some(json!({"conversation": conversation}))).await, json!({"sidecar": one["name"], "action": a, "done": true})),
     }
 }
 

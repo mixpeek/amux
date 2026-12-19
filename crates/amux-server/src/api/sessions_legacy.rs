@@ -141,7 +141,7 @@ pub static PANE_CAPTURE_LAST_TIMEOUT_DETAIL: std::sync::Mutex<Option<serde_json:
 /// Option and the status derivation treats an absent pane as "no contradicting
 /// evidence" — which is why bounding is safe here and would not be if the pane
 /// were load-bearing for a decision.
-fn capture_pane_bounded(pt: &str, lane: &str) -> Option<String> {
+pub(crate) fn capture_pane_bounded(pt: &str, lane: &str) -> Option<String> {
     // THE CHOKE POINT FOR EVERY PANE READ, which is why suppression belongs
     // here rather than at the three call sites.
     //

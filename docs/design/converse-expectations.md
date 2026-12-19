@@ -267,3 +267,40 @@ How to verify: `e2e/converse.spec.ts` ("Converse (GPT-Live)"), then one real
 call: ask for the worker's status, talk over the answer, and show it a screen.
 
 Status: built 2026-12-19.
+
+## 13. One call, one sidecar, scoped to its worker
+
+Set by the owner, 2026-12-18 (MSG-156614, MSG-156618, MSG-156622, MSG-156638,
+MSG-156643).
+
+- Work goes through the sidecar. The call's first request opens it, on a fresh
+  conversation. It stays open for the call and closes when the call ends, with
+  any turn still running. Named sidecars the voice opened in that call close
+  too. The owner's own sidecars are never touched. A call nobody ended (a
+  closed page, a crashed phone) is over after 15 minutes with no sign of life.
+- The voice says that hanging up stops the work, when it sees that coming.
+- Same reach as the worker. The call starts with the names of every worker its
+  worker may message. A message the owner asked for is sent without asking
+  again.
+- Orientation without digging. The voice always has the question on screen with
+  its choices, the newest lines of the terminal, the status, the card and the
+  latest reply. A question appearing or being answered is a live update. The
+  terminal is read when asked, because it redraws every second.
+- A sidecar starts with its worker's rules plus a short note: which worker it
+  belongs to, how to see that worker's terminal, cards and settings, and its
+  limits.
+- A sidecar messages exactly the workers its worker can. It reads only its own
+  worker's sessions, cards, messages, logs and files (`sidecar_scope.rs`).
+  `amux peek` refuses another worker too.
+
+Limit, stated plainly: the read rule covers the amux API and `amux peek`. A
+sidecar's CLI runs as the same macOS user as every worker, so its own file
+tools are told the rule and are not held to it. Holding them needs an OS
+sandbox.
+
+How to verify: `e2e/converse-sidecar-session.spec.ts`. In the log:
+`converse_sidecar_opened`, `converse_sidecar_stopped`,
+`converse_named_sidecars_stopped`, `sidecar_read_refused`.
+
+Status: built 2026-12-18. The open and close part was first built by amux-cloud
+on 2026-12-16 (9563596b3) and never landed.

@@ -16872,13 +16872,14 @@ async function doSend(name, text, identity = {}) {
   // A chat worker shows the message as a bubble with its own time; the
   // terminal's "[06:25 PM]" prefix only cluttered it.
   // A worker's Chat tab (`<worker>@chat`) is a chat too: no "[HH:MM]" stamp.
-  const chatTarget = _workerRenderer(name) === 'chat' || String(name).endsWith('@chat');
+  const chatTarget = _workerRenderer(name) === 'chat' || /@(chat|converse)$/.test(String(name));
   const payload = isSlashCmd || isolated || chatTarget ? text : _stampSendTime(text, new Date(), _cloudEmail || _localMemberEmail);
   // One msg_id per logical send, reused verbatim by the offline-queue replay:
   // the server dedups on it, so a retry after a lost response (e.g. the
   // server restarted mid-request AFTER the keys landed) can't deliver twice.
   identity.msg_id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
   const sendBody = JSON.stringify({text: payload, record_history: true, msg_id: identity.msg_id,
+                                   conversation_id: identity.conversation_id,   // Converse only; left out when unset
                                    client_meta: _sendContext()});
   // Ordinary messages return after durable local acceptance. The outbox owns
   // network delivery and retry; only interactive slash commands await the API.
@@ -87154,7 +87155,8 @@ async function _vxLinkRecover(w) {
 function _vxAskChat(text, onDelta) {
   return new Promise(resolve => {
     const L = _vx.link || (_vxLinkOpen(), _vx.link);
-    const ident = {};
+    // The sidecar this opens belongs to this call and closes with it.
+    const ident = { conversation_id: _vx.id };
     // doSend stamps ident.msg_id before its first await, so the waiter is in
     // place before any stream event for this turn can be handled.
     const sent = doSend(_vxChatKey(_vx.worker), text, ident);
@@ -95412,8 +95414,8 @@ function _scRender() {
   if (_sc.converse) {
     const open = _sc.open.has('converse');
     items.unshift(`<details class="sc-item sc-converse" data-sc="converse"${open ? ' open' : ''} ontoggle="_scToggle('converse', this.open)">
-      <summary><span class="sc-chev" aria-hidden="true">&#x25B8;</span><span class="sc-dot sc-on"></span><b class="sc-name">Converse</b>
-        <span class="ui-help sc-meta">the voice's own sidecar</span></summary>
+      <summary><span class="sc-chev" aria-hidden="true">&#x25B8;</span><span class="sc-dot${_sc.converse.open ? ' sc-on' : ' sc-off'}"></span><b class="sc-name">Converse</b>
+        <span class="ui-help sc-meta">${_sc.converse.open ? 'open' : 'closed; opens when you talk or type to it'}</span></summary>
       <div class="sc-body">
         <div class="overlay-body sc-term" id="sc-term-converse" tabindex="0" aria-label="Terminal of Converse"></div>
         <div class="sc-compose" id="sc-compose-converse">${_sc.active === 'converse' ? '' : `<button class="btn sc-type-here" onclick="_scActivate('converse')">Type to Converse</button>`}</div>

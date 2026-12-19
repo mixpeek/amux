@@ -7133,3 +7133,58 @@ CARD: none (this lane's board is off); fixed in the commit that adds this entry
 SYMPTOM: an interrupted `amux subscribe --dry-run` printed the worker's auth header. `_curl` passed X-Amux-Worker-Token, the owner bearer, the front-door secret and the step-up token to curl as arguments, on every CLI call, so `ps` and any listing of a stalled process showed them. On origin/main the new test reads `curl ... -H X-Amux-Worker-Token: <value>` straight out of `ps`.
 COST: a credential exposed in a worker's output (S2); the reporter withheld the value. Also found: `amux subscribe` from the owner's own terminal sent nothing on bash 3.2 (an empty array under set -u).
 FIX: `_curl` takes every secret header, its own and any a caller passes with -H, off argv and hands it to curl through a pipe (-H @/dev/fd/N). scripts/test-curl-secret-argv.py stalls a real request, reads `ps`, interrupts it, and scans the CLI for a raw curl that passes a credential.
+
+## A Converse sidecar outlives the call that opened it, and voice work has no set path
+AREA: converse
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-18
+SESSION: owner (MSG-156614)
+CARD: none (this lane's board is off)
+SYMPTOM: The owner: "actions for a worker should be performed via a sidecar ... When the Converse session ends, the sidecar should close as well." Converse's helper kept one endless conversation across calls, a running turn went on after the call ended, and named sidecars opened by voice ran until somebody stopped them. A fix by amux-cloud (9563596b3, 2026-12-16) sat unlanded for two days.
+COST: terminals and turns left running after a call, spending tokens for nobody; the owner had to ask for it twice.
+FIX: converse_session.rs: the first request opens the call's sidecar, the call's end stops it and the ones it opened, and a one-minute job ends calls nobody ended. Verdicts converse_sidecar_opened, converse_sidecar_stopped, converse_named_sidecars_stopped. e2e/converse-sidecar-session.spec.ts.
+
+## Converse did not know which workers it could message, and asked again before sending
+AREA: converse
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-18
+SESSION: owner (MSG-156618)
+CARD: none (this lane's board is off)
+SYMPTOM: The owner: "Converse should be able to do the same without extra friction." The voice had its worker's reach but not the names in it, so it had to look a worker up first, and its instructions required a spoken confirmation for every send. A sidecar's own sends were judged as an unknown worker in no group and refused. Of 78 voice tool calls from 12-11 to 12-15, one was a reach refusal, and that one was correct.
+COST: an extra lookup and an extra yes for every message.
+FIX: the context names the reachable workers (reach), a send the owner asked for is not confirmed again, and sidecars::parent gives a sidecar exactly its worker's reach.
+
+## Converse could not say what a worker was waiting on
+AREA: converse
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-18
+SESSION: owner (MSG-156622)
+CARD: none (this lane's board is off)
+SYMPTOM: The owner: "Make it very easy for Converse to understand the current state of the worker, including peak output, what it's working on, and any waiting or blocked state." worker_status said "waiting for an answer from the owner" and never the question; the terminal needed a second tool.
+COST: a second question and a second wait every time the owner asked how things stood.
+FIX: the live context carries the question with its choices (waiting) and the newest terminal lines, secrets masked (terminal). A new or answered question is pushed as a live update.
+
+## A sidecar started without its worker's context and could read every other worker
+AREA: converse
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-18
+SESSION: owner (MSG-156638, MSG-156643)
+CARD: none (this lane's board is off)
+SYMPTOM: The owner: "full context for the current worker, strict scoping to that worker." A named sidecar was not told which worker it sat beside, and the amux API answered it for any worker's terminal, messages, cards and files.
+COST: none measured. The exposure was every worker's state to any sidecar.
+FIX: sidecars::scope_note at launch and sidecar_scope.rs on every request (verdict sidecar_read_refused). Open part: a sidecar's CLI runs as the same macOS user, so its own file tools are told the rule and not held to it; that needs an OS sandbox.
+
+## The land gate names a failing browser test and throws away why it failed
+AREA: gates
+SEVERITY: slows
+STATUS: open
+DATE: 2026-12-19
+SESSION: amux-frustrations
+CARD: none (this lane's board is off); proposed change to scripts/land_gate.py, an [owner] path, needs the owner's approval
+SYMPTOM: the Converse sidecars land failed on `[mobile] converse-sidecar-session.spec.ts`. The receipt and the log hold only the test's name. Playwright's JSON report carries the assertion and the line, but the gate reads only the names from it and deletes the output folder.
+COST: about 40 minutes and four local reruns (24 passes, 0 failures, with and without spawns, under stress) trying to reproduce a failure whose one line would have named it; the fix landed is a guess at the load-sensitive waits.
+FIX: proposed: for each failing test, print the first error line and its spec:line from the JSON report under the FAIL line, and keep the output folder of a failed run beside the receipt.

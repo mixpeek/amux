@@ -288,6 +288,10 @@ pub(crate) async fn companion_route(
             "code": "chat_tab_owner_only",
         }))).into_response();
     }
+    if converse {
+        // The conversation's first question opens its sidecar (converse_session.rs).
+        super::converse_session::used(worker, body.get("conversation_id").and_then(Value::as_str).filter(|c| super::converse::valid_id(c)));
+    }
     let id_for_turn = (!msg_id.is_empty()).then(|| msg_id.clone());
     let Dispatch::Handled((ok, message)) = ChatAdapter.deliver_with_id(state, &key, &text, origin, id_for_turn).await else {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": "chat adapter did not handle the send"}))).into_response();
@@ -3120,6 +3124,40 @@ pub(crate) async fn interrupt_route(AxumPath(name): AxumPath<String>) -> Respons
     }
     let (interrupted, detail) = interrupt_turn(&name);
     Json(json!({"ok": true, "interrupted": interrupted, "detail": detail})).into_response()
+}
+
+/// Is a turn running or queued on this chat lane?
+pub(crate) fn lane_busy(name: &str) -> bool {
+    let lane = lane(name);
+    lane.busy.load(Ordering::SeqCst) || !lane.queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+/// Stop a lane with nobody left to read it (a Converse conversation ended): drop what is queued,
+/// interrupt the running turn. True when there was one.
+pub(crate) fn stop_lane(name: &str) -> bool {
+    let dropped = std::mem::take(&mut *lane(name).queue.lock().unwrap_or_else(|e| e.into_inner())).len();
+    let (stopped, _) = interrupt_turn(name);
+    if dropped > 0 {
+        tracing::info!(session = %name, dropped, measured = true, n_considered = dropped, verdict = "chat_lane_queue_dropped",
+            "questions still queued when their conversation ended were dropped");
+    }
+    stopped
+}
+
+/// The lane's next turn starts a new provider conversation; its transcript stays.
+pub(crate) fn fresh_conversation(name: &str) {
+    update_meta(name, &[("chat_conversation_id", json!("")), ("cc_conversation_id", json!("")), ("chat_codex_thread", json!(""))]);
+}
+
+/// What converse_session.rs keeps on the Converse sidecar's own meta.
+pub(crate) fn converse_meta(worker: &str, updates: &[(&str, Value)]) {
+    update_meta(&converse_key(worker), updates);
+}
+
+/// Every worker whose Converse sidecar has been used.
+pub(crate) fn converse_workers() -> Vec<String> {
+    std::fs::read_dir(companions_dir()).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".converse.meta.json")).map(str::to_string)).collect()
 }
 
 /// Signal the running turn's provider; the turn ends as `interrupted`.

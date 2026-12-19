@@ -1840,6 +1840,11 @@ cmd_peek() {
   local name
   name=$(resolve_session "${1:-}" follow)
   local lines="${2:-30}"
+  # This reads tmux directly, past the server's own check (sidecar_scope.rs).
+  case "${AMUX_SESSION:-}" in
+    *@converse|*@sc-*) [[ "$name" == "${AMUX_SESSION%%@*}" ]] \
+      || die "a sidecar of ${AMUX_SESSION%%@*} reads only its own worker; it may message '$name' with: amux send $name --stdin" ;;
+  esac
 
   if [[ "$(session_backend "$name")" == "herdr" ]]; then
     need_herdr

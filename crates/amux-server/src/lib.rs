@@ -906,6 +906,8 @@ async fn async_main() {
     drop(runtime_jobs::model_catalog_refresh::spawn());
     // Converse tab: delete voice conversations past AMUX_CONVERSE_RETENTION_DAYS.
     drop(runtime_jobs::converse_retention::spawn());
+    // Converse tab: stop the sidecars of a call nobody ended.
+    drop(runtime_jobs::converse_sidecars::spawn());
 
     // THE SCHEDULE FIRING LOOP (AMUX-2647). `run_scheduler` existed, was
     // documented, was gated behind `AMUX_RS_SCHEDULER=1` — and had ZERO call

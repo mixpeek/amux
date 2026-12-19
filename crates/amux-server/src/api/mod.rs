@@ -71,6 +71,7 @@ pub mod chat_stream;
 pub mod chat_delegate;
 pub mod chat_context;
 pub mod chat_worker;
+pub mod sidecar_scope;
 pub mod sidecars;
 pub mod commit_mentions;
 pub mod computer;
@@ -251,6 +252,7 @@ pub(crate) mod steering_store;
 pub(crate) mod conversation_carry;
 pub mod converse;
 mod converse_live;
+pub mod converse_session;
 mod converse_sidecar;
 pub mod converse_tools;
 pub mod static_files;
@@ -336,6 +338,7 @@ pub fn router_with_connector_transport(
     crm_email::install_store(state.store.clone());
     schedule_authority::install_store(state.store.clone());
     let state_for_member_identity = state.clone();
+    let state_for_sidecars = state.clone();
     let protected = Router::new()
         .route("/api/sync", axum::routing::get(sync::delta_sync))
         .route("/api/events", axum::routing::get(sse::events))
@@ -1003,6 +1006,8 @@ pub fn router_with_connector_transport(
     let app = app.layer(axum::middleware::from_fn(cross_site::guard));
     // A chat delegate may only read (AMUX-5432): refused before any handler.
     let app = app.layer(axum::middleware::from_fn(chat_delegate::delegate_read_only));
+    // A sidecar reads only its own worker (sidecar_scope.rs; owner, 2026-12-18).
+    let app = app.layer(axum::middleware::from_fn_with_state(state_for_sidecars, sidecar_scope::enforce));
     let app = app.layer(axum::middleware::from_fn_with_state(
         store_for_reqlog.clone(),
         interactions::middleware,

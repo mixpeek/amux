@@ -411,8 +411,64 @@ pub(crate) fn worker_context(conn: Option<&rusqlite::Connection>, worker: &str) 
 /// transcript tail), so callers run it on the blocking pool.
 pub(crate) fn live_facts(state: &AppState, worker: &str) -> Vec<(&'static str, String)> {
     let report = super::session_verbs::lane_report(state, worker).map(|r| (r.state, r.age_s, r.applies));
-    let conn = state.store.read().ok();
-    worker_facts(conn.as_deref(), worker, report, now_ms())
+    let mut facts = {
+        let conn = state.store.read().ok();
+        worker_facts(conn.as_deref(), worker, report, now_ms())
+    };
+    if facts.iter().any(|(k, _)| *k == "missing") {
+        return facts;
+    }
+    let pt = super::session_verbs::pt(worker);
+    let screen = super::sessions_legacy::capture_pane_bounded(&pt, worker).map(|raw| super::sessions_legacy::strip_ansi(&raw));
+    let question = screen.as_deref().and_then(|s| super::pending_question::pending_question(worker, s, crate::config::now_f64()));
+    // What holds it up comes right after its status: it is what the owner needs first.
+    let at = facts.iter().position(|(k, _)| *k == "status").map_or(facts.len(), |i| i + 1);
+    facts.insert(at, ("waiting", waiting_line(question.as_ref())));
+    facts.push(("reach", reach_line(&super::session_verbs::reachable_names(worker))));
+    facts.push((SCREEN_FACT, screen_line(screen.as_deref())));
+    facts
+}
+
+/// The terminal changes every second, so it is read and never pushed as a live update.
+const SCREEN_FACT: &str = "terminal";
+const SCREEN_CHARS: usize = 1200;
+
+/// The question on the worker's screen, with its choices.
+fn waiting_line(q: Option<&Value>) -> String {
+    let Some(q) = q else { return "On its screen: no question waiting for an answer.".into() };
+    let choices: Vec<String> = q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str())
+        .enumerate().map(|(i, l)| format!("{}. {l}", i + 1)).collect();
+    let asked = q["question"].as_str().or_else(|| q["header"].as_str()).unwrap_or("a menu with no question text");
+    let line = format!("WAITING FOR AN ANSWER on its screen: {asked} Choices: {}.", choices.join("; "));
+    super::session_verbs::redact_secrets(&line).chars().take(900).collect()
+}
+
+/// The newest lines of its terminal, secrets masked.
+fn screen_line(screen: Option<&str>) -> String {
+    let Some(s) = screen else { return "Its terminal: not running, or it could not be read just now.".into() };
+    let text = super::session_verbs::redact_secrets(&super::converse_sidecar::tail(s, 14));
+    let n = text.chars().count();
+    format!("Its terminal now, newest line last:\n{}", text.chars().skip(n.saturating_sub(SCREEN_CHARS)).collect::<String>())
+}
+
+/// Who it may message, by name, so the voice never has to look a worker up or guess one.
+fn reach_line(names: &[(String, String)]) -> String {
+    const MAX: usize = 1000;
+    if names.is_empty() { return "Workers it may message: none.".into() }
+    let with: Vec<String> = names.iter().map(|(n, d)| match d.split_whitespace().take(6).collect::<Vec<_>>().join(" ") {
+        d if d.is_empty() => n.clone(),
+        d => format!("{n} ({d})"),
+    }).collect();
+    let bare: Vec<String> = names.iter().map(|(n, _)| n.clone()).collect();
+    let pick = if with.join("; ").chars().count() <= MAX { with } else { bare };
+    let (mut used, mut shown) = (0, Vec::new());
+    for p in pick {
+        used += p.chars().count() + 2;
+        if used > MAX { break; }
+        shown.push(p);
+    }
+    let more = names.len() - shown.len();
+    format!("Workers it may message: {}{}.", shown.join("; "), if more > 0 { format!("; and {more} more (amux_discover sessions lists them)") } else { String::new() })
 }
 
 /// `GET /api/converse/{worker}/context`: the worker's state now, as the call
@@ -429,7 +485,8 @@ async fn context_route(State(state): State<AppState>, AxPath(worker): AxPath<Str
     let w = worker.clone();
     let facts = tokio::task::spawn_blocking(move || live_facts(&state, &w)).await.unwrap_or_default();
     let map: serde_json::Map<String, Value> = facts.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
-    let stable: serde_json::Map<String, Value> = facts.iter().map(|(k, v)| (k.to_string(), json!(stable_fact(v)))).collect();
+    super::converse_session::touch(&worker);
+    let stable: serde_json::Map<String, Value> = facts.iter().filter(|(k, _)| *k != SCREEN_FACT).map(|(k, v)| (k.to_string(), json!(stable_fact(v)))).collect();
     let text = render_facts(&facts);
     tracing::debug!(worker = %worker, facts = facts.len(), chars = text.chars().count(), ms = started.elapsed().as_millis() as u64,
         measured = true, n_considered = facts.len(), verdict = "converse_context_read", "[converse] live worker context read");
@@ -449,19 +506,24 @@ pub(crate) fn tone(personality: &str) -> &'static str {
 /// When to use each tool, for whichever model calls them.
 pub(crate) fn tools_text(worker: &str) -> String {
     format!(
-        "- worker_status: instant, read only. The worker's status, card, open cards, recent messages and \
-           latest reply, as of now. Use proactively.\n\
+        "- worker_status: instant, read only. The worker's status, the question it is waiting on with its \
+           choices, card, open cards, recent messages, latest reply, the newest lines of its terminal and the \
+           workers it may message, as of now. Use proactively. Asked how things stand, say in this order: is it \
+           waiting or blocked and on what, what it is working on, what it did last.\n\
          - read_terminal: read only. What the terminal shows now. Use when the owner asks what is on screen, \
-           what it is running, or when status says it is waiting or blocked and you need the question.\n\
-         - ask_worker: your own sidecar, a strong agent with the worker's files, code and tools; what it \
-           returns is its answer. \
-           It may take a minute. Use it for anything that needs reading, reasoning or research: why \
+           what it is running, or when you need more of the screen than worker_status gave.\n\
+         - ask_worker: your own sidecar, a strong agent with the worker's files, code and tools. It opens \
+           with your first request, stays open for this call and closes when the call ends; what it returns \
+           is its answer. Anything to be DONE for {worker} (change a file, run a command, check, fix or look \
+           into something) goes through it, unless the owner asked to tell {worker} itself. If the owner is \
+           about to hang up while it works, say that ending the call stops it. It may take a minute. Use it for anything that needs reading, reasoning or research: why \
            something failed, what a file says, a summary of progress, a plan. Phrase the request fully; \
            the sidecar hears the recent conversation with it. While it works, tell the owner you asked \
            and that you will say when it answers.\n\
          - worker_sidecar: {worker}'s sidecars, agents in named terminals beside it. open one with a name \
            and a task (a review, a check, some research), read what one says now, send it a follow-up, press \
-           keys, stop or start it. Use read whenever the owner asks what a sidecar found or is doing.\n\
+           keys, stop or start it. Use read whenever the owner asks what a sidecar found or is doing. One \
+           you open closes when the call ends.\n\
          - read_more: the next part when a result says it was truncated for voice. Read on before you say \
            something is not there.\n\
          - ask_chat: the worker's Chat tab, where the owner reads it. Only when the owner asks to use the chat.\n\
@@ -476,15 +538,19 @@ pub(crate) fn tools_text(worker: &str) -> String {
            its reach). amux_search finds a route, amux_discover lists a family, amux_call calls one, \
            amux_session says whether a worker is working or waiting, amux_ask asks a worker in reach and \
            waits, amux_troubleshoot says what is wrong. You may act on other workers {worker} may message \
-           (all of them for an admin worker, else its groups and open groups); a call outside that reach \
-           is refused with the reason."
+           (the context names them); a call outside that reach is refused with the reason. To message one, \
+           call amux_call POST /api/sessions/<name>/send with the text. Match a spoken name to the closest \
+           name in the context; ask only when two fit."
     )
 }
 
 /// What needs the owner's yes first.
 pub(crate) fn confirmation_text() -> &'static str {
     "- Reads: just do them.\n\
-         - Writes (sending a message, adding or moving a card, creating or changing a schedule, opening, \
+         - A message to your worker or to a worker it may message, when the owner asked for it: send it and \
+           say what you sent. Do not ask again.\n\
+         - Other writes (a message the owner did not ask for, adding or moving a card, creating or changing a \
+           schedule, opening, \
            typing to or stopping a sidecar, any \
            amux_call that is not a GET): state the action in one sentence and do it once the owner agrees. \
            When the owner already said exactly what to do, that is the agreement.\n\
@@ -1434,6 +1500,11 @@ async fn upsert(State(state): State<AppState>, AxPath(worker): AxPath<String>, h
                     first_audio_n = lat["n"].as_i64().unwrap_or(0),
                     verdict = "conversation_ended", measured = true, n_considered = 1,
                     "[converse] conversation ended: usage and first-audio latency recorded");
+                // Its sidecars close with it. In the background: one still starting is waited for.
+                let (w, id) = (worker.clone(), rec["id"].as_str().unwrap_or("").to_string());
+                tokio::spawn(async move { super::converse_session::over(&w, &id, "conversation_ended").await });
+            } else {
+                super::converse_session::touch(&worker);
             }
             log_dictated(&state, &worker, &rec).await;
             let mut out = decorate(rec, &worker, days, now);
@@ -1962,6 +2033,30 @@ mod tests {
         assert!(instructions_with("w", "c", "casual").contains("Relaxed and friendly"));
         assert!(instructions_with("w", "c", "nonsense").contains(PERSONALITIES[0].2), "an unknown personality is the default");
         assert_eq!(instructions("w", "c"), instructions_with("w", "c", "default"));
+    }
+
+    /// Owner, 2026-12-18: "including peak output, what it's working on, and any waiting or blocked state".
+    #[test]
+    fn the_voice_is_told_what_holds_the_worker_up_its_screen_and_who_it_can_message() {
+        let q = json!({"question": "Deploy now?", "options": [{"label": "Yes"}, {"label": "Not yet"}]});
+        let line = waiting_line(Some(&q));
+        assert!(line.contains("WAITING") && line.contains("Deploy now?") && line.contains("1. Yes; 2. Not yet"), "{line}");
+        assert_ne!(stable_fact(&line), stable_fact(&waiting_line(None)), "answering it is a change the voice is told of");
+
+        let rows: String = (0..60).map(|i| format!("line {i} {}\n", "x".repeat(60))).collect();
+        let shown = screen_line(Some(&rows));
+        assert!(shown.contains("line 59") && !shown.contains("line 10 "), "the newest lines are the ones kept");
+        assert!(shown.chars().count() <= SCREEN_CHARS + 60);
+        // Put together here, so the file holds nothing shaped like a key.
+        let key = format!("sk-{}-api03-abcdefghijklmnopqrstuvwxyz0123456789", "ant");
+        assert!(!screen_line(Some(&format!("export K={key}"))).contains("abcdefghijklmnop"), "a secret on screen is masked");
+
+        let few = [("amux".to_string(), "Runs the app".to_string()), ("qa".to_string(), String::new())];
+        assert_eq!(reach_line(&few), "Workers it may message: amux (Runs the app); qa.");
+        let many: Vec<_> = (0..200).map(|i| (format!("worker-number-{i}"), "does a thing".to_string())).collect();
+        let line = reach_line(&many);
+        assert!(line.contains("more (amux_discover") && line.chars().count() < 1100, "{line}");
+        assert_eq!(reach_line(&[]), "Workers it may message: none.");
     }
 
     #[test]

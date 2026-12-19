@@ -164,6 +164,7 @@ pub mod ids {
     pub const CONTRACT_WATCH: &str = "contract-watch";
     pub const LAND_QUEUE: &str = "land-queue";
     pub const CONVERSE_RETENTION: &str = "converse-retention";
+    pub const CONVERSE_SIDECARS: &str = "converse-sidecars";
     pub const MEMORY_DREAM: &str = "memory-dream";
 }
 
@@ -246,6 +247,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::CONTRACT_WATCH,
     ids::LAND_QUEUE,
     ids::CONVERSE_RETENTION,
+    ids::CONVERSE_SIDECARS,
     ids::WORKER_RESOURCES,
     ids::MEMORY_DREAM,
 ];
@@ -1125,6 +1127,18 @@ pub const CATALOG: &[Doc] = &[
                 off: None,
             },
         ],
+        pref: None,
+        detail: Some("/api/converse/config"),
+    },
+    Doc {
+        id: ids::CONVERSE_SIDECARS,
+        name: "Converse sidecars",
+        purpose: "Stops the sidecars of a voice conversation nobody ended (a closed page, a crashed phone) after 15 minutes with no sign of life. A conversation that ends normally stops its own. Without it they keep running and using tokens.",
+        env: &[EnvControl {
+            var: "AMUX_CONVERSE_SIDECARS_SECS",
+            effect: "tick seconds (default 60); 0 disables the job",
+            off: Some("0"),
+        }],
         pref: None,
         detail: Some("/api/converse/config"),
     },
