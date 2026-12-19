@@ -114,7 +114,7 @@ server's provider keys and settings.
 |---|---|
 | Hetzner server from the `amux-golden` snapshot | GCP instance in your project, Ubuntu 24.04 (no golden image on GCP yet, so bootstrap installs the packages on first boot, about 10 to 15 minutes) |
 | cloud-init user-data: `/etc/amux/standalone.env` (0600) with `AMUX_DOMAIN` and `AMUX_WEB_USERS='<email>:<scrypt hash>:<email>:owner'` | the same file from GCP `user-data`, plus `AMUX_PRIVATE=1`, `AMUX_DOMAIN=localhost` |
-| runcmd: `BOOT` (checkout's `bootstrap.sh`, else `/opt/amux/bootstrap.sh`) | the same `BOOT`, byte for byte (the test compares it with worker.mjs); `/opt/amux/bootstrap.sh` arrives as the `amux-bootstrap` metadata value because there is no image to carry it |
+| runcmd: `BOOT` (`bootstrap.sh` from the root-owned clone `/opt/amux/src`, else `/opt/amux/bootstrap.sh`) | the same `BOOT`, byte for byte (the test compares it with worker.mjs); `/opt/amux/bootstrap.sh` arrives as the `amux-bootstrap` metadata value because there is no image to carry it |
 | password hashed in the browser | password made here, hashed here; the plaintext stays in `~/.amux/boxes/<id>.login.json` (0600) |
 | ready: `/_door/status` has a commit, a dashboard that loads and an update verdict | the same check, read through an IAP SSH forward to the box's 127.0.0.1:443 |
 | `amux import --to https://<you>.amux.io --user <email>` | `amux export --no-workers --settings-only`, then `amux import --to https://localhost:<forward> --user <email>` |

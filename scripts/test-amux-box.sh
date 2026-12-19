@@ -440,6 +440,15 @@ ok "the receipt carries the failed step" 'tail -1 "$T/boxes/receipts.jsonl" | py
 FAKE_BOOT_FAILED=1 FAKE_DOOR_NOT_READY=1 up_host --check "exit 1"; ID=$(box_id); : > "$T/log"; : > "$FAKE_STDIN"
 python3 "$BOX" provision "$ID" --only bootstrap > "$T/out" 2>&1 && rc=0 || rc=$?
 ok "provision --only bootstrap re-runs BOOT with this checkout's bootstrap.sh, then waits for ready" '[[ $rc == 0 ]] && grep -q "step=bootstrap: exit 0" "$T/out" && grep -q "step=ready:" "$T/out" && grep -aq "AMUX_PRIVATE" "$FAKE_STDIN" && grep "cat > /opt/amux/bootstrap.sh" "$T/log" | grep -qF "set -a; . /etc/amux/standalone.env; set +a"'
+# The box's login shell reads that command first: a $H or $B it expands is empty by the time root runs it.
+sudo_gets() { python3 - "$T/log" <<'PY2'
+import re, subprocess, sys
+line = [l for l in open(sys.argv[1], errors="replace") if "cat > /opt/amux/bootstrap.sh" in l][-1]
+cmd = re.search(r"sudo bash -c .*?BOOTSTRAP_FAILED >>\$L['\"]", line.replace("\\'", "'"))
+print(subprocess.run(["bash", "-c", "sudo() { printf '%s' \"$3\"; }; " + cmd[0]], capture_output=True, text=True).stdout)
+PY2
+}
+ok "root on the box gets BOOT exactly as written" '[[ "$(sudo_gets)" == "$BOOT_JS" ]]'
 python3 "$BOX" provision "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
 ok "amux box provision resumes a failed box to done" '[[ $rc == 0 ]] && grep -q "verdict=box_provisioned id=$ID" "$T/out" && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"provision\"][\"ok\"]" "$T/boxes/$ID.json"'
 python3 "$BOX" provision "$ID" --only accounts > "$T/out" 2>&1 && rc=0 || rc=$?

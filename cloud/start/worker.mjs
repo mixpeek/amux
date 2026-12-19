@@ -276,14 +276,17 @@ async function sendMail(env, to, subject, text) {
 }
 
 // ------------------------------------------------------------------ provisioning
-// First boot runs the bootstrap from main, fetched over the image's own checkout, so a server
-// created from an older golden image still gets today's setup. The image's copy is the fallback.
+// First boot runs the bootstrap from main, out of a clone only root can write (bootstrap.sh refuses
+// one a worker could edit), so a server created from an older golden image still gets today's setup.
+// The image's copy is the fallback. No quotes of either kind in these lines: both callers quote them.
 const BOOT = [
   'set -a; . /etc/amux/standalone.env; set +a',
-  'H=$(getent passwd amux | cut -d: -f6); B=$H/Dev/amux/cloud/desktop/bootstrap.sh',
-  'runuser -u amux -- git -C $H/Dev/amux pull -q --ff-only >/var/log/amux-standalone.log 2>&1 || echo CHECKOUT_PULL_FAILED >>/var/log/amux-standalone.log',
+  'H=$(getent passwd amux | cut -d: -f6); S=/opt/amux/src; B=$S/cloud/desktop/bootstrap.sh; L=/var/log/amux-standalone.log',
+  'runuser -u amux -- git -C $H/Dev/amux pull -q --ff-only >$L 2>&1 || echo CHECKOUT_PULL_FAILED >>$L',
+  '[ ! -d $H/Dev/amux ] || [ -d $S/.git ] || { install -d -m 755 /opt/amux; rm -rf $S; git clone -q --depth 1 --branch main https://github.com/mixpeek/amux.git $S >>$L 2>&1; }',
+  '[ ! -d $S/.git ] || { git -C $S fetch -q --depth 1 origin main && git -C $S reset -q --hard FETCH_HEAD; } >>$L 2>&1 || echo ROOT_CHECKOUT_STALE >>$L',
   '[ -f $B ] || B=/opt/amux/bootstrap.sh',
-  'bash $B >>/var/log/amux-standalone.log 2>&1 || echo BOOTSTRAP_FAILED >>/var/log/amux-standalone.log',
+  'bash $B >>$L 2>&1 || echo BOOTSTRAP_FAILED >>$L',
 ].join('; ');
 // The page where a server's owner manages billing or deletes the account, linked from the
 // server's Settings. A test-mode server's link carries the test function's address.

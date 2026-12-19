@@ -1720,13 +1720,16 @@ def read_login(box_id) -> dict:
 
 
 # cloud/start/worker.mjs's BOOT, byte for byte (scripts/test-amux-box.sh compares the two): source
-# /etc/amux/standalone.env, pull the checkout, run its bootstrap.sh, else /opt/amux/bootstrap.sh.
+# /etc/amux/standalone.env, pull the checkout, run the root-owned clone's bootstrap.sh, else
+# /opt/amux/bootstrap.sh.
 BOOT = "; ".join([
     "set -a; . /etc/amux/standalone.env; set +a",
-    "H=$(getent passwd amux | cut -d: -f6); B=$H/Dev/amux/cloud/desktop/bootstrap.sh",
-    "runuser -u amux -- git -C $H/Dev/amux pull -q --ff-only >/var/log/amux-standalone.log 2>&1 || echo CHECKOUT_PULL_FAILED >>/var/log/amux-standalone.log",
+    "H=$(getent passwd amux | cut -d: -f6); S=/opt/amux/src; B=$S/cloud/desktop/bootstrap.sh; L=/var/log/amux-standalone.log",
+    "runuser -u amux -- git -C $H/Dev/amux pull -q --ff-only >$L 2>&1 || echo CHECKOUT_PULL_FAILED >>$L",
+    "[ ! -d $H/Dev/amux ] || [ -d $S/.git ] || { install -d -m 755 /opt/amux; rm -rf $S; git clone -q --depth 1 --branch main https://github.com/mixpeek/amux.git $S >>$L 2>&1; }",
+    "[ ! -d $S/.git ] || { git -C $S fetch -q --depth 1 origin main && git -C $S reset -q --hard FETCH_HEAD; } >>$L 2>&1 || echo ROOT_CHECKOUT_STALE >>$L",
     "[ -f $B ] || B=/opt/amux/bootstrap.sh",
-    "bash $B >>/var/log/amux-standalone.log 2>&1 || echo BOOTSTRAP_FAILED >>/var/log/amux-standalone.log",
+    "bash $B >>$L 2>&1 || echo BOOTSTRAP_FAILED >>$L",
 ])
 # GCP has no amux golden image yet, so /opt/amux/bootstrap.sh is not baked in: it arrives as
 # instance metadata (public code, no secret) and BOOT's own fallback runs it on the first boot.
@@ -1953,7 +1956,9 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
             record("bootstrap", False, str(e))
             return finish()
         cmd = ("sudo sh -c 'install -d -m 755 /opt/amux; umask 022; cat > /opt/amux/bootstrap.sh' && "
-               f"sudo bash -c \"{BOOT}\"; sudo grep -q BOOTSTRAP_FAILED /var/log/amux-standalone.log && "
+               # Single quotes: in double ones the login shell emptied $H and $B first, so nothing ran
+               # and this step still passed (found 2026-12-18).
+               f"sudo bash -c '{BOOT}'; sudo grep -q BOOTSTRAP_FAILED /var/log/amux-standalone.log && "
                "{ sudo tail -n 5 /var/log/amux-standalone.log; exit 1; }; exit 0")
         rc, out, err = on_box(g, st, cmd, stdin=script, timeout=int(env("AMUX_BOX_BOOTSTRAP_TIMEOUT_S", "2700")))
         tail = [l for l in (out.strip().splitlines() + err.strip().splitlines()) if l.strip() and not GCLOUD_NOISE.search(l)]

@@ -3,14 +3,19 @@
 # not follow a link a worker planted in its own home (security review 2026-12-18). Runs the real
 # script as root with each name it writes there planted as a link to a root-owned file, checks that
 # the file is untouched and unread, then runs it on a clean home, twice, and checks it did its job.
+# Also: no secret is in a command's arguments, no fixed name in /tmp is written, a package that is not
+# the expected file is not installed, and a copy of the script that others can write does not run.
 # Needs a throwaway Linux root:
 #   docker run --rm -v "$PWD":/w:ro ubuntu:24.04 bash /w/cloud/desktop/test_bootstrap_home_writes.sh
 set -uo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"; BOOT="${1:-$HERE/bootstrap.sh}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 if [[ "$(id -u)" != 0 || ! -e /.dockerenv ]]; then echo "not run: needs root in a throwaway container"; exit 2; fi
 need() { for c in jq git python3 sudo envsubst openssl; do command -v "$c" >/dev/null || return 1; done; }
 need || { apt-get update -qq && apt-get install -y -qq jq git python3 sudo gettext-base openssl >/dev/null; } 2>&1 | tail -2
 need || { echo "not run: packages missing"; exit 2; }
+# The script refuses to run from a folder others can write, as a mounted checkout is.
+mkdir -p /srv/boot; cp "$HERE"/* /srv/boot/ 2>/dev/null; cp "${1:-$HERE/bootstrap.sh}" /srv/boot/bootstrap.sh; chown -R root:root /srv/boot; chmod -R go-w /srv/boot
+BOOT=/srv/boot/bootstrap.sh
 useradd -m amux; useradd -r caddy; useradd -r amux-door
 H=/home/amux; U=$H/.config/systemd/user; S=/usr/local/sbin
 mkdir -p /srv/image /etc/caddy /var/log/caddy /etc/ssh/sshd_config.d /opt/amux/src/.git /opt/amux/src/cloud/desktop /root/victims /run/user/"$(id -u amux)"
@@ -22,8 +27,25 @@ for c in systemctl loginctl ufw caddy adduser sysctl sshd ss sleep make cargo ap
 stub swapon 'echo /swapfile'
 stub ssh-keyscan 'echo "github.com ssh-ed25519 AAAA"'
 stub ssh 'exit 1'
+stub restic 'exit 0'; stub cloud-init 'exit 0'
+stub dpkg 'echo "$*" >> /tmp/dpkg.log; exit 0'
+stub tailscale 'echo "tailscale $*" >> /tmp/argv; [ "$1" = status ] && exit 1; for a in "$@"; do case "$a" in file:*) cat "${a#file:}" >> /tmp/given;; esac; done; exit 0'
 stub ssh-keygen 'while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done; echo private > "$f"; echo "public key" > "$f.pub"'
-stub curl 'case "$*" in *api/identity*) echo "{\"is_local_member\":true,\"access_scope\":{\"level\":\"global\"}}";; *api/org/invites*) echo "{\"token\":\"t\"}";; *health*) echo "{\"commit\":\"abc\"}";; esac; exit 0'
+# curl keeps its arguments, and what it is given on stdin, so a case can say where a secret went.
+cat > $S/curl <<'C'
+#!/bin/bash
+echo "curl $*" >> /tmp/argv; cfg=""; all="$*"; out=""
+while [ $# -gt 0 ]; do case "$1" in -K) cfg=$(cat); echo "$cfg" >> /tmp/given;; -o) out=$2;; esac; shift; done
+case "$all $cfg" in
+  *api/identity*) echo '{"is_local_member":true,"access_scope":{"level":"global"}}' ;;
+  *api/org/invites*) echo '{"token":"secret-invite"}' ;;
+  *api.github.com*) [ -n "$out" ] && echo '{}' > "$out"; printf 201 ;;
+  *litestream*) echo 'not the package' > "$out" ;;
+  *health*) echo '{"commit":"abc"}' ;;
+esac
+exit 0
+C
+chmod 755 $S/curl
 stub docker 'case "$1" in create) echo cid;; cp) cp "/srv/image/${2##*/}" "$3";; image) echo sha256:abcdefabcdefabcdef;; esac; exit 0'
 sed -i 's|^Defaults.*secure_path.*|Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"|' /etc/sudoers
 export PATH="$S:$PATH"
@@ -38,7 +60,7 @@ home() {
 }
 run() {
   env AMUX_SKIP_PACKAGES=1 AMUX_SKIP_GROK=1 AMUX_DOMAIN=box.example.com AMUX_WEB_USERS='ann:pw:ann@example.com' \
-    ANTHROPIC_API_KEY=key-0123456789abcdefghijklmnop AMUX_SSH_KEYS='ssh-ed25519 AAAAtest ann' AMUX_GITHUB_REPOS=o/r "$@" \
+    ANTHROPIC_API_KEY=key-0123456789abcdefghijklmnop GITHUB_TOKEN="${GH-secret-github}" TS_AUTHKEY=secret-tailnet AMUX_SSH_KEYS='ssh-ed25519 AAAAtest ann' AMUX_GITHUB_REPOS=o/r "$@" \
     bash "$BOOT" > /tmp/out.log 2>&1; rc=$?
 }
 fail=0; checks=0
@@ -70,18 +92,42 @@ for at in .xsession .profile .config/autostart/chrome-cdp.desktop .amux/server.e
 done
 
 # 2. Nothing of the user's runs or is installed as root: the script alone, beside none of its files.
-home; mkdir -p $H/Dev/amux/cloud/desktop /srv/alone; cp "$BOOT" /srv/alone/bootstrap.sh
+home; mkdir -p $H/Dev/amux/cloud/desktop /srv/alone; cp $BOOT /srv/alone/bootstrap.sh
 cp "$HERE"/*.caddy "$HERE"/door.py /opt/amux/src/cloud/desktop/; echo 'exit 0' > /opt/amux/src/cloud/desktop/edge-harden.sh
 echo 'touch /root/ran-as-root' > $H/Dev/amux/cloud/desktop/edge-harden.sh; echo '# planted' > $H/Dev/amux/cloud/desktop/door.py
 chown -R amux:amux $H
-ALL="$BOOT"; BOOT=/srv/alone/bootstrap.sh; run; BOOT="$ALL"
+BOOT=/srv/alone/bootstrap.sh; run; BOOT=/srv/boot/bootstrap.sh
 ok "the user's checkout ran as root" '[[ ! -e /root/ran-as-root ]]'
 ok "the door came from the root-owned checkout" '[[ -s /opt/amux-door/door.py ]] && ! grep -q planted /opt/amux-door/door.py'
+
+# 2b. Secrets, /tmp, the downloaded package, and a copy of the script that others can write.
+home; rm -f /tmp/argv /tmp/given; V=/root/victims/tmp; echo keep > $V; before="$(sha256sum < $V)"
+for f in amux-deploy-key.json litestream.deb; do runuser -u amux -- ln -sfn $V /tmp/$f; done
+run; run
+ok "a secret was an argument: $(grep -ho 'secret-[a-z]*' /tmp/argv | sort -u | tr '\n' ' ')" '! grep -q secret- /tmp/argv'
+for x in github tailnet invite; do ok "the $x secret still arrives" "grep -q secret-$x /tmp/given"; done
+ok "a deploy key GitHub took is not listed to add by hand" '[[ ! -s /root/amux-deploy-keys.txt ]]'
+rm -f /tmp/dpkg.log; run AMUX_IMAGE_BUILD=1
+ok "a package that is not the expected file was installed" '[[ $rc != 0 && ! -e /tmp/dpkg.log ]] && grep -q verdict=litestream_checksum_mismatch /tmp/out.log'
+ok "a link in /tmp was followed" '[[ "$(sha256sum < $V)" == "$before" ]]'
+ok "scratch space was left behind" '! compgen -G "/var/lib/amux-bootstrap.*" >/dev/null'
+rm -f /tmp/amux-deploy-key.json /tmp/litestream.deb
+cp $BOOT $H/Dev/amux/cloud-bootstrap.sh; mkdir -p -m 777 /srv/open/in; chmod 777 /srv/open; cp $BOOT /srv/open/in/bootstrap.sh; ln -s $BOOT $H/link.sh; chown -R -h amux:amux $H
+home_is() { find $H -printf '%p %T@\n' | sort | sha256sum; }
+was="$(home_is)"
+for BOOT in $H/Dev/amux/cloud-bootstrap.sh /srv/open/in/bootstrap.sh $H/link.sh; do
+  run
+  ok "$BOOT, which others can write or replace, ran on a live server" '[[ $rc != 0 && "$(home_is)" == "$was" ]] && grep -q verdict=bootstrap_refused_writable_path /tmp/out.log && grep -q "bash /opt/amux/src/cloud/desktop/bootstrap.sh" /tmp/out.log'
+done
+# A first boot from the image's checkout goes on from the root-owned copy.
+home; mkdir -p $H/Dev/amux/cloud/desktop; cp /srv/boot/bootstrap.sh $H/Dev/amux/cloud/desktop/; chown -R amux:amux $H; cp /srv/boot/* /opt/amux/src/cloud/desktop/
+BOOT=$H/Dev/amux/cloud/desktop/bootstrap.sh; run; BOOT=/srv/boot/bootstrap.sh
+ok "a first boot goes on from the root-owned copy" '[[ $rc == 0 && -s /etc/amux-door/users ]] && grep -q verdict=bootstrap_handed_to_root_copy /tmp/out.log'
 
 # 3. A clean home: the job is done, by the user, and a second run changes nothing it should not.
 home
 for pass in first second; do
-  run AMUX_UPDATES=source AMUX_UPDATE_FOLLOW_MIN=5
+  GH= run AMUX_UPDATES=source AMUX_UPDATE_FOLLOW_MIN=5   # no GitHub token: the key is listed to add by hand
   ok "$pass run finished" '[[ $rc == 0 ]]'
   E=$H/.amux/server.env
   ok "$pass run: server.env" 'grep -qx KEEP=1 $E && grep -qx AMUX_RS_BIND=127.0.0.1 $E && [[ "$(grep -c ^ANTHROPIC_API_KEY= $E)" == 1 ]] && ! grep -q "=old" $E && [[ "$(stat -c "%U %a" $E)" == "amux 600" ]]'

@@ -20,7 +20,7 @@
 #   AMUX_DOMAIN=wexus.amux.io \
 #   AMUX_WEB_USERS='ethan:<pw>:owner@x.com elliot:<pw>:elliot@y.com:group=wexus' \
 #   ANTHROPIC_API_KEY=sk-ant-... \
-#   bash bootstrap.sh
+#   bash bootstrap.sh          (from a folder only root can write, such as /root)
 # Optional: AMUX_UPDATES=source (self-updating source install, see below),
 # AMUX_UPDATE_FOLLOW_MIN (with source: fetch main every n minutes),
 # TS_AUTHKEY, AMUX_PASSWORD (the RDP/unix password), SWAP_GB,
@@ -34,7 +34,9 @@
 # certificate. A user listed without a password gets a random one, printed once.
 #
 # Idempotent: safe to re-run after a partial failure, and re-running with a
-# new AMUX_WEB_USERS or ANTHROPIC_API_KEY rotates them.
+# new AMUX_WEB_USERS or ANTHROPIC_API_KEY rotates them. On a live server re-run the
+# root-owned copy: bash /opt/amux/src/cloud/desktop/bootstrap.sh. Every worker can edit the
+# user's checkout, so a copy that anyone but root can write refuses to run.
 #
 # amux Cloud fleet mode (docs/design/cloud-self-service.md): when cloud-init
 # has written /etc/amux/fleet.env (AMUX_SLUG, AMUX_OWNER_EMAIL, AMUX_FLEET_SECRET,
@@ -83,6 +85,48 @@ if [[ "$PRIVATE" == 1 && -z "$DOMAIN" ]]; then DOMAIN=localhost; fi
 
 log() { echo "[amux-desktop] $(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+# What root runs or installs comes from beside this script, or from a checkout only root can write
+# (update.sh keeps it current), never from the user's checkout.
+ROOT_SRC=/opt/amux/src
+root_src() {
+  install -d -o root -g root -m 755 /opt/amux
+  for _ in 1 2 3; do
+    [[ -d "$ROOT_SRC/.git" ]] && break
+    rm -rf "$ROOT_SRC"; git clone -q --depth 1 --branch main https://github.com/mixpeek/amux.git "$ROOT_SRC" || sleep 5
+  done
+  [[ -d "$ROOT_SRC/.git" ]] || { echo "FATAL: could not clone the root-owned checkout to $ROOT_SRC; run this again" >&2; return 1; }
+  chown -R root:root "$ROOT_SRC"; chmod -R go-w "$ROOT_SRC"
+}
+SELF_DIR=""; [[ -f "$0" ]] && SELF_DIR="$(dirname "$(readlink -f "$0")")"
+beside() {  # the path of one cloud/desktop file root may use
+  if [[ -n "$SELF_DIR" && -f "$SELF_DIR/$1" ]]; then echo "$SELF_DIR/$1"; return; fi
+  root_src && echo "$ROOT_SRC/cloud/desktop/$1"
+}
+others_can_write() {  # prints the first of a path and the folders above it that anyone but root can change
+  local p="$1"
+  while :; do
+    if [[ "$(stat -c %u "$p")" != 0 || -n "$(find "$p" -maxdepth 0 -perm /022)" ]]; then echo "$p"; return 0; fi
+    [[ "$p" == / ]] && return 1
+    p="$(dirname "$p")"
+  done
+}
+if [[ -n "$SELF_DIR" ]] && { bad="$(others_can_write "$(readlink -f "$0")")" || bad="$(others_can_write "$(readlink -f "$(dirname "$0")")")"; }; then
+  # A new server's first boot starts this from the image's checkout before anyone can sign in: go on
+  # from the root-owned copy. Once a sign-in exists, refuse.
+  if [[ ! -s /etc/amux-door/users && -z "${AMUX_BOOTSTRAP_HANDED:-}" ]]; then
+    log "verdict=bootstrap_handed_to_root_copy: someone other than root can write $bad"
+    root_src; export AMUX_BOOTSTRAP_HANDED=1
+    exec bash "$ROOT_SRC/cloud/desktop/bootstrap.sh"
+  fi
+  log "FATAL: verdict=bootstrap_refused_writable_path: someone other than root can write $bad. Run: bash $ROOT_SRC/cloud/desktop/bootstrap.sh"
+  exit 1
+fi
+# Scratch space only root can write (the user may read it), never a fixed name in /tmp.
+STAGE=$(mktemp -d /var/lib/amux-bootstrap.XXXXXX); chmod 755 "$STAGE"; CID=""
+trap '[[ -z "$CID" ]] || docker rm -f "$CID" >/dev/null 2>&1 || true; rm -rf "$STAGE"' EXIT
+# NO SECRET IS EVER AN ARGUMENT: every worker can read every process's arguments. curl takes one as a
+# config line on stdin: curl_line header "Cookie: ..." | curl -K - ...
+curl_line() { local v="${2//\\/\\\\}"; printf '%s = "%s"\n' "$1" "${v//\"/\\\"}"; }
 IMAGE_BUILD="${AMUX_IMAGE_BUILD:-0}"
 [[ -n "$DOMAIN" || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_DOMAIN is required (the name Caddy gets a cert for)" >&2; exit 1; }
 [[ -n "$WEB_USERS" || "$FLEET" == 1 || "$IMAGE_BUILD" == 1 ]] || { echo "AMUX_WEB_USERS is required, e.g. 'ethan:pw:owner@x.com elliot:pw:elliot@y.com'" >&2; exit 1; }
@@ -189,23 +233,6 @@ user_put() {  # stdin becomes this file, mode $2; whatever held the name is repl
 user_jq() {  # file, then jq's own arguments
   as_user bash -c 'set -e; f=$1; shift; [ -s "$f" ] || echo "{}" > "$f"; jq "$@" "$f" > "$f.tmp"; mv -fT -- "$f.tmp" "$f"' _ "$@"
 }
-# What root runs or installs comes from beside this script, or from a checkout only root can write
-# (update.sh keeps it current), never from the user's checkout.
-ROOT_SRC=/opt/amux/src
-root_src() {
-  install -d -o root -g root -m 755 /opt/amux
-  for _ in 1 2 3; do
-    [[ -d "$ROOT_SRC/.git" ]] && break
-    rm -rf "$ROOT_SRC"; git clone -q --depth 1 --branch main https://github.com/mixpeek/amux.git "$ROOT_SRC" || sleep 5
-  done
-  [[ -d "$ROOT_SRC/.git" ]] || { echo "FATAL: could not clone the root-owned checkout to $ROOT_SRC; run this again" >&2; return 1; }
-  chown -R root:root "$ROOT_SRC"; chmod -R go-w "$ROOT_SRC"
-}
-beside() {  # the path of one cloud/desktop file root may use
-  local f; f="$(dirname "$(readlink -f "$0")")/$1"
-  if [[ ! -f "$f" ]]; then root_src || return 1; f="$ROOT_SRC/cloud/desktop/$1"; fi
-  echo "$f"
-}
 # Every directory under the user's home is the USER's, including parents. A root-owned ~/.local made
 # Chrome die with "mkdir ~/.local/share: Permission denied" (first run).
 for d in .local .local/bin .local/share .config .cache; do as_user mkdir -p "$HOME_DIR/$d"; done
@@ -247,7 +274,11 @@ EOF
 # ── Tailscale (optional) ──
 if [[ -n "${TS_AUTHKEY:-}" ]]; then
   command -v tailscale &>/dev/null || curl -fsSL https://tailscale.com/install.sh | sh >/dev/null
-  tailscale status &>/dev/null || tailscale up --authkey "$TS_AUTHKEY" --hostname "amux-${DOMAIN%%.*}" --ssh
+  if ! tailscale status &>/dev/null; then
+    install -m 600 /dev/null "$STAGE/ts-key"; printf '%s' "$TS_AUTHKEY" > "$STAGE/ts-key"
+    tailscale up --auth-key "file:$STAGE/ts-key" --hostname "amux-${DOMAIN%%.*}" --ssh
+    rm -f "$STAGE/ts-key"
+  fi
 fi
 
 # ── Firewall: public SSH + HTTPS only. amux's 8824 and RDP's 3389 stay closed;
@@ -278,10 +309,7 @@ else
 log "pulling $IMAGE for its binaries"
 docker pull -q "$IMAGE" >/dev/null
 CID=$(docker create "$IMAGE")
-# Into a directory only root can write, then into the home as the user.
-STAGE=$(mktemp -d /var/lib/amux-bootstrap.XXXXXX); chmod 755 "$STAGE"
-trap 'docker rm -f "$CID" >/dev/null 2>&1 || true; rm -rf "$STAGE"' EXIT
-install_bin() {  # source name: renamed into place, never written over a running binary
+install_bin() {  # source name: staged where only root can write, then renamed into place as the user
   install -m 755 "$1" "$STAGE/$2"
   as_user rm -f "$BIN_DIR/$2.new"
   as_user install -m 755 "$STAGE/$2" "$BIN_DIR/$2.new"
@@ -322,12 +350,15 @@ if [[ "$IMAGE_BUILD" == 1 || "$FLEET" == 1 ]]; then
     tailscale set --operator="$USER_NAME" >/dev/null 2>&1 || log "WARN: tailscale set --operator failed; Add to my tailnet will report it"
   fi
   if ! command -v litestream &>/dev/null; then
-    LV=v0.3.13
-    curl -fsSL -o /tmp/litestream.deb "https://github.com/benbjohnson/litestream/releases/download/$LV/litestream-$LV-linux-amd64.deb"
-    dpkg -i /tmp/litestream.deb >/dev/null && rm -f /tmp/litestream.deb
+    # Installing a package runs its scripts as root, so only this exact file is installed. A new
+    # version needs its own sha256 (the release publishes none; taken from the file 2026-12-18).
+    LV=v0.3.13; LV_SHA=9b05043523c1fb1c4f9800623adf0015683da7fdd55e19b9fe5d28f63fae96b4
+    curl -fsSL -o "$STAGE/litestream.deb" "https://github.com/benbjohnson/litestream/releases/download/$LV/litestream-$LV-linux-amd64.deb"
+    echo "$LV_SHA  $STAGE/litestream.deb" | sha256sum -c --status \
+      || { log "FATAL: verdict=litestream_checksum_mismatch: $LV is not the file this script expects; not installed"; exit 1; }
+    dpkg -i "$STAGE/litestream.deb" >/dev/null
   fi
   install -d -m 755 /opt/amux /etc/amux
-  SELF_DIR="$(dirname "$(readlink -f "$0")")"
   for f in bootstrap.sh door.py fleet_agent.py; do
     # Fleet mode runs from /opt/amux itself; install refuses to copy a file onto itself, and
     # under set -e that failed every first boot (second real customer run, 2026-10-14).
@@ -567,7 +598,7 @@ MEMBERS=/etc/amux-door/members           # "user-or-email token" per line
 if [[ ! -s "$MEMBERS" && -s /etc/caddy/amux-members ]]; then cp /etc/caddy/amux-members "$MEMBERS"; fi
 touch "$MEMBERS"; chown amux-door:amux-door "$MEMBERS"; chmod 600 "$MEMBERS"
 member_ok() {  # token still a verified member WITH the wanted scope ("global" or "group:<name>")?
-  curl -sk -m 5 -H "Cookie: amux_member=$1" https://127.0.0.1:8824/api/identity \
+  curl_line header "Cookie: amux_member=$1" | curl -sk -m 5 -K - https://127.0.0.1:8824/api/identity \
     | python3 -c '
 import json,sys
 d=json.load(sys.stdin); s=d.get("access_scope") or {}
@@ -589,8 +620,8 @@ member_token() {  # user email scope -> token (reuse when the scope matches, els
     https://127.0.0.1:8824/api/org/invites \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("token") or d.get("url","").rsplit("/",1)[-1])')
   [[ -n "$tok" ]] || { log "FATAL: invite for $u ($email) was refused"; exit 1; }
-  curl -sk -m 10 -o /dev/null -X POST --data-urlencode "email=$email" --data-urlencode "name=$u" \
-    "https://127.0.0.1:8824/invite/$tok"
+  curl_line url "https://127.0.0.1:8824/invite/$tok" \
+    | curl -sk -m 10 -K - -o /dev/null -X POST --data-urlencode "email=$email" --data-urlencode "name=$u"
   member_ok "$tok" "$scope" || { log "FATAL: accepted invite for $u did not yield a member with scope $scope"; exit 1; }
   grep -v "^$u " "$MEMBERS" > "$MEMBERS.tmp" || true
   echo "$u $tok" >> "$MEMBERS.tmp"; mv "$MEMBERS.tmp" "$MEMBERS"; chown amux-door:amux-door "$MEMBERS"; chmod 600 "$MEMBERS"
@@ -876,11 +907,11 @@ if [[ -n "${AMUX_GITHUB_REPOS:-}" ]]; then
     as_user chmod 600 "$HOME_DIR/.ssh/config"
     registered=no
     if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-      code=$(curl -s -o /tmp/amux-deploy-key.json -w '%{http_code}' -X POST -H "Authorization: Bearer $GITHUB_TOKEN" \
+      rm -f "$STAGE/deploy-key.json"
+      code=$(curl_line header "Authorization: Bearer $GITHUB_TOKEN" | curl -s -K - -o "$STAGE/deploy-key.json" -w '%{http_code}' -X POST \
         -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/keys" \
         -d "$(jq -n --arg t "$DOMAIN" --arg k "$pub" '{title:$t,key:$k,read_only:false}')" || true)
-      if [[ "$code" == 201 ]] || grep -q 'key is already in use' /tmp/amux-deploy-key.json 2>/dev/null; then registered=yes; fi
-      rm -f /tmp/amux-deploy-key.json
+      if [[ "$code" == 201 ]] || grep -q 'key is already in use' "$STAGE/deploy-key.json" 2>/dev/null; then registered=yes; fi
     fi
     [[ "$registered" == yes ]] || printf '%s (write access): %s\n' "$repo" "$pub" >> /root/amux-deploy-keys.txt
     if as_user ssh -o BatchMode=yes -T "$alias" 2>&1 | grep -q "successfully authenticated"; then
