@@ -310,8 +310,23 @@ await test('C12 delete: link, confirm with the wrong name refused, right name er
   const t = decodeURIComponent(text.match(/\?t=([^&\s]+)/)[1]);
   eq((await api(w, '/api/delete/confirm', { t, slug: 'other' })).status, 400, 'wrong name');
   eq(w.servers.length, 1, 'still there');
+  eq((await (await api(w, '/api/delete/confirm?peek=1', { t })).json()).servers, ['gone.amux.io'], 'offered before');
   const r = await api(w, '/api/delete/confirm', { t, slug: 'gone' });
   eq([r.status, w.servers.length, w.dns.length, w.subs[sub].status], [200, 0, 0, 'canceled'], 'after confirm');
+  // Opening the link again offered to delete the deleted server (first real customer run, 2026-12-19).
+  eq((await (await api(w, '/api/delete/confirm?peek=1', { t })).json()).servers, [], 'nothing left to offer');
+});
+
+await test('C12-5 an account that only canceled can still delete its kept snapshot, once', async () => {
+  const w = world(); const sub = paid(w, 'kept'); await webhook(w, sub);
+  w.subs[sub].status = 'canceled';
+  await api(w, '/api/delete', { email: 'hello+kept@amux.io' });
+  const text = Buffer.from(w.mail.at(-1).raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
+  const t = decodeURIComponent(text.match(/\?t=([^&\s]+)/)[1]);
+  const peek = async () => (await (await api(w, '/api/delete/confirm?peek=1', { t })).json()).servers;
+  eq(await peek(), ['kept.amux.io'], 'still offered');
+  eq((await api(w, '/api/delete/confirm', { t, slug: 'kept' })).status, 200, 'deleted');
+  eq(await peek(), [], 'then gone');
 });
 
 await test('C12-4 delete after the webhook already removed the server still removes the address', async () => {

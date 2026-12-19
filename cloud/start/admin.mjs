@@ -126,7 +126,7 @@ async function create(env, b, me, k) {
   await k.ensureDns(env, sub, slug, srv).catch(e => k.log('dns.failed', { slug, error: String(e).slice(0, 200) }));                                             // so does this
   k.log('admin.concierge_created', { sub, slug, server: srv.id, plan: plan.id, allowance_usd: allowance });
   await k.sendMail(env, me.email, `Concierge server ${k.host(slug)} is being created`,
-    `https://${k.host(slug)} will be ready in about three minutes.\r\n\r\nSign-in: ${email}\r\n\r\nIncluded AI: ${usd(allowance * NANO)} a month.\r\n\r\nThe customer has not been emailed. Send them the address and the password yourself.`);
+    `https://${k.host(slug)} will be ready in three to six minutes.\r\n\r\nSign-in: ${email}\r\n\r\nIncluded AI: ${usd(allowance * NANO)} a month.\r\n\r\nThe customer has not been emailed. Send them the address and the password yourself.`);
   return json({ ok: true, sub, url: `https://${k.host(slug)}`, email });
 }
 
@@ -204,7 +204,7 @@ $('new').onsubmit=ev=>{ev.preventDefault();act($('go'),async()=>{
   say('Creating the server…');
   const abc='abcdefghjkmnpqrstuvwxyz23456789',r=crypto.getRandomValues(new Uint32Array(20)),pw=[...r].map(x=>abc[x%abc.length]).join('').replace(/(.{5})(?=.)/g,'$1-');
   const d=await api('/api/admin/concierge',{name:$('n').value,email:$('e').value,plan:$('pl').value,allowance:Number($('a').value),pw_hash:await amuxPwHash(pw)});
-  const m=$('made');m.hidden=false;m.textContent='';m.append(el('b','Server ready in about three minutes'));
+  const m=$('made');m.hidden=false;m.textContent='';m.append(el('b','Server ready in three to six minutes'));
   for(const [k,v] of [['Address',d.url],['Sign-in',d.email],['Password',pw]]){const p=el('p',k+': ');p.append(el('code',v));m.append(p)}
   m.append(el('p','Copy the password now. It is shown only here, and we keep only a scrambled copy.','dim'));say('Created.');$('new').reset();await load()})};
 (async()=>{const t=new URLSearchParams(location.hash.slice(1)).get('t');

@@ -895,16 +895,16 @@ fn refuse_cross_origin(headers: &HeaderMap, path: &str) -> Response {
     (StatusCode::FORBIDDEN, Json(json!({"ok": false, "error": "cross-origin realtime request refused"}))).into_response()
 }
 
-async fn ws_upgrade(ws: WebSocketUpgrade, uri: axum::http::Uri, headers: HeaderMap) -> Response {
+async fn ws_upgrade(ws: WebSocketUpgrade, uri: axum::http::Uri, headers: HeaderMap, member: Option<axum::Extension<super::org::MemberWatch>>) -> Response {
     if cross_origin(&headers, &uri) {
         return refuse_cross_origin(&headers, "/api/rt");
     }
     let ident = Ident::from_headers(&headers);
     ws.max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| run_ws(socket, ident))
+        .on_upgrade(move |socket| run_ws(socket, ident, member.map(|m| m.0)))
 }
 
-async fn run_ws(socket: WebSocket, ident: Ident) {
+async fn run_ws(socket: WebSocket, ident: Ident, member: Option<super::org::MemberWatch>) {
     let (cid, out) = hub().connect(ident, "ws");
     let (mut sink, mut stream) = socket.split();
     let writer_out = out.clone();
@@ -930,6 +930,8 @@ async fn run_ws(socket: WebSocket, ident: Ident) {
     tokio::select! {
         _ = writer => {}
         _ = reader => {}
+        // Opened by a member: closed when their access ends or changes (org::MemberWatch).
+        _ = async { match member { Some(m) => m.ended().await, None => std::future::pending().await } } => {}
     }
     hub().disconnect(cid);
 }

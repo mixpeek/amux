@@ -14,8 +14,8 @@ pub(super) struct Page {
 // mirror dedup). Keep output records independent of their calls: a page can
 // start between the two, and pairing only within that page would lose output.
 fn readable_records(record: Value) -> Vec<Value> {
-    use crate::opencode::events::{codex_rollout_transcript, TranscriptEvent};
-    if record["type"] != "response_item" {
+    use crate::opencode::events::{codex_rollout_transcript, codex_turn_error, TranscriptEvent};
+    if record["type"] != "response_item" && codex_turn_error(&record).is_none() {
         return vec![record];
     }
     let payload = &record["payload"];
@@ -289,6 +289,22 @@ mod tests {
             page.text.matches("Earlier work remains visible.").count(),
             1
         );
+    }
+
+    /// The record Codex 0.179 writes when amux Cloud refuses a call (amux Cloud, 2026-12-19): the
+    /// worker's view showed the prompt and then nothing.
+    #[test]
+    fn a_refused_codex_turn_says_why() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        write!(file, "{}{}{}", codex_record("response_item", json!({"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the form"}]})),
+            codex_record("event_msg", json!({"type":"task_complete","last_agent_message":null,"error":{
+                "message":"unexpected status 402 Payment Required: Out of amux credits. Add credit in Settings > AI credits, url: https://cloud.amux.io/ai/v1/responses",
+                "codex_error_info":{"http_connection_failed":{"http_status_code":402}}}})),
+            codex_record("event_msg", json!({"type":"task_complete","last_agent_message":"fine"}))).unwrap();
+        let page = read_page(file.path(), None, 192_000).unwrap();
+        assert!(page.text.contains("Codex stopped: unexpected status 402 Payment Required: Out of amux credits. Add credit in Settings"), "{}", page.text);
+        assert!(!page.text.contains("/ai/v1/responses"), "{}", page.text);
+        assert_eq!(page.text.matches("Codex stopped").count(), 1, "a turn that ended well says nothing: {}", page.text);
     }
 
     #[test]

@@ -88,7 +88,7 @@
   </header>
   <main class="start-wrap">
     <h1>Setting up your server</h1>
-    <p class="subtitle" id="sub">Payment received. This usually takes about three minutes.</p>
+    <p class="subtitle" id="sub">Payment received. This usually takes three to six minutes.</p>
     <ol class="steps" id="steps">
       <li data-s="paying">Payment confirmed</li>
       <li data-s="creating">Creating your server</li>
@@ -177,7 +177,7 @@ async function poll() {
     document.getElementById('note').style.display = 'none';
     return;
   }
-  if ((d.waited_s || 0) > 300)
+  if ((d.waited_s || 0) > 480)
     say('This is taking longer than usual. Setup keeps retrying by itself and we email you the moment the server is ready, so you can close this page.' + HELP);
   setTimeout(poll, 3000);
 }

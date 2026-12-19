@@ -615,7 +615,10 @@ async function status(env, sessionId) {
   if (!d.servers.length) return { state: 'creating', waited_s };
   const srv = d.servers[0], slug = srv.labels['amux-slug'], url = `https://${host(slug)}`;
   if (srv.labels['amux-ready'] === '1') return { state: 'ready', url, email: s.customer_details?.email };
-  return { state: (await isUp(slug)) ? 'ready' : 'booting', url, email: s.customer_details?.email, waited_s };
+  // From the server's own start: the checkout session's clock also runs while the card form is open,
+  // so a slow typist was told at once that setup was taking longer than usual (2026-12-19).
+  const building_s = Math.max(0, Math.round((Date.now() - Date.parse(srv.created || '')) / 1000));
+  return { state: (await isUp(slug)) ? 'ready' : 'booting', url, email: s.customer_details?.email, waited_s: Number.isFinite(building_s) ? building_s : waited_s };
 }
 
 // Ready means usable: the door answers, amux-server answers behind it, its dashboard loads, and the
@@ -808,6 +811,7 @@ async function creditRoute(req, env, p) {
   if (!ok.ok) {
     log('credits.topup_refused', { sub: c.sub, why: ok.why });
     return json({ error: ok.why === 'topup_cap' ? `This account can add up to ${usd(ok.cap)} in any 7 days, and has added ${usd(ok.used)}. Write to hello@amux.io to raise it.`
+      : ok.why === 'closed' ? 'This server has ended, so credit cannot be added to it.'
       : 'Credits are paused on this account. Write to hello@amux.io.' }, 403, cors(req));
   }
   const s = await stripe(env, 'GET', `/subscriptions/${c.sub}`).catch(() => null);
@@ -1391,8 +1395,12 @@ async function route(req, env, ctx) {
     // One host per name: a canceled earlier subscription for a name bought again is still erased
     // below, but listing it twice read as two servers (codex e2e round 3, C12-3).
     const hosts = [...new Set(subs.map(s => host(s.metadata.slug)))];
-    if (url.searchParams.get('peek') === '1')
-      return json({ servers: hosts }, 200, cors(req));
+    // The link still opens after the deletion. An account already erased has nothing to offer again;
+    // one that only canceled does, because its 30-day snapshot is still kept.
+    if (url.searchParams.get('peek') === '1') {
+      const left = subs.filter(s => !(s.status === 'canceled' && s.metadata.erase === '1'));
+      return json({ servers: [...new Set(left.map(s => host(s.metadata.slug)))] }, 200, cors(req));
+    }
     if (!subs.some(s => s.metadata.slug === String(b.slug || '').trim().toLowerCase()))
       return json({ error: 'Type your server name exactly as shown to confirm.' }, 400, cors(req));
     for (const s of subs) {
@@ -1401,6 +1409,8 @@ async function route(req, env, ctx) {
         await stripe(env, 'DELETE', `/subscriptions/${s.id}`);   // the webhook erases; doing it here too is idempotent
       }
       await erase(env, s.id, s.metadata?.slug);
+      if (s.status === 'canceled' && s.metadata.erase !== '1')
+        await stripe(env, 'POST', `/subscriptions/${s.id}`, { metadata: { erase: '1' } }).catch(e => log('delete.mark_failed', { sub: s.id, error: String(e).slice(0, 200) }));
       await closeCredits(env, s.id).catch(e => log('credits.refund_retry', { sub: s.id, error: String(e).slice(0, 200) }));   // the webhook tries again
     }
     await sendMail(env, claims.email, 'Your amux Cloud account is deleted',

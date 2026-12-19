@@ -539,6 +539,13 @@ struct MemberIdentity {
     session: super::mfa::SessionFacts,
 }
 
+impl MemberIdentity {
+    /// What this member may do, as one comparable string: a change means open connections are stale.
+    fn grant(&self) -> String {
+        format!("{}|{}|{}|{}|{}", self.id, self.scope.level(), self.scope.name(), self.admin, self.auditor)
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn test_member_headers(email: &str, admin: bool) -> HeaderMap {
     let mut h = HeaderMap::new();
@@ -620,44 +627,10 @@ pub(crate) fn has_local_member_cookie(headers: &HeaderMap) -> bool {
     member_cookie(headers).is_some()
 }
 
-/// Resolve a local invitee before auth and before the request logger.
-///
-/// A used invite is the durable session capability. Joining through
-/// `org_members` on every request makes member deletion immediate revocation.
-/// Verified headers then feed both `/api/identity` and the existing request-log
-/// caller resolution; no parallel identity/logging substrate is introduced.
-pub async fn local_member_identity(
-    State(state): State<AppState>,
-    mut req: Request,
-    next: Next,
-) -> Response {
-    // Never trust the internal marker from the wire.
-    req.headers_mut().remove(VERIFIED_MEMBER_HEADER);
-    req.headers_mut().remove(MEMBER_SCOPE_LEVEL_HEADER);
-    req.headers_mut().remove(MEMBER_SCOPE_NAME_HEADER);
-    req.headers_mut().remove(MEMBER_ACTOR_HEADER);
-    req.headers_mut().remove(MEMBER_TEAM_ID_HEADER);
-    req.headers_mut().remove(MEMBER_TEAM_NAME_B64_HEADER);
-    req.headers_mut().remove(MEMBER_ADMIN_HEADER);
-    req.headers_mut().remove(MEMBER_AUDITOR_HEADER);
-    req.headers_mut().remove(MEMBER_SESSION_MFA_HEADER);
-    req.headers_mut().remove(POLICY_ACTOR_HEADER);
-    req.headers_mut().remove(super::human_proof::OWNER_PROOF_HEADER);
-    // A published app's credential (governance PR 5): resolved here, before
-    // the request logger and auth, so both see `app:<id>` as the caller and
-    // no handler ever sees the token.
-    super::app_identity::resolve(req.headers_mut());
-    req.headers_mut().remove("x-amux-user-id");
-    req.headers_mut().remove("x-amux-user-email");
-    let token = match member_cookie(req.headers()).map(str::to_string) {
-        Some(token) => token,
-        None => match tailnet_member_token(&state, tailnet_request_facts(&req)).await {
-            Some(token) => token,
-            None => return next.run(req).await,
-        },
-    };
-    let store = state.store.clone();
-    let identity = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<MemberIdentity>> {
+/// The member this session token belongs to now. `None`: removed, offboarded, expired or never valid.
+async fn lookup_member(state: &AppState, token: &str) -> Result<anyhow::Result<Option<MemberIdentity>>, tokio::task::JoinError> {
+    let (store, token) = (state.store.clone(), token.to_string());
+    tokio::task::spawn_blocking(move || -> anyhow::Result<Option<MemberIdentity>> {
         let conn = store.read()?;
         Ok(conn.query_row(
             "SELECT m.id, m.email, \
@@ -700,26 +673,128 @@ pub async fn local_member_identity(
                 })
             },
         ).optional()?)
-    }).await;
+    }).await
+}
+
+/// How often an open connection re-reads the membership it was opened with.
+const MEMBER_WATCH: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// An open connection is authorized once, when it opens. This ends it when that stops being true:
+/// the member was removed, offboarded or expired, or their role or scope changed. The client then
+/// reconnects and is authorized as what they are now. Read, not event-driven, because not every
+/// writer (offboarding, SCIM, an SSO expiry) publishes an event.
+#[derive(Clone)]
+pub(crate) struct MemberWatch {
+    state: AppState,
+    token: String,
+    grant: String,
+}
+
+impl MemberWatch {
+    pub(crate) async fn ended(self) {
+        loop {
+            tokio::time::sleep(MEMBER_WATCH).await;
+            let now = match lookup_member(&self.state, &self.token).await {
+                Ok(Ok(m)) => m.map(|m| m.grant()),
+                _ => None, // unreadable: end it, a valid member reconnects at once
+            };
+            if now.as_deref() != Some(self.grant.as_str()) {
+                tracing::info!(target: "amux::local_invite", verdict = "member_connection_ended", removed = now.is_none(),
+                    "an open connection's member was removed or their access changed; closed");
+                return;
+            }
+        }
+    }
+}
+
+/// What a request may still reach with a member cookie that names nobody: the sign-in and public
+/// pages, and the identity answer the sign-in door reads to learn that the member is gone.
+fn open_to_a_former_member(method: &Method, path: &str) -> bool {
+    if ["/invite/", "/pub/", "/s/", "/api/share/", "/api/branding/", "/api/bridge/hook/"].iter().any(|p| path.starts_with(p)) {
+        return true;
+    }
+    let reads = method == Method::GET || method == Method::HEAD;
+    reads && (matches!(path, "/api/identity" | "/api/release-notes" | "/api/calendar.ics") || !(path.starts_with("/api/") || path.starts_with("/tools/")))
+}
+
+/// A member cookie that could not be verified is never the owner.
+///
+/// With an owner token, `require_bearer` already refuses it. Behind a sign-in door there is none
+/// (AMUX_AUTH_TOKEN=none) and whoever reaches amux locally is trusted, so this request used to fall
+/// through as the HOST OWNER: the door caches a membership for a minute, and for that minute a
+/// teammate limited to one worker, just removed, could read and change everything (2026-12-19).
+/// The cookie is cleared so a browser on an unprotected local host recovers on its next request.
+fn refuse_unverified_member(state: &AppState, method: &Method, path: &str, why: &'static str) -> Option<Response> {
+    if state.auth_token.is_some() || open_to_a_former_member(method, path) {
+        return None;
+    }
+    tracing::warn!(target: "amux::local_invite", verdict = "former_member_refused", why, path, "a member cookie that names no current member was refused");
+    Some((
+        StatusCode::UNAUTHORIZED,
+        [(header::SET_COOKIE, member_cookie_header("", 0))],
+        Json(json!({"error": "unauthorized", "reason": "member_session_ended", "recovery": "open_owner_or_invite_link"})),
+    ).into_response())
+}
+
+/// Resolve a local invitee before auth and before the request logger.
+///
+/// A used invite is the durable session capability. Joining through
+/// `org_members` on every request makes member deletion immediate revocation.
+/// Verified headers then feed both `/api/identity` and the existing request-log
+/// caller resolution; no parallel identity/logging substrate is introduced.
+pub async fn local_member_identity(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    // Never trust the internal marker from the wire.
+    req.headers_mut().remove(VERIFIED_MEMBER_HEADER);
+    req.headers_mut().remove(MEMBER_SCOPE_LEVEL_HEADER);
+    req.headers_mut().remove(MEMBER_SCOPE_NAME_HEADER);
+    req.headers_mut().remove(MEMBER_ACTOR_HEADER);
+    req.headers_mut().remove(MEMBER_TEAM_ID_HEADER);
+    req.headers_mut().remove(MEMBER_TEAM_NAME_B64_HEADER);
+    req.headers_mut().remove(MEMBER_ADMIN_HEADER);
+    req.headers_mut().remove(MEMBER_AUDITOR_HEADER);
+    req.headers_mut().remove(MEMBER_SESSION_MFA_HEADER);
+    req.headers_mut().remove(POLICY_ACTOR_HEADER);
+    req.headers_mut().remove(super::human_proof::OWNER_PROOF_HEADER);
+    // A published app's credential (governance PR 5): resolved here, before
+    // the request logger and auth, so both see `app:<id>` as the caller and
+    // no handler ever sees the token.
+    super::app_identity::resolve(req.headers_mut());
+    req.headers_mut().remove("x-amux-user-id");
+    req.headers_mut().remove("x-amux-user-email");
+    let token = match member_cookie(req.headers()).map(str::to_string) {
+        Some(token) => token,
+        None => match tailnet_member_token(&state, tailnet_request_facts(&req)).await {
+            Some(token) => token,
+            None => return next.run(req).await,
+        },
+    };
+    let identity = lookup_member(&state, &token).await;
     let member = match identity {
         Ok(Ok(Some(member))) => member,
-        Ok(Ok(None)) => return next.run(req).await,
+        Ok(Ok(None)) => return match refuse_unverified_member(&state, req.method(), req.uri().path(), "no_such_member") {
+            Some(refused) => refused,
+            None => next.run(req).await,
+        },
         Ok(Err(e)) => {
             tracing::warn!(target: "amux::local_invite", verdict = "identity_lookup_failed", error = %e, "local member cookie could not be verified");
-            return next.run(req).await;
+            return match refuse_unverified_member(&state, req.method(), req.uri().path(), "identity_lookup_failed") { Some(refused) => refused, None => next.run(req).await };
         }
         Err(e) => {
             tracing::warn!(target: "amux::local_invite", verdict = "identity_lookup_failed", error = %e, "local member identity task failed");
-            return next.run(req).await;
+            return match refuse_unverified_member(&state, req.method(), req.uri().path(), "identity_lookup_failed") { Some(refused) => refused, None => next.run(req).await };
         }
     };
     let Ok(id) = HeaderValue::from_str(&member.id) else {
         tracing::warn!(target: "amux::local_invite", verdict = "member_header_rejected", field = "id", "stored local member identity is not a valid HTTP header");
-        return next.run(req).await;
+        return match refuse_unverified_member(&state, req.method(), req.uri().path(), "member_header_rejected") { Some(refused) => refused, None => next.run(req).await };
     };
     let Ok(email) = HeaderValue::from_str(&member.email) else {
         tracing::warn!(target: "amux::local_invite", verdict = "member_header_rejected", field = "email", member_id = %member.id, "stored local member identity is not a valid HTTP header");
-        return next.run(req).await;
+        return match refuse_unverified_member(&state, req.method(), req.uri().path(), "member_header_rejected") { Some(refused) => refused, None => next.run(req).await };
     };
     // SSO required, or a second factor owed (governance PR 20, mfa.rs).
     if let Some(refused) = super::mfa::member_gate(req.method(), req.uri().path(), member.session) {
@@ -745,7 +820,7 @@ pub async fn local_member_identity(
     if !member.scope.name().is_empty() {
         let Ok(scope_name) = HeaderValue::from_str(member.scope.name()) else {
             tracing::warn!(target: "amux::local_invite", verdict = "member_header_rejected", field = "scope_name", member_id = %member.id, "stored local member scope is not a valid HTTP header");
-            return next.run(req).await;
+            return match refuse_unverified_member(&state, req.method(), req.uri().path(), "member_header_rejected") { Some(refused) => refused, None => next.run(req).await };
         };
         req.headers_mut()
             .insert(MEMBER_SCOPE_NAME_HEADER, scope_name);
@@ -758,7 +833,7 @@ pub async fn local_member_identity(
             HeaderValue::from_str(&base64url_nopad(member.team_name.as_bytes())),
         ) else {
             tracing::warn!(target: "amux::local_invite", verdict = "member_header_rejected", field = "team", member_id = %member.id, "stored local member team is not a valid HTTP header");
-            return next.run(req).await;
+            return match refuse_unverified_member(&state, req.method(), req.uri().path(), "member_header_rejected") { Some(refused) => refused, None => next.run(req).await };
         };
         req.headers_mut().insert(MEMBER_TEAM_ID_HEADER, team_id);
         req.headers_mut()
@@ -773,7 +848,17 @@ pub async fn local_member_identity(
             req.headers_mut().insert("x-amux-session", actor);
         }
     }
-    next.run(req).await
+    let watch = MemberWatch { state: state.clone(), token, grant: member.grant() };
+    req.extensions_mut().insert(watch.clone());
+    let response = next.run(req).await;
+    // A live event stream outlives this check, so it carries its own.
+    let streams = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/event-stream"));
+    if !streams {
+        return response;
+    }
+    use futures::StreamExt;
+    let (parts, body) = response.into_parts();
+    Response::from_parts(parts, axum::body::Body::from_stream(body.into_data_stream().take_until(Box::pin(watch.ended()))))
 }
 
 // ---- tailnet sign-in (AC-439, MP-1) ---------------------------------------
@@ -2862,6 +2947,28 @@ mod tests {
         assert_eq!(denied, StatusCode::FORBIDDEN, "no owner token must not mean no member scope: {denied_body}");
         let (admin, _, _) = raw_send(&app, "GET", "/api/org/members", "", &[("cookie", &cookie)]).await;
         assert_eq!(admin, StatusCode::FORBIDDEN);
+
+        // Removed while a live stream is open (2026-12-19): the cookie stopped naming a member, the
+        // request fell through to local trust, and the person just removed was the host owner until
+        // the door's one-minute cache ran out. The open stream was never rechecked at all.
+        let live = app.clone().oneshot(Request::builder().uri("/api/events").header("cookie", &cookie).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(live.status(), StatusCode::OK);
+        let id: String = rusqlite::Connection::open(&db).unwrap()
+            .query_row("SELECT id FROM org_members WHERE email='nt-guest@example.com'", [], |r| r.get(0)).unwrap();
+        let (deleted, _, body) = raw_send(&app, "DELETE", &format!("/api/org/members/{id}"), "", &[]).await;
+        assert_eq!(deleted, StatusCode::OK, "{body}");
+        for (method, path) in [("GET", "/api/org/members"), ("GET", "/api/workers/wrk_other"), ("GET", "/api/board"), ("POST", "/api/org/invites"), ("GET", "/api/events"), ("POST", "/mcp"), ("GET", "/tools/x"), ("POST", "/api/identity")] {
+            let (code, headers, body) = raw_send(&app, method, path, "{}", &[("cookie", &cookie), ("content-type", "application/json")]).await;
+            assert_eq!(code, StatusCode::UNAUTHORIZED, "{method} {path}: {body}");
+            assert!(headers[header::SET_COOKIE].to_str().unwrap().contains("Max-Age=0"));
+        }
+        // The door reads this to learn the member is gone: it must answer, and say so.
+        let (code, _, who) = raw_send(&app, "GET", "/api/identity", "", &[("cookie", &cookie)]).await;
+        assert_eq!((code, serde_json::from_str::<Value>(&who).unwrap()["is_local_member"].as_bool()), (StatusCode::OK, Some(false)), "{who}");
+        tokio::time::timeout(std::time::Duration::from_secs(30), axum::body::to_bytes(live.into_body(), usize::MAX)).await
+            .expect("the open stream ends once its member is removed").unwrap();
+        // The owner (the door forwards no member cookie for them) is unaffected.
+        assert_eq!(raw_send(&app, "GET", "/api/org/members", "", &[]).await.0, StatusCode::OK);
     }
 
     /// An admin member manages the vault as themselves (owner, 2026-10-26: "make

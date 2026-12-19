@@ -759,6 +759,19 @@ fn parse_plan(payload: &Value) -> Option<Vec<PlanStep>> {
     }
 }
 
+/// Why a Codex turn ended without an answer. Codex keeps it only on `task_complete`, never as a
+/// message, so a refused turn (out of credit, paused, signed out) read as a worker that went quiet
+/// (amux Cloud, 2026-12-19). The request URL is dropped: it says nothing to the reader.
+pub fn codex_turn_error(record: &Value) -> Option<String> {
+    let p = record.get("payload")?;
+    if record.get("type")?.as_str()? != "event_msg" || p.get("type")?.as_str()? != "task_complete" {
+        return None;
+    }
+    let message = p.get("error")?.get("message")?.as_str()?;
+    let message = message.split(", url: ").next().unwrap_or(message).trim();
+    (!message.is_empty()).then(|| format!("Codex stopped: {message}"))
+}
+
 /// Project a Codex rollout (already parsed into per-line [`Value`]s, in file
 /// order) into a uniform [`TranscriptEvent`] stream. Pure: no I/O, no clock;
 /// the caller owns tailing the file. Unknown record/payload types are ignored
@@ -789,6 +802,10 @@ pub fn codex_rollout_transcript(lines: &[Value]) -> Vec<TranscriptEvent> {
     // mirror repeats the same text; skipping it is the whole dedup).
     let mut out = Vec::new();
     for v in lines {
+        if let Some(text) = codex_turn_error(v) {
+            out.push(TranscriptEvent::Assistant { text });
+            continue;
+        }
         if v.get("type").and_then(Value::as_str) != Some("response_item") {
             continue;
         }
