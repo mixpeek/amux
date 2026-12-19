@@ -837,7 +837,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-dictation" title="Dictation: the dictionary and settings every worker, the Mac app and the phone dictate with" onclick="switchView('dictation')"><span class="tab-ico">🎤</span><span class="tab-lbl">Dictation</span></button>
   <button id="tab-mdai" onclick="switchView('mdai')"><span class="tab-ico">&#x2726;</span><span class="tab-lbl">MDAI</span></button>
   <button id="tab-pages" title="Apps: apps with a backend, and files shared outside amux" onclick="switchView('pages')"><span class="tab-ico">&#x25A4;</span><span class="tab-lbl">Apps</span></button>
-  <button id="tab-craft" title="Craft: every app from the storytold repos (FigCraft, DeckCraft, PdfCraft...), built and kept current by amux" onclick="switchView('craft')"><span class="tab-ico">&#x2756;</span><span class="tab-lbl">Craft</span></button>
+  <button id="tab-craft" title="Craft: make documents, slides, designs, images, video and sound" onclick="switchView('craft')"><span class="tab-ico">&#x2756;</span><span class="tab-lbl">Craft</span></button>
   <button id="tab-artifacts" title="Artifacts: the decks, PDFs, pages and images your workers made" onclick="switchView('artifacts')"><span class="tab-ico">&#x1F4C4;</span><span class="tab-lbl">Artifacts</span></button>
   <button id="tab-photos" onclick="switchView('photos')"><span class="tab-ico">&#x1F5BC;</span><span class="tab-lbl">Photos</span></button>
   <button id="tab-email" onclick="switchView('email')"><span class="tab-ico">📥</span><span class="tab-lbl">Email</span></button>
@@ -1746,14 +1746,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
   <div id="policies-body" class="pol-body"></div>
 </div>
-<!-- Craft (docs/design/external-tools.md): one sub-tab per app in
-     tools/registry.json. The bar is the view's one row of controls (title and
-     sub-tabs, scrolling sideways on a phone). -->
+<!-- Craft (docs/design/external-tools.md): one tile per kind of asset, and each
+     kind's folder. The bar is the view's one row of controls (app.js _craftBar);
+     it scrolls sideways on a phone. -->
 <div id="craft-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
-  <div class="craft-bar" id="craft-bar">
-    <span class="craft-title">Craft</span>
-    <div class="craft-tabs" id="craft-tabs" role="tablist" aria-label="Craft apps"></div>
-  </div>
+  <div class="craft-bar" id="craft-bar"></div>
   <div id="craft-body" class="craft-body"></div>
 </div>
 <div id="boxes-view" style="display:none;flex-direction:column;flex:1;min-height:0;">

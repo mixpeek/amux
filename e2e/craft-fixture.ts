@@ -24,10 +24,10 @@ if (new URLSearchParams(location.search).get('host') === 'parent') post('ready',
 </script>`;
 }
 
-function build(home: string, app: string, sha: string) {
+function build(home: string, app: string, sha: string, html = fakeApp(app)) {
   const dir = path.join(home, 'tools', app, 'web', sha);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'index.html'), fakeApp(app));
+  fs.writeFileSync(path.join(dir, 'index.html'), html);
   const cur = path.join(home, 'tools', app, 'web', 'current');
   // Both specs seed one home in parallel: the other may make the link first.
   try { fs.symlinkSync(sha, cur); } catch (e: any) { if (e.code !== 'EEXIST') throw e; }
@@ -39,19 +39,23 @@ export function seedCraftFixture(home: string): { craft: (id: string) => string 
   const reg = { schema: 1, defaults: {}, tools: {
     figcraft: { about: 'Interface design and prototyping.', repo: 'storytold/figcraft', label: 'FigCraft', group: 'design', native: ['.figcraft'], also: [] },
     deckcraft: { about: 'Presentations.', repo: 'storytold/deckcraft', label: 'DeckCraft', group: 'docs', native: ['.deckcraft'], also: ['.pptx'] },
+    // Its build runs but never says it can take a file (no craft-web-host).
+    loopcraft: { about: 'Music production.', repo: 'storytold/loopcraft', label: 'LoopCraft', group: 'audio', native: ['.loopcraft'], also: [] },
     vectorcraft: { about: 'Vector art.', repo: 'storytold/vectorcraft', label: 'VectorCraft', group: 'design', native: ['.vectorcraft'], also: ['.svg'] },
   } };
   fs.mkdirSync(path.join(home, 'tools', 'lib'), { recursive: true });
   fs.writeFileSync(path.join(home, 'tools', 'lib', 'registry.json'), JSON.stringify(reg));
   build(home, 'figcraft', 'bbbbbbbbbbbb');
   build(home, 'fakecraft', 'aaaaaaaaaaaa');
+  build(home, 'loopcraft', 'dddddddddddd', '<!doctype html><p id="status">a sample song</p>');
   fs.writeFileSync(path.join(home, 'tools', 'state.json'), JSON.stringify({ measured: true, tools: {
     figcraft: { label: 'FigCraft', group: 'design', repo: 'storytold/figcraft', native: ['.figcraft'], also: [],
       web: { tag: 'v0.20.0-nightly', sha: 'b'.repeat(40) }, cli: { tag: 'v0.20.0-nightly', sha: 'b'.repeat(40), mcp_tools: 31, path: '/nonexistent' },
       upstream: { tag: 'v0.20.0-nightly', sha: 'b'.repeat(40) } },
     deckcraft: { label: 'DeckCraft', group: 'docs', repo: 'storytold/deckcraft', native: ['.deckcraft'], also: ['.pptx'],
       cli: { tag: 'v0.20.0-nightly', sha: 'c'.repeat(40), mcp_tools: 26, path: '/nonexistent' }, web_pending: 'tool-deckcraft-ccc-web' },
-    // Not in the registry: it opens files in the viewer but has no Craft sub-tab.
+    loopcraft: { label: 'LoopCraft', group: 'audio', repo: 'storytold/loopcraft', native: ['.loopcraft'], also: [], web: { tag: 'v0.1.1', sha: 'd'.repeat(40) } },
+    // Not in the registry: it opens files in the viewer but has no tile in Craft.
     fakecraft: { label: 'FakeCraft', native: ['.fakecraft'], also: [], web: { tag: 'v1', sha: 'a'.repeat(40) } },
   } }));
   return { craft: (id: string) => path.join(home, 'craft', id) };

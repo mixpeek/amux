@@ -1488,14 +1488,32 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_craftFiles": {
-      "kind": "command._craftFiles",
+    "_craftGo": {
+      "kind": "command._craftGo",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_craftPanel": {
-      "kind": "command._craftPanel",
+    "_craftLeaveEditor": {
+      "kind": "command._craftLeaveEditor",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftLoad": {
+      "kind": "command._craftLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftNew": {
+      "kind": "command._craftNew",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftOpenCard": {
+      "kind": "command._craftOpenCard",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1506,8 +1524,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_craftSelect": {
-      "kind": "command._craftSelect",
+    "_craftSet": {
+      "kind": "command._craftSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftUp": {
+      "kind": "command._craftUp",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftUpload": {
+      "kind": "command._craftUpload",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

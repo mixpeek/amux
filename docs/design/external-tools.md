@@ -30,6 +30,23 @@ workers reach them through the MCP registry they already get, and the registry i
 Shared code: `scripts/tools/amux_tools.py` (registry, upstream resolution, artifact names) is
 imported by both the builder's plan and the installer, so they cannot disagree about a name.
 
+## The Craft tab
+
+Owner, 2026-12-18: "it shouldn't think about the different craft apps, just the type of asset ur
+making each one should have a icon/description". The tab never names an app. `_CRAFT_KINDS` (app.js)
+maps each app id to a kind of asset: its name, one-line description, icon and color. An app with no
+row there still gets a tile from its registry entry.
+
+- Home: "What are you making?", one tile per kind, then the newest files across every kind's folder.
+- A kind: its folder (`~/Craft/<id>`), with New, Upload, a filter, card size and grid or list. Cards
+  reuse the Artifacts previews; the list and the options menu are the Files view's own.
+- New opens the editor empty. The first save makes the file in that folder under the name typed in
+  the bar; a taken name gets a number, so a new file, a Save As or an export never replaces one.
+- A build that runs but never posts `<app>:ready` within 15 s cannot take files (its release has no
+  `craft-web-host`). The tab says so, records `tool_host_silent`, and remembers it for that build
+  only, so a newer release is tried again. On 2026-12-18 that was DesignCraft, EffectCraft,
+  LoopCraft, MaterialCraft, SoundCraft and TextureCraft.
+
 ## Staying current
 
 An app's release is the unit: when upstream publishes a release (a nightly counts), its commit is
