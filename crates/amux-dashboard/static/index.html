@@ -998,8 +998,20 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
      workers page"). -->
 <div id="dictation-view" class="hk-all" style="display:none;">
   <div class="hk-head">
-    <div><h2>Dictation</h2><p class="ui-help">The words and settings dictation uses for every worker, in the Mac app and on the phone.</p></div>
+    <div><h2>Dictation</h2><p class="ui-help">Every take, global and per worker, and the words and settings dictation uses everywhere: here, in the Mac app and on the phone.</p></div>
   </div>
+  <!-- History, global and per worker (owner, 2026-12-19: "if it's not scoped to a
+       worker, it should be global and it should be explicitly indicated in the
+       dictation tab for both global and worker"). -->
+  <section class="settings-section" id="dictation-history-section">
+    <div class="settings-section-label">History</div>
+    <div class="dict-subtabs">
+      <select id="dict-g-scope" class="input dict-scope-sel" aria-label="Which dictations" onchange="_dictGScope=this.value;_dictRenderGHistory()"></select>
+      <input type="search" id="dict-g-search" class="dict-search" placeholder="Search&hellip;" aria-label="Search dictations" oninput="_dictRenderGHistory()">
+    </div>
+    <div id="dict-g-outbox"></div>
+    <div id="dict-g-body" class="dict-body"></div>
+  </section>
   <section class="settings-section" id="settings-dictionary-section">
     <div class="settings-section-label">Dictionary</div>
     <div id="dict-dict-body"></div>
@@ -4055,6 +4067,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div class="dict-subtabs">
       <span class="dict-subtab active" id="dict-subtab-history">History</span>
+      <span class="dict-scope" id="dict-scope-lbl" title="Takes you dictate in this worker's view are saved to this worker. Takes from anywhere else are global, in the Dictation tab."></span>
       <input type="search" id="dict-search" class="dict-search" placeholder="Search&hellip;" oninput="_dictRenderHistory()">
       <button type="button" class="btn" id="dict-open-settings" onclick="event.stopPropagation();_dictOpenSettings()" title="The dictionary and dictation settings, shared by every worker">Dictionary &amp; settings</button>
     </div>

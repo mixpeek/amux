@@ -148,9 +148,16 @@ final class KeyboardDictationHost: ObservableObject {
     private func interrupted() {
         guard phase == .ready || phase == .recording, Self.testClip == nil else { return }
         if phase == .recording {
-            publish(KeyboardDictation.Result(take: take, error: "Something else took the microphone. Tap to start again"))
+            // What was said before the interruption is kept and sent like any
+            // take that could not go at once, so it reaches Dictation history.
             writer.set(nil)
-            if let u = fileURL { try? FileManager.default.removeItem(at: u) }
+            let ms = Int((Date().timeIntervalSince(takeStarted ?? Date())) * 1000)
+            let kept = fileURL.map { ms >= 800 && keep($0, take: take, ms: ms) } ?? false
+            if !kept, let u = fileURL { try? FileManager.default.removeItem(at: u) }
+            log.info("keyboard_dictation verdict=take_interrupted kept=\(kept) dur_ms=\(ms)")
+            publish(KeyboardDictation.Result(take: take, error: kept ? "Something else took the microphone. What you said is saved to Dictation history"
+                                                                     : "Something else took the microphone. Tap to start again"))
+            if kept { Task { await sendWaiting() } }
         }
         end("interrupted")
     }
@@ -162,7 +169,10 @@ final class KeyboardDictationHost: ObservableObject {
             return
         }
         take = defaults.string(forKey: KeyboardDictation.Key.take) ?? UUID().uuidString
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("kbd-\(take).m4a")
+        // Recorded where it outlives the app: a take cut off by a crash is
+        // found and sent by recoverInterrupted().
+        try? FileManager.default.createDirectory(at: Self.recordingDir, withIntermediateDirectories: true)
+        let url = Self.recordingDir.appendingPathComponent("kbd-\(take).m4a")
         let fmt = engine.inputNode.outputFormat(forBus: 0)
         do {
             let f = try AVAudioFile(forWriting: url, settings: [
@@ -225,6 +235,25 @@ final class KeyboardDictationHost: ObservableObject {
     private static var waitingDir: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("keyboard-takes", isDirectory: true)
     }
+    private static var recordingDir: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("keyboard-recording", isDirectory: true)
+    }
+    /// A recording left by a take the app never finished (a crash or a kill
+    /// mid-take) joins the takes waiting to send. Only files untouched for a
+    /// minute, so a take being spoken now is left alone.
+    private func recoverInterrupted() {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: Self.recordingDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for f in files where f.pathExtension == "m4a" && f != fileURL {
+            let at = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            guard at < Date().addingTimeInterval(-60) else { continue }
+            let id = String(f.deletingPathExtension().lastPathComponent.dropFirst(4))
+            let size = (try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size < 2000 { try? fm.removeItem(at: f); continue }
+            let kept = keep(f, take: id.isEmpty ? UUID().uuidString : id, ms: 0)
+            log.info("keyboard_dictation verdict=interrupted_take_recovered kept=\(kept) bytes=\(size)")
+        }
+    }
     private static func status(of error: Error) -> Int? {
         if case AmuxClient.ClientError.http(let code, _) = error { return code }
         return nil
@@ -246,6 +275,7 @@ final class KeyboardDictationHost: ObservableObject {
     /// Sends what waits, oldest first; stops at the first failure a later try
     /// can get past. Runs at a session start and when amux comes to the front.
     func sendWaiting() async {
+        recoverInterrupted()
         guard !sendingWaiting, let server = AmuxStore.serverURL else { return }
         let files = ((try? FileManager.default.contentsOfDirectory(at: Self.waitingDir, includingPropertiesForKeys: [.creationDateKey])) ?? [])
             .sorted { ((try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast)

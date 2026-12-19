@@ -33938,6 +33938,7 @@ function _dictMicMissing(name) {
 function _dictRender() {
   _dictRenderHistory();
   _dictRenderGlobal();
+  _dictRenderGHistory();
 }
 function _dictGlobalShown() { return activeView === 'dictation' && !peekSession; }
 function _dictRenderGlobal() {
@@ -33958,6 +33959,7 @@ async function _dictGlobalLoad() {
   } catch (e) { console.warn('dictation: the dictionary did not load', e); }
   _dictRenderDict();
   _dictRenderSettings();
+  _dictGHistoryLoad();
 }
 function _dictOpenSettings(section) {
   // The Dictation tab is in the main tab strip, which a worker's view covers.
@@ -34408,8 +34410,11 @@ async function _dictNativeDone(ev, take) {
   let text = String(ev.text || '').trim();
   if (!text) {
     _dictBeacon('dict_native_empty', { ms: ev.ms, peak: Math.round(_dictPeak * 1000) / 1000, frames: _dictFrames,
-      voiced_share: _dictFrames ? Math.round(_dictVoiced / _dictFrames * 1000) / 1000 : null });
-    _dictPillSays('Heard nothing', 1500);
+      voiced_share: _dictFrames ? Math.round(_dictVoiced / _dictFrames * 1000) / 1000 : null, kept: !!ev.audio });
+    // The device heard nothing, but the server's engine may: the audio goes to
+    // the outbox like a browser take, rather than being dropped.
+    if (ev.audio && (ev.ms || 0) >= 800) { _dictNativeKeep(ev, '', (peekSession || ''), false); _dictPillSays('Checking the recording…', 1500); }
+    else _dictPillSays('Heard nothing', 1500);
     return;
   }
   const heard = text, t0 = Date.now();
@@ -34430,6 +34435,10 @@ async function _dictNativeDone(ev, take) {
   // (amux-dictbar-core.swift dictApply) and sent the result beside the words.
   else if (ev.corrected) text = String(ev.corrected).trim() || text;
   _dictLearnFromNames(heard, text);
+  // A take whose save failed (offline, server down) goes to this device's
+  // outbox with its words and audio, so it still reaches Dictation history.
+  // Not a take the server read and refused (4xx): sending it again is refused again.
+  save.then(d => { if (!(d && d.ok) && !(d && d.status >= 400 && d.status < 500)) _dictNativeKeep(ev, heard, session, true, clip); });
   if (!quick) save.then(d => {
     _dictBeacon(d && d.ok ? 'dict_native_saved_late' : 'dict_native_save_failed', { ms: Date.now() - t0, error: (d && d.error) || '' });
     // A late save still carries the server's name fixes: learn them, though
@@ -34453,6 +34462,29 @@ function _dictLearnFromNames(heard, fixed) {
   _dictBeacon('dict_names_fixed', { regions: fixes.length });
   (async () => { for (const f of fixes) await _dictAskFix(f, null); })().catch(e => console.warn('dictation: learning a fixed name failed', e));
 }
+// A Mac-app take into the outbox: its audio, and the words the device heard
+// (`heard`, sent as text with the audio so the server keeps both). The clip id
+// stays the take's, so a save that did land is answered, not stored twice.
+async function _dictNativeKeep(ev, heard, session, typed, clip) {
+  let bytes;
+  try {
+    const bin = atob(String(ev.audio || ''));
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } catch (e) { _dictBeacon('dict_native_keep_failed', { why: 'decode', error: String(e && e.message || e).slice(0, 80) }); return; }
+  if (!bytes.length && !heard) return;
+  const id = clip || ('n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+  try {
+    await _dictUpdate(q => q.some(x => x.id === id) ? q : q.concat([{ id, bytes: bytes.buffer, mime: ev.mime || 'audio/mp4', ms: ev.ms || 0, ts: Date.now(),
+      session, take: _dictTakeId, heard: heard || '', engine: heard ? 'apple' : '', source: 'mac_app',
+      state: 'pending', attempts: 0, last: 0, error: '', text: '' }]));
+    _dictBeacon('dict_native_kept', { bytes: bytes.length, heard: !!heard });
+    if (!typed) _dictTrySend(id, true);
+    else if (_peekTab === 'dictation') _dictRender();
+  } catch (e) {
+    _dictBeacon('dict_native_keep_failed', { why: 'store', error: String(e && e.message || e).slice(0, 80) });
+  }
+}
 // Save one native take, once more after a failure, never aborted. Resolves to
 // {ok, text} or {ok:false, error}; a failure is a beacon, never silent.
 async function _dictNativeSave(body, clip) {
@@ -34465,7 +34497,7 @@ async function _dictNativeSave(body, clip) {
       if (r.ok && !d.error) return { ok: true, text: d.text || '' };
       if (attempt === 2 || r.status < 500) {
         _dictBeacon('dict_native_save_failed', { status: r.status, error: String(d.error || '').slice(0, 120), attempt });
-        return { ok: false, error: d.error || 'HTTP ' + r.status };
+        return { ok: false, status: r.status, error: d.error || 'HTTP ' + r.status };
       }
     } catch (e) {
       if (attempt === 2) {
@@ -34537,13 +34569,16 @@ let _dictTake = 0;
 async function _dictLiveSave(chunk, take, first) {
   if (_dictStoreDown()) return;
   try {
+    // Bytes, not the Blob: on iOS a Blob kept in IndexedDB can stop being
+    // readable, which is why the outbox stores bytes too (2026-11-18).
+    const bytes = await chunk.arrayBuffer();
     const stored = await _idb.get('dict_live');
     let live = stored && stored.take === take ? stored : null;
     if (!live) {
       if (!first || take !== _dictTake) { _dictBeacon('dict_live_orphan_chunk_dropped', { bytes: chunk.size || 0 }); return; }
       live = {take, started: _dictStartedAt, mime: chunk.type || 'audio/webm', session: peekSession || '', chunks: []};
     }
-    live.chunks.push(chunk);
+    live.chunks.push(bytes);
     live.last = Date.now();
     await _idb.set('dict_live', live);
   } catch(e) {}
@@ -34700,8 +34735,10 @@ async function _dictUpload() {
 // A recording this device could not store, sent once from memory. Returns the
 // transcript, or null with the reason in the status line (the take stays live).
 async function _dictSendDirect(blob, mime, ms) {
+  // A take id, so a resend after a lost answer gets the saved take back.
+  const clip = 'u' + (_dictTakeId || Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
   const url = API + '/api/dictate?session=' + encodeURIComponent(peekSession || '')
-    + '&dur_ms=' + (ms || 0) + '&mime=' + encodeURIComponent(mime || 'audio/webm');
+    + '&dur_ms=' + (ms || 0) + '&mime=' + encodeURIComponent(mime || 'audio/webm') + '&clip=' + encodeURIComponent(clip);
   try {
     const r = await fetch(url, { method: 'POST', headers: _authHeaders({ 'Content-Type': mime || 'audio/webm' }),
       body: blob, signal: AbortSignal.timeout(120000) });
@@ -34798,9 +34835,19 @@ async function _dictTrySendOnce(id, interactive) {
     + '&dur_ms=' + (it.ms || 0) + '&mime=' + encodeURIComponent(it.mime || 'audio/webm') + '&clip=' + encodeURIComponent(id);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 120000);   // slow links need room
+  // A Mac-app take carries what the device heard: sent as text with its audio.
+  let sendBody = body, ctype = it.mime || 'audio/webm';
+  if (it.heard) {
+    const u8 = new Uint8Array(body);
+    let bin = '';
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    sendBody = JSON.stringify({ text: it.heard, engine: it.engine || 'apple', audio: btoa(bin), mime: it.mime || 'audio/mp4',
+      session: it.session || '', dur_ms: it.ms || 0, source: it.source || 'mac_app' });
+    ctype = 'application/json';
+  }
   try {
-    const r = await fetch(url, { method: 'POST', headers: _authHeaders({ 'Content-Type': it.mime || 'audio/webm' }),
-                                 body, signal: ctl.signal });
+    const r = await fetch(url, { method: 'POST', headers: _authHeaders({ 'Content-Type': ctype }),
+                                 body: sendBody, signal: ctl.signal });
     clearTimeout(timer);
     const d = await r.json();
     // The transcriber refused the audio itself; a retry sends the same bytes
@@ -35020,6 +35067,7 @@ function _dictOutboxHTML(q) {
     const attempts = (it.attempts || 0) > 1 ? ' · ' + it.attempts + ' tries' : '';
     h += '<div class="dict-item dict-item-pending">'
       +  '<div class="dict-item-head"><span class="dict-state dict-state-' + esc(it.state) + '">' + label + '</span>'
+      +  _dictScopeChip(it.session || '')
       +  '<span class="dict-meta">' + secs + 's · ' + _dictKB(it.size || (it.blob && it.blob.size) || 0) + attempts + '</span></div>'
       +  err
       +  '<div class="dict-actions">'
@@ -35400,13 +35448,23 @@ function _dictRenderHistory() {
     const host = document.getElementById('dict-outbox-strip');
     if (host) host.innerHTML = _dictOutboxHTML(_dictPendingRows);
   });
+  const lbl = document.getElementById('dict-scope-lbl');
+  if (lbl) lbl.textContent = peekSession ? 'Saved to ' + peekSession : 'Global';
   const q = (document.getElementById('dict-search')?.value || '').trim().toLowerCase();
   const items = q ? _dictItems.filter(i => (i.text||'').toLowerCase().includes(q)) : _dictItems;
   if (!items.length) {
     body.innerHTML = '<div class="dict-empty">' + (q ? 'No matches.' :
-      'No dictations yet.<br><span style="font-size:var(--fs-base)">Tap the mic above and start talking.</span>') + '</div>';
+      'No dictations in this worker yet.<br><span style="font-size:var(--fs-base)">Tap the mic above and start talking. Takes from anywhere else are global, in the Dictation tab.</span>') + '</div>';
     return;
   }
+  body.innerHTML = _dictRowsHTML(items, false);
+}
+// Where a take belongs: a worker (said in that worker's view) or global.
+function _dictScopeChip(session) {
+  return session ? '<span class="dict-chip" title="Dictated in this worker\'s view">' + esc(session) + '</span>'
+    : '<span class="dict-chip dict-chip-global" title="Dictated outside any worker">Global</span>';
+}
+function _dictRowsHTML(items, scoped) {
   // Group by day, newest first (matches the reference UI).
   let html = '', lastDay = '';
   for (const it of items) {
@@ -35416,7 +35474,7 @@ function _dictRenderHistory() {
     const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     html += '<div class="dict-row" id="dict-row-' + it.id + '">'
       + '<div class="dict-time">' + time + '</div>'
-      + '<div class="dict-text">' + esc(it.text || '')
+      + '<div class="dict-text">' + (scoped ? _dictScopeChip(it.session || '') : '') + esc(it.text || '')
       + (it.ai_edited ? ('<span class="dict-aibadge" title="AI-edited">' + _icon('sparkles') + ' AI</span>') : '') + _dictSource(it) + '</div>'
       + '<div class="dict-acts">'
       + '<button title="Copy" onclick="_dictCopy(' + it.id + (')">' + _icon('clipboard-list') + '</button>')
@@ -35427,9 +35485,48 @@ function _dictRenderHistory() {
       + '<button title="Delete" class="danger" onclick="_dictDelete(' + it.id + (')">' + _icon('trash-2') + '</button>')
       + '</div></div>';
   }
-  body.innerHTML = html;
+  return html;
 }
-function _dictById(id) { return _dictItems.find(i => i.id === id); }
+// The Dictation tab's history: every take, labelled global or with its worker,
+// filtered to all, global only, or one worker.
+let _dictGItems = [], _dictGScope = '*';
+async function _dictGHistoryLoad() {
+  try {
+    const r = await fetch(API + '/api/dictation/history?limit=500', { headers: _authHeaders() });
+    const d = await r.json();
+    if (!r.ok || !Array.isArray(d.items)) throw new Error(d.error || ('HTTP ' + r.status));
+    _dictGItems = d.items;
+  } catch (e) {
+    console.warn('dictation: history did not load', e);
+    const b = document.getElementById('dict-g-body');
+    if (b) b.innerHTML = '<div class="dict-empty">History did not load: ' + esc(String(e.message || e)) + '</div>';
+    return;
+  }
+  _dictRenderGHistory();
+}
+function _dictRenderGHistory() {
+  const body = document.getElementById('dict-g-body'), sel = document.getElementById('dict-g-scope');
+  if (!body || !_dictGlobalShown()) return;
+  const workers = [...new Set(_dictGItems.map(i => i.session).filter(Boolean))].sort();
+  if (_dictGScope !== '*' && _dictGScope !== '' && !workers.includes(_dictGScope)) workers.push(_dictGScope);
+  const n = s => _dictGItems.filter(i => (i.session || '') === s).length;
+  if (sel) {
+    sel.innerHTML = '<option value="*">All dictations (' + _dictGItems.length + ')</option>'
+      + '<option value="">Global only (' + n('') + ')</option>'
+      + workers.map(w => '<option value="' + esc(w) + '">' + esc(w) + ' (' + n(w) + ')</option>').join('');
+    sel.value = _dictGScope;
+  }
+  _dictPendingBadge().then(() => {
+    const host = document.getElementById('dict-g-outbox');
+    if (host) host.innerHTML = _dictOutboxHTML(_dictPendingRows.filter(x => _dictGScope === '*' || (x.session || '') === _dictGScope));
+  });
+  const q = (document.getElementById('dict-g-search')?.value || '').trim().toLowerCase();
+  const items = _dictGItems.filter(i => (_dictGScope === '*' || (i.session || '') === _dictGScope) && (!q || (i.text || '').toLowerCase().includes(q)));
+  body.innerHTML = items.length ? _dictRowsHTML(items, true)
+    : '<div class="dict-empty">' + (q ? 'No matches.' : _dictGScope === '' ? 'No global dictations yet. Takes from the Mac dictation bar, the iPhone keyboard and anywhere outside a worker land here.'
+      : 'No dictations yet.') + '</div>';
+}
+function _dictById(id) { return _dictItems.find(i => i.id === id) || _dictGItems.find(i => i.id === id); }
 // Teach the dictionary from a past dictation: the word selected in that row becomes the
 // misspelling to correct, and every later dictation applies the fix (server prompt).
 function _dictTeach(id) {

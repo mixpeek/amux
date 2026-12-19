@@ -3468,6 +3468,12 @@
     border-radius: var(--radius-lg); margin-bottom: var(--space-1-5); background: var(--card); }
   .dict-row:hover { border-color: var(--accent); }
   .dict-src { font-size: var(--fs-xs); color: var(--dim); margin-top: var(--space-0-5); }
+  /* Where a take belongs: a worker, or global (dictated outside any worker). */
+  .dict-scope { flex: 0 1 auto; min-width: 0; font-size: var(--fs-xs); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+  .dict-chip { display: inline-block; font-size: var(--fs-xs); line-height: 1.4; padding: 0 var(--space-1-5); margin-right: var(--space-1-5);
+    border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--dim); vertical-align: 1px; }
+  .dict-chip-global { color: var(--accent); border-color: var(--accent); }
+  .dict-scope-sel { flex: 0 1 auto; min-width: 0; max-width: 45%; }
   .dict-time { font-size: var(--fs-xs); color: var(--dim); white-space: nowrap; padding-top: var(--space-0-5); min-width: 58px; }
   .dict-text { flex: 1; min-width: 0; font-size: var(--fs-lg); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
   .dict-aibadge { font-size: var(--fs-3xs); color: var(--yellow); margin-left: var(--space-1-5); white-space: nowrap; }
@@ -3502,7 +3508,7 @@
     .dict-pending-acts .btn { min-height: 44px; }
     .dict-rec { width: 58px; height: 58px; min-width: 58px; }
     .dict-search { max-width: 130px; }
-    #dict-open-settings, .dict-subtabs .dict-search { min-height: 44px; }
+    #dict-open-settings, .dict-subtabs .dict-search, .dict-scope-sel { min-height: 44px; }
   }
   /* Saved-messages modal: scope tabs (this session / all) + per-session badge. */
   .sm-scope-tab { flex: 1; padding: var(--space-1-5) var(--space-2-5); font-size: var(--fs-md); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--dim); cursor: pointer; font-family: inherit; min-height: 36px; }

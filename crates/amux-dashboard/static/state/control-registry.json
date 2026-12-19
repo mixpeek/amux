@@ -1890,6 +1890,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictGHistoryLoad": {
+      "kind": "command._dictGHistoryLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictGlobalLoad": {
+      "kind": "command._dictGlobalLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictInsert": {
       "kind": "command._dictInsert",
       "feedback_required": true,
@@ -1946,6 +1958,12 @@
     },
     "_dictNativeDone": {
       "kind": "command._dictNativeDone",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictNativeKeep": {
+      "kind": "command._dictNativeKeep",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -2030,6 +2048,12 @@
     },
     "_dictRender": {
       "kind": "command._dictRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictRenderGHistory": {
+      "kind": "command._dictRenderGHistory",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

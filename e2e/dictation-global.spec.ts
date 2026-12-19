@@ -63,9 +63,10 @@ test('phone: the worker dictation bar is one row and its controls are touchable'
   const vp = page.viewportSize()!;
   test.skip(vp.width > 600, 'phone layout');
   await openWorkerDictation(page);
-  const bar = (await page.locator('.dict-subtabs').boundingBox())!;
+  const bar = (await page.locator('#peek-dictation-panel .dict-subtabs').boundingBox())!;
   expect(bar.height, 'one row').toBeLessThanOrEqual(60);
-  for (const sel of ['#dict-subtab-history', '#dict-search', '#dict-open-settings']) {
+  await expect(page.locator('#dict-scope-lbl'), 'the tab says where its takes go').toHaveText('Saved to dict-global-worker');
+  for (const sel of ['#dict-subtab-history', '#dict-scope-lbl', '#dict-search', '#dict-open-settings']) {
     const b = (await page.locator(sel).boundingBox())!;
     const mid = b.y + b.height / 2;
     expect(mid, sel + ' sits in the one row').toBeGreaterThanOrEqual(bar.y);

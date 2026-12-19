@@ -301,3 +301,51 @@ test('a silent microphone plugged back in is used again, and the note says so', 
   await expect(page.locator('#toast')).toContainText('ATR2500x-USB Microphone connected. Dictation uses it.');
   expect(await page.evaluate(() => (window as any).eval('_dictMic()'))).toBe('ATR2500x-USB Microphone');
 });
+
+// Owner, 2026-12-19: "make sure that we are saving things as they come in,
+// ensuring that if there is some kind of offline disconnect, we have
+// everything stored". A Mac take whose save fails goes to this device's
+// outbox, words and audio, and is sent when the server answers again.
+test('a Mac take whose save fails is kept on this device and sent later with its words', async ({ page }) => {
+  await settle(page);
+  const input = await box(page, '', 0);
+  await page.route(DICTATE, route => route.fulfill({ status: 503, json: { error: 'down' } }));
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Hold', {}));
+  await expect.poll(async () => (await asked(page)).filter(op => op === 'start').length).toBe(1);
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Release'));
+  await app(page, { type: 'done', text: 'kept while offline', audio: 'AAAA', mime: 'audio/mp4', ms: 1800, finish_ms: 30 });
+  await expect(input).toHaveValue('kept while offline');
+  const queued = () => page.evaluate(async () => (await (window as any)._dictOutbox()).map((x: any) => ({ id: x.id, heard: x.heard, state: x.state, bytes: x.blob && x.blob.size })));
+  await expect.poll(async () => (await queued()).length, { timeout: 10000 }).toBe(1);
+  const [q] = await queued();
+  expect(q).toMatchObject({ heard: 'kept while offline', bytes: 3 });
+  expect(q.id).toMatch(/^n/);
+
+  await page.unroute(DICTATE);
+  let url = '', body: any = null;
+  await page.route(DICTATE, async route => {
+    url = route.request().url(); body = route.request().postDataJSON();
+    await route.fulfill({ json: { id: 11, text: 'kept while offline', engine: 'apple', words: 3 } });
+  });
+  await page.evaluate(id => (window as any)._dictTrySend(id, false), q.id);
+  await expect.poll(() => body && body.text, { timeout: 10000 }).toBe('kept while offline');
+  expect(body).toMatchObject({ audio: 'AAAA', engine: 'apple', source: 'mac_app' });
+  expect(url, 'the same clip id: a save that did land is answered, not stored twice').toContain('clip=' + q.id);
+  await expect.poll(async () => (await queued()).filter((x: any) => x.state !== 'done').length).toBe(0);
+});
+
+test('a Mac take with sound but no words on device goes to the server to transcribe', async ({ page }) => {
+  await settle(page);
+  let ctype = '', size = -1;
+  await page.route(DICTATE, async route => {
+    ctype = route.request().headers()['content-type'] || '';
+    size = (route.request().postDataBuffer() || Buffer.alloc(0)).length;
+    await route.fulfill({ json: { id: 12, text: 'the server heard it', engine: 'whisper', words: 4 } });
+  });
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Hold', {}));
+  await expect.poll(async () => (await asked(page)).filter(op => op === 'start').length).toBe(1);
+  await page.evaluate(() => (window as any)._hkNativeKey('Globe Release'));
+  await app(page, { type: 'done', text: '', audio: 'AAAAAAAA', mime: 'audio/mp4', ms: 1800, finish_ms: 30 });
+  await expect.poll(() => size, { timeout: 10000 }).toBe(6);
+  expect(ctype, 'the audio alone, for the server to transcribe').toContain('audio/mp4');
+});

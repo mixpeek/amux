@@ -363,8 +363,12 @@ final class GlobalDictation {
                 self.prepare()
                 let ms = Int(stopAt.timeIntervalSince(self.pressedAt) * 1000)
                 guard !r.text.isEmpty else {
-                    dlog("verdict=global_dictation_\(cancelled ? "cancelled" : "empty") ms=\(r.ms)")
-                    self.bar?.say(cancelled ? "Cancelled" : "Heard nothing")
+                    // The Mac heard no words, but a take with sound goes to the
+                    // server, which transcribes it into Dictation history.
+                    let keep = !cancelled && r.ms >= 800 && (r.audio?.count ?? 0) > 2000
+                    dlog("verdict=global_dictation_\(cancelled ? "cancelled" : "empty") ms=\(r.ms) sent_to_server=\(keep ? 1 : 0)")
+                    if keep { self.save(r, ms: ms) }
+                    self.bar?.say(cancelled ? "Cancelled" : keep ? "Heard nothing here. Sent to amux to transcribe" : "Heard nothing")
                     return
                 }
                 let text = dictApply(r.text, self.dictionary)
@@ -476,8 +480,10 @@ final class GlobalDictation {
     private var flushTimer: Timer?
 
     private func save(_ r: DictationResult, ms: Int) {
-        var body: [String: Any] = ["text": r.text, "engine": "apple", "mime": "audio/mp4", "dur_ms": ms,
+        var body: [String: Any] = ["mime": "audio/mp4", "dur_ms": ms,
                                    "session": "", "source": "mac_global", "app": target?.localizedName ?? ""]
+        // No words from the Mac: the server transcribes the audio itself.
+        if !r.text.isEmpty { body["text"] = r.text; body["engine"] = "apple" }
         if let a = r.audio { body["audio"] = a.base64EncodedString() }
         let clip = "m" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20)
         let dir = Self.outboxDir
@@ -521,6 +527,7 @@ final class GlobalDictation {
     /// Every queued take, oldest first. Runs at start, after each save that
     /// reached the server, and every 30 s while anything waits.
     func flushOutbox() {
+        Self.recoverInterrupted()
         let files = ((try? FileManager.default.contentsOfDirectory(at: Self.outboxDir, includingPropertiesForKeys: [.creationDateKey])) ?? [])
             .filter { $0.pathExtension == "json" }
             .sorted { ((try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast)
@@ -528,6 +535,37 @@ final class GlobalDictation {
         if files.isEmpty { flushTimer?.invalidate(); flushTimer = nil; return }
         dlog("verdict=global_dictation_outbox_flush waiting=\(files.count)")
         for f in files { send(f.deletingPathExtension().lastPathComponent) }
+    }
+
+    /// A take cut off by a crash or a quit left its audio in DictationTakeFiles.
+    /// Once per launch, before any take starts, each is filed in the outbox as a
+    /// global take with no words, and the server transcribes it. A worker's take
+    /// recovered this way is global: which page it was for died with the app.
+    private static var recovered = false
+    static func recoverInterrupted() {
+        guard !recovered else { return }
+        recovered = true
+        let fm = FileManager.default
+        // Only files untouched for a minute: a take being spoken right now writes
+        // its file every few milliseconds.
+        let files = ((try? fm.contentsOfDirectory(at: DictationTakeFiles.dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension == "m4a" }
+            .filter { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) < Date().addingTimeInterval(-60) }
+        for f in files {
+            guard let audio = try? Data(contentsOf: f), audio.count > 2000 else { try? fm.removeItem(at: f); continue }
+            let clip = "r" + f.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "amux-dictation-", with: "")
+                .replacingOccurrences(of: "-", with: "").lowercased().prefix(20)
+            let body: [String: Any] = ["mime": "audio/mp4", "session": "", "source": "mac_global", "app": "recovered",
+                                       "audio": audio.base64EncodedString()]
+            do {
+                try fm.createDirectory(at: outboxDir, withIntermediateDirectories: true)
+                try JSONSerialization.data(withJSONObject: body).write(to: outboxDir.appendingPathComponent(clip + ".json"), options: .atomic)
+                try? fm.removeItem(at: f)
+                dlog("verdict=dictation_interrupted_take_recovered clip=\(clip) bytes=\(audio.count)")
+            } catch {
+                dlog("verdict=dictation_interrupted_take_not_recovered error=\(error.localizedDescription)")
+            }
+        }
     }
 
     private func scheduleFlush() {

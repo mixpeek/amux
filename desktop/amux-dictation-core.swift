@@ -32,6 +32,27 @@ struct DictationResult {
     let finishMs: Int    // stop to text: the wait the owner sees
 }
 
+/// Where a take's audio is written while it is spoken: a folder that outlives
+/// the app, so a crash or a quit mid-take leaves the recording to recover
+/// (GlobalDictation.recoverInterrupted) instead of losing it in a temp folder.
+enum DictationTakeFiles {
+    static var dir: URL {
+        let env = ProcessInfo.processInfo.environment
+        if let p = env["AMUX_DICTATION_TAKES"], !p.isEmpty { return URL(fileURLWithPath: p) }
+        // A test copy that moved the outbox keeps its takes beside it, never in
+        // the owner's folder, where its recovery would send the owner's takes.
+        if let p = env["AMUX_DICTATION_OUTBOX"], !p.isEmpty { return URL(fileURLWithPath: p + "-takes") }
+        if env["AMUX_DESKTOP_TEST"] == "1" { return FileManager.default.temporaryDirectory.appendingPathComponent("amux-test-dictation-takes") }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
+        return base.appendingPathComponent("Amux/DictationTakes")
+    }
+    static func newURL() -> URL {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("amux-dictation-\(UUID().uuidString).m4a")
+    }
+}
+
 @available(macOS 26.0, *)
 final class DictationTake {
     let transcriber: SpeechTranscriber
@@ -95,7 +116,7 @@ final class DictationTake {
         let (stream, cont) = AsyncStream<AnalyzerInput>.makeStream()
         feed = cont
         results = Task { try await t.results.reduce("") { $0 + String($1.text.characters) } }
-        fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("amux-dictation-\(UUID().uuidString).m4a")
+        fileURL = DictationTakeFiles.newURL()
         if !hints.isEmpty {
             let ctx = AnalysisContext()
             ctx.contextualStrings[.general] = Array(hints.prefix(200))
@@ -195,11 +216,21 @@ final class DictationTake {
         stopSource()
         queue.sync {}            // the last buffers reach the recognizer first
         feed.finish()
-        try await analyzer.finalizeAndFinishThroughEndOfInput()
-        let text = try await results.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A recognizer that fails still leaves the take's audio: it is returned
+        // with no words, and the server transcribes it. Only a take with no
+        // audio at all is an error (owner, 2026-12-19: nothing said is lost).
+        var text = "", failure: Error?
+        do {
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            text = try await results.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch { failure = error }
         queue.sync { file = nil }   // closes the AAC file
         let audio = try? Data(contentsOf: fileURL)
         try? FileManager.default.removeItem(at: fileURL)
+        if let failure {
+            guard let a = audio, !a.isEmpty else { throw failure }
+            NSLog("amux-dictation: verdict=dictation_recognizer_failed_audio_kept bytes=%d error=%@", a.count, failure.localizedDescription)
+        }
         return DictationResult(text: text, audio: audio, ms: Int(stopAt.timeIntervalSince(startedAt) * 1000),
                                finishMs: Int(Date().timeIntervalSince(stopAt) * 1000))
     }
