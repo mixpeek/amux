@@ -254,6 +254,40 @@ def main():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    # Several tests run at once, each on its own copy of the tree. The two meet:
+    # each leaves its name and waits for the other's, so one after the other the
+    # first gives up. Each also refuses a tree the other has written in.
+    tmp = tempfile.mkdtemp(prefix="amux-script-tests-meet-")
+    before = os.getcwd()
+    try:
+        meet = os.path.join(tmp, "meet")
+        repo = os.path.join(tmp, "repo")
+        os.makedirs(meet)
+        os.makedirs(os.path.join(repo, "scripts"))
+        for me, other in (("a", "b"), ("b", "a")):
+            with open(os.path.join(repo, "scripts", "test-%s.sh" % me), "w") as fh:
+                fh.write("set -eu\n[ ! -e used ] || { echo 'FAIL: shared tree'; exit 1; }\ntouch used '%s/%s'\n"
+                         "for _ in $(seq 100); do [ -e '%s/%s' ] && exit 0; sleep 0.1; done\n"
+                         "echo 'FAIL: ran alone'; exit 1\n" % (meet, me, meet, other))
+        git(repo, "init", "-q")
+        git(repo, "add", ".")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "two")
+        os.chdir(repo)
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("pre_push_under_test", HOOK)
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("pre_push_under_test", loader))
+        loader.exec_module(mod)
+        secs = {}
+        check("two script tests run at once, each on its own tree",
+              mod._script_test_failures("HEAD", ["scripts/test-a.sh", "scripts/test-b.sh"], secs), [])
+        check("and each one's time is kept", sorted(secs), ["scripts/test-a.sh", "scripts/test-b.sh"])
+        check("a tree that cannot be read is not a pass",
+              mod._script_test_failures("no-such-commit", ["scripts/test-a.sh"]), None)
+    finally:
+        os.chdir(before)
+        shutil.rmtree(tmp, ignore_errors=True)
+
     print("\npre-push script tests: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
 
