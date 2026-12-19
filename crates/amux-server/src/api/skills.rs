@@ -442,6 +442,112 @@ pub(crate) fn install_shipped(dir: &std::path::Path, shipped: &[(&str, &str)]) -
     (written, shipped.len())
 }
 
+/// Claude Code's own skills folder (`~/.claude/skills/<name>/SKILL.md`).
+pub(crate) fn claude_skills_dir() -> std::path::PathBuf {
+    claude_config_dir().join("skills")
+}
+
+/// Codex's skills folder (`$CODEX_HOME/skills/<name>/SKILL.md`, default ~/.codex).
+pub(crate) fn codex_skills_dir() -> std::path::PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".codex"))
+        .join("skills")
+}
+
+/// The file that marks a Codex skill folder as amux's copy of a Claude skill.
+const MIRROR_MARKER: &str = ".amux-mirror";
+
+/// Every skill in Claude Code's skills folder, for Codex workers too.
+///
+/// The owner, 2026-12-19: every worker, whatever its provider, can use the
+/// asset-library skill. A skill put in `~/.claude/skills` by hand reached
+/// Claude workers only. Each `<name>/` with a SKILL.md is copied to Codex's
+/// skills folder, marked as amux's copy, and refreshed when it changes; a copy
+/// whose source is gone is removed. A Codex skill amux did not copy is never
+/// touched, and hidden folders and claude.ai's own `synced/` are left out.
+/// Returns (copied or refreshed, removed, skills considered).
+pub(crate) fn mirror_skills_to_codex(src: &std::path::Path, dst: &std::path::Path) -> (usize, usize, usize) {
+    fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)?.flatten() {
+            let ft = e.file_type()?;
+            let name = e.file_name();
+            if name.to_string_lossy().starts_with('.') || ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                copy_tree(&e.path(), &to.join(&name))?;
+            } else if ft.is_file() {
+                let target = to.join(&name);
+                let same = std::fs::read(&target).ok() == std::fs::read(e.path()).ok();
+                if !same {
+                    std::fs::copy(e.path(), &target)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn tree_bytes(dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>, base: &std::path::Path) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut es: Vec<_> = rd.flatten().collect();
+        es.sort_by_key(|e| e.file_name());
+        for e in es {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Ok(ft) = e.file_type() else { continue };
+            if name.starts_with('.') || ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                tree_bytes(&e.path(), out, base);
+            } else if let Ok(b) = std::fs::read(e.path()) {
+                out.push((e.path().strip_prefix(base).unwrap_or(&e.path()).display().to_string(), b));
+            }
+        }
+    }
+    let (mut copied, mut removed, mut considered) = (0, 0, 0);
+    let mut names = std::collections::BTreeSet::new();
+    for e in std::fs::read_dir(src).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "synced" || bad_name(&name) || !e.path().join("SKILL.md").is_file() {
+            continue;
+        }
+        considered += 1;
+        names.insert(name.clone());
+        let to = dst.join(&name);
+        if to.exists() && !to.join(MIRROR_MARKER).exists() {
+            tracing::info!(skill = %name, measured = true, n_considered = 1, verdict = "codex_skill_left_alone",
+                "Codex already has its own skill by this name; amux leaves it");
+            continue;
+        }
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        tree_bytes(&e.path(), &mut a, &e.path());
+        tree_bytes(&to, &mut b, &to);
+        if a == b {
+            continue;
+        }
+        let done = copy_tree(&e.path(), &to)
+            .and_then(|_| std::fs::write(to.join(MIRROR_MARKER), format!("copied by amux from {}\n", e.path().display())));
+        match done {
+            Ok(()) => copied += 1,
+            Err(err) => tracing::warn!(skill = %name, error = %err, verdict = "codex_skill_unwritten",
+                "a Claude skill could not be copied for Codex workers"),
+        }
+    }
+    for e in std::fs::read_dir(dst).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !names.contains(&name) && e.path().join(MIRROR_MARKER).is_file() {
+            match std::fs::remove_dir_all(e.path()) {
+                Ok(()) => removed += 1,
+                Err(err) => tracing::warn!(skill = %name, error = %err, verdict = "codex_skill_copy_not_removed",
+                    "a Codex copy of a removed Claude skill could not be removed"),
+            }
+        }
+    }
+    (copied, removed, considered)
+}
+
 /// Table skills as composer entries, for any name no command file claimed.
 fn table_skill_commands(conn: &rusqlite::Connection) -> Vec<(String, String)> {
     let Ok(mut stmt) = conn.prepare("SELECT name, content FROM skills ORDER BY name") else {
@@ -799,6 +905,40 @@ async fn delete_skill(State(state): State<AppState>, Path(name): Path<String>) -
 #[cfg(test)]
 mod write_tests {
     use super::*;
+
+    #[test]
+    fn claude_skills_reach_codex_and_codex_own_skills_are_left_alone() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let (s, d) = (src.path(), dst.path());
+        std::fs::create_dir_all(s.join("asset-library/scripts")).unwrap();
+        std::fs::write(s.join("asset-library/SKILL.md"), "---\nname: asset-library\n---\nv1").unwrap();
+        std::fs::write(s.join("asset-library/scripts/find.sh"), "echo hi").unwrap();
+        std::fs::create_dir_all(s.join("synced/x")).unwrap();
+        std::fs::write(s.join("synced/x/SKILL.md"), "claude.ai's").unwrap();
+        std::fs::create_dir_all(s.join("notes")).unwrap();            // no SKILL.md
+        std::fs::create_dir_all(s.join("mine")).unwrap();
+        std::fs::write(s.join("mine/SKILL.md"), "claude copy").unwrap();
+        std::fs::create_dir_all(d.join("mine")).unwrap();              // Codex's own skill
+        std::fs::write(d.join("mine/SKILL.md"), "codex own").unwrap();
+
+        assert_eq!(mirror_skills_to_codex(s, d), (1, 0, 2));
+        assert_eq!(std::fs::read_to_string(d.join("asset-library/SKILL.md")).unwrap(), "---\nname: asset-library\n---\nv1");
+        assert_eq!(std::fs::read_to_string(d.join("asset-library/scripts/find.sh")).unwrap(), "echo hi");
+        assert!(d.join("asset-library").join(MIRROR_MARKER).is_file());
+        assert!(!d.join("synced").exists() && !d.join("notes").exists());
+        assert_eq!(std::fs::read_to_string(d.join("mine/SKILL.md")).unwrap(), "codex own", "Codex's own skill is not overwritten");
+
+        assert_eq!(mirror_skills_to_codex(s, d), (0, 0, 2), "nothing changed, nothing copied");
+        std::fs::write(s.join("asset-library/SKILL.md"), "v2").unwrap();
+        assert_eq!(mirror_skills_to_codex(s, d).0, 1);
+        assert_eq!(std::fs::read_to_string(d.join("asset-library/SKILL.md")).unwrap(), "v2");
+
+        std::fs::remove_dir_all(s.join("asset-library")).unwrap();
+        assert_eq!(mirror_skills_to_codex(s, d), (0, 1, 1));
+        assert!(!d.join("asset-library").exists(), "a copy whose source is gone is removed");
+        assert!(d.join("mine/SKILL.md").exists());
+    }
 
     fn table(rows: &[(&str, &str)]) -> rusqlite::Connection {
         let conn = rusqlite::Connection::open_in_memory().unwrap();

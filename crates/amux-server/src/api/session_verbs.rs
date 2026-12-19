@@ -5114,6 +5114,41 @@ fn codex_allow_sandbox_network(opts: &mut String) {
     }
 }
 
+/// The amux Craft tools for a Codex worker, as one `-c` override.
+///
+/// Codex reads its own config and never `~/.amux/mcp.json`, so Claude workers
+/// had Craft and Codex workers did not (owner, 2026-12-19: every worker uses
+/// Craft, "it can choose whatever amux craft tools it wants"). Only `craft` is
+/// passed: the registry's other servers carry sign-ins, which do not belong in
+/// a command line. Codex gives a tool server almost no environment, so the
+/// variables the proxy reads (its name, its folders) are forwarded by name.
+/// Its calls are pre-approved, for this server only: workers launch with
+/// `-a never`, where Codex refuses any tool call that would ask (measured
+/// 2026-12-19, "requires approval, but approval policy is never"). The proxy
+/// confines each app to the worker's folder and the folders the owner set.
+/// Empty when the owner removed Craft from the registry or CC_MCP is off.
+fn codex_craft_opt(registry: &str, cc_mcp: &str) -> String {
+    if matches!(cc_mcp.trim().to_lowercase().as_str(), "off" | "none" | "0") {
+        return String::new();
+    }
+    let Ok(reg) = serde_json::from_str::<Value>(registry) else {
+        tracing::warn!(verdict = "codex_craft_registry_unreadable", measured = false,
+            "~/.amux/mcp.json is not JSON, so a Codex worker starts without the Craft tools");
+        return String::new();
+    };
+    let Some(craft) = reg.pointer("/mcpServers/craft") else { return String::new() };
+    let Some(command) = craft["command"].as_str() else { return String::new() };
+    let args: Vec<&str> = craft["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    // A JSON string is a valid TOML basic string.
+    let cfg = format!(
+        "mcp_servers.craft={{command={},args={},env_vars={},tool_timeout_sec=600,default_tools_approval_mode=\"approve\"}}",
+        json!(command), json!(args),
+        json!(["AMUX_SESSION", "AMUX_HOME", "AMUX_CRAFT_DIR", "AMUX_CRAFT_ROOTS", "AMUX_TOOLS_ROOT",
+               "AMUX_TOOLS_IDLE_S", "AMUX_TOOLS_CALL_TIMEOUT_S", "TMPDIR"]),
+    );
+    format!(" -c {}", sh_quote(&cfg))
+}
+
 pub(crate) fn transcript_evidence(name: &str) -> (Option<String>, Option<u64>) {
     // BEFORE the cache and before any IO, because this function parses one
     // vendor's file format and a worker that does not write it has no evidence
@@ -18967,6 +19002,10 @@ async fn start_session_inner(
             }
             roots.extend(codex_repository_write_dirs(&work_dir).await.iter().map(|p| p.to_string_lossy().into_owned()));
             opts += &codex_write_roots_opt(&opts, &roots);
+            if !isolated {
+                let registry = mcp_registry_path().and_then(|p| std::fs::read_to_string(p).ok());
+                opts += &codex_craft_opt(registry.as_deref().unwrap_or("{}"), cfg.get_or("CC_MCP", ""));
+            }
             opts += &rules_opts;
             let ctx_prompt = if isolated {
                 None
@@ -65156,5 +65195,26 @@ mod fast_start_and_send_tests {
         let short = PaneLook::parse("w", "7 1 2 1\nold\na\nb\n").unwrap();
         assert_eq!((short.dead, short.lines(15)), (true, "old\na\nb".to_string()));
         assert!(PaneLook::parse("w", "can't find pane").is_none());
+    }
+}
+
+#[cfg(test)]
+mod codex_craft_tests {
+    use super::*;
+
+    #[test]
+    fn codex_gets_craft_and_no_server_with_a_sign_in() {
+        let reg = r#"{"mcpServers":{"craft":{"command":"python3","args":["/h/o me/mcp_proxy.py"]},
+            "mixpeek":{"type":"http","url":"https://x","headers":{"Authorization":"Bearer SECRET"}}}}"#;
+        let opt = codex_craft_opt(reg, "");
+        assert!(opt.starts_with(" -c ") && opt.contains(r#"command="python3""#), "{opt}");
+        assert!(opt.contains(r#"args=["/h/o me/mcp_proxy.py"]"#) && opt.contains("AMUX_CRAFT_ROOTS"), "{opt}");
+        assert!(!opt.contains("SECRET") && !opt.contains("mixpeek"), "{opt}");
+        assert!(opt.contains(r#"default_tools_approval_mode="approve""#), "unusable under -a never without it: {opt}");
+        for off in ["off", "None", "0"] {
+            assert_eq!(codex_craft_opt(reg, off), "", "CC_MCP={off}");
+        }
+        assert_eq!(codex_craft_opt(r#"{"mcpServers":{}}"#, ""), "", "the owner removed it");
+        assert_eq!(codex_craft_opt("not json", ""), "");
     }
 }

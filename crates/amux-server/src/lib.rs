@@ -863,6 +863,10 @@ async fn async_main() {
             let (written, n) = crate::api::skills::install_shipped(&dir, crate::api::skills::SHIPPED_COMMANDS);
             tracing::info!(written, measured = true, n_considered = n, verdict = "shipped_skills_installed",
                 "installed or refreshed the skills amux ships (e.g. /amux-contribute)");
+            let (copied, removed, n) = crate::api::skills::mirror_skills_to_codex(
+                &crate::api::skills::claude_skills_dir(), &crate::api::skills::codex_skills_dir());
+            tracing::info!(copied, removed, measured = true, n_considered = n, verdict = "claude_skills_mirrored_to_codex",
+                "Codex workers have the skills in Claude Code's skills folder");
             let Ok(conn) = st.store.read() else { return };
             let (created, n) = crate::api::skills::materialize_missing(&conn, &dir);
             tracing::info!(created, measured = true, n_considered = n, verdict = "skill_command_files_reconciled",
