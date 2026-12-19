@@ -38,7 +38,7 @@ an agent's push of commits no passing receipt covers (AMUX_LAND_GATE_REQUIRED=0
 turns that off; AMUX_SKIP_LAND_GATE=1 with AMUX_SKIP_LAND_GATE_REASON skips it
 once, logged). Log: ~/.amux/logs/land-gate.log.
 """
-import argparse, glob, hashlib, json, os, random, re, shutil, ssl, subprocess, sys, tempfile, time
+import argparse, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, time
 import urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -851,13 +851,50 @@ def e2e_server(tree, base):
     return {"AMUX_E2E_SERVER_BIN": binp}, "built"
 
 
+# One e2e run takes a server port every 10 from 18823 (e2e/playwright.config.ts
+# TARGETS), each with its apps on the nine above it and a stub 5000 higher.
+E2E_BASE_PORT, E2E_TARGET_PORTS = 18823, 3
+
+
+def port_free(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def e2e_port_offset():
+    """An offset whose whole block is free. Blocks do not overlap: offsets 10
+    apart shared two of their three ports, and a run that met another's server
+    ran no tests and cost the land its whole gate (twice on 2026-12-18)."""
+    blocks = [n * 10 for n in range(30, 90, E2E_TARGET_PORTS)]
+    random.shuffle(blocks)
+    for off in blocks:
+        ports = [E2E_BASE_PORT + off + 10 * t for t in range(E2E_TARGET_PORTS)]
+        if all(port_free(p) and port_free(p + 5000) for p in ports):
+            return off
+    log("verdict=e2e_ports_all_taken blocks=%d" % len(blocks))
+    return blocks[0]
+
+
 def playwright(tree, specs, timeout=E2E_TIMEOUT_S, server_env=None):
+    """Run the specs; again on other ports when another run took these first,
+    which is before any test has run."""
+    out = None
+    for attempt in range(3):
+        out = playwright_once(tree, specs, timeout, server_env)
+        if out[0] is not None or "is already used" not in str(out[1]):
+            return out
+        log("verdict=e2e_port_taken attempt=%d" % (attempt + 1))
+    return out
+
+
+def playwright_once(tree, specs, timeout, server_env):
     nm = os.path.join(tree, "node_modules")
     if not os.path.isdir(nm):
         return None, "no node_modules for the composed tree", 0
     rep = tempfile.mktemp(prefix="land-gate-pw-", suffix=".json")
     env = dict(os.environ, AMUX_E2E_SPECS=json.dumps(specs), PLAYWRIGHT_JSON_OUTPUT_NAME=rep,
-               AMUX_E2E_PORT_OFFSET=str(random.randrange(30, 90) * 10))
+               AMUX_E2E_PORT_OFFSET=str(e2e_port_offset()))
     for k in ("AMUX_SESSION", "AMUX_WORKER", "TMUX", "TMUX_PANE"):
         env.pop(k, None)
     # A worker pane inherits AMUX_DASHBOARD_DIR from server.env and the shared

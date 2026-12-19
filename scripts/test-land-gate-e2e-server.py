@@ -67,6 +67,23 @@ diff[:] = ["crates/amux-dashboard/static/app.js"]
 env, how = g.e2e_server(tree, "base")
 check(how != "prebuilt" and built, "with no prebuilt server it builds one")
 
+# Two gates at once: each takes a block of ports nobody has, and one that loses
+# the race to another run tries again. Any other empty run is still the answer.
+real_free, real_once = g.port_free, g.playwright_once
+g.port_free = lambda p: not 18823 + 300 <= p < 18823 + 860
+check(g.e2e_port_offset() == 870, "a taken block is passed over")
+g.port_free = lambda p: True
+offs = sorted({g.e2e_port_offset() for _ in range(600)})
+check(len(offs) > 1 and min(b - a for a, b in zip(offs, offs[1:])) >= 30, "no two blocks share a port")
+for said, want in (("Error: https://localhost:19523/health is already used", 3), ("playwright ran no tests", 1)):
+    tries = []
+    g.playwright_once = lambda *a: tries.append(1) or (None, said, 0)
+    check(g.playwright(tree, ["x"])[0] is None and len(tries) == want, "%r is tried %d time(s) and stays unmeasured" % (said[:40], want))
+tries = []
+g.playwright_once = lambda *a: tries.append(1) or ((None, "is already used", 0) if len(tries) == 1 else ({"unexpected": ["t"]}, {}, 1))
+check(g.playwright(tree, ["x"])[0] == {"unexpected": ["t"]}, "a failure on the second ports is still a failure")
+g.port_free, g.playwright_once = real_free, real_once
+
 # main runs the e2e leg beside the Rust leg: the source says so, and both
 # legs are started before either is joined.
 src = open(os.path.join(HERE, "scripts", "land_gate.py")).read()
