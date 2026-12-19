@@ -346,6 +346,8 @@ const SENSITIVE_HOME: &[&str] = &[
     ".amux/playwright-auth",
     ".amux/vapid_private.pem",
     ".amux/match-password.txt",
+    ".amux/front-door-owner",
+    ".amux/owner-token",
 ];
 /// File names under `~/.amux` refused by prefix, because copies are made with
 /// suffixes (`amux.env.bak-...`, `server.env.save`).
@@ -1003,7 +1005,7 @@ pub(crate) fn resolve_rel_candidates(
 /// `/USERS/x` and `/System/Volumes/Data/Users/x` as `/Users/x`, and neither
 /// is a symlink, so `resolve_nonstrict` leaves both as they were and a
 /// comparison on the raw path misses them.
-fn fold_macos_path(p: &Path) -> String {
+pub(crate) fn fold_macos_path(p: &Path) -> String {
     let lower = p.to_string_lossy().to_lowercase();
     match lower.strip_prefix("/system/volumes/data/") {
         Some(rest) => format!("/{rest}"),
@@ -1018,6 +1020,38 @@ pub fn is_path_allowed(p: &Path) -> bool {
             "a file route was asked for a path on the sensitive list; refused");
     }
     allowed
+}
+
+/// `is_path_allowed` for an operation on the WHOLE tree at `p`: move, rename and
+/// delete act on everything under it, so a folder that holds a refused path is
+/// refused too. Checked on the named path alone, `~/.amux` could be moved aside
+/// and its credentials read at the new place (security review, 2026-12-18).
+pub fn is_tree_allowed(p: &Path) -> bool {
+    if !is_path_allowed(p) {
+        return false;
+    }
+    let root = fold_macos_path(&resolve_nonstrict(p));
+    let holds = format!("{}/", root.trim_end_matches('/'));
+    let home = fold_macos_path(&resolve_nonstrict(&home_dir()));
+    let home = home.trim_end_matches('/');
+    let inside = SENSITIVE_HOME.iter().map(|s| format!("{home}/{s}"))
+        .chain(SENSITIVE_AMUX_NAME_PREFIXES.iter().map(|n| format!("{home}/.amux/{n}")))
+        .chain(BLOCKED_SYSTEM_PATHS.iter().chain(BLOCKED_SYSTEM_PREFIXES).map(|s| s.to_lowercase()))
+        .any(|denied| denied.starts_with(&holds));
+    if inside {
+        tracing::warn!(target: "amux::fs", measured = true, n_considered = 1, verdict = "file_tree_refused",
+            "a move, rename or delete named a folder that holds a path on the sensitive list; refused");
+    }
+    !inside
+}
+
+/// ripgrep globs that keep it out of the refused paths. The filter on each result
+/// decides; these keep a search from even reading them, so neither its timing nor
+/// its counts answer a question about their contents.
+fn search_exclusions() -> Vec<String> {
+    SENSITIVE_HOME.iter().map(|s| format!("!**/{s}"))
+        .chain(SENSITIVE_AMUX_NAME_PREFIXES.iter().map(|n| format!("!**/.amux/{n}*")))
+        .collect()
 }
 
 fn path_allowed_folded(p: &Path) -> bool {
@@ -1729,7 +1763,7 @@ async fn rename(req: Request) -> Response {
         return j(400, json!({"error": "invalid name"}));
     }
     let src = resolve_nonstrict(&expanduser(&src_path));
-    if !is_path_allowed(&src) {
+    if !is_tree_allowed(&src) {
         return j(403, json!({"error": "access denied"}));
     }
     if !src.exists() {
@@ -1981,6 +2015,12 @@ pub(crate) async fn fs_search(
     for g in globs {
         cmd.args(["--glob", g]);
     }
+    // From /, so the globs see whole paths wherever the search starts. The iglobs
+    // are read after the caller's own globs, and the last match wins.
+    cmd.current_dir("/");
+    for g in search_exclusions() {
+        cmd.args(["--iglob", &g]);
+    }
     // -e marks the query as a PATTERN: without it a query starting with '-'
     // is re-read as a flag (the private-key-scan defect, py:21155).
     cmd.arg("-e").arg(q).arg("--").arg(&rp);
@@ -2011,6 +2051,7 @@ pub(crate) async fn fs_search(
     let mut results: Vec<Value> = Vec::new();
     let mut seen_files: std::collections::BTreeSet<String> = Default::default();
     let mut truncated = false;
+    let mut allowed: std::collections::HashMap<String, bool> = Default::default();
     for line in String::from_utf8_lossy(&output.stdout).lines() {
         if results.len() as i64 >= cap {
             truncated = true;
@@ -2024,6 +2065,10 @@ pub(crate) async fn fs_search(
         }
         let d = ev.get("data").cloned().unwrap_or(json!({}));
         let pth = d["path"]["text"].as_str().unwrap_or("").to_string();
+        // Before it is counted: a count would say whether a refused file matches.
+        if !*allowed.entry(pth.clone()).or_insert_with(|| path_allowed_folded(Path::new(&pth))) {
+            continue;
+        }
         let txt = d["lines"]["text"]
             .as_str()
             .unwrap_or("")
@@ -2481,7 +2526,7 @@ async fn move_file(req: Request) -> Response {
     }
     let src = resolve_nonstrict(&expanduser(&src_path));
     let dest = resolve_nonstrict(&expanduser(&dest_path));
-    if !is_path_allowed(&src) || !is_path_allowed(&dest) {
+    if !is_tree_allowed(&src) || !is_path_allowed(&dest) {
         return j(403, json!({"error": "access denied"}));
     }
     if !src.exists() {
@@ -3401,7 +3446,7 @@ async fn delete_path(req: Request) -> Response {
         return j(400, json!({"error": "missing 'path'"}));
     }
     let target = resolve_nonstrict(&expanduser(&target_path));
-    if !is_path_allowed(&target) {
+    if !is_tree_allowed(&target) {
         return j(403, json!({"error": "access denied"}));
     }
     if !target.exists() {
@@ -3524,6 +3569,48 @@ mod tests {
             assert!(super::is_path_allowed(std::path::Path::new(&p)), "{p} was refused");
         }
     }
+    /// Security review, 2026-12-18: a search started above a refused folder read
+    /// the files inside it. Not listed, not counted, whatever glob is asked for.
+    #[tokio::test]
+    async fn a_search_never_reads_a_refused_file() {
+        if super::rg_bin().is_none() {
+            eprintln!("not run: ripgrep is not installed");
+            return;
+        }
+        let t = tempfile::tempdir().unwrap();
+        for f in [".ssh/id", ".amux/server.env.bak", "ok/a.txt"] {
+            let p = t.path().join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "needle-x\n").unwrap();
+        }
+        let root = t.path().to_string_lossy().to_string();
+        for globs in [vec![], vec!["**/*".to_string()], vec!["**/.ssh/**".to_string(), "**/*.bak".to_string(), "*.txt".to_string()]] {
+            let r = super::fs_search(&root, "needle-x", 0, true, "smart", true, &globs).await;
+            assert_eq!(r["matches"], 1, "{globs:?}: {r:?}");
+            assert_eq!(r["files"], 1);
+            assert!(r["results"][0]["path"].as_str().unwrap().ends_with("ok/a.txt"), "{r:?}");
+        }
+        let inside = t.path().join(".amux").to_string_lossy().to_string();
+        assert_eq!(super::fs_search(&inside, "needle-x", 0, true, "smart", true, &[]).await["matches"], 0);
+    }
+
+    /// Security review, 2026-12-18: the folder that holds the credentials is not
+    /// moved, renamed or deleted, nor any folder above it.
+    #[test]
+    fn a_folder_that_holds_a_refused_path_is_refused_whole() {
+        let h = super::home_dir().to_string_lossy().to_string();
+        for p in [format!("{h}/.amux"), format!("{}/.AMUX/", h.to_uppercase()), format!("{h}/Dev/../.amux"), format!("{h}/.config"),
+                  h.clone(), "/".into(), "/etc".into(), "/private/etc".into(), format!("{h}/.ssh"), format!("{h}/.amux/gmail-tokens/x"),
+                  format!("{h}/.amux/front-door-owner")] {
+            assert!(!super::is_tree_allowed(std::path::Path::new(&p)), "{p} was allowed");
+        }
+        for p in [format!("{h}/.amux/tmp"), format!("{h}/.amux/notes/a.md"), format!("{h}/Dev/amux"), "/tmp/x".into(), format!("{h}/.amuxed")] {
+            assert!(super::is_tree_allowed(std::path::Path::new(&p)), "{p} was refused");
+        }
+        // Browsing the folder itself still works; its refused entries do not open.
+        assert!(super::is_path_allowed(std::path::Path::new(&format!("{h}/.amux"))));
+    }
+
     #[test]
     fn printed_paths_are_normalised_before_resolving() {
         assert_eq!(normalize_printed_rel("~/.amux/x.sh", Some("/Users/e")), "/Users/e/.amux/x.sh");
