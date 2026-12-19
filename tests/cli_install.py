@@ -1,6 +1,7 @@
 """Exercise the real CLI publisher with temporary destinations and fault injection."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import threading
@@ -276,8 +277,12 @@ class CLIVersion(unittest.TestCase):
         (repo / "scripts").mkdir(parents=True)
         (repo / "amux").write_bytes((ROOT / "amux").read_bytes())
         (repo / "amux").chmod(0o755)
-        # Every helper install-cli.sh publishes beside the CLI, or preflight refuses the checkout.
-        for helper in ("scripts/amux-grid.sh", "scripts/amux-box.py"):
+        # Every helper install-cli.sh publishes beside the CLI, or preflight refuses the
+        # checkout. Read from the installer: a list kept here went stale when it gained one.
+        helpers = re.findall(r'source_files\+=\("\$\(dirname "\$source_cli"\)/(scripts/[\w.-]+)"\)',
+                             INSTALLER.read_text())
+        self.assertIn("scripts/amux-grid.sh", helpers, "install-cli.sh changed how it lists helpers")
+        for helper in helpers:
             (repo / helper).write_bytes((ROOT / helper).read_bytes())
         self.git(self.root, "init", "-q", str(repo))
         ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
