@@ -6308,9 +6308,6 @@ async function _outboxSettleLifecycle() {
   if (unmet.length) showToast(unmet.map(d => (d.action === 'pause' ? 'Pause ' : 'Resume ') + d.worker + ' from ' + _ageLabel(d.age_ms) + ' ago').join(', ')
     + (unmet.length > 1 ? ' were' : ' was') + ' never sent. Press it again if you still want it.');
 }
-// A queue of only failed changes schedules no sync pass, so this has its own tick.
-setTimeout(() => { _outboxSettleLifecycle().catch(e => console.warn('amux: outbox lifecycle sweep failed', e)); }, 4000);
-setInterval(() => { _outboxSettleLifecycle().catch(e => console.warn('amux: outbox lifecycle sweep failed', e)); }, 30000);
 async function _outboxRetryNow(id) {
   if (typeof id !== 'string' || !id) return;
   let found = false;
@@ -6405,6 +6402,9 @@ function showQueueModal() {
   }
   document.getElementById('queue-overlay').classList.add('active');
 }
+// A queue of only failed changes schedules no sync pass, so this has its own tick.
+setTimeout(() => { _outboxSettleLifecycle().catch(e => console.warn('amux: outbox lifecycle sweep failed', e)); }, 4000);
+setInterval(() => { _outboxSettleLifecycle().catch(e => console.warn('amux: outbox lifecycle sweep failed', e)); }, 30000);
 function closeQueueModal() {
   document.getElementById('queue-overlay').classList.remove('active');
 }
