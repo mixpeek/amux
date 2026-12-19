@@ -28,6 +28,11 @@ async function boot(page: Page, bridge: boolean) {
   }, [bridge, W]);
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openPeek === 'function');
+  // Which call closed the worker, for a failure that says it was closed.
+  await page.evaluate(() => {
+    const w = window as any, close = w.closePeek;
+    w.closePeek = function () { w.__closedBy = String(new Error().stack).slice(0, 900); return close.apply(this, arguments); };
+  });
   await page.evaluate(n => (window as any).openPeek(n), W);
   await expect(page.locator('#peek-overlay')).toHaveCSS('opacity', '1');
 }
@@ -37,7 +42,20 @@ test('in the Mac app, Split opens this page again in a new pane', async ({ page 
   await boot(page, true);
   const btn = page.locator('#peek-split-toggle');
   await expect(btn).toBeVisible();
-  await btn.click();
+  // Red twice on CI with the button hidden again after this point, and never
+  // here: say what hid it, since "not visible" does not.
+  await btn.click({ timeout: 15_000 }).catch(async e => {
+    const why = await page.evaluate(() => {
+      const hid: string[] = [];
+      for (let el = document.getElementById('peek-split-toggle'); el; el = el.parentElement) {
+        const c = getComputedStyle(el), r = el.getBoundingClientRect();
+        if (c.display === 'none' || c.visibility === 'hidden' || !r.width || !r.height) hid.push(`${el.id || el.className || el.tagName} ${c.display}/${c.visibility} ${Math.round(r.width)}x${Math.round(r.height)}`);
+      }
+      return JSON.stringify({ hid, overlay: document.getElementById('peek-overlay')?.className, body: document.body.className, hash: location.hash, closedBy: (window as any).__closedBy,
+        view: (0, eval)('activeView'), worker: (0, eval)('peekSession'), workers: (0, eval)('sessions.map(s => s.name)') });
+    });
+    throw new Error('Split was hidden: ' + why + '\n' + e);
+  });
   const s = await splits(page);
   expect(s.length).toBe(1);
   expect(s[0].op).toBe('split');

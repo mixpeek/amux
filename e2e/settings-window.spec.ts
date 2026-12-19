@@ -25,6 +25,16 @@ async function box(page: Page) {
   });
 }
 
+test('the Settings window shows at once, while the server is still answering', async ({ page }) => {
+  let answer!: () => void;
+  const held = new Promise<void>(r => { answer = r; });
+  await page.route(/\/api\/(?:prefs|intent\/home)(?:\?.*)?$/, async r => { await held; await r.continue().catch(() => { /* the page closed first */ }); });
+  await load(page, '/?settings_window=1');
+  await expect(page.locator('#settings-menu')).toBeVisible();
+  expect((await box(page)).hits).toEqual([true, true, true, true]);
+  answer();
+});
+
 for (const [label, w, h] of [['desktop', 1280, 800], ['phone', 375, 740]] as const) {
   test(`the Settings window shows Settings alone, filling it (${label} width)`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });

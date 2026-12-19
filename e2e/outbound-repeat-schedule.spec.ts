@@ -57,6 +57,18 @@ test('scheduling a repeat asks Send anyway and schedules only with the owner ove
       await page.locator('#ob-sched-row .btn.primary').click();
     };
 
+    // A refresh while the owner picks a time keeps the form, the time and the focus.
+    await detail.locator('.ob-schedule').click();
+    const at = page.locator('#ob-sched-at');
+    await at.fill('2031-03-04T10:30');
+    await at.focus();
+    await page.evaluate("_obLoad(false)");
+    await page.evaluate("_obRenderDetail()");
+    await expect(at).toHaveValue('2031-03-04T10:30');
+    await expect(at).toBeFocused();
+    await detail.locator('.ob-schedule').click();
+    await expect(at).toHaveCount(0);
+
     // Declined: nothing is scheduled and the toast says why.
     await schedule();
     await expect(page.locator('#modal-btns .btn').filter({ hasText: 'Send anyway' })).toBeVisible();

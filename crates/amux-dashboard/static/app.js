@@ -36847,7 +36847,8 @@ async function _fvAnnAdd() {
     + '<datalist id="fv-ann-workers">' + names.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>'
     + '<div class="ui-help">' + (creator ? esc(creator) + ' made this file.' : 'amux does not know which worker made this file.') + '</div>';
   const shown = showFormModal('Comment', html, 'Add comment');
-  setTimeout(() => document.getElementById('fv-ann-text')?.focus(), 30);
+  // Not when a field already has it: typing had begun, and the rest went here.
+  setTimeout(() => { if (!document.getElementById('modal-msg').contains(document.activeElement)) document.getElementById('fv-ann-text')?.focus(); }, 30);
   if (!(await shown)) return;
   const comment = ((document.getElementById('fv-ann-text') || {}).value || '').trim();
   const worker = ((document.getElementById('fv-ann-worker') || {}).value || '').trim();
@@ -52798,9 +52799,15 @@ async function _crmLoad() {
   // A refresh from elsewhere (another device, a worker) never rebuilds the
   // record under the owner's cursor: what they are typing saves on blur, and
   // the next refresh catches up.
-  if (_crm.open && !_crmEditing()) _crmDrawerRender();
+  if (_crm.open && !_crmEditing() && !_crmFormStarted()) _crmDrawerRender();
 }
 
+// An add form somebody has begun. Safari gives a tapped checkbox or button no
+// focus, so _crmEditing read "done" and a refresh emptied the form before Add.
+function _crmFormStarted() {
+  return [...document.querySelectorAll('#crm-drawer .crm-form input, #crm-drawer .crm-form textarea')]
+    .some(x => /^(checkbox|radio)$/.test(x.type) ? x.checked !== x.defaultChecked : x.value !== x.defaultValue);
+}
 function _crmEditing() {
   const a = document.activeElement, d = document.getElementById('crm-drawer');
   return !!(a && d && d.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
@@ -52922,12 +52929,26 @@ function _crmNavHtml() {
     + '<div class="crm-nav-foot">Workers draft, research and watch; you approve. <button class="crm-link" onclick="_crmSet(\'view\',\'activity\')">See their events</button></div>';
 }
 
+// Draw `html` into `el`, leaving every child whose html is the same as last drawn
+// where it is. A refresh that rebuilt an unchanged button between a press and its
+// release swallowed the tap. The comparison is with the html each child was drawn
+// from: the live page adds attributes of its own to a button.
+function _putKids(el, html) {
+  if (!el) return;
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  const old = [...el.childNodes], kids = [...t.content.childNodes];
+  kids.forEach(k => { k._src = k.outerHTML || k.textContent; });
+  if (old.length === kids.length) { kids.forEach((k, n) => { if (old[n]._src !== k._src) old[n].replaceWith(k); }); return; }
+  // A part came or went: the rest keep what is typed in them.
+  el.replaceChildren(...kids.map(k => { const n = old.findIndex(o => o._src === k._src); return n < 0 ? k : old.splice(n, 1)[0]; }));
+}
 function _crmRender() {
   const chips = document.getElementById('crm-chips'), list = document.getElementById('crm-list'), note = document.getElementById('crm-note');
   if (!chips || !list) return;
   const nav = document.getElementById('crm-nav'), head = document.getElementById('crm-head');
-  if (nav) nav.innerHTML = _crmNavHtml();
-  if (head) head.innerHTML = _crmHeadHtml();
+  _putKids(nav, _crmNavHtml());
+  _putKids(head, _crmHeadHtml());
   const view = document.getElementById('crm-view');
   if (view) view.dataset.view = _crm.view;
   const s = _crm.summary || {};
@@ -52952,7 +52973,7 @@ function _crmRender() {
   if (_crm.view === 'people') h += '<select class="input crm-status" aria-label="Status" onchange="_crm.status=this.value;_crmLoad()">'
     + '<option value="">Any status</option>' + _CRM_STATUSES.map(st => '<option value="' + st + '"' + (_crm.status === st ? ' selected' : '') + '>' + esc(_crmLabel(st)) + '</option>').join('') + '</select>';
   if (_crm.view === 'deals') h += _CRM_STAGES.map(st => chip('stage', st, st, _crm.stage === st, (s.stages || {})[st] || null)).join('');
-  chips.innerHTML = h;
+  _putKids(chips, h);
   note.textContent = _crm.err;
   const q = document.getElementById('crm-q');
   if (q) q.placeholder = 'Search ' + ((_CRM_VIEWS.find(x => x[0] === _crm.view) || [])[1] || '').toLowerCase();
@@ -54042,16 +54063,26 @@ async function _crmSeqSaveSteps(id) {
     _crm.seqEdit = null; showToast('Steps saved'); _crmSeqRerender(); _crmLoad();
   } catch (e) { showToast('Not saved: ' + e.message, true); }
 }
+// The preview is kept with the step it was made from, so a refresh that redraws
+// the record shows it again, and a changed step drops it.
+function _crmSeqPreviewShow() {
+  const v = _crm.seqPreview, q = (_crm.seqView || {}).q, box = document.getElementById('crm-seq-preview');
+  if (box && v && q && v.id === q.id && v.step === JSON.stringify((q.steps || [])[v.i])) box.innerHTML = v.html;
+}
 async function _crmSeqPreview(i) {
   const ed = _crm.seqEdit, box = document.getElementById('crm-seq-preview'); if (!ed || !box) return;
   if (ed.dirty) { box.innerHTML = '<div class="crm-meta">Save the steps to preview them.</div>'; return; }
+  let html;
   try {
     const p = await _crmApi('/sequences/' + encodeURIComponent(ed.id) + '/preview?step=' + (i + 1));
-    box.innerHTML = '<section class="crm-card"><div class="crm-card-h">Preview, step ' + (i + 1) + (p.contact_name ? ' for ' + esc(p.contact_name) : '') + '</div>'
+    html = '<section class="crm-card"><div class="crm-card-h">Preview, step ' + (i + 1) + (p.contact_name ? ' for ' + esc(p.contact_name) : '') + '</div>'
       + (p.channel === 'email' && (p.from_pool || []).length ? '<div class="crm-meta">From: one of ' + esc(p.from_pool.join(', ')) + '</div>' : '')
       + (p.drafted_by_worker ? '<div class="crm-meta crm-wrap">No template: the worker writes this one for each person from their brief, and you approve it.</div>'
         : '<div class="crm-ix-text crm-wrap crm-seq-body">' + esc(p.body) + '</div>') + '</section>';
-  } catch (e) { box.innerHTML = '<div class="crm-meta">No preview: ' + esc(e.message) + '</div>'; }
+  } catch (e) { html = '<div class="crm-meta">No preview: ' + esc(e.message) + '</div>'; }
+  const q = (_crm.seqView || {}).q;
+  _crm.seqPreview = { id: ed.id, i, step: JSON.stringify(((q && q.id === ed.id && q.steps) || [])[i]), html };
+  _crmSeqPreviewShow();
 }
 async function _crmSeqMailbox(id, addr, add) {
   addr = String(addr || '').trim().toLowerCase(); if (!addr) return;
@@ -54152,6 +54183,7 @@ async function _crmDrawerRender() {
     _crm.shown = key;
     _crm.seqView = q ? { q, pool, prog } : null;
     el.innerHTML = q ? _crmSequenceHtml(q, pool, prog) : ('<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div></div>');
+    _crmSeqPreviewShow();
     _crmFunnelBars();
     return;
   }
@@ -67155,7 +67187,9 @@ _liveView('calls', { keys: ['calls'], load: () => _liveViewKeepScroll(['calls-li
 _liveView('scheduler', { keys: ['schedules'], minGapMs: 3000,
   load: () => Promise.all([fetchSchedules(), fetchSchedulerRuns(), fetchSchedulerAudit()]).then(() => { renderScheduler(); renderSchedulerAudit(); }) });
 _liveView('calendar', { keys: ['calendar'], load: () => fetchCalEvents() });
-_liveView('crm', { keys: ['crm'], entities: [/^crm_/], load: () => _crmLoad() });
+// Rooted at the list: on a desktop the open record sits inside the tab, and typing
+// in it held the list back. The record keeps its own fields (_crmEditing).
+_liveView('crm', { keys: ['crm'], entities: [/^crm_/], root: 'crm-list', load: () => _crmLoad() });
 _liveView('journal', { keys: ['journal'], load: () => _journalLoad() });
 // The held-email banner on every page: a hold or a release elsewhere shows at once
 // instead of on its 60 s poll (that poll stays as the fallback for expiry).
@@ -67185,6 +67219,10 @@ function connectSSE() {
       // And the open conversation: a post made before the stream (re)opened
       // has no event coming, and with SSE live Messages polls only every 15 s.
       if (typeof _cvViewOn === 'function' && _cvViewOn()) setTimeout(() => _cvPoll(false), 250);
+      // The same for the open CRM, Outbound, Social, Scheduler and the rest: a
+      // change made after the tab loaded and before the stream opened showed
+      // only when something else changed.
+      for (const v of Object.values(_liveViews)) _liveViewKick(v, 'stream_open');
     }
     try {
       const msg = JSON.parse(e.data);
@@ -71534,11 +71572,15 @@ async function _handleDeeplink(hash) {
       if (document.getElementById('grid-view') && document.getElementById('tab-' + v)) {
         if (document.getElementById('peek-overlay')?.classList.contains('active')) closePeek();
         if (document.getElementById('board-detail-overlay')?.classList.contains('active')) closeBoardDetail();
-        try { switchView(v); } catch(e) {}
-        amuxTrack('deeplink_surface_changed', {to:v, measured:true, n_considered:1});
-        return;
+        let opened = false;
+        try { switchView(v); opened = true; } catch(e) { console.warn('[deeplink] ' + v + ' did not open on try ' + attempt, e); }
+        if (opened) { amuxTrack('deeplink_surface_changed', {to:v, measured:true, n_considered:1}); return; }
       }
-      if (attempt < 25) setTimeout(() => tryView(attempt + 1), 200);
+      // Five seconds, or as long as the page is still loading: on a slow device
+      // the link was dropped without a word and the tab opened on Workers.
+      if (attempt < 25 || (document.readyState !== 'complete' && attempt < 300)) { setTimeout(() => tryView(attempt + 1), 200); return; }
+      console.error('[deeplink] verdict=deeplink_view_not_opened view=' + v + ' tries=' + attempt);
+      amuxTrack('deeplink_view_not_opened', {to:v, verdict:'deeplink_view_not_opened', measured:true, n_considered:attempt});
     };
     tryView(0);
     return;
@@ -92414,7 +92456,7 @@ function _obRenderDetail(where = 'main') {
     : '<div class="ob-body">' + esc(it.text || '(no text)') + '</div>';
   const replying = it.kind === 'email' && it.action === 'reply all' ? 'to everyone on the thread'
     : (it.kind === 'email' && it.action === 'reply' ? 'to the sender' : '');
-  pane.innerHTML = '<div class="ob-detail-head">'
+  _putKids(pane, '<div class="ob-detail-head">'
       + '<button class="btn ob-back" onclick="_obBack(' + q2 + ')" aria-label="Back to the list">‹</button>'
       + '<span class="ob-ico ob-ch-' + esc(it.channel) + '">' + esc(ico) + '</span>'
       + '<span class="ob-detail-title">' + esc(it.worker_label || it.worker || 'unknown worker') + ' <span class="ob-dim">· ' + esc(it.action || 'message') + '</span></span>'
@@ -92423,7 +92465,7 @@ function _obRenderDetail(where = 'main') {
     + (actions ? '<div class="ob-actions">' + actions + '</div>' : '')
     + (it.blocked && it.state === 'needs' ? '<div class="ob-section ob-error ob-blocked"><div class="ob-section-h">Blocked: ' + esc(it.blocked) + '</div>'
         + 'Edit it in the full review, ask ' + esc(it.worker || 'its worker') + ' to redraft it, or discard it so the worker moves on.</div>' : '')
-    + '<div id="' + _obId(where, 'sched-row') + '" class="ob-sched" hidden></div>'
+    + '<div id="' + _obId(where, 'sched-row') + '" class="ob-sched" data-ref="' + q + '" hidden></div>'   // _putKids keeps an open form for this message
     + '<div class="ob-fields">'
       + _obField('From', it.account) + _obField('To', it.to || it.target) + _obField('Cc', it.cc)
       + _obField('Subject', it.subject) + _obField('Where', it.target && it.to ? it.target : '')
@@ -92451,7 +92493,7 @@ function _obRenderDetail(where = 'main') {
             + '</div>').join('') + '</div>' : '')
     + (it.result_url ? '<div class="ob-section"><div class="ob-section-h">Posted</div><a href="' + esc(it.result_url) + '" target="_blank" rel="noopener">' + esc(it.result_url) + '</a></div>' : '')
     + (it.error ? '<div class="ob-section ob-error"><div class="ob-section-h">Error</div>' + esc(it.error) + '</div>' : '')
-    + (it.decision_reason && !it.blocked ? '<div class="ob-section"><div class="ob-section-h">Decision note</div>' + esc(it.decision_reason) + '</div>' : '');
+    + (it.decision_reason && !it.blocked ? '<div class="ob-section"><div class="ob-section-h">Decision note</div>' + esc(it.decision_reason) + '</div>' : ''));
   _obRenderSide(it, where);
   if (editing) { const ta = _obEl(where, 'edit-box'); if (ta && document.activeElement !== ta) ta.focus(); }
 }
@@ -92554,6 +92596,11 @@ function _obSchedule(ref, where = 'main') {
     + '<button class="btn primary" data-ref="' + esc(ref) + '" onclick="_obScheduleConfirm(this.dataset.ref,this,' + _obQ(where) + ')">Schedule send</button></label>';
   row.hidden = false;
 }
+// Answered, so the next redraw starts without it.
+function _obScheduleClose(where) {
+  const row = _obEl(where, 'sched-row');
+  if (row) { row.hidden = true; row.innerHTML = ''; }
+}
 
 async function _obScheduleConfirm(ref, btn, where = 'main') {
   const cx = _ob[where];
@@ -92575,6 +92622,7 @@ async function _obScheduleConfirm(ref, btn, where = 'main') {
     }
     if (!err) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(body.send_at)); }
     else showToast('Not scheduled: ' + (err.why || err));
+    _obScheduleClose(where);
     await _obLoad(false, where);
     return;
   }
@@ -92585,6 +92633,7 @@ async function _obScheduleConfirm(ref, btn, where = 'main') {
   }
   if (r.ok && r.d.scheduled) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(r.d.send_at)); }
   else showToast('Not scheduled: ' + (r.d.error || ('HTTP ' + r.status)));
+  _obScheduleClose(where);
   await _obLoad(false, where);
 }
 

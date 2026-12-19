@@ -8,6 +8,19 @@ import {test, expect} from './fixtures';
 // tab order or worker views. The link is now pointed at this origin first.
 const PUBLIC = 'https://amux-public.example.test';
 
+// A slow device takes longer than five seconds to load the page. The link used
+// to be given up on then, without a word, and the tab opened on Workers.
+test('a link to a screen opens it on a device that takes seven seconds to load', async ({page}) => {
+  await page.addInitScript(() => {
+    const until = Date.now() + 7000, find = Document.prototype.getElementById;
+    const ready = Object.getOwnPropertyDescriptor(Document.prototype, 'readyState')!.get!;
+    Object.defineProperty(Document.prototype, 'readyState', {configurable: true, get() { return Date.now() < until ? 'loading' : ready.call(this); }});
+    Document.prototype.getElementById = function (id: string) { return id === 'tab-board' && Date.now() < until ? null : find.call(this, id); };
+  });
+  await page.goto('/#view=board');
+  await page.waitForFunction("typeof activeView !== 'undefined' && activeView === 'board'", null, {timeout: 15_000});
+});
+
 test('a middle-clicked link to this amux opens a new tab on this origin, keeping the theme', async ({page, baseURL}, testInfo) => {
   test.skip(testInfo.project.name === 'ios-safari', 'a phone has no middle click, modifier click or Open Link in New Tab');
   await page.route('**/api/deep-link', r => r.fulfill({json: {base: PUBLIC, file_prefix: '/f', worker_prefix: '/w', measured: true, n_considered: 1}}));

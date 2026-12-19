@@ -10,6 +10,7 @@
 // Here two pages of one context stand in for the two windows, and a stand-in
 // app sends every answer to the second page, as the app did.
 import { test, expect, allowUnusedRoute } from './fixtures';
+import { standInRecorder } from './stand-in-recorder';
 import type { Page } from '@playwright/test';
 
 async function settle(page: Page): Promise<void> {
@@ -183,6 +184,7 @@ async function route(page: Page) {
   allowUnusedRoute(page, '**/api/dictate');   // a stuck take never reaches the names pass
 }
 async function micStub(page: Page) {
+  await standInRecorder(page);
   await page.addInitScript(() => {
     Object.defineProperty(MediaDevices.prototype, 'getUserMedia', { configurable: true, value: async () => {
       const ctx = new AudioContext(); const osc = ctx.createOscillator(); const dest = ctx.createMediaStreamDestination();

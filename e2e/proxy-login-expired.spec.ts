@@ -58,7 +58,8 @@ test('an expired proxy login opens the login page by itself, and Sign in reaches
     const expire = async () => {
       signedIn = false;
       proxy.closeAllConnections();
-      await page.reload({ waitUntil: 'commit' });
+      // Safari reports the reload that the login page replaced as interrupted.
+      await page.reload({ waitUntil: 'commit' }).catch(e => { if (!/Frame load interrupted/.test(String(e))) throw e; });
     };
     const heading = page.getByRole('heading', { name: 'Proxy login' });
     await expire();

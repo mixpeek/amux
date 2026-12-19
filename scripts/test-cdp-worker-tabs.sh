@@ -60,13 +60,14 @@ cat > "$TMP/srv.mjs" <<'JS'
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 const page = readFileSync(process.argv[2], 'utf8');
-let asked = 0;
+let asked = 0, images = 0;
 const srv = http.createServer((req, res) => {
   // amux's outbound hold (cdp.mjs asks it before eval and type): these pages
   // are not a messaging site, so it lets every write through, and counts them.
   if (req.method === 'POST' && req.url === '/api/outbound/check') { asked++; res.writeHead(200, {'content-type': 'application/json'}); return res.end('{"ok":true}'); }
   if (req.url === '/asked') { res.writeHead(200); return res.end(String(asked)); }
-  if (req.url === '/img') return setTimeout(() => { res.writeHead(200, {'content-type': 'image/gif'}); res.end(); }, 1500);
+  if (req.url === '/img') return setTimeout(() => { images++; res.writeHead(200, {'content-type': 'image/gif'}); res.end(); }, 1500);
+  if (req.url === '/images') { res.writeHead(200); return res.end(String(images)); }
   if (req.url === '/hang') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(`<img src="http://127.0.0.1:${srv.address().port}/never">`); }
   if (req.url === '/never') return; // accepted, never answered
   res.writeHead(200, {'content-type': 'text/html'}); res.end(page.replace('PORT2', String(srv.address().port)));
@@ -88,8 +89,11 @@ cdp() { PATH="$TMP/bin:$PATH" XDG_RUNTIME_DIR="$TMP/run" CDP_PORT="$PORT" CDP_NO
 check() { if [ "$2" = 0 ]; then PASS=$((PASS+1)); echo "  ok    $1"; else FAIL=$((FAIL+1)); echo "  FAIL  $1  ($3)"; fi; }
 
 out=$(cdp w1 open "$WEB" 2>"$TMP/err1") || true; t1=$(echo "$out" | awk '{print $4}')
-ms=$(echo "$out" | sed -n 's/.*loaded in \([0-9]*\) ms.*/\1/p')
-[ -n "$ms" ] && [ "$ms" -ge 1000 ] && r=0 || r=1; check "open returns after the load event, not before" $r "$out"
+# The page's load event waits for an image this server holds back, so ask the
+# server. The tool's own "loaded in" starts after the tab exists: a slow runner
+# was 1.2 s into the load by then, and 316 ms read as "returned early".
+images=$(curl -s --max-time 5 "${WEB}images")
+echo "$out" | grep -q "loaded in" && [ "$images" = 1 ] && r=0 || r=1; check "open returns after the load event, not before" $r "$out"
 state=$(cdp w1 eval "$t1" 'document.readyState' 2>&1) || true
 [ "$state" = complete ] && r=0 || r=1; check "the page is loaded when open returns" $r "$state"
 start=$(date +%s)

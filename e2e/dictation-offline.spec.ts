@@ -9,6 +9,7 @@
 // with the saved text, as the server does (dictation.rs clip_id, tested in
 // tests/dictation_clip_replay.rs).
 import { test, expect, allowUnusedRoute } from './fixtures';
+import { standInRecorder } from './stand-in-recorder';
 import type { Page, BrowserContext } from '@playwright/test';
 
 type Seen = { clip: string; n: number };
@@ -108,6 +109,7 @@ test('an answer lost on the way back is resent under the same clip id and is not
 // touch phone; desktop and the narrow mobile window have a mouse and keep the
 // warm mic.
 test('on a phone the mic is let go when the take ends; a desktop keeps it warm for the next take', async ({ page }, info) => {
+  await standInRecorder(page);
   await boot(page);
   const phone = await page.evaluate(() => (window as any)._dictLetGoMic());
   expect(phone).toBe(info.project.name === 'ios-safari');

@@ -111,9 +111,11 @@
 <script>
 // The intent Home decides a new person's first screen; until it answers, the
 // fleet is hidden so it never flashes first (docs/design/intent-first.md).
+// The Mac app's Settings window shows no first screen, and its Settings sits in
+// the header this hides: it was blank until a busy server answered.
 (function(){try{var v=JSON.parse(localStorage.getItem('amux_ui_view')||'null');
 var fresh=v&&v.v&&(Date.now()-(v.ts||0)<86400000);
-var dl=/^#(?:peek|issue|menu|view|path|edit|browser|bq|task|reconnect)=/.test(location.hash)||/[?&]view=/.test(location.search);
+var dl=/^#(?:peek|issue|menu|view|path|edit|browser|bq|task|reconnect)=/.test(location.hash)||/[?&](?:view|settings_window)=/.test(location.search);
 if(!fresh&&!dl&&localStorage.getItem('amux_home_choice')!=='fleet'){document.documentElement.classList.add('boot-home-pending');
 setTimeout(function(){document.documentElement.classList.remove('boot-home-pending');},12000);}}catch(e){}})();
 // A #peek= address (a tab returned to from a link, a copied worker link) opens

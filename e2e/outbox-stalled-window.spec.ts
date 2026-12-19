@@ -20,9 +20,8 @@ test('a visible window delivers past a window that froze holding the outbox lock
   const posts: string[] = [];
   const beacons: string[] = [];
   const STEER = `**/api/sessions/${W}/steer`;
-  // Both windows get the stub and the beacon watch: the emulated "frozen" window
-  // still runs script, so after its replay lock is taken either window may be
-  // the one that delivers, and an unstubbed send would reach the real server.
+  // Both windows get the stub and the beacon watch, so a send from either can
+  // never reach the real server.
   const open = async () => {
     const p = await context.newPage();
     await p.route(STEER, async r => {
@@ -37,7 +36,11 @@ test('a visible window delivers past a window that froze holding the outbox lock
   const frozen = await open();
   allowUnusedRoute(frozen, STEER);   // the visible window usually delivers; the frozen one only may
   // The suspended window: it holds the replay lock and this message's delivery lock forever.
+  // Suspended script syncs nothing, so this one never starts a pass: both windows
+  // waiting out the same lock each sent once, which only the real server folds
+  // into one by msg_id.
   await frozen.evaluate((id) => {
+    (window as any).runSyncBanner = () => new Promise(() => {});
     navigator.locks.request('amux-outbox-replay', () => new Promise(() => {}));
     navigator.locks.request('amux-outbox-delivery:' + id, () => new Promise(() => {}));
   }, ID);

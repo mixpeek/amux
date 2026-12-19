@@ -17,6 +17,9 @@ for (const alive of [true, false]) {
     await page.route(`**/api/sessions/${name}/peek*`, route => route.abort('connectionrefused'));
     // The event stream is held so only the test sets when the server last spoke.
     await page.route('**/api/events*', route => route.abort('connectionrefused'));
+    // A worker list that arrives is the server speaking too, and on a busy
+    // machine one landed after the test had set the silence.
+    if (!alive) await page.route(/\/api\/sessions(?:\?.*)?$/, route => route.abort('connectionrefused'));
     await page.goto('/');
     await page.evaluate(({ name, alive }) => {
       (0, eval)(`sessions.push({name:${JSON.stringify(name)},dir:'/tmp/slowpeek',status:'idle',running:true})`);
