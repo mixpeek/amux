@@ -76721,15 +76721,6 @@ function _messagesRender() {
       bar.style.display = 'none';
     }
   }
-  const count = document.getElementById('msgs-count');
-  if (count) {
-    const from = _msgsData.length ? (_msgsPage - 1) * _msgsPageSize + 1 : 0;
-    const to = (_msgsPage - 1) * _msgsPageSize + _msgsData.length;
-    count.textContent = _msgsTotal === null
-      ? rows.length + ' message' + (rows.length === 1 ? '' : 's') + (_msgsDone ? '' : ' (more available)')
-      : from + '\u2013' + to + ' of ' + _msgsTotal.toLocaleString()
-        + (rows.length !== _msgsData.length ? ' (' + rows.length + ' shown by this filter)' : '');
-  }
   _msgsRenderPager();
   if (!rows.length) {
     const kl = (_MSG_KIND[_msgsKind] || {}).label;

@@ -23,9 +23,11 @@ test('phone: one row of controls above the list, one below, both scroll sideways
   await openLog(page);
   // Enough pages that the pager shows all of its controls.
   await page.evaluate("_msgsTotal = 4293; _msgsPage = 1; _msgsRenderPager()");
+  // No message count in the bar (owner, 2026-12-19: "remove the message count").
+  await expect(page.locator('#msgs-count')).toHaveCount(0);
   const bar = (await box(page, '#msgs-topbar'))!;
   expect(bar.height, 'the top bar is one row').toBeLessThanOrEqual(56);
-  for (const sel of ['#msgmode-messages', '#msgmode-ask', '#msgs-search', '#msgs-session-filter', '#msgs-sender-filter', '#msgs-count']) {
+  for (const sel of ['#msgmode-messages', '#msgmode-ask', '#msgs-search', '#msgs-session-filter', '#msgs-sender-filter']) {
     const b = (await box(page, sel))!;
     expect(b, sel + ' is laid out').toBeTruthy();
     const mid = b.y + b.height / 2;

@@ -9715,7 +9715,6 @@ button.cv-sec:hover { color:var(--text); }
   #msgs-controls > .search-wrap { flex:0 0 190px !important; width:190px; min-width:0 !important; }
   #msgs-session-filter, #msgs-sender-filter { flex:0 0 auto !important; width:auto; min-width:140px !important; max-width:170px !important; }
   #msgs-date-jump { min-height:44px; }
-  #msgs-count { align-self:center; }
   #msgs-pager { flex-wrap:nowrap !important; justify-content:flex-start !important; overflow-x:auto; -webkit-overflow-scrolling:touch;
     scrollbar-width:none; margin:0 calc(var(--space-2-5) * -1); padding:var(--space-2) var(--space-2-5) 0 !important; }
   #msgs-pager::-webkit-scrollbar { display:none; }
