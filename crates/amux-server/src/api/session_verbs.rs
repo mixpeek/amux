@@ -696,6 +696,11 @@ pub(crate) fn claude_home() -> PathBuf {
 pub(crate) const SCHEDULE_TARGET_PAUSED: &str = "is paused — not delivered, not woken";
 
 pub(crate) fn env_path(name: &str) -> PathBuf {
+    // `../amux` named the file every worker reads, and every caller writes here.
+    if super::worker_control::name_leaves_its_folder(name) {
+        tracing::warn!(name = ?name, verdict = "worker_name_is_a_path", measured = true, n_considered = 1, "no such worker file");
+        return sessions_dir().join(".not-a-worker").join("none.env");
+    }
     sessions_dir().join(format!("{name}.env"))
 }
 fn meta_path(name: &str) -> PathBuf {
@@ -23783,6 +23788,127 @@ fn session_destructive_allowed(state: &AppState, headers: &HeaderMap) -> bool {
         .unwrap_or(false)
 }
 
+/// WHO MAY STOP A WORKER (Ethan, 2026-12-10: "it should not be stopping
+/// workers, thats wrong that is a constraint ensure this doesnt happen again").
+///
+/// At 07:09 that morning the `amux` lane, answering an automated "find the root
+/// cause of this CPU constraint" ask, ran `amux stop` on seven peers it judged
+/// idle (amux-admin, amux-helper, amux-cloud, mixpeek-legal with four asks
+/// open, launch-videos, mxp-solutions-pages, mxp-marketplace-retrievers) to
+/// free swap. Swap fell 48 MB. The stop verb had no caller check at all, while
+/// archive and delete were already human-only.
+///
+/// So a stop is allowed for exactly two callers: the worker stopping ITSELF,
+/// and the owner (the dashboard's UI token, a verified member, or a proven
+/// owner request with no worker header). A worker stopping a peer is refused
+/// whatever its group, admin included, and so is an unattributed caller the
+/// server cannot prove is the owner. Resource pressure is never a reason to stop
+/// a worker; free memory some other way or ask the owner. Server-internal
+/// stops (restart, recycle, archive, delete, move) do not pass through here.
+///
+/// The owner also asks a worker to do it ("pause every worker except this one",
+/// MSG-154004, 2026-12-14). Then the worker names that message in
+/// `X-Amux-Owner-Request`, and the server finds it: the owner's, to this worker,
+/// from the last day, and about stopping.
+/// Every refusal logs `verdict="worker_stop_refused"`.
+pub(crate) fn worker_stop_refusal(
+    state: &AppState,
+    headers: &HeaderMap,
+    target: &str,
+    target_alias: Option<&str>,
+) -> Option<Response> {
+    let caller = hdr_worker(headers);
+    if !caller.is_empty() {
+        if caller == target || target_alias.is_some_and(|a| a == caller) {
+            return None;
+        }
+        if let Some(msg) = owner_asked_to_stop(state, headers, &caller) {
+            tracing::info!(target_worker = %target, origin = %caller, owner_message = msg, verdict = "worker_stop_owner_asked",
+                measured = true, n_considered = 1, "a worker stopped another on the owner's message");
+            return None;
+        }
+    } else if owner_ui_proof(state, headers) || super::standing_approvals::is_owner_request(headers) {
+        return None;
+    }
+    let who = if caller.is_empty() { "an unattributed caller".to_string() } else { caller.clone() };
+    tracing::warn!(target_worker = %target, origin = %who, verdict = "worker_stop_refused",
+        measured = true, n_considered = 1,
+        "a worker tried to stop a different worker; only the owner or the worker itself may stop it");
+    Some(jresp(
+        StatusCode::FORBIDDEN,
+        json!({
+            "ok": false,
+            "code": "worker_stop_owner_only",
+            "error": format!(
+                "{who} may not stop {target}: only the owner or {target} itself can stop a worker. \
+                 Resource pressure is not a reason to stop workers; free memory another way or ask the owner."
+            ),
+            "how_to_fix": "if the owner asked you to, send X-Amux-Owner-Request: MSG-<id> naming their message",
+        }),
+    ))
+}
+
+/// The owner's message that asks `caller` to stop or pause workers, when the
+/// request names one and the record agrees.
+fn owner_asked_to_stop(state: &AppState, headers: &HeaderMap, caller: &str) -> Option<i64> {
+    let id: i64 = headers.get("x-amux-owner-request")?.to_str().ok()?.trim().trim_start_matches("MSG-").parse().ok()?;
+    let conn = state.store.read().ok()?;
+    let text: String = conn.query_row(
+        "SELECT text FROM cmd_history WHERE id=?1 AND session=?2 AND source_kind='owner' \
+         AND type IN ('user','chat','converse') AND ts > ?3",
+        rusqlite::params![id, caller, (now_f64() - 86_400.0) as i64], |r| r.get(0)).ok()?;
+    let text = text.to_lowercase();
+    ["stop", "pause", "freeze"].iter().any(|w| text.contains(w)).then_some(id)
+}
+
+#[cfg(test)]
+mod worker_stop_refusal_tests {
+    use super::*;
+
+    fn state() -> (AppState, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("t.db")).unwrap();
+        (
+            AppState {
+                store: std::sync::Arc::new(store),
+                started: std::time::Instant::now(),
+                build_hash: "test".into(),
+                auth_token: None,
+                reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            },
+            dir,
+        )
+    }
+
+    fn from(worker: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("x-amux-session", worker.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn a_worker_cannot_stop_a_peer() {
+        // 2026-12-10: `amux` stopped seven peers to free swap. Never again.
+        let (st, _d) = state();
+        let r = worker_stop_refusal(&st, &from("amux"), "mixpeek-legal", None)
+            .expect("a peer stop must be refused");
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        let mut h = HeaderMap::new();
+        h.insert("x-amux-worker", "amux".parse().unwrap());
+        assert!(worker_stop_refusal(&st, &h, "amux-helper", None).is_some(), "X-Amux-Worker too");
+    }
+
+    #[test]
+    fn a_worker_may_stop_itself() {
+        let (st, _d) = state();
+        assert!(worker_stop_refusal(&st, &from("amux"), "amux", None).is_none());
+        assert!(
+            worker_stop_refusal(&st, &from("amux"), "wk_01abc", Some("amux")).is_none(),
+            "a durable worker addressed by id is still itself"
+        );
+    }
+}
+
 /// The request is the owner's own dashboard: a verified invited member, or
 /// the UI token the dashboard page carries. Unlike
 /// `session_destructive_allowed`, no environment switch widens it.
@@ -30986,6 +31112,9 @@ async fn post_dispatch(
             )
         }
         "stop" => {
+            if let Some(refusal) = worker_stop_refusal(state, headers, name, None) {
+                return refusal;
+            }
             let st2 = state.clone();
             let n = name.to_string();
             crate::db::interactions::spawn(async move {
@@ -38749,7 +38878,7 @@ pub(crate) fn membership_patch_refusal(headers: &HeaderMap, membership_named: bo
 /// An admin-group worker keeps the owner's reach over these fields, and proves
 /// it is that worker with its own token. A name in a header is anybody's, so a
 /// lane with no token yet is refused too (mixpeek-security, 2026-12-18).
-fn unproven_admin_refusal(headers: &HeaderMap, gate: &str) -> Option<Response> {
+pub(crate) fn unproven_admin_refusal(headers: &HeaderMap, gate: &str) -> Option<Response> {
     use super::worker_identity::{check, Check, TOKEN_ENV, TOKEN_HEADER};
     let lane = hdr_worker(headers);
     let token = headers.get(TOKEN_HEADER).and_then(|v| v.to_str().ok());
@@ -38771,7 +38900,7 @@ fn unproven_admin_refusal(headers: &HeaderMap, gate: &str) -> Option<Response> {
 
 /// No worker name on a change to groups or reach: the owner, or a worker that
 /// left its name off. Only proof tells them apart (human_proof.rs).
-fn unproven_config_refusal(headers: &HeaderMap) -> Option<Response> {
+pub(crate) fn unproven_config_refusal(headers: &HeaderMap) -> Option<Response> {
     matches!(super::human_proof::check(headers, "worker_config"), super::human_proof::Verdict::Refused)
         .then(|| super::human_proof::refusal("worker_config"))
 }

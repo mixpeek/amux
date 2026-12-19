@@ -1367,7 +1367,29 @@ fn record_owner_lifecycle(
 /// any) is ended as Killed. Stopping a stopped worker is an honest no-op.
 /// Stop types `/exit` and waits for the shell before it records the stop, so a
 /// dropped request must not end between the two (`run_to_completion`).
-pub async fn stop_worker(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+pub async fn stop_worker(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> Response {
+    // Only the owner or the worker itself may stop a worker
+    // (`session_verbs::worker_stop_refusal`, Ethan 2026-12-10).
+    let display = state
+        .store
+        .read()
+        .ok()
+        .and_then(|conn| queries::get_worker(&conn, &key).ok().flatten())
+        .map(|row| row.display_name);
+    if let Some(refusal) =
+        super::session_verbs::worker_stop_refusal(&state, &headers, &key, display.as_deref())
+    {
+        return refusal;
+    }
+    stop_worker_ungated(state, key).await
+}
+
+/// The stop itself, for server-internal callers (pause) that already decided.
+async fn stop_worker_ungated(state: AppState, key: String) -> Response {
     let target = key.clone();
     crate::db::interactions::run_to_completion("stop", &target, stop_worker_inner(state, key)).await
 }
@@ -1604,7 +1626,30 @@ pub(crate) fn lifecycle_lock(name: &str) -> Arc<tokio::sync::Mutex<()>> {
 
 // Pause stops the process tree and resume starts it; neither may end halfway
 // because the client left (`run_to_completion`).
-pub async fn pause_worker(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+pub async fn pause_worker(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> Response {
+    // A pause stops the worker, so the same rule as stop: the owner or the
+    // worker itself (`session_verbs::worker_stop_refusal`, Ethan 2026-12-10).
+    let display = state
+        .store
+        .read()
+        .ok()
+        .and_then(|conn| queries::get_worker(&conn, &key).ok().flatten())
+        .map(|row| row.display_name);
+    if let Some(refusal) =
+        super::session_verbs::worker_stop_refusal(&state, &headers, &key, display.as_deref())
+    {
+        return refusal;
+    }
+    pause_worker_internal(state, key).await
+}
+
+/// The pause itself, for the server's own goal keeper (a timed backoff that
+/// resumes on its own). Never reachable by a worker's request.
+pub(crate) async fn pause_worker_internal(state: AppState, key: String) -> Response {
     let target = key.clone();
     crate::db::interactions::run_to_completion("pause", &target, change_pause(state, key, true, None)).await
 }
@@ -1751,7 +1796,7 @@ async fn change_pause(
         } else if paused {
             let row = row.as_ref().unwrap();
             // End the durable session first so bootstrap cannot re-adopt it.
-            let response = stop_worker(State(state.clone()), Path(row.id.clone())).await;
+            let response = stop_worker_ungated(state.clone(), row.id.clone()).await;
             anyhow::ensure!(
                 response.status().is_success(),
                 "could not end worker session"
@@ -2163,7 +2208,7 @@ async fn resolve_key(state: &AppState, key: String) -> Result<String, Response> 
     })
     .await;
     match joined {
-        Ok(Ok(Some(row))) if !row.display_name.is_empty() => Ok(row.display_name),
+        Ok(Ok(Some(row))) if !row.display_name.is_empty() && !crate::api::worker_control::name_leaves_its_folder(&row.display_name) => Ok(row.display_name),
         // A row with no display name has no env file to address either, so the
         // key the caller used is the best remaining handle; the verb's own
         // existence gate then reports the miss under the name they asked for.

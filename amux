@@ -743,7 +743,7 @@ _stop_via_api() {
   local name="$1"
   local AMUX_API="${AMUX_API:-https://localhost:8824}"
   local resp
-  resp=$(_curl -sk -m 15 -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+  resp=$(_curl -sk -m 15 -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" -H "X-Amux-Owner-Request: ${AMUX_OWNER_REQUEST:-}" \
     "$AMUX_API/api/sessions/$name/stop" 2>/dev/null) || resp=""
   if [[ -z "$resp" ]]; then
     return 1
@@ -751,17 +751,23 @@ _stop_via_api() {
   # A non-empty body is NOT proof of success: an error JSON or a proxy's
   # HTML page must fall through to the direct pane-close fallback, not
   # masquerade as a graceful stop.
-  if ! RESP="$resp" python3 - <<'PYEOF'
+  local rc=0
+  RESP="$resp" python3 - <<'PYEOF' || rc=$?
 import json, os, sys
 try:
     d = json.loads(os.environ["RESP"])
 except Exception:
     sys.exit(1)
+if isinstance(d, dict) and d.get("code") == "worker_stop_owner_only":
+    # The server REFUSED this stop on purpose. Never fall back to a direct
+    # kill: that fallback is for a server that cannot be reached.
+    print(d.get("error", "stop refused"), file=sys.stderr)
+    sys.exit(2)
 if not isinstance(d, dict) or d.get("error") or d.get("ok") is False:
     sys.exit(1)
 PYEOF
-  then
-    return 1
+  if (( rc != 0 )); then
+    return "$rc"
   fi
   echo "${RED}stopping${RESET} $name (graceful, via server)"
   return 0
@@ -3178,6 +3184,15 @@ PYEOF
 cmd_stop() {
   local name
   name=$(resolve_session "${1:-}")
+  # A worker may stop only itself (Ethan, 2026-12-10: "it should not be
+  # stopping workers"). The server refuses a peer stop with 403
+  # worker_stop_owner_only; this refuses before the server is asked, so the
+  # direct tmux/pane kill below, meant for an unreachable server, can never
+  # stop a peer either.
+  local _me="${AMUX_WORKER:-${AMUX_SESSION:-}}"
+  if [[ -n "$_me" && "$_me" != "$name" && -z "${AMUX_OWNER_REQUEST:-}" ]]; then
+    die "$_me may not stop $name: only the owner or $name itself can stop a worker. Resource pressure is not a reason to stop workers; free memory another way or ask the owner. If the owner asked you to, set AMUX_OWNER_REQUEST=MSG-<id> to their message."
+  fi
   if [[ "$(session_backend "$name")" == "herdr" ]]; then
     if ! is_running "$name"; then
       echo "${DIM}$name is not running${RESET}"
@@ -3185,9 +3200,10 @@ cmd_stop() {
     fi
     # Prefer the server's graceful stop (transcript snapshot + /exit); if the
     # server is down, close the pane directly — loud, like the tmux kill below.
-    if _stop_via_api "$name"; then
-      return
-    fi
+    local _rc=0
+    _stop_via_api "$name" || _rc=$?
+    (( _rc == 0 )) && return
+    (( _rc == 2 )) && die "stop of $name refused by the server"
     need_herdr
     local pane
     pane=$(sed -n 's/^CC_HERDR_PANE_ID=//p' "$CC_SESSIONS/$name.env" | tail -1 | tr -d '"')
@@ -3208,7 +3224,10 @@ cmd_stop() {
     # A bare tmux kill left no record, so board-drive read the dead lane as
     # idle with eligible work and restarted it 13s later (SCHED-776, MF-4369).
     # Kill tmux directly only when the server cannot be reached.
-    if _stop_via_api "$name"; then
+    local _rc=0
+    _stop_via_api "$name" || _rc=$?
+    (( _rc == 2 )) && die "stop of $name refused by the server"
+    if (( _rc == 0 )); then
       local waited=0
       # The server keeps the pane after a stop, so wait for the agent to
       # leave it, not for the session to disappear (it never does).
@@ -3248,7 +3267,7 @@ cmd_pause() {
   name=$(resolve_session "${1:-}")
   local AMUX_API="${AMUX_API:-https://localhost:8824}"
   local resp
-  resp=$(_curl -sk -m 90 -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+  resp=$(_curl -sk -m 90 -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" -H "X-Amux-Owner-Request: ${AMUX_OWNER_REQUEST:-}" \
     "$AMUX_API/api/workers/$name/pause" 2>/dev/null) || resp=""
   if [[ -z "$resp" ]]; then
     die "could not reach server to pause $name"
@@ -3562,7 +3581,7 @@ for s in data:
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
     local resp
-    resp=$(_curl -sk -m 90 -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+    resp=$(_curl -sk -m 90 -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" -H "X-Amux-Owner-Request: ${AMUX_OWNER_REQUEST:-}" \
       "$AMUX_API/api/workers/$name/pause" 2>/dev/null) || resp=""
     local lc
     lc=$(echo "$resp" | python3 -c "import json,sys; print(json.load(sys.stdin).get('lifecycle',''))" 2>/dev/null) || lc=""

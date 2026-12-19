@@ -3323,7 +3323,7 @@ escalation_message() { # <cls> <verdict> <bundle> <card_file> <now_snapshot> <pr
   echo "3. The constraint re-measured after the fix, cleared or not, with the number."
   echo "4. A card on your board with the above, and its id written to $cardf (just the id, e.g. MO-1234), so the next escalation for $cls can start from it."
   echo
-  echo "Boundary: never delete another lane's uncommitted work, a repo, .git, credentials or a database; never touch anything under /private/tmp/claude-* by hand (live Claude session scratchpads: no process standing in a directory does not mean it is unused; this tick's claude-tmp arm owns that tree, with its liveness rules and its ledger); never kill a live lane's workload; spending money or anything outside the company needs Ethan."
+  echo "Boundary: never delete another lane's uncommitted work, a repo, .git, credentials or a database; never touch anything under /private/tmp/claude-* by hand (live Claude session scratchpads: no process standing in a directory does not mean it is unused; this tick's claude-tmp arm owns that tree, with its liveness rules and its ledger); never kill a live lane's workload; never stop, pause or restart a worker (amux stop), idle or not: only Ethan stops workers, and the server refuses a peer stop (worker_stop_owner_only); spending money or anything outside the company needs Ethan."
 }
 
 # One board card for a failure nobody would otherwise see. Deduped by key for 24h

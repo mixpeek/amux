@@ -825,7 +825,7 @@ async fn loop_tick(app: &crate::api::AppState, name: &str, running: bool, now: f
                     told.push(t.clone());
                 }
             }
-            let r = crate::api::workers::pause_worker(axum::extract::State(app.clone()), axum::extract::Path(name.to_string())).await;
+            let r = crate::api::workers::pause_worker_internal(app.clone(), name.to_string()).await;
             tracing::warn!(target: "amux::goal_keeper", session = %name, verdict = "goal_loop_backed_off", evals = seen,
                 strikes, wait_s = wait as i64, told = %told.join(","), checker_summary = %checker["summary"].as_str().unwrap_or(""), paused = r.status().is_success(),
                 measured = true, n_considered = 1,

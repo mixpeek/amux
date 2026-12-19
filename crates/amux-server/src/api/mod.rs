@@ -27,6 +27,7 @@ pub mod land_approvals;
 pub mod calls;
 pub mod land_queue;
 pub mod land_red;
+pub mod worker_control;
 pub mod worker_identity;
 pub mod app_identity;
 pub mod capabilities;
@@ -828,6 +829,11 @@ pub fn router_with_connector_transport(
         )
         // The address copied links are built on (deep_links.rs).
         .merge(deep_links::routes())
+        // Who may act on a worker, and which names may address one.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            worker_control::guard,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             policy::enforce,
