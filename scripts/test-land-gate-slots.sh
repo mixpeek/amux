@@ -127,6 +127,14 @@ for f in crates/amux-server/src/api/board.rs crates/amux-dashboard/static/app.js
 done
 [ "$(w)" = build ] && ok "build: no files to judge" || bad "no files read light"
 [ "$(SRV=/nonexistent w docs/x.md)" = build ] && ok "build: no built server to borrow" || bad "light with no server"
+# Outside a git checkout too: the push hook runs this test in a `git archive` copy.
+mkdir -p "$H/arch/scripts" "$H/arch/crates/amux-server"
+cp "$WT/scripts/land_gate.py" "$WT/scripts/land_gate_weight.py" "$H/arch/scripts/"; cp "$WT/crates/amux-server/Cargo.toml" "$H/arch/crates/amux-server/"
+a() { (cd "$H/arch" && GIT_CEILING_DIRECTORIES="$H" AMUX_LAND_GATE_PREBUILT_SERVER=/bin/sh python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
+[ "$(a e2e/a.spec.ts)" = light ] && ok "outside git: a test reads light" || bad "outside git: $(a e2e/a.spec.ts)"
+[ "$(a crates/amux-server/src/api/board.rs)" = build ] && ok "outside git: a crate change reads build" || bad "outside git crate: $(a crates/amux-server/src/api/board.rs)"
+rm -f "$H/arch/crates/amux-server/Cargo.toml"
+[ "$(a crates/amux-dashboard/static/app.js)" = build ] && ok "no crate list: any crates/ file reads build" || bad "no crate list: $(a crates/amux-dashboard/static/app.js)"
 
 [ "$fail" = 0 ] && echo "PASS: land gate slots" || echo "FAIL: land gate slots"
 exit $fail

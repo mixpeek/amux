@@ -13,6 +13,7 @@ a light gate that compiled would be a third compile beside the two allowed.
     land_gate_weight.py [--files F...]   (default: HEAD against origin/main)
 """
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,7 +23,10 @@ def weight(files, repo):
     import land_gate as g
     if not files or not os.access(g.PREBUILT_SERVER, os.X_OK):
         return "build"   # nothing to judge, or no built server for the e2e leg to borrow
-    if g.rust_filter(files, g.crate_pkgs(repo))[0]:
+    pkgs = g.crate_pkgs(repo)
+    if not pkgs and any(f.startswith("crates/") for f in files):
+        return "build"   # no crate list to judge a crate's files by
+    if g.rust_filter(files, pkgs)[0]:
         return "build"
     if any(g.SERVER_INPUT.match(f) for f in files):
         return "build"
@@ -32,10 +36,13 @@ def weight(files, repo):
 def main(argv):
     try:
         import land_gate as g
-        repo = g.git(".", "rev-parse", "--show-toplevel").strip()
         if argv[:1] == ["--files"]:
+            # Also outside a git checkout: the push hook runs tests in a `git archive` copy.
+            top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+            repo = top.stdout.strip() if top.returncode == 0 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             files = argv[1:]
         else:
+            repo = g.git(".", "rev-parse", "--show-toplevel").strip()
             base = g.git(repo, "merge-base", os.environ.get("AMUX_LAND_GATE_MAIN", "origin/main"), "HEAD").strip()
             files = [f for f in g.git(repo, "diff", "--name-only", base, "HEAD").splitlines() if f]
         print(weight(files, repo))
