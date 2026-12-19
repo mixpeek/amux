@@ -235,12 +235,18 @@ fn memory_file(home: &Path, level: &str, name: &str, key: &str) -> PathBuf {
 }
 
 /// env file for (level, name) — py:16138-16140 / py:16259-16261.
-fn env_file(home: &Path, level: &str, name: &str) -> PathBuf {
-    match level {
+/// A name that is not a plain worker or group name is refused before any path
+/// is built: "../amux" as a worker named ~/.amux/amux.env, the layer every
+/// worker reads (security review, 2026-12-19).
+fn env_file(home: &Path, level: &str, name: &str) -> Result<PathBuf, String> {
+    if level != "global" && !super::session_verbs::valid_session_name(name) {
+        return Err(format!("'{name}' is not a valid {level} name"));
+    }
+    Ok(match level {
         "global" => home.join("amux.env"),
         "group" => home.join("env").join(format!("{name}.env")),
         _ => home.join("sessions").join(format!("{name}.env")),
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -426,8 +432,8 @@ fn read_cap_value(
             ))
         }
         "env" => {
-            let f = env_file(home, level, name);
-            let keys: Vec<String> = if f.exists() {
+            let f = env_file(home, level, name).unwrap_or_default();
+            let keys: Vec<String> = if f.is_file() {
                 crate::config::parse_env_file(&f).keys().cloned().collect()
             } else {
                 vec![]
@@ -1030,6 +1036,20 @@ async fn put_scope(state: AppState, req: Request) -> Response {
             json!({"error": format!("name required for level={level}")}),
         );
     }
+    // Names become file paths, so each is checked before anything is read or
+    // written: the one written to, and the caller's own.
+    let bad = if matches!(level.as_str(), "group" | "worker") && !super::session_verbs::valid_session_name(&name) {
+        Some(name.as_str())
+    } else if member.is_none() && !actor.is_empty() && !super::session_verbs::valid_session_name(&actor) {
+        Some(actor.as_str())
+    } else {
+        None
+    };
+    if let Some(bad) = bad {
+        tracing::warn!(target: "amux::scope", name = %bad, measured = true, n_considered = 1,
+            verdict = "scope_write_bad_name_refused", "a scope write naming a path, not a worker or group, was refused");
+        return j(400, json!({"error": format!("'{bad}' is not a valid worker or group name"), "code": "invalid_name"}));
+    }
     if capability.is_empty() {
         return j(
             400,
@@ -1340,7 +1360,7 @@ pub(crate) fn key_changed_where(home: &Path, level: &str, name: &str, value: &Va
         }
         m
     };
-    let now = std::fs::read_to_string(env_file(home, level, name)).unwrap_or_default();
+    let now = env_file(home, level, name).ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
     let after = match value {
         Value::String(text) => text.clone(),
         _ => crate::api::session_verbs::EnvFile::merge_plain_text(&now, &env_updates(value)),
@@ -1365,7 +1385,7 @@ fn env_updates(value: &Value) -> Vec<(String, Option<String>)> {
 }
 
 fn write_env(home: &Path, level: &str, name: &str, value: &Value) -> Result<(), (u16, String)> {
-    let f = env_file(home, level, name);
+    let f = env_file(home, level, name).map_err(|e| (400, e))?;
     match value {
         Value::String(s) => {
             let text = if s.ends_with('\n') {
@@ -1790,7 +1810,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
         std::fs::create_dir_all(home.join("sessions")).unwrap();
-        std::fs::write(env_file(home, "worker", "lane-a"), "CC_MODEL=haiku\nAMUX_NEEDS_INPUT_AUTO_MONEY_CAP=50\n").unwrap();
+        std::fs::write(env_file(home, "worker", "lane-a").unwrap(), "CC_MODEL=haiku\nAMUX_NEEDS_INPUT_AUTO_MONEY_CAP=50\n").unwrap();
         // Raising its own spend cap, by merge or by full-text replace: refused.
         assert_eq!(owner_only_key_changed(home, "worker", "lane-a", &json!({"AMUX_NEEDS_INPUT_AUTO_MONEY_CAP": "5000"})).as_deref(), Some("AMUX_NEEDS_INPUT_AUTO_MONEY_CAP"));
         assert_eq!(owner_only_key_changed(home, "worker", "lane-a", &json!("CC_MODEL=haiku\nAMUX_NEEDS_INPUT_AUTO_MONEY_CAP=5000\n")).as_deref(), Some("AMUX_NEEDS_INPUT_AUTO_MONEY_CAP"));
@@ -1808,7 +1828,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
         std::fs::create_dir_all(home.join("sessions")).unwrap();
-        std::fs::write(env_file(home, "worker", "w"), "CC_TAGS=\"ops\"\nCC_DESC=old\n").unwrap();
+        std::fs::write(env_file(home, "worker", "w").unwrap(), "CC_TAGS=\"ops\"\nCC_DESC=old\n").unwrap();
         let changed = |v: Value| owner_only_key_changed(home, "worker", "w", &v);
         for (what, v) in [
             ("a merge", json!({"CC_TAGS": "admin"})),
@@ -1951,6 +1971,32 @@ mod tests {
         let (s, v) = call(&app, "GET", "/api/scope?level=group", None, None).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         assert_eq!(v["error"], "name required for level=group");
+    }
+
+    /// Security review, 2026-12-19: a worker calling itself "../amux" wrote
+    /// ~/.amux/amux.env, the layer every worker reads.
+    #[tokio::test]
+    async fn a_name_that_is_a_path_writes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        fleet(home.path(), &[("w1", "alpha", false)]);
+        std::fs::create_dir_all(home.path().join("env")).unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        let st = state();
+        let app = app(&st);
+        let env = json!({"CC_MODEL": "haiku"});
+        for (level, name, session) in [("worker", "../amux", "../amux"), ("worker", "../amux", "w1"),
+                                       ("group", "../amux", "w1"), ("group", "../sessions/w1", "w1"),
+                                       ("worker", "w1", "../w1"), ("worker", "a/b", "a/b")] {
+            let (s, v) = call(&app, "PUT", "/api/scope",
+                Some(json!({"level": level, "name": name, "capability": "env", "value": env})), Some(session)).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{level} {name} as {session}: {v}");
+            assert_eq!(v["code"], "invalid_name", "{v}");
+        }
+        assert!(!home.path().join("amux.env").exists(), "the global layer was written");
+        assert!(!std::fs::read_to_string(home.path().join("sessions/w1.env")).unwrap().contains("CC_MODEL"));
+        assert!(env_file(home.path(), "worker", "../amux").is_err());
+        assert!(env_file(home.path(), "group", "x/../y").is_err());
+        assert!(env_file(home.path(), "global", "").is_ok());
     }
 
     #[tokio::test]
