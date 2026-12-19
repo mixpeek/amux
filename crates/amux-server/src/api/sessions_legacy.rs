@@ -4842,6 +4842,53 @@ fn model_change_first_sight(name: &str, at: i64) -> bool {
     SEEN.get_or_init(Default::default).lock().map(|mut s| s.insert((name.to_string(), at))).unwrap_or(false)
 }
 
+/// The model a worker is running now, decided as its card decides it: a current
+/// self-report, unless a confirmed switch is newer; else that confirmed switch;
+/// else the model its transcript names. With the source, for the log line.
+/// The Chat tab answers on this (owner, 2026-12-19: "make sure amux chat uses
+/// the workers' model"), so it cannot disagree with the model on the card.
+pub(crate) fn running_model(
+    conn: &rusqlite::Connection,
+    name: &str,
+    provider: &str,
+) -> Option<(String, &'static str)> {
+    let meta = serde_json::Value::Object(crate::api::session_verbs::load_meta(name));
+    let confirmed = confirmed_active_model(&meta, provider);
+    let confirmed_at = meta["active_model_confirmed_at"].as_i64().unwrap_or(0);
+    let reports: serde_json::Value = conn
+        .query_row("SELECT value FROM prefs WHERE key='session_reports'", [], |r| r.get::<_, String>(0))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    if let Some(rep) = reports.get(name) {
+        let ts = rep["ts"].as_f64().unwrap_or(0.0);
+        let started: f64 = conn
+            .query_row(
+                "SELECT MAX(ts) FROM session_events WHERE type='session.started' AND session=?1",
+                rusqlite::params![name],
+                |r| r.get::<_, Option<f64>>(0),
+            )
+            .ok()
+            .flatten()
+            .unwrap_or(0.0);
+        let started = crate::api::native_status::launch_started_at(name, started);
+        let current = report_applies(rep["state"].as_str().unwrap_or(""), ts, started, crate::config::now_f64());
+        let older_than_switch = !confirmed.is_empty() && (ts as i64) < confirmed_at;
+        if current && !older_than_switch {
+            if let Some(m) = rep["model"].as_str().filter(|m| !m.is_empty() && model_may_run_on(m, provider)) {
+                return Some((m.to_string(), "self-report"));
+            }
+        }
+    }
+    if !confirmed.is_empty() {
+        return Some((confirmed, "confirmed-switch"));
+    }
+    crate::api::session_verbs::transcript_evidence(name)
+        .0
+        .filter(|m| model_may_run_on(m, provider))
+        .map(|m| (m, "transcript"))
+}
+
 fn confirmed_active_model(meta: &serde_json::Value, provider: &str) -> String {
     let same_provider = meta["active_model_provider"].as_str() == Some(provider);
     let from_this_life = meta["active_model_confirmed_at"].as_i64().unwrap_or(0)

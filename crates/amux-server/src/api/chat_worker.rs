@@ -1861,6 +1861,8 @@ async fn execute(
             measured = true, n_considered = 1, verdict = "chat_model_terminal_default",
             "Codex chat uses the terminal provider default instead of global desktop configuration");
     }
+    let flags = follow_running_model(state, name, provider, flags);
+    let asked_model = model_flag(&flags);
     let mut args = turn_args(provider, &flags, &cc_model, &conv, fresh);
     // Binding rules, composed at every turn (AH-233). A Chat tab is part of its
     // worker, so it runs under the worker's rules.
@@ -1921,7 +1923,46 @@ async fn execute(
             ("chat_inflight_provider", json!(provider)),
         ],
     );
-    follow_turn(state, name, provider, lane, turn_id, &files, pgid).await
+    let mut out = follow_turn(state, name, provider, lane, turn_id, &files, pgid).await;
+    // Codex's stream does not name its model: record the one it was asked to
+    // run, so every Chat reply says which model wrote it.
+    if out.model.is_empty() {
+        out.model = asked_model.unwrap_or_default();
+    }
+    out
+}
+
+/// A Chat tab answers on the model its worker is running NOW (owner,
+/// 2026-12-19: "make sure amux chat uses the workers' model"). The launch flags
+/// say what the worker was started on; a `/model` typed in its terminal, or a
+/// switch, changes what it runs, and the card shows that. So the running model
+/// wins, decided as the card decides it (`sessions_legacy::running_model`).
+/// An owner-set AMUX_CHAT_MODEL still wins over both. Logs
+/// `chat_model_follows_running_worker` when it differs from the flags.
+fn follow_running_model(state: &AppState, name: &str, provider: &str, flags: String) -> String {
+    let Some(worker) = companion_parent(name) else { return flags };
+    if super::session_verbs::scoped_setting_in(&home(), worker, "AMUX_CHAT_MODEL").is_some_and(|m| !m.trim().is_empty()) {
+        return flags;
+    }
+    let running = state.store.read().ok().and_then(|c| super::sessions_legacy::running_model(&c, worker, provider));
+    let out = flags_for_running(&flags, running.as_ref().map(|(m, _)| m.as_str()));
+    if out != flags {
+        tracing::info!(session = %name, worker, model = %running.as_ref().map(|r| r.0.as_str()).unwrap_or(""),
+            source = running.as_ref().map(|r| r.1).unwrap_or(""), configured = %model_flag(&flags).unwrap_or_default(),
+            measured = true, n_considered = 1, verdict = "chat_model_follows_running_worker",
+            "the Chat tab answers on the model its worker is running, not the one it was launched with");
+    }
+    out
+}
+
+/// The worker's flags with its running model in place of the launch one.
+fn flags_for_running(flags: &str, running: Option<&str>) -> String {
+    match running.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) if model_flag(flags).as_deref() != Some(m) => {
+            format!("{} --model {m}", without_model(flags)).trim().to_string()
+        }
+        _ => flags.to_string(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2743,6 +2784,7 @@ pub(crate) async fn terminal_start(state: &AppState, name: &str) -> (StatusCode,
             (owned, r)
         }
     };
+    let flags = follow_running_model(state, name, &provider, flags);
     let mut args = terminal_args(&provider, &flags, &cc_model, &conv, resumable);
     let isolated = super::session_verbs::env_flag_on(cfg.get("CC_ISOLATED"));
     let rules = super::session_verbs::worker_rules_args(name, &provider, isolated);
@@ -3148,6 +3190,38 @@ mod tests {
 
     /// The owner, 2026-10-08: "make sure a chat in a worker uses the same model
     /// that the worker has".
+    #[test]
+    fn a_chat_tab_follows_the_model_its_worker_runs_now() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/w.env"), "CC_FLAGS=\"--dangerously-skip-permissions --model claude-opus-5-5\"\n").unwrap();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE session_events (id INTEGER PRIMARY KEY, ts REAL, session TEXT, type TEXT, data TEXT);").unwrap();
+        let report = |model: &str, ts: f64| {
+            let v = json!({"w": {"state": "idle", "ts": ts, "model": model}}).to_string();
+            conn.execute("INSERT OR REPLACE INTO prefs (key, value) VALUES ('session_reports', ?1)", [v]).unwrap();
+        };
+        let now = crate::config::now_f64();
+        let running = |c: &rusqlite::Connection| crate::api::sessions_legacy::running_model(c, "w", "claude");
+        // The owner typed /model in the terminal: the worker reports Fable.
+        report("claude-fable-5-2", now);
+        assert_eq!(running(&conn), Some(("claude-fable-5-2".into(), "self-report")));
+        let flags = parse_env(&companion_key("w")).get_or("CC_FLAGS", "").to_string();
+        assert_eq!(flags_for_running(&flags, Some("claude-fable-5-2")),
+            "--dangerously-skip-permissions --model claude-fable-5-2", "the Chat tab runs what the worker runs");
+        assert_eq!(flags_for_running(&flags, None), flags, "nothing reported: the launch model");
+        assert_eq!(flags_for_running(&flags, Some("claude-opus-5-5")), flags);
+        // Another vendor's model is never taken for this provider.
+        report("gpt-6.3-astra", now);
+        assert_eq!(running(&conn), None);
+        // A report from before the worker last started describes its previous life.
+        report("claude-fable-5-2", now - 600.0);
+        conn.execute("INSERT INTO session_events (ts, session, type) VALUES (?1, 'w', 'session.started')", [now - 60.0]).unwrap();
+        assert_eq!(running(&conn), None);
+    }
+
     #[test]
     fn a_chat_tab_runs_its_workers_model() {
         let home = tempfile::tempdir().unwrap();
