@@ -167,8 +167,57 @@ pub(crate) fn keystore_is_file() -> bool {
     match std::env::var("AMUX_VAULT_KEYSTORE").ok().as_deref().map(str::trim) {
         Some("file") => true,
         Some("keychain") => false,
-        _ => !cfg!(target_os = "macos"),
+        // A throwaway home keeps its key in itself. In the Keychain it outlived
+        // the home, and a test's HOME has no Keychain, so macOS asked whoever was
+        // at the screen for one (2026-12-18).
+        _ => !cfg!(target_os = "macos")
+            || crate::parent_watch::is_throwaway_home(&crate::config::amux_home(), &std::env::temp_dir()),
     }
+}
+
+/// `security` answers in well under a second. It waits for as long as a Keychain
+/// prompt goes unanswered, and nobody may be at the screen.
+const KEYCHAIN_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Run `cmd` with `input` on stdin and end it at `budget`: a caller here can be
+/// holding the database writer, and one prompt stopped every write on a server
+/// until it was killed (2026-12-18).
+fn run_bounded(mut cmd: std::process::Command, input: &str, budget: std::time::Duration) -> Result<std::process::Output, String> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not run security: {e}"))?;
+    // One key or one line of error: far below a pipe's buffer, so waiting first
+    // cannot deadlock on unread output.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => break status,
+            None if started.elapsed() >= budget => {
+                let _ = child.kill();
+                let _ = child.wait();
+                tracing::warn!(budget_ms = budget.as_millis() as u64, measured = true, n_considered = 1, verdict = "keychain_no_answer",
+                    "the Keychain did not answer in time, so it is probably waiting at a prompt on this Mac's screen; the caller goes on without the key");
+                return Err(format!("the Keychain did not answer in {} s; a prompt may be open on this Mac", budget.as_secs()));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    if let Some(mut s) = child.stdout.take() {
+        let _ = s.read_to_end(&mut stdout);
+    }
+    if let Some(mut s) = child.stderr.take() {
+        let _ = s.read_to_end(&mut stderr);
+    }
+    Ok(std::process::Output { status, stdout, stderr })
 }
 
 /// One Keychain account per home, so a test home never shares the real key.
@@ -200,11 +249,9 @@ fn read_keychain(home: &Path) -> Result<Option<[u8; 32]>, String> {
 /// One 32-byte key from the login Keychain under `service`, per home. Shared
 /// with the ledger checkpoint signing key (governance PR 10).
 pub(crate) fn read_keychain_item(service: &str, home: &Path) -> Result<Option<[u8; 32]>, String> {
-    let out = std::process::Command::new("/usr/bin/security")
-        .args(["find-generic-password", "-s", service, "-a", &keychain_account(home), "-w"])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("could not run security: {e}"))?;
+    let mut cmd = std::process::Command::new("/usr/bin/security");
+    cmd.args(["find-generic-password", "-s", service, "-a", &keychain_account(home), "-w"]);
+    let out = run_bounded(cmd, "", KEYCHAIN_BUDGET)?;
     if out.status.code() == Some(44) {
         return Ok(None); // errSecItemNotFound
     }
@@ -225,28 +272,16 @@ fn write_keychain(home: &Path, key: &[u8; 32]) -> Result<(), String> {
 }
 
 pub(crate) fn write_keychain_item(service: &str, label: &str, home: &Path, key: &[u8; 32]) -> Result<(), String> {
-    use std::io::Write;
     // `security -i` reads commands from stdin: the key never becomes an argv
     // element of any process.
-    let mut child = std::process::Command::new("/usr/bin/security")
-        .arg("-i")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not run security: {e}"))?;
+    let mut cmd = std::process::Command::new("/usr/bin/security");
+    cmd.arg("-i");
     let line = format!(
         "add-generic-password -U -s {service} -a {} -l \"{label}\" -w {}\n",
         keychain_account(home),
         hex::encode(key)
     );
-    child
-        .stdin
-        .take()
-        .ok_or("no stdin")?
-        .write_all(line.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let out = run_bounded(cmd, &line, KEYCHAIN_BUDGET)?;
     if !out.status.success() {
         return Err(format!("security add-generic-password failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -1844,6 +1879,38 @@ mod tests {
     }
 
     use super::*;
+
+    /// 2026-12-18: a Keychain prompt nobody answered held the database writer,
+    /// and with it every write on the server.
+    #[cfg(unix)]
+    #[test]
+    fn a_keychain_that_does_not_answer_is_given_up_on_and_one_that_does_is_read() {
+        let sh = |script: &str| {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", script]);
+            c
+        };
+        let budget = std::time::Duration::from_millis(400);
+        let t = std::time::Instant::now();
+        let gave_up = run_bounded(sh("exec sleep 30"), "", budget).unwrap_err();
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "waited {:?}", t.elapsed());
+        assert!(gave_up.contains("did not answer"), "{gave_up}");
+        let ok = run_bounded(sh("cat; echo note >&2; exit 3"), "the key\n", std::time::Duration::from_secs(20)).unwrap();
+        assert_eq!((ok.status.code(), ok.stdout, ok.stderr), (Some(3), b"the key\n".to_vec(), b"note\n".to_vec()));
+    }
+
+    /// A test server's key stays in its own home, never in the owner's Keychain.
+    #[test]
+    fn a_throwaway_home_keeps_its_key_in_a_file_unless_told_otherwise() {
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        std::env::remove_var("AMUX_VAULT_KEYSTORE");
+        assert!(keystore_is_file());
+        std::env::set_var("AMUX_VAULT_KEYSTORE", "keychain");
+        assert!(!keystore_is_file());
+        std::env::remove_var("AMUX_VAULT_KEYSTORE");
+        assert!(!crate::parent_watch::is_throwaway_home(std::path::Path::new("/Users/owner/.amux"), std::path::Path::new("/var/folders/x/T")));
+    }
 
     fn home() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();

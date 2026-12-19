@@ -54,11 +54,13 @@ pub(crate) fn arm_reason(
         Some("1") | Some("true") => return Some("AMUX_EXIT_WITH_PARENT"),
         _ => {}
     }
+    is_throwaway_home(home, system_temp).then_some("amux_home_under_temp")
+}
+
+/// A home under a temp directory: a test's or a probe's, gone with it.
+pub(crate) fn is_throwaway_home(home: &Path, system_temp: &Path) -> bool {
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
-    temp_roots(system_temp)
-        .iter()
-        .any(|r| home.starts_with(r))
-        .then_some("amux_home_under_temp")
+    temp_roots(system_temp).iter().any(|r| home.starts_with(r))
 }
 
 /// Start the watch on its own OS thread. It never touches the async runtime,

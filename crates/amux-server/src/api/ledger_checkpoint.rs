@@ -1062,6 +1062,16 @@ pub async fn tick(state: &AppState, force: bool) -> Value {
         .flatten();
     tracing::info!(verdict = "ledger_checkpoint_counted", elapsed_ms = t0.elapsed().as_millis() as u64, measured = counted.is_some(),
         n_considered = counted.as_ref().map(|c| c.2).unwrap_or(0), "the ledger was counted outside the writer");
+    // The signing key is fetched here, so the write below finds it in memory. The
+    // Keychain can keep a caller waiting, and in there that caller is every write.
+    let key_home = home.clone();
+    let key = tokio::task::spawn_blocking(move || seed(&key_home, true)).await.map_err(|e| e.to_string()).and_then(|k| k);
+    if let Err(e) = key {
+        counters::bump(&counters::CREATE_FAILED);
+        tracing::warn!(verdict = "ledger_checkpoint_failed", error = %e, measured = true, n_considered = 1,
+            "ledger checkpoint not created: no signing key; the next tick retries");
+        return json!({"ok": false, "error": e});
+    }
     let slot: CheckpointSlot = Default::default();
     let (s2, h2) = (slot.clone(), home.clone());
     let res = state
