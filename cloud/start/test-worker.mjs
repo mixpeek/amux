@@ -93,7 +93,7 @@ function world() {
         return s ? ok(s) : Response.json({ error: { message: `No such checkout.session: ${mm[1]}` } }, { status: 404 });
       }
       if (p === '/v1/subscriptions' && m === 'GET')
-        return ok({ data: Object.values(w.subs).filter(s => (f.get('status') === 'all' || s.status === 'active') && (!f.get('customer') || s.customer_id === f.get('customer'))).map(s => ({ ...s, customer: { id: s.customer_id, email: s.email } })) });
+        return ok({ data: Object.values(w.subs).filter(s => (f.get('status') === 'all' || s.status === (f.get('status') || 'active')) && (!f.get('customer') || s.customer_id === f.get('customer'))).map(s => ({ ...s, customer: { id: s.customer_id, email: s.email } })) });
       if ((mm = p.match(/^\/v1\/subscriptions\/([^/]+)$/)) && m === 'POST') {
         const s = w.subs[mm[1]]; for (const [k, v] of f) { const x = k.match(/^metadata\[(.+)\]$/); if (x) { if (v === '') delete s.metadata[x[1]]; else s.metadata[x[1]] = v; } }
         return ok(s);
@@ -820,6 +820,21 @@ await test('nudges: held while NUDGES is off (nothing reaches the customer)', as
   eq(customerMail(w).length, 0, 'customer emails');
   eq(s.labels['amux-nudged'], undefined, 'nothing recorded as sent');
   eq(w.logs.some(l => l.event === 'nudge.held' && l.why === 'NUDGES is not on' && l.kind === 'm'), true, 'held and logged');
+});
+
+// The unpaid-card check runs only in minute 30 of the hour, so the clock is set there.
+await test('overdue: at half past, a customer who has paid gets no payment email, and one whose card failed gets one', async () => {
+  const RealDate = Date, half = Math.floor(RealDate.now() / 3600e3) * 3600e3 + 30 * 60e3;
+  globalThis.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(half); } static now() { return half; } };
+  try {
+    const w = world(); const { sub } = await readyServer(w, 'card', 80);
+    const told = () => customerMail(w).filter(t => /payment did not go through/.test(t)).length;
+    await cron(w);
+    eq(told(), 0, 'paid up');
+    w.subs[sub].status = 'past_due';
+    await cron(w);
+    eq(told(), 1, 'card failed');
+  } finally { globalThis.Date = RealDate; }
 });
 
 await test('nudges: with NUDGES=on, day 1 no model sends the model email once; day 3 no worker sends the worker email once', async () => {
