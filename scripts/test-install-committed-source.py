@@ -20,7 +20,9 @@ def check(ok, name):
         print('FAIL ' + name)
 
 def run(args, cwd, **kwargs):
-    return subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=45, **kwargs)
+    # The limit catches a hang. The whole suite takes 39 s on an idle Mac, and one
+    # install.sh passed 45 s beside three landing gates on 2026-12-19.
+    return subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=180, **kwargs)
 
 (ROOT / 'scratch').mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='install-source-', dir=ROOT / 'scratch') as td:
