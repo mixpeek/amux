@@ -249,6 +249,10 @@ enum HealthConvert {
 enum HealthRules {
     /// Samples per upload request.
     static let batchSize = 1000
+    /// Samples per HealthKit read. A whole history in one query crashed the app.
+    static let readPage = 2000
+    /// Read no further while this many wait to upload; the anchor holds the place.
+    static let pendingCap = 10_000
     /// How far back the first sync reads the types written all day
     /// (HealthCatalog.constant); the rest are read whole.
     static let firstSyncDays: Double = 365

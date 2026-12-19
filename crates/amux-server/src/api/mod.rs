@@ -1388,6 +1388,24 @@ pub(crate) fn client_debug_of_kind(kind: &str) -> Option<Vec<serde_json::Value>>
     )
 }
 
+/// Beacon kinds that mean the device app itself went down.
+fn is_device_crash_kind(kind: &str) -> bool {
+    matches!(kind, "ios-crash" | "ios-hang" | "ios-exits" | "ios-webcontent-terminated")
+}
+
+#[cfg(test)]
+mod device_crash_kind_tests {
+    #[test]
+    fn crash_kinds_are_warned_and_others_are_not() {
+        for k in ["ios-crash", "ios-hang", "ios-exits", "ios-webcontent-terminated"] {
+            assert!(super::is_device_crash_kind(k), "{k}");
+        }
+        for k in ["peek-poll", "nav", "ios", ""] {
+            assert!(!super::is_device_crash_kind(k), "{k}");
+        }
+    }
+}
+
 async fn client_debug_post(
     headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<serde_json::Value>,
@@ -1415,6 +1433,14 @@ async fn client_debug_post(
         .map(|v| v.chars().take(160).collect::<String>())
         .unwrap_or_default();
     tracing::info!(kind = %kind, ua = %ua, client = %client, payload = %body, "client-debug beacon");
+    // The iPhone app crashed, hung or was killed (ios/AmuxApp/Sources/
+    // CrashReports.swift), or its page process was: at WARN, so the log sweep
+    // and /api/logs/analyze count it. The full report is in the INFO line above.
+    if is_device_crash_kind(&kind) {
+        let verdict = body.get("verdict").and_then(|v| v.as_str()).unwrap_or("");
+        tracing::warn!(kind = %kind, verdict, client = %client, measured = true, n_considered = 1,
+            "device app crashed or was killed");
+    }
 
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

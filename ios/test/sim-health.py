@@ -81,8 +81,24 @@ try:
     check("daily.csv adds the day up", total == 1500.0, rows("daily.csv"))
     mode = stat.S_IMODE(os.stat(os.path.join(folder, "StepCount.csv")).st_mode) if steps else 0
     check("only this Mac's owner can open the files", mode == 0o600, oct(mode))
+
+    # A long history reads in pages without taking the app down (2026-12-19:
+    # a whole history in one query crashed the app on every launch).
+    BIG = 4500
+    seeded = health("seed", 300, heart=BIG)
+    check("a long heart-rate history is in the simulator's Health", len(seeded.get("seeded", [])) == BIG, {k: v for k, v in seeded.items() if k != "seeded"})
+    for _ in range(20):
+        st = health("sync", 180).get("status", {})
+        if st.get("uploaded", 0) >= 7 + BIG and not st.get("pending"):
+            break
+        time.sleep(3)
+    code, v = server.call("/api/healthkit/types", headers={"X-Amux-Session": "gainz"})
+    got = {t["short"]: t["n"] for t in v.get("types", [])}
+    check("every reading of the long history arrived, read in pages", got.get("HeartRate") == BIG + 1, (st, got.get("HeartRate")))
+    alive = health("status", 20)
+    check("the app still answers after it", "error" not in alive and alive.get("status", {}).get("enabled"), alive)
 finally:
     sim.close()
     server.down()
 print("sim-health:", "PASS" if not check.fails else "%d FAILED" % check.fails, "of %d checks" % check.ran, "files:", home)
-sys.exit(1 if check.fails or check.ran < 11 else 0)
+sys.exit(1 if check.fails or check.ran < 14 else 0)

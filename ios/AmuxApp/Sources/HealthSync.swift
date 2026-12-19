@@ -135,34 +135,66 @@ final class HealthSync: ObservableObject {
         return try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: d)
     }
 
-    private func saveAnchor(_ a: HKQueryAnchor, _ t: HKSampleType) {
+    private nonisolated static func saveAnchor(_ a: HKQueryAnchor, to url: URL) {
         if let d = try? NSKeyedArchiver.archivedData(withRootObject: a, requiringSecureCoding: true) {
-            try? d.write(to: anchorURL(t), options: .atomic)
+            try? d.write(to: url, options: .atomic)
         }
     }
 
-    /// New samples and deletions of one type since its anchor, into the buffers.
+    /// New samples and deletions of one type since its anchor, into the buffers,
+    /// a page at a time.
+    ///
+    /// The first sync used to ask HealthKit for a type's whole history in one
+    /// query and convert it on the main thread. A type with years of samples
+    /// (heart rate, steps) ran the app out of memory or past iOS's watchdog, and
+    /// every relaunch started the same read again (owner, 2026-12-19: "amux ios
+    /// keeps crashing", from the first launch after Health sync was turned on).
+    /// Now each page is at most `HealthRules.readPage` samples, converted and
+    /// written on HealthKit's own queue, its anchor saved before the next page,
+    /// and the buffer is uploaded when it grows past `HealthRules.pendingCap`
+    /// (reading stops there while the server cannot take more).
     private func read(_ t: HKSampleType) async -> Int {
-        let anchor = loadAnchor(t)
-        let from = anchor == nil ? HealthRules.firstSyncStart(t.identifier) : nil
-        let predicate = from.map { HKQuery.predicateForSamples(withStart: $0, end: nil) }
-        return await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
-            let q = HKAnchoredObjectQuery(type: t, predicate: predicate, anchor: anchor, limit: HKObjectQueryNoLimit) {
-                [weak self] _, added, deleted, newAnchor, error in
-                Task { @MainActor in
-                    guard let self else { cont.resume(returning: 0); return }
-                    if let error {
-                        // Not authorized or locked: HealthKit says so here, per type.
-                        log.debug("health read \(t.identifier, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-                        cont.resume(returning: 0)
-                        return
-                    }
-                    let ups = (added ?? []).compactMap(HealthConvert.upload)
-                    let dels = (deleted ?? []).map { HealthDeletion(id: $0.uuid.uuidString) }
-                    let ok = self.samples.append(ups) && self.deletions.append(dels)
-                    if ok, let newAnchor { self.saveAnchor(newAnchor, t) }
-                    cont.resume(returning: ok ? ups.count + dels.count : 0)
+        var total = 0, pages = 0
+        while true {
+            if samples.count + deletions.count >= HealthRules.pendingCap {
+                await upload()
+                if samples.count + deletions.count >= HealthRules.pendingCap {
+                    log.info("health read paused: type=\(t.identifier, privacy: .public) waiting=\(self.samples.count + self.deletions.count, privacy: .public) verdict=health_read_paused_buffer_full")
+                    return total
                 }
+            }
+            let page = await readPage(t)
+            total += page.stored
+            pages += 1
+            if !page.more { break }
+            await Task.yield()
+        }
+        if pages > 1 { log.info("health read type=\(t.identifier, privacy: .public) pages=\(pages, privacy: .public) samples=\(total, privacy: .public)") }
+        return total
+    }
+
+    private func readPage(_ t: HKSampleType) async -> (stored: Int, more: Bool) {
+        let anchor = loadAnchor(t)
+        // Applied on every page, so the year's limit holds past the first page.
+        let predicate = HealthRules.firstSyncStart(t.identifier).map { HKQuery.predicateForSamples(withStart: $0, end: nil) }
+        let samples = self.samples, deletions = self.deletions, anchorURL = self.anchorURL(t)
+        let limit = HealthRules.readPage
+        return await withCheckedContinuation { (cont: CheckedContinuation<(stored: Int, more: Bool), Never>) in
+            let q = HKAnchoredObjectQuery(type: t, predicate: predicate, anchor: anchor, limit: limit) {
+                _, added, deleted, newAnchor, error in
+                // HealthKit's queue, never the main thread.
+                if let error {
+                    // Not authorized or locked: HealthKit says so here, per type.
+                    log.debug("health read \(t.identifier, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                    cont.resume(returning: (0, false))
+                    return
+                }
+                let ups = (added ?? []).compactMap(HealthConvert.upload)
+                let dels = (deleted ?? []).map { HealthDeletion(id: $0.uuid.uuidString) }
+                let ok = samples.append(ups) && deletions.append(dels)
+                if ok, let newAnchor { HealthSync.saveAnchor(newAnchor, to: anchorURL) }
+                if !ok { log.error("health buffer write failed: type=\(t.identifier, privacy: .public) verdict=health_buffer_write_failed") }
+                cont.resume(returning: (ok ? ups.count + dels.count : 0, ok && (added?.count ?? 0) >= limit))
             }
             store.execute(q)
         }

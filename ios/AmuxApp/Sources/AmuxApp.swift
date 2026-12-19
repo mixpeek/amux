@@ -7,6 +7,7 @@ struct AmuxApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        CrashReports.shared.start()
         LocationRecorder.shared.resumeIfEnabled()
         HealthSync.shared.resumeIfEnabled()
     }

@@ -230,7 +230,7 @@ enum LocationRules {
 /// A durable JSON-lines buffer. Points are written here BEFORE any upload is
 /// attempted, and leave only when the server has confirmed them, so no network,
 /// a killed app or a failed request never loses one.
-final class DurableBuffer<T: Codable & Identifiable> where T.ID == String {
+final class DurableBuffer<T: Codable & Identifiable>: @unchecked Sendable where T.ID == String {
     let url: URL
     private let lock = NSLock()
     private var cachedCount: Int?

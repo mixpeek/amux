@@ -86,6 +86,24 @@ final class SimTestHarness {
                                       start: now.addingTimeInterval(-30_000), end: now.addingTimeInterval(-26_400)),
                      HKCategorySample(type: HKCategoryType(.headache), value: HKCategoryValueSeverity.mild.rawValue,
                                       start: now.addingTimeInterval(-7200), end: now.addingTimeInterval(-3600))]
+                // A long history: `heart` readings over the past 300 days, more
+                // than one read page, the shape that crashed the app (2026-12-19).
+                let heart = (req["heart"] as? Int) ?? 0
+                let unit = HKUnit.count().unitDivided(by: .minute())
+                let many: [HKSample] = (0..<heart).map { i in
+                    let at = now.addingTimeInterval(-Double(i + 1) * (300 * 86_400 / Double(max(heart, 1))))
+                    return HKQuantitySample(type: HKQuantityType(.heartRate), quantity: HKQuantity(unit: unit, doubleValue: 55 + Double(i % 40)),
+                                            start: at, end: at)
+                }
+                if heart > 0 {
+                    do {
+                        for chunk in stride(from: 0, to: many.count, by: 1000) {
+                            try await sync.store.save(Array(many[chunk..<min(chunk + 1000, many.count)]))
+                        }
+                        body["seeded"] = many.map { $0.uuid.uuidString }
+                    } catch { body["error"] = "seed: \(error.localizedDescription)" }
+                    break
+                }
                 do {
                     try await sync.store.save(objs)
                     body["seeded"] = objs.map { $0.uuid.uuidString }
