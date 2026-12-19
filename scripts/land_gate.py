@@ -38,7 +38,7 @@ an agent's push of commits no passing receipt covers (AMUX_LAND_GATE_REQUIRED=0
 turns that off; AMUX_SKIP_LAND_GATE=1 with AMUX_SKIP_LAND_GATE_REASON skips it
 once, logged). Log: ~/.amux/logs/land-gate.log.
 """
-import argparse, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, time
+import argparse, fcntl, glob, hashlib, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, time
 import urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -301,6 +301,33 @@ def revert_leg(repo, base, head, tiers):
 
 def gate_tree(name, suffix=""):
     return os.path.join(os.path.expanduser("~/.amux/tmp/land-gate"), re.sub(r"[^\w.-]", "_", name or "human") + suffix)
+
+
+_held = []  # open lock files: a gate holds its checkout until its process ends
+
+
+def claim_tree(name):
+    """The checkout name this gate alone uses: the lane's own, or a numbered one
+    while another gate of the lane is running. Two gates of one lane shared a
+    checkout, and the second reset it under the first: on 2026-12-18 a TLS
+    change's tests ran in a tree that held a gateway change instead. That read
+    rust_unmeasured; a filter both trees could run would have passed untested
+    code. A numbered checkout builds cold, which costs time and no more."""
+    for n in range(1, 10):
+        claimed = name if n == 1 else "%s-%d" % (name or "human", n)
+        path = gate_tree(claimed) + ".lock"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        f = open(path, "w")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            f.close()
+            continue
+        _held.append(f)
+        if n > 1:
+            log("verdict=land_gate_second_tree tree=%s" % claimed)
+        return claimed
+    raise RuntimeError("nine gates of %s are running; wait for one to end" % (name or "human"))
 
 
 def checkout(repo, tree, ref):
@@ -1297,7 +1324,8 @@ def gate(a):
     if skip:
         a.no_rust = a.no_e2e = a.no_review = skip
         log("verdict=land_gate_revert_first head=%s lane=%s: %s" % (head[:12], lane() or "human", skip))
-    tree = gate_tree(lane())
+    tree_name = claim_tree(lane())
+    tree = gate_tree(tree_name)
     composed = compose(repo, tree, base, head, main)
     base_cache = {}
 
@@ -1308,7 +1336,7 @@ def gate(a):
         # The Rust leg and the e2e leg run at once and may both ask.
         with base_lock:
             if "t" not in base_cache:
-                bt = gate_tree(lane(), "-base")
+                bt = gate_tree(tree_name, "-base")
                 checkout(repo, bt, main)
                 base_cache["t"] = bt
             return base_cache["t"]
