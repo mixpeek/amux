@@ -183,7 +183,7 @@ const KEYCHAIN_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 /// holding the database writer, and one prompt stopped every write on a server
 /// until it was killed (2026-12-18).
 fn run_bounded(mut cmd: std::process::Command, input: &str, budget: std::time::Duration) -> Result<std::process::Output, String> {
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::process::Stdio;
     let mut child = cmd
         .stdin(Stdio::piped())
@@ -193,31 +193,29 @@ fn run_bounded(mut cmd: std::process::Command, input: &str, budget: std::time::D
         .map_err(|e| format!("could not run security: {e}"))?;
     // One key or one line of error: far below a pipe's buffer, so waiting first
     // cannot deadlock on unread output.
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input.as_bytes());
-    }
+    let sent = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(input.as_bytes()).map_err(|e| format!("could not write to security: {e}")),
+        None => Ok(()),
+    };
     let started = std::time::Instant::now();
-    let status = loop {
+    loop {
         match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => break status,
+            Some(_) => break,
             None if started.elapsed() >= budget => {
-                let _ = child.kill();
-                let _ = child.wait();
-                tracing::warn!(budget_ms = budget.as_millis() as u64, measured = true, n_considered = 1, verdict = "keychain_no_answer",
+                let ended = child.kill().and_then(|()| child.wait()).is_ok();
+                tracing::warn!(budget_ms = budget.as_millis() as u64, ended, measured = true, n_considered = 1, verdict = "keychain_no_answer",
                     "the Keychain did not answer in time, so it is probably waiting at a prompt on this Mac's screen; the caller goes on without the key");
                 return Err(format!("the Keychain did not answer in {} s; a prompt may be open on this Mac", budget.as_secs()));
             }
             None => std::thread::sleep(std::time::Duration::from_millis(20)),
         }
-    };
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    if let Some(mut s) = child.stdout.take() {
-        let _ = s.read_to_end(&mut stdout);
     }
-    if let Some(mut s) = child.stderr.take() {
-        let _ = s.read_to_end(&mut stderr);
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    // Its own refusal says more than the broken pipe that came with it.
+    if out.status.success() {
+        sent?;
     }
-    Ok(std::process::Output { status, stdout, stderr })
+    Ok(out)
 }
 
 /// One Keychain account per home, so a test home never shares the real key.
