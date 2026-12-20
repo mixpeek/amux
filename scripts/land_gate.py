@@ -578,6 +578,99 @@ SAFE_CARGO = os.path.join(HERE, "safe-cargo.sh")
 # `cp -c -R ~/.amux/rust-build-target ~/.amux/land-gate-target` (an APFS clone).
 LAND_GATE_TARGET = "~/.amux/land-gate-target"
 
+# A change that edits a Cargo manifest builds in its own copy of that target,
+# dropped when the gate ends (Mac disk RCA 20261220-011357). A new dependency or
+# feature changes the hash of every crate above it, so such a change built a
+# second complete set of test binaries (31 GB: 147 stems at about 390 MB) beside
+# main's in the shared target, and the set stayed while the change was gated,
+# retried and for the cleanup tick's hour after. One change (tokio-tungstenite
+# with rustls, f68524897) took free space from 115 GB to 65 GB; main's
+# Cargo.lock changed ten times in the 30 days before. An APFS clone of the
+# shared target took 4 s and 59 MB, so the copy starts warm and only the
+# change's own builds take space.
+DEP_MANIFEST = re.compile(r"(^|/)Cargo\.(toml|lock)$")
+_variant = {}
+
+
+def target_dir():
+    return os.path.expanduser(os.environ.get("AMUX_LAND_GATE_TARGET", LAND_GATE_TARGET))
+
+
+def dep_variant_target(tree_name, files, lock_wait_s=900):
+    """Point this gate's builds at a clone of the shared target when `files`
+    edit a Cargo manifest. Returns the clone's path, or None when the change
+    keeps the dependency graph or no clone was made (logged)."""
+    manifests = sorted(f for f in files if DEP_MANIFEST.search(f))
+    if not manifests:
+        return None
+    shared = target_dir()
+    dst = gate_tree(tree_name, "-target")
+    shutil.rmtree(dst, ignore_errors=True)  # left by a gate killed before its cleanup
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if sys.platform != "darwin":
+        log("verdict=land_gate_dep_variant_shared reason=no_clonefile manifests=%s" % ",".join(manifests))
+        return None
+    lock = None
+    if os.path.isdir(os.path.join(shared, "debug")):
+        # Cargo holds this lock while it writes the target, so the clone never
+        # copies an artifact half written.
+        lock = open(os.path.join(shared, "debug", ".cargo-lock"), "a")
+        deadline = time.time() + lock_wait_s
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() >= deadline:
+                    lock.close()
+                    log("verdict=land_gate_dep_variant_shared reason=lock_busy waited_s=%d manifests=%s"
+                        % (lock_wait_s, ",".join(manifests)))
+                    return None
+                time.sleep(min(5, max(0.1, deadline - time.time())))
+    t = time.time()
+    try:
+        if os.path.isdir(shared):
+            r = sh(["cp", "-c", "-R", shared, dst], timeout=600)
+            ok = r.returncode == 0
+        else:
+            os.makedirs(dst)
+            ok, r = True, None
+    except subprocess.TimeoutExpired:
+        ok, r = False, None
+    finally:
+        if lock:
+            lock.close()
+    if not ok:
+        shutil.rmtree(dst, ignore_errors=True)
+        log("verdict=land_gate_dep_variant_shared reason=clone_failed detail=%s"
+            % ((r.stderr if r else "timeout").strip()[-200:].replace("\n", " ")))
+        return None
+    _variant.update(path=dst, prev=os.environ.get("AMUX_LAND_GATE_TARGET"))
+    os.environ["AMUX_LAND_GATE_TARGET"] = dst
+    import atexit
+    atexit.register(drop_variant_target)
+    log("verdict=land_gate_dep_variant_target target=%s clone_s=%.1f manifests=%s"
+        % (dst, time.time() - t, ",".join(manifests)))
+    return dst
+
+
+def drop_variant_target():
+    """Delete the clone dep_variant_target made and point builds back at the
+    shared target. Runs after the legs and again at exit; the second is a no-op."""
+    path = _variant.pop("path", None)
+    if not path:
+        return
+    prev = _variant.pop("prev", None)
+    if prev is None:
+        os.environ.pop("AMUX_LAND_GATE_TARGET", None)
+    else:
+        os.environ["AMUX_LAND_GATE_TARGET"] = prev
+    before = shutil.disk_usage(os.path.dirname(path)).free
+    shutil.rmtree(path, ignore_errors=True)
+    freed = shutil.disk_usage(os.path.dirname(path)).free - before
+    log("verdict=land_gate_dep_variant_dropped target=%s removed=%s free_delta_mb=%d (other writers move this too)"
+        % (path, not os.path.exists(path), freed // 2**20))
+
 
 BINARY_ID = re.compile(r"\(binary_id\(=([^)]+)\) & test\(=[^)]*\)\)")
 
@@ -708,8 +801,7 @@ def prebuild_lib_harnesses(cargo, tree, env, expr, timeout):
 
 
 def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
-    env = dict(os.environ, CARGO_TARGET_DIR=os.path.expanduser(
-        os.environ.get("AMUX_LAND_GATE_TARGET", LAND_GATE_TARGET)))
+    env = dict(os.environ, CARGO_TARGET_DIR=target_dir())
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
     # t0 starts BEFORE the prebuild: the leg's secs used to start after it, so a
     # land whose lib-harness prebuild took 20 minutes reported a 5-minute rust leg
@@ -862,7 +954,7 @@ def e2e_server(tree, base):
                  "AMUX_DASHBOARD_DIR": os.path.join(tree, "crates", "amux-dashboard", "static")}, "prebuilt")
     # Built once, in the composed tree with the Rust leg's target dir, so the
     # library the Rust leg compiles is reused (same paths, same fingerprints).
-    target = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_TARGET", LAND_GATE_TARGET))
+    target = target_dir()
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
     t0 = time.time()
     try:
@@ -1327,6 +1419,7 @@ def gate(a):
     tree_name = claim_tree(lane())
     tree = gate_tree(tree_name)
     composed = compose(repo, tree, base, head, main)
+    dep_variant_target(tree_name, files)
     base_cache = {}
 
     import threading
@@ -1383,6 +1476,7 @@ def gate(a):
     legs["checks"] = side.get("checks") or {"verdict": "checks_unmeasured"}
     legs["push_hooks"] = side.get("push_hooks") or {"verdict": "push_hooks_unmeasured"}
     th.join()
+    drop_variant_target()
     log("verdict=land_gate_legs_wall legs_wall_s=%d rust_s=%s e2e_s=%s review_s=%s" % (
         time.time() - t_legs, legs["rust"].get("secs", "-"), legs["e2e"].get("secs", "-"),
         (review_out.get("r") or {}).get("secs", "-")))
