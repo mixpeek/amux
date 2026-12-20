@@ -207,6 +207,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_TMUX_ROWS", PO, "tmux pane rows"),
     k("AMUX_TODO_WIP_LIMIT", PF, "todo cards a worker may hold"),
     k("AMUX_TRANSCRIPT_EVIDENCE_TTL_S", PO, "transcript evidence cache TTL"),
+    k("AMUX_VERSIONS_ORPHAN_GRACE_S", PO, "seconds an unnamed version blob is kept before the sweep deletes it"),
     k("AMUX_WORKER_CPUS", SO, "CPUs this worker may use"),
     k("AMUX_WORKER_DISK_GB", SO, "disk this worker may use"),
     k("AMUX_WORKER_GIT_CREDENTIALS", PO, "give workers git credentials"),

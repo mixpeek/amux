@@ -985,6 +985,13 @@ pub async fn evaluate_all(state: &AppState) -> Vec<InvariantResult> {
     out.extend(checks::f64_survives_json_roundtrip(&f64_roundtrip_probes()));
     tm.mark(&out, "12. f64 JSON round trip");
 
+    // -- 13. does every kept version still have its content? (universal versioning)
+    let read = tokio::task::spawn_blocking(|| crate::api::versions::missing_blobs().map_err(|e| e.to_string()))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    out.extend(checks::versions_rows_have_blobs(read));
+    tm.mark(&out, "13. version blobs present");
+
     tm.finish();
     out
 }

@@ -56,6 +56,12 @@ pub(crate) fn set_test_root(dir: &Path) {
     TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.to_path_buf()));
 }
 
+// The write boundary between a blob and its row, for the SIGKILL test.
+#[cfg(test)]
+thread_local! {
+    static AFTER_BLOB: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
+}
+
 fn root() -> PathBuf {
     #[cfg(test)]
     {
@@ -169,6 +175,11 @@ fn blob_path(sha: &str) -> PathBuf {
 fn write_blob(sha: &str, bytes: &[u8]) -> std::io::Result<()> {
     let dest = blob_path(sha);
     if dest.exists() {
+        // Reusing bytes already on disk: refresh the blob's mtime, so the orphan
+        // sweep's grace period covers the row this writer is about to add.
+        if let Ok(f) = std::fs::File::options().append(true).open(&dest) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
         return Ok(());
     }
     if let Some(parent) = dest.parent() {
@@ -298,6 +309,7 @@ fn record_file_inner(p: &Path, actor: &str, source: &str, parent: Option<i64>) -
     let c = open()?;
     if let Some(l) = latest(&c, &asset)? {
         if !l.deleted && l.sha.as_deref() == Some(sha.as_str()) {
+            heal_blob(&c, &sha, bytes.as_deref());
             return Ok(Some(Recorded { id: l.id, seq: l.seq, new: false }));
         }
     }
@@ -305,6 +317,8 @@ fn record_file_inner(p: &Path, actor: &str, source: &str, parent: Option<i64>) -
     if let (true, Some(b)) = (stored, bytes.as_deref()) {
         write_blob(&sha, b)?;
     }
+    #[cfg(test)]
+    AFTER_BLOB.with(|h| if let Some(f) = h.get() { f() });
     let r = insert(&c, &asset, Some(&sha), size, stored, false, actor, source,
         skip_reason.as_deref().unwrap_or(""), parent)?;
     tracing::info!(target: "amux::versions", asset = %asset, seq = r.seq, source, actor,
@@ -424,6 +438,138 @@ pub(crate) fn record_dir_delete(dir: &Path, actor: &str) -> (usize, usize) {
             "folder delete: some files were removed without a kept version");
     }
     (kept, skipped)
+}
+
+/// The newest version already holds these bytes, but a stored row's blob is
+/// missing (a crash, a sweep racing a reuse, a lost disk sector): put the
+/// blob back from the bytes in hand. Logged so a sweep can count it.
+fn heal_blob(c: &Connection, sha: &str, bytes: Option<&[u8]>) {
+    let Some(b) = bytes else { return };
+    if blob_path(sha).exists() {
+        return;
+    }
+    let stored: bool = c
+        .query_row("SELECT 1 FROM versions WHERE sha256=?1 AND stored=1 LIMIT 1", params![sha], |_| Ok(()))
+        .optional()
+        .ok()
+        .flatten()
+        .is_some();
+    if stored && write_blob(sha, b).is_ok() {
+        tracing::warn!(target: "amux::versions", sha, verdict = "version_blob_healed", measured = true,
+            n_considered = 1, "a version's missing blob was rewritten from the same bytes");
+    }
+}
+
+/// Blobs and temp files younger than this are never swept: a writer stores
+/// the blob first and its row a moment later (`record_file_inner`).
+const ORPHAN_GRACE_S: u64 = 3600;
+
+pub(crate) fn orphan_grace_s() -> u64 {
+    crate::environment::process("AMUX_VERSIONS_ORPHAN_GRACE_S")
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(ORPHAN_GRACE_S)
+}
+
+/// What one orphan sweep found and did.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub(crate) struct OrphanSweep {
+    pub blobs: usize,
+    pub referenced: usize,
+    pub young: usize,
+    pub removed: usize,
+    pub bytes_freed: u64,
+    pub temps_removed: usize,
+    pub errors: usize,
+}
+
+/// Delete blobs no version row names, and temp files a killed writer left.
+/// A crash between the blob write and the row insert leaves exactly such a
+/// blob; so does a coalesced editor save that replaced its version's bytes.
+/// Each candidate is re-checked against the index just before removal.
+pub(crate) fn sweep_orphans(grace_s: u64) -> anyhow::Result<OrphanSweep> {
+    use std::collections::HashSet;
+    let c = open()?;
+    let referenced: HashSet<String> = {
+        let mut q = c.prepare("SELECT DISTINCT sha256 FROM versions WHERE sha256 IS NOT NULL")?;
+        let rows = q.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(grace_s);
+    let mut out = OrphanSweep::default();
+    for shard in std::fs::read_dir(root())?.flatten() {
+        let name = shard.file_name().to_string_lossy().to_string();
+        if name.len() != 2 || !shard.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        for f in std::fs::read_dir(shard.path())?.flatten() {
+            let fname = f.file_name().to_string_lossy().to_string();
+            let Ok(meta) = f.metadata() else { continue };
+            let old = meta.modified().map(|m| m <= cutoff).unwrap_or(false);
+            if fname.contains(".tmp-") {
+                if old {
+                    match std::fs::remove_file(f.path()) {
+                        Ok(()) => out.temps_removed += 1,
+                        Err(_) => out.errors += 1,
+                    }
+                }
+                continue;
+            }
+            let Some(sha) = fname.strip_suffix(".gz") else { continue };
+            out.blobs += 1;
+            if referenced.contains(sha) {
+                out.referenced += 1;
+                continue;
+            }
+            if !old {
+                out.young += 1;
+                continue;
+            }
+            let now_named = c
+                .query_row("SELECT 1 FROM versions WHERE sha256=?1 LIMIT 1", params![sha], |_| Ok(()))
+                .optional()?
+                .is_some();
+            if now_named {
+                out.referenced += 1;
+                continue;
+            }
+            match std::fs::remove_file(f.path()) {
+                Ok(()) => {
+                    out.removed += 1;
+                    out.bytes_freed += meta.len();
+                }
+                Err(_) => out.errors += 1,
+            }
+        }
+    }
+    tracing::info!(target: "amux::versions", blobs = out.blobs, referenced = out.referenced, young = out.young,
+        removed = out.removed, bytes_freed = out.bytes_freed, temps_removed = out.temps_removed,
+        errors = out.errors, grace_s, verdict = "version_orphans_swept", measured = true,
+        n_considered = out.blobs, "orphan blob sweep");
+    Ok(out)
+}
+
+/// At most this many distinct stored blobs are stat'ed per check, newest first.
+pub(crate) const MISSING_BLOB_CHECK_CAP: usize = 20_000;
+
+/// Version rows that say their content is stored whose blob file is gone.
+/// Returns (distinct blobs checked, total distinct stored blobs, missing
+/// `(id, asset, sha)` with the newest row naming each missing blob).
+pub(crate) type MissingBlobs = (usize, usize, Vec<(i64, String, String)>);
+
+pub(crate) fn missing_blobs() -> anyhow::Result<MissingBlobs> {
+    let c = open()?;
+    let total: i64 = c.query_row(
+        "SELECT COUNT(DISTINCT sha256) FROM versions WHERE stored=1 AND sha256 IS NOT NULL", [], |r| r.get(0))?;
+    let mut q = c.prepare(
+        "SELECT MAX(id), asset, sha256 FROM versions WHERE stored=1 AND sha256 IS NOT NULL
+         GROUP BY sha256 ORDER BY MAX(id) DESC LIMIT ?1",
+    )?;
+    let rows = q
+        .query_map(params![MISSING_BLOB_CHECK_CAP as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, String, String)>>>()?;
+    let checked = rows.len();
+    let missing = rows.into_iter().filter(|(_, _, sha)| !blob_path(sha).exists()).collect();
+    Ok((checked, total as usize, missing))
 }
 
 /// Directories whose files are build output, caches or other repos' internals:
@@ -738,6 +884,140 @@ mod tests {
         let store = tempfile::tempdir().unwrap();
         set_test_root(store.path());
         store
+    }
+
+    fn age(p: &Path, secs: u64) {
+        let f = std::fs::File::options().append(true).open(p).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs)).unwrap();
+    }
+
+    /// Child half of the SIGKILL test: record a file, and at the boundary
+    /// between its blob and its row, say so and hang until killed.
+    #[test]
+    fn crash_child_between_blob_and_row() {
+        let Ok(dir) = std::env::var("AMUX_VERSIONS_CRASH_FIXTURE") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        set_test_root(&dir.join("objects"));
+        AFTER_BLOB.with(|h| h.set(Some(|| {
+            let dir = PathBuf::from(std::env::var("AMUX_VERSIONS_CRASH_FIXTURE").unwrap());
+            std::fs::write(dir.join("staged"), b"blob written").unwrap();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        })));
+        record_file(&dir.join("doc.md"), "w", "viewer", None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sigkill_between_blob_and_row_leaves_an_orphan_the_sweep_removes() {
+        let dir = tempfile::tempdir().unwrap();
+        let objects = dir.path().join("objects");
+        set_test_root(&objects);
+        let f = dir.path().join("doc.md");
+        std::fs::write(&f, "first draft").unwrap();
+        let before = record_file(&f, "w", "viewer", None).unwrap();
+        std::fs::write(&f, "second draft, killed mid-record").unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "api::versions::tests::crash_child_between_blob_and_row", "--nocapture"])
+            .env("AMUX_VERSIONS_CRASH_FIXTURE", dir.path())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !dir.path().join("staged").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let staged = dir.path().join("staged").exists();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(staged, "the child must reach the blob/row boundary");
+
+        // The kill left a blob with no row: History is unchanged and complete.
+        let c = open().unwrap();
+        let rows: i64 = c.query_row("SELECT COUNT(*) FROM versions", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 1, "no row for the killed write");
+        assert_eq!(missing_blobs().unwrap().2.len(), 0, "every row still has its blob");
+        let blobs = || std::fs::read_dir(&objects).unwrap().flatten()
+            .filter(|d| d.file_type().unwrap().is_dir())
+            .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+            .count();
+        assert_eq!(blobs(), 2, "the killed write's blob is on disk");
+
+        // Inside the grace period nothing is touched; past it the orphan goes.
+        let young = sweep_orphans(3600).unwrap();
+        assert_eq!((young.removed, young.young, young.referenced), (0, 1, 1));
+        let swept = sweep_orphans(0).unwrap();
+        assert_eq!((swept.removed, swept.referenced), (1, 1));
+        assert_eq!(blobs(), 1);
+        let sha: String = c.query_row("SELECT sha256 FROM versions WHERE id=?1", params![before.id], |r| r.get(0)).unwrap();
+        assert_eq!(read_blob(&sha).unwrap(), b"first draft", "the kept version survives the sweep");
+
+        // The interrupted write is simply recorded on the next capture.
+        let again = record_file(&f, "w", "viewer", None).unwrap();
+        assert!(again.new);
+        assert_eq!(again.seq, 2);
+    }
+
+    #[test]
+    fn the_sweep_removes_stale_temps_and_spares_named_and_young_blobs() {
+        let store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.md");
+        std::fs::write(&f, "kept").unwrap();
+        let r = record_file(&f, "w", "viewer", None).unwrap();
+        let c = open().unwrap();
+        let sha: String = c.query_row("SELECT sha256 FROM versions WHERE id=?1", params![r.id], |r| r.get(0)).unwrap();
+        age(&blob_path(&sha), 99_999);
+        let shard = store.path().join("ab");
+        std::fs::create_dir_all(&shard).unwrap();
+        let stale_tmp = shard.join(format!("{}.tmp-1-1", "ab".repeat(32)));
+        std::fs::write(&stale_tmp, b"half").unwrap();
+        age(&stale_tmp, 99_999);
+        let fresh_tmp = shard.join(format!("{}.tmp-1-2", "ab".repeat(32)));
+        std::fs::write(&fresh_tmp, b"writing").unwrap();
+        let out = sweep_orphans(3600).unwrap();
+        assert_eq!((out.referenced, out.removed, out.temps_removed), (1, 0, 1));
+        assert!(blob_path(&sha).exists(), "a named blob is never swept, however old");
+        assert!(!stale_tmp.exists());
+        assert!(fresh_tmp.exists(), "a writer's temp inside the grace is left alone");
+    }
+
+    #[test]
+    fn a_row_whose_blob_is_gone_is_reported_and_the_same_bytes_heal_it() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("b.md");
+        std::fs::write(&f, "precious").unwrap();
+        let r = record_file(&f, "w", "viewer", None).unwrap();
+        let c = open().unwrap();
+        let sha: String = c.query_row("SELECT sha256 FROM versions WHERE id=?1", params![r.id], |r| r.get(0)).unwrap();
+        std::fs::remove_file(blob_path(&sha)).unwrap();
+        let (checked, total, missing) = missing_blobs().unwrap();
+        assert_eq!((checked, total), (1, 1));
+        assert_eq!(missing, vec![(r.id, file_asset(&f), sha.clone())]);
+        let again = record_file(&f, "w", "viewer", None).unwrap();
+        assert!(!again.new, "the same bytes add no version");
+        assert!(blob_path(&sha).exists(), "but they put the missing blob back");
+        assert!(missing_blobs().unwrap().2.is_empty());
+    }
+
+    #[test]
+    fn reusing_an_old_blob_refreshes_it_against_the_sweep() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.md"), dir.path().join("b.md"));
+        std::fs::write(&a, "same").unwrap();
+        std::fs::write(&b, "same").unwrap();
+        let r = record_file(&a, "w", "viewer", None).unwrap();
+        let c = open().unwrap();
+        let sha: String = c.query_row("SELECT sha256 FROM versions WHERE id=?1", params![r.id], |r| r.get(0)).unwrap();
+        age(&blob_path(&sha), 99_999);
+        record_file(&b, "w", "viewer", None).unwrap();
+        let mtime = std::fs::metadata(blob_path(&sha)).unwrap().modified().unwrap();
+        assert!(mtime.elapsed().unwrap().as_secs() < 60, "a reused blob is inside the grace again");
     }
 
     #[test]

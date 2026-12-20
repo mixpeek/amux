@@ -207,6 +207,17 @@ Each step ships with a SIGKILL recovery test at its write boundary (a blob writt
 no row, a row with no blob) per `docs/harness-recovery.md`: an orphan blob is swept, a
 row pointing at a missing blob is flagged on invariants.
 
+Recovery (built 2026-12-20): the `versions-sweep` system job (daily,
+`AMUX_VERSIONS_SWEEP_SECS`) deletes blobs no row names and temp files a killed writer
+left, once they are older than `AMUX_VERSIONS_ORPHAN_GRACE_S` (default 3600); a writer
+reusing an existing blob refreshes its mtime so the grace covers the row it is about to
+add. Each sweep logs `version_orphans_swept` with counts and bytes freed. The invariant
+`versions.rows_have_blobs` fails naming any stored version whose blob is gone, and
+saving the same bytes again rewrites it (`version_blob_healed`). Tests: a child process
+SIGKILLed between the blob and its row (`api::versions::tests::sigkill_between_blob_and_row_*`)
+and `e2e/chaos/versions-recovery.mjs` (saves in flight during a real SIGKILL and
+restart, orphan sweep through the job, missing blob named and healed).
+
 ## Open questions for the owner
 
 1. **Watcher scope.** Watch every worker folder, or only artifact extensions (pdf, pptx,

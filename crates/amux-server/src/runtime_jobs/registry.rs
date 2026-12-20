@@ -166,6 +166,7 @@ pub mod ids {
     pub const CONVERSE_RETENTION: &str = "converse-retention";
     pub const CONVERSE_SIDECARS: &str = "converse-sidecars";
     pub const MEMORY_DREAM: &str = "memory-dream";
+    pub const VERSIONS_SWEEP: &str = "versions-sweep";
 }
 
 /// Every id above, enumerated. `mod ids` is a set of constants and Rust cannot
@@ -250,6 +251,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::CONVERSE_SIDECARS,
     ids::WORKER_RESOURCES,
     ids::MEMORY_DREAM,
+    ids::VERSIONS_SWEEP,
 ];
 
 /// An env var this job reads at startup. It is a READOUT, never a switch: a
@@ -1129,6 +1131,25 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/converse/config"),
+    },
+    Doc {
+        id: ids::VERSIONS_SWEEP,
+        name: "Version store sweep",
+        purpose: "Daily upkeep of kept file versions under AMUX_HOME/objects: deletes blobs no version names and temp files a killed writer left, after a grace period, and logs one verdict line with counts and bytes freed. Without it a crash between a blob and its row, or a replaced editor save, leaves bytes on disk nobody can reach.",
+        env: &[
+            EnvControl {
+                var: "AMUX_VERSIONS_SWEEP_SECS",
+                effect: "tick seconds (default 86400); 0 disables the job",
+                off: Some("0"),
+            },
+            EnvControl {
+                var: "AMUX_VERSIONS_ORPHAN_GRACE_S",
+                effect: "seconds an unnamed blob is left alone before it is deleted (default 3600), read on every tick",
+                off: None,
+            },
+        ],
+        pref: None,
+        detail: Some("/api/versions/stats"),
     },
     Doc {
         id: ids::CONVERSE_SIDECARS,

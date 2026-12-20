@@ -62,6 +62,7 @@ CHAOS_SCENARIOS=(
   e2e/chaos/land-startup-recovery.mjs land-startup
   e2e/chaos/land-red-recovery.mjs land-red
   e2e/chaos/sessions-snapshot-restart.mjs sessions-snapshot
+  e2e/chaos/versions-recovery.mjs versions-recovery
 )
 CHAOS_JOBS="${AMUX_CHAOS_JOBS:-$(n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2); echo $(( n > 4 ? 4 : n )))}"
 chaos_pids=(); chaos_names=(); chaos_failed=()

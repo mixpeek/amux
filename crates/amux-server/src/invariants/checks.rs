@@ -982,6 +982,36 @@ pub fn worker_launcher_is_developer_tool(read: Result<(String, Vec<(String, i64)
     .evidence(evidence)]
 }
 
+/// Does every version row that says its content is kept still have its blob?
+/// (docs/design/universal-versioning.md, recovery.) A row whose blob is gone
+/// lists in History and then fails to restore: the loss is silent until the
+/// day someone needs that version. `read` is `(blobs checked, stored blobs,
+/// missing (id, asset, sha))`; `Err` is why the store could not be read,
+/// which is unknown, never a pass. Saving the same bytes again heals a row
+/// (`version_blob_healed`).
+pub fn versions_rows_have_blobs(read: Result<crate::api::versions::MissingBlobs, String>) -> Vec<InvariantResult> {
+    const ID: &str = "versions.rows_have_blobs";
+    let (checked, total, missing) = match read {
+        Ok(r) => r,
+        Err(why) => return vec![InvariantResult::unknown(ID, why)],
+    };
+    let evidence = json!({
+        "measured": true, "n_considered": checked, "stored_blobs": total,
+        "capped": checked < total, "missing": missing.len(),
+        "examples": missing.iter().take(10).map(|(id, asset, sha)| json!({"id": id, "asset": asset, "sha256": sha})).collect::<Vec<_>>(),
+    });
+    if missing.is_empty() {
+        return vec![InvariantResult::pass(ID).evidence(evidence)];
+    }
+    vec![InvariantResult::fail(
+        ID,
+        "every stored version's blob is on disk under ~/.amux/objects",
+        format!("{} of {checked} stored blobs are missing; those versions list in History and cannot be restored", missing.len()),
+    )
+    .evidence(evidence)
+    .magnitude(missing.len() as i64)]
+}
+
 /// DOES THE SERVED COMMIT ADVANCE WHEN origin/main MOVES? (AMUX-4957)
 ///
 /// The check that would have caught AMUX-4947 on day one and did not exist.
@@ -11895,6 +11925,19 @@ mod served_commit_tests {
         assert_eq!(served_commit_is_current(Some(&ci), "", 1800)[0].status, Status::Pass);
         assert_eq!(served_commit_is_current(Some(&lag(1, 1811)), "", 1800)[0].status, Status::Fail,
             "no target named: the age rule still applies");
+    }
+
+    #[test]
+    fn a_version_row_without_its_blob_fails_and_an_unread_store_is_unknown() {
+        let ok = versions_rows_have_blobs(Ok((3, 3, vec![])));
+        assert_eq!(ok[0].status, Status::Pass);
+        assert_eq!(ok[0].evidence["n_considered"], 3);
+        let gone = versions_rows_have_blobs(Ok((3, 5, vec![(9, "file:/x.md".into(), "ab".into())])));
+        assert_eq!(gone[0].status, Status::Fail);
+        assert_eq!(gone[0].evidence["missing"], 1);
+        assert_eq!(gone[0].evidence["capped"], true);
+        assert_eq!(gone[0].evidence["examples"][0]["asset"], "file:/x.md");
+        assert_eq!(versions_rows_have_blobs(Err("locked".into()))[0].status, Status::Unknown);
     }
 
     /// AF-1582: a red main holding deploys passes as CI in progress for an
