@@ -769,6 +769,8 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, Js
         .await;
         tracing::info!(worker = %worker, id = %id, channel = %channel, action = %action, host = %host, measured = true,
             n_considered = 1, verdict = "outbound_held", "outbound: a worker's direct outbound message waits for the owner");
+        crate::api::amux_events::emit("outbound.held", &worker, json!({
+            "id": id, "channel": channel, "action": action, "host": host, "worker": worker, "state": "held"}));
     }
     (StatusCode::ACCEPTED, Json(json!({
         "ok": true, "id": id, "state": "held", "reused": !fresh, "attachments": files, "ignored_fields": ignored,
@@ -988,6 +990,9 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
     crate::api::approval_cards::resolved("outbound", id, decision, &by, note.clone()).await;
     let worker = row["worker"].as_str().unwrap_or("").to_string();
     let host = row["host"].as_str().unwrap_or("").to_string();
+    crate::api::amux_events::emit(if approve { "outbound.approved" } else { "outbound.rejected" }, &worker, json!({
+        "id": id, "channel": row["channel"], "action": row["action"], "host": host, "worker": worker,
+        "state": decision, "by": by}));
     let edited = !row["draft_body"].as_str().unwrap_or("").is_empty();
     let text = if approve && direct {
         format!(
@@ -1172,6 +1177,8 @@ async fn withdraw_route(State(state): State<AppState>, headers: HeaderMap, AxPat
                 Some(format!("withdrawn by {worker}, the worker that filed it{}", if note.is_empty() { String::new() } else { format!(": {note}") }))).await;
             tracing::info!(id = %id, worker = %worker, measured = true, n_considered = 1, verdict = "outbound_withdrawn",
                 "outbound: the filing worker withdrew a held message before the owner decided");
+            crate::api::amux_events::emit("outbound.withdrawn", &worker, json!({
+                "id": id, "channel": row["channel"].clone(), "action": row["action"].clone(), "worker": worker, "state": "withdrawn", "note": note}));
             Json(json!({"ok": true, "id": id, "state": "withdrawn", "sent": false,
                 "note": "withdrawn before the owner decided; nothing was sent and the record is kept"})).into_response()
         }

@@ -260,6 +260,12 @@ fn created_event(card: &str, kind: &str) -> crate::db::PendingEvent {
 /// File the card for `ask` (awaited). Never fails the caller: a failure is
 /// counted and logged, and the item's own endpoint still works.
 pub async fn file(ask: Ask) {
+    // A held email is outbound like any other channel (outbound.rs emits the
+    // rest itself), so a schedule can trigger on outbound.held for email too.
+    if ask.kind == "email" {
+        super::amux_events::emit("outbound.held", &ask.requester, serde_json::json!({
+            "id": ask.item_id, "channel": "email", "worker": ask.requester, "state": "held"}));
+    }
     if !enabled() {
         counters::bump("off");
         return;
@@ -399,6 +405,16 @@ pub async fn resolved_with(
     reason: Option<String>,
     standing_id: Option<i64>,
 ) {
+    if kind == "email" {
+        let withdrawn = reason.as_deref().is_some_and(|r| r.starts_with("withdrawn"));
+        let etype = match (decision, withdrawn) {
+            (_, true) => "outbound.withdrawn",
+            ("approved", _) => "outbound.approved",
+            _ => "outbound.rejected",
+        };
+        super::amux_events::emit(etype, by, serde_json::json!({
+            "id": item_id, "channel": "email", "by": by, "state": etype.trim_start_matches("outbound."), "note": reason}));
+    }
     if !enabled() {
         return;
     }

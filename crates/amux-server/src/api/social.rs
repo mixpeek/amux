@@ -486,7 +486,10 @@ async fn publish(
     let started = std::time::Instant::now();
     let posted = match publisher.publish(&ctx, &state, headers.clone(), draft).await {
         Ok(p) => p,
-        Err(f) => return f.response(),
+        Err(f) => {
+            crate::api::amux_events::social_result(&draft.platform, &draft.account, &caller(&headers), "", "", "failed", &f.error, "api");
+            return f.response();
+        }
     };
     let row = PostRow {
         platform: draft.platform.clone(),
@@ -512,6 +515,7 @@ async fn publish(
     };
     tracing::info!(platform = %draft.platform, account = %draft.account, %post_id, visibility = %posted.visibility,
         elapsed_ms = started.elapsed().as_millis() as u64, session = %caller(&headers), verdict = "social_posted", "social post published");
+    crate::api::amux_events::social_result(&draft.platform, &draft.account, &caller(&headers), &post_id, &url, "published", "", "api");
     let mut reply = json!({"ok": true, "id": id, "platform": draft.platform, "post_id": post_id, "url": url, "notes": posted.notes});
     if let Value::Object(extra) = posted.extra {
         for (k, v) in extra {

@@ -1577,7 +1577,38 @@ pub fn insert_run(
             outcome.queue_id(),
         ],
     )?;
+    emit_run_event(conn, conn.last_insert_rowid(), outcome.status() != "running");
     Ok(())
+}
+
+/// `schedule.run.started` / `schedule.run.finished` for one run row
+/// (event_subs::MEANINGS). A schedule triggered by these never fires on its
+/// own runs (signals::execute_schedule_action refuses that loop).
+pub(crate) fn emit_run_event(conn: &Connection, run_id: i64, finished: bool) {
+    if !crate::api::amux_events::armed() {
+        return;
+    }
+    type Row = (String, String, String, String, Option<i64>, Option<String>, Option<i64>, Option<String>, Option<String>);
+    let row: rusqlite::Result<Row> = conn.query_row(
+        "SELECT r.schedule_id, COALESCE(s.title,''), COALESCE(s.kind,'tmux'), COALESCE(s.session,''), r.ran_at, r.status, \
+                r.exit_code, r.source, r.delivery \
+         FROM schedule_runs r LEFT JOIN schedules s ON s.id = r.schedule_id WHERE r.id = ?1",
+        [run_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
+    );
+    match row {
+        Ok((id, title, kind, session, ran_at, status, exit_code, source, delivery)) => {
+            let secs = ran_at.map(|t| (chrono::Utc::now().timestamp() - t).max(0));
+            let etype = if finished { "schedule.run.finished" } else { "schedule.run.started" };
+            crate::api::amux_events::emit(etype, &session, serde_json::json!({
+                "schedule_id": id, "title": title, "kind": kind, "worker": session, "run_id": run_id,
+                "status": status, "exit_code": exit_code, "secs": if finished { secs } else { None },
+                "source": source, "delivery": delivery,
+            }));
+        }
+        Err(e) => tracing::warn!(run_id, finished, error = %e, measured = false, n_considered = 1,
+            verdict = "schedule_run_event_unrecorded", "a schedule run's event could not be built from its row"),
+    }
 }
 
 /// Record a fire against the schedule row: run history + `run_count` +
@@ -2153,6 +2184,7 @@ pub fn claim_shell_run(
         rusqlite::params![schedule_id, now, source],
     )?;
     let run_id = conn.last_insert_rowid();
+    emit_run_event(conn, run_id, false);
     conn.execute(
         "UPDATE schedules SET run_count=COALESCE(run_count,0)+1, last_run=?1, updated=?1
          WHERE id=?2",
@@ -2193,6 +2225,7 @@ pub fn finish_manual_shell_run(
     // (2026-10-18) left the schedule reading last_delivery=error beside a
     // green run row and failure_streak 0.
     if n > 0 {
+        emit_run_event(conn, run_id, true);
         conn.execute(
             "UPDATE schedules SET last_delivery=?1, last_refusal_reason=?2
              WHERE id=(SELECT schedule_id FROM schedule_runs WHERE id=?3)",
@@ -2241,6 +2274,11 @@ pub fn finish_cron_run(
             outcome.queue_id(),
         ],
     )
+    .inspect(|n| {
+        if *n > 0 {
+            emit_run_event(conn, run_id, true);
+        }
+    })
 }
 
 /// A cron fire's provisional row cannot survive the process that was delivering
@@ -3804,6 +3842,7 @@ pub(crate) async fn fire_one(
                     ],
                 )?;
                 run_ids.push(conn.last_insert_rowid());
+                emit_run_event(conn, conn.last_insert_rowid(), false);
             }
             *slot_w.lock().expect("claim slot poisoned") = Some(Claim {
                 sched,
@@ -4291,6 +4330,29 @@ mod shell_output_tests {
     }
 
     /// Exit code and tail land in the row, through the real insert.
+    #[test]
+    fn a_run_emits_started_and_finished_with_its_schedule() {
+        let d = tempfile::tempdir().unwrap();
+        let _store = crate::db::Store::open(&d.path().join("t.db")).unwrap();
+        let conn = rusqlite::Connection::open(d.path().join("t.db")).unwrap();
+        conn.execute("INSERT INTO schedules (id, title, session, command, created, updated, kind) VALUES ('SCHED-7', 'nightly', 'w1', 'true', 1, 1, 'shell')", []).unwrap();
+        crate::api::amux_events::take_emitted();
+        let ShellRunClaim::Started { run_id, .. } = claim_manual_shell_run(&conn, "SCHED-7", "manual").unwrap() else {
+            panic!("the run was not claimed");
+        };
+        let out = RunOutcome::ShellError { note: "exit 2".into(), output: Some(ShellOutput { exit_code: 2, tail: "x".into() }) };
+        assert_eq!(finish_manual_shell_run(&conn, run_id, &out).unwrap(), 1);
+        let got = crate::api::amux_events::take_emitted();
+        let types: Vec<&str> = got.iter().map(|g| g.0.as_str()).collect();
+        assert_eq!(types, ["schedule.run.started", "schedule.run.finished"]);
+        assert_eq!(got[1].1, "w1");
+        assert_eq!(got[1].2["title"], "nightly");
+        assert_eq!(got[1].2["kind"], "shell");
+        assert_eq!(got[1].2["exit_code"], 2);
+        assert_eq!(got[1].2["status"], "error");
+        assert!(got[1].2["secs"].is_number());
+    }
+
     #[test]
     fn insert_run_stores_exit_code_and_tail() {
         let d = tempfile::tempdir().unwrap();

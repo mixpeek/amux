@@ -768,6 +768,9 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
                 }
                 let verdict = match status { "queued" => "social_queue_retry", "uncertain" => "social_queue_uncertain", _ => "social_queue_failed" };
                 tracing::warn!(job = "social-publish", id = c.id, platform = %c.draft.platform, attempts, verdict, error = %f.error, "queued social post not published");
+                if status != "queued" {
+                    crate::api::amux_events::social_result(&c.draft.platform, &c.draft.account, &c.session, "", "", status, &f.error, "queue");
+                }
                 let (id, err, me) = (c.id, f.error.clone(), me.clone());
                 let _ = state.store.write_async(move |conn| {
                     // Only while this pass still holds the claim: a row the
@@ -847,6 +850,7 @@ async fn record_posted(state: &AppState, c: &Claimed, p: Published) {
     };
     let notes = p.notes.join("; ");
     tracing::info!(job = "social-publish", id = c.id, platform = %c.draft.platform, post_id = %p.post_id, verdict = "social_queue_posted", "queued social post published");
+    crate::api::amux_events::social_result(&c.draft.platform, &c.draft.account, &c.session, &p.post_id, &p.url, "published", "", "queue");
     let (id, post_id, url) = (c.id, p.post_id, p.url);
     let notes = (!notes.is_empty()).then_some(notes);
     let _ = state.store.write_async(move |conn| {
