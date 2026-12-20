@@ -87093,6 +87093,7 @@ async function _vxStart() {
   _vxPaintLog();
   _vx.idleMs = _vxIdleMinutes() * 60000;
   _vx.lastActiveAt = Date.now();
+  if (!(want === 'openai' && _vxNativeAvail())) _vxUnlockAudio(_vx);
   if (want === 'openai' && _vxNativeAvail() && _vxNativeStart(id)) {
     _vx.timer = setInterval(() => {
       const el = document.getElementById('vx-elapsed');
@@ -87114,8 +87115,8 @@ async function _vxStart() {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (Ctx) {
-      _vx.ctx = new Ctx();
-      if (_vx.ctx.state === 'suspended') { try { await _vx.ctx.resume(); } catch (e) {} }
+      _vx.ctx = _vx.ctx || new Ctx();
+      if (_vx.ctx.state === 'suspended') { try { await _vx.ctx.resume(); } catch (e) { console.warn('[converse] audio context not resumed', e); } }
       _vx.dest = _vx.ctx.createMediaStreamDestination();
       if (_vx.stream) {
         _vx.src = _vx.ctx.createMediaStreamSource(_vx.stream);
@@ -87557,6 +87558,58 @@ function _vxInterrupt() {
 // The peer connection both APIs use: the microphone out, the voice in, and one
 // event channel. Live also offers video, so a camera or screen can be shared
 // later without a second offer; nothing is captured until the owner asks.
+// HEARD FROM THE FIRST WORD (owner, 2026-12-20: "In mobile I noticed in
+// converse I have to press start then mute unmute to hear them"). iOS lets a
+// page start sound only inside a tap. The worker's voice element was made, and
+// played, after the mic prompt and the session mint, outside the Start tap,
+// and a refused play() was dropped silently; a later tap (Mute) was the first
+// gesture the page saw. Start now makes the element and the AudioContext inside
+// its own tap and plays them there, so iOS treats the call's audio as started
+// by the owner. If iOS still refuses, the next tap anywhere plays it, the log
+// says to tap, and converse_remote_audio_blocked records it.
+function _vxAudioEl() {
+  const el = document.createElement('audio');
+  el.autoplay = true;
+  el.setAttribute('playsinline', '');
+  el.hidden = true;
+  document.body.appendChild(el);
+  return el;
+}
+function _vxUnlockAudio(c) {
+  try {
+    c.audioEl = _vxAudioEl();
+    const p = c.audioEl.play();   // no source yet: only marks the element as started by the owner
+    if (p && p.catch) p.catch(() => {});   // rejects for want of a source; the mark stays
+  } catch (e) { console.warn('[converse] audio element not unlocked', e); }
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx && !c.ctx) { c.ctx = new Ctx(); if (c.ctx.state === 'suspended') c.ctx.resume().catch(e => console.warn('[converse] audio context not resumed', e)); }
+  } catch (e) { console.warn('[converse] audio context not created', e); c.ctx = null; }
+}
+function _vxRemotePlay(el, id, why) {
+  let p;
+  try { p = el.play(); } catch (e) { p = Promise.reject(e); }
+  Promise.resolve(p).then(() => {
+    if (_vx.id === id && _vx.audioBlocked) {
+      _vx.audioBlocked = false;
+      _vxTrack('converse_remote_audio_resumed', { via: why });
+    }
+  }, err => {
+    if (_vx.id !== id || !_vx.active) return;
+    const name = String(err && err.name || err);
+    _vxTrack('converse_remote_audio_blocked', { error: name, via: why, paused: !!el.paused });
+    if (!_vx.audioBlocked) _vxNote('The phone held the worker\u2019s voice back. Tap anywhere to hear it.', 'note');
+    _vx.audioBlocked = true;
+    const c = _vx;
+    if (c.unlockRetry) return;   // a tap is already waiting; each refused tap arms the next
+    c.unlockRetry = () => {
+      document.removeEventListener('pointerdown', c.unlockRetry, true);
+      c.unlockRetry = null;
+      if (_vx === c && c.active && c.remoteEl === el) _vxRemotePlay(el, id, 'tap');
+    };
+    document.addEventListener('pointerdown', c.unlockRetry, true);
+  });
+}
 function _vxRtPeer(id, live) {
   const pc = new RTCPeerConnection();
   _vx.pc = pc;
@@ -87569,14 +87622,12 @@ function _vxRtPeer(id, live) {
     if (st === 'failed') _vxRtReconnect('connection_failed');
     else if (st === 'disconnected') _vx.rtDropTimer = setTimeout(() => { if (_vx.pc === pc && pc.connectionState === 'disconnected') _vxRtReconnect('connection_disconnected'); }, 4000);
   };
-  const el = document.createElement('audio');
-  el.autoplay = true;
-  el.setAttribute('playsinline', '');
+  const el = _vx.audioEl || _vxAudioEl();
   _vx.remoteEl = el;
   pc.ontrack = e => {
     const st = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
     el.srcObject = st;
-    try { el.play().catch(() => {}); } catch (_) {}
+    _vxRemotePlay(el, id, 'track');
     try {
       if (_vx.ctx && _vx.dest && !_vx.remoteSrc) {
         _vx.remoteSrc = _vx.ctx.createMediaStreamSource(st);
@@ -87979,14 +88030,14 @@ function _vxRtClose(c) {
     c.speaking = false;
     c.voiceBeforeMs = c.usage.voice_ms || 0;
     _vxLiveHangUp(c.pc, c.dc);
-    if (c.remoteEl) { c.remoteEl.srcObject = null; c.remoteEl.remove(); }
+    if (c.remoteEl) { c.remoteEl.srcObject = null; if (c.remoteEl !== c.audioEl) c.remoteEl.remove(); }
     c.dc = null; c.pc = null; c.remoteEl = null; c.videoTx = null; c.rtActive = false;
     return;
   }
   c.videoTx = null;
   try { if (c.dc) c.dc.close(); } catch (e) {}
   try { if (c.pc) c.pc.close(); } catch (e) {}
-  try { if (c.remoteEl) { c.remoteEl.srcObject = null; c.remoteEl.remove(); } } catch (e) {}
+  try { if (c.remoteEl) { c.remoteEl.srcObject = null; if (c.remoteEl !== c.audioEl) c.remoteEl.remove(); } } catch (e) { console.warn('[converse] remote audio not released', e); }
   // An answer in flight died with the connection: a reconnect starts with none,
   // or the next question would wait forever for it (land review F1).
   c.dc = null; c.pc = null; c.remoteEl = null; c.rtActive = false;
@@ -88398,6 +88449,8 @@ async function _vxEnd() {
   clearTimeout(c.sendTimer);
   if (c.interim) { c.turns.push({ role: 'user', text: c.interim, t_ms: Date.now() - c.startedAt }); c.interim = ''; }
   _vxInterrupt();
+  if (c.audioEl) { c.audioEl.srcObject = null; c.audioEl.remove(); c.audioEl = null; }
+  if (c.unlockRetry) { document.removeEventListener('pointerdown', c.unlockRetry, true); c.unlockRetry = null; }
   c.active = false;
   c.ending = true;
   clearInterval(c.timer);

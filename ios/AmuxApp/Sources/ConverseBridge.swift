@@ -457,7 +457,22 @@ final class ConverseBridge: NSObject {
             player.play()
         } catch {
             fail("the microphone: " + error.localizedDescription)
+            return
         }
+        // Voice processing can leave a call on the earpiece, where it is too
+        // quiet to hear held away from the ear; .defaultToSpeaker is not
+        // always kept. Put it on the speaker unless a headset is in use.
+        let session = AVAudioSession.sharedInstance()
+        if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
+            do { try session.overrideOutputAudioPort(.speaker) } catch {
+                cvLog.warning("converse_native verdict=speaker_override_failed error=\(error.localizedDescription, privacy: .public)")
+            }
+        }
+        cvLog.info("converse_native verdict=audio_started route=\(Self.routeName(), privacy: .public) running=\(self.engine.isRunning)")
+    }
+
+    static func routeName() -> String {
+        AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: "+")
     }
 
     private func stopAudio() {
@@ -523,6 +538,15 @@ final class ConverseBridge: NSObject {
         }
         let gen = playGen
         queuedBuffers += 1
+        // The engine can be stopped under a running call (the web view taking
+        // the audio session, a route change whose notification came before the
+        // engine reported stopped). Scheduling onto a stopped engine plays
+        // nothing and says nothing (owner, 2026-12-20: "I have to press start
+        // then mute unmute to hear them"), so start it again here.
+        if !engine.isRunning {
+            cvLog.warning("converse_native verdict=play_engine_stopped route=\(Self.routeName(), privacy: .public)")
+            startAudio()
+        }
         if !player.isPlaying { player.play() }
         player.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             guard let self else { return }

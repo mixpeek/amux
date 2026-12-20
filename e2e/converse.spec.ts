@@ -1131,3 +1131,87 @@ test('Converse (OpenAI Realtime): closing a call clears an answer in flight', as
   });
   expect(after).toEqual({ rtActive: false, pc: null, dc: null });
 });
+
+// Owner, 2026-12-20: "In mobile I noticed in converse I have to press start
+// then mute unmute to hear them". iOS starts a page's sound only inside a tap,
+// and the worker's voice element was made and played after the mic prompt and
+// the mint, outside the Start tap; a refused play() was dropped. Start now
+// plays the element inside its own tap, and a play the phone still refuses
+// asks for a tap, says so in the log, and plays on that tap.
+// STUBBED: OpenAI (mint, SDP, RTCPeerConnection) and the media element's play().
+test('Converse (OpenAI Realtime): the worker is heard from Start, and a voice the phone holds back plays on the next tap', async ({ page, request }, testInfo) => {
+  test.setTimeout(90_000);
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.__plays = []; w.__blockPlay = true;
+    const real = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+      const live = !!(this as any).srcObject;
+      w.__plays.push({ live, gesture: !!(navigator as any).userActivation?.isActive, inDom: this.isConnected, el: this.tagName });
+      if (live && w.__blockPlay) return Promise.reject(new DOMException('held back', 'NotAllowedError'));
+      return real.call(this).catch(() => {});
+    } as any;
+    class FakeDC {
+      label: string; readyState = 'connecting'; onmessage: any = null; onopen: any = null;
+      constructor(l: string) { this.label = l; w.__dc = this; }
+      send() {}
+      close() { this.readyState = 'closed'; }
+    }
+    class FakePC {
+      ontrack: any = null; onconnectionstatechange: any = null; connectionState = 'new';
+      addTrack() {} addTransceiver() {}
+      createDataChannel(l: string) { return new FakeDC(l); }
+      async createOffer() { return { type: 'offer', sdp: 'v=0 e2e-offer' }; }
+      async setLocalDescription() {}
+      async setRemoteDescription() {
+        setTimeout(() => {
+          const st = w.__tone();
+          this.connectionState = 'connected';
+          this.ontrack && this.ontrack({ streams: [st], track: st.getAudioTracks()[0] });
+          w.__dc.readyState = 'open'; w.__dc.onopen && w.__dc.onopen({});
+        }, 50);
+      }
+      close() {}
+    }
+    w.RTCPeerConnection = FakePC;
+  });
+  const { worker, cleanup } = await boot(page, request, testInfo, 'heard');
+  await page.route('**/api/converse/config*', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+    measured: true, n_considered: 2, retention_days: 30, retention_source: 'default',
+    engines: [{ id: 'openai', label: 'OpenAI Realtime', available: true, default: true, model: 'gpt-realtime-2.1', voice: 'marin', reason: 'stub' },
+              { id: 'browser', label: 'Browser speech', available: true }] }) }));
+  await page.route(`**/api/converse/${worker}/realtime-session`, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+    ok: true, client_secret: 'ek_e2e_stub', expires_at: 0, model: 'gpt-realtime-2.1', voice: 'marin',
+    calls_url: 'https://api.openai.com/v1/realtime/calls', tools: ['ask_worker'] }) }));
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+  await page.route('https://api.openai.com/**', async r => {
+    if (r.request().method() === 'OPTIONS') { await r.fulfill({ status: 204, headers: cors }); return; }
+    await r.fulfill({ status: 201, headers: { ...cors, 'Content-Type': 'application/sdp' }, body: 'v=0 e2e-answer' });
+  });
+  const beacons: string[] = [];
+  page.on('request', r => { if (r.url().includes('/api/client-debug')) beacons.push(r.postData() || ''); });
+  const phone = (page.viewportSize()?.width || 1280) <= 600;
+  try {
+    await openConverse(page, worker);
+    await page.locator('#vx-call').click();
+    await page.waitForFunction(() => (window as any).__dc?.readyState === 'open', null, { timeout: 10_000 });
+    const plays = await page.evaluate(() => (window as any).__plays);
+    expect(plays[0], 'the voice element is played inside the Start tap, on the page').toMatchObject({ live: false, gesture: true, inDom: true, el: 'AUDIO' });
+    expect(plays.some((p: any) => p.live), 'the worker\'s voice is played when it arrives').toBe(true);
+    // The phone held it back: the owner is told to tap, and the tap plays it.
+    if (phone) await page.locator('#vx-log-btn').click();
+    await expect(page.locator('#vx-log')).toContainText('Tap anywhere to hear it');
+    await expect.poll(() => beacons.some(b => b.includes('converse_remote_audio_blocked'))).toBe(true);
+    await page.evaluate(() => { (window as any).__blockPlay = false; });
+    const before = (await page.evaluate(() => (window as any).__plays)).length;
+    await page.locator('#vx-log').click();
+    await expect.poll(() => page.evaluate(n => (window as any).__plays.slice(n).some((p: any) => p.live), before)).toBe(true);
+    await expect.poll(() => beacons.some(b => b.includes('converse_remote_audio_resumed'))).toBe(true);
+    // Ending the call takes the element off the page.
+    await page.locator('#vx-call').click();
+    await expect(page.locator('#vx-call-lbl')).toHaveText('Start');
+    await expect(page.locator('body > audio[hidden]')).toHaveCount(0);
+  } finally {
+    await cleanup();
+  }
+});
