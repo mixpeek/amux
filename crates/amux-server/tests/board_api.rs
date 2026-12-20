@@ -5333,11 +5333,13 @@ async fn parking_with_a_trigger_records_time_and_prevents_immediate_redrain() {
     let id = card["id"].as_str().expect("created card");
     let path = format!("/api/board/{id}");
     let now = amux_server::config::now_f64();
+    // A worker parks on the outside only with an allowed reason
+    // (AMUX_BOARD_BLOCK_REASONS, default money,outreach).
     let (st, _, body) = send_with(
         &app,
         "PATCH",
         &path,
-        Some(json!({"source_ref": "the next engine rollout"})),
+        Some(json!({"source_ref": "the next engine rollout", "blocked_reason": "money"})),
         &[("X-Amux-Session", lane)],
     )
     .await;
@@ -9486,4 +9488,56 @@ async fn board_match_filters_on_id_title_and_desc_and_says_it_ran() {
     let deep = create(&app, json!({"title": "delta card", "desc": format!("{} platypus", "x".repeat(2000))})).await;
     let (_, _, v) = send(&app, "GET", "/api/board?match=platypus", None).await;
     assert_eq!(ids(&v), vec![deep["id"].as_str().unwrap().to_string()], "a word past the slim prefix is found");
+}
+
+// Owner, 2026-12-20: a worker card waits on the outside only for money or
+// outreach (AMUX_BOARD_BLOCK_REASONS). Driven through the real router, so the
+// gate is tested where it lives.
+#[tokio::test]
+async fn a_worker_park_on_the_outside_needs_an_allowed_reason() {
+    let (app, _dir) = app();
+    let lane = "block-reasons-fixture";
+    let new_card = |title: &'static str| {
+        let app = app.clone();
+        async move {
+            let (_, _, c) = send_with(
+                &app,
+                "POST",
+                "/api/board",
+                Some(json!({"title": title, "status": "todo", "session": lane})),
+                &[("X-Amux-Session", lane)],
+            )
+            .await;
+            c["id"].as_str().expect("created").to_string()
+        }
+    };
+    let park = json!({"status": "backlog", "source_ref": "An actual authorized mobile device"});
+
+    let id = new_card("needs a device").await;
+    let (st, _, body) = send_with(&app, "PATCH", &format!("/api/board/{id}"), Some(park.clone()), &[("X-Amux-Session", lane)]).await;
+    assert_eq!(st.as_u16(), 409, "{body}");
+    assert_eq!(body["code"], "block_reason_not_allowed", "{body}");
+    assert_eq!(body["setting"], "AMUX_BOARD_BLOCK_REASONS", "{body}");
+    let (_, _, card) = send_with(&app, "GET", &format!("/api/board/{id}"), None, &[]).await;
+    assert_eq!(card["status"], "todo", "a refused park writes nothing: {card}");
+
+    let mut with_reason = park.clone();
+    with_reason["blocked_reason"] = json!("money");
+    let (st, _, body) = send_with(&app, "PATCH", &format!("/api/board/{id}"), Some(with_reason), &[("X-Amux-Session", lane)]).await;
+    assert!(st.is_success(), "{body}");
+    let (_, _, card) = send_with(&app, "GET", &format!("/api/board/{id}"), None, &[]).await;
+    assert_eq!(card["status"], "backlog");
+    assert!(card["log"].as_str().unwrap_or("").contains("blocked_reason: money"), "{card}");
+
+    // The owner (no worker header) is never refused.
+    let id2 = new_card("owner parks this").await;
+    let (st, _, body) = send_with(&app, "PATCH", &format!("/api/board/{id2}"), Some(park.clone()), &[]).await;
+    assert!(st.is_success(), "{body}");
+
+    // An internal dependency chain is not an outside wait.
+    let id3 = new_card("waits on a sibling").await;
+    let mut dep = park.clone();
+    dep["depends_on"] = json!([id2]);
+    let (st, _, body) = send_with(&app, "PATCH", &format!("/api/board/{id3}"), Some(dep), &[("X-Amux-Session", lane)]).await;
+    assert!(st.is_success(), "{body}");
 }

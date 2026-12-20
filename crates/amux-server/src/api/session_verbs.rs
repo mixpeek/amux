@@ -36287,7 +36287,9 @@ pub fn compose_worker_context(name: &str, isolated: bool) -> String {
     let block = [bounds, block].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     let block = if crate::api::board_lifecycle::board_unused(name) {
         format!("{block}\n\n{BOARD_OFF_CONTEXT}")
-    } else { block };
+    } else {
+        format!("{block}\n\n{}", crate::api::board_block_reasons::context_section(name))
+    };
     let block = format!("{block}\n\n{OWNER_NOW_CONTEXT}\n\n{MEMORY_VERB_CONTEXT}\n\n{MESSAGES_CONTEXT}\n\n{EVENTS_CONTEXT}");
     let roster = reachable_roster(name);
     let block = if roster.is_empty() { block } else { format!("{block}\n{roster}") };

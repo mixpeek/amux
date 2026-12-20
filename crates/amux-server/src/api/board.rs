@@ -40,6 +40,8 @@ pub fn routes() -> Router<AppState> {
         .route("/", get(list_board).post(create_item))
         // Static /export outranks /{id}, same as /statuses below.
         .route("/export", get(export_board))
+        // Static /block-reasons outranks /{id}: the outside-dependency reconcile.
+        .route("/block-reasons", get(super::board_block_reasons::report).post(super::board_block_reasons::run))
         .route("/orchestrations", get(super::orchestrations::list))
         // Static segment outranks /{id} in axum: /statuses never collides.
         .route("/statuses", get(list_statuses).post(create_status))
@@ -10440,7 +10442,7 @@ fn patch_archived_value(value: &Value) -> i64 {
     ))
 }
 
-const PATCH_CONTROL: [&str; 15] = [
+const PATCH_CONTROL: [&str; 16] = [
     // Persisted in the attributed archive log, not a standalone column.
     "archive_outcome",
     // The lane ASSERTS that this card was folded into another. It is not read
@@ -10471,6 +10473,9 @@ const PATCH_CONTROL: [&str; 15] = [
     // AMUX-5270: the lane's logged reason for parking in needsyou although a
     // standing approval matched. Consumed by the gate, never a column.
     "standing_approval_decline",
+    // Why a worker parks on the outside (AMUX_BOARD_BLOCK_REASONS); recorded
+    // on the card's log by board_block_reasons, never a column.
+    "blocked_reason",
 ];
 
 /// One owner-notice per (owner, card, author, NOTE TEXT) per 10 minutes: a burst
@@ -11675,6 +11680,14 @@ pub async fn patch_item(
     // or from an admin-group worker; a peer lane's note and the policy's own
     // note are not his. Computed here because `speaks_for_owner` reads env
     // files, which does not belong inside the write closure.
+    // Outside-dependency parks (AMUX_BOARD_BLOCK_REASONS): resolved here
+    // because the setting reads scope files, which do not belong in the write
+    // closure. The owner is the dashboard, the owner bearer or a Chat worker.
+    let block_policy = super::board_block_reasons::Policy {
+        owner: caller_lane.is_empty() || super::session_verbs::chat_speaks_for_owner(&caller_lane),
+        allowed: super::board_block_reasons::allowed_for(&caller_lane),
+        reason: body_str(&map, "blocked_reason"),
+    };
     let owner_side_note = !policy_caller
         && map.contains_key("desc_append")
         && (caller_lane.is_empty() || crate::api::session_verbs::speaks_for_owner(&caller_lane));
@@ -15329,6 +15342,34 @@ pub async fn patch_item(
                     },
                     no_write(),
                 );
+            }
+
+            // A worker parks on the outside only for an allowed reason
+            // (board_block_reasons). No force bypass: the owner is exempt.
+            match super::board_block_reasons::judge(&block_policy, &row, &next) {
+                super::board_block_reasons::Verdict::Refused => {
+                    let trigger = super::board_block_reasons::outside_trigger(next.source_ref.as_deref()).unwrap_or("");
+                    tracing::warn!(card = %next.id, session = %caller_lane, trigger, measured = true, n_considered = 1,
+                        verdict = "block_reason_not_allowed", "a worker park on an outside dependency was refused");
+                    return finish(
+                        &slot_w,
+                        PatchOut::Refused(
+                            StatusCode::CONFLICT,
+                            super::board_block_reasons::refusal(&next.id, &block_policy.allowed, trigger),
+                        ),
+                        no_write(),
+                    );
+                }
+                super::board_block_reasons::Verdict::Allowed(r) => {
+                    tracing::info!(card = %next.id, session = %caller_lane, reason = %r, measured = true, n_considered = 1,
+                        verdict = "block_reason_allowed", "a worker parked a card for an allowed outside reason");
+                    next.log = Some(bs::append_log(next.log.as_deref(), &hhmm(), &format!("blocked_reason: {r}")));
+                }
+                super::board_block_reasons::Verdict::OwnerExempt => {
+                    tracing::info!(card = %next.id, measured = true, n_considered = 1,
+                        verdict = "block_reason_owner_exempt", "the owner parked a card on an outside trigger");
+                }
+                super::board_block_reasons::Verdict::NotAPark => {}
             }
 
             // THE CARD IS THE SOURCE OF TRUTH FOR ITS OWN HISTORY (owner,
