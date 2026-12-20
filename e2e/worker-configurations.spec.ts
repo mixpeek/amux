@@ -5,7 +5,8 @@
 import { test, expect } from './fixtures';
 import { getSessionsResilient } from './lifecycle/evidence';
 
-test.setTimeout(60_000);
+// Up to seven 20s waits on a loaded runner; 60s cut the run off mid-poll.
+test.setTimeout(120_000);
 
 test('worker Configurations edits the full board lifecycle and every scoped capability', async ({ page, request }, testInfo) => {
   await page.goto('/');
@@ -36,8 +37,11 @@ test('worker Configurations edits the full board lifecycle and every scoped capa
       el.style.display = 'block';
       el.innerHTML = '<div style="height:240px">Concurrent permission request</div>';
     });
+    // The reload's first sessions read waits on the same list build the polls
+    // below give 20s; at 10s a loaded gate runner showed "No workers yet" and
+    // failed for four lanes' lands on 2026-12-20 before any setting was touched.
     const card = page.locator(`.card[data-session="${name}"]`).locator('visible=true').first();
-    await expect(card).toBeVisible({ timeout: 10_000 });
+    await expect(card).toBeVisible({ timeout: 20_000 });
     await card.locator('.card-menu-btn').click();
     await page.locator('.card-menu.open .card-menu-item', { hasText: 'Peek terminal' }).click();
 
