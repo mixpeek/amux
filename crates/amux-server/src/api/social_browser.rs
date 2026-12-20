@@ -36,21 +36,21 @@ use std::time::Duration;
 pub struct LinkedIn;
 
 /// The saved browser profile signed in to the posting account.
-const PROFILE: &str = "ethan";
+pub(crate) const PROFILE: &str = "ethan";
 /// The one browser session every browser publisher drives, apart from every
 /// worker's. One per publisher let LinkedIn's session keep the `ethan` profile
 /// and refuse X's start with 409 (2026-10-30, the first live X draft).
-const SESSION: &str = "social-browser";
+pub(crate) const SESSION: &str = "social-browser";
 /// One browser publish at a time: a queued group posting to LinkedIn and X
 /// shares the profile.
-static PUBLISHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static PUBLISHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Close the publisher's browser (or, when it joined one a worker or person
 /// already had open, only its own tab) so the profile is free again. Starts
 /// join: amux-gtm's own session held the `ethan` profile and the publisher's
 /// start was refused 409 (2026-10-30), which at a scheduled time is a post
 /// that never goes out.
-async fn release(state: &AppState) {
+pub(crate) async fn release(state: &AppState) {
     if let Err(e) = super::browser::drive(state, SESSION, "stop", json!({"session": SESSION})).await {
         tracing::warn!(error = %e, verdict = "social_browser_stop_failed", "the social publisher could not close its browser");
     }
@@ -61,7 +61,7 @@ async fn release(state: &AppState) {
 /// a 502 (AF-1065: POST /api/social/posts answered 502 for a 409 "a browser is
 /// already running under session 'social-linkedin'"), which the 5xx detector
 /// rightly filed as amux failing.
-fn start_failure((status, error): (StatusCode, String)) -> Failure {
+pub(crate) fn start_failure((status, error): (StatusCode, String)) -> Failure {
     if status.is_client_error() {
         Failure::refused(status, error)
     } else {
@@ -76,7 +76,7 @@ fn start_failure((status, error): (StatusCode, String)) -> Failure {
 /// failed "showed no composer", and a headed start with the same profile
 /// landed on the feed). A headed start opens minimized on a desktop and falls
 /// back to headless on a host with no display (browser::launch).
-fn start_body(profile: &str, url: &str) -> Value {
+pub(crate) fn start_body(profile: &str, url: &str) -> Value {
     json!({"profile": profile, "url": url, "session": SESSION, "join": true, "headless": false})
 }
 
@@ -84,20 +84,20 @@ fn start_body(profile: &str, url: &str) -> Value {
 /// the session was refused, which no retry fixes.
 fn signin_wall(url: &str) -> bool {
     let u = url.to_ascii_lowercase();
-    ["linkedin.com/authwall", "linkedin.com/login", "linkedin.com/uas/login", "linkedin.com/checkpoint", "x.com/i/flow/login", "x.com/login"]
+    ["linkedin.com/authwall", "linkedin.com/login", "linkedin.com/uas/login", "linkedin.com/checkpoint", "x.com/i/flow/login", "x.com/login", "tiktok.com/login", "threads.com/login", "threads.net/login"]
         .iter()
         .any(|w| u.contains(w))
 }
 
 /// Where the publisher's page actually is, for an error that has to say.
-async fn landed(state: &AppState) -> String {
+pub(crate) async fn landed(state: &AppState) -> String {
     eval(state, "location.href").await.ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
 /// The refusal for a composer that never appeared, naming where the page went.
 /// A sign-in wall is logged as its own verdict so a sweep finds a signed-out
 /// publisher before the next scheduled post fails the same way.
-fn no_composer(platform: &str, who: &str, profile: &str, asked: &str, at: &str) -> Failure {
+pub(crate) fn no_composer(platform: &str, who: &str, profile: &str, asked: &str, at: &str) -> Failure {
     if signin_wall(at) {
         tracing::warn!(platform, profile, landed = %at, verdict = "social_browser_signin_wall",
             "the social publisher's browser was sent to the platform's sign-in page");
@@ -278,7 +278,7 @@ async fn eval(state: &AppState, script: &str) -> Result<Value, String> {
 }
 
 /// Run a JavaScript expression in `session`'s page and return its value.
-async fn eval_in(state: &AppState, session: &str, script: &str) -> Result<Value, String> {
+pub(crate) async fn eval_in(state: &AppState, session: &str, script: &str) -> Result<Value, String> {
     let v = super::browser::drive(state, session, "eval", json!({"script": script})).await?;
     Ok(v.get("result").cloned().or_else(|| v.pointer("/data/result").cloned()).unwrap_or(Value::Null))
 }
@@ -288,7 +288,7 @@ async fn until(state: &AppState, script: &str, secs: u64) -> Result<bool, String
     until_in(state, SESSION, script, secs).await
 }
 
-async fn until_in(state: &AppState, session: &str, script: &str, secs: u64) -> Result<bool, String> {
+pub(crate) async fn until_in(state: &AppState, session: &str, script: &str, secs: u64) -> Result<bool, String> {
     for _ in 0..secs * 2 {
         if eval_in(state, session, script).await? == json!(true) {
             return Ok(true);
