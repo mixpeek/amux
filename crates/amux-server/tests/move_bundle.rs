@@ -24,6 +24,11 @@ fn pin_home() {
     std::env::set_var("AMUX_HOME", home);
 }
 
+/// The home above is shared by every test in this binary. A config apply
+/// rewrites every worker env file it finds there, so a test that writes one
+/// and reads it back holds this for its whole run.
+static SESSIONS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn server() -> (axum::Router, tempfile::TempDir) {
     pin_home();
     let dir = tempfile::tempdir().unwrap();
@@ -101,6 +106,7 @@ async fn seed(app: &axum::Router) {
 
 #[tokio::test]
 async fn export_then_import_dry_run_apply_and_reapply() {
+    let _sessions = SESSIONS_LOCK.lock().await;
     let (a, _da) = server();
     let (b, _db) = server();
     seed(&a).await;
@@ -322,6 +328,7 @@ async fn a_gzipped_bundle_past_100_mb_imports_with_schedules_paused() {
 /// a peer session may not apply it, and a second apply changes nothing.
 #[tokio::test]
 async fn a_worker_bundle_merges_one_worker_and_nothing_else() {
+    let _sessions = SESSIONS_LOCK.lock().await;
     let (a, _da) = server();
     let home = std::path::PathBuf::from(std::env::var("AMUX_HOME").unwrap());
     let sessions = home.join("sessions");
