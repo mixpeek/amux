@@ -40,6 +40,7 @@ Every app connects to your amux server (or your amux Cloud address).
 |---|---|
 | **Mac** (macOS 12+, Apple silicon and Intel) | [Download Amux-macOS.dmg](https://github.com/mixpeek/amux/releases/download/desktop-latest/Amux-macOS.dmg) (open it, drag Amux to Applications), [the .zip](https://github.com/mixpeek/amux/releases/download/desktop-latest/Amux-macOS.zip), or install with the one-liner below |
 | **iPhone and iPad** | [App Store](https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435) (one app for both) |
+| [ReMynd](https://remyndai.com) | Local photographic memory for your Mac and your AI agents. |
 | **Android and any browser** | Open your dashboard URL and choose **Install app** or **Add to Home Screen** |
 
 Mac, one command:
