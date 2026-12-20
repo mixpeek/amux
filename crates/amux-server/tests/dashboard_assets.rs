@@ -413,10 +413,11 @@ fn worker_card_and_peek_share_actions_and_the_canonical_file_entry() {
     // one ternary, so the source carries both while a worker renders exactly one
     // of them. This counts the inventory in source, not the rendered menu.
     // 30 with copy-worker-link (a /w/<worker> deep link, api/deep_links.rs).
+    // 32 with start (a stopped worker) and wake (an archived one).
     assert_eq!(
         inventory.matches("{ key: '").count(),
-        30,
-        "the shared worker-action inventory has 30 source entries (28 actions plus the pause/resume pair)"
+        32,
+        "the shared worker-action inventory has 32 source entries"
     );
 
     let browse_start = app

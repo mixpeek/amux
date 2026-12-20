@@ -560,6 +560,42 @@ fn sysctl_by_name<T>(name: &str) -> Option<T> {
     (rc == 0 && len == std::mem::size_of::<T>()).then(|| unsafe { val.assume_init() })
 }
 
+/// Percent of memory the host could not hand to a new process: what is neither
+/// free nor quickly reclaimable. Not "percent used", which counts the file
+/// cache and sits near 97% on a healthy Mac. `None` when it cannot be read.
+pub fn mem_unavailable_pct() -> Option<f64> {
+    #[cfg(target_os = "macos")]
+    return sysctl_by_name::<libc::c_int>("kern.memorystatus_level").map(|free| 100.0 - free as f64);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let kb = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.split_whitespace().next()?.parse::<f64>().ok());
+        let total = kb("MemTotal:").filter(|t| *t > 0.0)?;
+        Some(100.0 - kb("MemAvailable:")? / total * 100.0)
+    }
+}
+
+/// Raise this process's open-file limit to what the OS allows, up to 10,240.
+/// launchd starts the server at 256 and the tmux server inherits that, which
+/// is about 125 workers: 10 of the 11 start failures recorded 2026-12-18..20
+/// were tmux answering "Too many open files". A tmux server already running
+/// keeps its old limit until it is next created.
+pub fn raise_fd_limit() {
+    let mut rl = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls read or write one initialised local.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut rl) } != 0 {
+        return;
+    }
+    let (was, want) = (rl.rlim_cur, rl.rlim_max.min(10_240));
+    if want <= was {
+        return;
+    }
+    rl.rlim_cur = want;
+    let ok = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &rl) } == 0;
+    tracing::info!(was, want, ok, measured = true, n_considered = 1,
+        verdict = if ok { "fd_limit_raised" } else { "fd_limit_unchanged" }, "open-file limit");
+}
+
 #[cfg(target_os = "macos")]
 fn pressure_level() -> Option<u32> {
     sysctl_by_name::<libc::c_int>("kern.memorystatus_vm_pressure_level").map(|v| v as u32)

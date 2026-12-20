@@ -205,7 +205,8 @@ try:
 except Exception as e:
     print("VERDICT UNAVAILABLE: could not parse /api/sessions (%s)" % e)
     raise SystemExit(0)
-live = [x for x in d if not x.get("archived")]
+# Workers amux stopped for being idle are down on purpose until they are needed.
+live = [x for x in d if not x.get("archived") and not x.get("idle_stopped_at")]
 run = [x for x in live if x.get("running")]
 down = sorted(x["name"] for x in live if not x.get("running"))
 tail = (" · still down: " + ", ".join(down)) if down else " · all up"

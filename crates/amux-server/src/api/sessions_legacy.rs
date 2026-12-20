@@ -7498,6 +7498,11 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
         if let Some(row) = out.last_mut() {
             row["worker_type"] = json!(worker_type);
             row["renderer"] = json!(worker_type.descriptor().renderer);
+            // Why a stopped worker is stopped: amux's idle stop (it wakes on a
+            // message), or a start that failed and said why.
+            row["idle_stopped_at"] = if is_running { json!(0) } else { json!(meta["idle_stopped_at"].as_i64().unwrap_or(0)) };
+            row["idle_stop_reason"] = if is_running { serde_json::Value::Null } else { meta["idle_stop_reason"].clone() };
+            row["start_failure"] = if is_running { serde_json::Value::Null } else { meta["start_failure"].clone() };
             row["auto_continue_raw"] = json!(crate::api::session_verbs::auto_continue_on(
                 crate::api::session_verbs::scoped_setting_in(&home, &name, crate::api::session_verbs::BOARD_CONTINUE_KEY)
                     .or_else(|| crate::api::session_verbs::scoped_setting_in(&home, &name, "CC_AUTO_CONTINUE")).as_deref()));

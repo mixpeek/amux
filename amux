@@ -3661,7 +3661,7 @@ for s in data:
 # operation that cannot say how many of N it actually did is indistinguishable
 # from one that did nothing, which is ethos rule 4 — the count beside the zero.
 cmd_start_all() {
-  local started=0 already=0 failed=0 archived=0
+  local started=0 already=0 failed=0 archived=0 idle=0
   local failures=()
   shopt -s nullglob
   local files=("$CC_SESSIONS"/*.env)
@@ -3694,6 +3694,12 @@ cmd_start_all() {
     fi
     if grep -q '^CC_PAUSED="\?1' "$f" 2>/dev/null; then
       archived=$((archived + 1))
+      continue
+    fi
+    # amux stopped this one for being idle. A message or Start brings it back,
+    # so a boot that started it would only spend the memory it gave back.
+    if grep -Eq '"idle_stopped_at": ?[1-9]' "${f%.env}.meta.json" 2>/dev/null; then
+      idle=$((idle + 1))
       continue
     fi
     local running_rc=0 shell_flags
@@ -3730,7 +3736,7 @@ cmd_start_all() {
     fi
   done
   echo
-  echo "${BOLD}start-all:${RESET} ${GREEN}${started} started${RESET} · ${already} already running · ${failed} failed · ${archived} archived (skipped)"
+  echo "${BOLD}start-all:${RESET} ${GREEN}${started} started${RESET} · ${already} already running · ${failed} failed · ${archived} archived (skipped) · ${idle} idle (left stopped)"
   if (( failed > 0 )); then
     echo "${YELLOW}failed:${RESET} ${failures[*]}" >&2
     return 1

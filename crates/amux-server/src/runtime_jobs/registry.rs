@@ -113,6 +113,7 @@ pub mod ids {
     pub const SELF_ADOPT: &str = "self-adoption";
     pub const TUNNEL: &str = "tunnel-relay";
     pub const BROWSER_REAPER: &str = "browser-idle-reaper";
+    pub const IDLE_REAPER: &str = "idle-worker-reaper";
     pub const COMPUTER_REAPER: &str = "computer-sandbox-reaper";
     pub const ZOMBIE_REAPER: &str = "orphan-zombie-reaper";
     pub const SEARCH_INGEST: &str = "search-ingest";
@@ -190,6 +191,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::TUNNEL,
     ids::BROWSER_REAPER,
     ids::COMPUTER_REAPER,
+    ids::IDLE_REAPER,
     ids::ZOMBIE_REAPER,
     ids::SEARCH_INGEST,
     ids::AUTOFIX,
@@ -570,6 +572,30 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/computer/status"),
+    },
+    Doc {
+        id: ids::IDLE_REAPER,
+        name: "Idle worker reaper",
+        purpose: "Stops workers idle past their limit, and the longest-idle ones first when the host is short of memory, keeping each conversation so the next start resumes it. Wakes an idle-stopped worker when a queued message comes due.",
+        env: &[
+            EnvControl {
+                var: "AMUX_IDLE_STOP_MIN",
+                effect: "minutes idle before a worker is stopped (default 30), per worker, group or everywhere; 0 never stops it",
+                off: None, // stops nothing, but messages still wake idle-stopped workers
+            },
+            EnvControl {
+                var: "AMUX_IDLE_STOP_MEM_PCT",
+                effect: "percent of memory the kernel cannot free at which idle workers are stopped early (default 90); 0 disables this arm",
+                off: None,
+            },
+            EnvControl {
+                var: "AMUX_IDLE_STOP_PRESSURE_MIN",
+                effect: "minutes idle before a worker may be stopped early for memory (default 5)",
+                off: None,
+            },
+        ],
+        pref: None,
+        detail: Some("/api/idle-workers"),
     },
     Doc {
         id: ids::ZOMBIE_REAPER,

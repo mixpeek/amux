@@ -593,6 +593,8 @@ async fn async_main() {
     // Governance PR 3: the secret a sign-in door or gateway returns for the
     // owner (loopback_trust.rs). Minted once, 0600; harmless where no door uses it.
     api::loopback_trust::init(&cfg.amux_home, cfg.env.get(api::loopback_trust::FRONT_DOOR_SECRET_ENV).map(String::as_str));
+    // Before any tmux server can be created: it inherits this.
+    api::health::raise_fd_limit();
     let state = api::AppState {
         store: store.clone(),
         started: Instant::now(),
@@ -962,6 +964,7 @@ async fn async_main() {
     drop(runtime_jobs::crm_sender::spawn(state.clone()));
     drop(runtime_jobs::crm_watch::spawn(state.clone()));
     boot_watch::step("router");
+    let idle_state = state.clone();
     let app = api::router(state);
 
     // SNI dual-cert: Tailscale LE cert for the tailnet hostname, self-signed
@@ -1342,6 +1345,9 @@ async fn async_main() {
     // STOP IDLE COMPUTER-USE SANDBOXES (AMUX-5300). Each is a 4 GB Docker
     // desktop; idle, exited, duplicate and unowned ones are removed by label.
     runtime_jobs::computer_reaper::spawn();
+
+    // STOP IDLE WORKERS, keeping their conversations (owner, 2026-12-20).
+    runtime_jobs::idle_reaper::spawn(idle_state);
 
     // REAP ORPHAN ZOMBIES (Mac RCA 2026-10-13: 616 unreaped children). A self-
     // exec keeps the pid, so the previous build's children are ours to wait on.

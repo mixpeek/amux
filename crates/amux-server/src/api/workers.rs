@@ -78,7 +78,7 @@ pub fn routes() -> Router<AppState> {
         // load-bearing (D1's exit condition and turn-boundary delivery), and
         // they need their store-managed semantics decided rather than extracted.
         .route("/{id}/pause", post(pause_worker))
-        .route("/{id}/resume", post(resume_worker))
+        .route("/{id}/resume", post(resume_worker_route))
         .route("/{id}/wake", post(wake_worker))
         .route("/{id}/reset", post(reset_worker))
         .route("/{id}/clear", post(clear_worker))
@@ -1652,6 +1652,27 @@ pub async fn pause_worker(
 pub(crate) async fn pause_worker_internal(state: AppState, key: String) -> Response {
     let target = key.clone();
     crate::db::interactions::run_to_completion("pause", &target, change_pause(state, key, true, None)).await
+}
+
+/// `POST /api/workers/{id}/resume`. Resume starts the worker, so on a host out
+/// of memory it says so and leaves the worker as it was; `?force=1` goes ahead.
+pub async fn resume_worker_route(
+    State(state): State<AppState>,
+    admission: Option<Extension<AdmissionOverride>>,
+    Path(key): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if q.get("force").is_some_and(|v| v == "1") {
+        return resume_worker(State(state), Some(Extension(AdmissionOverride(Admission::Allow))), Path(key)).await;
+    }
+    // Any worker that is not running, not only a paused one: Resume starts an
+    // expired worker too.
+    if admission.is_none() && !crate::api::session_verbs::is_running(&key).await {
+        if let Some(refusal) = super::idle_workers::memory_refusal(&state, &key).await {
+            return refusal;
+        }
+    }
+    resume_worker(State(state), admission, Path(key)).await
 }
 
 pub async fn resume_worker(

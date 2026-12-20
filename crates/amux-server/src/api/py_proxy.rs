@@ -123,6 +123,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ),
     ("/api/task-history", "fleet-wide task list for the Tasks tab (api/sessions_legacy.rs task_list)"),
     ("/api/sessions", "python-SHAPE session list (rust-derived) + per-name verbs — peek/send/config/start/stop/… native over the fleet substrate (api/session_verbs.rs, AMUX-2598)"),
+    ("/api/idle-workers", "idle stop: each running worker's idle time and holds beside the memory reading, and the owner's stop-the-longest-idle (api/idle_workers.rs)"),
     ("/api/identity", "cloud user + auth-config introspection over server.env/.claude.json (mod.rs)"),
     ("/api/session-renames", "old worker name -> the name it became, so a client holding the old name follows a rename (api/session_verbs.rs session_renames)"),
     ("/api/sessions-git", "bulk {session: {branch, repo}} map for the session cards — REUSES the session list's branch (one answer, not two) and adds repo, one rev-parse per DISTINCT dir, 30s TTL (api/sessions_git.rs, AMUX-2599)"),
