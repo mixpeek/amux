@@ -348,7 +348,71 @@ pub fn pause_for_retired_worker(
     }
     tracing::info!(session, why, paused = rows.len(), measured = true, n_considered = rows.len(),
         verdict = "schedule_retired_worker_sweep", "checked a retired worker's schedules");
+    schedules_naming_retired_worker(conn, session, why)?;
     Ok(rows)
+}
+
+/// Enabled schedules on OTHER workers whose title or command names a retired
+/// worker. They are not paused: they belong to their own worker, which may
+/// still want them (a check written for the gone worker can be repointed).
+/// Each one is named in a WARN line so a sweep sees it. Velocity audit
+/// 2026-12-20 B4: mongo-sec's SCHED-3201 read the deleted `mongo-harness`
+/// every 10 minutes and got 404 448 times in a day, 13% of all logged errors.
+pub fn schedules_naming_retired_worker(
+    conn: &Connection,
+    session: &str,
+    why: &str,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    if session.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let like = format!("%{}%", session.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    let candidates: Vec<(String, String, String, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, session, title, command FROM schedules WHERE deleted IS NULL AND enabled=1 \
+             AND session<>?1 AND (command LIKE ?2 ESCAPE '\\' OR title LIKE ?2 ESCAPE '\\') ORDER BY id",
+        )?;
+        let it = stmt.query_map(rusqlite::params![session, like], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            ))
+        })?;
+        it.collect::<rusqlite::Result<_>>()?
+    };
+    let considered = candidates.len();
+    let named: Vec<(String, String)> = candidates
+        .into_iter()
+        .filter(|(_, _, title, command)| names_worker(title, session) || names_worker(command, session))
+        .map(|(id, owner, _, _)| (id, owner))
+        .collect();
+    for (id, owner) in &named {
+        tracing::warn!(schedule = %id, owner = %owner, retired = session, why,
+            verdict = "schedule_names_retired_worker", measured = true, n_considered = considered,
+            "an enabled schedule of another worker names a retired worker; it was left enabled for its owner to repoint or delete");
+    }
+    Ok(named)
+}
+
+/// `name` appears in `text` as a whole worker name: the characters on either
+/// side are not ones a worker name can hold, so `mongo-harness2` does not
+/// match `mongo-harness`.
+fn names_worker(text: &str, name: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '@');
+    let mut from = 0;
+    while let Some(i) = text[from..].find(name) {
+        let start = from + i;
+        let end = start + name.len();
+        let before_ok = text[..start].chars().next_back().is_none_or(|c| !part(c));
+        let after_ok = text[end..].chars().next().is_none_or(|c| !part(c));
+        if before_ok && after_ok {
+            return true;
+        }
+        from = start + name.len().max(1);
+    }
+    false
 }
 
 /// The sentence the archive/delete response carries about schedules.
@@ -678,5 +742,43 @@ mod tests {
                 Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
             })
             .unwrap();
+    }
+
+    #[test]
+    fn another_workers_schedule_that_names_a_retired_worker_is_found_and_left_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("t.db")).unwrap();
+        store
+            .write(|conn| {
+                for (id, sess, title, cmd, en) in [
+                    ("S1", "mongo-sec", "Goal check: mongo-harness", "x", 1),
+                    ("S2", "ops", "probe", "curl \"$U/api/sessions/mongo-harness\"", 1),
+                    ("S3", "ops", "probe", "curl \"$U/api/sessions/mongo-harness2\"", 1),
+                    ("S4", "ops", "mongo-harness off", "x", 0),
+                    ("S5", "mongo-harness", "its own", "x", 1),
+                ] {
+                    conn.execute(
+                        "INSERT INTO schedules (id,title,session,command,enabled,created,updated) VALUES (?1,?2,?3,?4,?5,0,0)",
+                        rusqlite::params![id, title, sess, cmd, en],
+                    )?;
+                }
+                let paused = pause_for_retired_worker(conn, "mongo-harness", "deleted", "owner")?;
+                assert_eq!(paused.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["S5"]);
+                let named = schedules_naming_retired_worker(conn, "mongo-harness", "deleted")?;
+                assert_eq!(
+                    named,
+                    vec![("S1".to_string(), "mongo-sec".to_string()), ("S2".to_string(), "ops".to_string())],
+                    "a title or command naming the worker is found; a longer name, a disabled one and its own are not"
+                );
+                let enabled: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM schedules WHERE id IN ('S1','S2') AND enabled=1", [], |r| r.get(0))?;
+                assert_eq!(enabled, 2, "another worker's schedule is reported, never paused");
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .unwrap();
+        assert!(names_worker("check mongo-harness.", "mongo-harness"), "a full stop ends a name");
+        assert!(names_worker("check mongo-harness now", "mongo-harness"));
+        assert!(!names_worker("check xmongo-harness", "mongo-harness"));
+        assert!(!names_worker("check mongo-harness_v2", "mongo-harness"));
     }
 }
