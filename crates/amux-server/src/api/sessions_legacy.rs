@@ -7462,6 +7462,10 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
         if let Some(row) = out.last_mut() {
             row["model_confirmed_at"] = if confirmed_model.is_empty() { serde_json::Value::Null } else { meta["active_model_confirmed_at"].clone() };
             row["model_change"] = meta[crate::api::session_verbs::MODEL_CHANGE_KEY].clone();
+            // Whether the board may type into this worker (start, nudge,
+            // remind). Off by default since 2026-11-03, which leaves pickup,
+            // continue and drain inert; the Board tab warns when they are on.
+            row["board_steers"] = serde_json::Value::Bool(crate::api::board_lifecycle::board_steers(&name));
         }
         // The worker's Claude Code /goal, measured or why not (the same
         // goal_status record the goal keeper reads). Set after the literal:

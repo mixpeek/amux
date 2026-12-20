@@ -20184,7 +20184,13 @@ function _peekBoardPolicySync() {
   const iso = !!s.isolated;
   // One control row per tab: the switch sits in the Board toolbar, and what it
   // does (plus why it is off for an isolated worker) opens from the info button.
-  const why = iso ? 'Isolated worker: board automation is off. Turn off isolation to use these.' : '';
+  // Pickup on but steering off (the 2026-11-03 default) means the switches
+  // read on and the worker still stops when its turn ends: summon-project sat
+  // idle on 42 cards on 2026-12-20 with nothing on screen saying why.
+  const recordsOnly = !iso && s.board_used === true && s.board_steers === false && s.auto_pickup === true;
+  const why = iso ? 'Isolated worker: board automation is off. Turn off isolation to use these.'
+    : recordsOnly ? 'Records only: the board will not start this worker\u2019s cards, so it stops when its turn ends. Set AMUX_BOARD_STEERS=1 in its scope to let the board start them.'
+    : '';
   const h = '<span class="pbc-one" data-session="' + esc(peekSession) + '">'
     + '<span class="pbc-label">Board</span>' + _boardOneSwitchHTML(peekSession, s)
     + '<details class="row-note' + (why ? ' warn' : '') + '"><summary class="btn" aria-label="What the Board switch does" title="What the Board switch does">'

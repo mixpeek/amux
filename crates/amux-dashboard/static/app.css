@@ -11370,7 +11370,15 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 @media (max-width:600px){
   /* The Board toolbar is one row that scrolls sideways on a phone, like every
      tab's (css-mobile rule); search keeps a usable 160px instead of its own row. */
-  #peek-issues-panel .peek-tasks-add{flex-wrap:nowrap !important;overflow-x:auto;-webkit-overflow-scrolling:touch;}
+  #peek-issues-panel .peek-tasks-add{flex-wrap:nowrap !important;overflow-x:auto;}
+  /* While a row-note is open the row stops scrolling so it cannot clip the
+     panel. The panel's containing block is outside the row, which spares it in
+     Chromium and desktop WebKit, but on the iPhone the ⓘ opened into nothing
+     (owner, 2026-12-20: "nothing happens it's behind it"): iOS gave the
+     touch-scrolling row its own layer and cut the panel off below it.
+     -webkit-overflow-scrolling:touch is dropped for the same reason; iOS 13+
+     scrolls with momentum without it. */
+  #peek-issues-panel .peek-tasks-add:has(.row-note[open]){overflow:visible;}
   #peek-issues-panel .peek-tasks-add > *{flex-shrink:0;}
   #peek-issues-panel .peek-tasks-add > .board-search-wrap{flex:1 0 160px !important;order:6;}
 }
