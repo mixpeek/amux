@@ -1063,6 +1063,44 @@ pub(crate) fn resume_online(c: &mut Config, now: i64) -> Option<(i64, usize)> {
     Some((away, n))
 }
 
+/// What the owner is told, once, when the cold drive disappears. Pure.
+pub(crate) fn drive_offline_text(vol: &Path, on_drive: usize) -> (String, String) {
+    let name = vol.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| vol.display().to_string());
+    let subject = format!("amux: {name} disconnected");
+    let body = format!(
+        "{} is not connected, so the {on_drive} folder(s) amux moved there cannot be opened and nothing more can move off the Mac's disk. \
+         The Mac's free space now only falls.\n\n\
+         To bring it back: unplug the drive's USB cable, then its power, wait 30 seconds, plug the power back in, wait 20 seconds, then plug the USB back in.\n\n\
+         Tiering resumes on its own once it mounts. You get this once per disconnect.",
+        vol.display()
+    );
+    (subject, body)
+}
+
+/// Tell the owner the cold drive is gone. Before this, a disconnect was one
+/// WARN line: on 2026-12-16 Bulk dropped at 20:13 and the owner heard about it
+/// three days later, when the Mac's disk reached the wall.
+async fn alert_drive_offline(vol: PathBuf, on_drive: usize) {
+    use crate::api::alerts::AlertChannels;
+    let Some(app) = STATE.get() else {
+        tracing::warn!(verdict = "tier_drive_offline_untold", measured = false, n_considered = 0,
+            "tiering: the cold drive is gone and the server state is not ready, so the owner was not told");
+        return;
+    };
+    let home = crate::config::amux_home();
+    let (subject, body) = drive_offline_text(&vol, on_drive);
+    let results = crate::push::send_all(app, &subject, &body, "", "tier-drive-offline", "/").await;
+    let push = crate::api::alerts::push_delivery_verdict(&results);
+    let email = match crate::api::alerts::owner_email_destination(&home) {
+        Some((to, _)) => crate::api::alerts::RealChannels.email(&to, &subject, &body).await,
+        None => (false, "no AMUX_OWNER_EMAIL and no connected Gmail account".into()),
+    };
+    let delivered = push.is_ok() || email.0;
+    tracing::warn!(volume = %vol.display(), on_drive, delivered, push = ?push, email = %email.1, measured = true, n_considered = 1,
+        verdict = if delivered { "tier_drive_offline_told" } else { "tier_drive_offline_untold" },
+        "tiering: {subject}");
+}
+
 fn ensure_cold_root(cold_root: &Path) -> Result<(), String> {
     // Under /Volumes, the volume itself must be MOUNTED, checked by device, not
     // just present: writing under an unplugged drive's leftover folder would
@@ -1412,8 +1450,12 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
             c.last_tick = Some(saved);
             pause_offline(c, &w, now_secs())
         }) {
-            Ok(true) => tracing::warn!(volume = %vol.display(), on_drive = cfg.folders.iter().filter(|f| f.dest.is_some()).count(), measured = true, n_considered = cfg.folders.len(),
-                verdict = "tier_drive_offline", "tiering: the cold drive is not connected; paused until it is back"),
+            Ok(true) => {
+                let on_drive = cfg.folders.iter().filter(|f| f.dest.is_some()).count();
+                tracing::warn!(volume = %vol.display(), on_drive, measured = true, n_considered = cfg.folders.len(),
+                    verdict = "tier_drive_offline", "tiering: the cold drive is not connected; paused until it is back");
+                tokio::spawn(alert_drive_offline(vol.clone(), on_drive));
+            }
             Ok(false) => {}
             Err(e) => tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: could not record that the drive is away"),
         }
@@ -2780,6 +2822,15 @@ mod tests {
         assert_eq!(remove_orphan(&cold, &dest), Ok(true));
         assert!(!dest.exists() && cold.exists());
         assert_eq!(remove_orphan(&cold, &dest), Ok(false), "already gone is fine");
+    }
+
+    #[test]
+    fn the_owner_is_told_which_drive_went_and_how_many_folders_it_held() {
+        let (subject, body) = drive_offline_text(Path::new("/Volumes/Bulk"), 2339);
+        assert_eq!(subject, "amux: Bulk disconnected");
+        assert!(body.contains("/Volumes/Bulk is not connected") && body.contains("2339 folder(s)"), "{body}");
+        assert!(body.contains("unplug") && body.contains("once per disconnect"), "{body}");
+        assert!(!body.contains('\u{2014}'), "no em dash in owner-facing text");
     }
 
     #[test]
