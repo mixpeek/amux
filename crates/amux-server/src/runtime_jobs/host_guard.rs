@@ -1271,6 +1271,7 @@ async fn tick() {
     }
     if measured && prev != Some(level) {
         let from = prev.map(Level::as_str).unwrap_or("unknown");
+        emit_constraint(prev, level, &readings, &reasons);
         if level > Level::Ok {
             // Name the busiest process outside the workers, so a log sweep sees
             // what was using the machine, not only that it was busy.
@@ -1312,6 +1313,32 @@ async fn tick() {
     }
 }
 
+/// `resources.constraint.raised` when the machine leaves ok or worsens,
+/// `resources.constraint.cleared` when it returns to ok. `kind`, `value` and
+/// `floor` name the worst reading against the threshold it crossed.
+fn emit_constraint(prev: Option<Level>, level: Level, r: &Readings, reasons: &[String]) {
+    if prev.is_none() && level == Level::Ok {
+        return; // first sample at boot: nothing was constrained
+    }
+    let crit = level == Level::Critical;
+    let per_core = r.load5.map(|l| l / r.ncpu.max(1) as f64);
+    let (kind, value, floor) = if per_core.is_some_and(|p| p >= if crit { load_critical() } else { load_strained() }) {
+        ("load", per_core, Some(if crit { load_critical() } else { load_strained() }))
+    } else if r.mem_level.is_some_and(|m| m >= if crit { 4 } else { 2 }) {
+        ("memory", r.mem_level.map(f64::from), Some(if crit { 4.0 } else { 2.0 }))
+    } else if r.disk_free_gb.is_some_and(|g| g < if crit { disk_critical_gb() } else { disk_strained_gb() }) {
+        ("disk", r.disk_free_gb, Some(if crit { disk_critical_gb() } else { disk_strained_gb() }))
+    } else {
+        ("none", None, None)
+    };
+    let etype = if level == Level::Ok { "resources.constraint.cleared" } else { "resources.constraint.raised" };
+    crate::api::amux_events::emit(etype, "", serde_json::json!({
+        "level": level.as_str(), "from": prev.map(Level::as_str).unwrap_or("unknown"),
+        "kind": kind, "value": value, "floor": floor, "reasons": reasons,
+        "load_per_core": per_core, "mem_level": r.mem_level, "disk_free_gb": r.disk_free_gb,
+    }));
+}
+
 /// Every 30s: the level has to be fresh for `admit_automation` to trust it.
 pub fn spawn() -> super::PeriodicTask {
     super::spawn_periodic(JOB, 30, || async { tick().await })
@@ -1320,6 +1347,23 @@ pub fn spawn() -> super::PeriodicTask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pressure_change_names_the_reading_and_the_floor_it_crossed() {
+        crate::api::amux_events::take_emitted();
+        let r = Readings { ncpu: 10, load1: None, load5: Some(40.0), mem_level: Some(1), disk_free_gb: Some(500.0) };
+        emit_constraint(Some(Level::Ok), Level::Critical, &r, &["load".into()]);
+        emit_constraint(Some(Level::Critical), Level::Ok, &Readings { load5: Some(1.0), ..r.clone() }, &[]);
+        emit_constraint(None, Level::Ok, &r, &[]);
+        let got = crate::api::amux_events::take_emitted();
+        assert_eq!(got.len(), 2, "the first ok sample at boot is not an event");
+        assert_eq!(got[0].0, "resources.constraint.raised");
+        assert_eq!(got[0].2["kind"], "load");
+        assert_eq!(got[0].2["value"], 4.0);
+        assert_eq!(got[0].2["floor"], load_critical());
+        assert_eq!(got[1].0, "resources.constraint.cleared");
+        assert_eq!(got[1].2["from"], "critical");
+    }
 
     #[test]
     fn a_held_loop_reads_as_held_for_the_window_and_not_after() {

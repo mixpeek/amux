@@ -8256,8 +8256,26 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_sxAdvExpr": {
+      "kind": "command._sxAdvExpr",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxApplyToForm": {
+      "kind": "command._sxApplyToForm",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_sxBulk": {
       "kind": "command._sxBulk",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxLoadTriggerTypes": {
+      "kind": "command._sxLoadTriggerTypes",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -8276,6 +8294,66 @@
     },
     "_sxOpenWorker": {
       "kind": "command._sxOpenWorker",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxRenderPreview": {
+      "kind": "command._sxRenderPreview",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxSchedTouched": {
+      "kind": "command._sxSchedTouched",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxSetPreset": {
+      "kind": "command._sxSetPreset",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxTemplateFromExisting": {
+      "kind": "command._sxTemplateFromExisting",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxTfAdd": {
+      "kind": "command._sxTfAdd",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxTfFieldPicked": {
+      "kind": "command._sxTfFieldPicked",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxTfLoad": {
+      "kind": "command._sxTfLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxTriggerChanged": {
+      "kind": "command._sxTriggerChanged",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxTriggerPreview": {
+      "kind": "command._sxTriggerPreview",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sxUseTemplate": {
+      "kind": "command._sxUseTemplate",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -11018,6 +11096,12 @@
     },
     "updatePeekStatus": {
       "kind": "command.updatePeekStatus",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "updateSchedKindUI": {
+      "kind": "command.updateSchedKindUI",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

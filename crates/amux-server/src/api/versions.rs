@@ -287,7 +287,18 @@ fn insert(
 /// A missing or non-regular file records nothing.
 pub(crate) fn record_file(p: &Path, actor: &str, source: &str, parent: Option<i64>) -> Option<Recorded> {
     match record_file_inner(p, actor, source, parent) {
-        Ok(r) => r,
+        Ok(r) => {
+            // A new version is an event (file.version.recorded); a pre-image is
+            // amux's own safety copy and a coalesced editor save is the same
+            // version rewritten, so neither fires one.
+            if let Some(rec) = r.as_ref().filter(|rec| rec.new && source != "pre_image") {
+                crate::api::amux_events::emit("file.version.recorded", actor, serde_json::json!({
+                    "path": pystr(p), "actor": actor, "source": source, "seq": rec.seq,
+                    "size": std::fs::metadata(p).map(|m| m.len()).ok(),
+                }));
+            }
+            r
+        }
         Err(e) => {
             tracing::warn!(target: "amux::versions", path = %pystr(p), source, error = %e,
                 verdict = "version_capture_failed", measured = true, n_considered = 1,

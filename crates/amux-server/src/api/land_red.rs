@@ -224,6 +224,13 @@ async fn settle(state: &AppState, push: &Push, ci: &str) {
         let n = conn.execute("UPDATE land_queue SET ci_state = ?3 WHERE repo = ?1 AND merged_sha = ?2 AND ci_state IS NULL", rusqlite::params![r, t, c])?;
         Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
     }).await;
+    // Main's CI on a landed push, once per push (ci_state was NULL).
+    if matches!(&done, Ok(o) if o.applied) && matches!(ci, "green" | "red") {
+        let lanes = lanes_of(push);
+        crate::api::amux_events::emit(if ci == "green" { "ci.main.green" } else { "ci.main.red" },
+            lanes.first().map(String::as_str).unwrap_or(""),
+            json!({"repo": push.repo, "sha": push.tip, "base_sha": push.base, "lanes": lanes, "ci": ci}));
+    }
     written("settle", done);
 }
 

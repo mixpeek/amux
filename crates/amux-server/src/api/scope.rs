@@ -1071,7 +1071,7 @@ async fn put_scope(state: AppState, req: Request) -> Response {
             }
         }
     }
-    scope_write(
+    let resp = scope_write(
         &state,
         &level,
         &name,
@@ -1081,7 +1081,28 @@ async fn put_scope(state: AppState, req: Request) -> Response {
         member.as_ref(),
         &super::ledger::principal(&super::groups::amux_home(), &headers),
     )
-    .await
+    .await;
+    if resp.status().is_success() {
+        emit_scope_changed(&level, &name, &capability, body.get("value"), &actor);
+    }
+    resp
+}
+
+/// `scope.env.changed` per env key written (names only: a value can be a
+/// secret), or `scope.changed` for any other capability.
+fn emit_scope_changed(level: &str, name: &str, capability: &str, value: Option<&Value>, actor: &str) {
+    let actor = if actor.is_empty() { "owner" } else { actor };
+    match (capability, value.and_then(Value::as_object)) {
+        ("env", Some(keys)) => {
+            for (k, v) in keys {
+                super::amux_events::emit("scope.env.changed", name, json!({
+                    "level": level, "name": name, "key": k, "actor": actor,
+                    "op": if v.is_null() { "removed" } else { "set" }}));
+            }
+        }
+        _ => super::amux_events::emit("scope.changed", name, json!({
+            "level": level, "name": name, "capability": capability, "actor": actor})),
+    }
 }
 
 /// Python `_scope_write`: validate → authorize → before-read → storage write
@@ -1641,6 +1662,23 @@ async fn audit_scope_write(
 mod tests {
     use super::*;
     use axum::body::Body;
+
+    #[test]
+    fn a_scope_change_names_env_keys_and_never_their_values() {
+        crate::api::amux_events::take_emitted();
+        emit_scope_changed("worker", "w1", "env", Some(&json!({"AMUX_X": "secret-value", "AMUX_Y": null})), "");
+        emit_scope_changed("group", "g", "board", Some(&json!(true)), "amux");
+        let got = crate::api::amux_events::take_emitted();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0].0, "scope.env.changed");
+        assert_eq!(got[0].2["key"], "AMUX_X");
+        assert_eq!(got[0].2["op"], "set");
+        assert_eq!(got[0].2["actor"], "owner");
+        assert_eq!(got[1].2["op"], "removed");
+        assert!(!got.iter().any(|(_, _, d)| d.to_string().contains("secret-value")), "a value reached an event");
+        assert_eq!(got[2].0, "scope.changed");
+        assert_eq!(got[2].2["capability"], "board");
+    }
     use tower::ServiceExt;
 
     fn state() -> AppState {
