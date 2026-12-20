@@ -21,6 +21,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/kit.css?v=20261220">
   <style>
     .pricing-hero {
       text-align: center;
@@ -55,6 +56,10 @@
       .pricing-grid { grid-template-columns: 1fr; max-width: 400px; }
     }
 
+    /* Door colors (amux-GTM brand/STRATEGY.md): a top rule and the chip only. */
+    .pricing-card[data-door], .pricing-concierge[data-door] { border-top: 3px solid var(--door); }
+    .pricing-card .k-chip { margin-bottom: 10px; }
+    .pricing-concierge .pricing-cta-primary { background: var(--door); border-color: var(--door); color: var(--on-door); }
     .pricing-card {
       border: 1px solid var(--border);
       border-radius: 12px;
@@ -272,7 +277,8 @@
 
     <div class="pricing-grid">
       <!-- Self-hosted -->
-      <div class="pricing-card">
+      <div class="pricing-card" data-door="selfhost">
+        <span class="k-chip">Self-host</span>
         <div class="pricing-name">Self-hosted</div>
         <div class="pricing-price">$0</div>
         <div class="pricing-note">Free forever</div>
@@ -288,8 +294,9 @@
       </div>
 
       <!-- Cloud Solo -->
-      <div class="pricing-card featured">
+      <div class="pricing-card featured" data-door="cloud">
         <div class="pricing-badge">Most popular</div>
+        <span class="k-chip">amux Cloud</span>
         <div class="pricing-name">Cloud Solo</div>
         <div class="pricing-price">$39 <span>/mo</span></div>
         <div class="pricing-note">Billed monthly &middot; cancel anytime</div>
@@ -305,7 +312,8 @@
         <a href="/start/?plan=solo&amp;source=pricing" class="pricing-cta pricing-cta-primary">Get Solo</a>
       </div>
       <!-- Cloud Team -->
-      <div class="pricing-card">
+      <div class="pricing-card" data-door="cloud">
+        <span class="k-chip">amux Cloud</span>
         <div class="pricing-badge">Best for teams and client work</div>
         <div class="pricing-name">Cloud Team</div>
         <div class="pricing-price">$69 <span>/mo</span></div>
@@ -319,7 +327,8 @@
         <a href="/start/?plan=team&amp;source=pricing" class="pricing-cta pricing-cta-secondary">Get Team</a>
       </div>
       <!-- Cloud Max -->
-      <div class="pricing-card">
+      <div class="pricing-card" data-door="cloud">
+        <span class="k-chip">amux Cloud</span>
         <div class="pricing-name">Cloud Max</div>
         <div class="pricing-price">$129 <span>/mo</span></div>
         <div class="pricing-note">Billed monthly &middot; cancel anytime</div>
@@ -332,9 +341,9 @@
       </div>
     </div>
 
-    <div class="pricing-concierge" data-cta-loc="pricing-concierge">
+    <div class="pricing-concierge" data-cta-loc="pricing-concierge" data-door="concierge">
       <div class="pc-head">
-        <div class="pricing-name">Concierge</div>
+        <span class="k-chip">amux Concierge</span>
         <h2>Not technical? We build and run the automations for you.</h2>
         <p>For business owners who want the results without learning the tool. We set amux up on a computer you own, automate the workflow that eats your week, and keep it running.</p>
         <a href="/concierge/?source=pricing" class="pricing-cta pricing-cta-primary">See Concierge</a>
