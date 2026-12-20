@@ -377,8 +377,13 @@ async fn a_worker_bundle_merges_one_worker_and_nothing_else() {
     assert!(mem.starts_with("mac memory line\n") && mem.contains("devbox memory line"), "{mem}");
     let env = std::fs::read_to_string(sessions.join("mover.env")).unwrap();
     assert!(env.starts_with("CC_TAGS=mac\n"), "target's value kept: {env}");
-    assert!(env.contains("MOVER_FLAG=on") && env.contains("CC_DIR=") && !env.contains("GH_TOKEN"), "{env}");
-    assert_eq!(applied["worker"]["env"]["conflicts_kept_target"][0]["key"], "CC_TAGS");
+    // A worker moving itself carries only the keys it may set on itself
+    // (f9c02218a): where it works comes along, an arbitrary key and the
+    // owner's CC_TAGS stay behind, and the report names both.
+    assert!(env.contains("CC_DIR=") && !env.contains("MOVER_FLAG") && !env.contains("GH_TOKEN"), "{env}");
+    let skipped: Vec<&str> = applied["worker"]["env"]["skipped"].as_array().unwrap().iter()
+        .map(|s| s["key"].as_str().unwrap()).collect();
+    assert!(skipped.contains(&"MOVER_FLAG") && skipped.contains(&"CC_TAGS"), "{applied}");
 
     let (st, _, again) = send(&b, "POST", "/api/move/import?dry_run=0", Some(body),
         &[("x-amux-session", "mover")]).await;
