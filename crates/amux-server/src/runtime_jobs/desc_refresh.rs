@@ -120,6 +120,23 @@ pub(crate) fn due(now: i64, checked: i64, newest_work: i64, interval: i64) -> bo
     newest_work > checked && now - checked >= interval
 }
 
+/// Due by use (owner, 2026-12-20: "update automatically as they get used. Maybe
+/// every N messages (from a human)"): `every_n` or more human messages since
+/// the last check make a worker due whatever the interval says. 0 turns it off.
+pub(crate) fn due_by_use(new_msgs: i64, every_n: i64) -> bool {
+    every_n > 0 && new_msgs >= every_n
+}
+
+/// Human messages to a worker since `since` (the same rows recent_work reads).
+fn human_msgs_since(conn: &rusqlite::Connection, name: &str, since: i64) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM cmd_history WHERE lower(session) = lower(?1) AND ts > ?2
+           AND ((type = 'user' AND COALESCE(origin, '') = '') OR (type = 'chat' AND origin = 'chat-companion'))",
+        rusqlite::params![name, since],
+        |r| r.get(0),
+    )
+}
+
 /// Write the new description unless the env changed under us (an owner edit
 /// or a lock during the model call). Returns whether it was written.
 pub(crate) fn apply(path: &std::path::Path, expected: &str, new: &str, now: i64) -> std::io::Result<bool> {
@@ -150,6 +167,7 @@ async fn tick(app: crate::api::AppState) {
     let now = crate::config::now_f64() as i64;
     let interval = env_u64("AMUX_DESC_REFRESH_INTERVAL_S", DAY as u64) as i64;
     let per_tick = env_u64("AMUX_DESC_REFRESH_PER_TICK", 3) as usize;
+    let every_n = env_u64("AMUX_DESC_REFRESH_EVERY_N", 10) as i64;
     let home = crate::api::groups::amux_home();
     let mut candidates: Vec<(i64, Candidate)> = Vec::new();
     for e in std::fs::read_dir(home.join("sessions")).into_iter().flatten().flatten() {
@@ -166,7 +184,21 @@ async fn tick(app: crate::api::AppState) {
         candidates.push((checked, Candidate { name, desc: env.get_or("CC_DESC", "").to_string() }));
     }
     let considered = candidates.len();
-    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    // Workers used enough since their last check go first, then oldest check.
+    let mut used: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    if every_n > 0 {
+        if let Ok(conn) = app.store.read() {
+            for (checked, c) in &candidates {
+                match human_msgs_since(&conn, &c.name, *checked) {
+                    Ok(n) => { used.insert(c.name.clone(), n); }
+                    Err(e) => tracing::warn!(session = %c.name, error = %e, verdict = "desc_refresh_count_failed", "could not count a worker's new messages"),
+                }
+            }
+        }
+    }
+    let by_use = |name: &str| due_by_use(used.get(name).copied().unwrap_or(0), every_n);
+    candidates.sort_by(|a, b| by_use(&b.1.name).cmp(&by_use(&a.1.name)).then(a.0.cmp(&b.0)).then_with(|| a.1.name.cmp(&b.1.name)));
+    let due_by_use_n = candidates.iter().filter(|(_, c)| by_use(&c.name)).count();
     let Some(client) = crate::api::board_intake::model_client() else {
         tracing::warn!(measured = false, n_considered = considered, verdict = "desc_refresh_no_model",
             "worker descriptions cannot refresh: no helper model is configured");
@@ -189,7 +221,7 @@ async fn tick(app: crate::api::AppState) {
             }
         };
         // Three items is the least that says what a worker is for.
-        if lines.len() < 3 || !due(now, checked, newest, interval) {
+        if lines.len() < 3 || !(due(now, checked, newest, interval) || (newest > checked && by_use(&c.name))) {
             continue;
         }
         checked_n += 1;
@@ -233,7 +265,7 @@ async fn tick(app: crate::api::AppState) {
     }
     if checked_n > 0 {
         tracing::info!(measured = true, n_considered = considered, checked = checked_n, updated, kept, failed,
-            changed_meanwhile = raced, verdict = "desc_refresh_tick", "worker descriptions checked");
+            changed_meanwhile = raced, due_by_use = due_by_use_n, every_n, verdict = "desc_refresh_tick", "worker descriptions checked");
     }
 }
 
@@ -274,6 +306,9 @@ mod tests {
         assert!(due(100_000, 0, 50, DAY));
         assert!(!due(100_000, 90_000, 95_000, DAY), "checked under a day ago");
         assert!(!due(200_000, 90_000, 80_000, DAY), "nothing new since the check");
+        assert!(due_by_use(10, 10) && due_by_use(25, 10), "N human messages make a worker due");
+        assert!(!due_by_use(9, 10), "fewer than N do not");
+        assert!(!due_by_use(500, 0), "0 turns the count trigger off");
     }
 
     /// The write re-reads the file: an owner edit or a lock made while the
