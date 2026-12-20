@@ -120,6 +120,7 @@ pub mod gmail_auth;
 pub mod google_sa;
 pub mod grants;
 pub mod vault;
+pub mod versions;
 pub mod vault_secrets;
 pub mod vault_spend;
 pub mod chatgpt_app;
@@ -504,6 +505,7 @@ pub fn router_with_connector_transport(
         // paths), the one browse API. NATIVE port of the python handlers
         // (api/fs.rs), same wire shapes.
         .nest("/api/fs", fs::routes().layer(axum::middleware::from_fn(capabilities::fs_gate)))
+        .nest("/api/versions", versions::routes().layer(axum::middleware::from_fn(capabilities::fs_gate)))
         .route("/api/workers/{name}/capabilities", axum::routing::get(capabilities::view))
         .route("/api/workers/{name}/sandbox", axum::routing::get(cli_sandbox::view))
         .route("/api/workers/{name}/isolation", axum::routing::get(customer_isolation::view))

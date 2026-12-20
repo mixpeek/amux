@@ -1638,6 +1638,7 @@ pub(crate) fn sanitize_upload_name(filename: &str) -> String {
 }
 
 async fn upload(req: Request) -> Response {
+    let who = super::versions::actor(req.headers());
     if req.method() != Method::POST {
         return not_found().await;
     }
@@ -1718,6 +1719,7 @@ async fn upload(req: Request) -> Response {
         // write itself is the chunked upload's writer, so the two paths
         // cannot disagree about atomicity or collision names.
         let on_existing = if overwrite {
+            super::versions::record_pre_image(&dest);
             super::upload::OnExisting::Replace
         } else {
             super::upload::OnExisting::Suffix
@@ -1729,6 +1731,7 @@ async fn upload(req: Request) -> Response {
             Ok(p) => p,
             Err(e) => return j(500, json!({"error": e.to_string()})),
         };
+        super::versions::record_file(&dest, &who, "upload", None);
         let final_name = dest
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -3433,6 +3436,7 @@ async fn delete_path(req: Request) -> Response {
     if req.method() != Method::DELETE {
         return not_found().await;
     }
+    let who = super::versions::actor(req.headers());
     let bytes = match axum::body::to_bytes(req.into_body(), usize::MAX).await {
         Ok(b) => b,
         Err(e) => return j(500, json!({"error": e.to_string()})),
@@ -3452,13 +3456,21 @@ async fn delete_path(req: Request) -> Response {
     if !target.exists() {
         return j(404, json!({"error": "not found"}));
     }
+    // Keep the content before it is removed, so a delete can be undone from
+    // History (docs/design/universal-versioning.md).
+    let (kept, not_kept) = if target.is_dir() {
+        super::versions::record_dir_delete(&target, &who)
+    } else {
+        (usize::from(super::versions::record_delete(&target, &who)), 0)
+    };
     let res = if target.is_dir() {
         std::fs::remove_dir_all(&target)
     } else {
         std::fs::remove_file(&target)
     };
     match res {
-        Ok(()) => j(200, json!({"ok": true, "deleted": pystr(&target)})),
+        Ok(()) => j(200, json!({"ok": true, "deleted": pystr(&target),
+                                "versions_kept": kept, "versions_not_kept": not_kept})),
         Err(e) => j(500, json!({"error": e.to_string()})),
     }
 }

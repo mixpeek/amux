@@ -3,7 +3,9 @@
 Research and recommendation, 2026-12-19. Asked by Ethan: "the best way to do universal
 versioning across every asset that gets created in amux across the files."
 
-Status: proposal. Nothing here is built yet.
+Status: phase 1 built (2026-12-19): file viewer saves, uploads, deletes and
+restores keep versions; History in the file viewer lists and restores them;
+`amux history` / `amux restore` in the CLI. Phases 2 to 5 below are not built yet.
 
 ## Summary
 
@@ -13,7 +15,7 @@ and one shared store:
 
 1. **Files** (anything on disk: worker output, file viewer saves, uploads, deletes,
    memory files, pages): a content-addressed object store at `~/.amux/objects/`
-   (SHA-256, zstd) plus one index table, `_amux_versions`.
+   (SHA-256, gzip) plus one index table, `versions` in `~/.amux/objects/versions.db`.
 2. **Database rows** (cards, CRM, calendar, schedules, outbound, memories): the existing
    `_amux_state_events` log, extended to every entity type with an actor column. It
    already records the post-change row for cards and workers; the previous version is the
@@ -94,14 +96,18 @@ schedule:<SCHED-n>        outbound:<OUT-n>     email-approval:<id>
 
 ### Store
 
-- `~/.amux/objects/<aa>/<sha256>.zst`: immutable blobs, written temp + rename, never
-  edited. Identical content across files, workers and time is stored once.
-- `_amux_versions`: `id, asset, seq, blob_sha256 (or NULL for a row payload kept in
+- `~/.amux/objects/<aa>/<sha256>.gz`: immutable blobs, written temp + rename, never
+  edited. Built with gzip (`flate2`, already a dependency); zstd is a later swap if
+  the store grows enough for its ratio to matter. Identical content across files, workers and time is stored once.
+- `~/.amux/objects/versions.db`, table `versions`, beside the blobs (built that way
+  instead of a table in amux.db: the index and the blobs it points at are then backed
+  up and pruned together, and capture stays off amux.db's single writer thread):
+  `id, asset, seq, blob_sha256 (or NULL for a row payload kept in
   state_events), size, actor, actor_kind (worker|owner|member|system), source
   (viewer|edit_tool|bash_watch|upload|delete|restore|api), reason, parent_id, at, pinned`.
   `seq` is monotonic per asset; `parent_id` makes restore lineage explicit.
 - `_amux_state_events`: add `actor` and fill `payload` for every entity type. Row assets
-  use this directly; `_amux_versions` only needs to index them for the shared listing.
+  use this directly; `versions` only needs to index them for the shared listing.
 
 ### Capture points
 
@@ -136,15 +142,18 @@ group can keep more.
 
 Size estimate from the current worker-files index: 12,978 distinct paths, 23,490 recorded
 writes, 0.35 GB of current bytes for those paths. Keeping every recorded write is on the
-order of 1 GB before compression and dedup. Text compresses 3x to 5x with zstd. Videos
+order of 1 GB before compression and dedup. Text compresses 3x to 5x. Videos
 and decks dominate, which is what the size cap and the daily thinning are for.
 
 ### Read and restore
 
-- `GET /api/versions?asset=<key>`: versions newest first with actor, source, size.
-- `GET /api/versions/<id>`: content (blob or row payload).
-- `GET /api/versions/<id>/diff?against=<id>`: text diff; binary assets return two previews.
-- `POST /api/versions/<id>/restore`: writes the old content as a new version, attributed
+- `GET /api/versions?path=<p>` (later `?asset=<key>`): versions newest first with
+  actor, source, size, `measured`, `n_considered`, `captured_by`, `coverage_since`.
+- `GET /api/versions/content?path=<p>&id=<id>`: content. A version id is read only
+  through the path it belongs to.
+- `GET /api/versions/stats`: rows, assets, distinct blobs, bytes on disk.
+- Diff is drawn by the file viewer's existing Diff tab against any kept version.
+- `POST /api/versions/restore {path, id}`: writes the old content as a new version, attributed
   to the caller. For a file it goes through the same ETag check as a save.
 - Dashboard: one History panel, reused by the file viewer, card detail, Apps page, memory
   tab, CRM contact and outbound draft. On a phone it opens as a sheet from the existing
@@ -164,7 +173,7 @@ while it is losing versions.
 
 ## Rollout
 
-1. **Store and file viewer.** Object store, `_amux_versions`, capture on viewer save,
+1. **Store and file viewer (built).** Object store, `versions`, capture on viewer save,
    upload and delete. Closes the hard-delete and "saving does not keep earlier versions"
    gaps, which lose the owner's own edits today.
 2. **Worker writes.** Edit/Write capture through the hook, memory `content`/`append`,

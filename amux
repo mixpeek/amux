@@ -9064,6 +9064,63 @@ cmd_tunnel() {
   return 2
 }
 
+cmd_history() {
+  # Versions amux kept of a file (docs/design/universal-versioning.md):
+  # every save, upload, delete and restore made through amux keeps the
+  # content it replaced. GET /api/versions.
+  local AMUX_API="${AMUX_API:-$(cmd_url)}"
+  case "${1:-}" in
+    ""|-h|--help|help)
+      cat <<EOF
+${BOLD}amux history${RESET}: versions amux kept of a file
+
+  amux history PATH                 List versions, newest first
+  amux history PATH --show ID       Print the content of version ID
+  amux history --stats              Size of the version store
+  amux restore PATH ID              Write version ID back (the current content is kept first)
+EOF
+      return 0 ;;
+    --stats)
+      _curl -sk -m 30 "$AMUX_API/api/versions/stats"; echo; return ;;
+  esac
+  local path; path=$(python3 -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$1")
+  local q; q=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$path")
+  if [[ "${2:-}" == --show ]]; then
+    [[ -n "${3:-}" ]] || die "usage: amux history PATH --show ID"
+    _curl -skf -m 30 -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/versions/content?path=$q&id=$3" \
+      || die "version $3 of $path could not be read"
+    return
+  fi
+  _curl -sk -m 30 -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/versions?path=$q" | python3 -c '
+import json, sys, time
+d = json.load(sys.stdin)
+if d.get("measured") is False or "error" in d:
+    sys.exit("history could not be read: %s" % (d.get("error") or d.get("why_unmeasured")))
+vs = d.get("versions") or []
+print("%d version(s) kept of %s" % (len(vs), d.get("path")))
+for v in vs:
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(v["at"]))
+    what = "deleted" if v["deleted"] else ("%d bytes" % v["size"]) + ("" if v["stored"] else " (content not kept: %s)" % v["reason"])
+    print("  id %-6s v%-3s %s  %-9s %-20s %s" % (v["id"], v["seq"], when, v["source"], v["actor"], what))
+'
+}
+
+cmd_restore() {
+  local AMUX_API="${AMUX_API:-$(cmd_url)}"
+  [[ -n "${1:-}" && -n "${2:-}" ]] || die "usage: amux restore PATH ID   (ids from: amux history PATH)"
+  local path; path=$(python3 -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$1")
+  local body; body=$(python3 -c 'import json,sys;print(json.dumps({"path":sys.argv[1],"id":int(sys.argv[2])}))' "$path" "$2") \
+    || die "ID must be a number"
+  _curl -sk -m 60 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+    -d "$body" "$AMUX_API/api/versions/restore" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if not d.get("ok"):
+    sys.exit("restore refused: %s" % d.get("error"))
+print("restored %s from version id %s (now v%s)" % (d["path"], d["restored_id"], d["seq"]))
+'
+}
+
 cmd_publish() {
   # The Apps tab's links (static_files/public_links.rs; the tab was named
   # Pages until 2026-10-29): an app for the owner inside amux (--internal), an
@@ -18295,6 +18352,8 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     cal)              shift; cmd_cal "$@" ;;
     sync-checkout)    shift; cmd_sync_checkout "$@" ;;
     publish)          shift; cmd_publish "$@" ;;
+    history)          shift; cmd_history "$@" ;;
+    restore)          shift; cmd_restore "$@" ;;
     contribute)       shift; cmd_contribute "$@" ;;
     github)           shift; cmd_github "$@" ;;
     directive)        shift; cmd_directive "$@" ;;

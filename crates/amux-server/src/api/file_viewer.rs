@@ -940,6 +940,7 @@ fn existing_is_text(p: &std::path::Path) -> bool {
 }
 
 async fn put_file(req: Request) -> Response {
+    let who = super::versions::actor(req.headers());
     let bytes = match axum::body::to_bytes(req.into_body(), usize::MAX).await {
         Ok(b) => b,
         Err(e) => return j(500, json!({"error": e.to_string()})),
@@ -1018,6 +1019,8 @@ async fn put_file(req: Request) -> Response {
             }
         }
     }
+    // Keep what is on disk before replacing it (docs/design/universal-versioning.md).
+    super::versions::record_pre_image(&p);
     let written = match binary {
         Some(b64) => match base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
             Ok(bytes) => write_atomic(&p, &bytes),
@@ -1032,10 +1035,15 @@ async fn put_file(req: Request) -> Response {
         }
     };
     match written {
-        Ok(()) => j(
-            200,
-            json!({"ok": true, "path": pystr(&p), "etag": current_etag(&p).unwrap_or_default()}),
-        ),
+        Ok(()) => {
+            let version = super::versions::record_file(&p, &who, "viewer", None);
+            j(
+                200,
+                json!({"ok": true, "path": pystr(&p), "etag": current_etag(&p).unwrap_or_default(),
+                       "version_id": version.as_ref().map(|v| v.id), "version_seq": version.as_ref().map(|v| v.seq),
+                       "version_new": version.as_ref().map(|v| v.new)}),
+            )
+        }
         Err(e) => io_fail(&e),
     }
 }

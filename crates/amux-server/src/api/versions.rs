@@ -1,0 +1,653 @@
+//! Universal versioning, phase 1: every write the server makes to a file keeps
+//! the content it replaced (docs/design/universal-versioning.md).
+//!
+//! Before this, a save from the file viewer overwrote the file, `/api/fs/delete`
+//! unlinked it and an upload with `overwrite=1` replaced it, with no copy kept
+//! anywhere amux could give back. Restic runs once a day, so an edit made and
+//! overwritten within a day was gone.
+//!
+//! Storage:
+//! - `<home>/objects/<aa>/<sha256>.gz`: immutable blobs, content-addressed, so
+//!   identical bytes across files, workers and time are stored once.
+//! - `<home>/objects/versions.db`: one row per version of an asset. Kept beside
+//!   the blobs (and out of the 20+ GB amux.db and its contended writer thread)
+//!   so the index and the content it points at are backed up and pruned together.
+//!
+//! An asset is named by a key: `file:/abs/path` here. Later phases add row
+//! assets (`task:ID`, `crm:PPL-n`) to the same table and API.
+//!
+//! Every version records who wrote it (`actor`), how (`source`) and when. The
+//! content that was on disk before amux first saw a file is recorded as
+//! `source = pre_image`, `actor = unattributed`: amux does not know who wrote
+//! it, and says so.
+//!
+//! Never stored as content (hash and size only, `stored = 0`, `reason` says
+//! why): anything under `<home>/vault`, credential files (`*.env`, `*.pem`,
+//! `*.key`, `auth-token`, `credentials*`), and files over
+//! `AMUX_VERSIONS_MAX_BYTES` (default 100 MB).
+
+use super::fs::{expanduser, is_dangerous_write, is_path_allowed, j, parse_body, parse_qs, pystr};
+use super::AppState;
+use axum::extract::Request;
+use axum::http::{HeaderMap, Method};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::Router;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+/// Content larger than this is recorded by hash and size only.
+const DEFAULT_MAX_BYTES: u64 = 100 * 1024 * 1024;
+/// A folder delete keeps at most this many files' content; the rest are
+/// counted in the reply so a partial capture is never silent.
+const DIR_DELETE_FILE_CAP: usize = 5_000;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Point this thread's version store at `dir` (tests only). Without it a test
+/// would write into the real `~/.amux/objects`.
+#[cfg(test)]
+pub(crate) fn set_test_root(dir: &Path) {
+    TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.to_path_buf()));
+}
+
+fn root() -> PathBuf {
+    #[cfg(test)]
+    {
+        if let Some(p) = TEST_ROOT.with(|r| r.borrow().clone()) {
+            return p;
+        }
+        return std::env::temp_dir().join(format!("amux-versions-test-{}", std::process::id()));
+    }
+    #[allow(unreachable_code)]
+    crate::config::amux_home().join("objects")
+}
+
+fn max_bytes() -> u64 {
+    std::env::var("AMUX_VERSIONS_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_MAX_BYTES)
+}
+
+fn open() -> rusqlite::Result<Connection> {
+    let dir = root();
+    let _ = std::fs::create_dir_all(&dir);
+    let c = Connection::open(dir.join("versions.db"))?;
+    c.busy_timeout(std::time::Duration::from_secs(10))?;
+    c.execute_batch(
+        "PRAGMA journal_mode=WAL;
+         CREATE TABLE IF NOT EXISTS versions (
+             id        INTEGER PRIMARY KEY,
+             asset     TEXT NOT NULL,
+             seq       INTEGER NOT NULL,
+             sha256    TEXT,
+             size      INTEGER NOT NULL DEFAULT 0,
+             stored    INTEGER NOT NULL DEFAULT 0,
+             deleted   INTEGER NOT NULL DEFAULT 0,
+             actor     TEXT NOT NULL,
+             source    TEXT NOT NULL,
+             reason    TEXT NOT NULL DEFAULT '',
+             parent_id INTEGER,
+             at        REAL NOT NULL,
+             pinned    INTEGER NOT NULL DEFAULT 0,
+             UNIQUE(asset, seq)
+         );
+         CREATE INDEX IF NOT EXISTS versions_sha ON versions(sha256);",
+    )?;
+    Ok(c)
+}
+
+pub(crate) fn file_asset(p: &Path) -> String {
+    format!("file:{}", pystr(p))
+}
+
+/// Who is writing: the same resolution the board uses (policy, member,
+/// worker header). A dashboard request without any of those is the owner's
+/// browser or an unattributed client; it is named `dashboard`.
+pub(crate) fn actor(headers: &HeaderMap) -> String {
+    super::org::policy_actor(headers)
+        .or_else(|| super::org::local_member_actor(headers))
+        .map(str::to_string)
+        .or_else(|| Some(super::groups::hdr_worker(headers)))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "dashboard".to_string())
+}
+
+/// Why this path's content must not be copied into the store, if it must not.
+fn never_store_reason(p: &Path) -> Option<&'static str> {
+    let home = crate::config::amux_home();
+    if p.starts_with(home.join("vault")) {
+        return Some("vault: content never kept");
+    }
+    if p.starts_with(root()) {
+        return Some("the version store itself");
+    }
+    let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let sensitive = name == ".env"
+        || name.ends_with(".env")
+        || name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name == "auth-token"
+        || name == "auth_token"
+        || name.starts_with("credentials");
+    sensitive.then_some("credential file: hash only")
+}
+
+fn blob_path(sha: &str) -> PathBuf {
+    root().join(&sha[..2]).join(format!("{sha}.gz"))
+}
+
+fn write_blob(sha: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let dest = blob_path(sha);
+    if dest.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = dest.with_extension(format!("tmp-{}-{}", std::process::id(), rand_suffix()));
+    {
+        let f = std::fs::File::create(&tmp)?;
+        let mut gz = flate2::write::GzEncoder::new(f, flate2::Compression::default());
+        gz.write_all(bytes)?;
+        gz.finish()?.sync_all()?;
+    }
+    std::fs::rename(&tmp, &dest).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+fn rand_suffix() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::Relaxed)
+}
+
+fn read_blob(sha: &str) -> std::io::Result<Vec<u8>> {
+    let f = std::fs::File::open(blob_path(sha))?;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(f).read_to_end(&mut out)?;
+    Ok(out)
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Recorded {
+    pub id: i64,
+    pub seq: i64,
+    /// False when the newest version already had these bytes (nothing new).
+    pub new: bool,
+}
+
+struct Latest {
+    id: i64,
+    seq: i64,
+    sha: Option<String>,
+    deleted: bool,
+}
+
+fn latest(c: &Connection, asset: &str) -> rusqlite::Result<Option<Latest>> {
+    c.query_row(
+        "SELECT id, seq, sha256, deleted FROM versions WHERE asset=?1 ORDER BY seq DESC LIMIT 1",
+        params![asset],
+        |r| Ok(Latest { id: r.get(0)?, seq: r.get(1)?, sha: r.get(2)?, deleted: r.get::<_, i64>(3)? != 0 }),
+    )
+    .optional()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert(
+    c: &Connection,
+    asset: &str,
+    sha: Option<&str>,
+    size: u64,
+    stored: bool,
+    deleted: bool,
+    actor: &str,
+    source: &str,
+    reason: &str,
+    parent: Option<i64>,
+) -> rusqlite::Result<Recorded> {
+    let seq = latest(c, asset)?.map(|l| l.seq + 1).unwrap_or(1);
+    c.execute(
+        "INSERT INTO versions(asset, seq, sha256, size, stored, deleted, actor, source, reason, parent_id, at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![asset, seq, sha, size as i64, stored as i64, deleted as i64, actor, source, reason, parent, now()],
+    )?;
+    Ok(Recorded { id: c.last_insert_rowid(), seq, new: true })
+}
+
+/// Record the file's current bytes as a version of it. Skips (returns
+/// `new = false`) when the newest version already holds the same bytes.
+/// A missing or non-regular file records nothing.
+pub(crate) fn record_file(p: &Path, actor: &str, source: &str, parent: Option<i64>) -> Option<Recorded> {
+    match record_file_inner(p, actor, source, parent) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(target: "amux::versions", path = %pystr(p), source, error = %e,
+                verdict = "version_capture_failed", measured = true, n_considered = 1,
+                "a version of this file could not be recorded");
+            None
+        }
+    }
+}
+
+fn record_file_inner(p: &Path, actor: &str, source: &str, parent: Option<i64>) -> anyhow::Result<Option<Recorded>> {
+    let meta = match std::fs::metadata(p) {
+        Ok(m) if m.is_file() => m,
+        _ => return Ok(None),
+    };
+    let asset = file_asset(p);
+    let size = meta.len();
+    let skip_reason = never_store_reason(p)
+        .map(str::to_string)
+        .or_else(|| (size > max_bytes()).then(|| format!("over {} bytes: hash only", max_bytes())));
+    let sha = if size > max_bytes() {
+        None
+    } else {
+        Some(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(std::fs::read(p)?)))
+    };
+    let c = open()?;
+    if let (Some(l), Some(s)) = (latest(&c, &asset)?, sha.as_deref()) {
+        if !l.deleted && l.sha.as_deref() == Some(s) {
+            return Ok(Some(Recorded { id: l.id, seq: l.seq, new: false }));
+        }
+    }
+    let stored = skip_reason.is_none() && sha.is_some();
+    if stored {
+        write_blob(sha.as_deref().unwrap_or_default(), &std::fs::read(p)?)?;
+    }
+    let r = insert(&c, &asset, sha.as_deref(), size, stored, false, actor, source,
+        skip_reason.as_deref().unwrap_or(""), parent)?;
+    tracing::info!(target: "amux::versions", asset = %asset, seq = r.seq, source, actor,
+        stored, verdict = "version_recorded", measured = true, n_considered = 1, "file version recorded");
+    Ok(Some(r))
+}
+
+/// Before amux overwrites or deletes a file, keep what is there now. The
+/// bytes amux has never seen are attributed to nobody.
+pub(crate) fn record_pre_image(p: &Path) -> Option<Recorded> {
+    record_file(p, "unattributed", "pre_image", None)
+}
+
+/// Keep a file's last content, then mark it deleted.
+pub(crate) fn record_delete(p: &Path, actor: &str) -> bool {
+    let kept = record_pre_image(p);
+    let r = (|| -> anyhow::Result<()> {
+        let c = open()?;
+        insert(&c, &file_asset(p), None, 0, false, true, actor, "delete", "", kept.map(|k| k.id))?;
+        Ok(())
+    })();
+    if let Err(e) = &r {
+        tracing::warn!(target: "amux::versions", path = %pystr(p), error = %e,
+            verdict = "version_capture_failed", measured = true, n_considered = 1,
+            "a delete could not be recorded");
+    }
+    r.is_ok()
+}
+
+/// Record every file below `dir` before the folder is removed. Returns
+/// (files recorded, files not recorded because the cap was reached).
+pub(crate) fn record_dir_delete(dir: &Path, actor: &str) -> (usize, usize) {
+    let mut kept = 0usize;
+    let mut skipped = 0usize;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let path = e.path();
+            if ft.is_dir() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !matches!(name.as_str(), ".git" | "node_modules" | "target" | ".venv" | "venv" | "__pycache__") {
+                    stack.push(path);
+                }
+            } else if ft.is_file() {
+                if kept >= DIR_DELETE_FILE_CAP {
+                    skipped += 1;
+                } else if record_delete(&path, actor) {
+                    kept += 1;
+                }
+            }
+        }
+    }
+    if skipped > 0 {
+        tracing::warn!(target: "amux::versions", dir = %pystr(dir), kept, skipped,
+            verdict = "version_dir_capture_capped", measured = true, n_considered = kept + skipped,
+            "folder delete: some files were removed without a kept version");
+    }
+    (kept, skipped)
+}
+
+fn row_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": r.get::<_, i64>(0)?,
+        "seq": r.get::<_, i64>(1)?,
+        "sha256": r.get::<_, Option<String>>(2)?,
+        "size": r.get::<_, i64>(3)?,
+        "stored": r.get::<_, i64>(4)? != 0,
+        "deleted": r.get::<_, i64>(5)? != 0,
+        "actor": r.get::<_, String>(6)?,
+        "source": r.get::<_, String>(7)?,
+        "reason": r.get::<_, String>(8)?,
+        "parent_id": r.get::<_, Option<i64>>(9)?,
+        "at": r.get::<_, f64>(10)?,
+        "pinned": r.get::<_, i64>(11)? != 0,
+    }))
+}
+
+const COLS: &str = "id, seq, sha256, size, stored, deleted, actor, source, reason, parent_id, at, pinned";
+
+fn qpath(query: &str) -> Result<PathBuf, Box<Response>> {
+    let qs = parse_qs(query);
+    let raw = qs.iter().find(|(k, _)| k == "path").map(|(_, v)| v.as_str()).unwrap_or("");
+    check_path(raw)
+}
+
+fn check_path(raw: &str) -> Result<PathBuf, Box<Response>> {
+    if raw.is_empty() {
+        return Err(Box::new(j(400, json!({"error": "missing path"}))));
+    }
+    let p = expanduser(raw);
+    if !p.is_absolute() {
+        return Err(Box::new(j(400, json!({"error": "absolute path required"}))));
+    }
+    if !is_path_allowed(&p) {
+        return Err(Box::new(j(403, json!({"error": "access denied"}))));
+    }
+    Ok(p)
+}
+
+/// GET /api/versions?path=… — every version of a file, newest first.
+async fn list(req: Request) -> Response {
+    if req.method() != Method::GET {
+        return j(405, json!({"error": "GET only"}));
+    }
+    let p = match qpath(req.uri().query().unwrap_or("")) {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let asset = file_asset(&p);
+    let out = (|| -> rusqlite::Result<Vec<Value>> {
+        let c = open()?;
+        let mut st = c.prepare(&format!("SELECT {COLS} FROM versions WHERE asset=?1 ORDER BY seq DESC LIMIT 500"))?;
+        let rows = st.query_map(params![asset], row_json)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })();
+    match out {
+        Ok(rows) => {
+            let mut sources: Vec<String> = rows.iter().filter_map(|r| r["source"].as_str().map(str::to_string)).collect();
+            sources.sort();
+            sources.dedup();
+            let since = rows.last().and_then(|r| r["at"].as_f64());
+            j(200, json!({
+                "asset": asset,
+                "path": pystr(&p),
+                "versions": rows,
+                "measured": true,
+                "n_considered": rows.len(),
+                "captured_by": sources,
+                "coverage_since": since,
+                "note": "amux keeps versions of saves, uploads, deletes and restores made through amux. Edits made outside amux appear only once amux next writes the file.",
+            }))
+        }
+        Err(e) => j(500, json!({"error": e.to_string(), "measured": false, "why_unmeasured": "version index unreadable"})),
+    }
+}
+
+fn qid(query: &str) -> Option<i64> {
+    parse_qs(query).into_iter().find(|(k, _)| k == "id").and_then(|(_, v)| v.parse().ok())
+}
+
+/// The version `id` of the file at `p`, refused when it belongs to another
+/// asset (a caller allowed to read `p` must not read some other file's
+/// content by guessing ids).
+fn version_of(p: &Path, id: i64) -> Result<Value, Box<Response>> {
+    let found = open().and_then(|c| {
+        c.query_row(
+            &format!("SELECT {COLS} FROM versions WHERE id=?1 AND asset=?2"),
+            params![id, file_asset(p)],
+            row_json,
+        )
+        .optional()
+    });
+    match found {
+        Ok(Some(v)) => Ok(v),
+        Ok(None) => Err(Box::new(j(404, json!({"error": "no such version of this file"})))),
+        Err(e) => Err(Box::new(j(500, json!({"error": e.to_string()})))),
+    }
+}
+
+/// GET /api/versions/content?path=…&id=… — the bytes of one version.
+async fn content(req: Request) -> Response {
+    if req.method() != Method::GET {
+        return j(405, json!({"error": "GET only"}));
+    }
+    let q = req.uri().query().unwrap_or("").to_string();
+    let p = match qpath(&q) {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let Some(id) = qid(&q) else {
+        return j(400, json!({"error": "missing id"}));
+    };
+    let v = match version_of(&p, id) {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    if !v["stored"].as_bool().unwrap_or(false) {
+        return j(410, json!({"error": "this version's content was not kept", "reason": v["reason"], "deleted": v["deleted"]}));
+    }
+    match read_blob(v["sha256"].as_str().unwrap_or_default()) {
+        Ok(bytes) => {
+            let ct = if std::str::from_utf8(&bytes).is_ok() { "text/plain; charset=utf-8" } else { "application/octet-stream" };
+            ([(axum::http::header::CONTENT_TYPE, ct)], bytes).into_response()
+        }
+        Err(e) => {
+            tracing::warn!(target: "amux::versions", id, error = %e, verdict = "version_blob_missing",
+                measured = true, n_considered = 1, "a version row points at a blob that cannot be read");
+            j(500, json!({"error": format!("stored content unreadable: {e}")}))
+        }
+    }
+}
+
+/// POST /api/versions/restore {path, id} — write version `id` back to `path`.
+/// The current content is kept first, and the restore is itself a new version
+/// (history is never rewritten).
+async fn restore(req: Request) -> Response {
+    if req.method() != Method::POST {
+        return j(405, json!({"error": "POST only"}));
+    }
+    let who = actor(req.headers());
+    let bytes = match axum::body::to_bytes(req.into_body(), 8 << 20).await {
+        Ok(b) => b,
+        Err(e) => return j(400, json!({"error": e.to_string()})),
+    };
+    let body = match parse_body(&bytes) {
+        Ok(v) => v,
+        Err(e) => return j(400, json!({"error": e})),
+    };
+    let p = match check_path(body.get("path").and_then(Value::as_str).unwrap_or("")) {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    if is_dangerous_write(&p) {
+        return j(403, json!({"error": "refused: writing this file could execute code"}));
+    }
+    let Some(id) = body.get("id").and_then(Value::as_i64) else {
+        return j(400, json!({"error": "missing id"}));
+    };
+    let v = match version_of(&p, id) {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    if !v["stored"].as_bool().unwrap_or(false) {
+        return j(409, json!({"error": "this version's content was not kept, so it cannot be restored", "reason": v["reason"]}));
+    }
+    if let Some(want) = body.get("expected_etag").and_then(Value::as_str) {
+        if let Some(have) = super::file_viewer::current_etag(&p) {
+            if have != want {
+                return j(409, json!({"error": "file changed on disk since it was opened; reload first", "code": "file_changed", "current_etag": have}));
+            }
+        }
+    }
+    let data = match read_blob(v["sha256"].as_str().unwrap_or_default()) {
+        Ok(d) => d,
+        Err(e) => return j(500, json!({"error": format!("stored content unreadable: {e}")})),
+    };
+    record_pre_image(&p);
+    if let Some(parent) = p.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            return j(500, json!({"error": e.to_string()}));
+        }
+    }
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = p.with_file_name(format!(".{name}.amux-restore-{}", std::process::id()));
+    let written = std::fs::write(&tmp, &data).and_then(|_| std::fs::rename(&tmp, &p));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return j(500, json!({"error": e.to_string()}));
+    }
+    // Restoring the bytes the newest version already holds still says so.
+    let rec = match open().and_then(|c| {
+        insert(&c, &file_asset(&p), v["sha256"].as_str(), data.len() as u64, true, false, &who, "restore",
+            &format!("restored version {}", v["seq"]), Some(id))
+    }) {
+        Ok(r) => r,
+        Err(e) => return j(500, json!({"error": format!("restored, but the restore was not recorded: {e}")})),
+    };
+    tracing::info!(target: "amux::versions", path = %pystr(&p), from_id = id, actor = %who,
+        verdict = "version_restored", measured = true, n_considered = 1, "file restored from a kept version");
+    j(200, json!({
+        "ok": true, "path": pystr(&p), "restored_id": id, "version_id": rec.id, "seq": rec.seq,
+        "etag": super::file_viewer::current_etag(&p).unwrap_or_default(),
+    }))
+}
+
+/// GET /api/versions/stats — size of the store, so growth is visible.
+async fn stats(_req: Request) -> Response {
+    let out = (|| -> rusqlite::Result<(i64, i64, i64, i64)> {
+        let c = open()?;
+        c.query_row(
+            "SELECT COUNT(*), COUNT(DISTINCT asset), COUNT(DISTINCT CASE WHEN stored=1 THEN sha256 END),
+                    COALESCE(SUM(CASE WHEN stored=1 THEN size END),0) FROM versions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+    })();
+    let mut blob_bytes: u64 = 0;
+    let mut blob_files: u64 = 0;
+    if let Ok(rd) = std::fs::read_dir(root()) {
+        for d in rd.flatten().filter(|d| d.file_type().map(|t| t.is_dir()).unwrap_or(false)) {
+            for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
+                if let Ok(m) = f.metadata() {
+                    blob_bytes += m.len();
+                    blob_files += 1;
+                }
+            }
+        }
+    }
+    match out {
+        Ok((rows, assets, blobs, logical)) => j(200, json!({
+            "measured": true, "n_considered": rows, "versions": rows, "assets": assets,
+            "distinct_blobs": blobs, "logical_bytes": logical,
+            "blob_files": blob_files, "blob_bytes_on_disk": blob_bytes,
+            "root": pystr(&root()),
+        })),
+        Err(e) => j(500, json!({"measured": false, "why_unmeasured": e.to_string()})),
+    }
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/", any(list))
+        .route("/content", any(content))
+        .route("/restore", any(restore))
+        .route("/stats", any(stats))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fresh() -> tempfile::TempDir {
+        let store = tempfile::tempdir().unwrap();
+        set_test_root(store.path());
+        store
+    }
+
+    #[test]
+    fn records_dedups_and_keeps_pre_image_and_delete() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("note.md");
+        std::fs::write(&f, "one").unwrap();
+
+        let a = record_pre_image(&f).unwrap();
+        assert!(a.new);
+        let again = record_file(&f, "w1", "viewer", None).unwrap();
+        assert!(!again.new, "same bytes add no version");
+
+        std::fs::write(&f, "two").unwrap();
+        let b = record_file(&f, "w1", "viewer", None).unwrap();
+        assert!(b.new);
+        assert_eq!(b.seq, 2);
+
+        assert!(record_delete(&f, "owner"));
+        let c = open().unwrap();
+        let rows: Vec<(i64, String, i64, String)> = c
+            .prepare("SELECT seq, source, deleted, actor FROM versions WHERE asset=?1 ORDER BY seq").unwrap()
+            .query_map(params![file_asset(&f)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap()
+            .collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(rows, vec![
+            (1, "pre_image".into(), 0, "unattributed".into()),
+            (2, "viewer".into(), 0, "w1".into()),
+            (3, "delete".into(), 1, "owner".into()),
+        ]);
+        let sha: String = c.query_row("SELECT sha256 FROM versions WHERE seq=1 AND asset=?1", params![file_asset(&f)], |r| r.get(0)).unwrap();
+        assert_eq!(read_blob(&sha).unwrap(), b"one");
+    }
+
+    #[test]
+    fn credential_files_keep_hash_only() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("server.env");
+        std::fs::write(&f, "SECRET=1").unwrap();
+        record_file(&f, "w", "viewer", None).unwrap();
+        let c = open().unwrap();
+        let (stored, sha, reason): (i64, String, String) = c
+            .query_row("SELECT stored, sha256, reason FROM versions", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(stored, 0);
+        assert!(!blob_path(&sha).exists(), "no content written for a credential file");
+        assert!(reason.contains("credential"));
+    }
+
+    #[test]
+    fn folder_delete_records_each_file() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        std::fs::create_dir_all(dir.path().join("node_modules")).unwrap();
+        std::fs::write(dir.path().join("a/x.txt"), "x").unwrap();
+        std::fs::write(dir.path().join("a/b/y.txt"), "y").unwrap();
+        std::fs::write(dir.path().join("node_modules/z.js"), "z").unwrap();
+        assert_eq!(record_dir_delete(dir.path(), "owner"), (2, 0));
+    }
+}

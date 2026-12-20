@@ -11723,7 +11723,7 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .md-tag:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .mdx-alt { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3) var(--space-4); }
 .mdx-alt[hidden] { display: none; }
-.mdx-empty { color: var(--dim); padding: var(--space-6); text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-lg); margin: var(--space-4) 0; }
+.mdx-empty, .mdx-kept-empty { color: var(--dim); padding: var(--space-6); text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-lg); margin: var(--space-4) 0; }
 .mdx-diff-head, .mdx-hist-head { font-size: var(--fs-md); color: var(--dim); margin-bottom: var(--space-3); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .mdx-add { color: var(--green); }
 .mdx-del { color: var(--red); }
@@ -11735,7 +11735,7 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .mdx-row-add { background: color-mix(in srgb, var(--green) 14%, transparent); }
 .mdx-row-del { background: color-mix(in srgb, var(--red) 14%, transparent); }
 .mdx-gap td { color: var(--dim); text-align: center; }
-.mdx-commit { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+.mdx-commit, .mdx-kept { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
 .mdx-commit-main { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; column-gap: var(--space-2); align-items: baseline;
   text-align: left; border: 0; background: none; color: inherit; font: inherit; padding: var(--space-1) var(--space-1-5); border-radius: var(--radius-md); cursor: pointer; min-height: 44px; }
 .mdx-commit-main:hover { background: var(--bg-inset); }

@@ -39968,9 +39968,19 @@ async function _mdxRenderHistory() {
   if (_mdx.histFor && _mdx.histFor.path === path && Date.now() - (_mdx.histFor.at || 0) < 15000) { _mdxDrawHistory(_mdx.histFor.data); return; }
   alt.innerHTML = '<div class="mdx-empty">Reading history…</div>';
   try {
-    const r = await fetch(API + '/api/file/history?path=' + encodeURIComponent(path), { headers: _authHeaders() });
+    // Two sources: git commits, and the versions amux kept of its own saves,
+    // uploads, deletes and restores (GET /api/versions). Either may be empty;
+    // a failed versions read is said, never shown as "no versions".
+    const [r, vr] = await Promise.all([
+      fetch(API + '/api/file/history?path=' + encodeURIComponent(path), { headers: _authHeaders() }),
+      fetch(API + '/api/versions?path=' + encodeURIComponent(path), { headers: _authHeaders() }).catch(e => e),
+    ]);
     const d = await r.json();
     if (!r.ok || d.measured === false) throw new Error(d.why_unmeasured || d.error || ('HTTP ' + r.status));
+    try {
+      const v = vr instanceof Response ? await vr.json() : null;
+      d.kept = v && vr.ok && v.measured !== false ? v : { measured: false, error: v ? (v.error || v.why_unmeasured) : String(vr) };
+    } catch (e) { d.kept = { measured: false, error: String(e) }; }
     _mdx.histFor = { path, data: d, at: Date.now() };
     if (_mdx.tab === 'history' && _fileData && _fileData.path === path) _mdxDrawHistory(d);
   } catch (e) {
@@ -39978,14 +39988,30 @@ async function _mdxRenderHistory() {
     _mdxBeacon('history_failed', { error: String(e && e.message || e).slice(0, 120) });
   }
 }
+function _mdxKeptHtml(d, rel) {
+  const k = d.kept;
+  if (!k || k.measured === false) return '<div class="ui-error">Kept versions could not be read: ' + esc((k && k.error) || 'unknown') + '</div>';
+  const vs = k.versions || [];
+  const srcName = { viewer: 'saved', upload: 'uploaded', delete: 'deleted', restore: 'restored', pre_image: 'as found' };
+  let h = '<div class="mdx-hist-head">' + vs.length + ' version' + (vs.length === 1 ? '' : 's') + ' kept by amux</div>';
+  if (!vs.length) return h + '<div class="mdx-kept-empty">None yet. amux keeps a version each time it saves, uploads, deletes or restores this file.</div>';
+  return h + vs.map(v => '<div class="mdx-kept" data-vid="' + v.id + '">'
+    + '<button type="button" class="mdx-commit-main" data-act="diff"' + (v.stored ? '' : ' disabled') + ' title="Compare this version with the text now">'
+    + '<span class="mdx-commit-when">' + rel(v.at) + '</span>'
+    + '<span class="mdx-commit-subj">v' + v.seq + ' ' + esc(srcName[v.source] || v.source) + (v.stored || v.deleted ? '' : ' · content not kept') + '</span>'
+    + '<span class="mdx-commit-meta">' + esc(v.actor) + (v.reason ? ' · ' + esc(v.reason) : '') + '</span></button>'
+    + (v.stored && _fileEditable(_fileData) ? '<button type="button" class="btn mdx-commit-restore" data-act="restore" title="Put this version in the editor">Restore</button>' : '')
+    + '</div>').join('');
+}
 function _mdxDrawHistory(d) {
   const alt = document.getElementById('mdx-alt');
+  const rel = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; };
+  const kept = _mdxKeptHtml(d, rel);
   if (!d.in_repo) {
-    alt.innerHTML = '<div class="mdx-empty">This file is not in a git repository, so it has no history here. Saving does not keep earlier versions.</div>';
+    alt.innerHTML = kept + '<div class="mdx-empty">This file is not in a git repository, so it has no commit history.</div>';
     return;
   }
-  const rel = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; };
-  let h = '<div class="mdx-hist-head">' + d.commits.length + ' commit' + (d.commits.length === 1 ? '' : 's') + (d.uncommitted ? ' · <span class="mdx-dirty on">edits not committed</span>' : '') + '</div>';
+  let h = kept + '<div class="mdx-hist-head">' + d.commits.length + ' commit' + (d.commits.length === 1 ? '' : 's') + (d.uncommitted ? ' · <span class="mdx-dirty on">edits not committed</span>' : '') + '</div>';
   if (!d.commits.length) h += '<div class="mdx-empty">No commits include this file yet.</div>';
   // A version reads by when it was and what changed; the hash is metadata. The
   // row itself compares it with the text now; Restore is the second, smaller
@@ -40005,12 +40031,24 @@ async function _mdxCommitAt(sha) {
   if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
   return d.content;
 }
-async function _mdxHistoryAct(sha, act) {
-  const c = (_mdx.histFor?.data?.commits || []).find(x => x.sha === sha);
+async function _mdxKeptAt(id) {
+  const r = await fetch(API + '/api/versions/content?path=' + encodeURIComponent(_fileData.path) + '&id=' + encodeURIComponent(id), { headers: _authHeaders() });
+  if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch (e) {} throw new Error(m); }
+  return r.text();
+}
+async function _mdxHistoryAct(sha, act, vid) {
+  let c = null;
+  if (vid) {
+    const v = (_mdx.histFor?.data?.kept?.versions || []).find(x => String(x.id) === String(vid));
+    if (v) c = { short: 'v' + v.seq, subject: v.actor, load: () => _mdxKeptAt(v.id) };
+  } else {
+    const g = (_mdx.histFor?.data?.commits || []).find(x => x.sha === sha);
+    if (g) c = { ...g, load: () => _mdxCommitAt(sha) };
+  }
   if (!c) return;
   try {
-    const content = await _mdxCommitAt(sha);
-    if (act === 'diff') { _mdx.against = { sha, short: c.short, subject: c.subject, content }; _mdxSetTab('diff'); }
+    const content = await c.load();
+    if (act === 'diff') { _mdx.against = vid ? { label: c.short + ' kept by amux (' + c.subject + ')', content } : { sha, short: c.short, subject: c.subject, content }; _mdxSetTab('diff'); }
     else if (act === 'restore') {
       // Edits save themselves, so Restore writes the file: the text now stays
       // one step away, in Diff (compared against it) and in ⌘Z.
@@ -40135,8 +40173,8 @@ function _mdxBind() {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.classList.contains('mdx-diff-saved')) { _mdx.against = null; _mdxRenderDiff(); return; }
-    const row = b.closest('.mdx-commit');
-    if (row) _mdxHistoryAct(row.dataset.sha, b.dataset.act);
+    const row = b.closest('.mdx-commit, .mdx-kept');
+    if (row) _mdxHistoryAct(row.dataset.sha, b.dataset.act, row.dataset.vid);
   });
   const out = document.getElementById('mdx-out-host');
   out.addEventListener('change', e => {
