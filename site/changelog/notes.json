@@ -1,5 +1,80 @@
 [
   {
+    "hash": "8ec669098ae4bf84b03ca407f30a8373832a6f64",
+    "short": "8ec66909",
+    "title": "Every edit a worker makes can be given back",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "versions",
+      "files",
+      "workers"
+    ],
+    "description": "amux now keeps a version of a file each time a worker writes it, whether through an edit tool or a shell command, and each time you save in the markdown editor or change a memory. Build output and caches are skipped. Combined with the earlier save, upload and delete history, almost any change can be restored from its previous bytes."
+  },
+  {
+    "hash": "8a8423e5ff727d4ee36128ac7285bf83b83d804b",
+    "short": "8a8423e5",
+    "title": "Saves, uploads and deletes keep what they replaced",
+    "date": "2026-12-19",
+    "type": "feat",
+    "tags": [
+      "versions",
+      "files"
+    ],
+    "description": "Saving a file in the viewer, overwriting it with an upload or deleting it used to lose the old content. amux now stores the previous bytes before every save, upload, delete and restore, and identical content adds no new version. Credential files keep only a fingerprint."
+  },
+  {
+    "hash": "f685248976f93bc89e1eae4afbc89648737ca484",
+    "short": "f6852489",
+    "title": "Talk to a worker, and it acts as that worker",
+    "date": "2026-12-19",
+    "type": "feat",
+    "tags": [
+      "converse",
+      "voice",
+      "messages"
+    ],
+    "description": "Converse, amux's voice mode, now gives the voice the same tools and reach as the worker you are talking to, with no extra helper to set up. The server runs each tool call once, and every call is written to Messages so you can read later what the voice did."
+  },
+  {
+    "hash": "e6e33977f5f13859c2efbbceee7306fe99cc539c",
+    "short": "e6e33977",
+    "title": "Show the voice a camera or your screen",
+    "date": "2026-12-19",
+    "type": "feat",
+    "tags": [
+      "converse",
+      "voice"
+    ],
+    "description": "Converse now uses OpenAI's live voice model, which listens while it speaks so you can interrupt it naturally. You can also show it your camera or your screen while you talk. Work it delegates still runs through the worker's own permissions."
+  },
+  {
+    "hash": "f15d90630abf84d4a10edb1c225384fdec6b886e",
+    "short": "f15d9063",
+    "title": "Excel files open in the Spreadsheets app",
+    "date": "2026-12-19",
+    "type": "feat",
+    "tags": [
+      "files",
+      "craft"
+    ],
+    "description": "An .xlsx or .xls file now opens in the installed Spreadsheets app from the file viewer, so you can edit it in place. If the app is not installed or does not answer, the built-in viewer shows instead, and Quick view in the menu always opens it."
+  },
+  {
+    "hash": "c2ff9b17a137d19948f39aaa7bd249644ce418f9",
+    "short": "c2ff9b17",
+    "title": "An OpenAI or Gemini key is saved for the right provider",
+    "date": "2026-12-19",
+    "type": "fix",
+    "tags": [
+      "onboarding",
+      "cloud",
+      "providers"
+    ],
+    "description": "The first-run window's API key box used to save every key as an Anthropic key, so a pasted OpenAI or Gemini key never reached Codex or Gemini workers. amux now reads the key's prefix, saves it for the right provider and says which one it saved."
+  },
+  {
     "hash": "698e6b01edb8f355289a084942685d7da83be119",
     "short": "698e6b01",
     "title": "Files opens on your home folder",
