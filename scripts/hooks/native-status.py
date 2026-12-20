@@ -71,6 +71,55 @@ def failure_reason(data):
     return None
 
 
+# Gemini CLI names its lifecycle edges differently; the rest of this file and
+# the server speak the Claude/Codex names.
+GEMINI_EVENTS = {'BeforeTool': 'PreToolUse', 'AfterTool': 'PostToolUse', 'BeforeAgent': 'UserPromptSubmit',
+                 'AfterAgent': 'Stop', 'PreCompress': 'PreCompact'}
+# File tools whose write is kept as a version (docs/design/universal-versioning.md):
+# Claude's Write/Edit/MultiEdit/NotebookEdit and Gemini's write_file/replace name
+# the path; Codex's apply_patch carries it inside the patch headers.
+FILE_TOOLS = ('Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'write_file', 'replace', 'edit')
+PATCH_HEADER = re.compile(r'^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$', re.M)
+MAX_WRITTEN = 64
+
+
+def written_paths(data):
+    """Absolute paths a finished file tool wrote. Only paths leave the hook:
+    never the tool's input or output."""
+    if data.get('hook_event_name') != 'PostToolUse':
+        return []
+    name = str(data.get('tool_name') or '').split('.')[-1]
+    ti = data.get('tool_input')
+    cwd = data.get('cwd') or ''
+    found = []
+    if name in FILE_TOOLS and isinstance(ti, dict):
+        for key in ('file_path', 'notebook_path', 'path', 'absolute_path'):
+            if isinstance(ti.get(key), str) and ti[key].strip():
+                found.append(ti[key].strip())
+                break
+    else:
+        # apply_patch, whether its own tool or a shell heredoc.
+        if isinstance(ti, str):
+            texts = [ti]
+        elif isinstance(ti, dict):
+            texts = [v for v in ti.values() if isinstance(v, str)]
+        else:
+            texts = []
+        for text in texts:
+            if '*** Begin Patch' in text:
+                found.extend(PATCH_HEADER.findall(text))
+    out = []
+    for p in found:
+        if not os.path.isabs(p):
+            if not os.path.isabs(cwd):
+                continue
+            p = os.path.join(cwd, p)
+        p = os.path.normpath(p)
+        if p not in out:
+            out.append(p)
+    return out[:MAX_WRITTEN]
+
+
 def state_for(data):
     event = data.get('hook_event_name')
     if event == 'Notification':
@@ -149,6 +198,8 @@ def deliver_once(root, worker, folder, ssl, urllib_request):
 
 
 def observe(data, root, worker, run, provider, occurred_at):
+    if data.get('hook_event_name') in GEMINI_EVENTS:
+        data = dict(data, hook_event_name=GEMINI_EVENTS[data['hook_event_name']])
     state = state_for(data)
     if state is None:
         return False
@@ -221,6 +272,9 @@ def observe(data, root, worker, run, provider, occurred_at):
                 payload['failure_reason'] = None
                 payload['failure_reason_missing'] = True
                 payload['failure_payload_keys'] = sorted(k for k in data if isinstance(k, str))[:40]
+        written = written_paths(data)
+        if written:
+            payload['tool'] = {'name': str(data.get('tool_name') or '')[:80], 'paths': written}
         target = folder / ('%020d.json' % seq)
         if agent:
             payload['subagent'] = True
@@ -286,7 +340,7 @@ def main():
         deliver(root, worker, run)
         return
     provider = sys.argv[1] if len(sys.argv) > 1 else ''
-    if provider not in ('codex', 'claude'):
+    if provider not in ('codex', 'claude', 'gemini'):
         return
     data = json.load(sys.stdin)
     marker = mark_running(root, worker, run, data.get('hook_event_name', ''))

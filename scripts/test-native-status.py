@@ -184,7 +184,7 @@ class NativeStatus(unittest.TestCase):
             self.assertFalse(observer.deliverer_running(folder))
 
     def test_installer_preserves_other_hooks_idempotently_without_trust_changes(self):
-        for provider in ('claude','codex'):
+        for provider in ('claude','codex','gemini'):
             other={'type':'command','command':'echo other'}
             data={'unrelated':42,'hooks':{'Stop':[{'hooks':[other]}]}}
             first=installer.merge(data,provider,Path('/tmp/a path/native-status.py'))
@@ -194,7 +194,7 @@ class NativeStatus(unittest.TestCase):
             self.assertEqual(second['unrelated'],42)
             self.assertEqual(second['hooks']['Stop'][0]['hooks'],[other])
             self.assertNotIn('bypass',json.dumps(second))
-            self.assertIn('PermissionRequest',second['hooks'])
+            self.assertIn('BeforeTool' if provider=='gemini' else 'PermissionRequest',second['hooks'])
             self.assertNotIn('SubagentStop',second['hooks'])
 
     def test_a_run_killed_at_the_timeout_is_counted_by_the_next_run(self):
@@ -240,5 +240,48 @@ class NativeStatus(unittest.TestCase):
             self.assertRegex(tool, guards[0]['matcher'])
         self.assertNotRegex('Monitor', guards[0]['matcher'])
         self.assertTrue(any('/x/mine.py' in h['command'] for g in pre for h in g['hooks']), 'other hooks kept')
+
+    def test_a_file_tool_write_carries_only_its_absolute_paths(self):
+        # Universal versioning: Codex apply_patch, Gemini write_file/replace and
+        # Claude Write/Edit reach the version store through tool.paths.
+        cases=[
+            ({'tool_name':'apply_patch','cwd':'/repo','tool_input':{'command':'*** Begin Patch\n*** Update File: src/a.rs\n@@\n-secret line\n+x\n*** Add File: /abs/new.md\n+body\n*** End Patch\n'}},
+             ['/repo/src/a.rs','/abs/new.md']),
+            ({'tool_name':'Bash','cwd':'/repo','tool_input':{'command':"apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: old.txt\n*** End Patch\nEOF"}},
+             ['/repo/old.txt']),
+            ({'tool_name':'write_file','tool_input':{'file_path':'/w/out.html','content':'secret body'}},['/w/out.html']),
+            ({'tool_name':'replace','tool_input':{'file_path':'/w/out.html','old_string':'a','new_string':'b'}},['/w/out.html']),
+            ({'tool_name':'Edit','tool_input':{'file_path':'/w/e.py'}},['/w/e.py']),
+            ({'tool_name':'Bash','cwd':'/repo','tool_input':{'command':'ls -la'}},[]),
+            ({'tool_name':'apply_patch','tool_input':{'command':'*** Begin Patch\n*** Update File: rel.rs\n*** End Patch'}},[]),
+        ]
+        for data,want in cases:
+            self.assertEqual(observer.written_paths(dict(data,hook_event_name='PostToolUse')),want,data['tool_name'])
+            self.assertEqual(observer.written_paths(dict(data,hook_event_name='PreToolUse')),[])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            data=dict(cases[0][0],hook_event_name='PostToolUse',session_id='s')
+            self.assertTrue(observer.observe(data,root,'worker','abc','codex',100.0))
+            edge=json.loads(sorted((root/'status-events/worker/abc').glob('0*.json'))[0].read_text())
+            self.assertEqual(edge['tool'],{'name':'apply_patch','paths':['/repo/src/a.rs','/abs/new.md']})
+            self.assertNotIn('secret line',json.dumps(edge))
+
+    def test_gemini_edges_map_onto_the_shared_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for event,state in (('BeforeAgent','active'),('AfterTool','active'),('AfterAgent','idle')):
+                data={'hook_event_name':event,'session_id':'g','tool_name':'write_file','tool_input':{'file_path':'/w/g.md'}}
+                self.assertTrue(observer.observe(data,root,'worker','abc','gemini',100.0),event)
+            edges=[json.loads(p.read_text()) for p in sorted((root/'status-events/worker/abc').glob('0*.json'))]
+            self.assertEqual([e['event'] for e in edges],['UserPromptSubmit','PostToolUse','Stop'])
+            self.assertEqual([e['state'] for e in edges],['active','active','idle'])
+            self.assertEqual(edges[1]['tool']['paths'],['/w/g.md'])
+            self.assertNotIn('tool',edges[0])
+        installed=installer.merge({},'gemini',Path('/x/native-status.py'))
+        self.assertEqual(sorted(installed['hooks']),sorted(installer.GEMINI))
+        hook=installed['hooks']['AfterTool'][0]
+        self.assertEqual(hook['matcher'],'.*')
+        self.assertEqual(hook['hooks'][0]['timeout'],installer.HOOK_TIMEOUT_S*1000)
+        self.assertTrue(hook['hooks'][0]['command'].endswith(' gemini'))
 
 if __name__=='__main__': unittest.main()

@@ -11,7 +11,18 @@ writes: a file tool's write (Edit, Write, MultiEdit, NotebookEdit, from the Post
 report the status hook already sends), a file a Bash command wrote (from the
 observed-edits hook), and every `amux memory` write (content, append, curate). Worker
 writes skip build output and caches and can be turned off with
-`AMUX_VERSIONS_WORKER_WRITES=0`. Not built yet: the pre-image of a worker's FIRST edit
+`AMUX_VERSIONS_WORKER_WRITES=0`.
+
+Provider coverage (2026-12-20): Claude workers report file tools through
+`hook-report.sh`; Codex and Gemini workers report through the passive status hook
+(`native-status.py`), which sends only the absolute paths a finished file tool wrote
+(`tool.paths`): Codex `apply_patch` (its own tool or a shell heredoc, read from the
+patch headers), Gemini `write_file` / `replace`, Claude `Write` / `Edit`. Gemini
+workers now get that hook (`AfterTool` and its other edges, mapped onto the shared
+names) and the native status launch. An isolated worker's edges stay status only and
+are not versioned.
+
+Not built yet: the pre-image of a worker's FIRST edit
 to a file amux never saw (PostToolUse runs after the write), row assets (phase 3), the
 folder watcher for writes no hook reports, retention and pinning (phase 5).
 

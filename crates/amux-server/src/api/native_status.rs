@@ -426,6 +426,9 @@ fn apply(
     // `session_reports` blob or every status event row.
     if let Some(map) = report.as_object_mut() {
         map.remove("prompt");
+        // Written paths go to the version store (`record_written`), not the
+        // fleet-wide report.
+        map.remove("tool");
     }
     report["ts"] = event["event_ts"].clone();
     report["received_at"] = json!(now);
@@ -533,6 +536,7 @@ pub(crate) async fn post(state: &AppState, name: &str, body: &Value) -> Response
             // Only an APPLIED edge: a duplicate or replayed observation of the
             // same submit must not write the prompt twice.
             if out.applied {
+                record_written(&worker, &event);
                 if let Some(prompt) = prompt {
                     super::pane_prompts::record(state, &worker, &prompt).await;
                 }
@@ -553,6 +557,37 @@ pub(crate) async fn post(state: &AppState, name: &str, body: &Value) -> Response
         )
             .into_response(),
     }
+}
+
+/// Keep a version of every file a Codex, Gemini or Claude file tool wrote
+/// (docs/design/universal-versioning.md). The hook sends only the absolute
+/// paths (`tool.paths`, from `native-status.py`'s `written_paths`), never the
+/// tool's input. An isolated worker's observation stays status only.
+fn record_written(worker: &str, event: &Value) {
+    let Some(paths) = event["tool"]["paths"].as_array() else {
+        return;
+    };
+    let paths = written_paths(paths);
+    if paths.is_empty() || tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    if super::session_verbs::session_is_isolated(worker) {
+        tracing::debug!(worker, n = paths.len(), verdict = "native_write_not_versioned_isolated",
+            "isolated worker: file writes observed for status only");
+        return;
+    }
+    super::versions::record_worker_writes(paths, worker.to_string(), "edit_tool");
+}
+
+/// Absolute paths from a hook's `tool.paths`, bounded. A relative path is
+/// dropped: the hook resolves against the tool's cwd before sending.
+fn written_paths(raw: &[Value]) -> Vec<std::path::PathBuf> {
+    raw.iter()
+        .filter_map(Value::as_str)
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .take(64)
+        .collect()
 }
 
 /// The prompt a UserPromptSubmit observation carries, if any. Older hooks and
@@ -686,6 +721,7 @@ fn replay_run(state: &AppState, name: &str, dir: &Path) {
         };
         let worker = name.to_owned();
         let prompt = submitted_prompt(&body);
+        let tool = json!({"tool": body["tool"].clone()});
         let current = dir.parent().unwrap_or(dir).join("current.json");
         if let Ok(reply) = state.store.write(move |conn| {
             let launch = std::fs::read_to_string(current)
@@ -696,6 +732,9 @@ fn replay_run(state: &AppState, name: &str, dir: &Path) {
         }) {
             // A prompt submitted while the server was down still belongs in
             // the ledger once the spool is replayed (F8(c)).
+            if reply.applied {
+                record_written(name, &tool);
+            }
             if let (true, Some(prompt), Ok(rt)) =
                 (reply.applied, prompt, tokio::runtime::Handle::try_current())
             {
@@ -857,6 +896,20 @@ mod tests {
         assert!(path.is_dir());
         assert!(!std::fs::read_dir(home.path()).unwrap().any(|p| p.unwrap().file_name().to_string_lossy().starts_with(".native-status-")));
     }
+    #[test]
+    fn only_absolute_written_paths_reach_the_version_store_bounded() {
+        let raw: Vec<Value> = [json!("/a/b.md"), json!("rel/c.rs"), json!(7), json!("/d")]
+            .into_iter()
+            .chain((0..100).map(|i| json!(format!("/many/{i}"))))
+            .collect();
+        let got = written_paths(&raw);
+        assert_eq!(got[0], std::path::PathBuf::from("/a/b.md"));
+        assert_eq!(got[1], std::path::PathBuf::from("/d"));
+        assert_eq!(got.len(), 64);
+        assert!(got.iter().all(|p| p.is_absolute()));
+        // No runtime (the replay at startup before one exists): nothing is spawned.
+        record_written("w", &json!({"tool":{"paths":["/a/b.md"]}}));
+    }
     fn event(seq: u64, ts: f64, turn: &str, kind: &str) -> Value {
         json!({"run_id":"run","provider":"codex","sequence":seq,"event_ts":ts,"state":"active","turn_id":turn,"event":kind})
     }
@@ -887,11 +940,18 @@ mod tests {
         ] {
             let mut e = event(seq, now - 10.0 + seq as f64, "t", kind);
             e["state"] = json!(status);
+            if kind == "PostToolUse" {
+                e["tool"] = json!({"name":"apply_patch","paths":["/w/written-by-codex.md"]});
+            }
             std::fs::write(folder.join(format!("{seq:020}.json")), e.to_string()).unwrap();
         }
         // These files stand for a network outage across the entire turn.
         replay_run(&state, "native-hermetic-test", &folder);
         let conn = state.store.read().unwrap();
+        let kept: u64 = conn
+            .query_row("SELECT count(*) FROM session_events WHERE instr(data, 'written-by-codex') > 0", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 0, "written paths go to the version store, not the status history");
         let count: u64 = conn
             .query_row(
                 "SELECT count(*) FROM session_events WHERE type='session.native_status'",

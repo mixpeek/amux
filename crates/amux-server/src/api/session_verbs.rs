@@ -19227,7 +19227,7 @@ pub(crate) async fn start_session(
     // an earlier shell setup line was delayed by interactive initialization.
     // Passive status identity survives raw-mode routing scrubbing. It grants no
     // board, prompt, or automation capability. Bind it before the first hook.
-    let status_launch = if matches!(provider.as_str(), "codex" | "claude") {
+    let status_launch = if matches!(provider.as_str(), "codex" | "claude" | "gemini") {
         match super::native_status::begin_launch(name, &provider) {
             Ok(launch) => Some(launch),
             Err(error) => {
