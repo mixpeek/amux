@@ -12458,6 +12458,20 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .dict-context { width: 100%; margin-top: var(--space-1-5); }
 .dict-set-actions { display: flex; justify-content: flex-end; margin-top: var(--space-1-5); }
 .dict-set-gap { margin-top: var(--space-3); }
+.dict-set-actions { gap: var(--space-2); }
+/* Snippets: trigger beside its text; stacked on a phone (app.js _dictSnipRows). */
+.dict-snip-row { display: flex; gap: var(--space-2); align-items: flex-start; margin-top: var(--space-2); }
+.dict-snip-trigger { flex: 0 0 30%; min-width: 0; }
+.dict-snip-text { flex: 1; min-width: 0; resize: vertical; }
+.dict-dictacts { display: flex; gap: var(--space-2); flex-shrink: 0; }
+#dict-file-btn { flex-shrink: 0; }
+@media (max-width: 600px) {
+  .dict-snip-row { flex-wrap: wrap; }
+  .dict-snip-trigger { flex: 1 1 calc(100% - 56px); }
+  .dict-snip-text { flex: 1 1 100%; order: 3; }
+  .dict-snip-del, .dict-dictacts .btn, #dict-file-btn { min-height: 44px; min-width: 44px; }
+  .dict-dictbar { flex-wrap: wrap; }
+}
 
 /* Settings > This Mac (app.js _macSettingsRender) */
 #settings-tab-mac[hidden] { display: none; }

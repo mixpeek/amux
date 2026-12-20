@@ -998,6 +998,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="dict-subtabs">
       <select id="dict-g-scope" class="input dict-scope-sel" aria-label="Which dictations" onchange="_dictGScope=this.value;_dictRenderGHistory()"></select>
       <input type="search" id="dict-g-search" class="dict-search" placeholder="Search&hellip;" aria-label="Search dictations" oninput="_dictRenderGHistory()">
+      <button type="button" class="btn" id="dict-file-btn" onclick="document.getElementById('dict-file-input').click()" title="Transcribe an audio or video file (up to 25 MB) into Dictation history">Add file</button>
+      <input type="file" id="dict-file-input" accept="audio/*,video/*" hidden onchange="_dictTranscribeFile(this)">
     </div>
     <div id="dict-g-outbox"></div>
     <div id="dict-g-body" class="dict-body"></div>

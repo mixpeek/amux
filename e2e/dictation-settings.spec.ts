@@ -77,7 +77,7 @@ test('the microphone is saved on this device, sources and context on the server'
   await page.locator('#dict-src-contacts').check();
   await page.locator('#dict-context').fill('I run Mixpeek and talk about Tailspin.');
   await page.locator('#dict-context-save').click();
-  await expect.poll(async () => (await serverSettings(page)).settings).toEqual({
+  await expect.poll(async () => (await serverSettings(page)).settings).toMatchObject({
     mic: '', context: 'I run Mixpeek and talk about Tailspin.', workers: false, contacts: true });
 
   // This device after a reload: still its own microphone.

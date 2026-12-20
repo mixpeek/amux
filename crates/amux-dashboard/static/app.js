@@ -33899,7 +33899,7 @@ async function _dictSettingsLoad() {
 async function _dictSettingsEnsure() {
   if (!_dictSettings) await _dictSettingsLoad();
   else if (Date.now() - _dictSettingsAt > 60000) _dictSettingsLoad();
-  return _dictSettings || { mic: '', context: '', workers: true, contacts: false };
+  return _dictSettings || { mic: '', context: '', workers: true, contacts: false, language: 'en' };
 }
 // Saves run one at a time, and each carries every edit made so far: two quick changes (a
 // switch, then the context) sent at once could land out of order and the older one
@@ -34130,8 +34130,45 @@ function _dictBeacon(verdict, extra) {
       .catch(e => console.warn('dictation: take event not recorded', verdict, e));
   } catch (e) { console.warn('dictation: take event not recorded', verdict, e); }
 }
+// Where a take's words will land, for the server's cleanup (dictation_clean.rs):
+// only the kinds switched on under Dictation settings > Context for cleanup. The
+// composer's own text counts as "text around the cursor". Captured when the take
+// starts, because the field can change while you talk.
+let _dictCtx = null;
+function _dictTargetContext() {
+  const k = (_dictSettings && _dictSettings.context_kinds) || { app: true, window_title: true };
+  const c = {};
+  if (k.app) c.app = 'amux';
+  if (k.window_title) c.window_title = (typeof peekSession !== 'undefined' && peekSession) ? 'worker ' + peekSession : (document.title || '');
+  if (k.url) c.url = location.origin + location.pathname;
+  if (k.surrounding || k.selection) {
+    const comp = document.getElementById('peek-cmd-input');
+    const ae = document.activeElement;
+    const typed = ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && /^(text|search|url|email)?$/i.test(ae.getAttribute('type') || ''))) ? ae : null;
+    const el = typed || comp;
+    if (el && typeof el.value === 'string') {
+      const v = el.value;
+      // The composer takes dictation at its end (_dictInsert); another field at its caret.
+      const a = el === comp ? v.length : (el.selectionStart ?? v.length), b = el === comp ? v.length : (el.selectionEnd ?? v.length);
+      if (k.surrounding) { c.before = v.slice(Math.max(0, a - 6000), a); c.after = v.slice(b, b + 3000); }
+      if (k.selection && b > a) c.selection = v.slice(a, b).slice(0, 3000);
+    }
+  }
+  return Object.keys(c).length ? c : null;
+}
+// The context as the X-Amux-Dictation-Context header: base64 of its UTF-8 JSON.
+function _dictCtxHeader(c) {
+  if (!c) return {};
+  try {
+    const u8 = new TextEncoder().encode(JSON.stringify(c));
+    let bin = '';
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return { 'X-Amux-Dictation-Context': btoa(bin) };
+  } catch (e) { console.warn('dictation: context not attached', e); return {}; }
+}
 function _dictNewTake(path) {
   _dictTakeId = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  _dictCtx = _dictTargetContext();
   _dictPeak = 0; _dictVoiced = 0; _dictFrames = 0; _dictCtxState = '';
   return _dictTakeId;
 }
@@ -34392,14 +34429,15 @@ function _dictNativeStart(bridge) {
   _dictCancelled = false;
   _dictNewTake('native');
   _dictBeacon('dict_take_started', { path: 'native', mic_asked: _dictMic() || '' });
-  _dictNative = { at: Date.now(), take: _dictTakeId, heardAt: 0 };
+  _dictNative = { at: Date.now(), take: _dictTakeId, heardAt: 0, ctx: _dictCtx };
   _dictRecording = true; _dictStartedAt = Date.now();
   document.getElementById('dict-rec-btn')?.classList.add('recording');
   _dictTick();
   _dictTell({ op: 'native_take', on: true });
   _dictNativeWatch();
   const mic = _dictMic();
-  bridge.postMessage({ op: 'start', take: _dictTakeId, hints: _dictNativeHints(), input: mic });
+  // `lang`: Dictation settings > Language, for the app's recognizer ('auto' detects).
+  bridge.postMessage({ op: 'start', take: _dictTakeId, hints: _dictNativeHints(), input: mic, lang: (_dictSettings && _dictSettings.language) || 'en' });
   if (mic) { const take = _dictTakeId; setTimeout(() => _dictSilentCheck(take, mic), 1600); }
   if (_dictSettings && _dictSettings.mic) _dictSettingsEnsure();
 }
@@ -34560,7 +34598,8 @@ async function _dictNativeDone(ev, take) {
   // runs to the end. The take id is the clip, so a retry is the same row.
   const session = peekSession || '';
   const clip = 'n' + String((take && take.take) || _dictTakeId || Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
-  const save = _dictNativeSave({ text, engine: 'apple', audio: ev.audio || '', mime: ev.mime || 'audio/mp4', session, dur_ms: ev.ms || 0, source: 'mac_app' }, clip);
+  const save = _dictNativeSave({ text, engine: 'apple', audio: ev.audio || '', mime: ev.mime || 'audio/mp4', session, dur_ms: ev.ms || 0, source: 'mac_app',
+    context: (take && take.ctx) || undefined }, clip);
   const quick = await Promise.race([save, new Promise(r => setTimeout(() => r(null), 1500))]);
   let saved = !!(quick && quick.ok);
   if (quick && quick.text) text = quick.text;
@@ -34812,7 +34851,7 @@ async function _dictOutboxAdd(blob, mime, ms) {
   try {
     const bytes = await blob.arrayBuffer();
     await _dictUpdate(q => q.concat([{ id, bytes, mime, ms, ts: Date.now(), session: peekSession || '', take: _dictTakeId,
-      state: 'pending', attempts: 0, last: 0, error: '', text: '' }]));
+      ctx: _dictCtx || null, state: 'pending', attempts: 0, last: 0, error: '', text: '' }]));
     return id;
   } catch (e) {
     if (e && e.message === 'dict_write_timeout') _dictStoreHung('dict_write_timeout');
@@ -34873,7 +34912,7 @@ async function _dictSendDirect(blob, mime, ms) {
   const url = API + '/api/dictate?session=' + encodeURIComponent(peekSession || '')
     + '&dur_ms=' + (ms || 0) + '&mime=' + encodeURIComponent(mime || 'audio/webm') + '&clip=' + encodeURIComponent(clip);
   try {
-    const r = await fetch(url, { method: 'POST', headers: _authHeaders({ 'Content-Type': mime || 'audio/webm' }),
+    const r = await fetch(url, { method: 'POST', headers: _authHeaders(Object.assign({ 'Content-Type': mime || 'audio/webm' }, _dictCtxHeader(_dictCtx))),
       body: blob, signal: AbortSignal.timeout(120000) });
     const d = await r.json();
     if (d.code === 'audio_unreadable') {
@@ -34975,11 +35014,11 @@ async function _dictTrySendOnce(id, interactive) {
     let bin = '';
     for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
     sendBody = JSON.stringify({ text: it.heard, engine: it.engine || 'apple', audio: btoa(bin), mime: it.mime || 'audio/mp4',
-      session: it.session || '', dur_ms: it.ms || 0, source: it.source || 'mac_app' });
+      session: it.session || '', dur_ms: it.ms || 0, source: it.source || 'mac_app', context: it.ctx || undefined });
     ctype = 'application/json';
   }
   try {
-    const r = await fetch(url, { method: 'POST', headers: _authHeaders({ 'Content-Type': ctype }),
+    const r = await fetch(url, { method: 'POST', headers: _authHeaders(Object.assign({ 'Content-Type': ctype }, it.heard ? {} : _dictCtxHeader(it.ctx))),
                                  body: sendBody, signal: ctl.signal });
     clearTimeout(timer);
     const d = await r.json();
@@ -35465,7 +35504,8 @@ function _dictLearnedToast(from, to, id, key, ask) {
     try { declined = JSON.parse(localStorage.getItem('amux_dict_declined') || '[]'); } catch (e) { console.warn('dictation: unreadable declined list', e); }
     declined.push(key);
     try { localStorage.setItem('amux_dict_declined', JSON.stringify(declined.slice(-200))); } catch (e) { console.warn('dictation: could not save the declined fix', e); }
-    const r = id ? await fetch(API + '/api/dictation/dict/' + id, { method: 'DELETE', headers: _authHeaders() }).catch(() => null) : null;
+    // Undo also puts it on the never-learn list, so no later edit teaches it again.
+    const r = id ? await fetch(API + '/api/dictation/dict/' + id + '?never_learn=1', { method: 'DELETE', headers: _authHeaders() }).catch(() => null) : null;
     _dictBeacon(r && r.ok ? 'dict_correction_undone' : 'dict_correction_undo_failed', {});
     showToast(r && r.ok ? 'Removed \u201c' + to + '\u201d from the dictionary' : 'Could not remove it from the dictionary');
   };
@@ -35707,7 +35747,10 @@ function _dictRenderDict() {
   const body = document.getElementById('dict-dict-body');
   if (!body) return;
   let html = '<div class="dict-dictbar"><span class="dict-dicthint">Terms and names amux should always spell correctly '
-    + 'in your dictation.</span><button class="btn primary" onclick="_dictAddWord()">Add new</button></div>';
+    + 'in your dictation.</span><span class="dict-dictacts"><button class="btn" onclick="_dictExport()" title="Download the dictionary, snippets and never-learn list as JSON">Export</button>'
+    + '<button class="btn" onclick="document.getElementById(\'dict-import-input\').click()" title="Add words, snippets and never-learn entries from an exported file">Import</button>'
+    + '<input type="file" id="dict-import-input" accept="application/json,.json" hidden onchange="_dictImport(this)">'
+    + '<button class="btn primary" onclick="_dictAddWord()">Add new</button></span></div>';
   if (!_dictWords.length) {
     html += '<div class="dict-empty">No words yet.<br><span style="font-size:var(--fs-base)">Add jargon, worker names, '
       + 'people — or fix a misspelling the model keeps making.</span></div>';
@@ -35721,6 +35764,75 @@ function _dictRenderDict() {
       + '</div></div>').join('');
   }
   body.innerHTML = html;
+}
+// The dictionary, snippets and never-learn list as one JSON file (GET /api/dictation/dict/export).
+async function _dictExport() {
+  try {
+    const r = await fetch(API + '/api/dictation/dict/export', { headers: _authHeaders() });
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
+    a.download = 'amux-dictionary.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    _dictBeacon('dict_exported', { words: (d.dictionary || []).length });
+  } catch (e) { showToast('Could not export the dictionary: ' + ((e && e.message) || e)); }
+}
+// An exported file merged in: words already there are skipped (POST /api/dictation/dict/import).
+async function _dictImport(input) {
+  const f = input && input.files && input.files[0];
+  if (input) input.value = '';
+  if (!f) return;
+  try {
+    const r = await fetch(API + '/api/dictation/dict/import', { method: 'POST',
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: await f.text() });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+    _dictBeacon('dict_imported', { added: d.added || 0, already: d.already || 0 });
+    showToast('Imported ' + (d.added || 0) + ' new ' + (d.added === 1 ? 'word' : 'words') + (d.already ? ' (' + d.already + ' already there)' : ''));
+    _dictGlobalLoad();
+  } catch (e) { showToast('Could not import that file: ' + ((e && e.message) || e)); }
+}
+// An audio or video file transcribed into Dictation history, as a take with source "file".
+function _dictFileDuration(f) {
+  return new Promise(res => {
+    let settled = false;
+    const done = v => { if (settled) return; settled = true; try { URL.revokeObjectURL(u); } catch (e) { console.warn('dictation: could not release the file preview URL', e); } res(Math.round(v || 0)); };
+    let u = '';
+    try {
+      u = URL.createObjectURL(f);
+      const a = document.createElement(/^video\//.test(f.type) ? 'video' : 'audio');
+      a.preload = 'metadata';
+      a.onloadedmetadata = () => done(isFinite(a.duration) ? a.duration * 1000 : 0);
+      a.onerror = () => done(0);
+      setTimeout(() => done(0), 3000);
+      a.src = u;
+    } catch (e) { done(0); }
+  });
+}
+async function _dictTranscribeFile(input) {
+  const f = input && input.files && input.files[0];
+  if (input) input.value = '';
+  if (!f) return;
+  if (f.size > 25 * 1024 * 1024) { showToast('That file is over 25 MB, the most one take can be'); return; }
+  const mime = (f.type || 'audio/mpeg').split(';')[0];
+  const ms = await _dictFileDuration(f);
+  const clip = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  _dictBeacon('dict_file_sent', { bytes: f.size, ms, mime });
+  showToast('Transcribing ' + f.name + '…');
+  try {
+    const r = await fetch(API + '/api/dictate?source=file&mime=' + encodeURIComponent(mime) + '&dur_ms=' + ms + '&clip=' + clip,
+      { method: 'POST', _skipOutbox: true, headers: _authHeaders({ 'Content-Type': mime }), body: f, signal: AbortSignal.timeout(600000) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+    _dictBeacon('dict_file_done', { words: d.words || 0, engine: d.engine || '' });
+    showToast(d.words ? 'Added ' + d.words + ' words from ' + f.name + ' to Dictation history' : 'No speech was found in ' + f.name);
+    _dictGHistoryLoad();
+  } catch (e) {
+    _dictBeacon('dict_file_failed', { error: String((e && e.message) || e).slice(0, 120) });
+    showToast('Could not transcribe ' + f.name + ': ' + ((e && e.message) || e));
+  }
 }
 async function _dictAddWord(existing, teach) {
   const w = existing || null;
@@ -35805,6 +35917,10 @@ function _dictRenderSettings() {
   // A repaint (the tab's background reload) keeps context typed but not saved yet.
   const prevCtx = document.getElementById('dict-context');
   const typed = prevCtx && prevCtx.value !== (ds.context || '') ? prevCtx.value : null;
+  const prevNever = document.getElementById('dict-never');
+  const typedNever = prevNever && prevNever.value !== (ds.never_learn || []).join('\n') ? prevNever.value : null;
+  const prevSnips = document.getElementById('dict-snips');
+  const typedSnips = prevSnips && prevSnips.dataset.dirty ? _dictSnipCollect() : null;
   const count = (n, one, many) => (typeof n === 'number') ? ' <span class="dict-sethint">(' + n + ' ' + (n === 1 ? one : many) + ')</span>' : '';
   body.innerHTML =
     '<div class="dict-settings">'
@@ -35818,6 +35934,7 @@ function _dictRenderSettings() {
     + '<div class="dict-sethint">About you and what you talk about: names, products, jargon. Dictation uses it to settle unclear words.</div>'
     + '<textarea id="dict-context" class="input dict-context" rows="4" maxlength="4000" placeholder="e.g. I run Mixpeek; I talk about amux workers, Rust, GKE and our customers Tailspin and Contoso.">' + esc(ds.context || '') + '</textarea>'
     + '<div class="dict-set-actions"><button class="btn primary" id="dict-context-save" onclick="_dictSettingsSave({context:(document.getElementById(\'dict-context\')||{}).value||\'\'})">Save context</button></div>'
+    + _dictCleanupRows(ds)
     + _dictEngineRows()
     + '<div class="dict-sethint">Which engine Dictate and Recordings use is one setting: '
     + '<button type="button" class="btn" onclick="_transcriptionOpenSettings()">Transcription settings</button></div>'
@@ -35834,7 +35951,84 @@ function _dictRenderSettings() {
     + 'recording itself: it is uploaded to your amux server, which transcribes it on this Mac (Gemini only when the engine above says so) and returns only text.</div>'
     + '</div>';
   if (typed !== null) { const ta = document.getElementById('dict-context'); if (ta) ta.value = typed; }
+  if (typedNever !== null) { const ta = document.getElementById('dict-never'); if (ta) ta.value = typedNever; }
+  if (typedSnips !== null) { const box = document.getElementById('dict-snips'); if (box) { box.innerHTML = _dictSnipRows(typedSnips); box.dataset.dirty = '1'; } }
   _dictRenderMicPicker();
+}
+// Language, formatting, context, final pass, snippets and never-learn: one
+// server-side value each, so every surface (this page, the Mac app, the phone
+// keyboard) dictates the same way.
+const _DICT_LANGS = [['en', 'English'], ['auto', 'Detect automatically'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
+  ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['sv', 'Swedish'], ['da', 'Danish'], ['no', 'Norwegian'], ['fi', 'Finnish'],
+  ['pl', 'Polish'], ['cs', 'Czech'], ['tr', 'Turkish'], ['el', 'Greek'], ['ru', 'Russian'], ['uk', 'Ukrainian'], ['ar', 'Arabic'],
+  ['he', 'Hebrew'], ['hi', 'Hindi'], ['id', 'Indonesian'], ['vi', 'Vietnamese'], ['th', 'Thai'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']];
+function _dictSetNested(group, key, val) {
+  const cur = Object.assign({}, ((_dictSettingsWant || _dictSettings || {})[group]) || {});
+  cur[key] = val;
+  return _dictSettingsSave({ [group]: cur });
+}
+function _dictCleanupRows(ds) {
+  const f = Object.assign({ filler_words: true, spoken_punctuation: false, numerals: false, profanity: false }, ds.formatting || {});
+  const k = Object.assign({ app: true, window_title: true, document: false, url: false, surrounding: false, selection: false }, ds.context_kinds || {});
+  const lang = ds.language || 'en';
+  const langs = _DICT_LANGS.some(l => l[0] === lang) ? _DICT_LANGS : _DICT_LANGS.concat([[lang, lang]]);
+  const box = (group, key, on, label) => '<label class="dict-set-row"><span><input type="checkbox" id="dict-' + group + '-' + key + '"'
+    + (on ? ' checked' : '') + ' onchange="_dictSetNested(\'' + group + '\',\'' + key + '\',this.checked)"> ' + label + '</span></label>';
+  const fp = ds.final_pass || 'off';
+  return '<div class="dict-set-row"><b>Language</b><select id="dict-lang" class="input" onchange="_dictSettingsSave({language:this.value})">'
+    + langs.map(l => '<option value="' + esc(l[0]) + '"' + (l[0] === lang ? ' selected' : '') + '>' + esc(l[1]) + '</option>').join('') + '</select></div>'
+    + '<div class="dict-sethint">What you speak. Every engine hears in it; Detect automatically suits more than one language.</div>'
+    + '<div class="dict-set-row"><b>Formatting</b><span></span></div>'
+    + box('formatting', 'filler_words', f.filler_words, 'Remove filler words (um, uh)')
+    + box('formatting', 'spoken_punctuation', f.spoken_punctuation, 'Spoken punctuation ("comma", "period", "new line")')
+    + box('formatting', 'numerals', f.numerals, 'Numbers as digits ("twenty three" is 23)')
+    + box('formatting', 'profanity', f.profanity, 'Mask swear words')
+    + '<div class="dict-set-row"><b>Context for cleanup</b><span></span></div>'
+    + '<div class="dict-sethint">What a take may send about where its words go, so cleanup can fit them in. A kind switched off is never read or sent; the server logs only lengths.</div>'
+    + box('context_kinds', 'app', k.app, 'App name')
+    + box('context_kinds', 'window_title', k.window_title, 'Window title')
+    + box('context_kinds', 'document', k.document, 'Document name')
+    + box('context_kinds', 'url', k.url, 'Web address (without its query)')
+    + box('context_kinds', 'surrounding', k.surrounding, 'Text around the cursor')
+    + box('context_kinds', 'selection', k.selection, 'Selected text')
+    + '<div class="dict-set-row"><b>Final pass</b><select id="dict-final-pass" class="input" onchange="_dictSettingsSave({final_pass:this.value})">'
+    + [['off', 'Off'], ['auto', 'Long takes, on this Mac only'], ['always', 'Every take']].map(o => '<option value="' + o[0] + '"' + (o[0] === fp ? ' selected' : '') + '>' + o[1] + '</option>').join('')
+    + '</select></div>'
+    + '<div class="dict-sethint">When a device heard the take itself, the server hears it again with its own engine and keeps the better words. Long takes means 20 seconds or more, with the local engine, so nothing leaves this Mac.</div>'
+    + '<div class="dict-set-row"><b>Snippets</b><span></span></div>'
+    + '<div class="dict-sethint">Say the trigger and its text is typed instead, on every device. Punctuation and capitals around the trigger do not matter.</div>'
+    + '<div id="dict-snips" oninput="this.dataset.dirty=\'1\'">' + _dictSnipRows(ds.snippets || []) + '</div>'
+    + '<div class="dict-set-actions"><button type="button" class="btn" onclick="_dictSnipAdd()">Add snippet</button>'
+    + '<button type="button" class="btn primary" id="dict-snips-save" onclick="_dictSnipSave()">Save snippets</button></div>'
+    + '<div class="dict-set-row"><b>Never learn</b><span></span></div>'
+    + '<div class="dict-sethint">Words dictation never adds to the dictionary from your edits, one per line. Undo on a learned word adds it here.</div>'
+    + '<textarea id="dict-never" class="input dict-context" rows="3" placeholder="e.g. gonna">' + esc((ds.never_learn || []).join('\n')) + '</textarea>'
+    + '<div class="dict-set-actions"><button type="button" class="btn primary" id="dict-never-save" onclick="_dictSettingsSave({never_learn:(document.getElementById(\'dict-never\')||{}).value.split(\'\\n\')})">Save list</button></div>';
+}
+function _dictSnipRows(list) {
+  return (list || []).map(sn => '<div class="dict-snip-row">'
+    + '<input class="input dict-snip-trigger" aria-label="Trigger phrase" placeholder="Say this" maxlength="80" value="' + esc(sn.trigger || '') + '">'
+    + '<textarea class="input dict-snip-text" aria-label="Snippet text" rows="2" maxlength="4000" placeholder="To type this">' + esc(sn.text || '') + '</textarea>'
+    + '<button type="button" class="btn dict-snip-del" title="Remove snippet" aria-label="Remove snippet" onclick="const b=document.getElementById(\'dict-snips\');this.closest(\'.dict-snip-row\').remove();if(b)b.dataset.dirty=\'1\'">' + _icon('trash-2') + '</button>'
+    + '</div>').join('');
+}
+function _dictSnipCollect() {
+  return [...document.querySelectorAll('#dict-snips .dict-snip-row')].map(r => ({
+    trigger: (r.querySelector('.dict-snip-trigger') || {}).value || '', text: (r.querySelector('.dict-snip-text') || {}).value || '' }))
+    .filter(x => x.trigger.trim() || x.text.trim());
+}
+function _dictSnipAdd() {
+  const box = document.getElementById('dict-snips');
+  if (!box) return;
+  box.insertAdjacentHTML('beforeend', _dictSnipRows([{ trigger: '', text: '' }]));
+  box.dataset.dirty = '1';
+  const rows = box.querySelectorAll('.dict-snip-trigger');
+  rows[rows.length - 1]?.focus();
+}
+async function _dictSnipSave() {
+  const ok = await _dictSettingsSave({ snippets: _dictSnipCollect() });
+  const box = document.getElementById('dict-snips');
+  if (ok && box) { delete box.dataset.dirty; box.innerHTML = _dictSnipRows((_dictSettings || {}).snippets || []); }
 }
 async function _dictRenderMicPicker() {
   const host = document.getElementById('dict-mic-host');
