@@ -200,6 +200,18 @@ Pass: `commit` matches your sha. Use `commit` for "did source change?" and
 `build` for "same process image?" — the builder swaps the binary on any commit,
 so bracket every measurement with `build`.
 
+## Board cards that wait on the outside (`api/board_block_reasons.rs`)
+
+```bash
+curl -sk "$(amux url)/api/board/block-reasons"        # dry run: what the reconcile would move
+amux board backlog <ID> --trigger "An approved remote device for testing"   # as a worker
+```
+
+Pass: the dry run reports `measured: true` with `n_considered` above zero and
+`moved_per_worker` empty after the startup pass; the worker park is refused with
+409 `block_reason_not_allowed`, and the same park with
+`blocked_reason: "money"` is accepted and logs `blocked_reason: money` on the card.
+
 ## A scheduled or launchd job
 
 The hand-run is not the scheduled run: the exec environment differs, and that is

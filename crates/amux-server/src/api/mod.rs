@@ -21,6 +21,7 @@ pub mod desktop_handoff;
 pub mod discover;
 pub mod scratchpad;
 pub(crate) mod send_profile;
+pub(crate) mod board_block_reasons;
 pub(crate) mod board_groom;
 pub mod prompt_block;
 pub mod land_approvals;

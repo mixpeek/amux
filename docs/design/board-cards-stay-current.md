@@ -165,3 +165,28 @@ works.
 | 2 | 7.8 | Every close carries an `archive_outcome`, evidence, a verdict line and an undo; reopen-within-7-days as the false-close rate; the staleness endpoint with `measured`. A4/A5 6 → 9. | No target or self-filing invariant; stale cards keep being created. |
 | 3 | 8.4 | `board.cards_current` invariant with targets (15% stale, 5% reopens) that files its own card; prevention through "done when" and revisit dates; a dry run before any close. Loop 6 → 9. | `doing` cards and gone lanes unhandled; the grooming turn's context was unspecified, which risked amux steering the model's judgment. |
 | 4 | 9.0 | `doing` without a heartbeat goes back to `todo` (never closed); gone lanes route to their creator or the owner; the grooming payload is context only, with the existing verbs; isolated and board-off lanes skipped. A2 8 → 9, A3 7 → 9. | None blocking. To watch in rollout: the 20-card cap and the 7-day threshold. |
+
+## Cards wait on the outside only for money or outreach (2026-12-20)
+
+Owner: "it keeps making cards blocked by outside dependencies. this should not be the case for
+anything that doesnt require money or external communication", then "i dont want it to ask me for
+anything i want it to use discretion".
+
+Measured that day on summon-project: 15 cards the worker parked itself (12 from doing, 3 from
+todo), each with a trigger naming something outside it ("An actual authorized mobile device"),
+each given a 14-day revisit nobody acted on.
+
+- `AMUX_BOARD_BLOCK_REASONS` (Scope tab, worker > group > global, default `money,outreach`)
+  lists the reasons a card may wait on the outside.
+- A worker PATCH that leaves a card in backlog, needsyou or blocked with an outside trigger
+  (a `source_ref` sentence, no `depends_on`) is refused 409 `block_reason_not_allowed` unless it
+  carries `blocked_reason` from that list. The refusal tells the worker to finish it on its own
+  judgment: build what is missing, use a fixture or substitute, pick a default, or close it with
+  a reason. The owner's writes, internal `depends_on` chains and a plain planned backlog card are
+  never refused. An accepted reason is logged on the card as `blocked_reason: <r>`.
+- For money or outreach the worker still does not wait on the owner: it uses `amux order` or the
+  held-send queue and moves on; the reason only records why that step went that way.
+- Every worker's context carries one paragraph saying the same, composed from the setting.
+- A one-time reconcile at startup moved existing worker parks back to todo with a note
+  (`GET /api/board/block-reasons` reports, `POST` re-applies; owner only). It skips owner,
+  archived and allowed-reason cards and logs one verdict per card.

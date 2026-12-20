@@ -552,6 +552,9 @@ async fn groom_sweep(state: &AppState, now_secs: i64) -> Result<(usize, usize), 
 
 pub async fn tick(state: AppState) {
     let now_secs = crate::config::now_f64() as i64;
+    // Once per home (a marker file), the outside-dependency reconcile
+    // (AMUX_BOARD_BLOCK_REASONS). Runs here so it goes through the job registry.
+    crate::api::board_block_reasons::startup_once(state.clone()).await;
 
     let (ny_warned, ny_discarded) = needsyou_sweep(&state, now_secs).await;
     let (af_discarded, bl_flagged) = stale_sweep(&state, now_secs).await;

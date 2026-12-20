@@ -111,6 +111,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_BG_VIEW_ACTION", PO, "what to do with a background-task view prompt"),
     k("AMUX_BLOCKED_NEEDS_WATCH", PF, "a blocked card must name what it waits on"),
     k("AMUX_BLOCKER_RECOVERY_LANE_INTERVAL_S", PF, "seconds between blocker-recovery reviews per worker"),
+    k("AMUX_BOARD_BLOCK_REASONS", SF, "reasons a card may wait on the outside (default money,outreach); anything else the worker finishes itself"),
     k("AMUX_BOARD_DEFAULT", SF, "a worker nobody configured keeps its board"),
     k("AMUX_BOARD_DELEGATION", PF, "allow cross-board delegation"),
     k("AMUX_BOARD_FORCE_ADHERENCE", SF, "the board steers this worker"),
