@@ -68,7 +68,26 @@ fn root() -> PathBuf {
     crate::config::amux_home().join("objects")
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_CAP: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with the size cap set to `cap` on this thread (tests only; the env
+/// var is process-global and tests run in parallel).
+#[cfg(test)]
+fn with_cap<T>(cap: u64, f: impl FnOnce() -> T) -> T {
+    TEST_CAP.with(|c| c.set(Some(cap)));
+    let out = f();
+    TEST_CAP.with(|c| c.set(None));
+    out
+}
+
 fn max_bytes() -> u64 {
+    #[cfg(test)]
+    if let Some(c) = TEST_CAP.with(|c| c.get()) {
+        return c;
+    }
     std::env::var("AMUX_VERSIONS_MAX_BYTES")
         .ok()
         .and_then(|v| v.trim().parse().ok())
@@ -103,8 +122,11 @@ fn open() -> rusqlite::Result<Connection> {
     Ok(c)
 }
 
+/// A file's asset key, from its resolved path: `/var/x` and `/private/var/x`
+/// (one file on macOS) must name one history, and a delete resolves the path
+/// before it removes it.
 pub(crate) fn file_asset(p: &Path) -> String {
-    format!("file:{}", pystr(p))
+    format!("file:{}", pystr(&super::fs::resolve_nonstrict(p)))
 }
 
 /// Who is writing: the same resolution the board uses (policy, member,
@@ -221,13 +243,17 @@ fn insert(
     reason: &str,
     parent: Option<i64>,
 ) -> rusqlite::Result<Recorded> {
-    let seq = latest(c, asset)?.map(|l| l.seq + 1).unwrap_or(1);
-    c.execute(
+    // seq is computed inside the INSERT, so two writers recording the same
+    // asset at once cannot both take the same number (one statement is atomic
+    // in SQLite; a SELECT then INSERT is not).
+    let (id, seq): (i64, i64) = c.query_row(
         "INSERT INTO versions(asset, seq, sha256, size, stored, deleted, actor, source, reason, parent_id, at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-        params![asset, seq, sha, size as i64, stored as i64, deleted as i64, actor, source, reason, parent, now()],
+         SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2,?3,?4,?5,?6,?7,?8,?9,?10 FROM versions WHERE asset=?1
+         RETURNING id, seq",
+        params![asset, sha, size as i64, stored as i64, deleted as i64, actor, source, reason, parent, now()],
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    Ok(Recorded { id: c.last_insert_rowid(), seq, new: true })
+    Ok(Recorded { id, seq, new: true })
 }
 
 /// Record the file's current bytes as a version of it. Skips (returns
@@ -252,29 +278,86 @@ fn record_file_inner(p: &Path, actor: &str, source: &str, parent: Option<i64>) -
     };
     let asset = file_asset(p);
     let size = meta.len();
+    let too_big = size > max_bytes();
     let skip_reason = never_store_reason(p)
         .map(str::to_string)
-        .or_else(|| (size > max_bytes()).then(|| format!("over {} bytes: hash only", max_bytes())));
-    let sha = if size > max_bytes() {
-        None
+        .or_else(|| too_big.then(|| format!("over {} bytes: hash only", max_bytes())));
+    // The bytes are read ONCE: the hash names exactly the bytes stored under
+    // it, even if the file changes while this runs. A file over the cap is
+    // hashed by streaming and never held in memory.
+    let (sha, bytes) = if too_big {
+        use sha2::Digest;
+        let mut h = sha2::Sha256::new();
+        std::io::copy(&mut std::fs::File::open(p)?, &mut h)?;
+        (hex::encode(h.finalize()), None)
     } else {
-        Some(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(std::fs::read(p)?)))
+        let b = std::fs::read(p)?;
+        (hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&b)), Some(b))
     };
+    let size = bytes.as_ref().map(|b| b.len() as u64).unwrap_or(size);
     let c = open()?;
-    if let (Some(l), Some(s)) = (latest(&c, &asset)?, sha.as_deref()) {
-        if !l.deleted && l.sha.as_deref() == Some(s) {
+    if let Some(l) = latest(&c, &asset)? {
+        if !l.deleted && l.sha.as_deref() == Some(sha.as_str()) {
             return Ok(Some(Recorded { id: l.id, seq: l.seq, new: false }));
         }
     }
-    let stored = skip_reason.is_none() && sha.is_some();
-    if stored {
-        write_blob(sha.as_deref().unwrap_or_default(), &std::fs::read(p)?)?;
+    let stored = skip_reason.is_none() && bytes.is_some();
+    if let (true, Some(b)) = (stored, bytes.as_deref()) {
+        write_blob(&sha, b)?;
     }
-    let r = insert(&c, &asset, sha.as_deref(), size, stored, false, actor, source,
+    let r = insert(&c, &asset, Some(&sha), size, stored, false, actor, source,
         skip_reason.as_deref().unwrap_or(""), parent)?;
     tracing::info!(target: "amux::versions", asset = %asset, seq = r.seq, source, actor,
         stored, verdict = "version_recorded", measured = true, n_considered = 1, "file version recorded");
     Ok(Some(r))
+}
+
+/// Like [`record_file`], for a writer that saves every few seconds (the
+/// collaborative editor). Saves by the same actor and source within `window_s`
+/// of the newest version update that version instead of adding one, so a
+/// typing session is one version. The bytes from before the session are kept
+/// separately by [`record_pre_image`].
+pub(crate) fn record_file_coalesced(p: &Path, actor: &str, source: &str, window_s: f64) -> Option<Recorded> {
+    let asset = file_asset(p);
+    let recent: Option<i64> = open()
+        .and_then(|c| {
+            c.query_row(
+                "SELECT id FROM versions WHERE asset=?1 AND seq=(SELECT MAX(seq) FROM versions WHERE asset=?1)
+                 AND actor=?2 AND source=?3 AND pinned=0 AND deleted=0 AND at >= ?4",
+                params![asset, actor, source, now() - window_s],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+        .ok()
+        .flatten();
+    let Some(id) = recent else {
+        return record_file(p, actor, source, None);
+    };
+    let r = (|| -> anyhow::Result<Recorded> {
+        let bytes = std::fs::read(p)?;
+        let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes));
+        let stored = never_store_reason(p).is_none() && (bytes.len() as u64) <= max_bytes();
+        if stored {
+            write_blob(&sha, &bytes)?;
+        }
+        let c = open()?;
+        let seq: i64 = c.query_row(
+            "UPDATE versions SET sha256=?2, size=?3, stored=?4, at=?5 WHERE id=?1 RETURNING seq",
+            params![id, sha, bytes.len() as i64, stored as i64, now()],
+            |r| r.get(0),
+        )?;
+        Ok(Recorded { id, seq, new: false })
+    })();
+    match r {
+        Ok(r) => Some(r),
+        Err(e) => {
+            tracing::warn!(target: "amux::versions", path = %pystr(p), source, error = %e,
+                verdict = "version_capture_failed", measured = true, n_considered = 1,
+                "an editor save could not be recorded");
+            None
+        }
+    }
 }
 
 /// Before amux overwrites or deletes a file, keep what is there now. The
@@ -333,6 +416,63 @@ pub(crate) fn record_dir_delete(dir: &Path, actor: &str) -> (usize, usize) {
             "folder delete: some files were removed without a kept version");
     }
     (kept, skipped)
+}
+
+/// Directories whose files are build output, caches or other repos' internals:
+/// a worker's observed writes there are not documents anyone will want back.
+const SKIP_DIRS: &[&str] = &["/.git/", "/node_modules/", "/target/", "/.venv/", "/venv/",
+    "/__pycache__/", "/dist/", "/build/", "/.next/", "/.cache/", "/site-packages/", "/.worktrees/"];
+/// At most this many paths are captured from one report.
+const REPORT_CAP: usize = 200;
+
+/// Whether capture of worker writes is on (`AMUX_VERSIONS_WORKER_WRITES=0` turns it off).
+fn worker_capture_on() -> bool {
+    !matches!(std::env::var("AMUX_VERSIONS_WORKER_WRITES").as_deref(), Ok("0") | Ok("false") | Ok("off"))
+}
+
+/// The path a Claude Code file tool wrote, from the hook's input summary
+/// (`hook-report.sh` sends `file_path` / `notebook_path` alone for these tools).
+pub(crate) fn edited_path(tool: &str, input: &str) -> Option<PathBuf> {
+    if !matches!(tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit") {
+        return None;
+    }
+    let p = PathBuf::from(input.trim());
+    p.is_absolute().then_some(p)
+}
+
+/// Record a version of every path a worker wrote, off the request thread.
+/// `source` is `edit_tool` (a file tool's PostToolUse) or `bash_observed`
+/// (a file whose mtime moved during a Bash command). Build output and caches
+/// are skipped; a report over the cap is logged with how many were left out.
+pub(crate) fn record_worker_writes(paths: Vec<PathBuf>, worker: String, source: &'static str) {
+    if !worker_capture_on() || paths.is_empty() || worker.is_empty() {
+        return;
+    }
+    // Fire and forget: the hook request must not wait on hashing and gzip.
+    drop(tokio::task::spawn_blocking(move || {
+        let n = paths.len();
+        let mut kept = 0usize;
+        let mut skipped = 0usize;
+        for p in paths.into_iter().take(REPORT_CAP) {
+            let s = pystr(&p);
+            if SKIP_DIRS.iter().any(|d| s.contains(d)) {
+                skipped += 1;
+                continue;
+            }
+            if let Some(r) = record_file(&p, &worker, source, None) {
+                if r.new {
+                    kept += 1;
+                }
+            }
+        }
+        if n > REPORT_CAP {
+            tracing::warn!(target: "amux::versions", worker = %worker, source, reported = n, cap = REPORT_CAP,
+                verdict = "version_report_capped", measured = true, n_considered = n,
+                "a worker write report was over the cap; the rest were not versioned");
+        }
+        tracing::debug!(target: "amux::versions", worker = %worker, source, kept, skipped,
+            measured = true, n_considered = n, "worker writes versioned");
+    }));
 }
 
 fn row_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
@@ -637,6 +777,69 @@ mod tests {
         assert_eq!(stored, 0);
         assert!(!blob_path(&sha).exists(), "no content written for a credential file");
         assert!(reason.contains("credential"));
+    }
+
+    #[test]
+    fn a_file_over_the_cap_keeps_its_hash_and_dedups() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("big.bin");
+        std::fs::write(&f, vec![7u8; 64]).unwrap();
+        // Exercise the streaming path through a tiny cap set on this thread only.
+        let r = with_cap(16, || record_file(&f, "w", "viewer", None)).unwrap();
+        assert!(r.new);
+        let again = with_cap(16, || record_file(&f, "w", "viewer", None)).unwrap();
+        assert!(!again.new, "an unchanged large file adds no version");
+        let c = open().unwrap();
+        let (sha, stored): (Option<String>, i64) = c.query_row("SELECT sha256, stored FROM versions", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(sha.as_deref(), Some(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(vec![7u8; 64])).as_str()));
+        assert_eq!(stored, 0);
+    }
+
+    #[test]
+    fn concurrent_records_of_one_asset_take_distinct_seqs() {
+        let store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let root = store.path().to_path_buf();
+        let handles: Vec<_> = (0..8).map(|i| {
+            let f = dir.path().join("same.md");
+            let root = root.clone();
+            std::thread::spawn(move || {
+                set_test_root(&root);
+                let c = open().unwrap();
+                insert(&c, &file_asset(&f), Some(&format!("{i:064}")), 1, false, false, "w", "viewer", "", None).unwrap().seq
+            })
+        }).collect();
+        let mut seqs: Vec<i64> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        seqs.sort();
+        assert_eq!(seqs, (1..=8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn editor_saves_coalesce_into_one_version() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("doc.md");
+        std::fs::write(&f, "before").unwrap();
+        record_pre_image(&f);
+        for t in ["a", "ab", "abc"] {
+            std::fs::write(&f, t).unwrap();
+            record_file_coalesced(&f, "editor", "editor", 300.0).unwrap();
+        }
+        let c = open().unwrap();
+        let rows: Vec<(i64, String)> = c.prepare("SELECT seq, source FROM versions ORDER BY seq").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(rows, vec![(1, "pre_image".into()), (2, "editor".into())]);
+        let sha: String = c.query_row("SELECT sha256 FROM versions WHERE seq=2", [], |r| r.get(0)).unwrap();
+        assert_eq!(read_blob(&sha).unwrap(), b"abc", "the coalesced version holds the newest text");
+    }
+
+    #[test]
+    fn edited_path_reads_only_file_tools() {
+        assert_eq!(edited_path("Edit", " /tmp/a.md "), Some(PathBuf::from("/tmp/a.md")));
+        assert_eq!(edited_path("Write", "/x/y.pdf"), Some(PathBuf::from("/x/y.pdf")));
+        assert_eq!(edited_path("Bash", "/tmp/a.md"), None);
+        assert_eq!(edited_path("Edit", "relative.md"), None);
     }
 
     #[test]

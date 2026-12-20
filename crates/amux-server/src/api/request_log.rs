@@ -3322,6 +3322,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: ANY,
     },
     RouteEntry {
+        path: "/api/versions",
+        methods: ANY,
+    },
+    RouteEntry {
+        path: "/api/versions/content",
+        methods: ANY,
+    },
+    RouteEntry {
+        path: "/api/versions/restore",
+        methods: ANY,
+    },
+    RouteEntry {
+        path: "/api/versions/stats",
+        methods: ANY,
+    },
+    RouteEntry {
         path: "/api/fs/resolve",
         methods: ANY,
     },

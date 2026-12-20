@@ -1803,6 +1803,14 @@ pub async fn observed_edits(
     if paths.is_empty() {
         return (StatusCode::OK, axum::Json(json!({"ok": true, "stored": 0})));
     }
+    // Files a Bash command wrote are kept as versions too
+    // (docs/design/universal-versioning.md): a rendered PDF or deck never
+    // passes through a file tool.
+    super::versions::record_worker_writes(
+        paths.iter().map(|(p, _, _)| std::path::PathBuf::from(p)).collect(),
+        session.clone(),
+        "bash_observed",
+    );
     let key = observed_key(&session);
     let n = paths.len();
     let write = state.store.write_async(move |conn| {

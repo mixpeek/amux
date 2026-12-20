@@ -3,9 +3,17 @@
 Research and recommendation, 2026-12-19. Asked by Ethan: "the best way to do universal
 versioning across every asset that gets created in amux across the files."
 
-Status: phase 1 built (2026-12-19): file viewer saves, uploads, deletes and
-restores keep versions; History in the file viewer lists and restores them;
-`amux history` / `amux restore` in the CLI. Phases 2 to 5 below are not built yet.
+Status: phase 1 built (2026-12-19): file viewer saves, markdown editor saves (one
+version per editing session: saves by the editor within 5 minutes update one version),
+uploads, deletes and restores keep versions; History in the file viewer lists and restores them;
+`amux history` / `amux restore` in the CLI. Phase 2 built the same day for worker
+writes: a file tool's write (Edit, Write, MultiEdit, NotebookEdit, from the PostToolUse
+report the status hook already sends), a file a Bash command wrote (from the
+observed-edits hook), and every `amux memory` write (content, append, curate). Worker
+writes skip build output and caches and can be turned off with
+`AMUX_VERSIONS_WORKER_WRITES=0`. Not built yet: the pre-image of a worker's FIRST edit
+to a file amux never saw (PostToolUse runs after the write), row assets (phase 3), the
+folder watcher for writes no hook reports, retention and pinning (phase 5).
 
 ## Summary
 

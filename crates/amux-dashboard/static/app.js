@@ -39992,7 +39992,7 @@ function _mdxKeptHtml(d, rel) {
   const k = d.kept;
   if (!k || k.measured === false) return '<div class="ui-error">Kept versions could not be read: ' + esc((k && k.error) || 'unknown') + '</div>';
   const vs = k.versions || [];
-  const srcName = { viewer: 'saved', upload: 'uploaded', delete: 'deleted', restore: 'restored', pre_image: 'as found' };
+  const srcName = { viewer: 'saved', upload: 'uploaded', delete: 'deleted', restore: 'restored', pre_image: 'as found', edit_tool: 'edited', bash_observed: 'written by a command', memory: 'memory saved', memory_append: 'memory note added', memory_curate: 'memory curated', editor: 'edited in amux' };
   let h = '<div class="mdx-hist-head">' + vs.length + ' version' + (vs.length === 1 ? '' : 's') + ' kept by amux</div>';
   if (!vs.length) return h + '<div class="mdx-kept-empty">None yet. amux keeps a version each time it saves, uploads, deletes or restores this file.</div>';
   return h + vs.map(v => '<div class="mdx-kept" data-vid="' + v.id + '">'
@@ -40033,7 +40033,7 @@ async function _mdxCommitAt(sha) {
 }
 async function _mdxKeptAt(id) {
   const r = await fetch(API + '/api/versions/content?path=' + encodeURIComponent(_fileData.path) + '&id=' + encodeURIComponent(id), { headers: _authHeaders() });
-  if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch (e) {} throw new Error(m); }
+  if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch (e) { console.warn('kept version: error body unreadable', e); } throw new Error(m); }
   return r.text();
 }
 async function _mdxHistoryAct(sha, act, vid) {

@@ -33924,9 +33924,11 @@ pub(crate) fn memory_post_verb(name: &str, body: &Value) -> Response {
             return jresp(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": "could not keep the prior memory, so nothing was changed"}));
         }
         let content = format!("{}\n", c.trim_end());
+        super::versions::record_pre_image(&mf);
         if std::fs::write(&mf, &content).is_err() {
             return jresp(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": "could not write memory file"}));
         }
+        super::versions::record_file(&mf, "memory-api", "memory_curate", None);
         let wd = session_work_dir(name);
         if !wd.is_empty() {
             write_claude_memory(name, &wd);
@@ -33944,12 +33946,16 @@ pub(crate) fn memory_post_verb(name: &str, body: &Value) -> Response {
         None => body_str(body, "content").to_string(),
     };
     let _ = std::fs::create_dir_all(memory_dir());
+    // Every memory write keeps the text it replaces (docs/design/universal-versioning.md);
+    // before this only `curate` did.
+    super::versions::record_pre_image(&mf);
     if std::fs::write(&mf, &content).is_err() {
         return jresp(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": "could not write memory file"}),
         );
     }
+    super::versions::record_file(&mf, "memory-api", if append.is_some() { "memory_append" } else { "memory" }, None);
     let wd = session_work_dir(name);
     if !wd.is_empty() {
         write_claude_memory(name, &wd);
@@ -36720,6 +36726,13 @@ pub(crate) fn tool_event_detail(body: &Value, tool: &Value) -> (String, String) 
 async fn record_tool_event(state: &AppState, worker: &str, body: &Value, tool: &Value) {
     use rusqlite::OptionalExtension;
     let (name, detail) = tool_event_detail(body, tool);
+    // A file tool's write is kept as a version (docs/design/universal-versioning.md).
+    if tool.get("ok").and_then(Value::as_bool) != Some(false) {
+        let input = tool.get("input").and_then(Value::as_str).unwrap_or("");
+        if let Some(p) = super::versions::edited_path(&name, input) {
+            super::versions::record_worker_writes(vec![p], worker.to_string(), "edit_tool");
+        }
+    }
     let (w, n) = (worker.to_string(), name.clone());
     let use_id = tool.get("use_id").and_then(Value::as_str).unwrap_or("").to_string();
     let at = chrono::Utc::now().to_rfc3339();

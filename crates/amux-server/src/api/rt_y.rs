@@ -307,8 +307,12 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
                 r.dirty = None;
                 return Saved::Nothing;
             }
+            // Keep the bytes this save replaces, then the saved text, one
+            // version per editing session (docs/design/universal-versioning.md).
+            super::versions::record_pre_image(&path);
             match write_atomic(&path, text.as_bytes()) {
                 Ok(()) => {
+                    super::versions::record_file_coalesced(&path, "editor", "editor", 300.0);
                     r.disk_text = text;
                     r.disk_mtime = mtime(&path);
                     r.dirty = None;
