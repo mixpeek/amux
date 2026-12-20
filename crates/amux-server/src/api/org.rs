@@ -82,6 +82,28 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/invites", get(list_invites).post(create_invite))
         .route("/invites/{token}", axum::routing::delete(delete_invite))
+        .route_layer(axum::middleware::from_fn(owner_administers))
+}
+
+/// Organization administration is the owner's (Mythos 12-20 F2). On a host whose
+/// sign-in door holds the only credential (`AMUX_AUTH_TOKEN=none`), a worker's
+/// headerless loopback POST to /invites minted a global invite with host access,
+/// redeemable by an outsider at the public door, and a DELETE removed real
+/// members. Members were already refused here (member_scope_refusal); this
+/// refuses a worker, and a caller with no owner proof once one exists. Every
+/// change needs the owner, and so does the invite list, which carries tokens.
+async fn owner_administers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let read = matches!(*req.method(), Method::GET | Method::HEAD);
+    let invites = req.uri().path().contains("/invites");
+    if (!read || invites) && !super::standing_approvals::is_owner_request(req.headers()) {
+        tracing::warn!(path = req.uri().path(), method = %req.method(), measured = true, n_considered = 1,
+            verdict = "org_admin_refused", "organization administration asked for by a caller that is not the owner");
+        return err(StatusCode::FORBIDDEN, json!({
+            "error": "organization administration is the owner's",
+            "code": "owner_only",
+        }));
+    }
+    next.run(req).await
 }
 
 /// Public invite acceptance is mounted outside `require_bearer`.
@@ -2516,6 +2538,28 @@ mod tests {
             )
             .unwrap();
         assert_eq!(email2, None);
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_administers_the_organization() {
+        use crate::api::human_proof::test_override;
+        let (app, _dir) = app();
+        let worker = [("x-amux-session", "some-worker")];
+        let (st, _) = send(&app, "POST", "/api/org/invites", Some(json!({"scope_level": "global", "grant_host_access": true})), &worker).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "a worker mints no invite");
+        let (st, _) = send(&app, "DELETE", "/api/org/members/mem1", None, &worker).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "a worker removes no member");
+        let (st, _) = send(&app, "GET", "/api/org/invites", None, &worker).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "a worker reads no invite token");
+        let (st, _) = send(&app, "GET", "/api/org/members", None, &worker).await;
+        assert_eq!(st, StatusCode::OK, "the member list carries no secret");
+        // Once an owner credential exists, a headerless caller must prove it is the owner.
+        let _g = test_override::set(crate::api::worker_identity::Mode::Enforce, true);
+        let (st, _) = send(&app, "POST", "/api/org/invites", Some(json!({"scope_level": "global"})), &[]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "no proof, no invite");
+        let (st, _) = send(&app, "POST", "/api/org/invites", Some(json!({"scope_level": "global", "grant_host_access": true})),
+            &[(crate::api::human_proof::OWNER_PROOF_HEADER, "1")]).await;
+        assert_eq!(st, StatusCode::CREATED, "the proven owner still invites");
     }
 
     #[tokio::test]

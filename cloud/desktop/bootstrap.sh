@@ -85,6 +85,8 @@ if [[ "$PRIVATE" == 1 && -z "$DOMAIN" ]]; then DOMAIN=localhost; fi
 
 log() { echo "[amux-desktop] $(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+# Root's own record, new or left by an earlier run: the amux user (every worker) must not read it (Mythos 12-20 F3).
+touch "$LOG"; chmod 600 "$LOG"
 # What root runs or installs comes from beside this script, or from a checkout only root can write
 # (update.sh keeps it current), never from the user's checkout.
 ROOT_SRC=/opt/amux/src
@@ -627,7 +629,13 @@ member_token() {  # user email scope -> token (reuse when the scope matches, els
   else
     body="{\"email\":\"$email\",\"scope_level\":\"${scope%%:*}\",\"scope_name\":\"${scope#*:}\"}"
   fi
-  tok=$(curl -sk -m 10 -X POST -H 'Content-Type: application/json' -d "$body" \
+  # Organization administration is the owner's (org.rs owner_administers): root proves it with the
+  # front-door owner secret the server minted, on stdin, never as an argument (Mythos 12-20 F2).
+  # Read as the user, as update.sh does: a link planted there must not make root read another file.
+  local proof; proof=$(as_user head -c 4096 "$HOME_DIR/.amux/front-door-owner" 2>/dev/null | tr -d '[:space:]' || true)
+  [[ -n "$proof" ]] || { log "FATAL: verdict=owner_proof_missing: $HOME_DIR/.amux/front-door-owner is empty or absent"; exit 1; }
+  tok=$(curl_line header "X-Amux-Front-Door-Owner: $proof" \
+    | curl -sk -m 10 -K - -X POST -H 'Content-Type: application/json' -d "$body" \
     https://127.0.0.1:8824/api/org/invites \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("token") or d.get("url","").rsplit("/",1)[-1])')
   [[ -n "$tok" ]] || { log "FATAL: invite for $u ($email) was refused"; exit 1; }
@@ -636,7 +644,7 @@ member_token() {  # user email scope -> token (reuse when the scope matches, els
   curl_line url "https://127.0.0.1:8824/invite/$tok" \
     | curl -sk -m 10 -K - -o /dev/null -X POST --data-urlencode "email=$email" --data-urlencode "name=$u"
   member_ok "$tok" "$scope" || { log "FATAL: accepted invite for $u did not yield a member with scope $scope"; exit 1; }
-  grep -v "^$u " "$MEMBERS" > "$MEMBERS.tmp" || true
+  awk -v u="$u" '$1!=u' "$MEMBERS" > "$MEMBERS.tmp" || true   # a name, never a pattern: "a.b" is not "a_b"
   echo "$u $tok" >> "$MEMBERS.tmp"; mv "$MEMBERS.tmp" "$MEMBERS"; chown amux-door:amux-door "$MEMBERS"; chmod 600 "$MEMBERS"
   echo "$tok"
 }
@@ -700,7 +708,7 @@ for entry in $WEB_USERS; do
     printf '%s\n' "$p" | python3 /opt/amux-door/door.py hash "$u" >> /etc/amux-door/users.new
   fi
   if [[ "$scope" == owner ]]; then
-    grep -v "^$u " "$MEMBERS" > "$MEMBERS.tmp" || true; mv "$MEMBERS.tmp" "$MEMBERS"
+    awk -v u="$u" '$1!=u' "$MEMBERS" > "$MEMBERS.tmp" || true; mv "$MEMBERS.tmp" "$MEMBERS"
     chown amux-door:amux-door "$MEMBERS"; chmod 600 "$MEMBERS"
   else
     member_token "$u" "$email" "$scope" >/dev/null
@@ -959,5 +967,9 @@ log "https://$DOMAIN/api/sessions without credentials: HTTP $ANON (401 expected;
 log "ANTHROPIC_API_KEY lines in server.env: $KEY_SET, CLAUDE_CODE_OAUTH_TOKEN lines: $(as_user grep -c '^CLAUDE_CODE_OAUTH_TOKEN=.' "$ENV_FILE" || true)"
 log "xrdp listeners on 3389: $(ss -tln | grep -c ':3389 ' || true)"
 log "edge: $(cat /etc/amux/edge 2>/dev/null || echo direct), web rules open to anyone: $(ufw status | grep -cE '^(80|443|8443)/tcp( \(v6\))? +ALLOW +Anywhere' || true)"
-[[ -n "$CREDS_OUT" ]] && log "generated web credentials (shown once):$CREDS_OUT"
+if [[ -n "$CREDS_OUT" ]]; then
+  # Into a root-only file as the RDP password is, never into the log or stdout (Mythos 12-20 F3).
+  ( umask 077; printf '%s\n' $CREDS_OUT > /root/amux-web-credentials )
+  log "generated web credentials: /root/amux-web-credentials (root only)"
+fi
 log "connect from another amux: AMUX_API=https://<user>:<pw>@$DOMAIN amux ls"

@@ -1896,10 +1896,32 @@ def _tunnel_request_headers(headers, own_host):
     return out
 
 
+_HEADER_NAME_RE = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+_HEADER_BAD_VALUE_RE = re.compile(r"[\r\n\x00]")
+# On the gateway's own host (/t/<tid>/) a tunnel's page shares an origin with every signed-in visitor, so only
+# headers that describe the content pass (Mythos 12-20 F1).
+_GATEWAY_HOST_REPLY_HEADERS = frozenset({
+    "content-type", "cache-control", "etag", "last-modified", "content-disposition", "content-language",
+    "content-encoding", "expires", "vary", "location", "accept-ranges", "content-range"})
+
+
 def _tunnel_reply_header_ok(name, value, own_host):
-    """Whether a tunnel's reply header reaches the visitor. It sets no cookie beyond its own host, no gateway cookie,
-    and on the gateway's host no cookie and no service worker."""
+    """Whether a tunnel's reply header reaches the visitor. Its name is an HTTP token and neither name nor value
+    holds CR, LF or NUL: http.server writes both raw, so a line break would add headers of the tunnel's choosing
+    (a gateway cookie) or end the headers early and drop the sandbox below into the body (Mythos 12-20 F1). It
+    sets no cookie beyond its own host, no gateway cookie, and on the gateway's host only a content header, never
+    a cookie or a service worker, and a Location only to a path."""
+    if not _HEADER_NAME_RE.fullmatch(name) or _HEADER_BAD_VALUE_RE.search(value):
+        return False
     name = name.lower()
+    if not own_host:
+        if name not in _GATEWAY_HOST_REPLY_HEADERS:
+            return False
+        if name == "location":
+            v = value.strip()
+            # A path, relative or absolute, never another site: no scheme, no "//", no backslash.
+            return not v.startswith("//") and "\\" not in v and ":" not in v.split("/", 1)[0]
+        return True
     if name == "service-worker-allowed":
         return own_host
     if name != "set-cookie":
@@ -1928,7 +1950,7 @@ def _tunnel_serve_public(handler, tid, path, qs, own_host=False):
             upstream_cl = v
         if k.lower() in ("transfer-encoding", "connection", "content-length"):
             continue
-        if not _tunnel_reply_header_ok(k, str(v), own_host):
+        if not _tunnel_reply_header_ok(str(k), str(v), own_host):
             continue
         handler.send_header(k, v)
     if not own_host:
