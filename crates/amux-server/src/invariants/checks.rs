@@ -6876,10 +6876,44 @@ mod negative_controls {
             "parsed only {} entries from the real file",
             es.len()
         );
+        // A lane whose board is off (or an isolated one) has no card to link and
+        // says so: `CARD: none (<why>)`. That is an accounted-for entry, so the
+        // 90% bound counts it; 52 such entries took ids alone to 441 of 495 and
+        // reddened rust on main (2026-12-20). The id floor below still fails a
+        // format change that stops ids being extracted.
+        let with_ids = es.iter().filter(|e| !e.4.is_empty()).count();
+        let declared_none = {
+            let mut n = 0usize;
+            let (mut started, mut in_entry, mut seen_card) = (false, false, false);
+            for line in MD.lines() {
+                if !started {
+                    started = line.trim() == "---";
+                    continue;
+                }
+                if line.starts_with("## ") {
+                    (in_entry, seen_card) = (true, false);
+                } else if in_entry && !seen_card {
+                    if let Some(v) = line.strip_prefix("CARD:") {
+                        seen_card = true;
+                        if extract_card_ids(v).is_empty()
+                            && v.trim_start().to_ascii_lowercase().starts_with("none")
+                        {
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            n
+        };
         assert!(
-            es.iter().filter(|e| !e.4.is_empty()).count() * 10 >= es.len() * 9,
-            "at least 90% of entries must yield a card id; got {} of {}",
-            es.iter().filter(|e| !e.4.is_empty()).count(),
+            (with_ids + declared_none) * 10 >= es.len() * 9,
+            "at least 90% of entries must name a card id or declare `CARD: none (<why>)`; \
+             got {with_ids} with ids and {declared_none} declared none of {}",
+            es.len()
+        );
+        assert!(
+            with_ids * 2 >= es.len(),
+            "card-id extraction must still find ids in most entries; got {with_ids} of {}",
             es.len()
         );
         assert!(
