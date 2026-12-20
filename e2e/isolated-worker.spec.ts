@@ -94,11 +94,20 @@ test('LC-ISOLATED-BOUNDARY: refused peer sends create no board work or queued me
 // No live model is launched here: durable acceptance must stay distinguishable
 // from delivery. Native pickup/output belongs to the live-provider cases.
 test('LC-ISOLATED-OWNER: owner queue survives reload and UI isolation toggles invalidate peer discovery', async ({ page, request }, info) => {
-  test.setTimeout(90_000);
+  // A change to a worker's isolation drops the cached roster, and the next read
+  // waits for a full fleet build. On a loaded gate that build races the other
+  // specs' writes and is rebuilt: measured 9 to 28 s for the first read after
+  // the PATCH at 4 to 8 parallel workers, against expect's 5 s default, which
+  // is why this failed in a dozen lands while passing alone (2026-12-20).
+  const ROSTER = { timeout: 60_000 };
+  test.setTimeout(300_000);
   const token = await appToken(page);
   const headers = { Authorization: `Bearer ${token}` };
-  const name = `lc-isolated-owner-${info.project.name}-${Date.now()}`;
-  const peer = `lc-control-${info.project.name}-${Date.now()}`;
+  // Unique per run: two copies started in one millisecond shared a name and
+  // deleted each other's worker.
+  const tag = `${info.project.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const name = `lc-isolated-owner-${tag}`;
+  const peer = `lc-control-${tag}`;
   try {
     for (const [worker, isolated] of [[name, true], [peer, false]] as const) {
       const created = await request.post('/api/sessions', { headers,
@@ -124,7 +133,7 @@ test('LC-ISOLATED-OWNER: owner queue survives reload and UI isolation toggles in
       if (await close.isVisible()) await close.click();
       await page.goto('/#view=sessions');
       const card = page.locator(`.card[data-session="${name}"]`).locator('visible=true').first();
-      await expect(card).toBeVisible();
+      await expect(card).toBeVisible({ timeout: 30_000 });
       await card.locator('.card-menu-btn').click();
       await page.locator('.card-menu.open [data-worker-action="peek-terminal"]').click();
       await page.getByRole('button', { name: /Configurations$/ }).click();
@@ -136,11 +145,11 @@ test('LC-ISOLATED-OWNER: owner queue survives reload and UI isolation toggles in
     for (const enabled of [false, true]) {
       const toggle = await openConfiguration();
       await toggle.click();
-      await expect.poll(async () => (await roster()).find((r: any) => r.name === name)?.isolated).toBe(enabled);
+      await expect.poll(async () => (await roster()).find((r: any) => r.name === name)?.isolated, ROSTER).toBe(enabled);
       await page.reload();
       const restored = await openConfiguration();
-      await expect(restored).toHaveAttribute('aria-checked', String(enabled));
-      await expect.poll(async () => (await roster(peerHeaders)).some((r: any) => r.name === name)).toBe(!enabled);
+      await expect(restored).toHaveAttribute('aria-checked', String(enabled), { timeout: 30_000 });
+      await expect.poll(async () => (await roster(peerHeaders)).some((r: any) => r.name === name), ROSTER).toBe(!enabled);
       expect((await roster(peerHeaders)).some((r: any) => r.name === peer)).toBe(true);
       const pending = await request.get(`/api/sessions/${name}/steer`, { headers });
       expect(pending.ok()).toBe(true);
