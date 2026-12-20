@@ -1314,6 +1314,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_composerGuardInstall": {
+      "kind": "command._composerGuardInstall",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_composerLockTake": {
       "kind": "command._composerLockTake",
       "feedback_required": true,
@@ -5390,6 +5396,12 @@
     },
     "_peekCliOpen": {
       "kind": "command._peekCliOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekComposerSwap": {
+      "kind": "command._peekComposerSwap",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

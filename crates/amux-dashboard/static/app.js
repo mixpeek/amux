@@ -17324,8 +17324,45 @@ function _draftInputChanged(input) {
   if (id === 'peek-cmd-input' || id === 'peek-input-fs-ta') _draftSave(_peekComposerTarget(), input.value);
   else if (id.startsWith('input-')) _draftSave(id.slice(6), input.value);
 }
+// THE CARET STAYS WHERE THE OWNER PUT IT (owner, 2026-12-20: "sometimes when
+// im typing it'll reset the input to the left"). Many paths write the peek
+// composer's value (draft swaps, receipts, restores, history). Any write that
+// lands while the owner is typing in it keeps the caret at the same distance
+// from the end, and one that changes the text says so in the client log with
+// the code that did it, so the next report names its writer.
+let _composerTypedAt = 0, _composerRewriteBeaconAt = 0;
+function _composerGuardInstall(el) {
+  if (!el || el._valueGuard) return;
+  const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+  if (!desc || !desc.set) return;
+  el._valueGuard = true;
+  Object.defineProperty(el, 'value', {
+    configurable: true,
+    get() { return desc.get.call(this); },
+    set(v) {
+      const old = desc.get.call(this);
+      const next = v == null ? '' : String(v);
+      const typing = document.activeElement === this && Date.now() - _composerTypedAt < 3000;
+      if (!typing || old === next) { desc.set.call(this, v); return; }
+      const caret = this.selectionEnd == null ? old.length : this.selectionEnd;
+      desc.set.call(this, v);
+      // Same text before the caret: the caret stays put. Otherwise it keeps
+      // its distance from the end, where an edit is least likely to be.
+      const at = next.slice(0, caret) === old.slice(0, caret) ? caret : Math.max(0, next.length - (old.length - caret));
+      try { this.setSelectionRange(at, at); } catch (e) { console.warn('[composer] caret not restored', e); }
+      if (next && Date.now() - _composerRewriteBeaconAt > 10000 && typeof _peekPollBeacon === 'function') {
+        _composerRewriteBeaconAt = Date.now();
+        const where = String((new Error()).stack || '').split('\n').slice(2, 5).map(l => l.trim()).join(' | ');
+        _peekPollBeacon('composer-rewritten-while-typing', typeof _peekComposerShown !== 'undefined' ? _peekComposerShown : null, {
+          old_len: old.length, new_len: next.length, where, verdict: 'composer_rewritten_while_typing', measured: true, n_considered: 1 });
+      }
+    },
+  });
+}
+_composerGuardInstall(document.getElementById('peek-cmd-input'));
 document.addEventListener('input', event => {
   _draftInputChanged(event.target);
+  if (event.target && event.target.id === 'peek-cmd-input') _composerTypedAt = Date.now();
   // Deleting a hand-sized draft down to nothing sizes the box by content again.
   const t = event.target;
   if (t && t.classList && t.classList.contains('user-sized') && !t.value) _composerSetHeight(t, 0);
@@ -18827,8 +18864,11 @@ function _peekPanelessTarget() {
 function _peekComposerSwap() {
   const t = _peekComposerTarget();
   if (t === _peekComposerShown) return;
-  _peekComposerShown = t;
   const inp = document.getElementById('peek-cmd-input');
+  // What is in the box belongs to the target it was typed for: keep it there
+  // before the other target's draft replaces it, so a swap never loses text.
+  if (inp && _peekComposerShown && inp.value !== (_draftGet(_peekComposerShown) || '')) _draftSave(_peekComposerShown, inp.value);
+  _peekComposerShown = t;
   if (!inp) return;
   inp.value = _draftGet(t) || '';
   if (typeof autoGrow === 'function') autoGrow(inp);
@@ -18871,6 +18911,10 @@ async function _peekChatSet(on) {
 // over the composer after the list caught up. Every fresh list settles it.
 function _peekChatStateSync() {
   if (_peekTab !== 'chat' || !peekSession) return;
+  // A list without this worker says nothing about its Chat switch (a partial
+  // or failed read). Flipping to the Off panel on it unmounted the chat and
+  // swapped the composer's draft mid-typing, and the next list flipped back.
+  if (!sessions.some(x => x.name === peekSession)) return;
   const panel = document.getElementById('peek-chat-panel');
   if (panel && panel.classList.contains('active') === !!_peekChatTarget()) setPeekTab('chat');
 }
@@ -21549,7 +21593,7 @@ function _chatUnmount() {
   _chat.onRelease = null; _chat.holdUntil = 0;
   _chat.es = null; _chat.name = null; _chat.messages = []; _chat.streaming = null; _chat.gen++;
   _chat.cursor = ''; _chat.stick = true; _chat.unseen = false; _chat.raf = 0; _chat.onScroll = null; _chat.live = null;
-  _chat.loadedAt = 0; _chat.offlineNote = ''; _chat.pendingShown = 0;
+  _chat.loadedAt = 0; _chat.offlineNote = ''; _chat.pendingShown = 0; _chat.renderedHtml = '';
   clearTimeout(_chat.retryTimer); clearTimeout(_chat.graceTimer);
   _chat.retryTimer = 0; _chat.graceTimer = 0; _chat.downSince = 0; _chat.attempts = 0;
   if (_peekChatPaintSkips && typeof _peekPollBeacon === 'function') {
@@ -21797,7 +21841,15 @@ function _chatShowing() {
 }
 
 function _chatMount(name) {
-  if (_chat.name === name && _chat.es) return;
+  // Already showing this chat. Re-applying the tab (a fresh sessions list does)
+  // used to re-mount it whenever the stream was between reconnects, which put
+  // the thread back to "Loading chat…" and the reader back at the top. The
+  // reconnect timer owns a dropped stream; only a chat with no stream and no
+  // retry pending is loaded again, in place.
+  if (_chat.name === name) {
+    if (!_chat.es && !_chat.retryTimer && !_chat.downSince) _chatLoad(name);
+    return;
+  }
   _chatUnmount();
   _chat.name = name;
   const body = document.getElementById('peek-body');
@@ -22145,13 +22197,38 @@ function _chatRender(errorText) {
   // Messages sent while offline, shown in the conversation where they will
   // land (a coding worker shows them only in the pending pill).
   for (const p of pendingSends) html += _chatPendingBubble(p);
-  body.innerHTML = '<div class="chat-log">' + html + '<div class="chat-live-slot"></div>'
+  const full = '<div class="chat-log">' + html + '<div class="chat-live-slot"></div>'
     + '<div class="chat-queued-slot">' + (_chat.queued > 0 ? '<div class="chat-queued">' + _chat.queued + ' message'
       + (_chat.queued > 1 ? 's' : '') + ' queued</div>' : '') + _chatQueuedHtml() + '</div></div>'
     + '<button type="button" class="chat-jump" hidden onclick="_chatJumpToLatest()">Latest &#x2193;</button>';
+  // THE THREAD STAYS WHERE THE READER LEFT IT (owner, 2026-12-20: "Worker Chat
+  // gets buggy it scrolls up for some reason"). The 15 s re-sync and every
+  // queued, terminal or retry event rebuilt the whole thread, which closed any
+  // tool card or thought the reader had opened, so the page under them got
+  // shorter and the view moved. An unchanged thread is now left alone; a
+  // changed one keeps the open cards open and the scroll position unless the
+  // reader is following the bottom.
+  const log = body.querySelector(':scope > .chat-log');
+  if (log && _chat.renderedHtml === full) {
+    if (_chat.streaming && !_chat.live) _chatPaintLive();
+    if (_chat.stick) body.scrollTop = body.scrollHeight;
+    return;
+  }
+  const settledDetails = () => [...body.querySelectorAll('.chat-log details')].filter(d => !d.closest('.chat-live-slot'));
+  const open = log ? settledDetails().map(d => d.open) : [];
+  const top = body.scrollTop;
+  body.innerHTML = full;
+  _chat.renderedHtml = full;
+  if (open.some(Boolean)) settledDetails().forEach((d, i) => { if (open[i]) d.open = true; });
   _chat.live = null;
   if (_chat.streaming) _chatPaintLive();
   if (_chat.stick) body.scrollTop = body.scrollHeight;
+  else if (log) {
+    body.scrollTop = top;
+    const moved = Math.round(body.scrollTop - top);
+    if (moved && typeof _peekPollBeacon === 'function') _peekPollBeacon('chat-rerender-moved', _chat.name, {
+      moved_px: moved, verdict: 'chat_rerender_moved_reader', measured: true, n_considered: 1 });
+  }
 }
 
 // One paint per frame. A slow device (or a busy one) gets breathing room:
