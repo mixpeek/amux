@@ -1898,6 +1898,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/board/block-reasons",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
         path: "/api/board/statuses",
         methods: &["GET", "POST"],
     },
