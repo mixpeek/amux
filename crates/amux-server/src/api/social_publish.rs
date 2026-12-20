@@ -44,7 +44,7 @@ pub const MAX_ATTEMPTS: i64 = 3;
 /// Threads) would fail every window and retry it daily for nothing.
 pub const MEASURED: &[&str] = &["youtube", "devto", "linkedin", "x", "instagram"];
 
-pub const PUBLISHERS: &[&str] = &["youtube", "devto", "linkedin", "x", "instagram", "tiktok"];
+pub const PUBLISHERS: &[&str] = &["youtube", "devto", "linkedin", "x", "instagram", "tiktok", "threads"];
 
 /// What to post: the request, with the account already resolved.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -162,6 +162,9 @@ pub fn publisher(platform: &str) -> Option<&'static dyn Publisher> {
         // TikTok Studio's web uploader in the signed-in browser profile
         // (social_tiktok); the Content Posting API needs an audited app.
         "tiktok" => Some(&super::social_tiktok::TikTok),
+        // threads.com's composer in the signed-in browser profile
+        // (social_threads); the Threads API needs a Meta app token.
+        "threads" => Some(&super::social_threads::Threads),
         _ => None,
     }
 }

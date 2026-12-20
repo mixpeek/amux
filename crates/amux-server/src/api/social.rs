@@ -59,14 +59,15 @@ pub const WINDOWS: &[(&str, i64)] = &[("24h", 86_400), ("72h", 259_200), ("7d", 
 /// Largest file `POST /api/social/posts` reads into memory for one upload.
 const MAX_UPLOAD_BYTES: u64 = 1 << 30;
 
-/// What each platform needs before it can post, for `GET /api/social`. Only
-/// YouTube is built; the rest say what gates them so a caller can tell "not
-/// built" from "broken".
+/// What each platform needs before it can post, for `GET /api/social`. Every
+/// platform listed here is built; a row marked not_built answers 501 with its
+/// gate so a caller can tell "not built" from "broken".
 const PLATFORMS: &[(&str, &str, &str)] = &[
     ("youtube", "built", "google-youtube connector. Uploads stay private until Google's YouTube API audit passes."),
     ("devto", "built", "devto connector (DEVTO_API_KEY). Articles are saved as drafts until AMUX_SOCIAL_PUBLIC=1."),
     ("instagram", "built", "native API only (Instagram API with Instagram Login): needs the instagram connector's INSTAGRAM_ACCESS_TOKEN, AMUX_SOCIAL_MEDIA_BUCKET (a gs:// bucket the media is served from by signed URL) and AMUX_SOCIAL_PUBLIC=1. One JPEG is an image post, one video a Reel, several files (`files`) a carousel. Metrics from the media insights (reach, likes, comments, shares, saved, total_interactions, views for Reels)."),
     ("tiktok", "built", "browser publisher: TikTok Studio's web uploader in the signed-in profile. Account \"mixpeek\" posts as @mixpeek from the `ethan` profile; another account names its profile with AMUX_TIKTOK_PROFILE_<ACCOUNT>. One video per post. privacy public (Everyone) or friends needs AMUX_SOCIAL_PUBLIC=1; private (Only you) does not; draft uploads, fills and discards. No metrics yet."),
+    ("threads", "built", "browser publisher: threads.com's composer in the signed-in profile. Account \"mixpeek\" posts as @mixpeekai from the `ethan` profile; another account names its profile with AMUX_THREADS_PROFILE_<ACCOUNT>. Text up to 500 characters plus up to 10 images or videos. Every Threads post is public, so it needs AMUX_SOCIAL_PUBLIC=1; privacy draft fills the composer and cancels. No metrics yet."),
     ("x", "built", "native X API v2 when the x connector's X_ACCESS_TOKEN (or X_ACCESS_TOKEN_<ACCOUNT>) is set: text, up to 4 images or one video by chunked upload, metrics from public and owner-only tweet metrics. Otherwise the browser publisher: account \"ethan\" posts as @ethansteininger from the `ethan` profile; account \"amux\" posts as the company account from the `amux-x` profile (AMUX_X_AMUX_PROFILE) once AMUX_X_AMUX_HANDLE names its handle. A worker's post waits for the owner; needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). Browser posts have no metrics."),
     ("linkedin", "built", "native Posts API when the linkedin connector's LINKEDIN_ACCESS_TOKEN (or LINKEDIN_ACCESS_TOKEN_<ACCOUNT>) is set: account \"amux\" posts as the company page (AMUX_SOCIAL_LINKEDIN_ORG, or AMUX_SOCIAL_LINKEDIN_ORG_<ACCOUNT> for another page), any other as the token's member; one image or video; likes and comments from socialActions. Otherwise the browser publisher on the `ethan` profile: account \"amux\" posts as the amux company page, \"ethan\" on the owner's own profile; needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). Metrics come from the amux page's analytics table (page posts only, last 14 days)."),
 ];

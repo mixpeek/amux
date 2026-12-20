@@ -7199,3 +7199,14 @@ CARD: none (this lane's board is off); proposed change to scripts/land_gate.py, 
 SYMPTOM: 81bf69f24 changed only `amux` and added two `command curl` lines without `--connect-timeout`. tests/cli_curl_timeout_guard.rs reads `amux` and refuses exactly that, but the land gate picks Rust tests from changed Rust modules and crates, so it never ran. Main's `rust` carried the red, and later lands marked it "inherited", which is how it was found.
 COST: main's cli_curl_timeout_guard red from 81bf69f24 until the fix; every land in between reported it as inherited, which reads as someone else's.
 FIX: the curl lines carry the timeout themselves (this commit). Proposed for the gate: a Rust test that names a non-Rust file (`include_str!`, or a path it reads such as `amux`) is selected when that file changes, the way the pre-push script-tests leg selects by the files a test names.
+
+## A headless start of a Chrome-synced browser profile deletes every login copied into it
+AREA: browser
+SEVERITY: breaks-work
+STATUS: open
+DATE: 2026-12-20
+SESSION: amux
+CARD: none (this lane's board is off)
+SYMPTOM: the `ethan` profile's cookie DB held 7 threads.com, 40 linkedin and 58 tiktok rows right after `POST /api/browser/sync-logins`. One `amux browser route start '{"profile":"ethan"}'` (headless, the worker default) later it held 0, 0 and 1, and threads.com showed "Log in". The process was real Chrome (`--headless=new`), which on macOS decrypts with a mock keychain, cannot read rows copied from the owner's Chrome (encrypted with the "Chrome Safe Storage" key) and drops them on load, then writes the jar back. The social publishers start headed, so they decrypt fine and this hides until a worker opens the profile headless. The next sync pass restores the rows only while no browser holds the profile.
+COST: about 30 minutes chasing a Threads sign-in that had synced, and three headless starts that each wiped the owner's copied logins for every worker using `ethan` until a re-sync.
+FIX: proposed: a headless start of a profile with `sync.from = chrome` launches with the real keychain (or refuses headless and says why), and the browser start logs a verdict when the profile's cookie count drops across a launch.

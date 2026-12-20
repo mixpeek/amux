@@ -208,13 +208,16 @@ async fn a_youtube_post_uploads_records_and_reads_back_its_results() {
 }
 
 #[tokio::test]
-async fn unbuilt_platforms_say_what_gates_them_and_bad_input_is_refused() {
+async fn every_listed_platform_is_built_and_bad_input_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = SocialCtx::fake("http://127.0.0.1:9", "t", &[("AMUX_SOCIAL_PUBLIC", "1")]);
     let app = Router::new().nest("/api/social", social::routes_with(ctx)).with_state(state(&dir));
-    let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "tiktok", "file": "/x.mp4"}))).await;
-    assert_eq!(code, StatusCode::NOT_IMPLEMENTED);
-    assert!(v["gate"].as_str().unwrap().contains("audits"), "{v}");
+    // TikTok and Threads are browser publishers: a draft that names no
+    // account is refused before any browser starts.
+    for p in ["tiktok", "threads"] {
+        let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": p, "file": "/x.mp4"}))).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{p}: {v}");
+    }
     let (code, _) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "myspace", "file": "/x.mp4"}))).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
     let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "youtube", "account": "a@b.c", "file": "/nope.mp4"}))).await;
@@ -226,8 +229,9 @@ async fn unbuilt_platforms_say_what_gates_them_and_bad_input_is_refused() {
     assert!(v["error"].as_str().unwrap().contains("videos only"), "{v}");
     let (_, d) = call(&app, "GET", "/api/social", None).await;
     assert_eq!(d["public_posting"], true);
-    assert_eq!(d["platforms"].as_array().unwrap().len(), 6);
-    assert_eq!(d["platforms"][0]["status"], "built");
+    let platforms = d["platforms"].as_array().unwrap();
+    assert_eq!(platforms.len(), 7);
+    assert!(platforms.iter().all(|p| p["status"] == "built"), "{d}");
 }
 
 async fn queue_row(app: &Router, id: i64) -> Value {
