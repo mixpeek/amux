@@ -50,6 +50,11 @@ def load_registry(path=None):
             "bridge": t.get("bridge", d.get("bridge")),
             "native": [e.lower() for e in t.get("native", [])],
             "also": [e.lower() for e in t.get("also", [])],
+            # The builds it gets. An app that edits no files (Craft Anything)
+            # needs no browser build: ["cli"].
+            "kinds": t.get("kinds", ["cli", "web"]),
+            # False: workers call it, but the Craft tab and Files never offer it.
+            "files": t.get("files", True),
         }
     return out
 
@@ -107,7 +112,7 @@ def plan(tools, exists, force=False, get=gh_get):
             report.append({"id": tid, "verdict": "tool_resolve_failed", "error": str(e)})
             continue
         names = artifact_names(tid, up["sha"])
-        missing = [k for k, n in names.items() if force or not exists(n)]
+        missing = [k for k, n in names.items() if k in t.get("kinds", ("cli", "web")) and (force or not exists(n))]
         report.append({"id": tid, "tag": up["tag"], "sha": up["sha"],
                        "verdict": "tool_build_needed" if missing else "tool_build_current",
                        "missing": missing})

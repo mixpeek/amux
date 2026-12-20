@@ -86,3 +86,7 @@ registry, so a second family of apps needs no new code unless its packaging is n
 - Live co-editing through `figcraft-server`.
 - An app's `handoff` (a file that belongs to another app) is shown, not yet routed.
 - AniCraft has a different layout and is not in the registry.
+- Craft Anything (`craft-anything`) studies other software and edits no files: its entry has
+  `"kinds": ["cli"]` (no browser build) and `"files": false`, so workers get it through `craft`
+  (`craft_call`, with `--deep` for Ghidra) and the Craft tab and Files leave it out. Its Ghidra
+  engine is installed by its own `engines_install` tool into its own folder.

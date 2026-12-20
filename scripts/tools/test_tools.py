@@ -88,7 +88,10 @@ class Plan(unittest.TestCase):
         self.assertGreaterEqual(len(self.tools), 16)
         for tid, t in self.tools.items():
             self.assertEqual(t["cli_bin"], tid + "-cli")
-            self.assertTrue(t["native"] and all(e.startswith(".") for e in t["native"] + t["also"]), tid)
+            # A file editor names its extensions; a worker-only tool (files: false) has none.
+            self.assertEqual(bool(t["native"]), t["files"], tid)
+            self.assertTrue(all(e.startswith(".") for e in t["native"] + t["also"]), tid)
+            self.assertTrue(t["kinds"] and set(t["kinds"]) <= {"cli", "web"}, tid)
             # Folder-confined unless the registry says otherwise (an app whose CLI
             # takes no folder options must not be handed them).
             self.assertEqual("{read}" in t["mcp"], t["confined"], tid)
@@ -111,6 +114,9 @@ class Plan(unittest.TestCase):
         rows, report = self.at.plan(self.tools, lambda n: n in everything, get=self.fake_get)
         self.assertEqual(rows, [])
         self.assertTrue(all(r["verdict"] in ("tool_build_current", "tool_resolve_failed") for r in report))
+        # A cli-only tool is never planned a browser build, even when forced.
+        rows, _ = self.at.plan(self.tools, lambda n: False, force=True, get=self.fake_get)
+        self.assertEqual([r["kind"] for r in rows if r["id"] == "craft-anything"], ["cli"])
 
 
 class Install(unittest.TestCase):

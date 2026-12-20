@@ -98,6 +98,9 @@ async fn list() -> Response {
                 "about": reg_tools.get(id).and_then(|r| r.get("about")),
                 "repo": t.get("repo"),
                 "registered": reg_tools.contains_key(id),
+                // false: a tool workers call through MCP that edits no files
+                // (Craft Anything). The Craft tab and Files leave it out.
+                "files": reg_tools.get(id).and_then(|r| r.get("files")).and_then(Value::as_bool).unwrap_or(true),
                 "folder": craft_dir(id).to_string_lossy(),
                 "label": t.get("label"),
                 "group": t.get("group"),

@@ -38532,7 +38532,7 @@ function _craftKindOf(a) {
 // Every kind amux has an editor for, in the order above; unlisted ones last.
 function _craftKinds() {
   const order = id => { const i = _CRAFT_KINDS.findIndex(k => k.id === id); return i < 0 ? 999 : i; };
-  return (_toolsCache || []).filter(a => a.registered !== false).map(a => ({ ..._craftKindOf(a), app: a }))
+  return (_toolsCache || []).filter(a => a.registered !== false && a.files !== false).map(a => ({ ..._craftKindOf(a), app: a }))
     .sort((x, y) => order(x.id) - order(y.id));
 }
 function _craftCur() { return _craftKinds().find(k => k.id === _craft.kind) || null; }

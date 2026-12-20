@@ -282,7 +282,8 @@ def main(argv):
         import mcp_proxy
         os.makedirs(mcp_proxy.craft_dir(tid), exist_ok=True)
         names = at.artifact_names(tid, up["sha"])
-        for kind in ("cli", "web"):
+        kinds = tool.get("kinds", ("cli", "web"))
+        for kind in kinds:
             kind_dir = os.path.join(ROOT, tid, kind)
             if installed_sha(kind_dir) == up["sha"][:12] and st.get(kind):
                 continue
@@ -304,7 +305,7 @@ def main(argv):
                 failed += 1
                 st[kind + "_error"] = str(e)[:500]
                 log("tool_install_failed", tool=tid, kind=kind, tag=up["tag"], error=str(e)[:500])
-        st["verdict"] = "tool_current" if all(st.get(k) and st[k]["sha"] == up["sha"] for k in ("cli", "web")) else \
+        st["verdict"] = "tool_current" if all(st.get(k) and st[k]["sha"] == up["sha"] for k in kinds) else \
             "tool_partial" if st.get("cli") or st.get("web") else "tool_not_installed"
     if not dry:
         install_lib()
