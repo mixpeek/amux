@@ -56,6 +56,8 @@ home() {
   cp "$HERE"/../../scripts/amux-server.service.template "$HERE"/../../scripts/amux-builder.service.template "$HERE"/../../scripts/amux-builder.timer.template $H/Dev/amux/scripts/
   : > $H/Dev/amux/scripts/hooks/install-native-status-hooks.py
   printf 'KEEP=1\nANTHROPIC_API_KEY=old\n' > $H/.amux/server.env; chmod 600 $H/.amux/server.env
+  # The owner proof the server mints at its first start (loopback_trust.rs); setup's invite call sends it.
+  printf 'secret-frontdoor\n' > $H/.amux/front-door-owner; chmod 600 $H/.amux/front-door-owner
   echo '# mine' > $H/.profile; chown -R amux:amux $H
 }
 run() {
@@ -115,7 +117,7 @@ home; rm -f /tmp/argv /tmp/given; V=/root/victims/tmp; echo keep > $V; before="$
 for f in amux-deploy-key.json litestream.deb; do runuser -u amux -- ln -sfn $V /tmp/$f; done
 run; run
 ok "a secret was an argument: $(grep -ho 'secret-[a-z]*' /tmp/argv | sort -u | tr '\n' ' ')" '! grep -q secret- /tmp/argv'
-for x in github tailnet invite; do ok "the $x secret still arrives" "grep -q secret-$x /tmp/given"; done
+for x in github tailnet invite frontdoor; do ok "the $x secret still arrives" "grep -q secret-$x /tmp/given"; done
 ok "a deploy key GitHub took is not listed to add by hand" '[[ ! -s /root/amux-deploy-keys.txt ]]'
 rm -f /tmp/dpkg.log; run AMUX_IMAGE_BUILD=1
 ok "a package that is not the expected file was installed" '[[ $rc != 0 && ! -e /tmp/dpkg.log ]] && grep -q verdict=litestream_checksum_mismatch /tmp/out.log'

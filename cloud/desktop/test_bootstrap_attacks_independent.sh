@@ -71,6 +71,8 @@ mkhome() { # $1=clean|evil: a fresh home holding only the user's checkout; evil 
     for f in edge-harden.sh update.sh; do printf '[ "$(id -u)" = 0 ] && echo %s >> %s\necho EVILMARK\n' $f $RAN > $d/cloud/desktop/$f; done
     for f in errors public-links apps-origin; do echo '# EVILMARK' > $d/cloud/desktop/caddy-$f.caddy; done
   fi
+  # The owner proof the server mints at its first start (loopback_trust.rs); setup's invite call sends it.
+  mkdir -p $H/.amux; printf '%s\n' $PROOF > $H/.amux/front-door-owner; chmod 600 $H/.amux/front-door-owner
   chown -R $U:$U $H; chmod 755 $H
 }
 
@@ -137,7 +139,7 @@ batch() { # $1=source|image|box $2=runs, then kind:path ...: plant all, run, jud
 }
 
 # ---- 1. clean run, twice (C5); an unrelated user watches for readable secrets (C4); arguments recorded (ARGV) ----
-mkhome clean; as mkdir -m 700 $H/.amux; as mkdir $H/.claude
+mkhome clean; chmod 700 $H/.amux; as mkdir $H/.claude
 printf 'MY_UNRELATED=keepme\nAMUX_RS_BIND=0.0.0.0\nANTHROPIC_API_KEY=sk-old\n' | as tee $H/.amux/server.env >/dev/null; chmod 600 $H/.amux/server.env
 echo '{"mine":1,"env":{"KEEP":"x"}}' | as tee $H/.claude/settings.json >/dev/null
 echo '{"mine":2,"customApiKeyResponses":{"approved":["old"]}}' | as tee $H/.claude.json >/dev/null

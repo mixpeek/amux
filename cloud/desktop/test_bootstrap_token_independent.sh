@@ -41,6 +41,7 @@ base=${TMPDIR:-/tmp}; base=${base%/}
 T=$(mktemp -d "$base/amuxtok.XXXXXX") || exit 1
 case "$T" in *[[:space:]]*) rm -rf "$T"; T=$(mktemp -d /tmp/amuxtok.XXXXXX) || exit 1 ;; esac
 mkdir -p "$T/bin" "$T/home" "$T/secret" "$T/cwd" "$T/drop" "$T/answers"
+mkdir -p "$T/home/.amux"; printf 'FRONTDOOR-%s\n' "$$" > "$T/home/.amux/front-door-owner"   # read by member_token
 
 # No proxy and no personal .curlrc may steer the real curl.
 unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY
@@ -249,6 +250,8 @@ set -euo pipefail
 [ "$(command -v curl)" = "$AMUX_T_DIR/bin/curl" ] || { echo "curl wrapper is not first on PATH" >&2; exit 99; }
 log() { printf 'log: %s\n' "$*" >&2; }
 chown() { :; }
+as_user() { "$@"; }   # the test already runs as an ordinary user
+HOME_DIR=$AMUX_T_DIR/home   # holds .amux/front-door-owner, the owner proof the server mints
 MEMBERS=$AMUX_T_MEMBERS
 . "$AMUX_T_DIR/fns.sh"
 mode=$1; shift
