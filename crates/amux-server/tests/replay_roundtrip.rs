@@ -59,10 +59,11 @@ async fn send(
     path: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let b = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("x-amux-session", "replay-test");
+    let b = Request::builder().method(method).uri(path);
+    // The worker calls are the owner's (no worker header): changing a worker
+    // that is not the caller is the owner's to do (api/worker_control.rs), and
+    // this test is about the journal, not who may act. The rest carry a worker.
+    let b = if path.starts_with("/api/workers") { b } else { b.header("x-amux-session", "replay-test") };
     let req = match body {
         Some(v) => b
             .header(header::CONTENT_TYPE, "application/json")

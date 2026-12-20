@@ -23817,8 +23817,22 @@ pub(crate) fn worker_stop_refusal(
     target: &str,
     target_alias: Option<&str>,
 ) -> Option<Response> {
+    // A signed-in member is a person the owner invited, never a worker: one may
+    // stop the workers their invitation covers (all of them for a member with the
+    // whole server). Checked first, since a member's requests carry
+    // `member:<email>` where a worker's name would be.
+    // A member the invitation does not cover is refused here: a member is never
+    // the owner, so the owner checks below are not theirs to pass.
+    let member = super::org::is_verified_local_member(headers);
+    if member {
+        let covers = |w: &str| super::org::local_member_scope(headers).is_some_and(|s| s.allows_worker(w));
+        if covers(target) || target_alias.is_some_and(covers) {
+            return None;
+        }
+    }
     let caller = hdr_worker(headers);
-    if !caller.is_empty() {
+    if member {
+    } else if !caller.is_empty() {
         if caller == target || target_alias.is_some_and(|a| a == caller) {
             return None;
         }
@@ -23884,6 +23898,23 @@ mod worker_stop_refusal_tests {
         let mut h = HeaderMap::new();
         h.insert("x-amux-session", worker.parse().unwrap());
         h
+    }
+
+    #[test]
+    fn a_signed_in_member_stops_what_their_invitation_covers() {
+        let (st, _d) = state();
+        // A member with the whole server (the e2e invitee pausing the worker it made).
+        let mut h = crate::api::org::test_member_headers("guest@example.com", false);
+        assert!(worker_stop_refusal(&st, &h, "e2e-member-worker", None).is_none());
+        // A member limited to one worker stops that worker and no other.
+        h.insert(crate::api::org::MEMBER_SCOPE_LEVEL_HEADER, "worker".parse().unwrap());
+        h.insert(crate::api::org::MEMBER_SCOPE_NAME_HEADER, "mine".parse().unwrap());
+        assert!(worker_stop_refusal(&st, &h, "mine", None).is_none());
+        assert!(worker_stop_refusal(&st, &h, "someone-else", None).is_some(), "outside the member's scope");
+        // A worker naming itself a member, without the verified-member header, is still a worker.
+        let mut forged = from("amux");
+        forged.insert("x-amux-local-member-actor", "member:x@y".parse().unwrap());
+        assert!(worker_stop_refusal(&st, &forged, "mixpeek-legal", None).is_some());
     }
 
     #[test]
