@@ -290,6 +290,14 @@ impl Rig {
         (code, r.json().await.unwrap_or(Value::Null))
     }
 
+    /// The owner's own POST: no worker named on it. Connector credentials are
+    /// the owner's to set (ef3cb3ea7), so a worker-named post is refused.
+    async fn owner_post(&self, path: &str, body: Value) -> (u16, Value) {
+        let r = self.client.post(self.url(path)).json(&body).send().await.expect("owner POST");
+        let code = r.status().as_u16();
+        (code, r.json().await.unwrap_or(Value::Null))
+    }
+
     async fn post(&self, path: &str, body: Value) -> (u16, Value) {
         self.send(reqwest::Method::POST, path, body).await
     }
@@ -1044,7 +1052,7 @@ async fn acknowledged_connector_state_survives_sigkill_without_lost_concurrent_u
         }
     });
     futures::future::join_all(writes).await;
-    assert_eq!(rig.post("/api/connectors/google-drive/credentials", json!({"GOOGLE_OAUTH_CLIENT_ID":"fixture-client", "GOOGLE_OAUTH_CLIENT_SECRET":"fixture-secret"})).await.0, 200);
+    assert_eq!(rig.owner_post("/api/connectors/google-drive/credentials", json!({"GOOGLE_OAUTH_CLIENT_ID":"fixture-client", "GOOGLE_OAUTH_CLIENT_SECRET":"fixture-secret"})).await.0, 200);
     rig.restart().await; // SIGKILL, not graceful flush.
     let (status, list) = rig.get("/api/connectors").await; assert_eq!(status, 200);
     let rows = list["connectors"].as_array().unwrap();
@@ -1263,7 +1271,7 @@ async fn declared_oauth_connector_lifecycle_survives_sigkill() {
         200
     );
     assert_eq!(
-        rig.post(
+        rig.owner_post(
             "/api/connectors/fixture-oauth/credentials",
             json!({"FIXTURE_CLIENT_ID":"fixture-client","FIXTURE_CLIENT_SECRET":"fixture-secret"})
         )
