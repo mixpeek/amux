@@ -1199,6 +1199,14 @@
 - **Implementation:** EXP-017/EXP-012's freelancer banner (inline styles, posthog `exp012_freelancer_cta_click`, links to /for/freelancers/ and /concierge/) replaced by the `cta-box`. New list entry for amux vs nodeterm. Sitemap lastmod 2026-12-19.
 - **Effort:** XS
 
+### EXP-181: Three doors in the homepage hero (Self-host, Cloud, Concierge)
+- **Hypothesis:** the hero offered two actions for developers (Cloud and a GitHub star) and nothing for a business owner, whose only route to Concierge was the Solutions menu. The new brand strategy (amux-GTM `brand/STRATEGY.md`) gives each persona one door: Self-host (install line and star), amux Cloud (Start on Cloud, from $39/mo) and amux Concierge (See Concierge). Showing all three as equal cards keeps the developer actions as easy to reach while letting Concierge buyers find their door, so GitHub clicks and /start/ views per homepage lander hold within noise and Concierge page views from the homepage rise above zero.
+- **Page:** /
+- **KPI:** GitHub clicks and /start/ views per landing visitor (score.py), plus /concierge/ views with `source=home` or `source=home-get`; spots `hero-selfhost`, `hero-cloud`, `hero-concierge`, `home-get-concierge`.
+- **Status:** `running`, started 2026-12-20, score 2027-01-03. Baseline (funnel report, 7 days to 12-20): 220 homepage landers, 8.6% GitHub, 4.5% /start/.
+- **Implementation:** H1 "Run a team of AI agents"; the hero's two buttons and install line became three `k-door` cards from `/kit.css` (the brand library's component kit); the bottom section gained a Concierge card. The header logo gained the mark on every page.
+- **Effort:** S
+
 ## Which Cloud boxes have produced anything (read before picking the next page)
 
 Measured 2026-11-02 over 10-19 to 11-02, HogQL on project 378145, distinct people. `cta_click` goal=cloud by spot, content pages only:

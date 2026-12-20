@@ -122,6 +122,11 @@
   }
   h1.headline .accent { color: var(--accent); }
   .lede { margin: 0 auto 32px; max-width: 560px; font-size: clamp(16px, 1.5vw, 19px); color: var(--fg-2); }
+  .hero-doors { text-align: left; max-width: 1040px; margin: 8px auto 18px; }
+  .hero-doors .k-door { background: var(--card, var(--bg-2)); }
+  .hero-doors .k-term { padding-left: 12px; gap: 8px; font-size: 12px; background: var(--bg); color: var(--fg); }
+  .hero-doors .k-copy { padding: 10px 6px; min-width: 40px; }
+  .hero-doors .k-btn svg { flex: none; }
   .hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
   .hero-sub { display: flex; justify-content: center; }
   .hero-sub .install-line { max-width: 100%; }
@@ -179,13 +184,15 @@
   .qa p { margin: 0 0 16px 18px; color: var(--fg-2); font-size: 15px; }
   .qa a, .qa-more a { color: var(--fg); text-underline-offset: 3px; }
   .qa-more { margin: 16px 0 0; text-align: center; font-size: 14px; }
-  .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 880px; margin: 0 auto; }
+  .ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; max-width: 1120px; margin: 0 auto; }
+  .way[data-door] { border-top: 3px solid var(--door); }
+  .way .k-btn { align-self: flex-start; }
   .way { padding: 28px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); display: flex; flex-direction: column; gap: 16px; }
   .way h3 { margin: 0; font-size: 20px; }
   .way h3 small { margin-left: 8px; font-weight: 500; font-size: 15px; color: var(--fg-3); }
   .way p { margin: -6px 0 0; color: var(--fg-2); font-size: 15px; }
   .way .btn { align-self: flex-start; }
-  .way.cloud { background: linear-gradient(180deg, var(--glow), transparent 70%), var(--card); }
+  .way.cloud { background: var(--card); }
   .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: auto; }
   .plan {
     display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
@@ -223,20 +230,21 @@
     .way { padding: 22px; }
   }
 </style>
-  <link rel="stylesheet" href="/nav.css?v=20261212">
+  <link rel="stylesheet" href="/kit.css?v=20261220">
+<link rel="stylesheet" href="/nav.css?v=20261220">
   <link rel="stylesheet" href="/lightbox.css?v=bb52e13d">
   <script defer src="/lightbox.js?v=224481c0"></script>
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:title" content="amux: run an AI engineering team">
   <meta name="twitter:description" content="Run an AI engineering team from one dashboard. Control plane for parallel Claude Code, Codex and Gemini CLI agents. Launch, coordinate and monitor dozens of sessions.">
-  <script src="/site.js?v=20261212"></script>
+  <script src="/site.js?v=20261220"></script>
 </head>
 <body>
 
 <!-- =================== NAV =================== -->
 <header class="site-header">
-    <a class="logo" href="/">amux</a>
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
     <nav aria-label="Main">
       <details class="nav-drop" data-cta-loc="nav-solutions">
         <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
@@ -272,17 +280,32 @@
 <!-- =================== HERO =================== -->
 <div class="hero" data-cta-loc="hero">
   <div class="container">
-    <h1 class="headline">Run an <span class="accent">AI engineering team</span></h1>
-    <p class="lede">Claude Code, Codex and Gemini agents working in parallel on one shared board. Steer them from anywhere.</p>
+    <h1 class="headline">Run a team of <span class="accent">AI agents</span></h1>
+    <p class="lede">Claude Code, Codex and Gemini working in parallel on one shared board. Run it yourself, on amux Cloud, or have us set it up for your business.</p>
 
-    <div class="hero-cta">
-      <a class="btn btn-primary" href="/start/?source=home" id="hero-start">Run it in the cloud <span aria-hidden="true">&rarr;</span></a>
-      <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" id="hero-star"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.7.5.5 5.7.5 12c0 5 3.3 9.3 7.9 10.8.6.1.8-.2.8-.6v-2.2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.4-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.4.9.1-.7.4-1.2.7-1.5-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.4-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .1 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.6-1.5 7.9-5.8 7.9-10.8C23.5 5.7 18.3.5 12 .5z"/></svg>Star on GitHub <span class="count gh-stars">555</span></a>
-    </div>
-    <div class="hero-sub">
-      <div class="install-line" title="Self-host free">
-        <span><span class="pmt">$</span>curl -fsSL https://amux.io/install.sh | bash</span>
-        <button class="copy-btn" type="button" aria-label="Copy install command">copy</button>
+    <!-- Three doors, one per persona (amux-GTM/brand/STRATEGY.md): self-host, Cloud, Concierge.
+         Each card has one action. Components from /kit.css. -->
+    <div class="k-doors hero-doors">
+      <div class="k-door" data-door="selfhost" data-cta-loc="hero-selfhost">
+        <span class="k-chip">Self-host &middot; free</span>
+        <h3>Run it yourself</h3>
+        <p>One Rust binary on your Mac or Linux box. Every feature, free.</p>
+        <div class="k-term install-line" title="Self-host free"><span class="k-prompt">$</span><code>curl -fsSL https://amux.io/install.sh | bash</code><button class="k-copy copy-btn" type="button" aria-label="Copy install command">copy</button></div>
+        <div class="k-actions"><a class="k-btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" id="hero-star"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.7.5.5 5.7.5 12c0 5 3.3 9.3 7.9 10.8.6.1.8-.2.8-.6v-2.2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.4-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.4.9.1-.7.4-1.2.7-1.5-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.4-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .1 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.6-1.5 7.9-5.8 7.9-10.8C23.5 5.7 18.3.5 12 .5z"/></svg>Star on GitHub <span class="k-count gh-stars">555</span></a></div>
+      </div>
+      <div class="k-door" data-door="cloud" data-cta-loc="hero-cloud">
+        <span class="k-chip">amux Cloud</span>
+        <h3>Run it on Cloud</h3>
+        <p>Your own server at yourname.amux.io. It keeps working while your laptop sleeps.</p>
+        <span class="k-price">From $39/mo</span>
+        <div class="k-actions"><a class="k-btn k-btn-door" href="/start/?source=home" id="hero-start">Start on Cloud <span aria-hidden="true">&rarr;</span></a></div>
+      </div>
+      <div class="k-door" data-door="concierge" data-cta-loc="hero-concierge">
+        <span class="k-chip">Concierge</span>
+        <h3>Have us set it up</h3>
+        <p>Not technical? We automate the workflow that eats your week, and your team approves every item.</p>
+        <span class="k-price">Done for you</span>
+        <div class="k-actions"><a class="k-btn k-btn-door" href="/concierge/?source=home" id="hero-concierge">See Concierge <span aria-hidden="true">&rarr;</span></a></div>
       </div>
     </div>
     <p class="apps"><a href="https://github.com/mixpeek/amux/releases/tag/desktop-latest" target="_blank" rel="noopener" id="hero-mac">Mac</a><a href="/docs/#install" id="hero-linux">Linux</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" id="hero-ios">iPhone &amp; iPad</a><span>Any browser</span></p>
@@ -375,12 +398,12 @@
   <div class="container">
     <h2 class="get-h reveal">Start your team tonight.</h2>
     <div class="ways reveal">
-      <div class="way">
+      <div class="way" data-door="selfhost">
         <h3>Self-host <small>free</small></h3>
         <div class="install-line"><span><span class="pmt">$</span>curl -fsSL https://amux.io/install.sh | bash</span><button class="copy-btn" type="button" aria-label="Copy install command">copy</button></div>
         <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener"><svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg> Star on GitHub <span class="count gh-stars">555</span></a>
       </div>
-      <div class="way cloud">
+      <div class="way cloud" data-door="cloud">
         <h3>amux Cloud <small>from $39/mo</small></h3>
         <p>Your own server at yourname.amux.io, always on.</p>
         <div class="plans">
@@ -388,6 +411,11 @@
           <a class="plan pop" href="/start/?plan=team"><b>Team</b><span>$69</span></a>
           <a class="plan" href="/start/?plan=max"><b>Max</b><span>$129</span></a>
         </div>
+      </div>
+      <div class="way" data-door="concierge" data-cta-loc="home-get-concierge">
+        <h3>amux Concierge <small>done for you</small></h3>
+        <p>We set amux up on a computer you own, automate the workflow that eats your week, and keep it running.</p>
+        <a class="k-btn k-btn-door" href="/concierge/?source=home-get">See Concierge <span aria-hidden="true">&rarr;</span></a>
       </div>
     </div>
   </div>
