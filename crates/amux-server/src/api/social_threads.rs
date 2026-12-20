@@ -266,7 +266,9 @@ impl Publisher for Threads {
             let _one = sb::PUBLISHING.lock().await;
             let acct = account_of(ctx, &d.account)?;
             let out = publish(state, d, &acct).await;
-            if let Err(f) = &out {
+            // A draft returns Err with status 200 after logging
+            // social_browser_draft_composed; it is not a failure.
+            if let Some(f) = out.as_ref().err().filter(|f| f.status != StatusCode::OK) {
                 tracing::warn!(platform = "threads", account = %acct.account, error = %f.error, kind = ?f.kind,
                     verdict = "social_threads_failed", "Threads browser publish did not post");
             }
