@@ -1869,7 +1869,16 @@ async fn delete_connector(Path(id): Path<String>) -> Response {
 /// env keys THIS provider declares (a paste for one provider can never write an
 /// arbitrary env key). Values go to server.env and are redacted from the log and
 /// the response.
-async fn set_credentials(Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+async fn set_credentials(headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    // The values land in server.env, which every worker's launch and the server
+    // itself read, so only the owner writes them: a worker that could set them
+    // could point a declared key at a value of its choosing.
+    if !owner_request(&headers, "connector_set_credentials") {
+        tracing::warn!(connector = %id, measured = true, n_considered = 1,
+            verdict = "connector_credentials_not_owner", "a request that is not the owner's tried to set a connector's credentials; refused");
+        return (StatusCode::FORBIDDEN, Json(json!({"ok": false, "code": "owner_only",
+            "error": "only the owner sets a connector's credentials"}))).into_response();
+    }
     // Resolved through the ONE seam, so a connector declared in the tab accepts
     // a paste exactly like a builtin does (AMUX-3993). The restriction below is
     // unchanged and is the security property: a paste for one connector can only

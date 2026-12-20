@@ -693,8 +693,8 @@ which env vars it needs (masked, never the value).
 ```bash
 curl -sk $AMUX_URL/api/connectors                          # every provider + status
 curl -sk $AMUX_URL/api/connectors/accounts                  # connected accounts, all providers
-curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"key":"..."}' $AMUX_URL/api/connectors/PROVIDER_ID/credentials
+# Setting a connector's credentials is the owner's (a worker is refused 403):
+# ask the owner to paste the key in the Connectors tab.
 curl -sk -X POST $AMUX_URL/api/connectors/PROVIDER_ID/test
 ```
 

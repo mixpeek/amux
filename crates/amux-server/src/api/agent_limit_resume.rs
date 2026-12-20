@@ -230,8 +230,18 @@ pub(crate) const TAIL_BYTES: u64 = 4 * 1024 * 1024;
 /// One account per machine, so the plan window is shared by every worker; the
 /// per-worker half is this worker's limit state and its dead agents. Reads
 /// only: no send, no prompt, so it is safe for an isolated worker to call.
-pub async fn worker_quota(Path(name): Path<String>) -> Response {
+pub async fn worker_quota(headers: axum::http::HeaderMap, Path(name): Path<String>) -> Response {
     use crate::api::session_verbs as sv;
+    // A worker reads its own quota: the answer is read from that worker's
+    // transcript (subagent ids and descriptions), which is not a peer's to see.
+    let caller = sv::hdr_worker(&headers);
+    if !caller.is_empty() && caller != name && sv::admin_origin(&headers, "worker_quota").is_none() {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            axum::Json(json!({"error": "a worker reads only its own quota", "code": "own_quota_only"})),
+        )
+            .into_response();
+    }
     if !sv::session_is_registered(&name) {
         return (
             axum::http::StatusCode::NOT_FOUND,
