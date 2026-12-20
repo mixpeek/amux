@@ -703,13 +703,14 @@ impl Hub {
                             g.error(cid, Some(&room), "bad_update", "y needs `u`, a base64 Yjs update");
                             return;
                         };
+                        let who = g.clients.get(&cid).map(|c| c.ident.actor.clone()).unwrap_or_default();
                         let applied = {
                             let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
                             let home = crate::config::amux_home();
                             let d = docs.entry(room.clone()).or_insert_with(|| {
                                 super::rt_y::YRoom::open(super::rt_y::backing_for(&home, &room).unwrap_or(super::rt_y::Backing::Memory))
                             });
-                            d.apply(&bytes)
+                            d.apply_from(&bytes, &who)
                         };
                         ensure_y_saver();
                         if let Err(e) = applied {

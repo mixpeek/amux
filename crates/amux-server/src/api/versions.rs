@@ -317,6 +317,14 @@ fn record_file_inner(p: &Path, actor: &str, source: &str, parent: Option<i64>) -
 /// of the newest version update that version instead of adding one, so a
 /// typing session is one version. The bytes from before the session are kept
 /// separately by [`record_pre_image`].
+/// The actor of each non-pre-image version of `p`, oldest first.
+#[cfg(test)]
+pub(crate) fn actors_of(p: &Path) -> Vec<String> {
+    let c = open().unwrap();
+    let mut q = c.prepare("SELECT actor FROM versions WHERE asset=?1 AND source != 'pre_image' ORDER BY seq").unwrap();
+    q.query_map([file_asset(p)], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+}
+
 pub(crate) fn record_file_coalesced(p: &Path, actor: &str, source: &str, window_s: f64) -> Option<Recorded> {
     let asset = file_asset(p);
     let recent: Option<i64> = open()

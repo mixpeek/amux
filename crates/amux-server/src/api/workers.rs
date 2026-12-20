@@ -2273,7 +2273,7 @@ pub async fn memory_worker(
     if let Some(r) = crate::api::session_verbs::context_write_refused(&headers, "worker", &name, "memory (worker scope)") {
         return r;
     }
-    crate::api::session_verbs::memory_post_verb(&name, &body)
+    crate::api::session_verbs::memory_post_verb(&name, &body, &crate::api::session_verbs::memory_actor(&headers))
 }
 
 /// The read sub-verbs of the git group: `commits`, `commit-detail`, `diff`.

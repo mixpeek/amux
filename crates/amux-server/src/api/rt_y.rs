@@ -63,6 +63,9 @@ pub(crate) struct YRoom {
     told_saved: Option<String>,
     /// The file went missing: since when, and whether members were told.
     gone: Option<(Instant, bool)>,
+    /// Who changed the doc since its last save, so the saved version names
+    /// them instead of a fixed "editor" (A13).
+    editors: Vec<String>,
 }
 
 /// A file replaced by unlink and create is missing for a moment; only one
@@ -117,7 +120,7 @@ impl YRoom {
     /// or nothing.
     pub(crate) fn open(backing: Backing) -> Self {
         let doc = new_doc();
-        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, told_saved: None, gone: None };
+        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, told_saved: None, gone: None, editors: Vec::new() };
         match room.backing.clone() {
             Backing::Doc(path) => {
                 if let Ok(bytes) = std::fs::read(&path) {
@@ -155,6 +158,21 @@ impl YRoom {
         self.doc.transact_mut().apply_update(u).map_err(|e| format!("Yjs update could not be applied: {e}"))?;
         self.dirty = Some(Instant::now());
         Ok(())
+    }
+
+    /// Apply a member's update and remember who made it, for the saved version.
+    pub(crate) fn apply_from(&mut self, bytes: &[u8], actor: &str) -> Result<(), String> {
+        self.apply(bytes)?;
+        if !actor.is_empty() && !self.editors.iter().any(|e| e == actor) {
+            self.editors.push(actor.to_string());
+        }
+        Ok(())
+    }
+
+    /// Who this save is by: the members who changed it since the last one.
+    fn take_editors(&mut self) -> String {
+        let who = std::mem::take(&mut self.editors);
+        if who.is_empty() { "editor".to_string() } else { who.join(",") }
     }
 
     /// The disk now holds this doc's text: bring the disk copy to it.
@@ -312,7 +330,8 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
             super::versions::record_pre_image(&path);
             match write_atomic(&path, text.as_bytes()) {
                 Ok(()) => {
-                    super::versions::record_file_coalesced(&path, "editor", "editor", 300.0);
+                    let who = r.take_editors();
+                    super::versions::record_file_coalesced(&path, &who, "editor", 300.0);
                     r.disk_text = text;
                     r.disk_mtime = mtime(&path);
                     r.dirty = None;
@@ -537,6 +556,19 @@ mod tests {
         assert_eq!(text(&c), r.text(MD_TEXT), "the client got the disk change");
         assert_eq!(save_room(&mut r, Instant::now(), true), Saved::Wrote);
         assert!(std::fs::read_to_string(&f).unwrap().starts_with("<!-- live -->"));
+    }
+
+    #[test]
+    fn a_save_names_who_edited_since_the_last_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = YRoom::open(Backing::Markdown(dir.path().join("n.md")));
+        let c = client();
+        apply(&c, &r.state(None));
+        r.apply_from(&edit(&c, 0, "a"), "alice").unwrap();
+        r.apply_from(&edit(&c, 1, "b"), "bob").unwrap();
+        r.apply_from(&edit(&c, 2, "c"), "alice").unwrap();
+        assert_eq!(r.take_editors(), "alice,bob", "each editor once, in order");
+        assert_eq!(r.take_editors(), "editor", "nobody since the save: the fallback");
     }
 
     #[test]

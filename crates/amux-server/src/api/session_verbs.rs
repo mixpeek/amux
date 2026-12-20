@@ -31041,7 +31041,7 @@ async fn post_dispatch(
             if let Some(r) = context_write_refused(headers, "worker", name, "memory (worker scope)") {
                 return r;
             }
-            let resp = memory_post_verb(name, body);
+            let resp = memory_post_verb(name, body, &memory_actor(headers));
             // The OWNER changing a worker's memory reaches the running worker
             // now; a worker writing its own memory needs no notice of it.
             let origin = hdr_worker(headers);
@@ -34060,7 +34060,14 @@ pub(crate) async fn steer_history_verb(
 /// its amux memory, so gainz saved the owner's rule into Claude's directory
 /// auto-memory, which the Memory tab never shows (owner, 2026-10-19). Read,
 /// join and write happen under one lock, so a concurrent owner save is not lost.
-pub(crate) fn memory_post_verb(name: &str, body: &Value) -> Response {
+/// Who a memory write is by, for its version: the calling worker, or the owner.
+pub(crate) fn memory_actor(headers: &HeaderMap) -> String {
+    let w = hdr_worker(headers);
+    if w.is_empty() { "owner".to_string() } else { w }
+}
+
+/// `actor` is who wrote it (memory_actor): the version history names them (A13).
+pub(crate) fn memory_post_verb(name: &str, body: &Value, actor: &str) -> Response {
     static MEMORY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = MEMORY_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mf = mem_file(name);
@@ -34088,7 +34095,7 @@ pub(crate) fn memory_post_verb(name: &str, body: &Value) -> Response {
         if std::fs::write(&mf, &content).is_err() {
             return jresp(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": "could not write memory file"}));
         }
-        super::versions::record_file(&mf, "memory-api", "memory_curate", None);
+        super::versions::record_file(&mf, actor, "memory_curate", None);
         let wd = session_work_dir(name);
         if !wd.is_empty() {
             write_claude_memory(name, &wd);
@@ -34115,7 +34122,7 @@ pub(crate) fn memory_post_verb(name: &str, body: &Value) -> Response {
             json!({"error": "could not write memory file"}),
         );
     }
-    super::versions::record_file(&mf, "memory-api", if append.is_some() { "memory_append" } else { "memory" }, None);
+    super::versions::record_file(&mf, actor, if append.is_some() { "memory_append" } else { "memory" }, None);
     let wd = session_work_dir(name);
     if !wd.is_empty() {
         write_claude_memory(name, &wd);
@@ -60916,12 +60923,12 @@ mod commit_shape_tests {
         std::fs::create_dir_all(h.join("sessions")).unwrap();
         let _g = crate::api::settings::test_env::set_home(h);
         std::fs::write(h.join("sessions/memcur.env"), "CC_DIR=\"\"\n").unwrap();
-        super::memory_post_verb("memcur", &json!({"content": "old a\nold b\nold a\n"}));
+        super::memory_post_verb("memcur", &json!({"content": "old a\nold b\nold a\n"}), "owner");
 
-        assert_eq!(super::memory_post_verb("memcur", &json!({"curate": "  \n"})).status(), StatusCode::BAD_REQUEST);
+        assert_eq!(super::memory_post_verb("memcur", &json!({"curate": "  \n"}), "owner").status(), StatusCode::BAD_REQUEST);
         assert_eq!(std::fs::read_to_string(h.join("memory/memcur.md")).unwrap(), "old a\nold b\nold a\n");
 
-        assert!(super::memory_post_verb("memcur", &json!({"curate": "a and b\n\n"})).status().is_success());
+        assert!(super::memory_post_verb("memcur", &json!({"curate": "a and b\n\n"}), "owner").status().is_success());
         assert_eq!(std::fs::read_to_string(h.join("memory/memcur.md")).unwrap(), "a and b\n");
         let kept: Vec<_> = std::fs::read_dir(h.join("memory/.history")).unwrap().flatten().collect();
         assert_eq!(kept.len(), 1);
@@ -60938,23 +60945,27 @@ mod commit_shape_tests {
         let _g = crate::api::settings::test_env::set_home(h);
         std::fs::write(h.join("sessions/memapp.env"), "CC_DIR=\"\"\n").unwrap();
 
-        let r = super::memory_post_verb("memapp", &json!({"append": "  first note  "}));
+        let r = super::memory_post_verb("memapp", &json!({"append": "  first note  "}), "memapp");
         assert!(r.status().is_success());
         assert_eq!(std::fs::read_to_string(h.join("memory/memapp.md")).unwrap(), "first note\n");
 
         // The owner's save, then a worker append: both survive, in order.
-        super::memory_post_verb("memapp", &json!({"content": "OWNER TEXT\n\n"}));
-        super::memory_post_verb("memapp", &json!({"append": "second note"}));
+        super::memory_post_verb("memapp", &json!({"content": "OWNER TEXT\n\n"}), "owner");
+        super::memory_post_verb("memapp", &json!({"append": "second note"}), "owner");
         assert_eq!(
             std::fs::read_to_string(h.join("memory/memapp.md")).unwrap(),
             "OWNER TEXT\n\nsecond note\n"
         );
         // An empty append is refused rather than replacing the file with "".
-        assert_eq!(super::memory_post_verb("memapp", &json!({"append": "   "})).status(), StatusCode::BAD_REQUEST);
+        assert_eq!(super::memory_post_verb("memapp", &json!({"append": "   "}), "owner").status(), StatusCode::BAD_REQUEST);
         assert_eq!(
             std::fs::read_to_string(h.join("memory/memapp.md")).unwrap(),
             "OWNER TEXT\n\nsecond note\n"
         );
+
+        // Each version names who wrote it: the worker's appends, the owner's save.
+        assert_eq!(crate::api::versions::actors_of(&h.join("memory/memapp.md")),
+                   ["memapp", "owner", "owner"], "memory versions name their writer (A13)");
 
         let launch = super::compose_worker_context("memapp", false);
         assert!(launch.contains(super::MEMORY_VERB_CONTEXT), "{launch}");
