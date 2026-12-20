@@ -38,6 +38,7 @@ enum KeyboardDictation {
         static let phase = "kbd.phase"                // String: KeyboardDictation.Phase
         static let result = "kbd.result"              // [String: Any]: Result.dictionary
         static let idleMinutes = "kbd.idleMinutes"    // Int: session length after the last take
+        static let level = "kbd.level"                // [Double]: [loudness 0...1, seconds since 1970]
     }
 
     /// The host's state, as the keyboard shows it.
@@ -93,6 +94,40 @@ enum KeyboardDictation {
             }
             return words
         }
+    }
+
+    // MARK: Sound level while recording
+    //
+    // The keyboard shows the take's loudness the way iOS dictation does
+    // (owner, 2026-12-20: "when I talk and there's sound, there should be an
+    // indication of the sound"). amux measures each audio buffer and writes the
+    // newest level to the App Group about 15 times a second; the keyboard
+    // draws it and treats a level older than `levelFresh` as silence.
+
+    static let levelInterval: TimeInterval = 1.0 / 15
+    static let levelFresh: TimeInterval = 0.5
+
+    /// Root mean square of one buffer's samples.
+    static func rms(_ samples: UnsafeBufferPointer<Float>) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        var sum: Float = 0
+        for x in samples { sum += x * x }
+        return (sum / Float(samples.count)).squareRoot()
+    }
+
+    /// Loudness on a 0...1 scale: -55 dBFS (a quiet room) reads 0, -10 dBFS
+    /// (speech close to the phone) reads 1.
+    static func level(rms: Float) -> Double {
+        let db = 20 * log10(Double(max(rms, 1e-7)))
+        return min(max((db + 55) / 45, 0), 1)
+    }
+
+    /// The stored level if it is fresh, else nil.
+    static func freshLevel(_ stored: Any?, now: Date = Date()) -> Double? {
+        guard let v = stored as? [Double], v.count == 2 else { return nil }
+        let age = now.timeIntervalSince1970 - v[1]
+        guard age >= -1, age <= levelFresh else { return nil }
+        return min(max(v[0], 0), 1)
     }
 
     // MARK: Takes that could not be sent
