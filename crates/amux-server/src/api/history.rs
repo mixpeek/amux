@@ -1771,6 +1771,9 @@ async fn append_history(State(state): State<AppState>, headers: HeaderMap, Json(
         (htype, origin)
     } else {
         if htype == "user" {
+            tracing::warn!(target: "amux::auth", measured = true, n_considered = 1, verdict = "history_user_row_refused",
+                caller = %super::session_verbs::hdr_worker(&headers), session = %session,
+                "a caller that is not the owner tried to add a history row of type user; refused");
             return err(
                 StatusCode::FORBIDDEN,
                 json!({ "error": "only the owner adds a row of type user", "code": "owner_only" }),

@@ -242,6 +242,9 @@ pub async fn worker_quota(headers: axum::http::HeaderMap, Path(name): Path<Strin
         || sv::admin_origin(&headers, "worker_quota").is_some()
         || (caller.is_empty() && crate::api::standing_approvals::is_owner_request(&headers));
     if !allowed {
+        tracing::warn!(target: "amux::auth", measured = true, n_considered = 1, verdict = "quota_read_refused",
+            caller = %caller, target_worker = %name, route = "GET /api/sessions/{name}/quota",
+            "a caller asked for a worker's quota without being that worker, an admin worker or the owner; refused");
         return (
             axum::http::StatusCode::FORBIDDEN,
             axum::Json(json!({"error": "a worker reads only its own quota", "code": "own_quota_only"})),
