@@ -55,7 +55,7 @@ A worker is **left running** when it is:
 
 - an orchestrator (`orchestrators` in `boundaries.toml`, or `AMUX_ORCHESTRATOR=1`)
 - pinned (**Pin to top** in its menu), or isolated
-- holding a task, a background job, a subagent, an open browser or a wake-up it set itself
+- holding a current task lease (a card marked doing is not enough), a background job, a subagent, an open browser or a wake-up it set itself
 - about to receive a queued message, open on a screen, or holding unsent text
 - on a conversation amux cannot confirm is saved
 

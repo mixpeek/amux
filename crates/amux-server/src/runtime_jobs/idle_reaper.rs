@@ -69,7 +69,7 @@ pub fn hold_text(code: &str) -> &'static str {
         "turned_off" => "idle stop is off for it",
         "not_idle" => "it is working or waiting on someone",
         "background_job" => "a background job is running",
-        "task_lease" => "it holds a task",
+        "task_lease" => "it holds a task lease",
         "queued_message" => "a message is queued for it",
         "browser_open" => "its browser is open",
         "being_viewed" => "it is open on a screen",
@@ -191,9 +191,11 @@ pub fn idle_since(report_ts: f64, started: f64, codex_ts: f64, busy: i64, painte
 /// Holds read from the database: a live task lease, a queued message.
 fn db_holds(conn: &rusqlite::Connection, name: &str, now: i64) -> Result<Vec<&'static str>, rusqlite::Error> {
     let mut out = vec![];
+    // A live lease only. A doing card with no lease is not work in hand: on
+    // 2026-12-20 standing "Keep ..." cards, weeks old, held 13 of 22 workers.
     if conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM issues WHERE status='doing' AND deleted IS NULL AND COALESCE(archived,0)=0 \
-           AND ((lease_owner=?1 AND COALESCE(lease_expires_at,0) > ?2) OR (session=?1 AND lease_owner IS NULL)))",
+           AND lease_owner=?1 AND COALESCE(lease_expires_at,0) > ?2)",
         rusqlite::params![name, now],
         |r| r.get::<_, bool>(0),
     )? {
@@ -549,7 +551,7 @@ mod tests {
         .unwrap();
         let h = |n: &str| db_holds(&conn, n, 1000).unwrap();
         assert_eq!(h("live"), ["task_lease"]);
-        assert_eq!(h("legacy"), ["task_lease"], "a doing card with no lease still names its worker");
+        assert!(h("legacy").is_empty(), "a doing card with no lease does not keep its worker running");
         assert!(h("old").is_empty() && h("done").is_empty() && h("arch").is_empty());
         assert_eq!(h("mail"), ["queued_message"]);
         assert!(h("later").is_empty());
