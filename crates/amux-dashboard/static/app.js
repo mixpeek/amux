@@ -20191,16 +20191,33 @@ function _peekBoardPolicySync() {
   const why = iso ? 'Isolated worker: board automation is off. Turn off isolation to use these.'
     : recordsOnly ? 'Records only: the board will not start this worker\u2019s cards, so it stops when its turn ends. Set AMUX_BOARD_STEERS=1 in its scope to let the board start them.'
     : '';
-  const h = '<span class="pbc-one" data-session="' + esc(peekSession) + '">'
-    + '<span class="pbc-label">Board</span>' + _boardOneSwitchHTML(peekSession, s)
-    + '<details class="row-note' + (why ? ' warn' : '') + '"><summary class="btn" aria-label="What the Board switch does" title="What the Board switch does">'
-    + (why ? (_icon('triangle-alert', 'ic-warn')) : '&#x24D8;') + '</summary><div class="row-note-body">'
-    + (why ? '<p class="pbc-note pbc-why"><b>' + esc(why) + '</b></p>' : '')
-    + '<p class="pbc-help">' + esc(_BOARD_ONE_NOTE) + '</p></div></details></span>';
+  const swHtml = _boardOneSwitchHTML(peekSession, s);
+  const sumHtml = why ? _icon('triangle-alert', 'ic-warn') : '&#x24D8;';
+  const bodyHtml = (why ? '<p class="pbc-note pbc-why"><b>' + esc(why) + '</b></p>' : '')
+    + '<p class="pbc-help">' + esc(_BOARD_ONE_NOTE) + '</p>';
   // Rebuild only when something changed: the panel was replaced on every board
   // refresh, several times a second, so a click could land on a box that was
   // about to be thrown away (an e2e click saw the node replaced 13 times).
-  if (el._pbcHtml !== h) { el.innerHTML = h; el._pbcHtml = h; }
+  // The note changes on its own (the records-only warning follows the switch),
+  // so it is patched in place and never replaces the switch beside it.
+  const one = el.querySelector('.pbc-one');
+  const note = one && one.dataset.session === peekSession ? one.querySelector('details.row-note') : null;
+  if (!note) {
+    const h = '<span class="pbc-one" data-session="' + esc(peekSession) + '">'
+      + '<span class="pbc-label">Board</span>' + swHtml
+      + '<details class="row-note' + (why ? ' warn' : '') + '"><summary class="btn" aria-label="What the Board switch does" title="What the Board switch does">'
+      + sumHtml + '</summary><div class="row-note-body">' + bodyHtml + '</div></details></span>';
+    el.innerHTML = h; el._pbcSw = swHtml; el._pbcSum = sumHtml; el._pbcBody = bodyHtml;
+    return;
+  }
+  if (el._pbcSw !== swHtml) {
+    const old = one.querySelector('.board-one-switch');
+    if (old) old.outerHTML = swHtml;
+    el._pbcSw = swHtml;
+  }
+  note.classList.toggle('warn', !!why);
+  if (el._pbcSum !== sumHtml) { note.querySelector('summary').innerHTML = sumHtml; el._pbcSum = sumHtml; }
+  if (el._pbcBody !== bodyHtml) { note.querySelector('.row-note-body').innerHTML = bodyHtml; el._pbcBody = bodyHtml; }
 }
 async function togglePeekBoardPolicy(field, on) {
   const name = peekSession;
