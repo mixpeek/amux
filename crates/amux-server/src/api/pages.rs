@@ -248,6 +248,8 @@ fn summary(name: &str, dir: &Path) -> Value {
         "updated_at": modified(&dir.join("index.html")),
         "data_updated_at": modified(&dir.join("page.db-wal")).max(modified(&dir.join("page.db"))),
         "url": format!("/pages/{name}"),
+        // The page's HTML, for the shared History panel (its version-store asset).
+        "file": dir.join("index.html").to_string_lossy(),
     })
 }
 

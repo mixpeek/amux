@@ -722,7 +722,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Asks | `_pagesAsks` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | index.html | Back to all apps | `_pagesClose` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | index.html | Edit HTML | `_pagesEditHtml` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
-| app.js | More actions for ${esc(p.title)} | `_pagesMenu` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | More actions for ${esc(p.title)} | `_pagesMenu` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | index.html | Ask a worker for an app | `_pagesNew` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | div | `_pagesOpen` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Restore | `_pagesRestore` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
@@ -1029,6 +1029,10 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | All workers | `_velocityLoad` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | div | `_velocityShowWorker` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | div | `_velocityShowWorker` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | More: history | `_vhMenu` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | More: history | `_vhMenu` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | More: history | `_vhMenu` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Restore | `_vhRestore` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Dark | `_viewLook` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Light | `_viewLook` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | button | `_viewPreset` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
@@ -2031,6 +2035,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | filters-modal | `closeFiltersModal` | onclick |
 | app.js | Close | `closeGcalEventModal` | onclick |
 | app.js | × | `closeGcalEventModal` | onclick |
+| app.js | Close history | `closeHistoryPanel` | onclick |
 | app.js | Close | `closeNeedsInput` | onclick |
 | app.js | Close triage | `closeNeedsInput` | onclick |
 | index.html | Close | `closeQueueModal` | onclick |
@@ -2075,6 +2080,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | msg.querySelector('.mdx-sc-edit') | `e` | addEventListener |
 | app.js | panel | `e` | addEventListener |
 | app.js | el | `ev` | addEventListener |
+| app.js | m | `ev` | addEventListener |
 | app.js | m | `ev` | addEventListener |
 | app.js | m | `ev` | addEventListener |
 | app.js | m | `ev` | addEventListener |

@@ -7728,6 +7728,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vhLoad": {
+      "kind": "command._vhLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vhMenu": {
+      "kind": "command._vhMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vhRestore": {
+      "kind": "command._vhRestore",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_viewApply": {
       "kind": "command._viewApply",
       "feedback_required": true,
@@ -8924,6 +8942,12 @@
     },
     "openFilePreview": {
       "kind": "command.openFilePreview",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "openHistoryPanel": {
+      "kind": "command.openHistoryPanel",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

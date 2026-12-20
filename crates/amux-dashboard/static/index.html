@@ -3376,7 +3376,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="btn" onclick="closeBoardDetail()">&#x2190; Back</button>
       <span id="bd-key" class="board-detail-key" onclick="_bdCopyLink()" title="Copy link to this card"></span>
     </div>
-    <button id="bd-delete" class="btn" onclick="boardDetailDelete()" style="display:none;color:var(--red);border-color:color-mix(in srgb, var(--red) 30%, transparent);">Delete</button>
+    <div style="display:flex;align-items:center;gap:var(--space-2);flex:none;">
+      <button id="bd-delete" class="btn" onclick="boardDetailDelete()" style="display:none;color:var(--red);border-color:color-mix(in srgb, var(--red) 30%, transparent);">Delete</button>
+      <button id="bd-history" class="btn vh-more" aria-label="More: history" title="More" onclick="this.dataset.asset='task:'+boardDetailId;this.dataset.title=boardDetailId;_vhMenu(event,this)">⋯</button>
+    </div>
   </div>
   <div class="board-detail-body">
     <div class="board-detail-status-row" id="bd-status-row"></div>
@@ -4137,6 +4140,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div style="display:flex;gap:var(--space-1-5);margin-left:auto;flex:none;align-items:center;">
         <details class="row-note" id="peek-memory-note" hidden><summary class="btn" aria-label="Who receives this memory" title="Who receives this memory">&#x24D8;</summary><div class="row-note-body" id="peek-memory-shared"></div></details>
         <button class="btn" id="peek-memory-pull" onclick="pullPeekMemory()" title="Pull latest from Claude's memory file">↻</button>
+        <button class="btn vh-more" id="peek-memory-history" hidden aria-label="More: history" title="More" onclick="_vhMenu(event,this)">⋯</button>
         <button class="btn primary" id="peek-memory-save" onclick="savePeekMemory()">Save</button>
       </div>
     </div>

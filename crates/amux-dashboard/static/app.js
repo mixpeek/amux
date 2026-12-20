@@ -20976,6 +20976,8 @@ async function loadPeekMemory() {
     if (_peekStale(sess, 'memory')) return;   // the newer load for the shown worker fills it
     inp.value = data.content || '';
     inp.dataset.sess = sess;
+    const hb = document.getElementById('peek-memory-history');
+    if (hb) { hb.dataset.asset = data.path ? 'file:' + data.path : ''; hb.dataset.title = sess + ' memory'; hb.hidden = !data.path; }
     _peekMemorySharedBanner(data);
   } catch(e) { if (_peekStale(sess, 'memory')) return; inp.value = ''; inp.dataset.sess = sess; }
   inp.disabled = false; save.disabled = false;
@@ -54795,6 +54797,7 @@ async function _crmDrawerRender() {
   const p = (o.kind === 'deal' ? '/deals/' : path) + encodeURIComponent(o.id);
   let h = '<div class="cx-drawer" role="dialog" aria-label="' + esc(x.name || x.title) + '"><div class="cx-dhead">'
     + (o.kind !== 'deal' ? _crmGrade(x.icp_grade) : '') + '<span class="crm-name crm-dname">' + esc(x.name || x.title) + '</span>'
+    + _vhMenuBtn(({ person: 'crm_contact:', company: 'crm_account:', deal: 'crm_deal:' }[o.kind] || 'crm_contact:') + o.id, x.name || x.title)
     + ('<button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div><div class="cx-dbody">');
   if (o.kind === 'person') {
     h += '<div class="crm-meta">' + esc([x.id, x.source ? 'added by ' + x.source : ''].filter(Boolean).join(' · ')) + '</div>';
@@ -78953,7 +78956,7 @@ function _pagesMenu(e, name) {
   const m = document.createElement('div');
   m.className = 'card-menu open'; m.id = 'pub-menu'; m.setAttribute('role', 'menu');
   m.innerHTML = item('open', '&#x2197;', 'Open') + item('annotate', _icon('pencil'), 'Annotate and send')
-    + item('versions', _icon('clock'), 'Versions') + item('worker', _icon('bot'), 'Its worker')
+    + item('versions', _icon('clock'), 'Versions') + item('history', _icon('clock'), 'History of its HTML') + item('worker', _icon('bot'), 'Its worker')
     + item('copy', '&#x2398;', 'Copy address');
   m.addEventListener('click', async ev => {
     const it = ev.target.closest('[data-act]');
@@ -78961,6 +78964,11 @@ function _pagesMenu(e, name) {
     ev.stopPropagation(); _pubMenuClose();
     const act = it.dataset.act;
     if (act === 'copy') return _copyTextWithToast(location.origin + '/pages/' + name, 'Address copied: it opens for you, signed in');
+    if (act === 'history') {
+      const pg = _appsPages.find(p => p.name === name);
+      if (pg && pg.file) return openHistoryPanel('file:' + pg.file, (pg.title || name) + ' (HTML)');
+      return showToast('This page has no file history yet', true);
+    }
     await _pagesOpen(name);
     if (act === 'annotate' && typeof _annToggle === 'function') _annToggle();
     else if (act === 'versions') _pagesVersions();
@@ -93382,6 +93390,7 @@ function _obRenderDetail(where = 'main') {
       + '<span class="ob-ico ob-ch-' + esc(it.channel) + '">' + esc(ico) + '</span>'
       + '<span class="ob-detail-title">' + esc(it.worker_label || it.worker || 'unknown worker') + ' <span class="ob-dim">· ' + esc(it.action || 'message') + '</span></span>'
       + (waited ? '<span class="ob-dim ob-waited">' + esc(waited) + '</span>' : '<span class="cx-pill ' + st[0] + '">' + esc(st[1]) + '</span>')
+      + (String(it.ref || '').startsWith('outbound:') ? _vhMenuBtn(it.ref, (it.action || 'message') + ' by ' + (it.worker_label || it.worker || 'a worker')) : '')
       + '</div>'
     + (actions ? '<div class="ob-actions">' + actions + '</div>' : '')
     + (it.blocked && it.state === 'needs' ? '<div class="ob-section ob-error ob-blocked"><div class="ob-section-h">Blocked: ' + esc(it.blocked) + '</div>'
@@ -96690,4 +96699,110 @@ async function _facSet(id, key, value) {
     Object.assign(f, meta);
     showToast('Saved');
   } catch (e) { showToast('Not saved: ' + e.message); }
+}
+
+// ── Shared History panel (universal versioning, phase 6) ─────────────────────
+// One panel lists the versions of any asset amux keeps: a file (`file:<path>`,
+// the version store) or a record (`crm_contact:PPL-1`, `outbound:12`,
+// `schedule:…`, `cal_event:…`, `memory:…`, `task:AMUX-1`, the state-events
+// journal). Every surface opens it the same way, from its ⋯ menu
+// (`_vhMenu`), so the list, the restore and the phone sheet are one thing.
+// On a phone the dialog sits at the bottom edge as a sheet (`.vh-sheet`).
+let _vh = null;
+function _vhMenuBtn(asset, title) {
+  return '<button class="btn vh-more" aria-label="More: history" title="More" data-asset="' + esc(asset) + '" data-title="' + esc(title || '') + '" onclick="_vhMenu(event,this)">⋯</button>';
+}
+function _vhMenuClose() { document.getElementById('vh-menu')?.remove(); }
+function _vhMenu(e, btn) {
+  e.preventDefault(); e.stopPropagation();
+  _vhMenuClose();
+  const m = document.createElement('div');
+  m.className = 'card-menu open'; m.id = 'vh-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = '<div class="card-menu-item" role="menuitem" tabindex="0" data-act="history"><span class="mi">&#x1F552;</span> History</div>';
+  m.addEventListener('click', ev => {
+    const it = ev.target.closest('[data-act]');
+    if (!it) return;
+    ev.stopPropagation(); _vhMenuClose();
+    openHistoryPanel(btn.dataset.asset, btn.dataset.title);
+  });
+  document.body.appendChild(m);
+  _placeMenuAtPointer(m, e);
+  setTimeout(() => document.addEventListener('click', _vhMenuClose, { once: true }), 0);
+}
+function _vhIsFile(asset) { return String(asset || '').startsWith('file:'); }
+async function _vhLoad(asset) {
+  if (_vhIsFile(asset)) {
+    const d = await apiCall(API + '/api/versions?path=' + encodeURIComponent(asset.slice(5)));
+    return (d.versions || []).map(v => ({ id: v.id, at: v.at * 1000, actor: v.actor || '', what: (v.source || '') + (v.reason ? ' · ' + v.reason : ''), size: v.size, deleted: !!v.deleted, stored: !!v.stored, pinned: !!v.pinned, label: v.label || '', snapshot: null }));
+  }
+  const d = await apiCall(API + '/api/record-versions?asset=' + encodeURIComponent(asset));
+  return (d.versions || []).map(v => ({ id: v.event, at: Date.parse(v.at), actor: v.actor || '', what: (v.mutation && (v.mutation.kind || v.mutation)) || '', snapshot: v.snapshot }));
+}
+// What changed against the version before it (older), field by field.
+function _vhChanged(cur, prev) {
+  if (!cur) return '';
+  if (!prev) return Object.keys(cur).length + ' fields';
+  const keys = Object.keys(cur).filter(k => JSON.stringify(cur[k]) !== JSON.stringify(prev[k]) && !/^(updated|updated_at|rev|version)$/.test(k));
+  return keys.length ? 'changed ' + keys.slice(0, 4).join(', ') + (keys.length > 4 ? ' +' + (keys.length - 4) : '') : 'no field changed';
+}
+async function openHistoryPanel(asset, title) {
+  closeHistoryPanel();
+  _vh = { asset, title: title || asset, rows: null, error: '' };
+  const o = document.createElement('div');
+  o.id = 'vh-panel'; o.className = 'modal-overlay active vh-sheet';
+  o.innerHTML = '<section class="modal vh-modal" role="dialog" aria-modal="true" aria-labelledby="vh-title">'
+    + '<header class="modal-header"><h3 id="vh-title">History</h3><button class="modal-close" aria-label="Close history" onclick="closeHistoryPanel()">×</button></header>'
+    + '<div class="modal-body"><div class="ui-help vh-of"></div><div class="vh-list" role="list" aria-busy="true">Loading…</div></div></section>';
+  o.addEventListener('click', e => { if (e.target === o) closeHistoryPanel(); });
+  o.addEventListener('keydown', e => { if (e.key === 'Escape') closeHistoryPanel(); });
+  document.body.appendChild(o);
+  o.querySelector('.vh-of').textContent = _vh.title;
+  o.querySelector('.modal-close').focus();
+  try { _vh.rows = await _vhLoad(asset); } catch (e) { _vh.error = e.message || String(e); }
+  _vhRender();
+}
+function closeHistoryPanel() { document.getElementById('vh-panel')?.remove(); _vh = null; }
+function _vhRender() {
+  const list = document.querySelector('#vh-panel .vh-list');
+  if (!list || !_vh) return;
+  list.removeAttribute('aria-busy');
+  if (_vh.error) { list.innerHTML = '<div class="ui-error">Could not read the history: ' + esc(_vh.error) + '</div>'; return; }
+  const rows = _vh.rows || [];
+  if (!rows.length) { list.innerHTML = '<div class="ui-help">No versions kept yet. The next change keeps one.</div>'; return; }
+  const file = _vhIsFile(_vh.asset);
+  list.innerHTML = rows.map((v, i) => {
+    const restorable = file ? v.stored && !v.deleted && i > 0 : !!v.snapshot && i > 0;
+    const meta = [timeAgo(Math.floor(v.at / 1000)), v.actor || (file ? '' : 'unattributed'), file ? v.what : _vhChanged(v.snapshot, rows[i + 1] && rows[i + 1].snapshot)]
+      .filter(Boolean).join(' · ') + (v.pinned ? ' · pinned' + (v.label ? ' “' + v.label + '”' : '') : '');
+    return '<div class="vh-row" role="listitem"><div class="vh-main"><span class="vh-when">' + (i === 0 ? 'Current' : esc(file ? 'Version ' + v.id : (v.what || 'change'))) + '</span>'
+      + '<span class="ui-help vh-meta">' + esc(meta) + '</span></div>'
+      + (restorable ? '<button class="btn vh-restore" data-i="' + i + '" onclick="_vhRestore(+this.dataset.i)">Restore</button>' : '')
+      + '</div>';
+  }).join('');
+}
+async function _vhRestore(i) {
+  const v = _vh && _vh.rows && _vh.rows[i];
+  if (!v) return;
+  const asset = _vh.asset;
+  const when = new Date(v.at).toLocaleString();
+  if (!(await showConfirm('Put ' + _vh.title + ' back as it was at ' + when + '? The current version stays in its history.', 'Restore'))) return;
+  let r, d;
+  if (_vhIsFile(asset)) {
+    r = await fetch(API + '/api/versions/restore', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ path: asset.slice(5), id: v.id }) });
+  } else if (asset.startsWith('task:')) {
+    // A card goes back through the board's own edit, so its gates still apply.
+    const s = v.snapshot || {};
+    r = await fetch(API + '/api/board/' + encodeURIComponent(asset.slice(5)), { method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ title: s.title, desc: s.desc }) });
+  } else {
+    r = await fetch(API + '/api/record-versions/restore', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ asset, event: v.id }) });
+  }
+  d = await r.json().catch(() => ({}));
+  try {
+    fetch(API + '/api/client-debug', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'history-panel', verdict: r.ok ? 'restored' : 'restore_refused', kind_of: asset.split(':')[0], status: r.status, measured: true, n_considered: 1, ver: APP_VER }) }).catch(() => {});
+  } catch (e) {}
+  if (!r.ok) { showToast('Not restored: ' + (d.why || d.error || d.code || ('HTTP ' + r.status)), true); return; }
+  showToast('Restored. The version it replaced is in the history.');
+  try { _vh.rows = await _vhLoad(asset); } catch (e) { _vh.error = e.message || String(e); }
+  _vhRender();
 }
