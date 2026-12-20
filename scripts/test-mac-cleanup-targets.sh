@@ -56,18 +56,21 @@ fresh_root() { R="$FIX/root.$1"; rm -rf -- "${R:?}"; mkdir -p "$R"; }
 run() { reap_idle_cargo_targets "$R" 24 "${1:-0}" > "$FIX/out.txt"; }
 summary() { grep 'cargo targets:' "$FIX/out.txt" | tail -1; }
 
-echo "1. discovery: only a tagged target root with .rustc_info.json qualifies"
+echo "1. discovery: a target root is .rustc_info.json with the tag, or with cargo's output beside it"
 fresh_root disc
 mk_target "$R/proj/target" old
 mkdir -p "$R/py/uvcache"; printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$R/py/uvcache/CACHEDIR.TAG"    # tag, no .rustc_info.json (a name find does NOT prune)
-mkdir -p "$R/plain/target/debug"; echo '{}' > "$R/plain/target/.rustc_info.json"                                # .rustc_info.json, no tag
+mkdir -p "$R/plain/target/debug"; echo '{}' > "$R/plain/target/.rustc_info.json"                                # .rustc_info.json, no tag, no build output
+mk_target "$R/copy-target" old; rm "$R/copy-target/CACHEDIR.TAG"                                                 # a copied target: build output, no tag (RCA 20261219-191352)
 mk_target "$R/web/node_modules/pkg/target" old                                                                   # under a pruned name
 find_cargo_targets "$R" 8 30 > "$FIX/found.txt"
 check "the tagged cargo root is found"                 "yes" "$(yn grep -qx "$R/proj/target" "$FIX/found.txt")"
 check "a tag without .rustc_info.json is NOT found"    "no"  "$(yn grep -q uvcache "$FIX/found.txt")"
-check "a .rustc_info.json without the tag is NOT found" "no" "$(yn grep -q 'plain' "$FIX/found.txt")"
+check "a .rustc_info.json with no tag and no build output is NOT found" "no" "$(yn grep -q 'plain' "$FIX/found.txt")"
+check "an untagged copy with build output IS found"   "yes" "$(yn grep -qx "$R/copy-target" "$FIX/found.txt")"
+check "and it is counted as untagged"                  "1"   "$TARGETS_UNTAGGED"
 check "a target under node_modules is pruned, not found" "no" "$(yn grep -q node_modules "$FIX/found.txt")"
-check "exactly one target was found"                   "1"   "$(grep -c . "$FIX/found.txt" | tr -d ' ')"
+check "exactly two targets were found"                 "2"   "$(grep -c . "$FIX/found.txt" | tr -d ' ')"
 check "a finished scan says complete"                  "yes" "$TARGET_SCAN_COMPLETE"
 
 echo "2. an idle target is reaped, and only the target"
@@ -241,6 +244,10 @@ rm -rf -- "${R:?}/lane"
 find_cargo_targets "$R" 8 0 > "$FIX/found.txt"
 check "a remembered target that is gone is not listed"  "0"   "$(grep -c . "$FIX/found.txt" | tr -d ' ')"
 check "and is dropped from the record"                  "no"  "$(yn grep -q lane "$TARGET_KNOWN_FILE")"
+mk_target "$R/copy/target" old; rm "$R/copy/target/CACHEDIR.TAG"     # untagged copy (RCA 20261219-191352)
+find_cargo_targets "$R" 8 30 > "$FIX/found.txt"
+find_cargo_targets "$R" 8 0 > "$FIX/found.txt"
+check "a remembered UNTAGGED target is still listed when the scan is cut short" "yes" "$(yn grep -qx "$R/copy/target" "$FIX/found.txt")"
 TARGET_KNOWN_FILE=""
 
 echo "11. a delete that leaves the directory behind is reported FAILED, not counted"
@@ -492,6 +499,8 @@ check "keys outside AMUX_CLEANUP_ are not imported" "unset" "$got"
 
 echo "13. the defaults the scheduler runs with"
 check "the amux shared target is protected by default"  "yes" "$(printf '%s' "$DEFAULT_KEEP" | grep -Eq "\.amux/rust-build-target(:|\$)" && echo yes || echo no)"
+check "the land gate's clone of it is protected by default (untagged, so now found)"  "yes" "$(printf '%s' "$DEFAULT_KEEP" | grep -Eq "\.amux/land-gate-target(:|\$)" && echo yes || echo no)"
+check "the e2e head target is protected by default (untagged, so now found)"  "yes" "$(printf '%s' "$DEFAULT_KEEP" | grep -Eq "\.amux/rust-build-target-e2e-head(:|\$)" && echo yes || echo no)"
 check "the ao shared target is protected by default"    "yes" "$(printf '%s' "$DEFAULT_KEEP" | grep -Eq "\.ao/data/cargo-target-shared(:|\$)" && echo yes || echo no)"
 check "the per-session scratchpads are scanned by default" "yes" "$(printf '%s' "$DEFAULT_ROOTS" | grep -q "/private/tmp/claude-$(id -u)@" && echo yes || echo no)"
 # Disk RCA 20261011-174748: the amux home's side targets (~/.amux/rust-build-target-*)

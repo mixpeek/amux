@@ -469,7 +469,7 @@ DD_EVENTS_CMD=${AMUX_CLEANUP_DD_EVENTS_CMD:-docker --context desktop-linux event
 # Empty means the built-in quit below: the app name has a space, which an
 # unquoted seam would split.
 DD_STOP_CMD=${AMUX_CLEANUP_DD_STOP_CMD:-}
-TARGET_KEEP=${AMUX_CLEANUP_TARGET_KEEP:-$HOME/.amux/rust-build-target:$HOME/.ao/data/cargo-target-shared:${CARGO_TARGET_DIR:-}}
+TARGET_KEEP=${AMUX_CLEANUP_TARGET_KEEP:-$HOME/.amux/rust-build-target:$HOME/.amux/land-gate-target:$HOME/.amux/rust-build-target-e2e-head:$HOME/.ao/data/cargo-target-shared:${CARGO_TARGET_DIR:-}}
 TARGET_DEPTH=${AMUX_CLEANUP_TARGET_DEPTH:-8}
 TARGET_SCAN_S=${AMUX_CLEANUP_TARGET_SCAN_S:-90}
 # Target roots any earlier scan found, re-checked first on every tick. A scan
@@ -1100,6 +1100,12 @@ to_gb() { # <top-mem-string>
 # ANY cache, not just cargo's: ruff, pytest and uv virtualenvs all write it, and a
 # .venv is not disposable. So the tag alone never qualifies a directory; it must
 # also carry .rustc_info.json, which only a cargo target root has.
+# A target can also lose its tag: cargo writes CACHEDIR.TAG only when it creates
+# the directory, and a target COPIED from one without it (cp -R of the shared
+# ~/.amux/rust-build-target to warm a build) never gets one. Disk RCA
+# 20261219-191352: ~/.amux/tmp/credits-target, 42.5G, untagged, was invisible to
+# this arm. So .rustc_info.json alone also qualifies, when cargo's own output is
+# beside it (debug/deps or release/deps). TARGETS_UNTAGGED counts those finds.
 CARGO_TAG_SIG=8a477f597d28d172789f06886806bc55
 
 # Print every cargo target root under the colon-separated roots. Runs in the
@@ -1113,6 +1119,7 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
   local -a rootarr
   TARGET_SCAN_COMPLETE=yes
   TARGET_ROOTS_SCANNED=0
+  TARGETS_UNTAGGED=0
   deadline=$(( $(date +%s) + budget ))
   IFS=':' read -r -a rootarr <<< "$roots"
   # ${arr[@]+"${arr[@]}"}: bash 3.2 (macOS /bin/bash) treats an EMPTY array as unset under
@@ -1129,8 +1136,11 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
   seen=$(mktemp "${TMPDIR:-/tmp}/cargo-seen.XXXXXX")
   if [ -n "$known" ] && [ -f "$known" ]; then
     while IFS= read -r d; do
-      [ -f "$d/CACHEDIR.TAG" ] && [ -f "$d/.rustc_info.json" ] || continue
-      grep -q -- "$CARGO_TAG_SIG" "$d/CACHEDIR.TAG" 2>/dev/null || continue
+      [ -f "$d/.rustc_info.json" ] || continue
+      # Tagged, or untagged with cargo's output beside it: the same rule as the scan below.
+      if ! { [ -f "$d/CACHEDIR.TAG" ] && grep -q -- "$CARGO_TAG_SIG" "$d/CACHEDIR.TAG" 2>/dev/null; }; then
+        [ -d "$d/debug/deps" ] || [ -d "$d/release/deps" ] || continue
+      fi
       # One outside this call's roots is kept in the file, not printed.
       printf '%s\n' "$d" >> "$seen"
       for r in ${rootarr[@]+"${rootarr[@]}"}; do
@@ -1157,13 +1167,21 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
     { perl -e 'alarm shift; exec @ARGV' "$left" find "$r" -maxdepth "$rdepth" \
       \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name deps \
          -o -name incremental -o -name build -o -name .fingerprint \) -prune \
-      -o -name CACHEDIR.TAG -type f -print > "$tmp" 2>/dev/null; } 2>/dev/null || rc=$?
+      -o \( -name CACHEDIR.TAG -o -name .rustc_info.json \) -type f -print > "$tmp" 2>/dev/null; } 2>/dev/null || rc=$?
     # 128+SIGALRM: what was found before the alarm is still in the file
     if [ "$rc" = 142 ]; then TARGET_SCAN_COMPLETE=no; fi
     while IFS= read -r tag; do
       d=$(dirname "$tag")
-      grep -q -- "$CARGO_TAG_SIG" "$tag" 2>/dev/null || continue
-      [ -f "$d/.rustc_info.json" ] || continue
+      case "$tag" in
+        */CACHEDIR.TAG)
+          grep -q -- "$CARGO_TAG_SIG" "$tag" 2>/dev/null || continue
+          [ -f "$d/.rustc_info.json" ] || continue ;;
+        *)
+          # Tagged roots are printed by their tag; this branch is for the untagged.
+          [ -f "$d/CACHEDIR.TAG" ] && grep -q -- "$CARGO_TAG_SIG" "$d/CACHEDIR.TAG" 2>/dev/null && continue
+          [ -d "$d/debug/deps" ] || [ -d "$d/release/deps" ] || continue
+          TARGETS_UNTAGGED=$((TARGETS_UNTAGGED+1)) ;;
+      esac
       printf '%s\n' "$d"; printf '%s\n' "$d" >> "$seen"
     done < "$tmp"
     rm -f -- "${tmp:?}"
@@ -2268,7 +2286,7 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
   # all, and an empty snapshot would read as "nothing is open" for every directory.
   if $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; then :; else handles=UNMEASURED; fi
   if [ "$handles" = UNMEASURED ]; then
-    echo "mac-cleanup: cargo targets: found ${TARGETS_FOUND} under ${TARGET_ROOTS_SCANNED} root(s), scan complete=${TARGET_SCAN_COMPLETE}, open handles UNMEASURED (lsof produced nothing): reaped 0, nothing is deleted without it"
+    echo "mac-cleanup: cargo targets: found ${TARGETS_FOUND} (${TARGETS_UNTAGGED} untagged) under ${TARGET_ROOTS_SCANNED} root(s), scan complete=${TARGET_SCAN_COMPLETE}, open handles UNMEASURED (lsof produced nothing): reaped 0, nothing is deleted without it"
     rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}"; return 0
   fi
   while IFS= read -r d; do
@@ -2305,7 +2323,7 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
       echo "mac-cleanup:   reaped $(fmt_kb "$kb") $d (idle >= ${idle_h}h)"
     fi
   done < "$eligible"
-  echo "mac-cleanup: cargo targets: found ${TARGETS_FOUND} under ${TARGET_ROOTS_SCANNED} root(s), scan complete=${TARGET_SCAN_COMPLETE}, eligible ${TARGETS_ELIGIBLE} ($(fmt_kb "$n_elig_kb") idle >= ${idle_h}h), reaped ${TARGETS_REAPED} ($(fmt_kb "$TARGETS_REAPED_KB")), kept: active ${n_active}, open ${n_open}, unmeasured ${n_unk}, shared ${n_shared}, over budget ${n_over}, failed ${n_fail}"
+  echo "mac-cleanup: cargo targets: found ${TARGETS_FOUND} (${TARGETS_UNTAGGED} untagged) under ${TARGET_ROOTS_SCANNED} root(s), scan complete=${TARGET_SCAN_COMPLETE}, eligible ${TARGETS_ELIGIBLE} ($(fmt_kb "$n_elig_kb") idle >= ${idle_h}h), reaped ${TARGETS_REAPED} ($(fmt_kb "$TARGETS_REAPED_KB")), kept: active ${n_active}, open ${n_open}, unmeasured ${n_unk}, shared ${n_shared}, over budget ${n_over}, failed ${n_fail}"
   rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}"
 }
 
@@ -2408,8 +2426,9 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   stats=$(mktemp "${TMPDIR:-/tmp}/sup-stats.XXXXXX"); picks=$(mktemp "${TMPDIR:-/tmp}/sup-picks.XXXXXX"); open_out=$(mktemp "${TMPDIR:-/tmp}/sup-open.XXXXXX")
   find_cargo_targets "$roots" "$TARGET_DEPTH" "$TARGET_SCAN_S" | sort -u > "$cands"
   # THE SHARED TARGETS, WHETHER OR NOT THE SCAN FINDS THEM (disk RCA
-  # 20261025-190143). find_cargo_targets keys on CACHEDIR.TAG, and
-  # ~/.amux/rust-build-target has none, so this arm never saw it: 31.4G of
+  # 20261025-190143). find_cargo_targets keyed on CACHEDIR.TAG then, and
+  # ~/.amux/rust-build-target has none, so this arm never saw it (the scan finds
+  # untagged targets since RCA 20261219-191352; this stays for a scan cut short): 31.4G of
   # orphaned amux-crate .rcgu.o sat in its debug/deps, the profile passed
   # cargo-budget's 40G cap and every lane's cargo and pre-commit was refused.
   # TARGET_KEEP protects a target from being REAPED whole; pruning what it
@@ -2474,7 +2493,7 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
     while IFS=$'\t' read -r _ _ f; do [ -e "$f" ] && n_fail=$((n_fail+1)); done < "$stats"
   fi
   SUPERSEDED_PRUNED=$((n_exe+n_obj+n_tmp)); SUPERSEDED_PRUNED_KB=$kb
-  echo "mac-cleanup: superseded artifacts: targets ${n_targets} (${kept_added} shared without CACHEDIR.TAG), complete=${complete}, $( [ "$dry" = 1 ] && echo 'would prune' || echo pruned ) ${n_exe} superseded executable(s) + ${n_obj} orphaned .rcgu.o + ${n_tmp} unfinished link output(s) ($(fmt_kb "$kb")), kept: newest ${keep} per stem, younger than ${age}m ${k_recent}, open ${k_open}, failed ${n_fail}, elapsed $(( $(date +%s) - now ))s"
+  echo "mac-cleanup: superseded artifacts: targets ${n_targets} (${kept_added} added from the keep list), complete=${complete}, $( [ "$dry" = 1 ] && echo 'would prune' || echo pruned ) ${n_exe} superseded executable(s) + ${n_obj} orphaned .rcgu.o + ${n_tmp} unfinished link output(s) ($(fmt_kb "$kb")), kept: newest ${keep} per stem, younger than ${age}m ${k_recent}, open ${k_open}, failed ${n_fail}, elapsed $(( $(date +%s) - now ))s"
   rm -f -- "${cands:?}" "${lsofsnap:?}" "${stats:?}" "${picks:?}" "${open_out:?}"
 }
 

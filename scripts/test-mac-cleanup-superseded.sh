@@ -90,15 +90,17 @@ check "a fresh link output (link in flight) kept" yes "$(ex "$D/mvs_shard-666666
 check "the summary counts link outputs" yes "$(grep -q '+ 1 unfinished link output(s)' "$FIX/out.txt" && echo yes || echo no)"
 check "the summary counts them" yes "$(grep -q 'pruned 2 superseded executable(s) + 1 orphaned .rcgu.o' "$FIX/out.txt" && echo yes || echo no)"
 
-echo "1b. a shared target with no CACHEDIR.TAG is still pruned (disk RCA 20261025-190143)"
-mk; rm -f "$T/CACHEDIR.TAG"
+echo "1b. a shared target the scan cannot see is still pruned (disk RCA 20261025-190143)"
+# No tag and no .rustc_info.json: an untagged target WITH it is found by the scan
+# since RCA 20261219-191352, and this cell is about the keep-list fallback.
+mk; rm -f "$T/CACHEDIR.TAG" "$T/.rustc_info.json"
 TARGET_KEEP_SAVED=$TARGET_KEEP; TARGET_KEEP="$FIX/elsewhere:$T"
 run 3 60
 TARGET_KEEP=$TARGET_KEEP_SAVED
 check "its old orphaned .rcgu.o pruned"        no  "$(ex "$D/mvs_shard-9999999999999999.mvs_shard.x-cgu.01.rcgu.o")"
 check "its oldest superseded copy pruned"      no  "$(ex "$D/mvs_shard-1111111111111111")"
 check "its newest copy kept"                   yes "$(ex "$D/mvs_shard-5555555555555555")"
-check "the summary says it came from the keep list" yes "$(grep -q 'targets 1 (1 shared without CACHEDIR.TAG)' "$FIX/out.txt" && echo yes || echo no)"
+check "the summary says it came from the keep list" yes "$(grep -q 'targets 1 (1 added from the keep list)' "$FIX/out.txt" && echo yes || echo no)"
 
 echo "2. the age floor: a superseded copy younger than the floor stays"
 mk; run 3 360      # 6h floor: every copy is younger
