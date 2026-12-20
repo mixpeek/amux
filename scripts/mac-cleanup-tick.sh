@@ -472,6 +472,12 @@ DD_STOP_CMD=${AMUX_CLEANUP_DD_STOP_CMD:-}
 TARGET_KEEP=${AMUX_CLEANUP_TARGET_KEEP:-$HOME/.amux/rust-build-target:$HOME/.ao/data/cargo-target-shared:${CARGO_TARGET_DIR:-}}
 TARGET_DEPTH=${AMUX_CLEANUP_TARGET_DEPTH:-8}
 TARGET_SCAN_S=${AMUX_CLEANUP_TARGET_SCAN_S:-90}
+# Target roots any earlier scan found, re-checked first on every tick. A scan
+# split across eleven roots gets ~3 s each at load 100, too little to walk
+# ~/.amux/tmp, so a tight disk was exactly when it found nothing: 2026-12-19,
+# "found 0 under 9 root(s), scan complete=no" while 74 G of idle targets sat
+# there and free space fell to 39 G. Empty turns it off (the tests do).
+TARGET_KNOWN_FILE=${AMUX_CLEANUP_TARGET_KNOWN_FILE-__state__}
 TARGET_WALK_S=${AMUX_CLEANUP_TARGET_WALK_S:-60}
 TARGET_BUDGET_S=${AMUX_CLEANUP_TARGET_BUDGET_S:-200}
 LSOF_CMD=${AMUX_CLEANUP_LSOF_CMD:-lsof -nP}
@@ -1115,6 +1121,24 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
   # whole budget and leave every root after it unscanned (2026-10-12: 5 of 8 reached,
   # tick after tick, always the same 5). Time a fast root does not use goes to the rest.
   for r in ${rootarr[@]+"${rootarr[@]}"}; do r=${r%@*}; if [ -n "$r" ] && [ -d "$r" ]; then todo=$((todo+1)); fi; done
+  # Remembered roots first, so a scan the budget cuts short still reaches them.
+  # Only those under one of this call's roots, and only while they still carry
+  # the tag and .rustc_info.json; the caller dedupes against the scan.
+  local known=${TARGET_KNOWN_FILE-} seen
+  [ "$known" = __state__ ] && known=${STATE_DIR:+$STATE_DIR/cargo-targets.known}
+  seen=$(mktemp "${TMPDIR:-/tmp}/cargo-seen.XXXXXX")
+  if [ -n "$known" ] && [ -f "$known" ]; then
+    while IFS= read -r d; do
+      [ -f "$d/CACHEDIR.TAG" ] && [ -f "$d/.rustc_info.json" ] || continue
+      grep -q -- "$CARGO_TAG_SIG" "$d/CACHEDIR.TAG" 2>/dev/null || continue
+      # One outside this call's roots is kept in the file, not printed.
+      printf '%s\n' "$d" >> "$seen"
+      for r in ${rootarr[@]+"${rootarr[@]}"}; do
+        r=${r%@*}
+        case "$d" in "${r%/}"/*) printf '%s\n' "$d"; break ;; esac
+      done
+    done < "$known"
+  fi
   for r in ${rootarr[@]+"${rootarr[@]}"}; do
     rdepth=$depth
     case "$r" in *@[0-9]*) rdepth=${r##*@}; r=${r%@*} ;; esac
@@ -1140,10 +1164,14 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
       d=$(dirname "$tag")
       grep -q -- "$CARGO_TAG_SIG" "$tag" 2>/dev/null || continue
       [ -f "$d/.rustc_info.json" ] || continue
-      printf '%s\n' "$d"
+      printf '%s\n' "$d"; printf '%s\n' "$d" >> "$seen"
     done < "$tmp"
     rm -f -- "${tmp:?}"
   done
+  if [ -n "$known" ]; then
+    mkdir -p "$(dirname "$known")" 2>/dev/null && sort -u "$seen" > "$known.new" 2>/dev/null && mv -f "$known.new" "$known"
+  fi
+  rm -f -- "${seen:?}"
 }
 
 # Print "<count> <dir>" for the busiest directories (three levels under a root)

@@ -26,6 +26,7 @@ yn() { if "$@"; then echo yes; else echo no; fi; }
 export AMUX_CLEANUP_SCOPE_FILE=/dev/null   # the live global scope must not configure a test (DESKT-72)
 export AMUX_CLEANUP_SESSIONS_CMD=false        # the VM-reference report must not read the live fleet (AMUX-5491)
 AMUX_CLEANUP_LIB_ONLY=1 . "$TICK"
+TARGET_KNOWN_FILE=""   # no remembered targets across cells; 10b turns it on
 export AMUX_CLEANUP_STATE_DIR="$FIX/assess-state" AMUX_CLEANUP_RECLAIM_TRIGGER_CMD="${RECLAIM_TRIGGER_STUB:-echo 204}" AMUX_CLEANUP_DEMOTE_PS_CMD=true AMUX_CLEANUP_ESCALATE_CMD="true" AMUX_CLEANUP_HISTORY_CMD="true" AMUX_CLEANUP_CARD_CMD="true" AMUX_CLEANUP_VM_LIST_CMD="true"   # never page a real lane from a test (DESKT-57)
 DEFAULT_KEEP=$TARGET_KEEP; DEFAULT_ROOTS=$TARGET_ROOTS; DEFAULT_VM_PRUNE=$VM_PRUNE_CMD; DEFAULT_VM_CAP=$VM_PRUNE_CAP_CMD; DEFAULT_VM_IMAGE=$VM_IMAGE_PRUNE_CMD; DEFAULT_VM_MAX_USED=$VM_PRUNE_MAX_USED; DEFAULT_VM_STOP=$VM_STOP_CMD      # what the scheduler actually runs with, before this file overrides the knobs
 DEFAULT_VM_GUEST_DF=$VM_GUEST_DF_CMD
@@ -223,6 +224,24 @@ check "an interrupted scan reports complete=no"        "no"  "$TARGET_SCAN_COMPL
 find_cargo_targets "$R" 8 30 > "$FIX/found.txt"
 check "control: an uninterrupted scan reports complete=yes" "yes" "$TARGET_SCAN_COMPLETE"
 check "control: and it finds the target"               "1"   "$(grep -c . "$FIX/found.txt" | tr -d ' ')"
+
+echo "10b. a target an earlier scan found is still found when the budget cuts the next scan to nothing"
+fresh_root known
+mk_target "$R/lane/proj/target" old
+TARGET_KNOWN_FILE="$FIX/known.txt"; rm -f -- "${TARGET_KNOWN_FILE:?}"
+find_cargo_targets "$R" 8 30 > "$FIX/found.txt"
+check "a full scan records the target it found"         "yes" "$(yn grep -qx "$R/lane/proj/target" "$TARGET_KNOWN_FILE")"
+find_cargo_targets "$R" 8 0 > "$FIX/found.txt"
+check "a scan with no time left still lists it"         "yes" "$(yn grep -qx "$R/lane/proj/target" "$FIX/found.txt")"
+check "and says it did not finish"                      "no"  "$TARGET_SCAN_COMPLETE"
+find_cargo_targets "$FIX/elsewhere" 8 0 > "$FIX/found.txt"
+check "it is not listed for a call whose roots do not hold it" "0" "$(grep -c . "$FIX/found.txt" | tr -d ' ')"
+check "and that call keeps it in the record"            "yes" "$(yn grep -qx "$R/lane/proj/target" "$TARGET_KNOWN_FILE")"
+rm -rf -- "${R:?}/lane"
+find_cargo_targets "$R" 8 0 > "$FIX/found.txt"
+check "a remembered target that is gone is not listed"  "0"   "$(grep -c . "$FIX/found.txt" | tr -d ' ')"
+check "and is dropped from the record"                  "no"  "$(yn grep -q lane "$TARGET_KNOWN_FILE")"
+TARGET_KNOWN_FILE=""
 
 echo "11. a delete that leaves the directory behind is reported FAILED, not counted"
 fresh_root fail
