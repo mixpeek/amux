@@ -96729,13 +96729,22 @@ function _vhMenu(e, btn) {
   _placeMenuAtPointer(m, e);
   setTimeout(() => document.addEventListener('click', _vhMenuClose, { once: true }), 0);
 }
+// apiCall answers with the Response (null when queued offline); the panel
+// needs the body, and a refusal is shown rather than read as "no versions".
+async function _vhJson(url) {
+  const r = await apiCall(url);
+  if (!r) throw new Error('offline');
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
 function _vhIsFile(asset) { return String(asset || '').startsWith('file:'); }
 async function _vhLoad(asset) {
   if (_vhIsFile(asset)) {
-    const d = await apiCall(API + '/api/versions?path=' + encodeURIComponent(asset.slice(5)));
+    const d = await _vhJson(API + '/api/versions?path=' + encodeURIComponent(asset.slice(5)));
     return (d.versions || []).map(v => ({ id: v.id, at: v.at * 1000, actor: v.actor || '', what: (v.source || '') + (v.reason ? ' · ' + v.reason : ''), size: v.size, deleted: !!v.deleted, stored: !!v.stored, pinned: !!v.pinned, label: v.label || '', snapshot: null }));
   }
-  const d = await apiCall(API + '/api/record-versions?asset=' + encodeURIComponent(asset));
+  const d = await _vhJson(API + '/api/record-versions?asset=' + encodeURIComponent(asset));
   return (d.versions || []).map(v => ({ id: v.event, at: Date.parse(v.at), actor: v.actor || '', what: (v.mutation && (v.mutation.kind || v.mutation)) || '', snapshot: v.snapshot }));
 }
 // What changed against the version before it (older), field by field.

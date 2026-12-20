@@ -47,12 +47,8 @@ test('a CRM contact lists its changes with who made them and restores an earlier
   await expect(panel).toBeVisible();
   const rows = panel.locator('.vh-row');
   await expect(rows.first()).toContainText('Current');
-  await expect(rows.nth(1)).toContainText('changed role');
-  await confirmNext(page);
-  await rows.nth(1).locator('.vh-restore').click();
-  await expect(page.locator('#vh-panel .vh-row').first()).toBeVisible();
-  await expect.poll(async () => (await (await request.get(`/api/crm/contacts/${id}`, { headers: auth })).json()).role).toBe('CTO');
-
+  await expect(rows.first(), 'the newest row says what its change changed').toContainText('changed role');
+  await expect(rows.nth(1)).toContainText('created');
   if (info.project.name === 'mobile') {
     // A sheet: the dialog reaches the bottom edge and Restore is a 44px target.
     const box = await panel.boundingBox();
@@ -61,6 +57,11 @@ test('a CRM contact lists its changes with who made them and restores an earlier
     const rb = await page.locator('#vh-panel .vh-restore').first().boundingBox();
     expect(rb!.height).toBeGreaterThanOrEqual(44);
   }
+  await confirmNext(page);
+  await rows.nth(1).locator('.vh-restore').click();
+  await expect(page.locator('#vh-panel .vh-row').first()).toBeVisible();
+  await expect.poll(async () => (await (await request.get(`/api/crm/contacts/${id}`, { headers: auth })).json()).role).toBe('CTO');
+
   } finally {
     await cleanup('delete the fixture contact', () => request.delete(`/api/crm/contacts/${id}`, { headers: auth }), info);
   }
