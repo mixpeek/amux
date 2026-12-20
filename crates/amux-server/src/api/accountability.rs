@@ -69,6 +69,13 @@ pub(crate) struct Rollup {
     pub unaccounted: Vec<Unaccounted>,
 }
 
+/// The first 80 characters of a message as one line that can sit inside quotes: the nudge
+/// types it into a worker's terminal, so a control character would be a keystroke and a
+/// quote would end the quotation.
+fn quotable(message: &str) -> String {
+    message.chars().take(80).map(|c| if c.is_control() { ' ' } else if c == '"' { '\'' } else { c }).collect()
+}
+
 pub(crate) fn compute_rollup(conn: &Connection, since_h: u64) -> rusqlite::Result<Rollup> {
     let now_s = Utc::now().timestamp();
     let cutoff_s = now_s - (since_h as i64) * 3600;
@@ -105,7 +112,7 @@ pub(crate) fn compute_rollup(conn: &Connection, since_h: u64) -> rusqlite::Resul
         let ts: i64 = r.get(1)?;
         let card_id: Option<String> = r.get(2)?;
         let message: String = r.get(3)?;
-        let snippet: String = message.chars().take(80).collect::<String>().replace(['\n', '\r'], " ");
+        let snippet: String = quotable(&message);
         let e = rows.entry(session).or_default();
         e.msgs += 1;
         if card_id.as_deref().map(|c| !c.is_empty()).unwrap_or(false) {
@@ -127,7 +134,7 @@ pub(crate) fn compute_rollup(conn: &Connection, since_h: u64) -> rusqlite::Resul
             e.actionable += 1;
             if ts > e.latest_actionable_ts_ms {
                 e.latest_actionable_ts_ms = ts;
-                e.latest_actionable_snippet = message.chars().take(80).collect::<String>().replace(['\n', '\r'], " ");
+                e.latest_actionable_snippet = quotable(&message);
             }
         }
     }
@@ -441,6 +448,12 @@ mod tests {
                 .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
         (status, v)
+    }
+
+    #[test]
+    fn a_quoted_message_carries_no_keystrokes_and_cannot_close_its_quote() {
+        assert_eq!(quotable("a\u{1b}[A\u{3}b\nc\" d"), "a [A b c' d");
+        assert_eq!(quotable(&"é".repeat(90)).chars().count(), 80);
     }
 
     #[tokio::test]
