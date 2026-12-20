@@ -1,0 +1,190 @@
+# Universal versioning
+
+Research and recommendation, 2026-12-19. Asked by Ethan: "the best way to do universal
+versioning across every asset that gets created in amux across the files."
+
+Status: proposal. Nothing here is built yet.
+
+## Summary
+
+Every write in amux should leave the previous content recoverable, with who wrote it and
+when, through one store and one History panel. The recommendation is two choke points
+and one shared store:
+
+1. **Files** (anything on disk: worker output, file viewer saves, uploads, deletes,
+   memory files, pages): a content-addressed object store at `~/.amux/objects/`
+   (SHA-256, zstd) plus one index table, `_amux_versions`.
+2. **Database rows** (cards, CRM, calendar, schedules, outbound, memories): the existing
+   `_amux_state_events` log, extended to every entity type with an actor column. It
+   already records the post-change row for cards and workers; the previous version is the
+   previous event.
+3. **One read and restore surface** over both: `GET /api/versions?asset=<key>`,
+   `GET /api/versions/<id>`, `POST /api/versions/<id>/restore`, one History panel in the
+   dashboard, `amux history <asset>` in the CLI. A restore writes a new version; history
+   is never rewritten.
+
+This adds no ninth primitive. Versioning becomes a property of two primitives that exist
+already: the filesystem and the database write path (`db::write`).
+
+## What exists today
+
+Measured on origin/main `29bc24555`. amux has no shared versioning helper. Six features
+each wrote their own history, and most assets keep none.
+
+| Asset | Prior content kept? | Restore? |
+|---|---|---|
+| Board cards | Yes, post-change snapshot in `_amux_state_events.payload` (`db/board_store.rs:2355`); `issues.log` summarises edits | Undelete and unarchive only. History readable through `/api/why/task/<id>`, no version restore |
+| Files saved in the file viewer | **No.** `put_file` writes temp + rename (`api/file_viewer.rs:942`). The UI says "Saving does not keep earlier versions" outside git | Git history only (`/api/file/history`) |
+| File delete (`/api/fs/delete`) | **No.** Hard delete (`api/fs.rs:3432`) | None |
+| Files workers write (Edit/Write, Bash renders) | **No.** `worker-files/<w>.json` indexes paths and counts, no content. Old strings survive only inside gzipped transcripts in `~/.amux/traces/` | None |
+| Worker memory (`~/.amux/memory/<w>.md`) | Only `curate` copies to `.history/`; `content` and `append` overwrite | None |
+| `_amux_memories` rows | No. `content` overwritten, `version` bumped (`db/memories.rs:173`) | None |
+| Pages (Apps tab) | Yes. `.snapshots/<ts>-<reason>`, newest 30 (`api/pages.rs:704`) | Yes, `POST /api/pages/<n>/restore` |
+| Schedules | Field-level old/new in `schedule_audit` | Audit view, undelete |
+| Held emails | Yes. `edits[]` with before text in the approval JSON (`api/email_approval.rs:827`) | No route |
+| Outbound (non-email) | No. A worker edit overwrites the body (`api/outbound.rs:1017`) | None |
+| CRM contacts, calendar events | No. Patch in place; delete soft | None |
+| Map pins | Yes. Full before/after JSON (`api/map_store.rs:174`) | List only |
+| Done lines | Yes. Full set per revision | Yes |
+| Dictation | One level of undo (`prev_text`) | Undo AI edit |
+| Scope rules and env files | Ledger row with SHA-256 before and after, no content | None |
+| Vault secrets | No, by design. Rotation drops the old value | Must stay this way |
+
+Two generic mechanisms exist and are the right foundations:
+
+- `_amux_state_events` (rev, entity_type, entity_id, mutation, at, payload). Every write
+  through `db::write` emits one. Payload is filled for `task` and `worker` only; calendar,
+  CRM and memories emit `payload: None`. It has no actor column (`api/why.rs:316` matches
+  attribution by time against the request log).
+- `_amux_ledger`, append-only and hash-chained, with actor and input/output **hashes**.
+  It proves a change happened and who made it. It cannot give the old content back.
+
+The cost of the gap shows up on disk: **248 hand-made `.bak*` / `.stale*` copies** sit in
+`~/.amux` (`server.env.bak-mi4933`, `sessions/*.meta.json.bak-crosslink-*`, and so on).
+Workers and the owner version by hand because nothing does it for them. The restic backup
+runs daily with 7 daily snapshots, so an edit made and overwritten within a day is gone.
+
+## Options considered
+
+| Option | Verdict |
+|---|---|
+| **A. Content-addressed object store + SQL index** (git's object model without git's index) | **Recommended for files.** Dedup is free, binary decks and PDFs are fine, writes are one rename, no lock shared across workers, attribution is a column |
+| B. One shadow git repo for all of `~/` or `~/.amux` (`git --git-dir=... --work-tree=/`) | Rejected as the store. One `index.lock` for dozens of concurrent workers is the shared-checkout contention this repo already fights; poor with large binaries; `git gc` on a 10 GB+ repo stalls the box. Keep git as the history for files inside real repos and read it as one more source |
+| C. APFS local snapshots / Time Machine | Rejected. Machine-wide, hourly at best, no attribution, macOS only (cloud and Linux boxes run the same server, per the single-codebase rule) |
+| D. Per-table SQLite temporal triggers (SQL:2011 style `_history` tables) | Rejected. One trigger and history table per table drifts with every migration; `db::write` already funnels every write through one place |
+| E. restic as versioning | Keep for disaster recovery only. Daily granularity, no per-asset view, no attribution |
+| F. Full event sourcing (state derived from the log) | Out of scope. `db/replay.rs` already checks state_events against live tables, which gives the audit benefit without inverting the data model |
+
+Prior art the design borrows from: git objects (content addressing, immutable blobs),
+restic and borg (chunk dedup, retention policy "keep last N, daily D, monthly M"), Google
+Docs and Dropbox (restore creates a new version, history is linear and never rewritten),
+Figma (named versions pinned beyond retention).
+
+## Design
+
+### Asset key
+
+Every versioned thing gets one string key, so one API serves all of them:
+
+```
+file:/abs/path            page:<name>          memory:<worker>
+task:<ID>                 crm:<PPL-n>          event:<EVT-n>
+schedule:<SCHED-n>        outbound:<OUT-n>     email-approval:<id>
+```
+
+### Store
+
+- `~/.amux/objects/<aa>/<sha256>.zst`: immutable blobs, written temp + rename, never
+  edited. Identical content across files, workers and time is stored once.
+- `_amux_versions`: `id, asset, seq, blob_sha256 (or NULL for a row payload kept in
+  state_events), size, actor, actor_kind (worker|owner|member|system), source
+  (viewer|edit_tool|bash_watch|upload|delete|restore|api), reason, parent_id, at, pinned`.
+  `seq` is monotonic per asset; `parent_id` makes restore lineage explicit.
+- `_amux_state_events`: add `actor` and fill `payload` for every entity type. Row assets
+  use this directly; `_amux_versions` only needs to index them for the shared listing.
+
+### Capture points
+
+| Source | Hook | What is stored |
+|---|---|---|
+| File viewer save, upload | `put_file` and upload handlers, before the rename | Pre-image if not already stored, then the new content |
+| File delete | `/api/fs/delete` | Content moved into the store before unlink; the version row marks `deleted` |
+| Worker Edit/Write/NotebookEdit | The existing PostToolUse hook already reports the path; the server reads the file and stores it. A PreToolUse leg stores the pre-image the first time a path is seen | Every state the worker produced, attributed to the worker |
+| Bash renders (pdf, pptx, png, mp4 written by scripts) | FSEvents (macOS) / inotify (Linux) watcher on worker folders, same exclusions as `api/artifacts.rs` (dot-dirs, `node_modules`, `target`, nested repos) | New hash on change; attributed to the worker whose folder holds it, labelled `bash_watch` so place-based attribution stays honest |
+| Memory `content` / `append`, pages, held emails, outbound edits | Replace each feature's private history with a call to the shared helper | Same as today where history exists; new where it did not |
+| DB rows | `db::write` | Post-change payload plus actor in state_events |
+
+Files inside a git repo are captured the same way. Git still serves committed history; the
+store adds the uncommitted states, which are exactly what the shared-checkout incidents in
+CLAUDE.md lose (a peer's half-edit overwritten, a graft reverting lines).
+
+### Never stored
+
+- Vault values and anything under `~/.amux/vault/`. The ledger keeps hashes, as today.
+- `server.env` and credential files: hashes only, matching scope writes today.
+- Files over a size cap (default 100 MB, `AMUX_VERSIONS_MAX_BYTES`): hash and size recorded,
+  content not kept, and the version row says so.
+- Build output and caches (the exclusion list above).
+
+### Retention
+
+Per asset: keep every version for 30 days, then one per day for 6 months, then one per
+month. Pinned versions ("name this version") are kept forever. The newest version of a
+live asset is never pruned. A daily sweep deletes unreferenced blobs and writes one log
+line with counts and bytes freed. Retention values are scope settings, so a worker or
+group can keep more.
+
+Size estimate from the current worker-files index: 12,978 distinct paths, 23,490 recorded
+writes, 0.35 GB of current bytes for those paths. Keeping every recorded write is on the
+order of 1 GB before compression and dedup. Text compresses 3x to 5x with zstd. Videos
+and decks dominate, which is what the size cap and the daily thinning are for.
+
+### Read and restore
+
+- `GET /api/versions?asset=<key>`: versions newest first with actor, source, size.
+- `GET /api/versions/<id>`: content (blob or row payload).
+- `GET /api/versions/<id>/diff?against=<id>`: text diff; binary assets return two previews.
+- `POST /api/versions/<id>/restore`: writes the old content as a new version, attributed
+  to the caller. For a file it goes through the same ETag check as a save.
+- Dashboard: one History panel, reused by the file viewer, card detail, Apps page, memory
+  tab, CRM contact and outbound draft. On a phone it opens as a sheet from the existing
+  `⋯` menu, so no new row of controls is added.
+- CLI: `amux history <asset|path>`, `amux restore <version-id>`.
+
+Access follows the asset: a scoped member sees versions of what they can see today.
+
+### Measured fields
+
+Every listing answers with `measured`, `n_considered` and, for files, `captured_by`
+(which capture points have ever fired for that path) and `coverage_since` (the first
+version's time). An empty history then says "not captured before 2026-12-20", so nobody
+reads it as "never changed". The watcher publishes its lag and dropped-event count on
+`/api/health/invariants`, so a stalled watcher shows up where people already look
+while it is losing versions.
+
+## Rollout
+
+1. **Store and file viewer.** Object store, `_amux_versions`, capture on viewer save,
+   upload and delete. Closes the hard-delete and "saving does not keep earlier versions"
+   gaps, which lose the owner's own edits today.
+2. **Worker writes.** Edit/Write capture through the hook, memory `content`/`append`,
+   outbound edits. History panel in the file viewer and memory tab.
+3. **Rows.** Actor column and full payloads in state_events for every entity; History
+   panel on cards, CRM and calendar.
+4. **Bash renders and migration.** The folder watcher; pages snapshots, memory `.history/`
+   and email `edits[]` move onto the shared store (old ones are imported, not deleted).
+5. **Retention sweep and pinning.**
+
+Each step ships with a SIGKILL recovery test at its write boundary (a blob written but
+no row, a row with no blob) per `docs/harness-recovery.md`: an orphan blob is swept, a
+row pointing at a missing blob is flagged on invariants.
+
+## Open questions for the owner
+
+1. **Watcher scope.** Watch every worker folder, or only artifact extensions (pdf, pptx,
+   html, images, video, docx, xlsx) outside git repos? The second is cheaper and covers the
+   documents people mean; the first also catches scripts and data files.
+2. **Retention defaults.** 30 days full / 6 months daily / monthly after, and 100 MB per
+   file. Higher or lower?
+3. **Cloud.** Per-user containers on cloud.amux.io would get the same store inside the
+   container. Should their objects also sync to object storage (paid infrastructure)?
