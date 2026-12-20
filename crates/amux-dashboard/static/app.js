@@ -96797,10 +96797,9 @@ async function _vhRestore(i) {
     r = await fetch(API + '/api/record-versions/restore', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ asset, event: v.id }) });
   }
   d = await r.json().catch(() => ({}));
-  try {
-    fetch(API + '/api/client-debug', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: 'history-panel', verdict: r.ok ? 'restored' : 'restore_refused', kind_of: asset.split(':')[0], status: r.status, measured: true, n_considered: 1, ver: APP_VER }) }).catch(() => {});
-  } catch (e) {}
+  fetch(API + '/api/client-debug', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'history-panel', verdict: r.ok ? 'restored' : 'restore_refused', kind_of: asset.split(':')[0], status: r.status, measured: true, n_considered: 1, ver: APP_VER }) })
+    .catch(e => console.warn('[history] restore beacon not sent', e));
   if (!r.ok) { showToast('Not restored: ' + (d.why || d.error || d.code || ('HTTP ' + r.status)), true); return; }
   showToast('Restored. The version it replaced is in the history.');
   try { _vh.rows = await _vhLoad(asset); } catch (e) { _vh.error = e.message || String(e); }
