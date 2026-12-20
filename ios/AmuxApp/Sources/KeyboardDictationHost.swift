@@ -31,12 +31,14 @@ final class KeyboardDictationHost: ObservableObject {
         private var file: AVAudioFile?
         private var lastPublish = 0.0
         private(set) var peak = 0.0
+        /// Buffers measured this take: 0 means the peak is no reading at all.
+        private(set) var measured = 0
         private let defaults = AmuxStore.defaults
         func set(_ f: AVAudioFile?) {
-            lock.lock(); file = f; peak = 0; lastPublish = 0; lock.unlock()
+            lock.lock(); file = f; peak = 0; measured = 0; lastPublish = 0; lock.unlock()
             if f == nil { defaults.removeObject(forKey: KeyboardDictation.Key.level) }
         }
-        func takePeak() -> Double { lock.lock(); defer { lock.unlock() }; return peak }
+        func takePeak() -> (peak: Double, buffers: Int) { lock.lock(); defer { lock.unlock() }; return (peak, measured) }
         func write(_ b: AVAudioPCMBuffer) {
             lock.lock(); defer { lock.unlock() }
             guard let file else { return }
@@ -44,6 +46,7 @@ final class KeyboardDictationHost: ObservableObject {
             guard let ch = b.floatChannelData, b.frameLength > 0 else { return }
             let level = KeyboardDictation.level(rms: KeyboardDictation.rms(UnsafeBufferPointer(start: ch[0], count: Int(b.frameLength))))
             peak = max(peak, level)
+            measured += 1
             let now = Date().timeIntervalSince1970
             if now - lastPublish >= KeyboardDictation.levelInterval {
                 lastPublish = now
@@ -224,13 +227,16 @@ final class KeyboardDictationHost: ObservableObject {
 
     private func finishTake() async {
         guard phase == .recording, let url = fileURL else { return }
-        let peak = writer.takePeak()
+        let (peak, buffers) = writer.takePeak()
         writer.set(nil)  // releases the file, which finalizes it
         let ms = Int((Date().timeIntervalSince(takeStarted ?? Date())) * 1000)
         // A take that never rose above a quiet room says the mic heard nothing
         // (a muted route, a call holding the mic), before the server says so.
-        if peak < 0.05 { log.warning("keyboard_dictation verdict=take_silent peak=\(peak, format: .fixed(precision: 3)) dur_ms=\(ms)") }
-        else { log.info("keyboard_dictation verdict=take_level peak=\(peak, format: .fixed(precision: 3)) dur_ms=\(ms)") }
+        // No buffer measured is a different fact from a quiet room: the tap
+        // never delivered audio, or it was not float PCM.
+        if buffers == 0 { log.warning("keyboard_dictation verdict=take_unmeasured measured=false buffers=0 dur_ms=\(ms)") }
+        else if peak < 0.05 { log.warning("keyboard_dictation verdict=take_silent measured=true buffers=\(buffers) peak=\(peak, format: .fixed(precision: 3)) dur_ms=\(ms)") }
+        else { log.info("keyboard_dictation verdict=take_level measured=true buffers=\(buffers) peak=\(peak, format: .fixed(precision: 3)) dur_ms=\(ms)") }
         let id = take
         setPhase(.transcribing)
         guard let server = AmuxStore.serverURL else {
