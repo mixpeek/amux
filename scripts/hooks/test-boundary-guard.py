@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -445,7 +446,9 @@ def modal_cases(home: str, boundaries: list[dict]) -> None:
     bare = os.path.join(home, "no-orchestrators.toml")
     with open(REGISTRY) as src, open(bare, "w") as fh:
         text = src.read()
-        fh.write(text.replace('orchestrators = ["amux-helper", "mxp-gs12", "tailspin-parity"]', "orchestrators = []"))
+        # Whatever the registry lists: a copy of its names here went stale when
+        # one was renamed in the test alone (703a1b293).
+        fh.write(re.sub(r"(?m)^orchestrators = \[[^\]]*\]", "orchestrators = []", text))
     expect("orchestrator-modal: test fixture emptied the orchestrators list", "orchestrators = []" in open(bare).read())
     code, ev = run_payload(ASK, home, {"AMUX_SESSION": listed}, registry=bare)
     expect("orchestrator-modal: with nothing configured AskUserQuestion is allowed", code == 0 and not modal(ev), f"exit {code} {ev}")

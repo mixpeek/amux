@@ -8495,6 +8495,8 @@ ${BOLD}Dashboard:${RESET}
                                  Float a file as an always-on-top macOS overlay window
   amux files pin <path> [--group G | --global | --worker W]
                                  Pin a file or folder to the file viewer (saved on the server); unpin, pins
+  amux history PATH [--show ID]  Versions amux kept of a file, newest first; --stats
+  amux restore PATH ID           Write a version back (the current content is kept first)
 
 ${BOLD}Web Dashboard:${RESET}
   amux serve [port]              Start the Rust server (normally launchd's job;
