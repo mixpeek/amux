@@ -2589,8 +2589,7 @@ async function _initIdentity() {
     _hdrSave({}, []);   // what this person cleared
     // has_any_model: any provider (Anthropic, OpenAI/Codex, Gemini key or sign-in). An
     // OpenAI-only server was told "No Anthropic API key" (amux Cloud e2e, 2026-10-18).
-    if (typeof d.ai_credits === 'boolean') await _aiCreditsLoad();
-    if (!(d.has_any_model ?? d.has_api_key) && !(d.ai_credits && _aiCredits?.balance > 0)) {
+    if (!(d.has_any_model ?? d.has_api_key)) {
       // An amux Cloud server's owner (account_url) gets the same first-run screen: it is
       // the only place with "Sign in with Claude/ChatGPT/Gemini". A dedicated server
       // showed just the API-key banner, so a subscription could not be connected (2026-10-19).
@@ -2629,63 +2628,6 @@ async function _initIdentity() {
       _loadGatewayOrgs();
     }
   } catch(e) {}
-}
-
-// ═══════ Prepaid AI credits (amux Cloud servers, owner only) ═══════
-// The balance and the switch. Buying, history and spending by worker are on the account page,
-// opened with a one-hour link this server asks for.
-let _aiCredits = null;
-async function _aiCreditsLoad() {
-  const box = document.getElementById('settings-ai-credits'), body = document.getElementById('ai-credits-body');
-  const sw = document.getElementById('ai-credits-switch'), setup = document.getElementById('apikey-setup-credits');
-  if (!box || !body) return;
-  box.style.display = '';
-  if (setup) setup.style.display = '';
-  try {
-    const r = await fetch(API + '/api/ai-credits'), d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
-    _aiCredits = d;
-    const money = n => '$' + (Math.max(0, n) / 1e9).toFixed(2);
-    const con = d.kind === 'concierge';
-    document.getElementById('ai-credits-add').textContent = con ? 'See usage' : 'Add credit or see usage';
-    const state = d.status === 'frozen' ? 'Credits are paused because a payment was disputed or refunded. Write to hello@amux.io.'
-      : d.config_error ? d.config_error
-      : d.on && con ? (d.balance > 0 ? 'Included with your plan. Codex workers pause at the monthly limit; nothing extra is billed.' : 'This month\'s included AI is used up. It renews on the 1st.')
-      : d.on ? (d.balance > 0 ? 'Codex workers use this credit. At zero they pause; nothing is charged automatically.' : 'Add credit to run Codex workers without an account of your own.')
-      : 'Codex workers use your own ChatGPT account or key.';
-    body.innerHTML = `<div class="ai-credits-balance">${money(d.balance)} left</div>` +
-      `<div>${money(d.spent_today)} spent today. ${esc(state)}</div>` +
-      '<div class="ai-credits-note">Charged at OpenAI\'s price, with no markup. Claude workers use your own Claude account or key.</div>';
-    sw.style.display = d.status === 'open' ? '' : 'none';
-    sw.textContent = d.on ? 'Stop using credits' : 'Use credits for Codex';
-  } catch (e) {
-    _aiCredits = null;
-    body.textContent = 'The balance could not be read: ' + (e.message || e) + '. Your credit is safe; try again in a minute.';
-  }
-}
-async function _aiCreditsOpen(btn) {
-  const tab = window.open('', '_blank');           // opened in the click, or the browser blocks it
-  btn.disabled = true;
-  try {
-    const r = await fetch(API + '/api/ai-credits/portal', { method: 'POST' }), d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
-    if (tab) { tab.opener = null; tab.location = d.url; } else location.href = d.url;
-    window.addEventListener('focus', _aiCreditsLoad, { once: true });
-  } catch (e) {
-    if (tab) tab.close();
-    showToast('AI credits could not be opened: ' + (e.message || e));
-  } finally { btn.disabled = false; }
-}
-async function _aiCreditsSwitch(btn) {
-  btn.disabled = true;
-  try {
-    const r = await fetch(API + '/api/ai-credits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !_aiCredits?.on }) });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
-    await _aiCreditsLoad();
-    showToast(d.on ? 'New Codex workers use AI credits' : 'New Codex workers use your own account');
-  } catch (e) { showToast('Not switched: ' + (e.message || e)); }
-  finally { btn.disabled = false; }
 }
 
 // ═══════ amux Cloud offer (self-hosted owners only) ═══════

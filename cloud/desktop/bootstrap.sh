@@ -465,10 +465,6 @@ set_env AMUX_AUTH_TOKEN none
 set_env AMUX_RS_BIND 127.0.0.1
 # amux Cloud: Settings links the owner to billing and account deletion (the signup sets it).
 [[ -n "${AMUX_ACCOUNT_URL:-}" ]] && set_env AMUX_ACCOUNT_URL "$AMUX_ACCOUNT_URL"
-# Prepaid AI credits (cloud/start/credits.mjs): where to spend them, and this server's own token.
-if [[ -n "${AMUX_AI_URL:-}" && -n "${AMUX_AI_TOKEN:-}" ]]; then
-  set_env AMUX_AI_URL "$AMUX_AI_URL"; set_env AMUX_AI_TOKEN "$AMUX_AI_TOKEN"
-fi
 # The address workers build links from (static_files/public_links.rs): without it a worker
 # handed the owner a link on the raw IP (sandbox, 2026-10-25).
 [[ -n "$DOMAIN" && "$PRIVATE" != 1 ]] && set_env AMUX_PUBLIC_URL "https://$DOMAIN"

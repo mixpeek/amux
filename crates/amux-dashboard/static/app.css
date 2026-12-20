@@ -13362,7 +13362,3 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
   .fac-home .fac-ask-row { justify-content:flex-end; }
   .view-presets { grid-template-columns:1fr; }
 }
-
-/* Settings > AI credits (amux Cloud servers) */
-.ai-credits-balance { font-size: var(--fs-xl); font-weight: 600; color: var(--text); }
-.ai-credits-note { margin-top: var(--space-1); }

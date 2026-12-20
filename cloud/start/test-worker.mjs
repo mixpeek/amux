@@ -4,7 +4,21 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 
-const { default: worker } = await import('./worker.mjs');
+const { default: worker, Once } = await import('./worker.mjs');
+const { DatabaseSync } = await import('node:sqlite');
+
+// The slice of a Durable Object namespace once.mjs uses: one in-memory SQLite object per name.
+function durable() {
+  const objs = new Map();
+  return { idFromName: n => n, get(name) {
+    if (!objs.has(name)) {
+      const db = new DatabaseSync(':memory:');
+      const exec = (q, ...a) => { const st = db.prepare(q); return /^\s*SELECT/i.test(q) ? st.all(...a) : (st.run(...a), []); };
+      objs.set(name, new Once({ storage: { sql: { exec } } }));
+    }
+    return { fetch: (u, i) => objs.get(name).fetch(new Request(u, i)) };
+  } };
+}
 
 function world() {
   const w = { servers: [], dns: [], subs: {}, sessions: [], mail: [], logs: [], images: [],
@@ -15,6 +29,7 @@ function world() {
   // A KV namespace per world, so rate limits never leak between tests.
   const kv = new Map();
   w.env.RATE_KV = { get: async k => kv.get(k) ?? null, put: async (k, v) => { kv.set(k, v); } };
+  w.env.ONCE = durable();
   const ok = d => Response.json(d);
   w.fetch = async (url, o = {}) => {
     const u = new URL(String(url)), m = o.method || 'GET', p = u.pathname;
@@ -79,6 +94,7 @@ function world() {
         (w.appleLinks ||= {})[cm[1]] = f.get('metadata[apple_sub]'); return ok({ id: cm[1] });
       }
       if (p === '/v1/prices') return ok({ data: [{ id: 'price_team' }] });
+      if ((cm = p.match(/^\/v1\/payment_intents\/([^/]+)$/)) && m === 'GET') return ok({ id: cm[1], customer: (w.pis || {})[cm[1]] || null, metadata: {} });
       if (p === '/v1/checkout/sessions' && m === 'POST') {
         const meta = {}; for (const [k, v] of f) { const x = k.match(/^metadata\[(.+)\]$/); if (x) meta[x[1]] = v; }
         const s = { id: 'cs_test_' + (++w.n), url: 'https://checkout.test/' + w.n, status: 'open', created: Math.floor(Date.now() / 1000), metadata: meta,
@@ -910,6 +926,73 @@ await test('audit: activation table and friction for a stuck customer; the daily
   eq(ops.length, 1, 'one operator email');
   eq([/Subject: \[amux cloud test\] 1 stuck customer\(s\)/.test(ops[0]), /Customers stuck in setup:/.test(ops[0]), /- stuckco \(72h, not_signed_in\): signed in no/.test(ops[0])],
      [true, true, true], 'subject, friction and activation table');
+});
+
+
+// ------------------------------------------------------------------ bring your own AI
+await test('BYO AI: a new server is given no AI token or AI address, and the AI routes are gone', async () => {
+  const w = world(); w.env.SELF_URL = 'https://w.test'; const sub = paid(w, 'byo');
+  eq((await webhook(w, sub)).status, 200, 'provisioned');
+  eq([w.servers.length, /AMUX_AI_(URL|TOKEN)/.test(w.servers[0].user_data)], [1, false], 'no AI credentials in the server setup');
+  for (const [path, body] of [['/ai/v1/responses', { model: 'x' }], ['/ai/portal', {}], ['/api/credits', { t: 'x' }], ['/api/credits/topup', { t: 'x', amount: 10 }]])
+    eq((await api(w, path, body, { authorization: 'Bearer amxk_x' })).status, 404, path);
+});
+
+await test('a disputed server payment ends that subscription and tells the operator', async () => {
+  const w = world(); const sub = paid(w, 'disputer'); await webhook(w, sub);
+  (w.pis ||= {}).pi_d = 'cus_disputer';
+  const body = JSON.stringify({ type: 'charge.dispute.created', data: { object: { id: 'dp_1', payment_intent: 'pi_d', amount: 6900 } } });
+  const t = Math.floor(Date.now() / 1000), sig = crypto.createHmac('sha256', w.env.STRIPE_WEBHOOK_SECRET).update(`${t}.${body}`).digest('hex');
+  eq((await call(w, () => worker.fetch(new Request('https://w.test/webhooks/stripe', { method: 'POST', body, headers: { 'stripe-signature': `t=${t},v1=${sig}` } }), w.env))).status, 200, 'webhook');
+  eq(w.subs[sub].status, 'canceled', 'subscription ended');
+  eq(w.logs.some(l => l.event === 'dispute.server_ended' || l.msg === 'dispute.server_ended' || JSON.stringify(l).includes('dispute.server_ended')), true, 'logged');
+});
+
+// ------------------------------------------------------------------ the operator's page (admin.mjs)
+const O = { origin: 'https://w.test', 'content-type': 'application/json' };
+const mailText = m => Buffer.from(m.raw || '', 'base64url').toString();
+async function operator(w, email = 'op@x.co') {
+  await api(w, '/api/admin/login', { email }, { origin: 'https://w.test' });
+  const m = w.mail.map(mailText).filter(x => /admin link/.test(x)).at(-1); if (!m) return null;
+  const t = m.match(/#t=([\w.-]+)/)[1], r = await api(w, '/api/admin/session', { t }, { origin: 'https://w.test' });
+  return { t, status: r.status, set: r.headers.get('set-cookie') || '', headers: { origin: 'https://w.test', cookie: (r.headers.get('set-cookie') || '').split(';')[0] } };
+}
+const PW = 'scrypt$' + 'A'.repeat(24) + '$' + 'B'.repeat(44);
+const adminGet = (w, path, headers) => call(w, () => worker.fetch(new Request('https://w.test' + path, { headers }), w.env));
+
+await test('the admin page: only a listed address, a link that works once, and no change without the cookie and origin', async () => {
+  const w = world(); w.env.ADMIN_EMAILS = 'op@x.co'; w.env.DOOR_ENTRY_SECRET = 'entry-root';
+  eq(await operator(w, 'stranger@x.co'), null, 'a stranger gets no mail');
+  const a = await operator(w);
+  eq([a.status, /HttpOnly; Secure; SameSite=Strict/.test(a.set), a.set.startsWith('__Host-')], [200, true, true], 'cookie');
+  eq((await api(w, '/api/admin/session', { t: a.t }, { origin: 'https://w.test' })).status, 401, 'the link works once');
+  eq((await adminGet(w, '/api/admin/customers', { cookie: '__Host-amux_admin=' + a.t })).status, 401, 'a link is not a session');
+  const b = { name: 'acme', email: 'c@acme.co', plan: 'team', pw_hash: PW };
+  eq([(await api(w, '/api/admin/concierge', b, { origin: 'https://w.test' })).status, (await api(w, '/api/admin/concierge', b, { ...a.headers, origin: 'https://evil.co' })).status], [401, 403], 'no cookie, other origin');
+  w.env.ADMIN_EMAILS = 'new@x.co';
+  eq((await adminGet(w, '/api/admin/customers', a.headers)).status, 401, 'a removed admin is out at once');
+  eq(w.servers.length, 0, 'nothing created');
+});
+
+await test('concierge: created without Stripe or AI, listed, and deleted from the page', async () => {
+  const w = world(); w.env.ADMIN_EMAILS = 'op@x.co'; w.env.DOOR_ENTRY_SECRET = 'entry-root'; w.env.SELF_URL = 'https://w.test';
+  const a = await operator(w);
+  for (const bad of [{ plan: 'x' }, { email: "a'; rm@x" }, { name: 'admin' }, { pw_hash: 'plain' }])
+    eq((await api(w, '/api/admin/concierge', { name: 'acme', email: 'c@acme.co', plan: 'team', pw_hash: PW, ...bad }, a.headers)).status, 400, JSON.stringify(bad));
+  const r = await (await api(w, '/api/admin/concierge', { name: 'acme', email: 'c@acme.co', plan: 'team', pw_hash: PW }, a.headers)).json();
+  const s = w.servers[0];
+  eq([r.url, s.labels['amux-sub'] === r.sub, s.labels['amux-concierge'], /^con_acme-[0-9a-f]{8}$/.test(r.sub)], ['https://acme.amux.io', true, '1', true], 'server');
+  eq(/AMUX_AI_(URL|TOKEN)/.test(s.user_data), false, 'no AI credentials: the customer brings their own');
+  eq(w.mail.map(mailText).some(m => /^To: c@acme.co/m.test(m)), false, 'the customer is never emailed');
+  eq(w.mail.map(mailText).some(m => /bring their own AI/.test(m)), true, 'the operator is told the customer brings their own AI');
+  const list = await (await adminGet(w, '/api/admin/customers', a.headers)).json();
+  eq([list.customers.length, list.customers[0].name, list.customers[0].concierge, 'credits' in list.customers[0], 'house' in list], [1, 'acme', true, false, false], 'listed');
+  eq((await api(w, '/api/admin/credits', { sub: r.sub, allowance: 3 }, a.headers)).status, 404, 'no AI allowance to set');
+  eq((await api(w, '/api/admin/delete', { sub: r.sub, name: 'wrong', keep_snapshot: false }, a.headers)).status, 400, 'the name must match');
+  eq((await api(w, '/api/admin/delete', { sub: 'sub_real', name: 'x' }, a.headers)).status, 400, 'never a self-service customer');
+  eq((await api(w, '/api/admin/delete', { sub: r.sub, name: 'acme', keep_snapshot: false }, a.headers)).status, 200, 'deleted');
+  await cron(w);
+  eq(w.servers.length, 0, 'server gone');
 });
 
 process.exitCode = failures;

@@ -66,18 +66,11 @@ if [[ -z "$KVID" ]]; then
   [[ -n "$KVID" ]] && log "created KV namespace $KVT"
 fi
 [[ -n "$KVID" ]] || log "WARN no KV namespace $KVT (does AMUX_CLOUD_WORKER_TOKEN have Workers KV Storage edit?): rate limits count per isolate only"
-# Prepaid AI credits (credits.mjs): the provider key this Worker calls with, the secret its servers'
-# tokens are derived from, and the daily ceiling on what every customer together may spend with us.
-AIK="$(envv AMUX_CLOUD_OPENAI_KEY)"
-if [[ -z "$AIK" ]]; then
-  AIK="$(envv OPENAI_API_KEY)"
-  log "WARN AI credits use the shared OPENAI_API_KEY; set AMUX_CLOUD_OPENAI_KEY to a project of its own with a budget"
-fi
-[[ "$MODE" == live ]] && HOUSE_DEFAULT=100 || HOUSE_DEFAULT=5
-HOUSE_DAY_USD="${HOUSE_DAY_USD:-$HOUSE_DEFAULT}"
-# The Ledger class needs a migration the first time only.
-HAVE_LEDGER=$(cfapi "https://api.cloudflare.com/client/v4/accounts/$ACCT/workers/durable_objects/namespaces?per_page=100" |
-  python3 -c 'import json,sys;print(int(any(n.get("script")==sys.argv[1] and n.get("class")=="Ledger" for n in json.load(sys.stdin)["result"])))' "$NAME")
+# The admin page's one-time sign-in links are spent in a Durable Object (once.mjs). Its class needs a
+# migration the first time; the test Worker also carries the retired Ledger class (prepaid AI credits,
+# removed 2026-12-19: customers bring their own AI), which that migration deletes.
+DO_CLASSES=$(cfapi "https://api.cloudflare.com/client/v4/accounts/$ACCT/workers/durable_objects/namespaces?per_page=100" |
+  python3 -c 'import json,sys;print(" ".join(sorted(n.get("class","") for n in json.load(sys.stdin)["result"] if n.get("script")==sys.argv[1])))' "$NAME")
 META=$(mktemp); SCRYPT=$(mktemp); trap 'rm -f "$META" "$SCRYPT"' EXIT; chmod 600 "$META"
 # The admin page hashes a new server's password in the browser with the signup page's own code.
 python3 - "$HERE/../../site/start/scrypt.js" > "$SCRYPT" <<'EOF'
@@ -90,7 +83,7 @@ js = open(sys.argv[1]).read() + """
 """
 print("export default " + json.dumps(js) + ";")
 EOF
-ADMIN_EMAILS="$(envv AMUX_CLOUD_ADMIN_EMAILS)" AIK="$AIK" HOUSE_DAY_USD="$HOUSE_DAY_USD" HAVE_LEDGER="$HAVE_LEDGER" RATE_KV_ID="$KVID" APPLE_BUNDLE_ID="$(envv APPLE_BUNDLE_ID)" POSTHOG_KEY="$(envv POSTHOG_PERSONAL_API_KEY)" python3 - "$META" "$MODE" "$URL" "$KEY" "$(cat "$WF")" "$HC" "$CF" "$ZID" "$GOLDEN" "$HERE/../control/plans.json" "$S" "$(cat "$PF")" <<'EOF'
+ADMIN_EMAILS="$(envv AMUX_CLOUD_ADMIN_EMAILS)" DO_CLASSES="$DO_CLASSES" RATE_KV_ID="$KVID" APPLE_BUNDLE_ID="$(envv APPLE_BUNDLE_ID)" POSTHOG_KEY="$(envv POSTHOG_PERSONAL_API_KEY)" python3 - "$META" "$MODE" "$URL" "$KEY" "$(cat "$WF")" "$HC" "$CF" "$ZID" "$GOLDEN" "$HERE/../control/plans.json" "$S" "$(cat "$PF")" <<'EOF'
 import base64, json, os, sys
 meta, mode, url, key, whs, hc, cf, zid, golden, plans, s, portal = sys.argv[1:]
 gt = os.path.expanduser("~/.amux/gmail-tokens/hello@amux.io.json")
@@ -145,29 +138,24 @@ if os.environ.get("POSTHOG_KEY"):
 if os.environ.get("RATE_KV_ID"):
     b.append({"type": "kv_namespace", "name": "RATE_KV", "namespace_id": os.environ["RATE_KV_ID"]})
 b.append({"type": "plain_text", "name": "NUDGES", "text": "on" if os.environ.get("NUDGES") == "on" else "off"})
-at = os.path.join(s, f"ai-token-secret-{mode}")
-if not os.path.exists(at):
-    import secrets
-    fd = os.open(at, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    os.write(fd, secrets.token_hex(32).encode()); os.close(fd)
-b += [{"type": "secret_text", "name": "AI_TOKEN_SECRET", "text": open(at).read().strip()},
-      {"type": "plain_text", "name": "HOUSE_DAY_USD", "text": os.environ["HOUSE_DAY_USD"]},
-      {"type": "plain_text", "name": "ADMIN_EMAILS", "text": os.environ.get("ADMIN_EMAILS") or "hello@amux.io"},
+b += [{"type": "plain_text", "name": "ADMIN_EMAILS", "text": os.environ.get("ADMIN_EMAILS") or "hello@amux.io"},
       {"type": "plain_text", "name": "PROMO_CODES", "text": "on" if os.environ.get("PROMO_CODES") == "on" else "off"},
-      {"type": "durable_object_namespace", "name": "LEDGER", "class_name": "Ledger"}]
-if os.environ.get("AIK"):
-    b.append({"type": "secret_text", "name": "OPENAI_KEY", "text": os.environ["AIK"]})
-else:
-    print("WARN no OpenAI key: AI credits will answer 503", file=sys.stderr)
+      {"type": "durable_object_namespace", "name": "ONCE", "class_name": "Once"}]
+have = set(os.environ.get("DO_CLASSES", "").split())
+migration = None
+if "Once" not in have:
+    migration = {"new_tag": "once1", "new_sqlite_classes": ["Once"]}
+    if "Ledger" in have:
+        migration.update(old_tag="ledger1", deleted_classes=["Ledger"])
 if mode == "test":
     b.append({"type": "secret_text", "name": "TEST_KEY", "text": open(os.path.join(s, "start-test-key")).read().strip()})
 json.dump({"main_module": "worker.mjs", "compatibility_date": "2026-10-01", "bindings": b,
-           **({} if os.environ["HAVE_LEDGER"] == "1" else {"migrations": {"new_tag": "ledger1", "new_sqlite_classes": ["Ledger"]}}),
+           **({"migrations": migration} if migration else {}),
            "observability": {"enabled": True}}, open(meta, "w"))
 EOF
 A="https://api.cloudflare.com/client/v4/accounts/$ACCT/workers/scripts/$NAME"
 cfapi -X PUT "$A" -F "metadata=@$META;type=application/json" -F "worker.mjs=@$HERE/worker.mjs;type=application/javascript+module" \
-  -F "credits.mjs=@$HERE/credits.mjs;type=application/javascript+module" \
+  -F "once.mjs=@$HERE/once.mjs;type=application/javascript+module" \
   -F "admin.mjs=@$HERE/admin.mjs;type=application/javascript+module" \
   -F "scrypt-text.mjs=@$SCRYPT;type=application/javascript+module;filename=scrypt-text.mjs" >/dev/null
 log "uploaded $NAME (golden image $GOLDEN)"

@@ -154,7 +154,6 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/tiering", "storage tiers: watched folders between the Mac and a cold drive by access (api/tiering.rs)"),
     ("/api/recordings", "audio recorder: upload, list, folder config, local transcription (api/recordings.rs)"),
     ("/api/usage", "token usage"),
-    ("/api/ai-credits", "prepaid AI credits on an amux Cloud server: balance, the owner's switch, and a link to the account page (api/ai_credits.rs)"),
     ("/api/velocity", "per-worker waste, estimates and projections from task attempts (api/velocity.rs)"),
     ("/api/alert", "owner alerts"),
     ("/api/stats", "daily stats"),

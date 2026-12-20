@@ -19,8 +19,7 @@ import argparse, json, os, sys, urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EVENTS = ["checkout.session.completed", "customer.subscription.created", "customer.subscription.updated",
-          "customer.subscription.deleted", "invoice.paid", "invoice.payment_failed", "charge.dispute.created",
-          "charge.refunded", "radar.early_fraud_warning.created"]
+          "customer.subscription.deleted", "invoice.paid", "invoice.payment_failed", "charge.dispute.created"]
 
 
 def form(d, prefix=""):
@@ -128,11 +127,7 @@ def main():
             f.write(c["id"] + "\n")
     url = a.control.rstrip("/") + "/webhooks/stripe"
     hooks = call(key, "GET", "/webhook_endpoints", {"limit": 100})["data"]
-    mine = next((h for h in hooks if h["url"] == url), None)
-    if mine:
-        if set(mine["enabled_events"]) != set(EVENTS):
-            call(key, "POST", f"/webhook_endpoints/{mine['id']}", {"enabled_events": EVENTS})
-            print(f"webhook {url}: events updated", file=sys.stderr)
+    if any(h["url"] == url for h in hooks):
         print(f"webhook {url}: present (its secret is only shown at creation)", file=sys.stderr)
         return 0
     h = call(key, "POST", "/webhook_endpoints", {"url": url, "enabled_events": EVENTS,
