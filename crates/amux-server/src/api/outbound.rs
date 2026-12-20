@@ -29,6 +29,8 @@
 //! Needs-you item carries it whole (`outbound`), so the owner decides from
 //! the same facts the worker had.
 
+use amux_core::revision::MutationKind;
+
 use axum::extract::{Path as AxPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -571,8 +573,9 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, Js
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 rusqlite::params![wk, ch, ac, acct, rcp, tg, hs, tx, cx, tc, at, sa],
             )?;
-            *w.lock().unwrap_or_else(|e| e.into_inner()) = Some((conn.last_insert_rowid(), true));
-            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            let made = conn.last_insert_rowid();
+            *w.lock().unwrap_or_else(|e| e.into_inner()) = Some((made, true));
+            Ok(crate::db::WriteOutcome { applied: true, events: journal(made, MutationKind::Created) })
         })
         .await;
     if let Err(e) = res {
@@ -760,7 +763,7 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
                     rusqlite::params![n, at],
                 )?;
             }
-            Ok(crate::db::WriteOutcome { applied: n_rows > 0, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: n_rows > 0, events: if n_rows > 0 { journal(n, MutationKind::Updated) } else { vec![] } })
         })
         .await;
     let applied = match res {
@@ -819,6 +822,18 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
 /// What the worker is told when the owner changed its words: its draft and the
 /// text that goes out. A worker that posts the message itself must type the
 /// second one (AF-1661). Empty when the owner approved the draft as written.
+/// The outbound request's journal event: the state-events writer stores the
+/// row as it stands after this write, so every edit, decision and send is a
+/// version of the request (universal versioning, phase 3).
+fn journal(n: i64, mutation: MutationKind) -> Vec<crate::db::PendingEvent> {
+    vec![crate::db::PendingEvent {
+        entity_type: amux_core::revision::EntityType::Other("outbound".into()),
+        entity_id: n.to_string(),
+        mutation,
+        payload: None,
+    }]
+}
+
 fn edited_notice(row: &Value) -> String {
     let draft = row["draft_body"].as_str().unwrap_or("");
     if draft.is_empty() {
@@ -840,7 +855,7 @@ pub async fn mark_sent(state: &AppState, id: &str, worker: &str, note: &str) {
                  WHERE id=?1 AND worker=?2 AND state='approved'",
                 rusqlite::params![n, wk, at, note],
             )?;
-            Ok(crate::db::WriteOutcome { applied: k > 0, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: k > 0, events: if k > 0 { journal(n, MutationKind::Updated) } else { vec![] } })
         })
         .await;
     if let Err(e) = res {
@@ -882,7 +897,7 @@ async fn cancel_route(State(state): State<AppState>, headers: HeaderMap, AxPath(
                  WHERE id=?1 AND state IN ('scheduled', 'approved')",
                 rusqlite::params![n, at, nt],
             )?;
-            Ok(crate::db::WriteOutcome { applied: k > 0, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: k > 0, events: if k > 0 { journal(n, MutationKind::Updated) } else { vec![] } })
         })
         .await;
     let row = state.store.read().ok().and_then(|c| get_in(&c, n).ok().flatten());
@@ -944,7 +959,7 @@ async fn withdraw_route(State(state): State<AppState>, headers: HeaderMap, AxPat
                  WHERE id=?1 AND worker=?3 COLLATE NOCASE AND state='held'",
                 rusqlite::params![n, at, w, nt],
             )?;
-            Ok(crate::db::WriteOutcome { applied: k > 0, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: k > 0, events: if k > 0 { journal(n, MutationKind::Updated) } else { vec![] } })
         })
         .await;
     match res {
@@ -1040,7 +1055,7 @@ async fn edit_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id
                     rusqlite::params![crate::api::approval_cards::approval_ref("outbound", &id_label(n)), cx.to_string()],
                 )?;
             }
-            Ok(crate::db::WriteOutcome { applied: k > 0, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: k > 0, events: if k > 0 { journal(n, MutationKind::Updated) } else { vec![] } })
         })
         .await;
     match res {
@@ -1075,7 +1090,7 @@ async fn done(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxP
                  WHERE id = ?1 AND worker = ?2 AND state = 'approved'",
                 rusqlite::params![n, wk, if failed { "failed" } else { "sent" }, at, url, note],
             )?;
-            Ok(crate::db::WriteOutcome { applied: n_rows > 0, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: n_rows > 0, events: if n_rows > 0 { journal(n, MutationKind::Updated) } else { vec![] } })
         })
         .await;
     match res {
@@ -1162,7 +1177,7 @@ async fn text_gate(State(state): State<AppState>, headers: HeaderMap, Json(b): J
                 "UPDATE outbound_requests SET state='sent', done_at=?2, result_note=?3, window_until=?2 WHERE id=?1 AND state='approved'",
                 rusqlite::params![n, at, note],
             )?;
-            Ok(crate::db::WriteOutcome { applied: k > 0, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: k > 0, events: if k > 0 { journal(n, MutationKind::Updated) } else { vec![] } })
         }).await;
         if !spent.as_ref().is_ok_and(|r| r.applied) {
             tracing::info!(id = %id, measured = true, n_considered = 1, verdict = "outbound_text_already_spent",

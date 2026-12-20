@@ -539,7 +539,9 @@ pub(crate) async fn post(state: &AppState, name: &str, body: &Value) -> Response
             if out.applied {
                 // Before the post-edit capture below can run for a later edge.
                 let (w, e) = (worker.clone(), event.clone());
-                let _ = tokio::task::spawn_blocking(move || record_pre_images(&w, &e)).await;
+                if let Err(err) = tokio::task::spawn_blocking(move || record_pre_images(&w, &e)).await {
+                    tracing::warn!(error = %err, verdict = "pre_image_failed", "the pre-image task did not finish");
+                }
                 record_written(&worker, &event);
                 if let Some(prompt) = prompt {
                     super::pane_prompts::record(state, &worker, &prompt).await;
