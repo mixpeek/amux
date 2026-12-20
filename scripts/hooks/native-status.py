@@ -5,8 +5,11 @@ Persist before delivery; the server replays pending events after an outage. The
 launch identity is inherited, never looked up afresh by an old hook process.
 """
 import fcntl
+import gzip
+import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import re
 import sys
@@ -88,6 +91,11 @@ def written_paths(data):
     never the tool's input or output."""
     if data.get('hook_event_name') != 'PostToolUse':
         return []
+    return tool_paths(data)
+
+
+def tool_paths(data):
+    """Absolute paths a file tool names, before or after it runs."""
     name = str(data.get('tool_name') or '').split('.')[-1]
     ti = data.get('tool_input')
     cwd = data.get('cwd') or ''
@@ -118,6 +126,57 @@ def written_paths(data):
         if p not in out:
             out.append(p)
     return out[:MAX_WRITTEN]
+
+
+# The bytes a file held before a worker's first edit are kept as a version
+# (`pre_image`): PostToolUse runs after the write, so only this edge can see
+# them. Mirrors api/versions.rs never_store_reason and SKIP_DIRS; the server
+# re-checks both and drops anything they refuse.
+PRE_IMAGE_MAX = 20 * 1024 * 1024
+SKIP_DIRS = ('/.git/', '/node_modules/', '/target/', '/.venv/', '/venv/', '/__pycache__/', '/dist/',
+             '/build/', '/.next/', '/.cache/', '/site-packages/', '/.worktrees/')
+
+
+def never_store(root, path):
+    name = os.path.basename(path).lower()
+    return (path.startswith(str(Path(root) / 'vault') + '/') or path.startswith(str(Path(root) / 'objects') + '/')
+            or name == '.env' or name.endswith(('.env', '.pem', '.key')) or name in ('auth-token', 'auth_token')
+            or name.startswith('credentials') or any(d in path for d in SKIP_DIRS))
+
+
+def keep_pre_image(root, path):
+    """Store `path`'s current bytes as a blob in the version store before the
+    tool changes them. The server adds the version row when this edge arrives;
+    a blob whose row never comes is removed by the store's orphan sweep."""
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > PRE_IMAGE_MAX or never_store(root, path):
+            return None
+        with open(path, 'rb') as f:
+            data = f.read(PRE_IMAGE_MAX + 1)
+        if len(data) > PRE_IMAGE_MAX:
+            return None
+        sha = hashlib.sha256(data).hexdigest()
+        dest = Path(root) / 'objects' / sha[:2] / (sha + '.gz')
+        if dest.exists():
+            os.utime(dest)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name('%s.tmp-%d-pre' % (sha, os.getpid()))
+            with open(tmp, 'wb') as raw:
+                with gzip.GzipFile(fileobj=raw, mode='wb', compresslevel=6, mtime=0) as gz:
+                    gz.write(data)
+                raw.flush()
+                os.fsync(raw.fileno())
+            os.replace(tmp, dest)
+        return {'path': path, 'sha256': sha, 'size': len(data)}
+    except OSError:
+        record_error(root, 'pre_image_failed', path_len=len(path))
+        return None
+
+
+def isolated():
+    return os.environ.get('CC_ISOLATED', '').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
 def state_for(data):
@@ -203,6 +262,9 @@ def observe(data, root, worker, run, provider, occurred_at):
     state = state_for(data)
     if state is None:
         return False
+    pre = []
+    if data.get('hook_event_name') == 'PreToolUse' and not isolated():
+        pre = [p for p in (keep_pre_image(root, path) for path in tool_paths(data)) if p]
     # A subagent's lifecycle is not the lane's: its Stop must not mark a
     # working lane idle. But a subagent's permission prompt or question
     # blocks the whole lane on the human, so those edges ARE the lane's
@@ -275,6 +337,8 @@ def observe(data, root, worker, run, provider, occurred_at):
         written = written_paths(data)
         if written:
             payload['tool'] = {'name': str(data.get('tool_name') or '')[:80], 'paths': written}
+        if pre:
+            payload['pre_image'] = pre
         target = folder / ('%020d.json' % seq)
         if agent:
             payload['subagent'] = True

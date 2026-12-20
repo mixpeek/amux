@@ -738,6 +738,59 @@ pub(crate) fn set_pin(p: &Path, id: i64, pinned: bool, label: &str) -> anyhow::R
     Ok(n == 1)
 }
 
+/// Add the version row for a pre-image the status hook kept before a file
+/// tool ran (`native-status.py` `keep_pre_image`: it wrote the blob, this
+/// names it). `event_ts` is when the tool was about to run. Nothing is added
+/// when the bytes are already the newest version, when the path is one whose
+/// content is never kept (the blob is removed), when the blob is missing, or
+/// when a version newer than the edge already exists: the post-edit capture
+/// came first and a pre-image on top would read as the current content.
+pub(crate) fn adopt_pre_image(p: &Path, sha: &str, size: u64, worker: &str, event_ts: f64) -> anyhow::Result<&'static str> {
+    if !worker_capture_on() {
+        return Ok("capture_off");
+    }
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) || !p.is_absolute() {
+        return Ok("malformed");
+    }
+    let c = open()?;
+    let named = |c: &Connection| -> rusqlite::Result<bool> {
+        Ok(c.query_row("SELECT 1 FROM versions WHERE sha256=?1 LIMIT 1", params![sha], |_| Ok(()))
+            .optional()?
+            .is_some())
+    };
+    let s = pystr(p);
+    if never_store_reason(p).is_some() || SKIP_DIRS.iter().any(|d| s.contains(d)) {
+        if !named(&c)? {
+            let _ = std::fs::remove_file(blob_path(sha));
+        }
+        return Ok("never_stored");
+    }
+    if !blob_path(sha).exists() {
+        return Ok("blob_missing");
+    }
+    let asset = file_asset(p);
+    let newest: Option<(Option<String>, bool, f64)> = c
+        .query_row(
+            "SELECT sha256, deleted, at FROM versions WHERE asset=?1 ORDER BY seq DESC LIMIT 1",
+            params![asset],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?)),
+        )
+        .optional()?;
+    if let Some((nsha, deleted, at)) = newest {
+        if !deleted && nsha.as_deref() == Some(sha) {
+            return Ok("already_newest");
+        }
+        if at >= event_ts {
+            return Ok("late");
+        }
+    }
+    let r = insert(&c, &asset, Some(sha), size, true, false, "unattributed", "pre_image",
+        &format!("before an edit by {worker}"), None)?;
+    tracing::info!(target: "amux::versions", asset = %asset, seq = r.seq, source = "pre_image", worker,
+        verdict = "version_recorded", measured = true, n_considered = 1, "pre-image of a worker edit recorded");
+    Ok("recorded")
+}
+
 /// Directories whose files are build output, caches or other repos' internals:
 /// a worker's observed writes there are not documents anyone will want back.
 const SKIP_DIRS: &[&str] = &["/.git/", "/node_modules/", "/target/", "/.venv/", "/venv/",
@@ -1176,6 +1229,46 @@ mod tests {
         c.execute("UPDATE versions SET at = ?1 + seq", params![now() - 60.0 * DAY]).unwrap();
         let out = prune(now(), |actor| if actor == "keeper" { Retention { keep_all_days: 90.0, keep_daily_days: 365.0 } } else { Retention::default() }).unwrap();
         assert_eq!(out.pruned, 0, "the asset takes its widest writer's policy");
+    }
+
+    #[test]
+    fn a_hook_kept_pre_image_becomes_a_version_before_the_edit_and_only_once() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        std::fs::write(&f, "as found").unwrap();
+        let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"as found"));
+        // The hook wrote the blob; the edge names it.
+        write_blob(&sha, b"as found").unwrap();
+        let t0 = now();
+        assert_eq!(adopt_pre_image(&f, &sha, 8, "codex-w", t0).unwrap(), "recorded");
+        assert_eq!(adopt_pre_image(&f, &sha, 8, "codex-w", t0).unwrap(), "already_newest");
+        std::fs::write(&f, "edited").unwrap();
+        record_file(&f, "codex-w", "edit_tool", None).unwrap();
+        let c = open().unwrap();
+        let rows: Vec<(i64, String, String, String)> = c.prepare("SELECT seq, source, actor, reason FROM versions ORDER BY seq").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(rows[0], (1, "pre_image".into(), "unattributed".into(), "before an edit by codex-w".into()));
+        assert_eq!((rows[1].0, rows[1].1.as_str()), (2, "edit_tool"));
+        // An edge older than the newest version arrived late: it is not put on top.
+        std::fs::write(&f, "edited again").unwrap();
+        let sha2 = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"before"));
+        write_blob(&sha2, b"before").unwrap();
+        assert_eq!(adopt_pre_image(&f, &sha2, 6, "codex-w", t0 - 10.0).unwrap(), "late");
+        // A missing blob or a malformed sha records nothing.
+        assert_eq!(adopt_pre_image(&f, &"0".repeat(64), 1, "w", now()).unwrap(), "blob_missing");
+        assert_eq!(adopt_pre_image(&f, "nothex", 1, "w", now()).unwrap(), "malformed");
+    }
+
+    #[test]
+    fn a_pre_image_of_a_credential_file_is_dropped_with_its_blob() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("prod.env");
+        let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"TOKEN=1"));
+        write_blob(&sha, b"TOKEN=1").unwrap();
+        assert_eq!(adopt_pre_image(&f, &sha, 7, "w", now()).unwrap(), "never_stored");
+        assert!(!blob_path(&sha).exists(), "credential bytes the hook kept are removed");
     }
 
     fn age(p: &Path, secs: u64) {

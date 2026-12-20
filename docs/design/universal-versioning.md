@@ -22,9 +22,18 @@ workers now get that hook (`AfterTool` and its other edges, mapped onto the shar
 names) and the native status launch. An isolated worker's edges stay status only and
 are not versioned.
 
-Not built yet: the pre-image of a worker's FIRST edit
-to a file amux never saw (PostToolUse runs after the write), row assets (phase 3), the
-folder watcher for writes no hook reports, retention and pinning (phase 5).
+Pre-image of a worker's edit (built 2026-12-20): on PreToolUse the passive status hook
+(`native-status.py`, installed for Claude, Codex and Gemini) stores the file's current
+bytes as a blob before the tool runs and names it on the edge; the server adds it as a
+`pre_image` version ("before an edit by <worker>") ahead of the post-edit version. The
+hook skips what `never_store_reason` refuses (credential files, secret stores, build
+dirs), files over 20 MB and isolated workers. A pre-image whose edge arrives after a
+newer version was already recorded is not put on top (`pre_image_not_recorded` counts
+it as `late`), and a subagent's PreToolUse edge is not delivered; both blobs are swept.
+
+Retention and pinning: built 2026-12-20 (see Retention).
+
+Not built yet: row assets (phase 3), the folder watcher for writes no hook reports.
 
 ## Summary
 

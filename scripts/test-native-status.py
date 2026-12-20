@@ -284,4 +284,39 @@ class NativeStatus(unittest.TestCase):
         self.assertEqual(hook['hooks'][0]['timeout'],installer.HOOK_TIMEOUT_S*1000)
         self.assertTrue(hook['hooks'][0]['command'].endswith(' gemini'))
 
+    def test_a_file_tool_keeps_the_bytes_before_its_edit_and_never_a_credential(self):
+        import gzip, hashlib, os
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'home'; work=Path(tmp)/'work'; work.mkdir()
+            doc=work/'plan.md'; doc.write_text('before the edit\n')
+            secret=work/'prod.env'; secret.write_text('TOKEN=x\n')
+            data={'hook_event_name':'PreToolUse','session_id':'s','tool_name':'Edit','tool_input':{'file_path':str(doc)}}
+            self.assertTrue(observer.observe(data,root,'worker','abc','claude',100.0))
+            edge=json.loads(sorted((root/'status-events/worker/abc').glob('0*.json'))[-1].read_text())
+            sha=hashlib.sha256(b'before the edit\n').hexdigest()
+            self.assertEqual(edge['pre_image'],[{'path':str(doc),'sha256':sha,'size':16}])
+            blob=root/'objects'/sha[:2]/(sha+'.gz')
+            self.assertEqual(gzip.decompress(blob.read_bytes()),b'before the edit\n')
+            self.assertNotIn('before the edit',json.dumps(edge))
+            # Codex apply_patch names its targets in the patch; a new file has no pre-image.
+            patch={'hook_event_name':'PreToolUse','tool_name':'apply_patch','cwd':str(work),
+                   'tool_input':{'command':'*** Begin Patch\n*** Update File: plan.md\n*** Add File: new.md\n*** Update File: prod.env\n*** End Patch'}}
+            self.assertTrue(observer.observe(patch,root,'worker','abc','codex',101.0))
+            edge=json.loads(sorted((root/'status-events/worker/abc').glob('0*.json'))[-1].read_text())
+            self.assertEqual([p['path'] for p in edge['pre_image']],[str(doc)])
+            self.assertFalse(any('prod.env' in str(p) for p in (root/'objects').rglob('*')), 'no credential bytes kept')
+            # After the tool ran there is nothing to keep; an isolated worker keeps nothing.
+            post=dict(data,hook_event_name='PostToolUse')
+            self.assertTrue(observer.observe(post,root,'worker','abc','claude',102.0))
+            edge=json.loads(sorted((root/'status-events/worker/abc').glob('0*.json'))[-1].read_text())
+            self.assertNotIn('pre_image',edge)
+            os.environ['CC_ISOLATED']='1'
+            try:
+                doc.write_text('changed\n')
+                self.assertTrue(observer.observe(data,root,'worker','abc','claude',103.0))
+                edge=json.loads(sorted((root/'status-events/worker/abc').glob('0*.json'))[-1].read_text())
+                self.assertNotIn('pre_image',edge)
+            finally:
+                del os.environ['CC_ISOLATED']
+
 if __name__=='__main__': unittest.main()
