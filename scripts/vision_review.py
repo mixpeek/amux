@@ -7,7 +7,7 @@ land". A repo opts in by having ci/vision-review/ on main:
 
   prompt.md     how to judge one commit
   inputs.yaml   `inputs:` the fixed repo-relative globs to read; optional `notify:`,
-                a worker that gets a copy of every violation
+                the worker told when a commit's author cannot be
   verdict.json  the JSON Schema of one verdict
 
 `amux land` runs `enqueue --detach` once it has pushed. The drainer waits for that
@@ -227,6 +227,13 @@ def review_range(repo, d, it):
         mark(d, sha)
 
 
+def author_of(msg):
+    """The worker in a commit's Amux-Session trailer, or "". A commit made by hand
+    carries `Amux-Session: (human)`, and sending to "(human)" only failed
+    (8ec669098, 2026-12-20)."""
+    m = re.search(r"^Amux-Session:\s*(\S+)", msg, re.M)
+    return m.group(1) if m and re.match(r"^[A-Za-z0-9][A-Za-z0-9_.@-]*$", m.group(1)) else ""
+
 def parse_inputs(text):
     globs, notify, in_list = [], "", False
     for raw in text.splitlines():
@@ -416,8 +423,7 @@ def review_commit(repo, d, gd, sha):
     final = [v for v in screened if v["verdict"] != "violation"]
     if flagged:
         final += confirm(d, sha, flagged, system, prompt, schema, full_schema)
-    m = re.search(r"^Amux-Session:\s*(\S+)", msg, re.M)
-    author = m.group(1) if m else ""
+    author = author_of(msg)
     counts = {"pass": 0, "violation": 0, "unsure": 0}
     sends = []
     with open(os.path.join(d, "verdicts.jsonl"), "a") as out:
@@ -427,19 +433,24 @@ def review_commit(repo, d, gd, sha):
             if v["verdict"] == "violation":
                 sends.append(v)
     for v in sends:
+        sent_to_author = False
         text = ("Vision review of %s (%s), landed on %s main: it breaks %s.\n\n%s: %s\n\nWhy: %s\n\n"
                 "Fix forward: %s\n\nIf this is a false alarm, say so to the owner of %s's VISION.md. "
                 "Log: %s" % (sha[:12], subject, repo, v["invariant"], v["path"], v["line"], v["reason"],
                              v["fix"], repo, os.path.join(d, "verdicts.jsonl")))
-        for to in dict.fromkeys([author, notify]):
-            if not to:
+        # The author fixes it. notify hears only when the author cannot: a copy of
+        # every peer's finding was noise to the review's owner (2026-12-20).
+        for to in [author, notify]:
+            if not to or to == notify and author and sent_to_author:
                 continue
             r = subprocess.run([AMUX, "send", to, "--stdin"], input=text, capture_output=True, text=True, timeout=60)
+            if to == author:
+                sent_to_author = r.returncode == 0
             log(d, "verdict=%s sha=%s invariant=%s to=%s%s" % (
                 "vision_review_sent" if r.returncode == 0 else "vision_review_send_failed", sha[:12], v["invariant"], to,
                 "" if r.returncode == 0 else " why=%s" % json.dumps((r.stderr or r.stdout).strip()[-200:])))
         if not author:
-            log(d, "verdict=vision_review_no_author sha=%s: no Amux-Session trailer, so only notify (%s) was told" % (sha[:12], notify or "nobody"))
+            log(d, "verdict=vision_review_no_author sha=%s: no worker in its Amux-Session trailer, so notify (%s) was told instead" % (sha[:12], notify or "nobody"))
     log(d, "verdict=vision_review_done sha=%s pass=%d violation=%d unsure=%d flagged=%d inputs=%d diff_cut=%s cost_usd=%.3f secs=%.0f measured=true" % (
         sha[:12], counts["pass"], counts["violation"], counts["unsure"], len(flagged), len(fixed) + len(rules),
         str(cut).lower(), spent_today() - before, time.time() - t0))

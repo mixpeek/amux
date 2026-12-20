@@ -101,8 +101,8 @@ ok = len(r) == 6 and sorted((x["invariant"], x["verdict"]) for x in r[:3]) == [(
 sys.exit(0 if ok else 1)
 PY
 [ "$(grep -c 'verdict=vision_review_invalid' "$H/state/proj/review.log")" = 4 ] && ok "a violation with no line or fix, and another repo's id, are dropped and logged" || bad "invalid: $(grep invalid "$H/state/proj/review.log")"
-{ [ "$(grep -c '^to=lane-a from=lane-z ' "$H/sends")" = 2 ] && [ "$(grep -c '^to=vision-owner ' "$H/sends")" = 2 ] && grep -q 'undo line 1' "$H/sends"; } && ok "each confirmed fix goes to the authoring lane, with a copy to notify" || bad "sends: $(cat "$H/sends")"
-[ "$(wc -l < "$H/sends" | tr -d ' ')" = 4 ] && ok "a pass and an unconfirmed violation send nothing" || bad "extra sends: $(cat "$H/sends")"
+{ [ "$(grep -c '^to=lane-a from=lane-z ' "$H/sends")" = 2 ] && [ "$(grep -c '^to=vision-owner ' "$H/sends")" = 0 ] && grep -q 'undo line 1' "$H/sends"; } && ok "each confirmed fix goes to the authoring lane, and notify gets no copy" || bad "sends: $(cat "$H/sends")"
+[ "$(wc -l < "$H/sends" | tr -d ' ')" = 2 ] && ok "a pass and an unconfirmed violation send nothing" || bad "extra sends: $(cat "$H/sends")"
 out="$(python3 "$VR" compare)"; { grep -q '^1 of 1 commits compared; haiku flagged 2, sonnet confirmed 1; missed by haiku: 1; spent today \$0.10' <<<"$out" && grep -q 'A3 a/b/f.txt' <<<"$out"; } && ok "the comparison names what the cheap model missed" || bad "compare: $out"
 n0=$(wc -l < "$H/calls" | tr -d ' ')
 g rm -rq ci && g commit -q -m "drop the contract"; python3 "$VR" enqueue --repo "$H/w" --tip HEAD --from "$(g rev-parse HEAD~1)"
@@ -125,6 +125,8 @@ python3 "$VR" enqueue --repo "$H/w" --tip HEAD --from "$(g rev-parse HEAD~1)"
 : > "$H/land.log"; (cd "$H/w" && AMUX_VISION_REVIEW=0 _land_vision_review HEAD "$base"); [ ! -s "$H/land.log" ] && ok "AMUX_VISION_REVIEW=0 starts nothing" || bad "ran while off"
 L="$(grep -n '_land_vision_review "$stack_tip"' "$AM" | cut -d: -f1)"; [ -n "$L" ] && sed -n "$((L-40)),${L}p" "$AM" | grep -q 'landed \$(git rev-parse' && ok "amux land starts it in the landed branch" || bad "not called after landing"
 
+A="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import vision_review as v; print(",".join(v.author_of(m) for m in ["x\n\nAmux-Session: lane-a", "x\n\nAmux-Session: (human)", "x"]))' "$ROOT/scripts")"
+[ "$A" = "lane-a,," ] && ok "a hand-made commit (Amux-Session: (human)) has no author to send to" || bad "authors: $A"
 # The review queued above is detached and waits for this process: stop it before cleanup.
 for p in $(pgrep -f 'vision_review.py drain --repo-name proj'); do ps eww -o command= -p "$p" | grep -q "AMUX_VISION_REVIEW_HOME=$H/" && kill "$p"; done
 [ "$fail" = 0 ] && echo "PASS: vision review" || echo "FAIL: vision review (${failed#; })"; exit $fail

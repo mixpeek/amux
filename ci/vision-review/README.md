@@ -6,8 +6,8 @@ What the after-land vision reviewer reads for this repo. `amux land` runs the re
 
 - `prompt.md`: how to judge one landed commit against the invariants.
 - `inputs.yaml`: the fixed files the reviewer reads, beside each commit's diff and the
-  `CLAUDE.md` files on its changed paths; and `notify`, a worker that gets a copy of
-  every violation.
+  `CLAUDE.md` files on its changed paths; and `notify`, the worker told of a violation
+  when its commit names no worker or the author cannot be reached.
 - `verdict.json`: the shape of one verdict.
 
 Having this folder on main also makes `amux land` refuse a commit with no `Vision:`
