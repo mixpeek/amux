@@ -290,9 +290,18 @@ pub fn urlencode(s: &str) -> String {
     out
 }
 
+/// A header value on one line: every control character (CR and LF above all)
+/// becomes a space. A value with a line break in it would end the header and
+/// start a new one, so a caller who sets a subject or a recipient could add
+/// Bcc: or any other header to the message.
+pub fn one_line(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
 /// RFC 2047 encoded-word for non-ASCII header values (what Python's email
 /// lib does implicitly for Subject etc.). ASCII passes through verbatim.
 pub fn encode_header_value(s: &str) -> String {
+    let s = &one_line(s);
     if s.is_ascii() {
         s.to_string()
     } else {
@@ -414,20 +423,20 @@ pub fn build_rfc822(spec: &MimeSpec) -> String {
             "Content-Type: multipart/alternative; boundary=\"{inner}\""
         ));
     }
-    lines.push(format!("To: {}", spec.to));
-    lines.push(format!("From: {}", spec.from));
+    lines.push(format!("To: {}", one_line(spec.to)));
+    lines.push(format!("From: {}", one_line(spec.from)));
     lines.push(format!("Subject: {}", encode_header_value(spec.subject)));
     if !spec.cc.is_empty() {
-        lines.push(format!("Cc: {}", spec.cc));
+        lines.push(format!("Cc: {}", one_line(spec.cc)));
     }
     if !spec.in_reply_to.is_empty() {
-        lines.push(format!("In-Reply-To: {}", spec.in_reply_to));
+        lines.push(format!("In-Reply-To: {}", one_line(spec.in_reply_to)));
         let refs = if spec.references.is_empty() {
             spec.in_reply_to
         } else {
             spec.references
         };
-        lines.push(format!("References: {refs}"));
+        lines.push(format!("References: {}", one_line(refs)));
     }
     for (k, v) in spec.extra_headers {
         if !k.is_empty() && !k.contains(['\r', '\n', ':']) && !v.contains(['\r', '\n']) {
@@ -3438,6 +3447,8 @@ mod tests {
     #[test]
     fn non_ascii_subject_is_rfc2047_encoded() {
         assert_eq!(encode_header_value("plain"), "plain");
+        assert_eq!(encode_header_value("a\r\nBcc: x@y.z"), "a  Bcc: x@y.z");
+        assert_eq!(one_line("x@y.z\nBcc: q@r.s"), "x@y.z Bcc: q@r.s");
         let enc = encode_header_value("héllo");
         assert!(
             enc.starts_with("=?utf-8?b?") && enc.ends_with("?="),
