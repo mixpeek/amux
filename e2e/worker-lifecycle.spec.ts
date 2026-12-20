@@ -23,13 +23,17 @@ for (const modelFamily of ['sonnet', 'haiku']) {
     // First-run boot is deliberately part of this journey. WebKit under the
     // full six-worker matrix once reached guarded delete at 30.1s, so the
     // generic 30s whole-test limit would make host load the verdict. Every
-    // product wait below remains separately bounded.
-    test.setTimeout(90_000);
+    // product wait below remains separately bounded. On a loaded land gate a
+    // roster read after a config change took 9-28 s (2026-12-20, the same wait
+    // LC-ISOLATED-OWNER hit), so the whole journey gets room for two of them.
+    test.setTimeout(180_000);
     const token = await appToken(page);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const uiToken = await page.evaluate(() => (window as any)._AMUX_UI_TOKEN as string);
     expect(uiToken, 'served bootstrap must provide the human-only destructive guard').toBeTruthy();
-    const worker = `e2e-life-${modelFamily}-${testInfo.project.name}-${Date.now()}`;
+    // The millisecond clock alone collided under --repeat-each (two runs got
+    // one name: the second create answered 409 and the first lost its worker).
+    const worker = `e2e-life-${modelFamily}-${testInfo.project.name}-${Date.now()}${String(Math.floor(Math.random() * 1000)).padStart(3, '0')}`;
     const prompt = `Lifecycle ${modelFamily} delivery probe ${worker}`;
     const workerAuth = { ...auth, 'X-Amux-Worker': worker };
     let card = '';
@@ -119,7 +123,11 @@ for (const modelFamily of ['sonnet', 'haiku']) {
           && r.request().method() === 'PATCH'),
         boardSwitch.click(),
       ]);
-      await expect.poll(boardUsed, { timeout: 20_000 }).toBe(true);
+      // The switch's PATCH has answered; the roster read is what lags. Its first
+      // full rebuild after the change waits on the fleet's tmux probe, which a
+      // loaded gate host has measured past 5 s per call (probe_output_timeout),
+      // so 20 s timed out in land-gate receipts on 2026-12-20.
+      await expect.poll(boardUsed, { timeout: 60_000 }).toBe(true);
       await expect(boardSwitch).toHaveText('On');
       await page.evaluate(() => (window as any).closePeek());
 
