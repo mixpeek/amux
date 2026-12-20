@@ -2157,8 +2157,8 @@ setInterval(()=>{if(n.value&&!n.dataset.t)n.value=''},0);n.addEventListener('bef
         owner.insert(OWNER_PROOF_HEADER, axum::http::HeaderValue::from_static("1"));
         assert_eq!(creator(&owner), (false, "owner-token".to_string()));
         let _g = test_override::set(Mode::Report, true);
-        assert_eq!(creator(&HeaderMap::new()), (false, "unproven (no worker header)".to_string()),
-            "report mode keeps the old behaviour and records the caller as unproven, not 'owner'");
+        assert_eq!(creator(&HeaderMap::new()), (true, "unproven (no worker header)".to_string()),
+            "report mode also holds an unproven card for the owner (decision gates refuse in report mode, 068c79723)");
         test_override::clear();
     }
 }
