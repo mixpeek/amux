@@ -234,8 +234,14 @@ pub async fn worker_quota(headers: axum::http::HeaderMap, Path(name): Path<Strin
     use crate::api::session_verbs as sv;
     // A worker reads its own quota: the answer is read from that worker's
     // transcript (subagent ids and descriptions), which is not a peer's to see.
+    // Allowed on proof, never on absence: the worker itself, a proven admin
+    // worker, or the owner. A caller that sends no worker header is not let in
+    // for that alone; it must be the owner (standing_approvals::is_owner_request).
     let caller = sv::hdr_worker(&headers);
-    if !caller.is_empty() && caller != name && sv::admin_origin(&headers, "worker_quota").is_none() {
+    let allowed = (!caller.is_empty() && caller == name)
+        || sv::admin_origin(&headers, "worker_quota").is_some()
+        || (caller.is_empty() && crate::api::standing_approvals::is_owner_request(&headers));
+    if !allowed {
         return (
             axum::http::StatusCode::FORBIDDEN,
             axum::Json(json!({"error": "a worker reads only its own quota", "code": "own_quota_only"})),

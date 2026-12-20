@@ -149,6 +149,11 @@ try {
     attack("quota: a worker (with its token) asking for another worker's quota gets 403", peer.status === 403, peer);
     const peerNamed = await q(NAMED(W), V);
     attack("quota: a worker by name alone asking for another worker's quota gets 403", peerNamed.status === 403, peerNamed);
+    // Added by the patch author after the land gate's review (not by the
+    // independent writer): a caller that drops every worker header is not let
+    // in for that alone.
+    const nobody = await q(NOBODY, V);
+    attack("quota: a headerless caller without owner proof asking for a worker's quota gets 403", nobody.status === 403, nobody);
   });
 
   // ---------------------------------------------------------------- C. connectors
