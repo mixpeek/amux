@@ -252,6 +252,8 @@ pub(crate) mod conversation_carry;
 pub mod converse;
 mod converse_live;
 pub mod converse_session;
+mod converse_log;
+mod converse_sideband;
 mod converse_sidecar;
 pub mod converse_tools;
 pub mod static_files;

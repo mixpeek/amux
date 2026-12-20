@@ -206,7 +206,7 @@ test('Converse (browser fallback): streamed chat replies are spoken as they arri
     await expect(panel.locator('#vx-retention-line')).toContainText('stored for 30 days');
     expect(await panel.locator('#vx-engine option[value="openai"]').evaluate(o => (o as HTMLOptionElement).disabled)).toBe(true);
     await expect(panel.locator('#vx-engine')).toHaveValue('browser');
-    await expect(panel.locator('#vx-engine-note')).toContainText('never interrupts the worker');
+    await expect(panel.locator('#vx-engine-note')).toContainText('works as this worker');
 
     // ── a hands-free conversation through the chat companion ─────────────
     await page.locator('#vx-call').click();
@@ -582,7 +582,7 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     const panel = await openConverse(page, worker);
     await page.locator('#vx-call').click();
     await page.waitForFunction(() => (window as any).__dc?.readyState === 'open', null, { timeout: 10_000 });
-    expect(mints[0], 'the browser mints for WebRTC').toEqual({ transport: 'webrtc', resume: '' });
+    expect(mints[0], 'the browser mints for WebRTC, naming the call so the server can log it').toEqual({ transport: 'webrtc', resume: '', conversation_id: expect.stringMatching(/^vx-/) });
 
     // ── layout: one row above the transcript, one below, on a phone ──────
     await expect(panel.locator('.vx-wrap')).toHaveClass(/vx-on/);
@@ -1012,7 +1012,7 @@ test('Converse (GPT-Live): the server opens the call, its tool model uses the wo
     await expect(panel.locator('#vx-powered')).toContainText('OpenAI GPT-Live (gpt-live-1.2)');
     await page.locator('#vx-call').click();
     await page.waitForFunction(() => (window as any).__dc?.readyState === 'open', null, { timeout: 10_000 });
-    expect(asks[0], 'the page sends its finished offer to amux, which opens the call').toEqual({ transport: 'webrtc', resume: '', sdp: 'v=0 offer-with-candidates' });
+    expect(asks[0], 'the page sends its finished offer to amux, which opens the call').toEqual({ transport: 'webrtc', resume: '', sdp: 'v=0 offer-with-candidates', conversation_id: expect.stringMatching(/^vx-/) });
     expect(await page.evaluate(() => (window as any).__answer)).toBe('v=0 live-answer');
     expect(await page.evaluate(() => (window as any).__pcs[0].kinds), 'the offer carries a video channel for sharing').toContain('video');
     await expect(share, 'nothing can be shown before the session starts').toBeHidden();

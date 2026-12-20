@@ -40,6 +40,8 @@ Status: open (2026-12-12).
 
 Status: built 2026-12-13. Converse's questions go to its own sidecar, `<worker>@converse`, which runs on the Chat tab's engine (the worker's directory, model, flags, rules and vault) with its own conversation and state. `ask_chat` uses the Chat tab and `tell_worker` uses the terminal, and each only when the owner asks. Every exchange, tool call and log event is saved with the conversation.
 
+Status: retired 2026-12-19 by the owner (entry 14): the sidecar added friction. The voice now acts as the worker directly and messages the worker itself.
+
 ## 3. Without a board, an internal ledger
 
 Set by the owner, 2026-12-12 (17:49, and restated the same evening).
@@ -304,3 +306,60 @@ How to verify: `e2e/converse-sidecar-session.spec.ts`. In the log:
 
 Status: built 2026-12-18. The open and close part was first built by amux-cloud
 on 2026-12-16 (9563596b3) and never landed.
+
+## 14. No sidecar: the voice acts as the worker, and the call is logged in Messages
+
+Set by the owner, 2026-12-19 (MSG-157658): "this sidecar thing that we created
+is ... introducing too much friction"; Converse "should have access to
+everything that the worker has access to", with "a log of the messages that
+the converse service sends. Maybe that should be in the messages tab". This
+retires entry 2 (a dedicated Converse sidecar as the default target) and
+the voice's use of entry 13's per-call sidecar: the voice no longer has
+ask_worker, so no call opens one. Entry 13's reach, its read scope for
+sidecars and the closing of named sidecars at the end of a call still hold.
+
+What OpenAI documents for GPT-Live (developers.openai.com, guides `live`,
+`live-delegation`, `voice-server-controls`, read 2026-12-19):
+
+- The voice delegates to a Responses model that carries function tools; the
+  app returns each result with `response.item.create` and then
+  `response.create`.
+- A server can attach to a browser-started session
+  (`wss://api.openai.com/v1/live/sessions/{id}/attach`, the API key) and run
+  the tools there. "If both connections receive a function-call event,
+  execute the function once." The attach replays the last 3 seconds, so
+  events are deduplicated by `event_id`.
+- Results that arrive later go in as `session.commentary.append` (spoken) or
+  `session.thinking.append` (quiet), each at most 500 tokens.
+
+How it is built:
+
+- No second agent. `ask_worker` (to `<worker>@converse`, up to 150 s) and
+  `ask_chat` are gone from the tool list. The model that calls the tools reads
+  the worker's files itself (`worker_files`: list, read, search, as the
+  worker), its terminal, board and sidecars, and the amux API as the worker.
+- The worker is messaged (`tell_worker`) for what only it knows or work it
+  should do. Its reply comes back into the call as commentary when it lands.
+- Other workers: `message_worker` sends as the worker to any worker it may
+  message (its groups); one outside its reach is refused with the send path's
+  reason.
+- The server runs the tools (`converse_sideband.rs`). The page carries the
+  audio and posts each call too; a call id runs once whoever asks
+  (`run_once`). If the attach fails, or a deploy restarts the server mid-call,
+  the page gives OpenAI the result instead.
+- The log: each call is one thread in the caller's direct message with the
+  worker (`d:<worker>|<person>`) in Messages: what the owner said, what the
+  voice said, each tool used and the worker's replies. A log line is never
+  delivered to the worker and never sends a push.
+
+How to verify: `cargo test -p amux-server --lib -- converse` (the sideband
+against a stub attach socket: one result per call, one next reply). Then one
+real call on a private server with a real worker: ask about a file, have the
+worker asked something, message a worker in its group and one outside it, and
+read the thread in Messages.
+
+Status: built 2026-12-19. The native iOS call (Realtime over WebSocket) cannot
+be attached to: its tools run through the app, and its log is written from its
+saves (`converse_log.rs`), as are typed lines. Open: the `<worker>@converse`
+lane is no longer used by OpenAI calls; its code and the page's `ask_worker`
+handler can be removed.

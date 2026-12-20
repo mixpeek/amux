@@ -106,7 +106,8 @@ futures = "0.3"
 # protocol speaks JSON-RPC over a LOCAL ws:// endpoint — no TLS features
 # needed, and screenshot payloads (multi-MB base64 text frames) ride
 # tungstenite's default 64MB message cap.
-tokio-tungstenite = "0.24"
+# rustls: the Converse sideband attaches to OpenAI over wss (converse_sideband.rs).
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 
 [workspace.package]
 version = "0.1.0"

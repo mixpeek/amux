@@ -86802,7 +86802,7 @@ function _vxEngineNote() {
     ? 'Powered by <b>' + esc((oa && oa.label) || 'OpenAI Realtime') + '</b>' + (oa && oa.model ? ' (' + esc(oa.model) + ')' : '')
     : 'Engine: <b>Browser speech</b>';
   if (!note) return;
-  let html = '<div>Questions about the worker go to its chat, which answers beside it, so a conversation never interrupts the worker. With OpenAI the voice can also use amux as this worker (board, schedules, messages, other workers), and type into the worker itself when you say so.</div>';
+  let html = '<div>With OpenAI the voice works as this worker: it reads its files, terminal and board, uses amux, and messages the worker or others in its groups. Browser speech asks the worker\'s chat, which never interrupts the worker. Each call is logged in Messages, in your direct message with the worker.</div>';
   if (chosen === 'openai' && _vxNativeAvail()) html += '<div>In this app the call runs natively' + (oa && oa.native_model ? ' with ' + esc(oa.native_model) : '') + ', so it keeps going with the phone locked.</div>';
   if (oa && !oa.available) html += '<div>' + esc(oa.label || 'OpenAI Realtime') + ': ' + esc(oa.reason || 'unavailable') + '</div>';
   if (chosen === 'openai' && oa && oa.available) html += '<div>' + esc(oa.reason || '') + '</div>';
@@ -87473,7 +87473,7 @@ async function _vxRtStart(id, resume) {
   _vx.live = null;
   let pc = null, d = {}, stage = 'mint';
   try {
-    const ask = { transport: 'webrtc', resume: resume || '' };
+    const ask = { transport: 'webrtc', resume: resume || '', conversation_id: id };
     if (wantLive) {
       stage = 'webrtc';
       pc = _vxRtPeer(id, true);
@@ -87491,6 +87491,8 @@ async function _vxRtStart(id, resume) {
     if (_vx.id !== id) { if (pc) pc.close(); return false; }
     stage = 'webrtc';
     if (live) {
+      // The server attaches to this call and answers its tools
+      // (converse_sideband.rs); see answered_by_server in _vxRtServerTool.
       _vx.live = { at: 0, said: {}, speakUntil: 0 };
       await pc.setRemoteDescription({ type: 'answer', sdp: d.sdp });
     } else {
@@ -87604,7 +87606,11 @@ function _vxLiveEvent(m) {
       return;
     case 'response.event': {
       const e = m.event || {}, r = e.response || {}, it = e.item || {};
-      if (e.type === 'response.output_item.done') { if (it.type === 'function_call') _vxRtTool(it.call_id, it.name, it.arguments); return; }
+      if (e.type === 'response.output_item.done') {
+        if (it.type !== 'function_call') return;
+        _vxRtTool(it.call_id, it.name, it.arguments);
+        return;
+      }
       if (e.type === 'response.output_item.added' || e.type === 'response.function_call_arguments.delta') {
         if (it.call_id) c.live.calls = Object.assign(c.live.calls || {}, { [it.id]: it.call_id });
         _vxRtEvent(Object.assign({}, e, { call_id: e.call_id || (c.live.calls || {})[e.item_id] }));
@@ -88139,9 +88145,18 @@ async function _vxRtServerTool(callId, name, args) {
   _vxPaintLive();
   let d = {};
   try {
-    const r = await fetch(API + '/api/converse/' + encodeURIComponent(worker) + '/tool', { method: 'POST', _skipOutbox: true,
-      headers: _authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ name, arguments: args || '{}', call_id: callId, conversation_id: id }) });
+    // A deploy restarts the server mid-call. The server runs a call id once, so asking again is safe.
+    let r = null;
+    for (const until = Date.now() + 60000; !r;) {
+      try {
+        r = await fetch(API + '/api/converse/' + encodeURIComponent(worker) + '/tool', { method: 'POST', _skipOutbox: true,
+          headers: _authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ name, arguments: args || '{}', call_id: callId, conversation_id: id }) });
+      } catch (e) {
+        if (Date.now() > until || _vx.id !== id || !_vx.active) throw e;
+        await new Promise(res => setTimeout(res, 1500));
+      }
+    }
     d = await r.json().catch(() => ({}));
     if (!r.ok && !d.output) d = { ok: false, output: JSON.stringify({ error: d.error || ('HTTP ' + r.status) }) };
   } catch (e) {
@@ -88153,7 +88168,9 @@ async function _vxRtServerTool(callId, name, args) {
   _vxEventUpdate(row, { pending: false });
   _vxEvent(d.refused ? 'refused' : d.ok ? 'result' : 'error', (d.refused ? 'Refused ' : d.ok ? 'Done ' : 'Failed ') + label + (d.code ? ' (' + d.code + ')' : ''),
     { tool: name, call_id: callId, ok: !!d.ok, code: d.code || '', detail: out.slice(0, 2000) });
-  _vxRtOutput(callId, out);
+  // The server answered OpenAI itself when it is attached to the call.
+  if (d.answered_by_server) _vx.rtOpen.delete(callId);
+  else _vxRtOutput(callId, out);
   _vxPaintLive();
   _vxSave();
 }

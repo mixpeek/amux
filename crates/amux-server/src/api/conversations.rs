@@ -2489,6 +2489,89 @@ fn notifies_owner(conn: &rusqlite::Connection, conv: &Conv, author_key: &str, me
         rusqlite::params![root], |_| Ok(())).is_ok())
 }
 
+// ---- Converse's log -------------------------------------------------------------
+
+/// Where a voice call is written down (owner, 2026-12-19: "a log of the messages
+/// that the converse service sends. Maybe that should be in the messages tab").
+/// One call is one thread in the caller's direct message with the worker,
+/// `d:<worker>|<person>`, which the owner already reads: what was heard, what
+/// the voice said, and each thing it did. Written by converse_sideband.rs.
+#[derive(Clone, Debug)]
+pub(crate) struct ConverseLog {
+    pub(crate) conv: String,
+    pub(crate) person_key: String,
+    pub(crate) person_name: String,
+}
+
+/// The log of a call started by this request's caller, or None for a caller
+/// that is not a person (a worker never starts a call; converse_tools refuses it).
+pub(crate) fn converse_log_for(state: &AppState, headers: &HeaderMap, worker: &str) -> Option<ConverseLog> {
+    let Ok(Who::Person { email, .. }) = identify(headers, &lanes()) else { return None };
+    let name = state.store.read().ok()
+        .and_then(|c| people(&c, true).into_iter().find(|p| p.email == email).map(|p| p.name))
+        .unwrap_or_else(|| display_for(&email, ""));
+    Some(ConverseLog { conv: Conv::Direct(worker.to_string(), email.clone()).key(), person_key: format!("person:{email}"), person_name: name })
+}
+
+/// The thread of a call begun at `started` (ms), after a restart forgot it:
+/// its root post, when its last line was written, and whether it was closed.
+pub(crate) fn converse_log_find(conn: &rusqlite::Connection, conv: &str, started: i64) -> Option<(i64, i64, bool)> {
+    let root: i64 = conn
+        .query_row(
+            "SELECT id FROM conversation_posts WHERE conv=?1 AND parent_id IS NULL AND ts>=?2 AND author_name LIKE '% (voice)' \
+             AND body LIKE 'Voice call with %' ORDER BY id DESC LIMIT 1",
+            rusqlite::params![conv, started],
+            |r| r.get(0),
+        )
+        .ok()?;
+    conn.query_row(
+        "SELECT MAX(ts), MAX(body LIKE 'Call ended after %') FROM conversation_posts WHERE id=?1 OR parent_id=?1",
+        [root],
+        |r| Ok((root, r.get(0)?, r.get::<_, i64>(1)? != 0)),
+    )
+    .ok()
+}
+
+/// One line of a call's log. A RECORD, so it takes none of a post's effects:
+/// it is never delivered to the worker (the worker was told through its own
+/// tool, or not at all) and never pushes a notification, since the person was
+/// on the call. It is read for that person; the open Messages tab gets the
+/// usual `conversation` event. Returns the post id.
+pub(crate) async fn converse_log_post(state: &AppState, log: &ConverseLog, author_key: &str, author_name: &str, body: &str,
+    parent: Option<i64>) -> Option<i64> {
+    let body = body.trim().to_string();
+    if body.is_empty() {
+        return None;
+    }
+    let (conv, ak, an, reader) = (log.conv.clone(), author_key.to_string(), author_name.to_string(), log.person_key.clone());
+    let cell = std::sync::Arc::new(Mutex::new(0i64));
+    let c2 = cell.clone();
+    let wrote = state.store.write_async(move |c| {
+        c.execute(
+            "INSERT INTO conversation_posts (conv, author_key, author_name, body, mentions, ts, parent_id) VALUES (?1,?2,?3,?4,'[]',?5,?6)",
+            rusqlite::params![conv, ak, an, body, now_ms(), parent],
+        )?;
+        let id = c.last_insert_rowid();
+        c.execute(
+            "INSERT INTO conversation_reads (reader, conv, last_id) VALUES (?1,?2,?3) \
+             ON CONFLICT(reader, conv) DO UPDATE SET last_id=MAX(last_id, excluded.last_id)",
+            rusqlite::params![reader, conv, id],
+        )?;
+        if let Ok(mut g) = c2.lock() {
+            *g = id;
+        }
+        Ok(crate::db::WriteOutcome { applied: true, events: vec![post_event(&conv, id, parent, "created")] })
+    }).await;
+    match wrote {
+        Ok(_) => Some(*cell.lock().unwrap_or_else(|p| p.into_inner())),
+        Err(e) => {
+            tracing::warn!(conv = %log.conv, error = %e, measured = true, n_considered = 1, verdict = "converse_log_unwritten",
+                "[converse] a line of a voice call could not be written to Messages");
+            None
+        }
+    }
+}
+
 /// Web push to the owner's subscribed devices (`push::send_all`); the Mac
 /// and iOS apps notify natively from the live event (amuxNotify bridge).
 #[allow(clippy::too_many_arguments)]
@@ -3165,7 +3248,7 @@ async fn remove_member(State(state): State<AppState>, Path((name, email)): Path<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The first word of a message from the owner's own chat routes it:
@@ -3743,7 +3826,7 @@ mod tests {
 
     // ---- two workers' direct messages (the retired worker channels) ----
 
-    fn test_state(dir: &std::path::Path) -> AppState {
+    pub(crate) fn test_state(dir: &std::path::Path) -> AppState {
         AppState {
             store: std::sync::Arc::new(crate::db::Store::open(&dir.join("t.db")).unwrap()),
             started: std::time::Instant::now(),

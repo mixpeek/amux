@@ -330,7 +330,9 @@ pub(crate) fn worker_facts(conn: Option<&rusqlite::Connection>, worker: &str, re
                 out.push(("cards", format!("Open cards, newest first: {}", rows.join("; "))));
             }
         }
-        if let Ok(mut st) = conn.prepare("SELECT text, ts FROM cmd_history WHERE session=?1 ORDER BY id DESC LIMIT 4") {
+        // What the owner SAID on a call is kept beside these as type "converse".
+        // It was never sent to the worker, so the voice must not be told it was.
+        if let Ok(mut st) = conn.prepare("SELECT text, ts FROM cmd_history WHERE session=?1 AND COALESCE(type,'')<>'converse' ORDER BY id DESC LIMIT 4") {
             let recent: Vec<String> = st
                 .query_map([worker], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
                 .map(|it| it.flatten().map(|(t, ts)| format!("[{}] {}", ago(now_ms, ts), clip(&t, 220))).collect())
@@ -511,29 +513,28 @@ pub(crate) fn tools_text(worker: &str) -> String {
            workers it may message, as of now. Use proactively. Asked how things stand, say in this order: is it \
            waiting or blocked and on what, what it is working on, what it did last.\n\
          - read_terminal: read only. What the terminal shows now. Use when the owner asks what is on screen, \
-           what it is running, or when you need more of the screen than worker_status gave.\n\
-         - ask_worker: your own sidecar, a strong agent with the worker's files, code and tools. It opens \
-           with your first request, stays open for this call and closes when the call ends; what it returns \
-           is its answer. Anything to be DONE for {worker} (change a file, run a command, check, fix or look \
-           into something) goes through it, unless the owner asked to tell {worker} itself. If the owner is \
-           about to hang up while it works, say that ending the call stops it. It may take a minute. Use it for anything that needs reading, reasoning or research: why \
-           something failed, what a file says, a summary of progress, a plan. Phrase the request fully; \
-           the sidecar hears the recent conversation with it. While it works, tell the owner you asked \
-           and that you will say when it answers.\n\
+           what it is running, or when status says it is waiting or blocked and you need the question.\n\
+         - worker_files: read only. List a folder, read a file or search file contents, in {worker}'s folder \
+           unless the path says otherwise. Use it for what a file, a plan or a result says; read it yourself \
+           rather than asking.\n\
          - worker_sidecar: {worker}'s sidecars, agents in named terminals beside it. open one with a name \
            and a task (a review, a check, some research), read what one says now, send it a follow-up, press \
            keys, stop or start it. Use read whenever the owner asks what a sidecar found or is doing. One \
            you open closes when the call ends.\n\
          - read_more: the next part when a result says it was truncated for voice. Read on before you say \
            something is not there.\n\
-         - ask_chat: the worker's Chat tab, where the owner reads it. Only when the owner asks to use the chat.\n\
          - worker_board: list, add, note or move {worker}'s own cards. Adding or moving a card is a write. \
            Tasks the owner gives you go on this board, the one shared record; if {worker} has no board, \
            say so and offer enable (records only), never a private list.\n\
-         - tell_worker: a message to {worker}. Only when the owner explicitly says to tell, send, steer or \
-           have the worker do something. via send (the default) types it into the terminal now; via steer, \
-           when the owner says steer or for after the current task, queues it for the worker's next turn and \
-           records it as a steer. Say what you will send and how, in a sentence, then send it.\n\
+         - tell_worker: a message to {worker}, for a question only it can answer or work for it to do. It \
+           answers in its own time; its reply reaches you later, as \"[{worker} replied]\" or in a live update, \
+           and you tell the owner. \
+           via send (the default) types it into the terminal now, queued if it is busy; via steer, when the \
+           owner says steer or for after the current task, queues it for the worker's next turn. Say what you \
+           will send, in a sentence, then send it.\n\
+         - message_worker: a message to another worker, as {worker}. Only when the owner explicitly says to \
+           message that worker. Only workers \
+           {worker} may message; the reply goes to {worker}.\n\
          - amux_ tools: the amux API as {worker} (schedules, messages, memories, sessions, the workers in \
            its reach). amux_search finds a route, amux_discover lists a family, amux_call calls one, \
            amux_session says whether a worker is working or waiting, amux_ask asks a worker in reach and \
@@ -639,18 +640,6 @@ pub(crate) fn recent_turns_text(worker: &str, id: &str, max_chars: usize) -> Str
     out.join("\n")
 }
 
-pub(crate) fn ask_worker_tool() -> Value {
-    json!({
-        "type": "function",
-        "name": "ask_worker",
-        "description": "Ask Converse's own sidecar, a strong agent with the worker's files, code and tools; its answer is the reply. It may take a minute. Use for reading, reasoning or research beyond worker_status.",
-        "parameters": {
-            "type": "object",
-            "properties": {"request": {"type": "string", "description": "The question or request, in plain words."}},
-            "required": ["request"],
-        },
-    })
-}
 
 /// The Realtime session. FULL DUPLEX: the mic is always open (no push to
 /// talk); server VAD ends a turn and answers it (`create_response`), and the
@@ -739,6 +728,7 @@ async fn realtime_session_route(
     State(state): State<AppState>,
     AxPath(worker): AxPath<String>,
     headers: HeaderMap,
+    uri: axum::http::Uri,
     body: Bytes,
 ) -> Response {
     if !valid_worker(&worker) {
@@ -788,7 +778,36 @@ async fn realtime_session_route(
                     context_chars = context.chars().count(), resumed = !resume.trim().is_empty(),
                     create_ms = started.elapsed().as_millis() as u64, measured = true, n_considered = 1, verdict = "live_session_created",
                     "[converse] GPT-Live session created (key not logged)");
-                for (k, v) in [("ok", json!(true)), ("api", json!("live")), ("model", json!(chosen)), ("backend_model", json!(backend)),
+                // The server runs the tools and keeps the log (converse_sideband.rs);
+                // if it cannot attach, the page runs them as before.
+                let session_id = out["session_id"].as_str().unwrap_or("").to_string();
+                // Without a conversation id the page cannot be told who answers a tool.
+                let server_tools = if session_id.is_empty() || !req["conversation_id"].as_str().is_some_and(valid_id) { false } else {
+                    match super::converse_sideband::attach(&base, &key, &session_id).await {
+                        Ok(ws) => {
+                            let call = super::converse_sideband::Call {
+                                worker: worker.clone(),
+                                conversation_id: req["conversation_id"].as_str().filter(|c| valid_id(c)).map(str::to_string),
+                                caller: super::converse_tools::Caller::of(&state, &headers, &uri, &worker),
+                                log: super::conversations::converse_log_for(&state, &headers, &worker),
+                                model: chosen.clone(),
+                            };
+                            tracing::info!(worker = %worker, logged = call.log.is_some(), measured = true, n_considered = 1,
+                                verdict = "converse_sideband_attached", "[converse] the server attached to the call; it runs the tools and keeps the log");
+                            if let Some(id) = call.conversation_id.as_deref() {
+                                super::converse_log::attached(&state, call.log.as_ref(), id, true).await;
+                            }
+                            super::converse_sideband::spawn(state.clone(), ws, call);
+                            true
+                        }
+                        Err(why) => {
+                            tracing::warn!(worker = %worker, error = %why, measured = true, n_considered = 1, verdict = "converse_sideband_unattached",
+                                "[converse] the server could not attach to the call; the page runs the tools and there is no Messages log");
+                            false
+                        }
+                    }
+                };
+                for (k, v) in [("ok", json!(true)), ("api", json!("live")), ("server_tools", json!(server_tools)), ("model", json!(chosen)), ("backend_model", json!(backend)),
                     ("voice", json!(live_voice)), ("personality", json!(personality)), ("idle_minutes", cfg["idle_minutes"].clone()),
                     ("transport", json!(transport)), ("context_chars", json!(context.chars().count())), ("resumed", json!(!resume.trim().is_empty()))] {
                     out[k] = v;
@@ -823,7 +842,6 @@ async fn realtime_session_route(
             out["ws_url"] = json!(ws_url(&base, &model));
             out["transport"] = json!(transport);
             out["context_chars"] = json!(context.chars().count());
-            out["tool"] = json!("ask_worker");
             out["tools"] = json!(tool_names);
             out["resumed"] = json!(!resume.trim().is_empty());
             Json(out).into_response()
@@ -1507,6 +1525,9 @@ async fn upsert(State(state): State<AppState>, AxPath(worker): AxPath<String>, h
                 super::converse_session::touch(&worker);
             }
             log_dictated(&state, &worker, &rec).await;
+            if let Some(log) = super::conversations::converse_log_for(&state, &headers, &worker) {
+                super::converse_log::from_save(&state, &log, &worker, &rec).await;
+            }
             let mut out = decorate(rec, &worker, days, now);
             out["created"] = json!(created);
             Json(out).into_response()
@@ -1937,7 +1958,7 @@ mod tests {
         let app = axum::Router::new().route("/v1/realtime/client_secrets", p(move |headers: HeaderMap, Json(body): Json<Value>| async move {
             let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
             assert_eq!(body["session"]["type"], json!("realtime"));
-            assert_eq!(body["session"]["tools"][0]["name"], json!("ask_worker"));
+            assert_eq!(body["session"]["tools"][0]["name"], json!("worker_status"));
             assert!(body["session"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "amux_call"), "{body}");
             if echo_key_in_error {
                 (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": format!("bad credentials {auth}; Incorrect API key provided: sk-proj-********Dv0A.")}})))
@@ -1981,7 +2002,7 @@ mod tests {
         assert!(ctx.chars().count() <= CONTEXT_MAX_CHARS);
         let s = realtime_session("m", "v", "t", &instructions("no-such-worker-xyz", &ctx));
         let names: Vec<&str> = s["session"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        let mut want: Vec<String> = ["ask_worker", "ask_chat", "worker_status", "tell_worker", "read_terminal", "worker_board", "worker_sidecar", "read_more"].map(String::from).to_vec();
+        let mut want: Vec<String> = ["worker_status", "tell_worker", "worker_files", "message_worker", "read_terminal", "worker_board", "worker_sidecar", "read_more"].map(String::from).to_vec();
         want.extend(super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())));
         assert_eq!(names, want);
         assert!(names.contains(&"amux_call"));
@@ -1996,8 +2017,9 @@ mod tests {
         assert_eq!(td["create_response"], json!(true));
         assert_eq!(s["session"]["audio"]["input"]["noise_reduction"]["type"], json!("near_field"));
         let ins = s["session"]["instructions"].as_str().unwrap();
-        assert!(ins.contains("ask_worker") && ins.contains("ask_chat") && ins.contains("tell_worker") && ins.contains("amux_call"));
-        assert!(ins.contains("your own sidecar"), "the voice knows ask_worker is its sidecar, not the chat");
+        assert!(ins.contains("worker_files") && ins.contains("message_worker") && ins.contains("tell_worker") && ins.contains("amux_call"));
+        assert!(!ins.contains("ask_worker") && !ins.contains("ask_chat"), "no sidecar agent between the voice and the worker");
+        assert!(ins.contains("[no-such-worker-xyz replied]"), "the voice knows a reply comes back later");
         assert!(ins.contains("worker_status") && ins.contains("[live update]"), "the prompt says how it stays current");
         let resumed = instructions_resumed("w", "Worker: w", &"x".repeat(RESUME_MAX_CHARS * 2));
         assert!(resumed.contains("has resumed"));
