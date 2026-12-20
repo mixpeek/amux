@@ -11751,6 +11751,7 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .mdx-commit-subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mdx-commit-meta { grid-column: 2; font-size: var(--fs-sm); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mdx-commit-restore { flex-shrink: 0; font-size: var(--fs-sm); color: var(--dim); }
+.mdx-kept-pin.on { color: var(--accent); border-color: var(--accent); }
 
 /* Full screen: the editor alone, the viewer's header out of the way. */
 #file-overlay.mdx-full .file-overlay-header { display: none; }

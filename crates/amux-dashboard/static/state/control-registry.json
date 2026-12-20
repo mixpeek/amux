@@ -4416,6 +4416,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_mdxPinKept": {
+      "kind": "command._mdxPinKept",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_mdxRenderHistory": {
       "kind": "command._mdxRenderHistory",
       "feedback_required": true,

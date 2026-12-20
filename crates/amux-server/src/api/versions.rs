@@ -121,10 +121,25 @@ fn open() -> rusqlite::Result<Connection> {
              parent_id INTEGER,
              at        REAL NOT NULL,
              pinned    INTEGER NOT NULL DEFAULT 0,
+             label     TEXT NOT NULL DEFAULT '',
              UNIQUE(asset, seq)
          );
          CREATE INDEX IF NOT EXISTS versions_sha ON versions(sha256);",
     )?;
+    // A pinned version may carry a name ("sent to the client"). Added after
+    // the table shipped, so an older store gains the column here.
+    let has_label: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('versions') WHERE name='label'")?
+        .exists([])?;
+    if !has_label {
+        // Two openers may both see the column missing; the loser's
+        // "duplicate column" is the column existing, which is the goal.
+        if let Err(e) = c.execute_batch("ALTER TABLE versions ADD COLUMN label TEXT NOT NULL DEFAULT ''") {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e);
+            }
+        }
+    }
     Ok(c)
 }
 
@@ -572,6 +587,157 @@ pub(crate) fn missing_blobs() -> anyhow::Result<MissingBlobs> {
     Ok((checked, total as usize, missing))
 }
 
+/// How long each tier of an asset's history keeps every version, by days.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Retention {
+    /// Every version younger than this is kept.
+    pub keep_all_days: f64,
+    /// Then one version per day until this age; one per month after it.
+    pub keep_daily_days: f64,
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Retention { keep_all_days: 30.0, keep_daily_days: 182.0 }
+    }
+}
+
+impl Retention {
+    /// The scoped settings for `actor` (a worker name resolves worker > group
+    /// > global; anyone else reads the global value), defaults otherwise.
+    pub(crate) fn for_actor(actor: &str) -> Self {
+        let scope = if actor.is_empty() || actor.contains(['/', ' ']) {
+            crate::environment::Scope::Global
+        } else {
+            crate::environment::Scope::Lane(actor)
+        };
+        let read = |key: &str, default: f64| {
+            crate::environment::resolve(scope, key)
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(default)
+        };
+        let d = Self::default();
+        let keep_all_days = read("AMUX_VERSIONS_KEEP_ALL_DAYS", d.keep_all_days);
+        let keep_daily_days = read("AMUX_VERSIONS_KEEP_DAILY_DAYS", d.keep_daily_days).max(keep_all_days);
+        Retention { keep_all_days, keep_daily_days }
+    }
+
+    /// The longer of two policies, so a worker or group that keeps more wins.
+    fn widest(self, o: Self) -> Self {
+        Retention {
+            keep_all_days: self.keep_all_days.max(o.keep_all_days),
+            keep_daily_days: self.keep_daily_days.max(o.keep_daily_days),
+        }
+    }
+}
+
+/// One version, as the thinning sees it.
+#[derive(Debug, Clone)]
+pub(crate) struct Thin {
+    pub id: i64,
+    pub seq: i64,
+    pub at: f64,
+    pub pinned: bool,
+}
+
+/// Which versions of one asset to delete under `policy` at `now`. Kept:
+/// the newest version, every pinned one, every version younger than
+/// `keep_all_days`, then the newest version of each UTC day until
+/// `keep_daily_days`, then the newest of each UTC month.
+pub(crate) fn thin(rows: &[Thin], policy: Retention, now: f64) -> Vec<i64> {
+    use chrono::{Datelike, TimeZone};
+    let newest = rows.iter().map(|r| r.seq).max();
+    let mut by_bucket: std::collections::HashMap<(u8, i64), &Thin> = std::collections::HashMap::new();
+    let mut candidates = Vec::new();
+    for r in rows {
+        let age_days = (now - r.at) / 86_400.0;
+        if age_days < policy.keep_all_days {
+            continue;
+        }
+        let bucket = if age_days < policy.keep_daily_days {
+            (0u8, (r.at / 86_400.0).floor() as i64)
+        } else {
+            let t = chrono::Utc.timestamp_opt(r.at as i64, 0).single().unwrap_or_default();
+            (1u8, i64::from(t.year()) * 12 + i64::from(t.month0()))
+        };
+        // The newest and pinned versions still claim their bucket, so an older
+        // save the same day goes; they are just never candidates themselves.
+        if Some(r.seq) != newest && !r.pinned {
+            candidates.push((bucket, r));
+        }
+        let keep = by_bucket.entry(bucket).or_insert(r);
+        if r.seq > keep.seq {
+            *keep = r;
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|(b, r)| by_bucket.get(b).map(|k| k.id != r.id).unwrap_or(false))
+        .map(|(_, r)| r.id)
+        .collect()
+}
+
+/// What one retention pass did.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub(crate) struct Pruned {
+    pub assets: usize,
+    pub versions: usize,
+    pub pruned: usize,
+    pub pinned_kept: usize,
+}
+
+/// Thin every asset's history (see [`thin`]). Rows go; the blobs they freed
+/// are deleted by the orphan sweep that runs after this. `policy_for` names
+/// the policy of one actor; an asset takes the widest among its writers.
+pub(crate) fn prune(now: f64, policy_for: impl Fn(&str) -> Retention) -> anyhow::Result<Pruned> {
+    let c = open()?;
+    let mut rows: std::collections::BTreeMap<String, Vec<(Thin, String)>> = std::collections::BTreeMap::new();
+    {
+        let mut q = c.prepare("SELECT asset, id, seq, at, pinned, actor FROM versions")?;
+        let it = q.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, Thin { id: r.get(1)?, seq: r.get(2)?, at: r.get(3)?, pinned: r.get::<_, i64>(4)? != 0 }, r.get::<_, String>(5)?))
+        })?;
+        for row in it {
+            let (asset, t, actor) = row?;
+            rows.entry(asset).or_default().push((t, actor));
+        }
+    }
+    let mut cache: std::collections::HashMap<String, Retention> = std::collections::HashMap::new();
+    let mut out = Pruned { assets: rows.len(), ..Default::default() };
+    let mut doomed = Vec::new();
+    for versions in rows.values() {
+        out.versions += versions.len();
+        out.pinned_kept += versions.iter().filter(|(t, _)| t.pinned).count();
+        let mut policy: Option<Retention> = None;
+        for (_, actor) in versions {
+            let p = *cache.entry(actor.clone()).or_insert_with(|| policy_for(actor));
+            policy = Some(policy.map_or(p, |q| q.widest(p)));
+        }
+        let thins: Vec<Thin> = versions.iter().map(|(t, _)| t.clone()).collect();
+        doomed.extend(thin(&thins, policy.unwrap_or_default(), now));
+    }
+    for chunk in doomed.chunks(500) {
+        let ids = chunk.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        // `pinned = 0` again here: a pin made while this pass ran still holds.
+        out.pruned += c.execute(&format!("DELETE FROM versions WHERE pinned = 0 AND id IN ({ids})"), [])?;
+    }
+    tracing::info!(target: "amux::versions", assets = out.assets, versions = out.versions, pruned = out.pruned,
+        pinned_kept = out.pinned_kept, verdict = "version_retention_pruned", measured = true,
+        n_considered = out.versions, "version retention pass");
+    Ok(out)
+}
+
+/// Pin (keep forever, optionally named) or unpin one version of a file.
+pub(crate) fn set_pin(p: &Path, id: i64, pinned: bool, label: &str) -> anyhow::Result<bool> {
+    let c = open()?;
+    let n = c.execute(
+        "UPDATE versions SET pinned=?3, label=?4 WHERE id=?1 AND asset=?2",
+        params![id, file_asset(p), pinned as i64, if pinned { label } else { "" }],
+    )?;
+    Ok(n == 1)
+}
+
 /// Directories whose files are build output, caches or other repos' internals:
 /// a worker's observed writes there are not documents anyone will want back.
 const SKIP_DIRS: &[&str] = &["/.git/", "/node_modules/", "/target/", "/.venv/", "/venv/",
@@ -643,10 +809,11 @@ fn row_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "parent_id": r.get::<_, Option<i64>>(9)?,
         "at": r.get::<_, f64>(10)?,
         "pinned": r.get::<_, i64>(11)? != 0,
+        "label": r.get::<_, String>(12)?,
     }))
 }
 
-const COLS: &str = "id, seq, sha256, size, stored, deleted, actor, source, reason, parent_id, at, pinned";
+const COLS: &str = "id, seq, sha256, size, stored, deleted, actor, source, reason, parent_id, at, pinned, label";
 
 fn qpath(query: &str) -> Result<PathBuf, Box<Response>> {
     let qs = parse_qs(query);
@@ -868,9 +1035,49 @@ async fn stats(_req: Request) -> Response {
     }
 }
 
+/// POST /api/versions/pin {path, id, pinned?, label?}: keep this version
+/// forever (retention never prunes a pinned one) and optionally name it.
+/// `pinned: false` releases it to the normal thinning.
+async fn pin(req: Request) -> Response {
+    if req.method() != Method::POST {
+        return j(405, json!({"error": "POST only"}));
+    }
+    let who = actor(req.headers());
+    let bytes = match axum::body::to_bytes(req.into_body(), 1 << 20).await {
+        Ok(b) => b,
+        Err(e) => return j(400, json!({"error": e.to_string()})),
+    };
+    let body = match parse_body(&bytes) {
+        Ok(v) => v,
+        Err(e) => return j(400, json!({"error": e})),
+    };
+    let p = match check_path(body.get("path").and_then(Value::as_str).unwrap_or("")) {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let Some(id) = body.get("id").and_then(Value::as_i64) else {
+        return j(400, json!({"error": "id required"}));
+    };
+    let pinned = body.get("pinned").and_then(Value::as_bool).unwrap_or(true);
+    let label: String = body.get("label").and_then(Value::as_str).unwrap_or("").trim().chars().take(120).collect();
+    let p2 = p.clone();
+    let lbl = label.clone();
+    match tokio::task::spawn_blocking(move || set_pin(&p2, id, pinned, &lbl)).await {
+        Ok(Ok(true)) => {
+            tracing::info!(target: "amux::versions", path = %pystr(&p), id, pinned, actor = %who,
+                verdict = "version_pinned", measured = true, n_considered = 1, "version pin changed");
+            j(200, json!({"ok": true, "id": id, "pinned": pinned, "label": if pinned { label } else { String::new() }}))
+        }
+        Ok(Ok(false)) => j(404, json!({"error": "no such version of this file"})),
+        Ok(Err(e)) => j(500, json!({"error": e.to_string()})),
+        Err(e) => j(500, json!({"error": e.to_string()})),
+    }
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", any(list))
+        .route("/pin", any(pin))
         .route("/content", any(content))
         .route("/restore", any(restore))
         .route("/stats", any(stats))
@@ -884,6 +1091,91 @@ mod tests {
         let store = tempfile::tempdir().unwrap();
         set_test_root(store.path());
         store
+    }
+
+    const DAY: f64 = 86_400.0;
+
+    fn t(id: i64, days_ago: f64, now: f64) -> Thin {
+        Thin { id, seq: id, at: now - days_ago * DAY, pinned: false }
+    }
+
+    #[test]
+    fn thinning_keeps_recent_then_daily_then_monthly_and_never_pinned_or_newest() {
+        let now = 1_800_000_000.0;
+        let p = Retention::default();
+        let mut rows = vec![
+            // 40 days ago, three saves the same day: one survives (the newest).
+            t(1, 40.2, now), t(2, 40.1, now), t(3, 40.0, now),
+            // 300 and 301 days ago, in one month or two: the newest of each month survives.
+            t(4, 301.0, now), t(5, 300.0, now),
+            // inside 30 days: every version survives.
+            t(6, 3.0, now), t(7, 2.0, now), t(8, 0.1, now),
+        ];
+        rows[0].pinned = true;
+        let doomed = thin(&rows, p, now);
+        assert!(!doomed.contains(&1), "a pinned version is never pruned");
+        assert!(doomed.contains(&2), "an older save of the same day goes");
+        assert!(!doomed.contains(&3), "the newest save of a day stays");
+        assert!(!doomed.iter().any(|id| [6, 7, 8].contains(id)), "every version inside 30 days stays");
+        // Old saves: the newest of each month stays.
+        let same_month = chrono::DateTime::from_timestamp((now - 301.0 * DAY) as i64, 0).unwrap().format("%Y-%m").to_string()
+            == chrono::DateTime::from_timestamp((now - 300.0 * DAY) as i64, 0).unwrap().format("%Y-%m").to_string();
+        assert_eq!(doomed.contains(&4), same_month);
+        assert!(!doomed.contains(&5));
+        // The newest version survives however old it is.
+        let lone = vec![t(9, 900.0, now), t(10, 899.5, now)];
+        assert_eq!(thin(&lone, p, now), vec![9], "the older of one day goes, the newest stays");
+        assert!(thin(&[t(11, 5000.0, now)], p, now).is_empty());
+        // A wider policy keeps more.
+        let wide = Retention { keep_all_days: 365.0, keep_daily_days: 365.0 };
+        assert!(thin(&rows, wide, now).is_empty(), "inside a year-long keep-all window nothing goes");
+    }
+
+    #[test]
+    fn prune_deletes_thinned_rows_and_the_sweep_frees_their_blobs_but_pins_hold() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        for (i, body) in ["a", "b", "c"].iter().enumerate() {
+            std::fs::write(&f, body).unwrap();
+            record_file(&f, "w", "viewer", None).unwrap();
+            let _ = i;
+        }
+        let c = open().unwrap();
+        // All three saves 60 days ago on one day: two would be thinned.
+        let old = now() - 60.0 * DAY;
+        c.execute("UPDATE versions SET at = ?1 + seq", params![old]).unwrap();
+        let ids: Vec<i64> = c.prepare("SELECT id FROM versions ORDER BY seq").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert!(set_pin(&f, ids[0], true, "first draft").unwrap());
+        assert!(!set_pin(&dir.path().join("other.md"), ids[0], true, "").unwrap(), "an id is pinned only through its own path");
+        let out = prune(now(), |_| Retention::default()).unwrap();
+        assert_eq!((out.versions, out.pruned, out.pinned_kept), (3, 1, 1));
+        let left: Vec<(i64, i64, String)> = c.prepare("SELECT seq, pinned, label FROM versions ORDER BY seq").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(left, vec![(1, 1, "first draft".into()), (3, 0, String::new())]);
+        let sha_b = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"b"));
+        age(&blob_path(&sha_b), 99_999);
+        assert_eq!(sweep_orphans(3600).unwrap().removed, 1, "the pruned version's blob is freed");
+        assert!(!blob_path(&sha_b).exists());
+        // Unpin releases it to the thinning.
+        assert!(set_pin(&f, ids[0], false, "ignored").unwrap());
+        assert_eq!(prune(now(), |_| Retention::default()).unwrap().pruned, 1);
+    }
+
+    #[test]
+    fn a_wider_scoped_policy_for_any_writer_keeps_more() {
+        let _store = fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("x.md");
+        for (who, body) in [("keeper", "1"), ("other", "2"), ("other", "3")] {
+            std::fs::write(&f, body).unwrap();
+            record_file(&f, who, "viewer", None).unwrap();
+        }
+        let c = open().unwrap();
+        c.execute("UPDATE versions SET at = ?1 + seq", params![now() - 60.0 * DAY]).unwrap();
+        let out = prune(now(), |actor| if actor == "keeper" { Retention { keep_all_days: 90.0, keep_daily_days: 365.0 } } else { Retention::default() }).unwrap();
+        assert_eq!(out.pruned, 0, "the asset takes its widest writer's policy");
     }
 
     fn age(p: &Path, secs: u64) {

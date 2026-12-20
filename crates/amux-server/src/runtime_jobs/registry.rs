@@ -1135,12 +1135,22 @@ pub const CATALOG: &[Doc] = &[
     Doc {
         id: ids::VERSIONS_SWEEP,
         name: "Version store sweep",
-        purpose: "Daily upkeep of kept file versions under AMUX_HOME/objects: deletes blobs no version names and temp files a killed writer left, after a grace period, and logs one verdict line with counts and bytes freed. Without it a crash between a blob and its row, or a replaced editor save, leaves bytes on disk nobody can reach.",
+        purpose: "Daily upkeep of kept file versions under AMUX_HOME/objects: thins each history (every version for 30 days, then one a day for 6 months, then one a month; pinned versions and the newest are kept), deletes blobs no version names and temp files a killed writer left, after a grace period, and logs one verdict line with counts and bytes freed. Without it a crash between a blob and its row, or a replaced editor save, leaves bytes on disk nobody can reach.",
         env: &[
             EnvControl {
                 var: "AMUX_VERSIONS_SWEEP_SECS",
                 effect: "tick seconds (default 86400); 0 disables the job",
                 off: Some("0"),
+            },
+            EnvControl {
+                var: "AMUX_VERSIONS_KEEP_ALL_DAYS",
+                effect: "days every version is kept (default 30); scoped, so a worker or group can keep more",
+                off: None,
+            },
+            EnvControl {
+                var: "AMUX_VERSIONS_KEEP_DAILY_DAYS",
+                effect: "days one version per day is kept before one per month (default 182); scoped",
+                off: None,
             },
             EnvControl {
                 var: "AMUX_VERSIONS_ORPHAN_GRACE_S",

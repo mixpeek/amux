@@ -9102,6 +9102,8 @@ ${BOLD}amux history${RESET}: versions amux kept of a file
 
   amux history PATH                 List versions, newest first
   amux history PATH --show ID       Print the content of version ID
+  amux history PATH --pin ID [NAME] Keep version ID forever, optionally named
+  amux history PATH --unpin ID      Let version ID be thinned like any other
   amux history --stats              Size of the version store
   amux restore PATH ID              Write version ID back (the current content is kept first)
 EOF
@@ -9111,6 +9113,21 @@ EOF
   esac
   local path; path=$(python3 -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$1")
   local q; q=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$path")
+  if [[ "${2:-}" == --pin || "${2:-}" == --unpin ]]; then
+    [[ -n "${3:-}" ]] || die "usage: amux history PATH --pin ID [NAME]  |  amux history PATH --unpin ID"
+    local pinned=true; [[ "$2" == --unpin ]] && pinned=false
+    local body; body=$(python3 -c 'import json,sys;print(json.dumps({"path":sys.argv[1],"id":int(sys.argv[2]),"pinned":sys.argv[3]=="true","label":sys.argv[4]}))' "$path" "$3" "$pinned" "${4:-}") \
+      || die "ID must be a number"
+    _curl -sk -m 30 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+      -d "$body" "$AMUX_API/api/versions/pin" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if not d.get("ok"):
+    sys.exit("pin refused: %s" % d.get("error"))
+print(("pinned version id %s%s: kept forever" % (d["id"], " as \"%s\"" % d["label"] if d.get("label") else "")) if d["pinned"] else "unpinned version id %s" % d["id"])
+'
+    return
+  fi
   if [[ "${2:-}" == --show ]]; then
     [[ -n "${3:-}" ]] || die "usage: amux history PATH --show ID"
     _curl -skf -m 30 -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/versions/content?path=$q&id=$3" \
@@ -9127,7 +9144,8 @@ print("%d version(s) kept of %s" % (len(vs), d.get("path")))
 for v in vs:
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(v["at"]))
     what = "deleted" if v["deleted"] else ("%d bytes" % v["size"]) + ("" if v["stored"] else " (content not kept: %s)" % v["reason"])
-    print("  id %-6s v%-3s %s  %-9s %-20s %s" % (v["id"], v["seq"], when, v["source"], v["actor"], what))
+    pin = (" pinned" + (" \"%s\"" % v["label"] if v.get("label") else "")) if v.get("pinned") else ""
+    print("  id %-6s v%-3s %s  %-9s %-20s %s%s" % (v["id"], v["seq"], when, v["source"], v["actor"], what, pin))
 '
 }
 

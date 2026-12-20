@@ -40099,7 +40099,8 @@ function _mdxKeptHtml(d, rel) {
     + '<button type="button" class="mdx-commit-main" data-act="diff"' + (v.stored ? '' : ' disabled') + ' title="Compare this version with the text now">'
     + '<span class="mdx-commit-when">' + rel(v.at) + '</span>'
     + '<span class="mdx-commit-subj">v' + v.seq + ' ' + esc(srcName[v.source] || v.source) + (v.stored || v.deleted ? '' : ' · content not kept') + '</span>'
-    + '<span class="mdx-commit-meta">' + esc(v.actor) + (v.reason ? ' · ' + esc(v.reason) : '') + '</span></button>'
+    + '<span class="mdx-commit-meta">' + esc(v.actor) + (v.reason ? ' · ' + esc(v.reason) : '') + (v.pinned ? ' · pinned' + (v.label ? ' “' + esc(v.label) + '”' : '') : '') + '</span></button>'
+    + (v.stored ? '<button type="button" class="btn mdx-commit-restore mdx-kept-pin' + (v.pinned ? ' on' : '') + '" data-act="pin" aria-pressed="' + !!v.pinned + '" title="' + (v.pinned ? 'Pinned: kept forever. Unpin to let it be thinned like other versions.' : 'Keep this version forever (older versions are thinned to one a day, then one a month)') + '">' + (v.pinned ? 'Pinned' : 'Pin') + '</button>' : '')
     + (v.stored && _fileEditable(_fileData) ? '<button type="button" class="btn mdx-commit-restore" data-act="restore" title="Put this version in the editor">Restore</button>' : '')
     + '</div>').join('');
 }
@@ -40136,7 +40137,31 @@ async function _mdxKeptAt(id) {
   if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch (e) { console.warn('kept version: error body unreadable', e); } throw new Error(m); }
   return r.text();
 }
+// Pin or unpin a kept version (POST /api/versions/pin). A pinned version is
+// never thinned by retention; pinning asks for an optional name.
+async function _mdxPinKept(v) {
+  let label = '';
+  if (!v.pinned) {
+    label = await showPrompt('Pin v' + v.seq + ' so it is kept forever. Name it (optional):', 'e.g. sent to the client', '');
+    if (label === null) return;
+  }
+  try {
+    const r = await fetch(API + '/api/versions/pin', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: _fileData.path, id: v.id, pinned: !v.pinned, label }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    showToast(d.pinned ? 'Pinned v' + v.seq + (d.label ? ' as “' + d.label + '”' : '') + '. It is kept forever.' : 'Unpinned v' + v.seq + '.');
+    _mdxBeacon(d.pinned ? 'history_pinned' : 'history_unpinned');
+    _mdx.histFor = null;
+    _mdxRenderHistory();
+  } catch (e) { showToast('Could not change the pin: ' + (e.message || e)); }
+}
 async function _mdxHistoryAct(sha, act, vid) {
+  if (act === 'pin') {
+    const v = (_mdx.histFor?.data?.kept?.versions || []).find(x => String(x.id) === String(vid));
+    if (v) await _mdxPinKept(v);
+    return;
+  }
   let c = null;
   if (vid) {
     const v = (_mdx.histFor?.data?.kept?.versions || []).find(x => String(x.id) === String(vid));

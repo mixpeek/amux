@@ -3334,6 +3334,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: ANY,
     },
     RouteEntry {
+        path: "/api/versions/pin",
+        methods: ANY,
+    },
+    RouteEntry {
         path: "/api/versions/stats",
         methods: ANY,
     },

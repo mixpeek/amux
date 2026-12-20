@@ -159,6 +159,15 @@ live asset is never pruned. A daily sweep deletes unreferenced blobs and writes 
 line with counts and bytes freed. Retention values are scope settings, so a worker or
 group can keep more.
 
+Built 2026-12-20: the `versions-sweep` job thins each asset before its orphan sweep.
+`AMUX_VERSIONS_KEEP_ALL_DAYS` (default 30) and `AMUX_VERSIONS_KEEP_DAILY_DAYS`
+(default 182) are scoped settings resolved for each writer of an asset; the asset takes
+the widest, so a worker or group that keeps more keeps more of every file it wrote.
+Pinning: `POST /api/versions/pin {path, id, pinned, label}`, `amux history PATH --pin ID
+[NAME]` / `--unpin ID`, and a Pin button in each kept version's row of the file viewer's
+History (no new row of controls). A pinned version is never pruned and is never folded
+into an editor session. Each pass logs `version_retention_pruned`.
+
 Size estimate from the current worker-files index: 12,978 distinct paths, 23,490 recorded
 writes, 0.35 GB of current bytes for those paths. Keeping every recorded write is on the
 order of 1 GB before compression and dedup. Text compresses 3x to 5x. Videos

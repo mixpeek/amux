@@ -1,5 +1,8 @@
 //! `versions-sweep`: daily upkeep of the version store
-//! (docs/design/universal-versioning.md). It deletes blobs no version row
+//! (docs/design/universal-versioning.md). It first thins each asset's history
+//! (every version for `AMUX_VERSIONS_KEEP_ALL_DAYS`, default 30, then one per
+//! day until `AMUX_VERSIONS_KEEP_DAILY_DAYS`, default 182, then one per month;
+//! pinned versions and the newest are never pruned), then deletes blobs no version row
 //! names and temp files a killed writer left, after a grace period
 //! (`AMUX_VERSIONS_ORPHAN_GRACE_S`, default 3600) so a writer between its blob
 //! and its row is never raced. Each sweep logs one `verdict=` line with counts
@@ -15,6 +18,11 @@ pub fn spawn() -> super::PeriodicTask {
         .unwrap_or(86_400);
     super::spawn_periodic(name, secs, || async {
         let swept = tokio::task::spawn_blocking(|| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            crate::api::versions::prune(now, crate::api::versions::Retention::for_actor)?;
             crate::api::versions::sweep_orphans(crate::api::versions::orphan_grace_s())
         })
         .await;
