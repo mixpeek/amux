@@ -861,6 +861,10 @@ async fn record(state: &AppState, results: &[(i64, Outcome)], lanes: &HashMap<i6
             Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
         }).await;
         let (lane, sha) = lanes.get(id).cloned().unwrap_or_default();
+        crate::api::amux_events::emit("land.result", &lane, json!({
+            "land_id": id, "worker": lane, "verdict": st, "sha": sha, "shas": [sha.clone()],
+            "merged_sha": merged, "why": output,
+        }));
         let text = match o {
             Outcome::Merged(m) => {
                 tracing::info!(id, lane, sha, merged = %m, measured = true, n_considered = 1, verdict = "land_merged",

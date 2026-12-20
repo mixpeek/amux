@@ -256,6 +256,7 @@ pub mod skill_examples;
 pub mod skills;
 pub mod signals;
 pub mod event_subs;
+pub mod amux_events;
 pub mod worker_deleted;
 pub mod standing_approvals;
 pub mod skin;
@@ -359,6 +360,7 @@ pub fn router_with_connector_transport(
     let store_for_reqlog = state.store.clone();
     capabilities::install_store(state.store.clone());
     approval_cards::install_store(state.store.clone());
+    amux_events::install_store(state.store.clone());
     crm_email::install_store(state.store.clone());
     schedule_authority::install_store(state.store.clone());
     page_api::install_state(state.clone());

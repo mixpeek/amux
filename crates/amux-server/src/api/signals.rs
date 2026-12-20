@@ -1844,9 +1844,22 @@ pub struct SignalDispatch;
 /// (`{"event": ...}`), so the run sees what fired it: a prompt schedule gets it
 /// appended to its prompt, a shell schedule as AMUX_EVENT. It used to POST an
 /// empty body, so a schedule fired by an event could not tell which one.
+/// True when `ev` is a run event of the schedule it would fire.
+fn is_own_run(schedule_id: &str, event_type: &str, ev: &Value) -> bool {
+    event_type.starts_with("schedule.run.") && ev.get("schedule_id").and_then(Value::as_str) == Some(schedule_id)
+}
+
 async fn execute_schedule_action(state: &AppState, schedule_id: &str, ev: &Value) -> String {
     let url = format!("/api/schedules/{schedule_id}/run");
     let event_type = ev.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+    // A schedule triggered by schedule runs would otherwise fire on its own
+    // run's events forever.
+    if is_own_run(schedule_id, &event_type, ev) {
+        tracing::info!(target: "amux::signals", schedule = %schedule_id, event_type = %event_type,
+            measured = true, n_considered = 1, verdict = "schedule_self_trigger_skipped",
+            "a schedule's own run event does not fire it again");
+        return "skipped: own run".into();
+    }
     let mut builder = axum::http::Request::builder()
         .method("POST")
         .uri(&url)
@@ -2422,5 +2435,19 @@ mod subscription_edit_tests {
         assert_eq!(st, StatusCode::OK, "the owner edits any: {v}");
         let (st, _) = call(&app, "DELETE", &format!("/{a}"), Some("lane-a"), json!({})).await;
         assert_eq!(st, StatusCode::OK, "a worker deletes its own");
+    }
+}
+
+#[cfg(test)]
+mod own_run_tests {
+    use super::is_own_run;
+    use serde_json::json;
+
+    #[test]
+    fn a_schedule_never_fires_on_its_own_run_event() {
+        let ev = json!({"type": "schedule.run.finished", "schedule_id": "SCHED-1"});
+        assert!(is_own_run("SCHED-1", "schedule.run.finished", &ev));
+        assert!(!is_own_run("SCHED-2", "schedule.run.finished", &ev), "another schedule's run still fires it");
+        assert!(!is_own_run("SCHED-1", "board.card.moved", &json!({"schedule_id": "SCHED-1"})));
     }
 }

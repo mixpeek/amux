@@ -281,6 +281,103 @@ const MEANINGS: &[(&str, &str)] = &[
     ("call.held", "a requested call is waiting for the owner's approval because its number is not on the allowlist"),
     ("call.started", "the call bridge accepted a call and is dialing (call_id, worker, to, contact)"),
     ("call.completed", "a call ended: status is completed, no_answer, busy, failed, canceled or declined, with outcome, worker, to, contact, contact_name, goal and duration_s"),
+    // Harness events emitted through api/amux_events.rs.
+    ("schedule.run.started", "a schedule started a run (schedule_id, title, kind shell or tmux, worker, run_id, source)"),
+    ("schedule.run.finished", "a schedule's run finished: status ok, delivered, queued, refused or error, with exit_code for shell runs and secs it took"),
+    ("file.version.recorded", "amux recorded a new version of a file (path, actor, source such as editor or api, seq, size in bytes)"),
+    ("social.post.published", "a social post went live (platform, account, worker, post_id, url, origin api or queue)"),
+    ("social.post.failed", "a social post did not go live: verdict failed, or uncertain when it may be live; with platform, account, worker and error"),
+    ("land.result", "the land queue finished a land: verdict merged or refused, with worker, sha, merged_sha and why"),
+    ("ci.main.green", "main's CI passed on a push the land queue made (repo, sha, lanes)"),
+    ("ci.main.red", "main's CI failed on a push the land queue made (repo, sha, lanes)"),
+    ("outbound.held", "an outbound message waits for the owner's approval (id, channel such as email, linkedin or whatsapp, worker)"),
+    ("outbound.approved", "the owner approved a held outbound message (id, channel, worker, by)"),
+    ("outbound.rejected", "the owner rejected a held outbound message (id, channel, worker, by)"),
+    ("outbound.withdrawn", "the worker that filed a held outbound message withdrew it before the owner decided (id, channel, worker)"),
+    ("scope.env.changed", "an env key was set or removed at a scope (level global, group or worker; name, key, op, actor). Values are never included"),
+    ("scope.changed", "a scope capability other than env changed (level, name, capability, actor)"),
+    ("resources.constraint.raised", "the machine became strained or critical: kind load, memory or disk, its value against the floor it crossed, and reasons"),
+    ("resources.constraint.cleared", "the machine returned to ok from strained or critical"),
+    // Types that were emitted without a description until 2026-12-20.
+    ("browser.action", "a worker acted in a browser (action, url_before, url_after, latency_ms, http_status)"),
+    ("browser.cdp.command", "a CDP command went through amux's logging proxy (command, profile)"),
+    ("browser.cdp.granted", "a worker was given raw CDP access to a browser profile, with its reason"),
+    ("browser.cdp.session", "a raw CDP session ended: commands sent, by method, duration"),
+    ("browser.route.stop", "a worker stopped its browser route"),
+    ("browser.route.screenshot", "a worker took a screenshot in a browser route"),
+    ("browser.route.advance", "a browser route moved to its next backend because the current one could not reach the goal"),
+    ("browser.observed", "a worker read a page's text and elements (url, element_count)"),
+    ("browser.profile_saved", "a browser profile's sign-ins were saved (profile, domain_count)"),
+    ("browser.profile_created", "a browser profile was created (profile, launched, launch_error)"),
+    ("task.cardless", "a prompt ran without a board card (reason)"),
+    ("task.cardless_rejected", "a substantive prompt asked to run without a card and was refused"),
+    ("task.claimed", "a worker claimed a board card (issue, from status)"),
+    ("task.blocker_recovery", "amux recovered a card that was blocked on something a worker can resolve"),
+    ("task.resume_suppressed", "amux chose not to resume a worker on a card (cause, issue)"),
+    ("task.captured", "a prompt was captured as a board card (issue, status, reason)"),
+    ("task.attribution_pending", "a captured card is waiting for its worker attribution"),
+    ("task.resumed", "amux resumed a worker on a card (cause, issue)"),
+    ("task.blocked_normalized", "a card's blocked state was rewritten to the allowed reasons (from, to, blocked_on)"),
+    ("task.lease_reclaimed", "a card's claim lease expired and was taken back (holder, silent_s, ttl_s)"),
+    ("task.claim_reconcile_requested", "amux asked a worker to reconcile its claimed cards"),
+    ("send.lifecycle_refused", "a message was refused because the sender or target worker is stopped or archived"),
+    ("send.peer_input_refused", "a worker-to-worker message was refused (code, origin, target)"),
+    ("send.isolated_refused", "a message to an isolated worker from another worker was refused"),
+    ("steering.stalled", "queued steering for a worker has not been delivered (queued, oldest_age_s, blocked_reason)"),
+    ("steering.undelivered", "a steering message could not reach its worker (blocked_reason, held_by)"),
+    ("turn_end.owner_ask", "a worker ended its turn with a question for the owner (sentence)"),
+    ("session.started", "a worker started (resumed, resume_reason, caller)"),
+    ("session.auto_resumed", "amux resumed a worker by itself (reason, disposition)"),
+    ("session.start_failed", "a worker failed to start (message)"),
+    ("session.rate_limited", "a worker hit its model rate limit (reset_at)"),
+    ("session.rate_limit_reset", "a worker's rate limit reset"),
+    ("session.input_required", "a worker is waiting at a prompt that needs input"),
+    ("session.composer_stuck", "text sat unsent in a worker's composer"),
+    ("session.account_switch_answered", "amux answered an account-switch prompt for a worker (from, to)"),
+    ("session.steer_dead_lettered", "a steering message expired before delivery (sender, age_s, reason)"),
+    ("session.control_noop", "a pause, resume or stop request changed nothing (control)"),
+    ("session.stopped", "a worker stopped"),
+    ("session.rename.started", "a worker rename began (old, new)"),
+    ("session.renamed", "a worker was renamed (old, new)"),
+    ("session.own_draft_submitted", "amux submitted a draft the worker itself left in its composer"),
+    ("autofix.filed", "autofix filed a card for a detected problem (detector, card, signature)"),
+    ("autofix.inv_resolved", "an invariant autofix had filed a card for is passing again (card)"),
+    ("autofix.quiet", "an autofix card's problem stopped recurring (card)"),
+    ("backlog.drained", "amux moved backlog cards to todo for an idle worker (from, to, started)"),
+    ("board.commit_mention", "a commit named a board card (card)"),
+    ("board.bulk_migrated", "cards were moved in bulk between statuses (from, to, moved, refused)"),
+    ("message.duplicate", "a message repeated one sent moments earlier and was flagged (prior_id, age_s)"),
+    ("message.voided", "a queued message was cancelled before delivery (reason, became)"),
+    ("claim.dependency_blocked", "a card claim was refused because the card waits on another (blocking, claimer)"),
+    ("advance.nudged", "amux nudged a worker to advance a card (issue, kind, status)"),
+    ("memory.dream", "a worker's memory was consolidated (bytes)"),
+    ("verify.nudge", "amux asked a worker to verify its done cards (cards, done_count)"),
+    ("goal_loop.park", "a goal loop parked because its goal needs the owner (goal, card)"),
+    ("goal_loop.stall", "a goal loop stopped making progress (goal, similarity, span_s)"),
+    ("advance.routed", "a card awaiting review was routed to its reviewer (issue, status, reviewer)"),
+    ("board.overlap", "a new card looked like one already open (the cards it overlaps)"),
+    ("ci.deploy_escalation", "the build was held back from deploying for long enough that autofix escalated it"),
+    ("continue.nudge", "amux told an idle worker with open cards to continue"),
+    ("fanout.integrated", "a fan-out worker's results were integrated into its parent's checkout"),
+    ("fanout.decommissioned", "a finished fan-out worker was retired and its worktree removed"),
+    ("health.sleep", "a sleep record arrived from HealthKit"),
+    ("health.workout", "a workout record arrived from HealthKit"),
+    ("needsyou.renag", "amux reminded the owner about a card waiting on them (issue, kind)"),
+    ("pickup.decompose_nudge", "amux asked a worker to split a card that holds several tasks"),
+    ("pickup.reclaimed_stale", "a card held too long without progress was taken back (issue, held_h, blocking)"),
+    ("send.probe_refused", "a message that only probed a worker was refused"),
+    ("send.stopped_refused", "a message to a stopped worker was refused"),
+    ("session.codex_update_relaunch", "a Codex worker was relaunched after a CLI update"),
+    ("session.conversation_recycled", "a worker's conversation was replaced with a fresh one"),
+    ("session.rate_limit_answered", "amux answered a worker's rate-limit prompt by the owner's policy"),
+    ("session.resume_mode_answered", "amux answered a worker's resume-mode prompt by the owner's policy"),
+    ("session.stale_draft_cleared", "an old unsent draft was cleared from a worker's composer"),
+    ("session.stop_failed", "a worker could not be stopped"),
+    ("session.yolo_prompt_approved", "amux accepted a worker CLI's permission-mode prompt"),
+    ("task.claim_reconcile_failed", "reconciling a worker's claimed cards failed"),
+    ("task.resume_failed", "amux could not resume a worker on a card"),
+    ("task.turn_ended_without_outcome", "a worker ended its turn on a card without recording an outcome"),
+    ("worker.type_changed", "a worker's type changed (from, to)"),
 ];
 
 pub(crate) fn meaning(event_type: &str) -> Option<&'static str> {
@@ -432,6 +529,17 @@ pub(crate) fn catalog(conn: &rusqlite::Connection, days: i64) -> rusqlite::Resul
             out.push(entry(t, 0, 0, Default::default(), Value::Null));
         }
     }
+    // A type in the event table with no description is a gap the source scan
+    // (tests::every_emitted_type_is_documented) missed: say so once per type.
+    static WARNED: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> = std::sync::OnceLock::new();
+    for e in out.iter().filter(|e| e["documented"] == false) {
+        let t = e["type"].as_str().unwrap_or("").to_string();
+        if WARNED.get_or_init(Default::default).lock().map(|mut w| w.insert(t.clone())).unwrap_or(false) {
+            tracing::warn!(target: "amux::events", event_type = %t, count = e["count"].as_i64().unwrap_or(0), measured = true,
+                n_considered = 1, verdict = "event_type_undocumented",
+                "an event type in the table has no description in event_subs::MEANINGS; add one so the scheduler picker can explain it");
+        }
+    }
     Ok(json!({
         "measured": true, "n_considered": considered, "days": days,
         "types": out, "count": out.len(),
@@ -443,6 +551,8 @@ pub(crate) fn catalog(conn: &rusqlite::Connection, days: i64) -> rusqlite::Resul
 /// A filter is checked against a type's fields, and a type seen 0 times has
 /// none observed, so without this a subscription to it compiled and was then
 /// refused ("the filter reads fields email.received does not have").
+const BOARD_FIELDS: &[&str] = &["id", "title", "lane", "card_type", "old_status", "status", "changed_by"];
+
 pub(crate) const DECLARED_FIELDS: &[(&str, &[&str])] = &[
     ("worker.deleted", super::worker_deleted::FIELDS),
     (
@@ -469,6 +579,26 @@ pub(crate) const DECLARED_FIELDS: &[(&str, &[&str])] = &[
     ("crm.mailbox.paused", &["address", "why", "bounced_7d", "sent_7d", "bounce_rate"]),
     ("crm.reply.classified", &["interaction_id", "contact_id", "name", "intent", "why", "deal", "referral_contact_id", "call_touch_id", "note"]),
     ("crm.funnel.changed", &["contract", "reason", "contact_id", "sequences"]),
+    ("board.card.moved", BOARD_FIELDS),
+    ("board.card.created", BOARD_FIELDS),
+    ("board.card.updated", BOARD_FIELDS),
+    ("board.card.deleted", BOARD_FIELDS),
+    ("schedule.run.started", &["schedule_id", "title", "kind", "worker", "run_id", "status", "source", "delivery"]),
+    ("schedule.run.finished", &["schedule_id", "title", "kind", "worker", "run_id", "status", "exit_code", "secs", "source", "delivery"]),
+    ("file.version.recorded", &["path", "actor", "source", "seq", "size"]),
+    ("social.post.published", &["platform", "account", "worker", "post_id", "url", "verdict", "error", "origin"]),
+    ("social.post.failed", &["platform", "account", "worker", "post_id", "url", "verdict", "error", "origin"]),
+    ("land.result", &["land_id", "worker", "verdict", "sha", "shas", "merged_sha", "why"]),
+    ("ci.main.green", &["repo", "sha", "base_sha", "lanes", "ci"]),
+    ("ci.main.red", &["repo", "sha", "base_sha", "lanes", "ci"]),
+    ("outbound.held", &["id", "channel", "action", "host", "worker", "state"]),
+    ("outbound.approved", &["id", "channel", "action", "host", "worker", "state", "by", "note"]),
+    ("outbound.rejected", &["id", "channel", "action", "host", "worker", "state", "by", "note"]),
+    ("outbound.withdrawn", &["id", "channel", "action", "worker", "state", "by", "note"]),
+    ("scope.env.changed", &["level", "name", "key", "op", "actor"]),
+    ("scope.changed", &["level", "name", "capability", "actor"]),
+    ("resources.constraint.raised", &["level", "from", "kind", "value", "floor", "reasons", "load_per_core", "mem_level", "disk_free_gb"]),
+    ("resources.constraint.cleared", &["level", "from", "kind", "value", "floor", "reasons", "load_per_core", "mem_level", "disk_free_gb"]),
 ];
 
 fn entry(t: &str, n: i64, last: i64, mut fields: std::collections::BTreeSet<String>, example: Value) -> Value {
@@ -798,6 +928,78 @@ mod tests {
 
     fn ev(data: Value) -> Value {
         event_view("browser.blocked", "amux", "browser-api", &data)
+    }
+
+    /// Dotted event types written by the server's own source: the literal
+    /// near an emit call, an `etype` choice, or a SQL insert into
+    /// session_events. Test modules are skipped.
+    fn emitted_in_source() -> std::collections::BTreeMap<String, String> {
+        fn dotted(s: &str, quote: char) -> Vec<String> {
+            s.split(quote)
+                .skip(1)
+                .step_by(2)
+                .filter(|t| {
+                    let parts: Vec<&str> = t.split('.').collect();
+                    parts.len() >= 2
+                        && parts.iter().all(|p| {
+                            p.starts_with(|c: char| c.is_ascii_lowercase()) && p.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                        })
+                })
+                .map(str::to_string)
+                .collect()
+        }
+        fn walk(dir: &std::path::Path, out: &mut std::collections::BTreeMap<String, String>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                    continue;
+                }
+                if p.extension().and_then(|x| x.to_str()) != Some("rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap();
+                let text = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+                let lines: Vec<&str> = text.lines().collect();
+                for (i, l) in lines.iter().enumerate() {
+                    let calls = ["emit_event(", "emit_event_store(", "amux_events::emit(", "let etype"].iter().any(|k| l.contains(k));
+                    let sql = l.contains("INTO session_events");
+                    let (span, quote) = match (calls, sql) {
+                        (true, _) => (5, '"'),
+                        (false, true) => (3, '\''),
+                        _ => continue,
+                    };
+                    for near in lines.iter().skip(i).take(span) {
+                        for t in dotted(near, quote) {
+                            out.entry(t).or_insert_with(|| p.display().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = Default::default();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
+        out
+    }
+
+    #[test]
+    fn every_emitted_type_is_documented() {
+        let found = emitted_in_source();
+        // The scan has to see the types it is meant to guard, or an empty
+        // result would pass.
+        for must in ["schedule.run.finished", "land.result", "outbound.held", "session.started", "advance.routed", "fanout.integrated"] {
+            assert!(found.contains_key(must), "the source scan lost {must}");
+        }
+        assert!(found.len() > 40, "the source scan found only {} types", found.len());
+        let missing: Vec<String> = found.iter().filter(|(t, _)| meaning(t).is_none()).map(|(t, p)| format!("{t} ({p})")).collect();
+        assert!(missing.is_empty(), "emitted without a description in MEANINGS: {missing:?}");
+        let mut seen = std::collections::BTreeSet::new();
+        for (t, _) in MEANINGS {
+            assert!(seen.insert(*t), "{t} is described twice in MEANINGS");
+        }
+        for (t, _) in DECLARED_FIELDS {
+            assert!(meaning(t).is_some(), "{t} declares fields but has no description");
+        }
     }
 
     #[test]

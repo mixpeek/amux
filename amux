@@ -8662,6 +8662,8 @@ ${BOLD}Coordination:${RESET}
                                  Every event amux emits (type, fields, count), or follow them live
   amux subscribe "<plain words>" [--notify | --to <worker>] [--judge] [--dry-run]
                                  Be told when it happens: a worker is woken, the owner gets a #general post
+  amux subscribe --event <type> [--where <json>] [--cooldown <secs>] [--schedule --command C [--kind shell|tmux]]
+                                 Any event, filtered on its fields; --schedule runs C each time it matches
   amux subscriptions [ls | fires [id] | on|off|rm <id>]
                                  Your subscriptions and what they fired
   amux watch add file --path P [--regex R] | add ci --repo O/R --run ID
@@ -19473,6 +19475,21 @@ print(d.get("last_id", 0))
 cmd_subscribe() {
   local me="${AMUX_WORKER:-${AMUX_SESSION:-}}"
   local criteria="" action="" target="" dry=false judge=false
+  local event="" where="" cooldown="" schedule=false kind="tmux" command="" title="" session=""
+  local usage='Usage: amux subscribe ["<what, in plain words>"] [--event <type>] [--where <json filter>] [--cooldown <secs>]
+                      [--notify | --to <worker>] [--judge] [--dry-run]
+       amux subscribe --schedule --event <type> [--where <json>] [--cooldown <secs>] --command "<prompt or shell>"
+                      [--kind tmux|shell] [--title "<title>"] [--session <worker>] [--dry-run]
+
+  Plain words are compiled into an event type and a filter by the helper model.
+  --event names the type exactly (amux events ls lists them, with their fields),
+  and --where filters on its fields without a model:
+    {"field":"status","op":"eq","value":"backlog"}
+    {"all":[{"field":"old_status","op":"in","value":["doing","todo"]},{"field":"status","op":"eq","value":"backlog"}]}
+  ops: eq ne in contains regex gt lt exists; combine with all / any / not.
+  --schedule makes a schedule that runs --command each time the event matches
+  (kind tmux sends it to the worker as a prompt; kind shell runs it, no model).
+  --dry-run shows how many events of the last 7 days would have matched.'
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --notify)   action="notify"; target="owner"; shift ;;
@@ -19480,21 +19497,92 @@ cmd_subscribe() {
       --dry-run)  dry=true; shift ;;
       --judge)    judge=true; shift ;;
       --stdin)    criteria="$(cat)"; shift ;;
-      -h|--help)  die "Usage: amux subscribe \"<what to be told about, in plain words>\" [--notify | --to <worker>] [--judge] [--dry-run]" ;;
+      --event)    event="${2:-}"; shift 2 ;;
+      --where)    where="${2:-}"; shift 2 ;;
+      --cooldown) cooldown="${2:-}"; shift 2 ;;
+      --schedule) schedule=true; shift ;;
+      --kind)     kind="${2:-}"; shift 2 ;;
+      --command)  command="${2:-}"; shift 2 ;;
+      --title)    title="${2:-}"; shift 2 ;;
+      --session)  session="${2:-}"; shift 2 ;;
+      -h|--help)  echo "$usage"; return 0 ;;
       *)          criteria="${criteria:+$criteria }$1"; shift ;;
     esac
   done
-  [[ -n "$criteria" ]] || die "Usage: amux subscribe \"<what to be told about, in plain words>\" [--notify | --to <worker>] [--judge] [--dry-run]"
-  local body hdr=()
-  body=$(C="$criteria" A="$action" T="$target" D="$dry" J="$judge" python3 -c '
+  [[ -n "$criteria" || -n "$event" ]] || die "$usage"
+  [[ -z "$cooldown" || "$cooldown" =~ ^[0-9]+$ ]] || die "amux subscribe: --cooldown takes whole seconds"
+  if [[ -n "$where" ]]; then
+    printf '%s' "$where" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null || die "amux subscribe: --where is not JSON: $where"
+  fi
+  local hdr=()
+  [[ -n "$me" ]] && hdr=(-H "X-Amux-Session: $me")
+  if $schedule; then
+    [[ -n "$event" ]] || die "amux subscribe --schedule: name the event with --event <type> (amux events ls)"
+    [[ "$kind" == tmux || "$kind" == shell ]] || die "amux subscribe --schedule: --kind is tmux or shell"
+    [[ -n "$command" || "$dry" == true ]] || die "amux subscribe --schedule: give --command, the prompt (tmux) or shell command to run"
+    if $dry; then
+      local preview
+      preview=$(E="$event" W="$where" C="$criteria" python3 -c '
 import json, os
-b = {"criteria": os.environ["C"], "dry_run": os.environ["D"] == "true"}
+b = {"pattern": os.environ["E"], "dry_run": True, "action": "notify", "action_target": "owner"}
+if os.environ["W"]:
+    b["filter"] = json.loads(os.environ["W"])
+elif os.environ["C"]:
+    b["criteria"] = os.environ["C"]
+print(json.dumps(b))')
+      printf '%s' "$preview" | _curl -sk -X POST -H 'Content-Type: application/json' ${hdr[@]+"${hdr[@]}"} -d @- "$AMUX_API/api/subscriptions" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("error"):
+    sys.exit("amux subscribe: " + d["error"])
+b = d.get("backtest") or {}
+print("Would schedule on: " + str(d.get("pattern")) + (" where " + json.dumps(d.get("filter")) if d.get("filter") not in (None, {}) else ""))
+print("  last 7 days: %s of %s events would have matched" % (b.get("matched"), b.get("n_considered")) if b.get("measured") else "  last 7 days: not measured")'
+      return
+    fi
+    local body
+    body=$(E="$event" W="$where" C="$criteria" CD="$cooldown" K="$kind" CMD="$command" T="$title" S="${session:-$me}" python3 -c '
+import json, os
+e = os.environ
+b = {"title": e["T"] or ("on " + e["E"]), "session": e["S"], "command": e["CMD"], "kind": e["K"], "trigger_on": e["E"]}
+if e["W"]:
+    b["trigger_filter"] = json.loads(e["W"])
+if e["C"]:
+    b["trigger_criteria"] = e["C"]
+if e["CD"]:
+    b["trigger_cooldown"] = int(e["CD"])
+print(json.dumps(b))')
+    printf '%s' "$body" | _curl -sk -X POST -H 'Content-Type: application/json' ${hdr[@]+"${hdr[@]}"} -d @- "$AMUX_API/api/schedules" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("error"):
+    sys.exit("amux subscribe --schedule: " + d["error"])
+s = d.get("schedule") or d
+t = s.get("trigger") or {}
+print("Scheduled %s %s" % (s.get("id"), s.get("title")))
+print("  on:      " + str(s.get("trigger_on")) + (" where " + json.dumps(t.get("filter")) if t.get("filter") not in (None, {}) else ""))
+print("  runs:    " + str(s.get("kind")) + " -> " + str(s.get("session")))
+for n in d.get("practice_notes") or []:
+    print("  note:    " + str(n))'
+    return
+  fi
+  local body
+  body=$(C="$criteria" A="$action" T="$target" D="$dry" J="$judge" E="$event" W="$where" CD="$cooldown" python3 -c '
+import json, os
+b = {"dry_run": os.environ["D"] == "true"}
+if os.environ["C"]:
+    b["criteria"] = os.environ["C"]
+if os.environ["E"]:
+    b["pattern"] = os.environ["E"]
+if os.environ["W"]:
+    b["filter"] = json.loads(os.environ["W"])
+if os.environ["CD"]:
+    b["dedupe_window_s"] = int(os.environ["CD"])
 if os.environ["J"] == "true":
     b["judge"] = True
 if os.environ["A"]:
     b["action"], b["action_target"] = os.environ["A"], os.environ["T"]
 print(json.dumps(b))')
-  [[ -n "$me" ]] && hdr=(-H "X-Amux-Session: $me")
   printf '%s' "$body" | _curl -sk -X POST -H 'Content-Type: application/json' ${hdr[@]+"${hdr[@]}"} -d @- "$AMUX_API/api/subscriptions" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)

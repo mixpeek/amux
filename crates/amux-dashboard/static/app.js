@@ -66452,17 +66452,127 @@ async function _sxLoadTriggerTypes() {
     try {
       const r = await fetch(API + '/api/subscriptions/catalog');
       const j = r.ok ? await r.json() : {};
-      _sxTriggerTypes = (j.types || []).map(t => ({ type: t.type, meaning: t.meaning || '', count: t.count || 0 }));
+      _sxTriggerTypes = (j.types || []).map(t => ({ type: t.type, meaning: t.meaning || '', count: t.count || 0,
+        fields: (t.fields || []).filter(f => !['type', 'session', 'source'].includes(f)) }));
     } catch (e) { _sxTriggerTypes = []; }
   }
   const li = _sxTriggerTypes.filter(t => /^linkedin\./.test(t.type));
   const rest = _sxTriggerTypes.filter(t => !/^linkedin\./.test(t.type)).sort((a, b) => b.count - a.count);
-  const opt = t => `<option value="${esc(t.type)}" title="${esc(t.meaning)}">${esc(t.type)}</option>`;
+  const opt = t => `<option value="${esc(t.type)}" title="${esc(t.meaning)}">${esc(t.type)} (${t.count} in 7d)</option>`;
   const want = sel.dataset.want || sel.value || 'linkedin.message_received';
   sel.innerHTML = '<optgroup label="LinkedIn"><option value="linkedin.*">linkedin.* (all LinkedIn activity)</option>'
     + li.map(opt).join('') + '</optgroup><optgroup label="Other events">' + rest.map(opt).join('') + '</optgroup>';
   _sxSetTriggerValue(want);
+  _sxTriggerDescribe();
   _sxRenderPreview();
+}
+// The chosen type's meaning, fields and 7-day count, under the picker.
+function _sxTriggerInfo(type) {
+  return (_sxTriggerTypes || []).find(t => t.type === type) || null;
+}
+function _sxTriggerDescribe() {
+  const el = document.getElementById('sched-trigger-desc');
+  if (!el) return;
+  const t = _sxTriggerInfo(_sxVal('sched-trigger-on'));
+  el.textContent = t ? (t.meaning || 'No description yet.') + ' ' + t.count + ' in the last 7 days.'
+    + (t.fields.length ? ' Fields: ' + t.fields.join(', ') + '.' : '') : '';
+  document.querySelectorAll('#sched-trigger-filter .sx-tf-field').forEach(sel => _sxTfFieldOptions(sel, sel.value));
+}
+function _sxTriggerChanged() { _sxTriggerDescribe(); _sxSchedTouched(); }
+
+// The field filter (trigger_filter): rows of field / op / value, all of
+// which must hold. The engine's filter shape is event_subs::filter_matches.
+const _SX_TF_OPS = ['eq', 'ne', 'in', 'contains', 'regex', 'gt', 'lt', 'exists'];
+let _sxTfRaw = null; // a stored filter the rows cannot show (any / not): kept unchanged
+function _sxTfFieldOptions(sel, want) {
+  const t = _sxTriggerInfo(_sxVal('sched-trigger-on'));
+  const fields = [...new Set([...(t ? t.fields : []), ...(want ? [want] : [])])];
+  sel.innerHTML = fields.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')
+    + '<option value="">other field…</option>';
+  sel.value = want || fields[0] || '';
+}
+function _sxTfAdd(cond) {
+  const box = document.getElementById('sched-trigger-filter');
+  if (!box) return;
+  _sxTfRaw = null;
+  const c = cond || {};
+  const row = document.createElement('div');
+  row.className = 'sx-tf-row';
+  const v = Array.isArray(c.value) ? c.value.join(', ') : (c.value === undefined || c.value === null ? '' : String(c.value));
+  row.innerHTML = `<select class="input sx-tf-field" aria-label="Field" onchange="_sxTfFieldPicked(this)"></select>`
+    + `<select class="input sx-tf-op" aria-label="Operator" onchange="_sxSchedTouched()">${_SX_TF_OPS.map(o => `<option value="${o}">${o}</option>`).join('')}</select>`
+    + `<input class="input sx-tf-val" type="text" aria-label="Value" autocomplete="off" placeholder="value" value="${esc(v)}" oninput="_sxSchedTouched()">`
+    + `<button type="button" class="btn sx-tf-del" aria-label="Remove this filter" onclick="this.parentNode.remove();_sxSchedTouched()">×</button>`;
+  box.appendChild(row);
+  _sxTfFieldOptions(row.querySelector('.sx-tf-field'), c.field || '');
+  row.querySelector('.sx-tf-op').value = _SX_TF_OPS.includes(c.op) ? c.op : 'eq';
+  if (!cond) _sxSchedTouched();
+}
+function _sxTfFieldPicked(sel) {
+  if (sel.value === '') {
+    showPrompt('Field name, as amux events ls lists it', 'status').then(name => {
+      _sxTfFieldOptions(sel, String(name || '').trim());
+      _sxSchedTouched();
+    });
+    return;
+  }
+  _sxSchedTouched();
+}
+function _sxTfLoad(f) {
+  const box = document.getElementById('sched-trigger-filter');
+  if (!box) return;
+  box.innerHTML = '';
+  _sxTfRaw = null;
+  if (!f || typeof f !== 'object' || !Object.keys(f).length) return;
+  const conds = Array.isArray(f.all) ? f.all : (f.field ? [f] : null);
+  if (!conds || !conds.every(c => c && c.field)) { _sxTfRaw = f; return; }
+  conds.forEach(c => _sxTfAdd(c));
+}
+// The rows as a trigger_filter, {} for none, or { error }.
+function _sxTfRead() {
+  if (_sxTfRaw) return _sxTfRaw;
+  const conds = [];
+  for (const row of document.querySelectorAll('#sched-trigger-filter .sx-tf-row')) {
+    const field = row.querySelector('.sx-tf-field').value.trim();
+    const op = row.querySelector('.sx-tf-op').value;
+    const raw = row.querySelector('.sx-tf-val').value.trim();
+    if (!field) return { error: 'Pick a field for each filter row' };
+    if (op === 'exists') { conds.push({ field, op }); continue; }
+    if (!raw) return { error: 'Give a value for ' + field };
+    let value = raw;
+    if (op === 'in') value = raw.split(',').map(x => x.trim()).filter(Boolean);
+    else if (op === 'gt' || op === 'lt') { value = Number(raw); if (!isFinite(value)) return { error: field + ' ' + op + ' needs a number' }; }
+    conds.push({ field, op, value });
+  }
+  return conds.length === 0 ? {} : conds.length === 1 ? conds[0] : { all: conds };
+}
+// "Would have matched N of M in 7 days": the subscription engine's dry run
+// (no model call: the filter is sent as written; plain words alone are
+// compiled on save and not previewed).
+let _sxMatchTimer = null, _sxMatchSeq = 0;
+function _sxTriggerPreview(b, el) {
+  clearTimeout(_sxMatchTimer);
+  const key = JSON.stringify([b.trigger_on, b.filter]);
+  if (el.dataset.key === key && el.dataset.done) return;
+  el.dataset.key = key; el.dataset.done = '';
+  if (b.criteria && !Object.keys(b.filter || {}).length) { el.textContent = 'The plain words are compiled into a filter when you save.'; el.dataset.done = '1'; return; }
+  el.textContent = 'Checking the last 7 days…';
+  const seq = ++_sxMatchSeq;
+  _sxMatchTimer = setTimeout(async () => {
+    let text;
+    try {
+      const r = await fetch(API + '/api/subscriptions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pattern: b.trigger_on, filter: b.filter || {}, dry_run: true, action: 'notify', action_target: 'owner' }) });
+      const j = await r.json().catch(() => ({}));
+      const bt = j.backtest || {};
+      text = !r.ok ? (j.error || ('Preview refused: ' + r.status))
+        : bt.measured ? 'Would have matched ' + bt.matched + ' of ' + bt.n_considered + ' events in 7 days.'
+        : 'Not measured: ' + (bt.why_unmeasured || 'the dry run did not run');
+    } catch (e) { text = 'Preview unavailable: ' + e.message; }
+    if (seq !== _sxMatchSeq) return;
+    const cur = document.getElementById('sched-trigger-match');
+    if (cur) { cur.textContent = text; cur.dataset.done = '1'; }
+  }, 400);
 }
 function _sxAdvExpr(v) {
   document.getElementById('sched-expr').value = v;
@@ -66485,7 +66595,8 @@ function _sxBuildSchedule() {
     const once = _sxOrig.sched_type === 'once' && !_sxOrig.expr;
     const event = !!_sxOrig.trigger_on && !_sxOrig.expr && !once;
     return { stype: event ? 'event' : once ? 'once' : 'recurring', schedExpr: once || event ? '' : _sxOrig.expr,
-      run_at: once ? (_sxOrig.run_at || '') : '', trigger_on: _sxOrig.trigger_on || '' };
+      run_at: once ? (_sxOrig.run_at || '') : '', trigger_on: _sxOrig.trigger_on || '',
+      filter: _sxOrig.filter ? JSON.parse(_sxOrig.filter) : {}, cooldown: _sxOrig.cooldown };
   }
   const time = _sxVal('sched-time');
   const needTime = ['daily', 'weekdays', 'weekly', 'monthly'].includes(_sxPreset);
@@ -66515,7 +66626,12 @@ function _sxBuildSchedule() {
     case 'event': {
       const on = _sxVal('sched-trigger-on');
       if (!on) return { error: 'Pick the event that runs it' };
-      return { stype: 'event', schedExpr: '', run_at: '', trigger_on: on, criteria: _sxVal('sched-trigger-criteria') };
+      const filter = _sxTfRead();
+      if (filter.error) return { error: filter.error };
+      const cd = _sxVal('sched-trigger-cooldown');
+      if (cd && !/^\d+$/.test(cd)) return { error: 'Cooldown is whole seconds' };
+      return { stype: 'event', schedExpr: '', run_at: '', trigger_on: on, criteria: _sxVal('sched-trigger-criteria'),
+        filter, cooldown: cd === '' ? null : Number(cd) };
     }
     case 'custom': {
       const e = _sxVal('sched-expr');
@@ -66541,9 +66657,13 @@ function _sxRenderPreview() {
   else if (b.stype === 'event') cost = 'Each matching event sends this message, with the event, to the worker as a full model turn (about $6 a run, measured in AF-216). Repeats of the same item inside the cooldown are dropped.';
   else if (rate != null) cost = 'About ' + _sxFmtRate(rate) + ' run(s) a day. Each one sends this message to the worker as a full model turn (about $6 a run, the figure measured in AF-216), so roughly $' + (rate * 6).toFixed(2) + ' a day.';
   else cost = 'Each run sends this message to the worker as a full model turn (about $6 a run, measured in AF-216).';
+  const prior = document.getElementById('sched-trigger-match');
+  const match = b.stype === 'event' ? `<div class="ui-help" id="sched-trigger-match" data-key="${esc(prior ? prior.dataset.key || '' : '')}" data-done="${prior ? prior.dataset.done || '' : ''}">${esc(prior ? prior.textContent : '')}</div>` : '';
   el.innerHTML = `<div class="${known ? '' : 'ui-error'}">${esc(desc)}</div>`
     + (b.schedExpr ? `<code class="sx-expr">${esc(b.schedExpr)}</code>` : '')
+    + match
     + (known ? `<div class="ui-help">${esc(cost)}</div>` : '<div class="ui-help">The server will refuse an expression it cannot parse and say which forms it accepts.</div>');
+  if (b.stype === 'event') _sxTriggerPreview(b, document.getElementById('sched-trigger-match'));
 }
 
 function _schedCmdCount() {
@@ -66606,7 +66726,8 @@ function _sxPresetFromSchedule(s) {
   const out = { preset: 'custom', expr: s.schedule_expr || '' };
   if (s.sched_type === 'once' && !s.schedule_expr) { out.preset = 'once'; out.run_at = s.run_at || ''; return out; }
   if (_sxTrigger(s) && !s.schedule_expr) {
-    out.preset = 'event'; out.trigger_on = _sxTrigger(s); out.criteria = (s.trigger && s.trigger.criteria) || ''; return out;
+    out.preset = 'event'; out.trigger_on = _sxTrigger(s); out.criteria = (s.trigger && s.trigger.criteria) || '';
+    out.filter = (s.trigger && s.trigger.filter) || {}; out.cooldown = s.trigger ? s.trigger.cooldown_s : null; return out;
   }
   const p = _sxParseExpr(s.schedule_expr);
   if (!p) return out;
@@ -66653,6 +66774,9 @@ function _sxApplyToForm(src, opts) {
   setVal('sched-expr', pre.preset === 'custom' ? pre.expr : '');
   _sxSetTriggerValue(pre.trigger_on || '');
   setVal('sched-trigger-criteria', pre.criteria || '');
+  _sxTfLoad(pre.filter || {});
+  setVal('sched-trigger-cooldown', pre.cooldown == null ? '' : pre.cooldown);
+  _sxTriggerDescribe();
   updateSchedKindUI();
   _sxSetPreset(pre.preset, !!opts.quiet);
   try { _dpSyncLabel(document.getElementById('sched-run-at')); } catch (e) {}
@@ -66674,11 +66798,13 @@ function openSchedModal(editId, opts) {
   setVal('sched-every-n', 30); setVal('sched-every-unit', 'm'); setVal('sched-time', '09:00');
   setVal('sched-weekday', 'monday'); setVal('sched-monthday', 1); setVal('sched-expr', ''); setVal('sched-expr-adv', '');
   setVal('sched-run-at', _sxLocalInput(new Date(Date.now() + 3600000)));
+  _sxTfLoad({}); setVal('sched-trigger-cooldown', '');
   document.querySelectorAll('#sched-overlay [aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
   const s = editId ? (schedules || []).find(x => x.id === editId) : null;
   if (s) {
     _sxOrig = { expr: s.schedule_expr || '', sched_type: s.sched_type || 'recurring', run_at: s.run_at || '',
-      trigger_on: _sxTrigger(s), criteria: (s.trigger && s.trigger.criteria) || '' };
+      trigger_on: _sxTrigger(s), criteria: (s.trigger && s.trigger.criteria) || '',
+      filter: JSON.stringify((s.trigger && s.trigger.filter) || {}), cooldown: s.trigger ? s.trigger.cooldown_s : null };
     _sxApplyToForm(s, { quiet: true });
     document.getElementById('sched-modal-title').textContent = 'Edit ' + s.id;
     document.getElementById('sched-modal-sub').textContent = 'Changes are recorded in the schedule\'s change history.';
@@ -66877,6 +67003,13 @@ async function saveSchedModal() {
   // they changed: an unrelated edit does not recompile them.
   if (b.stype === 'event' && b.criteria !== undefined && b.criteria !== ((_sxOrig && _sxOrig.criteria) || '')) {
     payload.trigger_criteria = b.criteria;
+  }
+  // The field filter and cooldown go as written; an unchanged edit leaves them.
+  if (b.stype === 'event' && b.filter && JSON.stringify(b.filter) !== ((_sxOrig && _sxOrig.filter) || '{}')) {
+    payload.trigger_filter = b.filter;
+  }
+  if (b.stype === 'event' && b.cooldown != null && b.cooldown !== (_sxOrig ? _sxOrig.cooldown : null)) {
+    payload.trigger_cooldown = b.cooldown;
   }
   const editId = _schedEditId;
   const gen = _sxModalGen;

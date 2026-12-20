@@ -129,6 +129,39 @@ event, so the overlap lock that attaches a second Run now tap to the first
 does not apply (`scheduler::claim_shell_run`). `worker.deleted` uses this as
 the owner's on-delete hook: `docs/worker-lifecycle-hooks.md`.
 
+### Event triggers on any amux event (2026-12-20)
+
+Any type `amux events ls` lists can trigger a schedule, filtered on its
+fields. Every type has a description and a field list in
+`event_subs::MEANINGS` and `DECLARED_FIELDS`, and
+`every_emitted_type_is_documented` fails the build when an emitted type has
+none; a type that reaches the event table anyway logs `event_type_undocumented`.
+Harness events without an `AppState` at hand go through `api/amux_events.rs`:
+`schedule.run.started` / `.finished`, `file.version.recorded`,
+`social.post.published` / `.failed`, `land.result`, `ci.main.green` / `.red`,
+`outbound.held` / `.approved` / `.rejected` / `.withdrawn`, `scope.env.changed`,
+`scope.changed` and `resources.constraint.raised` / `.cleared`. A schedule
+triggered on `schedule.run.*` never fires on its own runs.
+
+In the dashboard, the schedule form's "On an event" preset shows each type
+with its 7-day count, its description and fields, rows of field / op / value
+that write `trigger_filter`, the cooldown, and "would have matched N of M in
+7 days" from the subscription dry run. From the CLI:
+
+```bash
+# A card parked into backlog wakes the owning lane's triage prompt.
+amux subscribe --schedule --event board.card.moved \
+  --where '{"all":[{"field":"old_status","op":"in","value":["doing","todo"]},{"field":"status","op":"eq","value":"backlog"}]}' \
+  --cooldown 600 --kind tmux --command "A card was parked into backlog. Read it and move it back to todo unless it needs money or an outside send."
+
+# A social post that failed runs a shell script, no model turn.
+amux subscribe --schedule --event social.post.failed \
+  --where '{"field":"verdict","op":"eq","value":"failed"}' \
+  --kind shell --command '~/bin/social-failed.sh'
+```
+
+`--dry-run` on either prints the 7-day match count instead of creating it.
+
 LinkedIn activity comes from `runtime_jobs/linkedin_events.rs`:
 `linkedin.message_received`, `linkedin.notification` (comments, reactions,
 mentions, profile views on the owner's posts and profile; reading that page
