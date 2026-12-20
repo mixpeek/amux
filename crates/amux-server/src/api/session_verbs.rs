@@ -679,7 +679,7 @@ pub(crate) fn sessions_dir() -> PathBuf {
 fn logs_dir() -> PathBuf {
     home().join("logs")
 }
-fn memory_dir() -> PathBuf {
+pub(crate) fn memory_dir() -> PathBuf {
     home().join("memory")
 }
 fn transcripts_dir() -> PathBuf {

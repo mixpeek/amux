@@ -22,6 +22,9 @@ pub fn spawn() -> super::PeriodicTask {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs_f64())
                 .unwrap_or(0.0);
+            // Older history stores first (read only, idempotent), so their
+            // versions are thinned by the same policy as every other.
+            crate::api::versions::import_legacy(&crate::api::session_verbs::memory_dir(), &crate::api::pages::root())?;
             crate::api::versions::prune(now, crate::api::versions::Retention::for_actor)?;
             crate::api::versions::sweep_orphans(crate::api::versions::orphan_grace_s())
         })

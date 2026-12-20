@@ -791,6 +791,124 @@ pub(crate) fn adopt_pre_image(p: &Path, sha: &str, size: u64, worker: &str, even
     Ok("recorded")
 }
 
+/// One version from an older history store (universal versioning, item 7).
+/// It goes below every version the asset already has (a lower `seq`), so the
+/// newest version stays the newest and editor-session folding is untouched.
+/// Idempotent: the same bytes at the same time from the same source are kept
+/// once. Returns whether a row was added.
+pub(crate) fn import_version(c: &Connection, p: &Path, bytes: &[u8], at: f64, source: &str, reason: &str) -> anyhow::Result<bool> {
+    if never_store_reason(p).is_some() {
+        return Ok(false);
+    }
+    let asset = file_asset(p);
+    let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(bytes));
+    let seen: i64 = c.query_row(
+        "SELECT COUNT(*) FROM versions WHERE asset=?1 AND sha256=?2 AND source=?3 AND at=?4",
+        params![asset, sha, source, at],
+        |r| r.get(0),
+    )?;
+    if seen > 0 {
+        return Ok(false);
+    }
+    write_blob(&sha, bytes)?;
+    c.execute(
+        "INSERT INTO versions(asset, seq, sha256, size, stored, deleted, actor, source, reason, parent_id, at)
+         SELECT ?1, MIN(COALESCE(MIN(seq), 1), 1) - 1, ?2, ?3, 1, 0, 'unattributed', ?4, ?5, NULL, ?6 FROM versions WHERE asset=?1",
+        params![asset, sha, bytes.len() as i64, source, reason, at],
+    )?;
+    Ok(true)
+}
+
+/// What one import pass found and added, per older store.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Imported {
+    pub considered: usize,
+    pub added: usize,
+    pub failed: usize,
+}
+
+/// `20261114T173850` or `20261021T210857669Z` (UTC) as epoch seconds.
+fn legacy_stamp(s: &str) -> Option<f64> {
+    let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() < 14 {
+        return None;
+    }
+    let base = chrono::NaiveDateTime::parse_from_str(&digits[..14], "%Y%m%d%H%M%S").ok()?.and_utc().timestamp() as f64;
+    let ms = digits.get(14..17).and_then(|m| m.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0;
+    Some(base + ms)
+}
+
+/// Copy the older history stores into this one, reading them only: worker
+/// memory's `.history/<worker>-<time>.md` (each the memory before a curate)
+/// and each HTML app's `.snapshots/<time>-<reason>/` (index.html and
+/// page.db). The old stores are never changed or deleted. Email drafts keep
+/// their earlier words inside the approval (`edits[]`); those are listed by
+/// the outbound record, not imported as files.
+pub(crate) fn import_legacy(memory_dir: &Path, pages_root: &Path) -> anyhow::Result<(Imported, Imported)> {
+    if !worker_capture_on() {
+        return Ok((Imported::default(), Imported::default()));
+    }
+    let c = open()?;
+    let mut mem = Imported::default();
+    // Newest first, so each older one lands below the one after it.
+    let mut kept: Vec<(f64, PathBuf, PathBuf)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(memory_dir.join(".history")) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(stem) = name.strip_suffix(".md") else { continue };
+            let Some((worker, stamp)) = stem.rsplit_once('-') else { continue };
+            let Some(at) = legacy_stamp(stamp) else { continue };
+            kept.push((at, e.path(), memory_dir.join(format!("{worker}.md"))));
+        }
+    }
+    kept.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (at, from, target) in kept {
+        mem.considered += 1;
+        match std::fs::read(&from).map_err(anyhow::Error::from).and_then(|b| import_version(&c, &target, &b, at, "import_memory_history", "kept before a curate")) {
+            Ok(true) => mem.added += 1,
+            Ok(false) => {}
+            Err(e) => {
+                mem.failed += 1;
+                tracing::warn!(target: "amux::versions", from = %from.display(), error = %e, verdict = "version_import_failed", "an older memory version could not be imported");
+            }
+        }
+    }
+    let mut pages = Imported::default();
+    let mut snaps: Vec<(f64, PathBuf, PathBuf, String)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(pages_root) {
+        for page in rd.flatten() {
+            let Ok(sd) = std::fs::read_dir(page.path().join(".snapshots")) else { continue };
+            for snap in sd.flatten() {
+                let id = snap.file_name().to_string_lossy().to_string();
+                let Some(at) = legacy_stamp(id.split('-').next().unwrap_or("")) else { continue };
+                let reason = id.split_once('-').map(|x| x.1.to_string()).unwrap_or_default();
+                for f in ["index.html", "page.db"] {
+                    if snap.path().join(f).is_file() {
+                        snaps.push((at, snap.path().join(f), page.path().join(f), reason.clone()));
+                    }
+                }
+            }
+        }
+    }
+    snaps.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (at, from, target, reason) in snaps {
+        pages.considered += 1;
+        match std::fs::read(&from).map_err(anyhow::Error::from).and_then(|b| import_version(&c, &target, &b, at, "import_page_snapshot", &reason)) {
+            Ok(true) => pages.added += 1,
+            Ok(false) => {}
+            Err(e) => {
+                pages.failed += 1;
+                tracing::warn!(target: "amux::versions", from = %from.display(), error = %e, verdict = "version_import_failed", "an older app snapshot could not be imported");
+            }
+        }
+    }
+    tracing::info!(target: "amux::versions", measured = true,
+        memory_considered = mem.considered, memory_added = mem.added, memory_failed = mem.failed,
+        pages_considered = pages.considered, pages_added = pages.added, pages_failed = pages.failed,
+        verdict = "version_legacy_imported", "older history stores copied into the version store");
+    Ok((mem, pages))
+}
+
 /// Directories whose files are build output, caches or other repos' internals:
 /// a worker's observed writes there are not documents anyone will want back.
 const SKIP_DIRS: &[&str] = &["/.git/", "/node_modules/", "/target/", "/.venv/", "/venv/",
@@ -1269,6 +1387,36 @@ mod tests {
         write_blob(&sha, b"TOKEN=1").unwrap();
         assert_eq!(adopt_pre_image(&f, &sha, 7, "w", now()).unwrap(), "never_stored");
         assert!(!blob_path(&sha).exists(), "credential bytes the hook kept are removed");
+    }
+
+    #[test]
+    fn older_histories_import_below_the_newest_once_and_are_left_in_place() {
+        let _store = fresh();
+        let home = tempfile::tempdir().unwrap();
+        let mem = home.path().join("memory");
+        std::fs::create_dir_all(mem.join(".history")).unwrap();
+        std::fs::write(mem.join("w-1.md"), "now").unwrap();
+        record_file(&mem.join("w-1.md"), "w-1", "memory", None).unwrap();
+        std::fs::write(mem.join(".history/w-1-20261114T173850.md"), "older").unwrap();
+        std::fs::write(mem.join(".history/w-1-20261115T084419.md"), "old").unwrap();
+        let pages = home.path().join("pages");
+        let snap = pages.join("app/.snapshots/20261021T210857669Z-before-asks");
+        std::fs::create_dir_all(&snap).unwrap();
+        std::fs::write(pages.join("app/index.html"), "<p>now</p>").unwrap();
+        std::fs::write(snap.join("index.html"), "<p>then</p>").unwrap();
+        let (m, p) = import_legacy(&mem, &pages).unwrap();
+        assert_eq!((m.considered, m.added, p.added), (2, 2, 1));
+        let c = open().unwrap();
+        let rows: Vec<(i64, String, f64)> = c.prepare("SELECT seq, source, at FROM versions WHERE asset=?1 ORDER BY seq").unwrap()
+            .query_map([file_asset(&mem.join("w-1.md"))], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+            .collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(rows.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["import_memory_history", "import_memory_history", "memory"]);
+        assert!(rows[0].2 < rows[1].2, "the older import sorts below the newer");
+        assert_eq!(latest(&c, &file_asset(&mem.join("w-1.md"))).unwrap().unwrap().seq, rows[2].0, "the newest version stays the newest");
+        let again = import_legacy(&mem, &pages).unwrap();
+        assert_eq!((again.0.added, again.1.added), (0, 0), "a second pass adds nothing");
+        assert!(mem.join(".history/w-1-20261114T173850.md").exists() && snap.join("index.html").exists(), "the old stores are left alone");
+        assert!((legacy_stamp("20261021T210857669Z").unwrap() - 1792616937.669).abs() < 1e-6);
     }
 
     fn age(p: &Path, secs: u64) {

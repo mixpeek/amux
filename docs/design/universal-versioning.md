@@ -33,7 +33,41 @@ it as `late`), and a subagent's PreToolUse edge is not delivered; both blobs are
 
 Retention and pinning: built 2026-12-20 (see Retention).
 
-Not built yet: row assets (phase 3), the folder watcher for writes no hook reports.
+Records (phase 3, built 2026-12-20): every journaled change to a CRM contact, account
+or deal, a calendar event, a schedule, an outbound request or a memory now carries the
+row as it stood after the change (`payload`, read in the same transaction when the
+writer sent none; `db::RECORD_TABLES`), and `_amux_state_events.actor` names who made it
+(the actor of the interaction the write ran under; NULL for a background write, never a
+guess). Cards already sent their own snapshots. Outbound requests now journal their
+create, edits, decisions and sends. `GET /api/record-versions?asset=<kind>:<id>` lists a
+record's versions newest first, with `without_snapshot` counting older changes that
+cannot be restored. `POST /api/record-versions/restore {asset, event}` puts a row back
+(or recreates a deleted one); it is owner only, and an outbound request restores only
+its words and only while it is held, so a restore cannot move a message past the
+owner's decision. Logs: `record_restored`, `record_restore_failed`,
+`record_versions_unread`.
+
+Older histories (item 7, built 2026-12-20): the daily `versions-sweep` job first copies
+worker memory's `.history/<worker>-<time>.md` and each HTML app's
+`.snapshots/<time>-<reason>/` (`index.html`, `page.db`) into the store, read only and
+idempotent (`import_version`: same bytes, time and source are kept once). Imported
+versions take a `seq` below every existing one, so the newest version stays the newest,
+and they are thinned by the same retention. The old directories are never changed or
+deleted. One line per pass: `version_legacy_imported` (considered, added, failed per
+store); a file that cannot be read logs `version_import_failed`. Email drafts are not
+imported: a held email's `edits[]` keeps every earlier body inside the approval itself,
+which is the record the Outbound view shows, and copying those bodies in as versions of
+the approval's JSON file would name the wrong asset.
+
+Folder watcher (item 8): deferred. Every write a worker makes through a file tool
+(Claude, Codex, Gemini) or a shell command the observed-edits hook sees is already
+versioned, as are dashboard saves, uploads, deletes and `amux memory`. A watcher would
+add FSEvents over every worker directory on a machine that already runs at about two
+loads per core, and its first job would be telling build output, caches and secrets
+apart from work, which the hooks get for free from the tool call. What decides it: a
+count of files changed under a worker's directory during a turn with no version row
+for that change. When that count is a real share of a worker's edits, build the
+watcher scoped to those directories; until then it would cost more than it keeps.
 
 ## Summary
 
