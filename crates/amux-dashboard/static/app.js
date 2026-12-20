@@ -3082,6 +3082,16 @@ function _pollForOAuth() {
   }, 5000);
 }
 
+// Which provider a pasted API key belongs to, from its prefix. The box used to save every key
+// as ANTHROPIC_API_KEY, so an OpenAI or Gemini key (which the cloud welcome email says works)
+// was stored where no Codex or Gemini worker reads it, and the toast still said ready.
+function _apiKeyEnvName(key) {
+  if (/^sk-ant-/.test(key)) return 'ANTHROPIC_API_KEY';
+  if (/^AIza/.test(key)) return 'GEMINI_API_KEY';
+  if (/^sk-/.test(key)) return 'OPENAI_API_KEY';
+  return '';
+}
+
 async function apikeySetupSave() {
   const inp = document.getElementById('apikey-setup-input');
   const err = document.getElementById('apikey-setup-err');
@@ -3090,19 +3100,26 @@ async function apikeySetupSave() {
   const _PLACEHOLDER_KEYS = new Set(['changeme','change-me','change_me','your-api-key','your_api_key','your-key','yourkey','your_key_here','your-key-here','your-api-key-here','placeholder','dummy','example','sample','test','test-key','testkey','replace-me','replace_me','xxx','xxxx','sk-ant-xxx','sk-ant-your-key','sk-ant-example','sk-ant-placeholder']);
   const _isPlaceholder = _PLACEHOLDER_KEYS.has(key.replace(/^["']|["']$/g, '').toLowerCase());
   if (key.length < 10 || _isPlaceholder) { if (err) err.textContent = _isPlaceholder ? 'That looks like a placeholder. Enter your real API key.' : 'Key is too short'; return; }
+  const envName = _apiKeyEnvName(key);
+  if (!envName) {
+    console.warn('[apikey-setup] refused a key with an unknown prefix (verdict=apikey_provider_unknown)');
+    if (err) err.textContent = 'Paste an Anthropic (sk-ant-…), OpenAI (sk-…) or Gemini (AIza…) API key.';
+    return;
+  }
   if (err) err.textContent = '';
   if (btn) btn.textContent = 'Saving…';
   try {
     const r = await fetch('/api/settings/env', {
       method: 'PATCH', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ANTHROPIC_API_KEY: key})
+      body: JSON.stringify({[envName]: key})
     });
     if (!r.ok) throw new Error('save failed');
+    console.info('[apikey-setup] saved ' + envName + ' (verdict=apikey_saved)');
     const m = document.getElementById('apikey-setup-modal');
     if (m) m.style.display = 'none';
     const banner = document.getElementById('no-apikey-banner');
     if (banner) banner.style.display = 'none';
-    showToast('API key saved — workers are ready to use.');
+    showToast({ ANTHROPIC_API_KEY: 'Anthropic', OPENAI_API_KEY: 'OpenAI', GEMINI_API_KEY: 'Gemini' }[envName] + ' API key saved. Workers can use it now.');
   } catch(e) {
     if (err) err.textContent = 'Failed to save — try again';
     if (btn) btn.textContent = 'Save API key';

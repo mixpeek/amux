@@ -204,7 +204,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <span style="font-size:var(--fs-sm);color:color-mix(in srgb, var(--dim) 76%, var(--term-text));">or use an API key</span>
       <div style="flex:1;height:1px;background:color-mix(in srgb, var(--shade) 80%, var(--on-solid));"></div>
     </div>
-    <input id="apikey-setup-input" type="password" placeholder="sk-ant-api03-..." autocomplete="off" spellcheck="false"
+    <input id="apikey-setup-input" type="password" placeholder="sk-ant-…, sk-… or AIza…" aria-label="Anthropic, OpenAI or Gemini API key" autocomplete="off" spellcheck="false"
       style="width:100%;box-sizing:border-box;padding:var(--space-2-5) var(--space-3);border-radius:var(--radius-lg);border:1px solid color-mix(in srgb, var(--shade) 67%, var(--on-solid));background:color-mix(in srgb, var(--text) 7%, var(--shade));color:var(--dim);font-size:var(--fs-xl);font-family:var(--font-mono);margin-bottom:var(--space-2);"
       onkeydown="if(event.key==='Enter')apikeySetupSave()">
     <div id="apikey-setup-err" style="color:color-mix(in srgb, var(--red) 80%, var(--on-solid));font-size:var(--fs-md);min-height:18px;margin-bottom:var(--space-3);"></div>
