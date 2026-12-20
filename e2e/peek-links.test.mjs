@@ -17,7 +17,7 @@ const paths = h => [...h.matchAll(/data-path="([^"]+)"/g)].map(m => m[1]);
 const C = n => `\x1b[38;2;${n};1;1m`;
 
 test('a URL split across colour codes is still one link target', () => {
-  const h = html(`see ${C(1)}https://flawless-${C(2)}footage.ts.app/${C(3)}flow?x=1\x1b[0m now`);
+  const h = html(`see ${C(1)}https://sample-${C(2)}footage.ts.app/${C(3)}flow?x=1\x1b[0m now`);
   const hs = hrefs(h);
   assert.ok(hs.length >= 1 && hs.every(x => x === 'https://sample-footage.ts.app/flow?x=1'), JSON.stringify(hs));
   assert.equal(h.replace(/<[^>]+>/g, ''), 'see https://sample-footage.ts.app/flow?x=1 now');
