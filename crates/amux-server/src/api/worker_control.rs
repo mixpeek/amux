@@ -129,6 +129,8 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
         let parsed = serde_json::from_slice::<Value>(&bytes).ok();
         // A new or changed name becomes a file path too.
         if parsed.as_ref().is_some_and(|b| ["display_name", "name"].iter().any(|k| b[*k].as_str().is_some_and(name_leaves_its_folder))) {
+            tracing::warn!(target_worker = ?name, caller = ?caller, verdict = "worker_name_is_a_path", measured = true, n_considered = 1,
+                "a new or changed worker name that is a path was refused");
             return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "code": "invalid_worker_name",
                 "error": "a worker's name may not be a path"}))).into_response();
         }

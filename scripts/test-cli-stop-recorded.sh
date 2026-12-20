@@ -47,6 +47,7 @@ run_stop() {
   rm -f "${WORK:?}/calls" "${WORK:?}/stopped" "${WORK:?}/tmux-killed"
   env -i HOME="$WORK/home" PATH="$BIN:/usr/bin:/bin" CC_HOME="$CC" \
     AMUX_API="https://127.0.0.1:1" AMUX_BACKEND=tmux AMUX_CURL_CONNECT_TIMEOUT=1 \
+    ${CALLER:+AMUX_SESSION="$CALLER"} \
     bash "$AMUX_BIN" stop stopsmoke > "$WORK/out" 2>&1 || true
 }
 
@@ -63,6 +64,23 @@ if [ -e "$WORK/tmux-killed" ]; then ok "fallback killed the tmux session"
 else bad "worker left running when the server was down" "$(cat "$WORK/out")"; fi
 if grep -q 'not recorded' "$WORK/out"; then ok "fallback warns the stop is unrecorded"
 else bad "fallback was silent about the unrecorded stop" "$(cat "$WORK/out")"; fi
+
+echo "== server unreachable, caller is the worker itself: falls back"
+CALLER=stopsmoke run_stop
+if [ -e "$WORK/tmux-killed" ]; then ok "a worker may still kill its own session when the server is down"
+else bad "the self-stop fallback was refused" "$(cat "$WORK/out")"; fi
+
+echo "== server unreachable, caller is another worker: refused (A14, only the server decides a peer stop)"
+CALLER=some-peer run_stop
+if [ ! -e "$WORK/tmux-killed" ]; then ok "a peer could not kill the worker directly"
+else bad "a peer killed another worker's tmux session with the server down" "$(cat "$WORK/calls")"; fi
+if grep -q 'may not stop stopsmoke directly' "$WORK/out"; then ok "the refusal says why"
+else bad "the peer refusal did not explain itself" "$(cat "$WORK/out")"; fi
+
+echo "== server reachable, caller is another worker: the server is asked (no client-side verdict)"
+touch "$WORK/server-up"; CALLER=some-peer run_stop
+if grep -q '/api/sessions/stopsmoke/stop' "$WORK/calls" 2>/dev/null; then ok "the peer stop went to the server to decide"
+else bad "the CLI decided a peer stop itself" "$(cat "$WORK/out")"; fi
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

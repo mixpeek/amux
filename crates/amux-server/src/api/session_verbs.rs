@@ -23865,14 +23865,31 @@ pub(crate) fn worker_stop_refusal(
 /// The owner's message that asks `caller` to stop or pause workers, when the
 /// request names one and the record agrees.
 fn owner_asked_to_stop(state: &AppState, headers: &HeaderMap, caller: &str) -> Option<i64> {
-    let id: i64 = headers.get("x-amux-owner-request")?.to_str().ok()?.trim().trim_start_matches("MSG-").parse().ok()?;
-    let conn = state.store.read().ok()?;
-    let text: String = conn.query_row(
+    let cited = headers.get("x-amux-owner-request")?.to_str().unwrap_or("").trim().to_string();
+    if cited.is_empty() {
+        return None;
+    }
+    // Every cited request that does not hold up is logged, so a stale, foreign
+    // or forged citation shows in the server log (A4).
+    let refuse = |why: &str| {
+        tracing::warn!(caller = %caller, owner_request = %cited, why, verdict = "owner_request_rejected",
+            measured = true, n_considered = 1, "a worker cited an owner message to stop another worker; it did not hold up");
+        None
+    };
+    let Ok(id) = cited.trim_start_matches("MSG-").parse::<i64>() else { return refuse("not a message id") };
+    let Ok(conn) = state.store.read() else { return refuse("store unreadable") };
+    let Ok(text) = conn.query_row(
         "SELECT text FROM cmd_history WHERE id=?1 AND session=?2 AND source_kind='owner' \
          AND type IN ('user','chat','converse') AND ts > ?3",
-        rusqlite::params![id, caller, ((now_f64() - 86_400.0) * 1000.0) as i64], |r| r.get(0)).ok()?;
+        rusqlite::params![id, caller, ((now_f64() - 86_400.0) * 1000.0) as i64], |r| r.get::<_, String>(0)) else {
+        return refuse("no owner message with that id to this worker in the last day");
+    };
     let text = text.to_lowercase();
-    ["stop", "pause", "freeze"].iter().any(|w| text.contains(w)).then_some(id)
+    if ["stop", "pause", "freeze"].iter().any(|w| text.contains(w)) {
+        Some(id)
+    } else {
+        refuse("the owner's message does not ask to stop or pause")
+    }
 }
 
 #[cfg(test)]

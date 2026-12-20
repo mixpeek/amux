@@ -2208,7 +2208,11 @@ async fn resolve_key(state: &AppState, key: String) -> Result<String, Response> 
     })
     .await;
     match joined {
-        Ok(Ok(Some(row))) if crate::api::worker_control::name_leaves_its_folder(&row.display_name) => Err(err(
+        Ok(Ok(Some(row))) if crate::api::worker_control::name_leaves_its_folder(&row.display_name) && {
+            tracing::warn!(key = ?row.display_name, verdict = "worker_name_is_a_path", measured = true, n_considered = 1,
+                "a stored worker name that is a path was refused");
+            true
+        } => Err(err(
             StatusCode::BAD_REQUEST,
             json!({"error": "invalid session name", "code": "invalid_worker_name", "why": "this worker's stored name is a path; rename it from the dashboard"}),
         )),

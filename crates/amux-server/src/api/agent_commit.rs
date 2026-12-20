@@ -118,6 +118,13 @@ pub fn on_behalf_of(kind: Option<&str>, reference: Option<&str>, sponsor: impl F
     match (kind, reference) {
         (Some("owner"), _) => "owner".into(),
         (Some("member"), Some(email)) if !email.trim().is_empty() && !email.trim().chars().any(char::is_control) => format!("member:{}", email.trim()),
+        (Some("member"), Some(email)) if email.chars().any(char::is_control) => {
+            // A line break here would have added a commit trailer of the caller's
+            // choosing; the sponsor is credited instead, and the attempt is logged (A4).
+            tracing::warn!(verdict = "member_reference_refused", measured = true, n_considered = 1,
+                "a member reference with a control character was refused; the commit is attributed to the sponsor");
+            sponsor()
+        }
         _ => sponsor(),
     }
 }

@@ -3187,15 +3187,15 @@ PYEOF
 cmd_stop() {
   local name
   name=$(resolve_session "${1:-}")
-  # A worker may stop only itself (Ethan, 2026-12-10: "it should not be
-  # stopping workers"). The server refuses a peer stop with 403
-  # worker_stop_owner_only; this refuses before the server is asked, so the
-  # direct tmux/pane kill below, meant for an unreachable server, can never
-  # stop a peer either.
+  # Who may stop a worker is the server's decision alone (worker_stop_refusal,
+  # A14): it checks the owner's message behind X-Amux-Owner-Request, which a
+  # shell test of a non-empty variable cannot. The direct kill below, used only
+  # when the server cannot be asked, is refused for any worker but the caller.
   local _me="${AMUX_WORKER:-${AMUX_SESSION:-}}"
-  if [[ -n "$_me" && "$_me" != "$name" && -z "${AMUX_OWNER_REQUEST:-}" ]]; then
-    die "$_me may not stop $name: only the owner or $name itself can stop a worker. Resource pressure is not a reason to stop workers; free memory another way or ask the owner. If the owner asked you to, set AMUX_OWNER_REQUEST=MSG-<id> to their message."
-  fi
+  _direct_stop_ok() {
+    [[ -z "$_me" || "$_me" == "$name" ]] && return 0
+    die "server unreachable: $_me may not stop $name directly. Only the server decides a stop of another worker; try again when it answers."
+  }
   if [[ "$(session_backend "$name")" == "herdr" ]]; then
     if ! is_running "$name"; then
       echo "${DIM}$name is not running${RESET}"
@@ -3207,6 +3207,7 @@ cmd_stop() {
     _stop_via_api "$name" || _rc=$?
     (( _rc == 0 )) && return
     (( _rc == 2 )) && die "stop of $name refused by the server"
+    _direct_stop_ok
     need_herdr
     local pane
     pane=$(sed -n 's/^CC_HERDR_PANE_ID=//p' "$CC_SESSIONS/$name.env" | tail -1 | tr -d '"')
@@ -3238,6 +3239,7 @@ cmd_stop() {
         sleep 1; waited=$((waited + 1))
       done
     else
+      _direct_stop_ok
       tmux kill-session -t "=$tname"
       echo "${RED}stopped${RESET} $name (tmux killed: server unreachable, the stop is not recorded and board automation may restart it)" >&2
     fi

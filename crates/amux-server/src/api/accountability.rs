@@ -73,6 +73,19 @@ pub(crate) struct Rollup {
 /// types it into a worker's terminal, so a control character would be a keystroke and a
 /// quote would end the quotation.
 fn quotable(message: &str) -> String {
+    // A control character in a quoted message is how a nudge would have been
+    // split into a command of the sender's choosing; it is blanked and logged (A4).
+    // A double quote becoming a single one is formatting and is not logged.
+    // Line breaks are common in real messages, so they are an info line; any other
+    // control character has no business in a message and is a warning.
+    let head = || message.chars().take(80);
+    if head().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+        tracing::warn!(verdict = "nudge_quote_control_chars_blanked", measured = true, n_considered = 1,
+            "a message quoted in an accountability nudge held control characters; they were blanked");
+    } else if head().any(char::is_control) {
+        tracing::info!(verdict = "nudge_quote_line_breaks_blanked", measured = true, n_considered = 1,
+            "a message quoted in an accountability nudge held line breaks; they were blanked");
+    }
     message.chars().take(80).map(|c| if c.is_control() { ' ' } else if c == '"' { '\'' } else { c }).collect()
 }
 
