@@ -364,6 +364,10 @@ pub fn schedules_naming_retired_worker(
     why: &str,
 ) -> rusqlite::Result<Vec<(String, String)>> {
     if session.trim().is_empty() {
+        tracing::info!(why, measured = false, n_considered = 0, found = 0,
+            why_unmeasured = "no worker name was given, so no schedule could be matched",
+            verdict = "schedule_names_retired_worker_sweep",
+            "skipped the search for other workers' schedules naming a retired worker");
         return Ok(vec![]);
     }
     let like = format!("%{}%", session.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
@@ -393,6 +397,10 @@ pub fn schedules_naming_retired_worker(
             verdict = "schedule_names_retired_worker", measured = true, n_considered = considered,
             "an enabled schedule of another worker names a retired worker; it was left enabled for its owner to repoint or delete");
     }
+    // One line per sweep, found or not, so "none" is told apart from "never ran".
+    tracing::info!(retired = session, why, measured = true, n_considered = considered, found = named.len(),
+        verdict = "schedule_names_retired_worker_sweep",
+        "searched other workers' enabled schedules for a retired worker's name");
     Ok(named)
 }
 
