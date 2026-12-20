@@ -269,14 +269,17 @@ _curl_secret_header() {
   return 1
 }
 
-# curl with the first <n> arguments sent as header lines through a pipe.
+# curl with the first <n> arguments sent as header lines through a pipe. The
+# connect timeout is set here, on the line that runs curl, so no path through
+# the wrapper can hang on an unreachable server (cli_curl_timeout_guard).
 _curl_exec() { # <n> <n header lines> <curl args...>
   local n="$1"; shift
+  local ct="${AMUX_CURL_CONNECT_TIMEOUT:-10}"
   if (( n > 0 )); then
     local sec=("${@:1:n}"); shift "$n"
-    command curl -H @<(printf '%s\n' "${sec[@]}") "$@"
+    command curl -H @<(printf '%s\n' "${sec[@]}") --connect-timeout "$ct" "$@"
   else
-    command curl "$@"
+    command curl --connect-timeout "$ct" "$@"
   fi
 }
 
@@ -386,9 +389,9 @@ _curl() {
   while :; do
     rc=0
     if [[ -n "$out" ]]; then
-      _curl_exec "${#_sec[@]}" ${_sec[@]+"${_sec[@]}"} --connect-timeout "${AMUX_CURL_CONNECT_TIMEOUT:-10}" ${_id[@]+"${_id[@]}"} "$@" >"$out" || rc=$?
+      _curl_exec "${#_sec[@]}" ${_sec[@]+"${_sec[@]}"} ${_id[@]+"${_id[@]}"} "$@" >"$out" || rc=$?
     else
-      _curl_exec "${#_sec[@]}" ${_sec[@]+"${_sec[@]}"} --connect-timeout "${AMUX_CURL_CONNECT_TIMEOUT:-10}" ${_id[@]+"${_id[@]}"} "$@" || rc=$?
+      _curl_exec "${#_sec[@]}" ${_sec[@]+"${_sec[@]}"} ${_id[@]+"${_id[@]}"} "$@" || rc=$?
       break
     fi
     case "$rc" in

@@ -172,6 +172,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/autocomplete", "dir autocomplete (api/fs.rs)"),
     ("/api/upload", "chunked upload protocol (api/upload.rs)"),
     ("/api/uploads", "serving uploaded files (api/upload.rs)"),
+    ("/api/versions", "versions kept of a file: list, show, restore (api/versions.rs)"),
     ("/api/groups", "group list + per-group config (api/groups.rs)"),
     ("/api/tags", "legacy spelling of the group list (api/groups.rs)"),
     ("/api/journal", "journal"),

@@ -7188,3 +7188,14 @@ CARD: none (this lane's board is off); proposed change to scripts/land_gate.py, 
 SYMPTOM: the Converse sidecars land failed on `[mobile] converse-sidecar-session.spec.ts`. The receipt and the log hold only the test's name. Playwright's JSON report carries the assertion and the line, but the gate reads only the names from it and deletes the output folder.
 COST: about 40 minutes and four local reruns (24 passes, 0 failures, with and without spawns, under stress) trying to reproduce a failure whose one line would have named it; the fix landed is a guess at the load-sensitive waits.
 FIX: proposed: for each failing test, print the first error line and its spec:line from the JSON report under the FAIL line, and keep the output folder of a failed run beside the receipt.
+
+## A Rust test that scans the bash CLI does not run when only the CLI changes
+AREA: gates
+SEVERITY: breaks-main
+STATUS: open
+DATE: 2026-12-20
+SESSION: amux-frustrations
+CARD: none (this lane's board is off); proposed change to scripts/land_gate.py, an [owner] path, needs the owner's approval
+SYMPTOM: 81bf69f24 changed only `amux` and added two `command curl` lines without `--connect-timeout`. tests/cli_curl_timeout_guard.rs reads `amux` and refuses exactly that, but the land gate picks Rust tests from changed Rust modules and crates, so it never ran. Main's `rust` carried the red, and later lands marked it "inherited", which is how it was found.
+COST: main's cli_curl_timeout_guard red from 81bf69f24 until the fix; every land in between reported it as inherited, which reads as someone else's.
+FIX: the curl lines carry the timeout themselves (this commit). Proposed for the gate: a Rust test that names a non-Rust file (`include_str!`, or a path it reads such as `amux`) is selected when that file changes, the way the pre-push script-tests leg selects by the files a test names.
