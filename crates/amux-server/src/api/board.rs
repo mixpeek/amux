@@ -132,7 +132,13 @@ fn note_board_off_refusal(worker: &str, path: &str) -> Option<u64> {
     static COUNTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
         std::sync::OnceLock::new();
     let mut map = COUNTS.get_or_init(Default::default).lock().ok()?;
-    let n = map.entry(format!("{worker}\0{path}")).or_insert(0);
+    // Keyed by caller input, so bounded: a board-off name and random paths
+    // grew it without end (Mythos 12-20 F6). Past the cap a pair is not counted.
+    let key = format!("{worker}\0{path}");
+    if map.len() >= 4096 && !map.contains_key(&key) {
+        return None;
+    }
+    let n = map.entry(key).or_insert(0);
     *n += 1;
     board_off_warn_at(*n).then_some(*n)
 }
@@ -1148,12 +1154,30 @@ async fn bulk_migrate(
         .trim()
         .to_string();
     // Optional: restrict to one lane's board. Absent means the global column.
-    let lane = body
+    let mut lane = body
         .get("session")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    // WHOSE CARDS (Mythos 12-20 F3). The owner sweeps any column. A worker
+    // sweeps its own lane only: it names no other lane, and explicit ids are
+    // kept only when they are its own cards. One call used to discard the
+    // owner's whole needsyou queue, or every lane's todo, by a free-text name.
+    let own_lane_only = !crate::api::standing_approvals::is_owner_request(&headers);
+    if own_lane_only {
+        let caller = crate::api::groups::hdr_worker(&headers);
+        if caller.is_empty() {
+            return owner_configures(&headers, "a bulk move of cards")
+                .unwrap_or_else(|| err(StatusCode::FORBIDDEN, json!({"error": "a bulk move of cards is the owner's", "code": "owner_only"})));
+        }
+        if lane.as_deref().is_some_and(|l| l != caller) {
+            tracing::warn!(target: "amux::auth", measured = true, n_considered = 1, verdict = "bulk_migrate_other_lane_refused",
+                caller = %caller, lane = ?lane, "a worker asked to bulk-move another lane's cards; refused");
+            return err(StatusCode::FORBIDDEN, json!({"error": "a worker bulk-moves only its own cards", "code": "own_lane_only"}));
+        }
+        lane = Some(caller);
+    }
     if from.is_empty() || to.is_empty() {
         return err(
             StatusCode::BAD_REQUEST,
@@ -1207,7 +1231,23 @@ async fn bulk_migrate(
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                 .unwrap_or_default();
-            let ids: Vec<String> = if !explicit.is_empty() { explicit } else {
+            // An explicit selection stays explicit: if none of it is the
+            // worker's own, nothing moves (never the worker's whole column).
+            let had_explicit = !explicit.is_empty();
+            let explicit: Vec<String> = match (&lane3, own_lane_only) {
+                (Some(l), true) => explicit
+                    .into_iter()
+                    .filter(|id| {
+                        conn.query_row("SELECT session FROM issues WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0))
+                            .ok()
+                            .flatten()
+                            .as_deref()
+                            == Some(l.as_str())
+                    })
+                    .collect(),
+                _ => explicit,
+            };
+            let ids: Vec<String> = if had_explicit { explicit } else {
                 let (sql, params): (String, Vec<String>) = match &lane3 {
                     Some(l) => (
                         "SELECT id FROM issues WHERE status=?1 AND session=?2 \
@@ -1965,7 +2005,10 @@ async fn list_session_gates(State(state): State<AppState>) -> Response {
 /// python endpoint would have answered 400 to its own dashboard. Rather than
 /// re-ship that mismatch, take either — `worker` is the alias `aliases.rs`
 /// already maps to `session` everywhere else in this API.
-async fn patch_session_gates(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+async fn patch_session_gates(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Some(r) = owner_configures(&headers, "worker gates") {
+        return r;
+    }
     let key = |k: &str| {
         body.get(k)
             .and_then(Value::as_str)
@@ -2043,7 +2086,10 @@ async fn patch_session_gates(State(state): State<AppState>, Json(body): Json<Val
 // the mutation verbs were not.
 
 /// POST /api/board/statuses {label} -> 201 {id,label} (py:69484).
-async fn create_status(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+async fn create_status(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Some(r) = owner_configures(&headers, "a new column") {
+        return r;
+    }
     let label = body
         .get("label")
         .and_then(Value::as_str)
@@ -2131,8 +2177,12 @@ async fn create_status(State(state): State<AppState>, Json(body): Json<Value>) -
 async fn patch_status(
     State(state): State<AppState>,
     Path(sid): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Some(r) = owner_configures(&headers, "a column gate or label") {
+        return r;
+    }
     let label = body
         .get("label")
         .and_then(Value::as_str)
@@ -2204,6 +2254,9 @@ async fn delete_status(
     Path(sid): Path<String>,
     headers: HeaderMap,
 ) -> Response {
+    if let Some(r) = owner_configures(&headers, "deleting a column") {
+        return r;
+    }
     const BUILTINS: [&str; 7] = [
         "backlog",
         "todo",
@@ -2223,12 +2276,9 @@ async fn delete_status(
             json!({ "error": "cannot delete built-in status" }),
         );
     }
-    let (_, actor_name) = actor_from_headers(&headers);
-    let actor = if actor_name == "api-anonymous" {
-        "human".to_string()
-    } else {
-        actor_name
-    };
+    // The actor as proven: an anonymous caller is never logged as "human"
+    // (Mythos 12-20 F4), and only the owner reaches here (owner_configures).
+    let (_, actor) = actor_from_headers(&headers);
     let out: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
     let out_w = out.clone();
     let sid_w = sid.clone();
@@ -2301,7 +2351,10 @@ async fn delete_status(
 }
 
 /// PUT /api/board/statuses/reorder {order:[ids]} -> {ok:true} (py:69210).
-async fn reorder_statuses(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+async fn reorder_statuses(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Some(r) = owner_configures(&headers, "the column order") {
+        return r;
+    }
     let Some(order) = body
         .get("order")
         .and_then(Value::as_array)
@@ -2340,6 +2393,23 @@ async fn reorder_statuses(State(state): State<AppState>, Json(body): Json<Value>
 }
 
 // ---- shared helpers ------------------------------------------------------
+
+/// Board configuration (gates, columns) and bulk moves are the owner's
+/// (Mythos 12-20 F2-F4): a worker rewrote the bar its own transitions are
+/// judged by, or discarded every lane's cards in one call, with no actor
+/// recorded. The dashboard proves the owner; no CLI command calls these.
+fn owner_configures(headers: &HeaderMap, what: &str) -> Option<Response> {
+    if crate::api::standing_approvals::is_owner_request(headers) {
+        return None;
+    }
+    let (_, actor) = actor_from_headers(headers);
+    tracing::warn!(target: "amux::auth", measured = true, n_considered = 1, verdict = "board_config_refused",
+        actor = %actor, what, "a caller that is not the owner tried to change board configuration; refused");
+    Some(err(StatusCode::FORBIDDEN, json!({
+        "error": format!("{what} is the owner's to change"),
+        "code": "owner_only",
+    })))
+}
 
 fn err(status: StatusCode, body: Value) -> Response {
     (status, Json(body)).into_response()
