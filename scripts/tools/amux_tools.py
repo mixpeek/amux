@@ -23,9 +23,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REGISTRY = os.path.join(HERE, "..", "..", "tools", "registry.json")
 API = "https://api.github.com"
 # The machines a CLI is built for, each with the GitHub runner that builds it
-# natively. Linux is built on Ubuntu 24.04 (glibc 2.39), so it runs on a box at
-# that glibc or newer; an older one fails its install check by name.
-CLI_TARGETS = {"macos-aarch64": "macos-15", "linux-x86_64": "ubuntu-24.04"}
+# natively. Linux is built on Ubuntu 22.04 (glibc 2.35), the oldest runner
+# GitHub offers, so one build runs on Ubuntu 22.04 and later and on Debian 12;
+# an older glibc fails its install check by name. ARM Linux (Hetzner CAX,
+# Graviton, a Raspberry Pi 5) is built on GitHub's free ARM runner.
+CLI_TARGETS = {"macos-aarch64": "macos-15", "linux-x86_64": "ubuntu-22.04",
+               "linux-aarch64": "ubuntu-22.04-arm"}
+# The public release the builder's publish job copies every build to, so a
+# machine with no GitHub token (any customer box) can still install them.
+RELEASE_TAG = "tools-builds"
 # Linux libraries the apps' own CI installs before it builds (craft-common-actions gate).
 LINUX_BUILD_PACKAGES = ("pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev "
                         "libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev "
@@ -137,7 +143,10 @@ def plan(tools, exists, force=False, get=gh_get):
         missing = [w for w in wanted if force or not exists(w[2])]
         report.append({"id": tid, "tag": up["tag"], "sha": up["sha"],
                        "verdict": "tool_build_needed" if missing else "tool_build_current",
-                       "missing": [f"{k}-{tg}" if tg else k for k, tg, _ in missing]})
+                       "missing": [f"{k}-{tg}" if tg else k for k, tg, _ in missing],
+                       # Every build this commit should have, built or not: the publish
+                       # job copies any the public release lacks (RELEASE_TAG).
+                       "wanted": [w[2] for w in wanted]})
         for kind, target, name in missing:
             rows.append({"id": tid, "kind": kind, "target": target,
                          "runs_on": CLI_TARGETS.get(target, "ubuntu-latest"),

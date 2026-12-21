@@ -4,8 +4,9 @@
     sync.py [--only id,id] [--dry-run]
 
 For each tool in tools/registry.json: find the commit its newest upstream release
-names, fetch that commit's builds from the amux repo's tools-build artifacts (the
-CLI for this machine, the browser build), check them, and switch to them. The CLI and
+names, fetch that commit's builds (the CLI for this machine, the browser build)
+from the amux repo's tools-build artifacts, or with no GitHub token from the
+public release the builder copies them to, check them, and switch to them. The CLI and
 the browser build are installed and switched separately, so one that is built
 still arrives while the other is pending.
 
@@ -22,6 +23,7 @@ a verdict; the exit status is 1 when a tool that had a build to install failed.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +41,7 @@ AMUX_HOME = os.environ.get("AMUX_HOME") or os.path.expanduser("~/.amux")
 ROOT = os.path.join(AMUX_HOME, "tools")
 LOG = os.path.join(AMUX_HOME, "logs", "tools-sync.log")
 OWN_REPO = os.environ.get("AMUX_TOOLS_REPO", "mixpeek/amux")
+RELEASE_TAG = os.environ.get("AMUX_TOOLS_RELEASE", at.RELEASE_TAG)
 RATE = os.environ.get("AMUX_TOOLS_RATE", "4m")  # curl --limit-rate: the Mac shares one uplink
 KEEP = 2  # current and the one before it
 
@@ -68,9 +71,54 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def fetch_text(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "amux-tools"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read(4096).decode("utf-8", "replace")
+
+
+def release_asset(name):
+    """Build `name` in the public release the builder's publish job keeps, or
+    None when it is not there yet. Needs no token, and does not expire the way
+    an Actions artifact does (90 days), so this is how a customer box installs."""
+    url = f"https://github.com/{OWN_REPO}/releases/download/{RELEASE_TAG}/{name}.zip"
+    try:
+        text = fetch_text(url + ".sha256")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+    digest = (text.split() or [""])[0].lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise RuntimeError(f"{name}.zip.sha256 holds no sha256")
+    return {"release_url": url, "digest": "sha256:" + digest}
+
+
+def find_build(name, get, tok):
+    """Where to fetch build `name`: this repo's CI artifact when there is a
+    token, else (or when the artifact is gone) the public release copy."""
+    if tok:
+        try:
+            art = find_artifact(name, get)
+        except Exception as e:  # the release copy may still be there
+            log("tool_artifact_lookup_failed", artifact=name, error=str(e)[:300])
+            art = None
+        if art:
+            return art
+    return release_asset(name)
+
+
 def download_artifact(art, dest, tok):
-    """An artifact's zip into `dest`. GitHub answers with a redirect to signed
-    storage; the token goes to GitHub only, never to the storage host."""
+    """A build's zip into `dest`, checked against its sha256. An artifact: GitHub
+    answers with a redirect to signed storage, and the token goes to GitHub only,
+    never to the storage host. A release copy needs no token at all."""
+    if "release_url" in art:
+        subprocess.run(["curl", "-fsSL", "--retry", "2", "--limit-rate", RATE, "-o", dest, art["release_url"]],
+                       check=True, timeout=1800)
+        if not (art.get("digest") or "").startswith("sha256:"):
+            raise RuntimeError("a release copy without its sha256 is never installed")
+        check_digest(dest, art["digest"])
+        return
     req = urllib.request.Request(art["archive_download_url"], headers={
         "Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json", "User-Agent": "amux-tools"})
     try:
@@ -82,15 +130,37 @@ def download_artifact(art, dest, tok):
         where = e.headers["Location"]
     subprocess.run(["curl", "-fsSL", "--retry", "2", "--limit-rate", RATE, "-o", dest, where],
                    check=True, timeout=1800)
-    want = (art.get("digest") or "").removeprefix("sha256:")
-    if want:
-        import hashlib
-        h = hashlib.sha256()
-        with open(dest, "rb") as f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                h.update(chunk)
-        if h.hexdigest() != want:
-            raise RuntimeError(f"digest mismatch: {h.hexdigest()} != {want}")
+    if art.get("digest"):
+        check_digest(dest, art["digest"])
+
+
+def check_digest(path, digest):
+    import hashlib
+    want = digest.removeprefix("sha256:")
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() != want:
+        raise RuntimeError(f"digest mismatch: {h.hexdigest()} != {want}")
+
+
+class MissingLibs(RuntimeError):
+    """A Linux CLI that needs system libraries this machine lacks."""
+    def __init__(self, libs):
+        self.libs = libs
+        super().__init__(f"missing system libraries: {', '.join(libs)}; as root run "
+                         f"{os.path.join(ROOT, 'lib', 'linux-runtime-deps.sh')} (amux: scripts/tools/linux-runtime-deps.sh)")
+
+
+def missing_libs(binary, run=subprocess.run):
+    """The shared libraries `binary` links that ldd cannot find. Without this a
+    launch fails with a loader error that names one library at a time."""
+    try:
+        r = run(["ldd", binary], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return []  # no ldd: the launch check that follows still fails by name
+    return sorted({ln.split("=>")[0].strip() for ln in (r.stdout or "").splitlines() if "=> not found" in ln})
 
 
 def find_artifact(name, get):
@@ -170,6 +240,10 @@ def install_kind(tool, kind, up, art, tok):
             os.chmod(binary, 0o755)
             if sys.platform == "darwin":  # a downloaded binary carries quarantine, which blocks a launch
                 subprocess.run(["xattr", "-d", "com.apple.quarantine", binary], capture_output=True)
+            if sys.platform.startswith("linux"):
+                libs = missing_libs(binary)
+                if libs:
+                    raise MissingLibs(libs)
             v = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30)
             entry["version"] = (v.stdout or v.stderr).strip().splitlines()[0] if (v.stdout or v.stderr).strip() else ""
             entry["mcp_tools"] = mcp_probe(binary, tool["mcp"])
@@ -196,7 +270,7 @@ def install_lib():
     so the proxy every worker starts matches the state it reads."""
     lib = os.path.join(ROOT, "lib")
     stage = tempfile.mkdtemp(prefix=".lib.", dir=ROOT)
-    for f in ("amux_tools.py", "mcp_proxy.py", "sync.py"):
+    for f in ("amux_tools.py", "mcp_proxy.py", "sync.py", "linux-runtime-deps.sh"):
         if os.path.exists(os.path.join(HERE, f)):
             shutil.copy2(os.path.join(HERE, f), os.path.join(stage, f))
     shutil.copy2(at.REGISTRY if os.path.exists(at.REGISTRY) else os.environ["AMUX_TOOLS_REGISTRY"],
@@ -249,7 +323,18 @@ def write_state(state):
 
 def main(argv):
     os.makedirs(ROOT, exist_ok=True)
-    only = set(argv[argv.index("--only") + 1].split(",")) if "--only" in argv else None
+    # Two syncs at once (a schedule and a run by hand, say) would switch the
+    # same links.
+    import fcntl
+    lock = open(os.path.join(ROOT, ".sync.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log("tools_sync_busy", why="another sync holds tools/.sync.lock")
+        return 0
+    # --only, else AMUX_TOOLS_APPS: a machine that wants a subset of the apps.
+    picked = argv[argv.index("--only") + 1] if "--only" in argv else os.environ.get("AMUX_TOOLS_APPS", "")
+    only = {t.strip() for t in picked.split(",") if t.strip()} or None
     dry = "--dry-run" in argv
     tools = at.load_registry()
     try:
@@ -259,11 +344,11 @@ def main(argv):
     state.setdefault("tools", {})
     tok = token()
     if not tok:
-        log("tools_sync_unmeasured", why="no GitHub token (GH_TOKEN or ~/.amux/github-app/get-token.sh)")
-        state.update({"measured": False, "why_unmeasured": "no GitHub token", "checked_at": int(time.time())})
-        write_state(state)
-        return 1
-    get = lambda path: at.gh_get(path, tok)  # noqa: E731
+        # A customer box has no GitHub token. Upstream releases are public (60
+        # unauthenticated API calls an hour; a sync uses two per app) and the
+        # builds come from the public release copy.
+        log("tools_sync_tokenless", source=f"{OWN_REPO} release {RELEASE_TAG}")
+    get = lambda path: at.gh_get(path, tok or "")  # noqa: E731
     failed = 0
     for tid, tool in sorted(tools.items()):
         if only and tid not in only:
@@ -297,7 +382,13 @@ def main(argv):
             kind_dir = os.path.join(ROOT, tid, kind)
             if installed_sha(kind_dir) == up["sha"][:12] and st.get(kind):
                 continue
-            art = find_artifact(names[kind], get)
+            try:
+                art = find_build(names[kind], get, tok)
+            except Exception as e:
+                failed += 1
+                st[kind + "_error"] = str(e)[:500]
+                log("tool_build_lookup_failed", tool=tid, kind=kind, artifact=names[kind], error=str(e)[:500])
+                continue
             if not art:
                 st[kind + "_pending"] = names[kind]
                 log("tool_build_pending", tool=tid, kind=kind, artifact=names[kind], tag=up["tag"])
@@ -309,8 +400,15 @@ def main(argv):
                 st[kind] = install_kind(tool, kind, up, art, tok)
                 st.pop(kind + "_pending", None)
                 st.pop(kind + "_error", None)
+                st.pop(kind + "_missing_libs", None)
                 log("tool_installed", tool=tid, kind=kind, tag=up["tag"], sha=up["sha"][:12],
                     **({"mcp_tools": st[kind]["mcp_tools"]} if kind == "cli" else {}))
+            except MissingLibs as e:
+                failed += 1
+                st[kind + "_error"] = str(e)[:500]
+                st[kind + "_missing_libs"] = e.libs
+                log("tool_cli_missing_libs", tool=tid, kind=kind, tag=up["tag"], libs=e.libs,
+                    fix="sudo bash " + os.path.join(ROOT, "lib", "linux-runtime-deps.sh"))
             except Exception as e:
                 failed += 1
                 st[kind + "_error"] = str(e)[:500]
@@ -319,11 +417,17 @@ def main(argv):
             "tool_partial" if st.get("cli") or st.get("web") else "tool_not_installed"
     if not dry:
         install_lib()
-        try:
-            v = register_mcp(state)
-            log(v)
-        except Exception as e:
-            log("tools_mcp_register_failed", error=str(e)[:300])
+        # Workers get the proxy only once some app's CLI passed its check: with
+        # none, every craft tool call would fail (sandbox, 2026-12-21).
+        clis = sorted(t for t, st in state["tools"].items() if (st.get("cli") or {}).get("mcp_tools", 0) >= 1)
+        if not clis:
+            log("tools_mcp_skipped_no_cli", why="no app's command-line build is installed and checked")
+        else:
+            try:
+                v = register_mcp(state)
+                log(v, n_cli=len(clis))
+            except Exception as e:
+                log("tools_mcp_register_failed", error=str(e)[:300])
     n = len([t for t in state["tools"] if not only or t in only])
     state.update({"schema": 1, "measured": True, "n_considered": n, "checked_at": int(time.time()), "root": ROOT})
     state.pop("why_unmeasured", None)

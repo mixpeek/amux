@@ -99,6 +99,19 @@ fi
 chown -R root:root "$ROOT_SRC" 2>/dev/null; chmod -R go-w "$ROOT_SRC" 2>/dev/null
 # Never $SRC in its place: that would run the user's files as root.
 RSRC="$ROOT_SRC"
+# The system libraries the Craft apps' Linux command-line builds load (docs/design/external-tools.md).
+# Installed again whenever the list changes, so a server set up before it gets them too.
+DEPS="$RSRC/scripts/tools/linux-runtime-deps.sh"
+if [[ -f "$DEPS" ]]; then
+  DEPS_SUM=$(sha256sum "$DEPS" | cut -c1-16)
+  if [[ "$(cat "$STATE/runtime-deps" 2>/dev/null)" != "$DEPS_SUM" ]]; then
+    if bash "$DEPS" >/dev/null 2>&1; then
+      echo "$DEPS_SUM" > "$STATE/runtime-deps"; say "verdict=runtime_deps_installed list=$DEPS_SUM"
+    else
+      say "WARN verdict=runtime_deps_failed: the Craft apps' command-line builds may not start; retried next run"
+    fi
+  fi
+fi
 # The timer runs this script from ROOT_SRC; a server set up before this still points at $SRC.
 UNIT=/etc/systemd/system/amux-update.service
 # Only once that copy exists: a first clone that failed would otherwise leave the timer on a missing file.
