@@ -999,7 +999,7 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
     let host = row["host"].as_str().unwrap_or("").to_string();
     crate::api::amux_events::emit(if approve { "outbound.approved" } else { "outbound.rejected" }, &worker, json!({
         "id": id, "channel": row["channel"], "action": row["action"], "host": host, "worker": worker,
-        "state": decision, "by": by}));
+        "state": decision, "by": by, "note": note}));
     let edited = !row["draft_body"].as_str().unwrap_or("").is_empty();
     // A script-filed message with a file goes out only from the worker's own
     // run of its command, which has the file (carries_file).

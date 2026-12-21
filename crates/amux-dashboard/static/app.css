@@ -10280,14 +10280,18 @@ button.cv-sec:hover { color:var(--text); }
 .sx-pf .input { width:auto; color:var(--text); }
 .sx-pf-wide { flex:1 1 260px; }
 .sx-pf-wide .input { flex:1; min-width:0; }
-.sx-tf-wrap { flex:1 1 100%; flex-direction:column; align-items:stretch; gap:var(--space-1); }
+/* A select sizes itself to its longest option; width:0 lets the event picker
+   and the filter row shrink to the screen at 375px instead of pushing it wider. */
+.sx-pf-wide:has(#sched-trigger-on) { min-width:0; }
+#sched-trigger-on, .sx-tf-row .input { width:0; min-width:0; }
+.sx-tf-wrap { flex:1 1 100%; min-width:0; flex-direction:column; align-items:stretch; gap:var(--space-1); }
 .sx-tf-wrap .ui-help:empty { display:none; }
 .sx-tf { display:flex; flex-direction:column; gap:var(--space-1); }
 .sx-tf:empty { display:none; }
 .sx-tf-row { display:flex; gap:var(--space-1); align-items:center; min-width:0; }
 .sx-tf-row .input { min-width:0; }
 .sx-tf-row .sx-tf-field { flex:1 1 30%; }
-.sx-tf-row .sx-tf-op { flex:0 0 auto; }
+.sx-tf-row .sx-tf-op { flex:0 0 5.5em; }
 .sx-tf-row .sx-tf-val { flex:1 1 35%; }
 .sx-tf-bar { display:flex; gap:var(--space-2); align-items:center; flex-wrap:nowrap; }
 .sx-tf-bar .sx-num { width:5.5em; }
