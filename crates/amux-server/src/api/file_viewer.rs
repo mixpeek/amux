@@ -558,6 +558,7 @@ fn io_fail(e: &std::io::Error) -> Response {
 
 async fn file_root(state: State<AppState>, req: Request) -> Response {
     match *req.method() {
+        Method::GET if credentials_env(&req) => env_view(&state, &req),
         Method::GET => {
             // An owner view (workers send X-Amux-Session) feeds the Cmd-K
             // palette's visited files (api/file_visits.rs).
@@ -582,6 +583,103 @@ async fn file_root(state: State<AppState>, req: Request) -> Response {
         }
         Method::PUT => put_file(req).await,
         _ => not_found().await,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// amux's own credentials file (owner, 2026-12-21: server.env opened to
+// "Error: access denied" on the owner's phone, "this shouldn't be happening").
+// The file routes refuse it for every caller because any worker can ask them
+// for a path (fs.rs SENSITIVE_AMUX_NAME_PREFIXES). The owner may read it here:
+// read-only, every value hidden until they ask for them (`reveal=1`), never
+// cached on the device. Saving, raw download and search still refuse it.
+// ---------------------------------------------------------------------------
+
+/// The path names ~/.amux/server.env or amux.env (or a variant of either).
+fn credentials_env_path(p: &Path) -> bool {
+    // amux's home, and ~/.amux, which is where the file routes refuse it (fs.rs).
+    let fold = |q: &Path| super::fs::fold_macos_path(&super::fs::resolve_nonstrict(q));
+    let r = fold(p);
+    let Some((dir, name)) = r.rsplit_once('/') else { return false };
+    let homes = [fold(&crate::config::amux_home()), fold(&expanduser("~/.amux"))];
+    homes.iter().any(|h| dir == h.trim_end_matches('/')) && (name.starts_with("server.env") || name.starts_with("amux.env"))
+}
+
+fn credentials_env(req: &Request) -> bool {
+    let qs = parse_qs(req.uri().query().unwrap_or(""));
+    qs_get(&qs, "path").map(|p| credentials_env_path(&expanduser(p))).unwrap_or(false)
+}
+
+/// Each `KEY=value` with its value replaced by a dot run and its length; comments,
+/// blank lines and names kept, so the owner sees what is set without the values.
+fn mask_env(text: &str) -> String {
+    text.lines()
+        .map(|l| {
+            let t = l.trim_start();
+            match l.split_once('=') {
+                Some((k, v)) if !t.starts_with('#') && !k.trim().is_empty() => {
+                    let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+                    if v.is_empty() { format!("{k}=") } else { format!("{k}=\u{2022}\u{2022}\u{2022}\u{2022} ({} characters)", v.chars().count()) }
+                }
+                _ => l.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn env_view(state: &AppState, req: &Request) -> Response {
+    let qs = parse_qs(req.uri().query().unwrap_or(""));
+    let p = expanduser(qs_get(&qs, "path").unwrap_or(""));
+    if super::land_approvals::owner_only(state, req.headers(), req.uri(), "server_env_view_refused", "open amux's credentials file").is_err() {
+        return j(403, json!({"error": "this file holds amux's credentials: only the owner can open it"}));
+    }
+    let raw = match std::fs::read(&p) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) => return io_fail(&e),
+    };
+    let reveal = qs_get(&qs, "reveal") == Some("1");
+    let keys = raw.lines().filter(|l| !l.trim_start().starts_with('#') && l.contains('=')).count();
+    tracing::info!(target: "amux::fs", measured = true, n_considered = keys, reveal,
+        verdict = if reveal { "server_env_revealed" } else { "server_env_viewed" }, "the owner opened amux's credentials file");
+    j(200, json!({
+        "path": pystr(&p), "content": if reveal { raw } else { mask_env(&raw) },
+        "is_markdown": false, "is_csv": false, "is_html": false, "truncated": false,
+        "credentials": true, "masked": !reveal, "read_only": true, "no_cache": true,
+    }))
+}
+
+#[cfg(test)]
+mod credentials_env_tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[test]
+    fn values_are_hidden_and_names_kept() {
+        let m = mask_env("# keys\nA_KEY=sk-123456\nexport B=\"two words\"\nEMPTY=\n\nnot a line");
+        assert_eq!(m, "# keys\nA_KEY=\u{2022}\u{2022}\u{2022}\u{2022} (9 characters)\nexport B=\u{2022}\u{2022}\u{2022}\u{2022} (9 characters)\nEMPTY=\n\nnot a line");
+        assert!(!m.contains("sk-123456") && !m.contains("two words"));
+    }
+
+    #[tokio::test]
+    async fn a_worker_is_refused_and_told_why() {
+        let p = crate::config::amux_home().join("server.env.unit-test-never-read");
+        let uri = format!("/api/file?path={}", super::py_quote(&p.to_string_lossy()));
+        let r = tests::app_for_env()
+            .oneshot(axum::http::Request::builder().uri(uri).header("x-amux-session", "some-worker").body(Body::empty()).unwrap())
+            .await.unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        let b = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+        assert!(String::from_utf8_lossy(&b).contains("only the owner"), "{}", String::from_utf8_lossy(&b));
+    }
+
+    #[test]
+    fn only_amuxs_own_env_files_take_this_path() {
+        let home = crate::config::amux_home();
+        assert!(credentials_env_path(&home.join("server.env")));
+        assert!(credentials_env_path(&home.join("amux.env")));
+        assert!(!credentials_env_path(&home.join("notes/server.env")), "a file of that name elsewhere is an ordinary file");
+        assert!(!credentials_env_path(Path::new("/tmp/server.env")));
     }
 }
 
@@ -2708,6 +2806,10 @@ pub(crate) mod tests {
             auth_token: None,
             reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
+    }
+
+    pub(super) fn app_for_env() -> axum::Router {
+        app()
     }
 
     fn app() -> axum::Router {

@@ -43899,6 +43899,15 @@ function _fileHashSync(path) {
     if (h !== want || st !== history.state) history.replaceState(st, '', location.pathname + location.search + want);
   } catch (e) {}
 }
+// amux's credentials file opens read-only with its values hidden (owner,
+// 2026-12-21: it opened to "access denied"); Show values asks the server again.
+function _fileEnvReveal(show) {
+  const d = _fileData;
+  if (!d || !d.credentials) return;
+  _interactionDiagnostic({ verdict: show ? 'server_env_reveal_asked' : 'server_env_hidden_again', measured: true, n_considered: 1 });
+  openFilePreview(d.path, { revealEnv: !!show });
+}
+
 async function openFilePreview(path, options = {}) {
   if (options.readOnly && !/\.(md|json|txt|png|webm)$/i.test(path)) return;
   if (!/\.mdai$/i.test(path || '') || options.raw) _feRecordOpen(path);
@@ -43975,7 +43984,7 @@ async function openFilePreview(path, options = {}) {
     }).catch(() => {});
   }
   try {
-    let url = API + '/api/file?path=' + encodeURIComponent(path);
+    let url = API + '/api/file?path=' + encodeURIComponent(path) + (options.revealEnv ? '&reveal=1' : '');
     if (peekSessionDir) url += '&cwd=' + encodeURIComponent(peekSessionDir);
     const r = await fetch(url, {signal: AbortSignal.timeout(10000)});
     const data = await r.json();
@@ -44007,7 +44016,8 @@ async function openFilePreview(path, options = {}) {
       return;
     }
     _fileData = data;
-    _fileData.readOnly = !!options.readOnly;
+    _fileData.readOnly = !!options.readOnly || !!data.read_only;
+    if (data.read_only) options = { ...options, readOnly: true };
     if (options.readOnly && !data.is_image && !data.is_video) _fileViewMode = 'raw';
     // Preview is the default for every file type, markdown included (owner,
     // 2026-09-15, reversing the 2026-09-14 markdown-opens-to-Raw decision
@@ -44048,6 +44058,14 @@ async function openFilePreview(path, options = {}) {
     const sameImage = data.is_image && data.data_url && cachedShown && cachedShown.data_url === data.data_url;
     if (!sameImage) _renderFileBody(data, _fileViewMode);
     _spSetupEditableTitle(path, data);
+    if (data.credentials) {
+      const bar = document.createElement('div');
+      bar.className = 'file-env-bar';
+      bar.innerHTML = '<span>' + (data.masked ? 'amux\'s credentials. Values are hidden.' : 'Values shown. Only you can see this file.') + '</span>'
+        + '<button class="btn file-env-toggle" onclick="_fileEnvReveal(' + (data.masked ? 'true' : 'false') + ')">' + (data.masked ? 'Show values' : 'Hide values') + '</button>';
+      const body = document.getElementById('file-body');
+      body.insertBefore(bar, body.firstChild);
+    }
     if (data.source === 'git') {
       const banner = document.createElement('div');
       banner.style.cssText = 'padding:var(--space-1-5) var(--space-3);font-size:var(--fs-base);color:var(--dim);background:color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 8%, transparent);border-radius:var(--radius-md);margin:var(--space-2) var(--space-3) 0';
@@ -44064,7 +44082,9 @@ async function openFilePreview(path, options = {}) {
     // naturally skipped by the cache — correct, since caching a URL that needs
     // the server would promise offline access it cannot deliver.
     const _payload = (data.data_url ? data.data_url.length : 0) + (data.content ? data.content.length : 0);
-    if (_payload > 0 && _payload <= _FILE_CACHE_MAX) {
+    // Credentials are never kept on the device, masked or not.
+    if (data.no_cache) _idb.deleteFile(path).catch(() => {});
+    else if (_payload > 0 && _payload <= _FILE_CACHE_MAX) {
       await _idb.setFile(path, { type: 'file', data });
       _offlineBudgetEnforce();     // throttled FIFO trim to the server-saved cap
     } else if (data.is_image && !data.data_url && data.raw_url) {
@@ -45985,6 +46005,23 @@ function _filesToolbarCheck() {
 window.addEventListener('resize', _filesToolbarCheck);
 let _filesLoadGeneration = 0;
 let _filesPickedGen = 0;   // the last listing that went to a different folder
+// A folder link that points back up the tree (owner, 2026-12-21: a Linux
+// home where amux-GTM links to ~, and the breadcrumb read amux-GTM five times
+// over). The listing names the shortest ancestor that is the same folder
+// (`loop_to`, fs.rs link_loop_root), and the Files tab opens that instead.
+// Recent entries that went round the same loop: below the real folder, the
+// link's name twice in a row.
+function _filesRecentDropLoop(asked, real) {
+  const r = String(real || '').replace(/\/+$/, '');
+  const seg = String(asked || '').slice(r.length + 1).split('/')[0];
+  if (!seg) return 0;
+  const loop = r + '/' + seg + '/' + seg;
+  const all = _filesRecentGet();
+  const keep = all.filter(x => x.path !== asked && x.path !== loop && !x.path.startsWith(loop + '/'));
+  try { localStorage.setItem(_FILES_RECENT_KEY, JSON.stringify(keep)); } catch(e) {}
+  return all.length - keep.length;
+}
+
 async function loadFiles(path) {
   const generation = ++_filesLoadGeneration;
   const current = () => generation === _filesLoadGeneration;
@@ -46041,6 +46078,13 @@ async function loadFiles(path) {
       const msg = missing ? 'This folder does not exist: ' + path + '. It may have moved or been deleted.' : data.error;
       body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)" data-files-error="' + (missing ? 'missing' : 'other') + '">' + esc(msg) + '</div>';
       return;
+    }
+    const loopTo = data.loop_to && data.loop_to !== path ? data.loop_to : '';
+    if (loopTo) {
+      const dropped = _filesRecentDropLoop(path, loopTo);
+      try { amuxTrack('files_link_loop_collapsed', {measured: true, n_considered: 1, dropped_recent: dropped}); } catch (_) {}
+      showToast('That folder links back to ' + loopTo + ', so this is where it opens.');
+      return loadFiles(loopTo);
     }
     _renderFilesEntries(body, path, data, false);
     _idb.setFile(path, { type: 'dir', data });

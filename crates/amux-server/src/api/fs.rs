@@ -2348,9 +2348,39 @@ pub async fn ls(State(state): State<AppState>, method: Method, RawQuery(q): RawQ
     }
     let opened = opened_in_dir(&state, &pystr(&p));
     let dir = p.clone();
-    let work = move || ls_read_dir(&dir, show_hidden, include_titles, &opened);
+    let asked = expanduser(&ls_path);
+    let work = move || {
+        let (status, mut body) = ls_read_dir(&dir, show_hidden, include_titles, &opened);
+        if status == 200 {
+            if let Some(to) = link_loop_root(&asked) {
+                tracing::info!(target: "amux::fs", measured = true, n_considered = 1, verdict = "ls_link_loop",
+                    asked = %asked.display(), loop_to = %to.display(), "a folder listing went round a link back up its own path");
+                body["loop_to"] = json!(pystr(&to));
+            }
+        }
+        (status, body)
+    };
     let (status, body) = ls_bounded(p, LS_READ_TIMEOUT, work).await;
     j(status, body)
+}
+
+/// The shortest ancestor of `asked` (as written) that is the same folder as
+/// `asked`: a link back up the tree makes `a/link/link/link` the folder `a`
+/// (owner, 2026-12-21: a breadcrumb reading amux-GTM five times over). None
+/// when no ancestor is the same folder, including for a link that points
+/// elsewhere, which is an ordinary folder.
+fn link_loop_root(asked: &Path) -> Option<PathBuf> {
+    let me = std::fs::canonicalize(asked).ok()?;
+    let mut hit = None;
+    for anc in asked.ancestors().skip(1) {
+        if anc.as_os_str().is_empty() {
+            break;
+        }
+        if std::fs::canonicalize(anc).ok().as_deref() == Some(me.as_path()) {
+            hit = Some(anc.to_path_buf());
+        }
+    }
+    hit
 }
 
 /// Run the listing on a blocking thread and stop WAITING after `timeout`.
@@ -3262,6 +3292,19 @@ mod name_search_tests {
 
     /// `~/Google Drive` is a symlink into CloudStorage; following it read the
     /// provider and could force downloads.
+    #[test]
+    fn a_link_back_up_the_tree_is_named_and_a_link_elsewhere_is_not() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        std::fs::create_dir_all(home.join("real")).unwrap();
+        std::os::unix::fs::symlink(&home, home.join("back")).unwrap();
+        std::os::unix::fs::symlink(home.join("real"), home.join("elsewhere")).unwrap();
+        assert_eq!(link_loop_root(&home.join("back/back/back")), Some(home.clone()));
+        assert_eq!(link_loop_root(&home.join("back")), Some(home.clone()));
+        assert_eq!(link_loop_root(&home.join("elsewhere")), None);
+        assert_eq!(link_loop_root(&home.join("real")), None);
+    }
+
     #[test]
     fn the_walk_does_not_follow_symlinks() {
         let d = tempfile::tempdir().unwrap();
