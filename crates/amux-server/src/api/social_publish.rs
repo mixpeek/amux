@@ -69,6 +69,15 @@ pub struct Draft {
     /// first, with this graduation strategy (`MANUAL` or `SS_PERFORMANCE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trial: Option<String>,
+    /// YouTube only: a JPEG or PNG set as the video's thumbnail after upload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
+    /// YouTube only: an .srt caption track inserted after upload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captions: Option<String>,
+    /// The caption track's language (BCP-47), default "en".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captions_language: Option<String>,
 }
 
 /// A post the platform accepted.

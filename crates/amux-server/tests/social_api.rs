@@ -26,6 +26,10 @@ struct Fake {
     devto_fail: bool,
     devto_keys: Vec<String>,
     devto_posts: Vec<Value>,
+    thumb: Option<(String, String, usize)>,
+    captions_body: Option<String>,
+    captions_query: Option<String>,
+    captions_scope_403: bool,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -89,11 +93,32 @@ async fn devto_mine(h: HeaderMap) -> axum::response::Response {
     Json(json!([{"id": 554, "page_views_count": 1}, {"id": 555, "page_views_count": 9, "public_reactions_count": 2, "comments_count": 1, "published": false, "url": "https://dev.to/amux/eight-agents-555"}])).into_response()
 }
 
+async fn thumbnails_set(State(f): State<Shared>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, body: Bytes) -> Json<Value> {
+    let ct = h.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    f.lock().unwrap().thumb = Some((q.get("videoId").cloned().unwrap_or_default(), ct, body.len()));
+    Json(json!({"items": [{"default": {"url": "https://i.ytimg.com/x.jpg"}}]}))
+}
+
+async fn captions_insert(State(f): State<Shared>, Query(q): Query<HashMap<String, String>>, body: Bytes) -> axum::response::Response {
+    let mut f = f.lock().unwrap();
+    if f.captions_scope_403 {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"code": 403, "message": "Request had insufficient authentication scopes.",
+            "errors": [{"reason": "insufficientPermissions"}]}}))).into_response();
+    }
+    let mut keys: Vec<_> = q.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    keys.sort();
+    f.captions_query = Some(keys.join("&"));
+    f.captions_body = Some(String::from_utf8_lossy(&body).into_owned());
+    Json(json!({"id": "cap1"})).into_response()
+}
+
 async fn fake_youtube() -> (String, Shared) {
     let shared: Shared = Arc::default();
     let app = Router::new()
         .route("/upload/youtube/v3/videos", post(open_session))
         .route("/upload/session/1", put(send_bytes))
+        .route("/upload/youtube/v3/thumbnails/set", post(thumbnails_set))
+        .route("/upload/youtube/v3/captions", post(captions_insert))
         .route("/youtube/v3/videos", get(videos))
         .route("/v2/reports", get(reports))
         .route("/devto/api/articles", post(devto_create))
@@ -548,4 +573,70 @@ async fn a_workers_public_post_is_queued_and_a_held_one_still_ahead_is_released(
     let late = queue_row(&app, 902).await;
     assert_eq!((ahead["status"].clone(), ahead["scheduled_at"].clone()), (json!("queued"), json!(now + 7200)), "released to its own time: {ahead}");
     assert_eq!(late["status"], "held", "a post past its time is not published days late: {late}");
+}
+
+#[tokio::test]
+async fn a_youtube_post_sets_its_thumbnail_and_captions_and_reports_a_missing_scope() {
+    let (origin, fake) = fake_youtube().await;
+    let dir = tempfile::tempdir().unwrap();
+    let st = state(&dir);
+    let ctx = SocialCtx::fake(&origin, "tok-1", &[("AMUX_SOCIAL_YOUTUBE_ACCOUNT", "hello@amux.io")]);
+    let app = Router::new().nest("/api/social", social::routes_with(ctx.clone())).with_state(st.clone());
+    let video = dir.path().join("short.mp4");
+    std::fs::write(&video, vec![7u8; 4096]).unwrap();
+    let thumb = dir.path().join("youtube-1280x720.jpg");
+    std::fs::write(&thumb, vec![9u8; 2048]).unwrap();
+    let srt = dir.path().join("short.srt");
+    std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:02,000\nhello amux\n").unwrap();
+
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({
+        "platform": "youtube", "file": video.to_str().unwrap(), "caption": "a title", "privacy": "private",
+        "thumbnail": thumb.to_str().unwrap(), "captions": srt.to_str().unwrap(), "captions_language": "en-US",
+    }))).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    assert_eq!(v["thumbnail"]["status"], "ok", "{v}");
+    assert_eq!(v["captions"]["status"], "ok", "{v}");
+    {
+        let f = fake.lock().unwrap();
+        assert_eq!(f.thumb, Some(("vid123".to_string(), "image/jpeg".to_string(), 2048)), "thumbnails.set got the video id and every byte");
+        assert_eq!(f.captions_query.as_deref(), Some("part=snippet&uploadType=multipart"));
+        let body = f.captions_body.clone().unwrap();
+        assert!(body.contains("\"videoId\":\"vid123\"") && body.contains("\"language\":\"en-US\""), "{body}");
+        assert!(body.contains("hello amux"), "the .srt is the second part: {body}");
+    }
+
+    // A grant without youtube.force-ssl: the video and thumbnail still land, the
+    // captions step says what is missing, and the post is not failed.
+    fake.lock().unwrap().captions_scope_403 = true;
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({
+        "platform": "youtube", "file": video.to_str().unwrap(), "caption": "again", "privacy": "private",
+        "captions": srt.to_str().unwrap(),
+    }))).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    assert_eq!(v["captions"]["status"], "failed");
+    assert!(v["captions"]["error"].as_str().unwrap().contains("lacks youtube.force-ssl"), "{v}");
+    assert!(v.get("thumbnail").is_none() || v["thumbnail"].is_null(), "no thumbnail asked for: {v}");
+
+    // Bad inputs are refused before anything is uploaded.
+    let txt = dir.path().join("thumb.gif");
+    std::fs::write(&txt, b"GIF").unwrap();
+    for (extra, want) in [
+        (json!({"thumbnail": txt.to_str().unwrap()}), ".jpg, .jpeg or .png"),
+        (json!({"thumbnail": "/nope.jpg"}), "no such thumbnail"),
+        (json!({"captions": thumb.to_str().unwrap()}), ".srt"),
+    ] {
+        let mut b = json!({"platform": "youtube", "file": video.to_str().unwrap(), "caption": "x", "privacy": "private"});
+        for (k, val) in extra.as_object().unwrap() { b[k] = val.clone(); }
+        let (code, v) = call(&app, "POST", "/api/social/posts", Some(b)).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+        assert!(v.to_string().contains(want), "{want}: {v}");
+    }
+    let big = dir.path().join("big.png");
+    std::fs::write(&big, vec![0u8; 2 * 1024 * 1024 + 1]).unwrap();
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "youtube", "file": video.to_str().unwrap(), "caption": "x", "thumbnail": big.to_str().unwrap()}))).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "over 2 MB: {v}");
+    // Not a YouTube post at all.
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "devto", "caption": "x", "title": "T", "thumbnail": thumb.to_str().unwrap()}))).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("YouTube only"), "{v}");
 }
