@@ -378,6 +378,11 @@ pub(crate) async fn until_in(state: &AppState, session: &str, script: &str, secs
 /// empty copy, which LinkedIn published (amux-gtm, 2026-11-02:
 /// urn:li:ugcPost:7523066574971412480). e2e/social-linkedin-post-button.spec.ts
 /// runs this string in a browser.
+/// One poll of the wait after a media upload: clicks an enabled, visible Next
+/// or Done in LinkedIn's media editor and answers "next"; else answers "post"
+/// when the composer's Post is enabled; else "wait".
+const MEDIA_STEP_JS: &str = "(()=>{const n=[...document.querySelectorAll('button')].find(b=>/^\\s*(next|done)\\s*$/i.test(b.innerText||'')&&!b.disabled&&b.getClientRects().length&&getComputedStyle(b).visibility!=='hidden');if(n){n.click();return 'next'}const b=[...document.querySelectorAll('button')].filter(b=>/^\\s*post\\s*$/i.test(b.innerText||'')&&b.getClientRects().length&&getComputedStyle(b).visibility!=='hidden').pop();return b&&!b.disabled?'post':'wait'})()";
+
 const POST_BUTTON_JS: &str = "(()=>{const b=[...document.querySelectorAll('button')].filter(b=>/^\\s*post\\s*$/i.test(b.innerText||'')&&b.getClientRects().length&&getComputedStyle(b).visibility!=='hidden').pop();return b&&!b.disabled?b:null})()";
 
 /// JS for the editor Post submits: the LAST VISIBLE match. The media step
@@ -435,7 +440,7 @@ fn url_path(url: &str) -> &str {
 /// The failure for an upload whose Post button never enabled, naming the page
 /// the browser was on. A LinkedIn login or checkpoint page is a sign-out, not
 /// a slow upload, and is refused rather than retried.
-fn upload_timeout(mb: u64, wait: u64, at: &str, title: &str) -> Failure {
+fn upload_timeout(mb: u64, wait: u64, at: &str, title: &str, editor_open: bool) -> Failure {
     let page = format!("{} \"{}\"", if at.is_empty() { "an unreadable page" } else { url_path(at) }, title.trim());
     if signin_wall(at) {
         tracing::warn!(mb, waited_secs = wait, page = %page, measured = true, n_considered = 1, verdict = "linkedin_upload_signed_out",
@@ -447,7 +452,12 @@ fn upload_timeout(mb: u64, wait: u64, at: &str, title: &str) -> Failure {
     }
     tracing::warn!(mb, waited_secs = wait, page = %page, measured = true, n_considered = 1, verdict = "linkedin_upload_timeout",
         "LinkedIn's Post button never enabled after a media upload");
-    Failure::retry(format!("the media did not finish uploading to LinkedIn: waited {wait} s for a {mb} MB file; the page was {page}"))
+    let editor = if editor_open {
+        "LinkedIn's media editor was still open (an enabled Next or Done was showing)"
+    } else {
+        "the media editor was closed"
+    };
+    Failure::retry(format!("the media did not finish uploading to LinkedIn: waited {wait} s for a {mb} MB file; {editor}; the page was {page}"))
 }
 
 async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure> {
@@ -486,23 +496,44 @@ async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure>
             return Err(Failure::retry("LinkedIn's media picker did not open"));
         }
         drive("files", json!({"selector": "input[type=file]", "files": [d.file]})).await.map_err(Failure::retry)?;
-        // The media editor ends in Next (image) or Done; back in the composer,
-        // Post is enabled once the upload finishes.
-        for _ in 0..3 {
-            let _ = eval(state, "(()=>{const b=[...document.querySelectorAll('button')].find(b=>/^\\s*(next|done)\\s*$/i.test(b.innerText||'')&&!b.disabled);if(b){b.click();return true}return false})()").await;
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
         // A big video takes longer than a flat wait: queue post 230, a 204 MB
         // video, failed three times on 2026-12-21 at 180 s.
         let mb = std::fs::metadata(&d.file).map(|m| m.len().div_ceil(1 << 20)).unwrap_or(0);
         let wait = upload_wait_secs(mb);
-        if !until(state, &format!("!!{POST_BUTTON_JS}"), wait).await.map_err(Failure::retry)? {
+        // The media editor ends in Next (image) or Done, and LinkedIn's video
+        // editor shows Next only after a while. Three clicks in the first six
+        // seconds missed it, and the Post wait ran out with the editor still
+        // open (50 MB video, three failures at 16:15 on 2026-12-21). So every
+        // poll of the wait advances the editor when it can.
+        let started = std::time::Instant::now();
+        let (mut clicks, mut editor_open, mut ready) = (0u32, false, false);
+        for _ in 0..wait * 2 {
+            match eval(state, MEDIA_STEP_JS).await.map_err(Failure::retry)?.as_str() {
+                Some("post") => {
+                    ready = true;
+                    break;
+                }
+                Some("next") => {
+                    clicks += 1;
+                    editor_open = true;
+                }
+                _ => editor_open = false,
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let secs = started.elapsed().as_secs();
+        if ready {
+            tracing::info!(clicks, secs, mb, measured = true, n_considered = 1, verdict = "linkedin_media_editor_advanced",
+                "LinkedIn's media editor reached the composer's Post button");
+        } else {
+            tracing::warn!(clicks, secs, mb, editor_open, measured = true, n_considered = 1, verdict = "linkedin_media_editor_stuck",
+                "LinkedIn's Post button never enabled after a media upload");
             // Read the page before discarding: a sign-out mid-upload (queue
             // post 72, 2026-12-21 15:30, 7 MB) read as a slow upload.
             let at = landed(state).await;
             let title = eval(state, "document.title").await.ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             discard(state).await;
-            return Err(upload_timeout(mb, wait, &at, &title));
+            return Err(upload_timeout(mb, wait, &at, &title, editor_open));
         }
         if !until(state, &format!("!!document.querySelector({})", json!(editor)), 15).await.map_err(Failure::retry)? {
             discard(state).await;
@@ -752,7 +783,7 @@ mod tests {
     fn a_sign_out_during_an_upload_reads_as_a_sign_out() {
         use super::super::social_publish::FailKind;
         // Queue post 72: 7 MB, and the profile had been signed out.
-        let f = upload_timeout(7, 187, "https://www.linkedin.com/checkpoint/lg/login-submit?session_redirect=abc", "LinkedIn Login, Sign in | LinkedIn");
+        let f = upload_timeout(7, 187, "https://www.linkedin.com/checkpoint/lg/login-submit?session_redirect=abc", "LinkedIn Login, Sign in | LinkedIn", false);
         assert!(matches!(f.kind, FailKind::Refused), "{}", f.error);
         for part in ["signed the `ethan` browser out", "187 s for a 7 MB file", "/checkpoint/lg/login-submit \"LinkedIn Login, Sign in | LinkedIn\"", "sync-logins"] {
             assert!(f.error.contains(part), "{part}: {}", f.error);
@@ -760,10 +791,13 @@ mod tests {
         assert!(!f.error.contains("session_redirect"), "no query string: {}", f.error);
         assert!(!f.error.contains("did not finish uploading"), "{}", f.error);
         // Still in the composer: a slow upload, retried.
-        let f = upload_timeout(204, 384, "https://www.linkedin.com/company/146906104/admin/page-posts/published/?share=true", "(3) amux: Page posts | LinkedIn");
+        let f = upload_timeout(204, 384, "https://www.linkedin.com/company/146906104/admin/page-posts/published/?share=true", "(3) amux: Page posts | LinkedIn", false);
         assert!(matches!(f.kind, FailKind::Retry), "{}", f.error);
-        assert_eq!(f.error, "the media did not finish uploading to LinkedIn: waited 384 s for a 204 MB file; the page was /company/146906104/admin/page-posts/published/ \"(3) amux: Page posts | LinkedIn\"");
-        assert!(upload_timeout(1, 181, "", "").error.contains("an unreadable page"));
+        assert_eq!(f.error, "the media did not finish uploading to LinkedIn: waited 384 s for a 204 MB file; the media editor was closed; the page was /company/146906104/admin/page-posts/published/ \"(3) amux: Page posts | LinkedIn\"");
+        assert!(upload_timeout(1, 181, "", "", false).error.contains("an unreadable page"));
+        // The 16:15 failures: the editor's Next was showing when it gave up.
+        let f = upload_timeout(50, 230, "https://www.linkedin.com/company/146906104/admin/page-posts/published/", "amux | LinkedIn", true);
+        assert!(f.error.contains("media editor was still open"), "{}", f.error);
     }
 
     use super::*;
