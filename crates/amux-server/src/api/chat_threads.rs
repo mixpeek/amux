@@ -84,14 +84,24 @@ pub(crate) fn load(id: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// Remove a file that may not exist; any other failure is logged.
+fn remove_quietly(path: &std::path::Path, what: &str) {
+    if let Err(e) = std::fs::remove_file(path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(path = %path.display(), error = %e, what, measured = true, n_considered = 1,
+                verdict = "chat_thread_remove_failed", "a chat file could not be removed");
+        }
+    }
+}
+
 fn write(id: &str, m: &Map<String, Value>) -> bool {
     let path = record_path(id);
-    let _ = std::fs::create_dir_all(dir());
     let tmp = path.with_extension(format!("json.{}.tmp", ulid::Ulid::new()));
     let body = serde_json::to_string_pretty(&Value::Object(m.clone())).unwrap_or_default();
-    if std::fs::write(&tmp, body).is_err() || std::fs::rename(&tmp, &path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        tracing::warn!(chat = id, measured = true, n_considered = 1, verdict = "chat_thread_write_failed",
+    let wrote = std::fs::create_dir_all(dir()).and_then(|_| std::fs::write(&tmp, body)).and_then(|_| std::fs::rename(&tmp, &path));
+    if let Err(e) = wrote {
+        remove_quietly(&tmp, "record temp file");
+        tracing::warn!(chat = id, error = %e, measured = true, n_considered = 1, verdict = "chat_thread_write_failed",
             "a chat's record could not be written");
         return false;
     }
@@ -383,7 +393,11 @@ pub async fn create(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
             return bad(StatusCode::INTERNAL_SERVER_ERROR, "could not save the chat");
         }
     }
-    let _ = std::fs::create_dir_all(work_dir());
+    if let Err(e) = std::fs::create_dir_all(work_dir()) {
+        // The turn creates it again before it runs; say so here in case it cannot.
+        tracing::warn!(chat = %id, error = %e, measured = true, n_considered = 1, verdict = "chat_thread_workdir_failed",
+            "the chats' working folder could not be created");
+    }
     tracing::info!(chat = %id, provider = %provider_of(&m), model = %model_of(&m), measured = true, n_considered = 1,
         verdict = "chat_thread_created", "a chat was created");
     (StatusCode::CREATED, Json(view(&id, &m))).into_response()
@@ -455,8 +469,8 @@ pub async fn delete(State(state): State<AppState>, AxPath(id): AxPath<String>, h
     super::chat_worker::stop_lane(&key);
     {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = std::fs::remove_file(record_path(&id));
-        let _ = std::fs::remove_file(transcript_path(&id));
+        remove_quietly(&record_path(&id), "record");
+        remove_quietly(&transcript_path(&id), "transcript");
     }
     let k = key.clone();
     let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

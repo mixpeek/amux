@@ -53330,7 +53330,7 @@ async function _chatxEnter() {
   if (typeof boardItems !== 'undefined' && !(boardItems || []).length && typeof fetchBoard === 'function') fetchBoard();
   // A phone opens on the list after a reload; a wide screen reopens the last
   // chat beside it. A chat opened earlier in this visit stays open on both.
-  if (!_chatx.open && window.innerWidth > 600) { try { _chatx.open = localStorage.getItem('amux_chatx_open') || null; } catch (e) {} }
+  if (!_chatx.open && window.innerWidth > 600) { try { _chatx.open = localStorage.getItem('amux_chatx_open') || null; } catch (e) { console.warn('[chat] last open chat unreadable', e); } }
   await _chatxLoad();
   if (_chatx.open && !_chatxCur() && !_chatx.q && !_chatx.archived) _chatx.open = null;
   if (_chatx.open && _chat.name !== _chatxKey(_chatx.open)) _chatxOpen(_chatx.open, true);
@@ -53409,14 +53409,14 @@ function _chatxRenderHead() {
 function _chatxOpen(id, quiet) {
   if (!id) return;
   _chatx.open = id;
-  try { localStorage.setItem('amux_chatx_open', id); } catch (e) {}
+  try { localStorage.setItem('amux_chatx_open', id); } catch (e) { console.warn('[chat] storage unwritable', e); }
   _chatxRenderHead();
   document.querySelectorAll('#chatx-threads .chatx-row').forEach(r => r.classList.toggle('active', r.dataset.chatId === id));
   _chatMount(_chatxKey(id), 'chatx-body');
   if (!quiet) _navVisit('chat', id, (_chatxCur() || {}).title || 'Chat');
   renderCardFiles(_CHATX_FILES);
   const inp = document.getElementById('chatx-input');
-  if (inp && window.innerWidth > 600) setTimeout(() => { try { inp.focus(); } catch (e) {} }, 0);
+  if (inp && window.innerWidth > 600) setTimeout(() => inp.focus(), 0);
 }
 // Phone: back from the conversation to the list.
 function _chatxBack() {
@@ -53490,7 +53490,7 @@ async function _chatxAct(act) {
     const r = await fetch(API + '/api/chats/' + encodeURIComponent(c.id), { method: 'DELETE', headers: _authHeaders(), _skipOutbox: true });
     if (!r.ok) { showToast('Could not delete the chat (HTTP ' + r.status + ')', 'error'); return; }
     _chatx.open = null; _chatUnmount();
-    try { localStorage.removeItem('amux_chatx_open'); } catch (e) {}
+    try { localStorage.removeItem('amux_chatx_open'); } catch (e) { console.warn('[chat] storage unwritable', e); }
     _chatxLoad();
   }
 }
