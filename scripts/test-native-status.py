@@ -360,8 +360,15 @@ class NativeStatus(unittest.TestCase):
     def test_a_file_tool_keeps_the_bytes_before_its_edit_and_never_a_credential(self):
         import gzip, hashlib, os
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)/'home'; work=Path(tmp)/'work'; work.mkdir()
+            root=Path(tmp)/'home'; work=Path(tmp)/'work'; work.mkdir(); root.mkdir()
             doc=work/'plan.md'; doc.write_text('before the edit\n')
+            # Without the never-store list nothing is kept, the log says so, and the edge still lands.
+            blind={'hook_event_name':'PreToolUse','session_id':'s','tool_name':'Edit','tool_input':{'file_path':str(doc)}}
+            self.assertTrue(observer.observe(blind,root,'worker','abc','claude',99.0))
+            self.assertFalse((root/'objects').exists())
+            errors=[json.loads(l) for l in (root/'status-observer-errors.jsonl').read_text().splitlines()]
+            self.assertEqual([(e['error_type'],e['stored']) for e in errors],[('pre_image_rules_unreadable',0)])
+            (root/'version-never-store.toml').write_bytes((ROOT/'hooks/version-never-store.toml').read_bytes())
             secret=work/'prod.env'; secret.write_text('TOKEN=x\n')
             data={'hook_event_name':'PreToolUse','session_id':'s','tool_name':'Edit','tool_input':{'file_path':str(doc)}}
             self.assertTrue(observer.observe(data,root,'worker','abc','claude',100.0))

@@ -1,0 +1,16 @@
+# What the version store never keeps the content of. The ONE list:
+# crates/amux-server/src/api/versions.rs compiles it in, and the server writes
+# this file to amux's home beside native-status.py, whose pre-image step reads
+# it. A hook that cannot read it stores nothing.
+#
+# Keep each value a one-line array of double-quoted strings: the hook runs on
+# Python 3.9, which has no TOML parser, and reads these lines as JSON.
+
+# Directories under amux's home.
+home_dirs = ["vault", "objects"]
+# File names, compared in lower case.
+names = [".env", "auth-token", "auth_token"]
+suffixes = [".env", ".pem", ".key"]
+prefixes = ["credentials"]
+# Build output, caches and other repos' internals, anywhere in the path.
+skip_dirs = ["/.git/", "/node_modules/", "/target/", "/.venv/", "/venv/", "/__pycache__/", "/dist/", "/build/", "/.next/", "/.cache/", "/site-packages/", "/.worktrees/"]

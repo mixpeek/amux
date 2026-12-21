@@ -102998,23 +102998,37 @@ function _vhMenu(e, btn) {
   _placeMenuAtPointer(m, e);
   setTimeout(() => document.addEventListener('click', _vhMenuClose, { once: true }), 0);
 }
-// apiCall answers with the Response (null when queued offline); the panel
-// needs the body, and a refusal is shown rather than read as "no versions".
-async function _vhJson(url) {
-  const r = await apiCall(url);
-  if (!r) throw new Error('offline');
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
-  return d;
+// The versions at `url`. Plain fetch, since apiCall answers null for a refusal
+// and for offline alike and the panel must say which. A failed load, a body
+// with no list and an empty list each reach the server log by beacon.
+async function _vhVersions(url) {
+  const say = (verdict, status, error) => fetch(API + '/api/client-debug', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'history-panel', verdict, url, status, error: error || '', measured: verdict === 'load_empty', n_considered: 0, ver: APP_VER }) })
+    .catch(e => console.warn('[history] load beacon not sent', verdict, e));
+  let r;
+  try { r = await fetch(url, { headers: _authHeaders() }); }
+  catch (e) { say('load_failed', 0, String(e)); throw e; }
+  const d = await r.json().catch(e => ({ error: r.ok ? 'unreadable answer: ' + e.message : '' })) || {};
+  if (!r.ok) {
+    const why = d.error || ('HTTP ' + r.status);
+    say('load_failed', r.status, why);
+    throw new Error(why);
+  }
+  if (!Array.isArray(d.versions)) {
+    say('load_not_a_list', r.status, d.error);
+    throw new Error(d.error || 'the answer held no list of versions');
+  }
+  if (!d.versions.length) say('load_empty', r.status);
+  return d.versions;
 }
 function _vhIsFile(asset) { return String(asset || '').startsWith('file:'); }
 async function _vhLoad(asset) {
   if (_vhIsFile(asset)) {
-    const d = await _vhJson(API + '/api/versions?path=' + encodeURIComponent(asset.slice(5)));
-    return (d.versions || []).map(v => ({ id: v.id, at: v.at * 1000, actor: v.actor || '', what: (v.source || '') + (v.reason ? ' · ' + v.reason : ''), size: v.size, deleted: !!v.deleted, stored: !!v.stored, pinned: !!v.pinned, label: v.label || '', snapshot: null }));
+    const rows = await _vhVersions(API + '/api/versions?path=' + encodeURIComponent(asset.slice(5)));
+    return rows.map(v => ({ id: v.id, at: v.at * 1000, actor: v.actor || '', what: (v.source || '') + (v.reason ? ' · ' + v.reason : ''), size: v.size, deleted: !!v.deleted, stored: !!v.stored, pinned: !!v.pinned, label: v.label || '', snapshot: null }));
   }
-  const d = await _vhJson(API + '/api/record-versions?asset=' + encodeURIComponent(asset));
-  return (d.versions || []).map(v => ({ id: v.event, at: Date.parse(v.at), actor: v.actor || '', what: (v.mutation && (v.mutation.kind || v.mutation)) || '', snapshot: v.snapshot }));
+  const rows = await _vhVersions(API + '/api/record-versions?asset=' + encodeURIComponent(asset));
+  return rows.map(v => ({ id: v.event, at: Date.parse(v.at), actor: v.actor || '', what: (v.mutation && (v.mutation.kind || v.mutation)) || '', snapshot: v.snapshot }));
 }
 // What changed against the version before it (older), field by field.
 function _vhChanged(cur, prev) {
