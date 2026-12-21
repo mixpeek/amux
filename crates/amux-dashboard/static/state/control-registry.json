@@ -5358,6 +5358,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pcuSetControl": {
+      "kind": "command._pcuSetControl",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pcuWriteApps": {
       "kind": "command._pcuWriteApps",
       "feedback_required": true,

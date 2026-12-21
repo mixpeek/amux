@@ -3730,10 +3730,11 @@
   .pcu-empty { color: var(--dim); padding: var(--space-3) 0; }
   .pcu-head { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
   .pcu-head:empty { display: none; }
-  .pcu-status, .pcu-apps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+  .pcu-status, .pcu-apps, .pcu-control { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
   .pcu-state { font-weight: 600; padding: 0 var(--space-2); border-radius: var(--radius-sm); }
   .pcu-state[data-up="1"] { color: var(--green, var(--accent)); }
   .pcu-state[data-up="0"] { color: var(--orange); }
+  .pcu-follow { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 44px; cursor: pointer; }
   .pcu-perm { font-size: var(--fs-sm); color: var(--dim); }
   .pcu-perm[data-on="0"] { color: var(--orange); }
   .pcu-apps-label { color: var(--dim); }

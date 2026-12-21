@@ -23353,10 +23353,32 @@ function _peekComputerHeadRender() {
       + esc(ask.resource || 'an app') + (ask.asked_at ? ' · ' + esc(timeAgo(ask.asked_at)) : '') + '</span>'
       + '<span class="pcu-ask-btns"><button type="button" class="btn primary" id="pcu-ask-allow" onclick="_pcuDecide(\'approve\')">Allow</button>'
       + '<button type="button" class="btn" id="pcu-ask-keep" onclick="_pcuDecide(\'reject\')">Keep refused</button></span></div>' : '';
-  host.innerHTML = '<div class="pcu-status">' + state + '</div>'
+  // Follow and Take Over (Athena's follow banner): the same two switches the
+  // Mac app's preview panel has (POST /api/computer/mac/control).
+  const ctl = d.control || {};
+  const ctlRow = d.up || ctl.taken_over ? '<div class="pcu-control" role="group" aria-label="Your control of this Mac">'
+      + '<button type="button" class="btn' + (ctl.taken_over ? ' primary' : '') + '" id="pcu-take-over" onclick="_pcuSetControl({taken_over: ' + (ctl.taken_over ? 'false' : 'true') + '})"'
+      + ' title="' + (ctl.taken_over ? 'Let workers act in your apps again' : 'Take the Mac back: every worker\'s clicks and typing wait until you hand it back') + '">'
+      + (ctl.taken_over ? 'Hand back' : 'Take over') + '</button>'
+      + '<label class="pcu-follow" title="The amux Mac app brings the app a worker is using to the front, so you can watch"><input type="checkbox" id="pcu-follow"'
+      + (ctl.follow ? ' checked' : '') + (ctl.taken_over ? ' disabled' : '') + ' onchange="_pcuSetControl({follow: this.checked})"> Follow</label>'
+      + (ctl.taken_over ? '<span class="ui-help">You have the Mac. Workers wait until you hand it back.</span>' : '')
+      + '</div>' : '';
+  host.innerHTML = '<div class="pcu-status">' + state + '</div>' + ctlRow
     + '<div class="pcu-apps"><span class="pcu-apps-label">Apps ' + esc(w) + ' may use:</span>' + chips
     + (sw.any_app ? '' : '<button type="button" class="btn" id="pcu-add-app" onclick="_pcuAddApp()">Add an app…</button>') + '</div>'
     + askRow;
+}
+async function _pcuSetControl(change) {
+  try {
+    const r = await fetch(API + '/api/computer/mac/control', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(Object.assign({ by: 'dashboard' }, change)), _skipOutbox: true, signal: AbortSignal.timeout(8000) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast('Not saved: ' + (out.error || ('HTTP ' + r.status)), 'error'); return; }
+    if ('taken_over' in change) showToast(change.taken_over ? 'You have the Mac: workers wait until you hand it back' : 'Handed back: workers may act again');
+    if (_peekComputerStatus) _peekComputerStatus.control = out.control;
+  } catch (e) { showToast('Not saved: ' + (_isTimeoutError(e) ? 'amux did not answer in 8s' : 'amux is unreachable'), 'error'); }
+  _peekComputerHeadRender();
 }
 // The worker's own apps, written at its worker scope (the owner's dashboard may; a worker may not).
 async function _pcuWriteApps(list, why) {
