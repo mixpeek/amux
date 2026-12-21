@@ -17,6 +17,22 @@
 # historical incident below predates that installer; retain the read-once
 # wrapper for direct checkout invocations and older symlink installations.
 
+# RUN NATIVE (MSG-160038, 2026-12-21). python3 on this Mac is an Intel build, and
+# whatever it starts inherits x86_64, so a script started through it ran under
+# Rosetta with everything below it. A translated bash fork cost 9 ms of CPU
+# against 1.2 ms native, and about 25 waiting lands
+# were a third of the 400 process starts a second behind a load of 62.
+# Bash's own $OSTYPE/$HOSTTYPE decide, so a native run starts nothing. exec keeps
+# the pid, so the marker stops a loop where no native slice exists and is stale
+# for a child that inherits it. AMUX_NATIVE_ARCH=0 opts out.
+if [ "${OSTYPE%%[0-9]*}:$HOSTTYPE" = darwin:x86_64 ] && [ "${AMUX_NATIVE_ARCH:-1}" != 0 ] \
+   && [ "${_AMUX_NATIVE_PID:-}" != "$$" ] && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -x /usr/bin/arch ]; then
+  export _AMUX_NATIVE_PID=$$
+  shopt -s execfail
+  exec /usr/bin/arch -arm64 -x86_64 "$BASH" "$0" "$@"
+  shopt -u execfail
+fi
+
 set -euo pipefail
 
 # _grep_all FLAGS PATTERN: `grep -q` for a pipe. Under `set -o pipefail`,
@@ -11946,7 +11962,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-10.81"
+LAND_BEHAVIOR_VERSION="2026-12-21.82"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -13594,6 +13610,7 @@ Plain markdown with headings, short paragraphs, no filler. Say plainly when some
 # AMUX_LAND_GATE_LIGHT_SLOTS (default 1; 0 puts them back in the one line).
 land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot dir taken
   local slots=$1 dir=$2 me=$3 kind=${4:+$4 } i s pid waited=0 said=0 m w free place live_w ticket="" eff swp busy narrowed=0
+  local pids alive start now_start nl=$'\n'
   mkdir -p "$dir"
   while :; do
     # ONE GATE AT A TIME WHILE SWAP IS HIGH (Mac cpu RCA 20261209-083459). Two
@@ -13614,28 +13631,51 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       narrowed=1
     fi
     busy=0
-    for i in $(seq 1 "$slots"); do [ -d "$dir/slot-$i" ] && busy=$((busy + 1)); done
+    for ((i = 1; i <= slots; i++)); do [ ! -d "$dir/slot-$i" ] || busy=$((busy + 1)); done
     free=$((eff - busy)); [ "$free" -ge 0 ] || free=0
     place=1; live_w=0
+    # ONE ps FOR THE WHOLE LINE (MSG-160038, 12-21). Each waiter ran head, ps and
+    # sed for every other waiter on every poll, so N waiters started about 6 x N
+    # x N processes per poll. The ticket files are read with builtins. This
+    # shell's own pid is in the list: if its row is missing, ps did not run, and
+    # no ticket is judged gone on that.
+    pids=$$
+    for w in "$dir"/wait-*; do
+      pid=""; [ ! -f "$w" ] || { read -r pid < "$w"; } 2>/dev/null || true
+      case "$pid" in ''|*[!0-9]*) ;; *) pids="$pids,$pid" ;; esac
+    done
+    alive="$nl$(ps -o pid=,lstart= -p "$pids" 2>/dev/null || true)$nl"
+    while case "$alive" in *"$nl "*) true ;; *) false ;; esac; do alive="${alive//$nl /$nl}"; done
     for w in "$dir"/wait-*; do
       [ -f "$w" ] || continue
       # pid and start time, so a reused pid does not hold a place forever.
-      pid=$(head -1 "$w" 2>/dev/null)
-      if [ -z "$pid" ] || [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" != "$(sed -n 2p "$w" 2>/dev/null)" ]; then rm -f -- "$w"; continue; fi
+      pid=""; start=""
+      { { read -r pid; IFS= read -r start; } < "$w"; } 2>/dev/null || true
+      case "$alive" in
+        *"$nl$$ "*)
+          now_start="${alive#*"$nl${pid:-none} "}"
+          [ "$now_start" != "$alive" ] || now_start=""
+          now_start="${now_start%%"$nl"*}"
+          now_start="${now_start#"${now_start%%[! ]*}"}"; now_start="${now_start%"${now_start##*[! ]}"}"
+          start="${start#"${start%%[! ]*}"}"; start="${start%"${start##*[! ]}"}"
+          if [ -z "$now_start" ] || [ "$now_start" != "$start" ]; then rm -f -- "$w"; continue; fi ;;
+      esac
       live_w=$((live_w + 1))
       [ -n "$ticket" ] && [ "$w" \< "$ticket" ] && place=$((place + 1))
     done
     # A newcomer joins the line behind every live ticket.
     [ -n "$ticket" ] || place=$((live_w + 1))
-    for i in $(seq 1 "$slots"); do
+    for ((i = 1; i <= slots; i++)); do
       s="$dir/slot-$i"
-      if [ "$place" -le "$free" ] && mkdir "$s" 2>/dev/null; then
+      # mkdir only where no slot stands: a waiter at the front tried every held
+      # slot on every poll.
+      if [ "$place" -le "$free" ] && [ ! -d "$s" ] && mkdir "$s" 2>/dev/null; then
         printf '%s %s %s\n' "$me" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$(date +%s)" > "$s/owner"
         [ -z "$ticket" ] || rm -f -- "$ticket"
         [ "$said" = 0 ] || echo "amux land: a gate slot freed after ${waited}s; this gate runs now, at place $place of $live_w in line (verdict=land_gate_slot_taken)" >&2
         printf '%s\n' "$s"; return 0
       fi
-      pid=$(awk 'NR==1{print $1}' "$s/owner" 2>/dev/null)
+      pid=""; { read -r pid _ < "$s/owner"; } 2>/dev/null || true
       if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
         echo "amux land: gate slot $i was held by pid $pid, which is gone; taking it back (verdict=land_gate_slot_reclaimed)" >&2
         rm -rf "$s"

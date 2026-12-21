@@ -42,6 +42,10 @@
 //!    and were never caught. A pane's root keeps the value, so what it starts
 //!    later inherits it; the 30s tick catches anything started at 0.
 //!
+//! 5. **Process starts are counted.** A machine can lose whole cores to
+//!    starting processes too short for `ps` to show. [`super::process_starts`]
+//!    counts them each tick and names the scripts behind them.
+//!
 //! `GET /api/metrics/host/pressure` serves the latest sample.
 
 use serde::Serialize;
@@ -168,6 +172,9 @@ pub struct HostPressure {
     pub deferred: BTreeMap<String, u64>,
     /// This tick's CPU reserve for the server (rule 4). None when `ps` did not run.
     pub reserve: Option<Reserve>,
+    /// Processes started a second, and what starts them (process_starts.rs).
+    /// None when it could not be counted this tick.
+    pub process_starts: Option<super::process_starts::ProcessStarts>,
     pub sampled_at: i64,
 }
 
@@ -208,7 +215,7 @@ pub fn set_level_for_test(level: Option<Level>) {
     *slot().write().unwrap() = level.map(|level| HostPressure {
         level, reasons: vec!["test pressure".into()], readings: Readings::default(), measured: true,
         why_unmeasured: None, n_considered: 0, runaways: vec![], utilization: None, memory: None, deferred: BTreeMap::new(),
-        reserve: None, sampled_at: chrono::Utc::now().timestamp(),
+        reserve: None, process_starts: None, sampled_at: chrono::Utc::now().timestamp(),
     });
 }
 
@@ -1216,25 +1223,26 @@ fn log_heavy_jobs(u: &Utilization) {
 
 async fn tick() {
     let prev = slot().read().ok().and_then(|g| g.as_ref().map(|p| p.level));
-    let (readings, (level, reasons), (runaways, considered), utilization, memory, reserve) = tokio::task::spawn_blocking(|| {
+    let (readings, (level, reasons), (runaways, considered), utilization, memory, reserve, process_starts) = tokio::task::spawn_blocking(|| {
         let r = sample_readings();
         let c = classify(&r);
         let t = std::time::Instant::now();
-        let (rw, u, m, res) = match sample_procs() {
+        let (rw, u, m, res, starts) = match sample_procs() {
             Some((procs, panes)) => {
                 let rw = check_runaways(c.0, &procs, &panes);
                 let res = keep_reserve(&procs, &panes);
                 let mut u = utilization(&procs, &panes, r.ncpu, std::process::id());
                 u.sample_ms = t.elapsed().as_millis() as u64;
                 let m = memory_holders_tick(&procs, &panes, std::process::id());
-                (rw, Some(u), m, res)
+                let starts = super::process_starts::sample(&procs, &panes);
+                (rw, Some(u), m, res, starts)
             }
-            None => ((vec![], 0), None, None, None),
+            None => ((vec![], 0), None, None, None, None),
         };
-        (r, c, rw, u, m, res)
+        (r, c, rw, u, m, res, starts)
     })
     .await
-    .unwrap_or_else(|_| (Readings::default(), (Level::Ok, vec![]), (vec![], 0), None, None, None));
+    .unwrap_or_else(|_| (Readings::default(), (Level::Ok, vec![]), (vec![], 0), None, None, None, None));
     // The sample is what `amux resources` serves, so a slow one is the thing a
     // worker waits on at the worst moment (it took 71s per request before the
     // tick cached it, 2026-10-17).
@@ -1248,6 +1256,9 @@ async fn tick() {
     }
     if let Some(u) = &utilization {
         log_heavy_jobs(u);
+    }
+    if let Some(s) = &process_starts {
+        super::process_starts::log(s);
     }
     let measured = readings.load5.is_some() || readings.mem_level.is_some() || readings.disk_free_gb.is_some();
     let missing = missing_probes(&readings);
@@ -1293,6 +1304,7 @@ async fn tick() {
         memory,
         deferred: BTreeMap::new(),
         reserve,
+        process_starts,
         sampled_at: chrono::Utc::now().timestamp(),
     };
     if let Ok(mut g) = slot().write() {
@@ -1537,7 +1549,7 @@ mod tests {
             *slot().write().unwrap() = Some(HostPressure {
                 level, reasons: vec!["test".into()], readings: Readings::default(), measured,
                 why_unmeasured: None, n_considered: 0, runaways: vec![], utilization: None, memory: None, deferred: BTreeMap::new(),
-                reserve: None, sampled_at: now - age,
+                reserve: None, process_starts: None, sampled_at: now - age,
             });
         };
         set(Level::Strained, true, 0);

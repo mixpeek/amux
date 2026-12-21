@@ -90,6 +90,7 @@ pub mod outbound_sender;
 pub mod crm_watch;
 pub mod event_dispatch;
 pub mod host_guard;
+pub mod process_starts;
 pub mod clipboard;
 pub mod host_metrics;
 mod log_retention;

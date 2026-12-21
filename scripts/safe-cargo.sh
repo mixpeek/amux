@@ -25,6 +25,21 @@
 # Usage: scripts/safe-cargo.sh <cargo subcommand and args...>
 #   scripts/safe-cargo.sh check -p amux-server
 #   scripts/safe-cargo.sh clippy -p amux-server --all-targets -- -D warnings
+# RUN NATIVE (MSG-160038, 2026-12-21). python3 on this Mac is an Intel build, and
+# whatever it starts inherits x86_64, so a script started through it ran under
+# Rosetta with everything below it. A translated bash fork cost 9 ms of CPU
+# against 1.2 ms native, and a build waiting its turn polls for as long as the
+# queue lasts. Bash's own $OSTYPE/$HOSTTYPE decide, so a native run starts
+# nothing. exec keeps the pid, so the marker stops a loop where no native slice
+# exists and is stale for a child that inherits it. AMUX_NATIVE_ARCH=0 opts out.
+if [ "${OSTYPE%%[0-9]*}:$HOSTTYPE" = darwin:x86_64 ] && [ "${AMUX_NATIVE_ARCH:-1}" != 0 ] \
+   && [ "${_AMUX_NATIVE_PID:-}" != "$$" ] && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -x /usr/bin/arch ]; then
+  export _AMUX_NATIVE_PID=$$
+  shopt -s execfail
+  exec /usr/bin/arch -arm64 -x86_64 "$BASH" "$0" "$@"
+  shopt -u execfail
+fi
+
 set -euo pipefail
 
 # A concurrency slot bounds invocations, not rustc's internal parallelism or
@@ -333,6 +348,7 @@ _gate_is_waiting() {
   done
   return 1
 }
+_unowned_at=-30
 while [ -z "$_throttle_slot" ]; do
   _polls=$(( _polls + 1 ))
   _judge_load
@@ -358,6 +374,18 @@ while [ -z "$_throttle_slot" ]; do
       if [ -n "$_holder" ] && ! kill -0 "$_holder" 2>/dev/null; then
         rmdir "$_cand" 2>/dev/null || true
         rm -f "$_pidfile" 2>/dev/null || true
+        if mkdir "$_cand" 2>/dev/null; then
+          _throttle_slot="$_cand"
+          break
+        fi
+      fi
+    elif [ $(( SECONDS - _unowned_at )) -ge 30 ]; then
+      # A slot with no pid file belongs to a build about to write one, or to one
+      # killed before it could, and that slot was lost for good: only a pid file
+      # was ever checked. Over a minute old means killed. Checked every 30 s.
+      _unowned_at=$SECONDS
+      if [ -n "$(find "$_cand" -maxdepth 0 -mmin +1 2>/dev/null)" ] && [ ! -f "$_pidfile" ] && rmdir "$_cand" 2>/dev/null; then
+        echo "safe-cargo.sh: slot $_n had no owner for over a minute; taken back (verdict=cargo_slot_unowned_reclaimed)" >&2
         if mkdir "$_cand" 2>/dev/null; then
           _throttle_slot="$_cand"
           break
