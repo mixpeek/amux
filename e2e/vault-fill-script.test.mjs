@@ -12,7 +12,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {chromium} from 'playwright';
+import {launchChromium} from './launch-chromium.mjs';
 
 const js = fs.readFileSync('crates/amux-server/src/api/vault_fill.js', 'utf8');
 const VALUES = {
@@ -44,7 +44,7 @@ const ID_ONLY_FORM = `<form>
 </script>`;
 
 async function run(html, values) {
-  const browser = await chromium.launch();
+  const browser = await launchChromium();
   try {
     const page = await browser.newPage();
     await page.setContent(html);
@@ -149,7 +149,7 @@ const STRIPE_FRAME = `<form onsubmit="event.preventDefault(); document.body.data
 </form>`;
 
 test('the payment-frame submit presses Subscribe, never Pay with', async () => {
-  const browser = await chromium.launch();
+  const browser = await launchChromium();
   try {
     const page = await browser.newPage();
     await page.setContent(STRIPE_FRAME);
@@ -171,7 +171,7 @@ test('the payment-frame submit presses Subscribe, never Pay with', async () => {
 
 // GitHub #525: a dry run names the button and the form's state, and never clicks.
 test('a dry run finds the submit button, unticks Link, reports errors, and clicks nothing', async () => {
-  const browser = await chromium.launch();
+  const browser = await launchChromium();
   try {
     const page = await browser.newPage();
     await page.setContent(`<form onsubmit="event.preventDefault(); document.body.dataset.sub='form'">
@@ -197,7 +197,7 @@ test('a dry run finds the submit button, unticks Link, reports errors, and click
 // AF-1617 run 29: Stripe's card frame also holds the billing address, named by
 // autocomplete tokens like "billing address-line1" and an id "payment-localityInput".
 test("Stripe's billing address fields fill by their autocomplete tokens", async () => {
-  const browser = await chromium.launch();
+  const browser = await launchChromium();
   try {
     const page = await browser.newPage();
     await page.setContent(`<form>
@@ -213,7 +213,7 @@ test("Stripe's billing address fields fill by their autocomplete tokens", async 
 });
 
 test('the payment-frame submit reports what the form shows after the click', async () => {
-  const browser = await chromium.launch();
+  const browser = await launchChromium();
   try {
     const page = await browser.newPage();
     await page.setContent(`<form onsubmit="event.preventDefault(); setTimeout(() => document.getElementById('e').innerHTML = '<p class=p-FieldError>Your address is incomplete.</p>', 300)">
@@ -248,7 +248,7 @@ const PIPO_FORM = `<form>
 </script>`;
 
 test('a PIPO-style checkout: the slash card label opens the fields, and MM/YY, placeholder-only name and ZIP, and a city select fill', async () => {
-  const browser = await chromium.launch();
+  const browser = await launchChromium();
   try {
     const page = await browser.newPage();
     await page.setContent(PIPO_FORM);
@@ -265,7 +265,7 @@ test('a PIPO-style checkout: the slash card label opens the fields, and MM/YY, p
 // MF-5243: a submit that neither confirms nor refuses says what is holding it.
 const ORDER_OUTCOME_JS = rs.match(/pub\(crate\) const ORDER_OUTCOME_JS: &str = r#"([\s\S]*?)"#;/)[1];
 test('the outcome read names a visible challenge, a busy button and an open dialog, never a hidden frame', async () => {
-  const browser = await chromium.launch();
+  const browser = await launchChromium();
   try {
     const page = await browser.newPage();
     await page.setContent(`<h1>Subscribe to Mixpeek</h1>
