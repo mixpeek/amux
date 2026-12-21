@@ -400,6 +400,61 @@ def mark_running(root, worker, run, event):
         return None
 
 
+def command_action(args):
+    """Classify one invocation, excluding read-only options."""
+    while args and (re.match(r'^[A-Za-z_]\w*=', args[0]) or args[0] in (
+            'env', 'command', 'if', 'then', 'else', 'do', '!', 'time', '{', 'nohup')):
+        args = args[1:]
+    if not args:
+        return None
+    exe, words = os.path.basename(args[0]), args[1:]
+    if exe in ('timeout', 'gtimeout') and words and re.fullmatch(r'\d+(?:\.\d+)?[smhd]?', words[0]):
+        return command_action(words[1:])
+    if '--help' in words or '--dry-run' in words or '-h' in words:
+        return None
+    if exe == 'git':
+        while words and words[0] in ('-C', '-c', '--git-dir', '--work-tree'):
+            words = words[2:]
+        if words[:1] == ['push'] and '-n' not in words:
+            return 'land'
+        if words[:1] == ['commit']:
+            return 'commit'
+    if exe == 'amux' and words:
+        if words[0] == 'land' and not set(words[1:]).intersection({
+                'stats', 'status', '--status', '--check', '--list', '--queue', '--lease-check',
+                '--cancel', '--cancel-for', '--promote', '--demote', '--adopt', '--to-head'}):
+            return 'land'
+        if words[0] == 'schedule' and len(words) > 1 and words[1] in ('run', 'add', 'run-now'):
+            return 'schedule'
+    if exe == 'curl' and any(a in ('POST', '-XPOST', '--data', '-d', '--json', '--data-raw') for a in words):
+        # A message body can discuss a batch. Only check a batch URL.
+        if any(re.fullmatch(r'(?:https?://|\$|/)\S*/batch(?:es)?(?:[/#?]\S*)?', a, re.I) for a in words):
+            return 'batch'
+    if exe in ('python', 'python3', 'bash', 'sh', 'node', 'uv'):
+        if 'submit' in words or any(re.search(r'submit[-_]batch|batch[-_]submit', w, re.I) for w in words[:2]):
+            return 'batch'
+    if exe == 'submit' or re.search(r'submit[-_]batch|batch[-_]submit', exe, re.I):
+        return 'batch'
+    return None
+
+
+def without_documents(command):
+    # A shell often writes a file or a commit message before the actual
+    # command. Don't mistake a command quoted in the document for an action.
+    end = None
+    for line in command.splitlines():
+        if end is not None:
+            if line.strip() == end:
+                end = None
+            continue
+        if line.lstrip().startswith('#'):
+            continue
+        match = re.search(r"(?<!<)<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?", line)
+        if match:
+            end = match.group(1)
+        yield line
+
+
 def direction_event(data):
     """Classify common action shapes for shadow measurement. Never infer permission."""
     edge = data.get('hook_event_name')
@@ -419,39 +474,26 @@ def direction_event(data):
     if not isinstance(command, str) or not re.search(r'land|push|commit|submit|batch|schedule', command, re.I):
         return None
     import shlex
+    source = '\n'.join(without_documents(command[:32768].replace('\\\n', '')))
+    lexer = shlex.shlex(source, posix=True, punctuation_chars=';&|()\n')
+    lexer.whitespace = ' \t\r'
+    lexer.whitespace_split = True
+    lexer.commenters = ''
+    args = []
     try:
-        lexer = shlex.shlex(command[:16384], posix=True, punctuation_chars=';&|\n')
-        lexer.whitespace = ' \t\r'
-        lexer.whitespace_split = True
-        args = []
         for word in lexer:
-            if word and not word.strip(';&|\n'):
+            if word and not word.strip(';&|()\n'):
+                action = command_action(args)
+                if action:
+                    return action
                 args = []
-                continue
-            if not args and (re.match(r'^[A-Za-z_]\w*=', word) or word in ('env', 'command')):
-                continue
-            if len(args) == 1 and os.path.basename(args[0]) in ('timeout', 'gtimeout') and re.fullmatch(
-                    r'\d+(?:\.\d+)?[smhd]?', word):
-                args = []
-                continue
-            args.append(word)
-            exe = os.path.basename(args[0])
-            if exe == 'git' and word in ('push', 'commit') and len(args) >= 2:
-                if all(x == '-C' for x in args[1:-1:2]) and len(args) % 2 == 0:
-                    return 'commit' if word == 'commit' else 'land'
-            if exe == 'amux' and len(args) == 2 and word == 'land':
-                return 'land'
-            if exe == 'amux' and len(args) == 3 and args[1] == 'schedule' and word in ('run','add','run-now'):
-                return 'schedule'
-            if exe in ('python','python3','bash','sh','node','uv') or len(args) == 1:
-                if word == 'submit' or re.search(r'(submit[-_]batch|batch[-_]submit)', word, re.I):
-                    return 'batch'
-            if exe == 'curl' and any('batch' in a.lower() for a in args) and any(
-                    a in ('POST','-XPOST','--data','-d','--json','--data-raw') for a in args):
-                return 'batch'
+            else:
+                args.append(word)
     except ValueError:
+        # A truncated final argument cannot establish permission.
         pass
-    return None
+    return command_action(args)
+
 
 
 def direction_request(root, worker, run, event):

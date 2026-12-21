@@ -82,6 +82,11 @@ class NativeStatus(unittest.TestCase):
                 ('timeout 30 python3 /tmp/client.py status', None), ('amux schedule run task', 'schedule'),
                 ('curl -X POST https://example.invalid/batches', 'batch'), ('git log --oneline', None),
                 ('curl -D headers https://example.invalid/batches', None),
+                ('curl -d \'{"msg":"batch"}\' https://example.invalid/send', None),
+                ('amux land --status', None), ('amux land --help', None), ('amux land stats', None),
+                ('amux land --cancel', None), ('git push --dry-run', None),
+                ('cat <<EOF\ngit commit -m example\nEOF\namux land --status', None),
+                ("cat <<'EOF'\nwe're waiting for the build\nEOF\ngit -c color.ui=false commit -F file", 'commit'),
                 ('echo "git commit"', None), ('cat batch.log', None)]:
             with self.subTest(command=command):
                 self.assertEqual(fn(dict(hook_event_name='PreToolUse',tool_name='Bash',
