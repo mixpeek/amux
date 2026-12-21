@@ -50,7 +50,10 @@
     zip: ['[autocomplete~="postal-code"]'].concat(by(INP, ['zip', 'postal', 'postcode']), ph(['zip', 'postal code', 'postcode']),
       ['input[aria-label*="zip" i]', 'input[aria-label*="postal" i]', 'input[aria-label*="postcode" i]']),
     country: ['[autocomplete~="country"]', '[autocomplete~="country-name"]'].concat(by(SEL, ['country'])),
-    email: ['[autocomplete="email"]', 'input[type="email"]'],
+    // Stripe's hosted checkout asks in a text box with other autocomplete tokens
+    // beside "email" (SM-400, 2026-12-21). Never a tick box such as "email me offers".
+    email: ['input[autocomplete="email"]', 'input[type="email"]', 'input[autocomplete~="email"]', 'input[inputmode="email"]']
+      .concat(by(INP, ['email']), ph(['email', 'you@example'])).map(q => q + ':not([type="checkbox"]):not([type="radio"])'),
   };
   const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
   const norm = (x) => String(x == null ? '' : x).trim().toLowerCase();

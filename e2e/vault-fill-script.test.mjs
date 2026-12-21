@@ -69,6 +69,18 @@ test('id-only fields, a "1 - January" month select and a masked card number all 
   assert.equal(fields['add-zip'], '10001');
 });
 
+// SM-400, 2026-12-21: a hosted checkout's email box is a text input, and the
+// order went out with it empty ("Your email address is incomplete").
+test('an email box that is not type=email is filled, and an offers tick box is left alone', async () => {
+  for (const box of ['<input id="contact" type="text" autocomplete="email webauthn">', '<input id="contact" type="text" inputmode="email">',
+    '<input id="email" type="text">', '<input id="contact" type="text" name="customer_email">', '<input id="contact" type="text" placeholder="you@example.com">']) {
+    const { r, fields } = await run(`<form><input type="checkbox" name="emailOffers" id="offers">${box}<input autocomplete="cc-number" id="n"></form>`, VALUES);
+    assert.ok(r.filled.includes('email'), `${box}: ${JSON.stringify(r)}`);
+    assert.equal(fields.contact ?? fields.email, VALUES.email, box);
+    assert.equal(fields.offers, 'on', 'the tick box keeps its own value');
+  }
+});
+
 test('a page with no payment fields fills nothing, and says so', async () => {
   const { r } = await run('<form><input id="search"><button>Go</button></form>', VALUES);
   assert.deepEqual(r.filled, []);
