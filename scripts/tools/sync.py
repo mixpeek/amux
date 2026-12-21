@@ -5,7 +5,7 @@
 
 For each tool in tools/registry.json: find the commit its newest upstream release
 names, fetch that commit's builds from the amux repo's tools-build artifacts (the
-CLI for this Mac, the browser build), check them, and switch to them. The CLI and
+CLI for this machine, the browser build), check them, and switch to them. The CLI and
 the browser build are installed and switched separately, so one that is built
 still arrives while the other is pending.
 
@@ -281,8 +281,18 @@ def main(argv):
         # The app's shared folder (the Craft tab lists it; the proxy grants it).
         import mcp_proxy
         os.makedirs(mcp_proxy.craft_dir(tid), exist_ok=True)
-        names = at.artifact_names(tid, up["sha"])
+        target = at.host_target()
+        names = at.artifact_names(tid, up["sha"], target)
         kinds = tool.get("kinds", ("cli", "web"))
+        if "cli" in kinds and not target:
+            # Fetching another machine's build only fails at launch ("Exec format
+            # error", every Linux box before 2026-12-21), so say why there is none.
+            import platform
+            kinds = [k for k in kinds if k != "cli"]
+            st["cli_unsupported"] = f"no CLI is built for {platform.system()} {platform.machine()}"
+            log("tool_cli_unsupported", tool=tid, system=platform.system(), machine=platform.machine())
+        else:
+            st.pop("cli_unsupported", None)
         for kind in kinds:
             kind_dir = os.path.join(ROOT, tid, kind)
             if installed_sha(kind_dir) == up["sha"][:12] and st.get(kind):
@@ -305,7 +315,7 @@ def main(argv):
                 failed += 1
                 st[kind + "_error"] = str(e)[:500]
                 log("tool_install_failed", tool=tid, kind=kind, tag=up["tag"], error=str(e)[:500])
-        st["verdict"] = "tool_current" if all(st.get(k) and st[k]["sha"] == up["sha"] for k in kinds) else \
+        st["verdict"] = "tool_unsupported" if not kinds else "tool_current" if all(st.get(k) and st[k]["sha"] == up["sha"] for k in kinds) else \
             "tool_partial" if st.get("cli") or st.get("web") else "tool_not_installed"
     if not dry:
         install_lib()

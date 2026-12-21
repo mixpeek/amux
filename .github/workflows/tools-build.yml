@@ -1,9 +1,10 @@
 # Builds the outside apps in tools/registry.json (docs/design/external-tools.md):
-# each app's headless CLI for this Mac (macos aarch64) and its browser build, at
-# the commit its newest upstream release names. A build is named by that commit
-# (tool-<id>-<sha12>-cli-macos-aarch64, tool-<id>-<sha12>-web), so a commit that
-# is already built is skipped, and the Mac's installer (scripts/tools/sync.py)
-# fetches by the same names. The builds run here rather than on the Mac because
+# each app's headless CLI for every machine amux runs on (amux_tools.CLI_TARGETS:
+# macos-aarch64, linux-x86_64) and its browser build, at the commit its newest
+# upstream release names. A build is named by that commit and target
+# (tool-<id>-<sha12>-cli-<target>, tool-<id>-<sha12>-web), so a commit that is
+# already built is skipped, and each machine's installer (scripts/tools/sync.py)
+# fetches the names for its own target. The builds run here rather than on the Mac because
 # the Mac runs the fleet; a public repo's runners cost nothing.
 #
 # Upstream code runs in these jobs (build scripts), so the token is read-only and
@@ -69,8 +70,8 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
-    name: ${{ matrix.id }} ${{ matrix.kind }}
-    runs-on: ${{ matrix.kind == 'cli' && 'macos-15' || 'ubuntu-latest' }}
+    name: ${{ matrix.id }} ${{ matrix.kind }} ${{ matrix.target }}
+    runs-on: ${{ matrix.runs_on }}
     # VectorCraft from a cold cache: 37 min to compile, 47 in wasm-bindgen, then
     # 13 in wasm-opt. It was cancelled at 90 with wasm-opt running (run 50342975930).
     timeout-minutes: 150
@@ -116,8 +117,17 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: tools-${{ matrix.id }}-${{ matrix.kind }}-${{ runner.os }}-${{ hashFiles('src/Cargo.lock') }}
-          restore-keys: tools-${{ matrix.id }}-${{ matrix.kind }}-${{ runner.os }}-
+          key: tools-${{ matrix.id }}-${{ matrix.kind }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/Cargo.lock') }}
+          restore-keys: tools-${{ matrix.id }}-${{ matrix.kind }}-${{ runner.os }}-${{ runner.arch }}-
+      # The system libraries the apps' own Linux CI installs (amux_tools.LINUX_BUILD_PACKAGES).
+      - name: Linux build packages
+        if: matrix.packages != ''
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends $PACKAGES
       - name: Build the CLI
         if: matrix.kind == 'cli'
         working-directory: src
@@ -216,6 +226,7 @@ jobs:
         env:
           ID: ${{ matrix.id }}
           KIND: ${{ matrix.kind }}
+          TARGET: ${{ matrix.target }}
           TAG: ${{ matrix.tag }}
           SHA: ${{ matrix.sha }}
           REPO: ${{ matrix.repo }}
@@ -223,7 +234,8 @@ jobs:
         run: |
           python3 - <<'EOF'
           import json, os, time
-          json.dump({"id": os.environ["ID"], "kind": os.environ["KIND"], "repo": os.environ["REPO"],
+          json.dump({"id": os.environ["ID"], "kind": os.environ["KIND"],
+                     "target": os.environ["TARGET"] or None, "repo": os.environ["REPO"],
                      "tag": os.environ["TAG"], "sha": os.environ["SHA"],
                      "bin": os.environ["BIN"] if os.environ["KIND"] == "cli" else None,
                      "built_at": int(time.time()), "run_id": os.environ["GITHUB_RUN_ID"]},
