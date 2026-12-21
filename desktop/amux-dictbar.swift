@@ -186,7 +186,7 @@ final class GlobalDictation {
             let w = DispatchWorkItem { [weak self] in
                 guard let self = self, self.down, !self.used else { return }
                 self.held = true
-                self.begin(how: "fn")
+                self.begin(how: Self.prefs.hold.rawValue)
             }
             holdWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: w)
