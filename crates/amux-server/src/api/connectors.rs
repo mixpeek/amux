@@ -1068,6 +1068,7 @@ fn in_default_google_grant(id: &str) -> bool {
 }
 
 fn google_union_scopes(requesting: &Provider) -> String {
+    // Consent for the requesting connector also asks for its optional scopes.
     let mut set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for p in REGISTRY.iter().filter(|p| p.category == "Google") {
         if p.id != requesting.id && !in_default_google_grant(p.id) {
@@ -1077,12 +1078,24 @@ fn google_union_scopes(requesting: &Provider) -> String {
             set.extend(scopes.split_whitespace().map(String::from));
         }
     }
+    set.extend(optional_scopes(requesting.id).split_whitespace().map(String::from));
     set.extend(
         super::gmail_auth::GMAIL_SCOPES
             .iter()
             .map(|s| s.to_string()),
     );
     set.into_iter().collect::<Vec<_>>().join(" ")
+}
+
+/// Scopes a new consent asks for that the connector works without. They stay
+/// out of the registry's `scopes`, which every saved grant is judged against and
+/// every service-account mint asks for whole: requiring youtube.force-ssl (only
+/// captions need it) would report working YouTube accounts as needing auth.
+fn optional_scopes(id: &str) -> &'static str {
+    match id {
+        "google-youtube" => "https://www.googleapis.com/auth/youtube.force-ssl",
+        _ => "",
+    }
 }
 
 /// Plain-words capability for one OAuth scope, and whether it is DESTRUCTIVE.
@@ -1129,6 +1142,14 @@ fn scope_capability(scope: &str) -> (String, bool) {
         ),
         "https://www.googleapis.com/auth/calendar" => (
             "Google Calendar — read, create, edit and DELETE events".into(),
+            true,
+        ),
+        "https://www.googleapis.com/auth/youtube.upload" => (
+            "YouTube: upload videos and set their thumbnails on this channel".into(),
+            false,
+        ),
+        "https://www.googleapis.com/auth/youtube.force-ssl" => (
+            "YouTube: manage this channel, including captions, and EDIT OR DELETE its videos".into(),
             true,
         ),
         "https://www.googleapis.com/auth/userinfo.email" => {
@@ -2206,6 +2227,8 @@ async fn begin_auth(
                 // may refuse a consent that asks for them: YouTube's own
                 // scopes only, and no include_granted_scopes. The chooser
                 // stays, since it is where the brand account is picked.
+                let scope = format!("{scopes} {}", optional_scopes(p.id)).trim().to_string();
+                granted_scope = scope.clone();
                 let verifier = token_urlsafe(64);
                 let challenge = base64url_nopad(&Sha256::digest(verifier.as_bytes()));
                 let hint = login
@@ -2219,7 +2242,7 @@ async fn begin_auth(
                          &code_challenge={challenge}&code_challenge_method=S256",
                         urlencode(&client_id),
                         urlencode(&redirect_uri),
-                        urlencode(scopes),
+                        urlencode(&scope),
                     ),
                     Some(verifier),
                 )
@@ -5771,6 +5794,18 @@ mod tests {
         assert_eq!(stored["scopes"], "chat:write,channels:history");
     }
 
+    /// Asked for on consent, never required: a grant without it stays healthy.
+    #[test]
+    fn youtube_captions_scope_is_requested_but_not_required() {
+        let yt = provider("google-youtube").unwrap();
+        let Auth::OAuth2 { scopes, .. } = yt.auth else { panic!("oauth") };
+        assert!(!scopes.contains("force-ssl"), "a required scope would flag every saved YouTube grant");
+        assert!(missing_scopes(scopes, Some(scopes)).is_empty());
+        assert!(google_union_scopes(yt).contains("youtube.force-ssl"));
+        let gmail = provider("google-gmail").unwrap();
+        assert!(!google_union_scopes(gmail).contains("youtube.force-ssl"), "a Gmail consent never asks to manage YouTube");
+    }
+
     #[tokio::test]
     async fn a_brand_grant_asks_for_youtube_only_and_hints_the_owner_login() {
         let home = home_with_google_client();
@@ -5786,7 +5821,8 @@ mod tests {
         let want_scope = urlencode(
             "https://www.googleapis.com/auth/youtube.upload \
              https://www.googleapis.com/auth/youtube.readonly \
-             https://www.googleapis.com/auth/yt-analytics.readonly",
+             https://www.googleapis.com/auth/yt-analytics.readonly \
+             https://www.googleapis.com/auth/youtube.force-ssl",
         );
         assert_eq!(qparam(url, "scope"), Some(want_scope.as_str()), "YouTube's scopes and nothing else: {url}");
         assert_eq!(qparam(url, "login_hint"), Some(urlencode(OWNER).as_str()));
@@ -5796,7 +5832,7 @@ mod tests {
         assert_eq!(qparam(url, "access_type"), Some("offline"));
         assert_eq!(qparam(url, "code_challenge_method"), Some("S256"));
         assert_eq!(v["account"], json!(BRAND));
-        assert_eq!(v["scopes"].as_str().unwrap().split_whitespace().count(), 3, "{v}");
+        assert_eq!(v["scopes"].as_str().unwrap().split_whitespace().count(), 4, "{v}");
 
         // No login: no hint at all, never the channel name.
         let (_, v) = send_json(&app, "POST", "/api/connectors/google-youtube/auth?account=mixpeek%40youtube.brand").await;

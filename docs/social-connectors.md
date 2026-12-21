@@ -37,6 +37,26 @@ for and the privacy the platform applied. The `social-metrics` job stores one
 snapshot per post at 24h, 72h and 7d (`GET /api/social/posts`). A failed read
 is stored with `measured: false` and its error, then retried.
 
+### YouTube thumbnail and captions
+
+`POST /api/social/posts` for YouTube also takes:
+
+- `thumbnail`: a path to a .jpg, .jpeg or .png of at most 2 MB, set with
+  thumbnails.set right after the upload.
+- `captions`: a path to an .srt, inserted with captions.insert.
+- `captions_language`: the track's language, default `en`.
+
+```json
+{"platform": "youtube", "file": "/path/clip.mp4", "title": "8 agents",
+ "thumbnail": "/path/thumbs/youtube-1280x720.jpg", "captions": "/path/clip.srt"}
+```
+
+Either step failing leaves the video up: the reply's `thumbnail` and `captions`
+read `{"status": "ok"}` or `{"status": "failed", "error": ...}`. Captions need
+the youtube.force-ssl scope. An OAuth account gets it on reconnect; a Workspace
+channel minted through the service account needs it delegated in Workspace
+Admin. Other platforms refuse both fields with 400.
+
 ### Queue a post for later, or for several platforms
 
 ```bash
