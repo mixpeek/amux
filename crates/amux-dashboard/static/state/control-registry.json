@@ -6678,6 +6678,30 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recRenderDetail": {
+      "kind": "command._recRenderDetail",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recSeek": {
+      "kind": "command._recSeek",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recSelect": {
+      "kind": "command._recSelect",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recSendWorkers": {
+      "kind": "command._recSendWorkers",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recSetFilter": {
       "kind": "command._recSetFilter",
       "feedback_required": true,
@@ -6690,8 +6714,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recSetTab": {
+      "kind": "command._recSetTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recShare": {
       "kind": "command._recShare",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recShowPlayer": {
+      "kind": "command._recShowPlayer",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -6824,6 +6860,12 @@
     },
     "_recorderPauseToggle": {
       "kind": "command._recorderPauseToggle",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recorderPlay": {
+      "kind": "command._recorderPlay",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7430,6 +7472,12 @@
     },
     "_scrRender": {
       "kind": "command._scrRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrRetarget": {
+      "kind": "command._scrRetarget",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
