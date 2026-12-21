@@ -78955,6 +78955,19 @@ function _pubFileRow(l) {
     <button class="btn" onclick="_copyTextWithToast('${escJs(href)}', 'Link copied')">Copy</button>
     <button class="btn danger" onclick="_pubRevoke('${id}')">Turn off</button></div>`;
 }
+// An endpoint: its worker, what it may do, and Approve / Decline or Turn off.
+// It has no page to preview and its key is never shown here.
+function _pubEndpointRow(l) {
+  const id = escJs(l.id), ep = l.endpoint || {}, caps = (ep.caps || []).join(' and ') || 'nothing';
+  const what = 'API endpoint for <b>' + esc(ep.worker || '?') + '</b>: ' + esc(caps) + ' &middot; ' + esc(l.short_path || l.path || '');
+  const actions = l.pending
+    ? `<button class="btn primary" onclick="_pubApprove('${id}')">Approve</button><button class="btn danger" onclick="_pubRevoke('${id}')">Decline</button>`
+    : `<button class="btn danger" onclick="_pubRevoke('${id}')">Turn off</button>`;
+  return `<div class="pub-file${l.pending ? ' pub-pending' : ''}" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l) + ' endpoint ' + (ep.worker || ''))}">
+    <span class="pub-file-icon" aria-hidden="true">${_icon('globe')}</span>
+    <div class="pages-row-main"><b>${esc(_pubName(l))}</b>${l.pending ? '<span class="ui-help pub-pending-note">Waiting for your approval: it answers nobody yet.</span>' : ''}
+      <span class="ui-help">${what}</span></div>${actions}</div>`;
+}
 // The card's ⋮ menu (the shared .card-menu): open, copy, remove. On a phone
 // Remove / Turn off live only here, keeping one row of controls.
 function _pubMenuClose() { document.getElementById('pub-menu')?.remove(); document.removeEventListener('click', _pubMenuClose); }
@@ -79103,7 +79116,7 @@ async function _peekAppsLoad() {
       + 'To align another app, open <a href="#" onclick="event.preventDefault();closePeek();switchView(\'pages\')">Apps</a> and pick Assign worker from its &#x22EE; menu.</div>';
     return;
   }
-  const kindOf = l => l.kind === 'internal' ? 'Inside amux' : l.kind === 'file' ? 'Public file' : 'Public app';
+  const kindOf = l => l.kind === 'internal' ? 'Inside amux' : l.kind === 'file' ? 'Public file' : l.kind === 'endpoint' ? 'API endpoint' : 'Public app';
   const row = (name, kind, meta, open, extra) => `<div class="wapp-row"><div class="wapp-main"><b>${name}</b>`
     + `<span class="ui-help">${kind}${meta ? ' &middot; ' + meta : ''}</span></div>${extra || ''}${open}</div>`;
   const html = pages.map(p => row(esc(p.title || p.name), 'HTML app', esc(p.url || ''),
@@ -79124,7 +79137,12 @@ async function _peekAppsLoad() {
 async function _pubApprove(id) {
   const l = _pubLinks.find(x => x.id === id);
   const what = l && l.file ? 'the file or folder ' + l.file : 'the app on port ' + (l ? l.port : '');
-  const ask = l && l.kind === 'internal'
+  const ep = l && l.kind === 'endpoint' ? (l.endpoint || {}) : null;
+  const ask = ep
+    ? 'Turn on this API endpoint for ' + (ep.worker || '?') + ' (' + (ep.caps || []).join(' and ') + ')? Whoever holds its key can '
+      + ((ep.caps || []).some(c => c === 'ask' || c === 'run') ? 'send requests that reach ' + (ep.worker || 'the worker') + ' as untrusted input,' : 'send events')
+      + ' until you turn it off.'
+    : l && l.kind === 'internal'
     ? (l.file ? 'Show ' + what + ' inside amux? Only you, signed in, can open it.'
       : 'Open ' + what + ' inside amux? It runs with your amux access, so approve only an app you trust.')
     : 'Make ' + what + ' public? Anyone with the link can open it, without signing in, until you turn it off.';
@@ -79164,8 +79182,9 @@ async function _pubList() {
   for (const [kind, id] of Object.entries(ids)) {
     const el = document.getElementById(id);
     if (!el) continue;
-    const rows = _pubLinks.filter(l => l.kind === kind).sort((a, b) => (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
-    const draw = kind === 'file' ? _pubFileRow : _pubCard;
+    // Endpoints (an API bound to one worker, endpoint_links.rs) list with the public apps.
+    const rows = _pubLinks.filter(l => l.kind === kind || (kind === 'app' && l.kind === 'endpoint')).sort((a, b) => (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
+    const draw = l => l.kind === 'endpoint' ? _pubEndpointRow(l) : kind === 'file' ? _pubFileRow(l) : _pubCard(l);
     el.innerHTML = (kind !== 'internal' && rows.length ? unknown : '')
       + (rows.length ? rows.map(draw).join('') : _PUB_EMPTY[kind]);
   }

@@ -9202,11 +9202,13 @@ cmd_publish() {
   local kind=app target title origin=0
   # --api "METHOD /api/path" (repeatable): amux calls the app asks for. A
   # published app has no amux access otherwise (governance PR 5).
-  local -a api_rules=() rest=()
+  local -a api_rules=() rest=() caps=()
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == --api ]]; then
       [[ -n "${2:-}" ]] || die "usage: --api \"METHOD /api/path\""
       api_rules+=("$2"); shift 2
+    elif [[ "$1" == --log || "$1" == --ask || "$1" == --run ]]; then
+      caps+=("${1#--}"); shift
     else
       rest+=("$1"); shift
     fi
@@ -9224,6 +9226,15 @@ ${BOLD}amux publish${RESET}: apps and files in the Apps tab
                                                own cookies: for an app with a login or session
                                                that breaks under /pub/<id>/
   amux publish --file PATH [TITLE]             A file or folder for anyone with the link
+  amux publish --endpoint WORKER [--log] [--ask] [--run] [TITLE]
+                                               An API at /pub/<id>/ bound to WORKER, for a
+                                               server-side relay (a Cloudflare Worker) that
+                                               holds its key: --log appends JSON events to
+                                               the worker's .amux-endpoint/<id>/log/, --ask
+                                               hands visitor questions to the worker as
+                                               untrusted input, --run takes structured calls
+                                               ({workflow, input}) the worker answers with a
+                                               JSON result. A worker may bind only itself.
   amux publish --list                          List them
   amux publish PORT [TITLE] --api "POST /api/sessions/NAME/send"
                                                Ask for amux calls the app needs
@@ -9242,6 +9253,10 @@ start a web server for static files: it serves every file beside them.
 
 Anything a worker adds stays PENDING (a public link serves nobody, an app
 inside amux does not open) until the owner approves it in the Apps tab.
+
+An endpoint's key is saved to ~/.amux/endpoint-keys/ID.key (0600), shown
+nowhere else and stored by the server only as a hash. Callers send it as
+X-Amux-Endpoint-Key. Keep it in the relay's secrets, never in a web page.
 
 An app gets its own amux credential, saved to ~/.amux/app-tokens/ID.token.
 Start the app with AMUX_APP_TOKEN set to it; the app sends it as
@@ -9264,7 +9279,8 @@ if not d.get("public_url"):
 if not links:
     print("nothing published")
 for l in links:
-    what = l["file"] if l.get("file") else "port %s" % l["port"]
+    ep = l.get("endpoint") or {}
+    what = l["file"] if l.get("file") else ("worker %s, %s" % (ep.get("worker"), "+".join(ep.get("caps") or [])) if ep else "port %s" % l["port"])
     state = "PENDING" if l.get("pending") else ("public" if l.get("public") else "inside")
     print(l["id"], l["kind"], state, what, l.get("url") or l["path"], ("  " + l["title"]) if l.get("title") else "")
 '
@@ -9277,6 +9293,42 @@ for l in links:
         "$AMUX_API/api/page-links/$2" 2>/dev/null || echo 000)
       [[ "$code" == 2* ]] || die "not removed: server answered HTTP $code"
       echo "removed $2"
+      return 0
+      ;;
+    --endpoint|endpoint)
+      [[ -n "${2:-}" ]] || die "usage: amux publish --endpoint WORKER [--log] [--ask] [--run] [TITLE]"
+      [[ ${#caps[@]} -gt 0 ]] || die "name at least one capability: --log, --ask, --run"
+      local ebody
+      ebody=$(python3 -c '
+import json, sys
+print(json.dumps({"kind": "endpoint", "worker": sys.argv[1], "title": sys.argv[2], "caps": sys.argv[3:]}))' "$2" "${3:-}" "${caps[@]}")
+      _curl -sk -m 15 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+        -d "$ebody" "$AMUX_API/api/page-links" | python3 -c '
+import json, os, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit("amux server not responding")
+if "error" in d:
+    sys.exit("not published: " + str(d["error"]))
+key = d.pop("endpoint_key", None)
+print("id: " + d["id"])
+print("url: " + (d.get("url") or d["path"] + "   (address unknown: set AMUX_PUBLIC_URL in server.env)"))
+if key:
+    # Shown once; kept out of the transcript, like an app credential.
+    kdir = sys.argv[1]
+    os.makedirs(kdir, mode=0o700, exist_ok=True)
+    kpath = os.path.join(kdir, d["id"] + ".key")
+    fd = os.open(kpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(key + "\n")
+    print("key: saved to %s (0600). Put it in the relay, e.g. wrangler secret put AMUX_ENDPOINT_KEY < %s; send it as X-Amux-Endpoint-Key" % (kpath, kpath))
+ep = d.get("endpoint") or {}
+print("worker: %s  capabilities: %s" % (ep.get("worker"), ", ".join(ep.get("caps") or [])), file=sys.stderr)
+if d.get("pending"):
+    print("PENDING: it answers nothing (404) until the owner approves it in the Apps tab. Tell the owner it is waiting there.", file=sys.stderr)
+print("Listed in the Apps tab; remove with: amux publish --revoke " + d["id"], file=sys.stderr)
+' "${AMUX_HOME:-$HOME/.amux}/endpoint-keys"
       return 0
       ;;
     --internal) kind=internal; shift ;;

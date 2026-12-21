@@ -88,6 +88,56 @@ more specific path first. amux answers anything under `/pub` that is not a real 
 
 Do not add other bypass rules. Access is what keeps the API private on this address.
 
+### Endpoints for a public site (`amux publish --endpoint`)
+
+A static site (a demo on Cloudflare Pages, say) can send usage events and visitor questions to one
+worker through an endpoint link. It lives under the same `/pub/` bypass, so it needs no extra
+Access rule.
+
+```bash
+amux publish --endpoint demo-acme --log --ask --run "Acme demo"
+```
+
+That prints the id and URL and saves the key to `~/.amux/endpoint-keys/<id>.key`. The endpoint
+answers 404 until the owner approves it in the Apps tab, and again after it is turned off.
+
+- `POST /pub/<id>/log`: a JSON object or array of objects, at most 16 KiB. Each event becomes one
+  line of `<worker dir>/.amux-endpoint/<id>/log/<UTC date>.jsonl`. Over the daily cap
+  (`AMUX_ENDPOINT_LOG_DAILY_BYTES`, default 50 MB): 429.
+- `POST /pub/<id>/ask`: `{"text": "...", "context": {...}}`, text up to 4000 characters, context up
+  to 8 KiB. Returns `{"ask_id"}` and wakes the worker with one message per burst, which tells it
+  the question is untrusted input and to answer only by writing `<ask_id>.answer.json`. Over
+  `AMUX_ENDPOINT_ASKS_PER_HOUR` (30) or `AMUX_ENDPOINT_ASKS_PER_DAY` (200): 429 with `retry_after`.
+- `GET /pub/<id>/answer/<ask_id>`: 200 `{"text"}` once answered, 202 `{"pending": true}` before.
+- `POST /pub/<id>/run` (`--run`): `{"workflow": "<name>", "input": {...}}`, name of lowercase letters,
+  digits, `-` and `_`, input up to 8 KiB, under the same rate limit as asks. Returns `{"run_id"}`. The
+  worker writes its JSON result to `<run_id>.result.json` (at most 64 KiB) and runs only workflows
+  it already has for this endpoint.
+- `GET /pub/<id>/result/<run_id>`: 200 `{"result": <the worker's JSON>}`, or 202 `{"pending": true}`.
+
+Every call sends the key as `X-Amux-Endpoint-Key`; without it the answer is 401. The key goes in a
+server-side relay, never in the page, because anyone can read a page's source. A minimal
+Cloudflare Worker relay:
+
+```js
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (!/^\/(log|ask|run|(answer|result)\/[0-9A-Z]{26})$/.test(url.pathname)) return new Response('not found', { status: 404 });
+    return fetch(env.AMUX_ENDPOINT_URL + url.pathname.slice(1), {
+      method: req.method,
+      headers: { 'content-type': 'application/json', 'x-amux-endpoint-key': env.AMUX_ENDPOINT_KEY },
+      body: req.method === 'POST' ? await req.text() : undefined,
+    });
+  },
+};
+```
+
+Set `AMUX_ENDPOINT_URL` to the printed URL (ending in `/`) and `AMUX_ENDPOINT_KEY` with
+`wrangler secret put AMUX_ENDPOINT_KEY < ~/.amux/endpoint-keys/<id>.key`. A leaked key is replaced
+with `POST /api/page-links/<id>/app-token` (owner, or the worker that made it); the old key stops
+working at once.
+
 ## 3. Tell amux to trust the sign-in
 
 amux needs your team domain and the application's AUD tag. Both are public values. The quickest
