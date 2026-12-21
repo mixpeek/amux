@@ -6924,7 +6924,12 @@ USAGE
   code=$(_move_post 1) || code="000"
   case "$code" in
     200) ;;
-    401) die "amux import: $base refused the sign-in (HTTP 401). Check --user and the password." ;;
+    401)
+      # The door says "sign in required" for a wrong password. amux behind it names another reason, and
+      # "check the password" then sends the reader the wrong way (Modal box, 2026-12-21).
+      local why; why=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("reason") or "")' "$resp" 2>/dev/null) || why=""
+      [[ -z "$why" ]] || die "amux import: $base took the request but its amux refused it (HTTP 401, reason: $why). The password is not the problem."
+      die "amux import: $base refused the sign-in (HTTP 401). Check --user and the password." ;;
     403) die "amux import: $base refused the import (HTTP 403): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("error",""))' "$resp" 2>/dev/null). Only the server owner can import." ;;
     *) die "amux import: dry run failed (HTTP $code): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("error",""))' "$resp" 2>/dev/null || head -c 300 "$resp")" ;;
   esac

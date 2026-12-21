@@ -100,7 +100,7 @@ class DoorJoin(unittest.TestCase):
 
     def test_1_owner_has_no_member_token_and_administers_the_org(self):
         code, user, member, _ = self.check(basic=f"{OWNER}:{OWNER_PW}")
-        self.assertEqual((code, user, member), (200, OWNER, None))
+        self.assertEqual((code, user, member), (200, OWNER, ""))
         self.assertEqual(self.amux_as(member, "GET", "/api/org/invites")[0], 200)
         self.assertEqual(self.check(basic=f"{OWNER}:wrong-password")[0], 401)
 
@@ -197,7 +197,7 @@ class DoorJoin(unittest.TestCase):
         code, r, _ = self.door("GET", "/_door/enter?t=" + self.entry(OWNER))
         self.assertEqual((code, r.getheader("Location")), (303, "/"))
         cookie = "; ".join(v.split(";")[0] for k, v in r.getheaders() if k.lower() == "set-cookie")
-        self.assertEqual(self.check(cookie=cookie)[:3], (200, OWNER, None))
+        self.assertEqual(self.check(cookie=cookie)[:3], (200, OWNER, ""))
         # Expired, forged, another server's, and a stranger's links do not sign anyone in.
         for t in (self.entry(OWNER, exp=time.time() - 1), self.entry(OWNER, secret="cd" * 32),
                   self.entry(OWNER, aud="other"), self.entry("stranger@example.com")):

@@ -46,6 +46,14 @@ class OwnerProof(unittest.TestCase):
         self.write_proof("SECRET-1")
         self.assertNotIn("X-Amux-Front-Door-Owner", dict(self.door.check_headers("stranger", None)))
 
+    def test_the_owner_answer_carries_an_empty_member_header(self):
+        # Caddy 2.6 copies a header the answer lacks as its own placeholder text, and amux then
+        # refuses the owner as a member that names nobody (box import, 2026-12-21).
+        for proof in (None, "SECRET-1"):
+            if proof:
+                self.write_proof(proof)
+            self.assertEqual(dict(self.door.check_headers("owner", None)).get("X-Amux-Member"), "")
+
     def test_no_secret_yet_means_no_header(self):
         self.assertNotIn("X-Amux-Front-Door-Owner", dict(self.door.check_headers("owner", None)))
 
