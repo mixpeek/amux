@@ -257,6 +257,17 @@ disabled and does not pass it; `enforce` passes it with `--settings` and sets
 refuses to run the shell instead of running it unconfined; `off` writes nothing.
 `GET /api/workers/{name}/sandbox` shows each rule's source and the measured
 runtime; counters are under `cli_sandbox`. Codex lanes report `unsupported`.
+Home credential files are denied too (`cli_sandbox::CREDENTIALS`): `.my.cnf`,
+`.s3cfg`, `.vault-token`, `~/.config/op`, `~/.password-store`, `.git-credentials`,
+the Gemini and Codex sign-ins by default, and `~/.ssh`, `~/.gnupg`, `~/.aws` and
+`~/.config/gcloud`, which Claude Code's own sandbox preset already denies (measured
+on 2.1.353); `.pgpass`, `.netrc`, `~/.kube/config`, `~/.docker/config.json`, `.npmrc`
+and `.pypirc` only when the owner opts in, because lanes use them.
+`AMUX_CAP_CREDENTIALS` (worker, group or global, most specific wins) takes names:
+`gcloud,ssh` grants (for a preset one that writes `sandbox.filesystem.allowRead`,
+so a gcloud lane can be granted instead of broken), `-kube` denies, `*` and `-*`
+cover all; the view lists each credential with its decision and an unknown name is
+logged, never guessed.
 
 **Customer boundary** (governance PR 17, `api/customer_isolation.rs`): the owner
 marks a group (or a worker, or the whole server) with `AMUX_CAP_ISOLATION=boundary`;
