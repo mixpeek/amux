@@ -6,10 +6,12 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/scn.XXXXXX")"; trap 'rm -rf -- "${T:?}"' EXIT
-mkdir -p "$T/bin" "$T/target"
+mkdir -p "$T/bin" "$T/target" "$T/home"
 printf '#!/bin/sh\nps -o nice= -p $$ | tr -d " " > "%s/nice"\n' "$T" > "$T/bin/cargo"; chmod +x "$T/bin/cargo"
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
-run() { rm -f "$T/nice"; env PATH="$T/bin:$PATH" CARGO_TARGET_DIR="$T/target" AMUX_CARGO_THROTTLE=0 "$@" bash "$ROOT/scripts/safe-cargo.sh" --version >"$T/out" 2>&1; cat "$T/nice" 2>/dev/null || echo none; }
+# A private HOME keeps this out of the machine's real build line, where it waited
+# behind gates past the push hooks' 900 s limit (2026-12-21).
+run() { rm -f "$T/nice"; env HOME="$T/home" PATH="$T/bin:$PATH" CARGO_TARGET_DIR="$T/target" "$@" bash "$ROOT/scripts/safe-cargo.sh" --version >"$T/out" 2>&1; cat "$T/nice" 2>/dev/null || echo none; }
 base="$(ps -o nice= -p $$ | tr -d ' ')"
 want=$(( base > 10 ? base : 10 ))
 got="$(run)"; [ "$got" = "$want" ] && ok "cargo runs at nice $want by default" || bad "default ran at nice $got, want $want: $(tail -3 "$T/out")"
