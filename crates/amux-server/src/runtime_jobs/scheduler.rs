@@ -1895,6 +1895,7 @@ pub(crate) fn shell_schedule_command(cmd: &str) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("/bin/bash");
     // A check piped into tail must report the check's failure.
     command.args(["-o", "pipefail", "-c"]).arg(cmd).env_remove("TMUX").env_remove("TMUX_PANE");
+    super::shell_detached::no_gcloud_file_log(&mut command);
     command.process_group(0);
     command
 }

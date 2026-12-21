@@ -168,6 +168,18 @@ pub fn new_run_files(dir: &Path, keep: usize) -> Option<RunFiles> {
 /// sees a half-written one. `$1` is the command, `$2` the stem.
 const WRAPPER: &str = r#"p=$2; echo $$ > "$p.pid"; /bin/bash -o pipefail -c "$1" >>"$p.stdout" 2>>"$p.stderr" </dev/null; rc=$?; echo "$rc" > "$p.rc.tmp" && mv -f "$p.rc.tmp" "$p.rc""#;
 
+/// A scheduled command's gcloud calls write no log file of their own: the run's
+/// output is already kept in shell-runs. gcloud keeps one file per call for 30
+/// days under ~/.config/gcloud/logs, and four once-a-minute schedules took that
+/// from 5,000 files a day to 65,000, 3 to 7 GB a day, on a full disk
+/// (2026-12-21). A value set for the server or the lane still wins.
+pub(crate) fn no_gcloud_file_log(command: &mut tokio::process::Command) {
+    if std::env::var_os(GCLOUD_FILE_LOG_KEY).is_none() {
+        command.env(GCLOUD_FILE_LOG_KEY, "true");
+    }
+}
+const GCLOUD_FILE_LOG_KEY: &str = "CLOUDSDK_CORE_DISABLE_FILE_LOGGING";
+
 /// The detached command for one run. The caller adds the environment.
 pub fn detached_command(cmd: &str, files: &RunFiles) -> std::io::Result<tokio::process::Command> {
     // The raw files exist before the child does, private, so the command's
@@ -193,6 +205,7 @@ pub fn detached_command(cmd: &str, files: &RunFiles) -> std::io::Result<tokio::p
         // Not kill_on_drop: a dropped watcher (server shutdown) must leave
         // the run going for the next server to adopt.
         .kill_on_drop(false);
+    no_gcloud_file_log(&mut command);
     // SAFETY: setsid is async-signal-safe and touches only the child. A new
     // session also makes the wrapper a process-group leader (pgid == pid), so
     // a timeout can still kill everything it started.
@@ -493,7 +506,19 @@ pub fn sweep_leftovers(root: &Path, keep_run_ids: &[i64]) -> usize {
 
 #[cfg(test)]
 mod zombie_tests {
-    use super::stat_says_ended;
+    use super::{detached_command, new_run_files, stat_says_ended, GCLOUD_FILE_LOG_KEY};
+
+    #[test]
+    fn scheduled_commands_turn_off_gclouds_own_log_files() {
+        let d = tempfile::tempdir().unwrap();
+        let files = new_run_files(d.path(), 5).unwrap();
+        let ran = detached_command("true", &files).unwrap();
+        let check = super::super::scheduler::shell_schedule_command("true");
+        for (name, c) in [("run", &ran), ("check", &check)] {
+            let set = c.as_std().get_envs().any(|(k, v)| k == GCLOUD_FILE_LOG_KEY && v.is_some_and(|v| v == "true"));
+            assert!(set, "a scheduled {name} still writes a gcloud log file per call");
+        }
+    }
 
     #[test]
     fn a_zombie_or_dead_stat_line_reads_as_ended() {
