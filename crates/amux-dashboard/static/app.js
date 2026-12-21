@@ -16880,7 +16880,7 @@ async function doSend(name, text, identity = {}) {
   // A chat worker shows the message as a bubble with its own time; the
   // terminal's "[06:25 PM]" prefix only cluttered it.
   // A worker's Chat tab (`<worker>@chat`) is a chat too: no "[HH:MM]" stamp.
-  const chatTarget = _workerRenderer(name) === 'chat' || /@(chat|converse)$/.test(String(name));
+  const chatTarget = _workerRenderer(name) === 'chat' || /@(chat|converse|thread)$/.test(String(name));
   const payload = isSlashCmd || isolated || chatTarget ? text : _stampSendTime(text, new Date(), _cloudEmail || _localMemberEmail);
   // One msg_id per logical send, reused verbatim by the offline-queue replay:
   // the server dedups on it, so a retry after a lost response (e.g. the
@@ -18281,7 +18281,7 @@ async function _workerTypeSet(name, id) {
   showToast(d.message || ('Worker type set to ' + id));
   await fetchSessions();
   if (peekSession === name) {
-    _chatUnmount();
+    _chatUnmount('peek-body');
     _applyPeekTabVisibility();
     if (_peekTab === 'scope') _scopeLoad({ level: 'worker', name: name }, 'peek-scope-body');
     lastPeekHTML = ''; _lastLiveHTML = '';
@@ -19058,8 +19058,8 @@ function setPeekTab(tab) {
     else chatPanel.classList.remove('active');
   }
   if (chatTarget) _chatMount(chatTarget);
-  else if (typeof _chat !== 'undefined' && _chat.name && _chat.name !== peekSession) {
-    _chatUnmount();
+  else if (typeof _chat !== 'undefined' && _chat.name && _chat.name !== peekSession && _chat.host === 'peek-body') {
+    _chatUnmount('peek-body');
     if (tab === 'terminal') refreshPeek(false);
   }
   // A chat worker's Terminal tab: the body leaves the chat for the pane.
@@ -21649,7 +21649,7 @@ function _peekCliClosed(body, name, data) {
 // repaints at most once per animation frame, and only its unsettled tail is
 // re-parsed (settled markdown blocks are frozen DOM). The finished message is
 // rendered from its full text, so it is what a full re-render produces.
-const _chat = { name: null, es: null, messages: [], streaming: null, loadedAt: 0, busy: false, queued: 0, queue: [], gen: 0,
+const _chat = { name: null, host: 'peek-body', es: null, messages: [], streaming: null, loadedAt: 0, busy: false, queued: 0, queue: [], gen: 0,
   cursor: '', stick: true, unseen: false, raf: 0, onScroll: null, live: null, offlineNote: '',
   holdUntil: 0, holdCap: 0, held: 0, onRelease: null, downSince: 0, retryTimer: 0, graceTimer: 0, attempts: 0 };
 
@@ -21693,11 +21693,17 @@ async function _chatPaintCached(name, reason) {
   return true;
 }
 
-function _chatUnmount() {
+// Where the mounted chat draws: the worker peek, or the Chat tab's pane
+// (`_chatMount(name, 'chatx-body')`). One mounted chat at a time.
+function _chatBody() { return document.getElementById(_chat.host || 'peek-body'); }
+// `onlyHost`: the peek closing or switching worker passes 'peek-body', so it
+// leaves a chat the Chat tab has mounted alone.
+function _chatUnmount(onlyHost) {
+  if (onlyHost && (_chat.host || 'peek-body') !== onlyHost) return;
   if (_chat.es) { try { _chat.es.close(); } catch (e) {} }
   if (_chat.raf) { cancelAnimationFrame(_chat.raf); clearTimeout(_chat.raf); }
   clearInterval(_chatWatchdog); _chatWatchdog = 0;
-  const body = document.getElementById('peek-body');
+  const body = _chatBody();
   if (body && _chat.onScroll) body.removeEventListener('scroll', _chat.onScroll);
   if (body && _chat.onRelease) for (const ev of ['touchstart', 'keydown', 'pointerdown']) body.removeEventListener(ev, _chat.onRelease);
   _chat.onRelease = null; _chat.holdUntil = 0;
@@ -21714,8 +21720,9 @@ function _chatUnmount() {
   if (body && body.classList.contains('peek-chat')) {
     body.classList.remove('peek-chat');
     body.innerHTML = '';
-    lastPeekHTML = ''; _lastLiveHTML = '';
+    if (body.id === 'peek-body') { lastPeekHTML = ''; _lastLiveHTML = ''; }
   }
+  _chat.host = 'peek-body';
 }
 
 function _chatCursorParts(c) {
@@ -21946,11 +21953,14 @@ function _chatOnEvent(name, m) {
 // peekSession is the coding worker and _chat.name the companion, and a
 // peekSession-only check left the tab on "Loading chat..." forever.
 function _chatShowing() {
+  if (_chat.name && _chat.host === 'chatx-body') return activeView === 'chat' && typeof _chatx !== 'undefined' && _chat.name === _chatxKey(_chatx.open);
   return !!_chat.name && (_chat.name === peekSession
     || (typeof _peekChatTarget === 'function' && _peekChatTarget() === _chat.name));
 }
 
-function _chatMount(name) {
+function _chatMount(name, host) {
+  host = host || 'peek-body';
+  if (_chat.name === name && _chat.host !== host) _chatUnmount();
   // Already showing this chat. Re-applying the tab (a fresh sessions list does)
   // used to re-mount it whenever the stream was between reconnects, which put
   // the thread back to "Loading chat…" and the reader back at the top. The
@@ -21962,7 +21972,8 @@ function _chatMount(name) {
   }
   _chatUnmount();
   _chat.name = name;
-  const body = document.getElementById('peek-body');
+  _chat.host = host;
+  const body = _chatBody();
   if (body) {
     body.classList.add('peek-chat');
     body.innerHTML = '<div class="peek-loading"><div class="peek-spin-lg"></div><span>Loading chat…</span></div>';
@@ -22031,7 +22042,7 @@ function _chatReconnect() {
 // linkifier, click handler and cwd (the chat runs in its worker's peek
 // overlay), so a path behaves the same in both tabs.
 function _chatLinkify(html) {
-  return _linkifyWorkerNames(_linkifyPaths(html));
+  return _linkifyWorkerNames(_linkifyCardIds(_linkifyPaths(html)));
 }
 
 // Markdown file links need the worker's cwd just like plain output paths.
@@ -22267,7 +22278,7 @@ function _chatMessageHtml(m) {
 // Full rebuild: history loads and turn boundaries only. Deltas never come
 // through here; they go to _chatPaintLive.
 function _chatRender(errorText) {
-  const body = document.getElementById('peek-body');
+  const body = _chatBody();
   if (!body || !_chatShowing()) return;
   _bindMdFileLinks(body);
   const s = sessions.find(x => x.name === _chat.name) || {};
@@ -22297,7 +22308,9 @@ function _chatRender(errorText) {
   for (const q of _chat.queue || []) if (q && q.msg_id) recordedIds.add(q.msg_id);
   const pendingSends = _pendingSendsFor(_chat.name).filter(p => !p.msg_id || !recordedIds.has(p.msg_id));
   if (!_chat.messages.length && !_chat.streaming && !errorText && !pendingSends.length && !(_chat.queue || []).length && !_chat.downSince) {
-    html += '<div class="chat-empty">' + (chatOf
+    html += '<div class="chat-empty">' + (/@thread$/.test(_chat.name || '')
+      ? 'Ask anything. Mention a worker with @name; attach files with the clip.'
+      : chatOf
       ? 'Ask anything about ' + esc(chatOf) + '\u2019s work below.'
       : s.running
       ? 'No messages yet. Say something below.'
@@ -22378,7 +22391,7 @@ async function _chatInterrupt(target) {
 // switched off and the view never arrived (2,400 px behind after 2 s, measured).
 // Now it lands at once and holds there while the scrolling settles (see _chat.onScroll).
 function _chatJumpToLatest() {
-  const body = document.getElementById('peek-body');
+  const body = _chatBody();
   if (!body) return;
   const gap = Math.round(body.scrollHeight - body.scrollTop - body.clientHeight);
   _chat.stick = true; _chat.unseen = false;
@@ -22394,7 +22407,7 @@ function _chatJumpToLatest() {
   }, 1100);
 }
 function _chatJumpPill() {
-  const b = document.querySelector('#peek-body .chat-jump');
+  const b = _chatBody()?.querySelector('.chat-jump');
   if (b) b.hidden = !_chat.unseen;
 }
 
@@ -22440,7 +22453,7 @@ function _chatHoldPartialTable(t) {
 // Paint the in-flight reply. Called at most once per frame. Settled markdown
 // blocks are appended once (and animated in); only the tail is re-rendered.
 function _chatPaintLive() {
-  const body = document.getElementById('peek-body');
+  const body = _chatBody();
   const st = _chat.streaming;
   if (!body || !_chatShowing()) return;
   const slot = body.querySelector('.chat-live-slot');
@@ -22584,7 +22597,7 @@ function openPeek(name, opts) {
   if (_frozenWorker(name)) return;
   _peekAgentsReset();
   _vxOnPeekOpen(name);   // switching worker ends another worker's live conversation
-  if (_chat.name && _chat.name !== name) _chatUnmount();
+  if (_chat.name && _chat.name !== name) _chatUnmount('peek-body');
   _workerRoomJoin(name);
   _bindPeekScrollAffordance();
   requestAnimationFrame(_peekScrollAffordance);
@@ -22941,7 +22954,7 @@ async function _peekAgentRefresh() {
 
 function closePeek() {
   if (_frozenWorker(null)) return;
-  _chatUnmount();
+  _chatUnmount('peek-body');
   _vxOnPeekClose();   // a live Converse conversation must not keep the mic open
   _peekFollowBottom = false;
   _workerRoomJoin(null);
@@ -53194,7 +53207,7 @@ function switchView(view) {
     ['pages', 'pages', 'flex'], ['artifacts', 'artifacts', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
     ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['social', 'social', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
     ['home', 'home', 'flex'], ['policies', 'policies', 'flex'], ['boxes', 'boxes', 'flex'], ['craft', 'craft', 'flex'],
-    ['factories', 'factories', 'flex'],
+    ['factories', 'factories', 'flex'], ['chat', 'chat', 'flex'],
   ];
   for (const [domId, name, display] of _svViews) {
     const ve = document.getElementById(domId + '-view');
@@ -53244,6 +53257,7 @@ function switchView(view) {
   if (view === 'bluetooth') _btInit(); else if (typeof _btLeave === 'function') _btLeave();
   if (view === 'mdai') _mdaiTabLoad();
   if (view === 'email') _emailLoad();
+  if (view === 'chat') _chatxEnter();
   if (view === 'calls') _callsLoad(); else if (typeof _callsClose === 'function' && _callsOpenId) _callsClose();
   if (view === 'outbound') _obEnter(); else if (typeof _obLeave === 'function') _obLeave();
   if (view === 'social') _sqLoad(); else if (typeof _sqMoreClose === 'function') _sqMoreClose();
@@ -53291,6 +53305,292 @@ function switchView(view) {
     if (boardTimer) { clearInterval(boardTimer); boardTimer = null; }
   }
   if (view !== 'scheduler') _stopSysJobsTimer();
+}
+
+// ── Chat tab (docs/design/chat-sessions.md, api/chat_threads.rs) ─────────────
+// Conversations that are not workers (owner, 2026-12-20: "It should not be
+// workers ... It should just be chat sessions"). A list of chats and one open
+// conversation, rendered by the same chat renderer a worker's Chat tab uses
+// (_chatMount into #chatx-body). A chat is the lane `<id>@thread`: its composer
+// sends through doSend (the outbox), its replies stream over the same SSE. On a
+// phone the list and the conversation are two screens, each with one row of
+// controls above and the composer below.
+const _chatx = { list: [], open: null, q: '', archived: false, err: '', seq: 0, ac: { open: false, items: [], i: 0 }, searchTimer: 0 };
+const _CHATX_FILES = '__chatx__';
+function _chatxKey(id) { return id + '@thread'; }
+function _chatxCur() { return _chatx.list.find(c => c.id === _chatx.open) || null; }
+function _chatxFit() {
+  const view = document.getElementById('chat-view');
+  if (!view || view.style.display === 'none') return;
+  requestAnimationFrame(() => { window.scrollTo(0, 0); view.style.setProperty('--chatx-top', Math.max(0, view.getBoundingClientRect().top) + 'px'); });
+}
+window.addEventListener('resize', _chatxFit);
+async function _chatxEnter() {
+  _chatxFit();
+  if (typeof boardItems !== 'undefined' && !(boardItems || []).length && typeof fetchBoard === 'function') fetchBoard();
+  // A phone opens on the list after a reload; a wide screen reopens the last
+  // chat beside it. A chat opened earlier in this visit stays open on both.
+  if (!_chatx.open && window.innerWidth > 600) { try { _chatx.open = localStorage.getItem('amux_chatx_open') || null; } catch (e) {} }
+  await _chatxLoad();
+  if (_chatx.open && !_chatxCur() && !_chatx.q && !_chatx.archived) _chatx.open = null;
+  if (_chatx.open && _chat.name !== _chatxKey(_chatx.open)) _chatxOpen(_chatx.open, true);
+  else _chatxRenderHead();
+}
+async function _chatxLoad() {
+  const seq = ++_chatx.seq;
+  const qs = new URLSearchParams();
+  if (_chatx.q) qs.set('q', _chatx.q);
+  if (_chatx.archived) qs.set('archived', '1');
+  try {
+    const r = await fetch(API + '/api/chats?' + qs, { headers: _authHeaders() });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    if (seq !== _chatx.seq) return;
+    _chatx.list = d.chats || []; _chatx.err = '';
+  } catch (e) {
+    if (seq !== _chatx.seq) return;
+    _chatx.err = 'Could not load chats: ' + e.message;
+  }
+  _chatxRenderList();
+  _chatxRenderHead();
+}
+function _chatxWhen(ts) {
+  if (!ts) return '';
+  return typeof timeAgo === 'function' ? timeAgo(Math.floor(ts)) : new Date(ts * 1000).toLocaleString();
+}
+function _chatxRenderList() {
+  const el = document.getElementById('chatx-threads');
+  if (!el) return;
+  const arch = document.getElementById('chatx-archived-btn');
+  if (arch) { arch.classList.toggle('active', _chatx.archived); arch.setAttribute('aria-pressed', String(_chatx.archived)); }
+  if (_chatx.err) { el.innerHTML = '<div class="chatx-empty">' + esc(_chatx.err) + '</div>'; return; }
+  if (!_chatx.list.length) {
+    el.innerHTML = '<div class="chatx-empty">' + (_chatx.q ? 'No chats match.' : _chatx.archived ? 'No archived chats.'
+      : 'No chats yet. Start one with New chat. A chat reads and acts on amux for you, and you can send it to a worker later.') + '</div>';
+    return;
+  }
+  el.innerHTML = _chatx.list.map(c => {
+    // The preview is a reply's markdown: show its words, not its marks.
+    const sub = String(c.match && c.match !== 'title' ? c.match : (c.preview || '')).replace(/[#*`_>|]+/g, '').replace(/\s+/g, ' ').trim();
+    const pushed = (c.pushes || []).length ? ' · sent to ' + esc(c.pushes[c.pushes.length - 1].worker) : '';
+    return '<button type="button" class="chatx-row' + (c.id === _chatx.open ? ' active' : '') + '" data-chat-id="' + esc(c.id) + '" onclick="_chatxOpen(\'' + escJs(c.id) + '\')">'
+      + '<span class="chatx-row-top"><span class="chatx-row-title">' + (c.pinned ? '<span class="chatx-pin" aria-label="Pinned">' + _icon('pin') + '</span>' : '')
+      + esc(c.title || 'New chat') + '</span><span class="chatx-row-when">' + (c.busy ? '<span class="chatx-busy" title="Answering"></span>' : '') + esc(_chatxWhen(c.updated)) + '</span></span>'
+      + '<span class="chatx-row-sub">' + esc(sub.slice(0, 140)) + pushed + '</span></button>';
+  }).join('');
+}
+function _chatxRenderHead() {
+  const view = document.getElementById('chat-view');
+  if (view) view.classList.toggle('has-open', !!_chatx.open);
+  const cb = document.getElementById('chatx-body');
+  if (cb && !_chatx.open && !cb.innerHTML.trim()) cb.innerHTML = '<div class="chatx-empty">Choose a chat, or type below to start one.</div>';
+  const c = _chatxCur();
+  const t = document.getElementById('chatx-title');
+  if (t) t.textContent = c ? (c.title || 'New chat') : (_chatx.open ? 'Chat' : 'No chat open');
+  const m = document.getElementById('chatx-model');
+  if (m) { m.textContent = c ? c.model : ''; m.title = c ? (c.model_is_default ? 'Your default model. Tap to choose another.' : 'This chat\u2019s model. Tap to change it.') : ''; m.hidden = !c; }
+  const pushes = document.getElementById('chatx-pushes');
+  if (pushes) {
+    const p = (c && c.pushes) || [];
+    pushes.innerHTML = p.slice(-3).map(x => '<button type="button" class="chatx-push-chip" onclick="openPeek(\'' + escJs(x.worker) + '\')" title="Sent '
+      + esc(_chatxWhen(x.ts)) + '. Open ' + esc(x.worker) + '">' + (x.kind === 'new_worker' ? 'Started ' : 'Sent to ') + esc(x.worker) + '</button>').join('');
+    pushes.hidden = !p.length;
+  }
+  for (const id of ['chatx-more-btn', 'chatx-push-btn']) {
+    const b = document.getElementById(id); if (b) b.disabled = !_chatx.open;
+  }
+  const mm = document.getElementById('chatx-more-menu');
+  if (mm && c) {
+    mm.querySelector('[data-act="pin"]').textContent = c.pinned ? 'Unpin' : 'Pin';
+    mm.querySelector('[data-act="archive"]').textContent = c.archived ? 'Unarchive' : 'Archive';
+    mm.querySelector('[data-act="share"]').textContent = c.shared ? 'Stop sharing with workers' : 'Share with workers (read only)';
+  }
+}
+function _chatxOpen(id, quiet) {
+  if (!id) return;
+  _chatx.open = id;
+  try { localStorage.setItem('amux_chatx_open', id); } catch (e) {}
+  _chatxRenderHead();
+  document.querySelectorAll('#chatx-threads .chatx-row').forEach(r => r.classList.toggle('active', r.dataset.chatId === id));
+  _chatMount(_chatxKey(id), 'chatx-body');
+  if (!quiet) _navVisit('chat', id, (_chatxCur() || {}).title || 'Chat');
+  renderCardFiles(_CHATX_FILES);
+  const inp = document.getElementById('chatx-input');
+  if (inp && window.innerWidth > 600) setTimeout(() => { try { inp.focus(); } catch (e) {} }, 0);
+}
+// Phone: back from the conversation to the list.
+function _chatxBack() {
+  _chatx.open = null;
+  _chatUnmount('chatx-body');
+  _chatxLoad();
+}
+async function _chatxNew() {
+  try {
+    const r = await fetch(API + '/api/chats', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: '{}', _skipOutbox: true });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast('Could not start a chat: ' + (d.error || 'HTTP ' + r.status), 'error'); return null; }
+    _chatx.q = ''; _chatx.archived = false;
+    const s = document.getElementById('chatx-search'); if (s) s.value = '';
+    _chatx.list.unshift(d);
+    _chatxRenderList();
+    _chatxOpen(d.id);
+    try { amuxTrack('chat_thread_created', { measured: true, n_considered: 1 }); } catch (e) { console.warn('[chat] beacon failed', e); }
+    return d.id;
+  } catch (e) { showToast('Could not start a chat: ' + e.message, 'error'); return null; }
+}
+function _chatxSearch(v) {
+  _chatx.q = (v || '').trim();
+  clearTimeout(_chatx.searchTimer);
+  _chatx.searchTimer = setTimeout(_chatxLoad, 200);
+}
+function _chatxToggleArchived() { _chatx.archived = !_chatx.archived; _chatxLoad(); }
+async function _chatxPatch(body) {
+  const id = _chatx.open; if (!id) return null;
+  const r = await fetch(API + '/api/chats/' + encodeURIComponent(id), { method: 'PATCH', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), _skipOutbox: true });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { showToast('Not saved: ' + (d.error || 'HTTP ' + r.status), 'error'); return null; }
+  const i = _chatx.list.findIndex(c => c.id === id);
+  if (i >= 0) _chatx.list[i] = d; else _chatx.list.unshift(d);
+  _chatxRenderList(); _chatxRenderHead();
+  return d;
+}
+async function _chatxRename() {
+  const c = _chatxCur(); if (!c) return;
+  const t = await showPrompt('Rename this chat', 'Title', c.title || '');
+  if (t === null) return;
+  await _chatxPatch({ title: t });
+}
+async function _chatxModel() {
+  const c = _chatxCur(); if (!c) return;
+  const v = await showPrompt('Model for this chat. Leave it empty for your default (' + (c.model_is_default ? c.model : 'default') + ').', 'e.g. opus, sonnet', c.model_is_default ? '' : c.model);
+  if (v === null) return;
+  await _chatxPatch({ model: v });
+}
+function _chatxMoreToggle(e) {
+  if (e) e.stopPropagation();
+  const m = document.getElementById('chatx-more-menu'); if (!m) return;
+  const open = !m.classList.contains('open');
+  m.classList.toggle('open', open);
+  if (open) setTimeout(() => document.addEventListener('click', () => m.classList.remove('open'), { once: true }), 0);
+}
+async function _chatxAct(act) {
+  document.getElementById('chatx-more-menu')?.classList.remove('open');
+  const c = _chatxCur(); if (!c) return;
+  if (act === 'rename') return _chatxRename();
+  if (act === 'model') return _chatxModel();
+  if (act === 'pin') return _chatxPatch({ pinned: !c.pinned });
+  if (act === 'share') return _chatxPatch({ shared: !c.shared });
+  if (act === 'push') return _chatxPush();
+  if (act === 'archive') {
+    await _chatxPatch({ archived: !c.archived });
+    _chatx.open = null; _chatUnmount(); _chatxLoad(); return;
+  }
+  if (act === 'delete') {
+    if (!(await showConfirm('Delete "' + (c.title || 'this chat') + '" and all its messages? This cannot be undone.', 'Delete', true))) return;
+    const r = await fetch(API + '/api/chats/' + encodeURIComponent(c.id), { method: 'DELETE', headers: _authHeaders(), _skipOutbox: true });
+    if (!r.ok) { showToast('Could not delete the chat (HTTP ' + r.status + ')', 'error'); return; }
+    _chatx.open = null; _chatUnmount();
+    try { localStorage.removeItem('amux_chatx_open'); } catch (e) {}
+    _chatxLoad();
+  }
+}
+// PUSH TO A WORKER: the chat's last exchange and its transcript go to an
+// existing worker through the normal send path, or start a new worker.
+async function _chatxPush() {
+  const c = _chatxCur(); if (!c) return;
+  const workers = (typeof sessions !== 'undefined' ? sessions : []).filter(s => !s.archived).map(s => s.name).sort();
+  const opts = workers.map(w => '<option value="' + esc(w) + '">' + esc(w) + '</option>').join('');
+  const ok = await showFormModal('Send this chat to a worker',
+    '<div class="chatx-push-form">'
+    + '<label class="chatx-push-opt"><input type="radio" name="chatx-push-kind" value="send" checked> An existing worker</label>'
+    + '<select id="chatx-push-worker" class="input">' + (opts || '<option value="">No workers</option>') + '</select>'
+    + '<label class="chatx-push-opt"><input type="radio" name="chatx-push-kind" value="new"> A new worker</label>'
+    + '<input id="chatx-push-new" class="input" placeholder="New worker name" autocomplete="off">'
+    + '<input id="chatx-push-dir" class="input" placeholder="Folder (optional)" autocomplete="off">'
+    + '<textarea id="chatx-push-note" class="input" rows="2" placeholder="A note for the worker (optional)"></textarea>'
+    + '<div class="chatx-push-help">The worker gets your last message, the chat\u2019s last reply and the path of the full transcript.</div></div>',
+    'Send');
+  if (!ok) return;
+  const kind = (document.querySelector('input[name="chatx-push-kind"]:checked') || {}).value || 'send';
+  const note = document.getElementById('chatx-push-note')?.value || '';
+  const body = { note };
+  if (kind === 'new') {
+    const name = (document.getElementById('chatx-push-new')?.value || '').trim();
+    if (!name) { showToast('Name the new worker', 'error'); return; }
+    body.new_worker = { name, dir: (document.getElementById('chatx-push-dir')?.value || '').trim() };
+  } else {
+    body.worker = document.getElementById('chatx-push-worker')?.value || '';
+    if (!body.worker) { showToast('Choose a worker', 'error'); return; }
+  }
+  try {
+    const r = await fetch(API + '/api/chats/' + encodeURIComponent(c.id) + '/push', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), _skipOutbox: true });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast('Not sent: ' + (d.error || 'HTTP ' + r.status), 'error'); return; }
+    const i = _chatx.list.findIndex(x => x.id === c.id);
+    if (i >= 0 && d.chat) _chatx.list[i] = d.chat;
+    _chatxRenderList(); _chatxRenderHead();
+    showToast((d.push.kind === 'new_worker' ? 'Started ' : 'Sent to ') + d.push.worker);
+    if (kind === 'new' && typeof fetchSessions === 'function') fetchSessions();
+  } catch (e) { showToast('Not sent: ' + e.message, 'error'); }
+}
+function _chatxAttach(files) { for (const f of (files || [])) _enqueueUpload(f, _cardSink(_CHATX_FILES)); }
+function _chatxPaste(e) {
+  const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+  if (!files.length) return;
+  e.preventDefault(); _chatxAttach(files);
+}
+async function _chatxSend() {
+  const el = document.getElementById('chatx-input');
+  if (!el) return;
+  let id = _chatx.open;
+  const cf = _cardFiles[_CHATX_FILES] || [];
+  if (_blockedByAttachment(cf)) return;
+  const refs = cf.filter(f => f.path).map(f => '@' + f.path).join(' ');
+  const typed = el.value.trim();
+  const text = typed ? (refs ? typed + ' ' + refs : typed) : refs;
+  if (!text) return;
+  if (!id) id = await _chatxNew();
+  if (!id) return;
+  el.value = ''; el.style.height = '';
+  _clearCardFiles(_CHATX_FILES);
+  _chatx.ac.open = false; document.getElementById('chatx-ac')?.classList.remove('open');
+  const res = await doSend(_chatxKey(id), text);
+  if (res === 'failed' || res === 'local-failed' || res === 'declined') {
+    if (!el.value) el.value = typed;
+    return;
+  }
+  if (_chat.name === _chatxKey(id)) _chatRender();
+  // The first message names an untitled chat (server side); show it.
+  setTimeout(_chatxLoad, 600);
+}
+// @worker: the same candidates and keys as the Messages composer, workers only.
+function _chatxOnInput(el) {
+  if (typeof autoGrow === 'function') autoGrow(el);
+  const upto = el.value.slice(0, el.selectionStart); const m = upto.match(/(^|\s)@([\w.\-]*)$/);
+  const ac = document.getElementById('chatx-ac'); if (!ac) return;
+  if (m) {
+    const q = m[2].toLowerCase();
+    _chatx.ac.items = (typeof sessions !== 'undefined' ? sessions : []).filter(s => !s.archived && s.name.toLowerCase().includes(q)).map(s => s.name).slice(0, 8);
+    _chatx.ac.i = 0; _chatx.ac.open = _chatx.ac.items.length > 0;
+    ac.innerHTML = _chatx.ac.items.map((w, i) => '<button type="button" class="' + (i === 0 ? 'sel' : '') + '" onmousedown="event.preventDefault();_chatxAcPick(' + i + ')"><span>' + esc(w) + '</span><small>worker</small></button>').join('');
+    ac.classList.toggle('open', _chatx.ac.open);
+  } else { _chatx.ac.open = false; ac.classList.remove('open'); }
+}
+function _chatxAcPick(i) {
+  const w = _chatx.ac.items[i]; if (!w) return;
+  const el = document.getElementById('chatx-input'); const pos = el.selectionStart;
+  const before = el.value.slice(0, pos).replace(/@([\w.\-]*)$/, '@' + w + ' ');
+  el.value = before + el.value.slice(pos); el.selectionStart = el.selectionEnd = before.length;
+  _chatx.ac.open = false; document.getElementById('chatx-ac').classList.remove('open'); el.focus();
+}
+function _chatxOnKey(e) {
+  if (_chatx.ac.open) {
+    const btns = document.querySelectorAll('#chatx-ac button');
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); _chatx.ac.i = (_chatx.ac.i + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length; btns.forEach((b, i) => b.classList.toggle('sel', i === _chatx.ac.i)); return; }
+    if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); _chatxAcPick(_chatx.ac.i); return; }
+    if (e.key === 'Escape') { _chatx.ac.open = false; document.getElementById('chatx-ac').classList.remove('open'); return; }
+  }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.innerWidth > 600) { e.preventDefault(); _chatxSend(); }
 }
 
 // ── Calls tab (api/calls.rs, docs/design/phone-calls.md) ─────────────────────
@@ -91918,12 +92218,12 @@ const _CMDK_USAGE_KEY = 'amux-cmdk-usage';
 const _CMDK_KIND = {
   worker: 'Worker', group: 'Group', card: 'Card', schedule: 'Schedule', view: 'Tab',
   action: 'Action', pin: 'Pin', secret: 'Vault', payment: 'Vault', connector: 'Connector', skill: 'Skill',
-  file: 'File',
+  file: 'File', chat: 'Chat',
 };
 // Families weighted so a worker or group outranks a card that matched as
 // well: an open card fresh today reaches 60 + 80 + 60 (+60 for a prefix) on
 // the server's side of the scale.
-const _CMDK_WEIGHT = { worker: 220, group: 200, view: 160, action: 140, card: 60, schedule: 50, pin: 60, connector: 50, skill: 50, secret: 30, payment: 30 };
+const _CMDK_WEIGHT = { worker: 220, group: 200, view: 160, action: 140, card: 60, schedule: 50, pin: 60, connector: 50, skill: 50, chat: 70, secret: 30, payment: 30 };
 
 function _cmdkActions() {
   return [
@@ -92020,6 +92320,8 @@ async function _cmdkLoadLists() {
     payment: get('/api/vault').then(d => (d.items || []).filter(p => p.kind !== 'login').map(p => ({ kind: 'payment', id: p.id, title: p.label || p.brand || 'Card', sub: 'Payment method' + (p.brand ? ' · ' + p.brand : '') }))),
     connector: get('/api/connectors').then(d => (d.connectors || []).map(c => ({ kind: 'connector', id: c.id, title: c.name || c.id, sub: c.category || 'Connector' }))),
     skill: get('/api/skills').then(d => (d || []).map(s => ({ kind: 'skill', id: s.name, title: '/' + s.name, sub: s.description || 'Skill', body: s.description || '' }))),
+    // Chats (the Chat tab), by title; the preview is matched as the body.
+    chat: get('/api/chats').then(d => (d.chats || []).map(c => ({ kind: 'chat', id: c.id, title: c.title || 'New chat', sub: 'Chat' + (c.preview ? ' \u00b7 ' + c.preview.slice(0, 90) : ''), body: c.preview || '' }))),
   };
   const names = Object.keys(fams);
   const settled = await Promise.allSettled(Object.values(fams));
@@ -92043,7 +92345,7 @@ function _cmdkLocal() {
   }));
   const l = _cmdk.lists || {};
   return [...workers, ..._cmdkViews(), ..._cmdkActions(), ...(l.group || []),
-    ...(l.pin || []), ...(l.connector || []), ...(l.skill || []), ...(l.secret || []), ...(l.payment || [])];
+    ...(l.pin || []), ...(l.connector || []), ...(l.skill || []), ...(l.secret || []), ...(l.payment || []), ...(l.chat || [])];
 }
 
 // ── Where you went (owner, 2026-11-23) ──
@@ -92634,6 +92936,7 @@ function _cmdkOpen(r) {
     case 'payment': openVault('payments'); break;
     case 'connector': switchView('connectors'); break;
     case 'skill': switchView('skills'); _cmdkFill('skills-search', r.id); break;
+    case 'chat': switchView('chat'); _chatxOpen(r.id); break;
   }
 }
 
