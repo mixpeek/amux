@@ -1165,21 +1165,33 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
   local known=${TARGET_KNOWN_FILE-} seen
   [ "$known" = __state__ ] && known=${STATE_DIR:+$STATE_DIR/cargo-targets.known}
   seen=$(mktemp "${TMPDIR:-/tmp}/cargo-seen.XXXXXX")
-  if [ -n "$known" ] && [ -f "$known" ]; then
-    while IFS= read -r d; do
-      [ -f "$d/.rustc_info.json" ] || continue
-      # Tagged, or untagged with cargo's output beside it: the same rule as the scan below.
-      if ! { [ -f "$d/CACHEDIR.TAG" ] && grep -q -- "$CARGO_TAG_SIG" "$d/CACHEDIR.TAG" 2>/dev/null; }; then
-        [ -d "$d/debug/deps" ] || [ -d "$d/release/deps" ] || continue
-      fi
-      # One outside this call's roots is kept in the file, not printed.
-      printf '%s\n' "$d" >> "$seen"
-      for r in ${rootarr[@]+"${rootarr[@]}"}; do
-        r=${r%@*}
-        case "$d" in "${r%/}"/*) printf '%s\n' "$d"; break ;; esac
+  # Then the places targets usually are, by name: <root>/<x> and <root>/<x>/target.
+  # On a loaded disk each root's share of the scan (about 8s) ran out first, so
+  # 6.1G and 8.6G of idle build output sat unseen under "found 3, scan
+  # complete=no" while the disk was full (Mac disk RCA 20261221-041338).
+  while IFS= read -r d; do
+    [ -f "$d/.rustc_info.json" ] || continue
+    grep -qxF -- "$d" "$seen" 2>/dev/null && continue
+    # Tagged, or untagged with cargo's output beside it: the same rule as the scan below.
+    if ! { [ -f "$d/CACHEDIR.TAG" ] && grep -q -- "$CARGO_TAG_SIG" "$d/CACHEDIR.TAG" 2>/dev/null; }; then
+      [ -d "$d/debug/deps" ] || [ -d "$d/release/deps" ] || continue
+      TARGETS_UNTAGGED=$((TARGETS_UNTAGGED+1))
+    fi
+    # One outside this call's roots is kept in the file, not printed.
+    printf '%s\n' "$d" >> "$seen"
+    for r in ${rootarr[@]+"${rootarr[@]}"}; do
+      r=${r%@*}
+      case "$d" in "${r%/}"/*) printf '%s\n' "$d"; break ;; esac
+    done
+  done < <(
+    if [ -n "$known" ] && [ -f "$known" ]; then cat "$known"; fi
+    for r in ${rootarr[@]+"${rootarr[@]}"}; do
+      r=${r%@*}; r=${r%/}; [ -n "$r" ] || continue
+      for tag in "$r"/*/.rustc_info.json "$r"/*/target/.rustc_info.json; do
+        [ -f "$tag" ] && printf '%s\n' "${tag%/.rustc_info.json}"
       done
-    done < "$known"
-  fi
+    done
+  )
   for r in ${rootarr[@]+"${rootarr[@]}"}; do
     rdepth=$depth
     case "$r" in *@[0-9]*) rdepth=${r##*@}; r=${r%@*} ;; esac
@@ -1203,6 +1215,7 @@ find_cargo_targets() { # <colon-roots> <maxdepth> <budget_s>
     if [ "$rc" = 142 ]; then TARGET_SCAN_COMPLETE=no; fi
     while IFS= read -r tag; do
       d=$(dirname "$tag")
+      grep -qxF -- "$d" "$seen" 2>/dev/null && continue   # already found by name
       case "$tag" in
         */CACHEDIR.TAG)
           grep -q -- "$CARGO_TAG_SIG" "$tag" 2>/dev/null || continue
@@ -2037,6 +2050,19 @@ check_agent_volume() {
   printf '%s\n' "$out" | sed 's/^agent-volume: /mac-cleanup: agent volume: /; s/^next/mac-cleanup:   agent volume next/'
 }
 
+# gcloud writes one log file per call and keeps 30 days of them. Four schedules
+# polling every minute made 65,000 a day, 3 to 7 GB, and nothing named them
+# (Mac disk RCA 20261221-041338).
+check_gcloud_logs() {
+  local root=${GCLOUD_LOGS_DIR:-$HOME/.config/gcloud/logs} max=${GCLOUD_LOGS_MAX_DAY:-10000} day n
+  day=$(date -v-1d +%Y.%m.%d 2>/dev/null || date -d yesterday +%Y.%m.%d)
+  if [ ! -d "$root/$day" ]; then echo "mac-cleanup: gcloud logs: none written on $day"; return 0; fi
+  n=$(ls -f "$root/$day" 2>/dev/null | grep -c '\.log$')
+  if [ "$n" -gt "$max" ]; then
+    echo "mac-cleanup: WARN gcloud logs: $n files written on $day, over $max: something calls gcloud in a loop; find it with ps, or set CLOUDSDK_CORE_DISABLE_FILE_LOGGING=true for it (verdict=gcloud_logs_growing)"
+  else echo "mac-cleanup: gcloud logs: $n files written on $day (limit $max)"; fi
+}
+
 self_verdict() { HEALTH_VERDICTS=$(printf '%s\nself %s\n' "$HEALTH_VERDICTS" "$1"); }
 
 # Is this check itself working? Run rows (status, cause), run logs (finished,
@@ -2281,7 +2307,7 @@ system_health() { # <dry:0|1>
   if ps_snap=$(mktemp "${TMPDIR:-/tmp}/orphan-ps.XXXXXX") && $ORPHAN_PS_CMD > "$ps_snap" 2>/dev/null; then ORPHAN_PS_CMD="cat $ps_snap"; fi
   reap_test_orphans "$1"; reap_orphan_mp_workers "$1"; reap_orphan_crash_handlers "$1"
   [ -z "$ps_snap" ] || rm -f -- "${ps_snap:?}"
-  check_limits; check_launchd_failing; check_network; check_thermal; check_agent_volume; check_utilization "$1"; demote_background_daemons "$1"; check_self_runs
+  check_limits; check_launchd_failing; check_network; check_thermal; check_gcloud_logs; check_agent_volume; check_utilization "$1"; demote_background_daemons "$1"; check_self_runs
   # Last: the log search has had all of the above to finish in. The crash reports
   # name the loop it found, so they follow it.
   check_respawn_loops; check_crash_reports "$1"
@@ -4097,7 +4123,7 @@ reap_user_tmp() { # <dry:0|1>
     echo "mac-cleanup: user tmp: WARN in-use directories UNMEASURED ($lsof_bin gave nothing), reaped nothing this tick (verdict=user_tmp_cwd_unmeasured)"
     return 0
   fi
-  inuse=$(printf '%s\n' "$raw" | grep -oE '/\.?tmp[.A-Za-z0-9]+' | sort -u)
+  inuse=$(printf '%s\n' "$raw" | grep -oE '/(\.?tmp[.A-Za-z0-9]+|amux-[^/]+)' | sort -u)
   local t_setup=$(( SECONDS - t0 ))
   while IFS= read -r d; do
     [ -n "$d" ] || continue
@@ -4127,7 +4153,7 @@ reap_user_tmp() { # <dry:0|1>
     if [ "$dry" = 1 ]; then n=$((n+1)); kb=$((kb+${k:-0})); continue; fi
     rm -rf -- "${root:?}/${b:?}" 2>/dev/null && { n=$((n+1)); kb=$((kb+${k:-0})); }
   done <<EOF
-$(perl -e 'alarm shift; exec @ARGV' "$(_ut_left)" find "$root" -maxdepth 1 \( -name 'tmp.*' -o -name '.tmp*' \) -type d -mmin +"$USER_TMP_IDLE_MIN" 2>/dev/null)
+$(perl -e 'alarm shift; exec @ARGV' "$(_ut_left)" find "$root" -maxdepth 1 \( -name 'tmp.*' -o -name '.tmp*' -o -name 'amux-chaos*' -o -name 'amux-script-tests*' -o -name 'amux-e2e-*' -o -name 'amux-spa-gate*' -o -name 'amux-prebuild-sh*' -o -name 'amux-rt*' \) -type d -mmin +"$USER_TMP_IDLE_MIN" 2>/dev/null)
 EOF
   echo "mac-cleanup: user tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n tmp.* dir(s) idle over ${USER_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}'), and $nr .tmp* test dir(s), $(awk -v k="$krs" 'BEGIN{printf "%.1fG", k/1048576}') ($root)$([ "$nlive" -gt 0 ] && echo "; kept $nlive whose holder-lock pid is alive")$([ "$capped" = 1 ] && echo "; capped at $max this tick, the rest next tick")$([ "$n_over" -gt 0 ] && echo "; $n_over not reached inside the ${budget}s budget, the rest next tick (verdict=user_tmp_budget_spent)"); setup (open dirs) ${t_setup}s of the ${budget}s budget (verdict=user_tmp_reaped)"
 }

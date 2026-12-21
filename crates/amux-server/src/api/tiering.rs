@@ -85,6 +85,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -137,6 +138,13 @@ fn tick_walk_budget(since_start: Duration) -> Duration {
 const USE_GRACE_S: i64 = 10;
 /// A pass touching at least this share of a folder's files is a scan.
 const SCAN_SHARE: f64 = 0.9;
+/// Reads keep a folder on the Mac once they reach one file in this many, or one
+/// byte in `STRAY_BYTES`. Fewer is a stray read (a preview, an index, a backup
+/// probe). On 2026-12-20 eight reads among 61,049 files kept a folder last
+/// written 90 days earlier, and one like it held 26 GB while the disk was full.
+/// The byte share is what makes one large file, a model, count as use.
+const STRAY_FILES: u64 = 200;
+const STRAY_BYTES: u64 = 100;
 /// Reads are counted over this many days.
 const READ_WINDOW_DAYS: i64 = 7;
 /// How long a cold copy outlives the deletion of its link on the Mac before it
@@ -323,7 +331,8 @@ pub(crate) struct Op {
 pub(crate) struct Stats {
     pub bytes: u64,
     pub files: u64,
-    /// Newest file mtime/atime or directory mtime found, unix seconds.
+    /// The last write, or the last time reads reached a real share of the
+    /// folder (`read_use`), whichever is later. Unix seconds.
     pub last_used: i64,
     pub measured_at: i64,
     /// False when the walk ran out of its time budget; the numbers are then
@@ -340,6 +349,10 @@ pub(crate) struct Stats {
     /// until every other link is gone too.
     #[serde(default)]
     pub shared_bytes: u64,
+    /// Newest read of any file, stray or not. Later than `last_used` means a
+    /// stray read was ignored.
+    #[serde(default)]
+    pub newest_read: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -472,7 +485,9 @@ pub(crate) fn measure(root: &Path, budget: Duration) -> Stats {
 /// `measure`, also counting files read (atime) after `since`.
 pub(crate) fn measure_since(root: &Path, budget: Duration, since: i64) -> Stats {
     let start = Instant::now();
-    let mut st = Stats { bytes: 0, files: 0, last_used: 0, measured_at: now_secs(), complete: true, newest_write: 0, touched: 0, shared_bytes: 0 };
+    let mut st = Stats { bytes: 0, files: 0, last_used: 0, measured_at: now_secs(), complete: true, newest_write: 0, touched: 0, shared_bytes: 0, newest_read: 0 };
+    // Files and bytes by the second they were last read.
+    let mut reads: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
     // Each entry carries whether it is inside a `.git` directory.
     let mut stack = vec![(root.to_path_buf(), false)];
     while let Some((dir, in_git)) = stack.pop() {
@@ -507,13 +522,33 @@ pub(crate) fn measure_since(root: &Path, budget: Duration, since: i64) -> Stats 
             if in_git {
                 continue;
             }
-            st.last_used = st.last_used.max(m.atime());
+            let at = reads.entry(m.atime()).or_default();
+            at.0 += 1;
+            at.1 += m.blocks() * 512;
             if m.atime() > since {
                 st.touched += 1;
             }
         }
     }
+    st.newest_read = reads.keys().next_back().copied().unwrap_or(0);
+    st.last_used = st.last_used.max(read_use(&reads));
     st
+}
+
+/// When reads last amounted to use: walking back from the newest, the moment
+/// they cover one file in `STRAY_FILES` or one byte in `STRAY_BYTES`. A folder
+/// of fewer than `STRAY_FILES` files counts every read.
+fn read_use(reads: &BTreeMap<i64, (u64, u64)>) -> i64 {
+    let (files, bytes) = reads.values().fold((0, 0), |a, v| (a.0 + v.0, a.1 + v.1));
+    let (mut f, mut b) = (0, 0);
+    for (at, v) in reads.iter().rev() {
+        f += v.0;
+        b += v.1;
+        if f * STRAY_FILES >= files || (bytes > 0 && b * STRAY_BYTES >= bytes) {
+            return *at;
+        }
+    }
+    0
 }
 
 /// Inside `.git`, reads are never use: `git status` (which this module's own
@@ -1645,6 +1680,11 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
                         }
                     }
                 }
+                if location(&f) == "mac" && st.newest_read > st.last_used + 86_400 {
+                    tracing::info!(path = %path, files = st.files, stray_read_days_ago = (now_secs() - st.newest_read) / 86_400,
+                        idle_days = (now_secs() - st.last_used) / 86_400, verdict = "tier_stray_read_ignored",
+                        "tiering: a few reads did not keep this folder on the Mac");
+                }
                 let days = f.read_days.clone();
                 update_folder(&path, |x| {
                     x.stats = Some(st.clone());
@@ -2452,7 +2492,7 @@ mod tests {
     }
 
     fn stats(now: i64, last_used: i64, newest_write: i64) -> Stats {
-        Stats { bytes: 1, files: 10, last_used, measured_at: now, complete: true, newest_write, touched: 0, shared_bytes: 0 }
+        Stats { bytes: 1, files: 10, last_used, measured_at: now, complete: true, newest_write, touched: 0, shared_bytes: 0, newest_read: 0 }
     }
 
     #[test]
@@ -2861,6 +2901,37 @@ mod tests {
         let st = measure_since(&r, Duration::from_secs(10), base.measured_at - 1);
         assert!(now_secs() - st.last_used < 60, "reading a source file is a use");
         assert_eq!(st.touched, 1, "and only that file was touched");
+    }
+
+    /// 2026-12-21: eight reads among 61,049 files kept a 90-day-old folder on a
+    /// full Mac. One read of a big file, or reads across the folder, are use.
+    #[test]
+    fn a_few_stray_reads_are_not_use_but_a_large_file_or_many_files_are() {
+        let now = 1_800_000_000;
+        let old = now - 30 * 86_400;
+        let of = |v: &[(i64, u64, u64)]| read_use(&v.iter().map(|(t, f, b)| (*t, (*f, *b))).collect());
+        assert_eq!(of(&[(old, 61_041, 4_000_000), (now, 8, 400)]), old, "eight of 61,049 files is stray");
+        assert_eq!(of(&[(old, 995, 1_000_000), (now, 5, 10)]), now, "one file in 200 is use");
+        assert_eq!(of(&[(old, 996, 1_000_000), (now, 4, 10)]), old, "just under one in 200 is stray");
+        assert_eq!(of(&[(old, 60_000, 99_000), (now, 1, 1_000)]), now, "one file holding 1% of the bytes is use");
+        assert_eq!(of(&[(old, 9, 1_000_000), (now, 1, 1)]), now, "a small folder counts every read");
+        assert_eq!(of(&[]), 0);
+
+        let d = tempfile::tempdir().unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(20 * 86_400);
+        let set = |p: &Path, a: std::time::SystemTime| fs::File::open(p).unwrap().set_times(fs::FileTimes::new().set_accessed(a).set_modified(old)).unwrap();
+        for i in 0..250 {
+            fs::write(d.path().join(format!("f{i}")), "x").unwrap();
+            set(&d.path().join(format!("f{i}")), old);
+        }
+        fs::File::open(d.path()).unwrap().set_times(fs::FileTimes::new().set_modified(old)).unwrap();
+        set(&d.path().join("f0"), std::time::SystemTime::now());
+        let st = measure(d.path(), Duration::from_secs(10));
+        assert!(now_secs() - st.last_used > 19 * 86_400, "one read of 250 files leaves the folder idle");
+        assert!(now_secs() - st.newest_read < 60, "and the read is still reported");
+        set(&d.path().join("f1"), std::time::SystemTime::now());
+        set(&d.path().join("f2"), std::time::SystemTime::now());
+        assert!(now_secs() - measure(d.path(), Duration::from_secs(10)).last_used < 60, "reads across the folder are use");
     }
 
     /// A real rsync that stays running: its remote shell just sleeps.
