@@ -23,10 +23,16 @@
 // writer, a pause) is a GAP with a reason, in the manifest and in the filed
 // recording's sidecar.
 //
+// A recording may also carry a picture (MSG-160399, amux-recorder-video.swift):
+// a third track, `video`, whose pieces are one MP4 cut every 10 s. The sound
+// comes first everywhere: it starts before the picture, is flushed before it,
+// and is uploaded on its own lane, so nothing about a picture can hold it.
+//
 // Verdicts (desktop-app.log): recorder_started, recorder_stopped,
 // recorder_gap, recorder_segment_failed, recorder_recovered,
 // recorder_source_failed, recorder_shipped, recorder_ship_failed,
-// recorder_filed.
+// recorder_filed, recorder_piece_gone, recorder_video_given_up,
+// recorder_video_kept, recorder_video_slow_stop.
 
 import AVFoundation
 import CryptoKit
@@ -77,6 +83,41 @@ struct RecManifest: Codable {
     /// and retries assembly itself, so the app backs off instead of asking
     /// every 5 s forever (2026-10-28). Optional: older manifests decode.
     var finish_tries: Int?; var next_finish_at: Int64?
+    /// The picture's upload. video_open: nil until the server was asked to take
+    /// one, false when it cannot (an older server). video_error: why the rest
+    /// of the picture stays on this device.
+    var video_open: Bool?; var video_error: String?; var video_tries: Int?; var video_next_at: Int64?
+    /// Pieces whose file is gone, by track: declared lost, never asked for again.
+    var gone: [String: [Int]]?
+
+    func has(_ track: String) -> Bool { segments.contains { $0.track == track } }
+    /// Sequence numbers of a track the server will not get.
+    func lost(_ track: String) -> [Int] {
+        let unsent = track == recorderVideoTrack && video_error != nil ? segments.filter { $0.track == track && !$0.uploaded }.map { $0.seq } : []
+        return Array(Set(unsent + (gone?[track] ?? []))).sorted()
+    }
+}
+
+let recorderVideoTrack = "video"
+/// The answers that refuse one piece before the picture is given up, and the
+/// failures with no refusal in them (offline, a server restarting).
+let recorderVideoRefusals = 5
+let recorderVideoFailures = 20
+
+/// The picture beside a recording's sound. Best effort by contract: none of
+/// these may block the caller, and none of them can fail the recording.
+protocol RecPicture: AnyObject {
+    /// Stop capturing and send what is there; the track stays open.
+    func hold(_ why: String)
+    /// Capture again after a hold, unless the person turned the picture off.
+    func resume()
+    func finish(_ done: @escaping () -> Void)
+    func status() -> [String: Any]
+}
+
+func recorderFreeBytes(_ d: URL) -> Int64 {
+    if let t = ProcessInfo.processInfo.environment["AMUX_RECORDER_TEST_FREE_GB"].flatMap(Double.init) { return Int64(t * 1e9) }
+    return ((try? FileManager.default.attributesOfFileSystem(forPath: d.path)[.systemFreeSize]) as? NSNumber)?.int64Value ?? Int64.max
 }
 
 func recorderSpoolRoot() -> URL {
@@ -472,7 +513,10 @@ final class ToneSource: RecSource {
     var timer: DispatchSourceTimer?
     var phase: Double = 0
     var stalledUntil: Date = .distantPast
-    init(track: String, writer: TrackWriter) { self.track = track; self.writer = writer }
+    /// Sound only in the first 100 ms of each wall-clock second, so a test can
+    /// tell when a sample was made (`sources=beep`).
+    let beeps: Bool
+    init(track: String, writer: TrackWriter, beeps: Bool = false) { self.track = track; self.writer = writer; self.beeps = beeps }
 
     func start() throws {
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "amux.recorder.tone"))
@@ -493,7 +537,8 @@ final class ToneSource: RecSource {
                 guard let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: n) else { return }
                 b.frameLength = n
                 for i in 0..<Int(n) {
-                    let v = Float(sin(self.phase) * 0.2)
+                    let on = !self.beeps || (t0.timeIntervalSince1970 + (produced + Double(i)) / sr).truncatingRemainder(dividingBy: 1) < 0.1
+                    let v = on ? Float(sin(self.phase) * 0.2) : 0
                     self.phase += 2 * .pi * 440 / sr
                     b.floatChannelData![0][i] = v
                     b.floatChannelData![1][i] = v
@@ -607,10 +652,15 @@ final class NativeRecorder {
     var onChange: (() -> Void)?
     let manifestQueue = DispatchQueue(label: "amux.recorder.manifest")
     var shipping = false
+    var shippingVideo = false
+    var picture: RecPicture?
     var shipTimer: Timer?
     var sleepObservers: [NSObjectProtocol] = []
 
     var isActive: Bool { state == "recording" || state == "paused" }
+
+    /// A picture is being taken, or is about to be.
+    var filming: Bool { ["starting", "live", "hidden", "paused"].contains(picture?.status()["state"] as? String ?? "off") }
 
     static var systemAudioAvailable: Bool {
         #if os(macOS)
@@ -629,6 +679,19 @@ final class NativeRecorder {
         }
     }
 
+    /// Change one recording's manifest, live or spooled, in one step: the sound
+    /// and the picture upload side by side and both mark pieces sent.
+    @discardableResult
+    func mutate(_ id: String, _ d: URL, _ change: (inout RecManifest) -> Void) -> RecManifest? {
+        manifestQueue.sync {
+            guard var m = manifest?.id == id ? manifest : loadManifest(d) else { return nil }
+            change(&m)
+            if manifest?.id == id { manifest = m }
+            writeManifest(m, d)
+            return m
+        }
+    }
+
     func status() -> [String: Any] {
         var s: [String: Any] = ["available": true, "state": state, "system_audio_available": NativeRecorder.systemAudioAvailable]
         if let m = manifest {
@@ -639,8 +702,11 @@ final class NativeRecorder {
             s["tracks"] = m.tracks
             s["segments"] = m.segments.count
             s["pending_upload"] = pending
-            s["gaps"] = m.gaps.count
+            s["gaps"] = m.gaps.filter { $0.track != recorderVideoTrack }.count   // the sound's
             s["levels"] = writers.mapValues { Double($0.level) }
+            var v = picture?.status() ?? ["state": "off"]
+            if let e = m.video_error { v["error"] = e }
+            s["video"] = v
         }
         s["spooled"] = spooledIDs().count
         #if os(macOS)
@@ -670,9 +736,9 @@ final class NativeRecorder {
             switch name {
             case "mic":
                 let w = makeWriter("mic", d, started); made.append(MicSource(writer: w)); tracks.append("mic")
-            case "tone", "tone2":
-                let t = name == "tone" ? "mic" : "system"
-                let w = makeWriter(t, d, started); made.append(ToneSource(track: t, writer: w)); tracks.append(t)
+            case "tone", "tone2", "beep", "beep2":
+                let t = name.hasSuffix("2") ? "system" : "mic"
+                let w = makeWriter(t, d, started); made.append(ToneSource(track: t, writer: w, beeps: name.hasPrefix("beep"))); tracks.append(t)
             case "system":
                 #if canImport(ScreenCaptureKit) && os(macOS)
                 if #available(macOS 13.0, *) {
@@ -741,10 +807,33 @@ final class NativeRecorder {
         return w
     }
 
+    // ── the picture ──
+
+    /// Give the running recording a picture track. `make` gets the folder, the
+    /// recording's zero and where to hand each finished piece and gap.
+    func attachPicture(_ make: (URL, Int64, @escaping (RecSegment) -> Void, @escaping (RecGap) -> Void) -> RecPicture) -> String? {
+        guard isActive, let m = manifest, let d = dir else { return "nothing is recording" }
+        guard picture == nil else { return nil }
+        let id = m.id
+        picture = make(d, m.started_at, { [weak self] seg in
+            guard let self = self else { return }
+            self.mutate(id, d) { m in
+                if !m.tracks.contains(recorderVideoTrack) { m.tracks.append(recorderVideoTrack) }
+                m.segments.append(seg)
+            }
+            self.changed()
+        }, { [weak self] g in
+            NSLog("amux-recorder: verdict=recorder_gap track=%@ at_ms=%lld dur_ms=%lld why=%@", g.track, g.at_ms, g.dur_ms, g.why)
+            self?.mutate(id, d) { $0.gaps.append(g) }
+        })
+        return nil
+    }
+
     func pause() {
         guard state == "recording" else { return }
         sources.forEach { $0.stop() }   // releases the microphone while paused
         writers.values.forEach { $0.expectGap("paused"); $0.flush() }
+        picture?.hold("paused")
         pausedAt = nowMs()
         state = "paused"
         manifest?.state = "paused"
@@ -756,6 +845,7 @@ final class NativeRecorder {
         guard state == "paused" else { return }
         pausedTotal += nowMs() - pausedAt
         for s in sources { do { try s.start() } catch { lastError = "\(s.track): \(error.localizedDescription)" } }
+        picture?.resume()
         state = "recording"
         manifest?.state = "recording"
         saveManifest()
@@ -765,18 +855,24 @@ final class NativeRecorder {
     /// Stop capture and finish every segment. Synchronous, so quit and SIGTERM
     /// can call it and know the audio is on disk when it returns.
     func stop() {
-        guard isActive, var m = manifest else { return }
+        guard isActive, let id = manifest?.id, let d = dir else { return }
+        let ended = nowMs()
         sources.forEach { $0.stop() }
         sources = []
         writers.values.forEach { $0.flush() }
-        m = manifest ?? m
-        m.state = "stopped"
-        m.ended_at = nowMs()
-        manifest = m
-        saveManifest()
-        NSLog("amux-recorder: verdict=recorder_stopped id=%@ segments=%d gaps=%d", m.id, m.segments.count, m.gaps.count)
+        // The sound is whole on disk; the picture gets a moment to close, and
+        // whatever it finished by then is what the recording has.
+        if let p = picture {
+            let closed = DispatchSemaphore(value: 0)
+            p.finish { closed.signal() }
+            if closed.wait(timeout: .now() + 5) != .success { NSLog("amux-recorder: verdict=recorder_video_slow_stop id=%@ waited_s=5", id) }
+            picture = nil
+        }
+        let m = mutate(id, d) { $0.state = "stopped"; $0.ended_at = ended }
+        NSLog("amux-recorder: verdict=recorder_stopped id=%@ segments=%d gaps=%d", id, m?.segments.count ?? 0, m?.gaps.count ?? 0)
         state = "idle"
-        manifest = nil; dir = nil; writers = [:]
+        manifestQueue.sync { manifest = nil; dir = nil }
+        writers = [:]
         unwatchSleep()
         changed()
         ship()
@@ -789,10 +885,12 @@ final class NativeRecorder {
         sleepObservers = [
             nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.writers.values.forEach { $0.expectGap("sleep"); $0.flush() }
+                self?.picture?.hold("sleep")
             },
             nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self = self, self.state == "recording" else { return }
                 for s in self.sources { (s as? MicSource)?.restart(why: "sleep") }
+                self.picture?.resume()
             },
         ]
         #endif
@@ -818,6 +916,8 @@ final class NativeRecorder {
     func simulateSleep(_ seconds: Double) {
         writers.values.forEach { $0.expectGap("sleep") }
         sources.compactMap { $0 as? ToneSource }.forEach { $0.stall(seconds) }
+        picture?.hold("sleep")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.picture?.resume() }
     }
 
     // ── recovery ──
@@ -840,11 +940,14 @@ final class NativeRecorder {
     /// disk, including the open segment (ADTS decodes up to its last frame).
     func recoverInterrupted() {
         let root = recorderSpoolRoot()
+        forgetKeptPictures(root)
         for id in spooledIDs() {
             let d = root.appendingPathComponent(id)
             guard var m = loadManifest(d), m.state == "recording" || m.state == "paused" else { continue }
             var rescued = 0
             let files = (try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? []
+            // A picture's open piece was only in memory; a half-written one is no piece.
+            for name in files where name.hasPrefix(".tmp-") && name.hasSuffix(".m4s") { try? FileManager.default.removeItem(at: d.appendingPathComponent(name)) }
             for name in files where name.hasPrefix(".tmp-") && name.hasSuffix(".aac") {
                 let parts = name.dropFirst(5).dropLast(4).split(separator: "-")
                 guard parts.count == 2, let seq = Int(parts[1]) else { continue }
@@ -866,6 +969,9 @@ final class NativeRecorder {
             m.state = "stopped"
             m.recovered = true
             m.ended_at = m.segments.map { $0.start_ms + $0.dur_ms }.max() ?? m.started_at
+            if let end = m.segments.filter({ $0.track == recorderVideoTrack }).map({ $0.start_ms + $0.dur_ms }).max(), m.ended_at! - end > recorderGapSlackMs {
+                m.gaps.append(RecGap(track: recorderVideoTrack, at_ms: end - m.started_at, dur_ms: m.ended_at! - end, why: "crash"))
+            }
             writeManifest(m, d)
             NSLog("amux-recorder: verdict=recorder_recovered id=%@ segments=%d rescued_open=%d", id, m.segments.count, rescued)
         }
@@ -886,6 +992,7 @@ final class NativeRecorder {
         var work: [URL] = spooledIDs().map { root.appendingPathComponent($0) }
         if let d = dir { work.insert(d, at: 0) }   // the live recording's finished segments too
         guard !work.isEmpty else { return }
+        shipPictures(work, host: host, server: server)
         shipping = true
         host.recorderToken { [weak self] token in
             DispatchQueue.global(qos: .utility).async {
@@ -896,12 +1003,12 @@ final class NativeRecorder {
     }
 
     private func request(_ server: URL, _ path: String, method: String, token: String?, json: Any? = nil, body: Data? = nil,
-                         contentType: String = "application/json") -> (Int, [String: Any]?) {
+                         contentType: String = "application/json", timeout: Double = 60) -> (Int, [String: Any]?) {
         let base = server.absoluteString.hasSuffix("/") ? String(server.absoluteString.dropLast()) : server.absoluteString
         guard let url = URL(string: base + path) else { return (0, nil) }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.timeoutInterval = 60
+        req.timeoutInterval = timeout
         if let t = token { req.setValue("Bearer " + t, forHTTPHeaderField: "Authorization") }
         req.addWebCookies()
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
@@ -915,74 +1022,197 @@ final class NativeRecorder {
             obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             done.signal()
         }.resumeSameHost()
-        _ = done.wait(timeout: .now() + 90)
+        _ = done.wait(timeout: .now() + timeout * 1.5)
         session.finishTasksAndInvalidate()
         return (status, obj)
     }
 
-    /// Send what the server lacks, and finish a stopped recording. Runs off
-    /// the main thread; every step is idempotent on the server.
+    /// Send the sound the server lacks, and finish a stopped recording. Runs
+    /// off the main thread; every step is idempotent on the server.
     private func shipOne(_ d: URL, server: URL, token: String?) {
-        let live = d == dir
-        guard var m = live ? manifestQueue.sync(execute: { manifest }) : loadManifest(d) else { return }
-        let save: (RecManifest) -> Void = { [weak self] mm in
-            guard let self = self else { return }
-            if live { self.manifestQueue.sync { if self.manifest?.id == mm.id { self.manifest?.session_open = mm.session_open
-                for (i, s) in (self.manifest?.segments ?? []).enumerated() where mm.segments.contains(where: { $0.track == s.track && $0.seq == s.seq && $0.uploaded }) {
-                    self.manifest?.segments[i].uploaded = true } } }; self.saveManifest() }
-            else { self.writeManifest(mm, d) }
-        }
+        guard var m = manifestQueue.sync(execute: { d == dir ? manifest : loadManifest(d) }) else { return }
+        let id = m.id
+        let sound = m.tracks.filter { $0 != recorderVideoTrack }
         if !m.session_open {
-            let (st, _) = request(server, "/api/recordings/sessions", method: "POST", token: token, json: [
-                "id": m.id, "started_at": m.started_at, "tz_offset_min": m.tz_offset_min, "mime": "audio/aac",
-                "device": m.device, "chunk_kind": "segment", "tracks": m.tracks, "recovered": m.recovered])
+            // Never `video` here: an older server takes any name for a sound
+            // track and could then file nothing. The picture asks to join.
+            let (st, _) = openSession(m, sound, server: server, token: token)
             guard (200..<300).contains(st) else {
-                NSLog("amux-recorder: verdict=recorder_ship_failed id=%@ step=open status=%d", m.id, st)
+                NSLog("amux-recorder: verdict=recorder_ship_failed id=%@ step=open status=%d", id, st)
                 return
             }
-            m.session_open = true
-            save(m)
+            mutate(id, d) { $0.session_open = true }
         }
-        for i in m.segments.indices where !m.segments[i].uploaded {
-            let s = m.segments[i]
-            guard let data = try? Data(contentsOf: d.appendingPathComponent(s.file)) else { continue }
-            let path = "/api/recordings/sessions/\(m.id)/chunks/\(s.track)/\(s.seq)?sha256=\(s.sha256)&start_ms=\(s.start_ms)&dur_ms=\(s.dur_ms)"
-            let (st, obj) = request(server, path, method: "PUT", token: token, body: data, contentType: "audio/aac")
-            if (200..<300).contains(st) {
-                m.segments[i].uploaded = true
-                save(m)
-            } else {
-                NSLog("amux-recorder: verdict=recorder_ship_failed id=%@ step=chunk seq=%d status=%d error=%@", m.id, s.seq, st,
-                      (obj?["error"] as? String) ?? "")
+        for s in m.segments where !s.uploaded && s.track != recorderVideoTrack {
+            let (st, why) = sendPiece(id, s, d, server: server, token: token, contentType: "audio/aac", timeout: 60)
+            guard (200..<300).contains(st) else {
+                NSLog("amux-recorder: verdict=recorder_ship_failed id=%@ step=chunk seq=%d status=%d error=%@", id, s.seq, st, why)
                 return
             }
         }
-        guard !live, m.state == "stopped" else { return }
+        m = manifestQueue.sync { d == dir ? manifest : loadManifest(d) } ?? m
+        guard m.state == "stopped", !m.segments.contains(where: { !$0.uploaded && $0.track != recorderVideoTrack }) else { return }
+        let picture = m.has(recorderVideoTrack) && m.video_open != false
+        // The picture's own lane is still sending, and calls back when done.
+        if m.has(recorderVideoTrack), m.video_error == nil, m.segments.contains(where: { !$0.uploaded }) { return }
         if let next = m.next_finish_at, nowMs() < next { return }
-        var last: [String: Int] = [:]
-        for t in m.tracks { if let mx = m.segments.filter({ $0.track == t }).map({ $0.seq }).max() { last[t] = mx } }
-        let gaps = m.gaps.map { ["track": $0.track, "at_ms": $0.at_ms, "dur_ms": $0.dur_ms, "why": $0.why] as [String: Any] }
-        let (st, obj) = request(server, "/api/recordings/sessions/\(m.id)/finish", method: "POST", token: token, json: [
-            "ended_at": m.ended_at ?? nowMs(), "last_seq": last, "gaps": gaps, "recovered": m.recovered])
-        if (200..<300).contains(st), (obj?["state"] as? String) == "finished" {
-            NSLog("amux-recorder: verdict=recorder_filed id=%@ file=%@", m.id, ((obj?["recording"] as? [String: Any])?["file"] as? String) ?? "")
-            try? FileManager.default.removeItem(at: d)
-        } else if (200..<300).contains(st), (obj?["state"] as? String) == "empty" {
+        finish(m, d, picture: picture, server: server, token: token)
+    }
+
+    private func openSession(_ m: RecManifest, _ tracks: [String], server: URL, token: String?) -> (Int, [String: Any]?) {
+        request(server, "/api/recordings/sessions", method: "POST", token: token, json: [
+            "id": m.id, "started_at": m.started_at, "tz_offset_min": m.tz_offset_min, "mime": "audio/aac",
+            "device": m.device, "chunk_kind": "segment", "tracks": tracks, "recovered": m.recovered])
+    }
+
+    /// Send one piece and mark it sent. A piece whose file is gone is declared
+    /// lost: it was skipped, then asked for by every finish, forever.
+    private func sendPiece(_ id: String, _ s: RecSegment, _ d: URL, server: URL, token: String?, contentType: String, timeout: Double) -> (Int, String) {
+        let same = { (x: RecSegment) in x.track == s.track && x.seq == s.seq }
+        guard let data = try? Data(contentsOf: d.appendingPathComponent(s.file)) else {
+            NSLog("amux-recorder: verdict=recorder_piece_gone id=%@ track=%@ seq=%d", id, s.track, s.seq)
+            mutate(id, d) { m in
+                m.gone = m.gone ?? [:]
+                m.gone![s.track, default: []].append(s.seq)
+                if let i = m.segments.firstIndex(where: same) { m.segments[i].uploaded = true }
+            }
+            return (200, "")
+        }
+        let path = "/api/recordings/sessions/\(id)/chunks/\(s.track)/\(s.seq)?sha256=\(s.sha256)&start_ms=\(s.start_ms)&dur_ms=\(s.dur_ms)"
+        let (st, obj) = request(server, path, method: "PUT", token: token, body: data, contentType: contentType, timeout: timeout)
+        if (200..<300).contains(st) { mutate(id, d) { m in if let i = m.segments.firstIndex(where: same) { m.segments[i].uploaded = true } } }
+        return (st, (obj?["error"] as? String) ?? "")
+    }
+
+    private func finish(_ m: RecManifest, _ d: URL, picture: Bool, server: URL, token: String?) {
+        let id = m.id
+        var st = 0
+        var obj: [String: Any]?
+        // Joining a picture outlasts a request, so the server answered 202 and
+        // is asked how it is going, not told to finish again.
+        if picture, (m.finish_tries ?? 0) > 0 {
+            (st, obj) = request(server, "/api/recordings/sessions/\(id)", method: "GET", token: token)
+            if st == 200, (obj?["state"] as? String) == "finishing" { st = 202 }
+        }
+        if st == 0 || (obj?["state"] as? String) == "open" || st == 404 {
+            var last: [String: Int] = [:]
+            var lost: [String: [Int]] = [:]
+            for t in m.tracks where t != recorderVideoTrack || picture {
+                if let mx = m.segments.filter({ $0.track == t }).map({ $0.seq }).max() { last[t] = mx }
+                let l = m.lost(t)
+                if !l.isEmpty { lost[t] = l }
+            }
+            let gaps = m.gaps.map { ["track": $0.track, "at_ms": $0.at_ms, "dur_ms": $0.dur_ms, "why": $0.why] as [String: Any] }
+            (st, obj) = request(server, "/api/recordings/sessions/\(id)/finish", method: "POST", token: token, json: [
+                "ended_at": m.ended_at ?? nowMs(), "last_seq": last, "lost": lost, "gaps": gaps, "recovered": m.recovered])
+        }
+        let state = (obj?["state"] as? String) ?? ""
+        if (200..<300).contains(st), state == "finished" {
+            NSLog("amux-recorder: verdict=recorder_filed id=%@ file=%@", id, ((obj?["recording"] as? [String: Any])?["file"] as? String) ?? "")
+            clearSpool(m, d)
+        } else if (200..<300).contains(st), state == "empty" {
             // Nothing was captured, and the server says so on its side too.
-            NSLog("amux-recorder: verdict=recorder_empty id=%@ error=%@", m.id, (obj?["error"] as? String) ?? "")
-            try? FileManager.default.removeItem(at: d)
+            NSLog("amux-recorder: verdict=recorder_empty id=%@ error=%@", id, (obj?["error"] as? String) ?? "")
+            clearSpool(m, d)
         } else if st == 202 {
             let n = (m.finish_tries ?? 0) + 1
-            m.finish_tries = n
-            m.next_finish_at = nowMs() + Int64(min(300, 5 << min(n, 6))) * 1000
-            save(m)
-            NSLog("amux-recorder: verdict=recorder_finish_pending id=%@ tries=%d error=%@", m.id, n, (obj?["error"] as? String) ?? "")
+            mutate(id, d) { $0.finish_tries = n; $0.next_finish_at = nowMs() + Int64(min(300, (picture ? 2 : 5) << min(n, 6))) * 1000 }
+            NSLog("amux-recorder: verdict=recorder_finish_pending id=%@ tries=%d error=%@", id, n, (obj?["error"] as? String) ?? "")
         } else if st == 409, let missing = obj?["missing"] as? [String: [Int]] {
-            for (t, seqs) in missing { for i in m.segments.indices where m.segments[i].track == t && seqs.contains(m.segments[i].seq) { m.segments[i].uploaded = false } }
-            save(m)
+            mutate(id, d) { m in
+                for (t, seqs) in missing { for i in m.segments.indices where m.segments[i].track == t && seqs.contains(m.segments[i].seq) { m.segments[i].uploaded = false } }
+            }
         } else {
-            NSLog("amux-recorder: verdict=recorder_ship_failed id=%@ step=finish status=%d state=%@", m.id, st, (obj?["state"] as? String) ?? "")
+            NSLog("amux-recorder: verdict=recorder_ship_failed id=%@ step=finish status=%d state=%@", id, st, state)
+        }
+    }
+
+    // ── the picture's upload, beside the sound's ──
+
+    private func shipPictures(_ work: [URL], host: RecorderHost, server: URL) {
+        guard !shippingVideo else { return }
+        let mine = work.filter { d in (d == dir ? manifestQueue.sync { manifest } : loadManifest(d))?.has(recorderVideoTrack) == true }
+        guard !mine.isEmpty else { return }
+        shippingVideo = true
+        host.recorderToken { [weak self] token in
+            DispatchQueue.global(qos: .utility).async {
+                for d in mine { self?.shipPicture(d, server: server, token: token) }
+                DispatchQueue.main.async { self?.shippingVideo = false; self?.changed() }
+            }
+        }
+    }
+
+    private func shipPicture(_ d: URL, server: URL, token: String?) {
+        guard let m = manifestQueue.sync(execute: { d == dir ? manifest : loadManifest(d) }), m.session_open, m.video_error == nil,
+              m.segments.contains(where: { !$0.uploaded && $0.track == recorderVideoTrack }) else { return }
+        if let next = m.video_next_at, nowMs() < next { return }
+        if m.video_open != true {
+            let (st, obj) = openSession(m, m.tracks.filter { $0 != recorderVideoTrack } + [recorderVideoTrack], server: server, token: token)
+            guard (200..<300).contains(st), let tracks = obj?["tracks"] as? [String: Any] else { pictureFailed(m, d, st, "open"); return }
+            guard tracks[recorderVideoTrack] != nil else {
+                mutate(m.id, d) { $0.video_open = false }
+                givePictureUp(m, d, "This amux server is too old to keep a picture, so only the sound is recorded there. Update amux to record video.", reason: "old_server")
+                return
+            }
+            mutate(m.id, d) { $0.video_open = true; $0.video_tries = 0 }
+        }
+        for s in m.segments where !s.uploaded && s.track == recorderVideoTrack {
+            let (st, why) = sendPiece(m.id, s, d, server: server, token: token, contentType: "video/mp4", timeout: 300)
+            guard (200..<300).contains(st) else { pictureFailed(m, d, st, "seq \(s.seq) \(why)"); return }
+            if (m.video_tries ?? 0) > 0 { mutate(m.id, d) { $0.video_tries = 0; $0.video_next_at = nil } }
+        }
+        DispatchQueue.main.async { self.ship() }   // a stopped recording was waiting for these
+    }
+
+    /// Wait longer each time, and in the end finish without the picture.
+    private func pictureFailed(_ m: RecManifest, _ d: URL, _ status: Int, _ why: String) {
+        let refused = (400..<500).contains(status) && ![401, 403, 408, 429].contains(status)
+        let now = mutate(m.id, d) { m in
+            let n = (m.video_tries ?? 0) + 1
+            m.video_tries = n
+            m.video_next_at = nowMs() + Int64(min(300, 2 << min(n, 8))) * 1000
+        }
+        let n = now?.video_tries ?? 0
+        NSLog("amux-recorder: verdict=recorder_ship_failed id=%@ step=video status=%d tries=%d error=%@", m.id, status, n, why)
+        // Failures count against the picture only once the sound is home:
+        // while amux is unreachable nothing is sent, and nothing is given up.
+        let soundWaits = now?.segments.contains { !$0.uploaded && $0.track != recorderVideoTrack } ?? false
+        if n >= (refused ? recorderVideoRefusals : recorderVideoFailures), refused || !soundWaits {
+            givePictureUp(m, d, "The picture could not be sent to amux (" + (why.isEmpty ? "HTTP \(status)" : why) + "). The sound is safe.", reason: "refused")
+        }
+    }
+
+    private func givePictureUp(_ m: RecManifest, _ d: URL, _ words: String, reason: String) {
+        NSLog("amux-recorder: verdict=recorder_video_given_up id=%@ reason=%@ error=%@", m.id, reason, words)
+        mutate(m.id, d) { $0.video_error = words }
+        DispatchQueue.main.async {
+            if self.manifest?.id == m.id { self.picture?.hold("not_kept") }
+            self.changed()
+            self.ship()
+        }
+    }
+
+    /// The recording is filed. A picture the server never took stays on this
+    /// device for a week, as one file that plays.
+    private func clearSpool(_ m: RecManifest, _ d: URL) {
+        let fm = FileManager.default
+        let pieces = m.segments.filter { $0.track == recorderVideoTrack }.sorted { $0.seq < $1.seq }
+        guard m.video_error != nil, pieces.first?.seq == 0, pieces.count > 1 else { try? fm.removeItem(at: d); return }
+        let kept = recorderSpoolRoot().appendingPathComponent("kept-\(m.id).mp4")
+        fm.createFile(atPath: kept.path, contents: nil)
+        if let h = try? FileHandle(forWritingTo: kept) {
+            for p in pieces { autoreleasepool { if let data = try? Data(contentsOf: d.appendingPathComponent(p.file)) { h.write(data) } } }
+            try? h.close()
+        }
+        NSLog("amux-recorder: verdict=recorder_video_kept id=%@ path=%@ days=7", m.id, kept.path)
+        try? fm.removeItem(at: d)
+    }
+
+    private func forgetKeptPictures(_ root: URL) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix("kept-") && name.hasSuffix(".mp4") {
+            let f = root.appendingPathComponent(name)
+            if let t = (try? fm.attributesOfItem(atPath: f.path)[.modificationDate]) as? Date, Date().timeIntervalSince(t) > 7 * 86_400 { try? fm.removeItem(at: f) }
         }
     }
 }
-
