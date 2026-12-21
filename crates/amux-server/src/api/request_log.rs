@@ -4928,6 +4928,9 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/dictation/dict/{id}",
         methods: &["PATCH", "DELETE"],
     },
+    RouteEntry { path: "/api/dictation/dict/export", methods: &["GET"] },
+    RouteEntry { path: "/api/dictation/dict/import", methods: &["POST"] },
+    RouteEntry { path: "/api/dictation/clean", methods: &["POST"] },
     RouteEntry {
         path: "/api/dictation/config",
         methods: ANY,
