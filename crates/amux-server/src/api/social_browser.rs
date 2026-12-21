@@ -104,12 +104,79 @@ pub(crate) fn no_composer(platform: &str, who: &str, profile: &str, asked: &str,
         return Failure::refused(
             StatusCode::FAILED_DEPENDENCY,
             format!("{platform} sent the `{profile}` browser to its sign-in page ({at}) instead of {asked}: its session there was refused. Sign in to {platform} in Chrome, then POST /api/browser/sync-logins"),
-        );
+        )
+        .with(json!({"signin_wall": true}));
     }
     Failure::refused(
         StatusCode::FAILED_DEPENDENCY,
         format!("{platform} showed no composer for {who} at {asked} (the page was at {at}): is the `{profile}` browser profile signed in (and an admin of the page)?"),
     )
+}
+
+/// Whether `f` is [`no_composer`]'s sign-in wall. Only then can a fresh copy of
+/// the login help, and nothing has been typed or uploaded yet.
+pub(crate) fn hit_signin_wall(f: &Failure) -> bool {
+    f.detail["signin_wall"] == json!(true)
+}
+
+/// The tab id in `amux cdp open`'s "Opened new tab: <id>  <url>".
+fn opened_tab(out: &str) -> Option<&str> {
+    let id = out.split("Opened new tab: ").nth(1)?.split_whitespace().next()?;
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit())).then_some(id)
+}
+
+/// Copy the site's login again from the owner's running Chrome into `profile`.
+///
+/// The periodic login sync reads Chrome's cookie file. On 2026-12-21 TikTok and
+/// Threads both refused the login it had copied a minute earlier, while Chrome
+/// itself was signed in; opening the site in Chrome and saving that tab's login
+/// is what a publisher needs, and at 2am nobody is there to do it by hand.
+/// The platform's page opens in a minimized Chrome window and is closed again.
+pub(crate) async fn refresh_login(state: &AppState, session: &str, platform: &str, profile: &str, url: &str) -> bool {
+    // The import starts the profile's own browser, so ours must be closed.
+    if let Err(e) = super::browser::drive(state, session, "stop", json!({"profile": profile})).await {
+        tracing::warn!(platform, profile, error = %e, verdict = "social_login_refresh_stop_failed", "the publisher's browser did not close before its login refresh");
+    }
+    let cli = |args: Vec<String>, secs: u64| async move {
+        let run = tokio::process::Command::new(super::boxes::amux_cli())
+            .arg("cdp")
+            .args(&args)
+            .env("AMUX_SESSION", session)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        match tokio::time::timeout(Duration::from_secs(secs), run).await {
+            Err(_) => Err(format!("amux cdp {} did not finish in {secs}s", args[0])),
+            Ok(Err(e)) => Err(format!("amux cdp {}: {e}", args[0])),
+            Ok(Ok(o)) if !o.status.success() => Err(format!("amux cdp {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim())),
+            Ok(Ok(o)) => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
+        }
+    };
+    let saved = async {
+        let out = cli(vec!["open".into(), url.into()], 45).await?;
+        let tab = opened_tab(&out).ok_or_else(|| "amux cdp open named no tab".to_string())?.to_string();
+        // The site renews its login as the page loads.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let saved = cli(vec!["save-profile".into(), tab.clone(), profile.into()], 90).await;
+        let closed = cli(vec!["close".into(), tab], 15).await;
+        if let Err(e) = closed {
+            tracing::warn!(platform, profile, error = %e, verdict = "social_login_refresh_tab_left_open", "the login refresh left its Chrome tab open");
+        }
+        saved
+    }
+    .await;
+    match saved {
+        Ok(_) => {
+            tracing::info!(platform, profile, measured = true, n_considered = 1, verdict = "social_login_refreshed",
+                "the platform refused the copied login; copied it again from the owner's Chrome");
+            true
+        }
+        Err(e) => {
+            tracing::warn!(platform, profile, error = %e, measured = true, n_considered = 1, verdict = "social_login_refresh_failed",
+                "the platform refused the copied login and it could not be copied again from the owner's Chrome");
+            false
+        }
+    }
 }
 
 /// Opens the personal composer: the feed with its share box active, which
@@ -280,6 +347,13 @@ async fn eval(state: &AppState, script: &str) -> Result<Value, String> {
 /// Run a JavaScript expression in `session`'s page and return its value.
 pub(crate) async fn eval_in(state: &AppState, session: &str, script: &str) -> Result<Value, String> {
     let v = super::browser::drive(state, session, "eval", json!({"script": script})).await?;
+    Ok(v.get("result").cloned().or_else(|| v.pointer("/data/result").cloned()).unwrap_or(Value::Null))
+}
+
+/// [`eval_in`] with the page believing its window has focus, for typing into
+/// an editor that ignores input in the publisher's minimized window.
+pub(crate) async fn eval_focused_in(state: &AppState, session: &str, script: &str) -> Result<Value, String> {
+    let v = super::browser::drive(state, session, "eval", json!({"script": script, "focused": true})).await?;
     Ok(v.get("result").cloned().or_else(|| v.pointer("/data/result").cloned()).unwrap_or(Value::Null))
 }
 
@@ -625,6 +699,17 @@ async fn linkedin_publish(state: &AppState, d: &Draft) -> Result<Published, Fail
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_signin_wall_asks_for_a_fresh_login() {
+        let wall = no_composer("TikTok", "@mixpeek", "ethan", "https://www.tiktok.com/tiktokstudio/upload", "https://www.tiktok.com/login?redirect_url=x");
+        assert!(hit_signin_wall(&wall));
+        let other = no_composer("TikTok", "@mixpeek", "ethan", "https://www.tiktok.com/tiktokstudio/upload", "https://www.tiktok.com/tiktokstudio/upload");
+        assert!(!hit_signin_wall(&other), "a page with no composer is not a refused login");
+        assert!(!hit_signin_wall(&Failure::uncertain("clicked Post")), "never retried after Post");
+        assert_eq!(opened_tab("Opened new tab: 3B73E3B4  https://www.tiktok.com/  (loaded in 9 ms)\n"), Some("3B73E3B4"));
+        assert_eq!(opened_tab("no Chrome"), None);
+    }
 
     #[test]
     fn every_publisher_start_asks_for_a_headed_browser() {
