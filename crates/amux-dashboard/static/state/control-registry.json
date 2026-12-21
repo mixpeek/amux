@@ -5130,6 +5130,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_outboxMergeIdb": {
+      "kind": "command._outboxMergeIdb",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_outboxMessageProgress": {
       "kind": "command._outboxMessageProgress",
       "feedback_required": true,
@@ -6182,6 +6188,12 @@
     },
     "_readLatestMessage": {
       "kind": "command._readLatestMessage",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_readTimeoutBeacon": {
+      "kind": "command._readTimeoutBeacon",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -156,16 +156,40 @@ self.addEventListener('notificationclick', e => {
   );
 });
 
+// A SHELL IS CACHED ONLY UNDER ITS OWN VERSION (MSG-159203). The shell names
+// its asset version in `/app.js?v=<ver>`, the same hash this worker's CACHE is
+// named for. During a deploy the old worker's background refresh of '/' got
+// the NEW page and stored it in the OLD cache, so the next load paired a shell
+// with a worker (and cached app.js) from another version. A shell whose
+// version differs is not stored; the worker asks for its own update instead,
+// which installs the matching worker and cache. Beaconed as
+// kind=sw-shell-version verdict=sw_shell_version_mismatch.
+const SW_VER = CACHE.slice('amux-v'.length);
+function _shellVer(html) {
+  const m = /\/app\.js\?v=([^"'&\s>]+)/.exec(html || '');
+  return m ? m[1] : null;
+}
+async function _shellPutIfCurrent(cache, req, html, src) {
+  const ver = _shellVer(html);
+  if (ver === SW_VER) {
+    await cache.put(req, new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+    return true;
+  }
+  try { self.registration.update().catch(err => console.warn('[sw] update after shell mismatch failed', err)); }
+  catch (err) { console.warn('[sw] update after shell mismatch failed', err); }
+  try {
+    await fetch('/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'sw-shell-version', verdict: 'sw_shell_version_mismatch', measured: true,
+        n_considered: 1, src, sw_ver: SW_VER, html_ver: ver || '' }) });
+  } catch (err) { console.warn('[sw] shell mismatch beacon not sent', err); }
+  return false;
+}
+
 self.addEventListener('message', e => {
   if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
   // Client can push HTML into SW for localStorage-backed fallback
   if (e.data && e.data.type === 'CACHE_HTML') {
-    caches.open(CACHE).then(cache => {
-      const resp = new Response(e.data.html, {
-        headers: { 'Content-Type': 'text/html; charset=utf-8' }
-      });
-      cache.put('/', resp);
-    });
+    e.waitUntil(caches.open(CACHE).then(cache => _shellPutIfCurrent(cache, '/', String(e.data.html || ''), 'cache_html')));
   }
 });
 
@@ -233,7 +257,11 @@ self.addEventListener('fetch', e => {
             // message is posted (land gate F1, 2026-12-15).
             return _signinRequired(e.resultingClientId || e.clientId).then(() => null, () => null);
           }
-          if (response.ok) c.put(canonical, response.clone());
+          if (response.ok) {
+            const put = response.clone().text().then(html => _shellPutIfCurrent(c, canonical, html, 'refresh'))
+              .catch(err => console.warn('[sw] shell refresh not saved', err));
+            try { e.waitUntil(put); } catch (err) { console.warn('[sw] shell refresh not kept alive', err); }
+          }
           return response;
         }).catch(() => null);
         if (cached) {

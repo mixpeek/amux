@@ -28,7 +28,7 @@
 // every poll (sessions ~880KB, schedules ~850KB, message history ~780KB, board
 // ~360KB, the page itself ~310KB), and the macOS app's localStorage WAL reached
 // 13.7G, with an older install's at 57.9G. So: an identical value is never
-// rewritten, and a cache key (`*_cache`, `amux_app_html`) or ANY value over
+// rewritten, and a cache key (`*_cache`) or ANY value over
 // 16KB is written at most once per 5 min, its latest value flushed when the
 // page hides and returned by getItem meanwhile. The first version throttled
 // only by key name at 30s: on 2026-10-15 the app still wrote 172M chars per 10
@@ -41,7 +41,13 @@
     const st = window._lsWrites = { written: 0, written_bytes: 0, skipped_identical: 0, deferred: 0, by_key: {} };
     const last = {}, pending = {};
     const THROTTLE_MS = 300000, BIG = 16384;
-    const throttled = (k, v) => /_cache$/.test(k) || k === 'amux_app_html' || v.length > BIG;
+    // PENDING WORK IS WRITTEN AT ONCE, whatever its size (MSG-159203). The
+    // outbox, its settled ids and both draft stores hold what the person typed
+    // and has not yet reached the server. Deferring a 16KB+ queue up to 5 min,
+    // flushed only on pagehide, lost it whenever the page was killed instead of
+    // hidden (a crash, an OOM'd tab, iOS evicting a frozen PWA).
+    const DURABLE = new Set(['amux_offline_queue', 'amux_outbox_settled', 'amux_drafts', 'amux_board_drafts']);
+    const throttled = (k, v) => !DURABLE.has(k) && (/_cache$/.test(k) || v.length > BIG);
     const count = (k, v) => { st.written++; st.written_bytes += v.length; st.by_key[k] = (st.by_key[k] || 0) + v.length; };
     function flush() { for (const k in pending) { const v = pending[k]; delete pending[k]; last[k] = Date.now(); try { set.call(ls, k, v); count(k, v); } catch (e) {} } }
     P.getItem = function (k) {
@@ -239,9 +245,35 @@ function _amuxClientIdentity() {
   try { ver = APP_VER; } catch (_) { /* APP_VER is declared later in this file */ }
   return 'id=' + id + '; ver=' + ver + '; engine=' + engine + '; standalone=' + standalone;
 }
+// A SAME-ORIGIN READ THAT GETS NO ANSWER IS ABANDONED AFTER 15s (MSG-159203).
+// fetchSessions, fetchBoard and the state query layer each share one in-flight
+// read. A GET on a connection that went dead (a hung TLS socket after sleep, a
+// tunnel that drops packets) never settled, so every later refresh joined that
+// one promise and the view froze until a reload. A GET or HEAD with no signal
+// of its own now aborts with a TimeoutError if no response headers arrive in
+// 15s. The deadline covers the wait for headers only, so a large body on a slow
+// link is never cut off. Long-lived reads are exempt: `wait=` long-polls (the
+// terminal's output?wait=25), raw file, log and export downloads, the speed
+// test, and the usage attribution report. Each abort is beaconed as
+// kind=fetch-read-timeout. localStorage amux_read_timeout_ms overrides the
+// deadline (e2e/client-offline-robust.spec.ts).
+const _READ_TIMEOUT_MS = (() => { try { return Number(localStorage.getItem('amux_read_timeout_ms')) || 15000; } catch (e) { return 15000; } })();
+const _READ_TIMEOUT_EXEMPT = /[?&]wait=|\/output(?:[?/]|$)|\/speedtest\/|\/file\/raw|\/logs\/raw|\/export(?:[?/]|$)|\/download(?:[?/]|$)|\/usage\/attribution|\/stream(?:[?/]|$)/;
+let _readTimeoutBeacons = 0;
+function _readTimeoutBeacon(path) {
+  console.warn('[amux] read abandoned: no response in ' + (_READ_TIMEOUT_MS / 1000) + 's', path);
+  if (++_readTimeoutBeacons > 20) return;
+  try {
+    fetch('/api/client-debug', {method:'POST', headers:{'Content-Type':'application/json'}, keepalive:true,
+      body:JSON.stringify({kind:'fetch-read-timeout', verdict:'read_no_response_abandoned', measured:true, n_considered:1,
+        path:String(path).split('?')[0].slice(0, 160), timeout_ms:_READ_TIMEOUT_MS, hidden:document.hidden ? 1 : 0})})
+      .catch(e => console.warn('[amux] read-timeout beacon not sent', e));
+  } catch (e) { console.warn('[amux] read-timeout beacon not sent', e); }
+}
 (function installClientIdentityHeader() {
   const _origFetch = window.fetch;
   window.fetch = function(input, init) {
+    let timer = null;
     try {
       const url = typeof input === 'string' ? input : (input instanceof Request ? input.url : String(input || ''));
       if (url.startsWith('/') || url.startsWith(location.origin)) {
@@ -249,9 +281,21 @@ function _amuxClientIdentity() {
         const h = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
         if (!h.has('X-Amux-Client')) h.set('X-Amux-Client', _amuxClientIdentity());
         init.headers = h;
+        const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if ((method === 'GET' || method === 'HEAD') && !init.signal && !(input instanceof Request)
+            && !_READ_TIMEOUT_EXEMPT.test(url)) {
+          const ac = new AbortController();
+          init.signal = ac.signal;
+          timer = setTimeout(() => {
+            _readTimeoutBeacon(url);
+            ac.abort(new DOMException('No response in ' + (_READ_TIMEOUT_MS / 1000) + 's', 'TimeoutError'));
+          }, _READ_TIMEOUT_MS);
+        }
       }
     } catch (_) { /* identity must never block a request */ }
-    return _origFetch.call(this, input, init);
+    const p = _origFetch.call(this, input, init);
+    if (timer) p.then(() => clearTimeout(timer), () => clearTimeout(timer));
+    return p;
   };
 })();
 
@@ -68170,9 +68214,12 @@ window.addEventListener('online',    () => _onClientResume('online'));
 // Periodic stale-watchdog — only fires when visible, so it's cheap on phones.
 setInterval(() => {
   if (document.hidden) return;
-  if (_sseFallback) return;
   if (window._peekEmbed) return;
-  if (_sseLooksStale()) _forceSseReconnect('watchdog stale ' + Math.round((Date.now() - _lastDataTime)/1000) + 's');
+  // POLLING MODE CAN GO OFFLINE TOO (MSG-159203). This tick used to return
+  // here while polling, before the no-contact check below, so a server that
+  // stopped answering the 5s poll left the badge on `Polling` forever. Only
+  // the stream reconnect is skipped while polling; the poll owns retries.
+  if (!_sseFallback && _sseLooksStale()) _forceSseReconnect('watchdog stale ' + Math.round((Date.now() - _lastDataTime)/1000) + 's');
   // A HANG MUST EVENTUALLY COUNT AS A FAILURE.
   //
   // `consecutiveFailures` only moves when a fetch RETURNS a failure, and the
@@ -68335,11 +68382,14 @@ if ('serviceWorker' in navigator) {
     // A registration that works clears an earlier failure, so a fixed
     // origin stops being reported as broken (implicit state machines #34).
     try { localStorage.removeItem('amux_sw_error'); } catch (e) {}
-    // Store full page HTML in localStorage as fallback if iOS evicts SW cache
+    // `amux_app_html` held a full copy of the page (~0.9MB of the ~5MB
+    // localStorage quota the outbox and drafts need) and nothing ever read it
+    // back (MSG-159203). It is no longer written, and an old copy is removed.
+    try { localStorage.removeItem('amux_app_html'); } catch (e) { console.warn('[amux] old amux_app_html copy not removed', e); }
+    // Ensure the SW cache has the shell (in case the cache was evicted but the
+    // SW survived). sw.js keeps it only when its asset version matches.
     if (navigator.onLine !== false) {
       fetch('/').then(r => r.text()).then(html => {
-        localStorage.setItem('amux_app_html', html);
-        // Also ensure SW cache has it (in case cache was evicted but SW survived)
         if (reg.active) reg.active.postMessage({ type: 'CACHE_HTML', html });
       }).catch(() => {});
     }
@@ -68428,12 +68478,44 @@ _peekIndexLoad().then(() => {
 setInterval(() => { try { _offlinePrefetch(false, 'interval'); } catch(e) {} }, 10 * 60 * 1000);
 window.addEventListener('online', () => setTimeout(() => { try { _offlinePrefetch(false, 'online'); } catch(e) {} }, 4000));
 
+// THE IDB MIRROR IS MERGED BY ID, NOT RESTORED ONLY WHEN localStorage IS EMPTY
+// (MSG-159203). A page killed after an IndexedDB write but before its
+// localStorage write (or, before the throttle exemption above, with the queue
+// still deferred in memory) left localStorage holding an OLDER queue, not none,
+// so the null-only restore skipped it and the items IDB still held were lost.
+// Every id IDB has and localStorage lacks is put back, unless it is in the
+// settled list: removal from the queue records the id there first, so a
+// delivered or discarded entry is never resurrected. Beaconed as
+// kind=outbox-storage verdict=outbox_idb_merge_recovered.
+function _outboxMergeIdb(current, val) {
+  if (!Array.isArray(val) || !val.length) return 0;
+  const have = new Set(current.map(e => e && e.id));
+  const settled = new Set(_outboxSettledRead());
+  let added = 0, skippedSettled = 0;
+  for (const entry of val) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.id && have.has(entry.id)) continue;
+    if (entry.id && settled.has(entry.id)) { skippedSettled++; continue; }
+    const copy = JSON.parse(JSON.stringify(entry));
+    if (!copy.id) copy.id = crypto.randomUUID();
+    const at = current.findIndex(e => ((e && e.timestamp) || 0) > (copy.timestamp || 0));
+    current.splice(at < 0 ? current.length : at, 0, copy);
+    have.add(copy.id);
+    added++;
+  }
+  if (added) {
+    console.warn('[outbox] recovered ' + added + ' queued item(s) from IndexedDB that localStorage lacked');
+    _outboxDiagnostic('outbox_idb_merge_recovered', {n_considered:val.length, recovered:added,
+      skipped_settled:skippedSettled, queue_count:current.length});
+  }
+  return added;
+}
 _idb.get('offline_queue').then(async val => {
-  if (val && localStorage.getItem('amux_offline_queue') === null && val.length) {
-    await _mutateQueue(current => {
-      if (localStorage.getItem('amux_offline_queue') === null) current.push(...val);
-    });
-    updateConnectionStatus();
+  if (Array.isArray(val) && val.length) {
+    let added = 0;
+    await _mutateQueue(current => { added = _outboxMergeIdb(current, val); })
+      .catch(e => console.warn('[outbox] IndexedDB queue merge failed', e));
+    if (added) updateConnectionStatus();
   }
   // Auto-retry queued ops on startup if online (single replayer: page-side only)
   if (offlineQueue.length || (val && val.length)) {
