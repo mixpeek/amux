@@ -4878,6 +4878,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_obScheduleSend": {
+      "kind": "command._obScheduleSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_obWaLink": {
       "kind": "command._obWaLink",
       "feedback_required": true,

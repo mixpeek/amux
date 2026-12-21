@@ -12487,6 +12487,7 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .ob-chip-n { font-size: var(--fs-xs); font-weight: 700; color: var(--yellow); }
 .ob-dot { width: 7px; height: 7px; border-radius: var(--radius-pill); display: inline-block; }
 .ob-dot-ok { background: var(--green); }
+.ob-dot-unknown { background: var(--dim); }
 .ob-dot-browser { background: var(--accent); }
 .ob-dot-bad { background: var(--red); }
 .ob-worker { flex: 0 0 auto; width: auto; max-width: 200px; }

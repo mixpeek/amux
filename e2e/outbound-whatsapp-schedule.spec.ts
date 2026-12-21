@@ -72,9 +72,8 @@ test('a held WhatsApp message is edited, scheduled and cancelled from Outbound',
     await page.reload();
     await page.waitForFunction("typeof _obEnter === 'function'");
     await page.evaluate("switchView('outbound')");
-    await page.waitForFunction((ref) => !!(window as any)._obItem(ref), `outbound:${id}`, { timeout: 15_000 });
-    // The list opens on "needs approval"; a scheduled message is under Scheduled.
-    await page.evaluate("_obSetView('scheduled')");
+    // Scheduled bodies are fetched when the owner opens this tab.
+    await page.locator('#ob-views [data-v="scheduled"]').click({ timeout: 15_000 });
     const srow = page.locator(`#ob-list .ob-row[data-ref="outbound:${id}"]`);
     await expect(srow).toBeVisible({ timeout: 10_000 });
     await srow.click();

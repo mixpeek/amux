@@ -67752,10 +67752,12 @@ function _liveViewKeepScroll(ids, fn) {
 }
 // What another device cleared: the prefs row changed.
 _liveView('header-cleared', { entities: [/^pref$/], root: '', active: () => !window._peekEmbed, load: () => _hdrSave({}, []) });
-_liveView('outbound', { keys: ['outbound'], load: () => _liveViewKeepScroll(['ob-list', 'ob-detail'], () => _obLoad(true)) });
+// The queue keeps its rows in place. Restoring a pre-fetch offset here
+// would undo a scroll or a change of message made while the feed was slow.
+_liveView('outbound', { keys: ['outbound'], load: () => _obLoad(true) });
 // A worker's own Outbound tab: the same key, only while it is the open peek tab.
 _liveView('peek-outbound', { keys: ['outbound'], root: 'obp-view', active: () => _obShown('peek'),
-  load: () => _liveViewKeepScroll(['obp-list', 'obp-detail'], () => _obLoad(true, 'peek')) });
+  load: () => _obLoad(true, 'peek') });
 _liveView('social', { keys: ['social'], load: () => _liveViewKeepScroll(['sq-list'], () => _sqLoad()) });
 _liveView('calls', { keys: ['calls'], load: () => _liveViewKeepScroll(['calls-list'], () => _callsLoad()) });
 _liveView('scheduler', { keys: ['schedules'], minGapMs: 3000,
@@ -92967,15 +92969,19 @@ async function _sqSlotsEdit() {
 function _obNewCx(where) {
   return {
     where,
-    data: null,          // the last feed
+    data: null,          // counts for every state, items for the loaded state
+    loaded: '',          // empty until the first answer, 'all' covers every view
     state: 'needs',      // the view: needs | scheduled | approved | sent | declined | failed | all
     channel: '',         // channel filter, '' = all
     worker: '',          // worker filter, '' = all (main only; the peek's worker is fixed)
     kind: '',            // source filter, '' = all; 'crm' when the CRM tab's Outbound entry opened it
     query: '',           // search text
     open: '',            // ref of the open item
+    settleUntil: 0,      // prevent a double tap deciding the next message
     selected: new Set(), // refs ticked for a bulk decision
     editing: '',         // ref whose text is in an edit box (the poll does not repaint under it)
+    editItem: null,      // original draft shown to the owner, for the approval's "seen" check
+    deferred: false,     // a feed arrived while that editor was open
     // The owner's edited text, kept here rather than read back from the box. Any
     // repaint rebuilds the box, and Approve repaints to show "Working…" BEFORE it
     // sends: reading the box after that sent the worker's original draft as an
@@ -92987,7 +92993,7 @@ function _obNewCx(where) {
 }
 const _ob = { main: _obNewCx('main'), peek: _obNewCx('peek') };
 let _obConnectors = {};      // connector id -> connector, for "how it goes out"
-const _obBusy = new Set();       // refs with a decision in flight
+const _obBusy = new Map();       // ref -> action in flight
 // Element ids: the main tab keeps its `ob-*` ids; the peek copy is `obp-*`.
 function _obId(where, name) { return (where === 'peek' ? 'obp-' : 'ob-') + name; }
 function _obEl(where, name) { return document.getElementById(_obId(where, name)); }
@@ -93049,7 +93055,7 @@ window.addEventListener('resize', _obFit);
 // feed (api/live.rs), and _liveView('outbound') reloads it in place. The
 // 30 s timer this replaced was the only refresh (owner, 2026-12-08).
 function _obEnter() {
-  _obEnsureShell('main');
+  _obRender('main');
   _obFit();
   _obLoad();
 }
@@ -93057,6 +93063,22 @@ function _obLeave() {}
 
 // Whether amux is linked to the owner's WhatsApp (GET /api/whatsapp/status).
 let _obWa = null;
+
+// Status adds delivery hints. A slow or unavailable connector must never
+// stand between a reviewer and the message text.
+async function _obRoutes(quiet, where) {
+  if (quiet && _obWa && Object.keys(_obConnectors).length) return;
+  const get = path => fetch(API + path, { headers: _authHeaders() })
+    .then(r => r.ok ? r.json() : null).catch(() => null);
+  const [wa, catalog] = await Promise.all([
+    quiet && _obWa ? null : get('/api/whatsapp/status'),
+    quiet && Object.keys(_obConnectors).length ? null : get('/api/connectors'),
+  ]);
+  if (wa) _obWa = wa;
+  if (catalog) _obConnectors = Object.fromEntries((catalog.connectors || []).map(c => [c.id, c]));
+  const cx = _ob[where];
+  if ((wa || catalog) && cx.loaded && !cx.editing && _obShown(where)) _obRender(where);
+}
 
 async function _obLoad(quiet, where = 'main') {
   const cx = _ob[where];
@@ -93072,30 +93094,31 @@ async function _obLoad(quiet, where = 'main') {
     }
   }
   const gen = ++cx.gen;
-  if (!quiet || !_obWa) fetch(API + '/api/whatsapp/status', { headers: _authHeaders() })
-    .then(r => r.ok ? r.json() : null).then(w => { _obWa = w; if (w && !cx.editing && _obShown(where)) _obRender(where); }).catch(() => {});
+  // The feed scopes its expensive CRM lookups and bodies to the requested
+  // state, but returns full counts for the other tabs and channels.
+  const state = cx.state;
+  const params = new URLSearchParams();
+  if (sess) params.set('worker', sess);
+  if (state !== 'all') params.set('state', state);
+  _obRoutes(quiet, where);
   let feed;
   try {
-    const [r, rc] = await Promise.all([
-      fetch(API + '/api/outbound/feed' + (sess ? '?worker=' + encodeURIComponent(sess) : ''), { headers: _authHeaders() }),
-      quiet && Object.keys(_obConnectors).length ? null : fetch(API + '/api/connectors', { headers: _authHeaders() }),
-    ]);
-    const d = await r.json().catch(() => ({}));
-    feed = r.ok ? d : { items: [], counts: {}, channels: {}, error: d.why_unmeasured || d.error || ('HTTP ' + r.status) };
-    if (rc && rc.ok) {
-      const c = await rc.json().catch(() => ({}));
-      _obConnectors = {};
-      (c.connectors || []).forEach(x => { _obConnectors[x.id] = x; });
-    }
+    const r = await fetch(API + '/api/outbound/feed' + (params.toString() ? '?' + params : ''), { headers: _authHeaders() });
+    const d = await r.json();
+    if (!r.ok || !Array.isArray(d.items)) throw new Error(d.why_unmeasured || d.error || ('HTTP ' + r.status));
+    feed = d;
   } catch (e) {
-    feed = { items: [], counts: {}, channels: {}, error: e.message };
+    feed = { items: [], counts: cx.data?.counts, channels: cx.data?.channels, kinds: cx.data?.kinds, n_considered: cx.data?.n_considered, error: e.message };
   }
   // A reply for a worker no longer open, or overtaken by a newer load, is dropped.
-  if (gen !== cx.gen || (where === 'peek' && _peekStale(sess, 'outbound'))) return;
+  if (gen !== cx.gen || state !== cx.state || (where === 'peek' && _peekStale(sess, 'outbound'))) return;
+  if (_obBusy.has(cx.open)) return;
+  cx.loaded = state;
   cx.data = feed;
   _obBadge(where);
-  // Never repaint under an edit: the box holds what the owner is changing.
-  if (cx.editing) return;
+  // Keep the list fresh without replacing a live editor. Apply it when
+  // editing finishes or the owner chooses another message.
+  if (cx.editing) { cx.deferred = true; return; }
   _obRender(where);
 }
 
@@ -93120,7 +93143,16 @@ function _obBadge(where = 'main') {
   b.textContent = n > 99 ? '99+' : String(n);
 }
 
-function _obSetView(v, where = 'main') { const cx = _ob[where]; cx.state = v; cx.selected.clear(); cx.open = ''; _obRender(where); }
+function _obSetView(v, where = 'main') {
+  const cx = _ob[where];
+  if (cx.state === v && !cx.data?.error) return;
+  cx.state = v; cx.selected.clear(); cx.open = ''; cx.editing = '';
+  _obRoot(where).classList.remove('ob-detail-open');
+  const refresh = cx.data?.error || (cx.loaded !== v && cx.loaded !== 'all');
+  if (refresh) cx.loaded = '';
+  _obRender(where);
+  if (refresh) return _obLoad(true, where);
+}
 function _obSetChannel(c, where = 'main') { const cx = _ob[where]; cx.channel = cx.channel === c ? '' : c; _obRender(where); }
 function _obSetWorker(w, where = 'main') { _ob[where].worker = w; _obRender(where); }
 function _obSetKind(k, where = 'main') { const cx = _ob[where]; cx.kind = k || ''; cx.selected.clear(); cx.open = ''; _obRender(where); }
@@ -93172,6 +93204,7 @@ function _obRoute(it) {
   if (it.via === 'mac_app') return { ok: true, text: 'Sent through ' + (it.connector_label || 'the app on this Mac'), kind: 'mac_app' };
   if (it.connector === 'whatsapp-native') {
     const w = _obWa;
+    if (!w) return { ok: null, kind: 'whatsapp', text: 'WhatsApp link status unknown' };
     const linked = !!(w && (w.logged_in || (w.linked_on_disk && !w.logged_out)));
     return { ok: w ? linked : null, kind: 'whatsapp',
       text: linked ? 'Sent by amux from your WhatsApp account (a linked device), so it goes out while the Mac is locked'
@@ -93192,6 +93225,7 @@ function _obRender(where = 'main') {
   const q = _obQ(where);
   const view = _obEnsureShell(where);
   if (!view || (where === 'main' && view.style.display === 'none')) return;
+  cx.deferred = false;
   const _obState = cx.state, _obKind = cx.kind, _obChannel = cx.channel, _obWorker = cx.worker;
   const d = cx.data || { items: [], counts: {}, channels: {} };
   // Every message on record (of the kind in view); the list itself is capped per source.
@@ -93216,7 +93250,7 @@ function _obRender(where = 'main') {
     });
   }
   const chans = Object.entries(chanMap).sort((a, b) => (b[1].needs - a[1].needs) || (b[1].total - a[1].total));
-  const workers = [...new Set(kindItems.map(i => i.worker).filter(Boolean))].sort();
+  const workers = [...new Set([_obWorker, ...kindItems.map(i => i.worker)].filter(Boolean))].sort();
   const kindEl = _obEl(where, 'kind');
   if (kindEl) kindEl.innerHTML = _obKind ? '<button class="cx-filter ob-chip ob-kind-chip on" data-k="' + esc(_obKind) + '" onclick="_obSetKind(\'\',' + q + ')"'
     + ' title="Showing only ' + esc((_OB_KIND_LABEL[_obKind] || _obKind).toLowerCase()) + ' messages. Tap to show every message." aria-label="Remove the ' + esc(_OB_KIND_LABEL[_obKind] || _obKind) + ' filter">'
@@ -93224,7 +93258,7 @@ function _obRender(where = 'main') {
   const chip = (c, info) => {
     const [ico, name] = _obChan(c);
     const r = _obRoute({ via: info.via, connector: info.connector, connector_label: info.connector_label });
-    const dot = r.ok === false ? ' ob-dot-bad' : (info.via === 'browser' ? ' ob-dot-browser' : ' ob-dot-ok');
+    const dot = r.ok === null ? ' ob-dot-unknown' : r.ok === false ? ' ob-dot-bad' : (info.via === 'browser' ? ' ob-dot-browser' : ' ob-dot-ok');
     return '<button class="cx-filter ob-chip' + (_obChannel === c ? ' on' : '') + '" data-c="' + esc(c) + '" title="' + esc(r.text) + '"'
       + ' onclick="_obSetChannel(this.dataset.c,' + q + ')"><span class="ob-chip-ico">' + esc(ico) + '</span>' + esc(name)
       + (info.needs ? ' <span class="ob-chip-n">' + info.needs + '</span>' : '') + '<span class="ob-dot' + dot + '" aria-hidden="true"></span></button>';
@@ -93235,34 +93269,47 @@ function _obRender(where = 'main') {
   const ws = _obEl(where, 'worker');
   if (ws) ws.innerHTML = '<option value="">All workers</option>' + workers.map(w => '<option value="' + esc(w) + '"' + (w === _obWorker ? ' selected' : '') + '>' + esc(w) + '</option>').join('');
   const note = _obEl(where, 'note');
-  // The peek copy before its first answer says so rather than "nothing waiting".
-  note.textContent = d.error ? 'Could not load outbound: ' + d.error : (!cx.data && where === 'peek' ? 'Loading ' + (cx.sess || 'this worker') + '\'s outbound…' : '');
+  note.textContent = cx.loaded && d.error ? 'Could not load outbound: ' + d.error : '';
   note.hidden = !note.textContent;
   _obRenderList(where);
   _obRenderDetail(where);
 }
 
-function _obRenderList(where = 'main') {
+function _obListHead(rows, where) {
   const cx = _ob[where];
   const q = _obQ(where);
-  const _obState = cx.state, _obKind = cx.kind, _obSelected = cx.selected;
-  const list = _obEl(where, 'list');
-  if (!list) return;
-  const rows = _obVisible(where);
-  if (cx.open && !rows.some(r => r.ref === cx.open)) cx.open = '';
-  // Desktop opens the first item; a phone shows the list until one is tapped.
-  if (!cx.open && rows.length && !window.matchMedia('(max-width: 600px)').matches) cx.open = rows[0].ref;
-  const _obOpen = cx.open;
-  for (const ref of [..._obSelected]) if (!rows.some(r => r.ref === ref && r.decidable)) _obSelected.delete(ref);
-  const decidable = rows.filter(r => r.decidable);
+  const _obState = cx.state, _obSelected = cx.selected;
+  const decidable = new Set(rows.filter(r => r.decidable).map(r => r.ref));
+  for (const ref of _obSelected) if (!decidable.has(ref)) _obSelected.delete(ref);
   const head = _obEl(where, 'list-head');
-  const allOn = decidable.length && decidable.every(r => _obSelected.has(r.ref));
-  head.innerHTML = (decidable.length ? '<input type="checkbox" class="ob-check" aria-label="Select all" ' + (allOn ? 'checked' : '')
+  const allOn = decidable.size === _obSelected.size;
+  head.innerHTML = (decidable.size ? '<input type="checkbox" class="ob-check" aria-label="Select all" ' + (allOn ? 'checked' : '')
       + ' onchange="_obSelectAll(this.checked,' + q + ')">' : '')
     + '<span class="ob-list-n">' + rows.length + ' ' + (_obState === 'needs' ? 'to review' : (rows.length === 1 ? 'message' : 'messages'))
       + (_obCapped(rows.length, where) ? ' <span class="ob-dim">(the latest of ' + _obCapped(rows.length, where) + ')</span>' : '') + '</span>'
     + (_obSelected.size ? '<span class="ob-bulk"><button class="btn primary" onclick="_obBulk(\'approve\',' + q + ')">Approve ' + _obSelected.size + '</button>'
       + '<button class="btn" onclick="_obBulk(\'reject\',' + q + ')">Discard ' + _obSelected.size + '</button></span>' : '');
+}
+
+function _obRenderList(where = 'main') {
+  const cx = _ob[where];
+  const q = _obQ(where);
+  const _obState = cx.state, _obKind = cx.kind;
+  const list = _obEl(where, 'list');
+  if (!list) return;
+  const loading = cx.loaded !== 'all' && cx.loaded !== cx.state;
+  list.setAttribute('aria-busy', String(loading));
+  if (loading || cx.data?.error) {
+    cx.open = '';
+    _obEl(where, 'list-head').replaceChildren();
+    list.innerHTML = '<div class="ob-empty" role="status">' + (loading ? 'Loading messages…' : 'Refresh Outbound to try again.') + '</div>';
+    return;
+  }
+  const rows = _obVisible(where);
+  if (cx.open && !rows.some(r => r.ref === cx.open)) cx.open = '';
+  // Desktop opens the first item; a phone shows the list until one is tapped.
+  if (!cx.open && rows.length && !window.matchMedia('(max-width: 600px)').matches) cx.open = rows[0].ref;
+  _obListHead(rows, where);
   if (!rows.length) {
     const who = where === 'peek' ? (cx.sess || 'this worker') : 'a worker';
     const empty = { needs: 'Nothing is waiting for you. When ' + who + ' wants to message someone outside, it shows up here first.',
@@ -93271,13 +93318,15 @@ function _obRenderList(where = 'main') {
       : (_obKind === 'crm' && _obState === 'needs' ? 'No CRM drafts are waiting for you. Workers put them here when a sequence step comes due.' : empty)) + '</div>';
     return;
   }
-  list.innerHTML = rows.map(it => {
+  // Keep identical rows through a live refresh, even between pointerdown
+  // and click. Selection and the open row are local to the reader.
+  _putKids(list, rows.map(it => {
     const [ico] = _obChan(it.channel);
     const route = _obRoute(it);
     const pill = it.withdrawn ? ['cx-idle', 'withdrawn'] : (_OB_STATE_PILL[it.state] || ['cx-idle', it.state]);
-    return '<div class="ob-row' + (it.ref === _obOpen ? ' open' : '') + (it.state === 'needs' ? ' waiting' : '') + '" role="button" tabindex="0"'
-      + ' data-ref="' + esc(it.ref) + '" onclick="_obOpenItem(this.dataset.ref,' + q + ')" onkeydown="if(event.key===\'Enter\')_obOpenItem(this.dataset.ref,' + q + ')">'
-      + (it.decidable ? '<input type="checkbox" class="ob-check" aria-label="Select" ' + (_obSelected.has(it.ref) ? 'checked' : '')
+    return '<div class="ob-row' + (it.state === 'needs' ? ' waiting' : '') + '" role="button" tabindex="0"'
+      + ' data-ref="' + esc(it.ref) + '" onclick="_obOpenItem(this.dataset.ref,' + q + ')" onkeydown="if(event.target===this && (event.key===\'Enter\' || event.key===\' \')){event.preventDefault();this.click()}">'
+      + (it.decidable ? '<input type="checkbox" class="ob-check" aria-label="Select"'
         + ' data-ref="' + esc(it.ref) + '" onclick="event.stopPropagation()" onchange="_obSelect(this.dataset.ref,this.checked,' + q + ')">' : '<span class="ob-check-gap"></span>')
       + '<span class="ob-ico ob-ch-' + esc(it.channel) + '" aria-label="' + esc(_obChan(it.channel)[1]) + '">' + esc(ico) + '</span>'
       + '<div class="ob-row-main">'
@@ -93289,7 +93338,9 @@ function _obRenderList(where = 'main') {
       + (it.state !== 'needs' && _obState === 'all' ? ' <span class="cx-pill ' + pill[0] + '">' + esc(pill[1]) + '</span>' : '')
       + (it.blocked && it.state === 'needs' ? ' <span class="cx-pill cx-bad ob-blocked-pill" title="' + esc(it.blocked) + '">blocked</span>' : '')
       + '</div></div></div>';
-  }).join('');
+  }).join(''));
+  _obMarkOpen(where);
+  _obCheckRows(where);
 }
 
 // The view's total when the list holds fewer (history is capped per source);
@@ -93302,18 +93353,57 @@ function _obCapped(shown, where = 'main') {
   return total > shown ? total : 0;
 }
 
-function _obSelect(ref, on, where = 'main') { const s = _ob[where].selected; if (on) s.add(ref); else s.delete(ref); _obRenderList(where); }
-function _obSelectAll(on, where = 'main') { const s = _ob[where].selected; _obVisible(where).filter(r => r.decidable).forEach(r => on ? s.add(r.ref) : s.delete(r.ref)); _obRenderList(where); }
+function _obCheckRows(where) {
+  for (const box of _obEl(where, 'list').querySelectorAll('.ob-check')) box.checked = _ob[where].selected.has(box.dataset.ref);
+}
+function _obSelect(ref, on, where = 'main') {
+  const s = _ob[where].selected;
+  if (on) s.add(ref); else s.delete(ref);
+  _obListHead(_obVisible(where), where);
+}
+function _obSelectAll(on, where = 'main') {
+  const rows = _obVisible(where), s = _ob[where].selected;
+  s.clear();
+  if (on) for (const it of rows) if (it.decidable) s.add(it.ref);
+  _obCheckRows(where);
+  _obListHead(rows, where);
+}
+function _obMarkOpen(where) {
+  const list = _obEl(where, 'list'), ref = _ob[where].open;
+  const prev = list.querySelector('.ob-row.open');
+  if (prev?.dataset.ref === ref) return;
+  if (prev) { prev.classList.remove('open'); prev.removeAttribute('aria-current'); }
+  const row = ref && list.querySelector('.ob-row[data-ref="' + CSS.escape(ref) + '"]');
+  if (row) { row.classList.add('open'); row.setAttribute('aria-current', 'true'); }
+}
+function _obDetailTop(where) {
+  _obEl(where, 'detail').scrollTop = 0;
+  _obEl(where, 'side').scrollTop = 0;
+  _obRoot(where).querySelector('.ob-panes').scrollTop = 0;
+}
+function _obShowDetail(where) {
+  if (_ob[where].deferred && !_ob[where].editing) _obRender(where);
+  else { _obMarkOpen(where); _obRenderDetail(where); }
+  _obDetailTop(where);
+}
 function _obOpenItem(ref, where = 'main') {
   const cx = _ob[where];
   if (cx.editing && cx.editing !== ref) cx.editing = '';
   cx.open = ref;
   _obRoot(where).classList.add('ob-detail-open');
-  _obRenderList(where); _obRenderDetail(where);
-  const d = _obEl(where, 'detail'); if (d) d.scrollTop = 0;
+  _obShowDetail(where);
 }
-function _obBack(where = 'main') { const cx = _ob[where]; cx.open = ''; cx.editing = ''; _obRoot(where).classList.remove('ob-detail-open'); _obRender(where); }
-function _obItem(ref, where = 'main') { const d = _ob[where].data; return ((d && d.items) || []).find(i => i.ref === ref); }
+function _obBack(where = 'main') {
+  const cx = _ob[where];
+  cx.open = ''; cx.editing = '';
+  _obRoot(where).classList.remove('ob-detail-open');
+  _obShowDetail(where);
+}
+function _obItem(ref, where = 'main') {
+  const cx = _ob[where];
+  if (ref && cx.editing === ref && cx.editItem?.ref === ref) return cx.editItem;
+  return cx.data?.items?.find(i => i.ref === ref);
+}
 
 function _obField(label, value) {
   return label && value ? '<div class="ob-field"><span class="ob-field-k">' + esc(label) + '</span><span class="ob-field-v">' + esc(value) + '</span></div>' : '';
@@ -93346,30 +93436,31 @@ function _obRenderDetail(where = 'main') {
   }
   const [ico, chName] = _obChan(it.channel);
   const st = it.withdrawn ? ['cx-idle', 'withdrawn'] : (_OB_STATE_PILL[it.state] || ['cx-idle', it.state]);
-  // Disabled while a decision is in flight, and for a moment after the last
-  // one opened this message (see _obSettleUntil).
-  const busy = _obBusy.has(it.ref) || Date.now() < _obSettleUntil;
+  // Protect the next decision from a double tap, but let the owner start
+  // editing the next draft as soon as it opens.
+  const pending = _obBusy.get(it.ref);
+  const busy = pending || Date.now() < cx.settleUntil;
   const editing = cx.editing === it.ref;
   const waited = it.state === 'needs' ? 'waiting ' + timeAgo(Math.floor(it.created)).replace(' ago', '') : '';
   const q = esc(it.ref);
   let actions = '';
   if (it.decidable) {
     actions = '<button class="btn primary ob-approve" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\',' + q2 + ')">'
-        + (_obBusy.has(it.ref) ? 'Working…' : (editing ? 'Approve edited' : 'Approve')) + '</button>'
+        + (pending === 'approve' ? 'Approving…' : (editing ? 'Approve edited' : 'Approve')) + '</button>'
       // Schedule is for a message amux sends itself; Edit is for any held
       // message with words (AF-1661: CRM touches and browser posts too).
       + (it.kind === 'email' || it.schedulable ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref,' + q2 + ')">Schedule</button>' : '')
-      + (it.kind === 'email' || it.editable ? '<button class="btn ob-edit-btn" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref,' + q2 + ')">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
-      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">Discard</button>';
+      + (it.kind === 'email' || it.editable ? '<button class="btn ob-edit-btn" ' + (pending ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref,' + q2 + ')">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
+      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">' + (pending === 'reject' ? 'Discarding…' : 'Discard') + '</button>';
   } else if (it.kind === 'crm' && it.state === 'needs') {
     // A CRM draft that cannot go out as it stands: Approve says why not, and
     // Discard tells its worker to move on.
     actions = '<button class="btn primary ob-approve" disabled title="' + esc(it.blocked || 'Cannot be approved yet') + '">Approve</button>'
-      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">Discard</button>';
+      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">' + (pending === 'reject' ? 'Discarding…' : 'Discard') + '</button>';
   } else if (it.cancellable) {
     // A WhatsApp, iMessage or SMS message amux sends itself, approved or
     // scheduled and not yet out: the owner can still call it off.
-    actions = '<button class="btn ob-discard ob-cancel" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref,' + q2 + ')">Cancel send</button>';
+    actions = '<button class="btn ob-discard ob-cancel" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref,' + q2 + ')">' + (pending === 'cancel' ? 'Cancelling…' : 'Cancel send') + '</button>';
   }
   // A CRM touch: the person, a redraft by its worker, and the full record
   // (brief, checks, later steps, edit), the same as the CRM tab offers.
@@ -93383,7 +93474,7 @@ function _obRenderDetail(where = 'main') {
   const atts = Array.isArray(it.attachments) ? it.attachments : [];
   const pendingEmail = it.kind === 'email' && (it.state === 'needs' || it.state === 'scheduled');
   const body = editing
-    ? '<textarea id="' + _obId(where, 'edit-box') + '" class="input ob-edit" aria-label="Message text" oninput="_ob[' + q2 + '].editText=this.value"' + (busy ? ' readonly' : '') + '>' + esc(cx.editText) + '</textarea>'
+    ? '<textarea id="' + _obId(where, 'edit-box') + '" class="input ob-edit" aria-label="Message text" oninput="_ob[' + q2 + '].editText=this.value"' + (pending ? ' readonly' : '') + '></textarea>'
       + '<div class="ob-hint">' + (it.via === 'browser' || (it.kind === 'crm' && it.channel !== 'email')
         ? 'Approve tells ' + esc(it.worker || 'the worker') + ' to post exactly what is in this box.'
         : 'Approve sends what is in this box.') + ' The edit is recorded in the send ledger.</div>'
@@ -93430,7 +93521,10 @@ function _obRenderDetail(where = 'main') {
     + (it.error ? '<div class="ob-section ob-error"><div class="ob-section-h">Error</div>' + esc(it.error) + '</div>' : '')
     + (it.decision_reason && !it.blocked ? '<div class="ob-section"><div class="ob-section-h">Decision note</div>' + esc(it.decision_reason) + '</div>' : ''));
   _obRenderSide(it, where);
-  if (editing) { const ta = _obEl(where, 'edit-box'); if (ta && document.activeElement !== ta) ta.focus(); }
+  if (editing) {
+    const ta = _obEl(where, 'edit-box');
+    if (ta && ta.value !== cx.editText) ta.value = cx.editText;
+  }
 }
 
 function _obRenderSide(it, where = 'main') {
@@ -93505,10 +93599,13 @@ function _obCrmRedraft(ref, where = 'main') {
 
 function _obEdit(ref, where = 'main') {
   const cx = _ob[where];
-  cx.editing = cx.editing === ref ? '' : ref;
   const it = _obItem(ref, where);
-  cx.editText = cx.editing && it ? (it.text || '') : '';
-  _obRenderDetail(where);
+  cx.editing = cx.editing === ref ? '' : ref;
+  cx.editItem = cx.editing ? it : null;
+  cx.editText = cx.editItem?.text || '';
+  if (cx.deferred && !cx.editing) _obRender(where);
+  else _obRenderDetail(where);
+  if (cx.editing) _obEl(where, 'edit-box')?.focus();
 }
 
 async function _obAttachment(id, index) {
@@ -93532,9 +93629,9 @@ function _obSchedule(ref, where = 'main') {
   row.hidden = false;
 }
 // Answered, so the next redraw starts without it.
-function _obScheduleClose(where) {
+function _obScheduleClose(ref, where) {
   const row = _obEl(where, 'sched-row');
-  if (row) { row.hidden = true; row.innerHTML = ''; }
+  if (row?.dataset.ref === ref) { row.hidden = true; row.innerHTML = ''; }
 }
 
 async function _obScheduleConfirm(ref, btn, where = 'main') {
@@ -93542,34 +93639,50 @@ async function _obScheduleConfirm(ref, btn, where = 'main') {
   const it = _obItem(ref, where);
   const inp = _obEl(where, 'sched-at');
   const when = inp && inp.value ? new Date(inp.value) : null;
+  if (_obBusy.has(ref)) return;
   if (!it || !when || isNaN(when) || when.getTime() <= Date.now()) { showToast('Pick a time in the future'); return; }
   if (btn) { btn.disabled = true; btn.textContent = 'Scheduling…'; }
   const body = { send_at: when.getTime() / 1000 };
   if (cx.editing === ref) body.body = cx.editText;
+  _obBusy.set(ref, 'schedule'); _obRenderDetail(where);
+  let result;
+  try {
+    result = await _obScheduleSend(it, body, where);
+  } catch (e) {
+    result = { error: e.message || 'Could not reach the server' };
+  } finally {
+    _obBusy.delete(ref);
+    _obScheduleClose(ref, where);
+  }
+  if (result.error) {
+    showToast('Not scheduled: ' + result.error);
+    if (cx.open === ref) _obRenderDetail(where);
+  } else {
+    showToast('Scheduled: sends ' + _apprWhenText(result.send_at));
+    _obConfirmed(it, where);
+  }
+  _obReloadOther(where);
+  await _obLoad(true, where);
+}
+
+async function _obScheduleSend(it, body, where) {
   if (it.kind !== 'email') {
     // A message amux sends itself: the approval carries the time and any edit.
     let err = await _obDecideOne(it, 'approve', '', body, where);
-    if (err && err.repeat) {
+    if (Array.isArray(err?.repeat)) {
       // A repeat is scheduled the way it is approved: only on the owner's Send anyway.
       err = (await showConfirm(_obRepeatText(err), 'Send anyway', true))
         ? await _obDecideOne(it, 'approve', '', { ...body, override_duplicate: true }, where)
         : { why: 'it repeats an earlier send; left waiting' };
     }
-    if (!err) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(body.send_at)); }
-    else showToast('Not scheduled: ' + (err.why || err));
-    _obScheduleClose(where);
-    await _obLoad(false, where);
-    return;
+    return err ? { error: err.why || err } : { send_at: body.send_at };
   }
   let r = await _obEmailRelease(it.id, body);
   if (!r.ok && r.d && r.d.code === 'repeat_needs_override'
       && await showConfirm(_obRepeatText({ repeat: r.d.repeats || [], why: r.d.error }), 'Send anyway', true)) {
     r = await _obEmailRelease(it.id, { ...body, override_duplicate: true });
   }
-  if (r.ok && r.d.scheduled) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(r.d.send_at)); }
-  else showToast('Not scheduled: ' + (r.d.error || ('HTTP ' + r.status)));
-  _obScheduleClose(where);
-  await _obLoad(false, where);
+  return r.ok && r.d.scheduled ? { send_at: r.d.send_at } : { error: r.d.error || ('HTTP ' + r.status) };
 }
 
 // The owner's release of a held email, the same request the approvals strip
@@ -93581,7 +93694,9 @@ async function _obEmailRelease(id, body) {
   return { ok: r.ok, status: r.status, d: await r.json().catch(() => ({})) };
 }
 
-// One decision through the item's own path. Returns '' on success, else why not.
+// Only a server answer can advance the queue. Match email approve/reject
+// (already direct): never replay a release from the offline outbox.
+// Returns '' on success, an error string or a repeat with its prior sends.
 async function _obDecideOne(it, verb, reason, extra, where = 'main') {
   const cx = _ob[where];
   const _obEditing = cx.editing, _obEditText = cx.editText;
@@ -93594,13 +93709,13 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
     // An email touch keeps its subject line, which the feed shows apart.
     if (verb === 'approve' && it.editable && _obEditing === it.ref && _obEditText.trim() && _obEditText !== (it.text || '')) {
       const words = it.channel === 'email' && it.subject ? 'Subject: ' + it.subject + '\n' + _obEditText : _obEditText;
-      const r = await fetch(API + '/api/crm/touches/' + encodeURIComponent(it.id), {
+      const r = await _directInteractionFetch(API + '/api/crm/touches/' + encodeURIComponent(it.id), {
         method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: words }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || d.ok === false) return 'the edit was not saved: ' + (d.error || d.reason || d.code || ('HTTP ' + r.status));
     }
     const url = API + '/api/crm/touches/' + encodeURIComponent(it.id) + (verb === 'approve' ? '/approve' : '');
-    const r = await fetch(url, verb === 'approve'
+    const r = await _directInteractionFetch(url, verb === 'approve'
       ? { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}' }
       : { method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'skipped', result: 'declined by the owner' + (reason ? ': ' + reason : '') }) });
     const d = await r.json().catch(() => ({}));
@@ -93611,14 +93726,14 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
       const rel = { ...(_obEditing === it.ref ? { body: _obEditText } : {}), ...((extra && extra.override_duplicate) ? { override_duplicate: true } : {}) };
       const r = await _obEmailRelease(it.id, Object.keys(rel).length ? rel : null);
       if (!r.ok && r.d && r.d.code === 'repeat_needs_override') return { repeat: r.d.repeats || [], why: r.d.error };
-      return r.ok ? '' : (r.d.error || ('HTTP ' + r.status));
+      return r.ok && r.d.ok !== false ? '' : (r.d.error || ('HTTP ' + r.status));
     }
     const r = await fetch(API + '/api/email/reject/' + encodeURIComponent(it.id), {
       method: 'POST', headers: { ..._authHeaders(), 'X-Amux-Approver': 'dashboard', 'Content-Type': 'application/json' },
       body: JSON.stringify(reason ? { reason } : {}),
     });
     const d = await r.json().catch(() => ({}));
-    return r.ok ? '' : (d.error || ('HTTP ' + r.status));
+    return r.ok && d.ok !== false ? '' : (d.error || ('HTTP ' + r.status));
   }
   // A message amux sends itself takes the owner's edit (and a time, from
   // Schedule) with the approval; outbound.rs decide_with applies them.
@@ -93628,7 +93743,7 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
   // The words the owner was shown: a worker may rewrite a held message, and
   // the server refuses an approve made on older words (draft_edited_since_viewed).
   if (verb === 'approve' && String(it.ref || '').startsWith('outbound:') && typeof it.text === 'string') edit.seen = it.text;
-  const r = await fetch(API + '/api/approvals/decide', {
+  const r = await _directInteractionFetch(API + '/api/approvals/decide', {
     method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
     // The kind's own fields travel in `body` (approval_cards DecideBody).
     body: JSON.stringify({ approval_ref: it.ref, decision: verb, reason: reason || undefined, body: Object.keys(edit).length ? edit : undefined }),
@@ -93653,44 +93768,73 @@ function _obRepeatText(rep) {
 // After a decision the next message opens with its Approve button where the
 // last one was. A double tap must not decide that one too, so decisions are
 // ignored for a moment after an advance.
-let _obSettleUntil = 0;
 const _OB_SETTLE_MS = 700;
+
+// Only advance after the server accepts the decision. Retire the confirmed
+// row now and let the feed fill in the actual delivery state in the background.
+// A slow confirmation must not take over another message the owner opened.
+function _obConfirmed(it, where) {
+  const cx = _ob[where], d = cx.data;
+  const ref = it.ref;
+  if (_obItem(ref, where)?.state !== it.state) return;
+  const advance = cx.open === ref;
+  if (advance) {
+    const rows = _obVisible(where), i = rows.findIndex(r => r.ref === ref);
+    cx.open = (rows[i + 1] || rows[i - 1])?.ref || '';
+    cx.settleUntil = Date.now() + _OB_SETTLE_MS;
+    setTimeout(() => { if (_obShown(where)) _obRenderDetail(where); }, _OB_SETTLE_MS + 30);
+  }
+  if (cx.editing === ref) cx.editing = '';
+  cx.selected.delete(ref);
+  d.items = d.items.filter(r => r.ref !== ref);
+  for (const counts of [d.counts, d.kinds?.[it.kind]?.counts, it.state === 'needs' && d.channels?.[it.channel]]) {
+    if (counts && counts[it.state]) counts[it.state]--;
+  }
+  _obBadge(where);
+  if (cx.editing) cx.deferred = true;
+  else {
+    _obRender(where);
+    if (advance) _obDetailTop(where);
+  }
+}
 
 async function _obDecide(ref, verb, where = 'main') {
   const cx = _ob[where];
   const it = _obItem(ref, where);
   if (!it || _obBusy.has(ref)) return;
-  if (Date.now() < _obSettleUntil) { _interactionDiagnostic({ verdict: 'outbound_decide_ignored_after_advance', action: verb, measured: true, n_considered: 1 }); return; }
+  if (Date.now() < cx.settleUntil) { _interactionDiagnostic({ verdict: 'outbound_decide_ignored_after_advance', action: verb, measured: true, n_considered: 1 }); return; }
   let reason = '';
   if (verb === 'reject') {
     const r = await showPrompt('Discard this ' + _obChan(it.channel)[1] + ' message? Nothing is sent. A note for ' + (it.worker || 'the worker') + ' (optional):', 'Why not');
     if (r === null) return;
     reason = String(r).trim();
   }
-  _obBusy.add(ref); _obRenderDetail(where);
-  let err = await _obDecideOne(it, verb, reason, undefined, where);
-  if (err && err.repeat) {
-    _interactionDiagnostic({ verdict: 'outbound_repeat_override_asked', action: verb, measured: true, n_considered: err.repeat.length });
-    err = (await showConfirm(_obRepeatText(err), 'Send anyway', true))
-      ? await _obDecideOne(it, verb, reason, { override_duplicate: true }, where)
-      : 'it repeats an earlier send; left waiting';
-    if (err && err.repeat) err = err.why || 'it repeats an earlier send';
+  _obBusy.set(ref, verb); _obRenderDetail(where);
+  let err;
+  try {
+    err = await _obDecideOne(it, verb, reason, undefined, where);
+    if (Array.isArray(err?.repeat)) {
+      _interactionDiagnostic({ verdict: 'outbound_repeat_override_asked', action: verb, measured: true, n_considered: err.repeat.length });
+      err = (await showConfirm(_obRepeatText(err), 'Send anyway', true))
+        ? await _obDecideOne(it, verb, reason, { override_duplicate: true }, where)
+        : 'it repeats an earlier send; left waiting';
+      if (Array.isArray(err?.repeat)) err = err.why || 'it repeats an earlier send';
+    }
+  } catch (e) {
+    err = e.message || 'Could not reach the server';
+  } finally {
+    _obBusy.delete(ref);
   }
-  _obBusy.delete(ref);
-  if (err) showToast((verb === 'approve' ? 'Not approved: ' : 'Not discarded: ') + err);
-  else {
+  if (err) {
+    showToast((verb === 'approve' ? 'Not approved: ' : 'Not discarded: ') + err);
+    if (cx.open === ref) _obRenderDetail(where);
+  } else {
     showToast(verb === 'approve' ? (it.via === 'browser' ? 'Approved. ' + (it.worker || 'The worker') + ' may post it now.' : 'Approved') : 'Discarded. Nothing was sent.');
-    if (cx.editing === ref) cx.editing = '';
-    // Move to the next item, so a run of approvals is one click each.
-    const rows = _obVisible(where); const i = rows.findIndex(r => r.ref === ref);
-    const next = rows[i + 1] || rows[i - 1];
-    cx.open = next ? next.ref : '';
-    _obSettleUntil = Date.now() + _OB_SETTLE_MS;
-    setTimeout(() => { if (_obShown(where) && !cx.editing) _obRenderDetail(where); }, _OB_SETTLE_MS + 30);
+    _obConfirmed(it, where);
   }
-  await _obLoad(false, where);
   // The other copy (the tab across workers, or this worker's) shows the decision too.
   _obReloadOther(where);
+  await _obLoad(true, where);
 }
 function _obReloadOther(where) {
   const other = where === 'peek' ? 'main' : 'peek';
@@ -93717,15 +93861,28 @@ async function _obCancel(ref, where = 'main') {
   if (!it || _obBusy.has(ref)) return;
   const ok = await showConfirm('Cancel this ' + _obChan(it.channel)[1] + ' message? Nothing is sent.', 'Cancel send', true);
   if (!ok) return;
-  _obBusy.add(ref); _obRenderDetail(where);
-  const r = await fetch(API + '/api/outbound/' + encodeURIComponent(it.id) + '/cancel', {
-    method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}',
-  });
-  const d = await r.json().catch(() => ({}));
-  _obBusy.delete(ref);
-  showToast(r.ok ? 'Cancelled. Nothing was sent.' : 'Not cancelled: ' + (d.error || d.code || ('HTTP ' + r.status)));
-  await _obLoad(false, where);
+  _obBusy.set(ref, 'cancel'); _obRenderDetail(where);
+  let err;
+  try {
+    const r = await _directInteractionFetch(API + '/api/outbound/' + encodeURIComponent(it.id) + '/cancel', {
+      method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}',
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.ok === false) err = d.error || d.code || ('HTTP ' + r.status);
+  } catch (e) {
+    err = e.message || 'Could not reach the server';
+  } finally {
+    _obBusy.delete(ref);
+  }
+  if (err) {
+    showToast('Could not confirm cancellation. ' + err);
+    if (_ob[where].open === ref) _obRenderDetail(where);
+  } else {
+    showToast('Cancelled. Nothing was sent.');
+    _obConfirmed(it, where);
+  }
   _obReloadOther(where);
+  await _obLoad(true, where);
 }
 
 async function _obBulk(verb, where = 'main') {
@@ -93744,16 +93901,21 @@ async function _obBulk(verb, where = 'main') {
   let failed = 0;
   for (const ref of refs) {
     const it = _obItem(ref, where);
-    if (!it) continue;
-    _obBusy.add(ref);
-    const err = await _obDecideOne(it, verb, reason, undefined, where);
-    _obBusy.delete(ref);
-    if (err) failed++;
-    else _obSelected.delete(ref);
+    if (!it || _obBusy.has(ref)) { failed++; continue; }
+    _obBusy.set(ref, verb);
+    try {
+      const err = await _obDecideOne(it, verb, reason, undefined, where);
+      if (err) failed++;
+      else _obSelected.delete(ref);
+    } catch (_) {
+      failed++;
+    } finally {
+      _obBusy.delete(ref);
+    }
   }
   showToast((refs.length - failed) + ' ' + (verb === 'approve' ? 'approved' : 'discarded') + (failed ? ', ' + failed + ' failed (still selected)' : ''));
-  await _obLoad(false, where);
   _obReloadOther(where);
+  await _obLoad(true, where);
 }
 
 // ═══════ POLICIES ═══════
