@@ -856,7 +856,9 @@ pub(crate) enum AskPath {
 }
 impl AskPath {
     pub(crate) fn for_type(lane: &str, ask_type: &str) -> Self {
-        if crate::db::board_store::approval_type_allowed(Some(lane), ask_type) {
+        if crate::db::board_store::approval_type_allowed(Some(lane), ask_type)
+            && crate::api::needs_you_head::admitted(Some(lane), Some(ask_type), Some("turn_end"))
+        {
             AskPath::NeedsYou
         } else {
             AskPath::Decision
@@ -1062,6 +1064,18 @@ async fn file_ask_card_via(
         .await
         .map_err(|e| e.to_string())?;
     let out = found.lock().unwrap_or_else(|e| e.into_inner()).take();
+    // A new needs-you ask is a worker's free text: one helper-model rewrite
+    // turns it into a decision a reader with no context can make (needs-you
+    // clarity, 2026-12-20). Off the request path; the template head is
+    // already on the card if the model never answers.
+    if let Some((id, true)) = out.as_ref() {
+        if path == AskPath::NeedsYou {
+            let (st, id) = (state.clone(), id.clone());
+            tokio::spawn(async move {
+                crate::api::needs_you_head::rewrite_with_model(&st, &id).await;
+            });
+        }
+    }
     out.map(|(id, created)| (id, created, path))
         .ok_or_else(|| "card write returned no id".into())
 }
@@ -1294,6 +1308,30 @@ pub(crate) async fn on_turn_end(state: AppState, name: String, session_id: Strin
             if !claim_once(&state, &name, "turn_end.owner_ask", format!("owner-ask:{name}:{}", turn.uuid),
                 json!({"sentence": sentence, "uuid": turn.uuid, "verdict": "boundary", "boundary": kind.label()})).await
             {
+                return;
+            }
+            // Only money and outside sends reach the owner (AMUX_BOARD_BLOCK_REASONS,
+            // owner 2026-12-20). Any other boundary (owner decision, owner-only
+            // access, production data, foreign push) files no card: the worker
+            // is told once to decide it itself.
+            if !crate::api::needs_you_head::admitted(Some(&name), Some(kind.ask_type()), Some("turn_end")) {
+                let id = format!("owner-ask-decide-{}", turn.uuid);
+                let text = format!(
+                    "[amux owner-ask] You ended your turn asking the owner: \"{}\". The owner has said: {}. \
+                     This is a {} question. {}. Within that, make the call yourself, say in one line what you chose and why, and continue.",
+                    clip(sentence, 300), crate::api::needs_you_head::RETURN_NOTE, kind.label(),
+                    crate::api::needs_you_head::RETURN_LIMIT
+                );
+                match sv::steer_enqueue_idempotent_report(&state, &name, &text, OWNER_ASK_GUARD, "", &id).await {
+                    Ok(r) => {
+                        tracing::warn!(session = %name, verdict = "owner_ask_returned_to_worker", steer_id = %r.id,
+                            boundary = kind.label(), sentence = %clip(sentence, 160),
+                            "turn-end: owner ask is not money or an outside send; worker steered to decide (no card)");
+                        sv::steer_deliver_for_session(&state, &name).await;
+                    }
+                    Err(e) => tracing::warn!(session = %name, verdict = "owner_ask_return_refused", error = e,
+                        boundary = kind.label(), "turn-end: could not steer the worker to decide its own ask"),
+                }
                 return;
             }
             let question = as_question(sentence, &name);
@@ -1839,7 +1877,8 @@ mod tests {
         assert_eq!((id2.as_str(), created2), (id.as_str(), false), "a rephrased repeat updates the open card");
         let conn = state.store.read().unwrap();
         let row = crate::db::board_store::get_issue(&conn, &id).unwrap().unwrap();
-        assert_eq!(row.status, "needsyou");
+        // A decision is not money or an outside send: it stays with the worker.
+        assert_eq!(row.status, "todo");
         assert!(row.tags.iter().any(|t| t == ISOLATED_ASK_TAG));
         assert!(row.desc.contains("is isolated"), "{}", row.desc);
         assert!(row.desc.contains("ctx two"), "the update is appended");

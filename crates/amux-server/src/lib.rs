@@ -758,6 +758,8 @@ async fn async_main() {
     boot_watch::step("spawn_jobs_2");
     // AMUX-3579: enrol /api/board/commit-mentions, which had zero consumers.
     drop(runtime_jobs::commit_mention_notes::spawn(state.clone()));
+    // One pass over open needs-you cards: the plain head (needs-you clarity).
+    crate::api::needs_you_head::spawn_backfill(state.clone());
     // AMUX-5238: close auto-captured intake cards on cited evidence and tag
     // the ones still open after 24h as unreconciled.
     drop(runtime_jobs::capture_reconcile::spawn(state.clone()));

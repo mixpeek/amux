@@ -11713,6 +11713,41 @@ pub async fn patch_item(
         }
     }
 
+    // NEEDS-YOU ADMISSION (owner, 2026-12-20: "it should only needs you for
+    // money and outbound comms"). A worker's move into needsyou is refused
+    // unless its reason (ask_type / source) is in AMUX_BOARD_BLOCK_REASONS for
+    // the card's worker; the card stays with that worker. `force` does not
+    // bypass it; the owner's own moves are never refused.
+    // grep `needs_you_refused_on_patch`.
+    if body_str(&map, "status").as_deref().and_then(bs::parse_status) == Some(TaskStatus::NeedsYou)
+        && !(caller_lane.is_empty() && !policy_caller)
+        && !super::session_verbs::chat_speaks_for_owner(&caller_lane)
+    {
+        let lookup = id.clone();
+        if let Ok(Some(row)) = state.store.read_async(move |conn| Ok(bs::get_issue(conn, &lookup)?)).await {
+            let kind = body_str(&map, "ask_type").or_else(|| row.ask_type.clone());
+            let session = row.session.clone().filter(|s| !s.is_empty()).or_else(|| Some(caller_lane.clone()));
+            if bs::parse_status(&row.status) != Some(TaskStatus::NeedsYou)
+                && !super::needs_you_head::admitted(session.as_deref(), kind.as_deref(), row.source.as_deref())
+            {
+                tracing::info!(card = %row.id, caller = %caller_lane, ask_type = kind.as_deref().unwrap_or("-"),
+                    verdict = "needs_you_refused_on_patch",
+                    "needs_you_head: move into needs-you refused; not money or an outside send");
+                return err(
+                    StatusCode::CONFLICT,
+                    json!({
+                        "error": "needsyou_reason_not_allowed",
+                        "item": row.id,
+                        "why": super::needs_you_head::RETURN_NOTE,
+                        "allowed_reasons": super::needs_you_head::allowed_reasons(session.as_deref()),
+                        "setting": super::needs_you_head::BLOCK_REASONS_KEY,
+                        "how": "Keep the card (todo or doing) and decide it yourself. Only a spend (ask_type budget) or a send to people outside the company (ask_type customer_outbound) goes to the owner.",
+                    }),
+                );
+            }
+        }
+    }
+
     let slot: Arc<Mutex<Option<PatchOut>>> = Arc::new(Mutex::new(None));
     // Measure integration outside the writer. The revision/owner check inside
     // the transaction prevents a concurrent reassignment from borrowing this
@@ -14504,6 +14539,19 @@ pub async fn patch_item(
                         }
                     }
 
+                    // NEEDS-YOU HEAD (2026-12-20). A card moving into (or edited
+                    // inside) `needsyou` gets the plain head from the one
+                    // formatter: the typed ask the gate above required is
+                    // enough to compute it, so the move is never refused for a
+                    // missing head. Idempotent. grep `needs_you_head_on_patch`.
+                    if target == TaskStatus::NeedsYou {
+                        let p = crate::api::needs_you_head::apply_to_row(&mut next);
+                        if p.headed || p.retitled {
+                            tracing::info!(card = %next.id, headed = p.headed, retitled = p.retitled,
+                                verdict = "needs_you_head_on_patch", "needs_you_head: head added on a move into needs-you");
+                        }
+                    }
+
                     // DISCARD-ORPHAN DETECTOR (AMUX-3323). A real-work capture
                     // (the connectors + MDAI epics) was discarded on the decompose
                     // nudge's advice, which abandoned the top-level request and
@@ -16510,7 +16558,8 @@ mod af701_archive_guard_tests {
                         gate: vec![],
                         depends_on: vec![],
                         tags: vec![],
-                        ask_type: Some("decision".into()),
+                        // A spend, so a needsyou fixture is admitted (AMUX_BOARD_BLOCK_REASONS).
+                        ask_type: Some("budget".into()),
                         ask_question: Some("is this ok?".into()),
                         ask_unblocks: Some("the fixture proceeds".into()),
                         ask_actor: Some("owner".into()),
