@@ -37,6 +37,7 @@ pub mod at_rest;
 pub mod approval_cards;
 pub mod outbound;
 pub mod outbound_pace;
+pub mod dictation_clean;
 pub mod dictation_events;
 pub mod outbound_feed;
 pub mod whatsapp;
