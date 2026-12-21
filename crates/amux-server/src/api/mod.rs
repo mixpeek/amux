@@ -74,6 +74,7 @@ pub mod chat_stream;
 pub mod chat_delegate;
 pub mod chat_context;
 pub mod chat_worker;
+pub mod chat_threads;
 pub mod sidecar_scope;
 pub mod sidecars;
 pub mod commit_mentions;
@@ -558,6 +559,7 @@ pub fn router_with_connector_transport(
         .merge(intent_store::routes())
         .merge(intent_items::routes())
         .merge(worker_exec::routes())
+        .merge(chat_threads::routes())
         .nest("/api/saved-messages", saved_messages::routes())
         .merge(habits::routes())
         .merge(observability::routes())

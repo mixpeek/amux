@@ -28796,6 +28796,14 @@ async fn dispatch_named(
         )
         .await;
     }
+    // A chat session (`<id>@thread`, the Chat tab) is not a worker either; its
+    // composer sends here through the normal outbox (api/chat_threads.rs).
+    if super::chat_worker::thread_id(&name).is_some() {
+        return super::chat_threads::session_route(
+            &state, &name, method == Method::POST, &action, qs_get(&qs, "msg_id"), &body, &headers,
+        )
+        .await;
+    }
     if !env_path(&name).exists() {
         // Covers BOTH spellings, or the alias would diverge from the canonical
         // path on exactly the retry this exception exists for: a partially
