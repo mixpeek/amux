@@ -240,7 +240,7 @@ fn refuse(code: StatusCode, error: &str) -> Response {
 }
 
 /// The amux CLI beside this server, else the PATH's.
-fn amux_cli() -> PathBuf {
+pub(crate) fn amux_cli() -> PathBuf {
     std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|d| d.join("amux")))

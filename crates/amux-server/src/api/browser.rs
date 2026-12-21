@@ -4675,6 +4675,16 @@ async fn action_inner(
         }
         "eval" => {
             let script = get_str("script").unwrap_or_default();
+            // `focused`: the page believes its window has focus while this
+            // script runs. A minimized window has none, and an editor that
+            // commits only while focused drops what a script types into it.
+            // The override ends with this connection.
+            if body.get("focused").and_then(Value::as_bool).unwrap_or(false) {
+                if let Err(e) = cdp.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }), ten).await {
+                    tracing::warn!(session = %session, error = %with_cause(&e), measured = true, n_considered = 1,
+                        verdict = "browser_focus_emulation_failed", "a focused eval runs without focus: the page may drop typed text");
+                }
+            }
             match cdp.eval(&script, 30).await {
                 Ok(mut result) => {
                     // AMUX-3062: an eval result over the cap was truncated with the
