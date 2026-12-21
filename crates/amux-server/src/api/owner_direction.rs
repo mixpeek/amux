@@ -56,12 +56,10 @@ fn mentions(text: &str, topic: &str) -> bool {
 }
 
 impl Direction {
-    fn read(conn: &Connection, name: &str) -> rusqlite::Result<Self> {
-        // Only owner receipts. A peer's signature, undelivered draft,
-        // companion conversation, schedule or external relay is not a decision.
-        // Order by issue time, not when a stale queue happened to drain.
-        let mut st = conn.prepare(
-            "SELECT id,text,CASE WHEN json_valid(intake_result) THEN
+    // Only owner receipts. A peer's signature, undelivered draft,
+    // companion conversation, schedule or external relay is not a decision.
+    // Order by issue time, not when a stale queue happened to drain.
+    const RECEIPTS: &'static str = "SELECT id,text,CASE WHEN json_valid(intake_result) THEN
                 json_extract(intake_result,'$.decision.kind')='policy' END,
                 CASE WHEN json_valid(intake_result) THEN json_extract(intake_result,'$.decision.tasks') END
              FROM cmd_history WHERE session=?1 AND type='user'
@@ -69,8 +67,10 @@ impl Direction {
                AND origin IN ('','owner','pane')
                AND submit_verdict IN ('confirmed','retried')
                AND delivery IN ('queued','direct','pane')
-             ORDER BY ts DESC,id DESC",
-        )?;
+             ORDER BY ts DESC,id DESC";
+
+    fn read(conn: &Connection, name: &str) -> rusqlite::Result<Self> {
+        let mut st = conn.prepare(Self::RECEIPTS)?;
         let mut rows = st.query([name])?;
         let mut view = Direction::default();
         let mut seen = std::collections::BTreeSet::new();
@@ -574,6 +574,31 @@ mod tests {
         c.execute("INSERT INTO cmd_history(text) VALUES(?1)", [s])
             .unwrap();
     }
+    #[test]
+    fn a_direction_check_skips_peer_history_even_on_a_busy_worker() {
+        let c = fixture();
+        c.execute_batch(
+            "CREATE INDEX idx_cmd_history_session_ts ON cmd_history(session,ts);
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+            INSERT INTO cmd_history(text,type,source_kind) SELECT 'go','session','worker' FROM n;",
+        )
+        .unwrap();
+        add(&c, "Pause step 3");
+        sv::ensure_fleet_tables(&c).unwrap();
+        sv::ensure_fleet_tables(&c).unwrap();
+        let plan: String = c
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {}", Direction::RECEIPTS),
+                ["w"],
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("idx_cmd_history_owner_session_ts"), "{plan}");
+        let d = Direction::read(&c, "w").unwrap();
+        assert_eq!(d.count, 1);
+        assert!(d.relevant("submit step 3").is_some());
+    }
+
     #[test]
     fn a_named_pivot_stays_scoped_and_can_be_released_by_name() {
         let c = fixture();

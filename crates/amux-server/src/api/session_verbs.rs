@@ -8200,6 +8200,21 @@ pub(crate) fn ensure_fleet_tables(conn: &rusqlite::Connection) -> rusqlite::Resu
     for col in ["source_kind", "source_ref", "relayed_from"] {
         let _ = conn.execute(&format!("ALTER TABLE cmd_history ADD COLUMN {col} TEXT"), []);
     }
+    // The provenance columns first exist here. At a schedule boundary many
+    // checks can share a worker with thousands of peer messages and only
+    // eight owner receipts. Walk those receipts in issue order without
+    // loading each unrelated message. A missing index only costs time.
+    if let Err(error) = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_cmd_history_owner_session_ts
+         ON cmd_history(session,ts) WHERE type='user' AND source_kind='owner'",
+        [],
+    ) {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            tracing::warn!(%error, measured=false, n_considered=0,
+                verdict="owner_receipt_index_unavailable", "using the existing message index");
+        });
+    }
     let _ = conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_cmd_history_trace ON cmd_history(trace_id) WHERE trace_id IS NOT NULL",
         [],
