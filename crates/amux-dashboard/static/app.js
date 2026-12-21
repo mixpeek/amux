@@ -93439,34 +93439,34 @@ function _obRenderDetail(where = 'main') {
   // Protect the next decision from a double tap, but let the owner start
   // editing the next draft as soon as it opens.
   const pending = _obBusy.get(it.ref);
-  const busy = pending || Date.now() < cx.settleUntil;
+  const lock = pending ? 'disabled' : Date.now() < cx.settleUntil ? 'disabled data-ob-settling' : '';
   const editing = cx.editing === it.ref;
   const waited = it.state === 'needs' ? 'waiting ' + timeAgo(Math.floor(it.created)).replace(' ago', '') : '';
   const q = esc(it.ref);
   let actions = '';
   if (it.decidable) {
-    actions = '<button class="btn primary ob-approve" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\',' + q2 + ')">'
+    actions = '<button class="btn primary ob-approve" ' + lock + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\',' + q2 + ')">'
         + (pending === 'approve' ? 'Approving…' : (editing ? 'Approve edited' : 'Approve')) + '</button>'
       // Schedule is for a message amux sends itself; Edit is for any held
       // message with words (AF-1661: CRM touches and browser posts too).
-      + (it.kind === 'email' || it.schedulable ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref,' + q2 + ')">Schedule</button>' : '')
+      + (it.kind === 'email' || it.schedulable ? '<button class="btn ob-schedule" ' + lock + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref,' + q2 + ')">Schedule</button>' : '')
       + (it.kind === 'email' || it.editable ? '<button class="btn ob-edit-btn" ' + (pending ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref,' + q2 + ')">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
-      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">' + (pending === 'reject' ? 'Discarding…' : 'Discard') + '</button>';
+      + '<button class="btn ob-discard" ' + lock + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">' + (pending === 'reject' ? 'Discarding…' : 'Discard') + '</button>';
   } else if (it.kind === 'crm' && it.state === 'needs') {
     // A CRM draft that cannot go out as it stands: Approve says why not, and
     // Discard tells its worker to move on.
     actions = '<button class="btn primary ob-approve" disabled title="' + esc(it.blocked || 'Cannot be approved yet') + '">Approve</button>'
-      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">' + (pending === 'reject' ? 'Discarding…' : 'Discard') + '</button>';
+      + '<button class="btn ob-discard" ' + lock + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">' + (pending === 'reject' ? 'Discarding…' : 'Discard') + '</button>';
   } else if (it.cancellable) {
     // A WhatsApp, iMessage or SMS message amux sends itself, approved or
     // scheduled and not yet out: the owner can still call it off.
-    actions = '<button class="btn ob-discard ob-cancel" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref,' + q2 + ')">' + (pending === 'cancel' ? 'Cancelling…' : 'Cancel send') + '</button>';
+    actions = '<button class="btn ob-discard ob-cancel" ' + lock + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref,' + q2 + ')">' + (pending === 'cancel' ? 'Cancelling…' : 'Cancel send') + '</button>';
   }
   // A CRM touch: the person, a redraft by its worker, and the full record
   // (brief, checks, later steps, edit), the same as the CRM tab offers.
   if (it.kind === 'crm') {
     actions += (it.contact_id ? '<button class="btn ob-crm-person" data-id="' + esc(it.contact_id) + '" onclick="_obCrmPerson(this.dataset.id,' + q2 + ')">Open person</button>' : '')
-      + (it.worker && it.state === 'needs' ? '<button class="btn ob-crm-redraft" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCrmRedraft(this.dataset.ref,' + q2 + ')" title="Ask ' + esc(it.worker) + ' to redraft it, with your note">Redraft</button>' : '')
+      + (it.worker && it.state === 'needs' ? '<button class="btn ob-crm-redraft" ' + lock + ' data-ref="' + q + '" onclick="_obCrmRedraft(this.dataset.ref,' + q2 + ')" title="Ask ' + esc(it.worker) + ' to redraft it, with your note">Redraft</button>' : '')
       + '<button class="btn ob-crm-review" data-ref="' + q + '" onclick="_obCrmReview(this.dataset.ref,' + q2 + ')" title="The brief, the checks, later steps, and Edit">Full review</button>';
   }
   const parent = it.parent && (it.parent.text || it.parent.author) ? it.parent : null;
@@ -93782,7 +93782,15 @@ function _obConfirmed(it, where) {
     const rows = _obVisible(where), i = rows.findIndex(r => r.ref === ref);
     cx.open = (rows[i + 1] || rows[i - 1])?.ref || '';
     cx.settleUntil = Date.now() + _OB_SETTLE_MS;
-    setTimeout(() => { if (_obShown(where)) _obRenderDetail(where); }, _OB_SETTLE_MS + 30);
+    // Release only the temporary locks. The new message may already
+    // have a selection in its editor or an open schedule picker.
+    setTimeout(() => {
+      if (Date.now() < cx.settleUntil) return;
+      for (const btn of _obEl(where, 'detail')?.querySelectorAll('[data-ob-settling]') || []) {
+        btn.removeAttribute('data-ob-settling');
+        btn.disabled = false;
+      }
+    }, _OB_SETTLE_MS + 30);
   }
   if (cx.editing === ref) cx.editing = '';
   cx.selected.delete(ref);

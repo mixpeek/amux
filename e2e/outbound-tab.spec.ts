@@ -353,7 +353,14 @@ test.describe('Outbound responsiveness', () => {
       await expect(rows).toHaveCount(2);
       await expect(detail.locator('.ob-edit-btn')).toBeEnabled();
       await detail.locator('.ob-edit-btn').click();
-      await page.locator('#ob-edit-box').fill('My edit');
+      const editor = page.locator('#ob-edit-box');
+      await editor.fill('My edit');
+      const original = await editor.elementHandle();
+      await editor.evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(1, 4));
+      // The double-tap lock expires while the owner is editing draft 1.
+      await expect(detail.locator('.ob-approve')).toBeEnabled();
+      expect(await original.evaluate((e: HTMLTextAreaElement) =>
+        [e.isConnected, e.selectionStart, e.selectionEnd])).toEqual([true, 1, 4]);
       releaseFeed();
       await page.evaluate('_obLoad(true)');
       await expect(page.locator('#ob-edit-box')).toHaveValue('My edit');
