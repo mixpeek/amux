@@ -2466,6 +2466,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/chats",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/chats/{id}",
+        methods: &["GET", "PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/chats/{id}/push",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/chatgpt-app",
         methods: &["GET"],
     },

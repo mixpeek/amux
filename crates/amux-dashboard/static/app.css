@@ -13528,5 +13528,5 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
   .chatx-model { display: none; }
   .chatx-pushes { display: none; }
   .chatx-body { padding: var(--space-2-5) var(--space-2); }
-  .chatx-input { font-size: 16px; }
+  .chatx-input { font-size: var(--fs-2xl); }
 }
