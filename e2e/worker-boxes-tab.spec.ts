@@ -58,7 +58,7 @@ test('a worker\'s Boxes tab shows the boxes it is responsible for, running and e
     // New box is for this worker.
     await panel.getByRole('button', { name: '+ New box' }).click();
     await expect(page.locator('#box-f-owner')).toHaveValue(s.mine);
-    await page.keyboard.press('Escape');
+    await page.locator('#modal-btns').getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page.locator('#box-f-owner')).toBeHidden();
 
     // A box that ends moves to Ended on the next read.
@@ -93,7 +93,7 @@ test('Open on a worker\'s box shows it in the Boxes view, and Stop asks and refr
       fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), state: 'deleted' }));
       return r.fulfill({ json: { ok: true, exit: 0, stdout: 'amux box receipt: stopped by the test\n' } });
     });
-    await page.route(/\/api\/boxes\/[^/]+\/ui$/, r => r.fulfill({ status: 502, json: { error: 'no tunnel in this test' } }));
+    await page.route(/\/api\/boxes\/[^/]+\/ui$/, r => r.fulfill({ status: 424, json: { error: 'no tunnel in this test' } }));
     await page.goto('/');
     await page.waitForFunction(() => typeof (window as any)._peekBoxesLoad === 'function');
     await open();
