@@ -19127,6 +19127,12 @@ function setPeekTab(tab) {
     if (tab === 'apps') { appsP.classList.add('active'); _peekAppsLoad(); }
     else appsP.classList.remove('active');
   }
+  document.getElementById('peek-tab-boxes')?.classList.toggle('active', tab === 'boxes');
+  const boxesP = document.getElementById('peek-boxes-panel');
+  if (boxesP) {
+    if (tab === 'boxes') { boxesP.classList.add('active'); _peekBoxesEnter(); }
+    else { boxesP.classList.remove('active'); _peekBoxesLeave(); }
+  }
   const messages = document.getElementById('peek-messages-panel');
   if (tab === 'messages') { messages.classList.add('active'); _peekMessagesLoad(); }
   else { messages.classList.remove('active'); }
@@ -22805,7 +22811,7 @@ function openPeek(name, opts) {
   // Reset tab badges; will be repopulated by _peekUpdateTabCounts
   _dictCount = 0;   // stale count from the previous session must not linger
   ['peek-tab-steering-count','peek-tab-issues-count','peek-tab-schedules-count',
-   'peek-tab-dictation-count','peek-tab-outbound-count'].forEach(id => {
+   'peek-tab-dictation-count','peek-tab-outbound-count','peek-tab-boxes-count'].forEach(id => {
     const el = document.getElementById(id);
     if (el) { el.textContent = ''; el.classList.remove('has-count', 'has-pending', 'sched-on', 'sched-off'); }
   });
@@ -27749,10 +27755,10 @@ const _PEEK_TAB_ITEMS = {
   chat: '.chat-msg', schedules: '.sx-row, .sx-fleet-run', messages: '.pm-row', logs: '.wlog-row',
   commits: '.commits-item', shell: '.peek-shell-card', issues: '.peek-issue-item', dictation: '.dict-row', intent: '.home-row',
   scope: '.worker-config-row', cost: '.cost-row, .cost-day', tasks: '.board-card, .peek-issue-item',
-  artifacts: '.art-card', outbound: '.ob-row', apps: '.wapp-row',
+  artifacts: '.art-card', outbound: '.ob-row', apps: '.wapp-row', boxes: '.box-card',
 };
 const _PEEK_TAB_LABELS = { chat: 'chat', schedules: 'schedules and runs', messages: 'messages', logs: 'logs',
-  commits: 'commits', shell: 'shell runs', issues: 'board', dictation: 'dictation', scope: 'settings', tasks: 'tasks', intent: 'conversations', computer: 'computer use', artifacts: 'artifacts', outbound: 'outbound', apps: 'apps' };
+  commits: 'commits', shell: 'shell runs', issues: 'board', dictation: 'dictation', scope: 'settings', tasks: 'tasks', intent: 'conversations', computer: 'computer use', artifacts: 'artifacts', boxes: 'boxes', outbound: 'outbound', apps: 'apps' };
 let _peekTabIdx = -1, _peekTabObs = null, _peekTabObsRoot = null, _peekTabApplying = false, _peekTabTimer = 0;
 function _peekTabName() { return document.getElementById('peek-overlay')?.dataset.peekTab || 'terminal'; }
 function _peekTabRoot(tab = _peekTabName()) {
@@ -95240,6 +95246,7 @@ function _boxFilter() {
 
 async function _boxLoad() {
   const seq = ++_box.seq;
+  if (_peekBoxesOn()) _peekBoxesLoad();
   const q = new URLSearchParams();
   if (_box.group) q.set('group', _box.group);
   if (_box.worker) q.set('worker', _box.worker);
@@ -95297,7 +95304,7 @@ function _boxChips(b) {
   }).join('');
 }
 function _boxChipWhy(id, key) {
-  const b = ((_box.data && _box.data.boxes) || []).find(x => x.id === id);
+  const b = _boxUiRecord(id);
   const c = b && ((b.health || {}).chips || []).find(x => x.key === key);
   if (c) showAlert(c.label + ' failed on ' + id + ' (verify ' + timeAgo(b.health.at) + '):\n' + (c.detail || 'no detail recorded'));
 }
@@ -95360,7 +95367,7 @@ function _boxCard(b) {
       + '<button class="btn box-link box-goal-toggle" aria-expanded="' + expanded + '" onclick="_boxToggleGoal(' + J + ',this)"' + (expanded ? '' : ' hidden') + '>' + (expanded ? 'Show less' : 'Show full goal') + '</button></div>' : '')
     + '<div class="box-machine box-dim">' + _icon('monitor') + ' ' + esc(_boxMachine(b)) + '</div></div>'
     + '<div class="box-stats">' + (live ? _boxTimeBar(b) : '')
-    + (b.receipt ? '<div>Ended (' + esc(b.receipt.why) + ') after ' + esc(String(b.receipt.hours)) + ' h, ' + esc(_boxUsd(b.receipt.usd)) + '</div>'
+    + (b.receipt ? '<div>Ended (' + esc(b.receipt.why) + ') after ' + esc(String(b.receipt.hours)) + ' h, ' + esc(_boxUsd(b.receipt.usd)) + (b.receipt.ended ? ' · ' + esc(timeAgo(b.receipt.ended)) : '') + '</div>'
       : '<div class="box-line box-money"><span class="box-dim">Cost</span><span>' + esc(money) + '</span></div>') + '</div>'
     + (live ? '<div class="box-footer"><div class="box-chips">' + _boxChips(b)
       + '<button class="btn pol-mini box-verify" title="Check readiness, privacy and provider sign-ins" ' + (busy ? 'disabled' : '') + ' onclick="_boxVerify(' + J + ')">' + (busy === 'verify' ? 'Verifying…' : 'Verify') + '</button>'
@@ -95437,6 +95444,7 @@ function _boxHistory(d) {
 }
 
 function _boxRender() {
+  _peekBoxesRender();
   const root = document.getElementById('boxes-body');
   if (!root) return;
   const d = _box.data;
@@ -95470,6 +95478,65 @@ function _boxRender() {
   _boxFitGoals();
   if (action) Array.from(root.querySelectorAll('button')).find(el =>
     el.closest('[data-box]')?.dataset.box === boxId && el.getAttribute('onclick') === action)?.focus({ preventScroll: true });
+}
+
+// A WORKER'S BOXES (owner, 2026-12-21: "Add amux box to worker details tab but I
+// see the box things that worker is responsible for (present and past)"). The same
+// cards and actions as the Boxes view, for the boxes whose owner is this worker:
+// running first, then every ended one.
+const _peekBoxes = { sess: '', data: null, error: '', gen: 0, timer: null };
+function _peekBoxesOn() {
+  return _peekTab === 'boxes' && !!peekSession && !!document.getElementById('peek-overlay')?.classList.contains('active');
+}
+function _peekBoxesEnter() {
+  _peekBoxesLoad();
+  clearInterval(_peekBoxes.timer);
+  _peekBoxes.timer = setInterval(() => { if (!_peekBoxesOn()) _peekBoxesLeave(); else if (!document.hidden) _peekBoxesLoad(); }, 15000);
+}
+function _peekBoxesLeave() { clearInterval(_peekBoxes.timer); _peekBoxes.timer = null; }
+async function _peekBoxesLoad() {
+  const sess = peekSession, gen = ++_peekBoxes.gen;
+  if (!sess) return;
+  if (_peekBoxes.sess !== sess) Object.assign(_peekBoxes, { sess, data: null, error: '' });
+  _peekBoxesRender();
+  let data = null, error = '';
+  try {
+    const r = await fetch(API + '/api/boxes?worker=' + encodeURIComponent(sess));
+    data = await r.json();
+    if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  } catch (e) { data = null; error = 'Could not load boxes: ' + e.message; }
+  if (gen !== _peekBoxes.gen || peekSession !== sess) return;
+  if (data) _peekBoxes.data = data;
+  _peekBoxes.error = error;
+  _peekBoxesRender();
+}
+function _peekBoxesRender() {
+  const root = document.getElementById('peek-boxes-body');
+  if (!root || !_peekBoxesOn() || _peekBoxes.sess !== peekSession) return;
+  const d = _peekBoxes.data, sess = _peekBoxes.sess;
+  if (!d) {
+    root.innerHTML = '<div class="pol-empty">' + (_peekBoxes.error ? esc(_peekBoxes.error) + ' <button class="btn" onclick="_peekBoxesLoad()">Retry</button>' : 'Loading boxes…') + '</div>';
+    return;
+  }
+  const has = new Set(d.boxes.map(b => b.id));
+  const live = d.boxes.filter(b => b.live);
+  // A receipt whose record is gone is still a box this worker had.
+  const ended = d.boxes.filter(b => !b.live).concat((d.receipts || []).filter(r => !has.has(r.id)).map(r => ({
+    id: r.id, owner: r.owner, goal: r.goal, machine: r.machine, spot: r.spot, state: 'ended', live: false, usd_hour: r.usd_hour, usd_so_far: r.usd, created: r.started, receipt: r,
+  }))).sort((a, b) => (b.created || 0) - (a.created || 0));
+  const priced = ended.concat(live).filter(b => (b.receipt ? b.receipt.usd : b.usd_so_far) != null);
+  const usd = priced.reduce((n, b) => n + Number(b.receipt ? b.receipt.usd : b.usd_so_far), 0), unpriced = live.length + ended.length - priced.length;
+  const badge = document.getElementById('peek-tab-boxes-count');
+  if (badge) { badge.textContent = live.length ? String(live.length) : ''; badge.classList.toggle('has-count', !!live.length); }
+  const section = (title, list) => '<section class="pol-sec"><h3>' + title + ' <span class="pol-count">' + list.length + '</span></h3>' + list.map(_boxCard).join('') + '</section>';
+  const html = '<div class="box-line peek-boxes-head"><span class="box-dim">' + live.length + ' running · ' + ended.length + ' ended · $' + usd.toFixed(2)
+    + (unpriced ? ' + ' + unpriced + ' unpriced' : '') + '</span>'
+    + '<button class="btn" onclick="_boxNew(_peekBoxes.sess)">+ New box</button></div>'
+    + (_peekBoxes.error ? '<div class="pol-why">' + esc(_peekBoxes.error) + ' Showing the last list.</div>' : '')
+    + (live.length ? section('Running', live) : '') + (ended.length ? section('Ended', ended) : '')
+    + (live.length || ended.length ? '' : '<div class="pol-empty">' + esc(sess) + ' has not run a box yet. Boxes it starts with <code>amux box up</code> show here, and stay after they end.</div>');
+  // The 15 s refresh leaves an unchanged list alone.
+  if (root._boxesHtml !== html || !root.querySelector('.peek-boxes-head')) { root.innerHTML = html; root._boxesHtml = html; }
 }
 
 function _boxCopy(text) {
@@ -95549,7 +95616,11 @@ async function _boxUiHandoff(id) {
   return d;
 }
 
-function _boxUiRecord(id) { return ((_box.data && _box.data.boxes) || []).find(b => b.id === id) || null; }
+// The worker's Boxes tab reads its own list, so a box is looked up in both.
+function _boxUiRecord(id) {
+  for (const d of [_box.data, _peekBoxes.data]) { const b = d && (d.boxes || []).find(x => x.id === id); if (b) return b; }
+  return null;
+}
 
 // The open box's one-row header (docs/design/amux-box-screen.md, section 2): back, name and
 // health dot, time and cost, Files, Open in window, and a menu with the rest.
@@ -95570,6 +95641,9 @@ function _boxUiBar(id) {
 async function _boxUiOpen(id, view) {
   const seq = ++_boxUi.seq;
   _boxUi.id = id;
+  // From a worker's Boxes tab: the box's amux opens in the Boxes view, which
+  // keeps showing it because _boxUi.id is already set.
+  if (_peekBoxesOn()) { closePeek(); switchView('boxes'); }
   _boxUi.origin = '';
   _boxLeave();
   _boxUiShow(true);
@@ -95759,7 +95833,8 @@ async function _boxQuote() {
   if (seq === _boxForm.quoteSeq && el.isConnected) el.textContent = text;
 }
 
-async function _boxNew() {
+async function _boxNew(worker) {
+  const owner = worker || _box.worker;
   const workers = (sessions || []).map(s => s.name).sort();
   _boxForm.bring = [];
   const local = _boxLocalServer();
@@ -95780,7 +95855,7 @@ async function _boxNew() {
     + (local ? '' : '<div class="pol-why" id="box-f-nofolder">Folders come from the disk of the machine running amux, so + Folder is offered only when you use amux on that machine.</div>')
     + '<div id="box-f-bring"></div></div>'
     + '<label class="pol-field"><span>Owner</span><select class="input" id="box-f-owner" onchange="_boxFormChanged()">'
-    + workers.map(w => '<option' + (w === _box.worker ? ' selected' : '') + '>' + esc(w) + '</option>').join('') + '</select></label>'
+    + workers.map(w => '<option' + (w === owner ? ' selected' : '') + '>' + esc(w) + '</option>').join('') + '</select></label>'
     + '<div class="box-price" id="box-f-price" role="status">Pricing…</div>'
     + '<div class="pol-why">Private (no public IP), its own service account with only these grants, and it ends at the time above even if amux is down.</div>'
     + '</div>';
