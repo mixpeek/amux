@@ -184,6 +184,73 @@ final class ScreenRecAudioTrack {
     }
 }
 
+/// The pixel size to record at: even for H.264, inside the limits, same shape.
+func screenPixels(_ size: CGSize, scale: CGFloat, maxW: Int, maxH: Int) -> (w: Int, h: Int) {
+    let w = Double(size.width * scale), h = Double(size.height * scale)
+    let k = min(1, Double(maxW) / max(1, w), Double(maxH) / max(1, h))
+    let even = { (v: Double) in max(2, Int(v * k) / 2 * 2) }
+    return (even(w), even(h))
+}
+
+struct ScreenPlanError: Error { var reason: String; var words: String }
+
+/// What to capture and at what size, from the options and what macOS lists:
+/// one window, a display, or part of one. The screen recorder and a meeting's
+/// picture (amux-recorder-video.swift) both ask here, so they agree on which
+/// windows are left out.
+@available(macOS 13.0, *)
+struct ScreenPlan {
+    var filter: SCContentFilter
+    var config: SCStreamConfiguration
+    var display: SCDisplay
+    var target: String
+}
+
+@available(macOS 13.0, *)
+func screenPlan(_ o: ScreenRecOptions, content c: SCShareableContent, maxW: Int = 3840, maxH: Int = .max) -> Result<ScreenPlan, ScreenPlanError> {
+    let me = getpid()
+    let mine = c.applications.filter { $0.processID == me }
+    guard let disp = c.displays.first(where: { $0.displayID == (o.displayID ?? CGMainDisplayID()) }) ?? c.displays.first else {
+        return .failure(.init(reason: "no_display", words: "macOS lists no display to record"))
+    }
+    let cfg = SCStreamConfiguration()
+    let filter: SCContentFilter
+    var size: CGSize
+    var target: String
+    if o.mode == "window" {
+        guard let w = c.windows.first(where: { $0.windowID == (o.windowID ?? 0) }) else {
+            return .failure(.init(reason: "no_window", words: "that window is gone; pick it again"))
+        }
+        filter = SCContentFilter(desktopIndependentWindow: w)
+        size = w.frame.size
+        target = "\(w.owningApplication?.applicationName ?? "?"): \(w.title ?? "")"
+    } else {
+        let bubble = c.windows.filter { $0.windowID == (o.cameraWindowID ?? 0) }
+        if o.cameraWindowID != nil, bubble.isEmpty {
+            NSLog("amux-screenrec: verdict=camera_bubble_not_listed window=%u", o.cameraWindowID ?? 0)
+        }
+        filter = SCContentFilter(display: disp, excludingApplications: o.includeAmux ? [] : mine, exceptingWindows: o.includeAmux ? [] : bubble)
+        size = CGSize(width: disp.width, height: disp.height)
+        target = "display \(disp.displayID)"
+        if o.mode == "region", let r = o.rect {
+            let clipped = r.intersection(CGRect(x: 0, y: 0, width: disp.width, height: disp.height))
+            guard clipped.width >= 16, clipped.height >= 16 else { return .failure(.init(reason: "bad_region", words: "the region is too small to record")) }
+            cfg.sourceRect = clipped
+            size = clipped.size
+            target += " region \(Int(clipped.minX)),\(Int(clipped.minY)) \(Int(clipped.width))x\(Int(clipped.height))"
+        }
+    }
+    var scale: CGFloat = 2
+    if #available(macOS 14.0, *) { scale = CGFloat(filter.pointPixelScale) }
+    (cfg.width, cfg.height) = screenPixels(size, scale: scale, maxW: maxW, maxH: maxH)
+    cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, min(60, o.fps))))
+    cfg.pixelFormat = kCVPixelFormatType_32BGRA
+    cfg.showsCursor = true
+    cfg.queueDepth = 6
+    cfg.capturesAudio = false
+    return .success(ScreenPlan(filter: filter, config: cfg, display: disp, target: target))
+}
+
 @available(macOS 13.0, *)
 final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     static let shared = ScreenRecorder()
@@ -289,52 +356,13 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard let c = content else { fail("no_content", err?.localizedDescription ?? "macOS listed nothing to record"); return }
-                let me = getpid()
-                let mine = c.applications.filter { $0.processID == me }
-                let display = c.displays.first { $0.displayID == (o.displayID ?? CGMainDisplayID()) } ?? c.displays.first
-                guard let disp = display else { fail("no_display", "macOS lists no display to record"); return }
-                let cfg = SCStreamConfiguration()
-                let filter: SCContentFilter
-                var size: CGSize
-                var scale: CGFloat = 2
-                var target = ""
-                switch o.mode {
-                case "window":
-                    guard let w = c.windows.first(where: { $0.windowID == (o.windowID ?? 0) }) else {
-                        fail("no_window", "that window is gone; pick it again"); return
-                    }
-                    filter = SCContentFilter(desktopIndependentWindow: w)
-                    if #available(macOS 14.0, *) { scale = CGFloat(filter.pointPixelScale) }
-                    size = w.frame.size
-                    target = "\(w.owningApplication?.applicationName ?? "?"): \(w.title ?? "")"
-                default:
-                    let bubble = c.windows.filter { $0.windowID == (o.cameraWindowID ?? 0) }
-                    if o.cameraWindowID != nil, bubble.isEmpty {
-                        NSLog("amux-screenrec: verdict=camera_bubble_not_listed window=%u", o.cameraWindowID ?? 0)
-                    }
-                    filter = SCContentFilter(display: disp, excludingApplications: o.includeAmux ? [] : mine, exceptingWindows: o.includeAmux ? [] : bubble)
-                    if #available(macOS 14.0, *) { scale = CGFloat(filter.pointPixelScale) }
-                    size = CGSize(width: disp.width, height: disp.height)
-                    target = "display \(disp.displayID)"
-                    if o.mode == "region", let r = o.rect {
-                        let clipped = r.intersection(CGRect(x: 0, y: 0, width: disp.width, height: disp.height))
-                        guard clipped.width >= 16, clipped.height >= 16 else { fail("bad_region", "the region is too small to record"); return }
-                        cfg.sourceRect = clipped
-                        size = clipped.size
-                        target += " region \(Int(clipped.minX)),\(Int(clipped.minY)) \(Int(clipped.width))x\(Int(clipped.height))"
-                    }
+                let plan: ScreenPlan
+                switch screenPlan(o, content: c) {
+                case .failure(let e): fail(e.reason, e.words); return
+                case .success(let p): plan = p
                 }
-                // Even pixel sizes for H.264, capped at 4K wide.
-                var pw = Int(size.width * scale), ph = Int(size.height * scale)
-                if pw > 3840 { ph = ph * 3840 / pw; pw = 3840 }
-                pw -= pw % 2; ph -= ph % 2
-                cfg.width = pw
-                cfg.height = ph
-                cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, min(60, o.fps))))
-                cfg.pixelFormat = kCVPixelFormatType_32BGRA
-                cfg.showsCursor = true
-                cfg.queueDepth = 6
-                cfg.capturesAudio = false
+                let (disp, cfg, filter, target) = (plan.display, plan.config, plan.filter, plan.target)
+                let pw = cfg.width, ph = cfg.height
 
                 let id = "s" + String(nowMs(), radix: 36) + String(Int.random(in: 0..<1_679_616), radix: 36)
                 let root = screenRecSpoolRoot()

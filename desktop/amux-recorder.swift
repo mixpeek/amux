@@ -187,6 +187,10 @@ extension AppDelegate {
                 wanted = wanted.map { $0 == "mic" ? "tone" : $0 == "system" ? "tone2" : $0 }
             }
             if let e = r.start(sources: wanted) { r.lastError = e; NSLog("amux-desktop: verdict=recorder_start_refused error=%@", e) }
+            else if let v = d["video"] as? [String: Any] { addPicture(v) }
+        // The picture of the recording that is running: on, off, or elsewhere.
+        case "video_add", "video_switch": addPicture(d)
+        case "video_drop": if #available(macOS 13.0, *) { r.dropVideo() }
         case "stop": r.stop(); meetingAutoStarted = false
         case "pause": r.pause()
         case "resume": r.resume()
@@ -218,6 +222,7 @@ extension AppDelegate {
     func pushRecorderStatus(to cs: [DashboardWindowController]) {
         var st = NativeRecorder.shared.status()
         st["meeting"] = meetingMode
+        if #available(macOS 13.0, *) { st["video_available"] = true }
         guard let data = try? JSONSerialization.data(withJSONObject: st),
               let json = String(data: data, encoding: .utf8) else { return }
         for c in cs where c.webView.url.map(isServerURL) ?? false {
@@ -298,6 +303,8 @@ extension AppDelegate {
         case "pause": r.pause()
         case "resume": r.resume()
         case "sleep": r.simulateSleep(Double(v("s")) ?? 3)
+        case "video_add": addPicture(["mode": v("mode")])
+        case "video_drop": if #available(macOS 13.0, *) { r.dropVideo() }
         case "ship": r.ship()
         default: break
         }
