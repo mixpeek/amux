@@ -43929,7 +43929,7 @@ function _filesToolbarCheck() {
 }
 window.addEventListener('resize', _filesToolbarCheck);
 let _filesLoadGeneration = 0;
-let _filesPickedGen = 0;   // the last listing that went to a different folder: someone chose it
+let _filesPickedGen = 0;   // the last listing that went to a different folder
 async function loadFiles(path) {
   const generation = ++_filesLoadGeneration;
   const current = () => generation === _filesLoadGeneration;
@@ -72400,7 +72400,8 @@ async function _handleDeeplink(hash) {
     // A folder opened while this answer was on its way is newer than the address
     // the page booted with (a reload restores the tab's last folder this way). The
     // late answer used to put that old folder back over the one just opened.
-    if (_filesPickedGen !== pickedBefore) {
+    // Only a folder link: a file link opens its file whatever folder is shown.
+    if (_filesPickedGen !== pickedBefore && d.error !== 'not a directory') {
       console.info('[files] a late folder link was dropped', { verdict: 'path_link_superseded' });
       amuxTrack('path_link_superseded', { verdict: 'path_link_superseded', measured: true, n_considered: 1 });
       return;
