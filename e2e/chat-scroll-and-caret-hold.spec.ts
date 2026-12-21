@@ -29,7 +29,7 @@ const view=(page:any)=>page.evaluate(()=>{const b=document.getElementById('peek-
 test('a re-sync, a re-applied Chat tab and a stream reconnect keep the reader where they are',async({page})=>{
  await open(page);
  // The reader opens a tool card and scrolls up to read it.
- await page.evaluate(()=>{const d=document.querySelector('#peek-body .chat-tool') as HTMLDetailsElement|null;if(d)d.open=true;});
+ await page.evaluate(()=>{const d=document.querySelector('#peek-body .chat-tool') as HTMLDetailsElement|null;if(d){(d.closest('.chat-work') as HTMLDetailsElement).open=true;d.open=true;}});
  await page.evaluate(()=>{const b=document.getElementById('peek-body')!;b.dispatchEvent(new WheelEvent('wheel',{deltaY:-600,bubbles:true}));b.scrollTop=Math.max(0,b.scrollHeight-b.clientHeight-900);_chat.onScroll();});
  await expect.poll(()=>page.evaluate(()=>_chat.stick)).toBe(false);
  const before=await view(page);

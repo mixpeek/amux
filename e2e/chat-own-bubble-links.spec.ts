@@ -37,8 +37,8 @@ for (const light of [true, false]) {
     }, { w: W, text: TEXT, light });
     await page.locator('#peek-body .chat-bubble').screenshot({ path: info.outputPath('bubble.png') });
     expect(links.map((l: any) => l.text).join(' | ')).toContain('decomp-app');
-    // The light accent is dark and the dark theme's is bright: proves which theme was measured.
-    expect(accent < 0.3, `bubble luminance ${accent}`).toBe(light);
+    // Your bubble is a soft tint of the page: light in the light theme, dark in the dark one.
+    expect(accent > 0.5, `bubble luminance ${accent}`).toBe(light);
     expect(links.length, JSON.stringify(links)).toBeGreaterThanOrEqual(3);
     for (const l of links) expect(l.contrast, `${l.kind}: ${l.text}`).toBeGreaterThanOrEqual(4.5);
   });

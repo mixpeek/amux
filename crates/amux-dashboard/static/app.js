@@ -21719,6 +21719,7 @@ function _chatUnmount(onlyHost) {
   _peekChatPaintSkips = 0;
   if (body && body.classList.contains('peek-chat')) {
     body.classList.remove('peek-chat');
+    if (body.id === 'peek-body') document.getElementById('peek-overlay')?.classList.remove('chat-look');
     body.innerHTML = '';
     if (body.id === 'peek-body') { lastPeekHTML = ''; _lastLiveHTML = ''; }
   }
@@ -21977,6 +21978,7 @@ function _chatMount(name, host) {
   const body = _chatBody();
   if (body) {
     body.classList.add('peek-chat');
+    if (body.id === 'peek-body') document.getElementById('peek-overlay')?.classList.add('chat-look');
     body.innerHTML = '<div class="peek-loading"><div class="peek-spin-lg"></div><span>Loading chat…</span></div>';
     // Follow the stream only while the reader is at the bottom; scrolling up
     // to read earlier output pins the view until they come back down.
@@ -22226,8 +22228,69 @@ function _chatToolsHtml(tools, names) {
 }
 function _chatThinkingHtml(text, live, truncated) {
   if (!text && !live) return '';
-  return '<details class="chat-thinking' + (live ? ' is-live' : '') + '"><summary>' + (live ? 'Thinking' : 'Thought')
+  return '<details open class="chat-thinking' + (live ? ' is-live' : '') + '"><summary>' + (live ? 'Thinking' : 'Thought')
     + '</summary><div class="chat-thinking-body">' + esc(text || '') + (truncated ? '\n[' + truncated + ' more bytes not kept]' : '') + '</div></details>';
+}
+// One line for everything a reply did before answering (its thinking and tool
+// calls), opened to read them. `t` groups calls by what they do.
+const _CHAT_WORK_KINDS = [
+  [/^(Bash|shell|exec|local_shell|run_)/i, n => 'ran ' + (n === 1 ? 'a command' : n + ' commands')],
+  [/^(Read|NotebookRead|read_)/i, n => 'read ' + (n === 1 ? 'a file' : n + ' files')],
+  [/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|write_)/i, n => 'edited ' + (n === 1 ? 'a file' : n + ' files')],
+  [/^(Grep|Glob|LS|search_)/i, () => 'searched files'],
+  [/^Web/i, () => 'looked on the web'],
+];
+function _chatWorkSummary(tools) {
+  const counts = new Map();
+  for (const t of tools) {
+    const name = typeof t === 'string' ? t : (t.name || 'tool');
+    const k = _CHAT_WORK_KINDS.find(([re]) => re.test(name));
+    const key = k || name;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const said = [...counts].map(([k, n]) => Array.isArray(k) ? k[1](n) : 'used ' + k + (n > 1 ? ' ' + n + ' times' : ''));
+  const failed = tools.filter(t => t && t.is_error).length;
+  if (failed) said.push(failed + ' failed');
+  return said.join(', ');
+}
+function _chatSecs(ms) {
+  const s = ms / 1000;
+  return s < 10 ? s.toFixed(1) + 's' : s < 60 ? Math.round(s) + 's' : Math.floor(s / 60) + 'm ' + String(Math.round(s % 60)).padStart(2, '0') + 's';
+}
+function _chatWorkRow(turn, label, inner, live) {
+  return '<details class="chat-work' + (live ? ' is-live' : '') + '" data-turn="' + esc(turn || '') + '">'
+    + '<summary><span class="chat-work-label">' + esc(label) + '</span></summary>'
+    + '<div class="chat-work-body">' + inner + '</div></details>';
+}
+function _chatWorkHtml(m) {
+  const tools = m.tool_calls && m.tool_calls.length ? m.tool_calls : (m.tools || []);
+  if (!m.thinking && !tools.length) return '';
+  const did = _chatWorkSummary(tools);
+  const label = (m.duration_ms ? 'Worked for ' + _chatSecs(m.duration_ms) : tools.length ? 'Worked' : 'Thought') + (did ? ' \u00b7 ' + did : '');
+  return _chatWorkRow(m.turn_id, label, _chatThinkingHtml(m.thinking, false, m.thinking_truncated) + _chatToolsHtml(m.tool_calls, m.tools), false);
+}
+// The same line while the reply is being written: what it is doing now, and
+// for how long since you sent the message.
+function _chatLiveWork() {
+  const L = _chat.live, st = _chat.streaming;
+  if (!L || !st || !L.work) return;
+  const any = !!st.thinking || st.tools.length > 0;
+  L.work.hidden = !any;
+  if (!any) return;
+  const now = st.tools.filter(t => !t.done).pop();
+  const asked = _chat.messages.find(x => x.role === 'user' && x.turn_id === st.turn_id);
+  const ms = asked && asked.ts ? Date.now() - asked.ts * 1000 : 0;
+  const doing = now ? (now.name || 'tool') + (_chatToolSummary(now) ? ' ' + _chatToolSummary(now) : '')
+    : st.phase === 'thinking' ? 'Thinking' : st.text ? 'Worked' : 'Working';
+  const did = !now && st.tools.length ? _chatWorkSummary(st.tools) : '';
+  const label = doing + (did ? ' \u00b7 ' + did : '');
+  if (L.workLabel.textContent !== label) L.workLabel.textContent = label;
+  const t = ms >= 1000 && ms < 86400000 ? _chatSecs(Math.floor(ms / 1000) * 1000).replace('.0s', 's') : '';
+  if (L.workTime.textContent !== t) L.workTime.textContent = t;
+  if (!L.tick) L.tick = setInterval(() => {
+    if (_chat.live !== L || !document.contains(L.root)) { clearInterval(L.tick); return; }
+    _chatLiveWork();
+  }, 1000);
 }
 function _chatUsageBits(m) {
   const bits = [];
@@ -22250,9 +22313,11 @@ function _chatMessageHtml(m) {
     // The send-time stamp stays in what the model received (the shared send
     // contract); the bubble's meta line already shows the time.
     const shown = _hasSendTimeStamp(m.text) ? (m.text || '').replace(/^\[[^\]]*\]\s/, '') : (m.text || '');
-    return _chatBubble('user', _chatLinkify(esc(shown)).replace(/\n/g, '<br>'), esc(who) + ' · ' + _chatTime(m.ts));
+    // Your own message needs no name; one from amux or a job says who sent it.
+    return _chatBubble('user', _chatLinkify(esc(shown)).replace(/\n/g, '<br>'), (who === 'you' ? '' : esc(who) + ' · ') + _chatTime(m.ts),
+      who === 'you' ? 'is-settled' : 'is-relayed');
   }
-  const head = _chatThinkingHtml(m.thinking, false, m.thinking_truncated) + _chatToolsHtml(m.tool_calls, m.tools);
+  const head = _chatWorkHtml(m);
   if (m.error) {
     // AF-960: a restart-interrupted turn offers to resend the exact text the
     // user already sent (it is right above this bubble); _stampSendTime is
@@ -22267,13 +22332,15 @@ function _chatMessageHtml(m) {
       + (m.text ? _chatMarkdown(m.text) : '') + retryBtn, 'failed · ' + _chatTime(m.ts), 'is-error');
   }
   const bits = [_chatTime(m.ts)];
-  if (m.duration_ms) bits.push((m.duration_ms / 1000).toFixed(1) + 's');
-  bits.push(..._chatUsageBits(m));
   if (m.interrupted) bits.push('stopped');
+  // The work row already says how long it took.
+  const more = head || !m.duration_ms ? [] : [_chatSecs(m.duration_ms)];
+  more.push(..._chatUsageBits(m));
   const copy = m.text ? ' <button type="button" class="chat-copy-btn" data-copy="' + encodeURIComponent(m.text) + '" onclick="_chatCopy(this)" title="Copy reply" aria-label="Copy reply">Copy</button>'
     + _chatReadBtnHtml(m) : '';
-  return _chatBubble('assistant', head + _chatCodeCopy(_chatMarkdown(m.text || '')), esc(bits.filter(Boolean).join(' · ')) + copy,
-    m.interrupted ? 'is-interrupted' : '');
+  return _chatBubble('assistant', head + _chatCodeCopy(_chatMarkdown(m.text || '')), esc(bits.filter(Boolean).join(' · '))
+    + (more.length ? '<span class="chat-meta-more"> · ' + esc(more.join(' · ')) + '</span>' : '') + copy,
+    m.interrupted ? 'is-interrupted' : 'is-settled');
 }
 
 // Full rebuild: history loads and turn boundaries only. Deltas never come
@@ -22309,7 +22376,8 @@ function _chatRender(errorText) {
   for (const q of _chat.queue || []) if (q && q.msg_id) recordedIds.add(q.msg_id);
   const pendingSends = _pendingSendsFor(_chat.name).filter(p => !p.msg_id || !recordedIds.has(p.msg_id));
   if (!_chat.messages.length && !_chat.streaming && !errorText && !pendingSends.length && !(_chat.queue || []).length && !_chat.downSince) {
-    html += '<div class="chat-empty">' + (/@thread$/.test(_chat.name || '')
+    html += '<div class="chat-empty">' + (/@thread$/.test(_chat.name || '') || chatOf || s.running
+      ? '<div class="chat-empty-title">What should we work on?</div>' : '') + (/@thread$/.test(_chat.name || '')
       ? 'Ask anything. Mention a worker with @name; attach files with the clip.'
       : chatOf
       ? 'Ask anything about ' + esc(chatOf) + '\u2019s work below.'
@@ -22341,11 +22409,16 @@ function _chatRender(errorText) {
   const settledDetails = () => [...body.querySelectorAll('.chat-log details')].filter(d => !d.closest('.chat-live-slot'));
   const open = log ? settledDetails().map(d => d.open) : [];
   const top = body.scrollTop;
+  // A work row opened while the reply was being written stays open when the
+  // reply is done, and through a re-render in the middle of it.
+  const liveRow = body.querySelector('.chat-live-slot .chat-work[open]');
+  const liveTurn = liveRow ? liveRow.dataset.turn : '';
   body.innerHTML = full;
   _chat.renderedHtml = full;
   if (open.some(Boolean)) settledDetails().forEach((d, i) => { if (open[i]) d.open = true; });
   _chat.live = null;
   if (_chat.streaming) _chatPaintLive();
+  if (liveTurn) for (const w of body.querySelectorAll('.chat-work')) if (w.dataset.turn === liveTurn) w.open = true;
   if (_chat.stick) body.scrollTop = body.scrollHeight;
   else if (log) {
     body.scrollTop = top;
@@ -22463,7 +22536,8 @@ function _chatPaintLive() {
   let L = _chat.live;
   if (!L || L.turn_id !== st.turn_id || !slot.firstChild) {
     slot.innerHTML = _chatBubble('assistant',
-      '<div class="chat-live-thinking"></div><div class="chat-tools"></div><div class="chat-live-limit"></div>'
+      '<details class="chat-work is-live" data-turn="' + esc(st.turn_id || '') + '" hidden><summary><span class="chat-work-label"></span><span class="chat-work-time"></span></summary>'
+      + '<div class="chat-work-body"><div class="chat-live-thinking"></div><div class="chat-tools"></div></div></details><div class="chat-live-limit"></div>'
       + '<div class="chat-live-md"><div class="md-settled"></div><div class="md-tail"></div></div>'
       + '<span class="chat-typing"><i></i><i></i><i></i></span><span class="chat-error chat-live-error" hidden></span>',
       '<span class="chat-live-status">responding…</span> <button type="button" class="chat-stop" onclick="_chatInterrupt()">Stop</button>',
@@ -22473,7 +22547,8 @@ function _chatPaintLive() {
       md: root.querySelector('.md-settled'), tail: root.querySelector('.md-tail'), toolsEl: root.querySelector('.chat-tools'),
       thinking: root.querySelector('.chat-live-thinking'), typing: root.querySelector('.chat-typing'),
       status: root.querySelector('.chat-live-status'), err: root.querySelector('.chat-live-error'),
-      limit: root.querySelector('.chat-live-limit') };
+      limit: root.querySelector('.chat-live-limit'), work: root.querySelector('.chat-work'),
+      workLabel: root.querySelector('.chat-work-label'), workTime: root.querySelector('.chat-work-time'), tick: 0 };
     _anim(root, { opacity: [0, 1], transform: ['translateY(6px)', 'translateY(0)'] });
   }
   const grew = body.scrollHeight;
@@ -22520,7 +22595,8 @@ function _chatPaintLive() {
   // (Streamdown's healing step), so raw markup never flashes.
   const healed = _chatHoldPartialTable((typeof remend === 'function') ? remend(tailRaw) : tailRaw);
   if (L.tailRaw !== tailRaw) { L.tail.innerHTML = healed ? _chatMarkdown(healed) : ''; L.tailRaw = tailRaw; }
-  L.typing.hidden = !!st.text || (st.phase === 'tool');
+  _chatLiveWork();
+  L.typing.hidden = !!st.text || !L.work.hidden;
   L.root.classList.toggle('has-text', !!st.text);
   const phase = st.interrupted ? 'stopping…' : st.phase === 'thinking' ? 'thinking…' : st.phase === 'tool' ? 'running a tool…' : 'responding…';
   if (L.status.textContent !== phase) L.status.textContent = phase;
