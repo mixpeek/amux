@@ -7210,3 +7210,14 @@ CARD: none (this lane's board is off)
 SYMPTOM: the `ethan` profile's cookie DB held 7 threads.com, 40 linkedin and 58 tiktok rows right after `POST /api/browser/sync-logins`. One `amux browser route start '{"profile":"ethan"}'` (headless, the worker default) later it held 0, 0 and 1, and threads.com showed "Log in". The process was real Chrome (`--headless=new`), which on macOS decrypts with a mock keychain, cannot read rows copied from the owner's Chrome (encrypted with the "Chrome Safe Storage" key) and drops them on load, then writes the jar back. The social publishers start headed, so they decrypt fine and this hides until a worker opens the profile headless. The next sync pass restores the rows only while no browser holds the profile.
 COST: about 30 minutes chasing a Threads sign-in that had synced, and three headless starts that each wiped the owner's copied logins for every worker using `ethan` until a re-sync.
 FIX: proposed: a headless start of a profile with `sync.from = chrome` launches with the real keychain (or refuses headless and says why), and the browser start logs a verdict when the profile's cookie count drops across a launch.
+
+## The resource guard refuses a command that only reads or writes text naming a build tool
+AREA: hooks
+SEVERITY: costs-time
+STATUS: open
+DATE: 2026-12-21
+SESSION: amux-frustrations
+CARD: none (this lane's board is off)
+SYMPTOM: on a critical host the boundary guard matches its `heavy` patterns against the whole Bash command, quoted text included. Between 08:02 and 08:20 it refused six commands from this lane that ran no build and no test: `git show origin/main:scripts/safe-cargo.sh | awk ...`, a `ps | grep` for running gates, a heredoc writing an audit document, a `grep` of review-tiers.txt, a `sed` of land_gate.py, and a Python read of the guard's own log. The refusals are in ~/.amux/logs/boundaries.jsonl (`resources_refused`, boundary resources).
+COST: six rewritten commands in one turn. It also teaches lanes to reach for AMUX_RESOURCES_ACK on harmless commands, which weakens the record of real overrides.
+FIX: proposed, owner-tier (scripts/hooks/boundary-guard.py): match `heavy` at command positions only, with quoted strings and heredoc bodies removed, except the argument of `bash -c`, `sh -c` and `eval`. Add the `git show ... | awk` case to `heavy_allow_examples`.

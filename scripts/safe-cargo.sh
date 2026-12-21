@@ -247,8 +247,48 @@ _throttle_dir="$HOME/.amux/cargo-throttle"
 mkdir -p "$_throttle_dir" 2>/dev/null || true
 _throttle_slot=""
 _throttle_announced=0
+# A LAND GATE'S BUILD TAKES THE NEXT FREE TURN (velocity audit 2026-12-21).
+# Turns went to whichever process polled first, so a gate holding one of the
+# two land slots waited behind lanes' own clippy and test runs until its time
+# limit ran out: two gates spent 298 minutes and measured nothing, with up to
+# 15 lands in line. A waiting gate leaves gate-waiting-<pid>; other builds take
+# no turn while one is alive, for at most AMUX_CARGO_GATE_YIELD_MAX_S each.
+# AMUX_CARGO_GATE_FIRST=0 on a build ignores the markers and leaves none.
+_gate_first="${AMUX_CARGO_GATE_FIRST:-1}"
+_gate_yield_max="${AMUX_CARGO_GATE_YIELD_MAX_S:-1800}"
+case "$_gate_yield_max" in ''|*[!0-9]*) _gate_yield_max=1800 ;; esac
+_is_gate=0
+case "${CARGO_TARGET_DIR:-}" in */land-gate-target|*/land-gate-target/) _is_gate=1 ;; esac
+_gate_marker=""
+_yielded_from=""
+_wait_from="$(date +%s)"
+if [ "$_gate_first" != 0 ] && [ "$_is_gate" = 1 ]; then
+  _gate_marker="$_throttle_dir/gate-waiting-$$"
+  trap 'rm -f "$_gate_marker"' EXIT
+  : > "$_gate_marker" 2>/dev/null || true
+fi
+_gate_is_waiting() {
+  local m p
+  for m in "$_throttle_dir"/gate-waiting-*; do
+    [ -e "$m" ] || continue
+    p="${m##*-}"
+    if kill -0 "$p" 2>/dev/null; then return 0; fi
+    rm -f "$m" 2>/dev/null || true   # its gate was killed
+  done
+  return 1
+}
 while [ -z "$_throttle_slot" ]; do
   _judge_load
+  if [ "$_gate_first" != 0 ] && [ "$_is_gate" = 0 ] && _gate_is_waiting; then
+    if [ -z "$_yielded_from" ]; then
+      _yielded_from="$(date +%s)"
+      echo "safe-cargo.sh: a land gate is waiting to build and goes first; this build yields for at most ${_gate_yield_max}s (verdict=cargo_yields_to_gate)" >&2
+    fi
+    if [ $(( $(date +%s) - _yielded_from )) -lt "$_gate_yield_max" ]; then
+      sleep 2
+      continue
+    fi
+  fi
   _n=1
   while [ "$_n" -le "$_throttle_max" ]; do
     _cand="$_throttle_dir/slot-$_n"
@@ -299,6 +339,11 @@ done
 # silent no-op forever -- confirmed live in testing before this shipped, the
 # exact bug this comment is here to stop someone re-introducing.
 echo $$ > "$_throttle_slot.pid" 2>/dev/null || true
+[ -z "$_gate_marker" ] || rm -f "$_gate_marker" 2>/dev/null || true
+_waited_s=$(( $(date +%s) - _wait_from ))
+if [ "$_waited_s" -ge 30 ]; then
+  echo "safe-cargo.sh: waited ${_waited_s}s for a build turn (verdict=cargo_turn_waited waited_s=${_waited_s} gate=${_is_gate} measured=true)" >&2
+fi
 _throttle_release() { rm -f "${_SC_SOURCE_SNAPSHOT:-}"; rmdir "$_throttle_slot" 2>/dev/null || true; rm -f "$_throttle_slot.pid" 2>/dev/null || true; _tmux_release; }
 _tmux_release() { :; }
 trap '_throttle_release' EXIT
