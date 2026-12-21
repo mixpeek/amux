@@ -1153,6 +1153,7 @@ jobs:
           bash scripts/test-safe-cargo-split.sh
           bash scripts/test-safe-cargo-critical.sh || exit 1
           bash scripts/test-safe-cargo-gate-first.sh || exit 1
+          bash scripts/test-safe-cargo-quiet-wait.sh || exit 1
           ./scripts/test-build-activation-authority.sh
           ./scripts/test-build-restamp.sh || exit 1
           ./scripts/test-build-activation-launcher.sh
