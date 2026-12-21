@@ -61,5 +61,15 @@ OPEN_WRITERS_CMD=false
 check "no lsof answer lists nothing"               "" "$(open_file_writers 0)"
 
 echo
+echo "gcloud's own log files"
+GCLOUD_LOGS_DIR="$FIX/gcl"; GCLOUD_LOGS_MAX_DAY=3
+gday=$(date -v-1d +%Y.%m.%d 2>/dev/null || date -d yesterday +%Y.%m.%d)
+check "no folder for yesterday is said"  yes "$(check_gcloud_logs | grep -q 'none written on' && echo yes || echo no)"
+mkdir -p "$FIX/gcl/$gday"; for i in 1 2 3; do : > "$FIX/gcl/$gday/$i.log"; done
+check "a normal day is counted, no warning" yes "$(check_gcloud_logs | grep -q 'gcloud logs: 3 files.*limit 3' && echo yes || echo no)"
+: > "$FIX/gcl/$gday/4.log"
+check "a day over the limit warns with the count" yes "$(check_gcloud_logs | grep -q 'WARN gcloud logs: 4 files.*verdict=gcloud_logs_growing' && echo yes || echo no)"
+check "the tick runs it" yes "$(grep -q 'check_thermal; check_gcloud_logs;' "$TICK" && echo yes || echo no)"
+
 if [ "$fails" -eq 0 ]; then echo "PASS: mac-cleanup-writers — all checks passed"; exit 0; fi
 echo "mac-cleanup-writers: $fails check(s) FAILED"; exit 1

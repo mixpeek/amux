@@ -73,6 +73,13 @@ check "a target under node_modules is pruned, not found" "no" "$(yn grep -q node
 check "exactly two targets were found"                 "2"   "$(grep -c . "$FIX/found.txt" | tr -d ' ')"
 check "a finished scan says complete"                  "yes" "$TARGET_SCAN_COMPLETE"
 
+# RCA 20261221-041338: 14.7G of idle targets one and two levels down went unseen
+# because the scan's time ran out. They are looked up by name first.
+find_cargo_targets "$R" 8 0 > "$FIX/found.txt"
+check "with no scan time left the scan says incomplete" "no" "$TARGET_SCAN_COMPLETE"
+check "and <root>/<x>/target is still found"            "yes" "$(yn grep -qx "$R/proj/target" "$FIX/found.txt")"
+check "and <root>/<x>-target is still found"            "yes" "$(yn grep -qx "$R/copy-target" "$FIX/found.txt")"
+
 echo "2. an idle target is reaped, and only the target"
 fresh_root idle
 mk_target "$R/proj/target" old; mkdir -p "$R/proj/src"; echo 'fn main(){}' > "$R/proj/src/main.rs"
@@ -513,8 +520,12 @@ cp "$FIX/sig.tag" "$FIX/ahome/rust-build-target-side/CACHEDIR.TAG" 2>/dev/null |
 echo '{}' > "$FIX/ahome/rust-build-target-side/.rustc_info.json"
 find_cargo_targets "$FIX/ahome@2" 8 30 > "$FIX/ahome.out"
 check "a side target in an amux home is found at depth 2" "yes" "$(grep -qx "$FIX/ahome/rust-build-target-side" "$FIX/ahome.out" && echo yes || echo no)"
-find_cargo_targets "$FIX/ahome@1" 8 30 > "$FIX/ahome1.out"
-check "depth 1 would miss it (the @2 is load-bearing)" "no" "$(grep -qx "$FIX/ahome/rust-build-target-side" "$FIX/ahome1.out" && echo yes || echo no)"
+# Found by name now, so the depth is what reaches the ones nested deeper.
+cp "$FIX/ahome/rust-build-target-side/CACHEDIR.TAG" "$FIX/ahome/rust-build-target-side/.rustc_info.json" "$FIX/ahome/logs/deep/x/"
+find_cargo_targets "$FIX/ahome@2" 8 30 > "$FIX/ahome1.out"
+check "depth 2 misses one nested deeper (the @depth is load-bearing)" "no" "$(grep -qx "$FIX/ahome/logs/deep/x" "$FIX/ahome1.out" && echo yes || echo no)"
+find_cargo_targets "$FIX/ahome@4" 8 30 > "$FIX/ahome1.out"
+check "depth 4 finds it" "yes" "$(grep -qx "$FIX/ahome/logs/deep/x" "$FIX/ahome1.out" && echo yes || echo no)"
 if [ "$(uname)" = Darwin ]; then
   # The path goes in the environment, never as $1: a sourced tick parses its own positional args.
   unset_roots=$(TICK_PATH="$TICK" env -u TMPDIR bash -c 'AMUX_CLEANUP_LIB_ONLY=1 . "$TICK_PATH"; printf "%s" "$TARGET_ROOTS"' 2>/dev/null) || unset_roots=""

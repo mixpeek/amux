@@ -63,6 +63,16 @@ e=$(( SECONDS - s )); left=$(ls -d "$R"/.tmpBud* 2>/dev/null | wc -l | tr -d ' '
   && echo "ok   past its budget the arm stops, counts the dirs it left and says so (${e}s, $left left)" || { echo "FAIL budget: ${e}s, $left left; $out"; fail=1; }
 out="$(USER_TMP_ROOT="$R" USER_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_user_tmp 0")"
 [ -z "$(ls -d "$R"/.tmpBud* 2>/dev/null)" ] && echo "ok   the next tick removes the rest" || { echo "FAIL rest kept: $out"; fail=1; }
+# RCA 20261221-041338: amux's own test runs leaked 9G of dirs nothing reaped.
+mkdir -p "$R/amux-chaos-old1" "$R/amux-script-tests-old2" "$R/amux-e2e-mobile-use3" "$R/amux-chaos-new4" "$R/amux-land-gate.old5"
+touch -t 202609300000 "$R/amux-chaos-old1" "$R/amux-script-tests-old2" "$R/amux-e2e-mobile-use3" "$R/amux-land-gate.old5"
+(cd "$R/amux-e2e-mobile-use3" && exec sleep 30) & h2=$!
+sleep 1
+out="$(USER_TMP_ROOT="$R" USER_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_user_tmp 0")"
+[ ! -e "$R/amux-chaos-old1" ] && [ ! -e "$R/amux-script-tests-old2" ] && echo "ok   old amux test dirs are removed" || { echo "FAIL amux test dirs kept: $out"; fail=1; }
+[ -d "$R/amux-e2e-mobile-use3" ] && [ -d "$R/amux-chaos-new4" ] && echo "ok   one in use and a fresh one are kept" || { echo "FAIL live amux test dir removed"; fail=1; }
+[ -d "$R/amux-land-gate.old5" ] && echo "ok   a land gate checkout is left to the worktrees arm" || { echo "FAIL land gate dir removed"; fail=1; }
+kill "$h2" 2>/dev/null
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$F"; rm -rf -- "${T:?}"
 exit $fail
