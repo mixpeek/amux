@@ -1760,11 +1760,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="boxes-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="pol-bar" id="boxes-list-bar">
     <div class="pol-title">Boxes</div>
-    <button class="btn primary" onclick="_boxNew()" aria-label="+ New box">+ New<span class="box-new-word"> box</span></button>
     <select class="input box-filter" id="box-group" aria-label="Group" onchange="_boxFilter()"></select>
     <select class="input box-filter" id="box-worker" aria-label="Worker" onchange="_boxFilter()"></select>
     <select class="input box-filter" id="box-state" aria-label="State" onchange="_boxFilter()"><option value="running" selected>Running</option><option value="ended">Ended</option><option value="">All</option></select>
-    <button class="box-spend" id="box-spend" onclick="_boxReceipts()"></button>
+    <button class="btn box-spend" id="box-spend" onclick="_boxReceipts(true)" disabled></button>
+    <button class="btn primary" onclick="_boxNew()" aria-label="+ New box">+ New<span class="box-new-word"> box</span></button>
   </div>
   <div id="boxes-body" class="pol-body"></div>
   <div id="box-ui" class="box-ui" style="display:none;">

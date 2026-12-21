@@ -486,8 +486,26 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boxEnter": {
+      "kind": "command._boxEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_boxExec": {
       "kind": "command._boxExec",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boxFilter": {
+      "kind": "command._boxFilter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boxLoad": {
+      "kind": "command._boxLoad",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

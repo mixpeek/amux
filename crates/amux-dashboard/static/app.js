@@ -4082,6 +4082,11 @@ function _uiComponentCheck(root = document) {
     if (title.getBoundingClientRect().bottom > box.bottom + 1)
       issues.push((row.dataset.id || 'board-row') + ':board-row-content-overflow');
   });
+  const boxes = root.querySelector('#boxes-body');
+  if (boxes?.clientWidth) {
+    considered++;
+    if (boxes.scrollWidth > boxes.clientWidth + 1) issues.push('boxes-body:horizontal-overflow');
+  }
   const boardHost = root.querySelector('#board-columns');
   if (boardHost && boardHost.getClientRects().length && _boardActivityEntries().length) {
     considered++;
@@ -4314,7 +4319,7 @@ function _dialogReachCheck(root) {
     }, 350);
   };
   new MutationObserver(records => {
-    if (records.some(r => r.type === 'childList' ? r.target === document.body || r.target.matches?.('[data-component="board-list"],#peek-issues-list,#file-body,#mdai-body,#psf-body') :
+    if (records.some(r => r.type === 'childList' ? r.target === document.body || r.target.matches?.('[data-component="board-list"],#peek-issues-list,#file-body,#mdai-body,#psf-body,#boxes-body') :
       r.target.matches?.(_dialogSelector) && !r.target.classList.contains('amux-dialog-viewport'))) refresh();
     else if (records.some(r => r.type === 'attributes' && (r.target === document.body || r.target.matches?.(_dialogSelector + ',#file-body,#mdai-body')))) {
       clearTimeout(timer); timer = setTimeout(refresh, 50);
@@ -94010,32 +94015,42 @@ async function _polTry() {
 // to SSH and verify this all"). Each box is one goal's cloud machine from `amux box`
 // (docs/design/amux-box.md). It belongs to a worker, so it groups by that worker's groups.
 // Every action runs the same `amux box` verb a worker would (api/boxes.rs).
-const _box = { data: null, error: '', group: '', worker: '', state: 'running', receipts: false, grants: {}, out: {}, busy: {}, timer: null };
+const _box = { data: null, error: '', group: '', worker: '', state: 'running', receiptLimit: 0, grants: {}, goals: new Set(), out: {}, busy: {}, timer: null, seq: 0 };
 
 function _boxEnter() {
   if (_boxUi.id) return; // a box's own amux is open in the tab; Back returns to the list
   _boxFillFilters();
+  _boxRender();
   _boxLoad();
   clearInterval(_box.timer);
   _box.timer = setInterval(() => { if (!document.hidden) _boxLoad(); }, 15000);
 }
 function _boxLeave() { clearInterval(_box.timer); _box.timer = null; }
 
+const _boxNarrow = window.matchMedia?.('(max-width: 600px)');
+_boxNarrow?.addEventListener?.('change', () => {
+  if (_box.timer) { _boxFillFilters(); _boxRender(); }
+});
 function _boxFillFilters() {
+  const narrow = _boxNarrow?.matches;
   const groups = [...new Set((sessions || []).flatMap(s => s.tags || []))].sort();
   const workers = (sessions || []).map(s => s.name).sort();
   const g = document.getElementById('box-group'), w = document.getElementById('box-worker');
-  if (g) g.innerHTML = '<option value="">All groups</option>' + groups.map(x => '<option' + (x === _box.group ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
-  if (w) w.innerHTML = '<option value="">All workers</option>' + workers.map(x => '<option' + (x === _box.worker ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
+  if (g) g.innerHTML = '<option value="">' + (narrow ? 'Group' : 'All groups') + '</option>' + groups.map(x => '<option' + (x === _box.group ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
+  if (w) w.innerHTML = '<option value="">' + (narrow ? 'Worker' : 'All workers') + '</option>' + workers.map(x => '<option' + (x === _box.worker ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
 }
 function _boxFilter() {
   _box.group = document.getElementById('box-group')?.value || '';
   _box.worker = document.getElementById('box-worker')?.value || '';
   _box.state = document.getElementById('box-state')?.value || '';
+  _box.data = null;
+  _box.error = '';
+  _boxRender();
   _boxLoad();
 }
 
 async function _boxLoad() {
+  const seq = ++_box.seq;
   const q = new URLSearchParams();
   if (_box.group) q.set('group', _box.group);
   if (_box.worker) q.set('worker', _box.worker);
@@ -94044,13 +94059,19 @@ async function _boxLoad() {
     const r = await fetch(API + '/api/boxes' + (q.toString() ? '?' + q : ''));
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    if (seq !== _box.seq) return; // a filter change overtook this poll
     _box.data = d; _box.error = '';
-  } catch (e) { _box.error = 'Could not load boxes: ' + e.message; }
+  } catch (e) {
+    if (seq !== _box.seq) return;
+    _interactionDiagnostic({ verdict: 'boxes_load_failed', measured: false, n_considered: 0 });
+    _box.error = 'Could not load boxes: ' + e.message;
+  }
   _boxRender();
 }
 
 function _boxLeft(s) {
-  if (s <= 0) return 'ended';
+  if (s <= 0) return 'Time expired';
+  if (s < 60) return 'Under 1 min left';
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return (h ? h + ' h ' : '') + m + ' min left';
 }
@@ -94062,9 +94083,11 @@ function _boxUsd(v) { return v === null || v === undefined ? 'price unmeasured' 
 function _boxHealthState(b) {
   const h = b.health || {};
   const measured = (h.chips || []).filter(c => c.ok !== null);
-  if (!h.measured || !measured.length) return { cls: 'unk', label: 'not verified yet' };
+  if (!h.measured) return { cls: 'unk', label: 'not verified yet' };
   const bad = measured.filter(c => !c.ok);
-  return bad.length ? { cls: 'bad', label: bad.map(c => c.label).join(', ') + ' failing' } : { cls: 'ok', label: 'ready' };
+  if (bad.length) return { cls: 'bad', label: bad.map(c => c.label).join(', ') + ' failing' };
+  if (h.ok === false) return { cls: 'bad', label: 'Verification failed' };
+  return measured.length ? { cls: 'ok', label: 'ready' } : { cls: 'unk', label: 'no checks measured' };
 }
 function _boxDot(b) {
   const st = _boxHealthState(b);
@@ -94072,8 +94095,10 @@ function _boxDot(b) {
 }
 function _boxChips(b) {
   const h = b.health || {};
-  if (!h.measured) return '<span class="box-dim">Not verified yet: Verify checks it is private, ready and signed in.</span>';
-  return (h.chips || []).map(c => {
+  if (!h.measured) return '<span class="box-dim">' + _icon('circle-help') + ' Not verified</span>';
+  const chips = h.chips || [];
+  const failed = h.ok === false && !chips.some(c => c.ok === false);
+  return (failed ? '<span class="status-badge box-chip box-fail">' + _icon('x') + ' Verification failed</span>' : '') + chips.map(c => {
     const cls = c.ok === null ? 'idle' : c.ok ? 'active' : 'box-fail';
     const mark = c.ok === null ? '' : _icon(c.ok ? 'check' : 'x') + ' ';
     const title = c.ok === null ? 'Not checked by the last verify' : c.ok ? 'Passed the last verify' : c.detail;
@@ -94090,97 +94115,172 @@ function _boxChipWhy(id, key) {
 function _boxTtl(b) { return b.ttl_s || Math.max(1, (b.expires || 0) - (b.created || 0)); }
 function _boxTimeBar(b) {
   const pct = Math.max(0, Math.min(100, Math.round(100 * (b.left_s || 0) / _boxTtl(b))));
-  const idle = (_box.data && _box.data.idle_min) || 30;
+  const idle = Number(_box.data?.idle_min ?? 30);
   const off = b.last_seen && /TERMINATED|STOPPED|SUSPENDED/.test(b.last_seen.status || '');
-  const def = 'Idle stop: after ' + idle + ' min with no login session and load under 0.3, the box powers itself off and the reaper deletes it.';
-  return '<div class="box-time"><progress class="box-bar" aria-label="Time left" max="100" value="' + pct + '"></progress>'
-    + '<span>' + esc(_boxLeft(b.left_s)) + '</span>'
-    + '<span class="box-dim box-idle" title="' + esc(def) + '">' + (off ? 'stopped (idle stop)' : 'idle stop after ' + idle + ' min idle') + '</span></div>';
+  const def = b.transport === 'modal' ? 'Modal stops the sandbox after ' + idle + ' minutes of inactivity.'
+    : 'After ' + idle + ' min with no login session and load under 0.3, the box powers off and the reaper deletes it.';
+  const left = _boxLeft(b.left_s);
+  return '<div class="box-time"><div class="box-line"><strong>' + _icon('clock') + ' ' + esc(left) + '</strong>'
+    + '<button class="btn pol-mini" disabled title="The end time is fixed when the box starts">Extend</button></div>'
+    + '<progress class="box-bar" aria-label="Time left" aria-valuetext="' + esc(left) + '" max="100" value="' + pct + '"></progress>'
+    + '<span class="box-dim box-idle" title="' + esc(def) + '">' + (off ? 'Stopped after inactivity' : 'Stops after ' + idle + ' min idle') + '</span></div>';
 }
+
+function _boxMachine(b) {
+  const mode = b.spot ? 'spot' : 'on-demand';
+  // Modal records repeat the provider in machine, zone and transport.
+  if (b.transport === 'modal') return ['Modal', (b.machine || '').replace(/^modal\s*/i, ''), mode].filter(Boolean).join(' · ');
+  return [b.machine, mode, b.zone, b.transport === 'tailscale' ? 'Tailscale' : 'IAP'].filter(Boolean).join(' · ');
+}
+
+// Measure the rendered goal so short goals need no disclosure, even when the tab changes width.
+function _boxFitGoals() {
+  const goals = Array.from(document.querySelectorAll('#boxes-body .box-goal:not(.expanded)'));
+  const fits = goals.map(el => el.scrollHeight <= el.clientHeight + 1);
+  goals.forEach((el, i) => { el.nextElementSibling.hidden = fits[i]; });
+}
+function _boxToggleGoal(id, button) {
+  const open = button.previousElementSibling.classList.toggle('expanded');
+  if (open) _box.goals.add(id); else _box.goals.delete(id);
+  button.setAttribute('aria-expanded', String(open));
+  button.textContent = open ? 'Show less' : 'Show full goal';
+  if (!open) _boxFitGoals();
+}
+
 function _boxCard(b) {
   const id = b.id;
   const live = !!b.live;
   const busy = _box.busy[id];
   const out = _box.out[id] || '';
   const J = esc(JSON.stringify(id));
-  const groups = (b.groups || []).join(', ');
+  const groups = (b.groups || []).filter(g => g !== (_box.group || b.groups[0]));
   const labels = b.grant_labels || [];
-  const money = (b.usd_hour != null ? '$' + Number(b.usd_hour).toFixed(2) + '/h · ' : '') + _boxUsd(b.usd_so_far) + (live ? ' so far' : '');
-  return '<div class="box-card' + (live ? '' : ' ended') + '" data-box="' + esc(id) + '">'
-    + '<div class="box-head">' + (live ? _boxDot(b) : '<span class="pol-effect">' + esc(b.state || '?') + '</span>')
+  const expanded = _box.goals.has(id);
+  const money = (b.usd_hour != null ? _boxUsd(b.usd_hour) + '/h · ' : '')
+    + (b.usd_so_far == null ? 'Price unavailable' : _boxUsd(b.usd_so_far) + (live ? ' so far' : ''));
+  return '<article class="pol-sec box-card' + (live ? '' : ' ended') + '" data-box="' + esc(id) + '">'
+    + '<div class="box-main"><div class="box-head">' + _icon('box')
     + '<b class="box-id">' + esc(id) + '</b>'
-    + '<span class="box-owner" onclick="openPeek(' + esc(JSON.stringify(b.owner)) + ')" title="Open ' + esc(b.owner) + '">' + esc(b.owner) + '</span>'
-    + (groups ? '<span class="box-dim">· ' + esc(groups) + '</span>' : '') + '</div>'
-    + '<div class="box-goal">' + esc(b.goal || '') + '</div>'
-    // Who is responsible (the owner, above) and the task it works (owner, 2026-12-15): the card on
-    // that worker's board, or why there is none.
-    + '<div class="box-task">' + (b.task && b.task.id
-      ? '<span class="box-dim">task</span> <button class="btn pol-mini" onclick="_openIssue(' + esc(JSON.stringify(b.task.id)) + ')">' + esc(b.task.id) + '</button>'
-      : '<span class="box-dim" title="' + esc((b.task && b.task.error) || 'started before boxes filed a task card') + '">no task card</span>') + '</div>'
-    + '<div class="box-line"><span class="box-dim">' + esc([b.machine, b.spot ? 'spot' : 'on-demand', b.zone, b.transport === 'tailscale' ? 'Tailscale' : b.transport === 'modal' ? 'Modal' : 'IAP'].filter(Boolean).join(' · ')) + '</span>'
-    + '<span class="box-money">' + esc(money) + '</span></div>'
-    + (live ? _boxTimeBar(b) : '')
-    + (b.receipt ? '<div class="pol-why">Ended (' + esc(b.receipt.why) + ') after ' + esc(String(b.receipt.hours)) + ' h, ' + esc(_boxUsd(b.receipt.usd)) + '</div>' : '')
-    + (live ? '<div class="box-chips">' + _boxChips(b)
-      + (labels.length ? '<button class="btn pol-mini box-grants" aria-expanded="' + (_box.grants[id] ? 'true' : 'false') + '" onclick="_boxGrants(' + J + ')">grants: ' + labels.length + '</button>'
-        : '<span class="box-dim">no grants</span>') + '</div>'
-      + (_box.grants[id] && labels.length ? '<div class="box-grant-list">' + labels.map(l => '<code>' + esc(l) + '</code>').join('') + '</div>' : '')
+    + (!live ? '<span class="status-badge idle">' + esc(b.state || 'ended') + '</span>' : '') + '</div>'
+    + '<div class="box-links"><button class="btn box-link box-owner" onclick="openPeek(' + esc(JSON.stringify(b.owner)) + ')" title="Open worker ' + esc(b.owner) + '">' + _icon('bot') + esc(b.owner) + '</button>'
+    + (b.task?.id
+      ? '<button class="btn box-link box-task" onclick="_openIssue(' + esc(JSON.stringify(b.task.id)) + ')" title="Open task">' + _icon('clipboard-list') + esc(b.task.id) + '</button>'
+      : '<span title="' + esc(b.task?.error || 'This box started before task cards were available') + '">No task card</span>')
+    + (groups.length ? '<span>' + esc(groups.join(', ')) + '</span>' : '') + '</div>'
+    + (b.goal ? '<div><div class="box-goal' + (expanded ? ' expanded' : '') + '">' + esc(b.goal) + '</div>'
+      + '<button class="btn box-link box-goal-toggle" aria-expanded="' + expanded + '" onclick="_boxToggleGoal(' + J + ',this)"' + (expanded ? '' : ' hidden') + '>' + (expanded ? 'Show less' : 'Show full goal') + '</button></div>' : '')
+    + '<div class="box-machine box-dim">' + _icon('monitor') + ' ' + esc(_boxMachine(b)) + '</div></div>'
+    + '<div class="box-stats">' + (live ? _boxTimeBar(b) : '')
+    + (b.receipt ? '<div>Ended (' + esc(b.receipt.why) + ') after ' + esc(String(b.receipt.hours)) + ' h, ' + esc(_boxUsd(b.receipt.usd)) + '</div>'
+      : '<div class="box-line box-money"><span class="box-dim">Cost</span><span>' + esc(money) + '</span></div>') + '</div>'
+    + (live ? '<div class="box-footer"><div class="box-chips">' + _boxChips(b)
+      + '<button class="btn pol-mini box-verify" title="Check readiness, privacy and provider sign-ins" ' + (busy ? 'disabled' : '') + ' onclick="_boxVerify(' + J + ')">' + (busy === 'verify' ? 'Verifying…' : 'Verify') + '</button>'
+      + (labels.length ? '<button class="btn pol-mini box-grants" aria-expanded="' + !!_box.grants[id] + '" onclick="_boxGrants(' + J + ')">' + _icon('key-round') + ' Grants: ' + labels.length + ' ' + _icon(_box.grants[id] ? 'chevron-up' : 'chevron-down') + '</button>'
+        : '<span class="box-dim box-grants">' + _icon('key-round') + ' No grants</span>') + '</div>'
       + '<div class="box-btns">'
-      + '<button class="btn pol-mini primary" onclick="_boxUiOpen(' + J + ')" title="This box\'s own amux, here in the tab">Open</button>'
-      + '<button class="btn pol-mini" onclick="_boxUiWindow(' + J + ')">Open in window</button>'
-      + '<button class="btn pol-mini" onclick="_boxUiOpen(' + J + ',\'files\')">Files</button>'
-      + '<button class="btn pol-mini" disabled title="Not built yet: amux box has no extend verb, so the end time is the one set at start">Extend</button>'
-      + '<button class="btn pol-mini danger" ' + (busy ? 'disabled' : '') + ' onclick="_boxDown(' + J + ')">' + (busy === 'down' ? 'Stopping…' : 'Stop') + '</button></div>' : '')
-    + (out ? '<pre class="box-out">' + out + '</pre>' : '')
-    + '</div>';
+      + '<button class="btn pol-mini primary" onclick="_boxUiOpen(' + J + ')" title="Open in this tab">Open</button>'
+      + '<button class="btn pol-mini" onclick="_boxUiWindow(' + J + ')" aria-label="Open in window" title="Open in window">' + _icon('external-link') + '<span class="box-window-label">Open in window</span></button>'
+      + '<button class="btn pol-mini" onclick="_boxUiOpen(' + J + ',\'files\')">' + _icon('folder') + ' Files</button>'
+      + '<button class="btn pol-mini danger" ' + (busy ? 'disabled' : '') + ' onclick="_boxDown(' + J + ')">' + (busy === 'down' ? 'Stopping…' : 'Stop') + '</button></div></div>'
+      + (_box.grants[id] && labels.length ? '<div class="box-grant-list">' + labels.map(l => '<code>' + esc(l) + '</code>').join('') + '</div>' : '') : '')
+    + (out ? '<div class="box-result"><pre class="box-out" role="status">' + out + '</pre>'
+      + '<button class="btn pol-mini" aria-label="Dismiss output" title="Dismiss output" onclick="_boxDismiss(' + J + ')">' + _icon('x') + '</button></div>' : '')
+    + '</article>';
 }
+function _boxDismiss(id) { delete _box.out[id]; _boxRender(); }
 function _boxGrants(id) { _box.grants[id] = !_box.grants[id]; _boxRender(); }
-function _boxReceipts() { _box.receipts = !_box.receipts; _boxRender(); }
+function _boxReceipts(jump = false) {
+  if (!_box.receiptLimit) _box.receiptLimit = 50;
+  else if (!jump) _box.receiptLimit = 0;
+  _boxRender();
+  if (jump) {
+    const button = document.getElementById('box-receipts-toggle');
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'start' });
+  }
+}
 
-function _boxSpend(d) {
-  const el = document.getElementById('box-spend');
+function _boxMoreReceipts() {
+  _box.receiptLimit += 50;
+  _boxRender();
+}
+
+function _boxSpend(d, el) {
   if (!el) return;
-  const t = (d && d.totals) || {};
+  // On phones the daily rate lives with the weekly total, leaving room for all filters.
+  const week = document.querySelector('#boxes-body .box-ended-line');
+  if (week && _boxNarrow?.matches) week.prepend(el);
+  else if (!el.closest('#boxes-list-bar')) document.querySelector('#boxes-list-bar .primary').before(el);
+  const t = d?.totals;
+  el.disabled = !t;
+  if (!t) { el.textContent = ''; return; }
   const cap = t.cap_usd_day;
   const rate = Number(t.usd_day || 0);
-  el.className = 'box-spend' + (cap != null && rate >= cap ? ' over' : cap != null && rate >= 0.8 * cap ? ' near' : '');
-  el.textContent = '$' + rate.toFixed(2) + '/day' + (cap != null ? ' of $' + Number(cap).toFixed(0) + ' cap' : '') + (t.usd_day_unpriced ? ' + ' + t.usd_day_unpriced + ' unpriced' : '');
-  el.title = cap != null ? 'Running boxes at their quoted rate, against AMUX_BOX_FLEET_USD_DAY_MAX' : 'Running boxes at their quoted rate. No fleet cap is set (AMUX_BOX_FLEET_USD_DAY_MAX).';
+  const unpriced = t.usd_day_unpriced || 0;
+  el.className = 'btn box-spend' + (cap != null && rate >= cap ? ' over' : cap != null && rate >= 0.8 * cap ? ' near' : '');
+  const price = !rate && unpriced ? 'Daily rate unknown' : _boxUsd(rate) + '/day';
+  const limit = cap == null ? '' : ' · ' + _boxUsd(cap) + ' cap';
+  el.innerHTML = esc(price + limit + (unpriced ? ' · ' + unpriced + ' unpriced' : '')) + ' ' + _icon('chevron-down');
+  el.title = 'View receipts. ' + (cap != null ? 'Running boxes at their quoted rate, against AMUX_BOX_FLEET_USD_DAY_MAX' : 'Running boxes at their quoted rate. No fleet cap is set (AMUX_BOX_FLEET_USD_DAY_MAX).');
+}
+
+function _boxHistory(d) {
+  const t = d.totals || {}, w = t.ended_7d || {};
+  const receipts = d.receipts || [];
+  const open = _box.receiptLimit > 0;
+  const cost = (total, count) => {
+    const unknown = total.unpriced || 0;
+    if (unknown && unknown === count) return unknown + ' unpriced';
+    return _boxUsd(total.usd || 0) + (unknown ? ' · ' + unknown + ' unpriced' : '');
+  };
+  let html = '<section class="pol-sec box-ended-line"><div class="box-line"><div class="box-week">'
+    + '<b>' + _icon('clock-3') + ' Ended (last 7 days)</b> <span>' + esc(w.boxes || 0) + (w.boxes === 1 ? ' box' : ' boxes') + ' · ' + esc(w.hours || 0) + ' h · ' + esc(cost(w, w.boxes)) + '</span></div>'
+    + '<button id="box-receipts-toggle" class="btn pol-mini" aria-expanded="' + open + '" onclick="_boxReceipts()">Receipts ' + _icon(open ? 'chevron-up' : 'chevron-down') + '</button></div>';
+  if (open) {
+    html += '<h3>All receipts <span class="pol-count">' + receipts.length + ' · ' + esc(cost(t, receipts.length)) + '</span></h3>'
+      + (receipts.length ? receipts.slice(0, _box.receiptLimit).map(r => '<div class="pol-rec"><span class="pol-effect">' + esc(r.why) + '</span><div><div>' + esc(r.id) + ' · ' + esc(r.owner)
+        + ' · ' + esc(String(r.hours)) + ' h · ' + esc(_boxUsd(r.usd)) + '</div><div class="pol-why">' + esc(r.machine + (r.spot ? ' spot' : '')) + ' · ' + esc(r.goal || '')
+        + (r.cleanup_errors && r.cleanup_errors.length ? ' · cleanup left ' + r.cleanup_errors.length + ' item(s)' : '') + ' · ' + esc(timeAgo(r.ended)) + '</div></div></div>').join('')
+        : '<div class="pol-empty">No receipts yet.</div>');
+    if (receipts.length > _box.receiptLimit) html += '<button class="btn pol-mini" onclick="_boxMoreReceipts()">Show older receipts (' + (receipts.length - _box.receiptLimit) + ' more)</button>';
+  }
+  return html + '</section>';
 }
 
 function _boxRender() {
   const root = document.getElementById('boxes-body');
   if (!root) return;
   const d = _box.data;
-  _boxSpend(d);
-  if (!d) { root.innerHTML = '<div class="pol-empty">' + (_box.error ? esc(_box.error) + ' <button class="btn" onclick="_boxLoad()">Retry</button>' : 'Loading boxes…') + '</div>'; return; }
-  const t = d.totals || {};
-  let html = (d.project_set ? '' : '<section class="pol-sec"><div class="pol-why">No cloud project is set' + (_box.worker ? ' for ' + esc(_box.worker) : '')
-      + '. Set AMUX_BOX_PROJECT for a worker, a group or everyone in the Scope tab (docs/design/amux-box.md).</div></section>')
-    + (_box.error ? '<section class="pol-sec"><div class="pol-why">' + esc(_box.error) + '</div></section>' : '');
-  const live = d.boxes.filter(b => b.live), ended = d.boxes.filter(b => !b.live);
-  const section = (title, list) => {
-    const byGroup = {};
-    for (const b of list) { const g = _box.group || (b.groups && b.groups[0]) || 'No group'; (byGroup[g] = byGroup[g] || []).push(b); }
-    return Object.keys(byGroup).sort().map(g => '<section class="pol-sec"><h3>' + esc(title) + ' · ' + esc(g) + ' <span class="pol-count">' + byGroup[g].length + '</span></h3>'
+  const spend = document.getElementById('box-spend');
+  let html = _box.error ? '<div class="pol-empty" role="alert">' + esc(_box.error) + ' <button class="btn" onclick="_boxLoad()">Retry</button></div>' : '';
+  if (!d) {
+    root.innerHTML = html || '<div class="pol-empty" role="status">Loading boxes…</div>';
+    _boxSpend(d, spend);
+    return;
+  }
+  if (!d.project_set) html += '<div class="pol-why">' + _icon('circle-help') + ' To start a Google Cloud box, set <code>AMUX_BOX_PROJECT</code> in Scope'
+    + (_box.worker ? ' for ' + esc(_box.worker) : '') + '.</div>';
+  const section = (title, list, cls) => {
+    const byGroup = Object.create(null);
+    for (const b of list) { const g = _box.group || b.groups?.[0] || 'No group'; (byGroup[g] ||= []).push(b); }
+    return Object.keys(byGroup).sort().map(g => '<section class="box-group"><h3>' + _icon('users', 'ic-dim') + esc(g)
+      + '<span class="status-badge ' + cls + '">' + byGroup[g].length + ' ' + title + '</span></h3>'
       + byGroup[g].map(_boxCard).join('') + '</section>').join('');
   };
-  if (live.length) html += section('Running', live);
-  if (ended.length) html += section('Ended', ended);
+  html += section('starting', d.boxes.filter(b => b.live && b.state === 'creating'), 'waiting')
+    + section('running', d.boxes.filter(b => b.live && b.state !== 'creating'), 'active')
+    + section('ended', d.boxes.filter(b => !b.live), 'idle');
   if (!d.boxes.length) html += '<section class="pol-sec"><div class="pol-empty">No ' + (_box.state === 'ended' ? 'ended ' : _box.state === 'running' ? 'running ' : '') + 'boxes'
-    + (_box.group || _box.worker ? ' here' : '') + '. A worker starts one with <code>amux box up --goal "..."</code>, or use + New box.</div></section>';
-  const w = t.ended_7d || {};
-  html += '<section class="pol-sec box-ended-line"><div class="box-line"><span><b>Ended (last 7 days)</b> ' + (w.boxes || 0) + ' boxes · ' + (w.hours || 0) + ' h · $' + Number(w.usd || 0).toFixed(2)
-    + (w.unpriced ? ', ' + w.unpriced + ' unpriced' : '') + '</span>'
-    + '<button class="btn pol-mini" aria-expanded="' + (_box.receipts ? 'true' : 'false') + '" onclick="_boxReceipts()">Receipts</button></div></section>';
-  if (_box.receipts) {
-    html += '<section class="pol-sec"><h3>Receipts <span class="pol-count">' + (d.receipts || []).length + '</span> <span class="box-dim">$' + Number(t.usd || 0).toFixed(2) + ' in all</span></h3>'
-      + ((d.receipts || []).length ? d.receipts.slice(0, 50).map(r => '<div class="pol-rec"><span class="pol-effect">' + esc(r.why) + '</span><div><div>' + esc(r.id) + ' · ' + esc(r.owner)
-        + ' · ' + esc(String(r.hours)) + ' h · ' + esc(_boxUsd(r.usd)) + '</div><div class="pol-why">' + esc(r.machine + (r.spot ? ' spot' : '')) + ' · ' + esc(r.goal || '')
-        + (r.cleanup_errors && r.cleanup_errors.length ? ' · cleanup left ' + r.cleanup_errors.length + ' item(s)' : '') + ' · ' + esc(timeAgo(r.ended)) + '</div></div></div>').join('')
-        : '<div class="pol-empty">No receipts yet.</div>') + '</section>';
-  }
-  root.innerHTML = html;
+    + (_box.group || _box.worker ? ' match these filters.' : _box.state === 'ended' ? ' yet.' : '. Use + New box or run <code>amux box up --goal "..."</code>.') + '</div></section>';
+  // The poll replaces the list every 15s. Restore focus on the same box and action.
+  const focused = root.contains(document.activeElement) ? document.activeElement : null;
+  const action = focused?.getAttribute('onclick');
+  const boxId = focused?.closest('[data-box]')?.dataset.box;
+  root.innerHTML = html + _boxHistory(d);
+  _boxSpend(d, spend);
+  _boxFitGoals();
+  if (action) Array.from(root.querySelectorAll('button')).find(el =>
+    el.closest('[data-box]')?.dataset.box === boxId && el.getAttribute('onclick') === action)?.focus({ preventScroll: true });
 }
 
 function _boxCopy(text) {
@@ -94192,7 +94292,10 @@ async function _boxAct(id, kind, path, body) {
   _box.busy[id] = kind; _box.out[id] = ''; _boxRender();
   let res = null;
   try {
-    const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    // Verify needs a live result. The outbox's synthetic 202 hides a 502 and its
+    // 15 s deadline can cut off a check the server allows up to 180 s to finish.
+    const immediate = kind === 'verify' ? { _skipOutbox: true, signal: AbortSignal.timeout(190000) } : {};
+    const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), ...immediate });
     res = await r.json();
     if (!r.ok && !('exit' in res)) throw new Error(res.error || ('HTTP ' + r.status));
   } catch (e) { res = { ok: false, error: e.message }; }
@@ -94201,14 +94304,16 @@ async function _boxAct(id, kind, path, body) {
 }
 
 async function _boxVerify(id) {
+  if (_box.busy[id]) return;
   const r = await _boxAct(id, 'verify', '/api/boxes/' + encodeURIComponent(id) + '/verify');
-  const v = r && r.result;
-  _box.out[id] = v && v.checks
+  const v = Array.isArray(r?.result?.checks) ? r.result : null;
+  if (!v) _interactionDiagnostic({ verdict: 'box_verify_unmeasured', measured: false, n_considered: 0 });
+  _box.out[id] = v
     ? v.checks.map(c => (c.ok ? (_icon('check') + ' ') : (_icon('x') + ' ')) + esc(c.name) + (c.detail ? '  <span class="box-dim">' + esc(c.detail) + '</span>' : '')).join('\n')
       + '\n' + (v.ok ? 'All ' + v.n_considered + ' checks pass.' : (v.checks.filter(c => !c.ok).length + ' of ' + v.n_considered + ' checks fail.'))
     : esc('Verify did not finish: ' + ((r && (r.error || r.stderr)) || 'no result'));
   showToast(v ? (v.ok ? 'Box verified' : 'Box verify found problems') : 'Verify failed');
-  _boxLoad();
+  await _boxLoad();
 }
 
 async function _boxExec(id) {
@@ -94225,7 +94330,7 @@ async function _boxDown(id) {
   const line = ((r.stdout || '').split('\n').find(l => l.startsWith('amux box receipt:')) || r.error || r.stderr || '').trim();
   _box.out[id] = esc(line || ('exit ' + r.exit));
   showToast(r.ok ? 'Box stopped' : 'Stop did not finish cleanly');
-  _boxLoad();
+  await _boxLoad();
 }
 
 // A box's own amux inside this tab (owner, 2026-12-14: "open it as an amux ui like I can
@@ -94317,7 +94422,10 @@ function _boxUiFit() {
   const top = Math.round(el.getBoundingClientRect().top + window.scrollY) + 'px';
   if (el.style.getPropertyValue('--box-ui-top') !== top) el.style.setProperty('--box-ui-top', top);
 }
-window.addEventListener('resize', () => requestAnimationFrame(_boxUiFit));
+window.addEventListener('resize', () => requestAnimationFrame(() => {
+  if (_boxUi.id) _boxUiFit();
+  else if (_box.timer) _boxFitGoals();
+}));
 
 // Files: the box's own file view, in the same frame (its session is already signed in).
 function _boxUiFiles() {
@@ -94510,7 +94618,13 @@ async function _boxNew() {
   const up = lines.find(l => l.includes('verdict=box_up'));
   const refused = lines.find(l => l.includes('box_refused_over_cap'));
   showToast(up ? 'Box started' : refused ? 'Refused: the owner is over its daily cap' : 'Box not started: ' + ((r.stdout || r.stderr || '').trim().split('\n').pop() || 'exit ' + r.exit));
-  _box.worker = ''; _boxLoad();
+  if (up) {
+    _box.worker = '';
+    _box.state = 'running';
+    document.getElementById('box-state').value = _box.state;
+    _boxFillFilters();
+  }
+  _boxLoad();
 }
 
 // ── Models tab (owner, 2026-12-15; redesigned 2026-12-16) ──
