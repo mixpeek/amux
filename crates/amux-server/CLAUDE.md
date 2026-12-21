@@ -35,6 +35,9 @@ The control-mode client (`backend/tmux_ctl.rs`) is off unless `AMUX_TMUX_CONTROL
 attached, tmux 3.6a segfaulted in `control_notify_session_closed` on 2026-10-29 and took every
 worker down (A11).
 
+Request handlers start git and tmux through `spawn_guard`, so a stalled process start does not
+hold a worker thread. `AMUX_SPAWN_GUARD=0` in `server.env` plus a restart turns that off (A11).
+
 ## Crash and stateful recovery (A11)
 
 Every durable harness change includes recovery at its failure boundary. Use real

@@ -12,8 +12,15 @@
 //! runtime hands this thread's queued tasks (accepts, handshakes, /health) to
 //! another thread while the call blocks. A start slower than
 //! [`SLOW_SPAWN`] logs `process_spawn_slow`, at most once a minute.
+//!
+//! `AMUX_SPAWN_GUARD=0` in `~/.amux/server.env` turns the handoff off: starts
+//! run directly on the calling thread, as before 2026-12-20. It is read once,
+//! so restart the server to apply it. The slow-start log stays on either way.
+//! Tokio caps the threads a runtime may add (512 by default); starts past the
+//! cap wait their turn.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 /// A process start slower than this means the host is stalling spawns.
@@ -22,16 +29,30 @@ pub const SLOW_SPAWN: Duration = Duration::from_secs(2);
 static SLOW_TOTAL: AtomicU64 = AtomicU64::new(0);
 static LAST_WARN_S: AtomicU64 = AtomicU64::new(0);
 
-/// Process starts that took longer than [`SLOW_SPAWN`] since boot.
-pub fn slow_spawns() -> u64 {
-    SLOW_TOTAL.load(Ordering::Relaxed)
+/// The off switch (A11), read at the first process start.
+static HANDOFF: LazyLock<bool> = LazyLock::new(|| {
+    let on = handoff_on(crate::environment::process("AMUX_SPAWN_GUARD").as_deref());
+    if !on {
+        tracing::warn!(
+            verdict = "spawn_guard_off",
+            measured = true,
+            n_considered = 1,
+            "AMUX_SPAWN_GUARD turned the process-start handoff off: a stalled start blocks its worker thread"
+        );
+    }
+    on
+});
+
+fn handoff_on(v: Option<&str>) -> bool {
+    !matches!(v.map(str::trim), Some("0" | "off" | "false"))
 }
 
 /// Run a call that may block in the kernel. On a multi-thread runtime the
 /// worker's other tasks move to another thread first; anywhere else (a
-/// current-thread runtime, a plain thread) it runs directly.
+/// current-thread runtime, a plain thread), or with `AMUX_SPAWN_GUARD=0`, it
+/// runs directly.
 pub fn off_worker<T>(f: impl FnOnce() -> T) -> T {
-    let multi = tokio::runtime::Handle::try_current()
+    let multi = *HANDOFF && tokio::runtime::Handle::try_current()
         .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
     if multi {
         tokio::task::block_in_place(f)
@@ -129,6 +150,56 @@ mod tests {
             }
         });
         assert!(during >= 5, "other tasks stalled while a start blocked: {during} ticks");
+    }
+
+    #[test]
+    fn many_starts_at_once_stay_inside_the_thread_cap_and_all_finish() {
+        // 64 starts stall together on a runtime allowed 2 + 8 threads.
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(8)
+            .enable_all()
+            .build()
+            .unwrap();
+        let running = std::sync::Arc::new(AtomicU64::new(0));
+        let peak = std::sync::Arc::new(AtomicU64::new(0));
+        let finished = rt.block_on(async {
+            let starts: Vec<_> = (0..64)
+                .map(|_| {
+                    let (running, peak) = (running.clone(), peak.clone());
+                    tokio::spawn(async move {
+                        off_worker(|| {
+                            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                            peak.fetch_max(now, Ordering::SeqCst);
+                            std::thread::sleep(Duration::from_millis(50));
+                            running.fetch_sub(1, Ordering::SeqCst);
+                        })
+                    })
+                })
+                .collect();
+            let all = async {
+                let mut n = 0;
+                for s in starts {
+                    s.await.unwrap();
+                    n += 1;
+                }
+                n
+            };
+            tokio::time::timeout(Duration::from_secs(30), all).await
+        });
+        assert_eq!(finished.expect("the starts deadlocked at the thread cap"), 64);
+        let peak = peak.load(Ordering::SeqCst);
+        assert!((3..=10).contains(&peak), "peak concurrent starts {peak}, wanted 3..=10");
+    }
+
+    #[test]
+    fn only_an_explicit_off_value_turns_the_handoff_off() {
+        for v in ["0", " 0 ", "off", "false"] {
+            assert!(!handoff_on(Some(v)), "{v:?}");
+        }
+        for v in [None, Some(""), Some("1"), Some("on")] {
+            assert!(handoff_on(v), "{v:?}");
+        }
     }
 
     #[tokio::test]

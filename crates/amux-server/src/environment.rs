@@ -195,6 +195,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_SEND_QUEUE_FOR_PAUSED", PF, "queue sends to a paused worker"),
     k("AMUX_SEND_RESERVATION_EXPIRE_S", PO, "send reservation expiry"),
     k("AMUX_SIGNAL_WAKE", PF, "wake a worker on a signal"),
+    k("AMUX_SPAWN_GUARD", PO, "0 starts processes directly on the calling thread"),
     k("AMUX_SPAWN_INHERIT_GROUPS", SO, "a worker's new worker starts in its groups (0 turns it off)"),
     k("AMUX_STAGE_OWNER_COMMANDS", SF, "stage owner commands before delivery"),
     k("AMUX_STANDING_APPROVALS", PF, "standing approvals apply"),
