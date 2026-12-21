@@ -121,6 +121,23 @@ pub(crate) struct Outgoing {
     pub subject: String,
     pub body: String,
     pub thread: String,
+    /// In no sequence, from the owner's own account: sent as shown, no footer.
+    pub one_off: bool,
+}
+
+/// The email of one approved touch, or why it cannot go (no subject and no
+/// thread); None when the touch is gone.
+fn outgoing(conn: &rusqlite::Connection, id: String, mailbox: String, contact: &str, one_off: bool) -> Option<Result<Outgoing, String>> {
+    let (text, to): (String, String) = conn
+        .query_row("SELECT t.body, COALESCE(c.email,'') FROM crm_touches t LEFT JOIN crm_contacts c ON c.id=t.contact_id WHERE t.id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .ok()?;
+    let (subject, body) = crate::api::crm_mailboxes::split_subject(&text);
+    let (thread, subject) = match (subject, crate::api::crm_mailboxes::thread_for(conn, contact, &mailbox, &id)) {
+        (Some(s), _) => (String::new(), s),
+        (None, Some((t, s))) => (t, if s.to_lowercase().starts_with("re:") { s } else { format!("Re: {s}") }),
+        (None, None) => return Some(Err(format!("{id} has no Subject: line and nothing earlier to thread under"))),
+    };
+    Some(Ok(Outgoing { touch: id, mailbox, to: to.trim().to_string(), subject, body, thread, one_off }))
 }
 
 /// The sends due now: per inbox, its oldest approved email, when the inbox may
@@ -134,9 +151,13 @@ pub(crate) fn due(conn: &rusqlite::Connection, now: i64, window_open: bool) -> (
     let today = chrono::DateTime::from_timestamp(now, 0)
         .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
         .unwrap_or_default();
-    let rows: Vec<(String, String, String, i64)> = conn
+    // ONE-OFF: in no sequence, from an account of the owner's outside the cold
+    // pool, which they picked when they approved it (owner, 2026-12-21). The
+    // pool's window, warm-up, cap and spacing are for cold volume, not for this.
+    let rows: Vec<(String, String, String, bool)> = conn
         .prepare(
-            "SELECT t.id, t.mailbox, t.contact_id, COALESCE(t.approved_at,0) FROM crm_touches t WHERE t.status='approved' AND t.channel='email' \
+            "SELECT t.id, t.mailbox, t.contact_id, COALESCE(t.sequence,'')='' AND NOT EXISTS (SELECT 1 FROM crm_mailboxes m WHERE m.address=t.mailbox) \
+             FROM crm_touches t WHERE t.status='approved' AND t.channel='email' \
              AND t.mailbox<>'' AND t.deleted IS NULL AND (t.due_date='' OR t.due_date<=?1) ORDER BY t.approved_at, t.id",
         )
         .and_then(|mut st| st.query_map([&today], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect())
@@ -145,7 +166,7 @@ pub(crate) fn due(conn: &rusqlite::Connection, now: i64, window_open: bool) -> (
     // Sends picked this pass per campaign, for its daily limit.
     let mut picked: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let day = crate::api::crm_mailboxes::start_of_today();
-    for (id, mailbox, contact, _) in rows {
+    for (id, mailbox, contact, one_off) in rows {
         if seen.contains(&mailbox) {
             continue;
         }
@@ -180,6 +201,18 @@ pub(crate) fn due(conn: &rusqlite::Connection, now: i64, window_open: bool) -> (
             }
         }
         seen.insert(mailbox.clone());
+        if one_off {
+            if !crate::api::crm_mailboxes::connected(&mailbox) {
+                held.push((mailbox.clone(), format!("{mailbox} is not a connected Google account")));
+                continue;
+            }
+            match outgoing(conn, id, mailbox.clone(), &contact, true) {
+                Some(Ok(o)) => sends.push(o),
+                Some(Err(why)) => held.push((mailbox, why)),
+                None => {}
+            }
+            continue;
+        }
         if !open {
             held.push((mailbox, "outside the send window".into()));
             continue;
@@ -224,23 +257,16 @@ pub(crate) fn due(conn: &rusqlite::Connection, now: i64, window_open: bool) -> (
             held.push((mailbox.clone(), format!("spacing: next send in {} min", (wait + 59) / 60)));
             continue;
         }
-        let row: Option<(String, String)> = conn
-            .query_row("SELECT t.body, COALESCE(c.email,'') FROM crm_touches t LEFT JOIN crm_contacts c ON c.id=t.contact_id WHERE t.id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .ok();
-        let Some((text, to)) = row else { continue };
-        let (subject, body) = crate::api::crm_mailboxes::split_subject(&text);
-        let (thread, subject) = match (subject, crate::api::crm_mailboxes::thread_for(conn, &contact, &mailbox, &id)) {
-            (Some(s), _) => (String::new(), s),
-            (None, Some((t, s))) => (t, if s.to_lowercase().starts_with("re:") { s } else { format!("Re: {s}") }),
-            (None, None) => {
-                held.push((mailbox, format!("{id} has no Subject: line and nothing earlier to thread under")));
-                continue;
+        match outgoing(conn, id, mailbox.clone(), &contact, false) {
+            Some(Ok(o)) => {
+                if let Some((cid, ..)) = &rules {
+                    *picked.entry(cid.clone()).or_insert(0) += 1;
+                }
+                sends.push(o);
             }
-        };
-        if let Some((cid, ..)) = &rules {
-            *picked.entry(cid.clone()).or_insert(0) += 1;
+            Some(Err(why)) => held.push((mailbox, why)),
+            None => {}
         }
-        sends.push(Outgoing { touch: id, mailbox, to: to.trim().to_string(), subject, body, thread });
     }
     (sends, held)
 }
@@ -305,7 +331,7 @@ async fn send_cold(state: &AppState, gmail: &crate::integrations::email::GmailCl
             continue;
         }
         let headers = crate::api::crm_email::unsubscribe_headers(&s.touch, &s.mailbox);
-        let body = crate::api::crm_email::with_unsubscribe_footer(&s.body);
+        let body = if s.one_off { s.body.clone() } else { crate::api::crm_email::with_unsubscribe_footer(&s.body) };
         // A follow-up threads for the RECIPIENT through In-Reply-To and
         // References (mxp-brand-a-day, 12-08: SEQ-32's follow-up landed in its
         // own thread at owner@mixpeek.com; the threadId threads only the
@@ -330,7 +356,7 @@ async fn send_cold(state: &AppState, gmail: &crate::integrations::email::GmailCl
                 crate::integrations::email::email_log(gmail.home(), json!({ "endpoint": "crm-sender", "via": "gmail", "from": s.mailbox, "to": s.to,
                     "subject": s.subject, "gmail_id": gid, "thread_id": tid, "crm_touch": s.touch, "session": SENDER_SESSION, "approved_by": "owner" }));
                 tracing::info!(target: "amux::crm", touch = %s.touch, mailbox = %s.mailbox, measured = true, n_considered = 1, verdict = "crm_sender_sent",
-                    "an approved cold email was sent from the pool");
+                    one_off = s.one_off, "an approved CRM email was sent");
                 finish(state, &s, false, &format!("sent from {}", s.mailbox), &format!("gmail:{gid}"), &tid).await;
             }
             Err(e) => {
@@ -556,7 +582,7 @@ async fn send_messages(state: &AppState) {
         tracing::debug!(target: "amux::crm", touch = %t, why = %why, verdict = "crm_message_held", "an approved message waits");
     }
     for m in due {
-        let as_out = Outgoing { touch: m.touch.clone(), mailbox: String::new(), to: m.to.clone(), subject: String::new(), body: m.body.clone(), thread: String::new() };
+        let as_out = Outgoing { touch: m.touch.clone(), mailbox: String::new(), to: m.to.clone(), subject: String::new(), body: m.body.clone(), thread: String::new(), one_off: false };
         let (t, ch) = (m.touch.clone(), m.channel.clone());
         let refusal = read(state, move |c| {
             let contact: String = c.query_row("SELECT contact_id FROM crm_touches WHERE id=?1", [&t], |r| r.get(0)).unwrap_or_default();
@@ -762,7 +788,7 @@ pub fn spawn(state: AppState) -> super::PeriodicTask {
             LAST.store(now, std::sync::atomic::Ordering::Relaxed);
             // Messages need no sending pool.
             send_messages(&state).await;
-            let any: bool = read(&state, |c| c.query_row("SELECT 1 FROM crm_mailboxes LIMIT 1", [], |_| Ok(true)).unwrap_or(false)).await.unwrap_or(false);
+            let any: bool = read(&state, |c| c.query_row("SELECT 1 WHERE EXISTS (SELECT 1 FROM crm_mailboxes) OR EXISTS (SELECT 1 FROM crm_touches WHERE status='approved' AND channel='email' AND mailbox<>'' AND deleted IS NULL)", [], |_| Ok(true)).unwrap_or(false)).await.unwrap_or(false);
             if !any {
                 return;
             }
@@ -794,6 +820,35 @@ mod tests {
         c.execute("INSERT OR IGNORE INTO crm_contacts (id,name,email,created,updated) VALUES (?1,?1,?2,1,1)", rusqlite::params![contact, format!("{contact}@acme.io")]).unwrap();
         c.execute("INSERT INTO crm_touches (id,contact_id,channel,action,body,status,approved_at,mailbox,created,updated) VALUES (?1,?2,'email','email',?3,'approved',?4,?5,1,1)",
             rusqlite::params![id, contact, body, approved_at, mailbox]).unwrap();
+    }
+
+    // The owner, 2026-12-21: a one-off email said no sending address, and its
+    // approval left the send to its worker. They pick one of their accounts,
+    // and it goes on the next pass, outside the pool's window and caps.
+    #[test]
+    fn a_one_off_email_goes_from_the_address_the_owner_picked() {
+        let c = db();
+        add_mailbox(&c, "cold@usemixpeek.com", "active", "", true);
+        for (id, seq) in [("O1", ""), ("O2", ""), ("O3", "SEQ-1"), ("O4", "")] {
+            add_touch(&c, id, id, "", "Subject: A build\n\nHi", 10);
+            c.execute("UPDATE crm_touches SET status='drafted', sequence=?2, assignee='gtm' WHERE id=?1", rusqlite::params![id, seq]).unwrap();
+        }
+        let choose = |t: &str, f: &str| crate::api::crm_mailboxes::choose_one_off(&c, t, f).unwrap().map_err(|e| e.0);
+        assert_eq!(choose("O1", "me@mxp.com"), Ok(()));
+        assert_eq!(choose("O2", "unconnected@mxp.com"), Err("crm_from_not_connected"));
+        assert_eq!(choose("O3", "me@mxp.com"), Err("crm_from_not_one_off"), "a sequence keeps its own inboxes");
+        assert_eq!(choose("O4", "cold@usemixpeek.com"), Ok(()));
+        let now = crate::api::crm_accounts::now_secs();
+        assert!(due(&c, now, false).0.is_empty(), "nothing goes before it is approved");
+        c.execute("UPDATE crm_touches SET status='approved' WHERE id IN ('O1','O2','O4')", []).unwrap();
+        let (s, held) = due(&c, now, false);
+        assert_eq!(s.iter().map(|o| (o.touch.as_str(), o.mailbox.as_str(), o.one_off)).collect::<Vec<_>>(), [("O1", "me@mxp.com", true)], "{held:?}");
+        assert!(held.iter().any(|h| h.0 == "cold@usemixpeek.com"), "a pool inbox keeps the pool's window: {held:?}");
+        // Sent: never again, and the next one-off by this worker offers the same address.
+        c.execute("UPDATE crm_touches SET status='done', done_at=?1 WHERE id='O1'", [now]).unwrap();
+        assert!(due(&c, now + 60, false).0.is_empty());
+        let opts = ["info@mxp.com".to_string(), "me@mxp.com".to_string()];
+        assert_eq!(crate::api::crm_mailboxes::one_off_from(&c, "O2", &opts).as_deref(), Some("me@mxp.com"));
     }
 
     #[test]

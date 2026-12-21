@@ -93159,6 +93159,7 @@ function _obNewCx(where) {
     open: '',            // ref of the open item
     settleUntil: 0,      // prevent a double tap deciding the next message
     selected: new Set(), // refs ticked for a bulk decision
+    from: {},            // ref -> the address the owner picked for a one-off CRM email
     editing: '',         // ref whose text is in an edit box (the poll does not repaint under it)
     editItem: null,      // original draft shown to the owner, for the approval's "seen" check
     deferred: false,     // a feed arrived while that editor was open
@@ -93295,6 +93296,7 @@ async function _obLoad(quiet, where = 'main') {
   if (_obBusy.has(cx.open)) return;
   cx.loaded = state;
   cx.data = feed;
+  _obWatchSent(feed);
   _obBadge(where);
   // Keep the list fresh without replacing a live editor. Apply it when
   // editing finishes or the owner chooses another message.
@@ -93579,6 +93581,40 @@ function _obBack(where = 'main') {
   _obRoot(where).classList.remove('ob-detail-open');
   _obShowDetail(where);
 }
+// FROM, FOR A ONE-OFF CRM EMAIL (owner, 2026-12-21: an email card showed no
+// From). The feed offers the connected addresses (`from_options`) when no
+// sequence chose one; the owner's pick goes with the approval and amux sends
+// it from there (crm_sender, one_off).
+function _obFrom(it, where = 'main') {
+  if (!Array.isArray(it.from_options)) return '';
+  const pick = _ob[where].from[it.ref];
+  return pick === undefined ? (it.account || '') : pick;
+}
+function _obSetFrom(ref, v, where = 'main') { _ob[where].from[ref] = v; _obRenderDetail(where); }
+function _obFromField(it, where) {
+  if (!Array.isArray(it.from_options)) {
+    return _obField('From', it.account || (it.channel === 'email' && it.kind === 'crm' && it.state === 'approved' ? 'chosen by ' + (it.worker || 'the worker') + ' when it sends' : ''));
+  }
+  const cur = _obFrom(it, where);
+  return '<div class="ob-field"><label class="ob-field-k" for="' + _obId(where, 'from') + '">From</label><span class="ob-field-v"><select id="' + _obId(where, 'from') + '" class="input ob-from" data-ref="' + esc(it.ref)
+    + '" onchange="_obSetFrom(this.dataset.ref,this.value,' + _obQ(where) + ')"' + (_obBusy.has(it.ref) ? ' disabled' : '') + '>'
+    + (cur ? '' : '<option value="" selected>Choose an address</option>')
+    + it.from_options.map(a => '<option value="' + esc(a) + '"' + (a === cur ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select></span></div>';
+}
+// An approved email amux sends itself: say once when it has gone, or could not.
+const _obWatch = new Map();   // ref -> who it is to
+function _obWatchSent(d) {
+  if (!_obWatch.size || !d || !Array.isArray(d.items)) return;
+  for (const it of d.items) {
+    const to = _obWatch.get(it.ref);
+    if (to === undefined || (it.state !== 'sent' && it.state !== 'failed')) continue;
+    _obWatch.delete(it.ref);
+    _interactionDiagnostic({ verdict: it.state === 'sent' ? 'outbound_email_sent_noticed' : 'outbound_email_failed_noticed', measured: true, n_considered: 1 });
+    showToast(it.state === 'sent' ? 'Sent to ' + to + (it.account ? ' from ' + it.account : '') + '.'
+      : 'Not sent to ' + to + ': ' + (it.decision_reason || it.error || 'open it under Failed to see why'));
+  }
+}
+
 function _obItem(ref, where = 'main') {
   const cx = _ob[where];
   if (ref && cx.editing === ref && cx.editItem?.ref === ref) return cx.editItem;
@@ -93625,7 +93661,8 @@ function _obRenderDetail(where = 'main') {
   const q = esc(it.ref);
   let actions = '';
   if (it.decidable) {
-    actions = '<button class="btn primary ob-approve" ' + lock + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\',' + q2 + ')">'
+    const noFrom = Array.isArray(it.from_options) && !_obFrom(it, where);
+    actions = '<button class="btn primary ob-approve" ' + (noFrom ? 'disabled title="Choose the address it goes from first"' : lock) + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\',' + q2 + ')">'
         + (pending === 'approve' ? 'Approving…' : (editing ? 'Approve edited' : 'Approve')) + '</button>'
       // Schedule is for a message amux sends itself; Edit is for any held
       // message with words (AF-1661: CRM touches and browser posts too).
@@ -93673,7 +93710,7 @@ function _obRenderDetail(where = 'main') {
         + 'Edit it in the full review, ask ' + esc(it.worker || 'its worker') + ' to redraft it, or discard it so the worker moves on.</div>' : '')
     + '<div id="' + _obId(where, 'sched-row') + '" class="ob-sched" data-ref="' + q + '" hidden></div>'   // _putKids keeps an open form for this message
     + '<div class="ob-fields">'
-      + _obField('From', it.account) + _obField('To', it.to || it.target) + _obField('Cc', it.cc)
+      + _obFromField(it, where) + _obField('To', it.to || it.target) + _obField('Cc', it.cc)
       + _obField('Subject', it.subject) + _obField('Where', it.target && it.to ? it.target : '')
       + _obField('Replying', replying)
       + _obField('Sends', it.state === 'scheduled' && it.scheduled_at ? _apprWhenText(it.scheduled_at) : '')
@@ -93895,8 +93932,9 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
       if (!r.ok || d.ok === false) return 'the edit was not saved: ' + (d.error || d.reason || d.code || ('HTTP ' + r.status));
     }
     const url = API + '/api/crm/touches/' + encodeURIComponent(it.id) + (verb === 'approve' ? '/approve' : '');
+    const from = _obFrom(it, where);
     const r = await _directInteractionFetch(url, verb === 'approve'
-      ? { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}' }
+      ? { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(from ? { from } : {}) }
       : { method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'skipped', result: 'declined by the owner' + (reason ? ': ' + reason : '') }) });
     const d = await r.json().catch(() => ({}));
     return r.ok && d.ok !== false ? '' : (d.error || d.code || ('HTTP ' + r.status));
@@ -94017,7 +94055,12 @@ async function _obDecide(ref, verb, where = 'main') {
     showToast((verb === 'approve' ? 'Not approved: ' : 'Not discarded: ') + err);
     if (cx.open === ref) _obRenderDetail(where);
   } else {
-    showToast(verb === 'approve' ? (it.via === 'browser' ? 'Approved. ' + (it.worker || 'The worker') + ' may post it now.' : 'Approved') : 'Discarded. Nothing was sent.');
+    const from = _obFrom(it, where) || it.account || '', to = _obWho(it);
+    const amuxSends = verb === 'approve' && it.kind === 'crm' && it.channel === 'email' && from;
+    if (amuxSends) _obWatch.set(ref, to);
+    showToast(verb !== 'approve' ? 'Discarded. Nothing was sent.'
+      : it.via === 'browser' ? 'Approved. ' + (it.worker || 'The worker') + ' may post it now.'
+      : amuxSends ? 'Approved. Sending to ' + to + ' from ' + from + '.' : 'Approved');
     _obConfirmed(it, where);
   }
   // The other copy (the tab across workers, or this worker's) shows the decision too.
@@ -94090,6 +94133,8 @@ async function _obBulk(verb, where = 'main') {
   for (const ref of refs) {
     const it = _obItem(ref, where);
     if (!it || _obBusy.has(ref)) { failed++; continue; }
+    // A one-off email waits for the owner to pick its From; it stays selected.
+    if (verb === 'approve' && Array.isArray(it.from_options) && !_obFrom(it, where)) { failed++; continue; }
     _obBusy.set(ref, verb);
     try {
       const err = await _obDecideOne(it, verb, reason, undefined, where);

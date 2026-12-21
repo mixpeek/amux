@@ -4860,14 +4860,32 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_obEnter": {
+      "kind": "command._obEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_obLeavePeek": {
       "kind": "command._obLeavePeek",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_obLoad": {
+      "kind": "command._obLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_obOpenSequence": {
       "kind": "command._obOpenSequence",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_obReloadOther": {
+      "kind": "command._obReloadOther",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -4884,8 +4902,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_obSetView": {
+      "kind": "command._obSetView",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_obWaLink": {
       "kind": "command._obWaLink",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_obWatchSent": {
+      "kind": "command._obWatchSent",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7016,6 +7046,24 @@
     },
     "_sendPreflight": {
       "kind": "command._sendPreflight",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_seqAfter": {
+      "kind": "command._seqAfter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_seqApprove": {
+      "kind": "command._seqApprove",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_seqPause": {
+      "kind": "command._seqPause",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

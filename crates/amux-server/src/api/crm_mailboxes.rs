@@ -492,6 +492,44 @@ pub(crate) fn pick(conn: &rusqlite::Connection, touch: &str) -> Result<Option<St
     }
 }
 
+/// The inbox a one-off email is offered from: the one that already writes to
+/// this person, else the one its worker's last one-off email went from. None
+/// asks the owner to pick. Only an account in `options` is offered.
+pub(crate) fn one_off_from(conn: &rusqlite::Connection, touch: &str, options: &[String]) -> Option<String> {
+    let last = || {
+        conn.query_row(
+            "SELECT d.mailbox FROM crm_touches d JOIN crm_touches t ON t.id=?1 WHERE d.status='done' AND d.channel='email' AND d.mailbox<>'' \
+             AND COALESCE(d.sequence,'')='' AND d.assignee=t.assignee AND d.deleted IS NULL ORDER BY d.done_at DESC LIMIT 1",
+            [touch], |r| r.get::<_, String>(0)).ok()
+    };
+    kept_mailbox(conn, touch).filter(|m| options.contains(m))
+        .or_else(|| last().filter(|m| options.contains(m)))
+        .or_else(|| match options { [only] => Some(only.clone()), _ => None })
+}
+
+/// Record the inbox the owner picked for a one-off email, so the CRM sends it
+/// itself (runtime_jobs/crm_sender.rs). Err is (code, why).
+pub(crate) fn choose_one_off(conn: &rusqlite::Connection, touch: &str, from: &str) -> rusqlite::Result<Result<(), (&'static str, String)>> {
+    let row: Option<(String, String)> = conn
+        .query_row("SELECT channel, COALESCE(sequence,'') FROM crm_touches WHERE id=?1 AND deleted IS NULL AND status IN ('planned','drafted')", [touch], |r| Ok((r.get(0)?, r.get(1)?)))
+        .ok();
+    let Some((channel, seq)) = row else { return Ok(Ok(())) };   // approve_in says why
+    if channel != "email" || !seq.is_empty() {
+        return Ok(Err(("crm_from_not_one_off", "the sending address can be picked only for an email outside a sequence; a sequence sends from its own inboxes".into())));
+    }
+    if !connected(from) {
+        return Ok(Err(("crm_from_not_connected", format!("{from} is not a connected Google account"))));
+    }
+    conn.execute("UPDATE crm_touches SET mailbox=?2 WHERE id=?1", rusqlite::params![touch, from])?;
+    if let Some(why) = subject_refusal(conn, touch) {
+        conn.execute("UPDATE crm_touches SET mailbox='' WHERE id=?1", [touch])?;
+        return Ok(Err(("crm_email_no_subject", why)));
+    }
+    tracing::info!(target: "amux::crm", touch = %touch, mailbox = %from, measured = true, n_considered = 1,
+        verdict = "crm_one_off_from_chosen", "the owner picked the address a one-off email goes from; the CRM sends it");
+    Ok(Ok(()))
+}
+
 /// The mailbox a touch's person keeps: the last one that sent them a touch, or
 /// the one their RB2B ledger row named (`external.mailbox`).
 fn kept_mailbox(conn: &rusqlite::Connection, touch: &str) -> Option<String> {

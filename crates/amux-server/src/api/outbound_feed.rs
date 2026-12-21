@@ -434,7 +434,7 @@ fn crm_blocked(unsub: bool, bounced: bool, status: &str, voice: &str) -> String 
 /// Outbound tab filtered to CRM touches (the CRM tab's Outbound entry) shows
 /// these, and the CRM tab's badge (crm summary `outbound_needs`) counts the
 /// same drafted outward touches.
-fn crm_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out: &mut Vec<Value>, totals: &mut Totals, crm: &mut Totals) {
+fn crm_items(conn: &Connection, accounts: &[String], w: &str, links: &HashMap<String, Value>, out: &mut Vec<Value>, totals: &mut Totals, crm: &mut Totals) {
     if let Ok(mut st) = conn.prepare("SELECT status, action, COUNT(*) FROM crm_touches WHERE deleted IS NULL AND (?1 = '' OR assignee = ?1) GROUP BY status, action") {
         if let Ok(rows) = st.query_map([w], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))) {
             for (status, action, n) in rows.flatten() {
@@ -505,6 +505,14 @@ fn crm_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out: &m
                     1 => pool[0].clone(),
                     _ => format!("one of {} (picked when it sends)", pool.join(", ")),
                 }
+            };
+            // A ONE-OFF email has no pool: offer the owner's connected accounts
+            // (owner, 2026-12-21: the address was missing from the card).
+            let from = if from.is_empty() && seq.is_empty() && state == "needs" && !accounts.is_empty() {
+                m.insert("from_options".into(), json!(accounts));
+                crate::api::crm_mailboxes::one_off_from(conn, &id, accounts).unwrap_or_default()
+            } else {
+                from
             };
             if !from.is_empty() {
                 if !mailbox.is_empty() {
@@ -843,7 +851,7 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     table_totals(conn, w, &mut totals);
     browser_items(conn, w, &links, &mut items);
     let mut crm_totals = Totals::new();
-    crm_items(conn, w, &links, &mut items, &mut totals, &mut crm_totals);
+    crm_items(conn, &crate::integrations::email::connected_accounts_in(home), w, &links, &mut items, &mut totals, &mut crm_totals);
     // A sequence's drafts wait as ONE item for its approval, and the ones its
     // approval covers read scheduled (api/crm_seq_approval.rs).
     crate::api::crm_seq_approval::fold_feed(conn, w, &mut items, &mut totals, &mut crm_totals);
@@ -1047,6 +1055,8 @@ mod tests {
         c.execute_batch(
             "INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p1', 'Tiffani I', 'ti@elf.com', 'linkedin.com/in/ti', 1, 1);
              INSERT INTO crm_sequences (id, name, created, updated, mailboxes) VALUES ('SEQ-50', 'brand', 1, 1, '[\"a@mxp.co\",\"b@mxp.co\"]');
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, created, updated)
+               VALUES ('TCH-123', 'p1', 'email', 'email', 'Subject: a note\nHi', 'brand', 'drafted', 103, 103);
              INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, mailbox, created, updated, seq_hold)
                VALUES ('TCH-120', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 'owner@usemixpeek.com', 100, 100, 1);
              INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated, seq_hold)
@@ -1055,9 +1065,16 @@ mod tests {
                VALUES ('TCH-122', 'p1', 'linkedin', 'connect', 'Hi', 'brand', 'drafted', 'SEQ-50', 2, 102, 102, 1);",
         )
         .unwrap();
+        std::fs::create_dir_all(tmp.path().join("gmail-tokens")).unwrap();
+        for a in ["info@mxp.com", "me@mxp.com"] {
+            std::fs::write(tmp.path().join("gmail-tokens").join(format!("{a}.json")), "{}").unwrap();
+        }
         let v = build(&c, tmp.path(), &FeedQuery::default());
         let items = v["items"].as_array().unwrap();
         let by = |id: &str| items.iter().find(|i| i["kind"] == "crm" && i["id"] == id).cloned().unwrap();
+        // One-off: the owner picks from the connected accounts; nothing is assumed.
+        assert_eq!((by("TCH-123")["from_options"].clone(), by("TCH-123")["account"].clone()), (json!(["info@mxp.com", "me@mxp.com"]), json!("")));
+        assert!(by("TCH-121")["from_options"].is_null(), "a sequence sends from its own inboxes");
         let assigned = by("TCH-120");
         assert_eq!(assigned["account"], "owner@usemixpeek.com", "{assigned}");
         assert_eq!(assigned["connector_label"], "Gmail, from owner@usemixpeek.com");
