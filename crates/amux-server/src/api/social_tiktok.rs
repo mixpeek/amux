@@ -21,10 +21,13 @@
 //! name, its length shown as `N/4000`), a "Who can see this post" select
 //! (`[role=combobox]` with `[role=option]` Everyone / Friends / Only you), and
 //! `button[data-e2e=post_video_button]`. Posting lands on
-//! tiktokstudio/content, whose rows link `/@<user>/video/<id>`. Typed keys do
-//! not reach Draft.js's state (the first live post kept the file name), so the
-//! caption goes in with `execCommand('insertText')` and is checked against
-//! the `N/4000` counter, which reads that state.
+//! tiktokstudio/content, whose rows link `/@<user>/video/<id>`. The
+//! editor and the form keep separate copies of the caption, and the form takes
+//! an edit only while the page has focus, which the publisher's minimized
+//! window never has (both live posts of 12-20 and 12-21 kept the file name with
+//! the caption on screen). So the caption goes in with
+//! `execCommand('insertText')` under emulated focus, and the form's own copy
+//! is read back before Post.
 //!
 //! Anything after Post is clicked is `uncertain`, never retried: a second send is
 //! a duplicate post. Every publish logs `social_browser_posted` or a failure verdict.
@@ -42,6 +45,11 @@ pub struct TikTok;
 const UPLOAD: &str = "https://www.tiktok.com/tiktokstudio/upload";
 const MAX_CHARS: usize = 4000;
 const EDITOR: &str = ".public-DraftEditor-content";
+/// The caption TikTok's FORM holds, which is what it posts. The editor on
+/// screen is a separate copy: on 2026-12-21 it and its counter showed the
+/// caption while the form still held the file name, and the video went out as
+/// "tiktok-test". Null when TikTok's page no longer exposes it.
+const FORM_CAPTION_JS: &str = "(()=>{const e=document.querySelector('.public-DraftEditor-content');const k=e&&Object.keys(e).find(k=>k.startsWith('__reactFiber'));let f=k?e[k]:null;for(let n=0;f&&n<60;n++,f=f.return){const v=(f.memoizedProps||{}).value;if(v&&v.getCurrentContent)return v.getCurrentContent().getPlainText()}return null})()";
 const POST_JS: &str = "(()=>{const b=document.querySelector('button[data-e2e=post_video_button]');return b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'?b:null})()";
 
 /// One TikTok account amux can post as.
@@ -128,6 +136,13 @@ async fn discard(state: &AppState) {
     tokio::time::sleep(Duration::from_millis(800)).await;
 }
 
+/// Whether TikTok's form holds `caption`, ignoring how it breaks lines and
+/// spaces. `None` when the page did not say.
+fn form_holds(held: &Value, caption: &str) -> Option<bool> {
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    held.as_str().map(|h| squash(h) == squash(caption))
+}
+
 /// Upload the file and fill the form. Nothing is posted.
 async fn compose(state: &AppState, d: &Draft, acct: &Account, want: Option<&str>) -> Result<(), Failure> {
     let drive = |verb: &'static str, body: Value| super::browser::drive(state, SESSION, verb, body);
@@ -159,7 +174,7 @@ async fn compose(state: &AppState, d: &Draft, acct: &Account, want: Option<&str>
         json!(EDITOR),
         if d.caption.is_empty() { "document.execCommand('delete')".to_string() } else { format!("document.execCommand('insertText',false,{})", json!(d.caption)) }
     );
-    eval(state, &set).await.map_err(Failure::retry)?;
+    sb::eval_focused_in(state, SESSION, &set).await.map_err(Failure::retry)?;
     tokio::time::sleep(Duration::from_millis(800)).await;
     let count = eval(state, "(()=>{const m=document.body.innerText.match(/(\\d+)\\/4000/);return m?Number(m[1]):-1})()").await.map_err(Failure::retry)?;
     if count.as_i64() != Some(counted(&d.caption) as i64) {
@@ -167,6 +182,19 @@ async fn compose(state: &AppState, d: &Draft, acct: &Account, want: Option<&str>
         tracing::warn!(platform = "tiktok", account = %acct.account, want = counted(&d.caption), got = %count,
             verdict = "social_tiktok_caption_mismatch", "TikTok's description did not take the caption");
         return Err(Failure::retry(format!("TikTok's description holds {count} characters, not the caption's {}; nothing was posted", counted(&d.caption))));
+    }
+    let held = eval(state, FORM_CAPTION_JS).await.map_err(Failure::retry)?;
+    match form_holds(&held, &d.caption) {
+        Some(true) => {}
+        Some(false) => {
+            discard(state).await;
+            tracing::warn!(platform = "tiktok", account = %acct.account, form = %held, measured = true, n_considered = 1,
+                verdict = "social_tiktok_form_caption_mismatch", "TikTok's form would post a different caption than the one shown");
+            return Err(Failure::retry(format!("TikTok's form holds the caption {held}, not the one typed; nothing was posted")));
+        }
+        None => tracing::warn!(platform = "tiktok", account = %acct.account, measured = false, n_considered = 0,
+            why_unmeasured = "TikTok's page no longer exposes its form value", verdict = "social_tiktok_form_caption_unread",
+            "only the on-screen counter vouches for this caption"),
     }
     if let Some(label) = want {
         let pick = format!(
@@ -188,7 +216,10 @@ async fn compose(state: &AppState, d: &Draft, acct: &Account, want: Option<&str>
 
 async fn publish(state: &AppState, d: &Draft, acct: &Account) -> Result<Published, Failure> {
     let want = audience(d)?;
-    compose(state, d, acct, want).await?;
+    match compose(state, d, acct, want).await {
+        Err(f) if sb::hit_signin_wall(&f) && sb::refresh_login(state, SESSION, "TikTok", &acct.profile, UPLOAD).await => compose(state, d, acct, want).await?,
+        done => done?,
+    }
     let Some(label) = want else {
         discard(state).await;
         tracing::info!(platform = "tiktok", account = %acct.account, chars = d.caption.chars().count(),
@@ -366,6 +397,16 @@ mod tests {
     fn the_counter_counts_like_a_browser_string() {
         assert_eq!(counted("amux test caption #mixpeek "), 27, "the length TikTok showed live on 2026-12-20");
         assert_eq!(counted("🚀"), 2, "an emoji is two UTF-16 units, as in the page's counter");
+    }
+
+    /// The live failure of 2026-12-21: the editor showed the caption, the
+    /// form still held the file name, and that is what was posted.
+    #[test]
+    fn a_caption_the_form_never_took_is_not_postable() {
+        assert_eq!(form_holds(&json!("tiktok-test"), "amux live test 1221, only me"), Some(false));
+        assert_eq!(form_holds(&json!("one\ntwo #mixpeek "), "one\n\ntwo #mixpeek"), Some(true));
+        assert_eq!(form_holds(&json!(""), ""), Some(true));
+        assert_eq!(form_holds(&Value::Null, "x"), None, "an unread form is not a match");
     }
 
     #[test]
