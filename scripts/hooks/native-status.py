@@ -130,27 +130,55 @@ def tool_paths(data):
 
 # The bytes a file held before a worker's first edit are kept as a version
 # (`pre_image`): PostToolUse runs after the write, so only this edge can see
-# them. Mirrors api/versions.rs never_store_reason and SKIP_DIRS; the server
-# re-checks both and drops anything they refuse.
+# them. What is never kept comes from version-never-store.toml, the same file
+# api/versions.rs compiles in; the server installs it beside this script.
 PRE_IMAGE_MAX = 20 * 1024 * 1024
-SKIP_DIRS = ('/.git/', '/node_modules/', '/target/', '/.venv/', '/venv/', '/__pycache__/', '/dist/',
-             '/build/', '/.next/', '/.cache/', '/site-packages/', '/.worktrees/')
+NEVER_STORE_KEYS = {'home_dirs', 'names', 'suffixes', 'prefixes', 'skip_dirs'}
 
 
-def never_store(root, path):
+def never_store_rules(root):
+    """The never-store lists, or None (after logging why) when they cannot be
+    read whole. Python 3.9 has no TOML parser: each value is a one-line array."""
+    try:
+        rules = {}
+        for line in (Path(root) / 'version-never-store.toml').read_text(encoding='utf-8').splitlines():
+            if line.strip() and not line.lstrip().startswith('#'):
+                key, value = line.split('=', 1)
+                rules[key.strip()] = json.loads(value)
+        if set(rules) != NEVER_STORE_KEYS or not all(
+                isinstance(v, list) and v and all(isinstance(x, str) and x for x in v) for v in rules.values()):
+            raise ValueError('incomplete list')
+        return rules
+    except (OSError, ValueError) as error:
+        record_error(root, 'pre_image_rules_unreadable', reason=type(error).__name__, stored=0)
+        return None
+
+
+def never_store(root, path, rules):
+    if rules is None:
+        return True
     name = os.path.basename(path).lower()
-    return (path.startswith(str(Path(root) / 'vault') + '/') or path.startswith(str(Path(root) / 'objects') + '/')
-            or name == '.env' or name.endswith(('.env', '.pem', '.key')) or name in ('auth-token', 'auth_token')
-            or name.startswith('credentials') or any(d in path for d in SKIP_DIRS))
+    return (any(path.startswith(str(Path(root) / d) + '/') for d in rules['home_dirs'])
+            or name in rules['names'] or name.endswith(tuple(rules['suffixes']))
+            or name.startswith(tuple(rules['prefixes'])) or any(d in path for d in rules['skip_dirs']))
 
 
-def keep_pre_image(root, path):
+def pre_images(root, paths):
+    if not paths:
+        return []
+    rules = never_store_rules(root)
+    if rules is None:
+        return []
+    return [p for p in (keep_pre_image(root, path, rules) for path in paths) if p]
+
+
+def keep_pre_image(root, path, rules):
     """Store `path`'s current bytes as a blob in the version store before the
     tool changes them. The server adds the version row when this edge arrives;
     a blob whose row never comes is removed by the store's orphan sweep."""
     try:
         st = os.stat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > PRE_IMAGE_MAX or never_store(root, path):
+        if not stat.S_ISREG(st.st_mode) or st.st_size > PRE_IMAGE_MAX or never_store(root, path, rules):
             return None
         with open(path, 'rb') as f:
             data = f.read(PRE_IMAGE_MAX + 1)
@@ -273,7 +301,7 @@ def observe(data, root, worker, run, provider, occurred_at):
         return False
     pre = []
     if data.get('hook_event_name') == 'PreToolUse' and not isolated():
-        pre = [p for p in (keep_pre_image(root, path) for path in tool_paths(data)) if p]
+        pre = pre_images(root, tool_paths(data))
     # A subagent's lifecycle is not the lane's: its Stop must not mark a
     # working lane idle. But a subagent's permission prompt or question
     # blocks the whole lane on the human, so those edges ARE the lane's

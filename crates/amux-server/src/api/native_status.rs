@@ -25,20 +25,28 @@ fn root() -> PathBuf {
 /// thousands of 403s while the checked-in hook is already correct.
 pub(crate) fn ensure_observer(home: &Path) -> std::io::Result<bool> {
     const SCRIPT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/hooks/native-status.py"));
-    let path = home.join("native-status.py");
-    if std::fs::read(&path).ok().as_deref() == Some(SCRIPT.as_bytes()) { return Ok(false); }
+    // The list first: a hook without it keeps no pre-images.
+    let list = ship(home, super::versions::NEVER_STORE_FILE, super::versions::NEVER_STORE_TOML)?;
+    let script = ship(home, "native-status.py", SCRIPT)?;
+    Ok(list || script)
+}
+
+/// Replace `home/name` with this server's bundled bytes when they differ.
+fn ship(home: &Path, name: &str, body: &str) -> std::io::Result<bool> {
+    let path = home.join(name);
+    if std::fs::read(&path).ok().as_deref() == Some(body.as_bytes()) { return Ok(false); }
     std::fs::create_dir_all(home)?;
     let tmp = home.join(format!(".native-status-{}.tmp", ulid::Ulid::new()));
     let result = (|| {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(SCRIPT.as_bytes())?;
+        file.write_all(body.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&tmp, &path)
     })();
     if result.is_err() { let _ = std::fs::remove_file(&tmp); }
     result?;
-    tracing::info!(measured = true, n_considered = 1, verdict = "native_status_observer_adopted",
+    tracing::info!(measured = true, n_considered = 1, file = name, verdict = "native_status_observer_adopted",
         "installed passive observer now matches this server's bundled bytes");
     Ok(true)
 }
