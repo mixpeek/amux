@@ -261,7 +261,7 @@ async fn tick(app: crate::api::AppState) {
     }
     if updated > 0 {
         sv::refresh_fleet_rosters();
-        crate::api::sessions_legacy::invalidate_sessions_cache();
+        crate::api::sessions_legacy::mark_sessions_list_stale();
     }
     if checked_n > 0 {
         tracing::info!(measured = true, n_considered = considered, checked = checked_n, updated, kept, failed,
@@ -272,6 +272,13 @@ async fn tick(app: crate::api::AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_description_never_drops_the_worker_list() {
+        let code = include_str!("desc_refresh.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(code.contains("mark_sessions_list_stale()"));
+        assert!(!code.contains("invalidate_sessions_cache"), "every client then waits for a full fleet build");
+    }
 
     #[test]
     fn locked_isolated_paused_and_archived_workers_are_left_alone() {

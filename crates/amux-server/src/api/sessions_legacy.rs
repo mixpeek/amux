@@ -708,6 +708,16 @@ impl ListSnapshot {
     fn answers(&self, store: &std::sync::Weak<crate::db::Store>, asked: u64, registry: impl FnOnce() -> Option<u64>) -> bool {
         self.store.ptr_eq(store) && !self.json.is_empty() && self.epoch >= asked && registry().is_some_and(|f| self.registry == f)
     }
+
+    /// Due for a rebuild, and still able to answer until it is done.
+    ///
+    /// `stamp` is kept: it says when this list's build began, and
+    /// [`invalidate_if_built_before`] compares it with a projection's newest
+    /// write. Zeroing it made that check drop the list anyway.
+    fn mark_stale(&mut self) {
+        self.published = 0.0;
+        self.build_s = 0.0;
+    }
 }
 
 /// Whether a published fleet snapshot may still be served.
@@ -2262,6 +2272,21 @@ pub fn invalidate_sessions_cache() {
     tracing::info!(target: "amux::sessions", by = %format_args!("{}:{}", caller.file(), caller.line()),
         measured = true, n_considered = 1, verdict = "sessions_list_dropped",
         "the cached worker list was dropped; the next reader waits for a full build");
+}
+
+/// A worker's description changed by itself: rebuild the list, and keep serving
+/// the last one meanwhile.
+///
+/// A description decides nothing about who may see or message a worker, so the
+/// old list is only out of date. On 2026-12-21 the description job dropped the
+/// list a minute after a restart; the rebuild took over a minute on a loaded
+/// Mac and raced a change, and every client got nothing until it was done.
+pub fn mark_sessions_list_stale() {
+    if let Ok(mut c) = build_array_cache().lock() {
+        c.mark_stale();
+    }
+    tracing::info!(target: "amux::sessions", measured = true, n_considered = 1, verdict = "sessions_list_marked_stale",
+        "the cached worker list is due for a rebuild and answers until then");
 }
 
 /// Invalidate status/model/token evidence without erasing the last safe fleet
@@ -12205,6 +12230,22 @@ Checked, nothing of mine was at risk, no action needed from you.
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!((got[0].1, got[0].2.as_str()), (1_700_000_500, "mine"));
         assert_eq!(got[0].3, vec!["MSG-7".to_string(), "MSG-8".to_string()], "the requests it cites");
+    }
+
+    #[test]
+    fn a_stale_list_is_rebuilt_and_answers_until_then() {
+        let store: std::sync::Weak<crate::db::Store> = std::sync::Weak::new();
+        let mut c = ListSnapshot {
+            store: store.clone(), stamp: 100.0, json: "[1]".into(), epoch: 4, runtime_epoch: 0,
+            registry: 9, published: 100.0, build_s: 4.0,
+        };
+        assert!(snapshot_fresh(101.0, c.published, c.build_s, 2.0));
+        c.mark_stale();
+        assert!(!snapshot_fresh(101.0, c.published, c.build_s, 2.0), "the next reader starts a rebuild");
+        assert!(c.answers(&store, 4, || Some(9)), "and is answered from the last list");
+        assert!(!c.answers(&store, 5, || Some(9)), "a structural change still refuses it");
+        assert!(!c.answers(&store, 4, || Some(8)), "so does a worker added or removed");
+        assert_eq!(c.stamp, 100.0, "the build time stays, so a projection written before it keeps the list");
     }
 
     #[test]
