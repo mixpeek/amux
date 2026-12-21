@@ -43334,7 +43334,7 @@ async function openFilePreview(path, options = {}) {
     // the server would promise offline access it cannot deliver.
     const _payload = (data.data_url ? data.data_url.length : 0) + (data.content ? data.content.length : 0);
     // Credentials are never kept on the device, masked or not.
-    if (data.no_cache) _idb.deleteFile(path).catch(() => {});
+    if (data.no_cache) _idb.deleteFile(path).catch(e => console.warn('file viewer: could not clear the cached copy of', path, e));
     else if (_payload > 0 && _payload <= _FILE_CACHE_MAX) {
       await _idb.setFile(path, { type: 'file', data });
       _offlineBudgetEnforce();     // throttled FIFO trim to the server-saved cap
@@ -45269,7 +45269,7 @@ function _filesRecentDropLoop(asked, real) {
   const loop = r + '/' + seg + '/' + seg;
   const all = _filesRecentGet();
   const keep = all.filter(x => x.path !== asked && x.path !== loop && !x.path.startsWith(loop + '/'));
-  try { localStorage.setItem(_FILES_RECENT_KEY, JSON.stringify(keep)); } catch(e) {}
+  try { localStorage.setItem(_FILES_RECENT_KEY, JSON.stringify(keep)); } catch (e) { console.warn('files: could not save the recent list', e); }
   return all.length - keep.length;
 }
 
@@ -45333,7 +45333,7 @@ async function loadFiles(path) {
     const loopTo = data.loop_to && data.loop_to !== path ? data.loop_to : '';
     if (loopTo) {
       const dropped = _filesRecentDropLoop(path, loopTo);
-      try { amuxTrack('files_link_loop_collapsed', {measured: true, n_considered: 1, dropped_recent: dropped}); } catch (_) {}
+      if (typeof amuxTrack === 'function') amuxTrack('files_link_loop_collapsed', {measured: true, n_considered: 1, dropped_recent: dropped});
       showToast('That folder links back to ' + loopTo + ', so this is where it opens.');
       return loadFiles(loopTo);
     }
