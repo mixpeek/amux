@@ -6699,7 +6699,10 @@ fn split_flags(s: &str) -> Result<Vec<String>, String> {
 
 /// POSIX single-quote escaping (shlex.quote parity).
 pub(crate) fn sh_quote(s: &str) -> String {
+    // A leading `=` is quoted: zsh reads a bare `=name` as "path of command name"
+    // and fails, and every exact tmux target (`=amux-<worker>`) starts with one.
     if !s.is_empty()
+        && !s.starts_with('=')
         && s.bytes().all(|b| {
             b.is_ascii_alphanumeric()
                 || matches!(
@@ -16886,6 +16889,26 @@ fn log_flush_ms() -> u64 {
 // Profiles remain supported; entry is progress, never setup completion.
 const SHELL_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Shell line that brings `keys`, and nothing else, from a tmux session's
+/// environment into this shell. Names only: no value is ever typed.
+///
+/// One tmux call however many keys there are. It was one call per key, and on
+/// 2026-12-21 each took over 2 s on a stalled Mac (tmux there is a wrapper
+/// script): all 12 workers with 12 or more keys ran out of SHELL_STARTUP_TIMEOUT
+/// here on every start, while every worker with 8 or fewer started. The inner
+/// eval runs in the `$(...)` subshell, so the session's other variables do not
+/// reach this shell; `declare -p` prints the wanted ones, quoted by the shell.
+fn session_env_import(target: &str, keys: &[String]) -> String {
+    if keys.is_empty() {
+        return String::new();
+    }
+    format!(
+        "eval \"$(eval \"$(tmux show-environment -s -t {})\"; declare -p {} 2>/dev/null)\"",
+        sh_quote(target),
+        keys.join(" ")
+    )
+}
+
 /// A prompt in scrollback is not completion evidence. Source a short private
 /// file instead of filling the canonical PTY input buffer while profiles run.
 /// The receipt belongs to this exact submission, never to an earlier prompt.
@@ -18911,11 +18934,7 @@ pub(crate) async fn start_session(
     let mut stale_vault_keys: Vec<String> = Vec::new();
     // Names only, sh-safe by construction (valid_key admits [A-Z0-9_]).
     let vault_import = |target: &str, stale_vault_keys: &[String]| -> String {
-        let mut line = vault_keys
-            .iter()
-            .map(|k| format!("eval \"$(tmux show-environment -s -t {} {k})\"", sh_quote(target)))
-            .collect::<Vec<_>>()
-            .join("; ");
+        let mut line = session_env_import(target, &vault_keys);
         if !stale_vault_keys.is_empty() {
             if !line.is_empty() {
                 line.push_str("; ");
@@ -20717,11 +20736,15 @@ pub(crate) async fn chat_terminal_spawn(
     let stq = st(name);
     let _ = tmux(&["set-option", "-t", &stq, "allow-rename", "off"]).await;
     let _ = tmux(&["set-window-option", "-t", &stq, "automatic-rename", "off"]).await;
-    let mut import = String::new();
+    let mut handed: Vec<String> = Vec::new();
     for (key, value) in secrets {
         if tmux(&["set-environment", "-t", &stq, key, value]).await.is_some_and(|o| o.status.success()) {
-            import.push_str(&format!("eval \"$(tmux show-environment -s -t {} {key})\"; ", sh_quote(&stq)));
+            handed.push(key.to_string());
         }
+    }
+    let mut import = session_env_import(&stq, &handed);
+    if !import.is_empty() {
+        import.push_str("; ");
     }
     let line = format!("HISTFILE=/dev/null; {rc}{import}{launch}; exit");
     let deadline = tokio::time::Instant::now() + SHELL_STARTUP_TIMEOUT;
@@ -62641,9 +62664,41 @@ mod spawn_argv_secret_tests {
         let argv_block = &src[new_session..new_session + argv_end];
         assert!(!argv_block.contains("vault_values"), "vault values must not reach new-session argv");
         let import_fn = src.find("let vault_import = |target: &str, stale_vault_keys: &[String]|").expect("importer");
-        let body = &src[import_fn..import_fn + 600];
-        assert!(body.contains("show-environment -s -t") && !body.contains("value"),
+        let body = &src[import_fn..import_fn + 400];
+        assert!(body.contains("session_env_import(target, &vault_keys)") && !body.contains("value"),
             "the typed import names keys only: {body}");
+    }
+
+    /// 2026-12-21: one tmux call per vault key ran every worker with 12 or more
+    /// keys out of its startup budget. Runs the real line in the shells a worker
+    /// can have, against a stand-in tmux that counts its calls.
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_imports_every_vault_key_with_one_tmux_call() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let env = "A_KEY=\"q\\\"d\\$HOME \\`x\\` \\\\ 'one'\"; export A_KEY;\nB_KEY=\"line1\nline2\"; export B_KEY;\nunset GONE;\nSCOPED=\"from tmux\"; export SCOPED;\n";
+        std::fs::write(dir.path().join("env"), env).unwrap();
+        let fake = dir.path().join("tmux");
+        std::fs::write(&fake, format!("#!/bin/sh\necho call >> '{0}/calls'\ncat '{0}/env'\n", dir.path().display())).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let keys: Vec<String> = ["A_KEY", "B_KEY", "MISSING_KEY"].iter().map(|k| k.to_string()).collect();
+        let line = super::session_env_import("=amux-w", &keys);
+        assert_eq!(super::session_env_import("=amux-w", &[]), "");
+        let mut ran = 0;
+        for shell in ["/bin/bash", "/bin/zsh"].iter().filter(|s| std::path::Path::new(s).exists()) {
+            let _ = std::fs::remove_file(dir.path().join("calls"));
+            let script = dir.path().join("command");
+            // A child process prints them, so this also proves they are exported.
+            std::fs::write(&script, format!("SCOPED=mine\n{line}\n/bin/sh -c 'printf \"%s|%s|%s\" \"$A_KEY\" \"$B_KEY\" \"${{MISSING_KEY-none}}\"'\nprintf '|%s' \"$SCOPED\"\n")).unwrap();
+            let out = std::process::Command::new(shell).arg("-c").arg(format!(". '{}'", script.display()))
+                .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display())).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "q\"d$HOME `x` \\ 'one'|line1\nline2|none|mine",
+                "{shell}: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(std::fs::read_to_string(dir.path().join("calls")).unwrap().lines().count(), 1, "{shell}");
+            ran += 1;
+        }
+        assert!(ran > 0, "no shell to test with");
     }
 
     /// Deferring is only half of it: a set-environment nobody imports leaves the
