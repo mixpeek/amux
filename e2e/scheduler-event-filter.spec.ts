@@ -5,6 +5,7 @@
 // matched (the subscription dry run). Checked at desktop width and at 375px,
 // where the builder stays inside the form and nothing scrolls sideways.
 import { test, expect } from './fixtures';
+import { cleanup } from './teardown';
 import type { Page } from '@playwright/test';
 
 async function settle(page: Page): Promise<void> {
@@ -17,7 +18,7 @@ async function settle(page: Page): Promise<void> {
 }
 
 for (const width of [1280, 375]) {
-  test(`an event trigger with a field filter and cooldown saves and reopens (${width}px)`, async ({ page, request }) => {
+  test(`an event trigger with a field filter and cooldown saves and reopens (${width}px)`, async ({ page, request }, testInfo) => {
     await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });
     await settle(page);
     const tok = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
@@ -89,7 +90,7 @@ for (const width of [1280, 375]) {
         { field: 'old_status', op: 'in', value: ['doing', 'todo'] },
       ] });
     } finally {
-      await request.delete(`/api/schedules/${saved.id}`, { headers: auth });
+      await cleanup('delete the test schedule', () => request.delete(`/api/schedules/${saved.id}`, { headers: auth }), testInfo);
     }
   });
 }
