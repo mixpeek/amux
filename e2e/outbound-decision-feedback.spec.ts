@@ -129,7 +129,7 @@ test('a one-off email takes its From, says where it goes, and a refusal keeps it
     expect(seen.filter((x) => x.startsWith('pageerror')), 'no page errors').toEqual([]);
   } finally {
     release();
-    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await cleanup('remove the routes', () => page.unrouteAll({ behavior: 'ignoreErrors' }), info);
     for (const t of tids) await cleanup('skip the touch', () => request.patch(`/api/crm/touches/${t}`, { headers: auth, data: { status: 'skipped', result: 'e2e fixture' } }), info);
     await cleanup('clear the worker queue', async () => {
       const q = await (await request.get(`/api/sessions/${worker}/steer`, { headers: auth })).json().catch(() => []);
