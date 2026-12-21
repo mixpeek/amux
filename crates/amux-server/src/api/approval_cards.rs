@@ -264,7 +264,7 @@ pub async fn file(ask: Ask) {
     // rest itself), so a schedule can trigger on outbound.held for email too.
     if ask.kind == "email" {
         super::amux_events::emit("outbound.held", &ask.requester, serde_json::json!({
-            "id": ask.item_id, "channel": "email", "worker": ask.requester, "state": "held"}));
+            "id": ask.item_id, "channel": "email", "action": "send", "host": "", "worker": ask.requester, "state": "held"}));
     }
     if !enabled() {
         counters::bump("off");
@@ -413,7 +413,10 @@ pub async fn resolved_with(
             _ => "outbound.rejected",
         };
         super::amux_events::emit(etype, by, serde_json::json!({
-            "id": item_id, "channel": "email", "by": by, "state": etype.trim_start_matches("outbound."), "note": reason}));
+            "id": item_id, "channel": "email", "action": "send", "host": "",
+            // The filing worker is not known at resolution; `by` names who decided.
+            "worker": if withdrawn { by } else { "" },
+            "by": by, "state": etype.trim_start_matches("outbound."), "note": reason}));
     }
     if !enabled() {
         return;
