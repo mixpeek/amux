@@ -385,6 +385,17 @@ class NativeStatus(unittest.TestCase):
             edge=json.loads(sorted((root/'status-events/worker/abc').glob('0*.json'))[-1].read_text())
             self.assertEqual([p['path'] for p in edge['pre_image']],[str(doc)])
             self.assertFalse(any('prod.env' in str(p) for p in (root/'objects').rglob('*')), 'no credential bytes kept')
+            # A subagent's edit keeps its pre-image too, on an edge with no state: the lane's status does not move.
+            folder=root/'status-events/worker/abc'; before=(folder/'counter.json').read_text()
+            doc.write_text('before the subagent\n')
+            self.assertTrue(observer.observe(dict(data,agent_id='a1'),root,'worker','abc','claude',101.5))
+            files=[json.loads(p.read_text()) for p in folder.glob('files-*.json')]
+            self.assertEqual([(e['files_only'],[p['path'] for p in e['pre_image']]) for e in files],[(True,[str(doc)])])
+            self.assertNotIn('state',files[0]); self.assertNotIn('sequence',files[0])
+            self.assertEqual((folder/'counter.json').read_text(),before)
+            self.assertIn(next(folder.glob('files-*.json')),observer.pending(folder))
+            # A subagent call that names no file still sends nothing.
+            self.assertFalse(observer.observe({'hook_event_name':'PreToolUse','tool_name':'Bash','agent_id':'a1','tool_input':{'command':'ls'}},root,'worker','abc','claude',101.6))
             # After the tool ran there is nothing to keep; an isolated worker keeps nothing.
             post=dict(data,hook_event_name='PostToolUse')
             self.assertTrue(observer.observe(post,root,'worker','abc','claude',102.0))

@@ -293,6 +293,25 @@ def deliver_once(root, worker, folder, ssl, urllib_request):
     return True
 
 
+def spool_files(folder, data, run, provider, occurred_at, pre, written):
+    """Send only the files of a subagent's tool call. Its lifecycle is not the
+    lane's, so this edge carries no state and no sequence: the server hands it
+    to the version store and leaves the lane's status alone. No lock is taken;
+    the name is unique. The blob without its row is swept, so this must land."""
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    payload = {'native_status': True, 'files_only': True, 'provider': provider, 'run_id': run,
+               'event_ts': occurred_at, 'event': data['hook_event_name'], 'subagent': True}
+    if pre:
+        payload['pre_image'] = pre
+    if written:
+        payload['tool'] = {'name': str(data.get('tool_name') or '')[:80], 'paths': written}
+    target = folder / ('files-%020d-%d.json' % (int(occurred_at * 1e6), os.getpid()))
+    temp = target.with_suffix('.tmp')
+    temp.write_text(json.dumps(payload))
+    temp.replace(target)
+    return True
+
+
 def observe(data, root, worker, run, provider, occurred_at):
     if data.get('hook_event_name') in GEMINI_EVENTS:
         data = dict(data, hook_event_name=GEMINI_EVENTS[data['hook_event_name']])
@@ -308,9 +327,16 @@ def observe(data, root, worker, run, provider, occurred_at):
     # (tailspin-parity, 2026-09-30: WORKING over a subagent's "Do you want
     # to proceed?"). The same subagent's next active edge clears its own block.
     agent = data.get('agent_id') or data.get('subagent_id') or ''
-    if agent and state not in ('blocked', 'waiting', 'active'):
-        return False
     folder = root / 'status-events' / worker / run
+    files_sent = False
+    if agent and not isolated():
+        # Claude's own report hook already names what a subagent wrote.
+        written = [] if provider == 'claude' else written_paths(data)
+        if pre or written:
+            files_sent = spool_files(folder, data, run, provider, occurred_at, pre, written)
+            pre = []
+    if agent and state not in ('blocked', 'waiting', 'active'):
+        return files_sent
     counter = folder / 'counter.json'
     # Most subagent edges are `active` with no block of their own to clear,
     # and are dropped. counter.json is replaced atomically, so it reads
@@ -319,7 +345,7 @@ def observe(data, root, worker, run, provider, occurred_at):
     if agent and state == 'active':
         seen = read_counter(counter)
         if not (seen.get('state') in ('blocked', 'waiting') and seen.get('agent') == agent):
-            return False
+            return files_sent
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (folder / 'write.lock').open('a') as lock:
         try:
@@ -327,11 +353,11 @@ def observe(data, root, worker, run, provider, occurred_at):
         except LockBudgetExceeded:
             record_error(root, 'lock_budget_exceeded', event=data.get('hook_event_name', ''),
                          budget_s=LOCK_BUDGET_S, subagent=bool(agent))
-            return False
+            return files_sent
         previous = read_counter(counter)
         if agent and state == 'active' and not (
                 previous.get('state') in ('blocked', 'waiting') and previous.get('agent') == agent):
-            return False
+            return files_sent
         # Claude also calls an AskUserQuestion notification 'permission_prompt'.
         # Preserve the explicit tool's waiting state until a real next edge.
         if data.get('hook_event_name') == 'Notification' and previous.get('state') == 'waiting':
