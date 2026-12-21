@@ -20,6 +20,9 @@ if "--version" in sys.argv:
     print("fakecraft-cli 1.2.3"); sys.exit(0)
 BROKEN = False
 INIT_FAIL = False
+ONE_FOLDER = False
+if ONE_FOLDER and sys.argv.count("--automation-read-root") > 1:
+    print("error: the argument '--automation-read-root <DIR>' cannot be used multiple times", file=sys.stderr); sys.exit(2)
 if BROKEN:
     sys.exit(3)
 args = sys.argv[1:]
@@ -40,6 +43,8 @@ for line in sys.stdin:
                        {"name": "echo", "description": "Echo back", "inputSchema": {"type": "object"}}]}
     elif m["method"] == "tools/call":
         r = {"content": [{"type": "text", "text": json.dumps({"args": m["params"], "roots": roots})}]}
+        if ONE_FOLDER and any(isinstance(v, str) and v.startswith("/") and not v.startswith(roots[0] + "/") for v in m["params"]["arguments"].values()):
+            r = {"content": [{"type": "text", "text": "outside the agent's folder"}], "isError": True}
     print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
 '''
 
@@ -400,10 +405,18 @@ class Proxy(unittest.TestCase):
         with open(bad, "w") as f:
             f.write(FAKE_CLI.replace("INIT_FAIL = False", "INIT_FAIL = True"))
         os.chmod(bad, 0o755)
+        one, dead = os.path.join(self.home, "fake-cli-one"), os.path.join(self.home, "fake-cli-dead")
+        for path, old, new in ((one, "ONE_FOLDER = False", "ONE_FOLDER = True"),
+                               (dead, "    sys.exit(3)", '    print("no licence found", file=sys.stderr); sys.exit(3)')):
+            with open(path, "w") as f:
+                f.write(FAKE_CLI.replace(old, new).replace("BROKEN = False", "BROKEN = %s" % (path == dead)))
+            os.chmod(path, 0o755)
         os.makedirs(os.path.join(self.home, "tools"))
         json.dump({"tools": {"figcraft": {"label": "FigCraft", "native": [".figcraft"], "also": [".fig"],
                                           "cli": {"path": cli, "tag": "v1", "mcp_tools": 2}},
                              "deckcraft": {"label": "DeckCraft", "native": [".deckcraft"]},
+                             "wordcraft": {"label": "WordCraft", "native": [".wordcraft"], "cli": {"path": one, "tag": "v1"}},
+                             "pdfcraft": {"label": "PdfCraft", "native": [".pdfcraft"], "cli": {"path": dead, "tag": "v1"}},
                              "gridcraft": {"label": "GridCraft", "native": [".gridcraft"],
                                            "cli": {"path": bad, "tag": "v1", "mcp_tools": 2}}}},
                   open(os.path.join(self.home, "tools", "state.json"), "w"))
@@ -446,7 +459,7 @@ class Proxy(unittest.TestCase):
         self.rpc("initialize", {"protocolVersion": "2025-06-18"})
         self.assertEqual([t["name"] for t in self.rpc("tools/list")["tools"]], ["craft_apps", "craft_tools", "craft_call"])
         _, apps = self.call("craft_apps", {})
-        self.assertEqual([a["id"] for a in json.loads(apps)], ["figcraft", "gridcraft"], "an app with no CLI is not offered")
+        self.assertEqual([a["id"] for a in json.loads(apps)], ["figcraft", "gridcraft", "pdfcraft", "wordcraft"], "an app with no CLI is not offered")
         _, tools = self.call("craft_tools", {"app": "figcraft"})
         self.assertEqual(json.loads(tools)[0], {"name": "open_file", "about": "Open a file"})
         r, out = self.call("craft_call", {"app": "figcraft", "tool": "echo", "arguments": {"x": 1}})
@@ -484,6 +497,42 @@ class Proxy(unittest.TestCase):
         whys = [x.get("why") for x in log if x["verdict"] == "tools_app_stopped"]
         self.assertIn("call_timeout", whys)
         self.assertIn("start_failed", whys)
+
+    def log_lines(self):
+        with open(os.path.join(self.home, "logs", "tools-mcp.jsonl")) as f:
+            return [json.loads(line) for line in f]
+
+    def test_an_app_that_takes_one_folder_gets_a_session_per_folder(self):
+        # 2026-12-21: WordCraft, GridCraft, PdfCraft, PhotoCraft and TextureCraft
+        # exited on the second folder, for every worker.
+        shared = os.path.join(self.craft, "wordcraft")
+        _, tools = self.call("craft_tools", {"app": "wordcraft"})
+        self.assertEqual(json.loads(tools)[0]["name"], "open_file")
+        def roots(tool, args):
+            r, out = self.call("craft_call", {"app": "wordcraft", "tool": tool, "arguments": args})
+            self.assertFalse(r.get("isError"), out)
+            return set(json.loads(out)["roots"])
+        self.assertEqual(roots("new_document", {}), {self.work}, "the worker's own folder first")
+        mine, theirs = os.path.join(self.work, "a.docx"), os.path.join(shared, "b.docx")
+        for f in (mine, theirs):
+            open(f, "w").close()
+        self.assertEqual(roots("open_file", {"path": theirs}), {shared}, "opening a file goes to its folder")
+        self.assertEqual(roots("get_text", {}), {shared}, "the next call stays with that document")
+        r, out = self.call("craft_call", {"app": "wordcraft", "tool": "save_file", "arguments": {"path": mine}})
+        self.assertTrue(r["isError"], "a save elsewhere is refused by the app, not sent to a session without the document")
+        self.assertIn(shared, r["content"][-1]["text"])
+        self.assertIn(self.work, r["content"][-1]["text"], "the refusal says where to copy it")
+        self.assertEqual(roots("get_text", {}), {shared}, "and the document is still the open one")
+        self.assertEqual(roots("open_file", {"path": mine}), {self.work})
+        seen = [x["verdict"] for x in self.log_lines()]
+        self.assertEqual(seen.count("tools_app_one_folder"), 1, "found once, then remembered")
+        self.assertIn("tools_one_folder_refused", seen)
+
+    def test_an_app_that_dies_says_why(self):
+        r, out = self.call("craft_tools", {"app": "pdfcraft"})
+        self.assertTrue(r["isError"])
+        self.assertIn("exited (code 3): no licence found", out)
+        self.assertIn("no licence found", [x for x in self.log_lines() if x["verdict"] == "tools_call_failed"][-1]["error"])
 
 
 FAKE_SYNC = r"""#!/usr/bin/env python3
