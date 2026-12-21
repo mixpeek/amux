@@ -2383,11 +2383,26 @@ superseded_keep() { # <keep> <targets, colon separated> <cap_kb> [free_gb floor_
     return 0
   fi
   [ "${cap_kb:-0}" -gt 0 ] || return 0
+  # THE SIZE PROBE SPENDS FROM THE ARM'S SHARE (Mac self RCA 20261221-181614).
+  # Up to 90 s of du per kept target ran before the prune and outside its
+  # budget: the arm took 110-134 s of a 17-40 s share in three runs, and the
+  # arms after it (user tmp, lane tmp, claude tmp, vm trim) were skipped. The
+  # probe now gets half the arm's share in all; past it a target is unmeasured.
+  # Outside a tick (no share set) the old 90 s per target stands.
+  local share=${TICK_ARM_SHARE:-0} probe_until probe_left
+  [ "$share" -gt 0 ] 2>/dev/null || share=$(( ${SUPERSEDED_SIZE_PROBE_S:-90} * 8 ))
+  probe_until=$(( $(date +%s) + share / 2 ))
   IFS=':'
   for t in $targets; do
     IFS=$IFS_OLD
     [ -n "$t" ] && [ -d "$t" ] || continue
-    kb=$(timeout "${SUPERSEDED_SIZE_PROBE_S:-90}" du -sk -- "$t" 2>/dev/null | cut -f1)
+    probe_left=$(( probe_until - $(date +%s) ))
+    [ "$probe_left" -gt "${SUPERSEDED_SIZE_PROBE_S:-90}" ] && probe_left=${SUPERSEDED_SIZE_PROBE_S:-90}
+    if [ "$probe_left" -lt 1 ]; then
+      echo "mac-cleanup: superseded artifacts: size of $t UNMEASURED, the probe spent its half of the arm's ${share}s share; keeping $keep per stem (verdict=superseded_keep_probe_out_of_share)"
+      continue
+    fi
+    kb=$(timeout "$probe_left" ${AMUX_CLEANUP_SUPERSEDED_DU:-du} -sk -- "$t" 2>/dev/null | cut -f1) || kb=''   # a probe cut short is unmeasured
     if [ -z "$kb" ]; then
       echo "mac-cleanup: superseded artifacts: size of $t UNMEASURED within ${SUPERSEDED_SIZE_PROBE_S:-90}s; keeping $keep per stem (verdict=superseded_keep_cap_unmeasured)"
       continue

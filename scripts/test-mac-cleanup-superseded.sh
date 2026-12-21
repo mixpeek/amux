@@ -108,8 +108,9 @@ TARGET_KEEP_SAVED=$TARGET_KEEP; TARGET_KEEP="$T"
 # A scan that spends longer than the arm's whole budget: before, the kept target
 # was reached only after it and the arm pruned nothing.
 find_cargo_targets_saved=$(declare -f find_cargo_targets)
-find_cargo_targets() { sleep 2; }
-prune_superseded_artifacts "$R" 3 60 0 1 > "$FIX/out.txt"
+# Scan 6 s, budget 5 s: the budget starts after the scan, with room for lsof on a loaded Mac.
+find_cargo_targets() { sleep 6; }
+prune_superseded_artifacts "$R" 3 60 0 5 > "$FIX/out.txt"
 eval "$find_cargo_targets_saved"
 check "a slow scan still reaches the kept target" no "$(ex "$D/mvs_shard-1111111111111111")"
 check "and says complete=yes" yes "$(grep -q 'complete=yes' "$FIX/out.txt" && echo yes || echo no)"
@@ -125,6 +126,15 @@ run 1 60
 check "keep 1: the second newest goes" no "$(ex "$D/mvs_shard-4444444444444444")"
 check "keep 1: the newest stays" yes "$(ex "$D/mvs_shard-5555555555555555")"
 TARGET_KEEP=$TARGET_KEEP_SAVED
+
+echo "1d. the size probe spends from the arm's share (Mac self RCA 20261221-181614)"
+mk
+printf '#!/bin/sh\nsleep 3\necho "1\t$3"\n' > "$FIX/slow-du"; chmod +x "$FIX/slow-du"
+TICK_ARM_SHARE=4; s0=$(date +%s)
+AMUX_CLEANUP_SUPERSEDED_DU="$FIX/slow-du" superseded_keep 3 "$T:$T:$T:$T" 1 > "$FIX/keep.txt"
+el=$(( $(date +%s) - s0 )); unset TICK_ARM_SHARE
+check "four slow probes stop at half a 4s share (took ${el}s)" yes "$( [ "$el" -le 3 ] && echo yes || echo no)"
+check "and the rest say why" yes "$(grep -q 'verdict=superseded_keep_probe_out_of_share' "$FIX/keep.txt" && echo yes || echo no)"
 
 echo "2. the age floor: a superseded copy younger than the floor stays"
 mk; run 3 360      # 6h floor: every copy is younger
