@@ -28,6 +28,39 @@ pub fn routes() -> Router<AppState> {
         .route("/activity", get(activity))
         .route("/broker/next", get(broker_next))
         .route("/broker/result", post(broker_result))
+        .route("/control", get(get_control).post(post_control))
+}
+
+/// `GET /control`: the owner's Follow and Take Over switches
+/// (`integrations::computer_mac::Control`). Owner only, like the activity feed.
+async fn get_control(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Response {
+    if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "computer_mac_control_refused", "read the computer-use controls") {
+        return *r;
+    }
+    Json(json!({ "measured": true, "control": mac::control(&home()) })).into_response()
+}
+
+/// `POST /control {taken_over?, follow?, by?}`: set either switch. Owner only:
+/// a worker must never hand the Mac back to itself.
+async fn post_control(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "computer_mac_control_refused", "take over or follow computer use") {
+        return *r;
+    }
+    let taken_over = body.get("taken_over").and_then(Value::as_bool);
+    let follow = body.get("follow").and_then(Value::as_bool);
+    if taken_over.is_none() && follow.is_none() {
+        return err(StatusCode::BAD_REQUEST, json!({ "error": "send {taken_over: bool} and/or {follow: bool}", "code": "bad_request" }));
+    }
+    let by = body.get("by").and_then(Value::as_str).unwrap_or("owner");
+    match mac::set_control(&home(), taken_over, follow, by) {
+        Ok(c) => Json(json!({ "ok": true, "control": c })).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": format!("could not save the controls: {e}") })),
+    }
 }
 
 /// `GET /broker/next?wait=S`: the Mac app's long poll for the next call
@@ -143,7 +176,7 @@ async fn status(
         policy.map(|p| json!({ "apps": p.apps, "any_app": p.any_app, "foreground": p.foreground }));
     match mac::endpoint(&home) {
         Err(e) => Json(
-            json!({ "up": false, "measured": true, "why": e, "worker": w, "switches": switches, "ask": ask }),
+            json!({ "up": false, "measured": true, "why": e, "worker": w, "switches": switches, "ask": ask, "control": mac::control(&home) }),
         )
         .into_response(),
         Ok(ep) => {
@@ -152,7 +185,7 @@ async fn status(
             Json(json!({
                 "up": connected, "measured": true, "app": ep.app, "driver_pid": ep.pid, "app_polling": connected,
                 "permissions": perms.as_ref().ok(), "permissions_error": perms.err(),
-                "worker": w, "switches": switches, "ask": ask,
+                "worker": w, "switches": switches, "ask": ask, "control": mac::control(&home),
                 "keys": { "apps": mac::APPS_KEY, "any_app": mac::ANY_APP_KEY, "foreground": mac::FOREGROUND_KEY },
             }))
             .into_response()
@@ -323,6 +356,11 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
         }
         err(StatusCode::FORBIDDEN, body)
     };
+    // Take Over: the owner has the Mac, so nothing that acts is sent, whatever
+    // the app gate would have said. Reads still answer.
+    if (mac::acts(&tool) || mac::step_tools(&args).iter().any(|t| mac::acts(t))) && mac::control(&home).taken_over {
+        return refuse(mac::taken_over_refusal());
+    }
     if let Err(r) = mac::decide(&tool, &args, &apps, &policy) {
         return refuse(r);
     }
@@ -482,7 +520,9 @@ async fn activity(
         }
     };
     let (rows, n) = mac::activity(&home(), who, limit);
-    Json(json!({ "measured": true, "n_considered": n, "returned": rows.len(), "rows": rows }))
+    // The owner's switches ride along, so the Mac app's one-second poll and
+    // the Computer tab see a Take Over or Follow from the other surface.
+    Json(json!({ "measured": true, "n_considered": n, "returned": rows.len(), "rows": rows, "control": mac::control(&home()) }))
         .into_response()
 }
 
@@ -613,6 +653,37 @@ mod tests {
         let (st, v) = call(&app, "POST", "/call", &[("x-amux-session", "w1")],
             Some(serde_json::json!({ "tool": "list_apps", "args": {} }))).await;
         assert_eq!((st, v["code"].as_str(), v["sent"].as_bool()), (StatusCode::SERVICE_UNAVAILABLE, Some("app_not_polling"), Some(false)), "{v}");
+    }
+
+    /// Take Over and Follow are the owner's switches; while the owner has the
+    /// Mac an acting call is refused before anything reaches the driver.
+    #[tokio::test]
+    async fn take_over_is_the_owners_and_refuses_acting_calls() {
+        use crate::api::standing_approvals::tests::{call, test_state};
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(d.path());
+        std::fs::create_dir_all(d.path().join("cua")).unwrap();
+        std::fs::write(mac::endpoint_path(d.path()),
+            format!(r#"{{"binary":"/bin/sh","pid":{},"app":"com.amux.desktop"}}"#, std::process::id())).unwrap();
+        let mut state = test_state();
+        state.auth_token = Some("owner-secret".into());
+        let app = routes().with_state(state);
+        let owner = [("authorization", "Bearer owner-secret")];
+        let on = serde_json::json!({ "taken_over": true, "by": "dashboard" });
+        let (st, _) = call(&app, "POST", "/control", &[("x-amux-session", "w1")], Some(on.clone())).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "a worker cannot set the owner's controls");
+        let (st, v) = call(&app, "POST", "/control", &owner, Some(on)).await;
+        assert_eq!((st, v["control"]["taken_over"].as_bool()), (StatusCode::OK, Some(true)), "{v}");
+        // The app is polling, so the only thing between the call and the driver is the gate.
+        let (st, _) = call(&app, "GET", "/broker/next?wait=0", &owner, None).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, v) = call(&app, "POST", "/call", &[("x-amux-session", "w1")],
+            Some(serde_json::json!({ "tool": "click", "args": { "pid": 1, "x": 1, "y": 1 } }))).await;
+        assert_eq!((st, v["code"].as_str(), v["sent"].as_bool()), (StatusCode::FORBIDDEN, Some("owner_took_over"), Some(false)), "{v}");
+        let (st, v) = call(&app, "GET", "/control", &owner, None).await;
+        assert_eq!((st, v["control"]["taken_over"].as_bool()), (StatusCode::OK, Some(true)));
+        let (st, v) = call(&app, "POST", "/control", &owner, Some(serde_json::json!({ "taken_over": false }))).await;
+        assert_eq!((st, v["control"]["taken_over"].as_bool()), (StatusCode::OK, Some(false)));
     }
 
     /// A worker reads its own Mac activity; every worker's is the owner's.

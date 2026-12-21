@@ -456,6 +456,82 @@ pub fn acts(tool: &str) -> bool {
         )
 }
 
+/// The owner's live controls over computer use on this Mac (Athena's Follow
+/// and Take Over banner, research/athena-vs-amux-2026-12-20.md item 14):
+///
+/// - `taken_over`: the owner has the Mac. Every call that acts is refused
+///   with `owner_took_over` until the owner hands control back; reads still
+///   answer, so a worker can see what changed when it resumes.
+/// - `follow`: the Mac app brings the app a worker drives to the front, so
+///   the owner can watch it work. Off by default: it moves the owner's focus.
+///
+/// Kept in `<AMUX_HOME>/cua/control.json`, so the Mac app's panel and the
+/// dashboard's Computer tab read and set the same two switches.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Control {
+    #[serde(default)]
+    pub taken_over: bool,
+    #[serde(default)]
+    pub follow: bool,
+    /// Unix ms of the last change, and who made it (the surface: mac, dashboard).
+    #[serde(default)]
+    pub changed_at: i64,
+    #[serde(default)]
+    pub changed_by: String,
+}
+
+pub fn control_path(home: &Path) -> PathBuf {
+    home.join("cua").join("control.json")
+}
+
+/// The switches now. A missing or unreadable file is both off: today's behaviour.
+pub fn control(home: &Path) -> Control {
+    std::fs::read_to_string(control_path(home))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Change one or both switches and log the verdict a sweep reads.
+pub fn set_control(home: &Path, taken_over: Option<bool>, follow: Option<bool>, by: &str) -> std::io::Result<Control> {
+    let mut c = control(home);
+    let before = c.clone();
+    if let Some(t) = taken_over {
+        c.taken_over = t;
+    }
+    if let Some(f) = follow {
+        c.follow = f;
+    }
+    c.changed_at = chrono::Utc::now().timestamp_millis();
+    c.changed_by = by.chars().filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-').take(32).collect();
+    let p = control_path(home);
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = p.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&c).unwrap_or_default())?;
+    std::fs::rename(&tmp, &p)?;
+    if before.taken_over != c.taken_over {
+        tracing::warn!(by = %c.changed_by, measured = true, n_considered = 1,
+            verdict = if c.taken_over { "computer_mac_taken_over" } else { "computer_mac_handed_back" },
+            "[computer-mac] the owner {} the Mac", if c.taken_over { "took over" } else { "handed back" });
+    }
+    if before.follow != c.follow {
+        tracing::info!(by = %c.changed_by, follow = c.follow, measured = true, n_considered = 1,
+            verdict = "computer_mac_follow_set", "[computer-mac] follow mode changed");
+    }
+    Ok(c)
+}
+
+/// The refusal an acting call gets while the owner has the Mac.
+pub fn taken_over_refusal() -> Refusal {
+    Refusal {
+        code: "owner_took_over",
+        error: "the owner took over this Mac; nothing was sent".into(),
+        next: "wait for the owner to hand control back (the amux Mac app's panel or the worker's Computer tab), then read the window again before acting".into(),
+    }
+}
+
 /// A refusal the model can act on: what happened, that nothing was sent, what to do next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -1405,6 +1481,20 @@ mod tests {
         let mut p = pol(&["*"]);
         p.foreground = true;
         assert!(decide("click", &a, &s, &p).is_ok());
+    }
+
+    #[test]
+    fn take_over_and_follow_default_off_and_persist() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(control(d.path()), Control::default());
+        let c = set_control(d.path(), Some(true), None, "dashboard").unwrap();
+        assert!(c.taken_over && !c.follow);
+        assert_eq!(control(d.path()).changed_by, "dashboard");
+        let c = set_control(d.path(), None, Some(true), "mac").unwrap();
+        assert!(c.taken_over && c.follow, "one switch leaves the other alone");
+        let c = set_control(d.path(), Some(false), None, "mac").unwrap();
+        assert!(!c.taken_over && c.follow);
+        assert_eq!(taken_over_refusal().code, "owner_took_over");
     }
 
     #[test]

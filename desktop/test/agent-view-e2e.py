@@ -175,6 +175,30 @@ try:
     check("8 seconds after the last step it goes away", gone and not state(ap.pid)["agent_view"]["outline"]
           and "●" not in state(ap.pid)["status_menu"]["title"], state(ap.pid)["agent_view"])
 
+    # ── Follow and Take Over ──
+    # The dashboard sets Follow on the server; the app adopts it from its poll.
+    code, r = owner("POST", "/api/computer/mac/control", {"follow": True, "by": "dashboard"})
+    check("the owner turns Follow on from the dashboard", code == 200 and r.get("control", {}).get("follow") is True, (code, r))
+    activity({"ts": int(time.time() * 1000), "worker": W, "tool": "click", "apps": "Amux Dev (com.amux.desktop.dev)",
+              "pid": ap.pid, "window_id": win["number"], "verdict": "called", "screenshot": shot})
+    av = wait(lambda: (lambda v: v if v.get("follow") and v.get("last_followed") else None)(state(ap.pid)["agent_view"]), 8) or state(ap.pid)["agent_view"]
+    check("the app follows the worker to the app it drives", av.get("follow_box") and av.get("last_followed") == "com.amux.desktop.dev", av)
+    check("  (a quiet test copy only logs it, never comes to the front)",
+          f"verdict=agent_follow_brought_forward pid={ap.pid} app=com.amux.desktop.dev skipped=test_copy" in read(LOG), read(LOG)[-600:])
+    send(ap.pid, "amux://test/agentview?take_over=1")
+    av = wait(lambda: (lambda v: v if v.get("taken_over") else None)(state(ap.pid)["agent_view"]), 6) or state(ap.pid)["agent_view"]
+    check("Take Over on the panel hands the Mac to the owner", av.get("taken_over") and av.get("take_over_title") == "Hand Back", av)
+    code, r = owner("GET", "/api/computer/mac/control")
+    check("  and the server has it", code == 200 and r.get("control", {}).get("taken_over") is True
+          and r["control"].get("changed_by") == "mac", (code, r))
+    check("  and logs it", f"verdict=agent_take_over worker={W}" in read(LOG), read(LOG)[-600:])
+    time.sleep(9)   # past the 8 s a step shows for
+    av = state(ap.pid)["agent_view"]
+    check("the panel stays up while the owner has the Mac, after the last step", av["preview"] and "You have the Mac" in av["headline"], av)
+    code, r = owner("POST", "/api/computer/mac/control", {"taken_over": False, "follow": False, "by": "dashboard"})
+    av = wait(lambda: (lambda v: v if not v.get("taken_over") and not v["preview"] else None)(state(ap.pid)["agent_view"]), 8) or state(ap.pid)["agent_view"]
+    check("Hand Back from the dashboard reaches the app, and the panel goes", code == 200 and not av.get("taken_over") and not av["preview"], av)
+
     # ── Quick Ask ──
     send(ap.pid, "amux://test/quickask?show=1")
     qa = wait(lambda: (lambda q: q if W in q["workers"] else None)(state(ap.pid)["quick_ask"]), 10) or state(ap.pid)["quick_ask"]

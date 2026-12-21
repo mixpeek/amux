@@ -12,6 +12,15 @@ import Carbon.HIToolbox
 //   exact window being driven. Both come from the server's activity feed
 //   (GET /api/computer/mac/activity), polled each second while the driver
 //   runs, and show for 8 seconds after the last step.
+// - Follow and Take Over (Athena's follow banner): Follow brings the app a
+//   worker drives to the front, once each time the worker moves to another
+//   app, so the owner can watch. Take Over hands the Mac back to the owner:
+//   the server refuses every acting call (`owner_took_over`) and this app
+//   answers any job already queued with the same refusal, until Hand Back.
+//   Both switches live on the server (POST /api/computer/mac/control), so the
+//   dashboard's Computer tab sets the same ones; they ride along on the
+//   activity poll. Verdicts: agent_follow_set, agent_follow_brought_forward,
+//   agent_take_over, agent_hand_back, computer_use_job_refused_taken_over.
 // - Both are left out of screen capture (sharingType = .none), so they never
 //   land in a worker's screenshot or the owner's screen share.
 // - QuickAsk: ⌥Space from any app opens a small panel to send a worker a
@@ -47,11 +56,65 @@ final class AgentWatch {
         app.api("/api/computer/mac/activity?limit=5") { [weak self] obj in
             self?.polling = false
             let rows = ((obj as? [String: Any])?["rows"] as? [[String: Any]]) ?? []
+            if let c = (obj as? [String: Any])?["control"] as? [String: Any] { self?.adopt(c) }
             let now = Date().timeIntervalSince1970 * 1000
             let live = rows.first { ($0["verdict"] as? String) == "called"
                 && now - (($0["ts"] as? Double) ?? 0) < AgentWatch.showFor * 1000 }
             self?.show(live)
         }
+    }
+
+    // ── Follow and Take Over ──
+    /// The owner's switches as the server last said (or as just set here).
+    private(set) var follow = false
+    private(set) var takenOver = false
+    private var followedPID: Int?
+    /// The last app Follow brought forward, for the test state.
+    private(set) var lastFollowed = ""
+    private var localSetAt: Date?
+
+    /// The server's copy wins, so a change made in the dashboard reaches here.
+    func adopt(_ c: [String: Any]) {
+        // A poll that left before this app's own change would undo it for a second.
+        if let at = localSetAt, Date().timeIntervalSince(at) < 3 { return }
+        let f = c["follow"] as? Bool ?? false, t = c["taken_over"] as? Bool ?? false
+        if f != follow || t != takenOver { dlog("verdict=agent_control_adopted follow=\(f ? 1 : 0) taken_over=\(t ? 1 : 0) by=\(c["changed_by"] as? String ?? "-")") }
+        if f != follow { followedPID = nil }
+        follow = f; takenOver = t
+        if _madePanels || t { preview.sync(follow: follow, takenOver: takenOver) }
+    }
+
+    /// Sets either switch on the server; the local copy changes at once.
+    func setControl(follow f: Bool? = nil, takenOver t: Bool? = nil) {
+        localSetAt = Date()
+        if let f = f { follow = f; followedPID = nil; dlog("verdict=agent_follow_set on=\(f ? 1 : 0)") }
+        if let t = t { takenOver = t; dlog("verdict=\(t ? "agent_take_over" : "agent_hand_back") worker=\(lastWorker)") }
+        preview.sync(follow: follow, takenOver: takenOver)
+        var body: [String: Any] = ["by": "mac"]
+        if let f = f { body["follow"] = f }
+        if let t = t { body["taken_over"] = t }
+        app?.api("/api/computer/mac/control", method: "POST", body: body) { obj in
+            let ok = ((obj as? [String: Any])?["ok"] as? Bool) == true
+            if !ok { dlog("verdict=agent_control_not_saved follow=\(f.map { $0 ? "1" : "0" } ?? "-") taken_over=\(t.map { $0 ? "1" : "0" } ?? "-")") }
+        }
+        show(row)
+    }
+
+    /// Follow: bring the driven app forward, once per app the worker moves to.
+    /// A quiet test copy never comes to the front, so it logs what it would do.
+    private func followIfOn(_ r: [String: Any]) {
+        guard follow, !takenOver, let pid = r["pid"] as? Int, pid != followedPID else { return }
+        followedPID = pid
+        guard let ra = NSRunningApplication(processIdentifier: pid_t(pid)) else {
+            dlog("verdict=agent_follow_missed pid=\(pid) why=no_such_app"); return
+        }
+        lastFollowed = ra.bundleIdentifier ?? ra.localizedName ?? "\(pid)"
+        if desktopTestMode {
+            dlog("verdict=agent_follow_brought_forward pid=\(pid) app=\(lastFollowed) skipped=test_copy")
+            return
+        }
+        let ok = ra.activate()
+        dlog("verdict=agent_follow_brought_forward pid=\(pid) app=\(lastFollowed) ok=\(ok ? 1 : 0)")
     }
 
     private var lastWorker = ""
@@ -60,7 +123,13 @@ final class AgentWatch {
         row = r
         guard let r = r else {
             if was { dlog("verdict=agent_view_hidden worker=\(lastWorker)") }
-            if _madePanels { preview.hide(); outline.hide() }
+            if _madePanels { outline.hide() }
+            // While the owner has the Mac, the panel stays up: Hand Back lives on it.
+            if takenOver && MacComputer.shared.running {
+                _madePanels = true
+                preview.show(headline: "You have the Mac. Workers wait until you hand it back.", screenshot: nil, worker: lastWorker)
+                preview.sync(follow: follow, takenOver: true)
+            } else if _madePanels { preview.hide() }
             app?.menuBar?.setAgent(nil)
             return
         }
@@ -71,6 +140,8 @@ final class AgentWatch {
         lastWorker = worker
         _madePanels = true
         preview.show(headline: headline, screenshot: r["screenshot"] as? String, worker: worker)
+        preview.sync(follow: follow, takenOver: takenOver)
+        followIfOn(r)
         if let pid = r["pid"] as? Int, let wid = r["window_id"] as? Int, let f = windowFrame(pid: pid, windowID: wid) {
             outline.show(frame: f, label: "amux: \(worker) is working in this window")
         } else {
@@ -90,11 +161,14 @@ final class AgentWatch {
     }
 
     var state: [String: Any] {
-        guard _madePanels else { return ["preview": false, "outline": false, "made": false, "worker": lastWorker] }
+        guard _madePanels else { return ["preview": false, "outline": false, "made": false, "worker": lastWorker,
+                                         "follow": follow, "taken_over": takenOver] }
         return ["preview": preview.panel.isVisible, "headline": preview.headline.stringValue,
                 "has_image": preview.image.image != nil, "preview_capturable": preview.panel.sharingType != .none,
                 "outline": outline.panel.isVisible, "outline_frame": NSStringFromRect(outline.panel.frame),
-                "outline_capturable": outline.panel.sharingType != .none, "worker": lastWorker, "made": true]
+                "outline_capturable": outline.panel.sharingType != .none, "worker": lastWorker, "made": true,
+                "follow": follow, "taken_over": takenOver, "take_over_title": preview.takeOver.title,
+                "follow_box": preview.followBox.state == .on, "last_followed": lastFollowed]
     }
 }
 
@@ -102,6 +176,8 @@ final class AgentPreview: NSObject {
     let panel: NSPanel
     let headline = NSTextField(labelWithString: "")
     let image = NSImageView()
+    let takeOver = NSButton(title: "Take Over", target: nil, action: nil)
+    let followBox = NSButton(checkboxWithTitle: "Follow", target: nil, action: nil)
     private var worker = ""
 
     override init() {
@@ -133,7 +209,14 @@ final class AgentPreview: NSObject {
         let watch = NSButton(title: "Watch", target: self, action: #selector(watch(_:)))
         watch.bezelStyle = .rounded
         watch.toolTip = "Open this worker"
-        let buttons = NSStackView(views: [watch, stop])
+        takeOver.target = self
+        takeOver.action = #selector(takeOverPressed(_:))
+        takeOver.bezelStyle = .rounded
+        takeOver.toolTip = "Take the Mac back: workers' clicks and typing wait until you hand it back"
+        followBox.target = self
+        followBox.action = #selector(followPressed(_:))
+        followBox.toolTip = "Bring the app the worker is using to the front, so you can watch"
+        let buttons = NSStackView(views: [watch, takeOver, stop, followBox])
         let col = NSStackView(views: [headline, image, buttons])
         col.orientation = .vertical
         col.alignment = .leading
@@ -163,6 +246,14 @@ final class AgentPreview: NSObject {
     func hide() { panel.orderOut(nil); image.image = nil }
 
     @objc func stop(_ sender: Any?) { MacComputer.shared.stopByOwner() }
+    @objc func takeOverPressed(_ sender: Any?) { AgentWatch.shared.setControl(takenOver: !AgentWatch.shared.takenOver) }
+    @objc func followPressed(_ sender: Any?) { AgentWatch.shared.setControl(follow: followBox.state == .on) }
+    /// The two controls say what the switches are now.
+    func sync(follow: Bool, takenOver: Bool) {
+        takeOver.title = takenOver ? "Hand Back" : "Take Over"
+        followBox.state = follow ? .on : .off
+        followBox.isEnabled = !takenOver
+    }
     @objc func watch(_ sender: Any?) {
         let safe = worker.allSatisfy { $0.isLetter || $0.isNumber || "-_.".contains($0) }
         if safe, !worker.isEmpty { AmuxDesktop.delegate.openNotificationTab("#peek=" + worker, why: "agent_preview") }
