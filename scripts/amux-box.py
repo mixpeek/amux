@@ -1056,6 +1056,12 @@ def teardown(st, why, inst=None) -> bool:
         stopped = int(dt.datetime.fromisoformat(inst["lastStopTimestamp"]).timestamp())
     elif inst is None and why == "ttl":
         stopped = min(stopped, st["expires"])
+    # A second pass over a box whose cleanup did not finish: the machine is already gone, so it
+    # ended when the first receipt says, for that reason. Taking "now" wrote 152.52 h for a box
+    # that ran 0.22 h (2026-12-21, box-amux-cloud-46874b).
+    first = st.get("receipt") or {}
+    if inst is None and first.get("ended"):
+        started, stopped, why = first["started"], first["ended"], first["why"]
     if st.get("goal_agent") and not st.get("worker_screen") and (is_modal(st) or inst is not None):
         try:
             rc_, out_, _ = on_box(g, st, "sudo -u amux -H bash -lc " + shlex.quote(
