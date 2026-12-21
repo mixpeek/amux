@@ -5326,6 +5326,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/workers/{name}/checkpoints",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/workers/{name}/checkpoints/{n}/restore",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/workers/{name}/isolation",
         methods: &["GET"],
     },

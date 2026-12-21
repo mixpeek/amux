@@ -1158,6 +1158,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_ckptRestore": {
+      "kind": "command._ckptRestore",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_clearBlockedOps": {
       "kind": "command._clearBlockedOps",
       "feedback_required": true,

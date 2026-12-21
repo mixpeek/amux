@@ -32,6 +32,7 @@ pub mod worker_identity;
 pub mod app_identity;
 pub mod capabilities;
 pub mod cli_sandbox;
+pub mod turn_checkpoints;
 pub mod customer_isolation;
 pub mod at_rest;
 pub mod approval_cards;
@@ -516,6 +517,8 @@ pub fn router_with_connector_transport(
         .nest("/api/record-versions", record_versions::routes())
         .route("/api/workers/{name}/capabilities", axum::routing::get(capabilities::view))
         .route("/api/workers/{name}/sandbox", axum::routing::get(cli_sandbox::view))
+        .route("/api/workers/{name}/checkpoints", axum::routing::get(turn_checkpoints::list_handler))
+        .route("/api/workers/{name}/checkpoints/{n}/restore", axum::routing::post(turn_checkpoints::restore_handler))
         .route("/api/workers/{name}/isolation", axum::routing::get(customer_isolation::view))
         .route("/api/security/at-rest", axum::routing::get(at_rest::view))
         .route("/api/security/at-rest/decrypt", axum::routing::post(at_rest::decrypt))

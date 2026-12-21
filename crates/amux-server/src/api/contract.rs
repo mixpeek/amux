@@ -2431,6 +2431,7 @@ async fn counters_route(axum::extract::State(state): axum::extract::State<AppSta
         "connector_token": super::connector_scope::report(),
         "capabilities": super::capabilities::report(),
         "cli_sandbox": super::cli_sandbox::report(),
+        "turn_checkpoints": super::turn_checkpoints::report(),
         "customer_isolation": super::customer_isolation::report(),
         "at_rest": crate::integrations::at_rest::report(),
         "schedule_authority": super::schedule_authority::report(),

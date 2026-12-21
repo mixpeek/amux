@@ -152,6 +152,8 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | + (_chipEditing ? ( | `_chipPress` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + | `_chromeAddTab` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_chromeCloseTab` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | Turns | `_ckptOpen` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | Restore this turn | `_ckptRestore` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | Copy | `_clipCopy` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Forget this item | `_clipForget` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_clipPin` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1579,6 +1581,8 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Copy reply | `_chatCopy` | onclick |
 | app.js | div | `_chromeSwitchTab` | onclick |
 | app.js | button | `_chromeToggleCollapse` | onclick |
+| app.js | Close | `_ckptClose` | onclick |
+| app.js | Close turns | `_ckptClose` | onclick |
 | index.html | Remove template | `_clearTemplate` | onclick |
 | index.html | Done | `_closePeekFilters` | onclick |
 | app.js | + | `_closePeekMore` | onclick |
@@ -1603,6 +1607,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Copy | `_copyTextWithToast` | onclick |
 | app.js | Copy | `_copyTextWithToast` | onclick |
 | app.js | Copy id  | `_copyTextWithToast` | onclick |
+| index.html | Outside amux | `_costOutsideToggle` | onclick |
 | app.js | Close | `_crmClose` | onclick |
 | app.js | Close | `_crmClose` | onclick |
 | app.js | Close | `_crmClose` | onclick |

@@ -3659,6 +3659,11 @@
     .commits-detail-empty { display: none; }
   }
   .git-panel-header { display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3-5);border-bottom:1px solid var(--border);flex-shrink:0;flex-wrap:wrap; }
+  @media (max-width: 600px) { .git-panel-header { flex-wrap:nowrap;overflow-x:auto; } .git-panel-header .btn { min-height:44px;flex-shrink:0; } }
+  .ckpt-list { display:flex;flex-direction:column;gap:var(--space-1-5); }
+  .ckpt-row { display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) 0;border-bottom:1px solid var(--border); }
+  .ckpt-meta { display:flex;flex-direction:column;flex:1;min-width:0; }
+  @media (max-width: 600px) { .ckpt-row .btn { min-height:44px; } }
   .git-panel-body { display:flex;flex:1;min-height:0;overflow:hidden;position:relative; }
   /* Left: collapsible dir tree (sidebar) */
   .git-tree-panel { width:200px;flex-shrink:0;border-right:1px solid color-mix(in srgb, var(--card) 74%, var(--term-text));overflow-y:auto;padding:var(--space-1) 0;background:color-mix(in srgb, var(--card) 96%, var(--on-solid));transition:transform 0.2s ease,opacity 0.2s ease;position:relative; }

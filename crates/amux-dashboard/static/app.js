@@ -6761,7 +6761,7 @@ const _origFetch = window.fetch.bind(window);
 // handed the Models tab the synthetic {ok:true,queued:true}, which it drew as
 // "Done." over a result reading "undefined" (owner's screenshot). A replayed
 // run or Ollama pull hours later is a download nobody is waiting for.
-const _OUTBOX_SKIP = /\/api\/(inference\/|palette\/(?:visit|history\/import)(?:[?#]|$)|sessions\/[^/?#]+\/delete(?:[?#]|$)|email\/(?:approve|reject)\/|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|history\/ask|config\/cross-group|gateway\/switch-org)/;
+const _OUTBOX_SKIP = /\/api\/(inference\/|palette\/(?:visit|history\/import)(?:[?#]|$)|sessions\/[^/?#]+\/delete(?:[?#]|$)|email\/(?:approve|reject)\/|connectors\/[^/]+\/(?:auth|token|test)(?:[?#]|$)|connection\/|client-debug|speedtest|tts|lookup|sql|suggest-branch|terminal\/|upload|fs\/upload|sessions\/login\/|tunnel\/|push\/test|browser|(?:files\/)?mdai\/(?:run|chat)(?:[?#]|$)|history\/ask|config\/cross-group|gateway\/switch-org|workers\/[^/]+\/checkpoints\/)/;
 const _OUTBOX_METHODS = { POST: 1, PATCH: 1, PUT: 1, DELETE: 1 };
 function _outboxQueueable(url, init) {
   if (!url || typeof url !== 'string') return false;
@@ -19772,6 +19772,65 @@ async function loadPeekGit() {
     if (_peekStale(asked, 'git')) return;
     document.getElementById('peek-git-loading').textContent = 'Failed to load git info.';
   }
+}
+
+// Turn checkpoints (api/turn_checkpoints.rs): the worker's checkout as it was
+// at the end of each recent turn. Restoring is the owner's; the server answers
+// a worker 403 checkpoint_restore_owner_only. A restore first records the
+// current state, so it is undone by restoring that newest entry.
+async function _ckptOpen() {
+  const w = peekSession;
+  if (!w) return;
+  let ov = document.getElementById('ckpt-dialog');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'ckpt-dialog'; ov.className = 'modal-overlay active';
+    ov.addEventListener('mousedown', e => { if (e.target === ov) _ckptClose(); });
+    ov.addEventListener('keydown', e => { if (e.key === 'Escape') _ckptClose(); });
+    document.body.appendChild(ov);
+  }
+  ov.dataset.worker = w;
+  ov.innerHTML = '<section class="modal" role="dialog" aria-modal="true" aria-labelledby="ckpt-title">'
+    + '<header class="modal-header"><div><h3 id="ckpt-title">Turns</h3><p class="ui-help">' + esc(w) + '\u2019s files at the end of each recent turn</p></div>'
+    + '<button class="modal-close" aria-label="Close turns" onclick="_ckptClose()">\u00d7</button></header>'
+    + '<div class="modal-body" id="ckpt-body"><div class="ui-help">Loading\u2026</div></div>'
+    + '<footer class="modal-footer"><span class="ui-help" id="ckpt-foot"></span><button class="btn" onclick="_ckptClose()">Close</button></footer></section>';
+  await _ckptLoad(w);
+}
+function _ckptClose() { document.getElementById('ckpt-dialog')?.remove(); }
+async function _ckptLoad(w) {
+  const body = document.getElementById('ckpt-body');
+  if (!body) return;
+  let d = null;
+  try { const r = await fetch(API + '/api/workers/' + encodeURIComponent(w) + '/checkpoints'); d = await r.json(); if (!r.ok) throw new Error(d.error || r.status); }
+  catch (e) { body.innerHTML = '<div class="ui-error">Could not load turns: ' + esc(String(e.message || e)) + '</div>'; return; }
+  if (document.getElementById('ckpt-dialog')?.dataset.worker !== w) return;
+  const foot = document.getElementById('ckpt-foot');
+  if (foot) foot.textContent = d.enabled ? 'Keeps the last ' + d.keep : '';
+  const items = d.items || [];
+  let html = '';
+  if (!d.enabled) html += '<p class="ui-help">Turn checkpoints are off for this worker. Set ' + esc(d.key) + '=1 in its Configurations tab (or for a group, or globally) to record one at the end of every turn that changed a file.</p>';
+  if ((d.shared_with || []).length) html += '<p class="ui-help">This checkout is shared with ' + esc(d.shared_with.join(', ')) + '. A restore rewrites their files too.</p>';
+  if (!items.length) { body.innerHTML = html + '<div class="ui-help">No turns recorded yet.</div>'; return; }
+  html += '<div class="ckpt-list" role="list">' + items.map(c =>
+    '<div class="ckpt-row" role="listitem"><div class="ckpt-meta"><b>Turn ' + c.n + '</b>'
+    + '<span class="ui-help">' + esc(c.label === 'turn' ? '' : c.label) + (c.label === 'turn' ? '' : ' \u00b7 ') + esc(timeAgo(c.at))
+    + (c.files_changed >= 0 ? ' \u00b7 ' + c.files_changed + (c.files_changed === 1 ? ' file' : ' files') : '') + '</span></div>'
+    + '<button class="btn" onclick="_ckptRestore(' + Number(c.n) + ')">Restore this turn</button></div>').join('') + '</div>';
+  body.innerHTML = html;
+}
+async function _ckptRestore(n) {
+  const w = document.getElementById('ckpt-dialog')?.dataset.worker;
+  if (!w) return;
+  const ok = await showConfirm('Put ' + w + '\u2019s files back to how they were at the end of turn ' + n + '? Files made since then are removed. '
+    + 'The current files are saved as a new turn first, so you can restore them. Commits and the staged index are left alone.', 'Restore turn ' + n, true);
+  if (!ok) return;
+  const r = await apiCall(API + '/api/workers/' + encodeURIComponent(w) + '/checkpoints/' + n + '/restore', { method: 'POST' });
+  if (!r) return;
+  const d = await r.json().catch(() => ({}));
+  showToast('Restored turn ' + n + ': ' + (d.written || 0) + ' written, ' + (d.deleted || 0) + ' removed. Undo: restore turn ' + d.undo + '.');
+  await _ckptLoad(w);
+  if (_peekTab === 'git') loadPeekGit();
 }
 
 function _renderPeekGit(d) {

@@ -269,6 +269,15 @@ so a gcloud lane can be granted instead of broken), `-kube` denies, `*` and `-*`
 cover all; the view lists each credential with its decision and an unknown name is
 logged, never guessed.
 
+**Turn checkpoints** (`api/turn_checkpoints.rs`): with `AMUX_TURN_CHECKPOINTS=1`
+(worker, group or global; off by default) each turn end records the worker's checkout
+as `refs/amux/checkpoints/<worker>/<n>` from a temporary index, so its index and HEAD
+are untouched; clean and unchanged trees are skipped; `AMUX_TURN_CHECKPOINT_KEEP`
+(20) per worker. `GET /api/workers/{name}/checkpoints` lists them (the owner or the
+worker); `POST .../checkpoints/{n}/restore` is the owner's (a worker gets 403
+`checkpoint_restore_owner_only`) and checkpoints the current state first. Isolated
+workers are skipped. Counters are under `turn_checkpoints`.
+
 **Customer boundary** (governance PR 17, `api/customer_isolation.rs`): the owner
 marks a group (or a worker, or the whole server) with `AMUX_CAP_ISOLATION=boundary`;
 the most specific layer wins, so `none` on a worker opts it out. A boundary worker's
