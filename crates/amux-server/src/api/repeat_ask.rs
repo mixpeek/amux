@@ -54,7 +54,7 @@ const STOPWORDS: [&str; 24] = [
 
 /// The dashboard prefixes a local clock stamp (`[08:16 PM] ...`). It differs
 /// on every send of the same text and must not count against a repeat.
-fn strip_clock_stamp(text: &str) -> &str {
+pub(super) fn strip_clock_stamp(text: &str) -> &str {
     let t = text.trim_start();
     if let Some(rest) = t.strip_prefix('[') {
         if let Some(end) = rest.find(']') {

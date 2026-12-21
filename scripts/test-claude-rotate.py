@@ -474,6 +474,23 @@ expect(rot.trial_login("cur@x", {"claudeAiOauth": {"refreshToken": "c"}}) is not
        "a rate-limited /usage with a prompt that answers still passes")
 _panes = {"w1": _ref + "\n❯\n", "w2": "working\n❯\n"}
 _real_amux = rot._amux
+_reads = []
+def _viewport(path):
+    _reads.append(path)
+    return {"output": _panes[path.split("/")[3]], "history": _ref}
+rot._amux = _viewport
+expect(rot.refused_workers([{"name": w, "running": True} for w in _panes] +
+                           [{"name": "raw", "isolated": True, "running": True}]) == ["w1"],
+       "refusal checks read only visible output on managed workers")
+expect(len(_reads) == 2 and all("live=1" in path and "notrim=1" in path for path in _reads),
+       "polls do not retrieve scrollback or trim the visible frame against the transcript")
+rot.status_frame({"name": "w1", "backend": "herdr"})
+rot.status_frame({"name": "w2", "provider": "codex"})
+expect(all(path.endswith("?lines=12") for path in _reads[-2:]), "other backends keep their capture path")
+from unittest.mock import patch
+with patch.dict(os.environ, {"AMUX_ROTATE_LIVE_PEEK": "0"}):
+    rot.status_frame({"name": "w1"})
+expect(_reads[-1].endswith("?lines=12"), "the operator can restore the earlier polling request")
 rot._amux = lambda path, body=None: (
     [{"name": n, "running": True} for n in _panes] if path == "/api/sessions"
     else {"output": _panes[path.split("/")[3]]})

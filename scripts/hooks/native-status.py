@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Passive provider lifecycle observer. No stdout, prompt changes or policy decisions.
+"""Passive provider lifecycle observer and a separate managed-worker context read.
 
 Persist before delivery; the server replays pending events after an outage. The
 launch identity is inherited, never looked up afresh by an old hook process.
@@ -230,6 +230,23 @@ def deliver(root, worker, run):
             return
 
 
+def report_client(root, worker, ssl, urllib_request):
+    # The context read and status delivery use the same authenticated channel.
+    token = (root / 'auth_token').read_text().strip()
+    context = ssl.create_default_context(cafile=str(root / 'tls' / 'cert.pem'))
+    url = os.environ['AMUX_STATUS_URL'] + '/api/sessions/' + worker + '/report'
+    headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
+               'X-Amux-Session': worker}
+    if os.environ.get('AMUX_WORKER_TOKEN'):
+        headers['X-Amux-Worker-Token'] = os.environ['AMUX_WORKER_TOKEN']
+
+    def request(payload, timeout):
+        req = urllib_request.Request(url, data=json.dumps(payload).encode(), headers=headers)
+        with urllib_request.urlopen(req, context=context, timeout=timeout) as response:
+            return json.load(response)
+    return request
+
+
 def deliver_once(root, worker, folder, ssl, urllib_request):
     """Send every spooled edge. False when another deliverer holds the lock."""
     with (folder / 'deliver.lock').open('a') as lock:
@@ -237,18 +254,10 @@ def deliver_once(root, worker, folder, ssl, urllib_request):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return False
-        token = (root / 'auth_token').read_text().strip()
-        context = ssl.create_default_context(cafile=str(root / 'tls' / 'cert.pem'))
+        request = report_client(root, worker, ssl, urllib_request)
         for path in pending(folder):
             payload = json.loads(path.read_text())
-            url = os.environ['AMUX_STATUS_URL'] + '/api/sessions/' + worker + '/report'
-            req = urllib_request.Request(url, data=json.dumps(payload).encode(), headers={
-                'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
-                'X-Amux-Session': worker,
-                # Contract rule 10 (AH-387): the lane's minted identity.
-                **({'X-Amux-Worker-Token': os.environ['AMUX_WORKER_TOKEN']} if os.environ.get('AMUX_WORKER_TOKEN') else {})})
-            with urllib_request.urlopen(req, context=context, timeout=2) as response:
-                ack = json.load(response)
+            ack = request(payload, 2)
             if ack.get('ok'):
                 path.unlink(missing_ok=True)
             else:
@@ -391,6 +400,87 @@ def mark_running(root, worker, run, event):
         return None
 
 
+def direction_event(data):
+    """Classify common action shapes for shadow measurement. Never infer permission."""
+    edge = data.get('hook_event_name')
+    if edge == 'SessionStart' and data.get('source') in ('compact', 'resume'):
+        return data['source']
+    if edge not in ('PreToolUse', 'BeforeTool'):
+        return None
+    name = str(data.get('tool_name', '')).split('.')[-1]
+    if name in ('ScheduleWakeup', 'CronCreate'):
+        return 'schedule'
+    if name not in ('Bash', 'exec_command', 'run_shell_command', 'shell_command', 'shell'):
+        return None
+    ti = data.get('tool_input') or {}
+    if not isinstance(ti, dict):
+        return None
+    command = ti.get('command') or ti.get('cmd')
+    if not isinstance(command, str) or not re.search(r'land|push|commit|submit|batch|schedule', command, re.I):
+        return None
+    import shlex
+    try:
+        lexer = shlex.shlex(command[:16384], posix=True, punctuation_chars=';&|\n')
+        lexer.whitespace = ' \t\r'
+        lexer.whitespace_split = True
+        args = []
+        for word in lexer:
+            if word and not word.strip(';&|\n'):
+                args = []
+                continue
+            if not args and (re.match(r'^[A-Za-z_]\w*=', word) or word in ('env', 'command')):
+                continue
+            if len(args) == 1 and os.path.basename(args[0]) in ('timeout', 'gtimeout') and re.fullmatch(
+                    r'\d+(?:\.\d+)?[smhd]?', word):
+                args = []
+                continue
+            args.append(word)
+            exe = os.path.basename(args[0])
+            if exe == 'git' and word in ('push', 'commit') and len(args) >= 2:
+                if all(x == '-C' for x in args[1:-1:2]) and len(args) % 2 == 0:
+                    return 'commit' if word == 'commit' else 'land'
+            if exe == 'amux' and len(args) == 2 and word == 'land':
+                return 'land'
+            if exe == 'amux' and len(args) == 3 and args[1] == 'schedule' and word in ('run','add','run-now'):
+                return 'schedule'
+            if exe in ('python','python3','bash','sh','node','uv') or len(args) == 1:
+                if word == 'submit' or re.search(r'(submit[-_]batch|batch[-_]submit)', word, re.I):
+                    return 'batch'
+            if exe == 'curl' and any('batch' in a.lower() for a in args) and any(
+                    a in ('POST','-XPOST','--data','-d','--json','--data-raw') for a in args):
+                return 'batch'
+    except ValueError:
+        pass
+    return None
+
+
+def direction_request(root, worker, run, event):
+    import ssl
+    import urllib.request
+    request = report_client(root, worker, ssl, urllib.request)
+    return request({'run_id': run, 'direction_check': event}, 0.8)
+
+
+def managed_direction(data, root, worker, run):
+    # Observation remains passive for isolated launches. A stale environment
+    # cannot grant access either: the server checks current isolation and run.
+    if (isolated() or os.environ.get('AMUX_ISOLATED_WORKER') or os.environ.get('AMUX_SESSION') != worker
+            or data.get('agent_id') or data.get('subagent_id')):
+        return
+    event = direction_event(data)
+    if event is None:
+        return
+    try:
+        result = direction_request(root, worker, run, event)
+        if event in ('compact', 'resume') and result.get('measured') is True and result.get('context'):
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart',
+                                                     'additionalContext': result['context']}}))
+    except Exception as error:
+        # Never turn a slow/offline diagnostic into a tool denial. Unlike
+        # lifecycle edges, a stale answer must never be replayed on recovery.
+        record_error(root, 'direction_unmeasured', event=event, reason=type(error).__name__)
+
+
 def main():
     occurred_at = time.time()
     started = time.monotonic()
@@ -415,6 +505,7 @@ def main():
             subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--deliver'],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        managed_direction(data, root, worker, run)
     finally:
         if marker:
             marker.unlink(missing_ok=True)

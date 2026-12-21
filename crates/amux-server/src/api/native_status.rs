@@ -275,7 +275,7 @@ pub(crate) fn owns_report(name: &str, report: &Value) -> bool {
     report["native_status"].as_bool() == Some(true)
         && report["run_id"] == generation(name)["run_id"]
 }
-fn generation(name: &str) -> Value {
+pub(super) fn generation(name: &str) -> Value {
     let launch = std::fs::read_to_string(root().join(name).join("current.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())

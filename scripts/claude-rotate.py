@@ -1667,6 +1667,22 @@ def mark_refused(email, via, workers=()):
               fix="pay or renew at https://claude.ai/settings/billing, then: claude-rotate.py hold %s now" % email))
 
 
+def status_frame(session):
+    """Tail probes inspect only the visible output. A normal Claude peek
+    also downloads up to 20k lines of scrollback. Keep the legacy path for
+    other backends, whose capture and line semantics differ."""
+    name = urllib.parse.quote(session['name'], safe='')
+    managed = (session.get('backend') != 'herdr' and session.get('provider', 'claude') == 'claude')
+    enabled = os.environ.get('AMUX_ROTATE_LIVE_PEEK', '1') != '0'
+    query = 'lines=0&live=1&notrim=1' if managed and enabled else 'lines=12'
+    peek = _amux(f"/api/sessions/{name}/peek?{query}") or {}
+    if peek.get('error'):
+        log("claude_rotate_frame_unmeasured", worker=session['name'], measured=False,
+            n_considered=0, why_unmeasured=peek.get('verdict', 'peek error'))
+        return ''
+    return peek.get('output') or ''
+
+
 def refused_workers(sessions=None):
     """Running, non-isolated workers whose last lines are the refusal."""
     sessions = sessions if sessions is not None else (_amux("/api/sessions") or [])
@@ -1674,8 +1690,7 @@ def refused_workers(sessions=None):
     for s in sessions:
         if not s.get("running") or s.get("isolated"):
             continue
-        peek = _amux(f"/api/sessions/{urllib.parse.quote(s['name'])}/peek?lines=12") or {}
-        lines = [l for l in (peek.get("output") or "").splitlines() if l.strip()][-10:]
+        lines = [l for l in status_frame(s).splitlines() if l.strip()][-10:]
         if any(refused_text(l) for l in lines):
             out.append(s["name"])
     return out
@@ -1777,8 +1792,7 @@ def resume_auth_lost():
         name = s["name"]
         if time.time() - float(last.get(name, 0)) < RESUME_GAP_S:
             continue
-        peek = _amux(f"/api/sessions/{urllib.parse.quote(name)}/peek?lines=12") or {}
-        if not auth_lost(peek.get("output") or ""):
+        if not auth_lost(status_frame(s)):
             continue
         _amux(f"/api/sessions/{urllib.parse.quote(name)}/send", {"text": "continue"})
         last[name] = time.time()

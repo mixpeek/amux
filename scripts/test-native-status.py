@@ -19,6 +19,74 @@ observer = module('observer', 'native-status.py')
 installer = module('installer', 'install-native-status-hooks.py')
 
 class NativeStatus(unittest.TestCase):
+    def test_compaction_rechecks_owner_direction_once_without_an_extra_turn(self):
+        import contextlib, io, os, sys
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {
+                'AMUX_STATUS_WORKER':'worker', 'AMUX_SESSION':'worker', 'AMUX_STATUS_HOME':home,
+                'AMUX_STATUS_RUN_ID':'abc', 'AMUX_ISOLATED_WORKER':'', 'CC_ISOLATED':''}, clear=True), \
+             patch.object(observer, 'deliverer_running', return_value=True), \
+             patch.object(observer, 'direction_request', return_value={'measured':True, 'context':'goal cleared'}) as fetch, \
+             patch.object(sys, 'argv', ['native-status.py','claude']):
+            def event(name, **fields):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), patch.object(sys, 'stdin', io.StringIO(json.dumps(
+                        dict(hook_event_name=name, **fields)))):
+                    observer.main()
+                return out.getvalue()
+            self.assertEqual(event('PreCompact'), '')
+            self.assertEqual(event('PostCompact'), '')
+            self.assertEqual(event('SessionStart', source='clear'), '')
+            self.assertEqual(event('SessionStart', source='compact', agent_id='sub'), '')
+            self.assertEqual(event('PreToolUse', tool_name='Bash', tool_input={'command':'git diff'}), '')
+            fetch.assert_not_called()
+            out = event('SessionStart', source='compact')
+            self.assertIn('goal cleared', out)
+            self.assertEqual(json.loads(out)['hookSpecificOutput']['hookEventName'], 'SessionStart')
+            fetch.assert_called_once()
+            self.assertEqual(event('PreToolUse', tool_name='Bash', tool_input={'command':'amux land secret'}), '')
+            self.assertEqual(fetch.call_count, 2)
+            self.assertNotIn('secret', str(fetch.call_args))
+            os.environ['AMUX_ISOLATED_WORKER'] = 'worker'
+            self.assertEqual(event('SessionStart', source='compact'), '')
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_wrong_session_timeout_and_unmeasured_context_are_silent(self):
+        import contextlib, io, os
+        from unittest.mock import patch
+        event = dict(hook_event_name='SessionStart', source='resume')
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'AMUX_SESSION':'other'}, clear=True), \
+             patch.object(observer, 'direction_request', return_value={'measured':False, 'context':'stale'}) as fetch, \
+             contextlib.redirect_stdout(out):
+            observer.managed_direction(event, Path(home), 'worker', 'abc')
+            fetch.assert_not_called()
+            os.environ['AMUX_SESSION'] = 'worker'
+            observer.managed_direction(event, Path(home), 'worker', 'abc')
+            fetch.side_effect = TimeoutError('private content')
+            observer.managed_direction(event, Path(home), 'worker', 'abc')
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(out.getvalue(), '')
+            log = (Path(home) / 'status-observer-errors.jsonl').read_text()
+            self.assertIn('direction_unmeasured', log)
+            self.assertNotIn('private content', log)
+
+    def test_action_review_is_narrow_and_carries_no_shell_text(self):
+        fn = observer.direction_event
+        self.assertEqual(fn(dict(hook_event_name='PreToolUse', tool_name='CronCreate')), 'schedule')
+        self.assertEqual(fn(dict(hook_event_name='BeforeTool', tool_name='run_shell_command',
+                                 tool_input={'command':'git push'})), 'land')
+        for command, expected in [('amux land', 'land'), ('git -C /repo push origin main', 'land'),
+                ('git commit -m msg', 'commit'), ('python3 submit_batch.py --key hidden', 'batch'),
+                ('date -u; JOB=x timeout 120 python3 -I /tmp/client.py submit --size 8 | head', 'batch'),
+                ('timeout 30 python3 /tmp/client.py status', None), ('amux schedule run task', 'schedule'),
+                ('curl -X POST https://example.invalid/batches', 'batch'), ('git log --oneline', None),
+                ('curl -D headers https://example.invalid/batches', None),
+                ('echo "git commit"', None), ('cat batch.log', None)]:
+            with self.subTest(command=command):
+                self.assertEqual(fn(dict(hook_event_name='PreToolUse',tool_name='Bash',
+                                         tool_input={'command':command})), expected)
+
     def test_provider_edges(self):
         expected = {'SessionStart':'idle', 'UserPromptSubmit':'active',
             'PreToolUse':'active', 'PermissionRequest':'blocked',

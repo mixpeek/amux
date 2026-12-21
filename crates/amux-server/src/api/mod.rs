@@ -230,6 +230,8 @@ mod shell_owner_proof_independent;
 pub mod sessions_git;
 pub mod worker_worktrees;
 pub(crate) mod owner_sessions;
+pub(crate) mod owner_direction;
+mod peer_update;
 pub mod sessions_legacy;
 pub mod worker_files;
 pub mod artifacts;

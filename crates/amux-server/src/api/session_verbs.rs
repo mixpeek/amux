@@ -15186,6 +15186,13 @@ async fn send_text_inner_bound_body(
     let adapter = crate::api::worker_exec::adapter_for(
         &crate::api::worker_exec::worker_type_of_env(cfg.get("CC_WORKER_TYPE")),
     );
+    let adapter_input = if adapter.worker_type() != amux_core::worker_type::WorkerTypeId::CODING
+        || backend_of_cfg(&cfg) == "herdr"
+    {
+        super::owner_direction::reminder(state, name, text, origin, delivery).await
+            .map(|note| format!("{note}{text}"))
+    } else { None };
+    let text = adapter_input.as_deref().unwrap_or(text);
     if let crate::api::worker_exec::Dispatch::Handled(r) =
         adapter.deliver(state, name, text, origin).await
     {
@@ -15953,6 +15960,12 @@ async fn send_text_inner_bound_body(
     // owns — amux's job is to hand the text over in the form the harness
     // accepts, not to build a second queue in front of it. Idle lanes are
     // untouched: they still type, with no added latency.
+    // Read after every park decision. A later drain must see the owner's
+    // current words, not a frozen annotation stored in the pending prompt.
+    if let Some(note) = super::owner_direction::reminder(state, name, &text, origin, delivery).await {
+        text.insert_str(0, &note);
+        super::pane_prompts::note_delivery(name, &text);
+    }
     let use_paste = must_paste(generating, text.chars().count(), at_picker_text(&text));
     if generating {
         // Mid-turn delivery is the risky case, so make every instance
@@ -16381,6 +16394,9 @@ pub(crate) fn origin_stamped(origin: &str, name: &str, text: &str) -> Option<Str
         return None;
     }
     let label = super::sidecars::sender_label(origin).map(|l| format!(" ({l})")).unwrap_or_default();
+    if super::peer_update::enabled(name) {
+        return Some(format!("[amux-origin: {origin}{label} — server-verified sender overrides signatures]\n\n{text}"));
+    }
     Some(format!(
         "[amux-origin: {origin}{label} — server-verified from the sender's session identity; \
          authoritative over any signature in the message below]\n\n{text}"
@@ -22831,7 +22847,8 @@ const FLEET_ROSTER_HEADER: &str = "\n## Workers you can reach (auto-generated, d
      to every worker, and peers the owner paired with you. Workers outside these are not listed, \
      because you cannot message them; work for them goes through the owner. Message one with \
      `amux send <name> --stdin`; wait on a peer's event with `amux signal wait <CARD> <name>` (the \
-     peer clears it with `amux signal raise <name>`).\n\n\
+     peer clears it with `amux signal raise <name>`). Send what changed, evidence (commit or MSG id), \
+     and any remaining ask. Name corrections explicitly. Use a separate Evidence: paragraph for long logs.\n\n\
      | worker | groups | description |\n|---|---|---|\n";
 
 /// The fleet roster every worker gets, regenerated on each write.
@@ -33011,11 +33028,16 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
                  Server-verified: the owner started the companion turn that sent this.]\n\n{text}"
             );
             relayed_by = Some(std::mem::take(&mut origin));
-        } else if let Some(stamped) = origin_stamped(&origin, name, &text) {
-            text = stamped;
-        } else if !origin.is_empty() && origin != name {
-            tracing::info!(session = name, origin = %origin, verdict = "origin_stamp_skipped_slash_command",
-                "peer slash command delivered bare; the origin is still recorded in history and on the queue row");
+        } else {
+            if let Some(delta) = super::peer_update::update(state, name, &origin, &text).await {
+                text = delta;
+            }
+            if let Some(stamped) = origin_stamped(&origin, name, &text) {
+                text = stamped;
+            } else if !origin.is_empty() && origin != name {
+                tracing::info!(session = name, origin = %origin, verdict = "origin_stamp_skipped_slash_command",
+                    "peer slash command delivered bare; the origin is still recorded in history and on the queue row");
+            }
         }
     }
     // A MEMBER'S WORDS SAY WHOSE THEY ARE (governance PR 14). A peer worker's
@@ -37026,6 +37048,14 @@ pub(crate) async fn report_post(
                 "target": name,
             }),
         );
+    }
+    // A synchronous read from the current launch. Never enqueue it as a
+    // lifecycle event or replay a context snapshot from the status spool.
+    if let Some(action) = body["direction_check"].as_str() {
+        if origin != name || origin.is_empty() || !valid_session_name(name) {
+            return jresp(StatusCode::FORBIDDEN, json!({"error":"direction is private to this worker"}));
+        }
+        return j200(super::owner_direction::hook(state, name, body_str(body, "run_id"), action).await);
     }
     if body["native_status"].as_bool() == Some(true) {
         return super::native_status::post(state, name, body).await;
@@ -53815,6 +53845,59 @@ mod steer_boundary_tests {
             },
             dir,
         )
+    }
+
+    #[tokio::test]
+    async fn owner_direction_reads_at_drain_and_hook_without_spawning_a_worker() {
+        let (state, dir) = tstate();
+        let _home = crate::api::settings::test_env::set_home(dir.path());
+        let worker = "direction-fixture";
+        let (run, _) = crate::api::native_status::begin_launch(worker, "claude").unwrap();
+        state.store.write_async(|c| {
+            ensure_fleet_tables(c)?;
+            c.execute_batch("INSERT INTO steering_queue(id,session,text,guard,queued_at) VALUES
+                ('scheduled','direction-fixture','Run step 3','sched:fixture',1),
+                ('human','direction-fixture','Run step 3','',1);
+                INSERT INTO cmd_history(session,text,type,ts,delivery,submit_verdict,origin,source_kind,source_ref) VALUES
+                ('direction-fixture','Wait for step 3','session',1,'direct','confirmed','ci','worker','ci'),
+                ('direction-fixture','/goal clear','user',2,'direct','confirmed','','owner','owner'),
+                ('direction-fixture','Pause step 3','user',3,'direct','confirmed','','owner','owner'),
+                ('direction-fixture','Save the notes','user',4,'direct','confirmed','','owner','owner'),
+                ('direction-fixture','Submit step 3','session',5,'direct','confirmed','ci','worker','ci');")?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let read = |id| crate::api::owner_direction::reminder(&state, worker, "Run step 3", SendOrigin::Owner, Some(id));
+        assert!(read("scheduled").await.unwrap().contains("Pause step 3"));
+        assert!(read("human").await.is_none());
+        let mut headers = HeaderMap::new();
+        let body = json!({"direction_check":"batch", "run_id":run});
+        assert_eq!(report_post(&state, worker, &headers, &body).await.status(), StatusCode::FORBIDDEN);
+        headers.insert("x-amux-session", worker.parse().unwrap());
+        async fn check(state: &AppState, name: &str, h: &HeaderMap, body: &Value) -> Value {
+            let resp = report_post(state, name, h, body).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 8192).await.unwrap()).unwrap()
+        }
+        let shadow = check(&state, worker, &headers, &body).await;
+        assert_eq!(shadow["shadow"], true, "{shadow}");
+        assert!(shadow["owner_msg"].is_number() && shadow["crossed_clear"].is_number(), "{shadow}");
+        assert_eq!(shadow["context"], "");
+        let compact = json!({"direction_check":"compact","run_id":run});
+        let result = check(&state, worker, &headers, &compact).await;
+        let text = result["context"].as_str().unwrap();
+        assert!(text.contains("Pause step 3") && text.contains("Save the notes") && text.contains("2 queued"), "{text}");
+        let stale = json!({"direction_check":"compact","run_id":"old"});
+        assert_eq!(check(&state, worker, &headers, &stale).await["measured"], false);
+        assert!(crate::api::native_status::history(&state.store.read().unwrap(), worker).is_empty());
+        state.store.write_async(|c| {
+            c.execute("INSERT INTO cmd_history(session,text,type,ts,delivery,submit_verdict,source_kind,source_ref)
+                VALUES('direction-fixture','Resume step 3','user',6,'direct','confirmed','owner','owner')", [])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        assert!(read("scheduled").await.is_none());
+        std::fs::create_dir_all(dir.path().join("sessions")).unwrap();
+        std::fs::write(dir.path().join("sessions/direction-fixture.env"), "CC_ISOLATED=1\n").unwrap();
+        assert_eq!(check(&state, worker, &headers, &compact).await["measured"], false);
     }
 
     #[tokio::test]
