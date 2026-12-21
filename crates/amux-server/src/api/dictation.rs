@@ -666,7 +666,7 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
         // "and ship it" into the sentence already in the field.
         let min_words = if ctx.is_empty() { FORMAT_MIN_WORDS } else { 3 };
         let out = super::dictation_clean::clean(&text, &settings, &ctx,
-            Duration::from_secs(format_timeout_s()), min_words).await;
+            Duration::from_secs(format_timeout_s()), min_words, super::dictation_clean::ModelWhen::Always).await;
         snippets = out.snippets;
         text = out.text;
     }
@@ -2952,7 +2952,10 @@ pub(crate) fn formatting_kept_words_with(said: &str, got: &str, droppable: &[&st
 /// with the verdict that kept the rule-based text: too short, turned off
 /// (AMUX_DICTATION_FORMAT_TIMEOUT_S=0), past `budget`, failed, or an answer
 /// that changed the words. The call runs on its own task, so the deadline
-/// ends the wait without cutting the request off mid-answer.
+/// ends the wait without cutting the request off mid-answer. Before any of
+/// that, the model gate (`dictation_clean::model_gate`) skips a model that
+/// cannot answer in `budget` (only the CLI, ollama down, or failed recently),
+/// so such a take costs no wait at all.
 pub(crate) async fn format_with_helper_ctx(
     text: &str,
     s: &DictSettings,
@@ -2969,9 +2972,46 @@ pub(crate) async fn format_with_helper_ctx(
     if budget.is_zero() {
         return Err("dictation_format_no_budget");
     }
+    super::dictation_clean::model_gate(budget).await?;
+    let out = format_with_helper_ctx_run(text, s, ctx, budget).await;
+    super::dictation_clean::model_outcome(match &out {
+        Ok(_) => "dictation_formatted_by_helper",
+        Err(v) => v,
+    }, budget);
+    out
+}
+
+/// A test's stand-in for the model: answers with the prompt's text after the delay.
+#[cfg(test)]
+pub(crate) static TEST_HELPER_DELAY: Mutex<Option<Duration>> = Mutex::new(None);
+
+#[cfg(test)]
+async fn helper_answer_for(prompt: String, text: String) -> Result<(String, String), (StatusCode, String)> {
+    let delay = *TEST_HELPER_DELAY.lock().unwrap_or_else(|p| p.into_inner());
+    match delay {
+        Some(d) => {
+            tokio::time::sleep(d).await;
+            Ok(("test".into(), text))
+        }
+        None => super::lookup::helper_answer(&prompt).await,
+    }
+}
+
+#[cfg(not(test))]
+async fn helper_answer_for(prompt: String, _text: String) -> Result<(String, String), (StatusCode, String)> {
+    super::lookup::helper_answer(&prompt).await
+}
+
+async fn format_with_helper_ctx_run(
+    text: &str,
+    s: &DictSettings,
+    ctx: &super::dictation_clean::TargetContext,
+    budget: Duration,
+) -> Result<String, &'static str> {
     let started = std::time::Instant::now();
     let prompt = format_prompt_with(text, s, &ctx.prompt_block());
-    let job = tokio::spawn(async move { super::lookup::helper_answer(&prompt).await });
+    let text_c = text.to_string();
+    let job = tokio::spawn(helper_answer_for(prompt, text_c));
     let got = tokio::time::timeout(budget, job).await;
     let ms = started.elapsed().as_millis() as u64;
     let context = ctx.summary();

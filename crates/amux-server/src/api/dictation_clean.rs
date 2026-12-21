@@ -747,12 +747,170 @@ pub(crate) fn after_model(text: &str, s: &DictSettings) -> (String, usize) {
     apply_snippets(&t, &s.snippets)
 }
 
+/// When the model's pass runs. `/api/dictate` lays out every long take with
+/// the model, as it always has (`Always`). `/api/dictation/clean` sits between
+/// the key release and the paste, so it calls the model only when the model
+/// can change the text (`IfUseful`): a context kind arrived, or a switch only
+/// the model can carry out (numerals) is on. Everything else is rules and
+/// returns at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelWhen {
+    Always,
+    IfUseful,
+}
+
+/// Can the model's pass change this take beyond what the rules already did?
+pub(crate) fn model_can_change(f: &Formatting, ctx: &TargetContext) -> bool {
+    f.numerals || !ctx.is_empty()
+}
+
+// ---- can the formatting model answer in time? ----------------------------------------
+
+/// What the model gate last found, cached so no take pays to discover it.
+#[derive(Debug, Clone)]
+struct GateState {
+    /// The route as `helper_route` named it, to see a settings change.
+    route: String,
+    /// A model that answers in about a second: a reachable ollama, or the API.
+    fast: bool,
+    /// Why there is no fast model, as a verdict.
+    why: &'static str,
+    checked: std::time::Instant,
+    /// After a failure, the pass is skipped until then.
+    down_until: Option<std::time::Instant>,
+}
+
+static GATE: Mutex<Option<GateState>> = Mutex::new(None);
+static GATE_REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long a gate finding is trusted before it is checked again in the background.
+const GATE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long the pass is skipped after the model failed or ran out of a real
+/// budget (`AMUX_DICTATION_MODEL_RETRY_S`, default 300).
+fn model_retry_after() -> std::time::Duration {
+    std::time::Duration::from_secs(std::env::var("AMUX_DICTATION_MODEL_RETRY_S").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(300))
+}
+
+/// The smallest budget worth spending on the helper CLI, which boots a process
+/// per call (measured 12 to 45 s under load, lookup.rs AMUX-3301)
+/// (`AMUX_DICTATION_CLI_MIN_BUDGET_S`, default 8: /api/dictate's own budget,
+/// so its takes keep today's behaviour).
+fn cli_min_budget() -> std::time::Duration {
+    std::time::Duration::from_secs(std::env::var("AMUX_DICTATION_CLI_MIN_BUDGET_S").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))
+}
+
+/// One look at the route: for ollama, a TCP connect to its port within 200 ms.
+async fn probe_gate() -> (String, bool, &'static str) {
+    match super::lookup::helper_route() {
+        super::lookup::HelperRoute::Api { model } => (format!("api:{model}"), true, ""),
+        super::lookup::HelperRoute::Cli { model } => (format!("cli:{model}"), false, "dictation_format_cli_only"),
+        super::lookup::HelperRoute::Ollama { model, url } => {
+            let addr = url.split("://").nth(1).unwrap_or(&url).split('/').next().unwrap_or("").to_string();
+            let up = matches!(
+                tokio::time::timeout(std::time::Duration::from_millis(200), tokio::net::TcpStream::connect(addr.as_str())).await,
+                Ok(Ok(_))
+            );
+            // helper_answer falls back to the CLI when ollama does not answer.
+            (format!("ollama:{model}"), up, if up { "" } else { "dictation_format_ollama_unreachable" })
+        }
+    }
+}
+
+fn store_gate(route: String, fast: bool, why: &'static str) {
+    let mut g = GATE.lock().unwrap_or_else(|p| p.into_inner());
+    let changed = g.as_ref().map(|o| o.route != route || o.fast != fast).unwrap_or(true);
+    let down_until = g.as_ref().filter(|o| o.route == route).and_then(|o| o.down_until);
+    *g = Some(GateState { route: route.clone(), fast, why, checked: std::time::Instant::now(), down_until });
+    if changed {
+        tracing::info!(route = %route, fast, why, measured = true, n_considered = 1, verdict = "dictation_model_gate_checked",
+            "[dictation] the formatting model's route was checked; a take skips the model when it cannot answer in its budget");
+    }
+}
+
+/// May the model's pass run within `budget`? Err carries the verdict that
+/// skipped it. Reads the cached finding; a stale one is used while a
+/// background check refreshes it, so only the very first take waits (at most
+/// 200 ms, and only for ollama).
+pub(crate) async fn model_gate(budget: std::time::Duration) -> Result<(), &'static str> {
+    let cached = GATE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let g = match cached {
+        Some(g) => {
+            if g.checked.elapsed() > GATE_TTL && !GATE_REFRESHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                tokio::spawn(async {
+                    let (route, fast, why) = probe_gate().await;
+                    store_gate(route, fast, why);
+                    GATE_REFRESHING.store(false, std::sync::atomic::Ordering::SeqCst);
+                });
+            }
+            g
+        }
+        None => {
+            let (route, fast, why) = probe_gate().await;
+            store_gate(route, fast, why);
+            match GATE.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+                Some(g) => g,
+                None => return Err("dictation_format_no_model"),
+            }
+        }
+    };
+    if g.down_until.is_some_and(|t| std::time::Instant::now() < t) {
+        return Err("dictation_format_model_recently_failed");
+    }
+    if g.fast || budget >= cli_min_budget() {
+        return Ok(());
+    }
+    Err(g.why)
+}
+
+/// Record how a pass that ran went. A failure, or running out of a budget of
+/// two seconds or more, skips the model for `model_retry_after`; a success
+/// clears that. A short budget running out says nothing about the model.
+pub(crate) fn model_outcome(verdict: &str, budget: std::time::Duration) {
+    let failed = verdict == "dictation_format_helper_failed"
+        || (verdict == "dictation_format_helper_slow" && budget >= std::time::Duration::from_secs(2));
+    let ok = verdict == "dictation_formatted_by_helper" || verdict == "dictation_format_rejected";
+    if !failed && !ok {
+        return;
+    }
+    let mut g = GATE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(st) = g.as_mut() {
+        if failed {
+            let wait = model_retry_after();
+            st.down_until = Some(std::time::Instant::now() + wait);
+            tracing::warn!(route = %st.route, outcome = verdict, retry_s = wait.as_secs(), measured = true, n_considered = 1,
+                verdict = "dictation_model_paused", "[dictation] the formatting model failed; takes use the rules until the retry time");
+        } else {
+            st.down_until = None;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_gate_for_test(fast: bool, why: &'static str) {
+    *GATE.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some(GateState { route: "test".into(), fast, why, checked: std::time::Instant::now(), down_until: None });
+}
+
 /// The whole cleanup of a take's words (already through the dictionary):
-/// rules, then the meta-task model within `budget`, then masking and
-/// snippets. The model's pass is skipped under `min_words`.
-pub(crate) async fn clean(text: &str, s: &DictSettings, ctx: &TargetContext, budget: std::time::Duration, min_words: usize) -> Cleaned {
+/// rules, then the meta-task model within `budget` when `when` and the model
+/// gate allow it, then masking and snippets. The model's pass is skipped
+/// under `min_words`.
+pub(crate) async fn clean(
+    text: &str,
+    s: &DictSettings,
+    ctx: &TargetContext,
+    budget: std::time::Duration,
+    min_words: usize,
+    when: ModelWhen,
+) -> Cleaned {
     let ruled = before_model(text, &s.formatting);
-    let (model_text, model, verdict) = match super::dictation::format_with_helper_ctx(&ruled, s, ctx, budget, min_words).await {
+    let pass = if when == ModelWhen::IfUseful && !model_can_change(&s.formatting, ctx) {
+        Err("dictation_format_not_needed")
+    } else {
+        super::dictation::format_with_helper_ctx(&ruled, s, ctx, budget, min_words).await
+    };
+    let (model_text, model, verdict) = match pass {
         Ok(t) => (t, true, "dictation_clean_model"),
         Err(v) => (ruled, false, v),
     };
@@ -804,7 +962,7 @@ pub(crate) async fn clean_handler(State(state): State<AppState>, body: axum::bod
     };
     let ctx = sent.allowed(&settings.context_kinds);
     let dropped: Vec<&str> = sent.kinds().into_iter().filter(|k| !ctx.kinds().contains(k)).collect();
-    let out = clean(&fixed, &settings, &ctx, std::time::Duration::from_millis(budget_ms), 3).await;
+    let out = clean(&fixed, &settings, &ctx, std::time::Duration::from_millis(budget_ms), 3, ModelWhen::IfUseful).await;
     let ms = t0.elapsed().as_millis() as u64;
     tracing::info!(ms, budget_ms, words = raw.split_whitespace().count(), model = out.model, snippets = out.snippets,
         context = %ctx.summary(), context_dropped = %dropped.join(","), outcome = out.verdict,
@@ -1076,5 +1234,76 @@ mod tests {
             ..Default::default()
         };
         assert!(normalize_settings(&mut d).is_err(), "two triggers that match the same words");
+    }
+
+    fn p50(mut v: Vec<std::time::Duration>) -> std::time::Duration {
+        v.sort();
+        v[v.len() / 2]
+    }
+
+    /// The model gate and the IfUseful rule, in one test because both read
+    /// process-wide state (the gate's cache and the test model's delay).
+    #[tokio::test]
+    async fn a_rules_only_clean_returns_at_once_and_the_model_runs_only_when_it_can_help() {
+        use super::super::dictation::TEST_HELPER_DELAY;
+        let set_delay = |d: Option<std::time::Duration>| *TEST_HELPER_DELAY.lock().unwrap_or_else(|p| p.into_inner()) = d;
+        let s = DictSettings {
+            snippets: vec![Snippet { trigger: "my sig".into(), text: "Ethan".into() }],
+            ..Default::default()
+        };
+        let take = "um so this take has enough words to reach the model and ends with my sig";
+        let budget = std::time::Duration::from_millis(2500);
+        // A fast model that would take a second: a rules-only take must not wait for it.
+        set_gate_for_test(true, "");
+        set_delay(Some(std::time::Duration::from_millis(1000)));
+        let mut times = Vec::new();
+        for _ in 0..50 {
+            let t0 = std::time::Instant::now();
+            let out = clean(take, &s, &TargetContext::default(), budget, 3, ModelWhen::IfUseful).await;
+            times.push(t0.elapsed());
+            assert!(!out.model);
+            assert_eq!(out.verdict, "dictation_format_not_needed");
+            assert!(out.text.ends_with("Ethan"), "{}", out.text);
+        }
+        let rules_p50 = p50(times.clone());
+        let worst = times.iter().max().copied().unwrap_or_default();
+        eprintln!("rules-only clean: p50 {:?}, max {:?} over {} takes", rules_p50, worst, times.len());
+        assert!(worst < std::time::Duration::from_millis(100), "a rules-only clean took {worst:?}");
+
+        // Context arrived: the model runs (here answering in 5 ms).
+        set_delay(Some(std::time::Duration::from_millis(5)));
+        let ctx = TargetContext { app: "Slack".into(), ..Default::default() };
+        let mut times = Vec::new();
+        for _ in 0..20 {
+            let t0 = std::time::Instant::now();
+            let out = clean(take, &s, &ctx, budget, 3, ModelWhen::IfUseful).await;
+            times.push(t0.elapsed());
+            assert!(out.model, "{}", out.verdict);
+        }
+        eprintln!("model clean with a 5 ms stand-in model: p50 {:?}", p50(times));
+        // Numerals need the model too.
+        let num = DictSettings { formatting: Formatting { numerals: true, ..Default::default() }, ..Default::default() };
+        assert!(clean(take, &num, &TargetContext::default(), budget, 3, ModelWhen::IfUseful).await.model);
+
+        // Only the CLI: it cannot answer in 2.5 s, so the take skips it at once.
+        set_gate_for_test(false, "dictation_format_cli_only");
+        set_delay(Some(std::time::Duration::from_millis(1000)));
+        let t0 = std::time::Instant::now();
+        let out = clean(take, &s, &ctx, budget, 3, ModelWhen::IfUseful).await;
+        assert_eq!(out.verdict, "dictation_format_cli_only");
+        assert!(t0.elapsed() < std::time::Duration::from_millis(100), "{:?}", t0.elapsed());
+
+        // A model that ran out of a real budget is paused, then skipped at once.
+        set_gate_for_test(true, "");
+        set_delay(Some(std::time::Duration::from_millis(3000)));
+        let out = clean(take, &s, &ctx, std::time::Duration::from_millis(2000), 3, ModelWhen::IfUseful).await;
+        assert_eq!(out.verdict, "dictation_format_helper_slow");
+        let t0 = std::time::Instant::now();
+        let out = clean(take, &s, &ctx, budget, 3, ModelWhen::IfUseful).await;
+        assert_eq!(out.verdict, "dictation_format_model_recently_failed");
+        assert!(t0.elapsed() < std::time::Duration::from_millis(100));
+
+        set_delay(None);
+        *GATE.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 }
