@@ -162,6 +162,10 @@ dirty="$(git -C "$REPO" status --porcelain -- crates/ Cargo.toml Cargo.lock 2>/d
 # AMUX_HOME, since amux never publishes a file inside its own folder.
 serve() {
   mkdir -p "$AMUX_HOME-user"
+  # CI's checkout belongs to another user and git trusts it only through the real home's
+  # safe.directory, so with this home git refused it and every repository read as "not a
+  # repository" (create-worktree-optout, red on main from 5523597af to edba20a4d).
+  HOME="$AMUX_HOME-user" git config --global --add safe.directory "$REPO"
   echo "[e2e] HOME: $AMUX_HOME-user for the server and its workers (verdict=e2e_home_private)."
   HOME="$AMUX_HOME-user" exec "$1"
 }

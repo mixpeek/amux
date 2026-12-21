@@ -161,17 +161,48 @@ async fn git_check(RawQuery(q): RawQuery) -> Response {
     if dir.is_empty() {
         return Json(json!({"is_git": false})).into_response();
     }
-    let is_git = match run(
+    let (is_git, unmeasured) = match run(
         "git",
         &["-C", &dir, "rev-parse", "--is-inside-work-tree"],
         GIT_CHECK_TIMEOUT,
     )
     .await
     {
-        Some(out) => out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "true",
-        None => false,
+        Some(out) if out.status.success() => {
+            (String::from_utf8_lossy(&out.stdout).trim() == "true", None)
+        }
+        Some(out) => (
+            false,
+            git_check_refusal(&String::from_utf8_lossy(&out.stderr)),
+        ),
+        None => (
+            false,
+            Some("git did not start or did not answer in time".to_string()),
+        ),
     };
-    Json(json!({"is_git": is_git})).into_response()
+    // "git would not say" used to read exactly like "not a repository": the
+    // worktree box vanished and nothing said why (e2e, 2026-12-21, git refusing
+    // a checkout another user owns).
+    if let Some(why) = &unmeasured {
+        tracing::warn!(dir = %dir, why = %why, measured = false, n_considered = 1,
+            verdict = "git_check_unmeasured", "git could not say whether a folder is a repository");
+    }
+    Json(json!({"is_git": is_git, "measured": unmeasured.is_none(), "why_unmeasured": unmeasured}))
+        .into_response()
+}
+
+/// Why git failed, when the reason is something other than the plain answer
+/// "this is not a repository" (or the folder does not exist).
+fn git_check_refusal(stderr: &str) -> Option<String> {
+    let first = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    if first.contains("not a git repository") || first.contains("cannot change to") {
+        return None;
+    }
+    Some(if first.is_empty() {
+        "git failed and gave no reason".to_string()
+    } else {
+        first.trim().chars().take(200).collect()
+    })
 }
 
 async fn git_branches(RawQuery(q): RawQuery) -> Response {
@@ -448,6 +479,25 @@ mod independent;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Git's own words, 2.50. Only "not a repository" and a missing folder are
+    /// real answers; a refusal must be reported as one.
+    #[test]
+    fn a_git_refusal_is_not_reported_as_not_a_repository() {
+        assert_eq!(
+            git_check_refusal(
+                "fatal: not a git repository (or any of the parent directories): .git\n"
+            ),
+            None
+        );
+        assert_eq!(
+            git_check_refusal("fatal: cannot change to '/nope': No such file or directory\n"),
+            None
+        );
+        let why = git_check_refusal("fatal: detected dubious ownership in repository at '/__w/amux/amux'\nTo add an exception\n");
+        assert!(why.is_some_and(|w| w.contains("dubious ownership")));
+        assert!(git_check_refusal("").is_some());
+    }
 
     #[test]
     fn branches_put_session_prefixed_first_and_drop_main() {

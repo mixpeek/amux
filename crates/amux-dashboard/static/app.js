@@ -43929,11 +43929,13 @@ function _filesToolbarCheck() {
 }
 window.addEventListener('resize', _filesToolbarCheck);
 let _filesLoadGeneration = 0;
+let _filesPickedGen = 0;   // the last listing that went to a different folder: someone chose it
 async function loadFiles(path) {
   const generation = ++_filesLoadGeneration;
   const current = () => generation === _filesLoadGeneration;
   const body = document.getElementById('files-body');
   body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)">Loading...</div>';
+  if (path !== _filesPath) _filesPickedGen = generation;
   _filesPath = path;
   if (_fd.path && _fnavDir(_fd.path) !== String(path || '').replace(/\/$/, '')) _fdClose();
   _filesRecentAdd(path, 'dir');
@@ -72391,9 +72393,18 @@ async function _handleDeeplink(hash) {
     if (dpath) history.replaceState({}, '', location.pathname + '#path=' + _encodeHashPath(dpath));
   }
   if (!dpath) return;
+  const pickedBefore = _filesPickedGen;
   try {
     const r = await fetch(API + '/api/ls?path=' + encodeURIComponent(dpath));
     const d = await r.json();
+    // A folder opened while this answer was on its way is newer than the address
+    // the page booted with (a reload restores the tab's last folder this way). The
+    // late answer used to put that old folder back over the one just opened.
+    if (_filesPickedGen !== pickedBefore) {
+      console.info('[files] a late folder link was dropped', { verdict: 'path_link_superseded' });
+      amuxTrack('path_link_superseded', { verdict: 'path_link_superseded', measured: true, n_considered: 1 });
+      return;
+    }
     if (d.error === 'not a directory') {
       const parent = dpath.split('/').slice(0, -1).join('/') || '/';
       _filesPath = parent;
