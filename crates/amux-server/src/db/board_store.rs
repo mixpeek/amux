@@ -3735,9 +3735,49 @@ pub fn create_issue(conn: &Connection, new: &NewIssue, now: i64) -> rusqlite::Re
     )?;
     let prefix = prefix_from_session(new.session.as_deref().unwrap_or(""));
     let id = next_issue_id(conn, &prefix)?;
+    // Needs-you clarity (2026-12-20): every card created in `needsyou` gets the
+    // plain head (Decide / Why it is yours / Yes / No / If you do nothing /
+    // Act here) and a title that names the decision. One formatter, every filer.
+    // ADMISSION (owner, 2026-12-20: needs-you only for money and outbound
+    // comms). A card filed into `needsyou` by anyone but the owner whose reason
+    // is outside AMUX_BOARD_BLOCK_REASONS goes to its worker as `todo` with
+    // the note instead. grep `needs_you_refused_on_create`.
+    let mut ins_status = new.status.clone();
+    let refused = parse_status(&new.status) == Some(TaskStatus::NeedsYou)
+        && !crate::api::needs_you_head::owner_authored(&new.creator)
+        && !crate::api::needs_you_head::admitted(new.session.as_deref(), new.ask_type.as_deref(), new.source.as_deref());
+    if refused {
+        ins_status = "todo".into();
+        tracing::info!(card = %id, session = new.session.as_deref().unwrap_or("-"), creator = %new.creator,
+            ask_type = new.ask_type.as_deref().unwrap_or("-"), source = new.source.as_deref().unwrap_or("-"),
+            verdict = "needs_you_refused_on_create",
+            "needs_you_head: not money or an outside send; filed as todo for its worker");
+    }
+    let (ins_title, ins_desc) = if refused {
+        (new.title.clone(), format!("Returned to the worker: {}. {}.\n\n{}", crate::api::needs_you_head::RETURN_NOTE,
+            crate::api::needs_you_head::RETURN_LIMIT, new.desc))
+    } else if parse_status(&new.status) == Some(TaskStatus::NeedsYou) {
+        let p = crate::api::needs_you_head::prepare(&crate::api::needs_you_head::Facts {
+            id: &id,
+            title: &new.title,
+            desc: &new.desc,
+            session: new.session.as_deref(),
+            ask_type: new.ask_type.as_deref(),
+            ask_question: new.ask_question.as_deref(),
+            ask_unblocks: new.ask_unblocks.as_deref(),
+            source: new.source.as_deref(),
+        });
+        if p.headed || p.retitled {
+            tracing::info!(card = %id, headed = p.headed, retitled = p.retitled,
+                verdict = "needs_you_head_on_create", "needs_you_head: head added to a new needs-you card");
+        }
+        (p.title, p.desc)
+    } else {
+        (new.title.clone(), new.desc.clone())
+    };
     let min_pos: f64 = conn.query_row(
         "SELECT COALESCE(MIN(NULLIF(pos, 0)), 0) FROM issues WHERE status = ?1 AND deleted IS NULL",
-        params![new.status],
+        params![ins_status],
         |r| r.get(0),
     )?;
     let pos = min_pos - 1024.0;
@@ -3762,9 +3802,9 @@ pub fn create_issue(conn: &Connection, new: &NewIssue, now: i64) -> rusqlite::Re
              ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, 0, 0, 0, 0, 0)",
         params![
             id,
-            new.title,
-            new.desc,
-            new.status,
+            ins_title,
+            ins_desc,
+            ins_status,
             new.session.as_deref().filter(|s| !s.is_empty()),
             new.shepherd,
             new.item_type,
@@ -3810,7 +3850,7 @@ pub fn create_issue(conn: &Connection, new: &NewIssue, now: i64) -> rusqlite::Re
     // a card created blocked-on-a-human and never touched again. Caught by
     // running the shipped path rather than the transition I had in mind; 1 of
     // the 23 cards in the live census got there this way.
-    if parse_status(&new.status) == Some(TaskStatus::NeedsYou) {
+    if parse_status(&ins_status) == Some(TaskStatus::NeedsYou) {
         add_needs_you_tag(conn, &id, now)?;
     }
     Ok(get_issue(conn, &id)?.expect("row just inserted"))
@@ -6035,7 +6075,11 @@ mod tests {
     fn a_card_filed_directly_into_needsyou_carries_the_ask() {
         for (status, want) in [("needsyou", true), ("needs_you", true), ("todo", false)] {
             let conn = create_db();
-            let row = create_issue(&conn, &new_card(status), 1000).expect("create");
+            // A spend: the one kind of ask (with an outside send) that may
+            // sit in needsyou (AMUX_BOARD_BLOCK_REASONS).
+            let mut card = new_card(status);
+            card.ask_type = Some("budget".into());
+            let row = create_issue(&conn, &card, 1000).expect("create");
             assert_eq!(
                 row.status, status,
                 "the fixture must actually store {status}"

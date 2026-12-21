@@ -933,7 +933,8 @@ fn cause_sentence(cause: &str) -> String {
     }
 }
 
-/// One open needsyou card per schedule; a later notice appends to it.
+/// One open todo card per schedule, on the schedule's worker; a later notice
+/// appends to it.
 async fn owner_card(
     store: &SharedStore,
     sched: &DurableSchedule,
@@ -944,14 +945,24 @@ async fn owner_card(
 ) -> anyhow::Result<String> {
     let id = sched.id().to_string();
     let who = if worker.is_empty() { "(none)".to_string() } else { worker.to_string() };
-    let title = format!("{id} is failing and its worker {who} {}", cause_sentence(cause));
-    let desc = format!("{title}.\n\nThe notice the worker would have received:\n\n{text}");
+    let sentence = format!("{id} is failing and its worker {who} {}", cause_sentence(cause));
+    // The title names the schedule by what it does, not its id (needs-you
+    // clarity, 2026-12-20); the id sentence stays first in the desc.
+    let name = sched.str_field("title").trim();
+    let name = if name.is_empty() { "a schedule" } else { name };
+    let title = format!(
+        "Fix, move or turn off the failing schedule \"{}\" ({who} cannot be told)",
+        name.chars().take(70).collect::<String>()
+    );
+    let desc = format!("{sentence}.\n\nThe notice the worker would have received:\n\n{text}");
     let source_ref = owner_card_ref(&id);
     let new = crate::db::board_store::NewIssue {
         title: title.clone(),
         desc: desc.clone(),
-        status: "needsyou".into(),
-        session: None,
+        // A failing schedule is its worker's to fix, not the owner's
+        // (owner, 2026-12-20: needs-you only for money and outbound comms).
+        status: "todo".into(),
+        session: (!worker.is_empty()).then(|| worker.to_string()),
         item_type: "decision".into(),
         creator: SENDER.into(),
         owner_type: "human".into(),
@@ -966,7 +977,7 @@ async fn owner_card(
         next_action: None,
         acceptance_criteria: None,
         ask_question: Some(format!(
-            "{id} keeps failing and {who} cannot be told: fix it yourself, move the schedule to a live worker, or disable it?"
+            "The schedule \"{name}\" ({id}) keeps failing and its worker {who} cannot be told. Fix it yourself, move it to a live worker, or turn it off?"
         )),
         ask_unblocks: Some(format!("{id} runs cleanly again, or stops running.")),
         ask_actor: Some(crate::api::turn_end::owner_name()),
@@ -1312,8 +1323,8 @@ mod tests {
         assert!(take_queue(&store, "raw").await.is_empty(), "nothing queued into an isolated worker");
         let cards = owner_cards(&store, "SCHED-9").await;
         assert_eq!(cards.len(), 1, "{cards:?}");
-        assert_eq!(cards[0].1, "needsyou");
-        assert!(cards[0].2.contains("SCHED-9") && cards[0].2.contains("isolated"), "{}", cards[0].2);
+        assert_eq!(cards[0].1, "todo");
+        assert!(cards[0].3.contains("SCHED-9") && cards[0].3.contains("isolated"), "{}", cards[0].3);
         let n = state(&store, "SCHED-9").await.1.unwrap();
         assert_eq!((n.route.as_str(), n.reason.as_deref()), ("owner", Some("isolated")));
         assert_eq!(n.delivery.as_deref(), Some(cards[0].0.as_str()));
@@ -1332,7 +1343,7 @@ mod tests {
         let store = fx.store.clone();
         add(&store, sched("SCHED-11", "raw")).await;
         on_run_outcome_with(&store, &sched("SCHED-11", "raw"), &exit(127, "No such file"), "cron-rs", &Up(true)).await;
-        assert_eq!(owner_cards(&store, "SCHED-11").await[0].1, "needsyou");
+        assert_eq!(owner_cards(&store, "SCHED-11").await[0].1, "todo");
         on_run_outcome_with(&store, &sched("SCHED-11", "raw"), &ok(), "cron-rs", &Up(true)).await;
         let cards = owner_cards(&store, "SCHED-11").await;
         assert_eq!(cards[0].1, "done", "{cards:?}");
@@ -1355,7 +1366,7 @@ mod tests {
         for id in ["SCHED-21", "SCHED-22", "SCHED-23", "SCHED-24"] {
             add(&store, sched(id, "raw")).await;
             on_run_outcome_with(&store, &sched(id, "raw"), &exit(1, "boom"), "cron-rs", &Up(true)).await;
-            assert_eq!(owner_cards(&store, id).await[0].1, "needsyou");
+            assert_eq!(owner_cards(&store, id).await[0].1, "todo");
         }
         store.write_async(|c| {
             c.execute("DELETE FROM schedules WHERE id='SCHED-21'", [])?;
@@ -1371,7 +1382,7 @@ mod tests {
         assert_eq!(c21[0].1, "done");
         assert!(c21[0].3.contains("deleted"), "{}", c21[0].3);
         assert!(owner_cards(&store, "SCHED-22").await[0].3.contains("disabled"));
-        assert_eq!(owner_cards(&store, "SCHED-23").await[0].1, "needsyou", "still failing and enabled: kept");
+        assert_eq!(owner_cards(&store, "SCHED-23").await[0].1, "todo", "still failing and enabled: kept");
         assert_eq!(reconcile_moot_cards(&store, 1_800_000_000).await.unwrap(), (1, 0), "idempotent");
     }
 
@@ -1411,9 +1422,9 @@ mod tests {
         let cards = owner_cards(&store, "SCHED-108").await;
         assert_eq!(cards.len(), 1);
         assert!(
-            cards[0].2.contains("SCHED-108 is failing and its worker mixpeek-funnel is archived"),
+            cards[0].3.contains("SCHED-108 is failing and its worker mixpeek-funnel is archived"),
             "{}",
-            cards[0].2
+            cards[0].3
         );
         let env = std::fs::read_to_string(crate::config::amux_home().join("sessions/mixpeek-funnel.env")).unwrap();
         assert!(env.contains("CC_ARCHIVED=1"), "the worker stays archived");

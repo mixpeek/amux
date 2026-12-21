@@ -123,6 +123,23 @@ async fn get_route(Query(q): Query<HashMap<String, String>>) -> Response {
     }
 }
 
+/// "fix(land): the gate re-creates ..." -> "the gate re-creates ...".
+fn land_what(subjects: &[String], files: &[String]) -> String {
+    let plain: Vec<String> = subjects
+        .iter()
+        .map(|s| match s.split_once(": ") {
+            Some((p, rest)) if !p.contains(' ') && p.len() < 30 => rest.trim().to_string(),
+            _ => s.trim().to_string(),
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    match plain.len() {
+        0 => format!("edits {}", files.join(", ")),
+        1 => plain[0].clone(),
+        n => format!("{} (and {} more commit{})", plain[0], n - 1, if n == 2 { "" } else { "s" }),
+    }
+}
+
 fn approval_link(patch_id: &str) -> String {
     format!("/#land-approve={patch_id}")
 }
@@ -175,8 +192,11 @@ async fn request_route(State(state): State<AppState>, headers: HeaderMap, Json(b
         subjects.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n"),
         approval_link(&patch_id),
     );
+    // One plain sentence of what the diff does, from its commit subject(s)
+    // without the conventional-commit prefix (needs-you clarity, 2026-12-20).
+    let what = land_what(&subjects, &files);
     let new = crate::db::board_store::NewIssue {
-        title: format!("Approve owner-gated change {short} by {who}: {}", files.join(", ").chars().take(120).collect::<String>()),
+        title: format!("Approve {who}'s change to protected files: {}", what.chars().take(110).collect::<String>()),
         desc,
         status: "needsyou".into(),
         session: has_board.then(|| lane.clone()),
@@ -190,10 +210,14 @@ async fn request_route(State(state): State<AppState>, headers: HeaderMap, Json(b
         gate: vec![],
         depends_on: vec![],
         tags: vec!["land-approval".into()],
-        ask_type: Some("decision".into()),
+        ask_type: Some("budget".into()),
         next_action: None,
         acceptance_criteria: None,
-        ask_question: Some(format!("Approve {who}'s change {short} to {}?", files.join(", ").chars().take(160).collect::<String>())),
+        ask_question: Some(format!(
+            "Approve {who}'s change to {} ({})? It is protected, so it lands only with your approval of this exact diff (patch {short}).",
+            files.join(", ").chars().take(160).collect::<String>(),
+            what.trim_end_matches('.'),
+        )),
         ask_unblocks: Some(format!("Approving at {} lets that exact diff land.", approval_link(&patch_id))),
         ask_actor: Some(crate::api::turn_end::owner_name()),
         source: Some("land_approval".into()),
@@ -202,9 +226,19 @@ async fn request_route(State(state): State<AppState>, headers: HeaderMap, Json(b
         callback_prompt: None,
     };
     let now = crate::config::now_f64();
+    // A protected-file change is a repo rule, not a board ask (owner,
+    // 2026-12-20: needs-you only for money and outbound comms). It is approved
+    // at its link (`/#land-approve=<patch-id>`, which the gate hands the
+    // worker). Only a diff that touches money (billing, vault, payments) also
+    // goes on the board as a needs-you card.
+    let money = files.iter().any(|f| super::needs_you_head::is_money_path(f));
     let made = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
     let made_w = made.clone();
-    let wrote = state
+    let wrote = if !money {
+        tracing::info!(patch_id = %patch_id, lane = %lane, verdict = "land_approval_no_card",
+            "land gate: protected change is not money; approved at its link, no needs-you card");
+        Ok::<(), anyhow::Error>(())
+    } else { state
         .store
         .write_async(move |conn| {
             let row = crate::db::board_store::create_issue(conn, &new, now as i64)?;
@@ -221,7 +255,8 @@ async fn request_route(State(state): State<AppState>, headers: HeaderMap, Json(b
                 }],
             })
         })
-        .await;
+        .await
+        .map(|_| ()) };
     let card = made.lock().ok().and_then(|m| m.clone());
     let card_err = wrote.err().map(|e| e.to_string());
     let saved = {
@@ -364,6 +399,23 @@ mod tests {
         assert!(!valid_patch_id("../../etc/passwd012345678901234567890123"));
     }
 
+    /// A protected change that is not money is approved at its link and
+    /// files no needs-you card (owner, 2026-12-20).
+    #[tokio::test]
+    async fn a_protected_change_that_is_not_money_files_no_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let app = routes().with_state(test_state());
+        let ask = json!({"patch_id": PID, "files": ["scripts/land_gate.py"], "diffstat": " land_gate.py | 1 +",
+                         "subjects": ["fix(land): retry once"], "head": "abc"});
+        let (st, v) = call(&app, "POST", "/api/land/approvals/request", &[("x-amux-session", "lane-t")], Some(ask)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(v["card"].is_null(), "no card for a non-money change: {v}");
+        assert_eq!(v["link"], format!("/#land-approve={PID}"), "the approval link still comes back");
+        let (_, g) = call(&app, "GET", &format!("/api/land/approvals?patch_id={PID}"), &[], None).await;
+        assert_eq!(g["known"], json!(true), "the request is recorded for the approval view: {g}");
+    }
+
     #[tokio::test]
     async fn a_worker_asks_only_the_owner_approves_and_the_card_closes() {
         let dir = tempfile::tempdir().unwrap();
@@ -377,7 +429,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert_eq!((v["known"].clone(), v["approved"].clone()), (json!(false), json!(false)));
 
-        let ask = json!({"patch_id": PID, "files": ["boundaries.toml"], "diffstat": " boundaries.toml | 1 +",
+        let ask = json!({"patch_id": PID, "files": ["crates/amux-server/src/api/vault.rs"], "diffstat": " vault.rs | 1 +",
                          "subjects": ["feat: cap payments"], "head": "abc"});
         let (st, v) = call(&app, "POST", "/api/land/approvals/request", &[("x-amux-session", "lane-t")], Some(ask.clone())).await;
         assert_eq!(st, StatusCode::OK, "{v}");

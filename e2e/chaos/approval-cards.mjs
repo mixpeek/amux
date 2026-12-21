@@ -118,7 +118,7 @@ try {
   check('a. a worker publish is pending', pub.status === 201 && pub.body.pending === true, pub.body);
   await waitFor('publish card', async () => (await cardsOf('publish')).length === 1, 10000);
   const patchId = crypto.randomBytes(20).toString('hex');
-  const land = await amux.req('POST', '/api/land/approvals/request', {patch_id: patchId, files: ['scripts/review-tiers.txt'],
+  const land = await amux.req('POST', '/api/land/approvals/request', {patch_id: patchId, files: ['crates/amux-server/src/api/vault.rs'],
     diffstat: '1 file changed', subjects: ['e2e']}, 10000, AS('contoso'));
   check('a. an owner-gated land is requested with a card', land.status === 200 && land.body.card, land.body);
   await restart({AMUX_CAPABILITIES: 'enforce'});
