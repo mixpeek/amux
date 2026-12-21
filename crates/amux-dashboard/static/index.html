@@ -1294,6 +1294,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="rec-strip-acts">
         <button id="recorder-pause" class="btn" type="button" onclick="_recorderPauseToggle()" hidden>Pause</button>
         <button id="rec-stop" class="btn danger" type="button" onclick="_recorderToggle()" hidden>Stop</button>
+        <label class="recorder-check rec-with-video" id="rec-video-row" hidden><input id="rec-video" type="checkbox" onchange="_scrSetPref('video', this.checked)"> Record video</label>
       </div>
     </div>
     <!-- Screen recording (owner, 2026-12-10): the Mac app, the iOS app or the
@@ -1305,7 +1306,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <option value="window">A window</option>
           <option value="region">Selected portion</option>
         </select>
-        <select id="rec-screen-window" class="input rec-screen-window" aria-label="Window to record" hidden></select>
+        <select id="rec-screen-window" class="input rec-screen-window" aria-label="Window to record" onchange="_scrRetarget()" hidden></select>
         <button id="rec-screen-btn" class="btn primary rec-screen-btn" type="button" onclick="_scrToggle()" aria-pressed="false">Record screen</button>
         <span id="rec-screen-state" class="rec-screen-state" role="status" aria-live="polite"></span>
         <span id="rec-screen-acts" class="rec-screen-acts" hidden>
