@@ -21,7 +21,9 @@ async function open(page: any) {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.route(/\/api\/sessions(?:\?.*)?$/, (r: any) => r.fulfill({ json: [{ name: NAME, provider: 'claude', chat_companion: true, running: true, status: 'active', dir: '/tmp' }] }));
   await page.route(/\/api\/sessions\/[^/]+\/chat\?/, (r: any) => r.fulfill({ json: { messages: MSGS, cursor: 'c1', busy: false, queued: 0 } }));
-  await page.route(/\/api\/sessions\/[^/]+\/chat\/stream/, (r: any) => r.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: ': open\n\n' }));
+  // Held open, as a live stream is. A stream that ends makes the page reconnect and
+  // reload the history, which replaces the turn these tests build by hand.
+  await page.route(/\/api\/sessions\/[^/]+\/chat\/stream/, () => {});
   await page.goto('/');
   await expect.poll(() => page.evaluate(() => typeof (window as any)._chatRender)).toBe('function');
   await page.evaluate((n: string) => { const w = window as any; w.openPeek(n); w.setPeekTab('chat'); }, NAME);
@@ -45,7 +47,16 @@ test('the worker Chat tab reads as a conversation', async ({ page }, info) => {
   // the runner asks only the nearest one whether it is open.
   await expect(work.locator('.chat-work-body')).toBeHidden();
   await page.screenshot({ path: info.outputPath('look.png') });
-  await work.locator('summary').first().click();
+  // Scrolled inside the chat panel first: WebKit's driver cannot scroll that panel itself, and
+  // the chat's last layout pass after loading puts it back at the bottom once.
+  await expect.poll(() => work.locator('summary').first().evaluate((e: HTMLElement) => {
+    e.scrollIntoView({ block: 'center' });
+    const r = e.getBoundingClientRect();
+    return document.elementFromPoint(r.x + 8, r.y + r.height / 2)?.closest('summary') === e;
+  })).toBe(true);
+  const at = (await work.locator('summary').first().boundingBox())!;
+  if (info.project.use.hasTouch) await page.touchscreen.tap(at.x + 8, at.y + at.height / 2);
+  else await work.locator('summary').first().click();
   await expect(work.locator('.chat-tool')).toHaveCount(3);
   await expect(work.locator('.chat-tool').first()).toBeVisible();
   await expect(work).toContainText('Check the gate first.');
@@ -73,7 +84,8 @@ test('the worker Chat tab reads as a conversation', async ({ page }, info) => {
   expect(card.width).toBeLessThanOrEqual(762);
   expect(Math.abs((card.x + card.width / 2) - (col.x + col.width / 2)), 'card and messages share a centre').toBeLessThan(12);
   if (phone) {
-    expect(card.height, 'still one row on a phone').toBeLessThanOrEqual(58);
+    // The message and Send share one row; the owner's quick-command chips keep their own.
+    expect(Math.abs((send.y + send.height / 2) - (input.y + input.height / 2)), 'message and Send on one row').toBeLessThan(24);
     expect(send.height).toBeGreaterThanOrEqual(44);
   } else expect(send.y, 'buttons under the message').toBeGreaterThanOrEqual(input.y + input.height - 1);
 
