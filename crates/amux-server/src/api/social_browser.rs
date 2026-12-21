@@ -416,6 +416,12 @@ async fn discard(state: &AppState) {
 }
 
 /// Open `t`'s composer with the caption (and file) in it. Nothing is sent.
+/// How long to wait for LinkedIn to finish a media upload of `mb` megabytes:
+/// 180 s plus 1 s per MB, at most 20 minutes.
+fn upload_wait_secs(mb: u64) -> u64 {
+    180u64.saturating_add(mb).min(20 * 60)
+}
+
 async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure> {
     let drive = |verb: &'static str, body: Value| super::browser::drive(state, SESSION, verb, body);
     super::browser::drive_status(state, SESSION, "start", start_body(PROFILE, t.url))
@@ -458,9 +464,17 @@ async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure>
             let _ = eval(state, "(()=>{const b=[...document.querySelectorAll('button')].find(b=>/^\\s*(next|done)\\s*$/i.test(b.innerText||'')&&!b.disabled);if(b){b.click();return true}return false})()").await;
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
-        if !until(state, &format!("!!{POST_BUTTON_JS}"), 180).await.map_err(Failure::retry)? {
+        // A big video takes longer than a flat wait: queue post 230, a 204 MB
+        // video, failed three times on 2026-12-21 at 180 s.
+        let mb = std::fs::metadata(&d.file).map(|m| m.len().div_ceil(1 << 20)).unwrap_or(0);
+        let wait = upload_wait_secs(mb);
+        if !until(state, &format!("!!{POST_BUTTON_JS}"), wait).await.map_err(Failure::retry)? {
             discard(state).await;
-            return Err(Failure::retry("the media did not finish uploading to LinkedIn"));
+            tracing::warn!(mb, waited_secs = wait, measured = true, n_considered = 1, verdict = "linkedin_upload_timeout",
+                "LinkedIn's Post button never enabled after a media upload");
+            return Err(Failure::retry(format!(
+                "the media did not finish uploading to LinkedIn: waited {wait} s for a {mb} MB file"
+            )));
         }
         if !until(state, &format!("!!document.querySelector({})", json!(editor)), 15).await.map_err(Failure::retry)? {
             discard(state).await;
@@ -698,6 +712,14 @@ async fn linkedin_publish(state: &AppState, d: &Draft) -> Result<Published, Fail
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_linkedin_upload_wait_grows_with_the_file() {
+        assert_eq!(upload_wait_secs(0), 180);
+        assert_eq!(upload_wait_secs(204), 384, "queue post 230's 204 MB video");
+        assert_eq!(upload_wait_secs(1020), 1200);
+        assert_eq!(upload_wait_secs(5000), 1200, "capped at 20 minutes");
+    }
+
     use super::*;
 
     #[test]
