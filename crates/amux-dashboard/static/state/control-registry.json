@@ -3108,6 +3108,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_fileEnvReveal": {
+      "kind": "command._fileEnvReveal",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_fileMakePublic": {
       "kind": "command._fileMakePublic",
       "feedback_required": true,
