@@ -21937,11 +21937,12 @@ function _chatOnEvent(name, m) {
     _chat.streaming = null; _chat.busy = false;
     _chatCacheSave(name, _chat.messages);
     _chatRender();
+    _chatxTurnEnded(name);
     return;
   }
   if (m.type === 'queued') { _chat.queued = m.waiting || 0; _chatQueueApply(m); _chatRender(); return; }
   if (m.type === 'terminal') { _chat.terminalOpen = !!m.open; _chatRender(); return; }
-  if (m.type === 'stopped') { _chat.streaming = null; _chat.busy = false; _chat.queued = 0; _chat.queue = []; _chatRender(); return; }
+  if (m.type === 'stopped') { _chat.streaming = null; _chat.busy = false; _chat.queued = 0; _chat.queue = []; _chatRender(); _chatxTurnEnded(name); return; }
   if (m.type === 'retry') { if (_chat.streaming) _chat.streaming = _chatNewTurn({ turn_id: m.turn_id }); _chatRender(); return; }
   if (!_chat.streaming || (m.turn_id && _chat.streaming.turn_id !== m.turn_id)) _chat.streaming = _chatNewTurn({ turn_id: m.turn_id });
   _chatApply(_chat.streaming, m);
@@ -53315,10 +53316,34 @@ function switchView(view) {
 // sends through doSend (the outbox), its replies stream over the same SSE. On a
 // phone the list and the conversation are two screens, each with one row of
 // controls above and the composer below.
-const _chatx = { list: [], open: null, q: '', archived: false, err: '', seq: 0, ac: { open: false, items: [], i: 0 }, searchTimer: 0 };
+const _chatx = { list: [], cur: null, open: null, q: '', archived: false, err: '', seq: 0, ac: { open: false, items: [], i: 0 }, searchTimer: 0 };
 const _CHATX_FILES = '__chatx__';
 function _chatxKey(id) { return id + '@thread'; }
-function _chatxCur() { return _chatx.list.find(c => c.id === _chatx.open) || null; }
+// The open chat's record. A search or the Archived list can leave the open chat
+// out of the rows, so its last known record is kept: the header and the menu
+// went on showing while every action did nothing.
+function _chatxCur() {
+  const row = _chatx.list.find(c => c.id === _chatx.open);
+  if (row) _chatx.cur = row;
+  return _chatx.open && _chatx.cur && _chatx.cur.id === _chatx.open ? _chatx.cur : null;
+}
+async function _chatxFetchCur() {
+  const id = _chatx.open;
+  if (!id || _chatxCur()) return;
+  try {
+    const r = await fetch(API + '/api/chats/' + encodeURIComponent(id), { headers: _authHeaders() });
+    if (_chatx.open !== id) return;
+    if (r.ok) _chatx.cur = await r.json();
+    else if (r.status === 404) { _chatx.open = null; _chatUnmount('chatx-body'); }
+    else console.warn('[chat] open chat unreadable', r.status);
+  } catch (e) { console.warn('[chat] open chat unreadable', e); }
+  _chatxRenderHead();
+}
+// A turn ended in the mounted chat (_chatOnEvent): its row's preview and busy
+// dot change. The server writes the record just after it publishes the event.
+function _chatxTurnEnded(name) {
+  if (/@thread$/.test(name || '')) setTimeout(_chatxLoad, 400);
+}
 function _chatxFit() {
   const view = document.getElementById('chat-view');
   if (!view || view.style.display === 'none') return;
@@ -53332,7 +53357,7 @@ async function _chatxEnter() {
   // chat beside it. A chat opened earlier in this visit stays open on both.
   if (!_chatx.open && window.innerWidth > 600) { try { _chatx.open = localStorage.getItem('amux_chatx_open') || null; } catch (e) { console.warn('[chat] last open chat unreadable', e); } }
   await _chatxLoad();
-  if (_chatx.open && !_chatxCur() && !_chatx.q && !_chatx.archived) _chatx.open = null;
+  await _chatxFetchCur();
   if (_chatx.open && _chat.name !== _chatxKey(_chatx.open)) _chatxOpen(_chatx.open, true);
   else _chatxRenderHead();
 }
@@ -53353,6 +53378,9 @@ async function _chatxLoad() {
   }
   _chatxRenderList();
   _chatxRenderHead();
+  // A chat answering out of view has no stream here: look again until it is done.
+  clearTimeout(_chatx.busyTimer);
+  if (activeView === 'chat' && _chatx.list.some(c => c.busy)) _chatx.busyTimer = setTimeout(_chatxLoad, 4000);
 }
 function _chatxWhen(ts) {
   if (!ts) return '';
@@ -53403,6 +53431,10 @@ function _chatxRenderHead() {
   if (mm && c) {
     mm.querySelector('[data-act="pin"]').textContent = c.pinned ? 'Unpin' : 'Pin';
     mm.querySelector('[data-act="archive"]').textContent = c.archived ? 'Unarchive' : 'Archive';
+    // Where the chat last went; a phone has no room for the header's links.
+    const last = (c.pushes || [])[(c.pushes || []).length - 1], open = mm.querySelector('[data-act="worker"]');
+    open.hidden = !last;
+    if (last) open.textContent = 'Open ' + last.worker;
     mm.querySelector('[data-act="share"]').textContent = c.shared ? 'Stop sharing with workers' : 'Share with workers (read only)';
   }
 }
@@ -53413,6 +53445,7 @@ function _chatxOpen(id, quiet) {
   _chatxRenderHead();
   document.querySelectorAll('#chatx-threads .chatx-row').forEach(r => r.classList.toggle('active', r.dataset.chatId === id));
   _chatMount(_chatxKey(id), 'chatx-body');
+  _chatxFetchCur();
   if (!quiet) _navVisit('chat', id, (_chatxCur() || {}).title || 'Chat');
   renderCardFiles(_CHATX_FILES);
   const inp = document.getElementById('chatx-input');
@@ -53431,9 +53464,10 @@ async function _chatxNew() {
     if (!r.ok) { showToast('Could not start a chat: ' + (d.error || 'HTTP ' + r.status), 'error'); return null; }
     _chatx.q = ''; _chatx.archived = false;
     const s = document.getElementById('chatx-search'); if (s) s.value = '';
-    _chatx.list.unshift(d);
-    _chatxRenderList();
+    _chatx.list = [d];
+    _chatx.cur = d;
     _chatxOpen(d.id);
+    _chatxLoad();
     try { amuxTrack('chat_thread_created', { measured: true, n_considered: 1 }); } catch (e) { console.warn('[chat] beacon failed', e); }
     return d.id;
   } catch (e) { showToast('Could not start a chat: ' + e.message, 'error'); return null; }
@@ -53450,7 +53484,8 @@ async function _chatxPatch(body) {
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { showToast('Not saved: ' + (d.error || 'HTTP ' + r.status), 'error'); return null; }
   const i = _chatx.list.findIndex(c => c.id === id);
-  if (i >= 0) _chatx.list[i] = d; else _chatx.list.unshift(d);
+  if (i >= 0) _chatx.list[i] = d;
+  _chatx.cur = d;
   _chatxRenderList(); _chatxRenderHead();
   return d;
 }
@@ -53481,6 +53516,7 @@ async function _chatxAct(act) {
   if (act === 'pin') return _chatxPatch({ pinned: !c.pinned });
   if (act === 'share') return _chatxPatch({ shared: !c.shared });
   if (act === 'push') return _chatxPush();
+  if (act === 'worker') { const p = c.pushes || []; if (p.length) openPeek(p[p.length - 1].worker); return; }
   if (act === 'archive') {
     await _chatxPatch({ archived: !c.archived });
     _chatx.open = null; _chatUnmount(); _chatxLoad(); return;
@@ -53496,6 +53532,12 @@ async function _chatxAct(act) {
 }
 // PUSH TO A WORKER: the chat's last exchange and its transcript go to an
 // existing worker through the normal send path, or start a new worker.
+// Filling in either half of the form chooses it, so a name typed for a new
+// worker can never send the chat to an existing one.
+function _chatxPushKind(kind) {
+  const r = document.querySelector('input[name="chatx-push-kind"][value="' + kind + '"]');
+  if (r) r.checked = true;
+}
 async function _chatxPush() {
   const c = _chatxCur(); if (!c) return;
   const workers = (typeof sessions !== 'undefined' ? sessions : []).filter(s => !s.archived).map(s => s.name).sort();
@@ -53503,10 +53545,10 @@ async function _chatxPush() {
   const ok = await showFormModal('Send this chat to a worker',
     '<div class="chatx-push-form">'
     + '<label class="chatx-push-opt"><input type="radio" name="chatx-push-kind" value="send" checked> An existing worker</label>'
-    + '<select id="chatx-push-worker" class="input">' + (opts || '<option value="">No workers</option>') + '</select>'
+    + '<select id="chatx-push-worker" class="input" aria-label="Worker" onchange="_chatxPushKind(\'send\')"><option value="">' + (opts ? 'Choose a worker' : 'No workers') + '</option>' + opts + '</select>'
     + '<label class="chatx-push-opt"><input type="radio" name="chatx-push-kind" value="new"> A new worker</label>'
-    + '<input id="chatx-push-new" class="input" placeholder="New worker name" autocomplete="off">'
-    + '<input id="chatx-push-dir" class="input" placeholder="Folder (optional)" autocomplete="off">'
+    + '<input id="chatx-push-new" class="input" placeholder="New worker name" autocomplete="off" oninput="_chatxPushKind(\'new\')">'
+    + '<input id="chatx-push-dir" class="input" placeholder="Folder (optional)" autocomplete="off" oninput="_chatxPushKind(\'new\')">'
     + '<textarea id="chatx-push-note" class="input" rows="2" placeholder="A note for the worker (optional)"></textarea>'
     + '<div class="chatx-push-help">The worker gets your last message, the chat\u2019s last reply and the path of the full transcript.</div></div>',
     'Send');
@@ -53528,6 +53570,7 @@ async function _chatxPush() {
     if (!r.ok) { showToast('Not sent: ' + (d.error || 'HTTP ' + r.status), 'error'); return; }
     const i = _chatx.list.findIndex(x => x.id === c.id);
     if (i >= 0 && d.chat) _chatx.list[i] = d.chat;
+    if (d.chat && _chatx.open === c.id) _chatx.cur = d.chat;
     _chatxRenderList(); _chatxRenderHead();
     showToast((d.push.kind === 'new_worker' ? 'Started ' : 'Sent to ') + d.push.worker);
     if (kind === 'new' && typeof fetchSessions === 'function') fetchSessions();

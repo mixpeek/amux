@@ -152,6 +152,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Archive | `_chatxAct` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Delete | `_chatxAct` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Model | `_chatxAct` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
+| index.html | Open worker | `_chatxAct` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Pin | `_chatxAct` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Rename | `_chatxAct` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Send to a worker | `_chatxAct` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |

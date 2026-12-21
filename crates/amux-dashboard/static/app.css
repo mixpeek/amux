@@ -13501,6 +13501,7 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
   background: color-mix(in srgb, var(--green) 10%, transparent); color: var(--text); font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
 .chatx-more-wrap { position: relative; flex-shrink: 0; }
 .chatx-more-menu { top: calc(100% + 6px); bottom: auto; }
+.chatx-more-menu button[hidden] { display: none; }
 .chatx-body { flex: 1; min-height: 0; overflow-y: auto; font-family: var(--font-ui); white-space: normal; font-size: var(--fs-xl); line-height: 1.5;
   padding: var(--space-3); background: var(--bg); color: var(--text); }
 .chatx-composer { position: relative; border-top: 1px solid var(--border); padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom, 0px)); }

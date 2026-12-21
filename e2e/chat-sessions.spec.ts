@@ -59,15 +59,33 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
 
     await page.screenshot({ path: info.outputPath(`chat-${info.project.name}.png`) });
 
+    // The reply is done: its row stops showing busy and shows the reply's words.
+    await expect(page.locator('#chatx-threads .chatx-busy')).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator('#chatx-threads .chatx-row-sub').first()).toHaveText(/^Workspace crates/);
+
+    // A search that leaves the open chat out of the rows keeps its header working.
+    if (!phone) {
+      await page.locator('#chatx-search').fill('zebra');
+      await expect(page.locator('#chatx-threads')).toContainText('No chats match');
+      await expect(page.locator('#chatx-title')).toHaveText('what crates does the workspace have?');
+    }
+
     // Rename, through the shared prompt.
     await page.locator('#chatx-title').click();
     await page.locator('#modal-prompt-input').fill('Crate tour');
     await page.locator('#modal-prompt-input').press('Enter');
     await expect(page.locator('#chatx-title')).toHaveText('Crate tour');
+    if (!phone) await page.locator('#chatx-search').fill('');
 
     // Send it to the worker: the chat records where it went.
     await page.locator('#chatx-push-btn').click();
+    // No worker is chosen for you, and naming a new one chooses that option.
+    await expect(page.locator('#chatx-push-worker')).toHaveValue('');
+    await page.locator('#chatx-push-new').fill('someone-new');
+    await expect(page.locator('input[name="chatx-push-kind"][value="new"]')).toBeChecked();
+    await page.screenshot({ path: info.outputPath(`chat-push-${info.project.name}.png`) });
     await page.locator('#chatx-push-worker').selectOption(worker);
+    await expect(page.locator('input[name="chatx-push-kind"][value="send"]')).toBeChecked();
     await page.locator('#chatx-push-note').fill('take it from here');
     await page.locator('#modal-btns .btn.primary').click();
     const rec = await expect.poll(async () => {
@@ -79,6 +97,12 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
       throw new Error(`push not recorded; the server says ${r.status()} ${await r.text()}`);
     }
     if (!phone) await expect(page.locator('#chatx-pushes')).toContainText(worker);
+    await page.locator('#chatx-more-btn').click();
+    await expect(page.locator('#chatx-more-menu [data-act="worker"]')).toHaveText('Open ' + worker);
+    await page.screenshot({ path: info.outputPath(`chat-menu-${info.project.name}.png`) });
+    await page.locator('#chatx-title').click({ trial: true });
+    await page.locator('#chatx-body').click({ position: { x: 5, y: 5 } });
+    await expect(page.locator('#chatx-more-menu')).not.toHaveClass(/open/);
 
     // The worker got it through its normal inbox (queued for a stopped worker).
     // And the chat is nowhere in the workers list.
@@ -100,8 +124,7 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
       expect(bar.height).toBeLessThanOrEqual(64);
     }
 
-    // The palette finds the chat by title.
-    await page.evaluate(() => (window as any)._chatxLoad());
+    // Search finds the chat by title.
     const listed = await request.get('/api/chats?q=crate', { headers: auth });
     expect((await listed.json()).chats.map((c: any) => c.id)).toContain(chatId);
   } finally {

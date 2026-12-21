@@ -1074,6 +1074,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_chatxFetchCur": {
+      "kind": "command._chatxFetchCur",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_chatxModel": {
       "kind": "command._chatxModel",
       "feedback_required": true,
