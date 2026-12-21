@@ -163,7 +163,10 @@ async fn compose(state: &AppState, d: &Draft, acct: &Account) -> Result<(), Fail
 }
 
 async fn publish(state: &AppState, d: &Draft, acct: &Account) -> Result<Published, Failure> {
-    compose(state, d, acct).await?;
+    match compose(state, d, acct).await {
+        Err(f) if sb::hit_signin_wall(&f) && sb::refresh_login(state, SESSION, "Threads", &acct.profile, HOME).await => compose(state, d, acct).await?,
+        done => done?,
+    }
     if d.privacy.as_deref().map(str::trim) == Some("draft") {
         cancel(state).await;
         tracing::info!(platform = "threads", account = %acct.account, chars = d.caption.chars().count(), media = media(d).len(),
