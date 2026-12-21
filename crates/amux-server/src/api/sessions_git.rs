@@ -80,9 +80,9 @@ fn cached_any() -> Option<(Duration, Value)> {
 async fn git_toplevel(dir: &str) -> Option<String> {
     let out = tokio::time::timeout(
         GIT_TIMEOUT,
-        tokio::process::Command::new("git")
-            .args(["-C", dir, "rev-parse", "--show-toplevel"])
-            .output(),
+        crate::spawn_guard::output(
+            tokio::process::Command::new("git").args(["-C", dir, "rev-parse", "--show-toplevel"]),
+        ),
     )
     .await
     .ok()?

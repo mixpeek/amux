@@ -11,6 +11,7 @@ use axum::{
     Json, Router,
 };
 use rusqlite::OptionalExtension;
+use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -94,6 +95,48 @@ fn renamed_path(conn: &rusqlite::Connection, before: &str, after: &str) -> bool 
             == Some(&new)
 }
 
+/// The receipt of an earlier attempt of this interaction that already applied.
+#[derive(Clone)]
+pub struct PriorReceipt {
+    status: u16,
+    ack: String,
+}
+
+/// Inside auth and every gate: a retry whose interaction already applied gets
+/// the recorded receipt and the handler does not run again. Outside auth this
+/// would answer requests auth never admitted, so the receipt layer only marks
+/// the request and this layer answers it.
+pub async fn replay_prior(req: Request, next: Next) -> Response {
+    let Some(prior) = req.extensions().get::<PriorReceipt>().cloned() else {
+        return next.run(req).await;
+    };
+    let id = req
+        .headers()
+        .get("x-amux-interaction-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    tracing::info!(verdict = "interaction_replayed", interaction_id = %id, status = prior.status,
+        measured = true, n_considered = 1,
+        "a retried command had already applied; returned its receipt without running it again");
+    let mut body = serde_json::from_str::<Value>(&prior.ack).unwrap_or_else(|_| json!({}));
+    if !body.is_object() {
+        body = json!({});
+    }
+    body["replayed"] = json!(true);
+    body["phase"] = json!("applied");
+    body["interaction_id"] = json!(id);
+    let mut response = (
+        StatusCode::from_u16(prior.status).unwrap_or(StatusCode::OK),
+        Json(body),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert("x-amux-replayed", HeaderValue::from_static("1"));
+    response
+}
+
 pub async fn middleware(
     State(store): State<SharedStore>,
     mut req: Request,
@@ -136,6 +179,12 @@ pub async fn middleware(
     );
     let (target_kind, target_id) = (target_kind.to_string(), target_id.to_string());
     let now = chrono::Utc::now().timestamp_millis();
+    // A retry of a command that already applied gets its recorded receipt
+    // back instead of running again (see replay_prior). Offline clients replay
+    // a write whose first answer timed out (a slow or restarting server), and
+    // without this a board create or schedule create landed twice.
+    let replay: Arc<std::sync::Mutex<Option<(u16, String)>>> = Arc::default();
+    let replay_w = replay.clone();
     let accepted = store.write_async(move |conn| {
         let existing: Option<(String,String,String)> = conn.query_row(
             "SELECT method,path,actor FROM _amux_interactions WHERE id=?1", [&record_id],
@@ -153,6 +202,17 @@ pub async fn middleware(
                 conn.execute("UPDATE _amux_interactions SET path=?2, target_id=?3 WHERE id=?1",
                     rusqlite::params![record_id, record_path, target_id])?;
             }
+            let done: Option<(String, Option<i64>, Option<String>)> = conn.query_row(
+                "SELECT phase,status,acknowledgement FROM _amux_interactions WHERE id=?1", [&record_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+            if let Some(("applied", Some(status), ack)) = done.as_ref().map(|(p, s, a)| (p.as_str(), *s, a.clone())) {
+                if (200..300).contains(&status) {
+                    // Phase stays `applied`; replay_prior answers once auth admits the retry.
+                    conn.execute("UPDATE _amux_interactions SET attempts=attempts+1, updated_at=?2 WHERE id=?1", rusqlite::params![record_id, now])?;
+                    if let Ok(mut slot) = replay_w.lock() { *slot = Some((status as u16, ack.unwrap_or_default())); }
+                    return Ok(WriteOutcome{applied:false,events:vec![]});
+                }
+            }
             conn.execute("UPDATE _amux_interactions SET phase='sending', updated_at=?2, attempts=attempts+1 WHERE id=?1", rusqlite::params![record_id, now])?;
         } else {
             conn.execute("INSERT INTO _amux_interactions (id,command_kind,method,path,actor,target_kind,target_id,phase,created_at,updated_at)
@@ -169,6 +229,9 @@ pub async fn middleware(
             StatusCode::SERVICE_UNAVAILABLE
         };
         return (status, Json(json!({"error":"Interaction could not be recorded", "interaction_id":id, "measured":true,"n_considered":1}))).into_response();
+    }
+    if let Some((status, ack)) = replay.lock().ok().and_then(|mut slot| slot.take()) {
+        req.extensions_mut().insert(PriorReceipt { status, ack });
     }
     req.headers_mut().insert(
         "x-amux-interaction-id",

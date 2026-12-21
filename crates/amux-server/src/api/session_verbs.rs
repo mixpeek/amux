@@ -1586,7 +1586,7 @@ pub(crate) async fn run_cmd(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    match tokio::time::timeout(timeout, cmd.output()).await {
+    match tokio::time::timeout(timeout, crate::spawn_guard::output(&mut cmd)).await {
         Ok(Ok(out)) => Some(out),
         _ => None,
     }

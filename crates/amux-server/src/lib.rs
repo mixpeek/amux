@@ -126,6 +126,7 @@ pub mod push;
 pub mod reconciliation;
 pub mod runtime_jobs;
 pub mod search_firehose;
+pub mod spawn_guard;
 pub(crate) mod macos_privacy;
 pub mod tls;
 

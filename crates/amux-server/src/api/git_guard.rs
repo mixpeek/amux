@@ -250,7 +250,7 @@ async fn git_out(dir: &str, args: &[&str]) -> Option<String> {
     // git runs constantly here (a shared checkout, ~50 lanes), so this site is
     // the highest-frequency one that was missing it (DESKT-30).
     cmd.kill_on_drop(true);
-    let out = tokio::time::timeout(GIT_TIMEOUT, cmd.output())
+    let out = tokio::time::timeout(GIT_TIMEOUT, crate::spawn_guard::output(&mut cmd))
         .await
         .ok()?
         .ok()?;

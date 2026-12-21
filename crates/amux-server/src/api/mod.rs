@@ -833,6 +833,9 @@ pub fn router_with_connector_transport(
         )
         // The address copied links are built on (deep_links.rs).
         .merge(deep_links::routes())
+        // A retry of an already-applied command gets its receipt instead of a
+        // second run (interactions.rs). Innermost, so every gate below admits it first.
+        .layer(axum::middleware::from_fn(interactions::replay_prior))
         // Who may act on a worker, and which names may address one.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
