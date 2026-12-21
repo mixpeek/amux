@@ -422,6 +422,34 @@ fn upload_wait_secs(mb: u64) -> u64 {
     180u64.saturating_add(mb).min(20 * 60)
 }
 
+/// A URL's path, without its query or fragment (a login redirect carries
+/// session parameters that do not belong in an error).
+fn url_path(url: &str) -> &str {
+    let u = url.split(['?', '#']).next().unwrap_or("");
+    match u.split_once("://") {
+        Some((_, rest)) => rest.find('/').map_or("/", |i| &rest[i..]),
+        None => u,
+    }
+}
+
+/// The failure for an upload whose Post button never enabled, naming the page
+/// the browser was on. A LinkedIn login or checkpoint page is a sign-out, not
+/// a slow upload, and is refused rather than retried.
+fn upload_timeout(mb: u64, wait: u64, at: &str, title: &str) -> Failure {
+    let page = format!("{} \"{}\"", if at.is_empty() { "an unreadable page" } else { url_path(at) }, title.trim());
+    if signin_wall(at) {
+        tracing::warn!(mb, waited_secs = wait, page = %page, measured = true, n_considered = 1, verdict = "linkedin_upload_signed_out",
+            "LinkedIn signed the publisher out during a media upload");
+        return Failure::refused(
+            StatusCode::FAILED_DEPENDENCY,
+            format!("LinkedIn signed the `{PROFILE}` browser out during the media upload: after {wait} s for a {mb} MB file the page was {page}. Sign in to LinkedIn in Chrome, then POST /api/browser/sync-logins"),
+        );
+    }
+    tracing::warn!(mb, waited_secs = wait, page = %page, measured = true, n_considered = 1, verdict = "linkedin_upload_timeout",
+        "LinkedIn's Post button never enabled after a media upload");
+    Failure::retry(format!("the media did not finish uploading to LinkedIn: waited {wait} s for a {mb} MB file; the page was {page}"))
+}
+
 async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure> {
     let drive = |verb: &'static str, body: Value| super::browser::drive(state, SESSION, verb, body);
     super::browser::drive_status(state, SESSION, "start", start_body(PROFILE, t.url))
@@ -469,12 +497,12 @@ async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure>
         let mb = std::fs::metadata(&d.file).map(|m| m.len().div_ceil(1 << 20)).unwrap_or(0);
         let wait = upload_wait_secs(mb);
         if !until(state, &format!("!!{POST_BUTTON_JS}"), wait).await.map_err(Failure::retry)? {
+            // Read the page before discarding: a sign-out mid-upload (queue
+            // post 72, 2026-12-21 15:30, 7 MB) read as a slow upload.
+            let at = landed(state).await;
+            let title = eval(state, "document.title").await.ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             discard(state).await;
-            tracing::warn!(mb, waited_secs = wait, measured = true, n_considered = 1, verdict = "linkedin_upload_timeout",
-                "LinkedIn's Post button never enabled after a media upload");
-            return Err(Failure::retry(format!(
-                "the media did not finish uploading to LinkedIn: waited {wait} s for a {mb} MB file"
-            )));
+            return Err(upload_timeout(mb, wait, &at, &title));
         }
         if !until(state, &format!("!!document.querySelector({})", json!(editor)), 15).await.map_err(Failure::retry)? {
             discard(state).await;
@@ -718,6 +746,24 @@ mod tests {
         assert_eq!(upload_wait_secs(204), 384, "queue post 230's 204 MB video");
         assert_eq!(upload_wait_secs(1020), 1200);
         assert_eq!(upload_wait_secs(5000), 1200, "capped at 20 minutes");
+    }
+
+    #[test]
+    fn a_sign_out_during_an_upload_reads_as_a_sign_out() {
+        use super::super::social_publish::FailKind;
+        // Queue post 72: 7 MB, and the profile had been signed out.
+        let f = upload_timeout(7, 187, "https://www.linkedin.com/checkpoint/lg/login-submit?session_redirect=abc", "LinkedIn Login, Sign in | LinkedIn");
+        assert!(matches!(f.kind, FailKind::Refused), "{}", f.error);
+        for part in ["signed the `ethan` browser out", "187 s for a 7 MB file", "/checkpoint/lg/login-submit \"LinkedIn Login, Sign in | LinkedIn\"", "sync-logins"] {
+            assert!(f.error.contains(part), "{part}: {}", f.error);
+        }
+        assert!(!f.error.contains("session_redirect"), "no query string: {}", f.error);
+        assert!(!f.error.contains("did not finish uploading"), "{}", f.error);
+        // Still in the composer: a slow upload, retried.
+        let f = upload_timeout(204, 384, "https://www.linkedin.com/company/146906104/admin/page-posts/published/?share=true", "(3) amux: Page posts | LinkedIn");
+        assert!(matches!(f.kind, FailKind::Retry), "{}", f.error);
+        assert_eq!(f.error, "the media did not finish uploading to LinkedIn: waited 384 s for a 204 MB file; the page was /company/146906104/admin/page-posts/published/ \"(3) amux: Page posts | LinkedIn\"");
+        assert!(upload_timeout(1, 181, "", "").error.contains("an unreadable page"));
     }
 
     use super::*;
