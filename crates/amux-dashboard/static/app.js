@@ -86023,7 +86023,13 @@ function _recorderToggle() {
     const active = _nativeRecorderActive();
     let system = false;
     try { system = localStorage.getItem('amux_recorder_system') === '1'; } catch (e) {}
-    _nativeRecorderPost(active ? {op: 'stop'} : {op: 'start', sources: system ? ['mic', 'system'] : ['mic']});
+    const msg = active ? {op: 'stop'} : {op: 'start', sources: system ? ['mic', 'system'] : ['mic']};
+    if (!active && _nativeRec && _nativeRec.video_available && _scrPref('video', false)) {
+      // The sound starts either way; a window not chosen yet can be added after.
+      const v = _scrTarget();
+      if (v) msg.video = v; else _scr.msg = 'Recording the sound. Choose a window, then add it.';
+    }
+    _nativeRecorderPost(msg);
     return;
   }
   if (_recorderLive) _recorderStop('stopped');
@@ -86094,6 +86100,18 @@ function _recorderSetInput(name) {
 function _recorderSetMeeting(mode) {
   if (_nativeRecorderAvailable()) _nativeRecorderPost({op: 'settings', meeting: mode});
 }
+// The picture of the recording the app is making, in words; '' without one.
+function _nativeVideoWords(v) {
+  if (!v) return '';
+  if (v.state === 'starting') return 'The picture is starting.';
+  if (v.state === 'live') return 'Filming ' + (v.target || 'the screen') + '.';
+  if (v.state === 'hidden') return 'The window is minimized, so its last picture stays until it is back.';
+  if (v.state === 'lost' || v.error) return v.error || 'The picture stopped. The sound goes on.';
+  return '';
+}
+function _nativeFilming() {
+  return _nativeRecorderActive() && !!_nativeRec.video && ['starting', 'live', 'hidden', 'paused'].includes(_nativeRec.video.state);
+}
 window._nativeRecorderStatus = function(st) {
   const prev = _nativeRec;
   const was = prev && prev.state;
@@ -86152,6 +86170,9 @@ function _nativeRecorderPaint() {
   }
   const sysRow = document.getElementById('recorder-system-row');
   if (sysRow) sysRow.hidden = !st.system_audio_available;
+  const vidRow = document.getElementById('rec-video-row');
+  if (vidRow) { vidRow.hidden = on || !st.video_available; vidRow.querySelector('input').checked = _scrPref('video', false); }
+  _scrRender();
   const sys = document.getElementById('recorder-system');
   if (sys) { try { sys.checked = localStorage.getItem('amux_recorder_system') === '1'; } catch (e) {} }
   const el = document.getElementById('recorder-elapsed');
@@ -86163,6 +86184,8 @@ function _nativeRecorderPaint() {
     text = 'Recording ' + (tracks || 'audio') + ' in the amux app. It keeps going if this window closes.'
       + (st.pending_upload ? ' ' + st.pending_upload + ' segment' + (st.pending_upload === 1 ? '' : 's') + ' waiting to upload.' : '')
       + (st.gaps ? ' ' + st.gaps + ' gap' + (st.gaps === 1 ? '' : 's') + ' noted.' : '');
+    const film = _nativeVideoWords(st.video);
+    if (film) text += ' ' + film;
   } else if (st.state === 'paused') {
     text = 'Paused. The microphone is off until you resume.';
   } else {
@@ -86838,8 +86861,9 @@ function _recTitle(row) {
 }
 function _recKind(row) {
   const s = row.server || {};
-  if (s.media === 'video') return 'screen';
   const tracks = (s.session && s.session.tracks) || [];
+  // A meeting that was filmed is a meeting; a screen recording has no picture track of its own.
+  if (s.media === 'video' && !tracks.includes('video')) return 'screen';
   return (tracks.includes('system') || (s.meeting && s.meeting.title)) ? 'meeting' : 'voice';
 }
 function _recSetFilter(f) {
@@ -86887,7 +86911,7 @@ function _recSpeaker(text) {
 }
 function _recLineHtml(s) {
   const sp = _recSpeaker(s.text);
-  return '<div class="rec-line"><button type="button" class="rec-line-at" onclick="_recSeek(' + Number(s.from_ms || 0) + ')" title="Play from here">' + esc(_recClock(s.from_ms)) + '</button>'
+  return '<div class="rec-line" data-from="' + Number(s.from_ms || 0) + '"><button type="button" class="rec-line-at" onclick="_recSeek(' + Number(s.from_ms || 0) + ')" title="Play from here">' + esc(_recClock(s.from_ms)) + '</button>'
     + (sp.who ? '<span class="cv-av rec-line-av ' + (sp.who === 'You' ? 'you' : 'them') + '">' + esc(sp.who[0]) + '</span>' : '')
     + '<div class="rec-line-body">' + (sp.who ? '<div class="rec-line-who">' + esc(sp.who === 'You' ? 'You' : 'Them') + '</div>' : '') + esc(sp.text) + '</div></div>';
 }
@@ -86914,6 +86938,7 @@ function _recRenderDetail() {
     if (title) { title.value = ''; title.disabled = true; }
     if (meta) meta.textContent = '';
     if (live) live.hidden = true;
+    _recDropPlayer();
     body.innerHTML = '<div class="recorder-empty">Choose a recording, or press record. The transcript shows here as you talk.</div>';
     return;
   }
@@ -86921,6 +86946,7 @@ function _recRenderDetail() {
     if (title) { title.value = 'Recording now'; title.disabled = true; }
     if (meta) meta.textContent = 'Live: the transcript fills in about every 15 seconds.';
     if (live) live.hidden = false;
+    _recDropPlayer();
     body.innerHTML = '';
     return;
   }
@@ -86932,6 +86958,7 @@ function _recRenderDetail() {
   if (meta) meta.innerHTML = d.missing ? 'This recording is on this device and syncs when amux is reachable.' : _recMeta(d);
   if (d.missing) { body.innerHTML = ''; return; }
   const t = d.transcript || {};
+  _recShowPlayer(d, body);
   if (_recTab === 'transcript') {
     const segs = t.segments || [];
     if (!segs.length) {
@@ -86940,12 +86967,13 @@ function _recRenderDetail() {
     }
     const searching = document.activeElement && document.activeElement.classList.contains('rec-tsearch');
     body.innerHTML = '<input class="input rec-tsearch" type="search" placeholder="Search transcript" aria-label="Search transcript" oninput="_recFilterLines(this.value)">'
-      + '<div id="rec-lines" class="rec-lines">' + segs.map(_recLineHtml).join('') + '</div>';
+      + '<div id="rec-lines" class="rec-lines" onwheel="_recFollow(false)" ontouchmove="_recFollow(false)">' + segs.map(_recLineHtml).join('') + '</div>';
     // A re-render keeps the search someone is typing, and the lines it hides.
     const search = body.querySelector('.rec-tsearch');
     search.value = _recLineQuery;
     if (searching) search.focus();
     _recFilterLines(_recLineQuery);
+    _recMarkLine(true);
   } else if (_recTab === 'notes') {
     const n = d.notes || {};
     let h = '';
@@ -86982,7 +87010,9 @@ function _recRenderDetail() {
   } else {
     const ses = d.session || {};
     const rows = [['File', d.path || d.file], ['Recorded', d.recorded_at_local], ['Length', _recClock(d.dur_ms)], ['Size', _recorderSize(d.bytes)],
-      ['Tracks', d.media === 'video' ? 'video' : (ses.tracks || ['mic']).join(', ')], ['Source', d.source || ''], ['Gaps', ses.gaps ? ses.gaps.length + (ses.gap_ms ? ' (' + _recClock(ses.gap_ms) + ')' : '') : '0'],
+      ['Tracks', ses.tracks ? ses.tracks.join(', ') : d.media === 'video' ? 'video' : 'mic'], ['Source', d.source || ''], ['Gaps', _recGapWords((ses.gaps || []).filter(g => g.track !== 'video'))],
+      ['Without a picture', ses.tracks && ses.tracks.includes('video') ? _recGapWords(_recNoPicture(d)) : ''],
+      ['Picture', (ses.video && ses.video.error) || ''],
       ['Partial', d.partial ? 'yes' : 'no'], ['Transcript', (t.engine || '') + (t.live ? ', built live' : '') + (t.md ? ' · ' + t.md : '')],
       ['Notes', (d.notes && d.notes.md) || ''], ['Id', d.id]];
     body.innerHTML = '<table class="rec-details">' + rows.filter(r => r[1]).map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + esc(String(r[1])) + '</td></tr>').join('') + '</table>'
@@ -87041,8 +87071,103 @@ function _recFilterLines(q) {
   q = _recLineQuery.toLowerCase();
   document.querySelectorAll('#rec-lines .rec-line').forEach(e => { e.hidden = !!q && !e.textContent.toLowerCase().includes(q); });
 }
+function _recGapWords(gaps) {
+  return gaps.length ? gaps.length + ' (' + _recClock(gaps.reduce((n, g) => n + Number(g.dur_ms || 0), 0)) + ')' : '0';
+}
+
+// ── A filmed recording's player (MSG-160399) ───────────────────────────────
+// Above the transcript: the picture, who spoke when, and captions made from
+// the transcript. The line being said is marked and kept in view until the
+// person scrolls away; a line, or a place in the lanes, plays from there. The
+// player is built once per recording and outlives the re-renders below it, so
+// a transcript that arrives does not stop the film.
+let _recPlay = {id: '', sig: '', follow: true, line: null};
+function _recDropPlayer() {
+  const p = document.getElementById('rec-player');
+  if (p) p.remove();
+  _recPlay = {id: '', sig: '', follow: true, line: null};
+}
+// Where the film shows no picture: before the screen was added, and each gap.
+function _recNoPicture(d) {
+  const ses = d.session || {}, v = ses.video || {};
+  const start = Number(v.start_ms || 0);
+  return (start > 1000 ? [{at_ms: 0, dur_ms: start, why: 'not_yet'}] : []).concat((ses.gaps || []).filter(g => g.track === 'video'));
+}
+const _REC_NO_PICTURE = {not_yet: 'The screen was not added yet', paused: 'Paused', off: 'The screen was taken off', sleep: 'The Mac was asleep',
+  window_hidden: 'The window was minimized', window_closed: 'The window was closed', low_disk: 'The Mac was low on space'};
+function _recShowPlayer(d, body) {
+  const want = _recTab === 'transcript' && d.media === 'video' && d.path;
+  let p = document.getElementById('rec-player');
+  if (!want) { if (p) _recDropPlayer(); return; }
+  if (!p || _recPlay.id !== d.id) {
+    _recDropPlayer();
+    _recPlay.id = d.id;
+    p = document.createElement('div');
+    p.id = 'rec-player';
+    p.className = 'rec-player';
+    // The original, whose clock the transcript follows; a trimmed copy is on the Video tab.
+    p.innerHTML = '<div class="rec-stage"><video id="rec-audio" class="rec-video" controls playsinline preload="metadata" src="'
+      + esc(_authUrl(API + '/api/file/raw?path=' + encodeURIComponent(d.path))) + '"></video><div class="rec-no-picture" hidden></div></div>'
+      + '<div class="rec-lanes" role="group" aria-label="Who spoke when"></div>'
+      + '<button type="button" class="btn rec-follow" onclick="_recFollow(true)" hidden>Follow along</button>';
+    body.before(p);
+    const v = p.querySelector('video');
+    ['timeupdate', 'seeked'].forEach(e => v.addEventListener(e, () => _recMarkLine(e === 'seeked')));
+    v.addEventListener('error', () => _recorderBeacon('player_error', {id: d.id, error: (v.error && v.error.message) || 'code ' + (v.error && v.error.code)}));
+  }
+  const segs = (d.transcript && d.transcript.segments) || [];
+  const sig = segs.length + ':' + (segs.length ? segs[segs.length - 1].to_ms + segs.map(s => s.text).join('').length : 0);
+  if (_recPlay.sig === sig) return;
+  _recPlay.sig = sig;
+  const v = p.querySelector('video');
+  const track = (v.textTracks && v.textTracks[0]) || (v.addTextTrack && v.addTextTrack('captions', 'Transcript', 'en'));
+  if (track && typeof VTTCue !== 'undefined') {
+    const was = track.mode;
+    track.mode = 'hidden';   // cues can be read and changed only while it is not disabled
+    [...(track.cues || [])].forEach(c => track.removeCue(c));
+    segs.forEach(s => { if (s.text) track.addCue(new VTTCue(Number(s.from_ms || 0) / 1000, Math.max(Number(s.to_ms || 0), Number(s.from_ms || 0) + 500) / 1000, s.text)); });
+    if (was === 'showing') track.mode = was;
+  }
+  const dur = Math.max(1, Number(d.dur_ms || 0)), by = {};
+  segs.forEach(s => { const who = _recSpeaker(s.text).who; if (who) (by[who] = by[who] || []).push(s); });
+  p.querySelector('.rec-lanes').innerHTML = Object.keys(by).map(who => '<div class="rec-lane"><span class="rec-lane-who">' + esc(who) + '</span>'
+    + '<div class="rec-lane-bar" onclick="_recLaneSeek(event)">' + by[who].map(s => '<i class="' + (who === 'You' ? 'you' : '') + '" style="left:' + (100 * s.from_ms / dur).toFixed(2)
+      + '%;width:' + Math.max(0.3, 100 * ((s.to_ms || s.from_ms) - s.from_ms) / dur).toFixed(2) + '%"></i>').join('') + '<b></b></div></div>').join('');
+}
+function _recLaneSeek(e) {
+  const r = e.currentTarget.getBoundingClientRect();
+  if (_recDetail) _recSeek(Math.round((e.clientX - r.left) / r.width * Number(_recDetail.dur_ms || 0)));
+}
+function _recFollow(on) {
+  if (!document.getElementById('rec-player')) return;
+  _recPlay.follow = on;
+  document.querySelector('#rec-player .rec-follow').hidden = on;
+  if (on) _recMarkLine(true);
+}
+// Mark the line being said, and keep it in view while following.
+function _recMarkLine(force) {
+  const p = document.getElementById('rec-player'), d = _recDetail;
+  if (!p || !d) return;
+  const ms = p.querySelector('video').currentTime * 1000;
+  p.querySelectorAll('.rec-lane-bar b').forEach(b => { b.style.left = Math.min(100, 100 * ms / Math.max(1, Number(d.dur_ms || 0))) + '%'; });
+  const hole = _recNoPicture(d).find(g => ms >= g.at_ms && ms < g.at_ms + g.dur_ms);
+  const note = p.querySelector('.rec-no-picture');
+  note.hidden = !hole;
+  if (hole) note.textContent = (_REC_NO_PICTURE[hole.why] || 'No picture here') + '. The sound goes on.';
+  let now = null;
+  document.querySelectorAll('#rec-lines .rec-line').forEach(e => { if (Number(e.dataset.from) <= ms + 50) now = e; });
+  if (now === _recPlay.line && !force) return;
+  if (_recPlay.line) { _recPlay.line.classList.remove('now'); _recPlay.line.removeAttribute('aria-current'); }
+  _recPlay.line = now;
+  if (!now) return;
+  now.classList.add('now');
+  now.setAttribute('aria-current', 'true');
+  const box = document.getElementById('rec-detail-body');
+  if (_recPlay.follow && box && !now.hidden) box.scrollTop += now.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
+}
 function _recSeek(ms) {
-  _recSetTab('audio');
+  if (document.getElementById('rec-player')) _recFollow(true);
+  else _recSetTab('audio');
   const a = document.getElementById('rec-audio');
   if (!a) return;
   const go = () => { a.currentTime = ms / 1000; a.play().catch(() => {}); };
@@ -87551,6 +87676,8 @@ function _scrActive() {
   if (k === 'ios') return !!_scr.ios && _scr.ios.state === 'recording';
   return _scr.state !== 'idle';
 }
+// The Mac app is recording sound and can put the screen in that recording.
+function _scrInRecording() { return _nativeRecorderActive() && !!_nativeRec.video_available && !_scrActive(); }
 function _scrInit() {
   if (_nativeRecorderAvailable()) _scrPost('amuxRecorder', {op: 'screen_status'});
   if (_scrKind() === 'ios') _scrPost('amuxScreenRecorder', {op: 'status'});
@@ -87581,9 +87708,25 @@ async function _scrReloadList(selectId) {
   await _recorderRender();
   if (selectId && _recorderServer.some(r => r.id === selectId)) _recSelect(selectId);
 }
+// What the row's pickers point at, for the app; null while a window is still to be chosen.
+function _scrTarget() {
+  const t = {mode: _scr.mode, include_amux: _scrPref('include_amux', false)};
+  if (_scr.mode === 'window') {
+    const sel = document.getElementById('rec-screen-window');
+    t.window = sel && Number(sel.value);
+    if (!t.window) return null;
+  }
+  return t;
+}
+// Another choice while a recording is being filmed moves its picture there.
+function _scrRetarget() {
+  const t = _nativeFilming() && _scrTarget();
+  if (t) _nativeRecorderPost(Object.assign({op: 'video_switch'}, t));
+}
 function _scrSetMode(m) {
   _scr.mode = m;
   if (m === 'window' && _scrKind() === 'mac') _scrPost('amuxRecorder', {op: 'screen_sources'});
+  if (m !== 'window') _scrRetarget();
   _scrRender();
 }
 function _scrToggle() {
@@ -87591,6 +87734,14 @@ function _scrToggle() {
   if (k === 'ios') { _scrPost('amuxScreenRecorder', {op: 'pick'}); return; }
   if (k === 'mac') {
     if (_scrActive()) { _scrPost('amuxRecorder', {op: 'screen_stop'}); return; }
+    if (_scrInRecording()) {
+      if (_nativeFilming()) { _scr.msg = ''; _nativeRecorderPost({op: 'video_drop'}); return; }
+      const t = _scrTarget();
+      _scr.msg = !t ? 'Choose a window first.' : t.mode === 'region' ? 'Drag over the part of the screen to add. Esc cancels.' : '';
+      if (t) _nativeRecorderPost(Object.assign({op: 'video_add'}, t));
+      _scrRender();
+      return;
+    }
     const msg = {op: 'screen_start', mode: _scr.mode, mic: _scrPref('mic', true), system: true, include_amux: _scrPref('include_amux', false), camera: _scrPref('camera', false)};
     if (_scr.mode === 'window') {
       const sel = document.getElementById('rec-screen-window');
@@ -87804,15 +87955,18 @@ function _scrRender() {
   if (btn) {
     const saving = (k === 'browser' && (_scr.state === 'saving' || _scr.state === 'starting')) || (k === 'mac' && _scr.native && _scr.native.state === 'finishing');
     btn.disabled = k === 'none' || saving;
-    btn.textContent = k === 'ios' ? (active ? 'Stop screen recording' : 'Record screen') : saving ? 'Saving…' : active ? 'Stop' : 'Record screen';
-    btn.classList.toggle('danger', active);
-    btn.classList.toggle('primary', !active);
-    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.textContent = _scrInRecording() ? (_nativeFilming() ? 'Stop filming' : 'Add screen to this recording') : k === 'ios' ? (active ? 'Stop screen recording' : 'Record screen') : saving ? 'Saving…' : active ? 'Stop' : 'Record screen';
+    const film = _scrInRecording() && _nativeFilming();
+    btn.classList.toggle('danger', active || film);
+    btn.classList.toggle('primary', !active && !film);
+    btn.setAttribute('aria-pressed', active || film ? 'true' : 'false');
   }
   if (state) {
     let t = '';
     const started = k === 'mac' ? (_scr.native && _scr.native.started_at) : _scr.started;
-    if (active && started) t = '● ' + _recorderClock(Date.now() - started);
+    const film = _scrInRecording() && _nativeRec.video;
+    if (film && film.state && film.state !== 'off') t = {starting: 'Starting', live: '● Filming', hidden: 'Window minimized', paused: 'Paused', lost: 'No picture'}[film.state] || '';
+    else if (active && started) t = '● ' + _recorderClock(Date.now() - started);
     else if (k === 'ios' && _scr.ios && Number(_scr.ios.pending_uploads)) t = _scr.ios.pending_uploads + ' waiting to upload';
     else if (k === 'mac' && _scr.native && Number(_scr.native.pending_upload)) t = _scr.native.pending_upload + ' waiting to upload';
     state.textContent = t;
@@ -87821,7 +87975,8 @@ function _scrRender() {
     let err = '';
     if (k === 'mac' && _scr.native && _scr.native.error) err = _scr.native.error;
     if (k === 'ios' && _scr.ios && _scr.ios.last_error) err = _scr.ios.last_error;
-    help.textContent = (_scr.msg ? _scr.msg + ' ' : '') + (err ? err + ' ' : '') + (active ? '' : _scrHelp(k));
+    if (_scrInRecording()) err = _nativeVideoWords(_nativeRec.video) || (_scr.msg ? '' : 'The sound is being recorded. Adding the screen films it into the same recording.');
+    help.textContent = (_scr.msg ? _scr.msg + ' ' : '') + (err ? err + ' ' : '') + (active || _scrInRecording() ? '' : _scrHelp(k));
   }
   if (acts) acts.hidden = !_scr.failedBlob;
   const tab = document.getElementById('tab-record');
