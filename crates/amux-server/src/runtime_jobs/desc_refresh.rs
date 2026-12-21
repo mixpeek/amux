@@ -187,13 +187,18 @@ async fn tick(app: crate::api::AppState) {
     // Workers used enough since their last check go first, then oldest check.
     let mut used: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
     if every_n > 0 {
-        if let Ok(conn) = app.store.read() {
-            for (checked, c) in &candidates {
-                match human_msgs_since(&conn, &c.name, *checked) {
-                    Ok(n) => { used.insert(c.name.clone(), n); }
-                    Err(e) => tracing::warn!(session = %c.name, error = %e, verdict = "desc_refresh_count_failed", "could not count a worker's new messages"),
+        match app.store.read() {
+            Ok(conn) => {
+                for (checked, c) in &candidates {
+                    match human_msgs_since(&conn, &c.name, *checked) {
+                        Ok(n) => { used.insert(c.name.clone(), n); }
+                        Err(e) => tracing::warn!(session = %c.name, error = %e, verdict = "desc_refresh_count_failed", "could not count a worker's new messages"),
+                    }
                 }
             }
+            // Without counts the by-use trigger finds nobody due, so say so.
+            Err(e) => tracing::warn!(measured = false, n_considered = considered, error = %e, verdict = "desc_refresh_count_failed",
+                "could not read message counts; no worker is due by use this tick"),
         }
     }
     let by_use = |name: &str| due_by_use(used.get(name).copied().unwrap_or(0), every_n);
