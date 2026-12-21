@@ -84109,7 +84109,7 @@ function _recRenderDetail() {
             + '<button type="button" class="btn" id="rec-trim-go" onclick="_recTrim(false)">Trim</button>')
       + '<button type="button" class="btn primary" id="rec-share" onclick="_recShare()" title="Make a link anyone can open; turn it off in Apps">Share link</button>'
       + '</div>';
-    body.innerHTML = src ? el + bar + '<div class="ui-help">' + esc((tr ? tr.file : d.file) || '') + '</div>' : '<div class="recorder-empty">No ' + (d.media === 'video' ? 'video' : 'audio') + ' file on the server yet.</div>';
+    body.innerHTML = src ? el + bar + '<div class="ui-help" id="rec-trim-note" role="status">' + esc((tr ? tr.file : d.file) || '') + '</div>' : '<div class="recorder-empty">No ' + (d.media === 'video' ? 'video' : 'audio') + ' file on the server yet.</div>';
   } else {
     const ses = d.session || {};
     const rows = [['File', d.path || d.file], ['Recorded', d.recorded_at_local], ['Length', _recClock(d.dur_ms)], ['Size', _recorderSize(d.bytes)],
@@ -84141,19 +84141,27 @@ async function _recTrim(restore) {
   const btn = document.getElementById(restore ? 'rec-trim-restore' : 'rec-trim-go');
   if (btn) btn.disabled = true;
   try {
-    const r = await fetch(API + '/api/recordings/' + encodeURIComponent(d.id) + '/trim', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal: AbortSignal.timeout(180000) });
+    const r = await fetch(API + '/api/recordings/' + encodeURIComponent(d.id) + '/trim', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal: AbortSignal.timeout(180000 + (restore ? 0 : (body.to_ms - body.from_ms) * 2)) });
     const out = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(out.error || ('HTTP ' + r.status));
     d.trim = out.trim || null;
     showToast(restore ? 'The original plays again' : 'Trimmed. The original is kept; Restore original brings it back.');
+    _recRenderDetail();
   } catch (e) { showToast((restore ? 'Not restored: ' : 'Not trimmed: ') + ((e && e.message) || 'offline'), 'error'); }
   if (btn) btn.disabled = false;
-  _recRenderDetail();
 }
 // Share: the trimmed copy when there is one, else the recording, through the
 // file viewer's Make public (one link per file, listed and revocable in Apps).
+// A start or end chosen but not trimmed yet shares nothing: the link would
+// carry the whole recording, including the part about to be cut.
 function _recShare() {
   const d = _recDetail; if (!d || !d.path) return;
+  const pending = ['rec-trim-from', 'rec-trim-to'].map(i => document.getElementById(i)).some(i => i && i.value !== i.defaultValue);
+  if (pending) {   // said under the row: on a phone a toast covers the Trim button it asks for
+    document.getElementById('rec-trim-note').textContent = 'Press Trim first: this link would share the whole recording.';
+    document.getElementById('rec-trim-go').focus();
+    return;
+  }
   _fileMakePublic(d.trim && d.trim.path ? d.trim.path : d.path);
 }
 let _recLineQuery = '';

@@ -231,8 +231,10 @@ final class MacComputer {
                 self.lastPollOK = Date()
                 self.restoreEndpointIfMissing()
                 if let job = obj["job"] as? [String: Any], let id = job["id"] as? String, let tool = job["tool"] as? String,
-                   AgentWatch.shared.takenOver {
-                    // A job queued just before Take Over: the owner has the Mac, so it is answered, never run.
+                   AgentWatch.shared.takenOver, job["acts"] as? Bool ?? true {
+                    // A job queued just before Take Over: the owner has the Mac, so a call that acts is
+                    // answered, never run. A read still runs, as at the server's gate. A server that does
+                    // not say (`acts` missing) is treated as acting.
                     dlog("verdict=computer_use_job_refused_taken_over tool=\(tool)")
                     self.send(base: base, path: "/api/computer/mac/broker/result", token: token,
                               body: ["id": id, "error": "owner_took_over: the owner took over this Mac; nothing was done. Wait for the owner to hand it back."],

@@ -43,6 +43,7 @@ async function seed(page: Page, project: string) {
 }
 
 test('a screen recording trims to a kept copy, restores, and shares a link', async ({ page }, info) => {
+  test.setTimeout(90_000);   // the trim encodes the video again
   const { id, token, file } = await seed(page, info.project.name);
   const auth = { Authorization: `Bearer ${token}` };
   try {
@@ -51,6 +52,12 @@ test('a screen recording trims to a kept copy, restores, and shares a link', asy
     await expect(bar).toBeVisible();
     await page.locator('#rec-trim-from').fill('0:01');
     await page.locator('#rec-trim-to').fill('0:04');
+    // A range chosen but not trimmed shares nothing.
+    const early: string[] = [];
+    page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/page-links')) early.push(r.url()); });
+    await page.locator('#rec-share').click();
+    await expect(page.locator('#rec-trim-note')).toContainText('Press Trim first');
+    expect(early, 'no link is made for the untrimmed recording').toEqual([]);
     await page.locator('#rec-trim-go').click();
     await expect(bar.locator('.rec-trim-was')).toHaveText('Trimmed to 0:01 to 0:04', { timeout: 30_000 });
     await expect(page.locator('#rec-detail-body video#rec-audio')).toHaveAttribute('src', /\.trim\.mp4/);

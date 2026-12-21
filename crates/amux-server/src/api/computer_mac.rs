@@ -358,13 +358,13 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     };
     // Take Over: the owner has the Mac, so nothing that acts is sent, whatever
     // the app gate would have said. Reads still answer.
-    if (mac::acts(&tool) || mac::step_tools(&args).iter().any(|t| mac::acts(t))) && mac::control(&home).taken_over {
+    if mac::call_acts(&tool, &args) && mac::control(&home).taken_over {
         return refuse(mac::taken_over_refusal());
     }
     if let Err(r) = mac::decide(&tool, &args, &apps, &policy) {
         return refuse(r);
     }
-    let acting = mac::acts(&tool) || mac::step_tools(&args).iter().any(|t| mac::acts(t));
+    let acting = mac::call_acts(&tool, &args);
     let targets: Vec<String> = apps
         .iter()
         .map(|a| a.bundle_id.clone())

@@ -13,10 +13,13 @@
 //!    `com.apple.security.cs.allow-dyld-environment-variables` or
 //!    `com.apple.security.cs.disable-library-validation` unless
 //!    [`ENTITLEMENT_REASONS`] names the file and says why.
-//! 3. NO CREDENTIAL ON DISK IN THE APPS. The Mac app keeps no owner token of
-//!    its own (it borrows the page's, in memory: `withAPIToken`), and the iOS
-//!    app keeps the door cookies in the Keychain (`DoorSession`) and its bearer
-//!    in memory (`AmuxClient`). A line in `desktop/` or `ios/` Swift that
+//! 3. THE APPS' OWN CODE WRITES NO CREDENTIAL TO DISK. The Mac app borrows the
+//!    page's owner token in memory (`withAPIToken`), and the iOS app keeps the
+//!    door cookies in the Keychain (`DoorSession`) and its bearer in memory
+//!    (`AmuxClient`). WebKit is outside this check and does write one: the
+//!    sign-in cookies (`__Host-amux_owner`, `amux_door`) sit unencrypted in
+//!    `~/Library/HTTPStorages/<bundle id>.binarycookies`, in a folder only that
+//!    macOS user can open. A line in `desktop/` or `ios/` Swift that
 //!    writes a token, secret, password or bearer to UserDefaults or a file
 //!    fails this test; such a value belongs in the Keychain.
 

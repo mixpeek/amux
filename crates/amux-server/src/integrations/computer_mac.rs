@@ -456,6 +456,11 @@ pub fn acts(tool: &str) -> bool {
         )
 }
 
+/// Does this call act, counting the steps of a run_steps?
+pub fn call_acts(tool: &str, args: &Value) -> bool {
+    acts(tool) || step_tools(args).iter().any(|t| acts(t))
+}
+
 /// The owner's live controls over computer use on this Mac (Athena's Follow
 /// and Take Over banner, research/athena-vs-amux-2026-12-20.md item 14):
 ///
@@ -960,6 +965,9 @@ pub struct Job {
     pub id: String,
     pub tool: String,
     pub args: Value,
+    /// [`call_acts`], so the app refuses the same calls the gate does when
+    /// the owner takes over: one that acts, never a read.
+    pub acts: bool,
 }
 
 type Reply = tokio::sync::oneshot::Sender<Result<Value, String>>;
@@ -1052,7 +1060,7 @@ impl Broker {
         self.queue
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push_back(Job { id: id.clone(), tool: tool.to_string(), args: args.clone() });
+            .push_back(Job { id: id.clone(), tool: tool.to_string(), args: args.clone(), acts: call_acts(tool, args) });
         self.work.notify_one();
         let out = tokio::time::timeout(timeout, rx).await;
         // Whatever happened, this id is finished: a late reply finds no one.
@@ -1161,6 +1169,7 @@ mod broker_tests {
             let job = b.next(Duration::from_secs(5)).await.expect("a job");
             assert_eq!((job.tool.as_str(), &job.args), ("click", &json!({"pid": 7})));
             assert_eq!(job.id.len(), 32, "a random id");
+            assert_eq!(serde_json::to_value(&job).unwrap()["acts"], true, "the app reads this on Take Over");
             assert!(!b.reply("not-the-id", Ok(json!({}))), "a wrong id reaches no one");
             assert!(b.reply(&job.id, Ok(json!({"content": [{"type": "text", "text": "done"}]}))));
             job.id
@@ -1169,6 +1178,15 @@ mod broker_tests {
         assert_eq!(r["content"][0]["text"], "done");
         let id = app.await.unwrap();
         assert!(!b.reply(&id, Ok(json!({}))), "an answered id is finished");
+    }
+
+    #[test]
+    fn a_read_does_not_act_and_a_run_acts_when_a_step_does() {
+        assert!(call_acts("click", &json!({"pid": 1})));
+        assert!(!call_acts("get_window_state", &json!({"pid": 1, "window_id": 2})));
+        assert!(!call_acts("list_apps", &json!({})));
+        assert!(!call_acts("run_steps", &json!({"steps": [{"tool": "get_window_state", "args": {}}]})));
+        assert!(call_acts("run_steps", &json!({"steps": [{"tool": "get_window_state", "args": {}}, {"tool": "click", "args": {}}]})));
     }
 
     #[tokio::test]
