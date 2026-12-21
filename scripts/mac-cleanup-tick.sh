@@ -915,6 +915,20 @@ top_family() {
           if (best) printf "%d %d %d %d", best, kb[best], n[best], old[best] }'
 }
 
+# `ps -Ao pid=,ppid=,rss=,etime=` rows on stdin, with each rss replaced by that
+# pid's memory footprint from `top -l 1 -stats pid,mem` output in <file>. rss
+# counts file pages the kernel can drop at any time: an rsync that had copied 36G
+# of a VM disk read as a 23.8G family while its footprint was 14 MB (RCA
+# 20261221-101648). A pid top does not list keeps its rss.
+rows_by_footprint() { # <top_output_file>
+  awk -v f="$1" '
+    BEGIN { while ((getline line < f) > 0) { split(line, a, " ");
+              if (a[1] ~ /^[0-9]+$/ && a[2] ~ /^[0-9]+[BKMG]/) {
+                u=a[2]; sub(/^[0-9]+/, "", u); u=substr(u,1,1); v=a[2]+0;
+                kb[a[1]] = (u=="G") ? v*1048576 : (u=="M") ? v*1024 : (u=="K") ? v : v/1024 } } }
+    { if ($1 in kb) $3 = int(kb[$1]); print }'
+}
+
 family_exceeds() { # <family_kb> <phys_kb> <share_pct>
   awk -v f="$1" -v p="$2" -v s="$3" 'BEGIN{ exit !(p+0 > 0 && f+0 > 0 && (f+0)/(p+0)*100 >= s+0) }'
 }
@@ -4379,6 +4393,23 @@ fi
 # ── report: the largest process FAMILY, which per-process ranking cannot see ──
 phys_kb=$(awk -v b="$(sysctl -n hw.memsize 2>/dev/null || echo 0)" 'BEGIN{ printf "%d", b/1024 }')
 fam=$(ps -Ao pid=,ppid=,rss=,etime= 2>/dev/null | top_family)
+# Over the share by rss: measure again by footprint, over every family, so mapped
+# files neither raise the alarm nor hide a family that really holds memory. With
+# no footprints to read, the rss answer stands.
+if [ -n "$fam" ] && family_exceeds "$(echo "$fam" | awk '{print $2}')" "$phys_kb" "$FAMILY_SHARE_PCT"; then
+  fam_top=$(mktemp "${TMPDIR:-/tmp}/fam-top.XXXXXX")
+  top -l 1 -stats pid,mem > "$fam_top" 2>/dev/null
+  if [ "$(awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+[BKMG]/' "$fam_top" | wc -l)" -ge 20 ]; then
+    fam_real=$(ps -Ao pid=,ppid=,rss=,etime= 2>/dev/null | rows_by_footprint "$fam_top" | top_family)
+    if [ -n "$fam_real" ]; then
+      echo "mac-cleanup: family by resident size: ppid=$(echo "$fam" | awk '{printf "%d %.1fG", $1, $2/1048576}'); by footprint: ppid=$(echo "$fam_real" | awk '{printf "%d %.1fG", $1, $2/1048576}') (verdict=family_footprint_measured)"
+      fam="$fam_real"
+    fi
+  else
+    echo "mac-cleanup: footprints unreadable, so the family stands by resident size (verdict=family_footprint_unmeasured)"
+  fi
+  rm -f "$fam_top"
+fi
 if [ -n "$fam" ]; then
   set -- $fam
   fam_ppid=$1; fam_kb=$2; fam_n=$3; fam_age=$4

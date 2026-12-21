@@ -630,13 +630,110 @@ fn rsync(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+/// A file with at least this much of its length unallocated is copied with its
+/// holes. Below it, rsync filling them in costs less than a second copy step.
+const SPARSE_MIN_HOLE: u64 = 64 << 20;
+/// A file this long is copied by `cp` even with no holes. macOS's rsync maps
+/// the whole source file, so its resident size is the bytes sent so far.
+const CP_MIN_LEN: u64 = 1 << 30;
+/// In the name of the file `cp` writes, before it is renamed into place.
+const SPARSE_TMP: &str = ".amux-sparse-";
+
+fn cp_wanted(len: u64, on_disk: u64) -> bool {
+    len >= CP_MIN_LEN || len.saturating_sub(on_disk) >= SPARSE_MIN_HOLE
+}
+
+/// (length, bytes on disk) of a regular file `cp` should copy, not rsync.
+/// A hard-linked file is left to rsync, whose -H keeps the links together.
+fn cp_file(md: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let on_disk = md.blocks().saturating_mul(512);
+    (md.is_file() && md.nlink() == 1 && cp_wanted(md.len(), on_disk)).then_some((md.len(), on_disk))
+}
+
+/// Copy the sparse and the very large files under `from` with `cp`, which keeps
+/// holes and holds 4 MB, before rsync runs. macOS's rsync has no sparse mode: a VM disk of 6.8G on disk and
+/// 60G long was copied as 60G (2026-12-21), so a move freeing 59G wrote 150G,
+/// and moving one back would have cost the Mac its full length. That rsync also
+/// held one resident byte for each byte sent (8,641 MB at 8,631 MB), which read
+/// as a 23.8G process family. rsync then sees
+/// the same size and time and sends nothing, so its check still decides whether
+/// the copy is right. A file `cp` cannot copy is left to rsync.
+fn copy_large_files(from: &Path, to: &Path, only_newer: bool) -> usize {
+    let mut copied = 0;
+    let mut dirs = vec![PathBuf::new()];
+    while let Some(rel) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(from.join(&rel)) else { continue };
+        for e in entries.flatten() {
+            let (Ok(md), rel) = (e.metadata(), rel.join(e.file_name())) else { continue };
+            if md.is_dir() {
+                dirs.push(rel);
+                continue;
+            }
+            let Some((len, on_disk)) = cp_file(&md) else { continue };
+            let dest = to.join(&rel);
+            if let (Ok(d), Ok(src_t)) = (std::fs::symlink_metadata(&dest), md.modified()) {
+                let secs = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let dest_t = d.modified().map(secs).unwrap_or(0);
+                if (d.len() == len && dest_t == secs(src_t)) || (only_newer && dest_t >= secs(src_t)) || !d.is_file() {
+                    continue;
+                }
+            }
+            match copy_with_holes(&e.path(), &dest) {
+                Ok(()) => {
+                    copied += 1;
+                    tracing::info!(path = %e.path().display(), len, on_disk, measured = true, n_considered = 1,
+                        verdict = "tier_cp_copied", "tiering: copied a sparse or large file with cp");
+                }
+                Err(error) => tracing::warn!(path = %e.path().display(), len, on_disk, %error, measured = true, n_considered = 1,
+                    verdict = "tier_cp_failed", "tiering: cp could not copy a sparse or large file; rsync copies it at full length"),
+            }
+        }
+    }
+    copied
+}
+
+/// `cp` to a name of its own beside `dest`, then rename. A restart leaves `cp`
+/// running: its pid is recorded like rsync's, so the resumed op stops it, and
+/// the partial file has a name nothing else uses until `--delete` removes it.
+fn copy_with_holes(src: &Path, dest: &Path) -> Result<(), String> {
+    let (Some(parent), Some(name)) = (dest.parent(), dest.file_name()) else { return Err("no parent folder".into()) };
+    std::fs::create_dir_all(parent).map_err(|e| io("create", parent, e))?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = parent.join(format!(".{}{SPARSE_TMP}{nanos}", name.to_string_lossy()));
+    let mut cmd = Command::new("cp");
+    cmd.arg("-p");
+    if cfg!(target_os = "linux") {
+        cmd.arg("--sparse=always");
+    }
+    cmd.arg(src).arg(&tmp).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+    let out = cmd.spawn().and_then(|child| {
+        rsync_watch(Some(child.id()));
+        let waited = child.wait_with_output();
+        rsync_watch(None);
+        waited
+    });
+    let done = out.map_err(|e| format!("cp: {e}")).and_then(|o| {
+        if !o.status.success() {
+            return Err(format!("cp exited {}: {}", o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        std::fs::rename(&tmp, dest).map_err(|e| io("rename to", dest, e))
+    });
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
 /// Make `to` an exact copy of `from`.
 fn mirror(from: &Path, to: &Path) -> Result<(), String> {
+    copy_large_files(from, to, false);
     rsync(&["-aH", "--delete", &slash(from), &slash(to)]).map(|_| ())
 }
 
 /// Copy what `to` lacks, never deleting and never replacing a newer file.
 fn merge_newer(from: &Path, to: &Path) -> Result<(), String> {
+    copy_large_files(from, to, true);
     rsync(&["-aH", "--update", &slash(from), &slash(to)]).map(|_| ())
 }
 
@@ -670,14 +767,17 @@ fn io(what: &str, p: &Path, e: std::io::Error) -> String {
 
 // ── a copy left behind by a re-exec ─────────────────────────────────────────
 
-/// Is `pid` an rsync working on `dest`? Reads the command line, so a pid reused
+/// Is `pid` an rsync working on `dest`, or our `cp` writing under it? Reads the command line, so a pid reused
 /// by anything else, or a sibling folder whose name starts the same, is a no.
 /// A dead child still unreaped has lost its arguments and reads as a no too.
 fn is_rsync_for(pid: u32, dest: &str) -> Result<bool, String> {
     let out = Command::new("ps").args(["-ww", "-o", "args=", "-p", &pid.to_string()]).output().map_err(|e| format!("ps: {e}"))?;
     let line = String::from_utf8_lossy(&out.stdout);
-    let is_rsync = line.split_whitespace().next().is_some_and(|c| Path::new(c).file_name().is_some_and(|n| n == "rsync"));
-    Ok(is_rsync && line.split_whitespace().any(|a| a.trim_end_matches('/') == dest.trim_end_matches('/')))
+    let is = |name: &str| line.split_whitespace().next().is_some_and(|c| Path::new(c).file_name().is_some_and(|n| n == name));
+    if is("cp") {
+        return Ok(line.contains(&format!(" {}/", dest.trim_end_matches('/'))) && line.contains(SPARSE_TMP));
+    }
+    Ok(is("rsync") && line.split_whitespace().any(|a| a.trim_end_matches('/') == dest.trim_end_matches('/')))
 }
 
 /// Stop that exact pid if it is still an rsync on `dest`: SIGTERM, then SIGKILL.
@@ -2241,6 +2341,72 @@ mod tests {
 
     use super::*;
     use std::fs;
+
+    #[test]
+    fn cp_takes_large_and_sparse_files_and_leaves_the_rest_to_rsync() {
+        let (m, g) = (1u64 << 20, 1u64 << 30);
+        assert!(cp_wanted(60 * g, 7 * g), "a VM disk with holes");
+        assert!(cp_wanted(2 * g, 2 * g), "a large file with none");
+        assert!(cp_wanted(200 * m, m), "a small file that is mostly holes");
+        assert!(!cp_wanted(500 * m, 500 * m), "an ordinary file");
+        assert!(!cp_wanted(100 * m, 60 * m), "holes too small to matter");
+        assert!(!cp_wanted(4096, 8192), "more blocks than length");
+    }
+
+    /// A `cp` a restart left running is ours to stop; any other `cp` is not.
+    #[test]
+    fn a_leftover_sparse_copy_is_stopped_and_another_cp_is_not() {
+        let t = tempfile::tempdir().unwrap();
+        let dest = t.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        // `cp` from a fifo nobody writes to stays running.
+        let fifo = t.path().join("fifo");
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let start = |to: PathBuf| Command::new("cp").arg(&fifo).arg(to).spawn().unwrap();
+        let (mut ours, mut other) = (start(dest.join(format!(".datadisk{SPARSE_TMP}1"))), start(t.path().join("elsewhere")));
+        let d = dest.to_string_lossy().to_string();
+        assert_eq!(stop_orphan_rsync(other.id(), &d), Ok(false));
+        assert!(other.try_wait().unwrap().is_none(), "the other cp still runs");
+        assert_eq!(stop_orphan_rsync(ours.id(), &d), Ok(true));
+        let _ = other.kill();
+        let _ = (other.wait(), ours.wait());
+    }
+
+    /// 6.8G of data in a 60G disk file was copied as 60G. Both directions keep
+    /// the holes, and rsync's own check agrees the copy is exact.
+    #[test]
+    fn a_sparse_file_is_moved_with_its_holes_both_ways() {
+        use std::io::{Seek, SeekFrom, Write};
+        use std::os::unix::fs::MetadataExt;
+        let t = tempfile::tempdir().unwrap();
+        let (src, dest, back) = (t.path().join("src"), t.path().join("dest"), t.path().join("back"));
+        std::fs::create_dir_all(src.join("vm")).unwrap();
+        let disk = src.join("vm/datadisk");
+        let mut f = std::fs::File::create(&disk).unwrap();
+        f.write_all(&[b'a'; 4096]).unwrap();
+        f.seek(SeekFrom::Start(200 << 20)).unwrap();
+        f.write_all(&[b'b'; 4096]).unwrap();
+        drop(f);
+        std::fs::write(src.join("plain"), "x").unwrap();
+        let on_disk = |p: &Path| std::fs::metadata(p).unwrap().blocks() * 512;
+        assert!(on_disk(&disk) < 8 << 20, "this filesystem keeps no holes, so the test proves nothing");
+
+        copy_verified(&src, &dest).unwrap();
+        copy_verified(&dest, &back).unwrap();
+        for root in [&dest, &back] {
+            let p = root.join("vm/datadisk");
+            assert!(on_disk(&p) < 8 << 20, "{} takes {} bytes on disk", p.display(), on_disk(&p));
+            assert_eq!(std::fs::read(&p).unwrap(), std::fs::read(&disk).unwrap());
+            assert_eq!(std::fs::read_dir(root.join("vm")).unwrap().count(), 1, "no temporary copy is left");
+            assert_eq!(std::fs::read_to_string(root.join("plain")).unwrap(), "x");
+        }
+        assert_eq!(copy_large_files(&src, &dest, false), 0, "a copy already there is not made again");
+
+        // `only_newer` never replaces a file changed since on the other side.
+        std::fs::write(dest.join("vm/datadisk"), "newer").unwrap();
+        assert_eq!(copy_large_files(&src, &dest, true), 0);
+        assert_eq!(std::fs::read_to_string(dest.join("vm/datadisk")).unwrap(), "newer");
+    }
 
     fn tree(root: &Path) {
         fs::create_dir_all(root.join("a/b")).unwrap();
