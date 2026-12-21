@@ -8352,12 +8352,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_vhJson": {
-      "kind": "command._vhJson",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_vhLoad": {
       "kind": "command._vhLoad",
       "feedback_required": true,
@@ -8372,6 +8366,12 @@
     },
     "_vhRestore": {
       "kind": "command._vhRestore",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vhVersions": {
+      "kind": "command._vhVersions",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

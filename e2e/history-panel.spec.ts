@@ -115,3 +115,21 @@ test('the card detail opens History from its ⋯, in the header row it already h
     await cleanup('delete the fixture card', () => request.delete(`/api/board/${id}`, { headers: auth }), info);
   }
 });
+
+test('a load that fails, or answers without a list, is shown and reaches the server log', async ({ page }) => {
+  await boot(page);
+  const beacons: any[] = [];
+  page.on('request', r => {
+    if (r.url().includes('/api/client-debug')) { const b = r.postDataJSON(); if (b && b.kind === 'history-panel') beacons.push(b); }
+  });
+  let answer = { status: 500, json: { error: 'journal unread' } as unknown };
+  await page.route(/\/api\/record-versions\?/, r => r.fulfill(answer));
+  const open = () => page.evaluate(() => (window as any).openHistoryPanel('crm_contact:PPL-0', 'x'));
+  await open();
+  await expect(page.locator('#vh-panel .vh-list')).toContainText('Could not read the history: journal unread');
+  answer = { status: 200, json: { versions: 'nope' } };
+  await open();
+  await expect(page.locator('#vh-panel .vh-list')).toContainText('no list of versions');
+  await expect.poll(() => beacons.map(b => [b.verdict, b.status])).toEqual([['load_failed', 500], ['load_not_a_list', 200]]);
+  expect(beacons[0].url).toContain('/api/record-versions?asset=crm_contact');
+});

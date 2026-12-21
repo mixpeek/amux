@@ -523,6 +523,7 @@ fi
 
 # Passive status observation for every hook-capable provider. Codex trust is deliberately
 # left to its normal /hooks review; installation never bypasses that review.
+install_hook_from_head scripts/hooks/version-never-store.toml "$AMUX_HOME/version-never-store.toml"
 install_hook_from_head scripts/hooks/native-status.py "$AMUX_HOME/native-status.py"
 if [[ "$AMUX_HOME" == "$HOME/.amux" ]]; then
   for _provider in claude codex gemini; do

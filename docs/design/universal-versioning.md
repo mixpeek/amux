@@ -26,8 +26,10 @@ Pre-image of a worker's edit (built 2026-12-20): on PreToolUse the passive statu
 (`native-status.py`, installed for Claude, Codex and Gemini) stores the file's current
 bytes as a blob before the tool runs and names it on the edge; the server adds it as a
 `pre_image` version ("before an edit by <worker>") ahead of the post-edit version. The
-hook skips what `never_store_reason` refuses (credential files, secret stores, build
-dirs), files over 20 MB and isolated workers. A pre-image whose edge arrives after a
+hook and `never_store_reason` read one list, `scripts/hooks/version-never-store.toml`
+(credential files, secret stores, build dirs); the server installs it beside the hook,
+and a hook that cannot read it keeps nothing and logs `pre_image_rules_unreadable`. It
+also skips files over 20 MB and isolated workers. A pre-image whose edge arrives after a
 newer version was already recorded is not put on top (`pre_image_not_recorded` counts
 it as `late`), and a subagent's PreToolUse edge is not delivered; both blobs are swept.
 
@@ -196,15 +198,14 @@ CLAUDE.md lose (a peer's half-edit overwritten, a graft reverting lines).
 
 ### Retention
 
-Per asset: keep every version for 30 days, then one per day for 6 months, then one per
-month. Pinned versions ("name this version") are kept forever. The newest version of a
+Per asset: keep every version at first, then one per day, then one per month. The
+default days for each tier are `Retention::default()` in `api/versions.rs`. Pinned versions ("name this version") are kept forever. The newest version of a
 live asset is never pruned. A daily sweep deletes unreferenced blobs and writes one log
 line with counts and bytes freed. Retention values are scope settings, so a worker or
 group can keep more.
 
 Built 2026-12-20: the `versions-sweep` job thins each asset before its orphan sweep.
-`AMUX_VERSIONS_KEEP_ALL_DAYS` (default 30) and `AMUX_VERSIONS_KEEP_DAILY_DAYS`
-(default 182) are scoped settings resolved for each writer of an asset; the asset takes
+`AMUX_VERSIONS_KEEP_ALL_DAYS` and `AMUX_VERSIONS_KEEP_DAILY_DAYS` are scoped settings resolved for each writer of an asset; the asset takes
 the widest, so a worker or group that keeps more keeps more of every file it wrote.
 Pinning: `POST /api/versions/pin {path, id, pinned, label}`, `amux history PATH --pin ID
 [NAME]` / `--unpin ID`, and a Pin button in each kept version's row of the file viewer's
@@ -261,7 +262,7 @@ row pointing at a missing blob is flagged on invariants.
 
 Recovery (built 2026-12-20): the `versions-sweep` system job (daily,
 `AMUX_VERSIONS_SWEEP_SECS`) deletes blobs no row names and temp files a killed writer
-left, once they are older than `AMUX_VERSIONS_ORPHAN_GRACE_S` (default 3600); a writer
+left, once they are older than `AMUX_VERSIONS_ORPHAN_GRACE_S`; a writer
 reusing an existing blob refreshes its mtime so the grace covers the row it is about to
 add. Each sweep logs `version_orphans_swept` with counts and bytes freed. The invariant
 `versions.rows_have_blobs` fails naming any stored version whose blob is gone, and
@@ -275,7 +276,6 @@ restart, orphan sweep through the job, missing blob named and healed).
 1. **Watcher scope.** Watch every worker folder, or only artifact extensions (pdf, pptx,
    html, images, video, docx, xlsx) outside git repos? The second is cheaper and covers the
    documents people mean; the first also catches scripts and data files.
-2. **Retention defaults.** 30 days full / 6 months daily / monthly after, and 100 MB per
-   file. Higher or lower?
+2. **Retention defaults.** The tiers in `Retention::default()`, and 100 MB per file. Higher or lower?
 3. **Cloud.** Per-user containers on cloud.amux.io would get the same store inside the
    container. Should their objects also sync to object storage (paid infrastructure)?

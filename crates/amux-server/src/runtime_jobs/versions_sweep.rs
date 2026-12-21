@@ -1,10 +1,10 @@
 //! `versions-sweep`: daily upkeep of the version store
 //! (docs/design/universal-versioning.md). It first thins each asset's history
-//! (every version for `AMUX_VERSIONS_KEEP_ALL_DAYS`, default 30, then one per
-//! day until `AMUX_VERSIONS_KEEP_DAILY_DAYS`, default 182, then one per month;
+//! (every version for `AMUX_VERSIONS_KEEP_ALL_DAYS`, then one per day until
+//! `AMUX_VERSIONS_KEEP_DAILY_DAYS`, then one per month; defaults in `Retention`;
 //! pinned versions and the newest are never pruned), then deletes blobs no version row
 //! names and temp files a killed writer left, after a grace period
-//! (`AMUX_VERSIONS_ORPHAN_GRACE_S`, default 3600) so a writer between its blob
+//! (`AMUX_VERSIONS_ORPHAN_GRACE_S`, default `ORPHAN_GRACE_S`) so a writer between its blob
 //! and its row is never raced. Each sweep logs one `verdict=` line with counts
 //! and bytes freed; a store that could not be read logs a WARN instead.
 

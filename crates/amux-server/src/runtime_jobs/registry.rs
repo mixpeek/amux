@@ -1179,7 +1179,7 @@ pub const CATALOG: &[Doc] = &[
     Doc {
         id: ids::VERSIONS_SWEEP,
         name: "Version store sweep",
-        purpose: "Daily upkeep of kept file versions under AMUX_HOME/objects: thins each history (every version for 30 days, then one a day for 6 months, then one a month; pinned versions and the newest are kept), deletes blobs no version names and temp files a killed writer left, after a grace period, and logs one verdict line with counts and bytes freed. Without it a crash between a blob and its row, or a replaced editor save, leaves bytes on disk nobody can reach.",
+        purpose: "Daily upkeep of kept file versions under AMUX_HOME/objects: thins each history (every version at first, then one a day, then one a month, for the days the two KEEP settings below give; pinned versions and the newest are kept), deletes blobs no version names and temp files a killed writer left, after a grace period, and logs one verdict line with counts and bytes freed. Without it a crash between a blob and its row, or a replaced editor save, leaves bytes on disk nobody can reach.",
         env: &[
             EnvControl {
                 var: "AMUX_VERSIONS_SWEEP_SECS",
@@ -1188,17 +1188,17 @@ pub const CATALOG: &[Doc] = &[
             },
             EnvControl {
                 var: "AMUX_VERSIONS_KEEP_ALL_DAYS",
-                effect: "days every version is kept (default 30); scoped, so a worker or group can keep more",
+                effect: "days every version is kept (default {keep_all_days}); scoped, so a worker or group can keep more",
                 off: None,
             },
             EnvControl {
                 var: "AMUX_VERSIONS_KEEP_DAILY_DAYS",
-                effect: "days one version per day is kept before one per month (default 182); scoped",
+                effect: "days one version per day is kept before one per month (default {keep_daily_days}); scoped",
                 off: None,
             },
             EnvControl {
                 var: "AMUX_VERSIONS_ORPHAN_GRACE_S",
-                effect: "seconds an unnamed blob is left alone before it is deleted (default 3600), read on every tick",
+                effect: "seconds an unnamed blob is left alone before it is deleted (default {orphan_grace_s}), read on every tick",
                 off: None,
             },
         ],
@@ -1457,6 +1457,16 @@ pub const CATALOG: &[Doc] = &[
         detail: Some("/api/land"),
     },
 ];
+
+/// An [`EnvControl::effect`] with its defaults filled in from the code that
+/// applies them, so the settings page cannot state a number the job does not use.
+fn effect_text(effect: &str) -> String {
+    let keep = crate::api::versions::Retention::default();
+    effect
+        .replace("{keep_all_days}", &keep.keep_all_days.to_string())
+        .replace("{keep_daily_days}", &keep.keep_daily_days.to_string())
+        .replace("{orphan_grace_s}", &crate::api::versions::ORPHAN_GRACE_S.to_string())
+}
 
 pub fn doc_for(id: &str) -> Option<&'static Doc> {
     CATALOG.iter().find(|d| d.id == id)
@@ -2081,7 +2091,7 @@ fn env_json(d: &Doc) -> (Vec<Value>, bool) {
             "kind": "env",
             "var": e.var,
             "value": redact_env(e.var, val.as_deref()),
-            "effect": e.effect,
+            "effect": effect_text(e.effect),
             "off_value": match e.off {
                 None => Value::Null,
                 Some(OFF_WHEN_UNSET) => json!("(unset)"),
@@ -2681,6 +2691,25 @@ mod tests {
     /// This cannot prove the spawn happens (that is what `not_spawned` is
     /// for), but it does catch a row whose id was typo'd, which would render
     /// as a permanently-missing job and send someone hunting a live loop.
+    /// The version-retention defaults shown are the ones the sweep applies, and
+    /// no placeholder reaches the page.
+    #[test]
+    fn effects_take_their_defaults_from_the_code() {
+        let keep = crate::api::versions::Retention::default();
+        let shown = |var: &str| {
+            let e = doc_for(ids::VERSIONS_SWEEP).unwrap().env.iter().find(|e| e.var == var).unwrap();
+            effect_text(e.effect)
+        };
+        assert!(shown("AMUX_VERSIONS_KEEP_ALL_DAYS").contains(&format!("(default {})", keep.keep_all_days)));
+        assert!(shown("AMUX_VERSIONS_KEEP_DAILY_DAYS").contains(&format!("(default {})", keep.keep_daily_days)));
+        assert!(shown("AMUX_VERSIONS_ORPHAN_GRACE_S").contains(&format!("(default {})", crate::api::versions::ORPHAN_GRACE_S)));
+        for e in CATALOG.iter().flat_map(|d| d.env) {
+            for hole in ["{keep_", "{orphan_"] {
+                assert!(!effect_text(e.effect).contains(hole), "{} shows an unfilled default", e.var);
+            }
+        }
+    }
+
     #[test]
     fn catalog_ids_are_unique_and_non_empty() {
         let mut seen = std::collections::BTreeSet::new();

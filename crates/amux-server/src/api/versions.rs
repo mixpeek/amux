@@ -163,23 +163,49 @@ pub(crate) fn actor(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| "dashboard".to_string())
 }
 
+/// The file of what the store never keeps, compiled in here and written beside
+/// the status hook by `native_status::ensure_observer`, so both read one list.
+pub(crate) const NEVER_STORE_TOML: &str =
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/hooks/version-never-store.toml"));
+pub(crate) const NEVER_STORE_FILE: &str = "version-never-store.toml";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NeverStore {
+    home_dirs: Vec<String>,
+    names: Vec<String>,
+    suffixes: Vec<String>,
+    prefixes: Vec<String>,
+    skip_dirs: Vec<String>,
+}
+
+fn never_store() -> &'static NeverStore {
+    static R: std::sync::OnceLock<NeverStore> = std::sync::OnceLock::new();
+    R.get_or_init(|| toml::from_str(NEVER_STORE_TOML).expect("version-never-store.toml is compiled in and tested"))
+}
+
+/// Whether the path is inside build output, a cache or another repo's internals.
+fn in_skip_dir(p: &str) -> bool {
+    never_store().skip_dirs.iter().any(|d| p.contains(d.as_str()))
+}
+
 /// Why this path's content must not be copied into the store, if it must not.
 fn never_store_reason(p: &Path) -> Option<&'static str> {
-    let home = crate::config::amux_home();
-    if p.starts_with(home.join("vault")) {
-        return Some("vault: content never kept");
-    }
     if p.starts_with(root()) {
         return Some("the version store itself");
     }
+    never_store_reason_in(&crate::config::amux_home(), p)
+}
+
+fn never_store_reason_in(home: &Path, p: &Path) -> Option<&'static str> {
+    let rules = never_store();
+    if rules.home_dirs.iter().any(|d| p.starts_with(home.join(d))) {
+        return Some("amux's vault or version store: content never kept");
+    }
     let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let sensitive = name == ".env"
-        || name.ends_with(".env")
-        || name.ends_with(".pem")
-        || name.ends_with(".key")
-        || name == "auth-token"
-        || name == "auth_token"
-        || name.starts_with("credentials");
+    let sensitive = rules.names.contains(&name)
+        || rules.suffixes.iter().any(|x| name.ends_with(x.as_str()))
+        || rules.prefixes.iter().any(|x| name.starts_with(x.as_str()));
     sensitive.then_some("credential file: hash only")
 }
 
@@ -488,7 +514,7 @@ fn heal_blob(c: &Connection, sha: &str, bytes: Option<&[u8]>) {
 
 /// Blobs and temp files younger than this are never swept: a writer stores
 /// the blob first and its row a moment later (`record_file_inner`).
-const ORPHAN_GRACE_S: u64 = 3600;
+pub(crate) const ORPHAN_GRACE_S: u64 = 3600;
 
 pub(crate) fn orphan_grace_s() -> u64 {
     crate::environment::process("AMUX_VERSIONS_ORPHAN_GRACE_S")
@@ -770,7 +796,7 @@ pub(crate) fn adopt_pre_image(p: &Path, sha: &str, size: u64, worker: &str, even
             .is_some())
     };
     let s = pystr(p);
-    if never_store_reason(p).is_some() || SKIP_DIRS.iter().any(|d| s.contains(d)) {
+    if never_store_reason(p).is_some() || in_skip_dir(&s) {
         if !named(&c)? {
             let _ = std::fs::remove_file(blob_path(sha));
         }
@@ -920,10 +946,6 @@ pub(crate) fn import_legacy(memory_dir: &Path, pages_root: &Path) -> anyhow::Res
     Ok((mem, pages))
 }
 
-/// Directories whose files are build output, caches or other repos' internals:
-/// a worker's observed writes there are not documents anyone will want back.
-const SKIP_DIRS: &[&str] = &["/.git/", "/node_modules/", "/target/", "/.venv/", "/venv/",
-    "/__pycache__/", "/dist/", "/build/", "/.next/", "/.cache/", "/site-packages/", "/.worktrees/"];
 /// At most this many paths are captured from one report.
 const REPORT_CAP: usize = 200;
 
@@ -957,7 +979,7 @@ pub(crate) fn record_worker_writes(paths: Vec<PathBuf>, worker: String, source: 
         let mut skipped = 0usize;
         for p in paths.into_iter().take(REPORT_CAP) {
             let s = pystr(&p);
-            if SKIP_DIRS.iter().any(|d| s.contains(d)) {
+            if in_skip_dir(&s) {
                 skipped += 1;
                 continue;
             }
@@ -1428,6 +1450,49 @@ mod tests {
         assert_eq!((again.0.added, again.1.added), (0, 0), "a second pass adds nothing");
         assert!(mem.join(".history/w-1-20261114T173850.md").exists() && snap.join("index.html").exists(), "the old stores are left alone");
         assert!((legacy_stamp("20261021T210857669Z").unwrap() - 1792616937.669).abs() < 1e-6);
+    }
+
+    /// The hook captures and the server records from one list. Run the real
+    /// hook code over a table of paths and compare it with this module, then
+    /// take the list away: the hook must refuse everything.
+    #[test]
+    fn the_hook_and_the_server_refuse_the_same_paths() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path().to_string_lossy().to_string();
+        let refused = [
+            "/w/.env", "/w/prod.env", "/w/PROD.ENV", "/w/tls.pem", "/w/id.key", "/w/auth-token", "/w/AUTH_TOKEN",
+            "/w/credentials", "/w/Credentials.json", "/w/.git/config", "/w/node_modules/a/i.js", "/w/target/debug/x",
+            "/w/.venv/x", "/w/venv/x", "/w/__pycache__/x", "/w/dist/x", "/w/build/x", "/w/.next/x", "/w/.cache/x",
+            "/w/site-packages/x", "/w/.worktrees/a/x",
+        ];
+        let kept = [
+            "/w/plan.md", "/w/env.md", "/w/.env.example", "/w/my-credentials.md", "/w/auth-token.md", "/w/key",
+            "/w/target", "/w/builds/x", "/w/Target/x", "/w/vault/note.md",
+        ];
+        let mut table: Vec<(String, bool)> = refused.iter().map(|p| (p.to_string(), true)).collect();
+        table.extend(kept.iter().map(|p| (p.to_string(), false)));
+        table.push((format!("{h}/vault/cards.json"), true));
+        table.push((format!("{h}/objects/ab/x.gz"), true));
+        table.push((format!("{h}/vaulted/x.md"), false));
+        for (p, want) in &table {
+            let got = never_store_reason_in(home.path(), Path::new(p)).is_some() || in_skip_dir(p);
+            assert_eq!(got, *want, "server: {p}");
+        }
+        let hook = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/hooks/native-status.py");
+        let ask = || -> Vec<bool> {
+            let code = "import importlib.util as u,json,sys\ns=u.spec_from_file_location('h',sys.argv[1]);m=u.module_from_spec(s);s.loader.exec_module(m)\nr=m.never_store_rules(sys.argv[2])\nprint(json.dumps([m.never_store(sys.argv[2],p,r) for p in json.loads(sys.argv[3])]))";
+            let paths = serde_json::to_string(&table.iter().map(|t| &t.0).collect::<Vec<_>>()).unwrap();
+            let out = std::process::Command::new("python3").args(["-B", "-c", code, hook, &h, &paths]).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            serde_json::from_slice(&out.stdout).unwrap()
+        };
+        assert!(ask().iter().all(|r| *r), "with no list the hook refuses every path");
+        crate::api::native_status::ensure_observer(home.path()).unwrap();
+        for ((p, want), got) in table.iter().zip(ask()) {
+            assert_eq!(got, *want, "hook: {p}");
+        }
+        std::fs::write(home.path().join(NEVER_STORE_FILE), "names = [\".env\"]\n").unwrap();
+        assert!(ask().iter().all(|r| *r), "a partial list refuses every path");
     }
 
     fn age(p: &Path, secs: u64) {
