@@ -6210,8 +6210,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_recShare": {
+      "kind": "command._recShare",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_recToggleAction": {
       "kind": "command._recToggleAction",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_recTrim": {
+      "kind": "command._recTrim",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

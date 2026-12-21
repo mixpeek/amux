@@ -93,6 +93,7 @@ pub fn routes() -> Router<AppState> {
         .route("/screen/events", post(screen_event))
         .route("/{id}", get(get_one))
         .route("/{id}/transcribe", post(retranscribe))
+        .route("/{id}/trim", post(trim))
         .merge(super::recording_sessions::routes())
         .merge(super::recording_live::routes())
 }
@@ -1561,6 +1562,95 @@ async fn retranscribe(State(state): State<AppState>, AxPath(id): AxPath<String>)
         .into_response()
 }
 
+/// `POST /{id}/trim {from_ms, to_ms}` keeps the part of a recording between
+/// two times as `<base>.trim.<ext>` beside it; `{restore: true}` removes that
+/// copy. The original is never changed, so a trim can always be undone
+/// (Athena's trim with restore, research/athena-vs-amux-2026-12-20.md item 12).
+/// ffmpeg copies the streams without re-encoding, so a video cut lands on the
+/// nearest keyframe before `from_ms`. The sidecar's `trim` names the copy, and
+/// a share link (the Record tab publishes through Apps) uses it when present.
+async fn trim(State(state): State<AppState>, AxPath(id): AxPath<String>, Json(body): Json<Value>) -> Response {
+    if !valid_id(&id) {
+        return err(StatusCode::NOT_FOUND, "no such recording");
+    }
+    let dir = match current_dir(&state).await {
+        Ok((d, _)) => d,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let restore = body.get("restore").and_then(Value::as_bool).unwrap_or(false);
+    let from = body.get("from_ms").and_then(Value::as_i64).unwrap_or(0);
+    let to = body.get("to_ms").and_then(Value::as_i64).unwrap_or(0);
+    if !restore && (from < 0 || to <= from) {
+        return err(StatusCode::BAD_REQUEST, "send {from_ms, to_ms} with to_ms after from_ms, or {restore: true}");
+    }
+    let ffmpeg = super::file_viewer::find_bin("ffmpeg");
+    let out = tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
+        let (path, v) = find_sidecar(&dir, &id).ok_or((StatusCode::NOT_FOUND, "no such recording".to_string()))?;
+        let file = v["file"].as_str().ok_or((StatusCode::CONFLICT, "the recording names no media file".to_string()))?.to_string();
+        let (base, ext) = file.rsplit_once('.').unwrap_or((file.as_str(), "mp4"));
+        let trimmed = dir.join(format!("{base}.trim.{ext}"));
+        if restore {
+            let had = trimmed.exists();
+            let _ = std::fs::remove_file(&trimmed);
+            let v = update_sidecar(&path, |v| {
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("trim");
+                }
+            })
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            tracing::info!(id = %id, had_trim = had, measured = true, n_considered = 1, verdict = "recording_trim_restored",
+                "[recordings] the trimmed copy was removed; the original plays again");
+            return Ok(v);
+        }
+        if let Some(dur) = v["dur_ms"].as_i64().filter(|d| *d > 0) {
+            if from >= dur {
+                return Err((StatusCode::BAD_REQUEST, format!("from_ms is past the end of the recording ({dur} ms)")));
+            }
+        }
+        let ff = ffmpeg.ok_or((StatusCode::SERVICE_UNAVAILABLE, ffmpeg_missing()))?;
+        let src = dir.join(&file);
+        let tmp = dir.join(format!(".{base}.trim.{}.{ext}", ulid::Ulid::new()));
+        let secs = |ms: i64| format!("{}.{:03}", ms / 1000, ms % 1000);
+        // -ss before -i seeks the input; -t is the length kept.
+        let mut args: Vec<String> = vec![
+            "-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(),
+            "-ss".into(), secs(from), "-i".into(), src.display().to_string(), "-t".into(), secs(to - from),
+            "-map".into(), "0".into(), "-c".into(), "copy".into(), "-avoid_negative_ts".into(), "make_zero".into(),
+        ];
+        if matches!(ext, "mp4" | "m4a" | "mov") {
+            args.extend(["-movflags".into(), "+faststart".into()]);
+        }
+        args.push(tmp.display().to_string());
+        let ran = run_bounded(&ff, &args, Duration::from_secs(120 + (to - from).max(0) as u64 / 4000));
+        let bytes = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+        if let Err(e) = ran.and_then(|_| if bytes > 0 { Ok(()) } else { Err("ffmpeg wrote an empty file".into()) }) {
+            let _ = std::fs::remove_file(&tmp);
+            tracing::warn!(id = %id, from_ms = from, to_ms = to, measured = true, n_considered = 1, verdict = "recording_trim_failed",
+                "[recordings] trim failed: {e}");
+            return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("the trim failed: {e}")));
+        }
+        std::fs::rename(&tmp, &trimmed).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if let Some(ms) = v["started_at"].as_i64() {
+            let _ = stamp_times(&trimmed, ms);
+        }
+        let name = trimmed.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let v = update_sidecar(&path, |v| {
+            v["trim"] = json!({ "from_ms": from, "to_ms": to, "file": name, "path": trimmed.display().to_string(),
+                                "bytes": bytes, "at": now_ms() });
+        })
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        tracing::info!(id = %id, from_ms = from, to_ms = to, bytes, measured = true, n_considered = 1, verdict = "recording_trimmed",
+            "[recordings] kept a trimmed copy beside the original");
+        Ok(v)
+    })
+    .await;
+    match out {
+        Ok(Ok(v)) => Json(json!({ "ok": true, "id": v["id"], "trim": v["trim"], "path": v["path"] })).into_response(),
+        Ok(Err((code, msg))) => err(code, msg),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 async fn upload(
     State(state): State<AppState>,
     Query(q): Query<UploadQuery>,
@@ -2254,6 +2344,54 @@ mod tests {
         let (st, _) = call(&app, "POST", "/api/recordings/screen/events", "application/json",
             br#"{"event":"exploded","source":"browser"}"#.to_vec()).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    /// Trim keeps a copy of the chosen part beside the original, which is never
+    /// touched, and restore removes the copy. Uses the real ffmpeg when present.
+    #[tokio::test]
+    async fn a_trim_keeps_the_original_and_restore_removes_the_copy() {
+        if env_dir().is_some() {
+            eprintln!("SKIPPED: {ENV_DIR} is set in this environment and would win over the test folder");
+            return;
+        }
+        let Some(ff) = super::super::file_viewer::find_bin("ffmpeg") else {
+            eprintln!("SKIPPED: ffmpeg not installed, trim was not exercised");
+            return;
+        };
+        let (app, tmp) = app();
+        let folder = tmp.path().join("Recordings");
+        let body = json!({"dir": folder.display().to_string()}).to_string().into_bytes();
+        let (st, _) = call(&app, "POST", "/api/recordings/config", "application/json", body).await;
+        assert_eq!(st, StatusCode::OK);
+        let src = tmp.path().join("src.mp4");
+        let made = std::process::Command::new(&ff)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=4:size=64x48:rate=10",
+                   "-g", "5", "-pix_fmt", "yuv420p"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let video = std::fs::read(&src).unwrap();
+        let uri = format!("/api/recordings/upload?id=trim-test-1&started_at={T0}&dur_ms=4000&tz_offset_min=0&source=mac-display");
+        let (st, v) = call(&app, "POST", &uri, "video/mp4", video).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let original = folder.join(v["file"].as_str().unwrap());
+        let before = std::fs::read(&original).unwrap();
+        let (st, bad) = call(&app, "POST", "/api/recordings/trim-test-1/trim", "application/json", br#"{"from_ms":2000,"to_ms":1000}"#.to_vec()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
+        let (st, t) = call(&app, "POST", "/api/recordings/trim-test-1/trim", "application/json", br#"{"from_ms":1000,"to_ms":3000}"#.to_vec()).await;
+        assert_eq!(st, StatusCode::OK, "{t}");
+        let copy = std::path::PathBuf::from(t["trim"]["path"].as_str().unwrap());
+        assert!(copy.file_name().unwrap().to_string_lossy().ends_with("_trim-test-1.trim.mp4"), "{t}");
+        assert!(copy.exists() && std::fs::metadata(&copy).unwrap().len() > 0);
+        assert!(std::fs::metadata(&copy).unwrap().len() < before.len() as u64, "the copy holds less than the whole recording");
+        assert_eq!(std::fs::read(&original).unwrap(), before, "the original is untouched");
+        let (_, one) = call(&app, "GET", "/api/recordings/trim-test-1", "", vec![]).await;
+        assert_eq!((one["trim"]["from_ms"].as_i64(), one["trim"]["to_ms"].as_i64()), (Some(1000), Some(3000)), "{one}");
+        let (st, r) = call(&app, "POST", "/api/recordings/trim-test-1/trim", "application/json", br#"{"restore":true}"#.to_vec()).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert!(!copy.exists() && r["trim"].is_null(), "{r}");
+        assert_eq!(std::fs::read(&original).unwrap(), before);
     }
 
     #[test]

@@ -4971,6 +4971,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/recordings/{id}/transcribe",
         methods: &["POST"],
     },
+    RouteEntry {
+        path: "/api/recordings/{id}/trim",
+        methods: &["POST"],
+    },
     // Recording sessions (docs/design/recorder.md).
     RouteEntry {
         path: "/api/recordings/sessions",

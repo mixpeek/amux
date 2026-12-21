@@ -84087,12 +84087,29 @@ function _recRenderDetail() {
     if (d.user_notes && !(n.status === 'done' && n.text)) h += '<div class="recorder-live-label">Your notes</div><div class="rec-usernotes">' + esc(d.user_notes) + '</div>';
     body.innerHTML = h;
   } else if (_recTab === 'audio') {
-    const src = d.path ? _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(d.path)) : '';
+    // A trimmed recording plays its trimmed copy (what Share publishes); the
+    // original beside it is untouched, and Restore removes the copy.
+    const tr = d.trim && d.trim.path ? d.trim : null;
+    const playing = tr ? tr.path : d.path;
+    const src = playing ? _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(playing)) : '';
     // A screen recording plays as video; #rec-audio is the element _recSeek drives either way.
     const el = d.media === 'video'
       ? '<video id="rec-audio" controls playsinline preload="metadata" src="' + esc(src) + '" class="rec-video"></video>'
       : '<audio id="rec-audio" controls preload="metadata" src="' + esc(src) + '" class="rec-audio"></audio>';
-    body.innerHTML = src ? el + '<div class="ui-help">' + esc(d.file || '') + '</div>' : '<div class="recorder-empty">No ' + (d.media === 'video' ? 'video' : 'audio') + ' file on the server yet.</div>';
+    // One row under the player (phone: it scrolls sideways): the trim range,
+    // Trim or Restore, and Share, which makes the public link through Apps.
+    const clock = ms => _recClock(Math.max(0, ms || 0));
+    const bar = '<div class="rec-trim" role="group" aria-label="Trim and share">'
+      + (tr ? '<span class="rec-trim-was">Trimmed to ' + esc(clock(tr.from_ms)) + ' to ' + esc(clock(tr.to_ms)) + '</span>'
+            + '<button type="button" class="btn" id="rec-trim-restore" onclick="_recTrim(true)">Restore original</button>'
+          : '<label>Start <input class="input rec-trim-t" id="rec-trim-from" inputmode="numeric" value="' + esc(clock(0)) + '" aria-label="Start of the part to keep"></label>'
+            + '<button type="button" class="btn" title="Start at the playhead" aria-label="Start at the playhead" onclick="_recTrimMark(\'from\')">' + _icon('clock-3') + '</button>'
+            + '<label>End <input class="input rec-trim-t" id="rec-trim-to" inputmode="numeric" value="' + esc(clock(d.dur_ms || 0)) + '" aria-label="End of the part to keep"></label>'
+            + '<button type="button" class="btn" title="End at the playhead" aria-label="End at the playhead" onclick="_recTrimMark(\'to\')">' + _icon('clock-3') + '</button>'
+            + '<button type="button" class="btn" id="rec-trim-go" onclick="_recTrim(false)">Trim</button>')
+      + '<button type="button" class="btn primary" id="rec-share" onclick="_recShare()" title="Make a link anyone can open; turn it off in Apps">Share link</button>'
+      + '</div>';
+    body.innerHTML = src ? el + bar + '<div class="ui-help">' + esc((tr ? tr.file : d.file) || '') + '</div>' : '<div class="recorder-empty">No ' + (d.media === 'video' ? 'video' : 'audio') + ' file on the server yet.</div>';
   } else {
     const ses = d.session || {};
     const rows = [['File', d.path || d.file], ['Recorded', d.recorded_at_local], ['Length', _recClock(d.dur_ms)], ['Size', _recorderSize(d.bytes)],
@@ -84101,6 +84118,43 @@ function _recRenderDetail() {
       ['Notes', (d.notes && d.notes.md) || ''], ['Id', d.id]];
     body.innerHTML = '<table class="rec-details">' + rows.filter(r => r[1]).map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + esc(String(r[1])) + '</td></tr>').join('') + '</table>';
   }
+}
+// "1:05", "65", "1:02:03" -> ms; null when it does not read as a time.
+function _recParseClock(t) {
+  const parts = String(t || '').trim().split(':');
+  if (!parts.length || parts.some(p => !/^\d+(\.\d+)?$/.test(p))) return null;
+  return Math.round(parts.reduce((acc, p) => acc * 60 + parseFloat(p), 0) * 1000);
+}
+function _recTrimMark(which) {
+  const a = document.getElementById('rec-audio'), inp = document.getElementById('rec-trim-' + which);
+  if (a && inp) inp.value = _recClock(Math.round(a.currentTime * 1000));
+}
+async function _recTrim(restore) {
+  const d = _recDetail; if (!d || d.live || d.missing) return;
+  let body = { restore: true };
+  if (!restore) {
+    const from = _recParseClock((document.getElementById('rec-trim-from') || {}).value);
+    const to = _recParseClock((document.getElementById('rec-trim-to') || {}).value);
+    if (from === null || to === null || to <= from) { showToast('Choose a start before the end, as minutes:seconds', 'error'); return; }
+    body = { from_ms: from, to_ms: to };
+  }
+  const btn = document.getElementById(restore ? 'rec-trim-restore' : 'rec-trim-go');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch(API + '/api/recordings/' + encodeURIComponent(d.id) + '/trim', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal: AbortSignal.timeout(180000) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || ('HTTP ' + r.status));
+    d.trim = out.trim || null;
+    showToast(restore ? 'The original plays again' : 'Trimmed. The original is kept; Restore original brings it back.');
+  } catch (e) { showToast((restore ? 'Not restored: ' : 'Not trimmed: ') + ((e && e.message) || 'offline'), 'error'); }
+  if (btn) btn.disabled = false;
+  _recRenderDetail();
+}
+// Share: the trimmed copy when there is one, else the recording, through the
+// file viewer's Make public (one link per file, listed and revocable in Apps).
+function _recShare() {
+  const d = _recDetail; if (!d || !d.path) return;
+  _fileMakePublic(d.trim && d.trim.path ? d.trim.path : d.path);
 }
 let _recLineQuery = '';
 function _recFilterLines(q) {

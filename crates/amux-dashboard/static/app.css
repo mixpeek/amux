@@ -8458,6 +8458,13 @@ select.input { height:var(--control-height); }
 .rec-screen-acts { display:inline-flex; gap:var(--space-2); }
 .rec-screen-help, .rec-screen-consent { line-height:1.4; }
 .rec-video { width:100%; max-height:60vh; background:var(--shade); border-radius:var(--radius-sm); }
+/* Trim and share: one row under the player; on a phone it scrolls sideways. */
+.rec-trim { display:flex; flex-wrap:nowrap; overflow-x:auto; align-items:center; gap:var(--space-2); margin:var(--space-2) 0; }
+.rec-trim > * { flex:0 0 auto; }
+.rec-trim label { display:inline-flex; align-items:center; gap:var(--space-1); color:var(--dim); font-size:var(--fs-sm); }
+.rec-trim .rec-trim-t { width:6.5em; }
+.rec-trim .btn { min-height:44px; }
+.rec-trim-was { color:var(--dim); font-size:var(--fs-sm); }
 .rec-body { display:grid; grid-template-columns:minmax(240px, 300px) minmax(0, 1fr) minmax(260px, 340px); gap:var(--space-3); min-height:0; flex:1; }
 .rec-list-pane, .rec-detail-pane, .rec-side-pane { display:flex; flex-direction:column; gap:var(--space-2); min-width:0; min-height:0; }
 .rec-detail-pane, .rec-side-pane { background:var(--card); border:1px solid var(--border); border-radius:var(--radius-dialog); padding:var(--space-3); }
