@@ -29,7 +29,8 @@ bytes as a blob before the tool runs and names it on the edge; the server adds i
 hook and `never_store_reason` read one list, `scripts/hooks/version-never-store.toml`
 (credential files, secret stores, build dirs); the server installs it beside the hook,
 and a hook that cannot read it keeps nothing and logs `pre_image_rules_unreadable`. It
-also skips files over 20 MB and isolated workers. A pre-image whose edge arrives after a
+also skips files over 20 MB and isolated workers. A subagent's edit sends its files on an
+edge of their own (`files_only`), because its lifecycle never moves the lane's status. A pre-image whose edge arrives after a
 newer version was already recorded is not put on top (`pre_image_not_recorded` counts
 it as `late`), and a subagent's PreToolUse edge is not delivered; both blobs are swept.
 
