@@ -84351,6 +84351,8 @@ function _recorderRenderSettings() {
   const smic = document.getElementById('rec-screen-mic'), samux = document.getElementById('rec-screen-amux');
   if (smic) smic.checked = _scrPref('mic', true);
   if (samux) samux.checked = _scrPref('include_amux', false);
+  const scam = document.getElementById('rec-screen-camera');
+  if (scam) scam.checked = _scrPref('camera', false);
   if (c.error) { if (help) help.textContent = 'Settings unavailable: ' + c.error; return; }
   if (inp && document.activeElement !== inp) inp.value = c.dir || '';
   if (help) {
@@ -84668,7 +84670,7 @@ function _scrToggle() {
   if (k === 'ios') { _scrPost('amuxScreenRecorder', {op: 'pick'}); return; }
   if (k === 'mac') {
     if (_scrActive()) { _scrPost('amuxRecorder', {op: 'screen_stop'}); return; }
-    const msg = {op: 'screen_start', mode: _scr.mode, mic: _scrPref('mic', true), system: true, include_amux: _scrPref('include_amux', false)};
+    const msg = {op: 'screen_start', mode: _scr.mode, mic: _scrPref('mic', true), system: true, include_amux: _scrPref('include_amux', false), camera: _scrPref('camera', false)};
     if (_scr.mode === 'window') {
       const sel = document.getElementById('rec-screen-window');
       const id = sel && Number(sel.value);
