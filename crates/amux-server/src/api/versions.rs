@@ -100,14 +100,36 @@ fn max_bytes() -> u64 {
         .unwrap_or(DEFAULT_MAX_BYTES)
 }
 
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Switch to WAL, waiting for other openers. SQLite does not call the busy
+/// handler for this lock upgrade, so several first openers of a new store got
+/// "database is locked" at once whatever `busy_timeout` says.
+fn use_wal(c: &Connection, wait: std::time::Duration) -> rusqlite::Result<()> {
+    let start = std::time::Instant::now();
+    loop {
+        let Err(e) = c.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(())) else {
+            return Ok(());
+        };
+        let busy = e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy);
+        if !busy || start.elapsed() >= wait {
+            tracing::warn!(target: "amux::versions", error = %e, busy, waited_ms = start.elapsed().as_millis() as u64,
+                verdict = "version_store_wal_failed", measured = true, n_considered = 1,
+                "the version store could not be opened; what this caller was keeping is lost");
+            return Err(e);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 fn open() -> rusqlite::Result<Connection> {
     let dir = root();
     let _ = std::fs::create_dir_all(&dir);
     let c = Connection::open(dir.join("versions.db"))?;
-    c.busy_timeout(std::time::Duration::from_secs(10))?;
+    c.busy_timeout(BUSY_WAIT)?;
+    use_wal(&c, BUSY_WAIT)?;
     c.execute_batch(
-        "PRAGMA journal_mode=WAL;
-         CREATE TABLE IF NOT EXISTS versions (
+        "CREATE TABLE IF NOT EXISTS versions (
              id        INTEGER PRIMARY KEY,
              asset     TEXT NOT NULL,
              seq       INTEGER NOT NULL,
@@ -1737,6 +1759,43 @@ mod tests {
         let mut seqs: Vec<i64> = handles.into_iter().map(|h| h.join().unwrap()).collect();
         seqs.sort();
         assert_eq!(seqs, (1..=8).collect::<Vec<_>>());
+    }
+
+    /// Many first openers of a brand-new store: the switch to WAL is the one
+    /// step SQLite refuses at once instead of waiting for.
+    #[test]
+    fn first_openers_of_a_new_store_all_get_in() {
+        for round in 0..40 {
+            let store = tempfile::tempdir().unwrap();
+            let gate = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let handles: Vec<_> = (0..8).map(|_| {
+                let (root, gate) = (store.path().to_path_buf(), gate.clone());
+                std::thread::spawn(move || {
+                    set_test_root(&root);
+                    gate.wait();
+                    open().map(|_| ()).map_err(|e| e.to_string())
+                })
+            }).collect();
+            for h in handles {
+                assert_eq!(h.join().unwrap(), Ok(()), "round {round}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_wal_switch_gives_up_after_its_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("held.db");
+        let holder = Connection::open(&p).unwrap();
+        holder.execute_batch("CREATE TABLE t(x); BEGIN EXCLUSIVE").unwrap();
+        let c = Connection::open(&p).unwrap();
+        c.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let wait = std::time::Duration::from_millis(60);
+        let start = std::time::Instant::now();
+        assert!(use_wal(&c, wait).is_err());
+        assert!(start.elapsed() >= wait, "it waited before giving up");
+        holder.execute_batch("COMMIT").unwrap();
+        use_wal(&c, wait).unwrap();
     }
 
     #[test]
