@@ -260,7 +260,9 @@ mod tests {
         assert_eq!(r.refreshed, vec!["lane-d".to_string()], "one card per worker, refreshed");
         let c = cards(&store).await;
         assert_eq!(c.len(), 1);
-        assert_eq!(c[0].1, "needsyou");
+        // Not money or an outside send: the card waits on the worker's board
+        // (AMUX_BOARD_BLOCK_REASONS), not in front of the owner.
+        assert_eq!(c[0].1, "todo");
         assert!(c[0].2.contains("2 message(s) queued for lane-d have waited 41 min"), "{}", c[0].2);
         let r = reconcile(&store, &[], 1800.0, 4_000).await.unwrap();
         assert_eq!(r.resolved, vec!["lane-d".to_string()]);

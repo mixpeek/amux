@@ -1418,6 +1418,15 @@ fn with_links(mut ask: crate::api::approval_cards::Ask, preview: &Value) -> crat
     } else {
         format!("not checked ({})", links["why_unmeasured"].as_str().unwrap_or("?"))
     };
+    // The first lines of what would go out, so the owner can judge the send
+    // from the card (needs-you clarity, 2026-12-20).
+    if let Some(body) = preview["body"].as_str() {
+        let first: Vec<String> = body.lines().map(str::trim).filter(|l| !l.is_empty()).take(4)
+            .map(|l| format!("> {}", l.chars().take(200).collect::<String>())).collect();
+        if !first.is_empty() {
+            ask.desc.push_str(&format!("\n\nFirst lines of the email:\n{}\n", first.join("\n")));
+        }
+    }
     ask.desc.push_str(&format!("\nLinks: {line}\n{}", crate::api::crm_voice::card_line(&preview["voice"])));
     if let Some(sent) = preview["sent_before"].as_array() {
         if sent.is_empty() {
