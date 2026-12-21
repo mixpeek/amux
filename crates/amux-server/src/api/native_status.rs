@@ -358,9 +358,8 @@ fn tmux_created(name: &str) -> Option<f64> {
     g.as_ref()?.1.get(&format!("amux-{name}")).copied()
 }
 
-/// Reject replay from an earlier launch/turn and transport reordering. Receipt
-/// time is diagnostic only: it must never renew the evidence's freshness.
-fn refusal(event: &Value, previous: &Value, launch: &Value, now: f64) -> Option<&'static str> {
+/// Refuse an edge from another launch, another provider, or an impossible time.
+fn launch_refusal(event: &Value, launch: &Value, now: f64) -> Option<&'static str> {
     let run = event["run_id"].as_str().unwrap_or("");
     if run.is_empty() || launch["run_id"].as_str() != Some(run) {
         return Some("previous_launch");
@@ -368,14 +367,25 @@ fn refusal(event: &Value, previous: &Value, launch: &Value, now: f64) -> Option<
     if event["provider"] != launch["provider"] {
         return Some("wrong_provider");
     }
-    let seq = event["sequence"].as_u64().unwrap_or(0);
-    if seq == 0 {
-        return Some("invalid_sequence");
-    }
     let ts = event["event_ts"].as_f64().unwrap_or(0.0);
     if !ts.is_finite() || ts < launch["started"].as_f64().unwrap_or(f64::MAX) || ts > now + 5.0 {
         return Some("invalid_event_time");
     }
+    None
+}
+
+/// Reject replay from an earlier launch/turn and transport reordering. Receipt
+/// time is diagnostic only: it must never renew the evidence's freshness.
+fn refusal(event: &Value, previous: &Value, launch: &Value, now: f64) -> Option<&'static str> {
+    let seq = event["sequence"].as_u64().unwrap_or(0);
+    if seq == 0 {
+        return Some("invalid_sequence");
+    }
+    if let Some(reason) = launch_refusal(event, launch, now) {
+        return Some(reason);
+    }
+    let run = event["run_id"].as_str().unwrap_or("");
+    let ts = event["event_ts"].as_f64().unwrap_or(0.0);
     if previous["run_id"].as_str() == Some(run) {
         if seq <= previous["sequence"].as_u64().unwrap_or(0) {
             return Some("duplicate_or_reordered");
@@ -534,6 +544,16 @@ pub(crate) async fn post(state: &AppState, name: &str, body: &Value) -> Response
     }
     let name = name.to_owned();
     let body = body.clone();
+    if is_files_only(&body) {
+        let applied = tokio::task::spawn_blocking(move || record_subagent_files(&name, &body, &generation(&name))).await;
+        return match applied {
+            Ok(applied) => Json(json!({"ok": true, "applied": applied})).into_response(),
+            Err(err) => {
+                tracing::warn!(error = %err, verdict = "pre_image_failed", "the subagent file task did not finish");
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": err.to_string()}))).into_response()
+            }
+        };
+    }
     let prompt = submitted_prompt(&body);
     let (worker, event) = (name.clone(), body.clone());
     let outcome = state
@@ -573,6 +593,24 @@ pub(crate) async fn post(state: &AppState, name: &str, body: &Value) -> Response
     }
 }
 
+/// A subagent's tool call, sent for its files alone (`native-status.py`
+/// `spool_files`): a subagent's lifecycle never moves the lane's status, so
+/// this edge must reach the version store and nothing else.
+fn is_files_only(event: &Value) -> bool {
+    event["files_only"] == true
+}
+
+fn record_subagent_files(worker: &str, event: &Value, launch: &Value) -> bool {
+    if let Some(reason) = launch_refusal(event, launch, crate::config::now_f64()) {
+        tracing::info!(worker, reason, verdict = "subagent_files_refused", measured = true, n_considered = 1,
+            "a subagent's file edge was not from this launch; its files got no version from it");
+        return false;
+    }
+    record_pre_images(worker, event);
+    record_written(worker, event);
+    true
+}
+
 /// Keep a version of every file a Codex, Gemini or Claude file tool wrote
 /// (docs/design/universal-versioning.md). The hook sends only the absolute
 /// paths (`tool.paths`, from `native-status.py`'s `written_paths`), never the
@@ -596,7 +634,7 @@ fn record_written(worker: &str, event: &Value) {
 /// Name the blobs the hook kept before a file tool ran (`pre_image`), as
 /// versions. Runs to completion before the edge is acknowledged, so the
 /// pre-image is ordered before the edit that follows it. Each outcome other
-/// than `recorded` / `already_newest` is counted in one log line.
+/// than `recorded` / `already_newest` / `already_kept` is counted in one log line.
 fn record_pre_images(worker: &str, event: &Value) {
     let Some(items) = event["pre_image"].as_array() else {
         return;
@@ -613,7 +651,7 @@ fn record_pre_images(worker: &str, event: &Value) {
         };
         let size = item["size"].as_u64().unwrap_or(0);
         match super::versions::adopt_pre_image(std::path::Path::new(path), sha, size, worker, at) {
-            Ok("recorded" | "already_newest") => {}
+            Ok("recorded" | "already_newest" | "already_kept") => {}
             Ok(why) => *skipped.entry(why).or_default() += 1,
             Err(e) => {
                 tracing::warn!(worker, error = %e, verdict = "pre_image_failed", "a pre-image could not be recorded");
@@ -755,8 +793,10 @@ fn replay_run(state: &AppState, name: &str, dir: &Path) {
         .map(|f| f.path())
         .filter(|p| {
             p.extension().is_some_and(|e| e == "json")
-                && p.file_stem()
-                    .is_some_and(|s| s.to_string_lossy().bytes().all(|b| b.is_ascii_digit()))
+                && p.file_stem().is_some_and(|s| {
+                    let s = s.to_string_lossy();
+                    s.starts_with("files-") || s.bytes().all(|b| b.is_ascii_digit())
+                })
         })
         .collect();
     files.sort();
@@ -767,6 +807,18 @@ fn replay_run(state: &AppState, name: &str, dir: &Path) {
         let Ok(body) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
+        if is_files_only(&body) {
+            let launch = std::fs::read_to_string(dir.parent().unwrap_or(dir).join("current.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(Value::Null);
+            record_subagent_files(name, &body, &launch);
+            if let Err(error) = std::fs::remove_file(&path) {
+                tracing::warn!(worker = name, %error, verdict = "subagent_files_not_cleared", measured = true, n_considered = 1,
+                    "a replayed subagent file edge stays in the spool and will be read again");
+            }
+            continue;
+        }
         let worker = name.to_owned();
         let prompt = submitted_prompt(&body);
         let tool = json!({"tool": body["tool"].clone(), "pre_image": body["pre_image"].clone(), "event_ts": body["event_ts"].clone()});
@@ -962,6 +1014,22 @@ mod tests {
     fn event(seq: u64, ts: f64, turn: &str, kind: &str) -> Value {
         json!({"run_id":"run","provider":"codex","sequence":seq,"event_ts":ts,"state":"active","turn_id":turn,"event":kind})
     }
+    #[test]
+    fn a_subagents_files_edge_is_checked_against_the_launch_and_carries_no_state() {
+        let now = crate::config::now_f64();
+        let launch = json!({"run_id":"run","provider":"claude","started":now-20.0});
+        let e = json!({"files_only":true,"provider":"claude","run_id":"run","event_ts":now-1.0,"event":"PreToolUse"});
+        assert!(is_files_only(&e));
+        assert!(record_subagent_files("native-hermetic-test", &e, &launch));
+        // Were it ever read as a status edge it would be refused: it has no sequence.
+        assert_eq!(refusal(&e, &Value::Null, &launch, now), Some("invalid_sequence"));
+        for (key, bad) in [("run_id", json!("old")), ("provider", json!("codex")), ("event_ts", json!(now - 90.0))] {
+            let mut other = e.clone();
+            other[key] = bad;
+            assert!(!record_subagent_files("native-hermetic-test", &other, &launch), "{key}");
+        }
+    }
+
     #[test]
     fn native_replay_recovers_all_edges_and_is_idempotent() {
         let tmp = tempfile::tempdir().unwrap();

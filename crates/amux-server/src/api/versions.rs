@@ -818,7 +818,27 @@ pub(crate) fn adopt_pre_image(p: &Path, sha: &str, size: u64, worker: &str, even
             return Ok("already_newest");
         }
         if at >= event_ts {
-            return Ok("late");
+            // The edit's own version was recorded first. When every version is
+            // younger than this edge, its bytes are the oldest known: they go
+            // below them all. Between two versions the order is not known.
+            let (oldest_sha, oldest_at): (Option<String>, f64) = c.query_row(
+                "SELECT sha256, at FROM versions WHERE asset=?1 ORDER BY seq LIMIT 1", params![asset],
+                |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if oldest_sha.as_deref() == Some(sha) {
+                return Ok("already_kept");
+            }
+            if oldest_at < event_ts {
+                return Ok("late");
+            }
+            c.execute(
+                "INSERT INTO versions(asset, seq, sha256, size, stored, deleted, actor, source, reason, parent_id, at)
+                 SELECT ?1, MIN(MIN(seq), 1) - 1, ?2, ?3, 1, 0, 'unattributed', 'pre_image', ?4, NULL, ?5 FROM versions WHERE asset=?1",
+                params![asset, sha, size as i64, format!("before an edit by {worker}"), event_ts],
+            )?;
+            tracing::info!(target: "amux::versions", asset = %asset, source = "pre_image", worker,
+                verdict = "version_recorded", late = true, measured = true, n_considered = 1,
+                "pre-image recorded below the edit that arrived before it");
+            return Ok("recorded");
         }
     }
     let r = insert(&c, &asset, Some(sha), size, true, false, "unattributed", "pre_image",
@@ -1405,7 +1425,14 @@ mod tests {
         std::fs::write(&f, "edited again").unwrap();
         let sha2 = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"before"));
         write_blob(&sha2, b"before").unwrap();
-        assert_eq!(adopt_pre_image(&f, &sha2, 6, "codex-w", t0 - 10.0).unwrap(), "late");
+        // Older than every version, its bytes are the oldest known and go first;
+        // between two versions its place is unknown.
+        assert_eq!(adopt_pre_image(&f, &sha2, 6, "codex-w", t0 - 10.0).unwrap(), "recorded");
+        assert_eq!(adopt_pre_image(&f, &sha2, 6, "codex-w", t0 - 10.0).unwrap(), "already_kept");
+        let first: (i64, String) = c.query_row("SELECT seq, sha256 FROM versions ORDER BY seq LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(first, (0, sha2.clone()));
+        assert_eq!(c.query_row("SELECT source FROM versions ORDER BY seq DESC LIMIT 1", [], |r| r.get::<_, String>(0)).unwrap(), "edit_tool", "the newest version stays the newest");
+        assert_eq!(adopt_pre_image(&f, &sha, 8, "codex-w", t0 - 5.0).unwrap(), "late");
         // A missing blob or a malformed sha records nothing.
         assert_eq!(adopt_pre_image(&f, &"0".repeat(64), 1, "w", now()).unwrap(), "blob_missing");
         assert_eq!(adopt_pre_image(&f, "nothex", 1, "w", now()).unwrap(), "malformed");
