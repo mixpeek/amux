@@ -720,7 +720,12 @@ fn copy_with_holes(src: &Path, dest: &Path) -> Result<(), String> {
         std::fs::rename(&tmp, dest).map_err(|e| io("rename to", dest, e))
     });
     if done.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        match std::fs::remove_file(&tmp) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::warn!(target: "amux::tiering", measured = true,
+                n_considered = 1, path = %tmp.display(), error = %e, verdict = "tier_cp_tmp_left",
+                "a failed copy's partial file could not be removed; the next pass replaces it"),
+            _ => {}
+        }
     }
     done
 }
