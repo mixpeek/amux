@@ -7728,6 +7728,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_toolViewSwitch": {
+      "kind": "command._toolViewSwitch",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_toolsMenuSync": {
       "kind": "command._toolsMenuSync",
       "feedback_required": true,

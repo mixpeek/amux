@@ -38711,18 +38711,33 @@ function _toolsFor(path) {
   const e = _toolExt(path), ts = (_toolsCache || []).filter(t => t.web && t.web_url);
   return { own: ts.filter(t => (t.native || []).includes(e)), other: ts.filter(t => (t.also || []).includes(e)) };
 }
-// EXCEL OPENS IN THE SPREADSHEET APP (owner, 2026-12-19: "replace how we view
-// them ... with the corresponding craft app", then "only do excel"). A file in
-// one of these formats opens in the installed app that takes it instead of the
-// built-in spreadsheet viewer (_openXlsxPreview). That viewer stays: it shows when
-// no app takes the format, when the app never answers (_toolMount's onSilent),
-// and from the ⋯ menu's Quick view.
-const _TOOL_VIEW_EXTS = ['.xlsx', '.xls'];
+// EXCEL AND WORD OPEN IN THEIR APP (owner, 2026-12-19: "replace how we view them
+// ... with the corresponding craft app", then "only do excel"; 2026-12-21: "make
+// sure docx files open as the craft docx editor"). A file in one of these formats
+// opens in the installed app that takes it instead of the built-in viewer
+// (_openXlsxPreview, _renderOffice). That viewer stays: it shows when no app takes
+// the format, when the app never answers (_toolMount's onSilent), in the Files
+// drawer, and from the ⋯ menu's Quick view.
+const _TOOL_VIEW_EXTS = ['.xlsx', '.xls', '.docx'];
 let _fileQuickView = '';   // the path the owner asked to see in the built-in viewer
 function _toolViewerFor(path) {
   if (!_TOOL_VIEW_EXTS.includes(_toolExt(path)) || _fileQuickView === path) return null;
   const { own, other } = _toolsFor(path);
   return own[0] || other[0] || null;
+}
+// Draws the open file again, in its app or (`quick`) the built-in viewer. The
+// app's unsaved edits are only dropped when the owner says so.
+async function _toolViewSwitch(path, quick) {
+  const s = _toolSess;
+  if (s && s.dirty) {
+    if (!await showConfirm('This file has unsaved changes. Switch without saving?', 'Discard changes', true)) return;
+    if (_toolSess !== s) return;
+    s.dirty = false;
+  }
+  _fileQuickView = quick ? path : '';
+  if (/\.xlsx?$/i.test(path)) _openXlsxPreview(path);
+  else if (_fileData && _fileData.path === path) _renderFileBody(_fileData, _fileViewMode);
+  else openFilePreview(path);
 }
 function _toolBeacon(verdict, extra) {
   try { window._clientDebug && window._clientDebug('tool-editor', Object.assign({ measured: true, n_considered: 1, verdict }, extra || {})); } catch (e) { console.warn('[tools] beacon not sent', verdict, e); }
@@ -38737,18 +38752,31 @@ function _toolDrop(s) {
   if (_toolSess === s) _toolSess = null;
   window.removeEventListener('message', s.onMsg);
   clearInterval(s.poll);
-  clearTimeout(s.silent);
+  clearInterval(s.silent);
 }
 function _toolTeardown() { _toolDrop(_toolSess); }
 // Builds that came up but never said they can take a file (their release has no
 // craft-web-host yet), by app and build, so the next open says so at once. A
-// build that answers later clears its mark.
-const _TOOL_SILENT_MS = 15000;
-function _toolSilentMap() { try { return JSON.parse(localStorage.getItem('amux_tool_silent') || '{}') || {}; } catch (e) { console.warn('[tools] silent list not read', e); return {}; } }
+// build that answers later clears its mark. The clock starts when the app's
+// program has arrived: WordCraft's first download is 44 MB, and counting that
+// time marked a slow connection's device as "silent" for good (2026-12-21).
+const _TOOL_SILENT_MS = 15000, _TOOL_LOAD_MAX_MS = 600000;
+// 'loading', 'failed' (the program did not arrive) or 'loaded'.
+function _toolLoadState(frame) {
+  try {
+    const w = frame.contentWindow, d = w.document;
+    if (d.readyState !== 'complete' || w.location.href === 'about:blank') return 'loading';
+    if (!d.documentElement.innerHTML.includes('.wasm')) return 'loaded';
+    const got = w.performance.getEntriesByType('resource').filter(e => /\.wasm(\?|$)/.test(e.name));
+    if (!got.length) return 'loading';
+    return got.some(e => e.decodedBodySize !== 0) ? 'loaded' : 'failed';
+  } catch (e) { return 'loaded'; }
+}
+function _toolSilentMap() { try { return JSON.parse(localStorage.getItem('amux_tool_silent_2') || '{}') || {}; } catch (e) { console.warn('[tools] silent list not read', e); return {}; } }
 function _toolSilentSet(tool, silent) {
   const m = _toolSilentMap();
   if (silent) m[tool.id] = tool.web_tag || 'unknown'; else if (tool.id in m) delete m[tool.id]; else return;
-  try { localStorage.setItem('amux_tool_silent', JSON.stringify(m)); } catch (e) { console.warn('[tools] silent list not saved', e); }
+  try { localStorage.setItem('amux_tool_silent_2', JSON.stringify(m)); } catch (e) { console.warn('[tools] silent list not saved', e); }
 }
 // The ⋯ menu's "Edit" for this file. Two editors for one format are told apart by
 // the kind of asset each makes (_craftKindOf), never by an app's name.
@@ -38764,28 +38792,28 @@ function _toolsMenuSync(data) {
   }
   const { own, other } = _toolsFor(data.path);
   const anchor = document.getElementById('file-tab-worker');
-  const viewing = _toolViewerFor(data.path), excel = _TOOL_VIEW_EXTS.includes(_toolExt(data.path));
+  const viewing = _toolViewerFor(data.path), inApp = _TOOL_VIEW_EXTS.includes(_toolExt(data.path));
   [...own, ...other].forEach(t => {
     if (viewing && viewing.id === t.id) return;   // it is already showing this file
     const b = document.createElement('button');
     b.className = 'file-view-tab file-tab-tool';
     b.type = 'button';
-    b.textContent = excel ? 'Open in ' + _craftKindOf(t).name : own.length + other.length > 1 ? 'Edit as ' + _craftKindOf(t).one : 'Edit';
+    b.textContent = inApp ? 'Open in ' + _craftKindOf(t).name : own.length + other.length > 1 ? 'Edit as ' + _craftKindOf(t).one : 'Edit';
     b.title = 'Edit this file here; saves go back to this file';
     b.onclick = () => {
-      if (excel) { _fileQuickView = ''; _openXlsxPreview(data.path); return; }
+      if (inApp) { _toolViewSwitch(data.path, false); return; }
       _toolMount(_fileData, document.getElementById('file-body'), t);
     };
     if (anchor && anchor.parentNode === menu) menu.insertBefore(b, anchor.nextSibling); else menu.appendChild(b);
   });
-  // While the app shows an Excel file, the built-in viewer is one tap away.
+  // While the app shows an Excel or Word file, the built-in viewer is one tap away.
   if (viewing) {
     const q = document.createElement('button');
     q.className = 'file-view-tab file-tab-tool';
     q.type = 'button';
     q.textContent = 'Quick view';
     q.title = 'Show this file in the simple built-in viewer';
-    q.onclick = () => { _fileQuickView = data.path; _openXlsxPreview(data.path); };
+    q.onclick = () => _toolViewSwitch(data.path, true);
     if (anchor && anchor.parentNode === menu) menu.insertBefore(q, anchor.nextSibling); else menu.appendChild(q);
   }
 }
@@ -38871,7 +38899,7 @@ function _toolMount(data, body, tool, create, opts) {
     switch (kind.slice(app.length + 1)) {
       case 'ready':
         _toolBeacon('tool_ready', { app, ms: Math.round(performance.now() - s.t0) });
-        clearTimeout(s.silent); _toolSilentSet(tool, false); say(''); s.ready = true;
+        clearInterval(s.silent); _toolSilentSet(tool, false); say(''); s.ready = true;
         if (!s.path) break;
         send().catch(e => { _toolBeacon('tool_open_failed', { app, error: String(e.message || e) }); say(String(e.message || e)); });
         break;
@@ -38893,15 +38921,25 @@ function _toolMount(data, body, tool, create, opts) {
     _toolBeacon('tool_reopened_after_disk_change', { app });
     send().catch(() => {});
   }, 4000);
-  const silent = () => {
-    _toolBeacon('tool_host_silent', { app, tag: tool.web_tag || '', create: !!create });
-    _toolSilentSet(tool, true);
+  const silent = (load) => {
+    clearInterval(s.silent);
+    _toolBeacon('tool_host_silent', { app, tag: tool.web_tag || '', create: !!create, load: load || 'remembered', ms: Math.round(performance.now() - s.t0) });
+    if (load === 'loaded') _toolSilentSet(tool, true);
     if (opts && opts.onSilent) { _toolDrop(s); opts.onSilent(); return; }
     say(create ? 'This editor cannot save into amux yet: saving downloads the file to this device. Use Upload afterwards to keep it here.'
                : 'This editor cannot open files from amux yet, so what it shows is not your file. Use Download to work on it elsewhere.');
   };
   if (_toolSilentMap()[app] === (tool.web_tag || 'unknown')) silent();
-  else s.silent = setTimeout(silent, _TOOL_SILENT_MS);
+  else {
+    let since = 0;
+    s.silent = setInterval(() => {
+      if (!frame.isConnected) { clearInterval(s.silent); return; }
+      const now = performance.now(), load = _toolLoadState(frame);
+      if (load === 'loading') { since = 0; if (now - s.t0 > _TOOL_LOAD_MAX_MS) silent(load); return; }
+      since = since || now;
+      if (now - since >= _TOOL_SILENT_MS) silent(load);
+    }, 1000);
+  }
   if (!create) _toolSess = s;
   return s;
 }
@@ -39208,7 +39246,30 @@ function _renderFileBody(data, mode) {
   // Tear down any active markdown-search highlights before re-rendering
   if (_mdSearchHits && _mdSearchHits.length) { _mdSearchHits = []; _mdSearchIdx = -1; }
   const body = document.getElementById('file-body');
+  // A Word file waits for the app list once, like Excel, so the built-in viewer
+  // does not draw first and then get replaced.
+  const inApp = !!(data && data.path) && _TOOL_VIEW_EXTS.includes(_toolExt(data.path)) && _fileQuickView !== data.path;
+  if (inApp && _toolsCache === null) {
+    _toolTeardown();
+    body.className = 'file-overlay-body';
+    body.textContent = 'Loading document…';
+    _toolsList().then(() => { if (_fileData === data) _renderFileBody(data, mode); });
+    return;
+  }
+  const viewer = inApp ? _toolViewerFor(data.path) : null;
+  // An opening draws twice (this device's copy, then the server's). The app read
+  // the file itself and watches it, so the second draw keeps it and its edits.
+  if (viewer && _toolSess && _toolSess.app === viewer.id && _toolSess.path === data.path && body.contains(_toolSess.frame)) return;
   _toolTeardown();
+  if (viewer) {
+    _toolMount(data, body, viewer, null, { onSilent: () => {
+      if (!_fileData || _fileData.path !== data.path) return;
+      _fileQuickView = data.path;
+      _toolBeacon('tool_viewer_fell_back', { app: viewer.id, ext: _toolExt(data.path) });
+      _renderFileBody(_fileData, mode);
+    } });
+    return;
+  }
   // An installed app's own format opens in that app (outside apps, above).
   // Before the app list has loaded once, the file renders as it always did and
   // is re-rendered in its app if the list says it belongs to one: holding every
