@@ -145,7 +145,11 @@ def js(code, timeout=15):
 
 
 def bar(op=None, wait=0.6, **kw):
+    """Sends op, then reads the state the app writes 0.3 s after it. The file
+    is removed first: reading the last op's state lost a take's text."""
     if op:
+        if os.path.exists(ST + ".dictbar"):
+            os.remove(ST + ".dictbar")
         hook("dictbar?" + urllib.parse.urlencode(dict(op=op, **kw), quote_via=urllib.parse.quote), wait)
     for _ in range(40):
         if os.path.exists(ST + ".dictbar"):

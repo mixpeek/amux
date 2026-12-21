@@ -213,3 +213,277 @@ func dictTaught(from: String, to: String) -> Bool {
     return t.rangeOfCharacter(from: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&+#@._-")) != nil
         || t.filter { !$0.isWhitespace }.count >= 6
 }
+
+// ── The key you hold, and the shortcut that starts and stops a take ──
+// (Athena research, item 7: hold fn, Right ⌥ or Right ⌘; a toggle chord you
+// choose, checked against the shortcuts macOS and amux already use.)
+
+enum DictHoldKey: String, CaseIterable {
+    case fn, rightOption = "right-option", rightCommand = "right-command"
+    var keyCode: UInt16 { switch self { case .fn: 63; case .rightOption: 61; case .rightCommand: 54 } }
+    /// The bit in an event's modifier flags that is set while this very key is
+    /// down (NSEvent .function; NX_DEVICERALTKEYMASK; NX_DEVICERCMDKEYMASK).
+    var mask: UInt { switch self { case .fn: 0x800000; case .rightOption: 0x40; case .rightCommand: 0x10 } }
+    var label: String { switch self { case .fn: "fn (🌐)"; case .rightOption: "Right Option (⌥)"; case .rightCommand: "Right Command (⌘)" } }
+    var short: String { switch self { case .fn: "fn"; case .rightOption: "right ⌥"; case .rightCommand: "right ⌘" } }
+    /// Whether a flagsChanged event says this key is down. nil: the event is another key's.
+    func isDown(keyCode k: UInt16, flags: UInt) -> Bool? { k == keyCode ? flags & mask != 0 : nil }
+}
+
+/// What this Mac's dictation in any app is set to (Settings > This Mac).
+/// Kept beside the app's config, so a test copy has its own.
+struct DictMacPrefs: Codable, Equatable {
+    var holdKey = DictHoldKey.fn.rawValue
+    var toggleChord = ""          // DictChord.text, "" for none
+    var muteOutput = false        // mute other sound while a take runs
+    var hold: DictHoldKey { DictHoldKey(rawValue: holdKey) ?? .fn }
+}
+
+/// A shortcut such as "ctrl+opt+Space": modifiers, then a key named as the
+/// page's KeyboardEvent.code names it, so Settings can record one as typed.
+struct DictChord: Equatable {
+    var code: String
+    var cmd = false, ctrl = false, opt = false, shift = false
+
+    static let keyCodes: [String: Int] = {
+        var m: [String: Int] = ["Space": 0x31, "Tab": 0x30, "Enter": 0x24, "Backquote": 0x32, "Minus": 0x1B, "Equal": 0x18,
+                                "BracketLeft": 0x21, "BracketRight": 0x1E, "Backslash": 0x2A, "Semicolon": 0x29, "Quote": 0x27,
+                                "Comma": 0x2B, "Period": 0x2F, "Slash": 0x2C,
+                                "ArrowLeft": 0x7B, "ArrowRight": 0x7C, "ArrowDown": 0x7D, "ArrowUp": 0x7E]
+        let letters: [Character: Int] = ["A": 0x00, "S": 0x01, "D": 0x02, "F": 0x03, "H": 0x04, "G": 0x05, "Z": 0x06, "X": 0x07,
+                                         "C": 0x08, "V": 0x09, "B": 0x0B, "Q": 0x0C, "W": 0x0D, "E": 0x0E, "R": 0x0F, "Y": 0x10,
+                                         "T": 0x11, "O": 0x1F, "U": 0x20, "I": 0x22, "P": 0x23, "L": 0x25, "J": 0x26, "K": 0x28,
+                                         "N": 0x2D, "M": 0x2E]
+        for (c, v) in letters { m["Key\(c)"] = v }
+        for (d, v) in zip("0123456789", [0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19]) { m["Digit\(d)"] = v }
+        for (i, v) in [0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F].enumerated() { m["F\(i + 1)"] = v }
+        return m
+    }()
+
+    init(code: String, cmd: Bool = false, ctrl: Bool = false, opt: Bool = false, shift: Bool = false) {
+        self.code = code; self.cmd = cmd; self.ctrl = ctrl; self.opt = opt; self.shift = shift
+    }
+
+    /// nil for text that names no key, or a plain key with no ⌘, ⌃ or ⌥ (it
+    /// would take a letter from every app); a function key may stand alone.
+    init?(_ s: String) {
+        let parts = s.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let key = parts.last, Self.keyCodes[key] != nil else { return nil }
+        code = key
+        for m in parts.dropLast() {
+            switch m.lowercased() {
+            case "cmd", "command", "meta": cmd = true
+            case "ctrl", "control": ctrl = true
+            case "opt", "option", "alt": opt = true
+            case "shift": shift = true
+            default: return nil
+            }
+        }
+        if !(cmd || ctrl || opt), !isFunctionKey { return nil }
+    }
+
+    var isFunctionKey: Bool { code.count >= 2 && code.first == "F" && Int(code.dropFirst()) != nil }
+    var keyCode: Int { Self.keyCodes[code] ?? -1 }
+    /// Canonical text, as stored: "ctrl+opt+Space".
+    var text: String { ([ctrl ? "ctrl" : nil, opt ? "opt" : nil, shift ? "shift" : nil, cmd ? "cmd" : nil].compactMap { $0 } + [code]).joined(separator: "+") }
+    /// As a menu shows it: "⌃⌥Space".
+    var symbols: String {
+        let k = code.hasPrefix("Key") || code.hasPrefix("Digit") ? String(code.last!) : code.replacingOccurrences(of: "Arrow", with: "")
+        return (ctrl ? "⌃" : "") + (opt ? "⌥" : "") + (shift ? "⇧" : "") + (cmd ? "⌘" : "") + k
+    }
+    /// Carbon RegisterEventHotKey modifiers.
+    var carbonMods: Int { (cmd ? 0x100 : 0) | (shift ? 0x200 : 0) | (opt ? 0x800 : 0) | (ctrl ? 0x1000 : 0) }
+    /// NSEvent modifier flags, as com.apple.symbolichotkeys stores them.
+    var cocoaMods: Int { (shift ? 0x20000 : 0) | (ctrl ? 0x40000 : 0) | (opt ? 0x80000 : 0) | (cmd ? 0x100000 : 0) }
+}
+
+/// One of macOS's own shortcuts (com.apple.symbolichotkeys), as stored there.
+struct DictSystemKey { var id: Int; var enabled: Bool; var keyCode: Int; var mods: Int }
+
+/// The macOS shortcuts a chord most often collides with, with their defaults,
+/// for a Mac that never wrote them to com.apple.symbolichotkeys.
+let dictSystemKeyDefaults: [(id: Int, keyCode: Int, mods: Int, name: String)] = [
+    (60, 0x31, 0x40000, "select the previous input source"),
+    (61, 0x31, 0xC0000, "select the next input source"),
+    (64, 0x31, 0x100000, "show Spotlight"),
+    (65, 0x31, 0x180000, "show the Finder search window"),
+    (28, 0x14, 0x120000, "take a screenshot"),
+    (29, 0x14, 0x160000, "copy a screenshot"),
+    (30, 0x15, 0x120000, "take a screenshot of an area"),
+    (31, 0x15, 0x160000, "copy a screenshot of an area"),
+    (184, 0x17, 0x120000, "show the screenshot toolbar"),
+    (32, 0x7E, 0x40000, "open Mission Control"),
+    (33, 0x7D, 0x40000, "show application windows"),
+    (79, 0x7B, 0x40000, "move a Space left"),
+    (81, 0x7C, 0x40000, "move a Space right"),
+]
+
+/// Why a chord cannot be the dictation shortcut, or nil when it can. `system`
+/// is this Mac's com.apple.symbolichotkeys; `ours` is amux's own keys.
+func dictChordConflict(_ c: DictChord, system: [DictSystemKey], ours: [(chord: DictChord, what: String)]) -> String? {
+    if let o = ours.first(where: { $0.chord.keyCode == c.keyCode && $0.chord.cocoaMods == c.cocoaMods }) {
+        return "amux already uses \(c.symbols) to \(o.what)"
+    }
+    let mods = c.cocoaMods & 0x1E0000
+    for s in system where s.enabled && s.keyCode == c.keyCode && s.mods & 0x1E0000 == mods {
+        let name = dictSystemKeyDefaults.first { $0.id == s.id }?.name ?? "a shortcut in System Settings > Keyboard > Keyboard Shortcuts"
+        return "macOS uses \(c.symbols) to \(name)"
+    }
+    for d in dictSystemKeyDefaults where !system.contains(where: { $0.id == d.id }) && d.keyCode == c.keyCode && d.mods == mods {
+        return "macOS uses \(c.symbols) to \(d.name)"
+    }
+    // ⌘ with a letter, digit or ⌘Tab, ⌘` belongs to the app in front (copy, save, quit, switch).
+    if c.cmd && !c.ctrl && !c.opt && !c.isFunctionKey && !c.code.hasPrefix("Arrow") && c.code != "Space" {
+        return "\(c.symbols) belongs to the app in front"
+    }
+    return nil
+}
+
+// ── Things a take changes on this Mac and must put back ──
+// A take may mute the sound, hold the Globe key's system action and switch on
+// an Electron app's text for Accessibility. Each prior value is written down
+// BEFORE it is changed, so a crash or a kill mid-take is put right at the next
+// launch (adopt), as Athena's GlobeKeyAction.adoptLeftover does.
+
+struct DictRestore: Codable, Equatable {
+    struct Mute: Codable, Equatable { var uid: String; var how: String; var volume: Float? }
+    struct Electron: Codable, Equatable { var pid: Int32; var bundle: String; var attr: String }
+    var fnUsage: Int32?
+    var mute: Mute?
+    var electron: [Electron] = []
+    var isEmpty: Bool { fnUsage == nil && mute == nil && electron.isEmpty }
+}
+
+final class DictRestoreStore {
+    let url: URL
+    init(url: URL) { self.url = url }
+    var value: DictRestore {
+        get { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(DictRestore.self, from: $0) } ?? DictRestore() }
+        set {
+            if newValue.isEmpty { try? FileManager.default.removeItem(at: url); return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? JSONEncoder().encode(newValue).write(to: url, options: .atomic)
+        }
+    }
+}
+
+/// The system output, as muting needs it. CoreAudio in the app; a file in a test.
+protocol DictOutput {
+    var defaultUID: String? { get }
+    func muted(_ uid: String) -> Bool?          // nil: this device has no mute
+    func setMuted(_ uid: String, _ on: Bool) -> Bool
+    func volume(_ uid: String) -> Float?
+    func setVolume(_ uid: String, _ v: Float) -> Bool
+}
+
+/// Other sound off while a take runs (Athena's muteWhileDictating), put back
+/// as it was. A device already muted is left alone, and one you unmute (or
+/// turn up) mid-take keeps what you chose. Returns a verdict's fields.
+struct DictOutputMute {
+    let out: DictOutput
+    let store: DictRestoreStore
+
+    func hold() -> String {
+        guard store.value.mute == nil else { return "result=already_held" }
+        guard let uid = out.defaultUID else { return "result=no_output" }
+        if let m = out.muted(uid) {
+            if m { return "result=already_muted" }
+            var r = store.value; r.mute = .init(uid: uid, how: "mute"); store.value = r
+            if out.setMuted(uid, true) { return "result=muted how=mute" }
+        } else if let v = out.volume(uid) {
+            if v <= 0 { return "result=already_muted" }
+            var r = store.value; r.mute = .init(uid: uid, how: "volume", volume: v); store.value = r
+            if out.setVolume(uid, 0) { return "result=muted how=volume" }
+        } else {
+            return "result=not_mutable"
+        }
+        var r = store.value; r.mute = nil; store.value = r
+        return "result=mute_failed"
+    }
+
+    func release() -> String {
+        guard let m = store.value.mute else { return "result=nothing_held" }
+        var r = store.value; r.mute = nil
+        defer { store.value = r }
+        if m.how == "mute" {
+            guard out.muted(m.uid) == true else { return "result=left how=mute why=changed_mid_take" }
+            return out.setMuted(m.uid, false) ? "result=restored how=mute" : "result=restore_failed how=mute"
+        }
+        guard let v = m.volume, let now = out.volume(m.uid) else { return "result=left how=volume why=device_gone" }
+        guard now <= 0 else { return "result=left how=volume why=changed_mid_take" }
+        return out.setVolume(m.uid, v) ? "result=restored how=volume" : "result=restore_failed how=volume"
+    }
+}
+
+/// The Globe key's own action (Keyboard > Press 🌐 key to) held off while a
+/// take runs, so letting go of fn does not also open the emoji picker or
+/// macOS's dictation. TISGetFnUsageType / TISUpdateFnUsageType in the app,
+/// as Athena's helper calls them; a file in a test.
+struct DictGlobeAction {
+    let get: () -> Int32?
+    let update: (Int32) -> Void
+    let store: DictRestoreStore
+
+    func hold() -> String {
+        guard store.value.fnUsage == nil else { return "result=already_held" }
+        guard let v = get() else { return "result=unavailable" }
+        if v == 0 { return "result=nothing_to_hold" }
+        var r = store.value; r.fnUsage = v; store.value = r
+        update(0)
+        return "result=held was=\(v)"
+    }
+
+    func release() -> String {
+        guard let v = store.value.fnUsage else { return "result=nothing_held" }
+        // Set again by hand mid-take (it is no longer 0): leave the new choice.
+        let now = get()
+        var r = store.value; r.fnUsage = nil; store.value = r
+        if let now, now != 0 { return "result=left now=\(now)" }
+        update(v)
+        return "result=restored to=\(v)"
+    }
+}
+
+/// Text in Electron apps (Slack, Notion, VS Code ...) is hidden from
+/// Accessibility until a client sets AXManualAccessibility on the app (Athena's
+/// exposeElectronText). Set before a take's context or edits are read, and put
+/// back after. An app that does not know the attribute gets
+/// AXEnhancedUserInterface instead. `set` returns the AXError.
+struct DictElectronText {
+    let get: (_ pid: Int32, _ attr: String) -> Bool?
+    let set: (_ pid: Int32, _ attr: String, _ on: Bool) -> Int32
+    let store: DictRestoreStore
+    static let manual = "AXManualAccessibility", enhanced = "AXEnhancedUserInterface"
+
+    func expose(pid: Int32, bundle: String) -> String {
+        if store.value.electron.contains(where: { $0.pid == pid }) { return "result=already_exposed" }
+        for attr in [Self.manual, Self.enhanced] {
+            if get(pid, attr) == true { return "result=already_on attr=\(attr)" }
+            var r = store.value; r.electron.append(.init(pid: pid, bundle: bundle, attr: attr)); store.value = r
+            let st = set(pid, attr, true)
+            if st == 0 { return "result=exposed attr=\(attr)" }
+            r = store.value; r.electron.removeAll { $0.pid == pid }; store.value = r
+            // -25205 kAXErrorAttributeUnsupported: try the other attribute.
+            if st != -25205 { return "result=refused attr=\(attr) status=\(st)" }
+        }
+        return "result=unsupported"
+    }
+
+    /// Puts back every app this Mac exposed, but `keep`. `alive` says whether
+    /// the pid is still that app (a pid can be reused after a quit).
+    func restore(keep: Int32? = nil, alive: (Int32, String) -> Bool) -> Int {
+        var r = store.value, n = 0
+        for e in r.electron where e.pid != keep {
+            if alive(e.pid, e.bundle) { _ = set(e.pid, e.attr, false); n += 1 }
+        }
+        r.electron.removeAll { $0.pid != keep }
+        store.value = r
+        return n
+    }
+}
+
+/// Whether an app bundle is built on Electron.
+func dictIsElectron(_ bundle: URL?) -> Bool {
+    guard let b = bundle else { return false }
+    return FileManager.default.fileExists(atPath: b.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+}

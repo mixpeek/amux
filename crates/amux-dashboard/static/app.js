@@ -70717,6 +70717,7 @@ function _macSettingsRender() {
       "In the background, with their own cursor: your pointer and keyboard stay yours. Each worker may use only the apps you approve for it (AMUX_MAC_APPS in its Scope tab); terminals, password managers and System Settings stay off limits. ⌘⇧Esc stops it from any app. Now: " + (s.computerUseNow || '') + '.'))
     + sec('Permissions', perms || '<p class="ui-help">No permissions to show.</p>')
     + sec('Quick Ask', _macToggleRow('quickAsk', '⌥Space asks a worker from any app', 'A small panel to send a worker a message, with the window you were in or the text you selected attached if you want.'))
+    + _macDictationSection(s.dictation, sec)
     + sec('When amux opens', '<div class="settings-row mac-set-row"><select class="input" id="mac-set-launch" onchange="_macSettingsSend(\'launch\',\'\',this.value)">' + launch + '</select></div>'
       + _macToggleRow('openAtLogin', 'Open amux at login', 'So a restart comes back to your windows on their Desktops. Now: ' + (s.openAtLoginNow || '') + '.')
       + '<p class="ui-help">Each window goes back to its display and Desktop (' + (s.spacesCanMove ? 'available on this Mac' : 'not available on this macOS, so windows open on the current Desktop') + ').</p>')
@@ -70737,6 +70738,33 @@ function _macSettingsRender() {
   const again = document.getElementById('mac-ws-name');
   if (again && typed) again.value = typed;
   if (again && hadFocus) again.focus();
+}
+// Dictation in other apps on this Mac (desktop/amux-dictbar.swift macSettings):
+// the key you hold, a shortcut that starts and stops a take, and muting other
+// sound while one runs. The shortcut is recorded as typed (KeyboardEvent.code);
+// the app refuses one that macOS or amux already uses and says why in chordNote.
+function _macDictationSection(d, sec) {
+  if (!d) return '';
+  const keys = (d.holdKeys || []).map(k => '<option value="' + esc(k.id) + '"' + (k.id === d.holdKey ? ' selected' : '') + '>' + esc(k.label) + '</option>').join('');
+  const fnNote = d.fnOwner && d.holdKey === 'fn' ? ' ' + d.fnOwner + ' also dictates on fn, so fn is left to it; choose Right Option or Right Command to dictate with amux.' : '';
+  const mute = !!d.muteOutput;
+  return sec('Dictation in any app',
+    '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-dict-hold"><b>Hold to dictate</b><span class="ui-help">Hold it in any app, talk, and let go to type the words.' + esc(fnNote) + '</span></label>'
+      + '<select class="input" id="mac-dict-hold" onchange="_macSettingsSend(\'dictation\',\'holdKey\',this.value)">' + keys + '</select></div>'
+    + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-dict-chord"><b>Start and stop with a shortcut</b><span class="ui-help" id="mac-dict-chord-note"'
+      + (d.chordNote ? ' data-refused="1"' : '') + '>' + esc(d.chordNote || 'Click the box and press the keys, for example ⌃⌥D. Press it again to stop.') + '</span></label>'
+      + '<span class="mac-set-actions"><input class="input" id="mac-dict-chord" readonly placeholder="None" value="' + esc(d.toggleShown || '') + '" onkeydown="_macDictChordKey(event)">'
+      + (d.toggleChord ? '<button class="btn" id="mac-dict-chord-clear" onclick="_macSettingsSend(\'dictation\',\'toggleChord\',\'\')">Clear</button>' : '') + '</span></div>'
+    + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-dict-mute"><b>Mute other sound while dictating</b><span class="ui-help">Music and calls go quiet while you talk and come back as they were when you stop.</span></label>'
+      + '<label class="theme-toggle"><input type="checkbox" id="mac-dict-mute"' + (mute ? ' checked' : '') + ' onchange="_macSettingsSend(\'dictation\',\'muteOutput\',this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></div>');
+}
+function _macDictChordKey(e) {
+  if (e.key === 'Tab') return;
+  e.preventDefault();
+  if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'].includes(e.key)) return;
+  if (e.key === 'Escape' || e.key === 'Backspace') { e.target.blur(); return; }
+  const chord = [e.ctrlKey ? 'ctrl' : '', e.altKey ? 'opt' : '', e.shiftKey ? 'shift' : '', e.metaKey ? 'cmd' : '', e.code].filter(Boolean).join('+');
+  _macSettingsSend('dictation', 'toggleChord', chord);
 }
 // Saved page data (desktop/amux-storage.swift). WebKit's localStorage log for
 // the server reached 23 GB in the owner's app (2026-11-26) and every outbox read

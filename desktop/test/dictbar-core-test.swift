@@ -62,7 +62,92 @@ func check(_ label: String, _ ok: Bool, _ detail: @autoclosure () -> String = ""
               "\(taught("ask cooper netties and pie torch today", "ask Kubernetes and PyTorch today"))")
         check("a rewritten sentence teaches nothing", taught("ship the pricing page today", "I think we should wait on that") == [])
 
+        keysAndRestores()
         print(fails == 0 ? "PASS: \(ran) checks" : "\(fails) of \(ran) FAILED")
         exit(fails == 0 ? 0 : 1)
     }
+}
+
+/// The hold key, the toggle shortcut, and what a take changes and puts back.
+func keysAndRestores() {
+    // ── Hold keys: the device bit tells the right key from the left. ──
+    check("fn down and up", DictHoldKey.fn.isDown(keyCode: 63, flags: 0x800100) == true && DictHoldKey.fn.isDown(keyCode: 63, flags: 0x100) == false)
+    check("right option down", DictHoldKey.rightOption.isDown(keyCode: 61, flags: 0x80140) == true)
+    check("right option up while left option is held", DictHoldKey.rightOption.isDown(keyCode: 61, flags: 0x80120) == false)
+    check("left option is not the right option", DictHoldKey.rightOption.isDown(keyCode: 58, flags: 0x80120) == nil)
+    check("right command down", DictHoldKey.rightCommand.isDown(keyCode: 54, flags: 0x100110) == true)
+    check("a new Mac holds fn", DictMacPrefs().hold == .fn && DictMacPrefs(holdKey: "nonsense").hold == .fn)
+
+    // ── The toggle shortcut. ──
+    let c = DictChord("ctrl+opt+shift+KeyD")
+    check("a chord reads back canonical", c?.text == "ctrl+opt+shift+KeyD" && c?.symbols == "⌃⌥⇧D" && c?.keyCode == 0x02, "\(String(describing: c))")
+    check("modifier order does not matter", DictChord("cmd+ctrl+Space")?.text == "ctrl+cmd+Space")
+    check("Carbon and Cocoa modifiers", c?.carbonMods == 0x1A00 && c?.cocoaMods == 0xE0000)
+    check("a plain letter is refused", DictChord("KeyD") == nil && DictChord("shift+KeyD") == nil)
+    check("a function key may stand alone", DictChord("F5")?.keyCode == 0x60)
+    check("an unknown key is refused", DictChord("ctrl+Banana") == nil && DictChord("hyper+KeyD") == nil)
+    let ours: [(chord: DictChord, what: String)] = [(DictChord(code: "Space", opt: true), "open Quick Ask")]
+    check("amux's own key is refused, named", dictChordConflict(DictChord("opt+Space")!, system: [], ours: ours) == "amux already uses ⌥Space to open Quick Ask")
+    check("macOS's default input-source key is refused when the Mac never wrote it",
+          dictChordConflict(DictChord("ctrl+Space")!, system: [], ours: ours)?.contains("input source") == true)
+    check("but not when this Mac turned it off",
+          dictChordConflict(DictChord("ctrl+Space")!, system: [DictSystemKey(id: 60, enabled: false, keyCode: 0x31, mods: 0x40000)], ours: ours) == nil)
+    check("a shortcut this Mac moved to ⌃⌥D is refused",
+          dictChordConflict(DictChord("ctrl+opt+KeyD")!, system: [DictSystemKey(id: 999, enabled: true, keyCode: 0x02, mods: 0xC0000)], ours: ours)?.hasPrefix("macOS uses ⌃⌥D") == true)
+    check("⌘ with a letter belongs to the app in front", dictChordConflict(DictChord("cmd+KeyC")!, system: [], ours: ours) != nil)
+    check("⌃⌥⇧D is free", dictChordConflict(c!, system: [], ours: ours) == nil)
+
+    // ── Restores, in a store a crash leaves behind. ──
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dictbar-core-\(getpid())")
+    try? FileManager.default.removeItem(at: dir)
+    let store = DictRestoreStore(url: dir.appendingPathComponent("restore.json"))
+    final class Out: DictOutput {
+        var uid: String? = "spk", mute: Bool? = false, vol: Float? = 0.6, sets = 0
+        var defaultUID: String? { uid }
+        func muted(_ u: String) -> Bool? { u == uid ? mute : nil }
+        func setMuted(_ u: String, _ on: Bool) -> Bool { sets += 1; mute = on; return true }
+        func volume(_ u: String) -> Float? { u == uid ? vol : nil }
+        func setVolume(_ u: String, _ v: Float) -> Bool { sets += 1; vol = v; return true }
+    }
+    let o = Out()
+    var m = DictOutputMute(out: o, store: store)
+    check("a take mutes the output", m.hold() == "result=muted how=mute" && o.mute == true && store.value.mute?.uid == "spk")
+    check("and its end unmutes it", m.release() == "result=restored how=mute" && o.mute == false && store.value.mute == nil)
+    o.mute = true
+    check("an output already muted is left alone", m.hold() == "result=already_muted" && m.release() == "result=nothing_held" && o.mute == true)
+    o.mute = false
+    _ = m.hold(); o.mute = false
+    check("unmuted by you mid-take, it stays as you set it", m.release().contains("changed_mid_take") && o.mute == false)
+    o.mute = nil
+    check("a device with no mute is turned down", m.hold() == "result=muted how=volume" && o.vol == 0)
+    // The app is killed here: a new copy reads the store and puts it back.
+    m = DictOutputMute(out: o, store: DictRestoreStore(url: store.url))
+    check("a kill mid-take is put right at the next launch", m.release() == "result=restored how=volume" && o.vol == 0.6, "\(String(describing: o.vol))")
+    check("and the store is gone", !FileManager.default.fileExists(atPath: store.url.path))
+
+    var fn: Int32 = 2
+    let g = DictGlobeAction(get: { fn }, update: { fn = $0 }, store: store)
+    check("the Globe key's action is held off for a take", g.hold() == "result=held was=2" && fn == 0)
+    check("held once, not twice", g.hold() == "result=already_held" && store.value.fnUsage == 2)
+    check("and comes back after", g.release() == "result=restored to=2" && fn == 2 && store.value.fnUsage == nil)
+    fn = 0
+    check("Do Nothing needs no hold", g.hold() == "result=nothing_to_hold" && store.value.fnUsage == nil)
+    fn = 3; _ = g.hold(); fn = 1
+    check("changed by hand mid-take, the new choice stays", g.release() == "result=left now=1" && fn == 1)
+
+    var attrs: [String: Bool] = [:], unsupported = Set<String>()
+    let e = DictElectronText(get: { _, a in attrs[a] }, set: { _, a, on in
+        if unsupported.contains(a) { return -25205 }
+        attrs[a] = on; return 0 }, store: store)
+    check("an Electron app's text is switched on", e.expose(pid: 42, bundle: "com.tinyspeck.slackmacgap") == "result=exposed attr=AXManualAccessibility" && attrs["AXManualAccessibility"] == true)
+    check("and off again, only by whoever switched it on", e.restore(alive: { _, _ in true }) == 1 && attrs["AXManualAccessibility"] == false && store.value.electron.isEmpty)
+    attrs["AXManualAccessibility"] = true
+    check("an app already on is left on", e.expose(pid: 42, bundle: "x").hasPrefix("result=already_on") && e.restore(alive: { _, _ in true }) == 0 && attrs["AXManualAccessibility"] == true)
+    attrs = [:]; unsupported = ["AXManualAccessibility"]
+    check("an app without the manual switch gets AXEnhancedUserInterface", e.expose(pid: 7, bundle: "x") == "result=exposed attr=AXEnhancedUserInterface")
+    check("a quit app is not touched when put back", e.restore(alive: { _, _ in false }) == 0 && attrs["AXEnhancedUserInterface"] == true && store.value.electron.isEmpty)
+    unsupported = []; attrs = [:]
+    _ = e.expose(pid: 1, bundle: "a"); attrs = [:]; _ = e.expose(pid: 2, bundle: "b")
+    check("the next take's app is kept when the others are put back", e.restore(keep: 2, alive: { _, _ in true }) == 1 && store.value.electron.map(\.pid) == [2])
+    try? FileManager.default.removeItem(at: dir)
 }
