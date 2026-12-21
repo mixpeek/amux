@@ -102,21 +102,38 @@ class Plan(unittest.TestCase):
         self.assertEqual(up["sha"], "a" * 40)
 
     def test_only_unbuilt_kinds_are_planned_and_one_bad_repo_does_not_stop_the_rest(self):
-        built = {self.at.artifact_names("figcraft", "a" * 40)["cli"]}
+        built = {self.at.artifact_names("figcraft", "a" * 40, "macos-aarch64")["cli"]}
         rows, report = self.at.plan(self.tools, lambda n: n in built, get=self.fake_get)
-        fig = [r for r in rows if r["id"] == "figcraft"]
-        self.assertEqual([r["kind"] for r in fig], ["web"])
-        self.assertEqual(fig[0]["artifact"], "tool-figcraft-aaaaaaaaaaaa-web")
+        fig = {r["artifact"]: r for r in rows if r["id"] == "figcraft"}
+        # The Mac's CLI is built; Linux's CLI and the browser build are not.
+        self.assertEqual(sorted(fig), ["tool-figcraft-aaaaaaaaaaaa-cli-linux-x86_64", "tool-figcraft-aaaaaaaaaaaa-web"])
+        linux = fig["tool-figcraft-aaaaaaaaaaaa-cli-linux-x86_64"]
+        self.assertEqual((linux["kind"], linux["target"], linux["runs_on"]), ("cli", "linux-x86_64", "ubuntu-24.04"))
+        self.assertIn("libasound2-dev", linux["packages"])
+        self.assertEqual(fig["tool-figcraft-aaaaaaaaaaaa-web"]["packages"], "")
         verdicts = {r["id"]: r["verdict"] for r in report}
         self.assertEqual(verdicts["photocraft"], "tool_resolve_failed")
         self.assertEqual(verdicts["figcraft"], "tool_build_needed")
-        everything = {self.at.artifact_names(t, "a" * 40)[k] for t in self.tools for k in ("cli", "web")}
+        everything = {self.at.artifact_names(t, "a" * 40, tg)[k] for t in self.tools
+                      for tg in self.at.CLI_TARGETS for k in ("cli", "web")}
         rows, report = self.at.plan(self.tools, lambda n: n in everything, get=self.fake_get)
         self.assertEqual(rows, [])
         self.assertTrue(all(r["verdict"] in ("tool_build_current", "tool_resolve_failed") for r in report))
         # A cli-only tool is never planned a browser build, even when forced.
         rows, _ = self.at.plan(self.tools, lambda n: False, force=True, get=self.fake_get)
-        self.assertEqual([r["kind"] for r in rows if r["id"] == "craft-anything"], ["cli"])
+        self.assertEqual([(r["kind"], r["target"]) for r in rows if r["id"] == "craft-anything"],
+                         [("cli", "macos-aarch64"), ("cli", "linux-x86_64")])
+
+    def test_each_machine_fetches_the_cli_built_for_it(self):
+        ht = self.at.host_target
+        self.assertEqual(ht("Darwin", "arm64"), "macos-aarch64")
+        self.assertEqual(ht("Linux", "x86_64"), "linux-x86_64")
+        self.assertEqual(ht("Linux", "AMD64"), "linux-x86_64")
+        self.assertIsNone(ht("Linux", "aarch64"))
+        self.assertIsNone(ht("Darwin", "x86_64"))
+        names = self.at.artifact_names("figcraft", "a" * 40, ht("Linux", "x86_64"))
+        self.assertEqual(names["cli"], "tool-figcraft-aaaaaaaaaaaa-cli-linux-x86_64")
+        self.assertIsNone(self.at.artifact_names("figcraft", "a" * 40, None)["cli"])
 
 
 class Install(unittest.TestCase):
@@ -184,6 +201,42 @@ class Install(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no index.html or .wasm"):
             self.install_web("d" * 40, ["app_bg.wasm"])
         self.assertEqual(os.readlink(os.path.join(web, "current")), "b" * 12, "a refused build never replaces the working one")
+
+    def sync_figcraft(self, target):
+        """One dry-run sync of figcraft on a machine of `target`; the artifact names it asked for."""
+        from unittest import mock
+        asked = []
+        with mock.patch.object(self.sync, "token", lambda: "tok"), \
+                mock.patch.object(self.sync.at, "host_target", lambda: target), \
+                mock.patch.object(self.sync.at, "resolve", lambda tool, get: {"sha": "a" * 40, "tag": "v1"}), \
+                mock.patch.object(self.sync, "find_artifact", lambda name, get: asked.append(name)):
+            self.sync.main(["--only", "figcraft", "--dry-run"])
+        with open(os.path.join(self.home, "tools", "state.json")) as f:
+            return asked, json.load(f)["tools"]["figcraft"]
+
+    def test_a_machine_with_no_cli_build_says_so_instead_of_fetching_another_machines(self):
+        # 2026-12-21: this Linux box fetched the Mac's CLI and every app failed
+        # with "Exec format error".
+        asked, st = self.sync_figcraft("linux-x86_64")
+        self.assertEqual(asked, ["tool-figcraft-aaaaaaaaaaaa-cli-linux-x86_64", "tool-figcraft-aaaaaaaaaaaa-web"])
+        self.assertNotIn("cli_unsupported", st)
+        asked, st = self.sync_figcraft(None)
+        self.assertEqual(asked, ["tool-figcraft-aaaaaaaaaaaa-web"])
+        self.assertIn("no CLI is built for", st["cli_unsupported"])
+        with open(os.path.join(self.home, "logs", "tools-sync.log")) as f:
+            self.assertIn('"verdict": "tool_cli_unsupported"', f.read())
+
+    def test_a_cli_only_tool_with_no_build_for_this_machine_is_not_called_current(self):
+        from unittest import mock
+        tool = dict(self.sync.at.load_registry()["craft-anything"])
+        with mock.patch.object(self.sync, "token", lambda: "tok"), \
+                mock.patch.object(self.sync.at, "host_target", lambda: None), \
+                mock.patch.object(self.sync.at, "resolve", lambda t, get: {"sha": "a" * 40, "tag": "v1"}), \
+                mock.patch.object(self.sync, "find_artifact", lambda name, get: None):
+            self.sync.main(["--only", "craft-anything", "--dry-run"])
+        with open(os.path.join(self.home, "tools", "state.json")) as f:
+            self.assertEqual(json.load(f)["tools"]["craft-anything"]["verdict"], "tool_unsupported")
+        self.assertEqual(tool["kinds"], ["cli"])
 
     def test_the_previous_build_is_kept_and_older_ones_pruned(self):
         for c in "456":
