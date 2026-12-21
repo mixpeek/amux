@@ -13935,6 +13935,9 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
   .chatx-body { padding: var(--space-2-5) var(--space-2); }
   .chatx-input { font-size: var(--fs-2xl); }
 }
+/* amux's credentials file: one bar above the text (owner, 2026-12-21). */
+.file-env-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-1-5) var(--space-3); font-size: var(--fs-base); color: var(--dim); }
+.file-env-toggle { min-height: 44px; flex: none; }
 
 /* Excalidraw's own key hints are 2:1 on its toolbar. */
 #draw-view .ToolIcon__keybinding { color: var(--dim) !important; opacity: 1 !important; }
