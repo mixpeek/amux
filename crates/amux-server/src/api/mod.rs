@@ -33,6 +33,7 @@ pub mod app_identity;
 pub mod capabilities;
 pub mod cli_sandbox;
 pub mod turn_checkpoints;
+pub mod outside_sessions;
 pub mod customer_isolation;
 pub mod at_rest;
 pub mod approval_cards;

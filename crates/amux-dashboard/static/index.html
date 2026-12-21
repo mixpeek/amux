@@ -2147,6 +2147,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <select id="cost-group" onchange="_costLoad()" class="lib-facet">
       <option value="">All workers</option>
     </select>
+    <button class="btn" role="switch" id="cost-outside" aria-checked="false" onclick="_costOutsideToggle()" title="Also list Claude Code and Codex sessions amux did not start, read from their transcripts. Read only.">Outside amux</button>
     <span id="cost-updated" style="font-size:var(--fs-xs);color:var(--dim);"></span>
   </div>
   <div id="cost-body"><div style="color:var(--dim);padding:var(--space-6);">Loading…</div></div>

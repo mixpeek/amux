@@ -73732,10 +73732,11 @@ function _costBars(rows, labelKey, opts) {
   if (!rows || !rows.length) return '<div style="color:var(--dim);font-size:var(--fs-md);padding:var(--space-2) 0;">No data.</div>';
   const max = Math.max(...rows.map(r => r.cost || 0), 0.0001);
   return rows.slice(0, opts.limit || 30).map(r => {
-    const label = esc(String(r[labelKey] != null && r[labelKey] !== '' ? r[labelKey] : (opts.emptyLabel || '\u2014')));
+    // A conversation no worker owns, when "Outside amux" is on (api/outside_sessions.rs).
+    const label = esc(String(r[labelKey] != null && r[labelKey] !== '' ? r[labelKey] : (r.outside ? 'untitled' : (opts.emptyLabel || '\u2014')))) + (r.outside ? ' <span class="ui-help">outside amux</span>' : '');
     const pct = Math.max(2, Math.round(100 * (r.cost || 0) / max));
     const sub = (r.tokens != null ? _fmtTok(r.tokens) + ' tok' : '') + (r.turns != null ? ' \u00B7 ' + r.turns + ' turns' : '');
-    const click = opts.onSession ? ` onclick="_costOpenSession('${escJs(r[labelKey]||'')}')" style="cursor:pointer;"` : '';
+    const click = opts.onSession && !r.outside ? ` onclick="_costOpenSession('${escJs(r[labelKey]||'')}')" style="cursor:pointer;"` : '';
     return `<div class="cost-row"${click}>
       <div class="cost-row-top"><span class="cost-row-label">${label}</span><span class="cost-row-cost">${_fmtUsd(r.cost)}</span></div>
       <div class="cost-bar-track"><div class="cost-bar-fill" style="width:${pct}%;"></div></div>
@@ -74163,10 +74164,39 @@ function _costLoad() {
     .then(d => {
       if (d.error) { body.innerHTML = '<div style="color:var(--red);padding:var(--space-5);">' + esc(d.error) + '</div>'; return; }
       body.innerHTML = _costRender(d, {});
+      _costOutsideShow(!!d.outside_sessions, days);
       const up = document.getElementById('cost-updated');
       if (up) up.textContent = 'Updated ' + new Date().toLocaleTimeString();
     })
     .catch(() => { body.innerHTML = '<div style="color:var(--dim);padding:var(--space-5);">Failed to load cost data.</div>'; });
+}
+// "Outside amux": Claude Code and Codex sessions amux did not start, for usage
+// and audit. Off by default (pref outside_sessions); the server reads the
+// transcripts it already indexes and never writes to ~/.claude or ~/.codex.
+function _costOutsideShow(on, days) {
+  const sw = document.getElementById('cost-outside');
+  if (sw) sw.setAttribute('aria-checked', on ? 'true' : 'false');
+  if (!on) return;
+  fetch(API + '/api/usage/outside?days=' + encodeURIComponent(days)).then(r => r.json()).then(o => {
+    const body = document.getElementById('cost-body');
+    if (!body || !o.enabled) return;
+    const rows = (o.items || []).map(i => `<div class="cost-row">
+      <div class="cost-row-top"><span class="cost-row-label">${esc(i.title || i.folder || i.conversation)} <span class="ui-help">${esc(i.provider)} \u00B7 outside amux</span></span><span class="cost-row-cost">${_fmtUsd(i.cost)}</span></div>
+      <div class="cost-row-sub">${esc(i.folder || 'folder unknown')} \u00B7 ${_fmtTok(i.tokens)} tok \u00B7 ${i.turns} turns \u00B7 last ${esc(timeAgo(i.last))}</div>
+    </div>`).join('');
+    const sec = document.createElement('div');
+    sec.className = 'cost-section';
+    sec.innerHTML = '<div class="cost-section-h">Outside amux \u00B7 ' + o.outside_conversations + ' of ' + o.n_considered + ' conversations \u00B7 ' + _fmtUsd(o.total_cost) + '</div>'
+      + (rows || '<div class="ui-help">No sessions outside amux in this window.</div>');
+    body.appendChild(sec);
+  }).catch(() => {});
+}
+async function _costOutsideToggle() {
+  const sw = document.getElementById('cost-outside');
+  const on = !(sw && sw.getAttribute('aria-checked') === 'true');
+  const r = await apiCall(API + '/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'outside_sessions', value: on ? '1' : '0' }) });
+  if (!r) return;
+  _costLoad();
 }
 function _costOpenSession(name) {
   if (!name) return;

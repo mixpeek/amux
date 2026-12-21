@@ -35,12 +35,12 @@ pub(crate) struct CodexTurn {
 
 /// `~/.codex/sessions`, from the OS home. Codex writes here, NOT into amux's
 /// own home; `codex_rollout_files` records what pointing at the wrong one cost.
-fn codex_sessions_dir() -> PathBuf {
+pub(crate) fn codex_sessions_dir() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".codex/sessions")
 }
 
 /// Every `rollout-*.jsonl` under `root`, depth-bounded like the transcript walk.
-fn rollout_files(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn rollout_files(root: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         if depth > 3 {
             return;
@@ -87,7 +87,7 @@ pub(crate) fn conversation_key(path: &Path) -> String {
 }
 
 /// The `cwd` a rollout file was opened in, from its `session_meta` first line.
-fn rollout_identity(path: &Path) -> Option<serde_json::Value> {
+pub(crate) fn rollout_identity(path: &Path) -> Option<serde_json::Value> {
     let f = std::fs::File::open(path).ok()?;
     let mut first = String::new();
     BufReader::new(f).read_line(&mut first).ok()?;

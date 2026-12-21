@@ -1506,6 +1506,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_costOutsideToggle": {
+      "kind": "command._costOutsideToggle",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_craftEnter": {
       "kind": "command._craftEnter",
       "feedback_required": true,

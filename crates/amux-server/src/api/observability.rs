@@ -173,13 +173,23 @@ async fn rollup(State(state): State<AppState>, RawQuery(q): RawQuery) -> Respons
         }
     };
 
+    let outside_on = super::outside_sessions::enabled(&conn);
+    let workers = outside_on.then(|| super::outside_sessions::amux_workers(&amux_home()));
     let by_session: Vec<Value> = group_rows(
         &format!("session, COALESCE(SUM(cost_usd),0) cost, SUM({TOKENS}) tokens, COUNT(*) turns"),
         "session",
         "cost DESC",
     )
     .into_iter()
-    .map(|r| json!({"session": r[0], "cost": r[1], "tokens": r[2], "turns": r[3]}))
+    .map(|r| {
+        let mut row = json!({"session": r[0], "cost": r[1], "tokens": r[2], "turns": r[3]});
+        // With "Outside amux" on, a conversation no worker owns says so
+        // (api/outside_sessions.rs) instead of reading as an anonymous bar.
+        if let Some(w) = &workers {
+            row["outside"] = json!(!r[0].as_str().is_some_and(|s| w.contains(s)));
+        }
+        row
+    })
     .collect();
 
     // Task titles come from task_windows (py:18284). A task id with no window
@@ -325,6 +335,7 @@ async fn rollup(State(state): State<AppState>, RawQuery(q): RawQuery) -> Respons
         "delegated_cost": (delegated[0] * 10_000.0).round() / 10_000.0,
         "delegated_turns": delegated[1] as i64,
         "by_session": by_session,
+        "outside_sessions": outside_on,
         "by_task": by_task,
         "by_model": by_model,
         "by_day": by_day,
