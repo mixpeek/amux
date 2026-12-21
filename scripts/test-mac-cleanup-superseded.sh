@@ -102,6 +102,30 @@ check "its oldest superseded copy pruned"      no  "$(ex "$D/mvs_shard-111111111
 check "its newest copy kept"                   yes "$(ex "$D/mvs_shard-5555555555555555")"
 check "the summary says it came from the keep list" yes "$(grep -q 'targets 1 (1 added from the keep list)' "$FIX/out.txt" && echo yes || echo no)"
 
+echo "1c. kept targets come first, and under the disk floor keep one per stem without measuring (disk RCA 20261221-171725)"
+mk; rm -f "$T/CACHEDIR.TAG" "$T/.rustc_info.json"
+TARGET_KEEP_SAVED=$TARGET_KEEP; TARGET_KEEP="$T"
+# A scan that spends longer than the arm's whole budget: before, the kept target
+# was reached only after it and the arm pruned nothing.
+find_cargo_targets_saved=$(declare -f find_cargo_targets)
+find_cargo_targets() { sleep 2; }
+prune_superseded_artifacts "$R" 3 60 0 1 > "$FIX/out.txt"
+eval "$find_cargo_targets_saved"
+check "a slow scan still reaches the kept target" no "$(ex "$D/mvs_shard-1111111111111111")"
+check "and says complete=yes" yes "$(grep -q 'complete=yes' "$FIX/out.txt" && echo yes || echo no)"
+mk; rm -f "$T/CACHEDIR.TAG" "$T/.rustc_info.json"
+du() { echo "du must not run under the floor" >&2; return 1; }
+superseded_keep 3 "$T" 1 145.0 150 > "$FIX/keep.txt"
+unset -f du
+check "under the floor: keep 1" 1 "$SUPERSEDED_KEEP_EFFECTIVE"
+check "and it says so" yes "$(grep -q 'verdict=superseded_keep_lowered_disk_floor' "$FIX/keep.txt" && echo yes || echo no)"
+superseded_keep 3 "$T" 999999999 300.0 150 > "$FIX/keep.txt"
+check "above the floor and under the cap: keep stays 3" 3 "$SUPERSEDED_KEEP_EFFECTIVE"
+run 1 60
+check "keep 1: the second newest goes" no "$(ex "$D/mvs_shard-4444444444444444")"
+check "keep 1: the newest stays" yes "$(ex "$D/mvs_shard-5555555555555555")"
+TARGET_KEEP=$TARGET_KEEP_SAVED
+
 echo "2. the age floor: a superseded copy younger than the floor stays"
 mk; run 3 360      # 6h floor: every copy is younger
 check "superseded but young: kept" yes "$(ex "$D/mvs_shard-1111111111111111")"
@@ -142,5 +166,6 @@ echo "7. the tick runs the arm"
 case "$TARGET_ROOTS" in "$HOME/.amux/tmp@3:$HOME/.amux/tmp@9:"*) r=yes ;; *) r=no ;; esac
 check "per-worker targets (~/.amux/tmp@3) are scanned before the deep walk" yes "$r"
 check "wired into the tick" yes "$(grep -q 'prune_superseded_artifacts "$TARGET_ROOTS"' "$TICK" && echo yes || echo no)"
+check "the tick passes the free space and floor" yes "$(grep -q 'superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" .* "$tgt_free" "$DISK_FLOOR_GB"' "$TICK" && echo yes || echo no)"
 
 [ "$fails" -eq 0 ] && echo "PASS: superseded-artifact arm" || { echo "FAIL: $fails cell(s)"; exit 1; }

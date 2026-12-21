@@ -2367,10 +2367,22 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
 # stopped every build in the shared target (cargo_budget_stopped
 # reason=target_size). The newest copy is the one cargo runs; the older copies
 # beyond it held 24.4 GiB. Over the cap, the pass keeps 1.
-superseded_keep() { # <keep> <targets, colon separated> <cap_kb> -> sets SUPERSEDED_KEEP_EFFECTIVE
-  local keep=$1 targets=$2 cap_kb=$3 t kb over="" IFS_OLD=$IFS
+superseded_keep() { # <keep> <targets, colon separated> <cap_kb> [free_gb floor_gb] -> sets SUPERSEDED_KEEP_EFFECTIVE
+  local keep=$1 targets=$2 cap_kb=$3 free=${4:-} floor=${5:-} t kb over="" IFS_OLD=$IFS
   SUPERSEDED_KEEP_EFFECTIVE=$keep
-  [ "${keep:-0}" -gt 1 ] && [ "${cap_kb:-0}" -gt 0 ] || return 0
+  [ "${keep:-0}" -gt 1 ] || return 0
+  # UNDER THE DISK FLOOR, THE NEWEST COPY ONLY, WITHOUT MEASURING (disk RCA
+  # 20261221-171725). The land gate builds every integration test binary again
+  # for each new main, about 95 of them at ~400 MB, so its target held 33 GB of
+  # new copies beside 12 GB of the previous ones, and keep 3 pruned none. The
+  # du below took up to 90 s per target under load, which spent the arm's whole
+  # budget before it pruned anything. A gate or a lane runs only its newest copy.
+  if [ -n "$free" ] && [ -n "$floor" ] && awk -v f="$free" -v l="$floor" 'BEGIN{exit !(f < l)}'; then
+    SUPERSEDED_KEEP_EFFECTIVE=1
+    echo "mac-cleanup: superseded artifacts: disk ${free}G free, under its ${floor}G floor; keeping 1 per stem this pass, not $keep (verdict=superseded_keep_lowered_disk_floor)"
+    return 0
+  fi
+  [ "${cap_kb:-0}" -gt 0 ] || return 0
   IFS=':'
   for t in $targets; do
     IFS=$IFS_OLD
@@ -2435,10 +2447,16 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   local cands lsofsnap stats picks open_out t d now cutoff deadline f n_targets=0 n_fail=0 k_open=0 k_recent=0 n_exe=0 n_obj=0 n_tmp=0 kb=0 complete=yes
   SUPERSEDED_PRUNED=0; SUPERSEDED_PRUNED_KB=0
   if [ "${keep:-0}" -le 0 ]; then echo "mac-cleanup: superseded artifacts: off (AMUX_CLEANUP_SUPERSEDED_KEEP=0)"; return 0; fi
-  deadline=$(( $(date +%s) + budget ))
   cands=$(mktemp "${TMPDIR:-/tmp}/sup-cands.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/sup-lsof.XXXXXX")
   stats=$(mktemp "${TMPDIR:-/tmp}/sup-stats.XXXXXX"); picks=$(mktemp "${TMPDIR:-/tmp}/sup-picks.XXXXXX"); open_out=$(mktemp "${TMPDIR:-/tmp}/sup-open.XXXXXX")
-  find_cargo_targets "$roots" "$TARGET_DEPTH" "$TARGET_SCAN_S" | sort -u > "$cands"
+  # THE KEPT TARGETS COME FIRST (disk RCA 20261221-171725). They are the
+  # biggest and always exist, and appended after the scan they were reached
+  # only when the scan left budget: under load it took 134 s of a 40 s share and
+  # the arm pruned 0 targets while the land gate's target grew 33 GB in 2 h.
+  # The budget now starts after the scan, which has its own limit.
+  local scanned; scanned=$(mktemp "${TMPDIR:-/tmp}/sup-scan.XXXXXX")
+  find_cargo_targets "$roots" "$TARGET_DEPTH" "$TARGET_SCAN_S" | sort -u > "$scanned"
+  deadline=$(( $(date +%s) + budget ))
   # THE SHARED TARGETS, WHETHER OR NOT THE SCAN FINDS THEM (disk RCA
   # 20261025-190143). find_cargo_targets keyed on CACHEDIR.TAG then, and
   # ~/.amux/rust-build-target has none, so this arm never saw it (the scan finds
@@ -2452,9 +2470,13 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   for k in $TARGET_KEEP; do
     IFS=$IFS_OLD
     [ -n "$k" ] && [ -d "$k" ] || continue
-    grep -qxF -- "$k" "$cands" || { printf '%s\n' "$k" >> "$cands"; kept_added=$((kept_added+1)); }
+    grep -qxF -- "$k" "$cands" && continue
+    printf '%s\n' "$k" >> "$cands"
+    grep -qxF -- "$k" "$scanned" || kept_added=$((kept_added+1))
   done
   IFS=$IFS_OLD
+  grep -vxF -f "$cands" -- "$scanned" >> "$cands" || true   # an empty pattern file drops nothing
+  rm -f -- "${scanned:?}"
   if ! { $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; }; then
     echo "mac-cleanup: superseded artifacts: open handles UNMEASURED (lsof produced nothing): pruned 0, nothing is deleted without it"
     rm -f -- "${cands:?}" "${lsofsnap:?}" "${stats:?}" "${picks:?}" "${open_out:?}"; return 0
@@ -4325,7 +4347,7 @@ if [ "$plan_now" != "$TICK_ARM_PLAN" ]; then
   WORKTREES_RAN=1
 fi
 tick_arm "cargo targets" TARGET_SCAN_S TARGET_BUDGET_S && reap_idle_cargo_targets "$TARGET_ROOTS" "$tgt_idle" "$DRY"
-tick_arm "superseded artifacts" TARGET_SCAN_S TARGET_BUDGET_S && superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" "$(( ${AMUX_CARGO_MAX_TARGET_GB:-64} * 1048576 ))" \
+tick_arm "superseded artifacts" TARGET_SCAN_S TARGET_BUDGET_S && superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" "$(( ${AMUX_CARGO_MAX_TARGET_GB:-64} * 1048576 ))" "$tgt_free" "$DISK_FLOOR_GB" \
   && prune_superseded_artifacts "$TARGET_ROOTS" "$SUPERSEDED_KEEP_EFFECTIVE" "$SUPERSEDED_MIN_AGE_MIN" "$DRY" "$TARGET_BUDGET_S" \
   && prune_kept_incremental "$TARGET_KEEP" "$DRY"
 VMS_PRUNED=0
