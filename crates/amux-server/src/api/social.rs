@@ -8,6 +8,8 @@
 //!
 //! - `GET  /api/social` — every platform, whether it is built, and what gates it.
 //! - `POST /api/social/posts` — upload and publish. Returns the post id.
+//!   YouTube also takes `thumbnail` (jpg/png, 2 MB) and `captions` (.srt),
+//!   applied after the upload; either failing leaves the post up.
 //! - `POST /api/social/posts/track` — register a post made elsewhere (the amux
 //!   browser, the platform's app) so it is measured the same way.
 //! - `GET  /api/social/posts` — the ledger, each post with its window snapshots.
@@ -82,6 +84,9 @@ type TokenFuture = Pin<Box<dyn Future<Output = Result<String, Value>> + Send>>;
 /// domain delegates these two and not youtube.upload, and asking for all three
 /// failed the whole mint).
 const YOUTUBE_READ_SCOPES: &str = "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly";
+/// captions.insert needs this one; it is minted on its own so a grant without
+/// it still uploads and sets thumbnails.
+const YOUTUBE_CAPTIONS_SCOPE: &str = "https://www.googleapis.com/auth/youtube.force-ssl";
 
 type TokenSource = Arc<dyn Fn(AppState, HeaderMap, String) -> TokenFuture + Send + Sync>;
 type EnvSource = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -107,6 +112,8 @@ pub struct SocialCtx {
     pub token: TokenSource,
     /// The token for reading a post's numbers, with no upload scope.
     pub read_token: TokenSource,
+    /// The token for inserting YouTube captions (youtube.force-ssl only).
+    pub caption_token: TokenSource,
     /// Owner settings (`AMUX_SOCIAL_*`): server.env, then the process env.
     pub env: EnvSource,
     pub http: reqwest::Client,
@@ -138,6 +145,11 @@ impl SocialCtx {
                     super::connectors::bearer_for_scopes(state, headers, "google-youtube", &account, Some(YOUTUBE_READ_SCOPES)).await
                 })
             }),
+            caption_token: Arc::new(|state, headers, account| {
+                Box::pin(async move {
+                    super::connectors::bearer_for_scopes(state, headers, "google-youtube", &account, Some(YOUTUBE_CAPTIONS_SCOPE)).await
+                })
+            }),
             http: reqwest::Client::builder()
                 .user_agent(USER_AGENT)
                 .timeout(std::time::Duration::from_secs(600))
@@ -155,6 +167,7 @@ impl SocialCtx {
     pub fn fake(origin: &str, bearer: &str, env: &[(&str, &str)]) -> Self {
         let bearer = bearer.to_string();
         let read_bearer = bearer.clone();
+        let caption_bearer = bearer.clone();
         let env: std::collections::HashMap<String, String> =
             env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         SocialCtx {
@@ -173,6 +186,10 @@ impl SocialCtx {
             }),
             read_token: Arc::new(move |_, _, _| {
                 let b = read_bearer.clone();
+                Box::pin(async move { Ok(b) })
+            }),
+            caption_token: Arc::new(move |_, _, _| {
+                let b = caption_bearer.clone();
                 Box::pin(async move { Ok(b) })
             }),
             env: Arc::new(move |key| env.get(key).cloned()),
@@ -399,6 +416,15 @@ struct PublishBody {
     /// `"MANUAL"` or `"SS_PERFORMANCE"`. Applies to the Instagram draft only.
     #[serde(default)]
     trial: Option<Value>,
+    /// YouTube only: a JPEG or PNG (at most 2 MB) set as the thumbnail after upload.
+    #[serde(default)]
+    thumbnail: Option<String>,
+    /// YouTube only: an .srt caption track inserted after upload.
+    #[serde(default)]
+    captions: Option<String>,
+    /// The caption track's language, default "en".
+    #[serde(default)]
+    captions_language: Option<String>,
 }
 
 /// The trial strategy a request asked for: `true` is MANUAL, a string is
@@ -444,6 +470,11 @@ async fn publish(
     if targets.is_empty() {
         return err(StatusCode::BAD_REQUEST, "name a platform (or platforms)");
     }
+    let yt_extras = body.thumbnail.is_some() || body.captions.is_some() || body.captions_language.is_some();
+    if yt_extras && !targets.iter().any(|p| p == "youtube") {
+        tracing::info!(platforms = ?targets, verdict = "social_youtube_extras_refused", "thumbnail or captions asked for on a post with no YouTube target");
+        return err(StatusCode::BAD_REQUEST, "thumbnail and captions apply to YouTube only; add youtube to the platforms or drop them");
+    }
     let drafts: Vec<Draft> = targets
         .iter()
         .map(|p| Draft {
@@ -456,6 +487,9 @@ async fn publish(
             privacy: body.privacy.clone(),
             tags: body.tags.clone(),
             trial: if p == "instagram" { trial_strategy(body.trial.as_ref()) } else { None },
+            thumbnail: if p == "youtube" { body.thumbnail.clone() } else { None },
+            captions: if p == "youtube" { body.captions.clone() } else { None },
+            captions_language: if p == "youtube" { body.captions_language.clone() } else { None },
         })
         .collect();
     // A worker's public post goes through the queue even when it was asked
@@ -553,6 +587,26 @@ impl Publisher for YouTube {
         if !matches!(d.privacy.as_deref().unwrap_or("public"), "public" | "unlisted" | "private") {
             return Err(Failure::refused(StatusCode::BAD_REQUEST, "privacy is public, unlisted or private"));
         }
+        if let Some(t) = d.thumbnail.as_deref() {
+            let m = match std::fs::metadata(t) {
+                Ok(m) if m.is_file() => m,
+                _ => return Err(Failure::refused(StatusCode::BAD_REQUEST, format!("no such thumbnail: {t}"))),
+            };
+            if !matches!(mime_for(t), "image/jpeg" | "image/png") {
+                return Err(Failure::refused(StatusCode::BAD_REQUEST, "a YouTube thumbnail is a .jpg, .jpeg or .png"));
+            }
+            if m.len() > MAX_THUMBNAIL_BYTES {
+                return Err(Failure::refused(StatusCode::BAD_REQUEST, format!("the thumbnail is {} bytes; YouTube takes at most 2 MB", m.len())));
+            }
+        }
+        if let Some(c) = d.captions.as_deref() {
+            if !c.to_ascii_lowercase().ends_with(".srt") {
+                return Err(Failure::refused(StatusCode::BAD_REQUEST, "captions are an .srt file"));
+            }
+            if !std::path::Path::new(c).is_file() {
+                return Err(Failure::refused(StatusCode::BAD_REQUEST, format!("no such captions file: {c}")));
+            }
+        }
         Ok(())
     }
 
@@ -565,6 +619,7 @@ impl Publisher for YouTube {
             let requested = d.privacy.clone().unwrap_or_else(|| "public".into());
             let public_ok = env_val(ctx, "AMUX_SOCIAL_PUBLIC").as_deref() == Some("1");
             let sent_privacy = if requested == "private" || public_ok { requested.clone() } else { "private".to_string() };
+            let caption_headers = headers.clone();
             let token = match (ctx.token)(state.clone(), headers, account.clone()).await {
                 Ok(t) => t,
                 Err(e) => {
@@ -601,13 +656,45 @@ impl Publisher for YouTube {
                 "failed" | "rejected" => notes.push(format!("YouTube {processing} the upload; the link will not play")),
                 other => notes.push(format!("YouTube was still processing the video ({other}); the link plays once it finishes")),
             }
+            let mut extra = json!({"privacy_requested": requested, "privacy_status": applied, "processing_status": processing});
+            // The video is up: a thumbnail or caption failure is reported
+            // beside it, never as a failed post.
+            if let Some(t) = d.thumbnail.as_deref() {
+                let r = youtube_thumbnail(ctx, &token, &post_id, t).await;
+                match &r {
+                    Ok(()) => tracing::info!(platform = "youtube", %account, video = %post_id, verdict = "social_youtube_thumbnail_set", "thumbnail set"),
+                    Err(e) => {
+                        tracing::warn!(platform = "youtube", %account, video = %post_id, error = %e, verdict = "social_youtube_thumbnail_failed", "thumbnail not set");
+                        notes.push(format!("the video is up but its thumbnail was not set: {e}"));
+                    }
+                }
+                extra["thumbnail"] = step_result(r);
+            }
+            if let Some(c) = d.captions.as_deref() {
+                let lang = d.captions_language.as_deref().filter(|l| !l.trim().is_empty()).unwrap_or("en");
+                let r = match (ctx.caption_token)(state.clone(), caption_headers.clone(), account.clone()).await {
+                    Ok(ct) => youtube_captions(ctx, &ct, &post_id, c, lang).await,
+                    Err(e) => {
+                        tracing::warn!(platform = "youtube", %account, mint = %e, verdict = "social_youtube_captions_token_unavailable", "no youtube.force-ssl token");
+                        Err("the account's YouTube grant lacks youtube.force-ssl (delegate it to the service account for a Workspace channel, or reconnect the account)".to_string())
+                    }
+                };
+                match &r {
+                    Ok(()) => tracing::info!(platform = "youtube", %account, video = %post_id, verdict = "social_youtube_captions_set", "captions inserted"),
+                    Err(e) => {
+                        tracing::warn!(platform = "youtube", %account, video = %post_id, error = %e, verdict = "social_youtube_captions_failed", "captions not inserted");
+                        notes.push(format!("the video is up but its captions were not added: {e}"));
+                    }
+                }
+                extra["captions"] = step_result(r);
+            }
             Ok(Published {
                 url: format!("https://www.youtube.com/watch?v={post_id}"),
                 post_id,
                 visibility: applied.clone(),
                 title,
                 notes,
-                extra: json!({"privacy_requested": requested, "privacy_status": applied, "processing_status": processing}),
+                extra,
             })
         })
     }
@@ -668,6 +755,71 @@ async fn youtube_upload(ctx: &SocialCtx, token: &str, meta: &Value, mime: &str, 
         return Err(if status.is_server_error() || status.as_u16() == 429 { Failure::retry(msg) } else { Failure::refused(StatusCode::BAD_GATEWAY, msg) });
     }
     serde_json::from_str(&text).map_err(|e| Failure::uncertain(format!("upload reply was not JSON: {e}")))
+}
+
+/// YouTube's custom thumbnail limit.
+const MAX_THUMBNAIL_BYTES: u64 = 2 * 1024 * 1024;
+
+fn step_result(r: Result<(), String>) -> Value {
+    match r {
+        Ok(()) => json!({"status": "ok"}),
+        Err(e) => json!({"status": "failed", "error": e}),
+    }
+}
+
+/// A 403 that means the grant is missing a scope, in words the caller can act on.
+fn scope_error(status: reqwest::StatusCode, body: &str, scope: &str) -> Option<String> {
+    let insufficient = body.contains("insufficientPermissions") || body.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT")
+        || body.to_ascii_lowercase().contains("insufficient authentication scopes");
+    (status.as_u16() == 403 && insufficient).then(|| format!("the account's YouTube grant lacks {scope}; reconnect the account to add it"))
+}
+
+/// thumbnails.set: the image bytes as the body, the video id in the query.
+async fn youtube_thumbnail(ctx: &SocialCtx, token: &str, video: &str, path: &str) -> Result<(), String> {
+    let bytes = tokio::fs::read(path).await.map_err(|e| format!("read {path}: {e}"))?;
+    let res = ctx
+        .http
+        .post(format!("{}/thumbnails/set", ctx.youtube_upload))
+        .query(&[("videoId", video)])
+        .bearer_auth(token)
+        .header("Content-Type", mime_for(path))
+        .body(bytes)
+        .send()
+        .await
+        .map_err(|e| format!("thumbnails.set: {e}"))?;
+    let status = res.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let body = res.text().await.unwrap_or_default();
+    Err(scope_error(status, &body, "youtube.upload").unwrap_or_else(|| format!("thumbnails.set: HTTP {status}: {}", google_error(body))))
+}
+
+/// captions.insert: a multipart/related body of the snippet and the .srt.
+async fn youtube_captions(ctx: &SocialCtx, token: &str, video: &str, path: &str, lang: &str) -> Result<(), String> {
+    let srt = tokio::fs::read(path).await.map_err(|e| format!("read {path}: {e}"))?;
+    let name = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("captions");
+    let meta = json!({"snippet": {"videoId": video, "language": lang, "name": name, "isDraft": false}});
+    let boundary = "amux-captions-boundary";
+    let mut body = format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+    body.extend_from_slice(&srt);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let res = ctx
+        .http
+        .post(format!("{}/captions", ctx.youtube_upload))
+        .query(&[("uploadType", "multipart"), ("part", "snippet")])
+        .bearer_auth(token)
+        .header("Content-Type", format!("multipart/related; boundary={boundary}"))
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("captions.insert: {e}"))?;
+    let status = res.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let body = res.text().await.unwrap_or_default();
+    Err(scope_error(status, &body, "youtube.force-ssl").unwrap_or_else(|| format!("captions.insert: HTTP {status}: {}", google_error(body))))
 }
 
 /// Google's error message out of an error body, or the body cut short.
