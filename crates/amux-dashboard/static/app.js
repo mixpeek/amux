@@ -72857,6 +72857,7 @@ function usageProviderMeta(provider) {
     if (typeof provider.workers === 'number') bits.push(provider.workers + ' worker' + (provider.workers === 1 ? '' : 's') + ' on this profile');
     if (provider.organization) bits.push(provider.organization);
     if (provider.config_dir) bits.push(provider.config_dir);
+    if (provider.renamed && provider.folder_profile) bits.push('folder name ' + provider.folder_profile);
   }
   return [...new Set(bits)];
 }
@@ -72906,6 +72907,45 @@ function _usagePinButton(provider, signedIn) {
     + ' title="' + (on ? 'Let the account rotator switch accounts again' : 'Keep this account: the rotator stops switching away from it') + '"'
     + ' onclick="event.stopPropagation();_usagePinToggle(this)">' + (on ? 'Kept · let it rotate' : 'Keep this account') + '</button>'
     + (_usagePinned && !on ? '<div class="usage-reset">Kept on ' + esc(_usagePinned) + ': the rotator does not switch.</div>' : '');
+}
+// Claude profiles are found automatically (one per CLAUDE_CONFIG_DIR); the owner
+// may name one or hide it (POST /api/usage/profiles). The server's own row
+// can be renamed, not hidden.
+function _usageProfileActions(provider) {
+  if (!provider.config_dir) return '';
+  const dir = esc(provider.config_dir);
+  return '<div class="usage-profile-actions">'
+    + '<button type="button" class="btn usage-profile-rename" data-dir="' + dir + '" data-name="' + esc(provider.renamed ? provider.profile : '') + '" data-folder="' + esc(provider.folder_profile || provider.profile || '') + '"'
+    + ' onclick="event.stopPropagation();_usageProfileRename(this)">Rename</button>'
+    + (provider.id !== 'claude'
+      ? ' <button type="button" class="btn usage-profile-hide" data-dir="' + dir + '" onclick="event.stopPropagation();_usageProfileSave(this.dataset.dir,{hidden:true},\'Hidden: its usage is no longer checked\')">Hide</button>'
+      : '')
+    + '</div>';
+}
+function _usageHiddenProfiles(d) {
+  const hidden = Array.isArray(d.claude_profiles_hidden) ? d.claude_profiles_hidden : [];
+  if (!hidden.length) return '';
+  return '<div class="usage-reset usage-profiles-hidden">Hidden Claude profiles: '
+    + hidden.map(h => '<span class="usage-profile-hidden" title="' + esc(h.config_dir) + (h.account ? ' · ' + esc(h.account) : '') + '">' + esc(h.profile || h.config_dir)
+      + ' <button type="button" class="btn usage-profile-show" data-dir="' + esc(h.config_dir) + '" onclick="_usageProfileSave(this.dataset.dir,{hidden:false},\'Shown again\')">Show</button></span>').join(' ')
+    + '</div>';
+}
+async function _usageProfileRename(btn) {
+  const folder = btn.dataset.folder || 'profile';
+  const typed = await showPrompt('Name for this Claude profile (' + btn.dataset.dir + '). Leave empty to use "' + folder + '".', folder, btn.dataset.name || '');
+  if (typed === null) return;
+  _usageProfileSave(btn.dataset.dir, { name: typed || null }, typed ? 'Renamed to ' + typed : 'Back to "' + folder + '"');
+}
+async function _usageProfileSave(dir, change, done) {
+  try {
+    const r = await fetch(API + '/api/usage/profiles', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(Object.assign({ config_dir: dir }, change)) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    showToast(done);
+    loadUsage();
+  } catch (e) {
+    showToast('Could not change the profile: ' + (e.message || e));
+  }
 }
 async function _usagePinToggle(btn) {
   const email = btn.dataset.email, on = btn.getAttribute('aria-pressed') === 'true';
@@ -72989,7 +73029,7 @@ async function loadUsage() {
       const detail = (!provider.available
         ? '<div class="usage-unavailable">' + esc(pending ? 'Waiting for the provider’s usage report.' : provider.reason || 'Connect this provider to see usage.') + '</div>'
         : windows.length ? windows.map(w => usageWindowRow(w, provider.stale === true)).join('')
-        : '<div class="usage-unavailable">' + esc(provider.summary || 'No active limits reported') + '</div>') + connect;
+        : '<div class="usage-unavailable">' + esc(provider.summary || 'No active limits reported') + '</div>') + connect + _usageProfileActions(provider);
       return '<details class="usage-provider" data-provider="' + esc(provider.id || '') + '"'
         + ((openProviders.length ? openProviders.includes(provider.id) : constrained && constrained.id === provider.id) ? ' open' : '') + '>'
         + '<summary><span class="usage-provider-name">' + esc(provider.label || provider.id || 'Provider') + '</span>'
@@ -73001,7 +73041,7 @@ async function loadUsage() {
         + (provider.observed_at || provider.stale || pending ? usageRecoveryNote(provider) : '')
         + (meta.length ? '<div class="usage-provider-meta">' + meta.map(bit => '<span>' + esc(bit) + '</span>').join('') + '</div>' : '')
         + '</div></details>';
-    }).join('');
+    }).join('') + _usageHiddenProfiles(d);
   } catch (e) {
     if (!el.querySelector('.usage-provider')) el.textContent = 'Reconnecting to usage updates…';
     else if (!el.querySelector('.usage-connection-note')) el.insertAdjacentHTML('beforeend',
