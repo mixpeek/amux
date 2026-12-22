@@ -2548,6 +2548,54 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   rm -f -- "${cands:?}" "${lsofsnap:?}" "${stats:?}" "${picks:?}" "${open_out:?}"
 }
 
+# TEST PROGRAMS NOBODY HAS RUN FOR HOURS, THE NEWEST COPY TOO (disk RCA
+# 20261222-091713). The arm above keeps the newest copy of each program for good.
+# One `cargo test -p amux-server <filter>` with no --lib links all 139
+# integration tests, and such builds left 35.1G in the shared target, run once,
+# while the land gate's target held 34.7G of the same, some eight days old. Free
+# went 116G to 48G in six hours and nothing here could take any of it.
+#
+# Under the disk floor only: a program in <target>/debug/deps that was neither
+# written nor read for IDLE_TEST_BIN_MIN and that no process holds open goes. The
+# next run that wants it links it again; cargo rebuilds an output that is
+# missing. The floor outlasts the gate's rust leg (90 min), where a program is
+# built, waits and runs, so a gate in flight never loses one. Only the kept
+# (shared) targets: the reaper owns the rest.
+IDLE_TEST_BIN_MIN=${AMUX_CLEANUP_IDLE_TEST_BIN_MIN:-120}
+prune_idle_test_binaries() { # <targets, colon separated> <dry:0|1> <free_gb> <floor_gb>
+  local targets=$1 dry=${2:-0} free=${3:-} floor=${4:-} t d cands open snap n=0 k_open=0 kb=0 left=0 IFS_OLD=$IFS
+  IDLE_TEST_BINS_PRUNED=0
+  [ "$IDLE_TEST_BIN_MIN" -gt 0 ] 2>/dev/null || { echo "mac-cleanup: idle test programs: off (AMUX_CLEANUP_IDLE_TEST_BIN_MIN=$IDLE_TEST_BIN_MIN)"; return 0; }
+  awk -v f="$free" -v l="$floor" 'BEGIN{exit !(f+0 > 0 && f+0 < l+0)}' || { echo "mac-cleanup: idle test programs: disk ${free:-unread}G free, not under the ${floor}G floor; left alone"; return 0; }
+  snap=$(mktemp "${TMPDIR:-/tmp}/idle-lsof.XXXXXX"); cands=$(mktemp "${TMPDIR:-/tmp}/idle-cands.XXXXXX"); open=$(mktemp "${TMPDIR:-/tmp}/idle-open.XXXXXX")
+  if ! { $LSOF_CMD > "$snap" 2>/dev/null && [ -s "$snap" ]; }; then
+    echo "mac-cleanup: idle test programs: open handles UNMEASURED (lsof produced nothing): pruned 0"
+    rm -f -- "${snap:?}" "${cands:?}" "${open:?}"; return 0
+  fi
+  IFS=':'
+  for t in $targets; do
+    IFS=$IFS_OLD
+    d="$t/debug/deps"; [ -d "$d" ] || continue
+    find "$d" -maxdepth 1 -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -mmin +"$IDLE_TEST_BIN_MIN" -amin +"$IDLE_TEST_BIN_MIN" 2>/dev/null >> "$cands"
+  done
+  IFS=$IFS_OLD
+  # Open now: any lsof field equal to the path. getline in BEGIN, never NR==FNR.
+  awk -v pf="$cands" 'BEGIN { while ((getline l < pf) > 0) want[l]=1 } { for (i=1;i<=NF;i++) if ($i in want) print $i }' "$snap" | sort -u > "$open"
+  k_open=$(wc -l < "$open" | tr -d ' ')
+  awk -v of="$open" 'BEGIN { while ((getline l < of) > 0) o[l]=1 } !($0 in o)' "$cands" > "$snap"
+  n=$(wc -l < "$snap" | tr -d ' ')
+  if [ "$n" -gt 0 ]; then
+    kb=$(tr '\n' '\0' < "$snap" | xargs -0 du -k 2>/dev/null | awk '{ s += $1 } END { print s+0 }')
+    if [ "$dry" != 1 ]; then
+      awk '{ print; print $0 ".d" }' "$snap" | tr '\n' '\0' | xargs -0 rm -f -- 2>/dev/null
+      while IFS= read -r d; do [ ! -e "$d" ] || left=$((left+1)); done < "$snap"
+    fi
+  fi
+  IDLE_TEST_BINS_PRUNED=$n
+  echo "mac-cleanup: idle test programs: $( [ "$dry" = 1 ] && echo 'would prune' || echo pruned ) $n not run for ${IDLE_TEST_BIN_MIN} min ($(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}')), kept open ${k_open}, failed ${left} (verdict=idle_test_programs_pruned measured=true)"
+  rm -f -- "${snap:?}" "${cands:?}" "${open:?}"
+}
+
 # Find candidate detached worktree scratch checkouts (MO-3631/3633): a directory
 # whose top level IS `.git`-as-a-FILE (not a directory). `git worktree add`
 # writes a one-line `gitdir: <path>` file there; a real clone's `.git` is a
@@ -4364,6 +4412,7 @@ fi
 tick_arm "cargo targets" TARGET_SCAN_S TARGET_BUDGET_S && reap_idle_cargo_targets "$TARGET_ROOTS" "$tgt_idle" "$DRY"
 tick_arm "superseded artifacts" TARGET_SCAN_S TARGET_BUDGET_S && superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" "$(( ${AMUX_CARGO_MAX_TARGET_GB:-64} * 1048576 ))" "$tgt_free" "$DISK_FLOOR_GB" \
   && prune_superseded_artifacts "$TARGET_ROOTS" "$SUPERSEDED_KEEP_EFFECTIVE" "$SUPERSEDED_MIN_AGE_MIN" "$DRY" "$TARGET_BUDGET_S" \
+  && prune_idle_test_binaries "$TARGET_KEEP" "$DRY" "$tgt_free" "$DISK_FLOOR_GB" \
   && prune_kept_incremental "$TARGET_KEEP" "$DRY"
 VMS_PRUNED=0
 # Images BEFORE the trim (Mac disk RCA 20261010-162636): the trim is what hands

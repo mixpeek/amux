@@ -178,4 +178,24 @@ check "per-worker targets (~/.amux/tmp@3) are scanned before the deep walk" yes 
 check "wired into the tick" yes "$(grep -q 'prune_superseded_artifacts "$TARGET_ROOTS"' "$TICK" && echo yes || echo no)"
 check "the tick passes the free space and floor" yes "$(grep -q 'superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" .* "$tgt_free" "$DISK_FLOOR_GB"' "$TICK" && echo yes || echo no)"
 
+
+echo "idle test programs: under the floor, one not run for hours goes even as the newest copy (disk RCA 20261222-091713)"
+idle_mk() {
+  mk; f="$D/board_api-abababababababab"; echo x > "$f"; chmod +x "$f"; : > "$f.d"; aged "$f" 5
+  g="$D/tools_api-cdcdcdcdcdcdcdcd"; echo x > "$g"; chmod +x "$g"; aged "$g" 1
+}
+idle_mk; prune_idle_test_binaries "$T" 0 48 150 > "$FIX/idle.txt"
+check "the newest copy, idle 5 h, goes" no "$(ex "$f")"
+check "with its .d" no "$(ex "$f.d")"
+check "one run an hour ago stays" yes "$(ex "$g")"
+check "a library stays" yes "$(ex "$D/libmvs_shard-aaaaaaaaaaaaaaaa.rlib")"
+check "it is said, with the count" yes "$(grep -q 'pruned [1-9][0-9]* not run for 120 min.*verdict=idle_test_programs_pruned' "$FIX/idle.txt" && echo yes || echo no)"
+idle_mk; prune_idle_test_binaries "$T" 0 151 150 > /dev/null; check "above the floor nothing goes" yes "$(ex "$f")"
+idle_mk; prune_idle_test_binaries "$T" 1 48 150 > /dev/null; check "a dry run deletes nothing" yes "$(ex "$f")"
+idle_mk; touch -a "$f" 2>/dev/null; prune_idle_test_binaries "$T" 0 48 150 > /dev/null; check "old but read just now stays" yes "$(ex "$f")"
+idle_mk; { cat "$FIX/lsof.base"; echo "board_api 9 me txt REG 1,18 2 3 $f"; } > "$FIX/lsof.open"
+LSOF_CMD="cat $FIX/lsof.open"; prune_idle_test_binaries "$T" 0 48 150 > "$FIX/idle.txt"; check "one a process holds open stays" yes "$(ex "$f")"
+LSOF_CMD=false; prune_idle_test_binaries "$T" 0 48 150 > "$FIX/idle.txt"; check "with no lsof nothing goes" yes "$(ex "$f")"
+LSOF_CMD="cat $FIX/lsof.base"
+
 [ "$fails" -eq 0 ] && echo "PASS: superseded-artifact arm" || { echo "FAIL: $fails cell(s)"; exit 1; }
