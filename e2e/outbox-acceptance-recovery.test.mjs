@@ -106,6 +106,15 @@ test('a released reservation is sent once with the same identity (AMUX-4594)',as
  assert.equal(JSON.parse(h.requests[1].opts.body).msg_id,'same-identity');
  assert(h.signals.some(s=>s.kind==='acceptance_released'&&s.measured===true));
 });
+test('a released reservation is resent under a new interaction id, never replayed (2026-12-22)',async()=>{
+ const h=harness([pending({delivery_uncertain:true,options:{method:'POST',headers:{'X-Amux-Interaction-Id':'int-original'},body:JSON.stringify({text:'continue',msg_id:'same-identity'})}})],[{status:200,body:{accepted:false,released:true,delivered:false,msg_id:'same-identity'}},{status:200,body:{ok:true,deduped:true,id:'sent-1'}}]);
+ await h.drain();
+ const resend=h.requests[1].opts;
+ assert.equal(resend.method,'POST');
+ assert.notEqual(resend.headers['X-Amux-Interaction-Id'],'int-original','the old interaction id would be replayed, not sent');
+ assert.equal(JSON.parse(resend.body).msg_id,'same-identity','the message identity is kept, so the send still dedups');
+ assert(h.signals.some(s=>s.kind==='acceptance_released'&&s.fresh_interaction===1));
+});
 test('an expired reservation drains the entry without ever resending it',async()=>{
  const h=harness([pending({delivery_uncertain:true,timestamp:Date.now()-13*86400000})],[{status:200,body:{accepted:false,expired:true,delivered:'unknown',msg_id:'same-identity'}}]);
  await h.drain();

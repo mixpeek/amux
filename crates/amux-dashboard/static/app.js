@@ -6202,8 +6202,19 @@ async function _outboxConfirmMessage(q, opts) {
       throw new Error(q.error);
     }
     Object.assign(q, {delivery_uncertain:false, state:'pending', error:'', checking_since:0});
-    _outboxDiagnostic('acceptance_released', {id:q.id, releases:q.releases, measured:true, n_considered:1});
-    return _boundedMutationFetch(q.url, opts);
+    // UNDER A NEW INTERACTION ID. The first attempt's interaction is recorded
+    // as applied, so resending its id made the server replay that old 200
+    // without running the send (verdict=interaction_replayed): no acceptance
+    // was written, the next check read "released" again, and one Mac app
+    // resent a message to `desktop` every few seconds for 25 hours
+    // (2026-12-22). The msg_id still dedups the send itself. And always as the
+    // queued POST: the fast-confirm caller passes GET options for the check.
+    const headers = {...(q.options?.headers || {})};
+    for (const k of Object.keys(headers)) if (/^x-amux-interaction-id$/i.test(k)) delete headers[k];
+    q.options = {...(q.options || {}), headers};
+    _interactionReplay(q);
+    _outboxDiagnostic('acceptance_released', {id:q.id, releases:q.releases, measured:true, n_considered:1, fresh_interaction:1});
+    return _boundedMutationFetch(q.url, {...q.options, headers:_ownerMentionHeaders(q.url, q.options.body, _authHeaders(q.options.headers))});
   }
   // The server gave up: no evidence can ever settle this reservation (older than
   // any transcript tail, or reserved before text hashes existed). Stop
