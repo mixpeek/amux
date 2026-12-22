@@ -13,6 +13,7 @@ storage diagnostics show the effective settings.
 | Uploads | Remove unreferenced files after 7 days. Unarchived board references, registered artifacts, saved/durable messages, command history and pending steering protect attachments, including filenames with spaces/Unicode and encoded file URLs. |
 | Transcript evidence memory cache | Expire entries inactive for five minutes (or a longer configured cache TTL) and release map capacity on inserts and hourly sweeps. |
 | Browser processes | Reaper applies idle/hard TTLs; persistent registered login profiles remain protected. |
+| Idle workers | Off by default. With `AMUX_IDLE_STOP_MIN` set, stopped after that many minutes idle, sooner when memory is short, keeping the conversation; see [worker states](reference/worker-states.md). |
 | Cargo | Shared targets, bounded jobs/RSS/runtime/disk, guarded idle cleanup and failed-build backoff; see [resource budgets](resource-budgets.md). |
 | Append-only database history | Per-table retention and conditional vacuum, as shown in storage diagnostics. |
 

@@ -116,7 +116,7 @@ pub fn note_resize(session: &str) {
     }
 }
 
-fn lease_is_fresh(session: &str) -> bool {
+pub(crate) fn lease_is_fresh(session: &str) -> bool {
     LEASES
         .lock()
         .ok()

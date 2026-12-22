@@ -101,7 +101,8 @@ test('worker card and peek share all worker actions, plus both peek-only actions
   // 28 since 9af1c88b added Pause/Resume to the shared worker menu (AMUX-4632);
   // 29 with Copy worker link (a /w/<worker> deep link, api/deep_links.rs);
   // 30 with Select, the phone's way into the bulk selection (PR #535).
-  expect(state.card).toHaveLength(30);
+  // 29 again: an idle worker has no work to pause, so Pause is hidden.
+  expect(state.card).toHaveLength(29);
   expect(state.card).toContain('select');
   expect(state.card).toContain('copy-worker-link');
   expect(state.card).toContain('task-queue');

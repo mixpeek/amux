@@ -419,6 +419,8 @@ export default defineConfig({
       // A chat turn (the Chat tab, a chat worker) runs this fake provider, so a
       // spec can watch a real streamed reply without a model or an account.
       AMUX_CHAT_CLAUDE_BIN: path.join(__dirname, 'fixtures/fake-claude-stream.py'),
+      // A busy test host must not refuse a spec's Start for memory.
+      AMUX_START_MEM_GATE: '0',
     },
   })),
 });

@@ -2820,6 +2820,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: ANY,
     },
     RouteEntry {
+        path: "/api/idle-workers",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/idle-workers/stop",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/identity",
         methods: &["GET"],
     },

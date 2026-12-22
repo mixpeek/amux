@@ -8,7 +8,8 @@
 # a stub `claude` that just sleeps, so no real worker is touched.
 #
 #   a (good), b (folder gone), c (good)
-#   -> a and c run, b is named as failed, rc=1
+#   d (stopped by amux for being idle)
+#   -> a and c run, b is named as failed, d stays stopped, rc=1
 # plus a negative control: the CLI without the subshell never reaches c.
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -32,6 +33,9 @@ mkdir -p "$CC/sessions" "$WORK/a" "$WORK/c" "$WORK/bin"
 for n in a b c; do
   printf 'CC_DIR="%s"\nCC_PROVIDER="claude"\n' "$WORK/$n" > "$CC/sessions/$n.env"
 done
+# d was stopped by amux for being idle: a boot leaves it stopped.
+mkdir -p "$WORK/d"; printf 'CC_DIR="%s"\nCC_PROVIDER="claude"\n' "$WORK/d" > "$CC/sessions/d.env"
+printf '{"idle_stopped_at":1796800000,"cc_conversation_id":"x"}' > "$CC/sessions/d.meta.json"
 printf '#!/usr/bin/env bash\nexec sleep 300\n' > "$WORK/bin/claude"
 chmod +x "$WORK/bin/claude"
 
@@ -53,6 +57,8 @@ if up b; then bad "b started without its folder"; else ok "the bad worker does n
 if grep -q "2 started.*1 failed" <<<"$OUT" && grep -q "failed:.* b$" <<<"$OUT"; then
   ok "the summary counts it and names it"
 else bad "the summary is missing or wrong" "$OUT"; fi
+if ! up d && grep -q "1 idle (left stopped)" <<<"$OUT"; then ok "the idle-stopped worker stays stopped and is counted"
+else bad "the idle-stopped worker was started or not counted" "$OUT"; fi
 if [ "$RC" -eq 1 ]; then ok "rc=1 reports the failure"; else bad "rc=$RC, want 1"; fi
 
 # Negative control: without the subshell the same fleet stops at b.

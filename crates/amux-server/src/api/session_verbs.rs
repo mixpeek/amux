@@ -3444,6 +3444,19 @@ pub(crate) fn resume_mode_action() -> String {
         .unwrap_or_else(|| "summary".into())
 }
 
+/// The key and name of the answer. A worker amux itself stopped for being idle
+/// resumes in full: left running it would have kept its whole context, and the
+/// provider cache has expired either way, so a summary would only lose detail.
+/// An owner who set AMUX_RESUME_MODE_ACTION keeps that answer everywhere.
+fn resume_mode_answer(name: &str) -> (&'static str, &'static str) {
+    let set = crate::environment::process("AMUX_RESUME_MODE_ACTION").is_some_and(|v| !v.trim().is_empty());
+    if !set && load_meta(name).get("resumed_from_idle_stop") == Some(&json!(true)) {
+        ("2", "resume-full")
+    } else {
+        ("1", "resume-from-summary")
+    }
+}
+
 /// The policy for Claude Code's "This session belongs to another account"
 /// dialog (ethos D2, owner request 2026-12-09, AF-1747): `continue` (default)
 /// picks "Continue, and don't ask again for A → B", `copy` picks "Copy to B and
@@ -8447,9 +8460,30 @@ pub(crate) async fn emit_event_store(
                     source
                 ],
             )?;
-            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: true, events: lifecycle_change(&session, &etype) })
         })
         .await;
+}
+
+/// THE OPEN PAGE HEARS A START OR STOP (owner, 2026-12-22: "the status of the
+/// worker is not updating"). A lifecycle event wrote only its ledger row, so a
+/// stop or start reached an open dashboard only when some other worker's change
+/// made it refetch the list. On a quiet fleet an idle stop never showed, and a
+/// restarted worker kept its "stopped" badge until its first turn report. Each
+/// lifecycle event now publishes a Session change, so the client refetches.
+/// The runtime cache is dropped first, inside the writer, so that refetch sees
+/// the new process state (the same order as `report_post`).
+fn lifecycle_change(session: &str, etype: &str) -> Vec<crate::db::PendingEvent> {
+    if !matches!(etype, "session.started" | "session.stopped" | "session.start_failed" | "session.woken") {
+        return vec![];
+    }
+    crate::api::sessions_legacy::invalidate_sessions_runtime_cache();
+    vec![crate::db::PendingEvent {
+        entity_type: amux_core::revision::EntityType::Session,
+        entity_id: session.to_string(),
+        mutation: amux_core::revision::MutationKind::Updated,
+        payload: Some(json!({"lifecycle": etype})),
+    }]
 }
 
 /// Persist the refusal when transport intent tries to make substantive work
@@ -15319,7 +15353,7 @@ impl Drop for ConversationRestart {
     }
 }
 
-fn lane_send_lock(name: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+pub(crate) fn lane_send_lock(name: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     let map = LANE_SEND_LOCKS.get_or_init(Default::default);
     let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
     guard.entry(name.to_string()).or_default().clone()
@@ -16078,16 +16112,17 @@ async fn send_text_inner_bound_body(
         // unblocks THIS send instead of parking it behind a selector the sweep
         // would only clear on its next pass.
         if resume_mode_action() != "off" && is_resume_mode_prompt(&pane) {
-            let (ok, msg) = send_keys_op(name, "1").await;
+            let (key, choice) = resume_mode_answer(name);
+            let (ok, msg) = send_keys_op(name, key).await;
             tracing::warn!(
-                session = %name, ok, detail = %msg,
-                "answered the resume-mode selector with '1. Resume from summary' — amux owns this prompt (D2)"
+                session = %name, ok, choice, detail = %msg,
+                "answered the resume-mode selector — amux owns this prompt (D2)"
             );
             emit_event(
                 state,
                 name,
                 "session.resume_mode_answered",
-                Some(json!({"choice": "resume-from-summary", "ok": ok, "detail": msg})),
+                Some(json!({"choice": choice, "ok": ok, "detail": msg})),
                 None,
                 "status",
             )
@@ -18269,7 +18304,52 @@ pub(crate) async fn start_session_as(
         .await
 }
 
+/// What kind of failure stopped a start, from the message tmux or the OS gave.
+pub(crate) fn start_failure_code(detail: &str) -> &'static str {
+    let d = detail.to_lowercase();
+    if d.contains("too many open files") {
+        "too_many_open_files"
+    } else if d.contains("cannot allocate memory") || d.contains("out of memory") {
+        "out_of_memory"
+    } else if d.contains("resource temporarily unavailable") {
+        "too_many_processes"
+    } else {
+        "other"
+    }
+}
+
+/// The same failure as a sentence that says what to do about it.
+fn start_failure_text(code: &str, detail: &str) -> String {
+    let why = match code {
+        "too_many_open_files" => "The terminal server (tmux) has reached its open-file limit, so it cannot open another worker. Stopping idle workers frees room.",
+        "out_of_memory" => "This machine is out of memory.",
+        "too_many_processes" => "This machine has reached its process limit. Stopping idle workers frees room.",
+        _ => return detail.trim().to_string(),
+    };
+    format!("{why} ({})", detail.trim())
+}
+
 pub(crate) async fn start_session(
+    state: &AppState,
+    name: &str,
+    extra_flags: &str,
+    skip_conv_id: bool,
+) -> (bool, String) {
+    let (ok, detail) = start_session_inner(state, name, extra_flags, skip_conv_id).await;
+    // Kept for the dashboard: /start answers 202 before the launch, so without
+    // this the owner's Start looked like a button that did nothing.
+    if !ok && valid_session_name(name) && env_path(name).exists() {
+        let code = start_failure_code(&detail);
+        let message = start_failure_text(code, &chars_truncate(&detail, 300));
+        update_meta(name, &[("start_failure", json!({"code": code, "message": message, "at": now_f64()}))]);
+        crate::api::sessions_legacy::invalidate_sessions_cache();
+        tracing::warn!(session = name, code, %detail, measured = true, n_considered = 1,
+            verdict = "session_start_failure_recorded", "a worker did not start");
+    }
+    (ok, detail)
+}
+
+async fn start_session_inner(
     state: &AppState,
     name: &str,
     extra_flags: &str,
@@ -20109,6 +20189,11 @@ pub(crate) async fn start_session(
         let _ = tmux(&["pipe-pane", "-t", &ptq, &pipe_cmd]).await;
     }
     meta.remove("start_error");
+    meta.remove("start_failure");
+    // Read by `resume_mode_answer` while this launch settles.
+    let from_idle = meta.remove("idle_stopped_at").is_some_and(|v| v.as_i64().unwrap_or(0) > 0);
+    meta.insert("resumed_from_idle_stop".into(), json!(from_idle));
+    meta.remove("idle_stop_reason");
     meta.insert(
         "boot_fresh_launch".into(),
         json!(launch_was_childless && launched && (one_step || pane_has_live_child(name).await == Some(true))),
@@ -21722,6 +21807,11 @@ pub(crate) fn set_legacy_paused(name: &str, paused: bool) -> anyhow::Result<()> 
 pub(crate) async fn stop_for_pause(state: &AppState, name: &str) -> anyhow::Result<()> {
     let lock = session_op_lock(name);
     let _guard = lock.lock().await;
+    stop_tree_locked(state, name).await
+}
+
+/// [`stop_for_pause`] for a caller already holding the lifecycle lock.
+async fn stop_tree_locked(state: &AppState, name: &str) -> anyhow::Result<()> {
     let adapter = crate::api::worker_exec::adapter_for_session(name);
     if let crate::api::worker_exec::Dispatch::Handled((ok, detail)) = adapter.stop(name).await {
         crate::api::worker_exec::note_dispatch(name, "stop", adapter.worker_type());
@@ -21759,6 +21849,74 @@ pub(crate) async fn stop_for_pause(state: &AppState, name: &str) -> anyhow::Resu
         verdict = "pause_process_stopped",
         "worker pause verified process shutdown"
     );
+    Ok(())
+}
+
+/// When amux stopped this worker for being idle, or 0. Cleared by a start.
+pub(crate) fn idle_stopped_at(name: &str) -> i64 {
+    meta_i64(&load_meta(name), "idle_stopped_at")
+}
+
+/// Does this worker run through its type's own adapter (a chat worker) rather
+/// than a process in a tmux pane?
+pub(crate) fn worker_has_own_runtime(name: &str) -> bool {
+    matches!(
+        crate::api::worker_exec::adapter_for_session(name).running(name),
+        crate::api::worker_exec::Dispatch::Handled(_)
+    )
+}
+
+/// Is a person attached to this worker's terminal (`amux attach`, mosh)?
+pub(crate) async fn terminal_in_use(name: &str) -> bool {
+    let pt = pt(name);
+    tmux(&["display-message", "-p", "-t", &pt, "#{session_attached}"])
+        .await
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<i64>().unwrap_or(0) > 0)
+}
+
+/// Will the next start resume what this worker is on now? `Ok` with the
+/// transcript when there is one to read. Four of 29 workers measured
+/// 2026-12-20 had reported a conversation that their saved record lacked, so
+/// stopping them would have lost it: the reported id is saved here first.
+pub(crate) fn conversation_saved(name: &str, reported: &str) -> Result<Option<PathBuf>, &'static str> {
+    const NO: &str = "conversation_not_saved";
+    let provider = provider_of(&parse_env(name));
+    if provider == "claude" {
+        if !reported.is_empty() {
+            adopt_reported_conv_id(name, reported);
+            if meta_str(&load_meta(name), "cc_conversation_id") != reported {
+                return Err(NO);
+            }
+        }
+        return transcript_path_for(name).map(Some).ok_or(NO);
+    }
+    let key = match provider.as_str() {
+        "gemini" => "gemini_session_id",
+        "grok" => "grok_session_id",
+        "muse" => "muse_session_id",
+        "codex" => "codex_session_id",
+        _ => return Err(NO),
+    };
+    if meta_str(&load_meta(name), key).is_empty() { Err(NO) } else { Ok(None) }
+}
+
+/// Stop an idle worker (`runtime_jobs::idle_reaper`, which holds its locks and
+/// has just measured it). The terminal's last screen goes to the log, so the
+/// worker's page still shows it; the tmux session closes too, which returns
+/// the two descriptors each one costs the tmux server.
+pub(crate) async fn stop_idle_locked(state: &AppState, name: &str, reason: &str, idle_s: i64) -> anyhow::Result<()> {
+    let screen = tmux_capture(name, 2000).await;
+    stop_tree_locked(state, name).await?;
+    save_session_log(name, &screen);
+    kill_tmux_session(name).await;
+    // Nothing is booting any more. A leftover marker sends the next message to
+    // the boot queue, and it then waits a minute for the wake pass.
+    update_meta(name, &[("idle_stopped_at", json!(now_i64())), ("idle_stop_reason", json!(reason)), ("boot_readiness_pending", json!(false))]);
+    emit_event(state, name, "session.stopped", Some(json!({"reason": reason, "idle_s": idle_s})), None,
+        crate::runtime_jobs::idle_reaper::SOURCE).await;
+    crate::api::sessions_legacy::invalidate_sessions_cache();
+    tracing::info!(session = name, reason, idle_s, measured = true, n_considered = 1, verdict = "idle_worker_stopped",
+        "stopped an idle worker; its conversation is kept and a message or Start resumes it");
     Ok(())
 }
 
@@ -28468,14 +28626,15 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         // With the policy `off` we fall through and the selector is stamped
         // input-required below, like any other picker.
         if resume_mode_action() != "off" && is_resume_mode_prompt(&pane) {
-            let (ok, msg) = send_keys_op(name, "1").await;
-            tracing::warn!(session = %name, ok, detail = %msg,
-                "swept a resume-mode selector — answered '1. Resume from summary'");
+            let (key, choice) = resume_mode_answer(name);
+            let (ok, msg) = send_keys_op(name, key).await;
+            tracing::warn!(session = %name, ok, choice, detail = %msg,
+                "swept a resume-mode selector and answered it");
             emit_event(
                 state,
                 name,
                 "session.resume_mode_answered",
-                Some(json!({"choice": "resume-from-summary", "ok": ok, "detail": msg, "detected_by": "sweep"})),
+                Some(json!({"choice": choice, "ok": ok, "detail": msg, "detected_by": "sweep"})),
                 Some(format!("resumemode:{name}:{}", now_i64() / 3600)),
                 "status",
             )
@@ -31893,6 +32052,11 @@ async fn post_dispatch(
                     "session_start_refused: /start cannot launch this session");
                 return jresp(StatusCode::CONFLICT, json!({"ok": false, "error": reason, "code": "customer_isolation_no_runner"}));
             }
+            if body.get("force").and_then(Value::as_bool) != Some(true) && !is_running(name).await {
+                if let Some(refusal) = super::idle_workers::memory_refusal(state, name).await {
+                    return refusal;
+                }
+            }
             let prompt = body_str(body, "prompt");
             update_meta(name, &[("boot_start_scheduled", json!(true))]);
             if !prompt.is_empty() {
@@ -32012,7 +32176,14 @@ async fn post_dispatch(
             .await;
             verb_resp(ok, msg)
         }
-        "wake" => wake_verb(state, name).await,
+        "wake" => {
+            if body.get("force").and_then(Value::as_bool) != Some(true) {
+                if let Some(refusal) = super::idle_workers::memory_refusal(state, name).await {
+                    return refusal;
+                }
+            }
+            wake_verb(state, name).await
+        }
         "reset" => reset_verb(state, name).await,
         "commit-report" => commit_report_verb(state, name, body).await,
         "report" => report_post(state, name, headers, body).await,
@@ -53561,6 +53732,134 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         emit_event(&state, "probe", "session.started", None, None, "start_session").await;
         let (_, detail) = start_session_as("board-dispatch", &state, "probe", "", false).await;
         assert!(detail.contains("paused"), "a start since the stop clears the hold: {detail}");
+    }
+
+    /// A start or stop tells open dashboards to refetch the list (owner,
+    /// 2026-12-22: a restarted worker kept its "stopped, idle" badge). Other
+    /// events stay quiet, so a chat line does not refetch the fleet.
+    #[tokio::test]
+    async fn a_start_or_stop_publishes_a_session_change() {
+        let (state, _dir) = state();
+        let mut rx = state.store.subscribe();
+        for (etype, source) in [("session.stopped", crate::runtime_jobs::idle_reaper::SOURCE),
+                                ("session.started", "start_session"), ("session.start_failed", "api-start"),
+                                ("session.woken", "api-wake")] {
+            emit_event(&state, "probe", etype, None, None, source).await;
+            let ev = rx.try_recv().unwrap_or_else(|e| panic!("{etype} published nothing: {e:?}"));
+            assert_eq!((ev.entity_type, ev.entity_id.as_str()), (amux_core::revision::EntityType::Session, "probe"), "{etype}");
+        }
+        emit_event(&state, "probe", "chat.message", None, None, "chat").await;
+        assert!(rx.try_recv().is_err(), "a non-lifecycle event must not refetch the fleet");
+    }
+
+    fn idle_fixture(env: &str) -> (tempfile::TempDir, crate::api::settings::test_env::HomeGuard) {
+        let home = tempfile::tempdir().unwrap();
+        let guard = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/probe.env"), env).unwrap();
+        (home, guard)
+    }
+
+    /// Idle stop is housekeeping, so unlike the owner's Stop it does not hold
+    /// automation back. Paused lane, as above, so nothing is spawned.
+    #[tokio::test]
+    async fn an_idle_stop_does_not_hold_automated_starts() {
+        let _home = idle_fixture("CC_PAUSED=1\nCC_DIR=/tmp\n");
+        let (state, _dir) = state();
+        emit_event(&state, "probe", "session.stopped", None, None, crate::runtime_jobs::idle_reaper::SOURCE).await;
+        let (_, detail) = start_session_as("board-dispatch", &state, "probe", "", false).await;
+        assert!(detail.contains("paused"), "{detail}");
+        assert!(!detail.contains("stopped by its owner"), "{detail}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_start_is_kept_with_its_reason() {
+        let _home = idle_fixture("CC_PAUSED=1\nCC_DIR=/tmp\n");
+        let (state, _dir) = state();
+        let (ok, _) = start_session_as("api-start", &state, "probe", "", false).await;
+        assert!(!ok);
+        let f = load_meta("probe")["start_failure"].clone();
+        assert_eq!(f["code"], "other");
+        assert!(f["message"].as_str().unwrap().contains("paused") && f["at"].as_f64().unwrap() > 0.0, "{f}");
+        // The message tmux gave for 10 of 11 real failures, 2026-12-18..20.
+        assert_eq!(start_failure_code("create window failed: fork failed: Too many open files"), "too_many_open_files");
+        assert_eq!(start_failure_code("fork failed: Cannot allocate memory"), "out_of_memory");
+        assert_eq!(start_failure_code("fork: Resource temporarily unavailable"), "too_many_processes");
+        assert!(start_failure_text("too_many_open_files", "fork failed").contains("open-file limit"));
+    }
+
+    /// Start, Wake and Resume all launch a process. Refused for memory, each
+    /// says so and leaves the worker in the state it was in; forced, each goes
+    /// on to its own checks.
+    #[tokio::test]
+    async fn out_of_memory_refuses_start_wake_and_resume_and_changes_nothing() {
+        use crate::api::{health::Admission, idle_workers::TEST_ADMISSION};
+        async fn parts(r: Response) -> (StatusCode, Value) {
+            let s = r.status();
+            (s, serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 65536).await.unwrap()).unwrap_or_default())
+        }
+        let (home, _guard) = idle_fixture("CC_DIR=/tmp\nCC_ARCHIVED=1\n");
+        let (state, _dir) = state();
+        let env = || std::fs::read_to_string(home.path().join("sessions/probe.env")).unwrap();
+        let h = HeaderMap::new();
+        let (s, b) = parts(TEST_ADMISSION.scope(Admission::Deny, post_dispatch(&state, "probe", "wake", &h, &json!({}))).await).await;
+        assert_eq!((s, b["code"].as_str()), (StatusCode::CONFLICT, Some("out_of_memory")), "{b}");
+        assert!(env().contains("CC_ARCHIVED=1"), "a refused wake leaves it archived");
+
+        std::fs::write(home.path().join("sessions/probe.env"), "CC_DIR=/tmp\nCC_PAUSED=1\n").unwrap();
+        let resume = |q: &str| {
+            let q = q.parse::<axum::http::Uri>().unwrap();
+            crate::api::workers::resume_worker_route(axum::extract::State(state.clone()), None,
+                axum::extract::Path("probe".to_string()), axum::extract::Query::try_from_uri(&q).unwrap())
+        };
+        let (s, b) = parts(TEST_ADMISSION.scope(Admission::Deny, resume("/")).await).await;
+        assert_eq!((s, b["code"].as_str()), (StatusCode::CONFLICT, Some("out_of_memory")), "{b}");
+        assert!(env().contains("CC_PAUSED=1"), "a refused resume leaves it paused");
+        // An expired worker is not paused, and Resume starts it all the same.
+        std::fs::write(home.path().join("sessions/probe.env"), "CC_DIR=/tmp\n").unwrap();
+        let (s, b) = parts(TEST_ADMISSION.scope(Admission::Deny, resume("/")).await).await;
+        assert_eq!((s, b["code"].as_str()), (StatusCode::CONFLICT, Some("out_of_memory")), "{b}");
+
+        // A blocked worker is refused after the gate, so nothing is spawned.
+        std::fs::write(home.path().join("sessions/probe.env"), "CC_DIR=/tmp\n").unwrap();
+        let start = |body: Value| { let (st, h) = (state.clone(), h.clone());
+            async move { TEST_ADMISSION.scope(Admission::Deny, post_dispatch(&st, "probe", "start", &h, &body)).await } };
+        let (s, b) = parts(start(json!({})).await).await;
+        assert_eq!((s, b["code"].as_str()), (StatusCode::CONFLICT, Some("out_of_memory")), "{b}");
+        assert!(load_meta("probe").get("boot_start_scheduled").is_none(), "nothing was scheduled");
+    }
+
+    #[test]
+    fn an_idle_stop_saves_the_reported_conversation_or_refuses() {
+        let (home, _guard) = idle_fixture("CC_DIR=/tmp/idle-probe\n");
+        std::env::set_var("HOME", home.path());
+        let id = "15bfee29-1db5-4cc8-8bb1-700b9e46f918";
+        assert_eq!(conversation_saved("probe", ""), Err("conversation_not_saved"), "nothing saved, nothing reported");
+        assert_eq!(conversation_saved("probe", id), Err("conversation_not_saved"), "no transcript on disk");
+        let dir = crate::api::claude_config::for_session("probe").join("projects/some-project");
+        assert!(dir.starts_with(home.path()), "the fixture home, never the real one: {}", dir.display());
+        std::fs::create_dir_all(&dir).unwrap();
+        let id2 = "44c2a5a7-3433-4883-9cdd-7372f29e9ca0";
+        std::fs::write(dir.join(format!("{id2}.jsonl")), "{}\n").unwrap();
+        assert!(conversation_saved("probe", id2).unwrap().unwrap().ends_with(format!("{id2}.jsonl")));
+        assert_eq!(meta_str(&load_meta("probe"), "cc_conversation_id"), id2, "saved for the next start");
+        std::fs::write(home.path().join("sessions/probe.env"), "CC_PROVIDER=gemini\n").unwrap();
+        assert!(conversation_saved("probe", "").is_err());
+        update_meta("probe", &[("gemini_session_id", json!("g"))]);
+        assert_eq!(conversation_saved("probe", ""), Ok(None));
+    }
+
+    #[test]
+    fn a_worker_amux_stopped_for_being_idle_resumes_in_full() {
+        let _home = idle_fixture("CC_DIR=/tmp\n");
+        std::env::remove_var("AMUX_RESUME_MODE_ACTION");
+        assert_eq!(resume_mode_answer("probe").0, "1", "the owner's policy for every other restart");
+        update_meta("probe", &[("resumed_from_idle_stop", json!(true))]);
+        assert_eq!(resume_mode_answer("probe").0, "2");
+        std::env::set_var("AMUX_RESUME_MODE_ACTION", "summary");
+        let explicit = resume_mode_answer("probe").0;
+        std::env::remove_var("AMUX_RESUME_MODE_ACTION");
+        assert_eq!(explicit, "1", "an explicit setting wins");
     }
 
     #[tokio::test]

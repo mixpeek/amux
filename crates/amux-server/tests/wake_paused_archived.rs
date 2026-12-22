@@ -21,6 +21,8 @@ async fn wake_clears_archived_and_paused_instead_of_refusing() {
     let env = sessions.join("sleeper.env");
     std::fs::write(&env, "CC_DIR=/tmp\nCC_ARCHIVED=1\nCC_PAUSED=1\n").unwrap();
     std::env::set_var("AMUX_HOME", home.path());
+    // Wake refuses on a host out of memory; this is about what it clears.
+    std::env::set_var("AMUX_START_MEM_GATE", "0");
 
     let db = tempfile::tempdir().unwrap();
     let store = std::sync::Arc::new(Store::open(&db.path().join("amux-test.db")).unwrap());

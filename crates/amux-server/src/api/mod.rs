@@ -136,6 +136,7 @@ pub mod groups;
 pub mod habits;
 pub mod harness;
 pub mod health;
+pub mod idle_workers;
 pub mod history;
 pub mod history_ask;
 pub mod history_ask_rank;
@@ -487,6 +488,8 @@ pub fn router_with_connector_transport(
         // Rung 3 of the access ladder (AMUX-5300): CUA computer-use sandboxes,
         // one Docker desktop per lane. api/computer.rs.
         .nest("/api/computer", computer::routes())
+        // Which running workers are idle, and stopping the longest idle.
+        .nest("/api/idle-workers", idle_workers::routes())
         // Server-machine screen capture (AMUX-4661): a real macOS Screen
         // Recording permission grant needs the OS's own native prompt, not a
         // manually-added System Settings entry — see screen.rs header for why.

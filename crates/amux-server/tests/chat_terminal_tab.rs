@@ -178,6 +178,8 @@ async fn a_chat_worker_gets_a_terminal_tab_on_its_own_conversation() {
         std::env::set_var("HOME", &user_home);
         std::env::set_var("SHELL", "/bin/sh");
         std::env::set_var("AMUX_HOME", &home);
+        // Not a memory test: a busy host must not refuse its starts.
+        std::env::set_var("AMUX_START_MEM_GATE", "0");
         std::env::set_var("AMUX_CHAT_CLAUDE_BIN", &fake);
         std::env::set_var("AMUX_ALLOW_TMUX_SPAWN_FROM_TEST_HOME", "1");
         std::env::set_var("FAKE_ARGS_LOG", &args_log);

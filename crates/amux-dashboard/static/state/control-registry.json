@@ -5376,6 +5376,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_offerRoom": {
+      "kind": "command._offerRoom",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_officeBeacon": {
       "kind": "command._officeBeacon",
       "feedback_required": true,
@@ -7700,6 +7706,18 @@
     },
     "_standingApprovalRevoke": {
       "kind": "command._standingApprovalRevoke",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_startFailed": {
+      "kind": "command._startFailed",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_startMakingRoom": {
+      "kind": "command._startMakingRoom",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

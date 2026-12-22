@@ -4753,7 +4753,9 @@ function _workerActionEligible(s,key) {
   if(key==='pause') return !!s.running && !s.archived && lifecycle==='active';
   if(key==='stop') return !!s.running;
   if(key==='resume') return lifecycle==='paused'||lifecycle==='expired';
-  if(key==='archive') return !s.archived && ['paused','expired'].includes(lifecycle);
+  // A stopped worker has no work to cut off, like a paused one. Idle stop would
+  // otherwise leave workers that bulk Pause skips and bulk Archive refuses.
+  if(key==='archive') return !s.archived && (['paused','expired'].includes(lifecycle) || (lifecycle==='active' && !s.running));
   if(key==='wake') return !!s.archived;
   // The server refuses pinned workers (403). An expired worker with no session
   // has nothing to delete.
@@ -6612,7 +6614,7 @@ async function apiCall(url, options) {
       // code with no sentence is indistinguishable from the click doing
       // nothing, which is exactly how it was reported ("nothing happens if i
       // delete or archive"; the worker WAS pinned and the server said so).
-      showToast(await _apiErrText(r));
+      const errText = await _apiErrText(r);
       amuxTrack('api_error', { url: url.split('?')[0], status: r.status, method: options.method || 'GET' });
       // null also means "queued" (offline, unreachable, locally queued 202), so
       // a caller that must undo optimistic UI ONLY on a real refusal asks here.
@@ -6621,8 +6623,10 @@ async function apiCall(url, options) {
       if (typeof options._onRefused === 'function') {
         let body = null;
         try { body = await r.clone().json(); } catch (e) {}
-        options._onRefused(r.status, body);
+        // A caller that shows the refusal itself answers 'shown'.
+        if (options._onRefused(r.status, body) === 'shown') return null;
       }
+      showToast(errText);
       return null;
     }
     // A LOCALLY-QUEUED 202 IS NOT PROOF OF CONNECTIVITY (AMUX-2585).
@@ -8236,7 +8240,7 @@ function _checkSessionTransitions(newData) {
         _fireSessionNotif(s.name, s.name + ' finished', s.task_name || 'Task completed', 'finished');
       }
     }
-    if (stoppedNow && prev.status !== '') {
+    if (stoppedNow && prev.status !== '' && !s.idle_stopped_at) {
       _fireSessionNotif(s.name, s.name + ' stopped', '', 'stopped');
       amuxTrack('session_stopped', { session: s.name, prev_status: prev.status });
     }
@@ -9686,7 +9690,7 @@ function _statusWhy(s, evidence) {
   const unhealthy = tel.health && !['healthy', 'unsupported', 'stopped'].includes(tel.health)
     ? ' Status reports from this worker are ' + tel.health + ': ' + (tel.reason || '') + '.' : '';
   let head, action = '';
-  if (status === 'stopped') { head = 'Stopped. Its process is not running.'; action = 'Send it a message or start it to run it again.'; }
+  if (status === 'stopped') { head = _stoppedWhy(sessions.find(x => x.name === (s.name || evidence.name)) || s) || 'Stopped. Its process is not running.'; action = 'Send it a message or start it to run it again.'; }
   else if (pr.activity === 'api_retry') { head = 'Retrying an API call' + (cues.api_retry_in ? ', next try in ' + cues.api_retry_in : '') + '.';
     action = 'Nothing, it retries on its own. If it keeps failing, check the network or Anthropic\'s status.'; }
   else if (status === 'rate_limited') { head = 'Rate limited' + (s.rate_limited_until ? ' until ' + new Date(s.rate_limited_until * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : '') + '.';
@@ -9800,6 +9804,13 @@ const _workerLifecyclePending = new Map();
 function _workerLifecycleInactive(s) {
   return !!(s && (s.archived || ['paused','archived','expired'].includes(s.lifecycle)));
 }
+// Why a stopped worker is stopped, or '' when the owner stopped it.
+function _stoppedWhy(s) {
+  if (s.start_failure) return 'The last start failed ' + timeAgo(s.start_failure.at) + '. ' + (s.start_failure.message || '');
+  if (!s.idle_stopped_at) return '';
+  return 'amux stopped it ' + timeAgo(s.idle_stopped_at) + (s.idle_stop_reason === 'memory_pressure' ? ' to free memory, because it was idle.' : ' because it was idle.')
+    + ' Its conversation is kept.';
+}
 function _workerExecutionBadge(s, runtimeBoard, opts) {
   const k = _workerStatus(s).key;
   if (k === 'pending') return '<span class="status-badge idle">' + _workerLifecyclePending.get(s.name) + '…</span>';
@@ -9829,7 +9840,12 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
     badge = '<span class="status-badge background" title="' + esc(tip) + '">' + text + '</span>';
   }
   else if (k === 'starting') badge = '<span class="status-badge idle">starting</span>';
-  else if (k === 'stopped') badge = '<span class="status-badge idle">stopped</span>';
+  // SAY WHY IT IS STOPPED: amux's own idle stop, and a start that failed, read
+  // the same as the owner's Stop otherwise.
+  else if (k === 'stopped') badge = s.start_failure || s.idle_stopped_at
+    ? '<button type="button" class="status-badge ' + (s.start_failure ? 'blocked' : 'idle') + '" title="' + esc(_stoppedWhy(s)) + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">'
+      + (s.start_failure ? 'start failed' : s.idle_stop_reason === 'memory_pressure' ? 'stopped, low memory' : 'stopped, idle') + ' ▾</button>'
+    : '<span class="status-badge idle">stopped</span>';
   else if (k === 'needs_input') badge = _needsInputBadge(s);
   else if (k === 'waiting') badge = '<span class="status-badge waiting"' + _waitingTitle(s) + '>' + _waitingLabel(s) + '</span>';
   else if (k === 'error') badge = '<button type="button" class="status-badge blocked" title="' + esc(s.error_detail || s.state_detail || 'Worker failed; inspect the terminal for the provider error') + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">error ' + _icon('chevron-down') + '</button>';
@@ -10484,6 +10500,7 @@ function _workerActionDefinitions(s) {
     { key: 'info', icon: '&#x2139;', label: 'Info',
       run: "closeAllMenus();showSessionInfo('" + name + "')" },
     { key: 'pin', icon: (_icon('pin')), label: s.pinned ? 'Unpin' : 'Pin to top',
+      title: s.pinned ? 'amux may stop it when it is idle again' : 'Keeps it first, and running when idle',
       run: "togglePin('" + name + "')" },
     { key: 'rename', icon: (_icon('pencil')), label: 'Rename',
       run: "editField('" + name + "','name','" + name + "')" },
@@ -10520,6 +10537,8 @@ function _workerActionDefinitions(s) {
       run: "closeAllMenus();_copyWorkerDeeplink('" + escJs(name) + "')" },
     s.dir ? { key: 'copy-directory-link', icon: (_icon('link')), label: 'Copy directory link',
       run: "closeAllMenus();_copyFileDeeplink('" + escJs(s.dir) + "')" } : null,
+    !s.running && !s.archived && !['paused', 'expired'].includes(s.lifecycle) ? { key: 'start', icon: _icon('play'), label: 'Start',
+      run: "closeAllMenus();doStart('" + name + "')" } : null,
     s.running ? { key: 'restart', icon: _icon('refresh-cw'), label: 'Restart',
       run: "closeAllMenus();doRestart('" + name + "')" } : null,
     s.running ? { key: 'stop', icon: (_icon('circle-stop')), label: 'Stop',
@@ -10532,10 +10551,15 @@ function _workerActionDefinitions(s) {
       run: "newConversation('" + name + "'," + (s.running ? 'true' : 'false') + ")" },
     { key: 'share', icon: (_icon('link')), label: 'Share link',
       run: "closeAllMenus();shareSession('" + name + "')" },
-    s.lifecycle === 'paused' && !s.running
+    // Pause stops work, so it is offered only where there is work (owner,
+    // 2026-12-20): an idle worker has Stop, a stopped one Start, an archived
+    // one Wake. A pause that did not finish keeps Pause as its retry.
+    s.archived ? { key: 'wake', icon: _icon('play'), label: 'Wake', run: "closeAllMenus();wakeSession('" + name + "')" }
+      : !s.running && ['paused', 'expired'].includes(s.lifecycle)
       ? { key: 'resume', icon: _icon('play'), label: pending ? pending + '…' : 'Resume', disabled: !!pending, run: "resumeWorker('" + name + "')" }
-      : { key: 'pause', icon: _icon('pause'), label: pending ? pending + '…' : 'Pause', disabled: !!pending, run: "pauseWorker('" + name + "')" },
-    { key: 'archive', icon: (_icon('package')), label: 'Archive',
+      : pending || (s.running && _workerStatus(s).key !== 'idle')
+      ? { key: 'pause', icon: _icon('pause'), label: pending ? pending + '…' : 'Pause', disabled: !!pending, run: "pauseWorker('" + name + "')" } : null,
+    s.archived ? null : { key: 'archive', icon: (_icon('package')), label: 'Archive',
       run: "archiveSession('" + name + "')" },
     { separator: true },
     { key: 'delete', icon: (_icon('x')), label: 'Delete', danger: true,
@@ -11416,7 +11440,7 @@ function _renderSessionCard(s) {
         ${_renderWorkerActionMenu(s, 'card')}
       </div>
       </div>
-      ${(s.status || s.tokens || s.last_activity || s.rate_limited_until || s.credit_limited || s.sched_on || s.sched_off || !online) ? `<div class="card-header-meta">
+      ${(!s.running || s.status || s.tokens || s.last_activity || s.rate_limited_until || s.credit_limited || s.sched_on || s.sched_off || !online) ? `<div class="card-header-meta">
         ${!s.running || !s.rate_limited_until ? _workerExecutionBadge(s, runtimeBoard) : ''}
         ${s.running && s.status === 'waiting' ? _stalledFor(s) : ''}
         ${s.running && s.rate_limited_until ? `<span class="status-badge rate-limited" title="${s.rate_limit_weekly ? 'Weekly limit' : 'Rate-limited'} — auto-resume at ${_fmtResetTime(s.rate_limited_until)}">${s.rate_limit_weekly ? 'Weekly limit until' : 'Rate-limited until'} ${_fmtResetTime(s.rate_limited_until)}</span>` : ''}
@@ -16947,7 +16971,8 @@ async function _changeWorkerPaused(session, paused) {
   _renderPausedSection();
   _renderExpiredSection();
   try {
-    const r = await apiCall(API + '/api/workers/' + encodeURIComponent(session) + (paused ? '/pause' : '/resume'), { method: 'POST' });
+    const r = paused ? await apiCall(API + '/api/workers/' + encodeURIComponent(session) + '/pause', { method: 'POST' })
+      : await _startMakingRoom(force => [API + '/api/workers/' + encodeURIComponent(session) + '/resume' + (force ? '?force=1' : ''), { method: 'POST' }]);
     if (r) {
       const body = await r.json();
       // Acknowledged lifecycle is projected immediately; a slow sessions poll
@@ -17005,9 +17030,51 @@ async function archiveSession(session) {
   await fetchSessions();
 }
 
+// "It didn't start" with the reason and a way forward. Resolves to 'retry'
+// once idle workers were stopped, 'force' to start anyway, or null.
+async function _offerRoom(d) {
+  const idle = d.idle || [];
+  const what = idle.length === 1 ? idle[0].name : idle.length + ' idle workers';
+  const pick = await showChoice(d.error
+    + (idle.length ? '\n\nIdle the longest:\n' + idle.map(w => w.name + ', ' + _bgJobAge(w.idle_s)).join('\n') + '\n\nStopping them keeps their conversations.'
+      : '\n\nNo idle worker can be stopped to make room.'),
+    [...(idle.length ? [{ value: 'stop', label: 'Stop ' + what + ' and start' }] : []),
+     ...(d.code === 'out_of_memory' ? [{ value: 'force', label: 'Start anyway' }] : [])]);
+  amuxTrack('worker_start_room_offer', { code: d.code || '', offered: idle.length, pick: pick || 'cancel' });
+  if (pick !== 'stop') return pick;
+  showToast('Stopping ' + what + '…');
+  const r = await apiCall(API + '/api/idle-workers/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ names: idle.map(w => w.name) }) });
+  if (!r) return null;
+  const res = await r.json().catch(() => ({}));
+  if (!(res.stopped || []).length) {
+    await showAlert('Nothing was stopped. ' + (res.kept || []).map(k => k.name + ': ' + k.text).join('. '));
+    return null;
+  }
+  return 'retry';
+}
+// Start, Resume and Wake all launch a process, so all three can be refused for
+// memory. `req(force)` is the [url, options] to send.
+async function _startMakingRoom(req) {
+  let force = false;
+  for (;;) {
+    let refused = null;
+    const [url, options] = req(force);
+    const r = await apiCall(url, { ...options, _onRefused: (_status, body) => {
+      if (body && body.code === 'out_of_memory') { refused = body; return 'shown'; }
+    } });
+    if (!refused) return r;
+    const next = await _offerRoom(refused);
+    if (!next) return null;
+    force = next === 'force';
+  }
+}
+
 async function wakeSession(session) {
-  const r = await apiCall(API + '/api/sessions/' + session + '/wake', { method: 'POST' });
-  if (r) showToast('Waking ' + session + '…');
+  const r = await _startMakingRoom(force => [API + '/api/sessions/' + encodeURIComponent(session) + '/wake',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force }) }]);
+  if (!r) return;
+  showToast('Waking ' + session + '…');
   // Poll until running
   for (let i = 0; i < 14; i++) {
     await new Promise(res => setTimeout(res, 500));
@@ -17017,7 +17084,10 @@ async function wakeSession(session) {
 }
 
 async function doStart(name) {
-  const r = await apiCall(API + '/api/sessions/' + name + '/start', { method: 'POST' });
+  const failedAt = () => (sessions.find(s => s.name === name)?.start_failure || {}).at || 0;
+  const before = failedAt();
+  const r = await _startMakingRoom(force => [API + '/api/sessions/' + encodeURIComponent(name) + '/start',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force }) }]);
   if (!r) return;
   const data = await r.json();
   if (!data.ok) { await showAlert('Failed to start: ' + (data.message || data.error || 'unknown error')); return; }
@@ -17029,7 +17099,21 @@ async function doStart(name) {
     await new Promise(r => setTimeout(r, 500));
     await fetchSessions();
     if (sessions.find(s => s.name === name && s.running)) break;
+    if (failedAt() > before) { await _startFailed(name); return; }
   }
+}
+// A launch that failed after the 202. When a limit on this machine caused it,
+// stopping idle workers is offered too.
+async function _startFailed(name) {
+  const f = sessions.find(s => s.name === name).start_failure;
+  const d = { code: f.code, error: name + ' did not start. ' + f.message, idle: [] };
+  if (f.code === 'other') { await showAlert(d.error); return; }
+  try {
+    const r = await fetch(API + '/api/idle-workers', { headers: _authHeaders() });
+    const j = r.ok ? await r.json() : {};
+    d.idle = (j.workers || []).filter(w => w.holds.every(h => h.code === 'turned_off') && w.idle_s >= 60 * ((j.settings || {}).AMUX_IDLE_STOP_PRESSURE_MIN ?? 5)).slice(0, 3);
+  } catch (e) { console.warn('start failed: the idle workers could not be listed, so none is offered', e); }
+  if (await _offerRoom(d)) await doStart(name);
 }
 
 const _stoppingSessions = new Set();
