@@ -24,7 +24,6 @@ One exception sits outside the setting: the production-change notice (`a1_notice
 
 A returned card or a steer approves nothing. Both say so: no deleting, overwriting or migrating production or customer data, no credential the worker was not given, no push over someone else's commits. A card tagged `prod-change` that failed its live check also stays, because returning it would lift the hold.
 
-Not covered yet: contract-review escalation moves cards through `db/advance.rs`, which this gate does not check.
 
 ## The head on every card that stays
 
@@ -41,6 +40,31 @@ Act here: <dashboard address>/#issue=<id>  (or /#land-approve=<patch-id>)
 - Template cards (held sends, land, grants) are computed from their typed ask, with no model call. Held email adds the first four lines of the body.
 - Classifier asks are a worker's free text. Each gets one helper-model rewrite (`AMUX_HELPER_MODEL`): title plus decide/yes/no/nothing lines. The original title and text stay below the head.
 - Titles may not say "this" and may not carry a sha or a bare id.
+
+## The message or charge itself, read from its record
+
+A card filed before the head, or by the classifier, names a record ("TCH-816") without showing it. `api/needs_you_record.rs` reads that record each time the card is opened (`GET /api/board/<id>` returns `owner_record`). The card detail and the triage panel show it above the card's own text.
+
+| card | shown |
+|---|---|
+| held email, outbound, chat, social post | recipient, channel, sender, subject, reason, what it answers, opening lines (900 characters, quoted thread left out) |
+| CRM drafts, or a card that names `TCH-` ids | first five people and messages, counts by channel and state, how many more |
+| CRM sequence | who is enrolled, channels, senders, send window, the copy of each step |
+| spend grant | amount, payee, purpose, when it lapses |
+| a worker's money question | amount and payee marked missing; any figure the worker wrote is quoted as the worker's words |
+| publish | title, file or app, who can see it, a link to look first |
+
+- Reading never approves, edits, withdraws, consumes or expires a record, and writes nothing to the card. No model call, no backfill.
+- A field the record lacks says "missing" and why. Nothing is inferred.
+- A member with a limited view gets only the record the card is linked to, not contacts named in its words.
+
+## Contract reviews
+
+A contract review that failed its last round, and a worker's `cannot_satisfy`, used to move the card to the owner. Both now pass the same money or outside-send test. Under the default setting:
+
+- The third failed review returns the card to its worker as `todo`, with the findings and the two ways out: fix the work, or open a new card with a contract that can be met and discard this one. Log verdict: `contract_review_returned_to_worker`.
+- A failure after that parks the card in `backlog`, so it cannot keep buying reviews.
+- `cannot_satisfy` returns the card as `todo` with the reason. The frozen contract does not change.
 
 ## Reconcile of the open cards
 

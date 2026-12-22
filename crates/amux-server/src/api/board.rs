@@ -7499,7 +7499,12 @@ pub async fn get_item(
             "frozen": !c.is_uncontracted(), "state": c.state, "verify_cmd": c.command,
             "verify_kind": c.kind, "deploy_check": c.deploy_check, "amended": c.amended, "sha": c.sha,
         }));
-        Ok(Some((row, children, messages, artifacts, asset_links, gate_requirements, verification, (attempts, contract))))
+        // The message or charge the owner is being asked about, from its own
+        // record, so an older card shows it too (needs_you_record.rs).
+        let owner_record = (bs::parse_status(&row.status) == Some(TaskStatus::NeedsYou))
+            .then(|| super::needs_you_record::of_card(&conn, &crate::config::amux_home(), &row, member_scope.is_none(), crate::config::now_f64()))
+            .flatten();
+        Ok(Some((row, children, messages, artifacts, asset_links, gate_requirements, verification, (attempts, contract, owner_record))))
     })
     .await;
     match joined {
@@ -7511,7 +7516,7 @@ pub async fn get_item(
             asset_links,
             gate_requirements,
             verification,
-            (attempts, contract),
+            (attempts, contract, owner_record),
         )))) => {
             // Weak ETag for read-modify-write callers (AMUX-1711 parity).
             let mut headers = HeaderMap::new();
@@ -7525,6 +7530,9 @@ pub async fn get_item(
             // must carry (gs12 review finding 2).
             if bs::parse_status(&row.status) == Some(TaskStatus::NeedsYou) {
                 body["ask_owner_notes"] = json!(bs::owner_notes_since_ask(row.log.as_deref().unwrap_or("")));
+            }
+            if let Some(record) = owner_record {
+                body["owner_record"] = record;
             }
             body["artifacts"] = json!(artifacts);
             body["asset_links"] = json!(asset_links);
@@ -16900,7 +16908,7 @@ mod af701_archive_guard_tests {
 
     /// Contract rule 3 through the real route and the real job (AH-378):
     /// verified comes only from the harness reviewer; a failed review reopens
-    /// the card, three fail rounds go to the owner, a pass grants verified.
+    /// the card, three fail rounds return it to its worker, a pass grants verified.
     #[tokio::test]
     async fn verified_is_granted_only_by_the_harness_reviewer() {
         let (state, store) = fixture();
@@ -16967,17 +16975,29 @@ mod af701_archive_guard_tests {
             assert_eq!(route(&state, &a, me(), json!({"status": "verified"})).await, StatusCode::CONFLICT, "the lane cannot self-verify");
             assert_eq!(super::super::contract::run_reviews(&state).await.1, 1);
             until(|| review(&store, &a).1 == round, "round recorded").await;
-            let want = if round < 3 { "doing" } else { "needsyou" };
+            // Not money or an outside send: the last failure returns the card
+            // to its worker, never to the owner.
+            let want = if round < 3 { "doing" } else { "todo" };
             until(|| current(&store, &a).status == want, want).await;
         }
         let row = current(&store, &a);
         assert!(row.desc.contains("x.rs:1 the test asserts nothing"), "{}", row.desc);
-        assert_eq!(review(&store, &a).0.as_deref(), Some("escalated"));
-        for status in ["todo", "doing", "done", "verified"] {
-            assert_eq!(route(&state, &a, me(), json!({"status":status,"left_undone":[]})).await, StatusCode::CONFLICT, "a worker cannot answer the owner decision with a state move");
+        assert_eq!(review(&store, &a).0.as_deref(), Some("returned"), "the owner-decision guard holds only escalated cards");
+        assert!(row.desc.contains("Returned to the worker"), "{}", row.desc);
+        for status in ["done", "verified"] {
+            assert_eq!(route(&state, &a, me(), json!({"status":status,"left_undone":[]})).await, StatusCode::CONFLICT, "returning it grants nothing");
         }
-        assert_eq!(current(&store, &a).status, "needsyou");
         assert_eq!(review(&store, &a).1, 3, "the exhausted review budget is retained");
+        // Worked again and failed again: parked, so it buys no more reviews.
+        assert_eq!(route(&state, &a, me(), json!({"status": "doing"})).await, StatusCode::OK);
+        to_done(a.clone()).await;
+        assert_eq!(super::super::contract::run_reviews(&state).await.1, 1);
+        until(|| current(&store, &a).status == "backlog", "parked").await;
+        // The exit a worker is offered works through the real route.
+        let x = new_card();
+        assert_eq!(route(&state, &x, me(), json!({"status": "doing", "acceptance_criteria": ["it works"]})).await, StatusCode::OK);
+        assert_eq!(route(&state, &x, me(), json!({"status": "cannot_satisfy", "reason": "the fixture is gone", "left_undone": []})).await, StatusCode::OK);
+        assert_eq!(current(&store, &x).status, "todo");
 
         let b = new_card();
         assert_eq!(route(&state, &b, me(), json!({"status": "doing", "acceptance_criteria": ["it works"]})).await, StatusCode::OK);

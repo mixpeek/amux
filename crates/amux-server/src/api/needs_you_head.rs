@@ -280,8 +280,13 @@ pub fn clean_title(title: &str, fallback: &str, lane: &str) -> String {
     }
     let t = strip_wrapper(t);
     let mut words: Vec<String> = Vec::new();
-    for w in t.split_whitespace() {
+    let toks: Vec<&str> = t.split_whitespace().collect();
+    for (i, w) in toks.iter().copied().enumerate() {
         if is_sha_like(w) || is_bare_id(w) {
+            continue;
+        }
+        // "TCH-138 to TCH-169: the 32 touches" -> "the 32 touches".
+        if ["to", "through", "and"].contains(&w) && i > 0 && is_bare_id(toks[i - 1]) && toks.get(i + 1).is_some_and(|n| is_bare_id(n)) {
             continue;
         }
         if is_vague(w) {
@@ -312,6 +317,26 @@ fn base_url() -> String {
         .unwrap_or_default()
         .trim_end_matches('/')
         .to_string()
+}
+
+/// A worker's `https://localhost:8824/...` opens nothing on the owner's phone:
+/// write such links from the owner's address.
+fn own_address(s: &str) -> String {
+    let base = base_url();
+    if base.is_empty() || !s.contains("://localhost") {
+        return s.to_string();
+    }
+    s.split(' ')
+        .map(|w| match w.find("https://localhost").or_else(|| w.find("http://localhost")) {
+            Some(i) => {
+                let after = &w[i..];
+                let path = after.find("://").and_then(|p| after[p + 3..].find('/').map(|q| &after[p + 3 + q..])).unwrap_or("");
+                format!("{}{base}{path}", &w[..i])
+            }
+            None => w.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn act_link(f: &Facts) -> String {
@@ -380,7 +405,7 @@ pub fn derive(f: &Facts) -> Head {
         };
         (no, format!("The card waits here and {lane} stays blocked on that step."))
     };
-    Head { decide, why, yes, no, nothing, act: act_link(f) }
+    Head { decide: own_address(&decide), why, yes: own_address(&yes), no, nothing, act: act_link(f) }
 }
 
 /// Head + title for a card entering `needsyou`. Idempotent: a card that

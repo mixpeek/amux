@@ -194,6 +194,14 @@ pub fn fate(home: &Path, id: &str) -> String {
     "unknown (no record of this id)".into()
 }
 
+/// Read a pending grant without consuming, expiring or changing it.
+pub fn peek(home: &Path, id: &str) -> Option<Value> {
+    if !valid_id(id) {
+        return None;
+    }
+    serde_json::from_str(&std::fs::read_to_string(grants_dir(home).join(format!("{id}.json"))).ok()?).ok()
+}
+
 /// Pending asks, freshest first, with the time left on each.
 pub fn list_pending(home: &Path) -> Vec<Value> {
     let dir = grants_dir(home);
