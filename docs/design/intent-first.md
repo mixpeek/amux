@@ -34,9 +34,15 @@ The Intent tab is named **Home** and has a `Chats | Work` toggle. Chats is
 everything below: dialogue, routed to a worker. Naming a worker with @ in a new
 chat sends it to that worker with no routing call.
 
+The layout follows Athena's: a list on the left (toggle, search, Needs you, Today,
+Older; its edge drags), one pane on the right with the composer at the bottom. A
+Work terminal opens in that pane. A phone shows the list, or what it opened.
+Ideas, goals and what is coming up wait behind one row under the list.
+
 Work is a raw terminal for one thing (`api/work.rs`): an isolated worker with
 `CC_WORK=1`, in a scratch folder, with no board, schedules, groups or
-description, left out of the Workers list. It is archived after
+description, left out of the Workers list. The card's generated task title names
+it once, from its first task. It is archived after
 `AMUX_WORK_IDLE_MINUTES` idle (default 10, 0 keeps it up), which ends its
 processes and keeps its conversation; the owner's next send wakes it. It can be
 promoted to a worker, or its conversation sent to one as a file.

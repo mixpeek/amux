@@ -8466,6 +8466,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_workOpen": {
+      "kind": "command._workOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_workPromote": {
       "kind": "command._workPromote",
       "feedback_required": true,

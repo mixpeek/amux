@@ -43,16 +43,16 @@ export async function openHome(page: Page) {
   // More ends the bar: the way to the rest comes after Chat.
   const visible = await page.locator('.tab-bar > button').evaluateAll((bs) => bs.filter((b) => (b as HTMLElement).offsetParent !== null).map((b) => b.id));
   expect(visible.at(-1), `tab order: ${visible.join(', ')}`).toBe('tab-everything');
-  // The list (owner's mockup, 2026-11-15): a greeting, the ask box, then the sections.
-  await expect(page.locator('#home-greet')).toHaveText(/^Good (morning|afternoon|evening)/);
+  // The list (owner, 2026-12-22, after Athena's): Chats | Work, then the chats; the ask box is last.
   const top = async (sel: string) => (await page.locator(sel).boundingBox())?.y ?? -1;
-  expect(await top('#home-composer'), 'the ask box sits above the sections').toBeLessThan(await top('#home-main, .home-main'));
+  expect(await top('.home-mode'), 'the toggle tops the screen').toBeLessThan(await top('#home-composer'));
 }
 
 /** Say something in Chat and land in its thread. */
 export async function ask(page: Page, text: string) {
   if (await page.locator('#home-composer').isHidden()) await page.locator('#tab-home').click();
   if (await page.locator('.home-back').isVisible()) await page.locator('.home-back').click();
+  else if (await page.locator('#home-new').isVisible()) await page.locator('#home-new').click();
   await page.locator('#home-input').fill(text);
   await page.locator('#home-send').click();
   await expect(page.locator('.home-thread-title')).toBeVisible({ timeout: LIVE ? 180_000 : 90_000 });
@@ -105,8 +105,10 @@ export async function pane(page: Page, name: 'chat' | 'ideas' | 'goals') {
   await expect(async () => {
     const back = page.locator('.home-thread .home-back').first();
     if (await back.isVisible()) await back.click({ timeout: 2_000 });
+    else if (await page.locator('#home-new').isVisible()) await page.locator('#home-new').click({ timeout: 2_000 });
     await expect(page.locator('.home-thread')).toHaveCount(0, { timeout: 1_000 });
   }).toPass({ timeout: 20_000 });
+  if (await page.locator('#home-extras-btn').getAttribute('aria-expanded') !== 'true') await page.locator('#home-extras-btn').click();
   const sec = page.locator(`#home-${name}`);
   await expect(sec).toBeVisible();
   await sec.scrollIntoViewIfNeeded();

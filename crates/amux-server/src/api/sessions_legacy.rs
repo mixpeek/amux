@@ -7435,8 +7435,6 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             // badge; the peer-facing list strips these entries entirely in
             // list_sessions_legacy (a peer must not even see it exists).
             "isolated": env.get("CC_ISOLATED").map(|v| v == "1").unwrap_or(false),
-            "work": env.get(crate::api::work::WORK_KEY).map(|v| v == "1").unwrap_or(false),
-            "work_title": env.get(crate::api::work::TITLE_KEY).cloned().unwrap_or_default(),
             // SPANS GROUPS (AMUX-4015 / AMUX-4016): may this worker send across
             // group boundaries with no per-message approval.
             //
@@ -7507,6 +7505,8 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
         }
         // Outside the literal above, which sits at json!'s recursion limit.
         if let Some(row) = out.last_mut() {
+            row["work"] = json!(env.get(crate::api::work::WORK_KEY).is_some_and(|v| v == "1"));
+            row["work_title"] = json!(env.get(crate::api::work::TITLE_KEY).cloned().unwrap_or_default());
             row["worker_type"] = json!(worker_type);
             row["renderer"] = json!(worker_type.descriptor().renderer);
             row["auto_continue_raw"] = json!(crate::api::session_verbs::auto_continue_on(

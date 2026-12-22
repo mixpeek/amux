@@ -57,7 +57,7 @@ test('a reminder, and an idea to draft a nudge from the camp thread', async ({ p
     await openHome(page);
     // The list shows the newest three; an older request is behind "See all".
     const row = page.locator(`.home-row[data-outcome="${id}"]`);
-    await expect(page.locator('#home-chat .home-row').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#home-list .home-row').first()).toBeVisible({ timeout: 20_000 });
     if (!(await row.isVisible())) await page.locator('#home-chat .home-link', { hasText: /see all|show all/i }).click();
     await row.click();
     await expect(page.locator('.home-reminder').filter({ hasText: /camp/i })).toBeVisible({ timeout: 30_000 });

@@ -9298,6 +9298,10 @@ pub(crate) async fn generate_task_title(session: &str, input: TitleInput<'_>) ->
                     ("task_summary_ts", json!(now_i64())),
                     ("task_summary_source", json!("generated")),
                 ]);
+                // A Work terminal is named once, from its first task.
+                if super::work::is_work(session) && meta.get("work_titled").is_none() && set_work_title(session, &title.replace(['"', '\\', '$', '`'], "'")) {
+                    update_meta(session, &[("work_titled", json!(true))]);
+                }
                 tracing::info!(session=%session, from, model_ms=ms, measured=true, n_considered=1,
                     verdict="task_title_generated", "worker card task title generated");
                 TitleOutcome::Generated
@@ -32978,6 +32982,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             return jresp(StatusCode::FORBIDDEN, json!({"ok":false,"code":refusal.code,"error":refusal.reason,"submitted":false}));
         }
     }
+    super::work::title_if_blank(name, &body_str(body, "text"));
     // A Work terminal shuts down when idle; the owner's next send brings it back.
     if env_flag_on(parse_env(name).get("CC_ARCHIVED")) && super::work::is_work(name) {
         let woke = wake_verb(state, name).await;
@@ -37681,6 +37686,14 @@ async fn patch_dispatch(state: &AppState, name: &str, action: &str, body: &Value
         "config" => config_patch(state, name, &with_desc_writer(body, headers)).await,
         _ => not_found(),
     }
+}
+
+pub(crate) fn set_work_title(name: &str, title: &str) -> bool {
+    let mut cfg = parse_env(name);
+    cfg.set(super::work::TITLE_KEY, title);
+    let ok = cfg.write(&env_path(name)).is_ok();
+    crate::api::sessions_legacy::invalidate_sessions_cache();
+    ok
 }
 
 /// A Work terminal's env becomes an ordinary worker's; its title is what the

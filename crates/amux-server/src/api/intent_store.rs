@@ -352,7 +352,7 @@ pub(crate) async fn start_outcome(state: &AppState, text: &str, outcome: Option<
             "receipt": receipt(&plan, &worker), "measured": true, "n_considered": 1}));
     }
     let plan = match named_worker(text, &super::orchestrate::roster_entries(&crate::config::amux_home())) {
-        Named::Worker(w) => json!({"action": "send", "worker": w, "title": super::intent::fallback_title(text),
+        Named::Worker(w) => json!({"action": "send", "worker": w, "title": super::intent::fallback_title(&without_mentions(text)),
             "why": "You named it.", "via": "mention", "measured": true, "n_considered": 1}),
         Named::Isolated(w) => return Err((StatusCode::BAD_REQUEST,
             format!("{w} is isolated, so a chat cannot reach it; write to it from its own page"))),
@@ -428,6 +428,11 @@ async fn resolve_target(_state: &AppState, _text: &str, mut plan: Value) -> Resu
             Ok((name, plan))
         }
     }
+}
+
+fn without_mentions(text: &str) -> String {
+    let kept: Vec<&str> = text.split_whitespace().filter(|w| !w.starts_with('@')).collect();
+    if kept.is_empty() { text.to_string() } else { kept.join(" ") }
 }
 
 #[derive(Debug, PartialEq)]
@@ -726,6 +731,7 @@ mod tests {
         assert_eq!(named_worker("ask @raw", &roster), Named::Isolated("raw".into()));
         assert_eq!(named_worker("read @/tmp/gtm-crm and mail me@gtm-crm", &roster), Named::Nobody);
         assert_eq!(named_worker("gtm-crm without the at", &roster), Named::Nobody);
+        assert_eq!(without_mentions("@gtm-crm who is due"), "who is due");
     }
 
     #[test]

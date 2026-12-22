@@ -47,9 +47,18 @@ pub(crate) fn is_work(name: &str) -> bool {
 
 fn title_of(text: &str) -> String {
     if text.trim().is_empty() {
-        return "Terminal".into();
+        return BLANK_TITLE.into();
     }
     super::intent::fallback_title(text).replace(['"', '\\', '$', '`'], "'")
+}
+
+const BLANK_TITLE: &str = "Terminal";
+
+/// The first message into a blank terminal is what it is about.
+pub(crate) fn title_if_blank(name: &str, text: &str) {
+    if is_work(name) && sv::parse_env(name).get(TITLE_KEY) == Some(BLANK_TITLE) {
+        sv::set_work_title(name, &title_of(text));
+    }
 }
 
 fn create_body(name: &str, title: &str, text: &str, yolo: bool, dir: &str) -> Value {
@@ -160,6 +169,19 @@ mod tests {
         assert_eq!(title_of("  "), "Terminal");
         let t = title_of("say \"hi\" to $USER\nsecond line");
         assert_eq!(t, "say 'hi' to 'USER");
+    }
+
+    #[test]
+    fn the_first_message_names_a_blank_terminal_and_only_that() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = super::super::settings::test_env::set_home(home.path());
+        let sessions = home.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("b.env"), "CC_WORK=\"1\"\nCC_WORK_TITLE=\"Terminal\"\n").unwrap();
+        title_if_blank("b", "convert the video");
+        assert_eq!(sv::parse_env("b").get(TITLE_KEY), Some("convert the video"));
+        title_if_blank("b", "now something else");
+        assert_eq!(sv::parse_env("b").get(TITLE_KEY), Some("convert the video"));
     }
 
     #[test]

@@ -859,17 +859,28 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 </div>
 <div id="home-view" class="home-view" style="display:none" aria-label="Home" ondragover="cardDragOver(event)" ondragleave="cardDragLeave(event)" ondrop="cardDrop(_HOME_FILES, event)">
-  <div class="home-mode" role="tablist" aria-label="Chats or Work">
-    <button type="button" role="tab" id="home-mode-chats" aria-selected="true" onclick="_homeSetMode('chats')">Chats</button>
-    <button type="button" role="tab" id="home-mode-work" aria-selected="false" onclick="_homeSetMode('work')">Work</button>
-  </div>
-  <header id="home-hello" class="home-hello"><h1 id="home-greet" class="home-greet"></h1><div id="home-counts" class="home-counts"></div></header>
+  <aside class="home-side" aria-label="Chats and work">
+    <div class="home-mode" role="tablist" aria-label="Chats or Work">
+      <button type="button" role="tab" id="home-mode-chats" aria-selected="true" onclick="_homeSetMode('chats')">Chats</button>
+      <button type="button" role="tab" id="home-mode-work" aria-selected="false" onclick="_homeSetMode('work')">Work</button>
+    </div>
+    <div class="home-find-row">
+      <input type="search" id="home-find" class="home-find" placeholder="Search" aria-label="Search this list" autocomplete="off" oninput="_homeFind(this.value)">
+      <button type="button" id="home-new" class="home-new" aria-label="New" title="New" onclick="_homeNew()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+    </div>
+    <div id="home-list" class="home-side-list"></div>
+    <button type="button" id="home-extras-btn" class="home-side-foot" aria-expanded="false" onclick="_homeExtrasShow(!_home.extras)">Ideas, goals and coming up</button>
+    <div id="home-grip" class="home-grip" role="separator" aria-orientation="vertical" aria-label="Resize the list" tabindex="0" title="Drag to resize · double-click to reset"></div>
+  </aside>
+  <div class="home-pane-col">
   <div class="home-main">
+    <header id="home-hello" class="home-hello"><h1 id="home-greet" class="home-greet"></h1></header>
     <section id="home-chat" class="home-pane"><div id="home-chat-body" class="home-pane-body"></div></section>
     <section id="home-ideas" class="home-pane home-extra" aria-label="Ideas for you"><div id="home-ideas-body" class="home-pane-body"></div></section>
     <section id="home-goals" class="home-pane home-extra" aria-label="Goals"><div id="home-goals-body" class="home-pane-body"></div></section>
     <section id="home-upcoming" class="home-pane home-extra" aria-label="Coming up"><div id="home-upcoming-body" class="home-pane-body"></div></section>
   </div>
+  <iframe id="home-term" class="home-term" title="Terminal" hidden></iframe>
   <form id="home-composer" class="home-composer" onsubmit="event.preventDefault();_homeSend()">
     <div class="peek-attach-bar card-attach-bar" id="card-attach-__home__"></div>
     <input type="file" id="home-file" multiple hidden onchange="_homeAttach(this.files);this.value=''">
@@ -881,6 +892,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div class="home-trust" id="home-trust">Nothing is sent to anyone or paid for without your OK.</div>
   </form>
+  </div>
 </div>
 <div id="session-view">
 <div style="padding:0 var(--space-3);margin-top:var(--space-1);display:flex;align-items:center;gap:var(--space-2);">
