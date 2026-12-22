@@ -38,13 +38,14 @@ async function boot(page: Page, mode = 'chats') {
 test('Chats and Work are one toggle, each list grouped, and nothing overflows', async ({ page }, info) => {
   await boot(page);
   await expect(page.locator('#tab-home .tab-lbl')).toHaveText('Home');
+  await expect(page.locator('#tab-chat'), 'its chats are in Home').toHaveCount(0);
   await expect(page.locator('#home-list .home-row')).toHaveCount(2);
-  await expect(page.locator('#home-list .home-group')).toHaveText(['Today', 'Older']);
+  await expect(page.locator('#home-list .home-group > span')).toHaveText(['Today', 'Older']);
   await page.screenshot({ path: info.outputPath('home-chats.png') });
 
   await page.locator('#home-mode-work').click();
   await expect(page.locator('#home-mode-work')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#home-list .home-group')).toHaveText(['Needs you', 'Today', 'Older']);
+  await expect(page.locator('#home-list .home-group > span')).toHaveText(['Needs you', 'Today', 'Older']);
   await expect(page.locator('#home-list .home-row-title')).toHaveText(['Fix the invoice', 'Rename the photos', 'Convert the video']);
   await expect(page.locator('#home-list .home-row-snip').last()).toContainText('Finished');
   for (const id of ['home-ideas', 'home-goals', 'home-upcoming']) await expect(page.locator('#' + id)).toBeHidden();
@@ -78,10 +79,23 @@ test('a Work terminal is listed in Home and never among Workers', async ({ page 
   await expect(page.locator('#archived-section')).not.toContainText('zz-done');
 });
 
-test('starting Work sends the words and the files, and opens its terminal with only Terminal and Files', async ({ page }, info) => {
+async function stubStart(page: Page, answers: Array<number | 'drop'>) {
+  const sent: any[] = [];
+  let status = 'starting';
+  await page.route(/\/api\/work$/, r => {
+    sent.push(r.request().postDataJSON());
+    const a = answers[Math.min(sent.length - 1, answers.length - 1)];
+    if (a === 'drop') return r.abort();
+    return a < 300 ? r.fulfill({ status: a, json: { ok: true, name: 'zz-photos', title: 'rename these' } }) : r.fulfill({ status: a, json: { error: 'no room' } });
+  });
+  allowUnusedRoute(page, /\/api\/work\/zz-photos\?/);   // a refused start never asks how it is going
+  await page.route(/\/api\/work\/zz-photos\?/, r => r.fulfill({ json: { name: 'zz-photos', title: 'Rename the photos', status } }));
+  return { sent, up: () => { status = 'working'; } };
+}
+
+test('starting Work says so at once, keeps the words and files, then shows the terminal when it is up', async ({ page }, info) => {
   await boot(page, 'work');
-  let sent: any = null;
-  await page.route(/\/api\/work$/, r => { sent = r.request().postDataJSON(); return r.fulfill({ status: 201, json: { ok: true, name: 'zz-photos' } }); });
+  const api = await stubStart(page, [201]);
   await page.evaluate(() => {
     const w = window as any;
     w.eval('_cardFiles')['__home__'] = [{ name: 'a.png', path: '/tmp/zz/a.png' }];
@@ -90,15 +104,111 @@ test('starting Work sends the words and the files, and opens its terminal with o
   await expect(page.locator('#card-attach-__home__ .peek-attach-chip')).toHaveCount(1);
   await page.locator('#home-input').fill('rename these');
   await page.locator('#home-input').press('Enter');
-  // Beside the list on a wide screen, the whole screen on a phone.
+  await expect(page.locator('.home-starting .chat-bubble')).toHaveText('rename these @/tmp/zz/a.png');
+  await expect(page.locator('.home-starting-say')).toHaveText('Starting Claude Code');
+  await expect(page.locator('#home-input')).toHaveValue('');
+  if (!narrow(page)) await expect(page.locator('#home-list .home-line.on')).toContainText('Starting');
+  await expect(page.locator('#home-term'), 'not while its shell is still loading').toBeHidden();
+  await page.screenshot({ path: info.outputPath('work-starting.png') });
+  expect(api.sent[0].text).toBe('rename these @/tmp/zz/a.png');
+  api.up();
   const at = narrow(page) ? page : page.frameLocator('#home-term');
   await expect(at.locator('#peek-title')).toHaveText('Rename the photos', { timeout: 20_000 });
   if (!narrow(page)) await expect(page.locator('#home-list .home-line.on')).toContainText('Rename the photos');
-  expect(sent.text).toBe('rename these @/tmp/zz/a.png');
-  await expect(page.locator('#home-input')).toHaveValue('');
   const tabs = await at.locator('[id^="peek-tab-"].peek-tab').evaluateAll(els => els.filter(e => (e as HTMLElement).style.display !== 'none' && e.id !== 'peek-tab-customize').map(e => e.id));
   expect(tabs.sort()).toEqual(['peek-tab-files', 'peek-tab-terminal']);
+  await expect(at.locator('#peek-tab-customize'), 'no tab list on a terminal').toBeHidden();
+  expect(await at.locator('#peek-body').evaluate(e => (e as HTMLElement).style.zoom || '1'), 'the size of everything around it').toBe('1');
   await page.screenshot({ path: info.outputPath('work-terminal.png') });
+});
+
+test('a server that stalls loses nothing: it is retried as one request, survives a reload, and a refusal gives the words back', async ({ page }) => {
+  await boot(page, 'work');
+  const api = await stubStart(page, ['drop', 503, 201]);
+  await page.locator('#home-input').fill('sort the folders');
+  await page.locator('#home-input').press('Enter');
+  await expect(page.locator('.home-starting-say')).toContainText('Your task is kept');
+  await page.reload();
+  await page.waitForFunction(() => (window as any).eval('typeof sessions !== "undefined" && sessions.length === 4'));
+  await page.evaluate(() => (window as any).switchView('home'));
+  await expect.poll(() => api.sent.length, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+  expect(new Set(api.sent.map(s => s.request_id)).size, 'every try is the same request').toBe(1);
+  api.up();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('amux_work_starts')), { timeout: 20_000 }).toBe('[]');
+
+  await page.unroute(/\/api\/work$/);
+  await stubStart(page, [400]);
+  if (narrow(page)) await page.evaluate(() => (window as any).closePeek());
+  else await page.locator('#home-new').click();
+  await page.locator('#home-input').fill('do it');
+  await page.locator('#home-input').press('Enter');
+  await expect(page.locator('.home-starting-say')).toHaveText('Not started: no room');
+  await page.getByRole('button', { name: 'Edit it' }).click();
+  await expect(page.locator('#home-input')).toHaveValue('do it');
+});
+
+test('a row menu closes on Escape, on a click elsewhere, and when the terminal beside it takes the click', async ({ page }) => {
+  await boot(page, 'work');
+  const more = page.locator('.home-more[data-work="zz-photos"]'), menu = page.locator('#file-ctx-menu');
+  await more.click(); await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape'); await expect(menu).toHaveCount(0);
+  await more.click(); await expect(menu).toBeVisible();
+  await page.locator('#home-mode-work').click(); await expect(menu).toHaveCount(0);
+  await more.click(); await expect(menu).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await expect(menu).toHaveCount(0);
+});
+
+test('Working means its worker is on it; a chat is deleted from its menu', async ({ page }) => {
+  await boot(page);
+  const busy = page.locator('.home-row[data-outcome="c-busy"]');
+  await expect(busy, 'just asked').toContainText('Working');
+  await page.evaluate(() => { const w = window as any; w.eval('_home').outcomes.find((o: any) => o.id === 'c-busy').updated_ms = Date.now() - 3600_000; w._homeRenderList(); });
+  await expect(busy, 'asked an hour ago and its worker is idle').toContainText('No answer yet');
+  let gone = '';
+  await page.route(/\/api\/intent\/outcomes\/c-busy$/, r => { gone = r.request().method(); return r.fulfill({ json: { ok: true } }); });
+  await page.locator('.home-more[data-id="c-busy"]').click();
+  await page.locator('#file-ctx-menu [data-act="delete"]').click();
+  await page.locator('#modal-btns .btn').filter({ hasText: 'Delete' }).click();
+  await expect(busy).toHaveCount(0);
+  expect(gone).toBe('DELETE');
+});
+
+test('the box has the worker input\'s tools: commands, history, saved messages, full screen, a draft per side', async ({ page }) => {
+  await boot(page);
+  const input = page.locator('#home-input'), items = page.locator('#home-composer .ac-list.open .at-item');
+  await input.click();
+  await input.pressSequentially('/comp');
+  await expect(items.first()).toContainText('/comp');
+  await input.press('Enter');
+  await expect(input).toHaveValue(/^\/comp\w* $/);
+  await input.fill('a chat draft');
+  await page.locator('#home-mode-work').click();
+  await expect(input).toHaveValue('');
+  await input.fill('a work draft');
+  await page.locator('#home-mode-chats').click();
+  await expect(input).toHaveValue('a chat draft');
+  await page.locator('#home-more-btn').click();
+  await expect(page.locator('#home-more-menu button')).toHaveText([/Attach files/, /Dictate/, /Message history/, /Saved messages/, /Full screen/, /Clear/]);
+  await page.locator('#home-more-menu').getByText('Full screen').click();
+  await page.locator('#peek-input-fs-ta').fill('a longer draft');
+  await page.locator('#peek-input-fs').getByRole('button', { name: /Collapse/ }).click();
+  await expect(input).toHaveValue('a longer draft');
+  await page.locator('#home-more-btn').click();
+  await page.locator('#home-more-menu').getByText('Clear').click();
+  await expect(input).toHaveValue('');
+  const over = await input.evaluate(e => e.scrollHeight - e.clientHeight);
+  expect(over, 'an empty box shows no scrollbar').toBeLessThanOrEqual(0);
+});
+
+test('the helper picker lists each worker in its own readable row', async ({ page }, info) => {
+  await boot(page);
+  await page.route(/\/api\/intent\/helpers$/, r => r.fulfill({ json: { helpers: Array.from({ length: 24 }, (_, i) => ({ name: 'zz-w' + i, desc: 'Handles a long list of things that wraps over more than one line in this dialog, every time. '.repeat(2) })) } }));
+  await page.locator('.home-more[data-id="c-ready"]').click();
+  await page.locator('#file-ctx-menu [data-act="change"]').click();
+  await expect(page.locator('.home-choice').first()).toBeVisible();
+  const clash = await page.locator('.home-choice').evaluateAll(els => els.some((e, i) => e.scrollHeight > e.clientHeight + 1 || (i > 0 && e.getBoundingClientRect().top < els[i - 1].getBoundingClientRect().bottom)));
+  expect(clash, 'no row overlaps the next or spills its text').toBe(false);
+  await page.screenshot({ path: info.outputPath('helper-picker.png') });
 });
 
 test('a Work terminal is promoted, or sent to a worker with a note', async ({ page }) => {
@@ -120,7 +230,7 @@ test('a Work terminal is promoted, or sent to a worker with a note', async ({ pa
   await expect.poll(() => promoted).toContain('/api/work/zz-photos/promote');
 });
 
-test('@ offers workers in Chats and nobody in Work, and Enter picks before it sends', async ({ page }) => {
+test('@ offers workers on both sides, and Enter picks before it sends', async ({ page }) => {
   await boot(page);
   const input = page.locator('#home-input'), open = page.locator('#home-composer .ac-list.open .at-item');
   await input.click();
@@ -132,7 +242,7 @@ test('@ offers workers in Chats and nobody in Work, and Enter picks before it se
   await page.locator('#home-mode-work').click();
   await input.fill('');
   await input.pressSequentially('@zz');
-  await expect(open).toHaveCount(0);
+  await expect(open, 'terminals are not workers to name').toHaveCount(1);
 });
 
 test('a file and a worker named in an answer open on a click', async ({ page }, info) => {
@@ -183,4 +293,50 @@ test('the list is resized by dragging its edge, keeps its width, and resets', as
   await expect.poll(async () => Math.round((await side.boundingBox())!.width - before)).toBe(90);
   await grip.dblclick();
   await expect.poll(async () => Math.round((await side.boundingBox())!.width - before)).toBe(0);
+});
+
+test('the terminal pane is at its own tab\'s zoom, when it opens and when that changes', async ({ page }) => {
+  await boot(page, 'work');
+  if (narrow(page)) return;   // a phone opens the worker view itself, not a page inside the page
+  await page.evaluate(() => { const w = window as any; w._zoomFollow(130); localStorage.setItem('amux_zoom', '100'); });   // another tab saved its own level
+  await page.locator('#home-list [data-work="zz-photos"].home-row').click();
+  const inner = page.frameLocator('#home-term');
+  await expect(inner.locator('#peek-title')).toHaveText('Rename the photos', { timeout: 20_000 });
+  const size = (l: any) => l.evaluate((e: Element) => e.ownerDocument.defaultView!.getComputedStyle(e.ownerDocument.documentElement).fontSize + ' ' + ((e.ownerDocument.documentElement as HTMLElement).style.zoom || '1'));
+  await expect.poll(() => size(inner.locator('body'))).toBe(await size(page.locator('body')));
+  await page.evaluate(() => (window as any).zoomOut());
+  await expect.poll(() => size(inner.locator('body'))).toBe(await size(page.locator('body')));
+  expect(await page.evaluate(() => (window as any)._zoomNow())).toBe(120);
+});
+
+test('Clear deletes what is finished in a group and nothing that is working or waiting', async ({ page }) => {
+  await boot(page, 'work');
+  const gone: string[] = [];
+  await page.route(/\/api\/sessions\/[^/]+\/delete$/, r => { gone.push(r.request().url().split('/').slice(-2)[0]); return r.fulfill({ json: { ok: true } }); });
+  await expect(page.locator('.home-clear'), 'today has only a working and a waiting one').toHaveCount(1);
+  await page.locator('.home-clear').click();
+  await expect(page.locator('#modal-msg')).toContainText('Delete 1 finished terminal from before today?');
+  await page.locator('#modal-btns .btn').filter({ hasText: 'Delete 1' }).click();
+  await expect(page.locator('#home-list [data-work="zz-done"]')).toHaveCount(0);
+  expect(gone).toEqual(['zz-done']);
+  await expect(page.locator('#home-list .home-row')).toHaveCount(2);
+});
+
+test('narrowing the window with a terminal open leaves no empty half', async ({ page }) => {
+  await boot(page, 'work');
+  if (narrow(page)) return;
+  await page.locator('#home-list [data-work="zz-photos"].home-row').click();
+  await expect(page.locator('#home-term')).toBeVisible();
+  await page.setViewportSize({ width: 480, height: 800 });
+  await expect(page.locator('#home-term')).toBeHidden();
+  await expect(page.locator('#peek-title')).toHaveText('Rename the photos');
+  expect((await page.locator('#peek-body').boundingBox())!.height, 'the terminal has the screen').toBeGreaterThan(300);
+});
+
+test('an open chat fills a narrow screen', async ({ page }) => {
+  await boot(page);
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.evaluate(() => { const w = window as any; w.eval('_chatx').list = [{ id: 'zz-t', title: 'A chat', updated: Date.now() / 1000 }]; w._homeShowThread('zz-t'); });
+  const head = (await page.locator('.home-chatx').boundingBox())!, view = (await page.locator('#home-view').boundingBox())!;
+  expect(head.y - view.y, 'nothing empty above it').toBeLessThan(12);
 });

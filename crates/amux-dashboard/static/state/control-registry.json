@@ -1056,20 +1056,8 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_chatxAttach": {
-      "kind": "command._chatxAttach",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_chatxBack": {
       "kind": "command._chatxBack",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_chatxEnter": {
-      "kind": "command._chatxEnter",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1092,20 +1080,8 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_chatxOnKey": {
-      "kind": "command._chatxOnKey",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_chatxOpen": {
       "kind": "command._chatxOpen",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_chatxPaste": {
-      "kind": "command._chatxPaste",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1124,12 +1100,6 @@
     },
     "_chatxRename": {
       "kind": "command._chatxRename",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_chatxSend": {
-      "kind": "command._chatxSend",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -3720,6 +3690,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeBack": {
+      "kind": "command._homeBack",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeBootChoice": {
       "kind": "command._homeBootChoice",
       "feedback_required": true,
@@ -3732,8 +3708,62 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeChange": {
+      "kind": "command._homeChange",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeClear": {
+      "kind": "command._homeClear",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeClearGroup": {
+      "kind": "command._homeClearGroup",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeCloseDetails": {
+      "kind": "command._homeCloseDetails",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeCloseThread": {
+      "kind": "command._homeCloseThread",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeDelete": {
+      "kind": "command._homeDelete",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeEnsureTimer": {
+      "kind": "command._homeEnsureTimer",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeEnter": {
       "kind": "command._homeEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeExtrasShow": {
+      "kind": "command._homeExtrasShow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeFind": {
+      "kind": "command._homeFind",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -3750,8 +3780,50 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeLeave": {
+      "kind": "command._homeLeave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeLoadOutcome": {
+      "kind": "command._homeLoadOutcome",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeMenu": {
+      "kind": "command._homeMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeMenuShow": {
+      "kind": "command._homeMenuShow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeModePaint": {
+      "kind": "command._homeModePaint",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeNew": {
+      "kind": "command._homeNew",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeOpenFromPeek": {
       "kind": "command._homeOpenFromPeek",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeOpenOutcome": {
+      "kind": "command._homeOpenOutcome",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -3768,14 +3840,38 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeRefresh": {
+      "kind": "command._homeRefresh",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeRenderWork": {
+      "kind": "command._homeRenderWork",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeSend": {
       "kind": "command._homeSend",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeSetMode": {
+      "kind": "command._homeSetMode",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeSetPane": {
       "kind": "command._homeSetPane",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeShowThread": {
+      "kind": "command._homeShowThread",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -8448,6 +8544,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_workDelete": {
+      "kind": "command._workDelete",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workDeleteNow": {
+      "kind": "command._workDeleteNow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_workEnd": {
       "kind": "command._workEnd",
       "feedback_required": true,
@@ -8486,6 +8594,24 @@
     },
     "_workStart": {
       "kind": "command._workStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workStartCancel": {
+      "kind": "command._workStartCancel",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workStartRun": {
+      "kind": "command._workStartRun",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workStartShow": {
+      "kind": "command._workStartShow",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -8588,6 +8714,12 @@
     },
     "_zipBeacon": {
       "kind": "command._zipBeacon",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_zoomFollow": {
+      "kind": "command._zoomFollow",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -10112,6 +10244,12 @@
     },
     "toggleYoloDefault": {
       "kind": "command.toggleYoloDefault",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "updateActiveCount": {
+      "kind": "command.updateActiveCount",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -8487,6 +8487,7 @@ ${BOLD}Coordination:${RESET}
   amux email reply --message-id ID --stdin
                                  An email through the email API; outside mail is held for the owner's OK
   amux todo add "<what>" [--due YYYY-MM-DD]
+  amux work "<task>"             Start a Work terminal on the task (Home > Work); also: ls, read <name>, send <name> "<text>"
                                  A to-do for the owner: a card on their board
   amux cal add "<title>" --start T [--end T] [--all-day]
                                  An event on the owner's amux calendar
@@ -13187,6 +13188,41 @@ if sys.argv[2].startswith("2"):
 print("not added: HTTP %s %s" % (sys.argv[2], d.get("error") or ""), file=sys.stderr)
 sys.exit(1)
 EOF
+  local rc=$?; rm -f "$out"; return $rc
+}
+
+# amux work: a throwaway Claude Code terminal for one task (/api/work).
+cmd_work() {
+  local AMUX_API="${AMUX_API:-$(cmd_url)}" method=GET path=/api/work name="" text=""
+  case "${1:-}" in
+    ""|help|-h|--help) echo "usage: amux work \"<task>\" | - (task on stdin) | ls | read <name> | send <name> \"<text>\""; return 0 ;;
+    ls|list) ;;
+    read) name="${2:-}"; [[ -n "$name" ]] || die "amux work read: which one? (amux work ls)"; path="/api/work/$name" ;;
+    send) name="${2:-}"; text="${*:3}"; [[ -n "$name" && -n "$text" ]] || die "usage: amux work send <name> \"<text>\""; method=POST; path="/api/work/$name/send" ;;
+    -) text="$(cat)"; [[ -n "$text" ]] || die "amux work -: nothing on stdin"; method=POST ;;
+    -*) die "amux work: unknown flag $1" ;;
+    *) text="$*"; method=POST ;;
+  esac
+  local out code args=(-sk -m 60 -X "$method")
+  [[ -z "${AMUX_SESSION:-}" ]] || args+=(-H "X-Amux-Session: $AMUX_SESSION")
+  if [[ "$method" = POST ]]; then
+    args+=(-H 'Content-Type: application/json' -d "$(python3 -c 'import json,sys; print(json.dumps({"text":sys.argv[1],"yolo":True}))' "$text")")
+  fi
+  out="$(mktemp "${TMPDIR:-/tmp}/amux-work.XXXXXX")" || die "amux work: mktemp failed"
+  code=$(_curl "${args[@]}" -o "$out" -w '%{http_code}' "$AMUX_API$path" 2>/dev/null || echo 000)
+  python3 - "$out" "${code:0:3}" <<'PY'
+import json, sys
+try: d = json.load(open(sys.argv[1]))
+except Exception: d = {}
+if not sys.argv[2].startswith("2"):
+    print("amux work: HTTP %s %s" % (sys.argv[2], d.get("error") or ""), file=sys.stderr); sys.exit(1)
+if "work" in d:
+    for w in d["work"]: print("%-9s %-28s %s" % (w["status"], w["name"], w["title"]))
+    if not d["work"]: print("no Work terminals")
+elif "conversation" in d: print("%s: %s (%s)\n\n%s" % (d["name"], d["title"], d["status"], d["conversation"]))
+elif d.get("title"): print("started %s: %s" % (d["name"], d["title"]))
+else: print("sent")
+PY
   local rc=$?; rm -f "$out"; return $rc
 }
 
@@ -18652,6 +18688,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     wake)             shift; cmd_wake "$@" ;;
     email)            shift; cmd_email "$@" ;;
     todo)             shift; cmd_todo "$@" ;;
+    work)             shift; cmd_work "$@" ;;
     cal)              shift; cmd_cal "$@" ;;
     sync-checkout)    shift; cmd_sync_checkout "$@" ;;
     publish)          shift; cmd_publish "$@" ;;

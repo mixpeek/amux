@@ -35,7 +35,7 @@ use std::sync::{OnceLock, RwLock};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/intent/outcomes", get(list).post(start))
-        .route("/api/intent/outcomes/{id}", get(one))
+        .route("/api/intent/outcomes/{id}", get(one).delete(remove))
         .route("/api/intent/outcomes/{id}/change", post(change))
         .route("/api/intent/stats", get(stats))
         .route("/api/intent/home", get(home))
@@ -174,6 +174,9 @@ pub(crate) struct OutcomeRow {
 /// (`outcome`) starts it, a `route` moves it, a `change` moves it and counts
 /// as the owner's override. Pure, so the rule is tested without a store.
 pub(crate) fn outcome_of(id: &str, recs: &[&super::intent_record::Rec], updated_ms: i64) -> Option<OutcomeRow> {
+    if recs.iter().any(|r| r.data.get("deleted").is_some()) {
+        return None;
+    }
     let first = recs.iter().find(|r| r.data.get("outcome").is_some())?;
     let d = &first.data["outcome"];
     let mut o = OutcomeRow {
@@ -276,7 +279,8 @@ pub(crate) fn posts_of(state: &AppState, id: &str) -> Vec<Value> {
 /// is the newest post), ready (the helper answered last), or answered (amux
 /// answered it directly). Computed from the thread, so it cannot disagree with it.
 pub(crate) fn status_of(posts: &[Value]) -> &'static str {
-    match posts.last().and_then(|p| p["author_key"].as_str()) {
+    // amux's own goal check waits on nobody's behalf: it is not "working".
+    match posts.iter().rev().filter_map(|p| p["author_key"].as_str()).find(|a| *a != "amux:goal") {
         None => "working",
         Some(a) if a.starts_with("worker:") => "ready",
         Some("amux:intent") => "ready",
@@ -535,6 +539,23 @@ pub(crate) fn first_name(name: Option<&str>, email: Option<&str>) -> String {
     c.next().map(|f| f.to_uppercase().chain(c.flat_map(char::to_lowercase)).collect()).unwrap_or_default()
 }
 
+/// Delete a chat: a record in its own thread takes it off every list. Its
+/// posts stay in Messages' store, so nothing said to a worker is rewritten.
+async fn remove(State(state): State<AppState>, headers: axum::http::HeaderMap, Path(id): Path<String>) -> Response {
+    if headers.contains_key("x-amux-session") {
+        return bad(StatusCode::FORBIDDEN, "deleting a chat is its owner's call");
+    }
+    if get_outcome(&state, &id).is_none() {
+        return bad(StatusCode::NOT_FOUND, format!("no chat {id}"));
+    }
+    if let Err(e) = super::intent_record::write(&state, &format!("o:{id}"), "Deleted", json!({"deleted": {"ts": now_ms()}})).await {
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    remember(&id, "");
+    tracing::info!(outcome = %id, measured = true, n_considered = 1, verdict = "chat_deleted", "the owner deleted a chat");
+    Json(json!({"ok": true, "id": id})).into_response()
+}
+
 async fn one(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(o) = get_outcome(&state, &id) else { return bad(StatusCode::NOT_FOUND, format!("no outcome {id}")) };
     let posts = posts_of(&state, &id);
@@ -707,6 +728,8 @@ mod tests {
         assert_eq!(o.decision["action"], "create", "a re-route carries its decision");
         assert_eq!(o.overrides.as_array().unwrap().len(), 1, "only a Change is the owner's override");
         assert_eq!(override_stats(&[o])["overridden"], 1);
+        let gone = rec(12, 500, json!({"deleted": {"ts": 500}}));
+        assert!(outcome_of("o1", &[&first, &route, &gone], 500).is_none(), "a deleted chat is on no list");
         // A thread with no first record is not an outcome (o:ideas, o:goals, a stray post).
         assert!(outcome_of("o1", &[&route], 400).is_none());
     }
@@ -740,6 +763,7 @@ mod tests {
         assert_eq!(status_of(&[post("person:owner")]), "working");
         assert_eq!(status_of(&[post("person:owner"), post("worker:family")]), "ready");
         assert_eq!(status_of(&[post("person:owner"), post("amux:intent")]), "ready");
+        assert_eq!(status_of(&[post("person:owner"), post("worker:family"), post("amux:goal")]), "ready", "amux's own check is not work in progress");
         assert_eq!(status_of(&[post("person:owner"), post("worker:family"), post("person:owner")]), "working");
     }
 

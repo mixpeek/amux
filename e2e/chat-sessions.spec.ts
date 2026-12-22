@@ -1,4 +1,4 @@
-// The Chat tab (owner, 2026-12-20, MSG-159186): conversations that are not
+// Chats in Home (the Chat tab until 2026-12-22): conversations that are not
 // workers. A real server runs each turn through the chat engine with the fake
 // provider (fixtures/fake-claude-stream.py, set in playwright.config.ts), so
 // this watches a real streamed reply arrive in the tab, then renames the chat
@@ -18,16 +18,15 @@ async function boot(page: Page) {
   return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 }
 
-async function openChatTab(page: Page) {
-  const tab = page.locator('#tab-chat');
-  if (await tab.isVisible()) await tab.click();
-  else await page.evaluate(() => (window as any).switchView('chat'));
-  await expect(page.locator('#chat-view')).toBeVisible();
+async function openChats(page: Page) {
+  await page.evaluate(() => { const w = window as any; w.switchView('chat'); w._homeSetMode('chats'); });   // an old link's name
+  await expect(page.locator('#home-view')).toBeVisible();
+  await expect(page.locator('#tab-chat')).toHaveCount(0);
 }
 
 test('a chat streams a reply, renames, and goes to a worker', async ({ page, request }, info) => {
   test.setTimeout(150_000);
-  const phone = (page.viewportSize()?.width || 1280) <= 600;
+  const phone = (page.viewportSize()?.width || 1280) <= 760;
   const auth = await boot(page);
   const worker = `chatpush-${info.project.name}-${Date.now()}`.toLowerCase();
   const made = await request.post('/api/sessions', { headers: auth, data: { name: worker, dir: '/tmp', start: false } });
@@ -35,19 +34,17 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
   let chatId = '';
   try {
     await page.evaluate(() => (window as any).fetchSessions?.());
-    await openChatTab(page);
-    await expect(page.locator('#chatx-threads')).toContainText('No chats yet');
+    await openChats(page);
+    await expect(page.locator('#home-list')).toContainText('No chats yet');
 
-    // New chat: on a phone the conversation replaces the list.
-    await page.locator('.chatx-new').click();
-    await expect(page.locator('#chat-view')).toHaveClass(/has-open/);
+    // Asking with nobody named starts a chat with your model. The reply streams
+    // into the same renderer a chat worker uses.
+    await page.locator('#home-input').fill('what crates does the workspace have?');
+    await page.locator('#home-input').press('Enter');
+    await expect(page.locator('#home-view')).toHaveClass(/thread/);
     chatId = await page.evaluate(() => (globalThis as any).eval('_chatx.open'));
     expect(chatId).toMatch(/^[0-9a-z]{26}$/);
-    if (phone) await expect(page.locator('.chatx-list')).toBeHidden();
-
-    // Send. The reply streams into the same renderer a chat worker uses.
-    await page.locator('#chatx-input').fill('what crates does the workspace have?');
-    await page.locator('#chatx-send').click();
+    if (phone) await expect(page.locator('.home-side')).toBeHidden();
     const body = page.locator('#chatx-body');
     await expect(body.locator('.chat-msg.chat-user').first()).toContainText('what crates does the workspace have?');
     await expect(body).toContainText('Workspace crates', { timeout: 30_000 });
@@ -60,14 +57,16 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
     await page.screenshot({ path: info.outputPath(`chat-${info.project.name}.png`) });
 
     // The reply is done: its row stops showing busy and shows the reply's words.
-    await expect(page.locator('#chatx-threads .chatx-busy')).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.locator('#chatx-threads .chatx-row-sub').first()).toHaveText(/^Workspace crates/);
+    const row = page.locator(`#home-list .home-row[data-chat="${chatId}"]`);
+    await expect(row.locator('.home-dot.working')).toHaveCount(0, { timeout: 15_000 });
+    await expect(row.locator('.home-row-snip')).toHaveText(/^Workspace crates/);
 
     // A search that leaves the open chat out of the rows keeps its header working.
     if (!phone) {
-      await page.locator('#chatx-search').fill('zebra');
-      await expect(page.locator('#chatx-threads')).toContainText('No chats match');
+      await page.locator('#home-find').fill('zebra');
+      await expect(page.locator('#home-list')).toContainText('Nothing matches');
       await expect(page.locator('#chatx-title')).toHaveText('what crates does the workspace have?');
+      await page.locator('#home-find').fill('');
     }
 
     // Rename, through the shared prompt.
@@ -75,7 +74,6 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
     await page.locator('#modal-prompt-input').fill('Crate tour');
     await page.locator('#modal-prompt-input').press('Enter');
     await expect(page.locator('#chatx-title')).toHaveText('Crate tour');
-    if (!phone) await page.locator('#chatx-search').fill('');
 
     // Send it to the worker: the chat records where it went.
     await page.locator('#chatx-push-btn').click();
@@ -112,21 +110,25 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
     // Phone: back returns to the list, which shows the renamed chat.
     if (phone) {
       await page.locator('.chatx-back').click();
-      await expect(page.locator('.chatx-list')).toBeVisible();
-      await expect(page.locator('#chatx-threads')).toContainText('Crate tour');
+      await expect(page.locator('.home-side')).toBeVisible();
+      await expect(page.locator('#home-list')).toContainText('Crate tour');
       await page.screenshot({ path: info.outputPath(`chat-list-${info.project.name}.png`) });
-      // One row of controls above, each a 44px target.
-      for (const sel of ['.chatx-new', '#chatx-archived-btn']) {
-        const b = (await page.locator(sel).boundingBox())!;
-        expect(b.height, sel).toBeGreaterThanOrEqual(44);
-      }
-      const bar = (await page.locator('.chatx-bar').boundingBox())!;
-      expect(bar.height).toBeLessThanOrEqual(64);
     }
+
+    // Deleted from its row's menu, it is gone here and on the server.
+    await page.locator(`.home-more[data-id="${chatId}"]`).click();
+    await page.locator('#file-ctx-menu [data-act="rename"]').waitFor();
+    await page.keyboard.press('Escape');
 
     // Search finds the chat by title.
     const listed = await request.get('/api/chats?q=crate', { headers: auth });
     expect((await listed.json()).chats.map((c: any) => c.id)).toContain(chatId);
+    await page.locator(`.home-more[data-id="${chatId}"]`).click();
+    await page.locator('#file-ctx-menu [data-act="delete"]').click();
+    await page.locator('#modal-btns .btn').filter({ hasText: 'Delete' }).click();
+    await expect(row).toHaveCount(0);
+    expect((await request.get(`/api/chats/${chatId}`, { headers: auth })).status()).toBe(404);
+    chatId = '';
   } finally {
     await cleanup('delete the chat', async () => {
       if (chatId) await request.delete(`/api/chats/${chatId}`, { headers: auth });

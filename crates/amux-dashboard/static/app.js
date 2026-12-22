@@ -1911,6 +1911,9 @@ function _applyZoom() {
     } catch (e) {}
   }
   localStorage.setItem('amux_zoom', _zoomLevel);
+  // Home's terminal is a page of its own: it takes this one's level, not the
+  // last one saved, which another tab at another zoom may have written.
+  try { document.getElementById('home-term')?.contentWindow?._zoomFollow?.(_zoomLevel); } catch (e) { console.warn('[zoom] the terminal pane did not follow', e); }
   const el = document.getElementById('zoom-level-display');
   if (el) el.textContent = _zoomLevel + '%';
 }
@@ -1925,6 +1928,8 @@ function zoomOut() {
   if (idx > 0) { _zoomLevel = ZOOM_STEPS[idx - 1]; _applyZoom(); }
 }
 function resetZoom() { _zoomLevel = 100; _applyZoom(); }
+function _zoomNow() { return _zoomLevel; }
+function _zoomFollow(level) { if (level !== _zoomLevel) { _zoomLevel = level; _applyZoom(); } }
 // A zoom from the page's own controls (Settings, the keyboard) tells the Mac
 // app, which puts its other windows at this level too (View > Zoom All
 // Windows). The app's menu zoom shares natively, and the app applies a level
@@ -1942,6 +1947,9 @@ function _zoomShare(all) {
   const to = (all && h.amuxZoomAll) || h.amuxZoom;
   if (!to) { console.warn('zoom: this app has no amuxZoom handler here; only this page changed'); return; }
   try { to.postMessage(_zoomLevel); } catch (e) { console.warn('zoom share failed', e); }
+}
+if (window.parent !== window && new URLSearchParams(location.search).has('peekWork')) {
+  try { _zoomLevel = window.parent._zoomNow(); } catch (e) { console.warn('[zoom] the page around this terminal has no level to follow', e); }
 }
 if (_zoomLevel !== 100) _applyZoom();
 // Keyboard shortcuts: Cmd/Ctrl +/- for zoom.
@@ -12462,7 +12470,7 @@ document.addEventListener('click', e => {
 // script, so the DOM is ready here; the fallback covers the impossible-empty case.
 // Retired top-level views: orchestration is legacy history. Neither markup nor
 // saved tab order/visibility may recreate a nav button for them.
-const RETIRED_TABS = new Set(['orchestrations']);
+const RETIRED_TABS = new Set(['orchestrations', 'chat']);
 document.querySelectorAll('.tab-bar button[id^="tab-"]').forEach(b => { if (RETIRED_TABS.has(b.id.slice(4))) b.remove(); });
 const ALL_TABS = (function _discoverNavTabs() {
   // Board is HIDEABLE again (owner, 2026-09-26: "board should be hidable"),
@@ -12970,7 +12978,7 @@ function _applyPeekTabVisibility() {
   const _primaryIco = document.querySelector('#peek-tab-terminal .tab-ico');
   if (_primaryIco) _primaryIco.textContent = _primaryRenderer === 'chat' ? '💬' : '⮞';
   const _peekType = _workerTypeInfo((sessions.find(s => s.name === peekSession) || {}).worker_type);
-  const _isWork = !!(sessions.find(s => s.name === peekSession) || {}).work;
+  const _isWork = !!window._peekWork || !!(sessions.find(s => s.name === peekSession) || {}).work;
   // Reorder AFTER terminal (which stays first), BEFORE the customize button.
   const custBtn = document.getElementById('peek-tab-customize');
   peekTabOrder.forEach(id => {
@@ -12991,14 +12999,14 @@ function _applyPeekTabVisibility() {
         // The mirror image: only a chat worker has a separate Terminal tab;
         // a coding worker's first tab already is its terminal.
         || (t.id === 'cli' && _primaryRenderer !== 'chat')
-        || (t.id === 'intent' && !(peekSession && _peekIntentList().length))
-        // A Work terminal has nothing tied to it: the terminal and its files.
-        || (_isWork && !['terminal', 'files'].includes(t.id));
+        || (t.id === 'intent' && !(peekSession && _peekIntentList().length));
       // Schedules are shown for isolated workers too: a schedule is owner
       // configuration and delivers into them (owner, 2026-09-26).
-      el.style.display = !alwaysShown && (peekHiddenTabs.has(t.id) || typeHides) ? 'none' : '';
+      // A Work terminal has nothing tied to it: the terminal and its files, always, and no tab list.
+      el.style.display = _isWork ? (['terminal', 'files'].includes(t.id) ? '' : 'none') : !alwaysShown && (peekHiddenTabs.has(t.id) || typeHides) ? 'none' : '';
     }
   });
+  if (custBtn) custBtn.style.display = _isWork ? 'none' : '';
   _peekIntentTabPaint();
 }
 _loadPeekTabPrefs();
@@ -13356,6 +13364,7 @@ let _peekEmbedOpened = false;
   const name = new URLSearchParams(location.search).get('peekEmbed');
   if (!name) return;
   window._peekEmbed = name;
+  window._peekWork = new URLSearchParams(location.search).get('peekWork') || '';
   // &peekSplitChild=1 marks the iframe the split pane itself built (Split >
   // Messages / Chat). Only that page is a side panel: Workspace tiles and
   // other ?peekEmbed= pages keep their own split and storage as before.
@@ -13397,7 +13406,8 @@ function _peekSplitNestedRefuse(where) {
 }
 function _maybeAutoOpenEmbedPeek() {
   if (!window._peekEmbed || _peekEmbedOpened) return;
-  if (!sessions || !sessions.some(s => s.name === window._peekEmbed)) return;
+  // Home's new terminal can be ahead of the list, but never ahead of the page's own boot.
+  if (!sessions || !((window._peekWork && !_initialLoad) || sessions.some(s => s.name === window._peekEmbed))) return;
   _peekEmbedOpened = true;
   openPeek(window._peekEmbed);
   // ?peekTab=<tab>: the peek side panel opens the embed on Messages or Chat.
@@ -13424,7 +13434,8 @@ function _embedFitZoom() {
   // tile zoom, unreadably small (owner, 2026-10-09, side-panel check).
   // A split-pane TERMINAL is still a terminal: it keeps the fit zoom below.
   const embedTab = new URLSearchParams(location.search).get('peekTab');
-  if (embedTab && embedTab !== 'terminal') { body.style.zoom = '1'; return; }
+  // Home's terminal is the page's own, at the size of everything around it.
+  if (window._peekWork || (embedTab && embedTab !== 'terminal')) { body.style.zoom = '1'; return; }
   // widest source line (textContent keeps source newlines, unaffected by wrap)
   let cols = 0;
   for (const l of (body.textContent || '').split('\n')) if (l.length > cols) cols = l.length;
@@ -15047,7 +15058,8 @@ const _HOME_VIEWS = { home: 'chat' };
 const _HOME_FILES = '__home__';
 _home.mode = (() => { try { return localStorage.getItem('amux_home_mode') === 'work' ? 'work' : 'chats'; } catch (e) { return 'chats'; } })();
 function _homeEnter(view) {
-  _atAttach(document.getElementById('home-input'), { filesWorker: () => '', workers: () => _home.mode !== 'work' });
+  _atAttach(document.getElementById('home-input'), { filesWorker: () => '', slash: true });
+  _composerGripInit('home-composer-grip', 'home-input', 'amux_home_composer_h');
   _homeModePaint();
   _homeGripInit();
   if (document.body.classList.contains('intent-simple')) {
@@ -15058,6 +15070,7 @@ function _homeEnter(view) {
   }
   document.documentElement.classList.remove('boot-home-pending');
   _home.pane = 'chat';
+  if (_chatx.open) _chatMount(_chatxKey(_chatx.open), 'chatx-body');
   _homeFit();
   _home.extrasAt = 0;
   _homeRefresh();
@@ -15069,7 +15082,12 @@ function _homeFit() {
   const view = document.getElementById('home-view'); if (!view) return;
   requestAnimationFrame(() => view.style.setProperty('--mv-top', Math.max(0, view.getBoundingClientRect().top) + 'px'));
 }
-window.addEventListener('resize', () => { if (activeView === 'home') _homeFit(); });
+window.addEventListener('resize', () => {
+  if (activeView !== 'home') return;
+  _homeFit();
+  // Narrowed to one column: a terminal is the whole screen there, as on a phone.
+  if (_home.term && !peekSession && window.matchMedia('(max-width: 760px)').matches) { const n = _home.term; _homeTerm(''); _workOpen(n); }
+});
 // Simple mode (a new person): only Chat in the tab bar.
 // "Everything else" shows every tab for this visit.
 function _homeSimple(on) {
@@ -15297,6 +15315,7 @@ function _homeEnsureTimer() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && _HOME_VIEWS[activeView]) _homeRefresh(); });
 function _homeLeave() {
+  _chatUnmount('chatx-body');
   if (_home.timer) { clearInterval(_home.timer); _home.timer = null; }
 }
 // Go to Chat; 'ideas' or 'goals' closes any open conversation and scrolls
@@ -15322,6 +15341,7 @@ async function _homeJson(path, opts) {
 }
 async function _homeRefresh() {
   if (_home.mode === 'work') return _homeRenderWork();
+  if (Date.now() - (_home.chatsAt || 0) > 6000) { _home.chatsAt = Date.now(); _chatxLoad().then(() => _chatxFetchCur()); }
   if (_home.pane === 'chat') {
     // A send in flight owns the screen (its "Getting started" line); a
     // refresh drew the list over it and the answer never opened by itself.
@@ -15408,17 +15428,18 @@ function _homeToggleRow(ev, el) {
 function _homeRowOpen(id) { return !!(_home.openRows && _home.openRows.has(id)); }
 // What the screen shows: the list alone, a chat, a terminal, or the extras.
 function _homePaint() {
-  const view = document.getElementById('home-view'), chat = !!(_home.open || _home.detailsFor || (_home.sending && _home.mode === 'chats'));
-  const extras = !!_home.extras && !chat && _home.mode === 'chats', term = _home.mode === 'work' && !!_home.term;
+  const view = document.getElementById('home-view'), thread = _home.mode === 'chats' && !!_chatx.open, chat = !thread && !!(_home.open || _home.detailsFor || (_home.sending && _home.mode === 'chats'));
+  const extras = !!_home.extras && !chat && !thread && _home.mode === 'chats', term = _home.mode === 'work' && !!_home.term, starting = _workStartPane();
   view.classList.toggle('work', _home.mode === 'work');
-  view.classList.toggle('open', chat || term);
+  view.classList.toggle('open', chat || term || thread || starting);
+  view.classList.toggle('thread', thread);
   view.classList.toggle('extras', extras);
   view.classList.toggle('term', term);
   document.getElementById('home-extras-btn').setAttribute('aria-expanded', String(extras));
   document.getElementById('home-term').hidden = !term;
   document.getElementById('home-greet').textContent = _home.mode === 'work' ? 'What needs doing?' : 'What should we work on?';
   document.querySelectorAll('#home-list .home-row').forEach(r => {
-    const on = _home.mode === 'work' ? r.dataset.work === _home.term : r.dataset.outcome === _home.open;
+    const on = _home.mode === 'work' ? (r.dataset.start ? r.dataset.start === _home.starting && !_home.term : r.dataset.work === _home.term) : thread ? r.dataset.chat === _chatx.open : r.dataset.outcome === _home.open;
     r.parentElement.classList.toggle('on', on);
     if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
   });
@@ -15459,7 +15480,7 @@ function _homeFind(q) {
   if (_home.mode === 'work') _homeRenderWork(); else _homeRenderList();
 }
 function _homeNew() {
-  if (_home.mode === 'work') _homeTerm(''); else { _homeExtrasShow(false); _homeBack(); }
+  if (_home.mode === 'work') { _home.starting = ''; _homeTerm(''); } else { _homeExtrasShow(false); _homeBack(); }
   document.getElementById('home-input').focus();
 }
 function _homeExtrasShow(on) {
@@ -15469,16 +15490,23 @@ function _homeExtrasShow(on) {
   if (on) _homeExtrasLoad(true);
 }
 function _homeRenderList() {
+  if (_home.mode === 'work') return;
   const list = _home.outcomes || [];
-  if (!list.length) return _homeListHtml('<div class="home-none">No chats yet</div>');
+  if (!list.length && !_chatx.list.length) return _homeListHtml('<div class="home-none">No chats yet</div>');
   _homeSeenInit(list);
   const items = list.map(o => {
-    const working = o.status !== 'ready', held = !!(_home.heldConvs && _home.heldConvs.has('o:' + o.id));
+    // Asked and unanswered is "working" only while its worker is on it.
+    const w = (sessions || []).find(x => x.name === o.worker), asked = o.status !== 'ready', fresh = Date.now() - o.updated_ms < 120000;
+    const working = asked && (fresh || (!!w && !w.archived && ['working', 'starting'].includes(_sessStatusKey(w)))), held = !!(_home.heldConvs && _home.heldConvs.has('o:' + o.id));
     const snip = _homePlainReply(o.latest_reply || '').replace(/[#*_`>]/g, '').slice(0, 140);
-    return { at: o.updated_ms, needs: held, working, unseen: !working && (_home.seen[o.id] || _home.seenFrom) < o.updated_ms, title: o.title || 'Chat', find: (o.latest_reply || '') + ' ' + (o.worker || ''),
-      line: held ? 'An email is waiting for your OK' : working ? 'Working' : snip || _homeDay(o.updated_ms),
-      attrs: 'data-outcome="' + esc(o.id) + '" onclick="_homeOpenOutcome(this.dataset.outcome)"' };
-  });
+    return { at: o.updated_ms, needs: held, working, unseen: !asked && (_home.seen[o.id] || _home.seenFrom) < o.updated_ms, title: o.title || 'Chat', find: (o.latest_reply || '') + ' ' + (o.worker || ''),
+      line: held ? 'An email is waiting for your OK' : working ? 'Working' : asked ? 'No answer yet' : snip || 'Answered',
+      attrs: 'data-outcome="' + esc(o.id) + '" onclick="_homeOpenOutcome(this.dataset.outcome)"', menu: _homeMore('outcome', o.id), del: () => _homeDeleteOutcome(o.id) };
+  }).concat(_chatx.list.map(c => {
+    const at = (c.updated || 0) * 1000, sub = String(c.preview || '').replace(/[#*`_>|]+/g, '').replace(/\s+/g, ' ').trim();
+    return { at, working: !!c.busy, unseen: !c.busy && c.id !== _chatx.open && (_home.seen[c.id] || _home.seenFrom) < at, title: c.title || 'New chat', find: c.preview || '',
+      line: c.busy ? 'Working' : sub.slice(0, 140) || 'Nothing said yet', attrs: 'data-chat="' + esc(c.id) + '" onclick="_chatxOpen(this.dataset.chat)"', menu: _homeMore('chat', c.id), del: () => _homeDeleteChat(c.id) };
+  }));
   _homeListHtml(_homeGroupedHtml(items, 'outcomesAll', '_homeRenderList()'));
 }
 // Chats and Work read the same: what needs you, then today, then older.
@@ -15493,20 +15521,86 @@ function _homeGroupedHtml(items, allKey, redraw) {
   const today = new Date().toDateString();
   const sorted = items.slice().sort((a, b) => (b.needs - a.needs) || (b.working - a.working) || (b.at - a.at));
   const shown = _home[allKey] ? sorted : sorted.slice(0, 30);
-  let last = '';
-  const rows = shown.map(x => {
+  // One group per heading; a finished one can be cleared in one go.
+  const groups = [];
+  for (const x of shown) {
     const g = x.needs ? 'Needs you' : x.working || new Date(x.at || 0).toDateString() === today ? 'Today' : 'Older';
-    const head = g === last ? '' : '<div class="home-group">' + g + '</div>';
-    last = g;
-    return head + '<div class="home-line"><button type="button" class="home-row" ' + x.attrs + '>'
-      + (x.working && !x.needs ? '<span class="home-ring" aria-hidden="true"></span>' : '')
-      + '<span class="home-item-text"><span class="home-row-title">' + esc(x.title) + '</span>'
-      + '<span class="home-row-snip' + (x.needs ? ' needs' : x.working ? ' working' : '') + '">' + esc(x.line) + '</span></span>'
-      + (x.needs || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : 'New') + '"></span>' : '')
-      + '</button>' + (x.menu || '') + '</div>';
+    if (!groups.length || groups[groups.length - 1].name !== g) groups.push({ name: g, rows: [] });
+    groups[groups.length - 1].rows.push(x);
+  }
+  const clearable = g => sorted.filter(x => x.del && !x.needs && !x.working && (g === 'Older') === (new Date(x.at || 0).toDateString() !== today));
+  const rows = groups.map(g => {
+    const n = g.name === 'Needs you' ? 0 : clearable(g.name).length;
+    return '<div class="home-group"><span>' + g.name + '</span>' + (n ? '<button type="button" class="home-clear" onclick="_homeClearGroup(\'' + g.name + '\')" title="Delete the ' + n + ' finished here">Clear</button>' : '') + '</div>'
+      + g.rows.map(x => '<div class="home-line' + (x.working ? ' busy' : '') + '"><button type="button" class="home-row" ' + x.attrs + '>'
+      + '<span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + esc(x.title) + '</span>'
+      + '<span class="home-row-snip' + (x.needs ? ' needs' : x.working ? ' working' : '') + '">'
+      + (x.needs || x.working || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : x.working ? ' working' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : x.working ? 'Working' : 'New') + '"></span>' : '')
+      + esc(x.line) + '</span></button>' + (x.at && !x.working ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + (x.menu || '') + '</div>').join('');
   }).join('');
+  _home.clearable = clearable;
   return '<div class="home-lines">' + rows + '</div>' + (items.length > 30 ? '<button type="button" class="home-link home-see-all" onclick="_home.' + allKey
     + '=!_home.' + allKey + ';' + redraw + '">' + (_home[allKey] ? 'Show fewer' : 'See all ' + items.length) + '</button>' : '');
+}
+async function _homeClearGroup(g) {
+  const list = _home.clearable(g), n = list.length; if (!n) return;
+  const what = _home.mode === 'work' ? (n === 1 ? 'finished terminal' : 'finished terminals') : (n === 1 ? 'finished chat' : 'finished chats');
+  if (!(await showConfirm('Delete ' + n + ' ' + what + (g === 'Older' ? ' from before today' : ' from today') + '? Anything working or waiting for you stays.', 'Delete ' + n, true))) return;
+  const results = await Promise.all(list.map(x => x.del().catch(e => { console.warn('[home] not deleted', e); return false; })));
+  const kept = results.filter(ok => !ok).length;
+  showToast(kept ? (n - kept) + ' deleted, ' + kept + ' could not be' : n + ' deleted');
+  if (_home.mode === 'work') _homeRenderWork(); else _homeRenderList();
+}
+async function _homeDeleteOutcome(id) {
+  const r = await _homeJson('/api/intent/outcomes/' + encodeURIComponent(id), { method: 'DELETE' });
+  if (r.ok) _home.outcomes = _home.outcomes.filter(x => x.id !== id);
+  return r.ok;
+}
+async function _homeDeleteChat(id) {
+  const r = await _homeJson('/api/chats/' + encodeURIComponent(id), { method: 'DELETE' });
+  if (r.ok) _chatx.list = _chatx.list.filter(x => x.id !== id);
+  return r.ok;
+}
+async function _workDeleteNow(name) {
+  const r = await fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/delete', { method: 'POST', _skipOutbox: true, headers: _authHeaders({ 'Content-Type': 'application/json', 'X-Amux-UI-Token': (window._AMUX_UI_TOKEN || '') }), body: '{}' });
+  if (r.ok) { _workRows(); _home.pend[name] = { at: Date.now(), gone: true }; }
+  return r.ok;
+}
+function _homeMore(kind, id) {
+  return '<button type="button" class="home-more" data-kind="' + kind + '" data-id="' + esc(id) + '" aria-label="Actions" onclick="_homeMenu(event,this)">&#x22EF;</button>';
+}
+// A row's actions, in the page's one pointer menu.
+function _homeMenuShow(e, actions) {
+  e.preventDefault(); e.stopPropagation();
+  _fileCtxClose();
+  const m = document.createElement('div');
+  m.className = 'card-menu open'; m.id = 'file-ctx-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = actions.map((a, i) => '<div class="card-menu-item' + (a.danger ? ' danger' : '') + '" role="menuitem" data-act="' + a.key + '" data-i="' + i + '"><span class="mi">' + a.icon + '</span> ' + esc(a.label) + '</div>').join('');
+  m.addEventListener('click', ev => {
+    const it = ev.target.closest('[data-i]'); if (!it) return;
+    ev.stopPropagation(); _fileCtxClose(); actions[it.dataset.i].go();
+  });
+  document.body.appendChild(m);
+  _placeMenuAtPointer(m, e);
+  _fileCtx = {};   // open: a click elsewhere or Escape closes it
+}
+function _homeMenu(e, b) {
+  const { kind, id } = b.dataset, open = kind === 'chat' ? () => _chatxOpen(id, true) : null;
+  _homeMenuShow(e, [
+    kind === 'chat' ? { key: 'rename', icon: _icon('pencil'), label: 'Rename', go: () => { open(); _chatxAct('rename'); } } : null,
+    kind === 'chat' ? { key: 'push', icon: _icon('send'), label: 'Send to a worker', go: () => { open(); _chatxAct('push'); } }
+      : { key: 'change', icon: _icon('send'), label: 'Move to another worker', go: () => _homeChange(id) },
+    kind === 'chat' ? { key: 'archive', icon: _icon('package'), label: 'Archive', go: () => { open(); _chatxAct('archive'); } } : null,
+    { key: 'delete', icon: _icon('x'), label: 'Delete', danger: true, go: () => kind === 'chat' ? (open(), _chatxAct('delete')) : _homeDelete(id) },
+  ].filter(Boolean));
+}
+async function _homeDelete(id) {
+  const o = _home.outcomes.find(x => x.id === id) || {};
+  if (!(await showConfirm('Delete "' + (o.title || 'this chat') + '"?', 'Delete', true))) return;
+  const r = await _homeJson('/api/intent/outcomes/' + encodeURIComponent(id), { method: 'DELETE' });
+  if (!r.ok) { showToast('Not deleted: ' + (r.v.error || 'please try again')); return; }
+  _home.outcomes = _home.outcomes.filter(x => x.id !== id);
+  if (_home.open === id) _homeBack(); else _homeRenderList();
 }
 // Which finished chats have been opened, on this device. The first visit counts
 // everything already there as seen.
@@ -15525,6 +15619,7 @@ function _homeSeenSave() {
 function _homeSetMode(m) {
   _home.mode = m === 'work' ? 'work' : 'chats';
   try { localStorage.setItem('amux_home_mode', _home.mode); } catch (e) { console.warn('[home] storage unwritable', e); }
+  _homeCloseThread();
   _home.open = null; _home.detailsFor = null; _home.detail = null; _home.extras = false;
   _home.q = ''; document.getElementById('home-find').value = '';
   document.getElementById('home-chat-body').innerHTML = '';
@@ -15537,53 +15632,74 @@ function _homeModePaint() {
   document.getElementById('home-mode-chats').setAttribute('aria-selected', String(!work));
   document.getElementById('home-mode-work').setAttribute('aria-selected', String(work));
   const i = document.getElementById('home-input');
-  i.placeholder = work ? 'What needs doing?' : 'Ask for anything, or @ a worker';
-  document.getElementById('home-trust').textContent = work
-    ? 'Starts a raw terminal, or a blank one if you leave this empty. It shuts down when idle.' : 'Nothing is sent to anyone or paid for without your OK.';
+  i.placeholder = work ? 'What needs doing?' : _chatx.open || _home.open ? 'Reply or ask a follow-up' : 'Ask anything, or @ a worker';
+  if (document.activeElement !== i || !i.value) { i.value = _homeDraftGet(); autoGrow(i); }
+  document.getElementById('home-trust').textContent = work ? 'Opens Claude Code on it. Leave it empty for a blank terminal. It shuts down when idle.' : '';
   _homePaint();
   if (work) _homeRenderWork(); else if (_home.outcomes.length) _homeRenderList();
 }
 // ── Work: raw terminals for one piece of work (server: api/work.rs). They are
 // rows of the live worker list flagged `work`, so nothing here is fetched.
 function _homeRenderWork() {
-  const list = (sessions || []).filter(s => s.work);
+  const list = _workRows();
   if (_home.term && !list.some(s => s.name === _home.term)) _homeTerm('');
-  if (!list.length) return _homeListHtml('<div class="home-none">No terminals yet</div>');
+  const starts = _workStarts();
+  for (const st of starts) if (!_workStartLive[st.id]) _workStartRun(st);
+  if (!list.length && !starts.length) return _homeListHtml('<div class="home-none">No terminals yet</div>');
   const html = _homeGroupedHtml(list.map(s => {
-    const k = _sessStatusKey(s), off = s.archived || k === 'stopped', needs = !off && (k === 'waiting' || k === 'blocked');
+    const k = s.pending || ((s.steering || []).length ? 'starting' : _sessStatusKey(s)), off = s.archived || k === 'stopped', needs = !off && (k === 'waiting' || k === 'blocked');
     const at = Number(s.last_activity || 0) * 1000;
-    return { at, needs, working: !off && (k === 'working' || k === 'starting'), title: s.work_title || s.name, find: s.name,
-      line: off ? 'Finished' + (at ? ' · ' + _homeDay(at) : '') : needs ? 'Waiting for you' : k === 'starting' ? 'Starting' : k === 'working' ? 'Working' : 'Ready for more',
+    return { at, needs, working: !off && (k === 'working' || k === 'starting'), title: s.work_title || s.name, find: s.name, del: off ? () => _workDeleteNow(s.name) : null,
+      line: off ? 'Finished' : needs ? 'Waiting for you' : k === 'starting' ? 'Starting' : k === 'working' ? 'Working' : 'Ready for more',
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
-  }), 'workAll', '_homeRenderWork()');
+  }).concat(starts.map(st => {
+    const live = _workStartLive[st.id] || {};
+    return { at: st.at, needs: !!live.failed, working: !live.failed, title: st.text.slice(0, 80) || 'Terminal', line: live.failed ? 'Not started' : 'Starting',
+      attrs: 'data-start="' + esc(st.id) + '" onclick="_workStartShow(this.dataset.start)"' };
+  })), 'workAll', '_homeRenderWork()');
   _homeListHtml(html);
 }
 // Beside the list where there is room, else the full worker view. The pane is
 // the Workspace tile's page (?peekEmbed=), with everything a terminal has.
 function _workOpen(name) {
-  if (window.matchMedia('(max-width: 760px)').matches) return openPeek(name);
+  if (window.matchMedia('(max-width: 760px)').matches) {
+    // Not in the live list yet: the worker view needs its row.
+    const row = _workRows().find(s => s.name === name);
+    if (row && !sessions.some(s => s.name === name)) sessions.push(row);
+    return openPeek(name);
+  }
   _homeTerm(name);
 }
 function _homeTerm(name) {
   const f = document.getElementById('home-term');
-  if ((_home.term || '') !== name) { _home.term = name; f.src = name ? '/?peekEmbed=' + encodeURIComponent(name) : 'about:blank'; }
+  if (name) _home.starting = '';
+  if ((_home.term || '') !== name) { _home.term = name; f.src = name ? '/?peekEmbed=' + encodeURIComponent(name) + '&peekWork=' + encodeURIComponent((_workRows().find(s => s.name === name) || {}).work_title || name) : 'about:blank'; }
   _homePaint();
 }
 function _workMenu(e, name) {
-  e.preventDefault(); e.stopPropagation();
-  _fileCtxClose();
-  const s = sessions.find(x => x.name === name); if (!s) return;
-  const m = document.createElement('div');
-  m.className = 'card-menu open'; m.id = 'file-ctx-menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = _workActions(s).map(a => '<div class="card-menu-item' + (a.danger ? ' danger' : '') + '" role="menuitem" data-act="' + a.key + '"><span class="mi">' + a.icon + '</span> ' + esc(a.label) + '</div>').join('');
-  m.addEventListener('click', ev => {
-    const it = ev.target.closest('[data-act]'); if (!it) return;
-    ev.stopPropagation(); _fileCtxClose();
-    ({ 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: deleteSession })[it.dataset.act](name);
-  });
-  document.body.appendChild(m);
-  _placeMenuAtPointer(m, e);
+  const s = _workRows().find(x => x.name === name); if (!s) return;
+  const go = { 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
+  _homeMenuShow(e, _workActions(s).map(a => ({ ...a, go: () => go[a.key](name) })));
+}
+// The live list can trail a loaded server by half a minute, so what was just
+// started, ended or deleted here is shown at once and the list catches up.
+function _workRows() {
+  const now = Date.now(), p = _home.pend = _home.pend || {};
+  const live = (sessions || []).filter(s => s.work);
+  for (const n of Object.keys(p)) if (now - p[n].at > 180000 || (!p[n].gone && live.some(s => s.name === n && (s.running || s.archived)))) delete p[n];
+  return Object.values(p).filter(x => x.row).map(x => x.row).concat(live.filter(s => !p[s.name]));
+}
+async function _workDelete(name) {
+  const s = _workRows().find(x => x.name === name) || {};
+  if (!(await showConfirm('Delete "' + (s.work_title || name) + '" and its conversation?', 'Delete', true))) return;
+  const r = await apiCall(API + '/api/sessions/' + encodeURIComponent(name) + '/delete', { method: 'POST', headers: { 'X-Amux-UI-Token': (window._AMUX_UI_TOKEN || '') } });
+  if (!r) return;
+  _home.pend[name] = { at: Date.now(), gone: true };
+  if (_home.term === name) _homeTerm('');
+  if (peekSession === name) closePeek();
+  _homeRenderWork();
+  fetchSessions();
 }
 // The same actions on a row here and in the open terminal's own menu.
 function _workActions(s) {
@@ -15592,7 +15708,7 @@ function _workActions(s) {
     { key: 'work-promote', icon: '&#x2191;', label: 'Promote to a worker', run: "_workPromote('" + n + "')" },
     { key: 'work-export', icon: _icon('send'), label: 'Send to a worker', run: "_workExport('" + n + "')" },
     s.running && !s.archived ? { key: 'work-end', icon: _icon('circle-stop'), label: 'End now', run: "_workEnd('" + n + "')" } : null,
-    { key: 'delete', icon: _icon('x'), label: 'Delete', danger: true, run: "deleteSession('" + n + "')" },
+    { key: 'delete', icon: _icon('x'), label: 'Delete', danger: true, run: "_workDelete('" + n + "')" },
   ].filter(Boolean);
 }
 async function _workPromote(name) {
@@ -15624,12 +15740,81 @@ async function _workExport(name) {
   const r = await _homeJson('/api/work/' + encodeURIComponent(name) + '/export', { method: 'POST', body: JSON.stringify({ worker, note }) });
   showToast(r.ok ? (worker ? 'Sent to ' + worker : 'Saved to ' + r.v.path) : 'Not sent: ' + (r.v.error || 'please try again'));
 }
-async function _workEnd(name) { await archiveSession(name); _homeRefresh(); }
-async function _workStart(text) {
-  const r = await _homeJson('/api/work', { method: 'POST', body: JSON.stringify({ text, yolo: _yoloDefault }) });
-  if (!r.ok) { showToast('Not started: ' + (r.v.error || 'please try again') + '. Your message is kept.'); return false; }
-  await fetchSessions();
-  _workOpen(r.v.name);
+async function _workEnd(name) {
+  const s = _workRows().find(x => x.name === name);
+  await archiveSession(name);
+  if (s) _home.pend[name] = { at: Date.now() - 120000, gone: true, row: { ...s, archived: true, running: false, pending: '' } };
+  _homeRenderWork();
+}
+// Starting one is kept on this device until the server names it: a stalled or
+// restarting server is retried with the same request id, which can only ever
+// make one terminal, and a reload picks it up again.
+const _WORK_STARTS = 'amux_work_starts';
+function _workStarts() { try { return JSON.parse(localStorage.getItem(_WORK_STARTS) || '[]'); } catch (e) { return []; } }
+function _workStartsSave(list) { try { localStorage.setItem(_WORK_STARTS, JSON.stringify(list)); } catch (e) { console.warn('[home] a starting terminal is not kept for a reload', e); } }
+function _workStart(text) {
+  const st = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2), text, at: Date.now() };
+  _workStartsSave(_workStarts().concat([st]));
+  _home.starting = st.id;
+  _homeTerm('');
+  _workStartRun(st);
+}
+const _workStartLive = {};   // by request id: { say, failed }
+async function _workStartRun(st) {
+  if (_workStartLive[st.id] && !_workStartLive[st.id].failed) return;
+  const live = _workStartLive[st.id] = { say: 'Opening a terminal' };
+  _homeRenderWork();
+  let name = '', title = '';
+  for (let n = 0; ; n++) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 30000);
+    let r = null, v = {};
+    try {
+      r = await fetch(API + '/api/work', { method: 'POST', _skipOutbox: true, signal: ctl.signal, headers: _authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ text: st.text, yolo: _yoloDefault, request_id: st.id }) });
+      v = await r.json().catch(() => ({}));
+    } catch (e) { console.warn('[home] starting a terminal: no answer yet', e); } finally { clearTimeout(t); }
+    if (!_workStarts().some(x => x.id === st.id)) return;   // cancelled
+    if (r && r.ok && v.name) { name = v.name; title = v.title; break; }
+    if (r && r.status < 500) { live.failed = v.error || 'amux refused it (HTTP ' + r.status + ')'; _homeRenderWork(); return; }
+    live.say = 'amux is not answering. Your task is kept and starts when it does';
+    _homeRenderWork();
+    await new Promise(res => setTimeout(res, Math.min(15000, 1500 * (n + 1))));
+  }
+  live.say = 'Starting Claude Code'; live.name = name;
+  _homeRenderWork();
+  // Shown once Claude Code is up, not while its shell is still loading.
+  for (let n = 0; n < 45; n++) {
+    const s = await _homeJson('/api/work/' + encodeURIComponent(name) + '?tail=0');
+    if (s.ok && s.v.status && s.v.status !== 'starting') { title = s.v.title || title; break; }
+    await new Promise(res => setTimeout(res, 1000));
+  }
+  _workStartsSave(_workStarts().filter(x => x.id !== st.id));
+  delete _workStartLive[st.id];
+  _workRows();
+  _home.pend[name] = { at: Date.now(), row: { name, work: true, work_title: title, pending: st.text ? 'working' : '', running: true, last_activity: Date.now() / 1000 } };
+  if (_home.starting === st.id) { _home.starting = ''; if (activeView === 'home' && _home.mode === 'work') _workOpen(name); }
+  _homeRenderWork();
+  fetchSessions();
+}
+function _workStartCancel(id) {
+  const st = _workStarts().find(x => x.id === id);
+  _workStartsSave(_workStarts().filter(x => x.id !== id));
+  delete _workStartLive[id];
+  if (_home.starting === id) _home.starting = '';
+  const i = document.getElementById('home-input');
+  if (st && !i.value) { i.value = st.text; _homeDraftSave(st.text); autoGrow(i); }
+  _homeRenderWork();
+}
+function _workStartShow(id) { _homeTerm(''); _home.starting = id; _homeRenderWork(); }
+function _workStartPane() {
+  const st = _home.mode === 'work' && !_home.term && _workStarts().find(x => x.id === _home.starting);
+  const el = document.getElementById('home-chat-body');
+  if (!st) { if (_home.mode === 'work' && el.innerHTML) el.innerHTML = ''; return false; }
+  const live = _workStartLive[st.id] || {}, id = escJs(st.id);
+  const html = '<div class="home-starting" role="status">' + (st.text ? '<div class="chat-msg chat-user"><div class="chat-bubble">' + esc(st.text) + '</div></div>' : '')
+    + (live.failed ? '<div class="home-starting-say failed">Not started: ' + esc(live.failed) + '</div><div class="home-card-actions"><button type="button" class="btn primary" onclick="_workStartRun(_workStarts().find(x=>x.id===\'' + id + '\'))">Try again</button><button type="button" class="btn" onclick="_workStartCancel(\'' + id + '\')">Edit it</button></div>'
+      : '<div class="home-starting-say"><span class="home-ring" aria-hidden="true"></span>' + esc(live.say || 'Opening a terminal') + '</div>') + '</div>';
+  if (el.innerHTML !== html) el.innerHTML = html;
   return true;
 }
 function _homeAttach(files) { for (const f of (files || [])) _enqueueUpload(f, _cardSink(_HOME_FILES)); }
@@ -15638,9 +15823,12 @@ function _homePaste(e) {
   if (files.length) { e.preventDefault(); _homeAttach(files); }
 }
 function _homeKey(e) {
+  const i = e.target, picking = i.parentElement.querySelector('.ac-list.open .at-item');
+  if (!picking && e.key === 'ArrowUp' && i.selectionStart === 0) { e.preventDefault(); cmdHistoryUp(i, ''); return; }
+  if (!picking && e.key === 'ArrowDown' && _cmdHistoryIdx !== -1) { e.preventDefault(); cmdHistoryDown(i, ''); return; }
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   // Enter picks from an open @ or # list (_atAttach) before it sends.
-  if (e.target.parentElement.querySelector('.ac-list.open .at-item')) return;
+  if (picking) return;
   e.preventDefault(); _homeSend();
 }
 // An answer, with each ```draft block (To:, Subject:, blank line, body) shown
@@ -15680,16 +15868,20 @@ function _homePlainName(n) {
   const w = String(n || '').replace(/[-_]+/g, ' ');
   return w.charAt(0).toUpperCase() + w.slice(1);
 }
-function _homeFill(t) {
-  const i = document.getElementById('home-input');
-  if (i) { i.value = t; i.focus(); _homeGrow(i); }
+// What is typed is kept per chat, and per side for a new one, on this device.
+function _homeDraftKey() { return 'amux_home_draft_' + (_home.mode === 'work' ? 'work' : _chatx.open || _home.open || 'chats'); }
+function _homeDraftGet() { try { return localStorage.getItem(_homeDraftKey()) || ''; } catch (e) { return ''; } }
+function _homeDraftSave(v) {
+  try { if (v) localStorage.setItem(_homeDraftKey(), v); else localStorage.removeItem(_homeDraftKey()); } catch (e) { console.warn('[home] draft not kept', e); }
 }
-function _homeGrow(i) {
-  i.style.height = 'auto';
-  i.style.height = Math.min(i.scrollHeight, 160) + 'px';
+function _homeClear() {
+  const i = document.getElementById('home-input');
+  i.value = ''; _homeDraftSave(''); autoGrow(i);
+  _clearCardFiles(_HOME_FILES);
 }
 function _homeOpenOutcome(id) {
   _home.detailsFor = null;
+  _homeCloseThread();
   _home.open = id;
   _homeSeenInit(); _home.seen[id] = Date.now(); _homeSeenSave();
   _home.detail = null;
@@ -15700,7 +15892,21 @@ function _homeOpenOutcome(id) {
   _homeEnsureTimer();
   _homeLoadOutcome(id, false);
 }
+function _homeShowThread(id) {
+  if (_home.mode !== 'chats') { _home.mode = 'chats'; try { localStorage.setItem('amux_home_mode', 'chats'); } catch (e) { console.warn('[home] storage unwritable', e); } }
+  _home.open = null; _home.detailsFor = null; _home.extras = false;
+  _homeSeenInit(); _home.seen[id] = Date.now(); _homeSeenSave();
+  _chatx.open = id;
+  _homeModePaint();
+}
+function _homeCloseThread() {
+  if (!_chatx.open) return;
+  _home.seen[_chatx.open] = Date.now(); _homeSeenSave();
+  _chatx.open = null; _chatx.cur = null;
+  _chatUnmount('chatx-body');
+}
 function _homeBack() {
+  _homeCloseThread();
   _home.detailsFor = null;
   if (_home.open) { _home.seen[_home.open] = Date.now(); _homeSeenSave(); }
   _home.open = null;
@@ -15845,7 +16051,7 @@ function _homeRenderOutcome(o) {
   if (pane && working) pane.scrollTop = pane.scrollHeight;
   else if (pane && newest) pane.scrollTop = Math.max(0, newest.offsetTop - pane.offsetTop - (head ? head.offsetHeight : 0) - 8);
   const i = document.getElementById('home-input');
-  if (i) i.placeholder = 'Reply or ask a follow-up';
+  if (i && i.placeholder !== 'Reply or ask a follow-up') { i.placeholder = 'Reply or ask a follow-up'; if (!i.value) { i.value = _homeDraftGet(); autoGrow(i); } }
 }
 // Details: what the helper looked at and set up for this request, read from
 // its own tool calls (the emails it opened, the searches it ran, the
@@ -15923,11 +16129,24 @@ async function _homeSend() {
   const btn = document.getElementById('home-send');
   if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
   if (work) {
-    const started = await _workStart(text);
     _home.sending = false;
     if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
-    if (started) { i.value = ''; _homeGrow(i); _clearCardFiles(_HOME_FILES); }
-    _homeRenderWork();
+    _homeClear();
+    _workStart(text);
+    return;
+  }
+  // A worker named with @ gets it; otherwise it is a chat with your model.
+  const named = (text.match(/(?:^|[^\w.@/])@([\w][\w.-]*)/g) || []).some(m => { const n = m.slice(m.indexOf('@') + 1).toLowerCase(); return (sessions || []).some(s => !s.archived && !s.work && s.name.toLowerCase() === n); });
+  if (!_home.open && (_chatx.open || !named)) {
+    const id = _chatx.open || await _chatxNew();
+    _home.sending = false;
+    if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    if (!id) return;
+    _homeClear();
+    const res = await doSend(_chatxKey(id), text);
+    if (['failed', 'local-failed', 'declined'].includes(res)) { if (!i.value) { i.value = text; _homeDraftSave(text); autoGrow(i); } return; }
+    if (_chat.name === _chatxKey(id)) _chatRender();
+    setTimeout(_chatxLoad, 600);
     return;
   }
   const body = { text };
@@ -15943,8 +16162,7 @@ async function _homeSend() {
   _home.sending = false;
   if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
   if (!r.ok) { showToast('Not sent: ' + (r.v.error || 'please try again') + '. Your message is kept.'); if (!_home.open) document.getElementById('home-chat-body').innerHTML = ''; _homePaint(); _homeRefresh(); return; }
-  if (i) { i.value = ''; _homeGrow(i); }
-  _clearCardFiles(_HOME_FILES);
+  _homeClear();
   const id = r.v.outcome?.id;
   if (id) _homeOpenOutcome(id);
 }
@@ -17599,6 +17817,7 @@ function _draftInputChanged(input) {
   if (!input) return;
   const id = input.id || '';
   if (id === 'peek-cmd-input' || id === 'peek-input-fs-ta') _draftSave(_peekComposerTarget(), input.value);
+  else if (id === 'home-input') _homeDraftSave(input.value);
   else if (id.startsWith('input-')) _draftSave(id.slice(6), input.value);
 }
 // THE CARET STAYS WHERE THE OWNER PUT IT (owner, 2026-12-20: "sometimes when
@@ -22189,7 +22408,7 @@ function _chatOnEvent(name, m) {
 // peekSession is the coding worker and _chat.name the companion, and a
 // peekSession-only check left the tab on "Loading chat..." forever.
 function _chatShowing() {
-  if (_chat.name && _chat.host === 'chatx-body') return activeView === 'chat' && typeof _chatx !== 'undefined' && _chat.name === _chatxKey(_chatx.open);
+  if (_chat.name && _chat.host === 'chatx-body') return activeView === 'home' && typeof _chatx !== 'undefined' && _chat.name === _chatxKey(_chatx.open);
   return !!_chat.name && (_chat.name === peekSession
     || (typeof _peekChatTarget === 'function' && _peekChatTarget() === _chat.name));
 }
@@ -23026,7 +23245,7 @@ function openPeek(name, opts) {
     const el = document.getElementById('peek-cmd-input');
     if (el && el.offsetParent !== null && _peekComposerShown === name) el.focus({ preventScroll: true });
   }, 50);
-  document.getElementById('peek-title').textContent = peekSessionRecord.work ? peekSessionRecord.work_title || name : name;
+  document.getElementById('peek-title').textContent = peekSessionRecord.work ? peekSessionRecord.work_title || name : window._peekWork || name;
   const _peekSess = sessions.find(s => s.name === name);
   const _peekTask = _peekSess && _peekSess.task_name;
   _bindPeekTaskIdentity(_peekSess, openIdentity);
@@ -25309,6 +25528,8 @@ document.addEventListener('contextmenu', (e) => {
   if (link) _fileCtxMenu(e, link); else _fileCtxClose();
 });
 document.addEventListener('click', () => { if (_fileCtx) _fileCtxClose(); });
+// A click in a terminal beside it lands in another page: this one only loses focus.
+window.addEventListener('blur', () => { if (_fileCtx) _fileCtxClose(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && _fileCtx) _fileCtxClose(); });
 
 async function _openPathFromOutput(p) {
@@ -28266,9 +28487,13 @@ function _peekMoreClose() {
   const m = document.getElementById('peek-more-menu');
   if (m) m.classList.remove('open');
 }
+// The box a composer tool writes to: Home's when no worker is open over it.
+function _composerBox() { return document.getElementById(activeView === 'home' && !peekSession ? 'home-input' : 'peek-cmd-input'); }
 function _expandPeekInput() {
-  const inp = document.getElementById('peek-cmd-input');
+  const inp = _composerBox();
   const fs = document.getElementById('peek-input-fs');
+  // It lives in the worker view, which is hidden under Home.
+  if (inp && inp.id === 'home-input' && fs.parentElement !== document.body) { fs._home = fs.parentElement; document.body.appendChild(fs); }
   const ta = document.getElementById('peek-input-fs-ta');
   if (!inp || !fs || !ta) return;
   ta.value = inp.value;
@@ -28277,14 +28502,15 @@ function _expandPeekInput() {
   setTimeout(() => { ta.focus(); try { ta.selectionStart = ta.selectionEnd = ta.value.length; } catch (e) {} }, 50);
 }
 function _collapsePeekInput() {
-  const inp = document.getElementById('peek-cmd-input');
+  const inp = _composerBox();
   const fs = document.getElementById('peek-input-fs');
   const ta = document.getElementById('peek-input-fs-ta');
   if (inp && ta) { inp.value = ta.value; _draftInputChanged(inp); if (typeof autoGrow === 'function') autoGrow(inp); }
-  if (fs) fs.classList.remove('open');
+  if (fs) { fs.classList.remove('open'); if (fs._home) { fs._home.appendChild(fs); fs._home = null; } }
   if (inp) setTimeout(() => inp.focus({ preventScroll: true }), 30);
 }
 function _fsSend() {
+  if (_composerBox().id === 'home-input') { _collapsePeekInput(); _homeSend(); return; }
   const inp = document.getElementById('peek-cmd-input');
   const ta = document.getElementById('peek-input-fs-ta');
   const fs = document.getElementById('peek-input-fs');
@@ -28307,14 +28533,14 @@ function _openSavedMessages() {
   const m = document.getElementById('saved-messages-modal');
   if (!m) return;
   m.classList.add('active');
-  _smScope = 'session';
+  _smScope = peekSession ? 'session' : 'all';
   const st = document.getElementById('sm-scope-session'), al = document.getElementById('sm-scope-all');
   if (st) st.classList.add('active');
   if (al) al.classList.remove('active');
   const title = document.getElementById('sm-title');
   if (title) title.innerHTML = ('' + _icon('save') + ' Saved messages') + (peekSession ? ' &middot; <span style="color:var(--dim);font-weight:400;">' + peekSession.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</span>' : '');
   const nt = document.getElementById('sm-new');
-  const curInp = document.getElementById('peek-cmd-input');
+  const curInp = _composerBox();
   if (nt) nt.value = (curInp && curInp.value.trim()) ? curInp.value : '';   // "save this draft" flow
   _smRefresh();
 }
@@ -28364,7 +28590,7 @@ async function _smRefresh() {
       _smRefresh();
     };
     el.onclick = () => {
-      const inp = document.getElementById('peek-cmd-input');
+      const inp = _composerBox();
       if (inp) { inp.value = it.text || ''; _draftInputChanged(inp); if (typeof autoGrow === 'function') autoGrow(inp); }
       _closeSavedMessages();
       if (inp) setTimeout(() => inp.focus({ preventScroll: true }), 40);
@@ -29914,6 +30140,7 @@ function _atGenPick(i) {
   if (!cur || !cur.dd._atItems || !cur.dd._atItems[i]) return;
   const inp = cur.inp;
   if (cur.dd._atKind === 'file') { _hashInsert(inp, cur.dd, i); return; }
+  if (cur.dd._atKind === 'slash') { inp.value = cur.dd._atItems[i].cmd + ' '; _draftInputChanged(inp); cur.dd.classList.remove('open'); inp.focus(); return; }
   const at = _atQuery(inp);
   if (!at) return;
   const name = cur.dd._atItems[i].name;
@@ -29964,12 +30191,25 @@ function _atPlaceAtCaret(inp, dd) {
 }
 // opts.filesWorker: a function returning the worker this input writes to;
 // given, # offers recent files too (a composer). Omitted, # is left alone.
+function _atSlashRender(inp, dd) {
+  const val = inp.value;
+  if (val[0] !== '/') return false;
+  if (val === '/' && Date.now() - _slashCmdsLoadedAt > 5000) _loadSlashCommands();
+  const again = () => { if (inp.value === val && document.activeElement === inp && !_atSlashRender(inp, dd)) dd.classList.remove('open'); };
+  if (_slashCmdsLoading) _slashCmdsLoading.then(again);
+  const items = _slashAcMatches(val.toLowerCase(), again).filter(c => c.cmd !== val.trim());
+  if (!items.length) return false;
+  dd.innerHTML = items.map((c, i) => '<div class="ac-item at-item' + (c.example ? ' ac-example' : '') + '" onmousedown="event.preventDefault();_atGenPick(' + i + ')">' + _slashAcRow(c) + '</div>').join('');
+  dd._atItems = items; dd._atKind = 'slash';
+  dd.classList.add('open');
+  _atGenCur = { inp, dd };
+  return true;
+}
 function _atAttach(inp, opts) {
   if (!inp || inp._atWired) return;
   inp._atWired = true;
   const filesWorker = opts && typeof opts.filesWorker === 'function' ? opts.filesWorker : null;
-  // opts.workers: false right now means @ offers nobody here (# still offers files).
-  const workers = opts && typeof opts.workers === 'function' ? opts.workers : () => true;
+  const slash = !!(opts && opts.slash);   // a leading / offers the worker input's commands
   const wrap = inp.parentElement;
   if (getComputedStyle(wrap).position === 'static') wrap.style.position = 'relative';
   const dd = document.createElement('div');
@@ -29981,7 +30221,7 @@ function _atAttach(inp, opts) {
   inp.addEventListener('input', () => {
     _atGenCur = { inp, dd };
     sel = -1;
-    if (!_atRender(inp, dd, '_atGenPick', filesWorker ? (filesWorker() || '') : undefined) || (dd._atKind === 'worker' && !workers())) dd.classList.remove('open');
+    if (!_atRender(inp, dd, '_atGenPick', filesWorker ? (filesWorker() || '') : undefined)) { if (!slash || !_atSlashRender(inp, dd)) dd.classList.remove('open'); }
     else _atPlaceAtCaret(inp, dd);
   });
   inp.addEventListener('keydown', (e) => {
@@ -36483,11 +36723,11 @@ function _focusPeekComposer() {
   requestAnimationFrame(() => { inp.selectionStart = inp.selectionEnd = inp.value.length; });
 }
 function _pickCmdHistory(text) {
-  const inp = document.getElementById('peek-cmd-input');
+  const inp = _composerBox();
   if (inp) {
     inp.value = _msgStripPrefix(text); _draftInputChanged(inp);
     autoGrow(inp);
-    _focusPeekComposer();
+    if (inp.id === 'home-input') inp.focus(); else _focusPeekComposer();
   }
   closeCmdHistoryModal();
 }
@@ -53530,6 +53770,7 @@ if (!_nativeTabs) {
 }
 
 function switchView(view) {
+  if (view === 'chat') view = 'home';   // the Chat tab's chats are in Home
   // The Proxies tab is retired (MSG-95893); a saved #view=proxies lands on
   // Apps, where a local app is now shared. 'apps' is the Apps tab's address
   // name; its internal view id is still 'pages' (see _viewHashName).
@@ -53581,7 +53822,7 @@ function switchView(view) {
     ['pages', 'pages', 'flex'], ['artifacts', 'artifacts', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
     ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['social', 'social', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
     ['home', 'home', 'flex'], ['policies', 'policies', 'flex'], ['boxes', 'boxes', 'flex'], ['craft', 'craft', 'flex'],
-    ['factories', 'factories', 'flex'], ['chat', 'chat', 'flex'],
+    ['factories', 'factories', 'flex'],
   ];
   for (const [domId, name, display] of _svViews) {
     const ve = document.getElementById(domId + '-view');
@@ -53631,7 +53872,7 @@ function switchView(view) {
   if (view === 'bluetooth') _btInit(); else if (typeof _btLeave === 'function') _btLeave();
   if (view === 'mdai') _mdaiTabLoad();
   if (view === 'email') _emailLoad();
-  if (view === 'chat') _chatxEnter();
+
   if (view === 'calls') _callsLoad(); else if (typeof _callsClose === 'function' && _callsOpenId) _callsClose();
   if (view === 'outbound') _obEnter(); else if (typeof _obLeave === 'function') _obLeave();
   if (view === 'social') _sqLoad(); else if (typeof _sqMoreClose === 'function') _sqMoreClose();
@@ -53690,7 +53931,6 @@ function switchView(view) {
 // phone the list and the conversation are two screens, each with one row of
 // controls above and the composer below.
 const _chatx = { list: [], cur: null, open: null, q: '', archived: false, err: '', seq: 0, ac: { open: false, items: [], i: 0 }, searchTimer: 0 };
-const _CHATX_FILES = '__chatx__';
 function _chatxKey(id) { return id + '@thread'; }
 // The open chat's record. A search or the Archived list can leave the open chat
 // out of the rows, so its last known record is kept: the header and the menu
@@ -53717,28 +53957,9 @@ async function _chatxFetchCur() {
 function _chatxTurnEnded(name) {
   if (/@thread$/.test(name || '')) setTimeout(_chatxLoad, 400);
 }
-function _chatxFit() {
-  const view = document.getElementById('chat-view');
-  if (!view || view.style.display === 'none') return;
-  requestAnimationFrame(() => { window.scrollTo(0, 0); view.style.setProperty('--chatx-top', Math.max(0, view.getBoundingClientRect().top) + 'px'); });
-}
-window.addEventListener('resize', _chatxFit);
-async function _chatxEnter() {
-  _chatxFit();
-  if (typeof boardItems !== 'undefined' && !(boardItems || []).length && typeof fetchBoard === 'function') fetchBoard();
-  // A phone opens on the list after a reload; a wide screen reopens the last
-  // chat beside it. A chat opened earlier in this visit stays open on both.
-  if (!_chatx.open && window.innerWidth > 600) { try { _chatx.open = localStorage.getItem('amux_chatx_open') || null; } catch (e) { console.warn('[chat] last open chat unreadable', e); } }
-  await _chatxLoad();
-  await _chatxFetchCur();
-  if (_chatx.open && _chat.name !== _chatxKey(_chatx.open)) _chatxOpen(_chatx.open, true);
-  else _chatxRenderHead();
-}
 async function _chatxLoad() {
   const seq = ++_chatx.seq;
   const qs = new URLSearchParams();
-  if (_chatx.q) qs.set('q', _chatx.q);
-  if (_chatx.archived) qs.set('archived', '1');
   try {
     const r = await fetch(API + '/api/chats?' + qs, { headers: _authHeaders() });
     const d = await r.json().catch(() => ({}));
@@ -53749,42 +53970,17 @@ async function _chatxLoad() {
     if (seq !== _chatx.seq) return;
     _chatx.err = 'Could not load chats: ' + e.message;
   }
-  _chatxRenderList();
+  _homeRenderList();
   _chatxRenderHead();
   // A chat answering out of view has no stream here: look again until it is done.
   clearTimeout(_chatx.busyTimer);
-  if (activeView === 'chat' && _chatx.list.some(c => c.busy)) _chatx.busyTimer = setTimeout(_chatxLoad, 4000);
+  if (activeView === 'home' && _chatx.list.some(c => c.busy)) _chatx.busyTimer = setTimeout(_chatxLoad, 4000);
 }
 function _chatxWhen(ts) {
   if (!ts) return '';
   return typeof timeAgo === 'function' ? timeAgo(Math.floor(ts)) : new Date(ts * 1000).toLocaleString();
 }
-function _chatxRenderList() {
-  const el = document.getElementById('chatx-threads');
-  if (!el) return;
-  const arch = document.getElementById('chatx-archived-btn');
-  if (arch) { arch.classList.toggle('active', _chatx.archived); arch.setAttribute('aria-pressed', String(_chatx.archived)); }
-  if (_chatx.err) { el.innerHTML = '<div class="chatx-empty">' + esc(_chatx.err) + '</div>'; return; }
-  if (!_chatx.list.length) {
-    el.innerHTML = '<div class="chatx-empty">' + (_chatx.q ? 'No chats match.' : _chatx.archived ? 'No archived chats.'
-      : 'No chats yet. Start one with New chat. A chat reads and acts on amux for you, and you can send it to a worker later.') + '</div>';
-    return;
-  }
-  el.innerHTML = _chatx.list.map(c => {
-    // The preview is a reply's markdown: show its words, not its marks.
-    const sub = String(c.match && c.match !== 'title' ? c.match : (c.preview || '')).replace(/[#*`_>|]+/g, '').replace(/\s+/g, ' ').trim();
-    const pushed = (c.pushes || []).length ? ' · sent to ' + esc(c.pushes[c.pushes.length - 1].worker) : '';
-    return '<button type="button" class="chatx-row' + (c.id === _chatx.open ? ' active' : '') + '" data-chat-id="' + esc(c.id) + '" onclick="_chatxOpen(\'' + escJs(c.id) + '\')">'
-      + '<span class="chatx-row-top"><span class="chatx-row-title">' + (c.pinned ? '<span class="chatx-pin" aria-label="Pinned">' + _icon('pin') + '</span>' : '')
-      + esc(c.title || 'New chat') + '</span><span class="chatx-row-when">' + (c.busy ? '<span class="chatx-busy" title="Answering"></span>' : '') + esc(_chatxWhen(c.updated)) + '</span></span>'
-      + '<span class="chatx-row-sub">' + esc(sub.slice(0, 140)) + pushed + '</span></button>';
-  }).join('');
-}
 function _chatxRenderHead() {
-  const view = document.getElementById('chat-view');
-  if (view) view.classList.toggle('has-open', !!_chatx.open);
-  const cb = document.getElementById('chatx-body');
-  if (cb && !_chatx.open && !cb.innerHTML.trim()) cb.innerHTML = '<div class="chatx-empty">Choose a chat, or type below to start one.</div>';
   const c = _chatxCur();
   const t = document.getElementById('chatx-title');
   if (t) t.textContent = c ? (c.title || 'New chat') : (_chatx.open ? 'Chat' : 'No chat open');
@@ -53813,31 +54009,25 @@ function _chatxRenderHead() {
 }
 function _chatxOpen(id, quiet) {
   if (!id) return;
-  _chatx.open = id;
+  if (activeView !== 'home') switchView('home');
+  _homeShowThread(id);
   try { localStorage.setItem('amux_chatx_open', id); } catch (e) { console.warn('[chat] storage unwritable', e); }
   _chatxRenderHead();
-  document.querySelectorAll('#chatx-threads .chatx-row').forEach(r => r.classList.toggle('active', r.dataset.chatId === id));
   _chatMount(_chatxKey(id), 'chatx-body');
   _chatxFetchCur();
   if (!quiet) _navVisit('chat', id, (_chatxCur() || {}).title || 'Chat');
-  renderCardFiles(_CHATX_FILES);
-  const inp = document.getElementById('chatx-input');
-  if (inp && window.innerWidth > 600) setTimeout(() => inp.focus(), 0);
+  if (window.innerWidth > 760) document.getElementById('home-input').focus({ preventScroll: true });
 }
 // Phone: back from the conversation to the list.
 function _chatxBack() {
-  _chatx.open = null;
-  _chatUnmount('chatx-body');
-  _chatxLoad();
+  _homeBack();
 }
 async function _chatxNew() {
   try {
     const r = await fetch(API + '/api/chats', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: '{}', _skipOutbox: true });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { showToast('Could not start a chat: ' + (d.error || 'HTTP ' + r.status), 'error'); return null; }
-    _chatx.q = ''; _chatx.archived = false;
-    const s = document.getElementById('chatx-search'); if (s) s.value = '';
-    _chatx.list = [d];
+    _chatx.list = [d, ..._chatx.list];
     _chatx.cur = d;
     _chatxOpen(d.id);
     _chatxLoad();
@@ -53845,12 +54035,6 @@ async function _chatxNew() {
     return d.id;
   } catch (e) { showToast('Could not start a chat: ' + e.message, 'error'); return null; }
 }
-function _chatxSearch(v) {
-  _chatx.q = (v || '').trim();
-  clearTimeout(_chatx.searchTimer);
-  _chatx.searchTimer = setTimeout(_chatxLoad, 200);
-}
-function _chatxToggleArchived() { _chatx.archived = !_chatx.archived; _chatxLoad(); }
 async function _chatxPatch(body) {
   const id = _chatx.open; if (!id) return null;
   const r = await fetch(API + '/api/chats/' + encodeURIComponent(id), { method: 'PATCH', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), _skipOutbox: true });
@@ -53859,7 +54043,7 @@ async function _chatxPatch(body) {
   const i = _chatx.list.findIndex(c => c.id === id);
   if (i >= 0) _chatx.list[i] = d;
   _chatx.cur = d;
-  _chatxRenderList(); _chatxRenderHead();
+  _homeRenderList(); _chatxRenderHead();
   return d;
 }
 async function _chatxRename() {
@@ -53892,13 +54076,14 @@ async function _chatxAct(act) {
   if (act === 'worker') { const p = c.pushes || []; if (p.length) openPeek(p[p.length - 1].worker); return; }
   if (act === 'archive') {
     await _chatxPatch({ archived: !c.archived });
-    _chatx.open = null; _chatUnmount(); _chatxLoad(); return;
+    _homeBack(); return;
   }
   if (act === 'delete') {
     if (!(await showConfirm('Delete "' + (c.title || 'this chat') + '" and all its messages? This cannot be undone.', 'Delete', true))) return;
     const r = await fetch(API + '/api/chats/' + encodeURIComponent(c.id), { method: 'DELETE', headers: _authHeaders(), _skipOutbox: true });
     if (!r.ok) { showToast('Could not delete the chat (HTTP ' + r.status + ')', 'error'); return; }
-    _chatx.open = null; _chatUnmount();
+    _chatx.list = _chatx.list.filter(x => x.id !== c.id);
+    _homeBack();
     try { localStorage.removeItem('amux_chatx_open'); } catch (e) { console.warn('[chat] storage unwritable', e); }
     _chatxLoad();
   }
@@ -53944,71 +54129,11 @@ async function _chatxPush() {
     const i = _chatx.list.findIndex(x => x.id === c.id);
     if (i >= 0 && d.chat) _chatx.list[i] = d.chat;
     if (d.chat && _chatx.open === c.id) _chatx.cur = d.chat;
-    _chatxRenderList(); _chatxRenderHead();
+    _homeRenderList(); _chatxRenderHead();
     showToast((d.push.kind === 'new_worker' ? 'Started ' : 'Sent to ') + d.push.worker);
     if (kind === 'new' && typeof fetchSessions === 'function') fetchSessions();
   } catch (e) { showToast('Not sent: ' + e.message, 'error'); }
 }
-function _chatxAttach(files) { for (const f of (files || [])) _enqueueUpload(f, _cardSink(_CHATX_FILES)); }
-function _chatxPaste(e) {
-  const files = [...((e.clipboardData && e.clipboardData.files) || [])];
-  if (!files.length) return;
-  e.preventDefault(); _chatxAttach(files);
-}
-async function _chatxSend() {
-  const el = document.getElementById('chatx-input');
-  if (!el) return;
-  let id = _chatx.open;
-  const cf = _cardFiles[_CHATX_FILES] || [];
-  if (_blockedByAttachment(cf)) return;
-  const refs = cf.filter(f => f.path).map(f => '@' + f.path).join(' ');
-  const typed = el.value.trim();
-  const text = typed ? (refs ? typed + ' ' + refs : typed) : refs;
-  if (!text) return;
-  if (!id) id = await _chatxNew();
-  if (!id) return;
-  el.value = ''; el.style.height = '';
-  _clearCardFiles(_CHATX_FILES);
-  _chatx.ac.open = false; document.getElementById('chatx-ac')?.classList.remove('open');
-  const res = await doSend(_chatxKey(id), text);
-  if (res === 'failed' || res === 'local-failed' || res === 'declined') {
-    if (!el.value) el.value = typed;
-    return;
-  }
-  if (_chat.name === _chatxKey(id)) _chatRender();
-  // The first message names an untitled chat (server side); show it.
-  setTimeout(_chatxLoad, 600);
-}
-// @worker: the same candidates and keys as the Messages composer, workers only.
-function _chatxOnInput(el) {
-  if (typeof autoGrow === 'function') autoGrow(el);
-  const upto = el.value.slice(0, el.selectionStart); const m = upto.match(/(^|\s)@([\w.\-]*)$/);
-  const ac = document.getElementById('chatx-ac'); if (!ac) return;
-  if (m) {
-    const q = m[2].toLowerCase();
-    _chatx.ac.items = (typeof sessions !== 'undefined' ? sessions : []).filter(s => !s.archived && s.name.toLowerCase().includes(q)).map(s => s.name).slice(0, 8);
-    _chatx.ac.i = 0; _chatx.ac.open = _chatx.ac.items.length > 0;
-    ac.innerHTML = _chatx.ac.items.map((w, i) => '<button type="button" class="' + (i === 0 ? 'sel' : '') + '" onmousedown="event.preventDefault();_chatxAcPick(' + i + ')"><span>' + esc(w) + '</span><small>worker</small></button>').join('');
-    ac.classList.toggle('open', _chatx.ac.open);
-  } else { _chatx.ac.open = false; ac.classList.remove('open'); }
-}
-function _chatxAcPick(i) {
-  const w = _chatx.ac.items[i]; if (!w) return;
-  const el = document.getElementById('chatx-input'); const pos = el.selectionStart;
-  const before = el.value.slice(0, pos).replace(/@([\w.\-]*)$/, '@' + w + ' ');
-  el.value = before + el.value.slice(pos); el.selectionStart = el.selectionEnd = before.length;
-  _chatx.ac.open = false; document.getElementById('chatx-ac').classList.remove('open'); el.focus();
-}
-function _chatxOnKey(e) {
-  if (_chatx.ac.open) {
-    const btns = document.querySelectorAll('#chatx-ac button');
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); _chatx.ac.i = (_chatx.ac.i + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length; btns.forEach((b, i) => b.classList.toggle('sel', i === _chatx.ac.i)); return; }
-    if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); _chatxAcPick(_chatx.ac.i); return; }
-    if (e.key === 'Escape') { _chatx.ac.open = false; document.getElementById('chatx-ac').classList.remove('open'); return; }
-  }
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.innerWidth > 600) { e.preventDefault(); _chatxSend(); }
-}
-
 // ── Calls tab (api/calls.rs, docs/design/phone-calls.md) ─────────────────────
 // Every call a worker asked for, newest first. A held call waits for the
 // owner's Approve here; a row opens a drawer with the goal and transcript.
@@ -87764,7 +87889,7 @@ function _cvMoreToggle(e, id) {
   m.classList.toggle('open', willOpen);
   if (willOpen) setTimeout(() => document.addEventListener('click', _cvMoreClose, { once: true }), 0);
 }
-function _cvMoreClose() { document.querySelectorAll('#messages-view .peek-more-menu.open').forEach(m => m.classList.remove('open')); }
+function _cvMoreClose() { document.querySelectorAll('#messages-view .peek-more-menu.open, #home-view .peek-more-menu.open').forEach(m => m.classList.remove('open')); }
 function _cvDictate(id) {
   const el = document.getElementById(id); if (!el) return;
   try { _hkDictate(el); } catch (e) { showToast('Dictation unavailable: ' + e.message, 'error'); }
@@ -93379,7 +93504,7 @@ function _cmdkOpen(r) {
     case 'payment': openVault('payments'); break;
     case 'connector': switchView('connectors'); break;
     case 'skill': switchView('skills'); _cmdkFill('skills-search', r.id); break;
-    case 'chat': switchView('chat'); _chatxOpen(r.id); break;
+    case 'chat': _chatxOpen(r.id); break;
   }
 }
 

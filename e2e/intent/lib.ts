@@ -53,8 +53,13 @@ export async function ask(page: Page, text: string) {
   if (await page.locator('#home-composer').isHidden()) await page.locator('#tab-home').click();
   if (await page.locator('.home-back').isVisible()) await page.locator('.home-back').click();
   else if (await page.locator('#home-new').isVisible()) await page.locator('#home-new').click();
-  await page.locator('#home-input').fill(text);
-  await page.locator('#home-send').click();
+  // Routed by amux (what ideas and goals use). Typed with nobody named, it is a
+  // chat with the model instead (chat-sessions.spec.ts).
+  await page.evaluate(async (t) => {
+    const w = window as any, r = await w._homeJson('/api/intent/outcomes', { method: 'POST', body: JSON.stringify({ text: t }) });
+    if (!r.ok) throw new Error('not routed: ' + JSON.stringify(r.v));
+    w._homeOpenOutcome(r.v.outcome.id);
+  }, text);
   await expect(page.locator('.home-thread-title')).toBeVisible({ timeout: LIVE ? 180_000 : 90_000 });
   await expect(page.locator('.home-receipt')).not.toBeEmpty();
   // An open conversation shows only itself: what is coming up and ideas wait on the list.

@@ -6915,7 +6915,14 @@ pub async fn create_session_legacy(
         let n = name.clone();
         let p = prompt.clone();
         let a = author.clone();
+        let open_with_prompt = !p.is_empty() && provider == "claude" && !s("work_title").is_empty();
         tokio::spawn(async move {
+            if open_with_prompt {
+                let (ok, detail) = crate::api::session_verbs::start_with_prompt(&st, &n, &p, &a).await;
+                tracing::info!(session = %n, ok, %detail, measured = true, n_considered = 1, verdict = "work_opened_with_prompt",
+                    "a Work terminal was started on its task");
+                return;
+            }
             if !p.is_empty() {
                 // The owner's first instruction. Queued durably before the
                 // start, so a failed start keeps it; a failed QUEUE was

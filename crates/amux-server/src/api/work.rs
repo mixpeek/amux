@@ -11,16 +11,20 @@
 //! (`board_drive::retire_intent_workers`), which ends its processes and keeps
 //! its conversation. The owner's next send wakes it (`session_verbs::send_post`).
 //!
-//! - `POST /api/work {text?, yolo?}`: start one.
+//! - `POST /api/work {text?, yolo?}`: start one, already working on `text`. A
+//!   person, an MCP client or a worker may; a worker's is the owner's to read.
+//! - `GET  /api/work`: every one, newest first.
+//! - `GET  /api/work/{name}`: its state, its last answer and `tail` of the conversation.
+//! - `POST /api/work/{name}/send {text}`: say more; it wakes if it had shut down.
 //! - `POST /api/work/{name}/promote`: make it an ordinary worker.
 //! - `POST /api/work/{name}/export {worker?, note?}`: write its conversation to
 //!   a file and, when a worker is named, send that worker the file.
 
 use super::{outcome_plan, session_verbs as sv, AppState};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
@@ -32,7 +36,9 @@ pub(crate) const IDLE_MINUTES_DEFAULT: f64 = 10.0;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/work", post(start))
+        .route("/api/work", get(list).post(start))
+        .route("/api/work/{name}", get(read))
+        .route("/api/work/{name}/send", post(send))
         .route("/api/work/{name}/promote", post(promote))
         .route("/api/work/{name}/export", post(export))
 }
@@ -45,11 +51,74 @@ pub(crate) fn is_work(name: &str) -> bool {
     sv::env_flag_on(sv::parse_env(name).get(WORK_KEY))
 }
 
+/// The words of a request that say what it is about.
+fn telling_words(text: &str) -> Vec<&str> {
+    const SMALL: &[&str] = &["a", "an", "and", "are", "at", "be", "can", "could", "do", "for", "from", "go", "i", "if", "im", "in", "is", "it", "its", "me",
+        "my", "of", "on", "or", "please", "should", "so", "tell", "that", "the", "their", "them", "this", "through", "thru", "to", "u", "up", "we", "what",
+        "with", "you", "your", "all"];
+    let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let telling: Vec<&str> = words.iter().copied().filter(|w| !SMALL.contains(&w.to_lowercase().as_str())).collect();
+    if telling.is_empty() { words } else { telling }
+}
+
+/// The worker and folder name: the title's words, two at most.
+fn slug_of(title: &str) -> String {
+    let s = title.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).take(2).collect::<Vec<_>>().join("-");
+    if s.is_empty() { "terminal".into() } else { s.chars().take(40).collect() }
+}
+
 fn title_of(text: &str) -> String {
     if text.trim().is_empty() {
         return BLANK_TITLE.into();
     }
-    super::intent::fallback_title(text).replace(['"', '\\', '$', '`'], "'")
+    let words = telling_words(text);
+    let mut c = words.iter().take(2).copied().collect::<Vec<_>>().join(" ");
+    if c.is_empty() {
+        return BLANK_TITLE.into();
+    }
+    c[..1].make_ascii_uppercase();
+    c
+}
+
+/// A model's name for a task, held to two plain words; None when it is not a name.
+pub(crate) fn two_words(raw: &str) -> Option<String> {
+    let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let words: Vec<String> = line.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric() || *c == '-').collect::<String>())
+        .filter(|w| !w.is_empty()).collect();
+    if words.is_empty() || words.len() > 4 {
+        return None;   // a sentence is an answer, not a name
+    }
+    Some(words[..words.len().min(2)].join(" ").chars().take(40).collect())
+}
+
+/// The model was slow or the terminal was blank: name it when it answers. Its
+/// folder keeps the name it was made with.
+fn name_later(name: &str, text: &str) {
+    if cfg!(test) || text.trim().is_empty() {
+        return;
+    }
+    let (name, text) = (name.to_string(), text.to_string());
+    tokio::spawn(async move {
+        if let Some(title) = sv::name_for_task(&text, std::time::Duration::from_secs(60)).await {
+            if is_work(&name) {
+                sv::set_work_title(&name, &title);
+            }
+        }
+    });
+}
+
+const REQUEST_KEY: &str = "CC_WORK_REQUEST";
+
+fn started_by_request(request: &str) -> Option<(String, String)> {
+    if request.is_empty() {
+        return None;
+    }
+    std::fs::read_dir(crate::config::amux_home().join("sessions")).ok()?.flatten().find_map(|e| {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let name = file.strip_suffix(".env")?;
+        let env = sv::parse_env(name);
+        (env.get(REQUEST_KEY) == Some(request)).then(|| (name.to_string(), env.get(TITLE_KEY).unwrap_or("").to_string()))
+    })
 }
 
 const BLANK_TITLE: &str = "Terminal";
@@ -58,6 +127,7 @@ const BLANK_TITLE: &str = "Terminal";
 pub(crate) fn title_if_blank(name: &str, text: &str) {
     if is_work(name) && sv::parse_env(name).get(TITLE_KEY) == Some(BLANK_TITLE) {
         sv::set_work_title(name, &title_of(text));
+        name_later(name, text);
     }
 }
 
@@ -71,22 +141,112 @@ fn scratch_dir(name: &str) -> std::path::PathBuf {
 }
 
 async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if headers.contains_key("x-amux-session") {
-        return refuse(StatusCode::FORBIDDEN, "a Work terminal is started by a person; a worker has its own subagents");
-    }
     let text = body["text"].as_str().unwrap_or("").trim().to_string();
+    // A retry of a start whose answer was lost names the terminal it made.
+    let request: String = body["request_id"].as_str().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
+    static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = STARTING.lock().await;
+    if let Some((name, title)) = started_by_request(&request) {
+        tracing::info!(session = %name, measured = true, n_considered = 1, verdict = "work_start_repeated", "a repeated start was answered with the terminal it already made");
+        return Json(json!({"ok": true, "name": name, "title": title, "repeated": true})).into_response();
+    }
     let taken = outcome_plan::taken_names(&crate::config::amux_home());
-    let base = if text.is_empty() { "terminal".to_string() } else { outcome_plan::fallback_name(&text) };
+    // Named from what it is about, folder and all: "u-go-thru" was the first
+    // words of "Can u go thru all the wt- folders" (owner, 2026-12-22).
+    let named = if text.is_empty() { None } else { sv::name_for_task(&text, std::time::Duration::from_secs(3)).await };
+    let title = named.clone().unwrap_or_else(|| title_of(&text));
+    let base = if text.is_empty() { "terminal".to_string() } else { slug_of(&title) };
     let name = outcome_plan::unique(&base, &taken);
-    let title = title_of(&text);
     let dir = scratch_dir(&name).to_string_lossy().into_owned();
     let made = super::sessions_legacy::create_session_legacy(State(state), headers,
         Some(Json(create_body(&name, &title, &text, body["yolo"].as_bool().unwrap_or(false), &dir)))).await;
     if !made.status().is_success() {
         return made;
     }
+    if named.is_none() {
+        name_later(&name, &text);
+    }
+    if !request.is_empty() {
+        sv::set_env_key(&name, REQUEST_KEY, &request);
+    }
     tracing::info!(session = %name, measured = true, n_considered = 1, verdict = "work_started", "a Work terminal was started");
     (StatusCode::CREATED, Json(json!({"ok": true, "name": name, "title": title}))).into_response()
+}
+
+/// A worker reads only what it started: a Work terminal is isolated (A9).
+fn may_read(headers: &HeaderMap, env: &sv::EnvFile) -> bool {
+    headers.get("x-amux-session").and_then(|v| v.to_str().ok()).is_none_or(|w| env.get("CC_SPAWNED_BY") == Some(w))
+}
+
+/// What the terminal's own lifecycle hook last said, and when (unix seconds):
+/// a raw CLI sends no amux report, only this.
+pub(crate) fn last_event(state: &AppState, name: &str) -> Option<(&'static str, f64)> {
+    let conn = state.store.read().ok()?;
+    let v = super::native_status::history(&conn, name).into_iter().next()?;
+    Some((state_of(v["event"].as_str().unwrap_or("")), v["event_ts"].as_f64()?))
+}
+
+fn state_of(event: &str) -> &'static str {
+    match event {
+        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "SubagentStart" | "SubagentStop" | "PreCompact" => "working",
+        "PermissionRequest" | "Notification" => "waiting",
+        _ => "ready",
+    }
+}
+
+fn row(state: &AppState, name: &str, env: &sv::EnvFile) -> Value {
+    let asleep = sv::env_flag_on(env.get("CC_ARCHIVED"));
+    let event = last_event(state, name);
+    let status = if asleep { "finished" } else { event.map_or("starting", |e| e.0) };
+    json!({"name": name, "title": env.get(TITLE_KEY).unwrap_or(""), "status": status, "asleep": asleep,
+        "started_by": env.get("CC_SPAWNED_BY"), "last_event_at": event.map(|e| e.1), "url": format!("/#peek={name}")})
+}
+
+async fn list(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let dir = crate::config::amux_home().join("sessions");
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return Json(json!({"work": [], "measured": false, "n_considered": 0, "why_unmeasured": format!("cannot read {}", dir.display())})).into_response();
+    };
+    let mut n = 0;
+    let mut rows: Vec<(std::time::SystemTime, Value)> = vec![];
+    for e in rd.flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let Some(name) = file.strip_suffix(".env") else { continue };
+        n += 1;
+        let env = sv::parse_env(name);
+        if sv::env_flag_on(env.get(WORK_KEY)) && may_read(&headers, &env) {
+            rows.push((e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), row(&state, name, &env)));
+        }
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    Json(json!({"work": rows.into_iter().map(|r| r.1).collect::<Vec<_>>(), "measured": true, "n_considered": n})).into_response()
+}
+
+async fn read(State(state): State<AppState>, headers: HeaderMap, Path(name): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>) -> Response {
+    let env = sv::parse_env(&name);
+    if !sv::env_flag_on(env.get(WORK_KEY)) || !may_read(&headers, &env) {
+        return refuse(StatusCode::NOT_FOUND, format!("{name} is not a Work terminal"));
+    }
+    let tail: usize = q.get("tail").and_then(|t| t.parse().ok()).unwrap_or(4000).min(200_000);
+    let text = sv::plain_transcript(&name).await;
+    let skip = text.chars().count().saturating_sub(tail);
+    let mut v = row(&state, &name, &env);
+    v["conversation"] = json!(text.chars().skip(skip).collect::<String>());
+    v["truncated"] = json!(skip > 0);
+    Json(v).into_response()
+}
+
+async fn send(State(state): State<AppState>, headers: HeaderMap, Path(name): Path<String>, Json(body): Json<Value>) -> Response {
+    if !is_work(&name) {
+        return refuse(StatusCode::NOT_FOUND, format!("{name} is not a Work terminal"));
+    }
+    let text = body["text"].as_str().unwrap_or("").trim();
+    if text.is_empty() {
+        return refuse(StatusCode::BAD_REQUEST, "text is required");
+    }
+    // The ordinary send, with the caller's own headers: its gates decide.
+    sv::send_post(&state, &name, &headers, &json!({"text": text, "record_history": true})).await
 }
 
 /// Make it an ordinary worker. Its conversation is kept: isolation is cleared
@@ -167,8 +327,43 @@ mod tests {
     #[test]
     fn a_title_is_safe_in_an_env_file_and_a_blank_terminal_has_one() {
         assert_eq!(title_of("  "), "Terminal");
-        let t = title_of("say \"hi\" to $USER\nsecond line");
-        assert_eq!(t, "say 'hi' to 'USER");
+        assert_eq!(title_of("say \"hi\" to $USER"), "Say hi", "no quote or $ reaches the env file");
+    }
+
+    #[tokio::test]
+    async fn a_start_repeated_after_a_lost_answer_makes_one_terminal() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = super::super::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        let st = super::super::standing_approvals::tests::test_state();
+        let go = |id: &str| start(State(st.clone()), HeaderMap::new(), Json(json!({"text": "tidy up", "request_id": id})));
+        assert_eq!(go("r-1").await.status(), StatusCode::CREATED);
+        assert_eq!(go("r-1").await.status(), StatusCode::OK, "the same request answers with the same terminal");
+        assert_eq!(go("r-2").await.status(), StatusCode::CREATED, "the same words sent again are a new one");
+        let n = std::fs::read_dir(home.path().join("sessions")).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "env")).count();
+        assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn a_name_is_two_words_at_most_and_the_folder_has_the_same_ones() {
+        assert_eq!(two_words("\"Worktree cleanup.\"\n").as_deref(), Some("Worktree cleanup"));
+        assert_eq!(two_words("Old worktree cleanup").as_deref(), Some("Old worktree"));
+        assert_eq!(two_words("Sure, I will look through the folders now"), None, "a sentence is not a name");
+        assert_eq!(two_words(" \n"), None);
+        assert_eq!(slug_of("Worktree cleanup"), "worktree-cleanup");
+        assert_eq!(slug_of("日本語"), "terminal");
+        assert_eq!(title_of("Can u go thru all the wt- folders in /Dev"), "Wt folders", "with no model, its telling words");
+        assert_eq!(slug_of(&title_of("Can u go thru all the wt- folders")), "wt-folders");
+        assert_eq!(title_of("do it"), "Do it");
+    }
+
+    #[test]
+    fn a_raw_terminals_state_is_read_from_its_own_events() {
+        assert_eq!(state_of("SessionStart"), "ready");
+        assert_eq!(state_of("UserPromptSubmit"), "working");
+        assert_eq!(state_of("PostToolUse"), "working", "between tools it is still working");
+        assert_eq!(state_of("PermissionRequest"), "waiting");
+        assert_eq!(state_of("Stop"), "ready");
     }
 
     #[test]
@@ -179,9 +374,9 @@ mod tests {
         std::fs::create_dir_all(&sessions).unwrap();
         std::fs::write(sessions.join("b.env"), "CC_WORK=\"1\"\nCC_WORK_TITLE=\"Terminal\"\n").unwrap();
         title_if_blank("b", "convert the video");
-        assert_eq!(sv::parse_env("b").get(TITLE_KEY), Some("convert the video"));
+        assert_eq!(sv::parse_env("b").get(TITLE_KEY), Some("Convert video"));
         title_if_blank("b", "now something else");
-        assert_eq!(sv::parse_env("b").get(TITLE_KEY), Some("convert the video"));
+        assert_eq!(sv::parse_env("b").get(TITLE_KEY), Some("Convert video"));
     }
 
     #[test]
@@ -203,11 +398,18 @@ mod tests {
         let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
         let name = v["name"].as_str().unwrap().to_string();
         assert!(is_work(&name) && sv::session_is_isolated(&name));
-        assert_eq!(sv::parse_env(&name).get(TITLE_KEY), Some("rename the photos"));
+        assert_eq!(sv::parse_env(&name).get(TITLE_KEY), Some("Rename photos"));
+        assert_eq!(name, "rename-photos");
         assert_eq!(sv::parse_env(&name).get("CC_TAGS"), None);
 
         let mut peer = HeaderMap::new();
         peer.insert("x-amux-session", "someone".parse().unwrap());
+        let body = |r: Response| async { serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap() };
+        let mine = body(list(State(st.clone()), HeaderMap::new()).await).await;
+        assert_eq!((mine["work"][0]["name"].as_str(), mine["measured"].as_bool()), (Some(name.as_str()), Some(true)));
+        let theirs = body(list(State(st.clone()), peer.clone()).await).await;
+        assert_eq!(theirs["work"], json!([]), "a worker does not see terminals it did not start");
+        assert_eq!(read(State(st.clone()), peer.clone(), Path(name.clone()), Query(Default::default())).await.status(), StatusCode::NOT_FOUND);
         let r = promote(State(st.clone()), peer, Path(name.clone())).await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN);
         assert!(is_work(&name));
@@ -217,7 +419,7 @@ mod tests {
         assert!(!is_work(&name) && !sv::session_is_isolated(&name));
         let env = sv::parse_env(&name);
         assert_eq!(env.get(crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY), None, "a worker is not shut down on idle");
-        assert_eq!(env.get("CC_DESC"), Some("rename the photos"), "routing can tell what it is for");
+        assert_eq!(env.get("CC_DESC"), Some("Rename photos"), "routing can tell what it is for");
     }
 
     #[tokio::test]

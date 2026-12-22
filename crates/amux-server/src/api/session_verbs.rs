@@ -9253,6 +9253,25 @@ fn spawn_task_title(session: &str, text: &str) {
     });
 }
 
+/// A one or two word name for a task that has no worker yet, or None when the
+/// model has not said within `wait` (owner, 2026-12-22: "2 words max").
+pub(crate) async fn name_for_task(text: &str, wait: Duration) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    let client = super::board_intake::model_client()?;
+    let prompt = format!("Name this task in one or two words, the way a person labels a folder: \"Worktree cleanup\", \"Weather\", \
+        \"Invoice fix\". Name the thing it is about, not the asking. Reply with only the name. Do not do the task.\n\nTASK:\n{}",
+        redact_prompt_secrets(text).chars().take(2000).collect::<String>());
+    let model = super::mdai::resolve_model(None);
+    let started = std::time::Instant::now();
+    let raw = tokio::time::timeout(wait, tokio::task::spawn_blocking(move || client.complete(&model, &prompt))).await;
+    let name = raw.ok().and_then(|r| r.ok()).and_then(|r| r.ok()).and_then(|out| super::work::two_words(&out));
+    tracing::info!(named = name.is_some(), ms = started.elapsed().as_millis() as u64, measured = true, n_considered = 1,
+        verdict = if name.is_some() { "task_named" } else { "task_named_from_words" }, "a new terminal was named for its task");
+    name
+}
+
 /// What a title is generated from.
 pub(crate) enum TitleInput<'a> {
     /// The owner's newest prompt.
@@ -9298,10 +9317,6 @@ pub(crate) async fn generate_task_title(session: &str, input: TitleInput<'_>) ->
                     ("task_summary_ts", json!(now_i64())),
                     ("task_summary_source", json!("generated")),
                 ]);
-                // A Work terminal is named once, from its first task.
-                if super::work::is_work(session) && meta.get("work_titled").is_none() && set_work_title(session, &title.replace(['"', '\\', '$', '`'], "'")) {
-                    update_meta(session, &[("work_titled", json!(true))]);
-                }
                 tracing::info!(session=%session, from, model_ms=ms, measured=true, n_considered=1,
                     verdict="task_title_generated", "worker card task title generated");
                 TitleOutcome::Generated
@@ -14323,6 +14338,36 @@ pub(crate) fn owner_message_author(headers: &HeaderMap) -> String {
         .to_string()
 }
 
+const LAUNCH_PROMPT: &str = "launch_prompt";
+
+/// The prompt this start opens the CLI with, removed so no later start repeats it.
+fn take_launch_prompt(name: &str) -> String {
+    let mut meta = load_meta(name);
+    let p = meta_str(&meta, LAUNCH_PROMPT);
+    if !p.is_empty() {
+        meta.remove(LAUNCH_PROMPT);
+        save_meta(name, &meta);
+    }
+    p
+}
+
+/// Start a new Claude terminal already working on `prompt` (`claude -- "<prompt>"`),
+/// as a person would. The boot queue typed it in 63 s after the start on a
+/// loaded host, over an empty prompt (owner, 2026-12-22). A start that fails
+/// puts the prompt in that queue, so it is never lost.
+pub(crate) async fn start_with_prompt(state: &AppState, name: &str, prompt: &str, author: &str) -> (bool, String) {
+    cmd_hist_record_full(state, name, prompt, "user", author, true, DeliveryMeta::direct()).await;
+    update_meta(name, &[(LAUNCH_PROMPT, json!(prompt))]);
+    let (ok, detail) = start_session_as("api-create", state, name, "", false).await;
+    if !ok {
+        take_launch_prompt(name);
+        let (queued, why) = queue_boot_prompt(state, name, prompt, SendOrigin::Owner).await;
+        tracing::warn!(session = name, queued, %why, %detail, measured = true, n_considered = 1, verdict = "launch_prompt_queued",
+            "the terminal did not start with its prompt; the prompt waits in the queue for the next start");
+    }
+    (ok, detail)
+}
+
 /// The owner's FIRST instruction to a worker, from the create modal, the
 /// outcome planner or `/start`: queued for boot delivery AND recorded in the
 /// Messages ledger as the owner's message.
@@ -17896,6 +17941,7 @@ pub(crate) async fn start_session(
     let op_lock = session_op_lock(name);
     let _op = op_lock.lock().await;
     update_meta(name, &[("boot_start_scheduled", json!(false))]);
+    let launch_prompt = take_launch_prompt(name);
     // A start interrupted by a server restart must come back by itself; the
     // marker is what the next boot reads (see `resume_interrupted_starts`).
     let _in_progress = StartInProgress::begin(name);
@@ -18717,7 +18763,9 @@ pub(crate) async fn start_session(
             // channel + lane isolation; see the helper's doc).
             format!("{base_bin}{}", opencode_launch_opts(&flags, extra_flags))
         }
-        _ => build_claude_cmd(&cfg, &flags, &default_flags, &session_flag, extra_flags) + &rules_opts + &sandbox_opts,
+        // `--` ends the options, so a list-valued one cannot swallow the prompt.
+        _ => build_claude_cmd(&cfg, &flags, &default_flags, &session_flag, extra_flags) + &rules_opts + &sandbox_opts
+            + &(if launch_prompt.is_empty() { String::new() } else { format!(" -- {}", sh_quote(&launch_prompt)) }),
     };
 
     // Shell setup line (py:24532): unset Claude env markers, source profile,
@@ -37689,8 +37737,12 @@ async fn patch_dispatch(state: &AppState, name: &str, action: &str, body: &Value
 }
 
 pub(crate) fn set_work_title(name: &str, title: &str) -> bool {
+    set_env_key(name, super::work::TITLE_KEY, title)
+}
+
+pub(crate) fn set_env_key(name: &str, key: &str, value: &str) -> bool {
     let mut cfg = parse_env(name);
-    cfg.set(super::work::TITLE_KEY, title);
+    cfg.set(key, value);
     let ok = cfg.write(&env_path(name)).is_ok();
     crate::api::sessions_legacy::invalidate_sessions_cache();
     ok
@@ -37722,7 +37774,7 @@ pub(crate) async fn apply_promotion(state: &AppState, name: &str) -> &'static st
     if !is_running(name).await {
         return "next_start";
     }
-    if lane_report(state, name).is_none_or(|r| r.state != "idle") {
+    if super::work::last_event(state, name).is_none_or(|(s, _)| s != "ready") {
         return "after_turn";
     }
     if restart_for_swap(state, name, &provider_of(&parse_env(name))).await { "restarted" } else { "failed" }

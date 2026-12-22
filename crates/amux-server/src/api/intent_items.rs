@@ -642,9 +642,13 @@ fn items(state: &AppState, kind: &str, statuses: &[&str]) -> Result<Vec<Value>, 
     Ok(all_items(state, kind).into_iter().filter(|v| statuses.contains(&v["status"].as_str().unwrap_or(""))).collect())
 }
 
-/// Every goal card's id, any status.
+/// Every goal card's id: any status, archived and deleted ones too. A goal's
+/// conversation is never a chat (with archived goals left out, 152 of the
+/// owner's 153 chats were old goals, 2026-12-22).
 pub(crate) fn goal_ids(state: &AppState) -> BTreeSet<String> {
-    all_items(state, "goal").into_iter().filter_map(|g| g["id"].as_str().map(str::to_string)).collect()
+    let Ok(c) = state.store.read() else { return Default::default() };
+    let Ok(mut st) = c.prepare("SELECT issue_id FROM issue_tags WHERE tag='goal'") else { return Default::default() };
+    st.query_map([], |r| r.get::<_, String>(0)).map(|r| r.flatten().collect()).unwrap_or_default()
 }
 
 /// The helpers of active goals (tidying never stops one).

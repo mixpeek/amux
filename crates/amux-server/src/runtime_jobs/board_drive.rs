@@ -3667,7 +3667,7 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
         let last_msg = if work {
             let started = entry.metadata().and_then(|m| m.modified()).ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
-            let turn = crate::api::session_verbs::lane_report(state, name).map(|r| now_ms - (r.age_s * 1000.0) as i64);
+            let turn = crate::api::work::last_event(state, name).map(|(_, at)| (at * 1000.0) as i64);
             last_msg.max(started).max(turn)
         } else { last_msg };
         let idle_h = last_msg.map(|t| (now_ms - t) as f64 / 3_600_000.0).unwrap_or(f64::INFINITY);
