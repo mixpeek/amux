@@ -1334,6 +1334,28 @@ pub(crate) async fn on_turn_end(state: AppState, name: String, session_id: Strin
                 }
                 return;
             }
+            // A money or outside-send ask the owner could not decide from the
+            // card (no amount, no stored message): the worker files it whole.
+            let gaps = state.store.read().ok()
+                .map(|c| crate::api::needs_you_head::ask_gaps(&c, &crate::config::amux_home(), Some(kind.ask_type()), Some("turn_end"), &Value::Null, sentence, &turn.text))
+                .unwrap_or_default();
+            if !gaps.is_empty() {
+                let id = format!("owner-ask-incomplete-{}", turn.uuid);
+                let text = format!(
+                    "[amux owner-ask] You ended your turn asking the owner: \"{}\". The owner can only decide it from the card if it says {}. {}",
+                    clip(sentence, 300), gaps.join(", "), crate::api::needs_you_head::ASK_HOW
+                );
+                match sv::steer_enqueue_idempotent_report(&state, &name, &text, OWNER_ASK_GUARD, "", &id).await {
+                    Ok(r) => {
+                        tracing::warn!(session = %name, verdict = "owner_ask_incomplete_returned", steer_id = %r.id, missing = ?gaps,
+                            boundary = kind.label(), "turn-end: money or outside-send ask lacks what the owner decides on; worker told to file it whole");
+                        sv::steer_deliver_for_session(&state, &name).await;
+                    }
+                    Err(e) => tracing::warn!(session = %name, verdict = "owner_ask_incomplete_return_refused", error = e,
+                        "turn-end: could not tell the worker its ask was incomplete"),
+                }
+                return;
+            }
             let question = as_question(sentence, &name);
             let context = tail_paragraphs(&turn.text, 2);
             match file_ask_card(&state, &name, Some(kind), &question, &context, "turn-end owner-ask classifier").await {

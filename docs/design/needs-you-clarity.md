@@ -58,6 +58,22 @@ A card filed before the head, or by the classifier, names a record ("TCH-816") w
 - A field the record lacks says "missing" and why. Nothing is inferred.
 - A member with a limited view gets only the record the card is linked to, not contacts named in its words.
 
+## Filing an ask: it must say what it needs
+
+Owner, 2026-12-21: needs-you is only for money and outbound comms, and a card says explicitly what it needs. A worker's ask is refused unless `waiting_on` carries the decision:
+
+| ask | required in `waiting_on` | refused with |
+|---|---|---|
+| a spend (`ask_type: budget`) | `amount` (with a number), `payee`, `purpose` | 422 `needsyou_ask_incomplete`, `missing: [...]` |
+| an outside send (`customer_outbound`) | `message`: a stored message id (`OUT-`, `TCH-`, `SEQ-`, `apr_`) that exists. An id named in the question or text also counts | 422, `missing: ["message"]` |
+| a question offering (a)/(b) or option 1/2 | `options`: two or more, shown as buttons | 422, `missing: ["options"]` |
+
+- The rule holds on every door a worker files through: `POST /api/board`, a PATCH into needsyou and the turn-end classifier. The classifier sends the worker the recipe instead of filing a card. Each refusal logs `needs_you_ask_incomplete` (door=create or patch) or `owner_ask_incomplete_returned`. The refusal's `how` gives the exact JSON to send.
+- Asks amux builds from a stored record (held email, outbound, CRM, grant, land, publish) already carry it and are exempt (`needs_you_head::templated`).
+- The owner's own moves are never refused.
+- A button sends the choice to the worker and records it on the card, which then leaves needs-you.
+- A batch lists every message: the first five, then the rest folded and scrollable.
+
 ## Contract reviews
 
 A contract review that failed its last round, and a worker's `cannot_satisfy`, used to move the card to the owner. Both now pass the same money or outside-send test. Under the default setting:
@@ -75,6 +91,7 @@ The pass runs once per server start, 90 s after boot. It is idempotent.
 - It takes non-money land requests off the board (archived; the approval link still works).
 - It leaves owner-authored cards alone.
 - It logs one line per card (`needs_you_backfill_kept|returned|land_off_board`) and a summary (`needs_you_backfill_done`: measured, n_considered, per-worker kept/returned, model calls). It also writes `~/.amux/logs/needs-you-backfill.json`.
+- It lists, and does not move, every kept card that would fail the filing rule above: `incomplete` in the summary line, and `incomplete.cards` (card, worker, title, missing fields) in the report file. One `needs_you_backfill_incomplete` line per card. Whether to send them back is the owner's call.
 
 ## Eval
 
@@ -86,7 +103,17 @@ The pass runs once per server start, 90 s after boot. It is idempotent.
 | cards that stay (money and outbound), before | 2.83 | 2 of 12 |
 | same 12, after (template head, no model rewrite) | 3.17 | 3 of 12 |
 
-What the judge still misses after the template head is the message itself:
+Rescored 2026-12-22 with the same judge. Set 1 is the 12 cards above; set 2 is 12 unseen open cards picked by hash order, scored once per step and never tuned against.
+
+| step | set 1 mean | set 1 decidable | set 2 mean | set 2 decidable |
+|---|---|---|---|---|
+| before | 2.83 | 2 of 12 | 2.58 | 2 of 12 |
+| head plus the record read at GET | 3.08 | 4 of 12 | 2.67 | 2 of 12 |
+| plus the filing rule (same cards) | 2.92 | 4 of 12 | 2.42 | 2 of 12 |
+
+The filing rule cannot raise these numbers: it applies to new asks, and none of these 24 cards carries `waiting_on` fields. Their renders are unchanged except for batches, which now list every message. The last row's movement is the judge's variance on the same text. The gap is in the data: money asks with no amount or payee (7 of 24) and sends that name no stored message (3 of 24). The reconcile lists those cards for the owner, and new asks cannot be filed without the missing fields.
+
+What the judge missed after the template head, before the record read:
 
 - Held emails filed before this change carry no body lines; new ones do.
 - CRM touch approvals do not include the touch copy.

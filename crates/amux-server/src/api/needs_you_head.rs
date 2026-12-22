@@ -107,6 +107,90 @@ pub fn admitted(session: Option<&str>, ask_type: Option<&str>, source: Option<&s
     reason_of(ask_type, source).is_some_and(|r| allowed_reasons(session).iter().any(|a| a == r))
 }
 
+// ── Completeness: a needs-you ask must carry what the owner decides on ─────
+//
+// Owner, 2026-12-21: needs-you is only for money and outbound comms, and a
+// card says explicitly what it needs. A worker's own ask (POST or PATCH into
+// needsyou, or the turn-end classifier) is refused unless `waiting_on`
+// carries the decision: a spend's amount, payee and purpose; an outside
+// send's stored message; a choice's options. Asks amux builds from a stored
+// record (held email, outbound, CRM, grants, land, ...) already carry it.
+
+/// Sources whose ask amux builds itself from a stored record.
+pub fn templated(source: Option<&str>) -> bool {
+    let s = source.unwrap_or("");
+    s.starts_with("approval:")
+        || s.starts_with("crm-demo:")
+        || matches!(s, "bridge_reply" | "land_approval" | "a1_notice" | "steering_draft_hold" | "schedule-authority" | "capabilities")
+}
+
+/// Does a question offer the owner a choice of lettered or numbered options?
+pub fn offers_options(q: &str) -> bool {
+    let l = q.to_ascii_lowercase();
+    (l.contains("(a)") && l.contains("(b)")) || (l.contains("(1)") && l.contains("(2)")) || (l.contains("option 1") && l.contains("option 2"))
+}
+
+/// How to send a complete ask, in every refusal.
+pub const ASK_HOW: &str = "Send the decision in waiting_on with the move into needsyou. \
+A spend: {\"amount\": \"$40 a month\", \"payee\": \"who is paid\", \"purpose\": \"what it buys\"}. \
+An outside send: hold the message first (POST /api/outbound, a CRM touch, or /api/email/send, which files the owner's card itself), \
+and a card of your own names it: {\"message\": \"OUT-12\"} (or TCH-, SEQ-, apr_ ids). \
+A choice: {\"options\": [\"first\", \"second\"]}, shown to the owner as buttons.";
+
+/// What a needs-you ask lacks to be decided from the card alone: field names
+/// (`amount`, `payee`, `purpose`, `message`, `options`). Empty when complete,
+/// when amux built the ask from a stored record, or when it is neither money
+/// nor an outside send. Read only.
+pub fn ask_gaps(
+    conn: &rusqlite::Connection,
+    home: &std::path::Path,
+    ask_type: Option<&str>,
+    source: Option<&str>,
+    waiting: &Value,
+    question: &str,
+    desc: &str,
+) -> Vec<&'static str> {
+    if templated(source) {
+        return Vec::new();
+    }
+    let given = |k: &str| match waiting.get(k) {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let mut out = Vec::new();
+    match reason_of(ask_type, source) {
+        Some("money") => {
+            if !given("amount").chars().any(|c| c.is_ascii_digit()) {
+                out.push("amount");
+            }
+            if given("payee").is_empty() {
+                out.push("payee");
+            }
+            if given("purpose").is_empty() {
+                out.push("purpose");
+            }
+        }
+        Some("outreach") => {
+            let mut refs = super::needs_you_record::refs_of(waiting);
+            if refs.is_empty() {
+                refs = super::needs_you_record::refs_in(&format!("{question}\n{desc}"));
+            }
+            if !refs.iter().any(|r| super::needs_you_record::message_exists(conn, home, r)) {
+                out.push("message");
+            }
+        }
+        _ => return out,
+    }
+    let options = waiting.get("options").and_then(Value::as_array)
+        .map(|a| a.iter().filter(|o| o.as_str().is_some_and(|s| !s.trim().is_empty())).count())
+        .unwrap_or(0);
+    if offers_options(question) && options < 2 {
+        out.push("options");
+    }
+    out
+}
+
 /// Is `creator` the owner (a dashboard write has no worker name)?
 pub fn owner_authored(creator: &str) -> bool {
     let c = creator.trim();
@@ -645,6 +729,10 @@ pub async fn backfill(state: AppState) {
         (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut per_worker: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
     let mut classifier: Vec<String> = Vec::new();
+    // Kept cards that would fail the completeness rule today. Listed only:
+    // whether to send them back is the owner's call (2026-12-21).
+    let mut incomplete: Vec<Value> = Vec::new();
+    let home = crate::config::amux_home();
     for row in rows {
         let d = disposition(&row);
         let worker = row.session.clone().unwrap_or_else(|| "(none)".into());
@@ -655,6 +743,16 @@ pub async fn backfill(state: AppState) {
             }
             Disposition::Keep => {
                 per_worker.entry(worker.clone()).or_default().0 += 1;
+                let w: Value = row.waiting_on.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+                let q = row.ask_question.clone().unwrap_or_else(|| row.title.clone());
+                let gaps = state.store.read().ok()
+                    .map(|c| ask_gaps(&c, &home, row.ask_type.as_deref(), row.source.as_deref(), &w, &q, &row.desc))
+                    .unwrap_or_default();
+                if !gaps.is_empty() {
+                    tracing::info!(card = %row.id, worker = %worker, missing = ?gaps, verdict = "needs_you_backfill_incomplete",
+                        "needs_you_head: an open needs-you card would fail the completeness rule (listed, not moved)");
+                    incomplete.push(serde_json::json!({"card": row.id, "worker": worker, "title": row.title, "missing": gaps}));
+                }
                 if row.source.as_deref() == Some("turn_end") && !row.tags.iter().any(|t| t == REWRITTEN_TAG) {
                     classifier.push(row.id.clone());
                 }
@@ -736,6 +834,7 @@ pub async fn backfill(state: AppState) {
         n_considered,
         kept,
         returned,
+        incomplete = incomplete.len(),
         land_off_board = archived,
         owner_untouched = owner_left,
         headed,
@@ -753,6 +852,8 @@ pub async fn backfill(state: AppState) {
         "failed_writes": failed_writes, "classifier_pending": classifier.len(), "rewrite_cap": cap,
         "model_calls": model_calls, "rewritten": rewritten, "model_failed": failed,
         "per_worker": workers, "at": crate::config::now_f64() as i64,
+        "incomplete": {"count": incomplete.len(), "moved": 0, "cards": incomplete,
+            "note": "open needs-you cards that would fail the completeness rule; listed only, the owner decides whether to send them back"},
     });
     let path = crate::config::amux_home().join("logs").join("needs-you-backfill.json");
     if let Err(e) = std::fs::write(&path, report.to_string()) {
@@ -912,6 +1013,28 @@ mod tests {
             })
             .collect();
         std::fs::write(out, serde_json::to_string(&rendered).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_ask_must_carry_what_the_owner_decides() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("t.db")).unwrap();
+        store.write(|c| {
+            c.execute("INSERT INTO outbound_requests(worker,channel,action,account,recipient,body,created_at) VALUES('w','x','dm','me','@a','hi',1)", [])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let conn = store.read().unwrap();
+        let gaps = |kind: &str, src: &str, w: Value, q: &str| ask_gaps(&conn, dir.path(), Some(kind), Some(src), &w, q, "");
+        assert_eq!(gaps("budget", "agent", Value::Null, "Buy it?"), vec!["amount", "payee", "purpose"]);
+        assert!(gaps("budget", "agent", serde_json::json!({"amount": "$5", "payee": "Tello", "purpose": "a line"}), "Buy it?").is_empty());
+        assert_eq!(gaps("budget", "agent", serde_json::json!({"amount": "some", "payee": "T", "purpose": "p"}), "Buy?"), vec!["amount"], "an amount has a number");
+        assert_eq!(gaps("customer_outbound", "agent", Value::Null, "Send the note?"), vec!["message"]);
+        assert_eq!(gaps("customer_outbound", "agent", serde_json::json!({"message": "OUT-9"}), "Send?"), vec!["message"], "the id must exist");
+        assert!(gaps("customer_outbound", "agent", serde_json::json!({"message": "OUT-1"}), "Send?").is_empty());
+        assert!(gaps("customer_outbound", "turn_end", Value::Null, "May I send OUT-1?").is_empty(), "an id named in the words counts");
+        assert_eq!(gaps("budget", "agent", serde_json::json!({"amount": "$5", "payee": "T", "purpose": "p"}), "Do (a) this or (b) that?"), vec!["options"]);
+        assert!(gaps("customer_outbound", "approval:email", Value::Null, "Send?").is_empty(), "amux built it from a record");
+        assert!(gaps("decision", "agent", Value::Null, "Which?").is_empty(), "not money or a send: admission handles it");
     }
 
     fn card(status: &str, ask_type: &str, creator: &str, session: &str) -> bs::NewIssue {
