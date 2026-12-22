@@ -1,5 +1,103 @@
 [
   {
+    "hash": "d30cc8ac273734388b59f3c1c385b44551ba1648",
+    "short": "d30cc8ac",
+    "title": "Word files open in the document editor",
+    "date": "2026-12-21",
+    "type": "feat",
+    "tags": [
+      "files",
+      "craft"
+    ],
+    "description": "A .docx in the file viewer now opens in the Craft document app, the way spreadsheets already open in the spreadsheet app. Saving writes back to the same file and checks it against the version you opened, so you never overwrite a newer copy. Quick view still shows the plain preview."
+  },
+  {
+    "hash": "2050b1d72ea30548bd2d55a165bf1a9dc17613e1",
+    "short": "2050b1d7",
+    "title": "Chat sessions: talk to amux without starting a worker",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "chat",
+      "dashboard"
+    ],
+    "description": "A chat session is a conversation that is never a worker: it has no terminal, no worktree and never shows in the workers list or the fleet. Start one from the new Chat tab when you want to ask or plan something across amux without spinning up an agent lane."
+  },
+  {
+    "hash": "13bf4066c73ae6efea4351408d5175dca8797d08",
+    "short": "13bf4066",
+    "title": "Per-turn checkpoints of every worker's checkout",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "workers",
+      "git",
+      "safety"
+    ],
+    "description": "At the end of each turn amux records a snapshot of the worker's working tree under its own git refs, without touching the worker's branch, index or HEAD. Unchanged trees are skipped and the last 20 are kept. If an agent's later turns go wrong, the owner can restore the checkout to an earlier turn."
+  },
+  {
+    "hash": "c373e224a86595fbc55cac663a7792cec11b581b",
+    "short": "c373e224",
+    "title": "Sandboxed workers can't read your credential files",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "sandbox",
+      "security"
+    ],
+    "description": "A sandboxed worker is now denied home credential files by default, such as password stores, vault tokens, git credentials and other tools' sign-ins. You can grant a single file to a single worker when its job needs it."
+  },
+  {
+    "hash": "cab89ed2b904deafdd5e0225a94c726d225dc18e",
+    "short": "cab89ed2",
+    "title": "Follow and Take Over for computer use on your Mac",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "computer-use",
+      "mac"
+    ],
+    "description": "When an agent is driving an app on your Mac, Follow brings that app to the front so you can watch, and Take Over pauses the agent and hands the Mac back to you. The switches work from the Mac app's preview panel and from the worker's Computer tab in the dashboard."
+  },
+  {
+    "hash": "11e13fba4fbd1e82992a63ab6b3a8af1b5167f30",
+    "short": "11e13fba",
+    "title": "Trim a recording and share it by link",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "recordings",
+      "sharing"
+    ],
+    "description": "In the Recordings tab, trim a recording to the part you want and amux keeps the cut as a separate copy, leaving the original untouched. Share the trimmed copy with a link instead of sending a whole recording."
+  },
+  {
+    "hash": "48cb8b446ddc0dac7622c6d78f82ddb966f5fd53",
+    "short": "48cb8b44",
+    "title": "A camera bubble while you record your screen",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "recordings",
+      "mac"
+    ],
+    "description": "The Mac app's screen recorder can show your camera in a round, movable bubble in the corner of the recording, for walkthroughs and demos. The camera runs only while you record. Turn it on in the recorder settings."
+  },
+  {
+    "hash": "a761ad116c33708a92306733e02dbb64573b54af",
+    "short": "a761ad11",
+    "title": "Smarter dictation: cleanup that knows where you are typing",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "dictation",
+      "mac",
+      "ios"
+    ],
+    "description": "Dictation now cleans up what you said using the app and the text around your cursor, then pastes it within a short time budget. It adds snippets, a language setting, formatting switches, words it should never learn, and export and import of your dictionary, with settings in the browser and on the Mac."
+  },
+  {
     "hash": "58b08879aa5454b25553788ff3a679eb909bd0e1",
     "short": "58b08879",
     "title": "One History panel for files, cards and contacts",
