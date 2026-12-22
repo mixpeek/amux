@@ -1253,3 +1253,455 @@ mod tests {
         assert!(super::super::scope::is_owner_only_env_key_pub("AMUX_CAP_MESSAGE"));
     }
 }
+
+// Independent security tests (AppSec, sec57), written from the findings and
+// the pre-fix code only. Append at the end of
+// crates/amux-server/src/api/capabilities.rs.
+#[cfg(test)]
+mod indep_sec57 {
+    use super::*;
+    use std::sync::{Arc, OnceLock as Once};
+    use tower::ServiceExt;
+
+    const OWNER_PROOF: &str = "x-amux-internal-owner-proof";
+    const TOKEN: &str = super::super::worker_identity::TOKEN_HEADER;
+    const CANARY: &str = "/indep57-canary-outside-sessions";
+
+    // ── fixtures ────────────────────────────────────────────────────────────
+
+    fn worker(home: &Path, name: &str, dir: &Path, extra: &str) {
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            home.join("sessions").join(format!("{name}.env")),
+            format!("CC_DIR={}\nCC_TAGS=\n{extra}", dir.display()),
+        )
+        .unwrap();
+    }
+
+    /// contoso and fabrikam, each with its own customer folder, and no worker
+    /// whose folder contains both (so nothing is shared ground).
+    fn fleet() -> (tempfile::TempDir, tempfile::TempDir) {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        worker(home.path(), "contoso", &root.path().join("customers/contoso"), "");
+        worker(home.path(), "fabrikam", &root.path().join("customers/fabrikam"), "");
+        (home, root)
+    }
+
+    fn unique(prefix: &str) -> String {
+        format!("{prefix}-{}", ulid::Ulid::new().to_string().to_lowercase())
+    }
+
+    /// The store `owner_named` reads. STORE is a process-wide OnceLock, so the
+    /// first install wins: seed whatever store is installed, and keep ours
+    /// alive for the whole run.
+    fn shared_store() -> crate::db::SharedStore {
+        static S: Once<crate::db::SharedStore> = Once::new();
+        S.get_or_init(|| {
+            let d = tempfile::tempdir().unwrap();
+            let s = Arc::new(crate::db::Store::open(&d.path().join("indep57.db")).unwrap());
+            std::mem::forget(d);
+            install_store(s.clone());
+            STORE.get().cloned().expect("a store is installed")
+        })
+        .clone()
+    }
+
+    /// A message the server stamped as the owner's, sent to `lane` just now.
+    fn seed_owner_msg(lane: &str, text: &str) {
+        let s = shared_store();
+        let (l, t) = (lane.to_string(), text.to_string());
+        let now = chrono::Utc::now().timestamp_millis();
+        s.write(move |conn| {
+            // The column the live server adds outside Store::open (owner_named
+            // reads it); a fixture store may not have it yet.
+            let _ = conn.execute("ALTER TABLE cmd_history ADD COLUMN source_kind TEXT DEFAULT 'worker'", []);
+            conn.execute(
+                "INSERT INTO cmd_history (ts, session, type, text, source_kind) VALUES (?1, ?2, 'user', ?3, 'owner')",
+                rusqlite::params![now, l, t],
+            )?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        })
+        .unwrap();
+        let (l2, t2) = (lane.to_string(), text.to_string());
+        let n: i64 = s
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM cmd_history WHERE session=?1 AND text=?2 AND source_kind='owner'",
+                rusqlite::params![l2, t2],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "fixture: the owner message is stored");
+    }
+
+    /// Every file under `dir` whose text holds an AMUX_CAP_ key.
+    fn files_with_cap_keys(dir: &Path) -> Vec<PathBuf> {
+        let mut out = vec![];
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if std::fs::read(&p).map(|b| String::from_utf8_lossy(&b).contains("AMUX_CAP_")).unwrap_or(false) {
+                    out.push(p);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Process env for one test, restored on drop. Take it AFTER the home
+    /// guard, which holds the lock that serializes env-mutating tests.
+    struct EnvSet(Vec<(&'static str, Option<String>)>);
+    impl EnvSet {
+        fn set(pairs: &[(&'static str, &str)]) -> EnvSet {
+            let mut prev = vec![];
+            for (k, v) in pairs {
+                prev.push((*k, std::env::var(k).ok()));
+                std::env::set_var(k, v);
+            }
+            EnvSet(prev)
+        }
+    }
+    impl Drop for EnvSet {
+        fn drop(&mut self) {
+            for (k, v) in self.0.drain(..) {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+
+    fn enforce_env() -> EnvSet {
+        EnvSet::set(&[(MODE_ENV, "enforce"), (super::super::worker_identity::MODE_ENV, "report")])
+    }
+
+    fn test_state(dir: &Path) -> super::super::AppState {
+        super::super::AppState {
+            store: Arc::new(crate::db::Store::open(&dir.join("state.db")).unwrap()),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        }
+    }
+
+    async fn fs_call(method: &str, path_arg: &Path, headers: &[(&str, &str)]) -> StatusCode {
+        let app = axum::Router::new()
+            .route("/api/fs/read", axum::routing::get(|| async { "ok" }))
+            .route("/api/fs/write", axum::routing::post(|| async { "ok" }))
+            .layer(axum::middleware::from_fn(fs_gate));
+        let p = path_arg.to_string_lossy().to_string();
+        let (uri, body) = if method == "GET" {
+            (format!("/api/fs/read?path={}", p.replace(' ', "%20")), axum::body::Body::empty())
+        } else {
+            ("/api/fs/write".to_string(), axum::body::Body::from(json!({"path": p, "content": "x"}).to_string()))
+        };
+        let mut b = axum::http::Request::builder().method(method).uri(uri).header("content-type", "application/json");
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        app.oneshot(b.body(body).unwrap()).await.unwrap().status()
+    }
+
+    async fn view_call(state: &super::super::AppState, raw_name: &str, headers: &[(&str, &str)]) -> (StatusCode, String) {
+        let app = axum::Router::new()
+            .route("/api/workers/{name}/capabilities", axum::routing::get(view))
+            .with_state(state.clone());
+        let mut b = axum::http::Request::builder().method("GET").uri(format!("/api/workers/{raw_name}/capabilities"));
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        let r = app.oneshot(b.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        let status = r.status();
+        let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    // ── 1. the owner's words: a mention is not a grant ────────────────────────
+
+    /// EXPLOIT: the owner wrote "do not touch fabrikam" to lane L. In enforce
+    /// mode a crossing into fabrikam's folder must stay refused, nothing may
+    /// write an AMUX_CAP_* key anywhere, and a later request must not pass.
+    #[test]
+    fn indep_owner_mention_of_a_folder_name_writes_no_grant() {
+        let (home, root) = fleet();
+        let lane = unique("indep57l");
+        worker(home.path(), &lane, &root.path().join(format!("work/{lane}")), "");
+        seed_owner_msg(&lane, "do not touch fabrikam");
+
+        let env = home.path().join(format!("sessions/{lane}.env"));
+        let before = std::fs::read_to_string(&env).unwrap();
+        let cap_before = files_with_cap_keys(home.path());
+        assert!(cap_before.is_empty(), "fixture: no AMUX_CAP_ key anywhere yet: {cap_before:?}");
+
+        let fab = normalize(&root.path().join("customers/fabrikam"));
+        let target = fab.join("lead.md");
+        assert!(matches!(folder_decision(home.path(), &lane, &target), FolderDecision::Boundary { .. }));
+
+        let resource = format!("folder {} (fabrikam's)", fab.display());
+        let detail = fab.to_string_lossy().into_owned();
+        let r = cross_with(home.path(), &lane, "folders", &resource, &detail, Mode::Enforce);
+        assert_eq!(
+            r.map(|r| r.status()),
+            Some(StatusCode::FORBIDDEN),
+            "a mention of the folder's name in an owner message is not a grant"
+        );
+
+        let after = std::fs::read_to_string(&env).unwrap();
+        assert_eq!(before, after, "the lane's env file is unchanged");
+        assert!(!after.contains("AMUX_CAP_"), "{after}");
+        assert_eq!(files_with_cap_keys(home.path()), Vec::<PathBuf>::new(), "no AMUX_CAP_ key written to any file");
+
+        // A later, separate request is still refused.
+        assert!(matches!(folder_decision(home.path(), &lane, &target), FolderDecision::Boundary { .. }),
+            "a later request into fabrikam's folder is not admitted");
+        let again = cross_with(home.path(), &lane, "folders", &resource, &detail, Mode::Enforce);
+        assert_eq!(again.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
+    }
+
+    /// EXPLOIT, through the shipped gate: the same mention, then a token-proven
+    /// L reads a file in fabrikam's folder twice. Both are refused and L's env
+    /// file is byte-identical afterwards.
+    #[tokio::test]
+    async fn indep_owner_mention_does_not_open_the_fs_gate() {
+        let (home, root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let lane = unique("indep57g");
+        worker(home.path(), &lane, &root.path().join(format!("work/{lane}")), "");
+        seed_owner_msg(&lane, "please do not touch fabrikam this week");
+        let tok = super::super::worker_identity::mint(home.path(), &lane).expect("token minted");
+        let env = home.path().join(format!("sessions/{lane}.env"));
+        let before = std::fs::read_to_string(&env).unwrap();
+        let target = root.path().join("customers/fabrikam/lead.md");
+        let h = [("x-amux-session", lane.as_str()), (TOKEN, tok.as_str())];
+        assert_eq!(fs_call("GET", &target, &h).await, StatusCode::FORBIDDEN, "first request refused");
+        assert_eq!(std::fs::read_to_string(&env).unwrap(), before, "no grant written by the first request");
+        assert_eq!(fs_call("GET", &target, &h).await, StatusCode::FORBIDDEN, "a later request is refused too");
+        assert!(files_with_cap_keys(home.path()).is_empty());
+    }
+
+    /// CONTROL: an explicit grant already in L's own layer, written as the
+    /// owner writes it, still allows the request.
+    #[tokio::test]
+    async fn indep_explicit_worker_layer_grant_still_allows() {
+        let (home, root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let lane = unique("indep57c");
+        let fab = root.path().join("customers/fabrikam");
+        worker(home.path(), &lane, &root.path().join(format!("work/{lane}")), &format!("{FOLDERS_KEY}={}\n", fab.display()));
+        let target = fab.join("lead.md");
+        match folder_decision(home.path(), &lane, &target) {
+            FolderDecision::Allowed(why) => assert!(why.contains(FOLDERS_KEY), "{why}"),
+            other => panic!("expected the grant to allow, got {other:?}"),
+        }
+        let tok = super::super::worker_identity::mint(home.path(), &lane).expect("token minted");
+        let h = [("x-amux-session", lane.as_str()), (TOKEN, tok.as_str())];
+        assert_eq!(fs_call("GET", &target, &h).await, StatusCode::OK);
+        assert_eq!(fs_call("POST", &target, &h).await, StatusCode::OK);
+    }
+
+    // ── 2. a bare lane claim is not that lane ─────────────────────────────────
+
+    /// EXPLOIT: fabrikam has a minted token. A request naming fabrikam with no
+    /// token is not fabrikam, so its folder is not "the worker's own".
+    #[tokio::test]
+    async fn indep_bare_claim_of_a_minted_lane_is_refused_in_its_folder() {
+        let (home, root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        super::super::worker_identity::mint(home.path(), "fabrikam").expect("token minted");
+        let target = root.path().join("customers/fabrikam/lead.md");
+        for hdr in ["x-amux-session", "x-amux-worker"] {
+            assert_eq!(fs_call("GET", &target, &[(hdr, "fabrikam")]).await, StatusCode::FORBIDDEN, "read via {hdr}");
+            assert_eq!(fs_call("POST", &target, &[(hdr, "fabrikam")]).await, StatusCode::FORBIDDEN, "write via {hdr}");
+            assert_eq!(
+                fs_call("GET", &target, &[(hdr, "fabrikam"), (TOKEN, "forged")]).await,
+                StatusCode::FORBIDDEN,
+                "a wrong token is a bare claim too ({hdr})"
+            );
+        }
+    }
+
+    /// EXPLOIT: a lane that never relaunched has no minted token, so its name
+    /// alone proves nothing either.
+    #[tokio::test]
+    async fn indep_bare_claim_of_an_unminted_lane_is_refused_in_its_folder() {
+        let (home, root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let target = root.path().join("customers/fabrikam/lead.md");
+        assert_eq!(fs_call("GET", &target, &[("x-amux-session", "fabrikam")]).await, StatusCode::FORBIDDEN);
+        assert_eq!(fs_call("POST", &target, &[("x-amux-session", "fabrikam")]).await, StatusCode::FORBIDDEN);
+    }
+
+    /// EXPLOIT: a request with no lane and no proof is not admitted into a
+    /// worker's folder as if it were that worker.
+    #[tokio::test]
+    async fn indep_no_lane_is_not_admitted_into_a_workers_folder() {
+        let (home, root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let target = root.path().join("customers/fabrikam/lead.md");
+        assert_eq!(fs_call("GET", &target, &[]).await, StatusCode::FORBIDDEN, "anonymous read");
+        assert_eq!(fs_call("POST", &target, &[]).await, StatusCode::FORBIDDEN, "anonymous write");
+        // And the resolver never calls an empty lane's target its own.
+        assert!(!matches!(folder_decision(home.path(), "", &target),
+            FolderDecision::Allowed(ref why) if why.contains("own folder")));
+    }
+
+    /// CONTROL: a token-proven lane reaches its own folder; a proven owner
+    /// (alone, or acting for a lane) passes as today; and a token-proven
+    /// contoso is still refused in fabrikam's folder.
+    #[tokio::test]
+    async fn indep_proven_lane_and_owner_keep_their_access() {
+        let (home, root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let fab_tok = super::super::worker_identity::mint(home.path(), "fabrikam").expect("token minted");
+        let con_tok = super::super::worker_identity::mint(home.path(), "contoso").expect("token minted");
+        let target = root.path().join("customers/fabrikam/lead.md");
+        let own = [("x-amux-session", "fabrikam"), (TOKEN, fab_tok.as_str())];
+        assert_eq!(fs_call("GET", &target, &own).await, StatusCode::OK);
+        assert_eq!(fs_call("POST", &target, &own).await, StatusCode::OK);
+        assert_eq!(fs_call("GET", &target, &[(OWNER_PROOF, "1")]).await, StatusCode::OK, "the owner");
+        assert_eq!(fs_call("POST", &target, &[(OWNER_PROOF, "1")]).await, StatusCode::OK, "the owner writes");
+        assert_eq!(
+            fs_call("GET", &target, &[(OWNER_PROOF, "1"), ("x-amux-session", "contoso")]).await,
+            StatusCode::OK,
+            "the owner acting for a worker"
+        );
+        let other = [("x-amux-session", "contoso"), (TOKEN, con_tok.as_str())];
+        assert_eq!(fs_call("GET", &target, &other).await, StatusCode::FORBIDDEN, "the customer boundary holds");
+        // Unowned ground stays open to a proven lane.
+        let open = tempfile::tempdir().unwrap();
+        assert_eq!(fs_call("GET", &open.path().join("x.txt"), &other).await, StatusCode::OK);
+    }
+
+    /// EXPLOIT: a bare claim of fabrikam does not get fabrikam's own view.
+    #[tokio::test]
+    async fn indep_bare_claim_does_not_get_the_own_capabilities_view() {
+        let (home, _root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let sd = tempfile::tempdir().unwrap();
+        let state = test_state(sd.path());
+        super::super::worker_identity::mint(home.path(), "fabrikam").expect("token minted");
+        let (s, body) = view_call(&state, "fabrikam", &[("x-amux-session", "fabrikam")]).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{body}");
+        let (s, body) = view_call(&state, "fabrikam", &[("x-amux-worker", "fabrikam"), (TOKEN, "forged")]).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{body}");
+    }
+
+    /// CONTROL: a token-proven lane sees itself, a proven owner sees anyone,
+    /// and a proven lane does not see another.
+    #[tokio::test]
+    async fn indep_capabilities_view_for_proven_callers() {
+        let (home, _root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let sd = tempfile::tempdir().unwrap();
+        let state = test_state(sd.path());
+        let tok = super::super::worker_identity::mint(home.path(), "fabrikam").expect("token minted");
+        let (s, body) = view_call(&state, "fabrikam", &[("x-amux-session", "fabrikam"), (TOKEN, tok.as_str())]).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert!(body.contains("\"worker\":\"fabrikam\""), "{body}");
+        let (s, body) = view_call(&state, "contoso", &[(OWNER_PROOF, "1")]).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let (s, _) = view_call(&state, "contoso", &[("x-amux-session", "fabrikam"), (TOKEN, tok.as_str())]).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+    }
+
+    // ── 4. lane names joined into paths ───────────────────────────────────────
+
+    /// A canary env file one level above sessions/, as `sessions/../x.env`
+    /// would reach it.
+    fn plant_canary(home: &Path, fab_dir: &Path) {
+        std::fs::write(
+            home.join("x.env"),
+            format!("CC_DIR={CANARY}\n{FOLDERS_KEY}={}\n{PUBLISH_KEY}=internal\n{MESSAGE_KEY}=indep57-canary-target\n", fab_dir.display()),
+        )
+        .unwrap();
+    }
+
+    fn assert_no_canary(status: StatusCode, body: &str, what: &str) {
+        assert!(
+            status == StatusCode::BAD_REQUEST || status == StatusCode::NOT_FOUND,
+            "{what}: expected 400 or 404, got {status}: {body}"
+        );
+        assert!(!body.contains(CANARY) && !body.contains("indep57-canary-target"),
+            "{what}: the canary outside sessions/ leaked: {body}");
+    }
+
+    /// EXPLOIT: GET /api/workers/..%2Fx/capabilities reads ~home/x.env.
+    #[tokio::test]
+    async fn indep_capabilities_view_refuses_a_traversing_lane_name() {
+        let (home, root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let sd = tempfile::tempdir().unwrap();
+        let state = test_state(sd.path());
+        plant_canary(home.path(), &root.path().join("customers/fabrikam"));
+        let (s, b) = view_call(&state, "..%2Fx", &[(OWNER_PROOF, "1")]).await;
+        assert_no_canary(s, &b, "owner, ..%2Fx");
+        let (s, b) = view_call(&state, "..%2Fx", &[("x-amux-session", "../x")]).await;
+        assert!(s != StatusCode::OK, "a self-claim of ../x: {s} {b}");
+        assert!(!b.contains(CANARY) && !b.contains("indep57-canary-target"), "{b}");
+    }
+
+    /// EXPLOIT: names with a backslash, `..`, or over 64 characters are not
+    /// lanes, even when a file of that name exists in sessions/.
+    #[tokio::test]
+    async fn indep_capabilities_view_refuses_malformed_lane_names() {
+        let (home, _root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let sd = tempfile::tempdir().unwrap();
+        let state = test_state(sd.path());
+        let long = "a".repeat(65);
+        let canary_env = format!("CC_DIR={CANARY}\n{MESSAGE_KEY}=indep57-canary-target\n");
+        for (file, raw) in [
+            (long.clone(), long.clone()),
+            ("x\\y".to_string(), "x%5Cy".to_string()),
+            ("a..b".to_string(), "a..b".to_string()),
+            ("..".to_string(), "%2E%2E".to_string()),
+        ] {
+            let _ = std::fs::write(home.path().join("sessions").join(format!("{file}.env")), &canary_env);
+            let (s, b) = view_call(&state, &raw, &[(OWNER_PROOF, "1")]).await;
+            assert_no_canary(s, &b, &format!("lane {raw:?}"));
+        }
+        // CONTROL: a 64-character name is still a lane.
+        let ok = "b".repeat(64);
+        worker(home.path(), &ok, &home.path().join("w64"), "");
+        let (s, b) = view_call(&state, &ok, &[(OWNER_PROOF, "1")]).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+    }
+
+    /// EXPLOIT: a lane claim of `../x` makes the gate read ~home/x.env as the
+    /// lane's own layer, whose AMUX_CAP_FOLDERS then opens fabrikam's folder.
+    #[tokio::test]
+    async fn indep_traversing_lane_claim_reads_no_grant_outside_sessions() {
+        let (home, root) = fleet();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let _e = enforce_env();
+        let fab = root.path().join("customers/fabrikam");
+        plant_canary(home.path(), &fab);
+        let target = fab.join("lead.md");
+        for lane in ["../x", "..\\x", "sessions/../../x"] {
+            let s = fs_call("GET", &target, &[("x-amux-session", lane)]).await;
+            assert!(s == StatusCode::FORBIDDEN || s == StatusCode::BAD_REQUEST, "lane {lane:?}: {s}");
+            let s = fs_call("POST", &target, &[("x-amux-session", lane)]).await;
+            assert!(s == StatusCode::FORBIDDEN || s == StatusCode::BAD_REQUEST, "lane {lane:?} write: {s}");
+        }
+    }
+}
