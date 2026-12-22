@@ -73,7 +73,9 @@ async fn a_chat_is_a_conversation_the_owner_owns_and_never_a_worker() {
         reconciled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
     });
 
-    // Create, as the dashboard does (no session header = the owner).
+    // Create, as the owner. This server has no owner credential (auth_token
+    // None), so an unproven owner is allowed; chat_threads' unit test covers a
+    // server that has one.
     let (st, chat) = call(&app, "POST", "/api/chats", Some(json!({}))).await;
     assert_eq!(st, StatusCode::CREATED, "{chat}");
     let id = chat["id"].as_str().unwrap().to_string();
@@ -152,10 +154,17 @@ async fn a_chat_is_a_conversation_the_owner_owns_and_never_a_worker() {
     let (st, _) = call_as(&app, "PATCH", &format!("/api/chats/{id}"), Some(json!({"title": "x"})), Some("some-lane")).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
-    // Shared: a lane may READ it, still not send.
+    // Shared: a lane that proves its name may READ it, still not send. A bare
+    // worker header proves nothing (security review unit 59).
     call(&app, "PATCH", &format!("/api/chats/{id}"), Some(json!({"shared": true}))).await;
     let (st, _) = call_as(&app, "GET", &format!("/api/sessions/{key}/chat"), None, Some("some-lane")).await;
-    assert_eq!(st, StatusCode::OK, "a shared chat is readable by a lane");
+    assert_eq!(st, StatusCode::FORBIDDEN, "a worker header without its token reads nothing");
+    let token = amux_server::api::worker_identity::mint(&home, "some-lane").expect("token minted");
+    let req = Request::builder().method("GET").uri(format!("/api/sessions/{key}/chat"))
+        .header("x-amux-session", "some-lane").header(amux_server::api::worker_identity::TOKEN_HEADER, &token)
+        .body(Body::empty()).unwrap();
+    let st = app.clone().oneshot(req).await.unwrap().status();
+    assert_eq!(st, StatusCode::OK, "a shared chat is readable by a proven lane");
     let (st, _) = call_as(&app, "POST", &format!("/api/sessions/{key}/chat/interrupt"), None, Some("some-lane")).await;
     assert_eq!(st, StatusCode::FORBIDDEN, "sharing is read only");
 
