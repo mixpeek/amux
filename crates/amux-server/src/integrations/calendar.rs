@@ -232,7 +232,13 @@ pub fn generate_ical(events: &[CalEventRow], dtstamp: &str, tz: TzConvert) -> St
             block.push(format!("DESCRIPTION:{}", ical_escape(desc)));
         }
         if let Some(rrule) = row_str(ev, "rrule") {
-            block.push(format!("RRULE:{rrule}"));
+            // A stored rule that is not a plain RRULE value (one saved before
+            // create and patch checked it) is dropped, never written raw.
+            match clean_rrule(rrule) {
+                Some(r) => block.push(format!("RRULE:{r}")),
+                None => tracing::warn!(target: "amux::calendar", measured = true, n_considered = 1,
+                    verdict = "ics_rrule_dropped", "a stored recurrence rule held characters an RRULE cannot; the feed left it out"),
+            }
         }
         block.push("STATUS:CONFIRMED".into());
         block.push("SEQUENCE:0".into());
@@ -562,5 +568,35 @@ mod tests {
         let p = NoopPublisher;
         assert!(!p.is_configured());
         assert!(p.publish("BEGIN:VCALENDAR").is_err());
+    }
+}
+
+/// A recurrence rule as the calendar stores and the feed writes it: the value
+/// after `RRULE:`, or None if it is not `^(RRULE:)?[A-Z0-9=;,:+-]{1,300}$`
+/// (mixpeek-security, sweep unit 56). A CR or LF in a rule wrote new lines
+/// into the feed Ethan's Google and Apple calendars subscribe to. The prefix
+/// is stripped because the dashboard sends it and the feed adds its own.
+pub(crate) fn clean_rrule(raw: &str) -> Option<String> {
+    let body = raw.strip_prefix("RRULE:").unwrap_or(raw);
+    let ok = (1..=300).contains(&body.len())
+        && body.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b"=;,:+-".contains(&b));
+    ok.then(|| body.to_string())
+}
+
+#[cfg(test)]
+mod rrule_tests {
+    use super::clean_rrule;
+
+    #[test]
+    fn only_a_plain_rule_is_kept_and_its_prefix_is_dropped() {
+        assert_eq!(clean_rrule("FREQ=WEEKLY;BYDAY=MO,WE").as_deref(), Some("FREQ=WEEKLY;BYDAY=MO,WE"));
+        assert_eq!(clean_rrule("RRULE:FREQ=DAILY;UNTIL=20270101T000000Z").as_deref(), Some("FREQ=DAILY;UNTIL=20270101T000000Z"));
+        assert_eq!(clean_rrule("FREQ=DAILY\r\nATTENDEE:mailto:x@y.z"), None);
+        assert_eq!(clean_rrule("FREQ=DAILY\nEND:VEVENT"), None);
+        assert_eq!(clean_rrule("freq=daily"), None);
+        assert_eq!(clean_rrule("RRULE:"), None);
+        assert_eq!(clean_rrule(""), None);
+        assert_eq!(clean_rrule(&"A".repeat(301)), None);
+        assert!(clean_rrule(&"A".repeat(300)).is_some());
     }
 }

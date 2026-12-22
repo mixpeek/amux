@@ -584,6 +584,28 @@ fn page(status: StatusCode, title: &str, body: &str, why: &'static str, id: &str
     app_relay::page(status, title, body)
 }
 
+/// THE BOX COOKIE IS BOUND TO ITS PORT (mixpeek-security, sweep unit 56).
+/// Every port on this host is the same site, so a page on another port (an
+/// app, a /pub/ page) had the browser send a `SameSite=Lax` cookie with its
+/// requests to a box. `__Host-` keeps the cookie to this exact origin's
+/// scheme and host with no Domain; the Origin check below refuses a
+/// WebSocket or a write that another origin started.
+fn cookie_name(key: &str) -> String {
+    format!("__Host-amux_app_{key}")
+}
+
+/// A GET or HEAD that is not a WebSocket upgrade passes. Anything else needs
+/// an Origin header that is exactly this box's origin (box ports are TLS).
+fn own_origin_or_safe(method: &axum::http::Method, headers: &axum::http::HeaderMap) -> bool {
+    let safe = (*method == axum::http::Method::GET || *method == axum::http::Method::HEAD) && !app_ports::is_upgrade(headers);
+    if safe {
+        return true;
+    }
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
+    !host.is_empty() && origin == format!("https://{host}")
+}
+
 /// Every request on a box's own port (app_ports.rs): the owner's session for this box, then
 /// the box's amux through the tunnel.
 pub(crate) async fn serve(id: &str, req: Request) -> Response {
@@ -601,15 +623,19 @@ pub(crate) async fn serve(id: &str, req: Request) -> Response {
         let Some(session) = apps_origin::new_session(&key) else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
         tracing::info!(id, measured = true, n_considered = 1, verdict = "box_ui_session_started", "a box's amux was opened from the Boxes tab");
         let mut r = (StatusCode::SEE_OTHER, [(header::LOCATION, tail.clone())]).into_response();
-        let cookie = format!("amux_app_{key}={session}; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Lax");
+        let cookie = format!("{}={session}; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Lax", cookie_name(&key));
         if let Ok(v) = HeaderValue::from_str(&cookie) {
             r.headers_mut().insert(header::SET_COOKIE, v);
         }
         r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return r;
     }
-    if !apps_origin::has_session(&key, &headers) {
+    if !apps_origin::has_session_named(&cookie_name(&key), &key, &headers) {
         return page(StatusCode::FORBIDDEN, "Open this box from the Boxes tab", from_tab, "no_session", id);
+    }
+    if !own_origin_or_safe(&method, &headers) {
+        return page(StatusCode::FORBIDDEN, "Open this box from the Boxes tab",
+            "<p>Another page tried to act on this box. Only the box's own page can.</p>", "cross_origin", id);
     }
     let Some((port, scheme)) = touch(id) else {
         return page(StatusCode::BAD_GATEWAY, "The tunnel to this box is closed",
@@ -902,7 +928,7 @@ mod tests {
         let id = "box-t-refuse";
         // No session, a planted cookie, a guessed token: all refused, nothing relayed.
         assert_eq!(serve(id, req("/", None)).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(serve(id, req("/api/sessions", Some("amux_app_boxui_box-t-refuse=planted"))).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(serve(id, req("/api/sessions", Some("__Host-amux_app_boxui_box-t-refuse=planted"))).await.status(), StatusCode::FORBIDDEN);
         assert_eq!(serve(id, req("/?amux_t=guess", None)).await.status(), StatusCode::FORBIDDEN);
         // A token issued for another box opens nothing here.
         let other = apps_origin::issue_token(&session_key("box-t-other")).unwrap();
@@ -912,11 +938,29 @@ mod tests {
         let r = serve(id, req(&format!("/?amux_t={t}"), None)).await;
         assert_eq!(r.status(), StatusCode::SEE_OTHER);
         let set = r.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().to_string();
-        assert!(set.starts_with("amux_app_boxui_box-t-refuse=") && set.contains("HttpOnly") && set.contains("Secure"));
+        assert!(set.starts_with("__Host-amux_app_boxui_box-t-refuse=") && set.contains("HttpOnly") && set.contains("Secure")
+            && set.contains("Path=/;") && !set.contains("Domain"), "{set}");
         assert_eq!(serve(id, req(&format!("/?amux_t={t}"), None)).await.status(), StatusCode::FORBIDDEN, "a token works once");
         let cookie = set.split(';').next().unwrap().to_string();
         // With the session but no tunnel: a readable page, never a relay.
         assert_eq!(serve(id, req("/", Some(&cookie))).await.status(), StatusCode::BAD_GATEWAY);
+        // The old cookie name opens nothing.
+        let old = cookie.replace("__Host-", "");
+        assert_eq!(serve(id, req("/", Some(&old))).await.status(), StatusCode::FORBIDDEN);
+        // A write or a WebSocket started by another origin on this host is refused
+        // before anything is relayed; this box's own origin goes on to the tunnel.
+        let with = |method: &str, origin: Option<&str>, upgrade: bool| {
+            let mut b = axum::http::Request::builder().method(method).uri("/api/x").header(header::HOST, "localhost:8826").header(header::COOKIE, cookie.as_str());
+            if let Some(o) = origin { b = b.header(header::ORIGIN, o); }
+            if upgrade { b = b.header(header::CONNECTION, "Upgrade").header(header::UPGRADE, "websocket"); }
+            b.body(axum::body::Body::empty()).unwrap()
+        };
+        for (m, o, up) in [("POST", Some("https://localhost:8830"), false), ("POST", None, false), ("PUT", Some("http://localhost:8826"), false),
+                           ("GET", Some("https://localhost:8830"), true), ("GET", None, true)] {
+            assert_eq!(serve(id, with(m, o, up)).await.status(), StatusCode::FORBIDDEN, "{m} {o:?} upgrade={up}");
+        }
+        assert_eq!(serve(id, with("POST", Some("https://localhost:8826"), false)).await.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(serve(id, with("GET", Some("https://localhost:8830"), false)).await.status(), StatusCode::BAD_GATEWAY, "a plain GET is not refused");
         // The session is this box's alone.
         let moved = cookie.replace("box-t-refuse", "box-t-other");
         assert_eq!(serve("box-t-other", req("/", Some(&moved))).await.status(), StatusCode::FORBIDDEN);

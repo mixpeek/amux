@@ -49,7 +49,10 @@ async fn status_route(State(state): State<AppState>) -> Response {
             let outbound: Vec<Value> = c.prepare("SELECT id, platform, conversation, state, attempts, error, created_at FROM bridge_outbound ORDER BY created_at DESC LIMIT 50")
                 .and_then(|mut s| s.query_map([], |r| Ok(json!({"id": r.get::<_, String>(0)?, "platform": r.get::<_, String>(1)?,
                     "conversation": r.get::<_, String>(2)?, "state": r.get::<_, String>(3)?, "attempts": r.get::<_, i64>(4)?,
-                    "error": r.get::<_, Option<String>>(5)?, "at": r.get::<_, i64>(6)?})))?.collect()).unwrap_or_default();
+                    // Any bearer holder reads this status, so it carries no text: an
+                    // error can quote the held reply. GET /api/bridge/outbound/{id},
+                    // owner only, has the words (mixpeek-security, sweep unit 56).
+                    "failed": r.get::<_, Option<String>>(5)?.is_some_and(|e| !e.is_empty()), "at": r.get::<_, i64>(6)?})))?.collect()).unwrap_or_default();
             (links, outbound)
         }
         Err(_) => (vec![], vec![]),
@@ -91,7 +94,11 @@ async fn unlink_route(State(state): State<AppState>, headers: HeaderMap, uri: Ur
     }
 }
 
-async fn outbound_route(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+async fn outbound_route(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Path(id): Path<String>) -> Response {
+    // The held reply's words go to the owner only, who approves them.
+    if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "bridge_outbound_read_refused", "read a held reply") {
+        return *r;
+    }
     let row = state.store.read().ok().and_then(|c| c.query_row(
         "SELECT o.platform, o.conversation, o.state, p.body, p.author_name FROM bridge_outbound o JOIN conversation_posts p ON p.id=o.post_id WHERE o.id=?1",
         params![id], |r| Ok(json!({"id": id, "platform": r.get::<_, String>(0)?, "conversation": r.get::<_, String>(1)?,
@@ -168,4 +175,58 @@ async fn slack_hook(State(state): State<AppState>, headers: HeaderMap, body: Byt
         tokio::spawn(async move { crate::bridge::inbound_threaded(&state, m, thread).await; });
     }
     StatusCode::OK.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn app() -> (Router, AppState) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("bridge-test.db")).unwrap();
+        crate::test_tempdirs::keep(dir);
+        let state = AppState {
+            store: std::sync::Arc::new(store),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        (routes().with_state(state.clone()), state)
+    }
+
+    async fn get(app: &Router, uri: &str, worker: Option<&str>) -> (StatusCode, Value) {
+        let mut b = Request::builder().uri(uri);
+        if let Some(w) = worker {
+            b = b.header("x-amux-session", w);
+        }
+        let res = app.clone().oneshot(b.body(Body::empty()).unwrap()).await.unwrap();
+        let st = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (st, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    // mixpeek-security, sweep unit 56: a held reply's words were readable by
+    // any bearer holder, from the reply itself and from its error in status.
+    #[tokio::test]
+    async fn a_held_reply_is_read_by_the_owner_only_and_status_carries_no_text() {
+        let (app, state) = app();
+        state.store.write(|conn| {
+            conn.execute(
+                "INSERT INTO bridge_outbound (id, post_id, platform, conversation, state, attempts, error, created_at)
+                 VALUES ('ob1', 1, 'slack', 'C1', 'failed', 1, 'could not send: the secret plan', 1)", [])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let (st, _) = get(&app, "/api/bridge/outbound/ob1", Some("some-worker")).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, v) = get(&app, "/api/bridge", Some("some-worker")).await;
+        assert_eq!(st, StatusCode::OK);
+        let row = &v["outbound"][0];
+        assert_eq!(row["id"], "ob1");
+        assert_eq!(row["failed"], true);
+        assert!(!v.to_string().contains("secret plan"), "{v}");
+    }
 }
