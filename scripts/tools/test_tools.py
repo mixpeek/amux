@@ -136,7 +136,10 @@ class Plan(unittest.TestCase):
         self.assertEqual(ht("Linux", "aarch64"), "linux-aarch64")
         self.assertEqual(ht("Linux", "arm64"), "linux-aarch64")
         self.assertIsNone(ht("Linux", "armv7l"))
-        self.assertIsNone(ht("Darwin", "x86_64"))
+        self.assertIsNone(ht("Darwin", "x86_64", mac_arm64=False))
+        # Apple Silicon under Rosetta reports x86_64 and still runs the arm64 CLI.
+        self.assertEqual(ht("Darwin", "x86_64", mac_arm64=True), "macos-aarch64")
+        self.assertEqual(ht("Linux", "x86_64", mac_arm64=True), "linux-x86_64")
         names = self.at.artifact_names("figcraft", "a" * 40, ht("Linux", "x86_64"))
         self.assertEqual(names["cli"], "tool-figcraft-aaaaaaaaaaaa-cli-linux-x86_64")
         self.assertIsNone(self.at.artifact_names("figcraft", "a" * 40, None)["cli"])

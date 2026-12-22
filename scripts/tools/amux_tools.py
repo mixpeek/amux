@@ -38,12 +38,28 @@ LINUX_BUILD_PACKAGES = ("pkg-config libxkbcommon-dev libwayland-dev libx11-dev l
                         "libgl1-mesa-dev libasound2-dev")
 
 
-def host_target(system=None, machine=None):
-    """The CLI build this machine runs, or None when none is built for it."""
+def _mac_hardware_is_arm64():
+    """True on Apple Silicon even when this process runs translated by Rosetta,
+    where platform.machine() says x86_64 (a sync started from an x86 parent,
+    such as Homebrew's Intel coreutils, 2026-12-21)."""
+    import subprocess
+    try:
+        r = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() == "1"
+    except Exception:
+        return False
+
+
+def host_target(system=None, machine=None, mac_arm64=None):
+    """The CLI build this machine runs, or None when none is built for it.
+    `mac_arm64` is whether a Mac's hardware is Apple Silicon (asked of the
+    machine when not given), so a Rosetta-translated sync still gets its CLI."""
     import platform
     s = (system or platform.system()).lower()
     m = (machine or platform.machine()).lower()
     m = {"arm64": "aarch64", "amd64": "x86_64"}.get(m, m)
+    if s == "darwin" and m == "x86_64" and (mac_arm64 if mac_arm64 is not None else _mac_hardware_is_arm64()):
+        m = "aarch64"
     t = f"{'macos' if s == 'darwin' else s}-{m}"
     return t if t in CLI_TARGETS else None
 
