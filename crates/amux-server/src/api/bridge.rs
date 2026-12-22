@@ -230,3 +230,102 @@ mod tests {
         assert!(!v.to_string().contains("secret plan"), "{v}");
     }
 }
+
+// Independent security tests (amux sec-56), written from the findings and the
+// pre-fix code only. Append to crates/amux-server/src/api/bridge.rs.
+#[cfg(test)]
+mod indep_sec56 {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    const OWNER: &str = "owner-secret-indep56";
+    const BODY_MARK: &str = "INDEP56-HELD-REPLY-BODY-7f3a9c";
+    const ERR_MARK: &str = "INDEP56-OUTBOUND-ERROR-TEXT-c41d02";
+    const OUT_ID: &str = "4242|whatsapp|chat-indep56";
+    const OUT_PATH: &str = "/api/bridge/outbound/4242%7Cwhatsapp%7Cchat-indep56";
+
+    async fn app() -> Router {
+        let mut state = crate::api::standing_approvals::tests::test_state();
+        state.auth_token = Some(OWNER.into());
+        state
+            .store
+            .write_async(|conn| {
+                conn.execute(
+                    "INSERT INTO conversation_posts (id, conv, author_key, author_name, body, ts) \
+                     VALUES (4242, 'w:lane-indep', 'worker:lane-indep', 'lane-indep', ?1, 1)",
+                    params![BODY_MARK],
+                )?;
+                conn.execute(
+                    "INSERT INTO bridge_outbound (id, post_id, platform, conversation, state, attempts, error, created_at) \
+                     VALUES (?1, 4242, 'whatsapp', 'chat-indep56', 'held', 1, ?2, 2)",
+                    params![OUT_ID, format!("send failed: {ERR_MARK}: {BODY_MARK}")],
+                )?;
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .await
+            .unwrap();
+        routes().with_state(state)
+    }
+
+    async fn get(app: &Router, path: &str, headers: &[(&str, String)]) -> (StatusCode, String) {
+        let mut b = Request::builder().method("GET").uri(path);
+        for (k, v) in headers {
+            b = b.header(*k, v.as_str());
+        }
+        let res = app.clone().oneshot(b.body(Body::empty()).unwrap()).await.unwrap();
+        let st = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (st, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn owner() -> Vec<(&'static str, String)> {
+        vec![("authorization", format!("Bearer {OWNER}"))]
+    }
+
+    #[tokio::test]
+    async fn exploit_a_non_owner_cannot_read_a_held_reply() {
+        let app = app().await;
+        let cases: Vec<(Vec<(&str, String)>, &str)> = vec![
+            (vec![("x-amux-session", "lane-evil".into())], "worker header"),
+            (
+                vec![("x-amux-session", "lane-evil".into()), ("authorization", format!("Bearer {OWNER}"))],
+                "worker header even with the owner bearer",
+            ),
+            (vec![], "no credential"),
+            (vec![("authorization", "Bearer wrong".into())], "wrong bearer"),
+        ];
+        for (h, why) in cases {
+            let (st, text) = get(&app, OUT_PATH, &h).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{why}: outbound/{{id}} must be refused, got {st}: {text}");
+            assert!(!text.contains(BODY_MARK), "{why}: the refusal carried the held reply's body: {text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn exploit_bridge_status_carries_no_reply_body_or_error_text() {
+        let app = app().await;
+        for (h, who) in [(owner(), "owner"), (vec![("x-amux-session", "lane-evil".to_string())], "worker"), (vec![], "anonymous")] {
+            let (st, text) = get(&app, "/api/bridge", &h).await;
+            assert!(!text.contains(BODY_MARK), "{who}: GET /api/bridge leaked the reply body ({st}): {text}");
+            assert!(!text.contains(ERR_MARK), "{who}: GET /api/bridge leaked the outbound error text ({st}): {text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn control_the_owner_reads_the_held_reply() {
+        let app = app().await;
+        let (st, text) = get(&app, OUT_PATH, &owner()).await;
+        assert_eq!(st, StatusCode::OK, "{text}");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["body"], json!(BODY_MARK), "the owner sees the held reply's body: {v}");
+        assert_eq!(v["state"], json!("held"));
+        // The status page still lists the reply by id and state for the owner.
+        let (st, text) = get(&app, "/api/bridge", &owner()).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(text.contains("chat-indep56"), "the status still lists the outbound row: {text}");
+        let (st, _) = get(&app, "/api/bridge/outbound/nope", &owner()).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+}

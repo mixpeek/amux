@@ -1021,3 +1021,171 @@ mod tests {
         stop(id, "test");
     }
 }
+
+// Independent security tests (amux sec-56), written from the findings and the
+// pre-fix code only. Append to crates/amux-server/src/api/box_ui.rs.
+#[cfg(test)]
+mod indep_sec56 {
+    use super::*;
+
+    const HOST: &str = "localhost:8840";
+
+    /// A box tunnel whose far end is a plain HTTP server on the forward's port
+    /// (the pattern the module's own lifecycle test uses). Python's http.server
+    /// logs every request line to stderr, which the supervisor keeps in the
+    /// tunnel's `stderr`: that is how these tests see whether a request was
+    /// relayed to the box.
+    async fn up(id: &str) {
+        let r = json!({"id": id, "project": "p1", "zone": "z", "state": "running", "transport": "iap",
+                       "ui_tunnel": "exec python3 -u -m http.server {port} --bind 127.0.0.1"});
+        assert!(ensure(id, &r), "a fresh tunnel starts");
+        for _ in 0..300 {
+            match with(|m| m.get(id).map(|t| t.phase.clone())) {
+                Some(Phase::Up(_)) => return,
+                Some(Phase::Failed(why)) => panic!("tunnel failed: {why}"),
+                _ => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+        panic!("tunnel never came up");
+    }
+
+    fn far_end_log(id: &str) -> String {
+        with(|m| m.get(id).map(|t| t.stderr.clone())).unwrap_or_default()
+    }
+
+    async fn far_end_saw(id: &str, marker: &str, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
+        loop {
+            if far_end_log(id).contains(marker) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    fn build(method: &str, path: &str, cookie: Option<&str>, origin: Option<&str>, ws: bool) -> Request {
+        let mut b = axum::http::Request::builder().method(method).uri(path).header(header::HOST, HOST);
+        if let Some(c) = cookie {
+            b = b.header(header::COOKIE, c);
+        }
+        if let Some(o) = origin {
+            b = b.header(header::ORIGIN, o);
+        }
+        if ws {
+            b = b
+                .header(header::CONNECTION, "Upgrade")
+                .header(header::UPGRADE, "websocket")
+                .header(header::SEC_WEBSOCKET_VERSION, "13")
+                .header(header::SEC_WEBSOCKET_KEY, "dGhlIHNhbXBsZSBub25jZQ==");
+        }
+        let body = if method == "POST" { axum::body::Body::from("{\"x\":1}") } else { axum::body::Body::empty() };
+        b.body(body).unwrap()
+    }
+
+    /// The owner's handoff, as the Boxes tab performs it: returns the Set-Cookie
+    /// header and the `name=value` pair a browser would send back.
+    async fn handoff(id: &str) -> (String, String) {
+        let t = apps_origin::issue_token(&session_key(id)).unwrap();
+        let r = serve(id, build("GET", &format!("/?amux_t={t}"), None, None, false)).await;
+        assert_eq!(r.status(), StatusCode::SEE_OTHER, "the owner's one-time link opens the box");
+        let set = r.headers().get(header::SET_COOKIE).expect("the handoff sets a session cookie").to_str().unwrap().to_string();
+        let pair = set.split(';').next().unwrap().trim().to_string();
+        (set, pair)
+    }
+
+    // ---- the session cookie ---------------------------------------------------
+
+    #[tokio::test]
+    async fn exploit_the_box_session_cookie_is_host_prefixed() {
+        let (set, _) = handoff("box-indep56-cookie").await;
+        assert!(set.starts_with("__Host-"), "the box session cookie must use the __Host- prefix: {set}");
+        let attrs: Vec<String> = set.split(';').skip(1).map(|a| a.trim().to_ascii_lowercase()).collect();
+        assert!(attrs.iter().any(|a| a == "secure"), "Secure is required: {set}");
+        assert!(attrs.iter().any(|a| a == "path=/"), "Path=/ is required: {set}");
+        assert!(!attrs.iter().any(|a| a.starts_with("domain")), "no Domain attribute: {set}");
+        assert!(attrs.iter().any(|a| a == "httponly"), "HttpOnly stays: {set}");
+    }
+
+    // ---- cross-port Origin on the same host -----------------------------------
+
+    #[tokio::test]
+    async fn exploit_a_cross_port_websocket_with_the_session_is_refused_before_relay() {
+        let id = "box-indep56-ws-x";
+        up(id).await;
+        let (_, cookie) = handoff(id).await;
+        let r = serve(id, build("GET", "/ws?indep56-ws-cross", Some(&cookie), Some("https://localhost:8830"), true)).await;
+        let st = r.status();
+        stop(id, "test");
+        assert_eq!(st, StatusCode::FORBIDDEN, "a WebSocket from another port's origin must be refused");
+        assert!(!far_end_log(id).contains("indep56-ws-cross"), "the cross-origin WebSocket reached the box");
+    }
+
+    #[tokio::test]
+    async fn exploit_a_cross_port_post_with_the_session_is_refused_before_relay() {
+        let id = "box-indep56-post-x";
+        up(id).await;
+        let (_, cookie) = handoff(id).await;
+        for (origin, marker) in [
+            ("https://localhost:8830", "indep56-post-cross-port"),
+            ("http://localhost:8840", "indep56-post-cross-scheme"),
+            ("https://evil.example", "indep56-post-cross-host"),
+            ("null", "indep56-post-null-origin"),
+        ] {
+            let r = serve(id, build("POST", &format!("/api/{marker}"), Some(&cookie), Some(origin), false)).await;
+            let st = r.status();
+            let relayed = far_end_saw(id, marker, Duration::from_millis(700)).await;
+            if st != StatusCode::FORBIDDEN || relayed {
+                stop(id, "test");
+            }
+            assert_eq!(st, StatusCode::FORBIDDEN, "a POST from {origin} must be refused");
+            assert!(!relayed, "the POST from {origin} was relayed to the box");
+        }
+        stop(id, "test");
+    }
+
+    #[tokio::test]
+    async fn control_no_session_is_still_refused() {
+        let id = "box-indep56-nosess";
+        up(id).await;
+        for (m, ws, origin) in [("GET", false, None), ("POST", false, Some("https://localhost:8840")), ("GET", true, Some("https://localhost:8840"))] {
+            let r = serve(id, build(m, "/indep56-nosess", None, origin, ws)).await;
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "{m} ws={ws} without a session");
+        }
+        let relayed = far_end_saw(id, "indep56-nosess", Duration::from_millis(500)).await;
+        stop(id, "test");
+        assert!(!relayed, "a request with no session reached the box");
+    }
+
+    #[tokio::test]
+    async fn control_same_origin_and_plain_requests_with_the_session_pass() {
+        let id = "box-indep56-ok";
+        up(id).await;
+        let (_, cookie) = handoff(id).await;
+        let same = format!("https://{HOST}");
+
+        // A plain GET (a navigation, no Origin) relays.
+        let r = serve(id, build("GET", "/?indep56-plain-get", Some(&cookie), None, false)).await;
+        let st_get = r.status();
+        let got_get = far_end_saw(id, "indep56-plain-get", Duration::from_secs(3)).await;
+
+        // A same-origin POST relays (http.server answers POST with 501, relayed back).
+        let r = serve(id, build("POST", "/api/indep56-same-post", Some(&cookie), Some(&same), false)).await;
+        let st_post = r.status();
+        let got_post = far_end_saw(id, "indep56-same-post", Duration::from_secs(3)).await;
+
+        // A same-origin WebSocket passes the gate (the unit harness has no hyper
+        // upgrade, so it stops at the upgrade extractor, never at the refusal).
+        let r = serve(id, build("GET", "/ws?indep56-same-ws", Some(&cookie), Some(&same), true)).await;
+        let st_ws = r.status();
+
+        stop(id, "test");
+        assert_eq!(st_get, StatusCode::OK, "a plain GET with the session relays");
+        assert!(got_get, "the plain GET reached the box");
+        assert_ne!(st_post, StatusCode::FORBIDDEN, "a same-origin POST with the session must pass");
+        assert!(got_post, "the same-origin POST reached the box");
+        assert_ne!(st_ws, StatusCode::FORBIDDEN, "a same-origin WebSocket with the session must pass the gate");
+    }
+}

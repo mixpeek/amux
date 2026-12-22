@@ -750,3 +750,289 @@ mod tests {
         assert_eq!(h.get("content-security-policy").unwrap(), "default-src 'none'; img-src 'self'; sandbox");
     }
 }
+
+// Independent security tests (amux sec-56), written from the findings and the
+// pre-fix code only. Append to crates/amux-server/src/api/branding.rs.
+#[cfg(test)]
+mod indep_sec56 {
+    use super::*;
+    use crate::api::settings::test_env;
+    use axum::body::Body;
+    use axum::http::{HeaderMap, Request};
+    use axum::Router;
+    use tower::ServiceExt;
+
+    const OWNER: &str = "owner-secret-indep56";
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nindep56-png-body";
+
+    /// The branding routes over a hermetic store, with an owner credential
+    /// configured (so a request without it is not the owner).
+    fn app() -> Router {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("branding-indep56.db")).unwrap();
+        crate::test_tempdirs::keep(dir);
+        let state = AppState {
+            store: std::sync::Arc::new(store),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: Some(OWNER.into()),
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        Router::new()
+            .route(
+                "/api/branding",
+                axum::routing::get(get_branding)
+                    .post(post_branding)
+                    .delete(delete_branding),
+            )
+            .route("/api/branding/{fname}", axum::routing::get(serve_asset))
+            .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
+            .with_state(state)
+    }
+
+    fn owner() -> Vec<(&'static str, String)> {
+        vec![("authorization", format!("Bearer {OWNER}"))]
+    }
+
+    async fn send(
+        app: &Router,
+        method: &str,
+        path: &str,
+        headers: &[(&str, String)],
+        body: Option<Value>,
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut b = Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            b = b.header(*k, v.as_str());
+        }
+        let req = match body {
+            Some(v) => b
+                .header("content-type", "application/json")
+                .body(Body::from(v.to_string()))
+                .unwrap(),
+            None => b.body(Body::empty()).unwrap(),
+        };
+        let res = app.clone().oneshot(req).await.unwrap();
+        let st = res.status();
+        let h = res.headers().clone();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (st, h, bytes.to_vec())
+    }
+
+    fn b64(data: &[u8]) -> String {
+        base64::engine::general_purpose::STANDARD.encode(data)
+    }
+
+    fn png_data_url() -> String {
+        format!("data:image/png;base64,{}", b64(PNG))
+    }
+
+    fn ctype(h: &HeaderMap) -> String {
+        h.get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    }
+
+    fn assert_hardened(h: &HeaderMap, what: &str) {
+        let nosniff = h
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            nosniff.eq_ignore_ascii_case("nosniff"),
+            "{what}: served asset lacks X-Content-Type-Options: nosniff ({nosniff:?})"
+        );
+        let csp = h
+            .get_all(header::CONTENT_SECURITY_POLICY)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect::<Vec<_>>()
+            .join("; ");
+        assert!(csp.contains("sandbox"), "{what}: CSP lacks sandbox: {csp:?}");
+        assert!(
+            csp.contains("default-src 'none'"),
+            "{what}: CSP lacks default-src 'none': {csp:?}"
+        );
+    }
+
+    async fn branding_is_empty(app: &Router, home: &std::path::Path) {
+        let (st, _, body) = send(app, "GET", "/api/branding", &owner(), None).await;
+        assert_eq!(st, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v, json!({}), "a refused write must leave no prefs or assets");
+        let dir = home.join("branding");
+        let files: Vec<_> = std::fs::read_dir(&dir)
+            .map(|d| d.flatten().map(|e| e.file_name()).collect())
+            .unwrap_or_default();
+        assert!(files.is_empty(), "a refused write left files: {files:?}");
+    }
+
+    // ---- 1a: only the owner may write or delete branding ---------------------
+
+    #[tokio::test]
+    async fn exploit_a_worker_cannot_post_branding() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = test_env::set_home(dir.path());
+        let app = app();
+        let body = json!({"name": "Pwned", "tagline": "by a worker", "color": "#000",
+                          "icon": png_data_url()});
+        let cases: Vec<(Vec<(&str, String)>, &str)> = vec![
+            (vec![("x-amux-session", "lane-evil".into())], "worker header, no bearer"),
+            (
+                vec![("x-amux-session", "lane-evil".into()), ("authorization", format!("Bearer {OWNER}"))],
+                "worker header even with the owner bearer",
+            ),
+            (vec![("x-amux-worker", "lane-evil".into())], "x-amux-worker header"),
+            (vec![], "no credential at all"),
+            (vec![("authorization", "Bearer wrong".into())], "wrong bearer"),
+        ];
+        for (h, why) in cases {
+            let (st, _, b) = send(&app, "POST", "/api/branding", &h, Some(body.clone())).await;
+            assert_eq!(
+                st,
+                StatusCode::FORBIDDEN,
+                "{why}: POST /api/branding must be refused, got {st} {}",
+                String::from_utf8_lossy(&b)
+            );
+        }
+        branding_is_empty(&app, dir.path()).await;
+    }
+
+    #[tokio::test]
+    async fn exploit_a_worker_cannot_delete_branding() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = test_env::set_home(dir.path());
+        let app = app();
+        let (st, _, b) = send(
+            &app,
+            "POST",
+            "/api/branding",
+            &owner(),
+            Some(json!({"name": "OwnerBrand", "icon": png_data_url()})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        for (h, why) in [
+            (vec![("x-amux-session", "lane-evil".to_string())], "worker"),
+            (vec![], "no credential"),
+        ] {
+            let (st, _, _) = send(&app, "DELETE", "/api/branding", &h, None).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{why}: DELETE /api/branding must be refused");
+        }
+        let (_, _, body) = send(&app, "GET", "/api/branding", &owner(), None).await;
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["name"], json!("OwnerBrand"), "a refused DELETE removed the prefs");
+        assert!(dir.path().join("branding/icon.png").exists(), "a refused DELETE removed the asset");
+    }
+
+    #[tokio::test]
+    async fn control_the_owner_posts_and_deletes_branding() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = test_env::set_home(dir.path());
+        let app = app();
+        let (st, _, b) = send(
+            &app,
+            "POST",
+            "/api/branding",
+            &owner(),
+            Some(json!({"name": "OwnerBrand", "icon": png_data_url()})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["icon_url"], json!("/api/branding/icon.png"));
+        let (st, _, _) = send(&app, "DELETE", "/api/branding", &owner(), None).await;
+        assert_eq!(st, StatusCode::OK);
+        branding_is_empty(&app, dir.path()).await;
+    }
+
+    // ---- 1b: no SVG in, no SVG out -------------------------------------------
+
+    #[tokio::test]
+    async fn exploit_svg_uploads_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = test_env::set_home(dir.path());
+        let app = app();
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(document.cookie)</script></svg>";
+        let xml_svg = b"<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>";
+        let cases = [
+            ("icon", format!("data:image/svg+xml;base64,{}", b64(svg)), "svg data URL"),
+            ("logo", b64(svg), "raw base64 starting with <svg"),
+            ("icon", b64(xml_svg), "raw base64 <?xml ... <svg"),
+            ("logo", format!("data:image/png;base64,{}", b64(xml_svg)), "svg bytes under a png label"),
+        ];
+        for (asset, val, why) in cases {
+            let (st, _, b) = send(&app, "POST", "/api/branding", &owner(), Some(json!({ asset: val }))).await;
+            assert!(
+                st.is_client_error(),
+                "{why}: an SVG upload must be refused with a 4xx, got {st} {}",
+                String::from_utf8_lossy(&b)
+            );
+            assert!(!dir.path().join(format!("branding/{asset}.svg")).exists(), "{why}: the SVG was written");
+        }
+    }
+
+    #[tokio::test]
+    async fn exploit_an_svg_on_disk_is_never_served_as_svg() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = test_env::set_home(dir.path());
+        std::fs::create_dir_all(dir.path().join("branding")).unwrap();
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+        for name in ["icon.svg", "logo.svg", "anything.svg", "x.SVG"] {
+            std::fs::write(dir.path().join("branding").join(name), svg).unwrap();
+        }
+        let app = app();
+        for name in ["icon.svg", "logo.svg", "anything.svg", "x.SVG"] {
+            let (st, h, _) = send(&app, "GET", &format!("/api/branding/{name}"), &[], None).await;
+            let ct = ctype(&h);
+            assert!(!ct.contains("svg"), "{name}: served with content type {ct:?} ({st})");
+            if st.is_success() {
+                assert_hardened(&h, name);
+            }
+        }
+    }
+
+    // ---- 1c: every served asset is inert -------------------------------------
+
+    #[tokio::test]
+    async fn exploit_served_assets_carry_nosniff_and_a_sandbox_csp() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = test_env::set_home(dir.path());
+        let app = app();
+        let (st, _, _) = send(&app, "POST", "/api/branding", &owner(), Some(json!({"icon": png_data_url()}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, h, _) = send(&app, "GET", "/api/branding/icon.png", &[], None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_hardened(&h, "icon.png");
+
+        // A file of unknown type dropped into the directory: still inert.
+        std::fs::write(dir.path().join("branding/page.html"), b"<html><script>alert(1)</script></html>").unwrap();
+        let (st, h, _) = send(&app, "GET", "/api/branding/page.html", &[], None).await;
+        if st.is_success() {
+            assert!(!ctype(&h).contains("html"), "an html file served as html");
+            assert_hardened(&h, "page.html");
+        }
+    }
+
+    #[tokio::test]
+    async fn control_the_owner_uploads_a_png_and_it_serves_as_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = test_env::set_home(dir.path());
+        let app = app();
+        let (st, _, b) = send(&app, "POST", "/api/branding", &owner(), Some(json!({"logo": png_data_url()}))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        let (st, h, body) = send(&app, "GET", "/api/branding/logo.png", &[], None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(ctype(&h), "image/png");
+        assert_eq!(body, PNG);
+        // JPEG and WebP keep working too.
+        let mut jpg = b"\xff\xd8\xff\xe0".to_vec();
+        jpg.extend_from_slice(b"indep56-jpeg");
+        let (st, _, _) = send(&app, "POST", "/api/branding", &owner(), Some(json!({"icon": b64(&jpg)}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, h, _) = send(&app, "GET", "/api/branding/icon.jpg", &[], None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(ctype(&h), "image/jpeg");
+    }
+}
