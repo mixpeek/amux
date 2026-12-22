@@ -3227,6 +3227,10 @@ pub(crate) struct AutoResumeInputs<'a> {
     /// worker that is NOT limited itself, but sat idle after its agents died,
     /// be resumed at their reset (gs12 review finding 1).
     pub agents_over_at: i64,
+    /// When the owner last did something that may lift a limit amux has no
+    /// clock for (#565): sent `/usage-credits` or `/model`, or had amux apply
+    /// a model change (0 = never). Stamped as `limit_lift_at`.
+    pub limit_lift_at: i64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -3245,11 +3249,20 @@ pub(crate) fn auto_resume_decision(i: &AutoResumeInputs) -> AutoResume {
     if i.api_error.is_some_and(|kind| !api_error_is_retryable(kind)) {
         return AutoResume::Nothing;
     }
+    // THE OWNER MAY HAVE LIFTED IT (#565). A spend limit ends when credits are
+    // added and a one-model limit when the worker changes model, on the same
+    // account, so neither a reset clock nor an account change ever fires. One
+    // worker got 20 hand-typed "continue"s in three days for this. Only an
+    // owner action after the limit was hit counts, and its time is the key,
+    // so each action sends one continue at most.
+    let lifted = (i.limit_lift_at > 0 && i.limited_since > 0 && i.limited_since <= i.limit_lift_at)
+        .then(|| ("limit_lifted", format!("lift:{}", i.limit_lift_at)));
     let candidate: Option<(&'static str, String)> = match i.limit {
-        // A credit cap has no clock and the lane is still working on credits:
-        // there is nothing to resume. The menu is answered by the sweep's own
-        // Enter first; typing text into it would pick an option.
-        Some(l) if l.kind == "credit-banner" || l.menu => None,
+        // The menu is answered by the sweep's own Enter first; typing text
+        // into it would pick an option.
+        Some(l) if l.menu => None,
+        // A credit cap has no clock: nothing resumes it but the owner.
+        Some(l) if l.kind == "credit-banner" => lifted,
         Some(l) => {
             if l.reset_at > 0 && i.now >= l.reset_at + AUTO_RESUME_RESET_GRACE_S {
                 Some(("usage_reset", format!("reset:{}", l.reset_at)))
@@ -3262,7 +3275,7 @@ pub(crate) fn auto_resume_decision(i: &AutoResumeInputs) -> AutoResume {
                 // switch to an account that is also limited cannot loop.
                 Some(("account_changed", format!("account:{}", i.account_changed_at)))
             } else {
-                None
+                lifted
             }
         }
         None => match i.api_error {
@@ -15583,6 +15596,9 @@ async fn send_text_inner_bound_body(
     // Only an admitted input may mark an Amux delivery. A refused automated
     // nudge must not stamp the raw owner's next prompt as harness input.
     super::pane_prompts::note_delivery(name, text);
+    if origin == SendOrigin::Owner && is_limit_lift_command(text) {
+        note_limit_lift(name, "owner_command");
+    }
     // AMUX-4574: same rule at the layer that types, before the herdr branch
     // returns past every other check.
     if (origin == SendOrigin::Automation || from_steering) && lane_is_paused(name) {
@@ -22535,7 +22551,35 @@ fn write_swap_config(
 ///   verdict=model_change_not_applied
 pub(crate) const MODEL_CHANGE_KEY: &str = "model_change";
 
+/// Meta key: when the owner last did something that may lift a usage limit
+/// amux cannot see end on its own (#565). Read by `auto_resume_decision`.
+pub(crate) const LIMIT_LIFT_KEY: &str = "limit_lift_at";
+
+/// Is this owner input one that may lift a limit: buying usage credits or
+/// switching model? Leading whitespace aside, the slash command must be the
+/// whole first word.
+pub(crate) fn is_limit_lift_command(text: &str) -> bool {
+    let first = text.split_whitespace().next().unwrap_or("");
+    first == "/usage-credits" || first == "/model"
+}
+
+/// Stamp `limit_lift_at` on a worker that is limited right now; a worker with
+/// no limit has nothing to lift, so nothing is written.
+pub(crate) fn note_limit_lift(name: &str, why: &str) {
+    let meta = load_meta(name);
+    if meta_i64(&meta, "rate_limited_since") <= 0 {
+        return;
+    }
+    let now = now_i64();
+    update_meta(name, &[(LIMIT_LIFT_KEY, json!(now))]);
+    tracing::info!(target: "amux::usage_reset", session = name, why, at = now, measured = true, n_considered = 1,
+        verdict = "limit_lift_noted", "the owner acted on a limited worker; amux may resume it once it is idle");
+}
+
 pub(crate) fn record_model_change(name: &str, provider: &str, model: &str, state: &str, why: &str) {
+    if state == "applied" {
+        note_limit_lift(name, "model_changed");
+    }
     let mut meta = load_meta(name);
     meta.insert(MODEL_CHANGE_KEY.into(), json!({
         "model": model, "provider": provider, "state": state, "why": why, "at": now_i64(),
@@ -28751,6 +28795,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
                 api_window_start: meta_i64(&meta, "auto_resume_api_window_start"),
                 api_count: meta_i64(&meta, "auto_resume_api_count"),
                 agents_over_at: killed_over.iter().map(|k| k.at).max().unwrap_or(0),
+                limit_lift_at: meta_i64(&meta, LIMIT_LIFT_KEY),
             };
             match auto_resume_decision(&inputs) {
                 AutoResume::Nothing => {}
@@ -28821,7 +28866,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
                             ("auto_resume_api_window_start", json!(start)),
                             ("auto_resume_api_count", json!(count)),
                         ]);
-                    } else if reason == "account_changed" {
+                    } else if reason == "account_changed" || reason == "limit_lifted" {
                         // Release the former account's future clock in the
                         // same atomic metadata update as the accepted identity.
                         // Usage resets retain their passed clock for transport.
@@ -50199,7 +50244,40 @@ Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
             api_window_start: 0,
             api_count: 0,
             agents_over_at: 0,
+            limit_lift_at: 0,
         }
+    }
+
+    /// #565: a spend limit (no clock) and a one-model limit (clock six days
+    /// out) end when the owner adds credits or changes model. That action,
+    /// after the limit was hit, sends one continue; the same action never
+    /// sends a second, and an action from before the limit sends none.
+    #[test]
+    fn an_owner_credits_or_model_change_resumes_a_limited_worker_once() {
+        let now = 1_790_000_000;
+        let spend = ClaudeLimitObservation { menu: false, kind: "credit-banner", reset_at: 0 };
+        let one_model = ClaudeLimitObservation { menu: false, kind: "transcript", reset_at: now + 6 * 86_400 };
+        for limit in [&spend, &one_model] {
+            let held = AutoResumeInputs { limited_since: now - 3600, ..resume_inputs(Some(limit), None) };
+            assert_eq!(auto_resume_decision(&held), AutoResume::Nothing, "{}: no owner action, nothing", limit.kind);
+            let lifted = AutoResumeInputs { limit_lift_at: now - 60, ..held };
+            let key = format!("lift:{}", now - 60);
+            assert_eq!(
+                auto_resume_decision(&lifted),
+                AutoResume::Send { reason: "limit_lifted", key: key.clone() },
+                "{}", limit.kind
+            );
+            let again = AutoResumeInputs { last_key: &key, ..lifted };
+            assert_eq!(auto_resume_decision(&again), AutoResume::Nothing, "{}: one continue per action", limit.kind);
+            let stale = AutoResumeInputs { limit_lift_at: now - 7200, ..held };
+            assert_eq!(auto_resume_decision(&stale), AutoResume::Nothing, "{}: an action before the limit lifts nothing", limit.kind);
+            let busy = AutoResumeInputs { idle: false, ..lifted };
+            assert!(matches!(auto_resume_decision(&busy), AutoResume::Hold { why: "lane_busy", .. }));
+        }
+        assert!(is_limit_lift_command("  /usage-credits"));
+        assert!(is_limit_lift_command("/model claude-sonnet-5"));
+        assert!(!is_limit_lift_command("/models"));
+        assert!(!is_limit_lift_command("please run /usage-credits"));
     }
 
     #[test]
