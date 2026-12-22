@@ -691,6 +691,8 @@
      the whole pane, as the terminal is. */
   .chat-log, .chatx-row-input, .chatx-attach { --chat-column: none; }
   .chat-log { display: flex; flex-direction: column; gap: var(--space-4); max-width: var(--chat-column); margin: 0 auto; padding-top: var(--space-2); }
+  /* The live-reply and queued slots stay in the DOM for the renderer; empty, each still took a 16px flex gap, and on a phone the 32px sat as a blank band under the last reply (owner screenshot, 2026-12-22). */
+  .chat-live-slot:empty, .chat-queued-slot:empty { display: none; }
   .chat-msg { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
   .chat-msg.chat-user { align-self: flex-end; align-items: flex-end; max-width: 75%; }
   .chat-msg.chat-assistant { align-self: stretch; }
