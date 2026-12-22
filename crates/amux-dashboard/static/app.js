@@ -8944,6 +8944,7 @@ function _niRender() {
     + (it.unblocks ? '<div class="ni-unblocks"><span class="ni-label">Unblocks</span> ' + esc(it.unblocks) + '</div>' : '')
     + (it.email ? '<div class="ni-email"><div><span class="ni-label">To</span> ' + esc(it.email.to || '') + (it.email.cc ? ' <span class="ni-label">cc</span> ' + esc(it.email.cc) : '') + '</div>'
         + '<div><span class="ni-label">Subject</span> ' + esc(it.email.subject || '') + '</div></div>' : '')
+    + _niRecordHtml(it)
     + (it.outbound ? _niOutboundHtml(it.outbound, it.approval && it.approval.ref)
         : it.context ? '<details class="ni-context" open><summary>Context</summary><pre>' + esc(it.context) + '</pre></details>' : '')
     + _niPanelHtml(it);
@@ -8969,6 +8970,41 @@ function _niRender() {
     + '<button class="btn ni-open" onclick="_niOpenTarget()">Open</button>'
     + '</div>';
   foot.querySelectorAll('button').forEach(b => { if (_niBusy) b.disabled = true; });
+}
+// What the owner is being asked about, from the stored message, charge or link
+// (api/needs_you_record.rs, `owner_record` on the card GET). One renderer for
+// the card detail and the triage panel. A field the record lacks says missing.
+function _ownerRecordHtml(rec) {
+  if (!rec || !Array.isArray(rec.fields)) return '';
+  const row = f => '<div><span class="ni-label">' + esc(f.label || '') + '</span> '
+    + (f.value ? _linkifyUrls(esc(String(f.value))) : '<em class="or-missing">Missing: ' + esc(f.missing || 'not in the record') + '</em>') + '</div>';
+  const msgs = Array.isArray(rec.messages) ? rec.messages : [];
+  const single = msgs.length === 1 && rec.total === 1;
+  const msg = m => {
+    const head = single ? (m.whole ? 'The whole message' : 'How the message starts')
+      : [m.channel, m.to].filter(Boolean).join(' to ') + (m.state ? ' (' + m.state + ')' : '');
+    return '<div class="ni-context or-msg"><div class="ni-label">' + esc(head) + '</div>'
+      + (!single && m.subject ? '<div>Subject: ' + esc(m.subject) + '</div>' : '')
+      + (m.opening ? '<pre>' + esc(m.opening) + '</pre>' : '<em class="or-missing">Missing: no text is stored for it yet</em>') + '</div>';
+  };
+  const more = (rec.total || 0) - msgs.length;
+  return '<div class="ni-email owner-record">' + rec.fields.map(row).join('') + '</div>'
+    + msgs.map(msg).join('')
+    + (msgs.length && more > 0 ? '<div class="or-missing">and ' + more + ' more not shown here</div>' : '');
+}
+// The triage queue is a list; the record is read for the one card on screen.
+const _niRecords = new Map();
+function _niRecordHtml(it) {
+  if (it.kind !== 'card' || !it.card || it.outbound) return '';
+  const key = it.card + ':' + (it.since || 0);
+  if (!_niRecords.has(key)) {
+    _niRecords.set(key, null);
+    fetch(API + '/api/board/' + encodeURIComponent(it.card), { headers: _authHeaders() })
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(d => { _niRecords.set(key, d.owner_record || false); const cur = _niCurrent().item; if (cur && cur.card === it.card) _niRender(); })
+      .catch(() => { _niRecords.delete(key); });
+  }
+  return _ownerRecordHtml(_niRecords.get(key));
 }
 // A held outbound message, whole: where it goes, why, what it answers, the
 // recent conversation, and the full text (api/outbound.rs context).
@@ -67366,6 +67402,12 @@ function _bdOpenMessage(id) {
 function _bdRenderMeta(item) {
   const meta = document.getElementById('bd-meta');
   if (!meta || !item) return;
+  const recordBox = document.getElementById('bd-owner-record');
+  if (recordBox) {
+    const recordHtml = item.status === 'needsyou' ? _ownerRecordHtml(item.owner_record) : '';
+    recordBox.innerHTML = recordHtml ? '<h4>What you are deciding</h4>' + recordHtml : '';
+    recordBox.hidden = !recordHtml;
+  }
   const parts = [];
   if (item.reviewer) parts.push('Reviewer ' + esc(item.reviewer));
   if (item.source_ref) {
@@ -68015,6 +68057,8 @@ function boardDetailTab(tab) {
   const recordTab = ['subtasks', 'files', 'related'].includes(tab);
   const descriptionCard = document.getElementById('bd-description-card');
   if (descriptionCard) descriptionCard.style.display = tab === 'preview' ? '' : 'none';
+  const recordBox = document.getElementById('bd-owner-record');
+  if (recordBox) recordBox.style.display = tab === 'preview' ? '' : 'none';
   const editBtn = document.getElementById('bd-tab-edit');
   const previewBtn = document.getElementById('bd-tab-preview');
   const histBtn = document.getElementById('bd-tab-history');
