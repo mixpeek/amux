@@ -1217,7 +1217,7 @@ different path than the code under test.
 
 ## Rule 10: amux was the thing in the way (2026-12-22)
 
-Four complaints from the owner in one hour had one cause: the harness, while the
+Five complaints from the owner in two hours had one cause: the harness, while the
 workers were doing their part.
 
 **Needs-you.** 212 cards waited on the owner. 62 of them were titled "Owner ask
@@ -1238,6 +1238,11 @@ telling workers to start owner requests now had been live and had not changed it
 apart from the other Opus models, and a page opened before the release never read
 the list again. The same menu offered Sonnet 4.6 (1M), which this account cannot
 run without paid credits, so a worker switched to it could not answer.
+
+**Farmed-out work.** Asked for upgraded signing "live asap", one worker split it with a
+second, relayed through a third because the two shared no group, and then waited for the
+owner to pair them. The text every worker started with said to: "Delegate by model ... Hand
+judgment-heavy work to a worker on a stronger model."
 
 **What to do instead.** Measure the wait before blaming the worker: who holds the
 turn, what put the card there, what the date is waiting for. Then remove the wait

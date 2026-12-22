@@ -92,7 +92,7 @@ as progress and the stall check never ran on isolated lanes. The usage report's
 "Deliveries" table (`/api/usage/report.md`) counts what each producer sent.
 
 **10. Is amux the thing in the way?**
-When work is stuck, suspect the harness before the worker. Four tests (owner,
+When work is stuck, suspect the harness before the worker. Five tests (owner,
 2026-12-22: "Amux should be getting out of the way"):
 - **Does amux invent a wait on the owner?** Nothing turns a worker's words into a
   question for the owner. Only his boundary reaches him: money, anyone outside
@@ -104,6 +104,9 @@ When work is stuck, suspect the harness before the worker. Four tests (owner,
 - **Does anything wait without a cause it can name?** A queue place, a date or a
   hold says what it waits for. When that clears, or was never there, the work
   starts by itself.
+- **Does amux spread one request over several workers?** The worker the owner
+  asked does the whole request, with its own subagents for more hands. No text,
+  router or default tells it to hand part of it to a peer.
 - **Does a list come from its source?** Models, tools and accounts are read live
   and offered only when they work for this account. A new model needs no amux
   change to appear beside its own family.

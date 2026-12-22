@@ -31,6 +31,7 @@ Add a line when the review keeps missing, or keeps flagging, the same thing.
     reroutes on it
   - finished work made to wait behind unfinished work, or a queue, date or hold that names no
     cause and does not end when its cause clears
+  - text or routing that makes a worker hand the owner's request, or part of it, to another worker
   - a hard-typed list of models, tools or accounts where a live source exists, or a menu entry
     this account cannot use
   - a cap on what the model may read or do, set for a weaker model, with no setting to lift it
