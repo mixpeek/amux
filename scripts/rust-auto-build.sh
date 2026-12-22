@@ -235,7 +235,7 @@ sync_observed_edits_hooks() {
 # install-hooks.sh: .git/hooks/pre-push sat at its Oct 29 bytes while main moved
 # on, so the pre-push script-tests leg ran only in fixtures. Only hooks already
 # installed are replaced, and a tracked core.hooksPath dir is the repo owner's.
-# ~/.amux/hooks stays with install-hooks.sh.
+# ~/.amux/hooks follows in sync_worker_hooks below.
 sync_repo_git_hooks() {
   local sha="$1" common dir name dest tmp
   [ -z "$(git -C "$REPO" config core.hooksPath 2>/dev/null || true)" ] || return 0
@@ -263,6 +263,66 @@ sync_repo_git_hooks() {
       echo "== REPO HOOK SYNC FAILED sha=$sha hook=$name verdict=repo_hook_sync_failed" >> "$LOG"
       rm -f "$tmp"
     fi
+  done
+}
+
+# Worker hooks outside any checkout follow the activated commit too (#573).
+# They were left to install-hooks.sh, which somebody runs by hand: on
+# 2026-12-21 the status report hook, the tenant gate and the shared checkout
+# guard were all older than main, and 50e6e234f (a status report fix) had been
+# deployed for three days without ever running here. Same rules as the git
+# hooks above: only a file that is already installed, only the deployed
+# commit's bytes, syntax-checked, swapped in by rename. A copy that matches no
+# committed version of its source was edited by hand; it is left alone and
+# named once (verdict=worker_hook_hand_edited). The boundary guard and its
+# registry are the owner's to install and are never in this list.
+sync_worker_hooks() {
+  local sha="$1" entry rel dest mode name tmp blob seen history
+  seen="${STAMP}.worker-hooks-reported"
+  for entry in \
+    "scripts/hooks/hook-report.sh|${AMUX_REPORT_HOOK_DEST:-$HOME/.amux/hook-report.sh}|0711" \
+    "scripts/tenant-gate.sh|${AMUX_TENANT_GATE_DEST:-$HOME/.amux/hooks/tenant-gate.sh}|0755" \
+    "scripts/git-hooks/git-shared-guard.py|${AMUX_SHARED_GUARD_DEST:-$HOME/.amux/hooks/git-shared-guard.py}|0755" \
+    "scripts/git-hooks/post-push-verify.py|${AMUX_POST_PUSH_VERIFY_DEST:-$HOME/.amux/hooks/post-push-verify.py}|0755" \
+    "scripts/hooks/large-read-guard.py|${AMUX_READ_ROUTER_DEST:-$HOME/.amux/hooks/large-read-guard.py}|0755"; do
+    rel="${entry%%|*}"; dest="${entry#*|}"; mode="${dest##*|}"; dest="${dest%|*}"
+    name="$(basename "$dest")"
+    case "$name" in boundary-guard.py|boundaries.toml) continue ;; esac
+    [ -f "$dest" ] && [ ! -L "$dest" ] && [ -w "$(dirname "$dest")" ] || continue
+    tmp="$(mktemp "$(dirname "$dest")/.worker-hook.XXXXXX")" || continue
+    if ! git -C "$REPO" show "${sha}:${rel}" > "$tmp" 2>/dev/null; then
+      rm -f "$tmp"; continue
+    fi
+    if cmp -s "$tmp" "$dest"; then rm -f "$tmp"; continue; fi
+    # A copy that is some earlier committed version is stale and ours to
+    # refresh. Anything else is a hand edit, and that is not ours to undo.
+    # Read the history whole before matching: `| grep -q` stops reading at
+    # the first hit, git dies of SIGPIPE, and under pipefail a match reads as
+    # a miss.
+    blob="$(git -C "$REPO" hash-object "$dest" 2>/dev/null)" || blob=none
+    history="$(git -C "$REPO" log --format= --raw --no-abbrev "$sha" -- "$rel" 2>/dev/null)" || history=""
+    if ! printf '%s\n' "$history" | grep -F " $blob " >/dev/null; then
+      if ! grep -qxF "$dest $blob" "$seen" 2>/dev/null; then
+        echo "== WORKER HOOK LEFT ALONE sha=$sha hook=$name path=$dest verdict=worker_hook_hand_edited (matches no committed version of $rel)" >> "$LOG"
+        echo "$dest $blob" >> "$seen"
+      fi
+      rm -f "$tmp"; continue
+    fi
+    if head -1 "$tmp" | grep -q python; then
+      python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$tmp" 2>/dev/null
+    else
+      bash -n "$tmp" 2>/dev/null
+    fi || {
+      echo "== WORKER HOOK SYNC FAILED sha=$sha hook=$name verdict=worker_hook_source_invalid" >> "$LOG"
+      rm -f "$tmp"; continue
+    }
+    if chmod "$mode" "$tmp" && mv -f "$tmp" "$dest" \
+       && git -C "$REPO" show "${sha}:${rel}" | cmp -s - "$dest"; then
+      echo "== WORKER HOOK SYNCED sha=$sha hook=$name verdict=worker_hook_synced" >> "$LOG"
+    else
+      echo "== WORKER HOOK SYNC FAILED sha=$sha hook=$name verdict=worker_hook_sync_failed" >> "$LOG"
+    fi
+    rm -f "$tmp"
   done
 }
 
@@ -574,6 +634,7 @@ if [ "${AMUX_RS_BUILD_PROVENANCE_ONLY:-}" != "1" ] \
   sync_authority_launcher "$built_sha"
   sync_observed_edits_hooks "$built_sha"
   sync_repo_git_hooks "$built_sha"
+  sync_worker_hooks "$built_sha"
   # ADOPTION COOLDOWN: batch rapid commits from multiple lanes into fewer
   # rebuilds. Each self-adoption kills all SSE connections (6-12s of
   # "Worker updates unavailable" on every client). With 28 lanes committing
