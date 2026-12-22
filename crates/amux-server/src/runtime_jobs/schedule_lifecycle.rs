@@ -436,6 +436,70 @@ pub fn retired_sentence(paused: &[(String, String)]) -> String {
     )
 }
 
+/// The reason a schedule held for its worker's pause carries (#574). Resume
+/// turns back on exactly the schedules that still carry it, so one the owner
+/// turned off for another reason meanwhile stays off.
+pub fn pause_hold_reason(session: &str) -> String {
+    format!("held while its worker {session} is paused; resuming the worker turns it back on")
+}
+
+/// A worker's enabled schedules, for the pause answer to list: (id, title, kind).
+pub fn enabled_schedules_of(conn: &Connection, session: &str) -> rusqlite::Result<Vec<(String, String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, COALESCE(kind,'tmux') FROM schedules WHERE deleted IS NULL AND enabled=1 AND session=?1 ORDER BY id",
+    )?;
+    let it = stmt.query_map([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    it.collect()
+}
+
+/// Hold a paused worker's enabled schedules until it is resumed (#574: 32
+/// paused workers still had 68 enabled schedules, and what their scripts sent
+/// peers was refused 2,265 times a day). Returns (id, title) of each held one.
+pub fn hold_for_pause(conn: &Connection, session: &str, by: &str) -> rusqlite::Result<Vec<(String, String)>> {
+    if session.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let rows: Vec<(String, String)> =
+        enabled_schedules_of(conn, session)?.into_iter().map(|(id, title, _)| (id, title)).collect();
+    let (now, reason) = (chrono::Utc::now().timestamp(), pause_hold_reason(session));
+    for (id, title) in &rows {
+        conn.execute(
+            "UPDATE schedules SET enabled=0, disabled_reason=?2, updated=?3 WHERE id=?1",
+            rusqlite::params![id, reason, now],
+        )?;
+        insert_audit(conn, id, "enabled", "1", "0", "harness:worker-paused", by)?;
+        tracing::info!(schedule = %id, title = %title, session, by, verdict = "schedule_held_for_pause",
+            measured = true, n_considered = rows.len(), "worker paused; its schedule is held until resume");
+    }
+    Ok(rows)
+}
+
+/// Turn back on the schedules a pause held, and only those. Returns (id, title).
+pub fn release_after_resume(conn: &Connection, session: &str, by: &str) -> rusqlite::Result<Vec<(String, String)>> {
+    if session.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let reason = pause_hold_reason(session);
+    let rows: Vec<(String, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, title FROM schedules WHERE deleted IS NULL AND enabled=0 AND session=?1 AND disabled_reason=?2 ORDER BY id",
+        )?;
+        let it = stmt.query_map(rusqlite::params![session, reason], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        it.collect::<rusqlite::Result<_>>()?
+    };
+    let now = chrono::Utc::now().timestamp();
+    for (id, title) in &rows {
+        conn.execute(
+            "UPDATE schedules SET enabled=1, disabled_reason=NULL, updated=?2 WHERE id=?1",
+            rusqlite::params![id, now],
+        )?;
+        insert_audit(conn, id, "enabled", "0", "1", "harness:worker-resumed", by)?;
+        tracing::info!(schedule = %id, title = %title, session, by, verdict = "schedule_released_on_resume",
+            measured = true, n_considered = rows.len(), "worker resumed; the schedule its pause held is back on");
+    }
+    Ok(rows)
+}
+
 /// Error text that means an expired or revoked USER credential (gcloud user
 /// accounts under session control expire daily). Lowercase substrings; one
 /// list feeds both the classifier and the SQL count so they cannot drift.
@@ -747,6 +811,37 @@ mod tests {
                     "SELECT COUNT(*) FROM schedule_audit WHERE schedule_id='S1' AND source='harness:worker-archived' AND by_who='owner'",
                     [], |r| r.get(0))?;
                 assert_eq!(audit, 1, "the pause is in the audit trail");
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .unwrap();
+    }
+
+    /// #574: a pause that holds schedules holds the worker's enabled ones, and
+    /// resume turns back on exactly those.
+    #[test]
+    fn a_pause_holds_its_workers_schedules_and_resume_releases_only_those() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("t.db")).unwrap();
+        store
+            .write(|conn| {
+                for (id, sess, en, kind) in [("S1", "w", 1, "shell"), ("S2", "w", 0, "tmux"), ("S3", "peer", 1, "shell"), ("S4", "w", 1, "tmux")] {
+                    conn.execute(
+                        "INSERT INTO schedules (id,title,session,command,enabled,kind,created,updated) VALUES (?1,?1,?2,'x',?3,?4,0,0)",
+                        rusqlite::params![id, sess, en, kind],
+                    )?;
+                }
+                let listed = enabled_schedules_of(conn, "w")?;
+                assert_eq!(listed.iter().map(|r| (r.0.as_str(), r.2.as_str())).collect::<Vec<_>>(), [("S1", "shell"), ("S4", "tmux")]);
+                let held = hold_for_pause(conn, "w", "owner")?;
+                assert_eq!(held.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["S1", "S4"]);
+                let enabled = |id: &str| conn.query_row("SELECT enabled FROM schedules WHERE id=?1", [id], |r| r.get::<_, i64>(0)).unwrap();
+                assert_eq!((enabled("S1"), enabled("S4"), enabled("S3")), (0, 0, 1), "held, and a peer's is untouched");
+                // The owner turns S4 off for a reason of their own while paused: resume leaves it off.
+                conn.execute("UPDATE schedules SET disabled_reason='owner: broken' WHERE id='S4'", [])?;
+                let released = release_after_resume(conn, "w", "owner")?;
+                assert_eq!(released.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["S1"]);
+                assert_eq!((enabled("S1"), enabled("S2"), enabled("S4")), (1, 0, 0), "only what the pause held comes back");
+                assert!(release_after_resume(conn, "w", "owner")?.is_empty(), "a second resume changes nothing");
                 Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
             })
             .unwrap();

@@ -1626,11 +1626,30 @@ pub(crate) fn lifecycle_lock(name: &str) -> Arc<tokio::sync::Mutex<()>> {
 
 // Pause stops the process tree and resume starts it; neither may end halfway
 // because the client left (`run_to_completion`).
+/// `?schedules=hold` holds the worker's enabled schedules until resume;
+/// `keep` (the default) leaves them running (#574).
+#[derive(Debug, Default, Deserialize)]
+pub struct PauseParams {
+    #[serde(default)]
+    schedules: Option<String>,
+}
+
 pub async fn pause_worker(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(key): Path<String>,
+    Query(params): Query<PauseParams>,
 ) -> Response {
+    let hold = match params.schedules.as_deref().map(str::trim) {
+        None | Some("") | Some("keep") => false,
+        Some("hold") => true,
+        Some(other) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                json!({"error": format!("schedules must be hold or keep, not '{other}'")}),
+            )
+        }
+    };
     // A pause stops the worker, so the same rule as stop: the owner or the
     // worker itself (`session_verbs::worker_stop_refusal`, Ethan 2026-12-10).
     let display = state
@@ -1644,14 +1663,15 @@ pub async fn pause_worker(
     {
         return refusal;
     }
-    pause_worker_internal(state, key).await
+    let target = key.clone();
+    crate::db::interactions::run_to_completion("pause", &target, change_pause(state, key, true, None, hold)).await
 }
 
 /// The pause itself, for the server's own goal keeper (a timed backoff that
 /// resumes on its own). Never reachable by a worker's request.
 pub(crate) async fn pause_worker_internal(state: AppState, key: String) -> Response {
     let target = key.clone();
-    crate::db::interactions::run_to_completion("pause", &target, change_pause(state, key, true, None)).await
+    crate::db::interactions::run_to_completion("pause", &target, change_pause(state, key, true, None, false)).await
 }
 
 /// `POST /api/workers/{id}/resume`. Resume starts the worker, so on a host out
@@ -1681,7 +1701,65 @@ pub async fn resume_worker(
     Path(key): Path<String>,
 ) -> Response {
     let target = key.clone();
-    crate::db::interactions::run_to_completion("resume", &target, change_pause(state, key, false, admission)).await
+    crate::db::interactions::run_to_completion("resume", &target, change_pause(state, key, false, admission, false)).await
+}
+
+/// What a pause or resume does with the worker's schedules (#574). A pause
+/// lists the worker's enabled schedules and holds them when asked; a resume
+/// turns back on the ones a pause held. The answer carries both, so the
+/// caller sees what keeps running while the worker is paused.
+async fn pause_schedules(state: &AppState, name: &str, paused: bool, hold: bool) -> Value {
+    use crate::runtime_jobs::schedule_lifecycle as sl;
+    let n = name.to_string();
+    let slot = Arc::new(Mutex::new(json!({})));
+    let slot_w = slot.clone();
+    let res = state
+        .store
+        .write_async(move |conn| {
+            let listed = if paused { sl::enabled_schedules_of(conn, &n)? } else { vec![] };
+            let changed = if !paused {
+                sl::release_after_resume(conn, &n, "api-resume")?
+            } else if hold {
+                sl::hold_for_pause(conn, &n, "api-pause")?
+            } else {
+                vec![]
+            };
+            let events = changed
+                .iter()
+                .map(|(id, _)| PendingEvent {
+                    entity_type: EntityType::Schedule,
+                    entity_id: id.clone(),
+                    mutation: MutationKind::Updated,
+                    payload: None,
+                })
+                .collect::<Vec<_>>();
+            let ids = |rows: &[(String, String)]| rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+            *slot_w.lock().expect("schedules slot") = if paused {
+                json!({
+                    "schedules": listed.iter().map(|(id, title, kind)| json!({"id": id, "title": title, "kind": kind})).collect::<Vec<_>>(),
+                    "schedules_action": if hold { "held" } else { "kept" },
+                    "schedules_held": ids(&changed[..]),
+                })
+            } else {
+                json!({"schedules_released": ids(&changed[..])})
+            };
+            Ok(WriteOutcome { applied: !events.is_empty(), events })
+        })
+        .await;
+    if let Err(e) = res {
+        tracing::warn!(session = name, paused, hold, error = %e, verdict = "pause_schedules_failed",
+            measured = false, n_considered = 0, "could not read or change the worker's schedules on pause or resume");
+        return json!({"schedules_error": e.to_string()});
+    }
+    let out = slot.lock().expect("schedules slot").clone();
+    if paused && !hold {
+        let n = out["schedules"].as_array().map_or(0, Vec::len);
+        if n > 0 {
+            tracing::info!(session = name, kept = n, verdict = "schedules_kept_on_pause", measured = true, n_considered = n,
+                "worker paused with its schedules kept running; what they send peers is refused while it is paused");
+        }
+    }
+    out
 }
 
 /// `admission` only matters on Resume, which starts the worker through
@@ -1691,6 +1769,7 @@ async fn change_pause(
     key: String,
     paused: bool,
     admission: Option<Extension<AdmissionOverride>>,
+    hold_schedules: bool,
 ) -> Response {
     use crate::api::session_verbs as fleet;
     let name = match resolve_key(&state, key.clone()).await {
@@ -1763,8 +1842,10 @@ async fn change_pause(
             return response;
         }
     }
+    let mut schedules = json!({});
     let outcome: anyhow::Result<Value> = async {
         fleet::set_legacy_paused(&name, paused)?;
+        schedules = pause_schedules(&state, &name, paused, hold_schedules).await;
         if let (Some(row), Some(protocol)) = (&row, crate::opencode::process_protocol()) {
             let worker = WorkerId::parse(&row.id)?;
             let result = if paused {
@@ -1866,6 +1947,9 @@ async fn change_pause(
     crate::api::sessions_legacy::invalidate_sessions_cache();
     match outcome {
         Ok(mut body) => {
+            if let (Some(body), Some(extra)) = (body.as_object_mut(), schedules.as_object()) {
+                body.extend(extra.clone());
+            }
             body["applied"] = json!(current != target);
             body["lifecycle"] = json!(target.as_str());
             body["name"] = json!(name);

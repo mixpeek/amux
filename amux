@@ -3301,13 +3301,48 @@ cmd_stop() {
   fi
 }
 
+# A pause stops the worker's prompts. Its schedules keep running unless they are
+# held, and what they send other workers is refused while it is paused (#574).
+# --hold-schedules holds them until resume; --keep-schedules (the default when
+# nobody can be asked) keeps them. At a terminal with neither flag, the worker's
+# enabled schedules are listed and the choice is asked.
 cmd_pause() {
+  local choice="" args=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --hold-schedules) choice=hold ;;
+      --keep-schedules) choice=keep ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
   local name
-  name=$(resolve_session "${1:-}")
+  name=$(resolve_session "${args[0]:-}")
   local AMUX_API="${AMUX_API:-https://localhost:8824}"
+  if [[ -z "$choice" && -t 0 && -t 1 ]]; then
+    local listed
+    listed=$(_curl -sk -m 20 "$AMUX_API/api/schedules" 2>/dev/null | NAME="$name" python3 -c "
+import json, os, sys
+try:
+    rows = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+rows = rows.get('schedules', rows) if isinstance(rows, dict) else rows
+for r in rows or []:
+    if r.get('session') == os.environ['NAME'] and str(r.get('enabled')) in ('1', 'True', 'true'):
+        print('  %s  [%s]  %s' % (r.get('id', ''), r.get('kind') or 'tmux', r.get('title', '')))
+" 2>/dev/null) || listed=""
+    if [[ -n "$listed" ]]; then
+      echo "$name has enabled schedules:"
+      echo "$listed"
+      local ans=""
+      read -r -p "Hold them until resume? [y/N] " ans || ans=""
+      case "$ans" in y|Y|yes|YES) choice=hold ;; *) choice=keep ;; esac
+    fi
+  fi
   local resp
   resp=$(_curl -sk -m 90 -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" -H "X-Amux-Owner-Request: ${AMUX_OWNER_REQUEST:-}" \
-    "$AMUX_API/api/workers/$name/pause" 2>/dev/null) || resp=""
+    "$AMUX_API/api/workers/$name/pause?schedules=${choice:-keep}" 2>/dev/null) || resp=""
   if [[ -z "$resp" ]]; then
     die "could not reach server to pause $name"
   fi
@@ -3315,6 +3350,16 @@ cmd_pause() {
   ok=$(echo "$resp" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('lifecycle',''))" 2>/dev/null) || ok=""
   if [[ "$ok" == "paused" ]]; then
     echo "${YELLOW}paused${RESET} $name"
+    echo "$resp" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+rows, action = d.get('schedules') or [], d.get('schedules_action')
+if rows and action == 'held':
+    print('held %d schedule(s) until resume: %s' % (len(rows), ', '.join(r['id'] for r in rows)))
+elif rows:
+    print('kept %d schedule(s) running: %s' % (len(rows), ', '.join(r['id'] for r in rows)))
+    print('  what they send other workers is refused while %s is paused; amux pause %s --hold-schedules holds them' % (d.get('name', ''), d.get('name', '')))
+" 2>/dev/null || true
   else
     local err
     err=$(echo "$resp" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('error','unknown'))" 2>/dev/null) || err="unknown"
@@ -3337,6 +3382,12 @@ cmd_resume() {
   ok=$(echo "$resp" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('lifecycle',''))" 2>/dev/null) || ok=""
   if [[ "$ok" == "active" ]]; then
     echo "${GREEN}resumed${RESET} $name"
+    echo "$resp" | python3 -c "
+import json, sys
+ids = json.load(sys.stdin).get('schedules_released') or []
+if ids:
+    print('turned back on %d schedule(s) the pause held: %s' % (len(ids), ', '.join(ids)))
+" 2>/dev/null || true
   else
     local err
     err=$(echo "$resp" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('error','unknown'))" 2>/dev/null) || err="unknown"
@@ -8448,6 +8499,8 @@ ${BOLD}Worker management:${RESET}
   amux stop-all                  Stop all running workers
   amux pause <name>              Pause a worker: no automation is queued for,
                                  typed into, or wakes it until resumed
+                                 [--hold-schedules|--keep-schedules] holds its
+                                 schedules until resume, or keeps them running
   amux resume <name>             Resume a paused worker
   amux pause-all                 Pause every worker
   amux resume-all                Resume every worker

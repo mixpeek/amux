@@ -33365,6 +33365,7 @@ async fn lifecycle_peer_gate(
     state: &AppState,
     name: &str,
     headers: &HeaderMap,
+    text: &str,
 ) -> Result<Option<PeerHold>, Response> {
     let origin: String = hdr_worker(headers).trim().chars().take(64).collect();
     if super::org::local_member_actor(headers).is_some() || origin.is_empty() || origin == name {
@@ -33392,6 +33393,28 @@ async fn lifecycle_peer_gate(
             Ok(Some(PeerHold { reason, since }))
         }
         PeerLifecycle::RefuseLifecycle => {
+            // #574: a paused worker's kept schedules retry what was refused.
+            // The first is refused and recorded; the same message again during
+            // the same pause gets one plain answer that it is already recorded,
+            // so the script stops (2,265 refusals a day from one paused worker).
+            if origin_lc != "active" {
+                let since = meta_i64(&load_meta(&origin), "paused_at");
+                if let Some((first, repeats)) = refused_send_seen(&origin, name, since, text, now_i64()) {
+                    tracing::info!(origin = %origin, target = %name, origin_lifecycle = origin_lc, first_refused_at = first,
+                        repeats, measured = true, n_considered = 1, verdict = "inactive_sender_repeat_already_recorded",
+                        "a not-active worker resent a refused message; answered already recorded");
+                    return Err(j200(json!({
+                        "ok": true, "submitted": false, "delivered": false, "already_recorded": true,
+                        "first_refused_at": first, "origin_lifecycle": origin_lc, "target_lifecycle": target_lc,
+                        "code": "sender_not_active_already_recorded",
+                        "message": format!(
+                            "already recorded, not delivered: '{origin}' is {origin_lc}, and this same message to \
+                             '{name}' was refused at {first}. Sending it again changes nothing while '{origin}' is \
+                             {origin_lc}."
+                        ),
+                    })));
+                }
+            }
             let reason = lifecycle_interaction_refusal(&origin, origin_lc, name, target_lc)
                 .unwrap_or_else(|| {
                     format!(
@@ -33451,6 +33474,33 @@ async fn lifecycle_peer_gate(
             ))
         }
     }
+}
+
+/// Refused sends from a worker that is not active, by (origin, target,
+/// pause time, text): when the first was refused and how often it came again.
+/// `None` the first time (the caller refuses and records it), then
+/// `Some((first_refused_at, repeats))`. In memory and bounded: a restart
+/// forgets, and the next resend is refused once more, which is honest.
+fn refused_send_seen(origin: &str, target: &str, since: i64, text: &str, now: i64) -> Option<(i64, u64)> {
+    use std::hash::{Hash, Hasher};
+    const MAX: usize = 4096;
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(String, String, i64, u64), (i64, u64)>>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.trim().hash(&mut h);
+    let key = (origin.to_string(), target.to_string(), since, h.finish());
+    let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(entry) = seen.get_mut(&key) {
+        entry.1 += 1;
+        return Some(*entry);
+    }
+    if seen.len() >= MAX {
+        tracing::warn!(entries = seen.len(), measured = true, n_considered = seen.len(),
+            verdict = "inactive_sender_refusals_forgotten", "the refused-send record is full; it starts over");
+        seen.clear();
+    }
+    seen.insert(key, (now, 0));
+    None
 }
 
 /// Refuse a delivery probe aimed at a real worker (F8(d), AMUX-5241). See
@@ -33835,7 +33885,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             return woke;
         }
     }
-    let hold = match lifecycle_peer_gate(state, name, headers).await {
+    let hold = match lifecycle_peer_gate(state, name, headers, &body_str(body, "text")).await {
         Ok(hold) => hold,
         Err(refusal) => return refusal,
     };
@@ -44035,6 +44085,43 @@ mod tests {
         // Resume clears the stamp, so the next pause records its own time.
         set_legacy_paused("mixpeek-observability", false).unwrap();
         assert_eq!(meta_i64(&load_meta("mixpeek-observability"), "paused_at"), 0);
+    }
+
+    /// #574 through the shipped handler: a paused worker's kept schedule
+    /// sends a peer the same message every minute. The first is refused and
+    /// recorded; the same one again is answered already recorded (a 200, so
+    /// the script stops); a different one is refused on its own.
+    #[tokio::test]
+    async fn a_paused_senders_repeat_is_answered_already_recorded_not_refused_again() {
+        let (state, dir) = state();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("iss574-paused.env"), "CC_TAGS=ops\n").unwrap();
+        std::fs::write(sessions.join("iss574-peer.env"), "CC_TAGS=ops\n").unwrap();
+        set_legacy_paused("iss574-paused", true).unwrap();
+        let mut from = axum::http::HeaderMap::new();
+        from.insert("x-amux-session", "iss574-paused".parse().unwrap());
+        let send = |text: &'static str| {
+            let (state, from) = (state.clone(), from.clone());
+            async move {
+                let r = send_post(&state, "iss574-peer", &from, &json!({"text": text})).await;
+                let status = r.status();
+                let b: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap()).unwrap();
+                (status, b)
+            }
+        };
+        let (status, b) = send("deploy 7 alert").await;
+        assert_eq!(status, StatusCode::CONFLICT, "the first is refused: {b}");
+        assert_eq!(b["code"], json!("lifecycle_not_active"), "{b}");
+        let (status, b) = send("deploy 7 alert").await;
+        assert_eq!((status, &b["already_recorded"], &b["delivered"]), (StatusCode::OK, &json!(true), &json!(false)), "{b}");
+        assert!(b["message"].as_str().unwrap().starts_with("already recorded, not delivered"), "{b}");
+        let (status, _) = send("deploy 8 alert").await;
+        assert_eq!(status, StatusCode::CONFLICT, "a different message is refused on its own");
+        let n: i64 = state.store.read().unwrap()
+            .query_row("SELECT COUNT(*) FROM steering_queue WHERE session='iss574-peer'", [], |r| r.get(0)).unwrap_or(0);
+        assert_eq!(n, 0, "nothing reaches the peer");
     }
 
     /// B5 of the 2026-12-18 velocity audit, through the shipped handler: the
