@@ -14068,15 +14068,20 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       swp=$(sysctl -n vm.swapusage 2>/dev/null | awk '{t=$3; u=$6; sub(/M/,"",t); sub(/M/,"",u); if (t+0>0) printf "%d", u*100/t}')
       [ -n "$swp" ] || swp=$(awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{if (t>0) printf "%d", (t-f)*100/t}' /proc/meminfo 2>/dev/null)
     fi
-    memf="${AMUX_LAND_GATE_MEM_FREE_PCT:-}"
-    if [ -z "$memf" ]; then
-      memf=$(sysctl -n kern.memorystatus_level kern.memorystatus_vm_pressure_level 2>/dev/null | awk 'NR==1{f=$1} NR==2{p=$1} END{if (NR==2) print (p>=2 ? 0 : f)}')
-    fi
-    case "$memf" in ''|*[!0-9]*) memf=0 ;; esac
-    if [ -n "$swp" ] && [ "$slots" -gt 1 ] && [ "$swp" -ge "${AMUX_LAND_GATE_ONE_SLOT_SWAP_PCT:-85}" ] && [ "$memf" -lt "${AMUX_LAND_GATE_ONE_SLOT_FREE_PCT:-40}" ]; then
-      eff=1
-      [ "$narrowed" = 1 ] || echo "amux land: swap is at ${swp}% and memory is short, so one land gate runs at a time, not ${slots} (verdict=land_gate_slots_narrowed)" >&2
-      narrowed=1
+    # Memory is read only when swap alone would narrow: a waiter polls every
+    # few seconds, and a poll's cost is pinned (scripts/test-land-gate-slots.sh
+    # 5b, MSG-160038).
+    if [ -n "$swp" ] && [ "$slots" -gt 1 ] && [ "$swp" -ge "${AMUX_LAND_GATE_ONE_SLOT_SWAP_PCT:-85}" ]; then
+      memf="${AMUX_LAND_GATE_MEM_FREE_PCT:-}"
+      if [ -z "$memf" ]; then
+        memf=$(sysctl -n kern.memorystatus_level kern.memorystatus_vm_pressure_level 2>/dev/null | awk 'NR==1{f=$1} NR==2{p=$1} END{if (NR==2) print (p>=2 ? 0 : f)}')
+      fi
+      case "$memf" in ''|*[!0-9]*) memf=0 ;; esac
+      if [ "$memf" -lt "${AMUX_LAND_GATE_ONE_SLOT_FREE_PCT:-40}" ]; then
+        eff=1
+        [ "$narrowed" = 1 ] || echo "amux land: swap is at ${swp}% and memory is short, so one land gate runs at a time, not ${slots} (verdict=land_gate_slots_narrowed)" >&2
+        narrowed=1
+      fi
     fi
     busy=0
     for ((i = 1; i <= slots; i++)); do [ ! -d "$dir/slot-$i" ] || busy=$((busy + 1)); done
