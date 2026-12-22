@@ -26119,6 +26119,70 @@ pub(crate) fn stamp_queued_delivery(
     )
 }
 
+/// Why a queued automatic `continue` no longer means anything, or `None` while
+/// it still does (#567).
+///
+/// An `auto-resume:` row is amux's own nudge to a worker that stopped on a
+/// limit. Once the worker has started another turn (its UserPromptSubmit hook
+/// landed after the row was queued), or a newer automatic resume is queued for
+/// the same worker, typing this one would only buy a paid turn about a limit
+/// that ended long ago. A peer's message is never judged by this: only rows
+/// amux itself produced are retired.
+pub(crate) fn auto_resume_supersession(
+    conn: &rusqlite::Connection,
+    id: &str,
+    session: &str,
+    queued_at: f64,
+) -> rusqlite::Result<Option<&'static str>> {
+    if !id.starts_with("auto-resume:") {
+        return Ok(None);
+    }
+    let turned: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_events WHERE session=?1 \
+         AND type='session.native_status' AND ts>?2 \
+         AND json_extract(data,'$.event')='UserPromptSubmit')",
+        rusqlite::params![session, queued_at],
+        |r| r.get(0),
+    )?;
+    if turned {
+        return Ok(Some("worker-turned"));
+    }
+    let newer: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM steering_queue WHERE session=?1 AND id<>?2 \
+         AND id GLOB 'auto-resume:*' AND (queued_at>?3 OR (queued_at=?3 AND id>?2)))",
+        rusqlite::params![session, id, queued_at],
+        |r| r.get(0),
+    )?;
+    Ok(newer.then_some("newer-resume"))
+}
+
+/// Move a superseded automatic `continue` from the queue to history with
+/// outcome `superseded:<why>`, in one write, and only while no delivery has
+/// claimed it. Returns the reason when the row was retired.
+pub(crate) fn retire_superseded_auto_resume(
+    conn: &rusqlite::Connection,
+    id: &str,
+    session: &str,
+    queued_at: f64,
+    now: f64,
+) -> rusqlite::Result<Option<&'static str>> {
+    ensure_fleet_tables(conn)?;
+    let Some(why) = auto_resume_supersession(conn, id, session, queued_at)? else {
+        return Ok(None);
+    };
+    let moved = conn.execute(
+        "INSERT OR IGNORE INTO steering_history(id,session,text,queued_at,delivered_at,outcome,guard,sender) \
+         SELECT id,session,text,queued_at,?1,?2,guard,sender FROM steering_queue \
+         WHERE id=?3 AND session=?4 AND delivering_since IS NULL",
+        rusqlite::params![now, format!("superseded:{why}"), id, session],
+    )?;
+    if moved == 0 {
+        return Ok(None);
+    }
+    conn.execute("DELETE FROM steering_queue WHERE id=?1", [id])?;
+    Ok(Some(why))
+}
+
 /// The age stamp a long-parked message carries when it finally delivers, or
 /// `None` when it is fresh enough to stand on its own (AMUX-5013).
 ///
@@ -26562,6 +26626,28 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
                 continue;
             }
         }
+        // RETIRE A MEANINGLESS AUTOMATIC CONTINUE (#567). Before this, three
+        // `continue` rows staged for 12-14 account changes were still queued a
+        // week later, refused on every pass, and each refusal logged
+        // `steering_delivered_stale`. Checked before the one-per-lane gate so
+        // every superseded row on a lane goes in the same pass.
+        if id.starts_with("auto-resume:") {
+            let (rid, rsess) = (id.clone(), session.clone());
+            let retired = state
+                .store
+                .write_async(move |conn| {
+                    let why = retire_superseded_auto_resume(conn, &rid, &rsess, queued_at, now_f64())?;
+                    Ok(crate::db::WriteOutcome { applied: why.is_some(), events: vec![] })
+                })
+                .await;
+            if retired.is_ok_and(|out| out.applied) {
+                tracing::info!(session = %session, delivery_id = %id,
+                    age_h = (now_f64() - queued_at) / 3600.0, measured = true, n_considered = 1,
+                    verdict = "auto_resume_retired",
+                    "retired a queued automatic continue: the worker took a turn since, or a newer one is queued; nothing was typed");
+                continue;
+            }
+        }
         if delivered_lanes.contains(&session) {
             continue; // this lane already got its one delivery this tick
         }
@@ -26909,23 +26995,8 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
         // only change is that its age arrives with it. Dropping a peer's
         // message is not amux's call to make on their behalf.
         let parked_max = crate::invariants::checks::queue_parked_max_s();
-        let aged_text;
-        let payload: &str = if let Some(stamped) =
-            stale_delivery_stamp(&text, age, parked_max, session_is_isolated(&session))
-        {
-            aged_text = stamped;
-            tracing::warn!(
-                session = %session, delivery_id = %id,
-                age_h = age / 3600.0, parked_max_h = parked_max / 3600.0,
-                measured = true, n_considered = 1,
-                verdict = "steering_delivered_stale",
-                "delivering a message that was parked past the invariant's own threshold; \
-                 stamped with its age so the recipient does not read it as current (AMUX-5013)"
-            );
-            &aged_text
-        } else {
-            &text
-        };
+        let aged_text = stale_delivery_stamp(&text, age, parked_max, session_is_isolated(&session));
+        let payload: &str = aged_text.as_deref().unwrap_or(&text);
         // send, so a lost race leaves the row where it is instead of duplicating.
         let Some((ok, msg)) = send_claimed_steering(
             state,
@@ -26952,6 +27023,19 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
                 );
             }
             continue; // NEXT ROW for this lane, not the next lane
+        }
+        // Logged only once the send was accepted, so the line means what it
+        // says (#567): it used to fire before the send, and a row refused on
+        // every pass logged "delivered" 366 times in 80 minutes.
+        if aged_text.is_some() {
+            tracing::warn!(
+                session = %session, delivery_id = %id,
+                age_h = age / 3600.0, parked_max_h = parked_max / 3600.0,
+                measured = true, n_considered = 1,
+                verdict = "steering_delivered_stale",
+                "delivered a message that was parked past the invariant's own threshold; \
+                 stamped with its age so the recipient does not read it as current (AMUX-5013)"
+            );
         }
         if mid_turn {
             tracing::warn!(
@@ -48264,6 +48348,103 @@ mod tests {
             1,
             "a message with no precondition asserts nothing about a card and must be \
              untouched — dropping these would silently eat peer relays"
+        );
+    }
+
+    // #567: an automatic `continue` staged for a limit that ended long ago sat in
+    // `steering_queue` for a week, refused on every pass. Two rows on one lane,
+    // then the worker takes a turn: one delivery pass retires both with outcome
+    // `superseded:*` and types nothing. A third lane's lone row with no turn
+    // since stays queued, and a peer's old message is not judged by the rule.
+    #[tokio::test]
+    async fn an_automatic_continue_is_retired_once_the_worker_has_taken_a_turn() {
+        let (st, _dir) = state();
+        let now = now_f64();
+        let _ = st
+            .store
+            .write_async(move |conn| {
+                ensure_fleet_tables(conn)?;
+                for (id, sess, at) in [
+                    ("auto-resume:lane-r:acct-1", "lane-r", now - 7.0 * 86400.0),
+                    ("auto-resume:lane-r:acct-2", "lane-r", now - 7.0 * 86400.0 + 60.0),
+                    ("auto-resume:lane-q:reset-9", "lane-q", now - 600.0),
+                ] {
+                    conn.execute(
+                        "INSERT INTO steering_queue(id, session, text, queued_at, guard) VALUES(?1,?2,'continue',?3,'auto-resume:k')",
+                        rusqlite::params![id, sess, at],
+                    )?;
+                }
+                conn.execute(
+                    "INSERT INTO steering_queue(id, session, text, queued_at, guard, sender) \
+                     VALUES('peer-1','lane-r','please review MR-3',?1,'','lane-z')",
+                    rusqlite::params![now - 7.0 * 86400.0],
+                )?;
+                conn.execute(
+                    "INSERT INTO session_events(ts,session,type,data,source) \
+                     VALUES(?1,'lane-r','session.native_status','{\"event\":\"UserPromptSubmit\"}','native-hook')",
+                    rusqlite::params![now - 3.0 * 86400.0],
+                )?;
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .await;
+
+        // The rule alone: the newer of two queued resumes outranks the older.
+        {
+            let conn = st.store.read().unwrap();
+            assert_eq!(
+                auto_resume_supersession(&conn, "auto-resume:lane-q:reset-9", "lane-q", now - 600.0).unwrap(),
+                None,
+                "no turn and no newer resume: the continue still means something"
+            );
+            assert_eq!(
+                auto_resume_supersession(&conn, "peer-1", "lane-r", now - 7.0 * 86400.0).unwrap(),
+                None,
+                "a peer's message is never judged by this rule"
+            );
+        }
+
+        steer_deliver_tick(&st).await;
+
+        let conn = st.store.read().unwrap();
+        let queued = |id: &str| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM steering_queue WHERE id=?1", [id], |r| r.get(0))
+                .unwrap()
+        };
+        let outcome = |id: &str| -> Option<String> {
+            conn.query_row("SELECT outcome FROM steering_history WHERE id=?1", [id], |r| r.get(0))
+                .ok()
+        };
+        assert_eq!(queued("auto-resume:lane-r:acct-1"), 0);
+        assert_eq!(queued("auto-resume:lane-r:acct-2"), 0);
+        assert_eq!(outcome("auto-resume:lane-r:acct-1").as_deref(), Some("superseded:worker-turned"));
+        assert_eq!(outcome("auto-resume:lane-r:acct-2").as_deref(), Some("superseded:worker-turned"));
+        assert_eq!(queued("auto-resume:lane-q:reset-9"), 1, "a live continue stays queued");
+        // The peer's row may be dead-lettered here (this test lane has no env
+        // file); what this rule owns is that it is never retired as superseded.
+        assert!(!outcome("peer-1").unwrap_or_default().starts_with("superseded"),
+            "a peer's old message is never retired by the automatic-continue rule");
+    }
+
+    #[test]
+    fn a_newer_automatic_continue_supersedes_an_older_one() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        ensure_fleet_tables(&conn).unwrap();
+        conn.execute("ALTER TABLE steering_queue ADD COLUMN delivering_since REAL", []).unwrap();
+        for (id, at) in [("auto-resume:w:a", 100.0), ("auto-resume:w:b", 200.0)] {
+            conn.execute(
+                "INSERT INTO steering_queue(id, session, text, queued_at) VALUES(?1,'w','continue',?2)",
+                rusqlite::params![id, at],
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            retire_superseded_auto_resume(&conn, "auto-resume:w:a", "w", 100.0, 300.0).unwrap(),
+            Some("newer-resume")
+        );
+        assert_eq!(
+            retire_superseded_auto_resume(&conn, "auto-resume:w:b", "w", 200.0, 300.0).unwrap(),
+            None,
+            "the newest one is the one that may still deliver"
         );
     }
 
