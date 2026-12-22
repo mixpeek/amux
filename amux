@@ -14008,7 +14008,7 @@ Plain markdown with headings, short paragraphs, no filler. Say plainly when some
 # the holder and its slot; its `result` is "pass <sha>" or "fail <sha>". A
 # claimed waiter keeps its ticket and starts nothing while it waits.
 land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot dir taken, or "folded"
-  local slots=$1 dir=$2 me=$3 kind=${4:+$4 } i s pid waited=0 said=0 m w free place live_w ticket="" eff swp busy narrowed=0
+  local slots=$1 dir=$2 me=$3 kind=${4:+$4 } i s pid waited=0 said=0 m w free place live_w ticket="" eff swp memf busy narrowed=0
   local pids alive start now_start nl=$'\n' claim="" ident="${fold_ident:-}" solo=0 hpid hslot opid gone res sha told=0 unnamed=0
   mkdir -p "$dir"
   while :; do
@@ -14054,15 +14054,28 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     # 28 cores. Above AMUX_LAND_GATE_ONE_SLOT_SWAP_PCT (85) only one slot is
     # open; a gate already running keeps its slot. Unreadable swap changes
     # nothing. AMUX_LAND_GATE_SWAP_PCT overrides the reading (tests).
+    #
+    # NOT ON SWAP ALONE ON A MAC (2026-12-22). macOS adds swap a gigabyte at a
+    # time as it is used, so used/total sits high with nothing wrong: at 85% of
+    # 5 GB, with 83% of memory free and pressure normal, the second slot stayed
+    # shut with ten gates in line. There it also takes real pressure
+    # (kern.memorystatus_vm_pressure_level 2 or more) or less than
+    # AMUX_LAND_GATE_ONE_SLOT_FREE_PCT (40) of memory free. A host with neither
+    # reading goes by swap, as before. AMUX_LAND_GATE_MEM_FREE_PCT: tests.
     eff=$slots
     swp="${AMUX_LAND_GATE_SWAP_PCT:-}"
     if [ -z "$swp" ]; then
       swp=$(sysctl -n vm.swapusage 2>/dev/null | awk '{t=$3; u=$6; sub(/M/,"",t); sub(/M/,"",u); if (t+0>0) printf "%d", u*100/t}')
       [ -n "$swp" ] || swp=$(awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{if (t>0) printf "%d", (t-f)*100/t}' /proc/meminfo 2>/dev/null)
     fi
-    if [ -n "$swp" ] && [ "$slots" -gt 1 ] && [ "$swp" -ge "${AMUX_LAND_GATE_ONE_SLOT_SWAP_PCT:-85}" ]; then
+    memf="${AMUX_LAND_GATE_MEM_FREE_PCT:-}"
+    if [ -z "$memf" ]; then
+      memf=$(sysctl -n kern.memorystatus_level kern.memorystatus_vm_pressure_level 2>/dev/null | awk 'NR==1{f=$1} NR==2{p=$1} END{if (NR==2) print (p>=2 ? 0 : f)}')
+    fi
+    case "$memf" in ''|*[!0-9]*) memf=0 ;; esac
+    if [ -n "$swp" ] && [ "$slots" -gt 1 ] && [ "$swp" -ge "${AMUX_LAND_GATE_ONE_SLOT_SWAP_PCT:-85}" ] && [ "$memf" -lt "${AMUX_LAND_GATE_ONE_SLOT_FREE_PCT:-40}" ]; then
       eff=1
-      [ "$narrowed" = 1 ] || echo "amux land: swap is at ${swp}%, so one land gate runs at a time, not ${slots} (verdict=land_gate_slots_narrowed)" >&2
+      [ "$narrowed" = 1 ] || echo "amux land: swap is at ${swp}% and memory is short, so one land gate runs at a time, not ${slots} (verdict=land_gate_slots_narrowed)" >&2
       narrowed=1
     fi
     busy=0
