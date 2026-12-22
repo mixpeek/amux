@@ -1218,6 +1218,55 @@ def e2e_port_offset():
     return blocks[0]
 
 
+# A failed run's Playwright output folder (screenshots, traces, error
+# contexts) is kept this long under HOME/e2e-output, then pruned by the next run.
+E2E_OUTPUT_KEEP_S = int(os.environ.get("AMUX_LAND_GATE_E2E_OUTPUT_KEEP_S", str(3 * 86400)))
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def e2e_output_dir():
+    """A fresh output folder for one Playwright run, after pruning old ones."""
+    root = os.path.join(HOME, "e2e-output")
+    os.makedirs(root, exist_ok=True)
+    for p in glob.glob(os.path.join(root, "*")):
+        try:
+            if time.time() - os.path.getmtime(p) > E2E_OUTPUT_KEEP_S:
+                shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
+    return tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=root)
+
+
+def pw_failure(tree, spec, t):
+    """The first error line of a failed Playwright test and where it failed
+    (spec:line), from its last result. The gate used to keep only the test's
+    name and delete the report, so the message, the line and the screenshot
+    were gone (GitHub #569: one spec failed in 13 of 14 gates and nobody could
+    see why)."""
+    first, where, shots = "", "", []
+    for res in reversed(t.get("results") or []):
+        errs = list(res.get("errors") or []) or ([res["error"]] if res.get("error") else [])
+        for e in errs:
+            msg = ANSI.sub("", e.get("message") or e.get("value") or "")
+            line = next((l.strip() for l in msg.splitlines() if l.strip()), "")
+            loc = e.get("location") or {}
+            if line and not first:
+                first = line
+            if loc.get("file") and not where:
+                f = loc["file"]
+                if os.path.isabs(f):
+                    e2e = os.path.join(tree, "e2e")
+                    f = os.path.relpath(f, e2e) if f.startswith(e2e + os.sep) else os.path.basename(f)
+                where = "%s:%s" % (f, loc.get("line", "?"))
+        shots = [a.get("path") for a in res.get("attachments") or [] if a.get("path")]
+        if first:
+            break
+    if not where and spec.get("file"):
+        where = "%s:%s" % (spec["file"], spec.get("line", "?"))
+    text = "%s (at %s)" % (first[:300] or "no error message in the report", where or "unknown line")
+    return text + ("; output: " + shots[0] if shots else "")
+
+
 def playwright(tree, specs, timeout=E2E_TIMEOUT_S, server_env=None):
     """Run the specs; again on other ports when another run took these first,
     which is before any test has run."""
@@ -1250,19 +1299,21 @@ def playwright_once(tree, specs, timeout, server_env):
     # The gate's own choice (e2e_server): the composed tree's dashboard, never an inherited one.
     env.update(server_env or {})
     t0 = time.time()
+    outdir = e2e_output_dir()
     try:
         r = sh(["npx", "playwright", "test", "-c", "e2e/playwright.config.ts", "--project=desktop",
-                "--project=mobile", "--retries=1", "--reporter=json"], cwd=tree, env=env, timeout=timeout)
+                "--project=mobile", "--retries=1", "--reporter=json", "--output=" + outdir],
+               cwd=tree, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return None, "playwright did not finish in %ds" % timeout, time.time() - t0
+        return None, "playwright did not finish in %ds (output kept: %s)" % (timeout, outdir), time.time() - t0
     try:
         data = json.load(open(rep))
     except (OSError, ValueError):
-        return None, (r.stderr or r.stdout)[-2500:], time.time() - t0
+        return None, (r.stderr or r.stdout)[-2500:] + "\n(output kept: %s)" % outdir, time.time() - t0
     finally:
         if os.path.exists(rep):
             os.unlink(rep)
-    res = {"expected": 0, "flaky": [], "unexpected": []}
+    res = {"expected": 0, "flaky": [], "unexpected": [], "errors": {}}
 
     def walk(suite, path):
         for s in suite.get("suites", []):
@@ -1277,9 +1328,16 @@ def playwright_once(tree, specs, timeout, server_env):
                     res["flaky"].append(name)
                 elif st == "unexpected":
                     res["unexpected"].append(name)
+                    res["errors"][name] = pw_failure(tree, sp, t)
     for s in data.get("suites", []):
         walk(s, [])
     stats = data.get("stats", {})
+    if res["unexpected"]:
+        res["output_dir"] = outdir
+        log("verdict=e2e_failure_kept failing=%d with_error=%d output_dir=%s" % (
+            len(res["unexpected"]), sum(1 for v in res["errors"].values() if not v.startswith("no error")), outdir))
+    else:
+        shutil.rmtree(outdir, ignore_errors=True)
     if not res["expected"] and not res["unexpected"] and not res["flaky"]:
         # Say WHY: a run of zero tests is usually a web server that never came
         # up or a config error, and the stats alone ("expected": 0) said
@@ -1347,6 +1405,9 @@ def e2e_leg(repo, tree, base, base_tree_fn):
     was, _, _ = playwright(btree, files, server_env=base_env)
     inherited = [n for n in res["unexpected"] if was is not None and n in was["unexpected"]]
     mine = [n for n in res["unexpected"] if n not in inherited]
+    errors = {n: res["errors"][n] for n in res["unexpected"] if (res.get("errors") or {}).get(n)}
+    if errors:
+        out.update(errors=errors, output_dir=res.get("output_dir"))
     return dict(out, verdict="e2e_fail" if mine else "e2e_pass", failing=mine, inherited=inherited)
 
 
@@ -1753,6 +1814,10 @@ def render(legs):
             out.append("  note: " + v["note"])
         for n in v.get("failing", []):
             out.append("  FAIL      " + n)
+            if (v.get("errors") or {}).get(n):
+                out.append("            " + v["errors"][n])
+        if v.get("failing") and v.get("output_dir"):
+            out.append("  output kept %dd: %s" % (E2E_OUTPUT_KEEP_S // 86400, v["output_dir"]))
         for n in v.get("flaky", []):
             out.append("  flaky     " + n + " (passed on rerun, does not block)")
         for n in v.get("inherited", []):
