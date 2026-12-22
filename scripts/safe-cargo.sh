@@ -397,7 +397,7 @@ while [ -z "$_throttle_slot" ]; do
       # was ever checked. Over a minute old means killed. Checked every 30 s.
       _unowned_at=$SECONDS
       if [ -n "$(find "$_cand" -maxdepth 0 -mmin +1 2>/dev/null)" ] && [ ! -f "$_pidfile" ] && rmdir "$_cand" 2>/dev/null; then
-        echo "safe-cargo.sh: slot $_n had no owner for over a minute; taken back (verdict=cargo_slot_unowned_reclaimed)" >&2
+        echo "safe-cargo.sh: ${_cand##*/} had no owner for over a minute; taken back (verdict=cargo_slot_unowned_reclaimed)" >&2
         if mkdir "$_cand" 2>/dev/null; then
           _throttle_slot="$_cand"
           break

@@ -59,7 +59,7 @@ mkdir -p "$H/.amux/cargo-throttle/slot-1" "$H/.amux/cargo-throttle/slot-2"
 touch -t 202001010000 "$H/.amux/cargo-throttle/slot-1"
 later "$H/lost.out"; w=$!
 ended "$w" && ok "a slot with no owner is taken back" || { kill "$w"; bad "the lost slot was never reclaimed: $(cat "$H/lost.out")"; }
-grep -q 'slot 1 had no owner.*verdict=cargo_slot_unowned_reclaimed' "$H/lost.out" && ok "it says so" || bad "no reclaim line: $(cat "$H/lost.out")"
+grep -q 'slot-1 had no owner.*verdict=cargo_slot_unowned_reclaimed' "$H/lost.out" && ok "it says so" || bad "no reclaim line: $(cat "$H/lost.out")"
 [ -d "$H/.amux/cargo-throttle/slot-2" ] && ok "a slot taken a moment ago is left alone" || bad "a fresh slot was taken"
 for p in $held; do kill "$p" 2>/dev/null; done
 
