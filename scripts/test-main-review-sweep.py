@@ -49,7 +49,7 @@ print(json.dumps({"total_cost_usd": 0, "structured_output": out}))
     send = script("send", "import sys\nopen(%r, 'a').write(sys.argv[1] + '|' + sys.stdin.read() + '\\n')\n" % sent)
     env = dict(os.environ, AMUX_HOME=home, HOME=home, AMUX_LAND_REVIEW_CLAUDE=model, AMUX_REVIEW_SWEEP_SEND=send,
                GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-    env.pop("AMUX_LAND_GATE_DIR", None)
+    env["AMUX_LAND_GATE_HOME"] = os.path.join(home, "land-gate")   # never the real receipts or state
 
     def git(*a, stdin=None):
         return subprocess.run(["git", "-C", repo, *a], input=stdin, env=env, capture_output=True, text=True, check=True).stdout
