@@ -600,3 +600,62 @@ mod rrule_tests {
         assert!(clean_rrule(&"A".repeat(300)).is_some());
     }
 }
+
+// Independent security tests (amux sec-56), written from the findings and the
+// pre-fix code only. Append to crates/amux-server/src/integrations/calendar.rs.
+#[cfg(test)]
+mod indep_sec56 {
+    use super::*;
+    use serde_json::json;
+
+    fn utc(naive: NaiveDateTime) -> Option<DateTime<Utc>> {
+        Some(Utc.from_utc_datetime(&naive))
+    }
+
+    fn feed_with(rrule: &str) -> String {
+        let ev = json!({"id": "EVT-1", "title": "t", "start": "2026-09-01T09:00:00", "all_day": 0, "rrule": rrule});
+        generate_ical(&[ev], "20260901T000000Z", &utc)
+    }
+
+    /// Unfolded content lines; a bare CR or LF also counts as a break, so an
+    /// injected line is visible however it was smuggled.
+    fn lines(feed: &str) -> Vec<String> {
+        feed.replace("\r\n ", "").split(['\r', '\n']).filter(|l| !l.is_empty()).map(str::to_string).collect()
+    }
+
+    #[test]
+    fn exploit_an_rrule_cannot_inject_content_lines() {
+        for bad in [
+            "FREQ=DAILY\r\nATTACH:https://evil.example/x",
+            "FREQ=DAILY\nATTACH:https://evil.example/x",
+            "FREQ=DAILY\rATTACH:https://evil.example/x",
+            "FREQ=DAILY\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:forged@amux\r\nSUMMARY:injected",
+        ] {
+            let feed = feed_with(bad);
+            let without_crlf = feed.replace("\r\n", "");
+            assert!(!without_crlf.contains('\r') && !without_crlf.contains('\n'), "bare CR/LF for {bad:?}: {feed:?}");
+            let ls = lines(&feed);
+            assert!(!ls.iter().any(|l| l.starts_with("ATTACH")), "ATTACH injected by {bad:?}: {feed:?}");
+            assert!(!ls.iter().any(|l| l == "SUMMARY:injected" || l == "UID:forged@amux"), "VEVENT injected by {bad:?}: {feed:?}");
+            assert_eq!(ls.iter().filter(|l| *l == "BEGIN:VEVENT").count(), 1, "{feed:?}");
+            assert_eq!(ls.iter().filter(|l| *l == "END:VEVENT").count(), 1, "{feed:?}");
+        }
+    }
+
+    #[test]
+    fn exploit_an_rrule_prefixed_rrule_renders_once() {
+        let feed = feed_with("RRULE:FREQ=DAILY");
+        assert!(!feed.contains("RRULE:RRULE:"), "{feed:?}");
+        assert_eq!(lines(&feed).iter().filter(|l| *l == "RRULE:FREQ=DAILY").count(), 1, "{feed:?}");
+    }
+
+    #[test]
+    fn control_valid_rrules_render_unchanged() {
+        let feed = feed_with("FREQ=WEEKLY;BYDAY=MO,TU");
+        assert!(lines(&feed).iter().any(|l| l == "RRULE:FREQ=WEEKLY;BYDAY=MO,TU"), "{feed:?}");
+        let feed = feed_with("FREQ=DAILY");
+        assert_eq!(lines(&feed).iter().filter(|l| *l == "RRULE:FREQ=DAILY").count(), 1, "{feed:?}");
+        let feed = feed_with("");
+        assert!(!lines(&feed).iter().any(|l| l.starts_with("RRULE")), "an empty rrule renders nothing: {feed:?}");
+    }
+}

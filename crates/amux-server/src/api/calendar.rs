@@ -815,3 +815,177 @@ mod tests {
         assert_eq!(reg.get("calendar_s3"), None);
     }
 }
+
+// Independent security tests (amux sec-56), written from the findings and the
+// pre-fix code only. Append to crates/amux-server/src/api/calendar.rs.
+#[cfg(test)]
+mod indep_sec56 {
+    use super::*;
+    use crate::db::Store;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn app() -> (axum::Router, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cal-indep56.db")).unwrap();
+        let state = AppState {
+            store: Arc::new(store),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let ctx = Arc::new(CalendarCtx {
+            publisher: Arc::new(NoopPublisher),
+            registry: Arc::new(IntegrationRegistry::new()),
+            s3_bucket: None,
+        });
+        let router = Router::new()
+            .nest("/api/cal-events", routes_with(ctx))
+            .route("/api/calendar.ics", get(ics_feed))
+            .with_state(state);
+        (router, dir)
+    }
+
+    async fn send(app: &axum::Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, String) {
+        let b = Request::builder().method(method).uri(path);
+        let req = match body {
+            Some(v) => b.header("content-type", "application/json").body(Body::from(v.to_string())).unwrap(),
+            None => b.body(Body::empty()).unwrap(),
+        };
+        let res = app.clone().oneshot(req).await.unwrap();
+        let st = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (st, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    async fn rows(app: &axum::Router) -> Vec<Value> {
+        let (st, text) = send(app, "GET", "/api/cal-events", None).await;
+        assert_eq!(st, StatusCode::OK);
+        serde_json::from_str::<Value>(&text).unwrap().as_array().cloned().unwrap_or_default()
+    }
+
+    const BAD: [&str; 5] = [
+        "FREQ=DAILY\r\nATTACH:https://evil.example/x",
+        "FREQ=DAILY\nATTACH:https://evil.example/x",
+        "FREQ=DAILY\rATTACH:https://evil.example/x",
+        "FREQ=DAILY\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:injected",
+        "\nX-INJECTED:1",
+    ];
+
+    /// Content lines of a feed, unfolded per RFC 5545 (a CRLF followed by a
+    /// space continues the previous line), with any bare CR/LF also treated as
+    /// a break so an injected line cannot hide inside one "line".
+    fn feed_lines(feed: &str) -> Vec<String> {
+        feed.replace("\r\n ", "").split(['\r', '\n']).filter(|l| !l.is_empty()).map(str::to_string).collect()
+    }
+
+    fn assert_feed_clean(feed: &str) {
+        let without_crlf = feed.replace("\r\n", "");
+        assert!(!without_crlf.contains('\r') && !without_crlf.contains('\n'), "bare CR or LF in the feed: {feed:?}");
+        for l in feed_lines(feed) {
+            assert!(!l.starts_with("ATTACH"), "an injected ATTACH line reached the feed: {feed:?}");
+            assert!(!l.starts_with("X-INJECTED"), "an injected property reached the feed: {feed:?}");
+            assert!(l != "SUMMARY:injected", "an injected VEVENT reached the feed: {feed:?}");
+        }
+        let begins = feed_lines(feed).iter().filter(|l| *l == "BEGIN:VEVENT").count();
+        let ends = feed_lines(feed).iter().filter(|l| *l == "END:VEVENT").count();
+        assert_eq!(begins, ends, "unbalanced VEVENTs: {feed:?}");
+    }
+
+    #[tokio::test]
+    async fn exploit_create_with_a_crlf_rrule_is_refused_and_stores_nothing() {
+        let (app, _d) = app();
+        for bad in BAD {
+            let (st, text) = send(&app, "POST", "/api/cal-events",
+                Some(json!({"title": "t", "start": "2026-08-10T10:00:00", "rrule": bad}))).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "rrule {bad:?} must be refused, got {st}: {text}");
+        }
+        assert!(rows(&app).await.is_empty(), "a refused create stored a row");
+        let (_, feed) = send(&app, "GET", "/api/calendar.ics", None).await;
+        assert_feed_clean(&feed);
+    }
+
+    #[tokio::test]
+    async fn exploit_patch_with_a_crlf_rrule_is_refused_and_changes_nothing() {
+        let (app, _d) = app();
+        let (st, text) = send(&app, "POST", "/api/cal-events",
+            Some(json!({"title": "t", "start": "2026-08-10T10:00:00", "rrule": "FREQ=WEEKLY"}))).await;
+        assert_eq!(st, StatusCode::OK, "{text}");
+        let id = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        for bad in BAD {
+            let (st, text) = send(&app, "PATCH", &format!("/api/cal-events/{id}"), Some(json!({"rrule": bad, "title": "changed"}))).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "PATCH rrule {bad:?} must be refused, got {st}: {text}");
+        }
+        let r = rows(&app).await;
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0]["rrule"], json!("FREQ=WEEKLY"), "a refused PATCH changed the rrule");
+        assert_eq!(r[0]["title"], json!("t"), "a refused PATCH changed other fields");
+        let (_, feed) = send(&app, "GET", "/api/calendar.ics", None).await;
+        assert_feed_clean(&feed);
+    }
+
+    #[tokio::test]
+    async fn exploit_a_stored_crlf_rrule_never_reaches_the_feed() {
+        let (app, dir) = app();
+        {
+            let conn = rusqlite::Connection::open(dir.path().join("cal-indep56.db")).unwrap();
+            for (i, bad) in BAD.iter().enumerate() {
+                conn.execute(
+                    "INSERT INTO cal_events (id,title,start,end,all_day,location,description,rrule,created,updated) \
+                     VALUES (?1,'seeded','2026-09-01T09:00:00',NULL,0,NULL,NULL,?2,1754000000,1754000000)",
+                    rusqlite::params![format!("EVT-90{i}"), bad],
+                )
+                .unwrap();
+            }
+        }
+        let (st, feed) = send(&app, "GET", "/api/calendar.ics", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_feed_clean(&feed);
+    }
+
+    #[tokio::test]
+    async fn control_valid_rrules_are_accepted_and_render_once() {
+        let (app, _d) = app();
+        let (st, text) = send(&app, "POST", "/api/cal-events",
+            Some(json!({"title": "weekly", "start": "2026-08-10T10:00:00", "rrule": "FREQ=WEEKLY;BYDAY=MO,TU"}))).await;
+        assert_eq!(st, StatusCode::OK, "{text}");
+        let (st, text) = send(&app, "POST", "/api/cal-events",
+            Some(json!({"title": "daily", "start": "2026-08-11T10:00:00", "rrule": "RRULE:FREQ=DAILY"}))).await;
+        assert_eq!(st, StatusCode::OK, "{text}");
+        let (st, feed) = send(&app, "GET", "/api/calendar.ics", None).await;
+        assert_eq!(st, StatusCode::OK);
+        let lines = feed_lines(&feed);
+        assert!(lines.iter().any(|l| l == "RRULE:FREQ=WEEKLY;BYDAY=MO,TU"), "{feed:?}");
+        assert_feed_clean(&feed);
+    }
+
+    /// Pre-fix the stored "RRULE:FREQ=DAILY" renders as "RRULE:RRULE:FREQ=DAILY".
+    #[tokio::test]
+    async fn exploit_an_rrule_prefixed_rrule_renders_once_in_the_feed() {
+        let (app, _d) = app();
+        let (st, text) = send(&app, "POST", "/api/cal-events",
+            Some(json!({"title": "daily", "start": "2026-08-11T10:00:00", "rrule": "RRULE:FREQ=DAILY"}))).await;
+        assert_eq!(st, StatusCode::OK, "{text}");
+        let (_, feed) = send(&app, "GET", "/api/calendar.ics", None).await;
+        assert!(!feed.contains("RRULE:RRULE:"), "a prefixed rrule rendered twice: {feed:?}");
+        assert_eq!(feed_lines(&feed).iter().filter(|l| *l == "RRULE:FREQ=DAILY").count(), 1, "{feed:?}");
+    }
+
+    #[tokio::test]
+    async fn control_patch_with_an_empty_rrule_clears_it() {
+        let (app, _d) = app();
+        let (_, text) = send(&app, "POST", "/api/cal-events",
+            Some(json!({"title": "t", "start": "2026-08-10T10:00:00", "rrule": "FREQ=DAILY"}))).await;
+        let id = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let (st, text) = send(&app, "PATCH", &format!("/api/cal-events/{id}"), Some(json!({"rrule": ""}))).await;
+        assert_eq!(st, StatusCode::OK, "{text}");
+        assert_eq!(rows(&app).await[0]["rrule"], Value::Null);
+        let (st, text) = send(&app, "PATCH", &format!("/api/cal-events/{id}"), Some(json!({"rrule": "FREQ=MONTHLY;BYMONTHDAY=1"}))).await;
+        assert_eq!(st, StatusCode::OK, "{text}");
+        assert_eq!(rows(&app).await[0]["rrule"].as_str().map(|s| s.trim_start_matches("RRULE:")), Some("FREQ=MONTHLY;BYMONTHDAY=1"));
+        let (_, feed) = send(&app, "GET", "/api/calendar.ics", None).await;
+        assert!(feed_lines(&feed).iter().any(|l| l == "RRULE:FREQ=MONTHLY;BYMONTHDAY=1"), "{feed:?}");
+    }
+}
