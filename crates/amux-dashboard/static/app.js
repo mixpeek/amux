@@ -8952,7 +8952,7 @@ function _niRender() {
 // What the owner is being asked about, from the stored message, charge or link
 // (api/needs_you_record.rs, `owner_record` on the card GET). One renderer for
 // the card detail and the triage panel. A field the record lacks says missing.
-function _ownerRecordHtml(rec) {
+function _ownerRecordHtml(rec, card, worker) {
   if (!rec || !Array.isArray(rec.fields)) return '';
   const row = f => '<div><span class="ni-label">' + esc(f.label || '') + '</span> '
     + (f.value ? _linkifyUrls(esc(String(f.value))) : '<em class="or-missing">Missing: ' + esc(f.missing || 'not in the record') + '</em>') + '</div>';
@@ -8966,9 +8966,39 @@ function _ownerRecordHtml(rec) {
       + (m.opening ? '<pre>' + esc(m.opening) + '</pre>' : '<em class="or-missing">Missing: no text is stored for it yet</em>') + '</div>';
   };
   const more = (rec.total || 0) - msgs.length;
+  // A batch lists every message: the first few, then the rest folded and scrollable.
+  const FIRST = 5;
+  const rest = msgs.slice(FIRST);
+  const opts = Array.isArray(rec.options) ? rec.options : [];
   return '<div class="ni-email owner-record">' + rec.fields.map(row).join('') + '</div>'
-    + msgs.map(msg).join('')
+    + (opts.length && card ? '<div class="or-options" role="group" aria-label="Choose one">'
+        + opts.map(o => '<button class="btn or-option" onclick="_ownerChoose(this,\'' + escJs(card) + '\',\'' + escJs(worker || '') + '\',\'' + escJs(o) + '\')">' + esc(o) + '</button>').join('') + '</div>' : '')
+    + msgs.slice(0, FIRST).map(msg).join('')
+    + (rest.length ? '<details class="or-rest"><summary>The other ' + rest.length + ' messages</summary><div class="or-rest-list">' + rest.map(msg).join('') + '</div></details>' : '')
     + (msgs.length && more > 0 ? '<div class="or-missing">and ' + more + ' more not shown here</div>' : '');
+}
+// The owner picks one of the options an ask listed: the worker is told the
+// choice, and the card leaves needs-you with it recorded (read back by _niCard).
+async function _ownerChoose(btn, card, worker, option) {
+  const group = btn && btn.closest ? btn.closest('.or-options') : null;
+  const btns = group ? [...group.querySelectorAll('button')] : [];
+  if (btns.some(b => b.disabled)) return;
+  btns.forEach(b => { b.disabled = true; });
+  if (btn) btn.setAttribute('aria-busy', 'true');
+  try { await _ownerChooseRun(card, worker, option); }
+  finally { btns.forEach(b => { b.disabled = false; }); if (btn) btn.removeAttribute('aria-busy'); }
+}
+async function _ownerChooseRun(card, worker, option) {
+  const note = 'Owner chose: ' + option;
+  const marker = '[owner-choice:' + _niHash(card + '|' + option) + ']';
+  if (worker) {
+    const s = await _niSend(worker, '[amux owner answer for ' + card + '] ' + note + '. Go ahead with that.', 'choice:' + card, option);
+    if (!s.ok) { showToast('Not sent: ' + s.error); return; }
+  }
+  const c = await _niCard(card, note, marker, true);
+  showToast(c.ok ? note : 'The choice was sent, but the card did not move: ' + c.error);
+  if (typeof boardDetailId !== 'undefined' && boardDetailId === card) _bdHydrate(card);
+  if (document.getElementById('ni-body')) { await _niFetch(); _niRender(); }
 }
 // The triage queue is a list; the record is read for the one card on screen.
 const _niRecords = new Map();
@@ -8982,7 +9012,7 @@ function _niRecordHtml(it) {
       .then(d => { _niRecords.set(key, d.owner_record || false); const cur = _niCurrent().item; if (cur && cur.card === it.card) _niRender(); })
       .catch(() => { _niRecords.delete(key); });
   }
-  return _ownerRecordHtml(_niRecords.get(key));
+  return _ownerRecordHtml(_niRecords.get(key), it.card, it.worker);
 }
 // A held outbound message, whole: where it goes, why, what it answers, the
 // recent conversation, and the full text (api/outbound.rs context).
@@ -66306,7 +66336,7 @@ function _bdRenderMeta(item) {
   if (!meta || !item) return;
   const recordBox = document.getElementById('bd-owner-record');
   if (recordBox) {
-    const recordHtml = item.status === 'needsyou' ? _ownerRecordHtml(item.owner_record) : '';
+    const recordHtml = item.status === 'needsyou' ? _ownerRecordHtml(item.owner_record, item.id, item.session) : '';
     recordBox.innerHTML = recordHtml ? '<h4>What you are deciding</h4>' + recordHtml : '';
     recordBox.hidden = !recordHtml;
   }

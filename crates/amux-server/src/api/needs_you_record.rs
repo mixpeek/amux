@@ -25,8 +25,9 @@ use serde_json::{json, Value};
 
 use crate::db::board_store as bs;
 
-/// Messages shown in full on one card; the rest are counted.
-const SHOW: usize = 5;
+/// Messages listed on one card. A batch lists every message (the dashboard
+/// shows the first few and folds the rest); past this many it says how many more.
+const SHOW: usize = 200;
 /// Opening text for a card about one message, and for each of several.
 const OPENING_ONE: usize = 900;
 const OPENING_MANY: usize = 260;
@@ -229,6 +230,47 @@ fn ids_in(s: &str, prefix: &str) -> Vec<String> {
     out
 }
 
+/// Every stored-message id in `s`: held emails, outbound requests, CRM
+/// touches and sequences.
+pub fn refs_in(s: &str) -> Vec<String> {
+    let mut out = approval_ids(s);
+    for p in ["OUT-", "TCH-", "SEQ-"] {
+        out.extend(ids_in(s, p));
+    }
+    out
+}
+
+/// The ids a structured ask names in `waiting_on.message` (a string or a list).
+pub fn refs_of(waiting: &Value) -> Vec<String> {
+    match waiting.get("message") {
+        Some(Value::String(s)) => refs_in(s),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).flat_map(refs_in).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Does `id` name a message amux holds? Read only.
+pub fn message_exists(conn: &Connection, home: &Path, id: &str) -> bool {
+    if id.starts_with("apr_") {
+        return super::email_approval::peek(home, id).is_some();
+    }
+    if id.starts_with("OUT-") {
+        return outbound(conn, id).is_some();
+    }
+    if id.starts_with("TCH-") {
+        return touch(conn, id).is_some();
+    }
+    if id.starts_with("SEQ-") {
+        return conn
+            .query_row("SELECT 1 FROM crm_sequences WHERE id = ?1 AND deleted IS NULL", [id], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some();
+    }
+    false
+}
+
 fn approval_ids(s: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for tok in s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
@@ -413,7 +455,22 @@ fn charge(home: &Path, id: &str, meta: &Value, expires: Option<f64>, now: f64) -
 /// A money ask with no charge behind it: a worker's question. Its amount and
 /// payee are not fields anywhere, so they are reported missing, with any
 /// amount the worker wrote quoted as the worker's words.
-fn money_ask(q: &str, desc: &str) -> Value {
+fn money_ask(q: &str, desc: &str, w: &Value) -> Value {
+    let given = |k: &str| match w.get(k) {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let (amount, payee, purpose) = (given("amount"), given("payee"), given("purpose"));
+    if !amount.is_empty() || !payee.is_empty() || !purpose.is_empty() {
+        let nothing = given("if_nothing");
+        return json!({"kind": "money", "messages": [], "total": 0, "fields": [
+            field("Amount", &amount, "the request does not state an amount"),
+            field("Paid to", &payee, "the request names nobody"),
+            field("For", &purpose, "the request gives no purpose"),
+            field("If you do nothing", if nothing.is_empty() { "Nothing is paid. No deadline is recorded, so the request keeps waiting." } else { &nothing }, ""),
+        ]});
+    }
     let found = [q, desc].into_iter().map(amounts_in_prose).find(|v| !v.is_empty()).unwrap_or_default();
     let missing = if found.is_empty() {
         "the request does not state an amount".to_string()
@@ -499,10 +556,14 @@ pub fn of_card(conn: &Connection, home: &Path, row: &bs::IssueRow, follow_text: 
     } else {
         None
     };
+    let w: Value = row.waiting_on.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
     if out.is_none() && link.is_none() {
         let q = [row.ask_question.as_deref().unwrap_or(""), row.title.as_str()].join("\n");
         out = match reason {
-            Some("money") => Some(money_ask(row.ask_question.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or(&row.title), &row.desc)),
+            Some("money") => Some(money_ask(row.ask_question.as_deref().filter(|q| !q.trim().is_empty()).unwrap_or(&row.title), &row.desc, &w)),
+            // The message the ask names in waiting_on is shown even to a
+            // limited viewer: the worker pointed the card at it.
+            Some("outreach") if !refs_of(&w).is_empty() => named(conn, home, &refs_of(&w)),
             Some("outreach") if follow_text => named_in_text(conn, home, &q).or_else(|| named_in_text(conn, home, &row.desc)).or_else(|| {
                 Some(json!({"kind": "unrecorded", "messages": [], "total": 0, "fields": [
                     field("To", "", "this card names no stored message"),
@@ -512,6 +573,11 @@ pub fn of_card(conn: &Connection, home: &Path, row: &bs::IssueRow, follow_text: 
         };
     }
     let mut v = out?;
+    let options: Vec<String> = w.get("options").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(Value::as_str).map(str::trim).filter(|o| !o.is_empty()).map(str::to_string).collect();
+    if options.len() >= 2 {
+        v["options"] = json!(options);
+    }
     v["text"] = json!(as_text(&v));
     v["measured"] = json!(true);
     v["n_considered"] = json!(v["total"].as_u64().unwrap_or(0).max(1));
@@ -521,13 +587,23 @@ pub fn of_card(conn: &Connection, home: &Path, row: &bs::IssueRow, follow_text: 
 /// The messages a card names in its words: held emails, outbound requests,
 /// then CRM touches.
 fn named_in_text(conn: &Connection, home: &Path, s: &str) -> Option<Value> {
-    if let Some((m, c)) = approval_ids(s).iter().find_map(|id| email(home, id)) {
+    named(conn, home, &refs_in(s))
+}
+
+/// The record for a list of message ids: a held email or outbound request
+/// first, then a sequence, then the CRM touches as one batch.
+fn named(conn: &Connection, home: &Path, refs: &[String]) -> Option<Value> {
+    if let Some((m, c)) = refs.iter().filter(|r| r.starts_with("apr_")).find_map(|id| email(home, id)) {
         return Some(one("message", m, &c));
     }
-    if let Some((m, c)) = ids_in(s, "OUT-").iter().find_map(|id| outbound(conn, id)) {
+    if let Some((m, c)) = refs.iter().filter(|r| r.starts_with("OUT-")).find_map(|id| outbound(conn, id)) {
         return Some(one("message", m, &c));
     }
-    many(conn, &ids_in(s, "TCH-"))
+    if let Some(v) = refs.iter().filter(|r| r.starts_with("SEQ-")).find_map(|id| sequence(conn, id)) {
+        return Some(v);
+    }
+    let touches: Vec<String> = refs.iter().filter(|r| r.starts_with("TCH-")).cloned().collect();
+    many(conn, &touches)
 }
 
 /// The record as plain lines, for anything that reads the card as text.
@@ -560,6 +636,12 @@ pub fn as_text(v: &Value) -> String {
     }
     if total > msgs.len() && !msgs.is_empty() {
         out.push_str(&format!("\nand {} more not shown here.\n", total - msgs.len()));
+    }
+    if let Some(opts) = v["options"].as_array() {
+        out.push_str("\nChoose one:\n");
+        for (i, o) in opts.iter().enumerate() {
+            out.push_str(&format!("{}. {}\n", i + 1, o.as_str().unwrap_or("")));
+        }
     }
     out.trim_end().to_string()
 }
@@ -674,7 +756,7 @@ mod tests {
         assert!(!v.to_string().contains("SECRET-ITEM"), "the stored card is never named");
         assert!(super::super::grants::peek(home.path(), &g).is_some(), "still pending");
         // A worker's question is not a charge: its number is quoted, not reported.
-        let ask = money_ask("May I buy a phone line (about $5 a month)?", "");
+        let ask = money_ask("May I buy a phone line (about $5 a month)?", "", &Value::Null);
         assert!(value(&ask, "Amount")["value"].is_null());
         assert!(value(&ask, "Amount")["missing"].as_str().unwrap().contains("mentions $5 a month"));
         assert!(value(&ask, "Paid to")["value"].is_null());
@@ -697,6 +779,27 @@ mod tests {
         let v = of_card(&store.read().unwrap(), home.path(), &r, true, 1.0).unwrap();
         let t = v["text"].as_str().unwrap();
         assert!(t.contains("Jo Field") && t.contains("Hi, thanks for the star.") && t.contains("up to 1 on x"), "{t}");
+    }
+
+    #[test]
+    fn a_structured_ask_shows_its_fields_options_and_every_message_of_a_batch() {
+        let (home, store) = db();
+        let conn = store.read().unwrap();
+        let mut r = row("budget", "Which line should I buy: (a) Tello or (b) Mint?");
+        r.waiting_on = Some(json!({"amount": "$5 a month", "payee": "Tello", "purpose": "a second iMessage line", "options": ["Tello", "Mint"]}).to_string());
+        let v = of_card(&conn, home.path(), &r, true, 1.0).unwrap();
+        assert_eq!(value(&v, "Amount")["value"], "$5 a month");
+        assert_eq!(value(&v, "Paid to")["value"], "Tello");
+        assert_eq!(v["options"], json!(["Tello", "Mint"]));
+        assert!(v["text"].as_str().unwrap().contains("2. Mint"));
+        // A batch lists every message, not the first five.
+        let ids: Vec<String> = ["TCH-10", "TCH-11", "TCH-12"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(many(&conn, &ids).unwrap()["messages"].as_array().unwrap().len(), 3);
+        let mut o = row("customer_outbound", "Send it?");
+        o.waiting_on = Some(json!({"message": "OUT-1"}).to_string());
+        assert_eq!(value(&of_card(&conn, home.path(), &o, false, 1.0).unwrap(), "To")["value"], "+15550100",
+            "the message the ask points at is shown even to a limited viewer");
+        assert!(message_exists(&conn, home.path(), "TCH-10") && !message_exists(&conn, home.path(), "TCH-99"));
     }
 
     /// Renders saved cards with their records for scripts/needs_you_eval.py:

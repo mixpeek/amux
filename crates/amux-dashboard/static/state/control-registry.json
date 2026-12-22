@@ -5712,6 +5712,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_ownerChoose": {
+      "kind": "command._ownerChoose",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ownerChooseRun": {
+      "kind": "command._ownerChooseRun",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_ownerDeviceEnd": {
       "kind": "command._ownerDeviceEnd",
       "feedback_required": true,

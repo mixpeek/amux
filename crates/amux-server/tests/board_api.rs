@@ -8572,7 +8572,8 @@ async fn the_cards_own_lane_moves_it_when_another_lane_holds_the_lease() {
     let (st, _, v) = send_with(&app, "PATCH", &format!("/api/board/{id}"),
         Some(json!({ "status": "needsyou", "ask_actor": "ethan", "ask_type": "budget",
             "ask_question": "May lane-a spend $40 a day on the on-demand pool?",
-            "ask_unblocks": "A yes lets lane-a run the proof on the on-demand pool." })), &[("X-Amux-Session", "lane-a")]).await;
+            "ask_unblocks": "A yes lets lane-a run the proof on the on-demand pool.",
+            "waiting_on": { "amount": "$40 a day", "payee": "GCP", "purpose": "the on-demand pool for the proof" } })), &[("X-Amux-Session", "lane-a")]).await;
     assert_eq!(st, StatusCode::OK, "the owner parks its card on the owner: {v}");
     let (_, _, d) = send(&app, "GET", &format!("/api/board/{id}"), None).await;
     assert_eq!(d["status"], json!("needsyou"), "{d}");
@@ -9540,4 +9541,40 @@ async fn a_worker_park_on_the_outside_needs_an_allowed_reason() {
     dep["depends_on"] = json!([id2]);
     let (st, _, body) = send_with(&app, "PATCH", &format!("/api/board/{id3}"), Some(dep), &[("X-Amux-Session", lane)]).await;
     assert!(st.is_success(), "{body}");
+}
+
+
+/// Owner, 2026-12-21: a needs-you ask says explicitly what it needs. A worker's
+/// spend without amount, payee and purpose, or outside send with no stored
+/// message, is refused on both doors with the missing fields named.
+#[tokio::test]
+async fn a_needs_you_ask_without_what_the_owner_decides_on_is_refused() {
+    let (app, _dir) = app();
+    let lane = [("X-Amux-Session", "lane-a")];
+    let (st, _, v) = send_with(&app, "POST", "/api/board", Some(json!({
+        "title": "Buy a second line", "session": "lane-a", "status": "needsyou", "ask_actor": "ethan",
+        "ask_type": "budget", "ask_question": "May I buy a second line?", "ask_unblocks": "a yes lets lane-a text from a second number" })), &lane).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!((v["code"].clone(), v["missing"].clone()), (json!("needsyou_ask_incomplete"), json!(["amount", "payee", "purpose"])), "{v}");
+    let (st, _, v) = send_with(&app, "POST", "/api/board", Some(json!({
+        "title": "Buy a second line", "session": "lane-a", "status": "needsyou", "ask_actor": "ethan",
+        "ask_type": "budget", "ask_question": "May I buy a second line?", "ask_unblocks": "a yes lets lane-a text from a second number",
+        "waiting_on": {"amount": "$5 a month", "payee": "Tello", "purpose": "a second iMessage line"} })), &lane).await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    let (_, _, d) = send(&app, "GET", &format!("/api/board/{id}"), None).await;
+    assert_eq!(d["status"], "needsyou", "{d}");
+    let w = d["waiting_on"].clone();
+    let w: Value = if let Some(s) = w.as_str() { serde_json::from_str(s).unwrap() } else { w };
+    assert_eq!(w["payee"], "Tello", "the ask's fields are stored: {d}");
+    assert_eq!(d["owner_record"]["fields"][1]["value"], "Tello", "and the card shows them: {d}");
+
+    let card = create(&app, json!({ "title": "send the note", "session": "lane-a" })).await;
+    let cid = card["id"].as_str().unwrap().to_string();
+    let (st, _, v) = send_with(&app, "PATCH", &format!("/api/board/{cid}"), Some(json!({
+        "status": "needsyou", "ask_actor": "ethan", "ask_type": "customer_outbound",
+        "ask_question": "May I send the note to Acme?", "ask_unblocks": "a yes lets lane-a send it" })), &lane).await;
+    assert_eq!((st, v["missing"].clone()), (StatusCode::UNPROCESSABLE_ENTITY, json!(["message"])), "{v}");
+    let (_, _, d) = send(&app, "GET", &format!("/api/board/{cid}"), None).await;
+    assert_ne!(d["status"], "needsyou", "a refused ask does not move the card: {d}");
 }
