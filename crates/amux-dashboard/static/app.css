@@ -3573,7 +3573,9 @@
   .dict-sniphint { flex: 1; font-size: var(--fs-xs); color: var(--dim); }
   .dict-sniprow { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-3); border-bottom: 1px solid var(--border); }
   .dict-sniprow:last-child { border-bottom: none; }
-  .dict-snip-trigger { font-weight: 600; font-size: var(--fs-sm); color: var(--fg); min-width: 80px; }
+  .dict-snip-hint { padding: var(--space-2) var(--space-3); color: var(--dim); font-size: var(--fs-sm); }
+  .dict-snip-form { display: flex; flex-direction: column; gap: var(--space-2); }
+  .dict-snip-trigger { font-weight: 600; font-size: var(--fs-sm); color: var(--text); min-width: 80px; }
   .dict-snip-arrow { color: var(--dim); font-size: var(--fs-xs); flex-shrink: 0; }
   .dict-snip-text { flex: 1; font-size: var(--fs-sm); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Saved-messages modal: scope tabs (this session / all) + per-session badge. */

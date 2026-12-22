@@ -36569,7 +36569,7 @@ function _dictRenderSnippets() {
     + esc(_dictSnippets.length + ' of 200') + '</span>'
     + '<button type="button" class="btn" onclick="_dictAddSnippet()">Add snippet</button></div>';
   if (!_dictSnippets.length) {
-    html += '<div style="padding:var(--space-2) var(--space-3);color:var(--dim);font-size:var(--fs-sm)">Say a trigger phrase and it expands to stored text during dictation.</div>';
+    html += '<div class="dict-snip-hint">Say a trigger phrase and it expands to stored text during dictation.</div>';
   } else {
     for (const sn of _dictSnippets) {
       html += '<div class="dict-sniprow">'
@@ -36586,7 +36586,7 @@ function _dictRenderSnippets() {
 
 async function _dictAddSnippet(existing) {
   const isEdit = existing && existing.id;
-  const html = '<div style="display:flex;flex-direction:column;gap:var(--space-2)">'
+  const html = '<div class="dict-snip-form">'
     + '<input id="snip-trigger" class="dict-modal-input" placeholder="Trigger phrase (e.g. my sig)" value="' + esc(existing?.trigger || '') + '">'
     + '<textarea id="snip-text" class="dict-modal-input" rows="3" placeholder="Expands to this text">' + esc(existing?.text || '') + '</textarea></div>';
   const ok = await showFormModal(isEdit ? 'Edit snippet' : 'Add snippet', html, isEdit ? 'Save' : 'Add');
