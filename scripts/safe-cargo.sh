@@ -287,6 +287,7 @@ _is_critical() {
   [ "$l" -ge "$c" ]
 }
 _judge_load() {
+  if [ "${_is_deploy:-0}" = 1 ]; then _throttle_max=1; return 0; fi
   _load_per_core
   local l="$_lpc"
   if [ -n "$l" ] && _is_critical "$l"; then
@@ -320,6 +321,16 @@ _gate_yield_max="${AMUX_CARGO_GATE_YIELD_MAX_S:-1800}"
 case "$_gate_yield_max" in ''|*[!0-9]*) _gate_yield_max=1800 ;; esac
 _is_gate=0
 case "${CARGO_TARGET_DIR:-}" in */land-gate-target|*/land-gate-target/) _is_gate=1 ;; esac
+# THE DEPLOY BUILD WAITS FOR NOBODY (owner, 2026-12-22: "theres a massive
+# backlog of shit that hasn't been released yet"). It is the build that makes
+# every landed commit live, and it stood in line as one more lane build: it
+# yielded to land gates for 1800 s, then raced every waiter's poll. That day it
+# waited 3,752 s for a turn with 28 commits on main behind it. The builder sets
+# AMUX_CARGO_DEPLOY_TURN=1 and takes slot-deploy, a turn of its own beside the
+# numbered ones, at the job count the builder chose. On a critical host the
+# other builds wait for it, as they wait for any other slot.
+_is_deploy=0
+[ "${AMUX_CARGO_DEPLOY_TURN:-0}" != 1 ] || _is_deploy=1
 _gate_marker=""
 _yielded_from=""
 _wait_from=$SECONDS
@@ -348,11 +359,39 @@ _gate_is_waiting() {
   done
   return 1
 }
+# A BUILD THAT CANNOT START TAKES NO TURN (owner, 2026-12-22: "theres a massive
+# backlog of shit that hasn't been released yet"). One build runs at a time in a
+# target folder: cargo locks it. A build given the only turn sat 60 minutes on
+# that lock, held by a cargo started outside this wrapper, while seven land
+# gates that build in another folder waited for the turn. So with a turn free,
+# a build first tries the lock of its own folder; if another cargo has it, the
+# turn stays free for the next in line. Tried at most every 10 s, and only when
+# a turn is free, so a waiter still starts nothing. Not tried: the deploy build
+# (its own turn) and a cargo call that builds nothing.
+_lock_at=-10; _lock_busy=0; _lock_said=0
+_folder_locked() {
+  [ "$_is_deploy" = 0 ] && [ "${AMUX_CARGO_LOCK_CHECK:-1}" != 0 ] || return 1
+  if [ $(( SECONDS - _lock_at )) -ge 10 ]; then
+    _lock_at=$SECONDS; _lock_busy=0
+    local f="${CARGO_TARGET_DIR:-target}/debug/.cargo-lock"
+    if [ -f "$f" ]; then
+      # flock(2), as cargo takes it; released as this perl exits. Anything but
+      # "another process has it" reads as free.
+      perl -e 'use Fcntl ":flock"; open(my $h, "+<", $ARGV[0]) or exit 0; exit(flock($h, LOCK_EX|LOCK_NB) ? 0 : 9)' "$f" 2>/dev/null
+      [ $? != 9 ] || _lock_busy=1
+    fi
+  fi
+  [ "$_lock_busy" = 1 ] || return 1
+  if [ "$_lock_said" = 0 ]; then
+    _lock_said=1
+    echo "safe-cargo.sh: another cargo is building in ${CARGO_TARGET_DIR:-target}, so this build leaves its turn to the next in line until that ends (verdict=cargo_folder_locked_no_turn)" >&2
+  fi
+}
 _unowned_at=-30
 while [ -z "$_throttle_slot" ]; do
   _polls=$(( _polls + 1 ))
   _judge_load
-  if [ "$_gate_first" != 0 ] && [ "$_is_gate" = 0 ] && _gate_is_waiting; then
+  if [ "$_gate_first" != 0 ] && [ "$_is_gate" = 0 ] && [ "$_is_deploy" = 0 ] && _gate_is_waiting; then
     if [ -z "$_yielded_from" ]; then
       _yielded_from=$SECONDS
       echo "safe-cargo.sh: a land gate is waiting to build and goes first; this build yields for at most ${_gate_yield_max}s (verdict=cargo_yields_to_gate)" >&2
@@ -365,7 +404,9 @@ while [ -z "$_throttle_slot" ]; do
   _n=1
   while [ "$_n" -le "$_throttle_max" ]; do
     _cand="$_throttle_dir/slot-$_n"
+    [ "$_is_deploy" = 0 ] || _cand="$_throttle_dir/slot-deploy"
     _pidfile="$_cand.pid"
+    if [ ! -d "$_cand" ] && _folder_locked; then break; fi
     if [ ! -d "$_cand" ] && mkdir "$_cand" 2>/dev/null; then
       _throttle_slot="$_cand"
       break
@@ -385,7 +426,7 @@ while [ -z "$_throttle_slot" ]; do
       # was ever checked. Over a minute old means killed. Checked every 30 s.
       _unowned_at=$SECONDS
       if [ -n "$(find "$_cand" -maxdepth 0 -mmin +1 2>/dev/null)" ] && [ ! -f "$_pidfile" ] && rmdir "$_cand" 2>/dev/null; then
-        echo "safe-cargo.sh: slot $_n had no owner for over a minute; taken back (verdict=cargo_slot_unowned_reclaimed)" >&2
+        echo "safe-cargo.sh: ${_cand##*/} had no owner for over a minute; taken back (verdict=cargo_slot_unowned_reclaimed)" >&2
         if mkdir "$_cand" 2>/dev/null; then
           _throttle_slot="$_cand"
           break
@@ -408,7 +449,7 @@ while [ -z "$_throttle_slot" ]; do
     done
   fi
   if [ -z "$_throttle_slot" ]; then
-    if [ "$_throttle_announced" -eq 0 ]; then
+    if [ "$_throttle_announced" -eq 0 ] && [ "$_lock_busy" = 0 ]; then
       echo "safe-cargo.sh: $_throttle_max concurrent local cargo build(s) already running" \
            "through this wrapper -- waiting for a slot (AMUX-4288: unthrottled concurrent" \
            "builds drove this box's load average past 60 and starved the production DB" \
@@ -425,10 +466,11 @@ if [ "$_nap_fd" = 1 ]; then exec 9<&-; fi
 # silent no-op forever -- confirmed live in testing before this shipped, the
 # exact bug this comment is here to stop someone re-introducing.
 echo $$ > "$_throttle_slot.pid" 2>/dev/null || true
+[ "$_is_deploy" = 0 ] || echo "safe-cargo.sh: the deploy build runs in its own turn, ahead of every waiting build (verdict=cargo_deploy_turn waited_s=$(( SECONDS - _wait_from )))" >&2
 [ -z "$_gate_marker" ] || rm -f "$_gate_marker" 2>/dev/null || true
 _waited_s=$(( SECONDS - _wait_from ))
 if [ "$_waited_s" -ge 30 ]; then
-  echo "safe-cargo.sh: waited ${_waited_s}s for a build turn (verdict=cargo_turn_waited waited_s=${_waited_s} gate=${_is_gate} polls=${_polls} load_reads=${_load_reads} quiet_wait=${_nap_fd} measured=true)" >&2
+  echo "safe-cargo.sh: waited ${_waited_s}s for a build turn (verdict=cargo_turn_waited waited_s=${_waited_s} gate=${_is_gate} deploy=${_is_deploy} polls=${_polls} load_reads=${_load_reads} quiet_wait=${_nap_fd} measured=true)" >&2
 fi
 _throttle_release() { rm -f "${_SC_SOURCE_SNAPSHOT:-}"; rmdir "$_throttle_slot" 2>/dev/null || true; rm -f "$_throttle_slot.pid" 2>/dev/null || true; _tmux_release; }
 _tmux_release() { :; }

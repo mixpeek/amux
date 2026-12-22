@@ -108,7 +108,7 @@ jobs:
       - name: the shared-checkout guard's own matrix
         run: python3 ./scripts/git-hooks/test_git_shared_guard.py
       - name: a land-review finding outside the diff does not block (AF-1798)
-        run: python3 scripts/test_land_review_outside_diff.py
+        run: python3 scripts/test_land_review_outside_diff.py && python3 scripts/test-main-review-sweep.py && python3 scripts/test-pre-push-receipt.py
       - name: the land gate runs the repo-wide checks a change touches (AF-1821)
         run: python3 scripts/test-land-gate-checks-leg.py
       - name: the land gate runs the push hook's own pushed-commit checks
@@ -855,7 +855,7 @@ jobs:
       - name: land precheck verdict and attributed cancel (2/8)
         run: |
           set -uo pipefail
-          bash scripts/test-land-holder-pid-reused.sh && bash scripts/test-land-cancel-shared-checkout.sh && bash scripts/test-land-refusal-spares.sh && bash scripts/test-land-demote-sticks.sh && bash scripts/test-land-to-head.sh && bash scripts/test-vision-review.sh
+          bash scripts/test-land-holder-pid-reused.sh && bash scripts/test-land-cancel-shared-checkout.sh && bash scripts/test-land-refusal-spares.sh && bash scripts/test-land-demote-sticks.sh && bash scripts/test-land-reexec-keeps-gate.sh && bash scripts/test-land-to-head.sh && bash scripts/test-vision-review.sh
       - name: land precheck verdict and attributed cancel (3/8)
         run: |
           set -uo pipefail
@@ -871,7 +871,7 @@ jobs:
       - name: land precheck verdict and attributed cancel (4/8)
         run: |
           set -uo pipefail
-          bash scripts/test-land-fix-forward.sh && bash scripts/test-land-priority-before-gate.sh && bash scripts/test-land-net-retry.sh && bash scripts/test-land-regenerate-scoped.sh && bash scripts/test-land-regenerate-reuse.sh && bash scripts/test-land-regenerate-chains.sh && NO_CHAINS=1 bash scripts/test-land-regenerate-chains.sh && FAIL_LEG=1 bash scripts/test-land-regenerate-chains.sh && bash scripts/test-land-from-subdir.sh && bash scripts/test-land-work-niced.sh && CONTROL=1 bash scripts/test-land-work-niced.sh && HOSTCFG=1 bash scripts/test-land-work-niced.sh && bash scripts/test-land-gate-slots.sh && bash scripts/test-land-app-credential.sh
+          bash scripts/test-land-fix-forward.sh && bash scripts/test-land-priority-before-gate.sh && bash scripts/test-land-net-retry.sh && bash scripts/test-land-regenerate-scoped.sh && bash scripts/test-land-regenerate-reuse.sh && bash scripts/test-land-regenerate-chains.sh && NO_CHAINS=1 bash scripts/test-land-regenerate-chains.sh && FAIL_LEG=1 bash scripts/test-land-regenerate-chains.sh && bash scripts/test-land-from-subdir.sh && bash scripts/test-land-work-niced.sh && CONTROL=1 bash scripts/test-land-work-niced.sh && HOSTCFG=1 bash scripts/test-land-work-niced.sh && bash scripts/test-land-gate-slots.sh && bash scripts/test-land-gate-fold.sh && bash scripts/test-land-app-credential.sh
       - name: a land through the merge queue (1/2)
         run: |
           set -uo pipefail
@@ -883,7 +883,7 @@ jobs:
       - name: land precheck verdict and attributed cancel (5/8)
         run: |
           set -uo pipefail
-          bash scripts/test-land-leg-summary.sh && bash scripts/test-land-window.sh && bash scripts/test-land-wait-report.sh && bash scripts/test-land-wait-poll-scaled.sh && bash scripts/test-land-precheck-grace.sh && bash scripts/test-land-prio-loan.sh && bash scripts/test-land-gate-siblings.sh && bash scripts/test-land-inflight-fixes.sh && bash scripts/test-lane-efficiency.sh && bash scripts/test-land-precheck-base.sh && bash scripts/test-land-precheck-first.sh && bash scripts/test-land-sha-gate.sh && bash scripts/test-land-recheck-head.sh && bash scripts/test-land-unjudged-wait.sh && bash scripts/test-land-timeline.sh && bash scripts/test-land-skip-alone.sh && bash scripts/test-land-skip-recheck.sh && bash scripts/test-land-skip-recheck-slots.sh && bash scripts/test-land-precheck-bounds.sh
+          bash scripts/test-land-leg-summary.sh && bash scripts/test-land-window.sh && bash scripts/test-land-wait-report.sh && bash scripts/test-land-wait-poll-scaled.sh && bash scripts/test-land-precheck-grace.sh && bash scripts/test-land-prio-loan.sh && bash scripts/test-land-gate-siblings.sh && bash scripts/test-land-inflight-fixes.sh && bash scripts/test-lane-efficiency.sh && bash scripts/test-land-precheck-base.sh && bash scripts/test-land-precheck-first.sh && bash scripts/test-land-sha-gate.sh && bash scripts/test-land-recheck-head.sh && bash scripts/test-land-unjudged-wait.sh && bash scripts/test-land-timeline.sh && bash scripts/test-land-skip-alone.sh && bash scripts/test-land-skip-recheck.sh && bash scripts/test-land-skip-recheck-slots.sh && bash scripts/test-land-precheck-bounds.sh && bash scripts/test-land-precheck-inherited.sh
       - name: land precheck verdict and attributed cancel (6/8)
         run: |
           set -uo pipefail
@@ -1153,6 +1153,8 @@ jobs:
           bash scripts/test-safe-cargo-split.sh
           bash scripts/test-safe-cargo-critical.sh || exit 1
           bash scripts/test-safe-cargo-gate-first.sh || exit 1
+          bash scripts/test-safe-cargo-folder-lock.sh || exit 1
+          bash scripts/test-safe-cargo-deploy-turn.sh || exit 1
           bash scripts/test-safe-cargo-quiet-wait.sh || exit 1
           bash scripts/test-native-arch-reexec.sh || exit 1
           ./scripts/test-build-activation-authority.sh

@@ -580,6 +580,15 @@ pub(crate) fn tool_defs() -> Value {
               "wait_s": { "type": "number", "description": "seconds to wait for the reply, default 120, 5 to 600" },
               "via": { "type": "string", "enum": ["send", "steer"], "description": "send (default) delivers now or queues behind a busy worker; steer always queues for the next turn boundary" } }, "required": ["worker", "text"] },
           "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false } },
+        { "name": "work", "title": "Start a Work terminal, or check on one",
+          "description": "Home > Work: a fresh Claude Code terminal for one task, with nothing tied to it (no board, groups or schedules). It shuts down when idle and wakes on the next send. action=start with text opens one already working on text and returns its name; list shows every one with its status (starting, working, waiting, ready, finished); read returns a name's status and recent conversation; send says more to it.",
+          "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["start", "list", "read", "send"] },
+              "text": { "type": "string", "description": "start: the task; send: the message" },
+              "name": { "type": "string", "description": "read, send: the name start returned" },
+              "model": { "type": "string", "description": "start: a model id; empty is the default" },
+              "provider": { "type": "string", "description": "start: claude, codex, gemini, ...; needed when the model is not Claude's" } }, "required": ["action"] },
+          "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false } },
         { "name": "events", "title": "Events you can subscribe to",
           "description": "Every event type amux emits: count, meaning and fields. Pass type for one type with an example. Subscribe with POST /api/subscriptions instead of polling.",
           "inputSchema": { "type": "object", "properties": { "type": { "type": "string" } } }, "annotations": ro },
@@ -734,7 +743,7 @@ async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
     // A published app is held to its own allowlist, and its token is consumed
     // before this handler, so the loopback hop could not carry it: the call
     // would reach the API as nobody. An app calls the API directly instead.
-    if matches!(name, "call" | "ask" | "troubleshoot" | "events" | "session") && headers.contains_key(super::app_identity::ACTOR_HEADER) {
+    if matches!(name, "call" | "ask" | "troubleshoot" | "events" | "session" | "work") && headers.contains_key(super::app_identity::ACTOR_HEADER) {
         tracing::warn!(target: "amux::discover", tool = name, measured = true, n_considered = 1, verdict = "mcp_call_app_refused",
             "a published app asked the MCP server to call the API for it; refused");
         return text_result(&json!({ "error": "a published app calls the amux API directly, within its allowlist", "code": "mcp_call_app_refused" }), true);
@@ -771,6 +780,18 @@ pub(crate) async fn call_tool_as(ident: &[(String, String)], name: &str, args: &
             text_result(&v, false)
         }
         "session" => session_tool(ident, &s("worker")).await,
+        "work" => match work_call(&s("action"), &s("name"), &s("text")) {
+            Ok((method, path, mut body)) => {
+                if let Some(b) = body.as_mut().filter(|_| s("action") == "start") {
+                    b["provider"] = json!(s("provider"));
+                    b["model"] = json!(s("model"));
+                }
+                let (code, v) = local(ident, method, &path, body).await;
+                tracing::info!(target: "amux::discover", action = %s("action"), status = code, measured = true, n_considered = 1, verdict = "mcp_work", "an MCP client used Work");
+                text_result(&v, !(200..300).contains(&code))
+            }
+            Err(why) => text_result(&json!({ "error": why }), true),
+        },
         "call" => {
             let (method, path) = (s("method").to_uppercase(), s("path"));
             if let Some(why) = call_refusal(&method, &path) {
@@ -967,6 +988,21 @@ fn troubleshoot_view(src: &Sources) -> Value {
                  "GET /api/health/invariants: each failing invariant's evidence", "session with worker=<name>: one worker's state",
                  "raw logs: ~/.amux/logs/server-rs.log on the host (grep -a)"],
     })
+}
+
+/// The route one `work` action is.
+fn work_call(action: &str, name: &str, text: &str) -> Result<(&'static str, String, Option<Value>), &'static str> {
+    let named = !name.is_empty() && !name.starts_with('.') && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    match action {
+        "start" if text.trim().is_empty() => Err("start needs text: the task"),
+        "start" => Ok(("POST", "/api/work".into(), Some(json!({ "text": text, "yolo": true })))),
+        "list" => Ok(("GET", "/api/work".into(), None)),
+        "read" | "send" if !named => Err("name is the terminal's name, from start or list"),
+        "read" => Ok(("GET", format!("/api/work/{name}"), None)),
+        "send" if text.trim().is_empty() => Err("send needs text"),
+        "send" => Ok(("POST", format!("/api/work/{name}/send"), Some(json!({ "text": text })))),
+        _ => Err("action is start, list, read or send"),
+    }
 }
 
 /// The `session` tool: one worker, composed from the routes that already know
@@ -1227,7 +1263,10 @@ mod tests {
         assert!(t.starts_with("# amux for agents"));
         assert!(t.contains("- `crm` ("), "the family index follows the guide");
         let names: Vec<String> = tool_defs().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        assert_eq!(names, vec!["discover", "search", "call", "troubleshoot", "session", "ask", "events"]);
+        assert_eq!(names, vec!["discover", "search", "call", "troubleshoot", "session", "ask", "work", "events"]);
+        assert_eq!(work_call("start", "", "fix it").unwrap().1, "/api/work");
+        assert_eq!(work_call("read", "a-1", "").unwrap().1, "/api/work/a-1");
+        assert!(work_call("read", "../x", "").is_err() && work_call("start", "", " ").is_err() && work_call("nope", "a", "b").is_err());
         let ask = &tool_defs()[5];
         assert_eq!(ask["inputSchema"]["required"], json!(["worker", "text"]));
         assert_eq!(ask["annotations"]["readOnlyHint"], false, "ask sends a message");
@@ -1280,7 +1319,7 @@ mod tests {
         let (st, _) = rpc(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await;
         assert_eq!(st, StatusCode::ACCEPTED);
         let (_, tools) = rpc(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
         assert!(tools["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "ask"), "tools/list carries ask");
         let (_, a) = rpc(json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"ask","arguments":{"text":"hi"}}})).await;
         assert_eq!((a["result"]["isError"].as_bool(), a["result"]["structuredContent"]["code"].as_str()), (Some(true), Some("mcp_ask_refused")));

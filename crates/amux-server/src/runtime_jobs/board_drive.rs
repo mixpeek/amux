@@ -852,6 +852,12 @@ pub trait Fleet: Send + Sync {
     fn active_child_work(&self, _lane: &str) -> bool {
         false
     }
+    /// Anything at all of its own still running: a subagent, a background
+    /// shell, even one amux reads as only waiting (a commit queued behind other
+    /// builds sleeps for half an hour). What ends a process asks this one.
+    fn any_background_work(&self, lane: &str) -> bool {
+        self.active_child_work(lane)
+    }
     /// A Claude lane whose own hook says its turn ENDED (`idle`), even though a
     /// background shell or agent keeps its derived status from reading idle.
     /// The same rule steering uses (`steer_background_turn_ended`): a paste is
@@ -1033,6 +1039,12 @@ impl Fleet for LiveFleet {
             let (_, explain) =
                 signals.derive_status_explain(lane, signals.agent_running(&format!("amux-{lane}")));
             explain["subagents_working"] == true || explain["provider_background_working"] == true
+        })
+    }
+    fn any_background_work(&self, lane: &str) -> bool {
+        self.signals.as_ref().is_none_or(|signals| {
+            let (_, ex) = signals.derive_status_explain(lane, signals.agent_running(&format!("amux-{lane}")));
+            explain_has_background_work(&ex)
         })
     }
     async fn start_for_dispatch(&self, lane: &str) -> Result<(), String> {
@@ -3620,6 +3632,25 @@ fn intent_worker_done(open: i64, scheds: i64, idle_h: f64, hours: f64) -> bool {
     open == 0 && scheds == 0 && idle_h >= hours
 }
 
+/// Any job of the worker's own, counting the ones that only wait. On 2026-12-22 a
+/// Work terminal was closed under a commit whose hook was queued for a build:
+/// its turn had ended and its one shell read as "only waiting".
+pub(crate) fn explain_has_background_work(ex: &serde_json::Value) -> bool {
+    ex["subagents_working"] == true || ex["provider_background_working"] == true || ex["background_shells_waiting"] == true
+        || ex["projection"]["background_jobs_total"].as_u64().unwrap_or(0) > 0
+}
+
+/// Minutes a shutdown may take before a terminal marked shut down but still
+/// running is taken for one that a server restart interrupted.
+const INTERRUPTED_CLOSE_SECS: u64 = 180;
+
+fn work_idle_hours(name: &str) -> f64 {
+    crate::environment::resolve(crate::environment::Scope::Lane(name), crate::api::work::IDLE_MINUTES_KEY)
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(crate::api::work::IDLE_MINUTES_DEFAULT) / 60.0
+}
+
 pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F) -> EphemeralReaperReport {
     let home = crate::config::amux_home();
     let mut report = EphemeralReaperReport { measured: true, ..Default::default() };
@@ -3629,19 +3660,37 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
         let file = entry.file_name().to_string_lossy().to_string();
         let Some(name) = file.strip_suffix(".env") else { continue };
         let env = crate::config::parse_env_file(&entry.path());
-        if env.get(RETIRE_WHEN_DONE_KEY).map(String::as_str) != Some("1") || env.get("CC_ARCHIVED").map(String::as_str) == Some("1") {
+        let work = env.get(crate::api::work::WORK_KEY).map(String::as_str) == Some("1");
+        if env.get("CC_ARCHIVED").map(String::as_str) == Some("1") {
+            let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok())
+                .is_some_and(|d| d.as_secs() > INTERRUPTED_CLOSE_SECS);
+            if work && old && fleet.is_running(name).await {
+                let ok = crate::api::session_verbs::undo_interrupted_close(state, name).await;
+                tracing::warn!(session = %name, ok, measured = true, n_considered = 1, verdict = "work_interrupted_close_undone",
+                    "a Work terminal was marked shut down but is still running (its shutdown was cut short); it is open again");
+            }
+            continue;
+        }
+        if env.get(RETIRE_WHEN_DONE_KEY).map(String::as_str) != Some("1") {
             continue;
         }
         report.n_considered += 1;
-        let hours = crate::environment::resolve(crate::environment::Scope::Lane(name), RETIRE_IDLE_HOURS_KEY)
+        let hours = if work { work_idle_hours(name) } else { crate::environment::resolve(crate::environment::Scope::Lane(name), RETIRE_IDLE_HOURS_KEY)
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v >= 0.0)
-            .unwrap_or(RETIRE_IDLE_HOURS_DEFAULT);
+            .unwrap_or(RETIRE_IDLE_HOURS_DEFAULT) };
         if hours == 0.0 {
             continue;
         }
-        if fleet.is_running(name).await && !fleet.at_boundary(name).await {
-            continue;
+        if fleet.is_running(name).await {
+            if !fleet.at_boundary(name).await {
+                continue;
+            }
+            if fleet.any_background_work(name) {
+                tracing::debug!(session = %name, measured = true, n_considered = 1, verdict = "intent_worker_kept_background_work",
+                    "its turn ended but a job of its own is still running; kept");
+                continue;
+            }
         }
         let lane = name.to_string();
         let read = state.store.read_async(move |conn| intent_worker_load(conn, &lane)).await;
@@ -3654,6 +3703,14 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
                 continue;
             }
         };
+        // A Work terminal is timed from its last turn, not from the owner's last
+        // message: a long job would otherwise end the moment it finished.
+        let last_msg = if work {
+            let started = entry.metadata().and_then(|m| m.modified()).ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
+            let turn = crate::api::work::last_event(state, name).map(|(_, at)| (at * 1000.0) as i64);
+            last_msg.max(started).max(turn)
+        } else { last_msg };
         let idle_h = last_msg.map(|t| (now_ms - t) as f64 / 3_600_000.0).unwrap_or(f64::INFINITY);
         if !intent_worker_done(open, scheds, idle_h, hours) {
             tracing::debug!(session = %name, open, scheds, idle_h, verdict = "intent_worker_kept", "Intent worker still has work or was active recently");
@@ -13434,6 +13491,49 @@ mod tests {
         assert!(!intent_worker_done(0, 1, 30.0, 24.0), "an enabled schedule keeps it");
         assert!(!intent_worker_done(0, 0, 2.0, 24.0), "recent activity keeps it");
         assert!(intent_worker_done(0, 0, f64::INFINITY, 24.0), "never messaged and nothing open");
+    }
+
+    #[test]
+    fn a_job_that_only_waits_still_keeps_a_terminal_open() {
+        let has = |v: serde_json::Value| explain_has_background_work(&v);
+        assert!(has(serde_json::json!({"provider_background_working": false, "background_shells_waiting": true})), "a commit queued for a build");
+        assert!(has(serde_json::json!({"projection": {"background_jobs_total": 1, "background_jobs_running": 0}})));
+        assert!(has(serde_json::json!({"subagents_working": true})));
+        assert!(!has(serde_json::json!({"provider_background_working": false, "projection": {"background_jobs_total": 0}})));
+    }
+
+    #[tokio::test]
+    async fn a_terminal_with_background_work_is_never_shut_down_for_being_idle() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        let env = home.path().join("sessions/w.env");
+        std::fs::write(&env, "CC_WORK=1\nCC_ISOLATED=1\nAMUX_RETIRE_WHEN_DONE=1\nAMUX_WORK_IDLE_MINUTES=0.000001\n").unwrap();
+        let (_dir, state, _store) = drive_state();
+        let fleet = BoundaryFleet::default();
+        fleet.running.store(true, std::sync::atomic::Ordering::SeqCst);
+        fleet.boundary.store(true, std::sync::atomic::Ordering::SeqCst);
+        fleet.active_child.store(true, std::sync::atomic::Ordering::SeqCst);
+        let r = retire_intent_workers(&state, &fleet).await;
+        assert_eq!((r.n_considered, r.reaped_done), (1, 0));
+        assert!(!std::fs::read_to_string(&env).unwrap().contains("CC_ARCHIVED"));
+        fleet.active_child.store(false, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let r = retire_intent_workers(&state, &fleet).await;
+        assert_eq!(r.reaped_done, 1, "with nothing running it does shut down");
+    }
+
+    #[test]
+    fn a_work_terminal_shuts_down_ten_minutes_after_its_last_turn_unless_told_otherwise() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/w.env"), "CC_WORK=1\n").unwrap();
+        let hours = work_idle_hours("w");
+        assert!(!intent_worker_done(0, 0, 9.0 / 60.0, hours));
+        assert!(intent_worker_done(0, 0, 11.0 / 60.0, hours));
+        std::fs::write(home.path().join("sessions/w.env"), "CC_WORK=1\nAMUX_WORK_IDLE_MINUTES=0\n").unwrap();
+        assert_eq!(work_idle_hours("w"), 0.0, "0 keeps it up");
     }
 
     #[test]

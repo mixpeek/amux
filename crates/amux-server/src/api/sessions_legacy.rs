@@ -6861,6 +6861,11 @@ pub async fn create_session_legacy(
     if body.get("retire_when_done").and_then(serde_json::Value::as_bool) == Some(true) {
         pairs.push((crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY, "1".to_string()));
     }
+    let work_title = s("work_title");
+    if !work_title.is_empty() {
+        pairs.push((crate::api::work::WORK_KEY, "1".to_string()));
+        pairs.push((crate::api::work::TITLE_KEY, work_title));
+    }
     if let Err(e) = write_env_file(&path, &pairs) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -6910,7 +6915,14 @@ pub async fn create_session_legacy(
         let n = name.clone();
         let p = prompt.clone();
         let a = author.clone();
+        let open_with_prompt = !p.is_empty() && provider == "claude" && !s("work_title").is_empty();
         tokio::spawn(async move {
+            if open_with_prompt {
+                let (ok, detail) = crate::api::session_verbs::start_with_prompt(&st, &n, &p, &a).await;
+                tracing::info!(session = %n, ok, %detail, measured = true, n_considered = 1, verdict = "work_opened_with_prompt",
+                    "a Work terminal was started on its task");
+                return;
+            }
             if !p.is_empty() {
                 // The owner's first instruction. Queued durably before the
                 // start, so a failed start keeps it; a failed QUEUE was
@@ -7500,6 +7512,8 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
         }
         // Outside the literal above, which sits at json!'s recursion limit.
         if let Some(row) = out.last_mut() {
+            row["work"] = json!(env.get(crate::api::work::WORK_KEY).is_some_and(|v| v == "1"));
+            row["work_title"] = json!(env.get(crate::api::work::TITLE_KEY).cloned().unwrap_or_default());
             row["worker_type"] = json!(worker_type);
             row["renderer"] = json!(worker_type.descriptor().renderer);
             // Why a stopped worker is stopped: amux's idle stop (it wakes on a

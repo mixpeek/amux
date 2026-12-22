@@ -256,39 +256,39 @@ func connectPageHTML(_ config: Config) -> String {
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-        background: #212121; color: #eeeeee;
+        background: #2a2d32; color: #dfe3ec;
         display: flex; align-items: center; justify-content: center;
         min-height: 100vh;
       }
       .container { width: 380px; }
       h1 { font-size: 1.6rem; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.02em; }
-      .subtitle { color: #b0b0b0; font-size: 0.85rem; margin-bottom: 28px; }
+      .subtitle { color: #a9acb2; font-size: 0.85rem; margin-bottom: 28px; }
       .input-row { display: flex; gap: 8px; margin-bottom: 20px; }
       input[type="text"] {
         flex: 1; padding: 10px 14px; border-radius: 8px;
-        border: 1px solid #3f3f3f; background: #2a2a2a; color: #eeeeee;
+        border: 1px solid #43464c; background: #2f3237; color: #dfe3ec;
         font-size: 0.9rem; outline: none;
       }
-      input[type="text"]:focus { border-color: #14ffec; }
+      input[type="text"]:focus { border-color: #436ee5; }
       .btn {
         padding: 10px 20px; border-radius: 8px; border: none;
-        background: #14ffec; color: #212121; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+        background: #436ee5; color: #ffffff; font-size: 0.9rem; font-weight: 600; cursor: pointer;
       }
-      .btn:hover { background: #5cfff2; }
-      .divider { height: 1px; background: #3f3f3f; margin: 4px 0 16px; }
-      .label { font-size: 0.75rem; color: #b0b0b0; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 10px; }
+      .btn:hover { background: #547ce8; }
+      .divider { height: 1px; background: #43464c; margin: 4px 0 16px; }
+      .label { font-size: 0.75rem; color: #a9acb2; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 10px; }
       .conn-item {
         display: flex; align-items: center; gap: 10px; padding: 10px 12px;
         border-radius: 8px; cursor: pointer; border: 1px solid transparent;
       }
-      .conn-item:hover { background: #2a2a2a; border-color: #3f3f3f; }
+      .conn-item:hover { background: #2f3237; border-color: #43464c; }
       .conn-info { flex: 1; min-width: 0; }
       .conn-name { font-size: 0.9rem; font-weight: 600; }
-      .conn-url { font-size: 0.78rem; color: #b0b0b0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .conn-last { font-size: 0.7rem; color: #4ade80; }
-      .conn-remove { background: none; border: none; color: #b0b0b0; cursor: pointer; font-size: 0.85rem; padding: 4px; }
-      .conn-remove:hover { color: #ff8a8a; }
-      .empty { color: #b0b0b0; font-size: 0.85rem; }
+      .conn-url { font-size: 0.78rem; color: #a9acb2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .conn-last { font-size: 0.7rem; color: #21c45d; }
+      .conn-remove { background: none; border: none; color: #a9acb2; cursor: pointer; font-size: 0.85rem; padding: 4px; }
+      .conn-remove:hover { color: #ef4343; }
+      .empty { color: #a9acb2; font-size: 0.85rem; }
     </style>
     </head>
     <body>

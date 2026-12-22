@@ -504,7 +504,7 @@ test('Send and Queue use durable local acceptance before any network attempt', a
   const {ctx, stored} = fixture(['_isLocallyQueued', 'doSend', 'steerSession']);
   let direct = 0;
   ctx._origFetch = async () => { direct++; return new Response('{"ok":true,"submitted":true,"id":"server-steer"}'); };
-  ctx.showSendingIndicator = () => {};
+  ctx.showSendingIndicator = () => {}; ctx._workWaking = () => {};
   ctx._stampSendTime = text => text;
   ctx._cloudEmail = ''; ctx._localMemberEmail = '';
   ctx.sessions = []; ctx.peekSession = null; ctx._steeringUpdateBadge = () => {}; ctx.render = () => {};

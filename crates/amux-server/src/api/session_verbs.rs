@@ -6393,6 +6393,32 @@ mod peek_history_is_verbatim {
     }
 }
 
+#[cfg(test)]
+mod closed_terminal_tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_closed_terminal_shows_commands_as_typed_and_not_the_lines_that_closed_it() {
+        let sys = |c: &str| json!({"type": "system", "subtype": "local_command", "content": c});
+        let t = super::render_transcript_records(vec![
+            sys("<command-name>/rename</command-name>\n<command-message>rename</command-message>\n<command-args>u-go-thru</command-args>"),
+            sys("<local-command-stdout>Session renamed to: u-go-thru</local-command-stdout>"),
+            sys("<command-name>/model</command-name>\n<command-args>opus</command-args>"),
+            sys("<local-command-stdout>Set model to Opus</local-command-stdout>"),
+            sys("Conversation compacted"),
+        ], 10_000, true);
+        let t = crate::backend::adapter::strip_ansi(&t);
+        assert!(!t.contains('<') && !t.contains("rename"), "{t}");
+        assert!(t.contains("/model opus") && t.contains("Set model to Opus") && t.contains("Conversation compacted"), "{t}");
+    }
+
+    #[test]
+    fn only_the_exit_question_is_answered() {
+        assert!(super::exit_question_open("Background work is running\n 1. Exit and stop tasks\n 3. Stay\nenter to confirm · esc to cancel"));
+        assert!(!super::exit_question_open("It said: Background work is running"));
+    }
+}
+
 fn render_transcript_records(
     records: Vec<Value>,
     max_chars: usize,
@@ -6433,6 +6459,24 @@ fn render_transcript_records(
         // the presence of text, not a list of subtypes that will go stale.
         if t == "system" {
             if let Some(text) = o["content"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                // A slash command is recorded as tags; show it as it was typed.
+                // The lines amux types to close a terminal are not conversation.
+                if text.contains("<command-name>") || text.contains("<local-command-stdout>") {
+                    let tag = |re: &regex::Regex| re.captures(text).map(|c| c[1].trim().to_string()).unwrap_or_default();
+                    let (cmd, arg, said) = (tag(cmd_re), tag(arg_re), tag(out_re));
+                    let own = matches!(cmd.as_str(), "/rename" | "/exit") || said.starts_with("Session renamed to:");
+                    if !own && !(cmd.is_empty() && said.is_empty()) {
+                        flush_tool_run(&mut out, &mut tool_run, &mut tool_names);
+                        if !cmd.is_empty() {
+                            out.push(user_echo_ansi(format!("{cmd} {arg}").trim()));
+                        }
+                        if !said.is_empty() {
+                            out.push(format!("\x1b[38;5;246m  \u{23bf}  {}\x1b[0m", said.replace('\n', "\n     ")));
+                        }
+                        out.push(String::new());
+                    }
+                    continue;
+                }
                 flush_tool_run(&mut out, &mut tool_run, &mut tool_names);
                 out.push(format!("\x1b[38;5;180m\u{2139} {}\x1b[0m", text.replace('\n', "\n  ")));
                 out.push(String::new());
@@ -9287,6 +9331,25 @@ fn spawn_task_title(session: &str, text: &str) {
     });
 }
 
+/// A one or two word name for a task that has no worker yet, or None when the
+/// model has not said within `wait` (owner, 2026-12-22: "2 words max").
+pub(crate) async fn name_for_task(text: &str, wait: Duration) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    let client = super::board_intake::model_client()?;
+    let prompt = format!("Name this task in one or two words, the way a person labels a folder: \"Worktree cleanup\", \"Weather\", \
+        \"Invoice fix\". Name the thing it is about, not the asking. Reply with only the name. Do not do the task.\n\nTASK:\n{}",
+        redact_prompt_secrets(text).chars().take(2000).collect::<String>());
+    let model = super::mdai::resolve_model(None);
+    let started = std::time::Instant::now();
+    let raw = tokio::time::timeout(wait, tokio::task::spawn_blocking(move || client.complete(&model, &prompt))).await;
+    let name = raw.ok().and_then(|r| r.ok()).and_then(|r| r.ok()).and_then(|out| super::work::two_words(&out));
+    tracing::info!(named = name.is_some(), ms = started.elapsed().as_millis() as u64, measured = true, n_considered = 1,
+        verdict = if name.is_some() { "task_named" } else { "task_named_from_words" }, "a new terminal was named for its task");
+    name
+}
+
 /// What a title is generated from.
 pub(crate) enum TitleInput<'a> {
     /// The owner's newest prompt.
@@ -12022,6 +12085,25 @@ fn claude_session_file_id(path: &std::path::Path) -> Option<String> {
     v["sessionId"].as_str().map(str::to_string).filter(|s| !s.is_empty())
 }
 
+/// Record the conversation an isolated worker's process is on, while it runs.
+/// amux records none for a raw CLI, and a start resumes only a recorded one.
+/// Returns what is recorded now.
+async fn keep_live_conversation(name: &str) -> Option<String> {
+    let mut meta = load_meta(name);
+    let recorded = Some(meta_str(&meta, "cc_conversation_id")).filter(|c| !c.is_empty());
+    let mut found = live_claude_conversation(name).await;
+    if found.is_none() && recorded.is_none() && super::work::is_work(name) {
+        // Its folder is its own, so the newest conversation there is its own.
+        found = Some(find_latest_session_id(&work_dir_of(&parse_env(name)))).filter(|c| !c.is_empty());
+    }
+    let Some(found) = found else { return recorded };
+    if recorded.as_deref() != Some(found.as_str()) {
+        meta.insert("cc_conversation_id".into(), json!(found));
+        save_meta(name, &meta);
+    }
+    Some(found)
+}
+
 async fn pane_has_live_child(name: &str) -> Option<bool> {
     let stq = st(name);
     let out = tmux(&["list-panes", "-t", &stq, "-F", "#{pane_pid}"]).await?;
@@ -14332,6 +14414,36 @@ pub(crate) fn owner_message_author(headers: &HeaderMap) -> String {
         .or_else(|| headers.get("x-amux-user-email").and_then(|v| v.to_str().ok()))
         .unwrap_or("")
         .to_string()
+}
+
+const LAUNCH_PROMPT: &str = "launch_prompt";
+
+/// The prompt this start opens the CLI with, removed so no later start repeats it.
+fn take_launch_prompt(name: &str) -> String {
+    let mut meta = load_meta(name);
+    let p = meta_str(&meta, LAUNCH_PROMPT);
+    if !p.is_empty() {
+        meta.remove(LAUNCH_PROMPT);
+        save_meta(name, &meta);
+    }
+    p
+}
+
+/// Start a new Claude terminal already working on `prompt` (`claude -- "<prompt>"`),
+/// as a person would. The boot queue typed it in 63 s after the start on a
+/// loaded host, over an empty prompt (owner, 2026-12-22). A start that fails
+/// puts the prompt in that queue, so it is never lost.
+pub(crate) async fn start_with_prompt(state: &AppState, name: &str, prompt: &str, author: &str) -> (bool, String) {
+    cmd_hist_record_full(state, name, prompt, "user", author, true, DeliveryMeta::direct()).await;
+    update_meta(name, &[(LAUNCH_PROMPT, json!(prompt))]);
+    let (ok, detail) = start_session_as("api-create", state, name, "", false).await;
+    if !ok {
+        take_launch_prompt(name);
+        let (queued, why) = queue_boot_prompt(state, name, prompt, SendOrigin::Owner).await;
+        tracing::warn!(session = name, queued, %why, %detail, measured = true, n_considered = 1, verdict = "launch_prompt_queued",
+            "the terminal did not start with its prompt; the prompt waits in the queue for the next start");
+    }
+    (ok, detail)
 }
 
 /// The owner's FIRST instruction to a worker, from the create modal, the
@@ -17953,6 +18065,7 @@ async fn start_session_inner(
     let op_lock = session_op_lock(name);
     let _op = op_lock.lock().await;
     update_meta(name, &[("boot_start_scheduled", json!(false))]);
+    let launch_prompt = take_launch_prompt(name);
     // A start interrupted by a server restart must come back by itself; the
     // marker is what the next boot reads (see `resume_interrupted_starts`).
     let _in_progress = StartInProgress::begin(name);
@@ -18774,7 +18887,9 @@ async fn start_session_inner(
             // channel + lane isolation; see the helper's doc).
             format!("{base_bin}{}", opencode_launch_opts(&flags, extra_flags))
         }
-        _ => build_claude_cmd(&cfg, &flags, &default_flags, &session_flag, extra_flags) + &rules_opts + &sandbox_opts,
+        // `--` ends the options, so a list-valued one cannot swallow the prompt.
+        _ => build_claude_cmd(&cfg, &flags, &default_flags, &session_flag, extra_flags) + &rules_opts + &sandbox_opts
+            + &(if launch_prompt.is_empty() { String::new() } else { format!(" -- {}", sh_quote(&launch_prompt)) }),
     };
 
     // Shell setup line (py:24532): unset Claude env markers, source profile,
@@ -20767,10 +20882,13 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
     // second Escape opens Claude's rewind menu, another dialog.
     send_key(name, "Escape").await;
     sleep_ms(200).await;
-    let _ = send_literal(name, &format!("/rename {name}")).await;
-    sleep_ms(150).await;
-    send_key(name, "Enter").await;
-    sleep_ms(800).await;
+    // A Work terminal resumes by its conversation id, so it needs no rename line.
+    if !super::work::is_work(name) {
+        let _ = send_literal(name, &format!("/rename {name}")).await;
+        sleep_ms(150).await;
+        send_key(name, "Enter").await;
+        sleep_ms(800).await;
+    }
     meta.insert("cc_session_name".into(), json!(name));
     save_meta(name, &meta);
     // Detach pipe-pane before shell-visible commands (py:24995).
@@ -21117,6 +21235,12 @@ pub(crate) async fn archive_session(state: &AppState, name: &str) -> (bool, Stri
             return (false, "could not write session env".into());
         }
         crate::api::sessions_legacy::invalidate_sessions_cache();
+    }
+    if super::work::is_work(name) {
+        let conversation = keep_live_conversation(name).await;
+        tracing::info!(session = name, conversation = ?conversation, measured = true, n_considered = 1,
+            verdict = if conversation.is_some() { "work_conversation_kept" } else { "work_conversation_unknown" },
+            "a Work terminal is shutting down; the next send resumes this conversation, or starts a new one when none is known");
     }
     if is_running(name).await {
         let raw = if backend_of_cfg(&cfg) == "herdr" {
@@ -21655,6 +21779,20 @@ async fn wake_session(state: &AppState, name: &str) -> (bool, String) {
         };
     }
     start_session_as("api-wake", state, name, "", false).await
+}
+
+/// A shutdown a server restart cut short leaves the terminal running, marked
+/// shut down, and often at Claude Code's "Background work is running" exit
+/// question. Answer it with Esc (stay) and mark the terminal open again.
+pub(crate) async fn undo_interrupted_close(state: &AppState, name: &str) -> bool {
+    if exit_question_open(&strip_ansi(&tmux_capture(name, 40).await)) {
+        send_key(name, "Escape").await;
+    }
+    wake_session(state, name).await.0
+}
+
+pub(crate) fn exit_question_open(frame: &str) -> bool {
+    frame.contains("Background work is running") && frame.contains("Exit and stop tasks") && frame.contains("esc to cancel")
 }
 
 /// py:25832 _resize_pane — refuse when a real client is attached.
@@ -33124,6 +33262,16 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             return jresp(StatusCode::FORBIDDEN, json!({"ok":false,"code":refusal.code,"error":refusal.reason,"submitted":false}));
         }
     }
+    super::work::title_if_blank(name, &body_str(body, "text"));
+    // A Work terminal shuts down when idle; the owner's next send brings it back.
+    if env_flag_on(parse_env(name).get("CC_ARCHIVED")) && super::work::is_work(name) {
+        let woke = wake_verb(state, name).await;
+        tracing::info!(session = name, status = woke.status().as_u16(), measured = true, n_considered = 1,
+            verdict = "work_woken_by_send", "a send reached a Work terminal that had shut down");
+        if !woke.status().is_success() {
+            return woke;
+        }
+    }
     let hold = match lifecycle_peer_gate(state, name, headers).await {
         Ok(hold) => hold,
         Err(refusal) => return refusal,
@@ -37820,6 +37968,67 @@ async fn patch_dispatch(state: &AppState, name: &str, action: &str, body: &Value
     }
 }
 
+pub(crate) fn set_work_title(name: &str, title: &str) -> bool {
+    set_env_key(name, super::work::TITLE_KEY, title)
+}
+
+pub(crate) fn set_env_key(name: &str, key: &str, value: &str) -> bool {
+    let mut cfg = parse_env(name);
+    cfg.set(key, value);
+    let ok = cfg.write(&env_path(name)).is_ok();
+    crate::api::sessions_legacy::invalidate_sessions_cache();
+    ok
+}
+
+/// A Work terminal's env becomes an ordinary worker's; its title is what the
+/// worker is for.
+pub(crate) fn work_to_worker(name: &str) -> Result<(), String> {
+    let f = env_path(name);
+    let mut cfg = parse_env(name);
+    let title = cfg.get(super::work::TITLE_KEY).unwrap_or("").to_string();
+    for k in [super::work::WORK_KEY, super::work::TITLE_KEY, crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY] {
+        cfg.remove(k);
+    }
+    if !title.is_empty() && cfg.get("CC_DESC").unwrap_or("").is_empty() {
+        cfg.set("CC_DESC", &title);
+    }
+    cfg.write(&f).map_err(|e| env_write_error(&f, &e))?;
+    crate::api::sessions_legacy::invalidate_sessions_cache();
+    Ok(())
+}
+
+/// The harness is attached at spawn, so a promoted terminal restarts into its
+/// own conversation. One that is mid-turn is left to finish.
+pub(crate) async fn apply_promotion(state: &AppState, name: &str) -> &'static str {
+    if env_flag_on(parse_env(name).get("CC_ARCHIVED")) {
+        return if wake_verb(state, name).await.status().is_success() { "woken" } else { "failed" };
+    }
+    if !is_running(name).await {
+        return "next_start";
+    }
+    if super::work::last_event(state, name).is_none_or(|(s, _)| s != "ready") {
+        return "after_turn";
+    }
+    if restart_for_swap(state, name, &provider_of(&parse_env(name))).await { "restarted" } else { "failed" }
+}
+
+/// The whole conversation as plain text, tool output included.
+pub(crate) async fn plain_transcript(name: &str) -> String {
+    keep_live_conversation(name).await;
+    if let Some(path) = session_jsonl_path(name).filter(|_| provider_of(&parse_env(name)) == "claude") {
+        return crate::backend::adapter::strip_ansi(&render_transcript_records(iter_jsonl_tail(&path, 20_000_000), usize::MAX, false));
+    }
+    // Another CLI keeps its conversation elsewhere: its terminal's text, live or
+    // as saved when it shut down.
+    let live = match is_running(name).await {
+        true => run_cmd("tmux", &["capture-pane", "-t", &pt(name), "-p", "-S", "-20000"], CAPTURE_TIMEOUT).await
+            .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()),
+        false => None,
+    };
+    let text = live.or_else(|| std::fs::read(log_path(name)).ok().map(|b| String::from_utf8_lossy(&b).into_owned())).unwrap_or_default();
+    strip_ansi(&text).trim().to_string()
+}
+
 /// The provider/model/effort/yolo restart choreography shared by four config
 /// keys (py:76470-76500 and friends): stash the live conversation id, stop
 /// for restart, start.
@@ -40308,15 +40517,7 @@ async fn config_patch_with_liveness(
         // questions. Read the live process's conversation now, while it runs.
         let mut conversation: Option<String> = None;
         if !on && env_flag_on(cfg.get("CC_ISOLATED")) {
-            let mut meta = load_meta(name);
-            conversation = Some(meta_str(&meta, "cc_conversation_id")).filter(|c| !c.is_empty());
-            if let Some(live) = live_claude_conversation(name).await {
-                if conversation.as_deref() != Some(live.as_str()) {
-                    meta.insert("cc_conversation_id".into(), json!(live));
-                    save_meta(name, &meta);
-                }
-                conversation = Some(live);
-            }
+            conversation = keep_live_conversation(name).await;
             tracing::info!(session = %name, conversation = ?conversation, measured = true, n_considered = 1,
                 verdict = if conversation.is_some() { "isolation_off_conversation_kept" } else { "isolation_off_conversation_unknown" },
                 "isolation off: the next start resumes this conversation, or starts a new one when none is known");

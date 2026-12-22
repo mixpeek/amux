@@ -1041,8 +1041,8 @@ func settingsHTML(_ app: AppDelegate) -> String {
     return """
     <!DOCTYPE html><html><head><meta charset="utf-8">
     <style>
-      :root { color-scheme: light dark; --bg:#fafafa; --card:#fff; --text:#212121; --dim:#4d4d4d; --border:#dcdcdc; --accent:#0d7377; --danger:#b91c1c; }
-      @media (prefers-color-scheme: dark) { :root { --bg:#212121; --card:#2a2a2a; --text:#eeeeee; --dim:#b0b0b0; --border:#3f3f3f; --accent:#14ffec; --danger:#ff8a8a; } }
+      :root { color-scheme: light dark; --bg:#ffffff; --card:#f8fafc; --text:#0f172a; --dim:#64748b; --border:#e2e8f0; --accent:#1d4fd7; --danger:#dc2828; }
+      @media (prefers-color-scheme: dark) { :root { --bg:#2a2d32; --card:#2f3237; --text:#dfe3ec; --dim:#a9acb2; --border:#43464c; --accent:#436ee5; --danger:#ef4343; } }
       * { box-sizing: border-box; }
       body { margin:0; padding:24px; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; background:var(--bg); color:var(--text); }
       h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); margin: 22px 0 8px; }

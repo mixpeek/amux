@@ -32,7 +32,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script>/* UI font before first paint: no flash of the system font. 'plex' was a choice before Plex became the default, so it now means the default. */try{var f=localStorage.getItem('amux_font');if(f==='plex'){localStorage.removeItem('amux_font');f=null;}if(f)document.documentElement.dataset.font=f;}catch(e){}</script>
+<script>/* UI font before first paint: Inter is the default; Settings > Font picks another. */try{var f=localStorage.getItem('amux_font');if(f)document.documentElement.dataset.font=f;}catch(e){}</script>
 <script>/* The active theme before first paint (app.js themeActivate caches its CSS) */try{var t=JSON.parse(localStorage.getItem('amux_theme_css')||'null');if(t&&t.css){var e=document.createElement('style');e.id='amux-theme-vars';e.textContent=t.css;document.head.appendChild(e);}}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -252,7 +252,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button id="nav-back-btn" class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
     <!-- Hidden on desktop (owner, 2026-10-20: "hide the magnifying glass at the top"), where Cmd-K opens search; shown on phones (owner, 2026-12-11), which have no Cmd-K, in the slot the brand "a" (About) held there: the phone bar was full. About stays in Settings and in search. app.css .header-search-btn. -->
     <button class="btn header-search-btn" id="cmdk-btn" onclick="event.stopPropagation();_cmdkOpenFrom('button')" aria-label="Search amux (Cmd-K)" title="Search amux (⌘K)">&#x1F50D;</button>
-    <h1 role="button" tabindex="0" aria-label="About amux" title="About amux" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openAbout()}" id="brand-header" style="margin:0;cursor:pointer;display:flex;align-items:center;gap:var(--space-1-5);" onclick="openAbout()"><span id="brand-icon-header"></span><span id="brand-name-header">amux</span></h1>
+    <h1 role="button" tabindex="0" aria-label="About" title="About" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openAbout()}" id="brand-header" style="margin:0;cursor:pointer;display:flex;align-items:center;gap:var(--space-1-5);" onclick="openAbout()"><span id="brand-icon-header"></span><span id="brand-name-header" style="display:none">amux</span></h1>
     <span role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_connPillClick()}" id="conn-status" class="conn-status online" title="Connection and sync status. Tap for pending changes or disconnection history" onclick="_connPillClick()"></span>
     <div style="position:relative;">
       <button id="notif-btn" onclick="toggleNotifPanel()" title="Notifications" style="cursor:pointer;padding:var(--space-0-5) var(--space-1);font-size:var(--fs-2xl);opacity:0.7;line-height:1;position:relative;" aria-label="Notifications" aria-controls="notif-panel" aria-expanded="false">&#x1F514;<span id="notif-badge" class="notif-badge" style="display:none;">0</span></button>
@@ -335,18 +335,31 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       </div>
     </div>
     <div class="settings-wrap">
-      <button class="settings-btn" id="settings-btn" onclick="event.stopPropagation();toggleSettings()" aria-label="Settings" title="Settings">&#x2699;&#xFE0F;</button>
+      <button class="settings-btn" id="settings-btn" onclick="event.stopPropagation();toggleSettings()" aria-label="Settings" title="Settings"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
       <div class="settings-menu" id="settings-menu">
-        <div class="settings-tabs" id="settings-tabs">
-          <!-- What this phone, browser or Mac keeps for itself (This device, This Mac) comes first,
-               then what the server keeps for everyone (owner, 2026-11-26). Plain tab buttons, no
-               group label (owner, 2026-11-28: "we dont need the server text"). -->
-          <button class="settings-tab-btn" data-stab="device" data-group="device" onclick="event.stopPropagation();_settingsTab('device')">This device</button>
-          <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
+        <div class="settings-sidebar" id="settings-sidebar">
+          <div class="settings-sidebar-header">
+            <button class="settings-sidebar-back" onclick="event.stopPropagation();closeSettings()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Back</button>
+          </div>
+          <div class="settings-sidebar-group-label">App</div>
+          <button class="settings-sidebar-item active" data-stab="device" onclick="event.stopPropagation();_settingsTab('device')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg> General</button>
+          <button class="settings-sidebar-item" data-stab="notifications" onclick="event.stopPropagation();_settingsTab('notifications')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg> Notifications</button>
+          <button class="settings-sidebar-item" data-stab="mac" id="settings-tab-mac" hidden onclick="event.stopPropagation();_settingsTab('mac')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg> This Mac</button>
+          <div class="settings-sidebar-group-label">Fleet</div>
+          <button class="settings-sidebar-item" data-stab="workers" onclick="event.stopPropagation();_settingsTab('workers')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> Workers</button>
+          <button class="settings-sidebar-item" data-stab="integrations" onclick="event.stopPropagation();_settingsTab('integrations')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> Connections</button>
+          <div class="settings-sidebar-group-label">Account</div>
+          <button class="settings-sidebar-item" data-stab="account" onclick="event.stopPropagation();_settingsTab('account')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Account</button>
+        </div>
+        <div class="settings-content" id="settings-content">
+        <!-- Legacy tab strip hidden but kept for mobile fallback -->
+        <div class="settings-tabs" id="settings-tabs" style="display:none;">
+          <button class="settings-tab-btn" data-stab="device" data-group="device" onclick="event.stopPropagation();_settingsTab('device')">General</button>
+          <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac-legacy" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
           <button class="settings-tab-btn active" data-stab="account" data-group="server" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
           <button class="settings-tab-btn" data-stab="workers" data-group="server" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
-          <button class="settings-tab-btn" data-stab="notifications" data-group="server" onclick="event.stopPropagation();_settingsTab('notifications')">Alerts</button>
-          <button class="settings-tab-btn" data-stab="integrations" data-group="server" onclick="event.stopPropagation();_settingsTab('integrations')">Connect</button>
+          <button class="settings-tab-btn" data-stab="notifications" data-group="server" onclick="event.stopPropagation();_settingsTab('notifications')">Notifications</button>
+          <button class="settings-tab-btn" data-stab="integrations" data-group="server" onclick="event.stopPropagation();_settingsTab('integrations')">Connections</button>
         </div>
         <div class="settings-tab-panel active" id="stab-account" data-stab="account">
         <div class="settings-section" id="settings-usage-section">
@@ -678,7 +691,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         </div>
         <div class="settings-section" style="padding:var(--space-2-5) var(--space-3-5);">
           <button onclick="_wtRestart();closeSettings();" style="width:100%;padding:var(--space-2) var(--space-3);border-radius:var(--radius-lg);border:1px solid var(--accent);background:var(--accent);color:var(--on-solid);font-size:var(--fs-md);font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:var(--space-1-5);">
-            <span style="font-size:var(--fs-2xl);">?</span> Walkthrough
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg> Walkthrough
           </button>
         </div>
         <div class="settings-sep"></div>
@@ -736,10 +749,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
             <label for="settings-font-select" style="font-size:var(--fs-lg);">Font</label>
             <select id="settings-font-select" onchange="saveUiFont(this.value)"
               style="min-height:44px;padding:var(--space-1-5) var(--space-2-5);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);font-size:var(--fs-md);">
-              <option value="">IBM Plex Sans (amux)</option>
+              <option value="">Inter (default)</option>
               <option value="system">System</option>
               <option value="geist">Geist</option>
-              <option value="inter">Inter</option>
+              <option value="plex">IBM Plex Sans</option>
             </select>
           </div>
           <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2);">
@@ -798,83 +811,135 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         </div>
         <div class="settings-sep"></div>
         <div class="settings-section" style="text-align:center;display:flex;flex-direction:column;gap:var(--space-2);">
-          <span style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;" onclick="openAbout();closeSettings()">About amux &amp; token stats</span>
+          <span style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;" onclick="openAbout();closeSettings()">About &amp; token stats</span>
           <span style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;" onclick="openDevtools();closeSettings()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg> Developer tools</span>
-          <span id="logout-btn" style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;display:none;" onclick="window.location='/api/cloud-logout'">&#x2192; Sign out</span>
+          <span id="logout-btn" style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;display:none;" onclick="window.location='/api/cloud-logout'"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg> Sign out</span>
         </div>
+        </div><!-- /settings-content -->
       </div>
     </div>
   </div>
 </div>
 <div class="tab-bar-outer">
 <div class="tab-bar">
-  <button id="tab-home" title="Intent: ask for anything, and see what is coming up" onclick="switchView('home')"><span class="tab-ico">&#x1F4AC;</span><span class="tab-lbl">Intent</span></button>
-  <button id="tab-everything" title="Choose what your bar shows" onclick="_homeShowEverything()"><span class="tab-ico">&#x22EF;</span><span class="tab-lbl">More</span></button>
-  <button id="tab-factories" onclick="switchView('factories')" title="Your factories: each does one job for you on a rhythm"><span class="tab-ico">&#x2699;</span><span class="tab-lbl">Factories</span></button>
-  <button id="tab-sessions" class="active" onclick="switchView('sessions')"><span class="tab-ico">▦</span><span class="tab-lbl">Workers</span></button>
-  <button id="tab-chat" title="Chat: conversations with your model that read and act on amux for you. Send one to a worker when it should become work" onclick="switchView('chat')"><span class="tab-ico">&#x1F5E8;</span><span class="tab-lbl">Chat</span></button>
-  <button id="tab-board" onclick="switchView('board')"><span class="tab-ico">☷</span><span class="tab-lbl">Board</span></button>
-  <button id="tab-crm" title="CRM: people, companies, deals and follow-ups, for Mixpeek, amux and personal" onclick="switchView('crm')"><span class="tab-ico">&#x1F465;</span><span class="tab-lbl">CRM</span></button>
-  <button id="tab-outbound" title="Outbound: every message a worker wants to send outside, on every channel, waiting for your approval" onclick="switchView('outbound')"><span class="tab-ico">&#x27A4;</span><span class="tab-lbl">Outbound</span></button>
-  <button id="tab-social" title="Social: the post queue by day, posting slots per account, and the last 30 days of results" onclick="switchView('social')"><span class="tab-ico">&#x1F4E3;</span><span class="tab-lbl">Social</span></button>
-  <button id="tab-usage" title="Usage & Optimization: where the spend goes, what it produces, what to change" onclick="openUsage()"><span class="tab-ico">$</span><span class="tab-lbl">Usage</span></button>
-  <button id="tab-tasks" onclick="switchView('tasks')"><span class="tab-ico">&#x2611;</span><span class="tab-lbl">Tasks</span></button>
-  <button id="tab-groups" onclick="switchView('groups')"><span class="tab-ico">&#x2756;</span><span class="tab-lbl">Groups</span></button>
-  <button id="tab-calendar" onclick="switchView('calendar')"><span class="tab-ico">🗓</span><span class="tab-lbl">Calendar</span></button>
-  <button id="tab-scheduler" onclick="switchView('scheduler')"><span class="tab-ico">⏱</span><span class="tab-lbl">Scheduler</span></button>
-  <button id="tab-files" onclick="switchView('files')"><span class="tab-ico">🗂</span><span class="tab-lbl">Files</span></button>
-  <button id="tab-scratchpad" onclick="switchView('scratchpad')"><span class="tab-ico">📝</span><span class="tab-lbl">Scratchpad</span></button>
-  <button id="tab-record" onclick="switchView('record')"><span class="tab-ico">🎙</span><span class="tab-lbl">Record</span></button>
-  <button id="tab-models" title="Models: add a model, choose where it runs (this server, an endpoint, or a device), and use it through one amux API" onclick="switchView('models')"><span class="tab-ico">&#x1F9E0;</span><span class="tab-lbl">Models</span></button>
-  <button id="tab-bluetooth" title="Bluetooth: connect any Bluetooth device and stream its data live" onclick="switchView('bluetooth')"><span class="tab-ico">&#x1F493;</span><span class="tab-lbl">Bluetooth</span></button>
-  <button id="tab-dictation" title="Dictation: the dictionary and settings every worker, the Mac app and the phone dictate with" onclick="switchView('dictation')"><span class="tab-ico">🎤</span><span class="tab-lbl">Dictation</span></button>
-  <button id="tab-mdai" onclick="switchView('mdai')"><span class="tab-ico">&#x2726;</span><span class="tab-lbl">MDAI</span></button>
-  <button id="tab-pages" title="Apps: apps with a backend, and files shared outside amux" onclick="switchView('pages')"><span class="tab-ico">&#x25A4;</span><span class="tab-lbl">Apps</span></button>
-  <button id="tab-craft" title="Craft: make documents, slides, designs, images, video and sound" onclick="switchView('craft')"><span class="tab-ico">&#x2756;</span><span class="tab-lbl">Craft</span></button>
-  <button id="tab-artifacts" title="Artifacts: the decks, PDFs, pages and images your workers made" onclick="switchView('artifacts')"><span class="tab-ico">&#x1F4C4;</span><span class="tab-lbl">Artifacts</span></button>
-  <button id="tab-photos" onclick="switchView('photos')"><span class="tab-ico">&#x1F5BC;</span><span class="tab-lbl">Photos</span></button>
-  <button id="tab-email" onclick="switchView('email')"><span class="tab-ico">📥</span><span class="tab-lbl">Email</span></button>
-  <button id="tab-calls" title="Calls: phone calls workers placed, held calls to approve, transcripts" onclick="switchView('calls')"><span class="tab-ico">&#x260E;</span><span class="tab-lbl">Calls</span></button>
-  <button id="tab-connectors" onclick="switchView('connectors')"><span class="tab-ico">🔌</span><span class="tab-lbl">Connectors</span></button>
-  <button id="tab-policies" title="Policies: what workers, groups and apps may do, and what waits for you" onclick="switchView('policies')"><span class="tab-ico">&#x2696;</span><span class="tab-lbl">Policies</span></button>
-  <button id="tab-boxes" title="Boxes: cloud machines for one goal each, which end on their own" onclick="switchView('boxes')"><span class="tab-ico">&#x2601;</span><span class="tab-lbl">Boxes</span></button>
-  <button id="tab-vault" onclick="switchView('vault')"><span class="tab-ico">&#x1F510;</span><span class="tab-lbl">Vault</span></button>
-  <button id="tab-hotkeys" onclick="switchView('hotkeys')"><span class="tab-ico">&#x2318;</span><span class="tab-lbl">Hotkeys</span></button>
-  <button id="tab-logs" onclick="switchView('logs')"><span class="tab-ico">≡</span><span class="tab-lbl">Logs</span></button>
-  <button id="tab-messages" onclick="switchView('messages')"><span class="tab-ico">✉</span><span class="tab-lbl">Messages</span></button>
-  <button id="tab-skills" onclick="switchView('skills')"><span class="tab-ico">⚙</span><span class="tab-lbl">Skills</span></button>
-  <button id="tab-draw" onclick="switchView('draw')"><span class="tab-ico">&#x270E;</span><span class="tab-lbl">Draw</span></button>
-  <button id="tab-sql" onclick="switchView('sql')"><span class="tab-ico">⛁</span><span class="tab-lbl">Database</span></button>
-  <button id="tab-map" onclick="switchView('map')"><span class="tab-ico">◈</span><span class="tab-lbl">Map</span></button>
-  <button id="tab-metrics" onclick="switchView('metrics')"><span class="tab-ico">↗</span><span class="tab-lbl">Metrics</span></button>
-  <button id="tab-disk" onclick="switchView('disk')"><span class="tab-ico">🖴</span><span class="tab-lbl">Disk</span></button>
-  <button id="tab-cost" onclick="switchView('cost')"><span class="tab-ico">$</span><span class="tab-lbl">Cost</span></button>
-  <button id="tab-torrents" onclick="switchView('torrents')"><span class="tab-ico">↓</span><span class="tab-lbl">Torrents</span></button>
-  <button id="tab-terminal" onclick="switchView('terminal')"><span class="tab-ico">⮞</span><span class="tab-lbl">Terminal</span></button>
-  <button id="tab-browser" onclick="switchView('browser')"><span class="tab-ico">◳</span><span class="tab-lbl">Browser</span></button>
+  <button id="tab-home" title="Home: chats, and terminals for one piece of work" onclick="switchView('home')"><span class="tab-ico" data-ic="monitor"></span><span class="tab-lbl">Home</span></button>
+  <button id="tab-everything" title="Choose what your bar shows" onclick="_homeShowEverything()"><span class="tab-ico" data-ic="ellipsis"></span><span class="tab-lbl">More</span></button>
+  <button id="tab-factories" onclick="switchView('factories')" title="Your factories: each does one job for you on a rhythm"><span class="tab-ico" data-ic="settings"></span><span class="tab-lbl">Factories</span></button>
+  <button id="tab-sessions" class="active" onclick="switchView('sessions')"><span class="tab-ico" data-ic="layout-grid"></span><span class="tab-lbl">Workers</span></button>
+  <button id="tab-chat" title="Chat: conversations with your model that read and act on amux for you. Send one to a worker when it should become work" onclick="switchView('chat')"><span class="tab-ico" data-ic="message-circle"></span><span class="tab-lbl">Chat</span></button>
+  <button id="tab-board" onclick="switchView('board')"><span class="tab-ico" data-ic="square-kanban"></span><span class="tab-lbl">Board</span></button>
+  <button id="tab-crm" title="CRM: people, companies, deals and follow-ups, for Mixpeek, amux and personal" onclick="switchView('crm')"><span class="tab-ico" data-ic="users"></span><span class="tab-lbl">CRM</span></button>
+  <button id="tab-outbound" title="Outbound: every message a worker wants to send outside, on every channel, waiting for your approval" onclick="switchView('outbound')"><span class="tab-ico" data-ic="send"></span><span class="tab-lbl">Outbound</span></button>
+  <button id="tab-social" title="Social: the post queue by day, posting slots per account, and the last 30 days of results" onclick="switchView('social')"><span class="tab-ico" data-ic="globe"></span><span class="tab-lbl">Social</span></button>
+  <button id="tab-usage" title="Usage &amp; Optimization: where the spend goes, what it produces, what to change" onclick="openUsage()"><span class="tab-ico" data-ic="chart-column"></span><span class="tab-lbl">Usage</span></button>
+  <button id="tab-tasks" onclick="switchView('tasks')"><span class="tab-ico" data-ic="square-check"></span><span class="tab-lbl">Tasks</span></button>
+  <button id="tab-groups" onclick="switchView('groups')"><span class="tab-ico" data-ic="layers"></span><span class="tab-lbl">Groups</span></button>
+  <button id="tab-calendar" onclick="switchView('calendar')"><span class="tab-ico" data-ic="calendar"></span><span class="tab-lbl">Calendar</span></button>
+  <button id="tab-scheduler" onclick="switchView('scheduler')"><span class="tab-ico" data-ic="timer"></span><span class="tab-lbl">Scheduler</span></button>
+  <button id="tab-files" onclick="switchView('files')"><span class="tab-ico" data-ic="folder"></span><span class="tab-lbl">Files</span></button>
+  <button id="tab-scratchpad" onclick="switchView('scratchpad')"><span class="tab-ico" data-ic="notebook-pen"></span><span class="tab-lbl">Scratchpad</span></button>
+  <button id="tab-record" onclick="switchView('record')"><span class="tab-ico" data-ic="mic"></span><span class="tab-lbl">Record</span></button>
+  <button id="tab-models" title="Models: add a model, choose where it runs (this server, an endpoint, or a device), and use it through one amux API" onclick="switchView('models')"><span class="tab-ico" data-ic="brain"></span><span class="tab-lbl">Models</span></button>
+  <button id="tab-bluetooth" title="Bluetooth: connect any Bluetooth device and stream its data live" onclick="switchView('bluetooth')"><span class="tab-ico" data-ic="audio-lines"></span><span class="tab-lbl">Bluetooth</span></button>
+  <button id="tab-dictation" title="Dictation: the dictionary and settings every worker, the Mac app and the phone dictate with" onclick="switchView('dictation')"><span class="tab-ico" data-ic="mic"></span><span class="tab-lbl">Dictation</span></button>
+  <button id="tab-mdai" onclick="switchView('mdai')"><span class="tab-ico" data-ic="sparkles"></span><span class="tab-lbl">MDAI</span></button>
+  <button id="tab-pages" title="Apps: apps with a backend, and files shared outside amux" onclick="switchView('pages')"><span class="tab-ico" data-ic="app-window"></span><span class="tab-lbl">Apps</span></button>
+  <button id="tab-craft" title="Craft: make documents, slides, designs, images, video and sound" onclick="switchView('craft')"><span class="tab-ico" data-ic="pen-tool"></span><span class="tab-lbl">Craft</span></button>
+  <button id="tab-artifacts" title="Artifacts: the decks, PDFs, pages and images your workers made" onclick="switchView('artifacts')"><span class="tab-ico" data-ic="file-text"></span><span class="tab-lbl">Artifacts</span></button>
+  <button id="tab-photos" onclick="switchView('photos')"><span class="tab-ico" data-ic="image"></span><span class="tab-lbl">Photos</span></button>
+  <button id="tab-email" onclick="switchView('email')"><span class="tab-ico" data-ic="inbox"></span><span class="tab-lbl">Email</span></button>
+  <button id="tab-calls" title="Calls: phone calls workers placed, held calls to approve, transcripts" onclick="switchView('calls')"><span class="tab-ico" data-ic="phone"></span><span class="tab-lbl">Calls</span></button>
+  <button id="tab-connectors" onclick="switchView('connectors')"><span class="tab-ico" data-ic="link"></span><span class="tab-lbl">Connectors</span></button>
+  <button id="tab-policies" title="Policies: what workers, groups and apps may do, and what waits for you" onclick="switchView('policies')"><span class="tab-ico" data-ic="lock"></span><span class="tab-lbl">Policies</span></button>
+  <button id="tab-boxes" title="Boxes: cloud machines for one goal each, which end on their own" onclick="switchView('boxes')"><span class="tab-ico" data-ic="box"></span><span class="tab-lbl">Boxes</span></button>
+  <button id="tab-vault" onclick="switchView('vault')"><span class="tab-ico" data-ic="key-round"></span><span class="tab-lbl">Vault</span></button>
+  <button id="tab-hotkeys" onclick="switchView('hotkeys')"><span class="tab-ico" data-ic="keyboard"></span><span class="tab-lbl">Hotkeys</span></button>
+  <button id="tab-logs" onclick="switchView('logs')"><span class="tab-ico" data-ic="list"></span><span class="tab-lbl">Logs</span></button>
+  <button id="tab-messages" onclick="switchView('messages')"><span class="tab-ico" data-ic="mail"></span><span class="tab-lbl">Messages</span></button>
+  <button id="tab-skills" onclick="switchView('skills')"><span class="tab-ico" data-ic="wrench"></span><span class="tab-lbl">Skills</span></button>
+  <button id="tab-draw" onclick="switchView('draw')"><span class="tab-ico" data-ic="pencil"></span><span class="tab-lbl">Draw</span></button>
+  <button id="tab-sql" onclick="switchView('sql')"><span class="tab-ico" data-ic="table-2"></span><span class="tab-lbl">Database</span></button>
+  <button id="tab-map" onclick="switchView('map')"><span class="tab-ico" data-ic="map-pin"></span><span class="tab-lbl">Map</span></button>
+  <button id="tab-metrics" onclick="switchView('metrics')"><span class="tab-ico" data-ic="trending-up"></span><span class="tab-lbl">Metrics</span></button>
+  <button id="tab-disk" onclick="switchView('disk')"><span class="tab-ico" data-ic="hard-drive"></span><span class="tab-lbl">Disk</span></button>
+  <button id="tab-cost" onclick="switchView('cost')"><span class="tab-ico" data-ic="dollar-sign"></span><span class="tab-lbl">Cost</span></button>
+  <button id="tab-torrents" onclick="switchView('torrents')"><span class="tab-ico" data-ic="download"></span><span class="tab-lbl">Torrents</span></button>
+  <button id="tab-terminal" onclick="switchView('terminal')"><span class="tab-ico" data-ic="terminal"></span><span class="tab-lbl">Terminal</span></button>
+  <button id="tab-browser" onclick="switchView('browser')"><span class="tab-ico" data-ic="globe"></span><span class="tab-lbl">Browser</span></button>
 </div>
 <div class="tab-customize-wrap">
   <button class="tab-customize-btn" onclick="event.stopPropagation();toggleTabCustomizer()" title="Show/hide tabs">&#x229E;</button>
   <div class="tab-customizer-menu" id="tab-customizer-menu" style="display:none;"></div>
 </div>
 </div>
-<div id="home-view" class="home-view" style="display:none" aria-label="Intent">
-  <header id="home-hello" class="home-hello"><h1 id="home-greet" class="home-greet"></h1><div id="home-counts" class="home-counts"></div></header>
-  <div class="home-main">
-    <section id="home-ideas" class="home-pane home-extra" aria-label="Ideas for you"><div id="home-ideas-body" class="home-pane-body"></div></section>
-    <section id="home-goals" class="home-pane home-extra" aria-label="Goals"><div id="home-goals-body" class="home-pane-body"></div></section>
-    <section id="home-chat" class="home-pane"><div id="home-chat-body" class="home-pane-body"></div></section>
-    <section id="home-upcoming" class="home-pane home-extra" aria-label="Coming up"><div id="home-upcoming-body" class="home-pane-body"></div></section>
-  </div>
-  <form id="home-composer" class="home-composer" onsubmit="event.preventDefault();_homeSend()">
-    <div class="home-composer-box">
-      <span class="home-spark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z"/></svg></span>
-      <textarea id="home-input" class="home-input" rows="1" placeholder="What do you want to do?" aria-label="What do you want to do?"
-        oninput="_homeGrow(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();_homeSend()}"></textarea>
-      <button id="home-send" type="submit" class="btn primary home-send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4l17.5-7.5a1 1 0 000-1.8L3.4 3.6a1 1 0 00-1.4 1.1L4 11l9 1-9 1-2 6.3a1 1 0 001.4 1.1z"/></svg></button>
+<div id="home-view" class="home-view" style="display:none" aria-label="Home" ondragover="cardDragOver(event)" ondragleave="cardDragLeave(event)" ondrop="cardDrop(_HOME_FILES, event)">
+  <aside class="home-side" aria-label="Chats and work">
+    <div class="home-side-top">
+    <button type="button" id="home-side-toggle" class="home-new" aria-expanded="true" aria-controls="home-list" aria-label="Hide the sidebar" title="Hide the sidebar" onclick="_homeSideToggle()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+    <div class="home-mode" role="tablist" aria-label="Chats or Work">
+      <button type="button" role="tab" id="home-mode-chats" aria-selected="true" onclick="_homeSetMode('chats')">Chats</button>
+      <button type="button" role="tab" id="home-mode-work" aria-selected="false" onclick="_homeSetMode('work')">Work</button>
     </div>
-    <div class="home-trust">Nothing is sent to anyone or paid for without your OK.</div>
+    </div>
+    <div class="home-find-row">
+      <input type="search" id="home-find" class="home-find" placeholder="Search" aria-label="Search this list" autocomplete="off" oninput="_homeFind(this.value)">
+      <button type="button" id="home-new" class="home-new" aria-label="New" title="New" onclick="_homeNew()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+    </div>
+    <div id="home-list" class="home-side-list"></div>
+    <div id="home-grip" class="home-grip" role="separator" aria-orientation="vertical" aria-label="Resize the list" tabindex="0" title="Drag to resize · double-click to reset"></div>
+  </aside>
+  <div class="home-pane-col">
+  <div class="home-main">
+    <header id="home-hello" class="home-hello"><h1 id="home-greet" class="home-greet"></h1></header>
+    <section id="home-chat" class="home-pane"><div id="home-chat-body" class="home-pane-body"></div></section>
+  </div>
+  <div id="home-chatx" class="home-chatx">
+    <div class="chatx-head" role="toolbar" aria-label="This chat">
+      <button type="button" class="btn chatx-back" onclick="_chatxBack()" aria-label="Back to chats">&#x2039;</button>
+      <button type="button" class="chatx-title" id="chatx-title" onclick="_chatxRename()" title="Rename">No chat open</button>
+      <button type="button" class="chatx-model" id="chatx-model" onclick="_chatxModel()" hidden></button>
+      <div class="chatx-pushes" id="chatx-pushes" hidden></div>
+      <button type="button" class="btn chatx-push" id="chatx-push-btn" onclick="_chatxPush()" disabled title="Send this chat to a worker, or start a new worker with it">To worker</button>
+      <div class="chatx-more-wrap">
+        <button type="button" class="btn chatx-more" id="chatx-more-btn" onclick="_chatxMoreToggle(event)" aria-label="More chat actions" aria-haspopup="true" disabled>&#x22EF;</button>
+        <div class="peek-more-menu chatx-more-menu" id="chatx-more-menu" role="menu">
+          <button type="button" data-act="rename" onclick="_chatxAct('rename')">Rename</button>
+          <button type="button" data-act="model" onclick="_chatxAct('model')">Model</button>
+          <button type="button" data-act="pin" onclick="_chatxAct('pin')">Pin</button>
+          <button type="button" data-act="push" onclick="_chatxAct('push')">Send to a worker</button>
+          <button type="button" data-act="worker" onclick="_chatxAct('worker')" hidden>Open worker</button>
+          <button type="button" data-act="share" onclick="_chatxAct('share')">Share with workers (read only)</button>
+          <button type="button" data-act="archive" onclick="_chatxAct('archive')">Archive</button>
+          <button type="button" data-act="delete" class="peek-more-danger" onclick="_chatxAct('delete')">Delete</button>
+        </div>
+      </div>
+    </div>
+    <div id="chatx-body" class="chatx-body"></div>
+  </div>
+  <iframe id="home-term" class="home-term" title="Terminal" hidden></iframe>
+  <form id="home-composer" class="home-composer" onsubmit="event.preventDefault();_homeSend()">
+    <div class="peek-attach-bar card-attach-bar" id="card-attach-__home__"></div>
+    <input type="file" id="home-file" multiple hidden onchange="_homeAttach(this.files);this.value=''">
+    <div class="home-composer-box">
+      <div class="ac-wrap peek-composer-input">
+        <textarea id="home-input" class="send-input" rows="1" placeholder="What do you want to do?" aria-label="What do you want to do?"
+          autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="enter"
+          oninput="_homeGrow(this)" onkeydown="_homeKey(event)" onpaste="_homePaste(event)"></textarea>
+        <div class="composer-grip" id="home-composer-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize the message box (double-click to reset)" title="Drag to resize"></div>
+      </div>
+      <div class="peek-more-wrap">
+        <button type="button" class="peek-attach-btn" id="home-more-btn" title="Attach / dictate" aria-label="More: attach, dictate" onclick="_homeMoreToggle(event)">&#x22EE;</button>
+        <div class="peek-more-menu" id="home-more-menu">
+          <button type="button" onclick="_homeMoreClose();document.getElementById('home-file').click()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.234 20.252 21 12.3"/><path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"/></svg> Attach file</button>
+          <button type="button" onclick="_homeMoreClose();_cvDictate('home-input')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg> Dictate</button>
+          <button type="button" class="peek-more-danger" onclick="_homeMoreClose();document.getElementById('home-input').value='';_homeGrow(document.getElementById('home-input'))"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg> Clear input</button>
+        </div>
+      </div>
+      <div class="send-split"><button class="btn primary send-split-main" id="home-send" type="submit" aria-label="Send">Send</button></div>
+    </div>
+    <div class="home-trust" id="home-trust"></div>
   </form>
+  </div>
 </div>
 <div id="session-view">
 <div style="padding:0 var(--space-3);margin-top:var(--space-1);display:flex;align-items:center;gap:var(--space-2);">
@@ -996,6 +1061,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
        dictation tab for both global and worker"). -->
   <section class="settings-section" id="dictation-history-section">
     <div class="settings-section-label">History</div>
+    <div id="dict-stats" class="dict-stats"></div>
     <div class="dict-subtabs">
       <select id="dict-g-scope" class="input dict-scope-sel" aria-label="Which dictations" onchange="_dictGScope=this.value;_dictRenderGHistory()"></select>
       <input type="search" id="dict-g-search" class="dict-search" placeholder="Search&hellip;" aria-label="Search dictations" oninput="_dictRenderGHistory()">
@@ -1004,6 +1070,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div id="dict-g-outbox"></div>
     <div id="dict-g-body" class="dict-body"></div>
+  </section>
+  <section class="settings-section" id="settings-snippets-section">
+    <div class="settings-section-label">Snippets</div>
+    <div id="dict-snip-body"></div>
   </section>
   <section class="settings-section" id="settings-dictionary-section">
     <div class="settings-section-label">Dictionary</div>
@@ -1726,48 +1796,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Chat tab (app.js _chatx*, api/chat_threads.rs): a list of chats and one
      conversation, drawn by the worker Chat tab's renderer. On a phone the
      list and the conversation are two screens. -->
-<div id="chat-view" class="chatx-view">
-  <aside class="chatx-list" aria-label="Chats">
-    <div class="chatx-bar" role="toolbar" aria-label="Chats">
-      <button type="button" class="btn primary chatx-new" onclick="_chatxNew()" aria-label="New chat">+ New</button>
-      <input id="chatx-search" class="input chatx-search" type="search" placeholder="Search" autocomplete="off" aria-label="Search chats" oninput="_chatxSearch(this.value)">
-      <button type="button" class="btn chatx-archived" id="chatx-archived-btn" onclick="_chatxToggleArchived()" aria-pressed="false" title="Show archived chats">Archived</button>
-    </div>
-    <div id="chatx-threads" class="chatx-threads"></div>
-  </aside>
-  <section class="chatx-conv" aria-label="Conversation">
-    <div class="chatx-head" role="toolbar" aria-label="This chat">
-      <button type="button" class="btn chatx-back" onclick="_chatxBack()" aria-label="Back to chats">&#x2039;</button>
-      <button type="button" class="chatx-title" id="chatx-title" onclick="_chatxRename()" title="Rename">No chat open</button>
-      <button type="button" class="chatx-model" id="chatx-model" onclick="_chatxModel()" hidden></button>
-      <div class="chatx-pushes" id="chatx-pushes" hidden></div>
-      <button type="button" class="btn chatx-push" id="chatx-push-btn" onclick="_chatxPush()" disabled title="Send this chat to a worker, or start a new worker with it">To worker</button>
-      <div class="chatx-more-wrap">
-        <button type="button" class="btn chatx-more" id="chatx-more-btn" onclick="_chatxMoreToggle(event)" aria-label="More chat actions" aria-haspopup="true" disabled>&#x22EF;</button>
-        <div class="peek-more-menu chatx-more-menu" id="chatx-more-menu" role="menu">
-          <button type="button" data-act="rename" onclick="_chatxAct('rename')">Rename</button>
-          <button type="button" data-act="model" onclick="_chatxAct('model')">Model</button>
-          <button type="button" data-act="pin" onclick="_chatxAct('pin')">Pin</button>
-          <button type="button" data-act="push" onclick="_chatxAct('push')">Send to a worker</button>
-          <button type="button" data-act="worker" onclick="_chatxAct('worker')" hidden>Open worker</button>
-          <button type="button" data-act="share" onclick="_chatxAct('share')">Share with workers (read only)</button>
-          <button type="button" data-act="archive" onclick="_chatxAct('archive')">Archive</button>
-          <button type="button" data-act="delete" class="peek-more-danger" onclick="_chatxAct('delete')">Delete</button>
-        </div>
-      </div>
-    </div>
-    <div id="chatx-body" class="chatx-body"><div class="chatx-empty">Choose a chat, or type below to start one.</div></div>
-    <div class="chatx-composer">
-      <div id="card-attach-__chatx__" class="peek-attach-bar chatx-attach"></div>
-      <div class="chatx-ac" id="chatx-ac"></div>
-      <div class="chatx-row-input">
-        <label class="btn chatx-attach-btn" id="chatx-attach-btn" aria-label="Attach files" title="Attach files">&#x1F4CE;<input type="file" multiple hidden onchange="_chatxAttach(this.files);this.value=''"></label>
-        <textarea id="chatx-input" class="input chatx-input" rows="1" placeholder="Message" title="Type @ to mention a worker" aria-label="Message" oninput="_chatxOnInput(this)" onkeydown="_chatxOnKey(event)" onpaste="_chatxPaste(event)"></textarea>
-        <button type="button" class="btn primary chatx-send" id="chatx-send" onclick="_chatxSend()" aria-label="Send">Send</button>
-      </div>
-    </div>
-  </section>
-</div>
 <div id="calls-view" class="calls-view">
   <div id="calls-bar" class="calls-bar" role="toolbar" aria-label="Filter calls">
     <div id="calls-filters" class="calls-filters"></div>
@@ -2139,7 +2167,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <input id="map-tag-name" class="map-modal-input" placeholder="Group name *" autocomplete="off">
     <div class="map-tag-color-row">
       <label>Color:</label>
-      <input type="color" id="map-tag-color" value="#14ffec"><!-- design-tokens: allow (input type=color needs hex) -->
+      <input type="color" id="map-tag-color" value="#436ee5"><!-- design-tokens: allow (input type=color needs hex) -->
       <span id="map-tag-color-preview" style="font-size:var(--fs-md);color:var(--dim)"></span>
     </div>
     <div class="map-modal-label">Category</div>
@@ -3680,7 +3708,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
       <h2 id="peek-title" style="margin:0;font-size:var(--fs-xl);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;">peek</h2>
       <span id="peek-session-status" style="flex-shrink:0;display:flex;align-items:center;gap:var(--space-1);"></span>
-      <span id="peek-model-badge" style="font-size:var(--fs-sm);padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-pill);background:color-mix(in srgb, var(--on-solid) 6%, transparent);color:var(--dim);border:1px solid var(--border);white-space:nowrap;flex-shrink:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;"></span>
+      <span id="peek-model-badge" role="button" tabindex="0" title="Change the model" onclick="_peekModelEdit()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_peekModelEdit()}" style="cursor:pointer;font-size:var(--fs-sm);padding:var(--space-0-5) var(--space-2);border-radius:var(--radius-pill);background:color-mix(in srgb, var(--on-solid) 6%, transparent);color:var(--dim);border:1px solid var(--border);white-space:nowrap;flex-shrink:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;"></span>
     </div>
     <!-- Needs-input ask, full width under the title (owner, 2026-10-01). Filled by updatePeekStatus. -->
     <div id="peek-needs-input-row" class="peek-needs-input-row" hidden></div>
@@ -3752,35 +3780,35 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
   <!-- Tab bar -->
   <div class="peek-tabs" onwheel="_peekTabsWheel(event)">
-    <button class="peek-tab active" id="peek-tab-terminal" onclick="setPeekTab('terminal')"><span class="tab-ico">⮞</span><span class="tab-lbl">Terminal</span></button>
-    <button class="peek-tab" id="peek-tab-cli" onclick="setPeekTab('cli')" title="This chat worker's own conversation in its terminal CLI. While it is open, messages go to it." style="display:none;"><span class="tab-ico">⮞</span><span class="tab-lbl">Terminal</span></button>
-    <button class="peek-tab" id="peek-tab-files" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-tab')" title="Open this worker's directory in Files (the same as clicking its path)"><span class="tab-ico">🗂</span><span class="tab-lbl">Files</span></button>
-    <button class="peek-tab" id="peek-tab-outbound" onclick="setPeekTab('outbound')" title="Every message this worker wants to send outside, to approve, edit or discard: the Outbound tab, for this worker"><span class="tab-ico">&#x27A4;</span><span class="tab-lbl">Outbound</span><span class="peek-tab-count" id="peek-tab-outbound-count"></span></button>
-    <button class="peek-tab" id="peek-tab-sidecars" onclick="setPeekTab('sidecars')" title="Named terminals beside this worker: its CLI and folder, each with its own history; nothing is delivered to them"><span class="tab-ico">&#x29C9;</span><span class="tab-lbl">Sidecars</span><span class="peek-tab-count" id="peek-tab-sidecars-count"></span></button>
-    <button class="peek-tab" id="peek-tab-artifacts" onclick="setPeekTab('artifacts')" title="The decks, PDFs, pages and images this worker made"><span class="tab-ico">&#x1F4C4;</span><span class="tab-lbl">Artifacts</span></button>
-    <button class="peek-tab" id="peek-tab-apps" onclick="setPeekTab('apps')" title="The apps aligned to this worker: its HTML apps, apps inside amux and public apps and files. Assign one in Apps"><span class="tab-ico">&#x25A4;</span><span class="tab-lbl">Apps</span><span class="peek-tab-count" id="peek-tab-apps-count"></span></button>
-    <button class="peek-tab" id="peek-tab-boxes" onclick="setPeekTab('boxes')" title="The cloud boxes this worker is responsible for, running and ended"><span class="tab-ico">&#x2601;</span><span class="tab-lbl">Boxes</span><span class="peek-tab-count" id="peek-tab-boxes-count"></span></button>
-    <button class="peek-tab" id="peek-tab-simple" onclick="setPeekTab('simple')" title="Translate this worker's output — plain English by default, or your own prompt"><span class="tab-ico">◍</span><span class="tab-lbl">Translate</span></button>
-    <button class="peek-tab" id="peek-tab-chat" onclick="setPeekTab('chat')" title="Chat about this worker's work: ask its status in plain language and direct it"><span class="tab-ico">&#128172;</span><span class="tab-lbl">Chat</span></button>
-    <button class="peek-tab" id="peek-tab-converse" onclick="setPeekTab('converse')" title="Talk with this worker hands-free by voice; every conversation is logged to replay and expires automatically"><span class="tab-ico">&#x1F399;</span><span class="tab-lbl">Converse</span></button>
-    <button class="peek-tab" id="peek-tab-steering" onclick="setPeekTab('steering')"><span class="tab-ico">⇉</span><span class="tab-lbl">Steering</span><span class="peek-tab-count" id="peek-tab-steering-count"></span></button>
-    <button class="peek-tab" id="peek-tab-schedules" onclick="setPeekTab('schedules')"><span class="tab-ico">⏱</span><span class="tab-lbl">Schedules</span><span class="peek-tab-count" id="peek-tab-schedules-count"></span></button>
-    <button class="peek-tab" id="peek-tab-shell" onclick="setPeekTab('shell')" title="This worker's shell schedules: what runs on this machine for it, live and past output"><span class="tab-ico">$</span><span class="tab-lbl">Shell</span></button>
-    <button class="peek-tab" id="peek-tab-scope" onclick="setPeekTab('scope')" title="Edit this worker's configuration and see which layer supplies each value"><span class="tab-ico">&#9707;</span><span class="tab-lbl">Configurations</span></button>
-    <button class="peek-tab" id="peek-tab-messages" onclick="setPeekTab('messages')" title="Every message sent to this worker"><span class="tab-ico">✉</span><span class="tab-lbl">Messages</span><span class="peek-tab-count" id="peek-tab-messages-count"></span></button>
-    <button class="peek-tab" id="peek-tab-intent" onclick="setPeekTab('intent')" title="Conversations from Intent routed to this worker" style="display:none;"><span class="tab-ico">&#x25CE;</span><span class="tab-lbl">Intent</span><span class="peek-tab-count" id="peek-tab-intent-count"></span></button>
-    <button class="peek-tab" id="peek-tab-tasks" onclick="setPeekTab('tasks')" title="The task names this worker has worked on, newest first, as the model named them"><span class="tab-ico">&#x2611;</span><span class="tab-lbl">Tasks</span></button>
-    <button class="peek-tab" id="peek-tab-computer" onclick="setPeekTab('computer')" title="What this worker did in apps on this Mac, step by step, with what it saw"><span class="tab-ico">&#x1F5A5;</span><span class="tab-lbl">Computer</span><span class="peek-tab-count" id="peek-tab-computer-count"></span></button>
-    <button class="peek-tab" id="peek-tab-dictation" onclick="setPeekTab('dictation')" title="Voice dictation — speak, get clean text"><span class="tab-ico">🎤</span><span class="tab-lbl">Dictation</span><span class="peek-tab-count" id="peek-tab-dictation-count"></span></button>
-    <button class="peek-tab" id="peek-tab-readalouds" onclick="setPeekTab('readalouds')" title="Past read-alouds — replay any; auto-clears after 30 days"><span class="tab-ico">&#x1F50A;</span><span class="tab-lbl">Read alouds</span><span class="peek-tab-count" id="peek-tab-readalouds-count"></span></button>
-    <button class="peek-tab" id="peek-tab-issues" onclick="setPeekTab('issues')"><span class="tab-ico">☷</span><span class="tab-lbl">Board</span><span class="peek-tab-count" id="peek-tab-issues-count"></span></button>
-    <button class="peek-tab" id="peek-tab-cost" onclick="setPeekTab('cost')" title="Token usage &amp; cost for this worker, by task"><span class="tab-ico">$</span><span class="tab-lbl">Cost</span></button>
-    <button class="peek-tab" id="peek-tab-transcript" onclick="setPeekTab('transcript')" title="Clean conversation transcript (from Claude Code's JSONL — gap-free, never torn)"><span class="tab-ico">☷</span><span class="tab-lbl">Transcript</span></button>
-    <button class="peek-tab" id="peek-tab-commits" onclick="setPeekTab('commits')"><span class="tab-ico">◇</span><span class="tab-lbl">Commits</span></button>
-    <button class="peek-tab" id="peek-tab-memory" onclick="setPeekTab('memory')"><span class="tab-ico">&#x1F4DD;</span><span class="tab-lbl">Memory</span></button>
-    <button class="peek-tab" id="peek-tab-git" onclick="setPeekTab('git')"><span class="tab-ico">⎇</span><span class="tab-lbl">Worktree</span></button>
-    <button class="peek-tab" id="peek-tab-logs" onclick="setPeekTab('logs')" title="HTTP request log for this worker"><span class="tab-ico">≡</span><span class="tab-lbl">Logs</span><span class="peek-tab-count" id="peek-tab-logs-count"></span></button>
-    <button class="tab-customize-btn" id="peek-tab-customize" onclick="event.stopPropagation();togglePeekTabCustomizer(event)" title="Show, hide or reorder worker tabs" aria-label="Customize worker tabs" aria-expanded="false" style="flex:0 0 auto;">&#x229E;</button>
+    <button class="peek-tab active" id="peek-tab-terminal" onclick="setPeekTab('terminal')"><span class="tab-ico" data-ic="terminal"></span><span class="tab-lbl">Terminal</span></button>
+    <button class="peek-tab" id="peek-tab-cli" onclick="setPeekTab('cli')" title="This chat worker's own conversation in its terminal CLI. While it is open, messages go to it." style="display:none;"><span class="tab-ico" data-ic="terminal"></span><span class="tab-lbl">Terminal</span></button>
+    <button class="peek-tab" id="peek-tab-files" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-tab')" title="Open this worker's directory in Files (the same as clicking its path)"><span class="tab-ico" data-ic="folder-open"></span><span class="tab-lbl">Files</span></button>
+    <button class="peek-tab" id="peek-tab-outbound" onclick="setPeekTab('outbound')" title="Every message this worker wants to send outside, to approve, edit or discard: the Outbound tab, for this worker"><span class="tab-ico" data-ic="send"></span><span class="tab-lbl">Outbound</span><span class="peek-tab-count" id="peek-tab-outbound-count"></span></button>
+    <button class="peek-tab" id="peek-tab-sidecars" onclick="setPeekTab('sidecars')" title="Named terminals beside this worker: its CLI and folder, each with its own history; nothing is delivered to them"><span class="tab-ico" data-ic="columns-2"></span><span class="tab-lbl">Sidecars</span><span class="peek-tab-count" id="peek-tab-sidecars-count"></span></button>
+    <button class="peek-tab" id="peek-tab-artifacts" onclick="setPeekTab('artifacts')" title="The decks, PDFs, pages and images this worker made"><span class="tab-ico" data-ic="file-text"></span><span class="tab-lbl">Artifacts</span></button>
+    <button class="peek-tab" id="peek-tab-apps" onclick="setPeekTab('apps')" title="The apps aligned to this worker: its HTML apps, apps inside amux and public apps and files. Assign one in Apps"><span class="tab-ico" data-ic="app-window"></span><span class="tab-lbl">Apps</span><span class="peek-tab-count" id="peek-tab-apps-count"></span></button>
+    <button class="peek-tab" id="peek-tab-boxes" onclick="setPeekTab('boxes')" title="The cloud boxes this worker is responsible for, running and ended"><span class="tab-ico" data-ic="cloud"></span><span class="tab-lbl">Boxes</span><span class="peek-tab-count" id="peek-tab-boxes-count"></span></button>
+    <button class="peek-tab" id="peek-tab-simple" onclick="setPeekTab('simple')" title="Translate this worker's output — plain English by default, or your own prompt"><span class="tab-ico" data-ic="globe"></span><span class="tab-lbl">Translate</span></button>
+    <button class="peek-tab" id="peek-tab-chat" onclick="setPeekTab('chat')" title="Chat about this worker's work: ask its status in plain language and direct it"><span class="tab-ico" data-ic="message-circle"></span><span class="tab-lbl">Chat</span></button>
+    <button class="peek-tab" id="peek-tab-converse" onclick="setPeekTab('converse')" title="Talk with this worker hands-free by voice; every conversation is logged to replay and expires automatically"><span class="tab-ico" data-ic="mic"></span><span class="tab-lbl">Converse</span></button>
+    <button class="peek-tab" id="peek-tab-steering" onclick="setPeekTab('steering')"><span class="tab-ico" data-ic="compass"></span><span class="tab-lbl">Steering</span><span class="peek-tab-count" id="peek-tab-steering-count"></span></button>
+    <button class="peek-tab" id="peek-tab-schedules" onclick="setPeekTab('schedules')"><span class="tab-ico" data-ic="timer"></span><span class="tab-lbl">Schedules</span><span class="peek-tab-count" id="peek-tab-schedules-count"></span></button>
+    <button class="peek-tab" id="peek-tab-shell" onclick="setPeekTab('shell')" title="This worker's shell schedules: what runs on this machine for it, live and past output"><span class="tab-ico" data-ic="dollar-sign"></span><span class="tab-lbl">Shell</span></button>
+    <button class="peek-tab" id="peek-tab-scope" onclick="setPeekTab('scope')" title="Edit this worker's configuration and see which layer supplies each value"><span class="tab-ico" data-ic="sliders-horizontal"></span><span class="tab-lbl">Configurations</span></button>
+    <button class="peek-tab" id="peek-tab-messages" onclick="setPeekTab('messages')" title="Every message sent to this worker"><span class="tab-ico" data-ic="mail"></span><span class="tab-lbl">Messages</span><span class="peek-tab-count" id="peek-tab-messages-count"></span></button>
+    <button class="peek-tab" id="peek-tab-intent" onclick="setPeekTab('intent')" title="Conversations from Home with this worker" style="display:none;"><span class="tab-ico" data-ic="target"></span><span class="tab-lbl">Intent</span><span class="peek-tab-count" id="peek-tab-intent-count"></span></button>
+    <button class="peek-tab" id="peek-tab-tasks" onclick="setPeekTab('tasks')" title="The task names this worker has worked on, newest first, as the model named them"><span class="tab-ico" data-ic="square-check"></span><span class="tab-lbl">Tasks</span></button>
+    <button class="peek-tab" id="peek-tab-computer" onclick="setPeekTab('computer')" title="What this worker did in apps on this Mac, step by step, with what it saw"><span class="tab-ico" data-ic="monitor"></span><span class="tab-lbl">Computer</span><span class="peek-tab-count" id="peek-tab-computer-count"></span></button>
+    <button class="peek-tab" id="peek-tab-dictation" onclick="setPeekTab('dictation')" title="Voice dictation — speak, get clean text"><span class="tab-ico" data-ic="mic"></span><span class="tab-lbl">Dictation</span><span class="peek-tab-count" id="peek-tab-dictation-count"></span></button>
+    <button class="peek-tab" id="peek-tab-readalouds" onclick="setPeekTab('readalouds')" title="Past read-alouds — replay any; auto-clears after 30 days"><span class="tab-ico" data-ic="volume-2"></span><span class="tab-lbl">Read alouds</span><span class="peek-tab-count" id="peek-tab-readalouds-count"></span></button>
+    <button class="peek-tab" id="peek-tab-issues" onclick="setPeekTab('issues')"><span class="tab-ico" data-ic="square-kanban"></span><span class="tab-lbl">Board</span><span class="peek-tab-count" id="peek-tab-issues-count"></span></button>
+    <button class="peek-tab" id="peek-tab-cost" onclick="setPeekTab('cost')" title="Token usage &amp; cost for this worker, by task"><span class="tab-ico" data-ic="dollar-sign"></span><span class="tab-lbl">Cost</span></button>
+    <button class="peek-tab" id="peek-tab-transcript" onclick="setPeekTab('transcript')" title="Clean conversation transcript (from Claude Code's JSONL — gap-free, never torn)"><span class="tab-ico" data-ic="scroll-text"></span><span class="tab-lbl">Transcript</span></button>
+    <button class="peek-tab" id="peek-tab-commits" onclick="setPeekTab('commits')"><span class="tab-ico" data-ic="git-commit"></span><span class="tab-lbl">Commits</span></button>
+    <button class="peek-tab" id="peek-tab-memory" onclick="setPeekTab('memory')"><span class="tab-ico" data-ic="brain"></span><span class="tab-lbl">Memory</span></button>
+    <button class="peek-tab" id="peek-tab-git" onclick="setPeekTab('git')"><span class="tab-ico" data-ic="git-branch"></span><span class="tab-lbl">Worktree</span></button>
+    <button class="peek-tab" id="peek-tab-logs" onclick="setPeekTab('logs')" title="HTTP request log for this worker"><span class="tab-ico" data-ic="list"></span><span class="tab-lbl">Logs</span><span class="peek-tab-count" id="peek-tab-logs-count"></span></button>
+    <button class="tab-customize-btn" id="peek-tab-customize" onclick="event.stopPropagation();togglePeekTabCustomizer(event)" title="Show, hide or reorder worker tabs" aria-label="Customize worker tabs" aria-expanded="false" style="flex:0 0 auto;"><span class="tab-ico" data-ic="grid-2x2-plus"></span></button>
     <!-- The menu itself is NOT here on purpose — it is a direct child of the
          document body, at the end of this file. `.peek-tabs` is a ~44px
          horizontal scroller (overflow-x:auto; overflow-y:hidden;
@@ -4401,7 +4429,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <input id="brand-tagline-input" class="search-input" type="text" placeholder="Tagline (default: Claude Code Multiplexer)" style="width:100%;font-size:var(--fs-sm);padding:var(--space-1-5) var(--space-2);box-sizing:border-box;">
         <div style="display:flex;gap:var(--space-1-5);align-items:center;">
           <label style="font-size:var(--fs-xs);color:var(--dim);flex-shrink:0;">Accent</label>
-          <input id="brand-color-input" type="color" value="#14ffec" style="width:32px;height:24px;padding:0;border:1px solid var(--border);border-radius:var(--radius-sm);background:transparent;cursor:pointer;"><!-- design-tokens: allow (input type=color needs hex) -->
+          <input id="brand-color-input" type="color" value="#436ee5" style="width:32px;height:24px;padding:0;border:1px solid var(--border);border-radius:var(--radius-sm);background:transparent;cursor:pointer;"><!-- design-tokens: allow (input type=color needs hex) -->
           <span id="brand-color-hex" style="font-size:var(--fs-xs);font-family:var(--font-mono);color:var(--dim);">#3fb950</span><!-- design-tokens: allow (shows the brand color value) -->
         </div>
         <div style="display:flex;gap:var(--space-1-5);">

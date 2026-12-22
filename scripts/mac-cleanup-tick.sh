@@ -782,6 +782,10 @@ CRASH_RECENT_MIN=${AMUX_CLEANUP_CRASH_RECENT_MIN:-360}
 # (Mac crashes RCA 20261021-235935). This counts launches, not reports.
 RESPAWN_CMD=${AMUX_CLEANUP_RESPAWN_CMD:-respawn_reading}
 RESPAWN_WINDOW_MIN=${AMUX_CLEANUP_RESPAWN_WINDOW_MIN:-5}
+# `log show` over five minutes took 199-221 s at load 130 (Mac self RCA
+# 20261222-131724): it had no limit, health grew from 42 s to 243 s with it, and
+# the arms after it were skipped. It runs beside the other checks and gets this.
+RESPAWN_BUDGET_S=${AMUX_CLEANUP_RESPAWN_BUDGET_S:-90}
 RESPAWN_N=${AMUX_CLEANUP_RESPAWN_N:-100}
 RESPAWN_REMIND_H=${AMUX_CLEANUP_RESPAWN_REMIND_H:-24}
 RESPAWN_PID_CMD=${AMUX_CLEANUP_RESPAWN_PID_CMD:-pgrep -xo}
@@ -1825,10 +1829,17 @@ PY
 
 # Prints "<launches> <name>" per process launchd reaped in the window, busiest
 # first. The name is launchd's, cut to 15 characters ("EndoCrashpadHan").
-respawn_reading() {
-  log show --last "${RESPAWN_WINDOW_MIN}m" --style compact \
+respawn_reading() { # exit 142 when the log search ran out of time
+  perl -e 'alarm shift; exec @ARGV' "$RESPAWN_BUDGET_S" log show --last "${RESPAWN_WINDOW_MIN}m" --style compact \
     --predicate 'process == "launchd" AND eventMessage BEGINSWITH "removing inactive unmanaged service"' 2>/dev/null \
     | sed -nE 's/.*unmanaged service: com\.apple\.xpc\.launchd\.unmanaged\.(.*)\.[0-9]+$/\1/p' | sort | uniq -c | sort -rn
+  return "${PIPESTATUS[0]}"
+}
+# Starts the reading beside the checks that run before it is needed.
+RESPAWN_OUT="" RESPAWN_JOB=""
+respawn_start() {
+  RESPAWN_OUT=$(mktemp "${TMPDIR:-/tmp}/respawn.XXXXXX") || { RESPAWN_OUT=""; return 0; }
+  $RESPAWN_CMD > "$RESPAWN_OUT" 2>/dev/null & RESPAWN_JOB=$!
 }
 
 crash_responsible() { # <dir> <name prefix>: the app macOS holds responsible in that process's newest crash report
@@ -1855,7 +1866,17 @@ check_respawn_loops() {
   local rows cnt name resp rpid key esc_key esc_at n=0
   RESPAWN_LOOPS=""; RESPAWN_ESC_KEY=""
   export CRASH_SKIP; CRASH_SKIP=$( [ -d "$CRASH_DIR" ] && { crash_simulated "$CRASH_DIR"; crash_user_faults "$CRASH_DIR" | awk '{print $1}'; } )
-  rows=$($RESPAWN_CMD 2>/dev/null || true)
+  local rrc=0
+  if [ -n "$RESPAWN_JOB" ]; then
+    wait "$RESPAWN_JOB" || rrc=$?
+    rows=$(cat "$RESPAWN_OUT" 2>/dev/null || true); rm -f -- "${RESPAWN_OUT:?}"; RESPAWN_JOB=""; RESPAWN_OUT=""
+  else
+    rows=$($RESPAWN_CMD 2>/dev/null) || rrc=$?
+  fi
+  if [ "$rrc" = 142 ]; then
+    echo "mac-cleanup: respawn loops: UNMEASURED, the log search ran past ${RESPAWN_BUDGET_S}s (verdict=respawn_unmeasured measured=false)"
+    return 0
+  fi
   while read -r cnt name; do
     [ -n "${name:-}" ] && [ "${cnt:-0}" -ge "$RESPAWN_N" ] 2>/dev/null || continue
     # A loop is launches that CRASH. Busy launchers are reaped just as often:
@@ -2240,8 +2261,18 @@ demote_background_daemons() { # <dry:0|1>
 system_health() { # <dry:0|1>
   HEALTH_VERDICTS=""; CPU_RESTARTED=0; TEST_ORPHANS_STOPPED=0; CRASH_PRUNED=0
   if [ "$HEALTH_PROBES" = off ]; then echo "mac-cleanup: system health: probes off (AMUX_CLEANUP_HEALTH_PROBES=off)"; return 0; fi
-  check_cpu_hogs "$1"; reap_test_orphans "$1"; reap_orphan_mp_workers "$1"; reap_orphan_crash_handlers "$1"; check_limits; check_respawn_loops; check_crash_reports "$1"
-  check_launchd_failing; check_network; check_thermal; check_agent_volume; check_utilization "$1"; demote_background_daemons "$1"; check_self_runs
+  respawn_start
+  check_cpu_hogs "$1"
+  # One process listing for the three orphan checks: each took its own, 15-17 s
+  # apiece at load 130. The two that signal by argv re-read it first.
+  local ps_snap ORPHAN_PS_CMD=$ORPHAN_PS_CMD
+  if ps_snap=$(mktemp "${TMPDIR:-/tmp}/orphan-ps.XXXXXX") && $ORPHAN_PS_CMD > "$ps_snap" 2>/dev/null; then ORPHAN_PS_CMD="cat $ps_snap"; fi
+  reap_test_orphans "$1"; reap_orphan_mp_workers "$1"; reap_orphan_crash_handlers "$1"
+  [ -z "$ps_snap" ] || rm -f -- "${ps_snap:?}"
+  check_limits; check_launchd_failing; check_network; check_thermal; check_agent_volume; check_utilization "$1"; demote_background_daemons "$1"; check_self_runs
+  # Last: the log search has had all of the above to finish in. The crash reports
+  # name the loop it found, so they follow it.
+  check_respawn_loops; check_crash_reports "$1"
   HEALTH_VERDICTS=$(printf '%s\n' "$HEALTH_VERDICTS" | grep . || true)
 }
 
@@ -2377,7 +2408,7 @@ superseded_keep() { # <keep> <targets, colon separated> <cap_kb> [free_gb floor_
   # new copies beside 12 GB of the previous ones, and keep 3 pruned none. The
   # du below took up to 90 s per target under load, which spent the arm's whole
   # budget before it pruned anything. A gate or a lane runs only its newest copy.
-  if [ -n "$free" ] && [ -n "$floor" ] && awk -v f="$free" -v l="$floor" 'BEGIN{exit !(f < l)}'; then
+  if [ -n "$free" ] && [ -n "$floor" ] && awk -v f="$free" -v l="$floor" 'BEGIN{exit !(f >= 0 && f < l)}'; then   # -1 is a df that did not answer, not a full disk
     SUPERSEDED_KEEP_EFFECTIVE=1
     echo "mac-cleanup: superseded artifacts: disk ${free}G free, under its ${floor}G floor; keeping 1 per stem this pass, not $keep (verdict=superseded_keep_lowered_disk_floor)"
     return 0
@@ -2546,6 +2577,58 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   SUPERSEDED_PRUNED=$((n_exe+n_obj+n_tmp)); SUPERSEDED_PRUNED_KB=$kb
   echo "mac-cleanup: superseded artifacts: targets ${n_targets} (${kept_added} added from the keep list), complete=${complete}, $( [ "$dry" = 1 ] && echo 'would prune' || echo pruned ) ${n_exe} superseded executable(s) + ${n_obj} orphaned .rcgu.o + ${n_tmp} unfinished link output(s) ($(fmt_kb "$kb")), kept: newest ${keep} per stem, younger than ${age}m ${k_recent}, open ${k_open}, failed ${n_fail}, elapsed $(( $(date +%s) - now ))s"
   rm -f -- "${cands:?}" "${lsofsnap:?}" "${stats:?}" "${picks:?}" "${open_out:?}"
+}
+
+# TEST PROGRAMS NOBODY HAS RUN FOR HOURS, THE NEWEST COPY TOO (disk RCA
+# 20261222-091713). The arm above keeps the newest copy of each program for good.
+# One `cargo test -p amux-server <filter>` with no --lib links all 139
+# integration tests, and such builds left 35.1G in the shared target, run once,
+# while the land gate's target held 34.7G of the same, some eight days old. Free
+# went 116G to 48G in six hours and nothing here could take any of it.
+#
+# Under the disk floor only: a program in <target>/debug/deps that was neither
+# written nor read for IDLE_TEST_BIN_MIN and that no process holds open goes. The
+# next run that wants it links it again; cargo rebuilds an output that is
+# missing. The floor outlasts the gate's rust leg (90 min), where a program is
+# built, waits and runs, so a gate in flight never loses one. Only the kept
+# (shared) targets: the reaper owns the rest.
+IDLE_TEST_BIN_MIN=${AMUX_CLEANUP_IDLE_TEST_BIN_MIN:-120}
+prune_idle_test_binaries() { # <targets, colon separated> <dry:0|1> <free_gb> <floor_gb>
+  local targets=$1 dry=${2:-0} free=${3:-} floor=${4:-} t d cands open snap n=0 k_open=0 kb=0 left=0 seen=0 dirs=0 bad=0 all IFS_OLD=$IFS
+  IDLE_TEST_BINS_PRUNED=0
+  [ "$IDLE_TEST_BIN_MIN" -gt 0 ] 2>/dev/null || { echo "mac-cleanup: idle test programs: off (AMUX_CLEANUP_IDLE_TEST_BIN_MIN=$IDLE_TEST_BIN_MIN)"; return 0; }
+  awk -v f="$free" -v l="$floor" 'BEGIN{exit !(f+0 > 0 && f+0 < l+0)}' || { echo "mac-cleanup: idle test programs: disk ${free:-unread}G free, not under the ${floor}G floor; left alone"; return 0; }
+  snap=$(mktemp "${TMPDIR:-/tmp}/idle-lsof.XXXXXX"); cands=$(mktemp "${TMPDIR:-/tmp}/idle-cands.XXXXXX"); open=$(mktemp "${TMPDIR:-/tmp}/idle-open.XXXXXX")
+  if ! { $LSOF_CMD > "$snap" 2>/dev/null && [ -s "$snap" ]; }; then
+    echo "mac-cleanup: idle test programs: open handles UNMEASURED (lsof produced nothing): pruned 0"
+    rm -f -- "${snap:?}" "${cands:?}" "${open:?}"; return 0
+  fi
+  IFS=':'
+  for t in $targets; do
+    IFS=$IFS_OLD
+    d="$t/debug/deps"; [ -d "$d" ] || continue
+    # Every program there first, so "none idle" and "none looked at" differ.
+    dirs=$((dirs+1))
+    all=$(find "$d" -maxdepth 1 -type f -perm -u+x -name '*-????????????????' ! -name '*.*' 2>/dev/null | wc -l | tr -d ' ') || bad=$((bad+1))
+    seen=$((seen + ${all:-0}))
+    find "$d" -maxdepth 1 -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -mmin +"$IDLE_TEST_BIN_MIN" -amin +"$IDLE_TEST_BIN_MIN" 2>/dev/null >> "$cands" || bad=$((bad+1))
+  done
+  IFS=$IFS_OLD
+  # Open now: any lsof field equal to the path. getline in BEGIN, never NR==FNR.
+  awk -v pf="$cands" 'BEGIN { while ((getline l < pf) > 0) want[l]=1 } { for (i=1;i<=NF;i++) if ($i in want) print $i }' "$snap" | sort -u > "$open"
+  k_open=$(wc -l < "$open" | tr -d ' ')
+  awk -v of="$open" 'BEGIN { while ((getline l < of) > 0) o[l]=1 } !($0 in o)' "$cands" > "$snap"
+  n=$(wc -l < "$snap" | tr -d ' ')
+  if [ "$n" -gt 0 ]; then
+    kb=$(tr '\n' '\0' < "$snap" | xargs -0 du -k 2>/dev/null | awk '{ s += $1 } END { print s+0 }')
+    if [ "$dry" != 1 ]; then
+      awk '{ print; print $0 ".d" }' "$snap" | tr '\n' '\0' | xargs -0 rm -f -- 2>/dev/null
+      while IFS= read -r d; do [ ! -e "$d" ] || left=$((left+1)); done < "$snap"
+    fi
+  fi
+  IDLE_TEST_BINS_PRUNED=$n
+  echo "mac-cleanup: idle test programs: $( [ "$dry" = 1 ] && echo 'would prune' || echo pruned ) $n not run for ${IDLE_TEST_BIN_MIN} min ($(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}')), kept open ${k_open}, failed ${left} (verdict=idle_test_programs_pruned measured=$( [ "$dirs" -gt 0 ] && [ "$bad" = 0 ] && echo true || echo false ) n_considered=${seen} dirs=${dirs} scan_failed=${bad})"
+  rm -f -- "${snap:?}" "${cands:?}" "${open:?}"
 }
 
 # Find candidate detached worktree scratch checkouts (MO-3631/3633): a directory
@@ -4364,6 +4447,7 @@ fi
 tick_arm "cargo targets" TARGET_SCAN_S TARGET_BUDGET_S && reap_idle_cargo_targets "$TARGET_ROOTS" "$tgt_idle" "$DRY"
 tick_arm "superseded artifacts" TARGET_SCAN_S TARGET_BUDGET_S && superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" "$(( ${AMUX_CARGO_MAX_TARGET_GB:-64} * 1048576 ))" "$tgt_free" "$DISK_FLOOR_GB" \
   && prune_superseded_artifacts "$TARGET_ROOTS" "$SUPERSEDED_KEEP_EFFECTIVE" "$SUPERSEDED_MIN_AGE_MIN" "$DRY" "$TARGET_BUDGET_S" \
+  && prune_idle_test_binaries "$TARGET_KEEP" "$DRY" "$tgt_free" "$DISK_FLOOR_GB" \
   && prune_kept_incremental "$TARGET_KEEP" "$DRY"
 VMS_PRUNED=0
 # Images BEFORE the trim (Mac disk RCA 20261010-162636): the trim is what hands

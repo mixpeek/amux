@@ -163,6 +163,12 @@ def _consent_message(msg_id, expect_origin, sha):
                   % (mid, origin, datetime.datetime.fromtimestamp(msg_s).isoformat()))
 
 
+# A copy of the tree takes 2 s on a calm Mac and passed 60 s at load 99
+# (2026-12-22): the script tests raised twice, and the deploy fix they were
+# checking was refused with nothing measured. A bound for a hang, not a budget.
+_COPY_TIMEOUT_S = 600
+
+
 def _patch_ids(argv, timeout=25):
     """`git <argv> | git patch-id --stable` -> {patch_id: sha}.
 
@@ -304,7 +310,7 @@ def _spa_failures(sha, node_modules):
     tmp = tempfile.mkdtemp(prefix="amux-spa-gate-")
     try:
         arch = subprocess.run(["bash", "-o", "pipefail", "-c", 'git archive "$1" | tar -x -C "$2"', "-", sha, tmp],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=_COPY_TIMEOUT_S)
         if arch.returncode != 0:
             _SPA_UNREAD["why"] = "git archive failed: " + (arch.stderr.strip().splitlines() or ["?"])[-1][:160]
             return None
@@ -356,7 +362,7 @@ def _harness_guard(sha):
     tmp = tempfile.mkdtemp(prefix="amux-harness-guard-")
     try:
         arch = subprocess.run(["bash", "-o", "pipefail", "-c", 'git archive "$1" | tar -x -C "$2"', "-", sha, tmp],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=_COPY_TIMEOUT_S)
         guard = os.path.join(tmp, "scripts", "test-harness-guard.sh")
         if arch.returncode != 0 or not os.path.exists(guard):
             return None
@@ -519,7 +525,7 @@ def _run_script_test(sha, t):
     tmp = tempfile.mkdtemp(prefix="amux-script-tests-")
     try:
         arch = subprocess.run(["bash", "-o", "pipefail", "-c", 'git archive "$1" | tar -x -C "$2"', "-", sha, tmp],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=_COPY_TIMEOUT_S)
         if arch.returncode != 0:
             return None
         if not os.path.exists(os.path.join(tmp, t)):
@@ -534,7 +540,11 @@ def _run_script_test(sha, t):
             run = [sys.executable if t.endswith(".py") else "node" if t.endswith("js") else "bash", t]
             rc, out = _run_and_end_group(run, tmp, env, _SCRIPT_TEST_TIMEOUT_S)
             if rc != 0:
-                failed = (t, "\n".join(out.strip().splitlines()[-6:]), _failing_cases(out, tmp))
+                lines = out.strip().splitlines()
+                # The cells that failed, then the end: the last six lines alone
+                # were five passing cells and "FAIL", twice, on 2026-12-22.
+                bad = [l for l in lines[:-6] if re.match(r"\s*(FAIL|not ok|✘)", l)][:8]
+                failed = (t, "\n".join(l[:300] for l in bad + lines[-6:]), _failing_cases(out, tmp))
         except subprocess.TimeoutExpired:
             failed = (t, "did not finish in %ds" % _SCRIPT_TEST_TIMEOUT_S, set())
         return failed, time.monotonic() - t0
@@ -666,6 +676,62 @@ def _spa_gates(refs):
                 "  AMUX_SKIP_SPA_GATES=1 git push ...\n")
             return 1
     return 0
+
+
+_RECEIPT_MAX_AGE_S = 24 * 3600
+
+
+def _gate_already_ran(refs):
+    """True when every commit being pushed is in a passing land-gate receipt
+    whose push_hooks leg passed: the gate ran these same three checks on
+    origin/main plus the change, minutes ago.
+
+    They ran twice for every land, the second time inside the push, which holds
+    the lock every other land needs. On 2026-12-22 a change whose gate had spent
+    853 s on them spent more than 28 min on them again there. A commit in no such receipt,
+    one edited since (another patch-id), a receipt over a day old or one that
+    cannot be read all run the checks. AMUX_PUSH_HOOKS_ALWAYS=1 runs them always."""
+    if os.environ.get("AMUX_PUSH_HOOKS_ALWAYS", "").strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    home = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_HOME") or "~/.amux/land-gate")
+    ran, now = set(), datetime.datetime.now().timestamp()
+    try:
+        names = os.listdir(os.path.join(home, "receipts"))
+    except OSError:
+        return False
+    for n in names:
+        path = os.path.join(home, "receipts", n)
+        try:
+            if not n.endswith(".json") or now - os.path.getmtime(path) > _RECEIPT_MAX_AGE_S:
+                continue
+            with open(path) as f:
+                d = json.load(f)
+            leg = (d.get("legs") or {}).get("push_hooks") or {}
+            if d.get("pass") is True and leg.get("verdict") == "push_hooks_pass" and leg.get("measured") is True:
+                ran.update(d.get("commit_patch_ids") or [])
+        except (OSError, ValueError, AttributeError):
+            continue
+    n = 0
+    for local, remote, _ in refs:
+        rng = [local, "--not", "--remotes=origin"] + ([remote] if remote.strip("0") else [])
+        shas = subprocess.run(["git", "rev-list", "--no-merges"] + rng, capture_output=True, text=True, timeout=30)
+        merges = subprocess.run(["git", "rev-list", "--merges"] + rng, capture_output=True, text=True, timeout=30)
+        if shas.returncode != 0 or merges.returncode != 0 or merges.stdout.strip():
+            return False
+        for c in shas.stdout.split():
+            show = subprocess.run(["git", "show", c], capture_output=True, timeout=60)
+            pid = subprocess.run(["git", "patch-id", "--stable"], input=show.stdout, capture_output=True, timeout=60)
+            got = pid.stdout.decode("ascii", "replace").split()
+            # An empty commit has no patch-id and changes nothing.
+            if show.returncode != 0 or (got and got[0] not in ran):
+                return False
+            n += 1
+    if not n:
+        return False
+    sys.stderr.write("amux pre-push: the land gate already ran the pushed-commit checks on these %d commit(s) and they "
+                     "passed; not run again (verdict=push_hooks_in_receipt n_considered=%d)\n" % (n, n))
+    _audit("push_hooks", "verdict=push_hooks_in_receipt commits=%d" % n)
+    return True
 
 
 def _land_gate_leg(stdin_text):
@@ -888,7 +954,8 @@ def main():
             _r = subprocess.run(["git", "log", "--name-only", "--format="] + _rng,
                                 capture_output=True, text=True, timeout=30)
             _refs.append((_p[1], _p[3], [x for x in _r.stdout.splitlines() if x.strip()]))
-        if _spa_gates(_refs) or _harness_guard_gate(_refs) or _script_tests_gate(_refs):
+        if not _gate_already_ran(_refs) and (
+                _spa_gates(_refs) or _harness_guard_gate(_refs) or _script_tests_gate(_refs)):
             return 1
     except Exception as e:
         sys.stderr.write("amux pre-push: the pushed-commit gates errored (%s); CI still runs "

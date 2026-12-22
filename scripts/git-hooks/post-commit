@@ -163,11 +163,21 @@ fi
 # The commit is the one moment the author knows which request it lands, so
 # that is where the open ones are named. The lane comes from the commit's own
 # Amux-Session trailer, which prepare-commit-msg recovers when $AMUX_SESSION is
-# empty (MR-43), as it is in isolated lanes. Fail-open, bounded to 20s (a live lookup took 9s).
+# empty (MR-43), as it is in isolated lanes. Fail-open.
+#
+# NOT FOR A REPLAYED COMMIT, AND NEVER LONGER THAN 5 s (2026-12-22). A rebase or
+# cherry-pick runs this hook for every commit it replays, and its author was
+# told when it was written: 30 replayed commits waited 40 minutes here. A replay
+# keeps its author date, so an author date over a minute before the commit date
+# is one. The old 20 s alarm killed the CLI's shell and not its children, which
+# kept the pipe open, so a slow server held a commit for 100 s. The whole
+# process group is ended now.
 _rq_lane=$(git log -1 --format='%(trailers:key=Amux-Session,valueonly,separator=)' 2>/dev/null)
 if [ -n "$_rq_lane" ] && [ "$_rq_lane" != "(human)" ] && command -v amux >/dev/null 2>&1 \
+   && [ "$(git log -1 --format='%ct %at' 2>/dev/null | awk '{ print ($1 - $2 > 60) ? 1 : 0 }')" = 0 ] \
    && ! git log -1 --format=%B 2>/dev/null | grep -Eq 'MSG-[0-9]+'; then
-  _rq_open=$(perl -e 'alarm 20; exec @ARGV' amux requests "$_rq_lane" --open --json 2>/dev/null \
+  _rq_open=$(perl -e 'my $t = shift; my $p = fork; exit 1 unless defined $p; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
+    $SIG{ALRM} = sub { kill "KILL", -$p; exit 124 }; alarm $t; waitpid($p, 0); exit($? >> 8)' "${AMUX_COMMIT_REQUESTS_S:-5}" amux requests "$_rq_lane" --open --json 2>/dev/null \
     | python3 -c '
 import json, sys
 try:

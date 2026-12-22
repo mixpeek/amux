@@ -56,6 +56,11 @@ superseded_keep 3 "$T" 999999999 > "$FIX/keep.txt"
 check "under the cap: keep stays 3" 3 "$SUPERSEDED_KEEP_EFFECTIVE"
 superseded_keep 1 "$T" 1 > "$FIX/keep.txt"
 check "never below 1" 1 "$SUPERSEDED_KEEP_EFFECTIVE"
+superseded_keep 3 "$T" 999999999 48 150 > "$FIX/keep.txt"
+check "under the disk floor: keep lowered to 1" 1 "$SUPERSEDED_KEEP_EFFECTIVE"
+superseded_keep 3 "$T" 999999999 -1 150 > "$FIX/keep.txt"
+check "free space unread (-1): keep stays 3" 3 "$SUPERSEDED_KEEP_EFFECTIVE"
+check "and no line claims -1G free" no "$(grep -q -- '-1G free' "$FIX/keep.txt" && echo yes || echo no)"
 superseded_keep 3 "$T" 1 > /dev/null; run "$SUPERSEDED_KEEP_EFFECTIVE" 60
 check "over the cap, the second newest goes too" no "$(ex "$D/mvs_shard-4444444444444444")"
 check "over the cap, the newest stays" yes "$(ex "$D/mvs_shard-5555555555555555")"
@@ -177,5 +182,30 @@ case "$TARGET_ROOTS" in "$HOME/.amux/tmp@3:$HOME/.amux/tmp@9:"*) r=yes ;; *) r=n
 check "per-worker targets (~/.amux/tmp@3) are scanned before the deep walk" yes "$r"
 check "wired into the tick" yes "$(grep -q 'prune_superseded_artifacts "$TARGET_ROOTS"' "$TICK" && echo yes || echo no)"
 check "the tick passes the free space and floor" yes "$(grep -q 'superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" .* "$tgt_free" "$DISK_FLOOR_GB"' "$TICK" && echo yes || echo no)"
+
+
+echo "idle test programs: under the floor, one not run for hours goes even as the newest copy (disk RCA 20261222-091713)"
+idle_mk() {
+  mk; f="$D/board_api-abababababababab"; echo x > "$f"; chmod +x "$f"; : > "$f.d"; aged "$f" 5
+  g="$D/tools_api-cdcdcdcdcdcdcdcd"; echo x > "$g"; chmod +x "$g"; aged "$g" 1
+}
+idle_mk; prune_idle_test_binaries "$T" 0 48 150 > "$FIX/idle.txt"
+check "the newest copy, idle 5 h, goes" no "$(ex "$f")"
+check "with its .d" no "$(ex "$f.d")"
+check "one run an hour ago stays" yes "$(ex "$g")"
+check "a library stays" yes "$(ex "$D/libmvs_shard-aaaaaaaaaaaaaaaa.rlib")"
+check "it is said, with the count" yes "$(grep -q 'pruned [1-9][0-9]* not run for 120 min.*verdict=idle_test_programs_pruned' "$FIX/idle.txt" && echo yes || echo no)"
+check "and out of how many" yes "$(grep -q 'measured=true n_considered=7 dirs=1 scan_failed=0' "$FIX/idle.txt" && echo yes || echo no)"
+prune_idle_test_binaries "$FIX/no-such-target" 0 48 150 > "$FIX/idle.txt"
+check "with no folder to look in, 0 is not a measurement" yes "$(grep -q 'pruned 0 .*measured=false n_considered=0 dirs=0' "$FIX/idle.txt" && echo yes || echo no)"
+chmod 000 "$D"; prune_idle_test_binaries "$T" 0 48 150 > "$FIX/idle.txt"; chmod 755 "$D"
+[ "$(id -u)" = 0 ] || check "a folder it cannot read is not a measurement either" yes "$(grep -q 'measured=false .*scan_failed=[1-9]' "$FIX/idle.txt" && echo yes || echo no)"
+idle_mk; prune_idle_test_binaries "$T" 0 151 150 > /dev/null; check "above the floor nothing goes" yes "$(ex "$f")"
+idle_mk; prune_idle_test_binaries "$T" 1 48 150 > /dev/null; check "a dry run deletes nothing" yes "$(ex "$f")"
+idle_mk; touch -a "$f" 2>/dev/null; prune_idle_test_binaries "$T" 0 48 150 > /dev/null; check "old but read just now stays" yes "$(ex "$f")"
+idle_mk; { cat "$FIX/lsof.base"; echo "board_api 9 me txt REG 1,18 2 3 $f"; } > "$FIX/lsof.open"
+LSOF_CMD="cat $FIX/lsof.open"; prune_idle_test_binaries "$T" 0 48 150 > "$FIX/idle.txt"; check "one a process holds open stays" yes "$(ex "$f")"
+LSOF_CMD=false; prune_idle_test_binaries "$T" 0 48 150 > "$FIX/idle.txt"; check "with no lsof nothing goes" yes "$(ex "$f")"
+LSOF_CMD="cat $FIX/lsof.base"
 
 [ "$fails" -eq 0 ] && echo "PASS: superseded-artifact arm" || { echo "FAIL: $fails cell(s)"; exit 1; }

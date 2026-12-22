@@ -86,7 +86,7 @@ busy, though, and the job is different.
   - **A11. A change to shared infrastructure is proven against the failure it can cause.**
     It is added from 2026-10-29: the tmux control client passed every test and still
     crashed the tmux server holding the whole fleet.
-- **The ethos's nine rules stay** as the review lens. VISION.md links to them and does not
+- **The ethos's rules stay** as the review lens. VISION.md links to them and does not
   repeat them.
 - **Commit bodies and board cards name what they touch,** for example `Vision: A1, A5`.
   The land gate's review reads the cited invariants.

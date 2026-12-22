@@ -7221,3 +7221,14 @@ CARD: none (this lane's board is off)
 SYMPTOM: on a critical host the boundary guard matches its `heavy` patterns against the whole Bash command, quoted text included. Between 08:02 and 08:20 it refused six commands from this lane that ran no build and no test: `git show origin/main:scripts/safe-cargo.sh | awk ...`, a `ps | grep` for running gates, a heredoc writing an audit document, a `grep` of review-tiers.txt, a `sed` of land_gate.py, and a Python read of the guard's own log. The refusals are in ~/.amux/logs/boundaries.jsonl (`resources_refused`, boundary resources).
 COST: six rewritten commands in one turn. It also teaches lanes to reach for AMUX_RESOURCES_ACK on harmless commands, which weakens the record of real overrides.
 FIX: proposed, owner-tier (scripts/hooks/boundary-guard.py): match `heavy` at command positions only, with quoted strings and heredoc bodies removed, except the argument of `bash -c`, `sh -c` and `eval`. Add the `git show ... | awk` case to `heavy_allow_examples`.
+
+## A foreground land that updates itself while waiting runs its whole land gate again
+AREA: land
+SEVERITY: costs-time
+STATUS: fixed (this commit)
+DATE: 2026-12-22
+SESSION: amux-frustrations
+CARD: none (this lane's board is off)
+SYMPTOM: e3bcd0240 passed its land gate (Rust 3132 s, e2e 2727 s, review) at about 06:10. While it waited for the push lock a newer land was installed, the waiter logged "re-executing at its place verdict=land_self_upgrade_reexec", and the new process ran the gate from the start, at place 13 of 13 in the gate line. The re-exec replayed `amux land` without AMUX_LAND_GUARDED; a detached land carries that flag, a foreground one did not. The log line says "at its place", which was true of the push queue and false of the gate.
+COST: a passed 90-minute gate thrown away, and the fix for main's red `rust` check sent to the back of a 13-deep line while swap held the machine to one gate slot. Every foreground waiter is exposed each time the land code version changes.
+FIX: the self-upgrade re-exec sets AMUX_LAND_GUARDED=1 and logs verdict=land_reexec_keeps_gate. scripts/test-land-reexec-keeps-gate.sh counts the gate's runs across a re-exec (one, and two with the fix removed).

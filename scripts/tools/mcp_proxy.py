@@ -15,12 +15,18 @@ Three tools, so a worker's context holds three schemas, not four hundred:
 
 Files: an app reads and writes only inside the worker's folder (the directory
 the worker was started in, or AMUX_TOOLS_ROOT) and its scratch folder ($TMPDIR
-when it is the worker's ~/.amux/tmp/<worker>). Each call is a line in
+when it is the worker's ~/.amux/tmp/<worker>), its shared Craft folder and the
+asset libraries. Some builds take each folder option once (WordCraft, GridCraft,
+PdfCraft, PhotoCraft and TextureCraft, 2026-12-21, exit 2 on the second): such an
+app gets one session per folder, and opening a file picks the folder it is in.
+Each call is a line in
 ~/.amux/logs/tools-mcp.jsonl with a verdict.
 """
+import collections
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -137,15 +143,20 @@ def registry_args(tid):
         return ["mcp", "--headless", "--automation-read-root", "{read}", "--automation-write-root", "{write}"]
 
 
-class App:
-    """One app's headless MCP server, started on first use."""
+# How the apps' argument parsers say an option was repeated (clap; PdfCraft's own).
+ONE_FOLDER = re.compile(r"root\b.*(cannot be used multiple times|given twice)")
 
-    def __init__(self, tid, binary):
-        self.tid, self.binary = tid, binary
+
+class App:
+    """One app's headless MCP server, started on first use. With `only`, it is
+    confined to that one folder instead of all of them."""
+
+    def __init__(self, tid, binary, only=None):
+        self.tid, self.binary, self.only = tid, binary, only
         self.proc, self.lock, self.next_id, self.last = None, threading.Lock(), 1, time.time()
 
     def _argv(self):
-        rs = roots()
+        rs = [self.only] if self.only else roots()
         argv = [self.binary]
         for a in registry_args(self.tid):
             if a == "{read}" or a == "{write}":
@@ -156,6 +167,8 @@ class App:
         # gets its own arguments and nothing more: passing the flags makes it
         # refuse to start (12-14: FilmCraft, LightCraft, LoopCraft).
         if "{read}" not in registry_args(self.tid):
+            return argv
+        if self.only:
             return argv
         # The app's shared folder, so a worker can save where the owner looks.
         shared = craft_dir(self.tid)
@@ -195,7 +208,9 @@ class App:
             if line is None:
                 code = self.proc.poll() if self.proc else None
                 self.proc = None
-                raise RuntimeError(f"{self.tid} exited (code {code})")
+                self.err.join(2)
+                said = " ".join(self.said).strip()
+                raise RuntimeError(f"{self.tid} exited (code {code})" + (f": {said[:400]}" if said else ""))
             try:
                 m = json.loads(line)
             except ValueError:
@@ -210,6 +225,12 @@ class App:
             lines.put(line)
         lines.put(None)
 
+    def _read_err(self, proc, said):
+        """Keep the last lines the app wrote to stderr: they say why it exited."""
+        for line in proc.stderr:
+            if line.strip():
+                said.append(line.strip())
+
     def _kill(self, why):
         p, self.proc = self.proc, None
         if p and p.poll() is None:
@@ -220,7 +241,11 @@ class App:
         argv = self._argv()
         self.lines = queue.Queue()
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, text=True, bufsize=1, cwd=roots()[0])
+                                     stderr=subprocess.PIPE, text=True, errors="replace", bufsize=1,
+                                     cwd=self.only or roots()[0])
+        self.said = collections.deque(maxlen=6)
+        self.err = threading.Thread(target=self._read_err, args=(self.proc, self.said), daemon=True)
+        self.err.start()
         threading.Thread(target=self._read, args=(self.proc, self.lines), daemon=True).start()
         try:
             self._rpc("initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
@@ -230,7 +255,7 @@ class App:
             # A server that refused the handshake must not be reused uninitialised.
             self._kill("start_failed")
             raise
-        log("tools_app_started", app=self.tid, pid=self.proc.pid, roots=roots())
+        log("tools_app_started", app=self.tid, pid=self.proc.pid, roots=[self.only] if self.only else roots())
 
     def call(self, method, params):
         with self.lock:
@@ -253,6 +278,74 @@ class App:
             self.lock.release()
 
 
+def every_root(tid):
+    """Every folder this worker's session of the app may use, its own first."""
+    out = list(roots())
+    for r in [craft_dir(tid)] + library_roots():
+        if r not in out:
+            out.append(r)
+    return out
+
+
+def paths_in(value):
+    """The absolute paths anywhere in a tool's arguments."""
+    if isinstance(value, str):
+        return [value] if os.path.isabs(value) else []
+    if isinstance(value, dict):
+        value = list(value.values())
+    return [p for v in value for p in paths_in(v)] if isinstance(value, list) else []
+
+
+def root_of(path, rs):
+    """The deepest of `rs` that holds `path`, or None."""
+    real = os.path.realpath(path)
+    held = [r for r in rs if real == r or real.startswith(r.rstrip(os.sep) + os.sep)]
+    return max(held, key=len) if held else None
+
+
+class FolderApp:
+    """An app whose build takes one folder: one session per folder, each keeping
+    its own open documents. A call that names a file which exists uses that
+    file's folder; any other call stays where the last one went. A document can
+    be saved only in the folder it was opened in, and a refusal says so."""
+
+    def __init__(self, tid, binary):
+        self.tid, self.binary, self.by_root, self.at = tid, binary, {}, None
+
+    def call(self, method, params):
+        rs = every_root(self.tid)
+        named = paths_in((params or {}).get("arguments"))
+        opening = [r for r in (root_of(p, rs) for p in named if os.path.isfile(p)) if r]
+        with APPS_LOCK:
+            here = self.at if self.at in rs else None
+            # A save over a file elsewhere must not leave the open document.
+            tool = (params or {}).get("name") or ""
+            if opening and not (here and SAVES.search(tool)):
+                here = opening[0]
+            elif not here:
+                here = next((r for r in (root_of(p, rs) for p in named) if r), rs[0])
+            self.at = here
+            if here == craft_dir(self.tid):
+                os.makedirs(here, exist_ok=True)
+            one = self.by_root.setdefault(here, App(self.tid, self.binary, here))
+        res = one.call(method, params)
+        outside = [p for p in named if root_of(p, [here]) is None]
+        if outside and isinstance(res, dict) and res.get("isError"):
+            log("tools_one_folder_refused", app=self.tid, folder=here, named=outside[:3])
+            res = dict(res, content=list(res.get("content") or []) + [{"type": "text", "text":
+                       f"{self.tid} works in one folder per document, and this one is in {here}. Save it there, "
+                       f"then copy the file to {os.path.dirname(outside[0])}."}])
+        return res
+
+    def sessions(self):
+        return list(self.by_root.values())
+
+    def stop(self, why):
+        for a in self.sessions():
+            a.stop(why)
+
+
+SAVES = re.compile(r"save|export|extract|render|screenshot", re.I)
 APPS = {}
 APPS_LOCK = threading.Lock()
 INSTALL_LOCK = threading.Lock()
@@ -338,10 +431,28 @@ def app(tid):
         return a
 
 
+def ask(tid, method, params):
+    """Call the app. One that refuses a second folder is switched to one
+    session per folder, found by trying rather than kept in a list, so a build
+    that changes its mind either way needs no edit here."""
+    a = app(tid)
+    try:
+        return a.call(method, params)
+    except RuntimeError as e:
+        if isinstance(a, FolderApp) or not ONE_FOLDER.search(str(e)):
+            raise
+        log("tools_app_one_folder", app=tid, said=str(e)[:200])
+        with APPS_LOCK:
+            if APPS.get(tid) is a:
+                APPS[tid] = FolderApp(tid, a.binary)
+            a = APPS[tid]
+        return a.call(method, params)
+
+
 def reaper():
     while True:
         time.sleep(60)
-        for a in list(APPS.values()):
+        for a in [x for v in list(APPS.values()) for x in (v.sessions() if isinstance(v, FolderApp) else [v])]:
             if a.proc and time.time() - a.last > IDLE_S:
                 a.stop("idle")
 
@@ -368,7 +479,7 @@ TOOLS = [
     {"name": "craft_call",
      "description": "Call one of an app's tools. The app keeps its open documents between calls, so open_file, "
                     "edit, then save_file. Paths must be inside your folder, your scratch folder, the app's shared folder "
-                    "or a `library` folder from craft_apps. Its answer, "
+                    "or a `library` folder from craft_apps; some apps save a document only in the folder it was opened in, and say so. Its answer, "
                     "images included, is returned as the app gave it. An app idle for 30 minutes is stopped and "
                     "loses unsaved changes: save before a long pause.",
      "inputSchema": {"type": "object", "properties": {
@@ -398,7 +509,7 @@ def handle_call(name, args):
                     if more else "" if out else " None installed yet: scripts/tools/sync.py installs them.")
             return text(json.dumps(out, indent=1) + note)
         if name == "craft_tools":
-            res = app(tid).call("tools/list", {})
+            res = ask(tid, "tools/list", {})
             tools = res.get("tools", [])
             if args.get("tool"):
                 one = [t for t in tools if t.get("name") == args["tool"]]
@@ -408,7 +519,7 @@ def handle_call(name, args):
             brief = [{"name": t["name"], "about": (t.get("description") or "").split(". ")[0][:200]} for t in tools]
             return text(json.dumps(brief, indent=1))
         if name == "craft_call":
-            res = app(tid).call("tools/call", {"name": args["tool"], "arguments": args.get("arguments") or {}})
+            res = ask(tid, "tools/call", {"name": args["tool"], "arguments": args.get("arguments") or {}})
             log("tools_call", app=tid, tool=args["tool"], ok=not res.get("isError"), ms=int((time.time() - t0) * 1000))
             return res
         return text(f"unknown tool {name}", True)

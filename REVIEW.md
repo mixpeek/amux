@@ -22,6 +22,20 @@ Add a line when the review keeps missing, or keeps flagging, the same thing.
   continue, re-prompt, wake, notice) that does not compute what changed since its last
   send, counts a read-only check as progress, or has no stop condition and backoff
   (ethos rule 9). Each one is a full model turn over the worker's context.
+- **In the model's way** (ethos rule 10, VISION A2): new code that holds a capable worker back
+  or decides for it, with no hard limit behind it. Name the worker's task and where it stops:
+  - a refusal, hold, approval or question to the owner outside his boundary (money, anyone
+    outside the company, customer or production data, what cannot be undone beyond the
+    worker's own lane, server-enforced approvals)
+  - a regex or fixed list that judges what a worker meant, then blocks, files a card or
+    reroutes on it
+  - finished work made to wait behind unfinished work, or a queue, date or hold that names no
+    cause and does not end when its cause clears
+  - text or routing that makes a worker hand the owner's request, or part of it, to another worker
+  - a hard-typed list of models, tools or accounts where a live source exists, or a menu entry
+    this account cannot use
+  - a cap on what the model may read or do, set for a weaker model, with no setting to lift it
+  A payment, credential, outbound, data-loss or machine-capacity limit is never a finding here.
 - **Harm to other lanes:** killing processes by pattern, a fixed path in a shared
   `/tmp`, rewriting a script in place while it may be running, `8822`.
 - **The dashboard:** an SSE data source with no polling fallback, a second row of

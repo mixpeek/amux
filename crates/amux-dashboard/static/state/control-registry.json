@@ -1056,26 +1056,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_chatxAttach": {
-      "kind": "command._chatxAttach",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_chatxBack": {
       "kind": "command._chatxBack",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_chatxEnter": {
-      "kind": "command._chatxEnter",
+    "_chatxFetchCur": {
+      "kind": "command._chatxFetchCur",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_chatxFetchCur": {
-      "kind": "command._chatxFetchCur",
+    "_chatxLoad": {
+      "kind": "command._chatxLoad",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1092,20 +1086,8 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_chatxOnKey": {
-      "kind": "command._chatxOnKey",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_chatxOpen": {
       "kind": "command._chatxOpen",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_chatxPaste": {
-      "kind": "command._chatxPaste",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1128,8 +1110,8 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_chatxSend": {
-      "kind": "command._chatxSend",
+    "_chatxRenderHead": {
+      "kind": "command._chatxRenderHead",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1938,6 +1920,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictAddSnippet": {
+      "kind": "command._dictAddSnippet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictAddWord": {
       "kind": "command._dictAddWord",
       "feedback_required": true,
@@ -1980,6 +1968,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictDelSnippet": {
+      "kind": "command._dictDelSnippet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictDelWord": {
       "kind": "command._dictDelWord",
       "feedback_required": true,
@@ -1988,6 +1982,12 @@
     },
     "_dictDelete": {
       "kind": "command._dictDelete",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictEditSnippet": {
+      "kind": "command._dictEditSnippet",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -2786,6 +2786,12 @@
     },
     "_emailThemesRefresh": {
       "kind": "command._emailThemesRefresh",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_embedRow": {
+      "kind": "command._embedRow",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -3714,6 +3720,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeAttach": {
+      "kind": "command._homeAttach",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeBack": {
+      "kind": "command._homeBack",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeBootChoice": {
       "kind": "command._homeBootChoice",
       "feedback_required": true,
@@ -3726,8 +3744,116 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_homeIdeaStart": {
-      "kind": "command._homeIdeaStart",
+    "_homeChange": {
+      "kind": "command._homeChange",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeClear": {
+      "kind": "command._homeClear",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeCloseDetails": {
+      "kind": "command._homeCloseDetails",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeCloseThread": {
+      "kind": "command._homeCloseThread",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeDelete": {
+      "kind": "command._homeDelete",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeDetails": {
+      "kind": "command._homeDetails",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeEnginePaint": {
+      "kind": "command._homeEnginePaint",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeEngineSet": {
+      "kind": "command._homeEngineSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeEnsureTimer": {
+      "kind": "command._homeEnsureTimer",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeEnter": {
+      "kind": "command._homeEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeFind": {
+      "kind": "command._homeFind",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeKey": {
+      "kind": "command._homeKey",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeLeave": {
+      "kind": "command._homeLeave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeListHtml": {
+      "kind": "command._homeListHtml",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeLoadOutcome": {
+      "kind": "command._homeLoadOutcome",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeMenu": {
+      "kind": "command._homeMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeMenuShow": {
+      "kind": "command._homeMenuShow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeModePaint": {
+      "kind": "command._homeModePaint",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeNew": {
+      "kind": "command._homeNew",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -3738,8 +3864,56 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeOpenOutcome": {
+      "kind": "command._homeOpenOutcome",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeOutcomeIndexLoad": {
       "kind": "command._homeOutcomeIndexLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homePaint": {
+      "kind": "command._homePaint",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homePaste": {
+      "kind": "command._homePaste",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeRefresh": {
+      "kind": "command._homeRefresh",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeRenderList": {
+      "kind": "command._homeRenderList",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeRenderWork": {
+      "kind": "command._homeRenderWork",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeSend": {
+      "kind": "command._homeSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeSetMode": {
+      "kind": "command._homeSetMode",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -3750,8 +3924,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeShowThread": {
+      "kind": "command._homeShowThread",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeShowWork": {
       "kind": "command._homeShowWork",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_homeTerm": {
+      "kind": "command._homeTerm",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -5810,6 +5996,12 @@
     },
     "_peekMessagesRender": {
       "kind": "command._peekMessagesRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekModelEdit": {
+      "kind": "command._peekModelEdit",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -8436,14 +8628,86 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_workDelete": {
+      "kind": "command._workDelete",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workEdit": {
+      "kind": "command._workEdit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workEnd": {
+      "kind": "command._workEnd",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_workFrontierFor": {
       "kind": "command._workFrontierFor",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_workMark": {
+      "kind": "command._workMark",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workMenu": {
+      "kind": "command._workMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workOpen": {
+      "kind": "command._workOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workPromote": {
+      "kind": "command._workPromote",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_workQueueLog": {
       "kind": "command._workQueueLog",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workStart": {
+      "kind": "command._workStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workStartCancel": {
+      "kind": "command._workStartCancel",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workStartRun": {
+      "kind": "command._workStartRun",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workStartShow": {
+      "kind": "command._workStartShow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workWaking": {
+      "kind": "command._workWaking",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -8546,6 +8810,12 @@
     },
     "_zipBeacon": {
       "kind": "command._zipBeacon",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_zoomFollow": {
+      "kind": "command._zoomFollow",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -10070,6 +10340,12 @@
     },
     "toggleYoloDefault": {
       "kind": "command.toggleYoloDefault",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "updateActiveCount": {
+      "kind": "command.updateActiveCount",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

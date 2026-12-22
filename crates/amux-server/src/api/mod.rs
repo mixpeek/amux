@@ -293,6 +293,7 @@ pub(crate) mod worktree_profiles;
 pub mod outcome_plan;
 pub mod intent;
 pub mod intent_store;
+pub mod work;
 pub mod intent_items;
 pub mod intent_record;
 pub mod worker_exec;
@@ -560,6 +561,7 @@ pub fn router_with_connector_transport(
         .merge(outcome_plan::routes())
         .merge(intent::routes())
         .merge(intent_store::routes())
+        .merge(work::routes())
         .merge(intent_items::routes())
         .merge(worker_exec::routes())
         .merge(chat_threads::routes())
