@@ -660,9 +660,22 @@ fn some_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<St
 /// usage list (owner, 2026-12-22). The folder stays discovered; a hidden one
 /// is listed under `claude_profiles_hidden` and is no longer probed. The
 /// server's own folder can be renamed but not hidden: it is the `claude` row
-/// the rest of Settings reads.
-async fn post_profile_choice(State(state): State<AppState>, Json(body): Json<ProfileChoiceBody>) -> Response {
+/// the rest of Settings reads. Owner only; `/api/prefs` refuses the key.
+async fn post_profile_choice(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ProfileChoiceBody>,
+) -> Response {
     use super::usage_profiles::{clean_name, dir_key, own_dir, parse_choices, PREF_KEY};
+    // The owner's view of their own quota: a worker that could hide a profile
+    // would also stop it being probed (amux-trial-sync review, 2026-12-22).
+    if !super::standing_approvals::is_owner_request(&headers) {
+        tracing::warn!(target: "amux::usage_probe", provider = "claude", verdict = "profile_choice_refused_not_owner",
+            measured = true, n_considered = 1, config_dir = %body.config_dir,
+            "a Claude profile rename or hide came from a worker or an unproven caller; refused");
+        return (StatusCode::FORBIDDEN, Json(json!({"code": "owner_only",
+            "error": "owner_only: only the owner renames or hides a Claude profile"}))).into_response();
+    }
     let dir = dir_key(&body.config_dir);
     if dir.is_empty() || !dir.starts_with('/') {
         return (StatusCode::BAD_REQUEST, Json(json!({"code": "config_dir_required",
@@ -2723,6 +2736,8 @@ mod tests {
     #[tokio::test]
     async fn a_profile_can_be_renamed_and_hidden_and_shown_again() {
         use super::super::usage_profiles::{ClaudeProfiles, HiddenProfile, ProfileReading};
+        // A host with no owner credential: a request with no worker header is the owner.
+        let _owner = crate::api::human_proof::test_override::set(crate::api::human_proof::Mode::parse(None), false);
         let team = "/Users/x/.claude-team".to_string();
         let asked: Arc<std::sync::Mutex<Vec<Vec<String>>>> = Arc::default();
         let seen = asked.clone();
@@ -2764,16 +2779,19 @@ mod tests {
             codex: unavailable.clone(),
             gemini: unavailable,
         }));
-        let post = |body: Value| {
+        let post_as = |worker: Option<&'static str>, body: Value| {
             let app = app.clone();
             async move {
+                let mut req = Request::builder()
+                    .method("POST")
+                    .uri("/api/usage/profiles")
+                    .header("content-type", "application/json");
+                if let Some(w) = worker {
+                    req = req.header("x-amux-session", w);
+                }
                 let res = app
                     .oneshot(
-                        Request::builder()
-                            .method("POST")
-                            .uri("/api/usage/profiles")
-                            .header("content-type", "application/json")
-                            .body(Body::from(body.to_string()))
+                        req.body(Body::from(body.to_string()))
                             .unwrap(),
                     )
                     .await
@@ -2783,12 +2801,19 @@ mod tests {
                 (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
             }
         };
+        let post = |body: Value| post_as(None, body);
         let label_of = |body: &Value, dir: &str| {
             body["providers"].as_array().unwrap().iter().find(|p| p["config_dir"] == dir).map(|p| p["label"].clone())
         };
 
         let (_, body) = get(&app).await;
         assert_eq!(label_of(&body, &team), Some(json!("Claude · team")));
+
+        // A worker cannot hide or rename the owner's profiles.
+        let (status, err) = post_as(Some("some-worker"), json!({"config_dir": team, "hidden": true})).await;
+        assert_eq!((status, err["code"].as_str()), (StatusCode::FORBIDDEN, Some("owner_only")));
+        let (_, body) = get(&app).await;
+        assert_eq!(label_of(&body, &team), Some(json!("Claude · team")), "the refused hide changed nothing");
 
         let (status, saved) = post(json!({"config_dir": format!("{team}/"), "name": "  Watrfall "})).await;
         assert_eq!((status, saved["name"].as_str()), (StatusCode::OK, Some("Watrfall")));
