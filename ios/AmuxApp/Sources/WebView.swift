@@ -73,11 +73,11 @@ struct WebView: UIViewRepresentable {
         twoFinger.delegate = context.coordinator
         webView.addGestureRecognizer(twoFinger)
 
-        // Pull-to-refresh
+        // Pull-to-refresh, only where a reload helps (Coordinator.applyPull).
         let refresh = UIRefreshControl()
         refresh.addTarget(context.coordinator, action: #selector(Coordinator.handleRefresh(_:)), for: .valueChanged)
-        webView.scrollView.addSubview(refresh)
         context.coordinator.refreshControl = refresh
+        context.coordinator.applyPull(webView, wanted: offline != nil || loadError != nil || offDashboard)
         context.coordinator.webView = webView
         DispatchQueue.main.async { onWebView(webView) }
         #if DEBUG && targetEnvironment(simulator)
@@ -167,6 +167,7 @@ struct WebView: UIViewRepresentable {
         let previous = context.coordinator.parent.url
         let wasActive = context.coordinator.parent.isActive
         context.coordinator.parent = self
+        context.coordinator.applyPull(webView, wanted: offline != nil || loadError != nil || offDashboard)
         if isActive && !wasActive { context.coordinator.takeBridges(webView) }
         if context.coordinator.requestedURL != url {
             context.coordinator.requestedURL = url
@@ -744,7 +745,22 @@ struct WebView: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
+        /// THE DASHBOARD HAS NO PULL-TO-REFRESH. It scrolls inside its own
+        /// panes, so the web view's outer scroll view always sits at its top:
+        /// every downward drag a pane did not take (a list already at its top,
+        /// a drag that starts on the header) pulled the whole page and reloaded
+        /// it (owner, 2026-12-22: "scroll down from the top keeps hijacking").
+        /// The page reconnects by itself (watchdog, reconnect probe), so the
+        /// pull stays only where a reload is the way out: offline, an error,
+        /// or a page that is not the dashboard. The outer bounce goes with it,
+        /// so a drag at the top no longer drags the whole page.
+        func applyPull(_ webView: WKWebView, wanted: Bool) {
+            guard WebView.setPull(webView.scrollView, refresh: refreshControl, wanted: wanted) else { return }
+            logger.info("verdict=pull_refresh_\(wanted ? "on" : "off", privacy: .public) host=\(webView.url?.host ?? "-", privacy: .public)")
+        }
+
         @objc func handleRefresh(_ sender: UIRefreshControl) {
+            logger.info("verdict=pull_refresh_reload host=\(self.webView?.url?.host ?? "-", privacy: .public)")
             triedSavedCopy = false
             webView?.reload()
             armWatchdog(host: webView?.url?.host ?? parent.url.host)
@@ -770,6 +786,15 @@ final class SelfHostedTrust: NSObject, URLSessionDelegate {
 
 // Exposed for back/forward control from ContentView
 extension WebView {
+    /// Puts the pull-to-refresh and the outer bounce in the wanted state.
+    /// True when anything changed (Coordinator.applyPull logs it).
+    @discardableResult
+    static func setPull(_ sv: UIScrollView, refresh: UIRefreshControl?, wanted: Bool) -> Bool {
+        guard (sv.refreshControl != nil) != wanted || sv.bounces != wanted else { return false }
+        sv.refreshControl = wanted ? refresh : nil
+        sv.bounces = wanted
+        return true
+    }
     static func goBack(in webView: WKWebView?) { webView?.goBack() }
     static func goForward(in webView: WKWebView?) { webView?.goForward() }
 }
