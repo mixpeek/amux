@@ -41,6 +41,15 @@
 //! insurance and health logins; nothing reaches an agent-usable profile unless
 //! a human named the site.
 //!
+//! A COPIED COOKIE IS NOT A LOGIN (2026-12-21). A pass said `signed_in` for
+//! Slack from cookie names while app.slack.com showed the sign-in page. So
+//! `signed_in` now holds only sites whose page was loaded in the profile and
+//! stayed off a sign-in page ([`judge`]). Sites with no page to check
+//! ([`CHECKS`], or `"check": {"site": "url"}` in the registry entry) are
+//! `unproven`. If a check finds the copied login dead, the profile gets back
+//! the cookies it had for that site before the copy, so a pass cannot replace
+//! a working login with a dead one. `"check": false` turns the page loads off.
+//!
 //! A profile whose browser is running is skipped (its DB is live) and retried
 //! on the next pass.
 
@@ -60,6 +69,50 @@ pub struct SyncSpec {
     pub chrome_identity: Option<String>,
     pub chrome_profile: Option<String>,
     pub sites: Vec<String>,
+    /// The page that needs a login, per listed site that has one.
+    pub checks: Vec<(String, String)>,
+}
+
+/// Pages that send a signed-out visitor to a sign-in page. A site's front page
+/// proves nothing: it loads for everyone.
+pub const CHECKS: &[(&str, &str)] = &[
+    ("slack.com", "https://app.slack.com/client"),
+    ("github.com", "https://github.com/settings/profile"),
+    ("cloudflare.com", "https://dash.cloudflare.com/profile"),
+];
+
+fn checks_for(sync: &serde_json::Value, sites: &[String]) -> Vec<(String, String)> {
+    let own = sync.get("check");
+    if own.and_then(|c| c.as_bool()) == Some(false) {
+        return vec![];
+    }
+    sites
+        .iter()
+        .filter(|s| !is_session_bound(s))
+        .filter_map(|s| {
+            let named = own.and_then(|c| c.get(s)).and_then(|u| u.as_str()).filter(|u| u.starts_with("https://"));
+            let url = named.or_else(|| CHECKS.iter().find(|(c, _)| c == s).map(|(_, u)| *u))?;
+            Some((s.clone(), url.to_string()))
+        })
+        .collect()
+}
+
+/// What loading a check page showed: `Some(true)` signed in, `Some(false)` a
+/// sign-in page, `None` nothing either way (it did not load, or went elsewhere).
+pub fn judge(asked: &str, landed: &str, password_field: bool) -> Option<bool> {
+    let host = |u: &str| reqwest::Url::parse(u).ok().and_then(|u| u.host_str().map(str::to_string));
+    let (want, got) = (host(asked)?, host(landed)?);
+    let at = reqwest::Url::parse(landed).ok()?;
+    let words = format!("{got}{}", at.path()).to_ascii_lowercase();
+    let wall = words
+        .split(['/', '.', '-', '_'])
+        .any(|w| matches!(w, "login" | "signin" | "logon" | "authwall" | "sso" | "oauth" | "authorize"))
+        || words.contains("sign-in")
+        || words.contains("sign_in");
+    if wall || password_field {
+        return Some(false);
+    }
+    (got == want).then_some(true)
 }
 
 /// Every registry entry that opts in.
@@ -81,6 +134,7 @@ pub fn specs_from_registry(reg: &serde_json::Map<String, serde_json::Value>) -> 
                 role: e.get("role").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 chrome_identity: s.get("chrome_identity").and_then(|v| v.as_str()).map(str::to_string),
                 chrome_profile: s.get("chrome_profile").and_then(|v| v.as_str()).map(str::to_string),
+                checks: checks_for(s, &sites),
                 sites,
             })
         })
@@ -141,8 +195,16 @@ pub struct ProfileSyncReport {
     pub copied: usize,
     pub removed: usize,
     pub sessions_persisted: usize,
-    /// Listed sites with a live login in the source after the copy.
+    /// Listed sites PROVEN signed in: a page that needs the login loaded.
     pub signed_in: Vec<String>,
+    /// Listed sites whose login cookies were copied and nothing was loaded to
+    /// prove them. Not a claim either way.
+    pub unproven: Vec<String>,
+    /// Listed sites whose cookies were copied and still got a sign-in page.
+    pub signed_out: Vec<String>,
+    /// Sites given back the cookies they had before this copy, because the
+    /// copied login was dead.
+    pub kept_previous: Vec<String>,
     /// Listed sites the owner is NOT signed in to in Chrome: the profile will
     /// not be either, and only a sign-in in Chrome fixes it.
     pub not_signed_in: Vec<String>,
@@ -283,7 +345,10 @@ pub fn mirror_sites(source_db: &Path, target_db: &Path, sites: &[String], now: i
 }
 
 /// One profile, end to end. `running` says whether its browser is up.
-pub fn sync_profile(home: &Path, chrome_dir: &Path, spec: &SyncSpec, running: bool, now: i64) -> ProfileSyncReport {
+///
+/// `before` is where the profile's cookie DB as it stood is copied, for
+/// [`give_back`].
+pub fn sync_profile(home: &Path, chrome_dir: &Path, spec: &SyncSpec, running: bool, now: i64, before: &Path) -> ProfileSyncReport {
     let mut rep = ProfileSyncReport { profile: spec.profile.clone(), ..Default::default() };
     let (bound, sites): (Vec<String>, Vec<String>) = spec.sites.iter().cloned().partition(|s| is_session_bound(s));
     if !bound.is_empty() {
@@ -341,7 +406,14 @@ pub fn sync_profile(home: &Path, chrome_dir: &Path, spec: &SyncSpec, running: bo
             return rep;
         }
     };
-    match mirror_sites(&snap, &target_dir.join("Cookies"), &sites, now) {
+    let target_db = target_dir.join("Cookies");
+    if target_db.is_file() {
+        if let Err(e) = snapshot_db(&target_db, before) {
+            rep.skipped = Some(format!("could not keep a copy of the profile's own logins first: {e}"));
+            return rep;
+        }
+    }
+    match mirror_sites(&snap, &target_db, &sites, now) {
         Ok((c, r, p)) => {
             rep.copied = c;
             rep.removed = r;
@@ -355,7 +427,7 @@ pub fn sync_profile(home: &Path, chrome_dir: &Path, spec: &SyncSpec, running: bo
     let jar = bl::read_rows(&snap).map(|r| bl::summarize(&r, now)).unwrap_or_default();
     for s in &sites {
         if jar.login_for(s).is_some() {
-            rep.signed_in.push(s.clone());
+            rep.unproven.push(s.clone());
         } else {
             rep.not_signed_in.push(s.clone());
         }
@@ -363,8 +435,81 @@ pub fn sync_profile(home: &Path, chrome_dir: &Path, spec: &SyncSpec, running: bo
     rep
 }
 
+/// Apply what the check pages showed. Sites judged neither way stay unproven.
+pub fn apply_proof(rep: &mut ProfileSyncReport, proof: &[(String, Option<bool>)]) {
+    for (site, live) in proof {
+        let Some(live) = live else { continue };
+        for list in [&mut rep.unproven, &mut rep.signed_in, &mut rep.signed_out] {
+            list.retain(|s| s != site);
+        }
+        if *live { rep.signed_in.push(site.clone()) } else { rep.signed_out.push(site.clone()) }
+    }
+}
+
+/// Put back the cookies `sites` had before the copy, from the DB kept in
+/// `before`. Only the sites that had a login then, which are returned.
+pub fn give_back(home: &Path, profile: &str, before: &Path, sites: &[String], now: i64) -> rusqlite::Result<Vec<String>> {
+    let kept = before.join("Cookies");
+    if !kept.is_file() {
+        return Ok(vec![]);
+    }
+    let had = bl::summarize(&bl::read_rows(&kept)?, now);
+    let back: Vec<String> = sites.iter().filter(|s| had.login_for(s).is_some()).cloned().collect();
+    if !back.is_empty() {
+        let target = home.join("playwright-auth").join("profiles").join(profile).join("Default").join("Cookies");
+        mirror_sites(&kept, &target, &back, now)?;
+    }
+    Ok(back)
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_page_that_needs_the_login_proves_it() {
+        let slack = "https://app.slack.com/client";
+        assert_eq!(judge(slack, "https://app.slack.com/client/T1/C1", false), Some(true));
+        assert_eq!(judge(slack, "https://slack.com/workspace-signin?redir=%2Fclient", false), Some(false));
+        assert_eq!(judge("https://github.com/settings/profile", "https://github.com/login?return_to=x", true), Some(false));
+        assert_eq!(judge("https://dash.cloudflare.com/profile", "https://dash.cloudflare.com/profile", true), Some(false), "a password field on the page itself");
+        assert_eq!(judge(slack, "https://slack.com/", false), None, "the marketing page is not proof");
+        assert_eq!(judge(slack, "chrome-error://chromewebdata/", false), None, "a page that did not load is not a sign-out");
+        assert_eq!(judge("https://github.com/settings/profile", "https://github.com/settings/profile", false), Some(true));
+    }
+
+    #[test]
+    fn a_dead_copy_gives_back_the_login_the_profile_had() {
+        let t = tempfile::tempdir().unwrap();
+        let now = 1_800_000_000i64;
+        let future = (now + 86_400 * 14 + CHROME_EPOCH_OFFSET_S) * 1_000_000;
+        let chrome = t.path().join("chrome");
+        let def = t.path().join("playwright-auth/profiles/ethan/Default");
+        std::fs::create_dir_all(chrome.join("Profile 1")).unwrap();
+        std::fs::create_dir_all(&def).unwrap();
+        // The owner's Chrome holds one Slack row, the profile a login plus `lc`.
+        jar(&chrome.join("Profile 1/Cookies"), &[(".slack.com", "d", future, 1), (".github.com", "user_session", future, 1)]);
+        jar(&def.join("Cookies"), &[(".slack.com", "d", future - 1, 1), (".slack.com", "lc", future, 1)]);
+        let reg = serde_json::json!({"ethan": {"sync": {"from": "chrome", "chrome_profile": "Profile 1", "sites": ["slack.com", "github.com"]}}});
+        let spec = &specs_from_registry(reg.as_object().unwrap())[0];
+        assert_eq!(spec.checks.len(), 2);
+        let before = tempfile::tempdir().unwrap();
+        let mut rep = sync_profile(t.path(), &chrome, spec, false, now, before.path());
+        assert_eq!((rep.signed_in.len(), rep.unproven.len()), (0, 2), "a copy alone proves nothing: {rep:?}");
+        assert!(!hosts_names(&def.join("Cookies")).iter().any(|r| r.1 == "lc"), "the copy replaced the profile's rows");
+        apply_proof(&mut rep, &[("slack.com".into(), Some(false)), ("github.com".into(), Some(true))]);
+        assert_eq!((rep.signed_in.clone(), rep.signed_out.clone()), (vec!["github.com".to_string()], vec!["slack.com".to_string()]));
+        assert_eq!(give_back(t.path(), "ethan", before.path(), &rep.signed_out, now).unwrap(), vec!["slack.com"]);
+        let got = hosts_names(&def.join("Cookies"));
+        assert!(got.iter().any(|r| r.1 == "lc") && got.iter().any(|r| r.1 == "user_session"), "Slack is back and GitHub is untouched: {got:?}");
+    }
+
+    #[test]
+    fn slacks_analytics_cookies_are_not_a_login() {
+        assert!(!bl::is_login_cookie("slack.com", "cjUser") && !bl::is_login_cookie("slack.com", "optimizelySession"));
+        assert!(bl::is_login_cookie("slack.com", "d"));
+        assert!(!bl::is_auth_cookie("optimizelySession") && !bl::is_auth_cookie("cjUser"));
+        assert!(bl::is_login_cookie("example.com", "sessionid"));
+    }
 
     #[test]
     fn google_and_youtube_logins_are_never_mirrored() {

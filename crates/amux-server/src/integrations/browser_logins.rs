@@ -73,7 +73,7 @@ const NOT_AUTH: &[&str] = &[
 /// `__Secure-1PSID` (Google), `li_at` (LinkedIn), `sessionid`, `jwt`, ...
 pub fn is_auth_cookie(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    if NOT_AUTH.contains(&n.as_str()) || n.starts_with("_ga_") || n.starts_with("_hj") {
+    if NOT_AUTH.contains(&n.as_str()) || n.starts_with("_ga_") || n.starts_with("_hj") || n.starts_with("optimizely") || n.starts_with("cjuser") {
         return false;
     }
     const MARKERS: &[&str] = &[
@@ -81,6 +81,25 @@ pub fn is_auth_cookie(name: &str) -> bool {
         "refresh", "user", "account", "identity", "csrf_state", "_secure-",
     ];
     MARKERS.iter().any(|m| n.contains(m))
+}
+
+/// The cookie that IS the login, for sites whose other cookies fool the name
+/// guess. Slack's is named `d`, which no pattern matches, while its analytics
+/// cookies `cjUser` and `optimizelySession` match "user" and "sess": a profile
+/// with no Slack login read as signed in to Slack (2026-12-21).
+const LOGIN_COOKIES: &[(&str, &[&str])] = &[
+    ("slack.com", &["d"]),
+    ("github.com", &["user_session"]),
+    ("linkedin.com", &["li_at"]),
+];
+
+/// Whether `name` carries a login for `site`: its known login cookie where
+/// there is one, else [`is_auth_cookie`]'s guess.
+pub fn is_login_cookie(site: &str, name: &str) -> bool {
+    match LOGIN_COOKIES.iter().find(|(s, _)| *s == site) {
+        Some((_, names)) => names.contains(&name),
+        None => is_auth_cookie(name),
+    }
 }
 
 /// One row of a Chrome `cookies` table, as much as this module needs.
@@ -146,10 +165,10 @@ pub fn summarize(rows: &[CookieRow], now: i64) -> JarSummary {
         }
         out.cookies += 1;
         *hosts.entry(r.host.trim_start_matches('.').to_string()).or_default() += 1;
-        if !is_auth_cookie(&r.name) {
+        let Some(site) = site_of(&r.host) else { continue };
+        if !is_login_cookie(&site, &r.name) {
             continue;
         }
-        let Some(site) = site_of(&r.host) else { continue };
         let e = sites.entry(site).or_insert((0, None, false));
         e.0 += 1;
         match r.expires_unix() {
@@ -415,8 +434,10 @@ mod tests {
         assert_eq!(jar.signed_in_to(), vec!["github.com", "x.com"]);
         assert_eq!(jar.cookies, 5);
         assert_eq!(jar.cookies_expired, 1);
+        // GitHub's login is user_session. logged_in is a yes/no flag that outlives it,
+        // so the login lasts as long as user_session does.
         let gh = jar.login_for("github.com").unwrap();
-        assert_eq!(gh.expires_at, Some(now + 86_400 * 365));
+        assert_eq!(gh.expires_at, Some(now + 86_400 * 14));
         assert_eq!(jar.login_for("x.com").unwrap().expires_at, None);
         assert!(jar.login_for("brex.com").is_none(), "brex has only a tracker and an expired session");
     }
