@@ -119,6 +119,29 @@ rm -f "$lock.q"/*; : > "$log"
 ok "and an idle one found that way runs at once" 'grep -q "verdict=land_precheck_head_runs" "$log"'
 _land_precheck_release; kill "$h7" 2>/dev/null; rm -f "$D/slot-1"; unset lock
 
+echo "5g. when a repository falls idle ONE waiting enqueue leads it, and the rest keep to the slots"
+export AMUX_LAND_PRECHECK_SLOTS=1 AMUX_LAND_PRECHECK_MEM_WAIT_S=0
+sleep 60 & h8=$!; rm -f "$D"/slot-* "$D"/wait-* "$D"/lead-*; ln -s "$h8@$(_land_pstart $h8)" "$D/slot-1"
+idle="$TMP/land-idle"; mkdir -p "$idle.q"; echo lane > "$idle.q/100000000011-$h8"; : > "$log"
+crowd=()
+for i in 1 2 3 4 5 6; do
+  bash -c 'source "$1"; set +e; lock="$2"; _land_precheck_admit "me$3" "$4" enqueue; echo ran >> "$5"; sleep 6; _land_precheck_release' _ "$ROOT/amux" "$idle" "$i" "$log" "$TMP/ran5g" &
+  crowd+=($!)
+done
+for _ in $(seq 1 20); do [ "$(grep -c 'verdict=land_precheck_slot_wait' "$log")" -ge 6 ] && break; sleep 1; done
+ok "control: with a land queued all six wait" '[ "$(grep -c "verdict=land_precheck_slot_wait" "$log")" -eq 6 ] && [ ! -s "$TMP/ran5g" ]'
+rm -f "$idle.q"/*; sleep 4
+ok "the queue empties and one runs, not six (2026-12-22: 39 at once)" '[ "$(wc -l < "$TMP/ran5g" 2>/dev/null || echo 0)" -eq 1 ] && [ "$(grep -c "verdict=land_precheck_head_runs" "$log")" -eq 1 ]'
+sleep 6
+ok "the next leads once the first is done" '[ "$(wc -l < "$TMP/ran5g")" -eq 2 ]'
+kill "${crowd[@]}" "$h8" 2>/dev/null; wait "${crowd[@]}" 2>/dev/null; rm -f "$D"/slot-* "$D"/wait-*
+ln -sfn "999999@gone" "$D/lead-$(basename "$idle")"; lock="$idle"; : > "$log"
+_land_precheck_admit me "$log" enqueue
+ok "a leader that died is replaced" 'grep -q "verdict=land_precheck_head_runs" "$log"'
+_land_precheck_release
+ok "and the claim is given back" '[ -z "$(ls "$D"/lead-* 2>/dev/null)" ]'
+unset lock
+
 echo "5e. slots go to waiters in arrival order, not to whoever polls first"
 export AMUX_LAND_PRECHECK_SLOTS=1
 sleep 60 & h8=$!; rm -f "$D/slot-1" "$D"/wait-*; ln -s "$h8@$(_land_pstart $h8)" "$D/slot-1"

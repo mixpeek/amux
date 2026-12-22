@@ -10393,6 +10393,23 @@ _land_pc_slot_dir() { printf '%s\n' "$HOME/.amux/locks/precheck-slots"; }
 # from 17:37Z mvs-infra's --priority ticket headed mixpeek's queue from inside
 # a slot wait while three rechecks of waiters behind it held the slots for
 # 17-85 min, and the queue read "holder none" with 43 waiting for 25+ min.
+# _land_pc_lead <lock>: 0 for the ONE enqueue that may lead an idle repository. Every
+# enqueue waiting for a slot sees the queue empty at the same poll, and each read "nobody is
+# ahead of me" as its own: on 2026-12-22 at 20:41:55Z a mixpeek land left the queue empty
+# and 39 prechecks started in that second on a 3-slot machine, at a load of 125. The claim
+# is a link naming its process, as a slot is, so a dead leader's is taken over.
+_land_pc_lead() {
+  local _d _f _me
+  _d="$(_land_pc_slot_dir)"; mkdir -p "$_d" 2>/dev/null || return 1
+  _f="$_d/lead-$(basename "$1")"; _me="$$@$(_land_pstart $$)"
+  if [ -L "$_f" ] && ! _land_slot_live "$(readlink "$_f" 2>/dev/null)"; then
+    mv -f -- "$_f" "$_f.gone.$$" 2>/dev/null && rm -f -- "$_f.gone.$$"
+  fi
+  if ln -s "$_me" "$_f" 2>/dev/null || [ "$(readlink "$_f" 2>/dev/null)" = "$_me" ]; then
+    _LAND_PC_LEAD="$_f"; return 0
+  fi
+  return 1
+}
 _land_pc_is_head() {
   # An enqueue (not yet queued, so no q) whose repository has no holder and
   # nobody queued would lead at once: on 12-07 an amux land waited 35+ min at
@@ -10411,7 +10428,7 @@ _land_pc_is_head() {
   if [ -z "${q:-}" ] && [ -n "$_lk" ]; then
     [ ! -d "$_lk" ] || return 1
     for _t in "$_lk.q"/*; do [ ! -e "$_t" ] || return 1; done
-    return 0
+    _land_pc_lead "$_lk"; return
   fi
   [ -n "${q:-}" ] && [ -n "${tname:-}" ] && [ -f "$q/$tname" ] || return 1
   [ "$(_land_queue_head "$q")" = "$tname" ]
@@ -10561,6 +10578,10 @@ _land_pc_wait_drop() {
 }
 _land_precheck_release() {
   _land_pc_wait_drop
+  if [ -n "${_LAND_PC_LEAD:-}" ]; then
+    case "$(readlink "$_LAND_PC_LEAD" 2>/dev/null)" in "$$"|"$$"@*) rm -f -- "$_LAND_PC_LEAD" ;; esac
+    _LAND_PC_LEAD=""
+  fi
   [ -n "${_LAND_PC_SLOT:-}" ] || return 0
   case "$(readlink "$_LAND_PC_SLOT" 2>/dev/null)" in "$$"|"$$"@*) rm -f -- "$_LAND_PC_SLOT" ;; esac
   _LAND_PC_SLOT=""
