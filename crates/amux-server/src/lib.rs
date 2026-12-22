@@ -806,6 +806,8 @@ async fn async_main() {
     drop(runtime_jobs::recordings_transcribe::spawn(state.clone()));
     drop(runtime_jobs::recordings_live::spawn(state.clone()));
     drop(runtime_jobs::tailnet_watch::spawn());
+    // Optional tools: idles unless AMUX_TOOLS=1 (docs/design/external-tools.md).
+    drop(runtime_jobs::tools_sync::spawn());
     // Telegram long-poll (idles with no error when TELEGRAM_BOT_TOKEN is
     // unset — see runtime_jobs::telegram_poll's module doc for why polling,
     // not a webhook).

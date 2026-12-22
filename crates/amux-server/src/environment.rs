@@ -206,6 +206,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_TMUX_COLS", PO, "tmux pane columns"),
     k("AMUX_TMUX_ROWS", PO, "tmux pane rows"),
     k("AMUX_TODO_WIP_LIMIT", PF, "todo cards a worker may hold"),
+    k("AMUX_TOOLS", PF, "install and update the Craft apps on this machine (off by default; global)"),
     k("AMUX_TRANSCRIPT_EVIDENCE_TTL_S", PO, "transcript evidence cache TTL"),
     k("AMUX_VERSIONS_KEEP_ALL_DAYS", SF, "days every kept version of a file is retained"),
     k("AMUX_VERSIONS_KEEP_DAILY_DAYS", SF, "days one kept version per day is retained, before one per month"),

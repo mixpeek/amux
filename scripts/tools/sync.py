@@ -273,8 +273,7 @@ def install_lib():
     for f in ("amux_tools.py", "mcp_proxy.py", "sync.py", "linux-runtime-deps.sh"):
         if os.path.exists(os.path.join(HERE, f)):
             shutil.copy2(os.path.join(HERE, f), os.path.join(stage, f))
-    shutil.copy2(at.REGISTRY if os.path.exists(at.REGISTRY) else os.environ["AMUX_TOOLS_REGISTRY"],
-                 os.path.join(stage, "registry.json"))
+    shutil.copy2(at.registry_path(), os.path.join(stage, "registry.json"))
     old = lib + ".old"
     if os.path.exists(lib):
         shutil.rmtree(old, ignore_errors=True)

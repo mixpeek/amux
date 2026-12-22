@@ -145,6 +145,10 @@ pub struct Health {
     /// cost lands on the endpoint the whole fleet polls.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tailnet: Option<crate::runtime_jobs::tailnet_watch::TailnetHealth>,
+    /// Optional tools (AMUX_TOOLS): `{"enabled": false}` when off; when on,
+    /// whether a sync is running, which installer runs, and the last run's
+    /// verdict and counts. Read from memory and two small env files.
+    pub tools: crate::runtime_jobs::tools_sync::ToolsHealth,
     /// AMUX-3969b: `false` while startup reconciliation is still running.
     /// The listener binds immediately so the fleet gets a real HTTP response
     /// instead of connection-refused, but session state may be stale until
@@ -958,6 +962,7 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Health>)
             admission: admission(),
             disk: disk_health(),
             tailnet: crate::runtime_jobs::tailnet_watch::cached(),
+            tools: crate::runtime_jobs::tools_sync::health(),
             reconciled: state.reconciled.load(std::sync::atomic::Ordering::Acquire),
         }),
     )

@@ -486,5 +486,96 @@ class Proxy(unittest.TestCase):
         self.assertIn("start_failed", whys)
 
 
+FAKE_SYNC = r"""#!/usr/bin/env python3
+# Stands in for sync.py beside the installed proxy: records its arguments, then
+# installs the app named by --only (or fails, when MODE says so).
+import json, os, sys
+MODE = "install"
+home = os.environ["AMUX_HOME"]
+with open(os.path.join(home, "sync-calls"), "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "apps": os.environ.get("AMUX_TOOLS_APPS")}) + "\n")
+tid = sys.argv[sys.argv.index("--only") + 1]
+p = os.path.join(home, "tools", "state.json")
+st = json.load(open(p))
+if MODE == "install":
+    st["tools"][tid] = {"label": tid, "native": [".x"], "cli": {"path": os.path.join(home, "fake-cli"), "tag": "v1", "mcp_tools": 2}}
+else:
+    st["tools"][tid] = {"label": tid, "cli_unsupported": "no CLI is built for Plan9 mips"}
+json.dump(st, open(p, "w"))
+print('{"verdict": "tools_sync_done"}', file=sys.stderr)
+"""
+
+
+class OnDemand(unittest.TestCase):
+    """An app in the registry that is not installed installs on its first call
+    (MSG-161459), once, and a failure says why instead of only 'not installed'."""
+
+    def start(self, mode):
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.work = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.work, True)
+        lib = os.path.join(self.home, "tools", "lib")
+        os.makedirs(lib)
+        cli = os.path.join(self.home, "fake-cli")
+        with open(cli, "w") as f:
+            f.write(FAKE_CLI)
+        os.chmod(cli, 0o755)
+        shutil.copy2(os.path.join(HERE, "mcp_proxy.py"), lib)
+        with open(os.path.join(lib, "sync.py"), "w") as f:
+            f.write(FAKE_SYNC.replace('MODE = "install"', f'MODE = "{mode}"'))
+        json.dump({"tools": {"vectorcraft": {"repo": "o/vectorcraft"}, "offcraft": {"repo": "o/offcraft", "enabled": False}}},
+                  open(os.path.join(lib, "registry.json"), "w"))
+        json.dump({"tools": {}}, open(os.path.join(self.home, "tools", "state.json"), "w"))
+        env = dict(os.environ, AMUX_HOME=self.home, AMUX_SESSION="tester", TMPDIR="/tmp",
+                   AMUX_TOOLS_CALL_TIMEOUT_S="5", AMUX_CRAFT_DIR=os.path.join(self.home, "craft"))
+        self.p = subprocess.Popen([sys.executable, os.path.join(lib, "mcp_proxy.py")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True, env=env, cwd=self.work)
+        self.addCleanup(lambda: (self.p.stdin.close(), self.p.wait(10)))
+        self.n = 0
+
+    def call(self, name, args):
+        self.n += 1
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": "tools/call",
+                                       "params": {"name": name, "arguments": args}}) + "\n")
+        self.p.stdin.flush()
+        r = json.loads(self.p.stdout.readline())["result"]
+        return r, r["content"][0]["text"]
+
+    def sync_calls(self):
+        try:
+            return [json.loads(line) for line in open(os.path.join(self.home, "sync-calls"))]
+        except OSError:
+            return []
+
+    def test_first_call_installs_the_app_then_answers(self):
+        self.start("install")
+        _, text = self.call("craft_apps", {})
+        self.assertIn("vectorcraft", text, "craft_apps names what installs on first use")
+        self.assertNotIn("offcraft", text, "a disabled app is never offered")
+        r, text = self.call("craft_tools", {"app": "vectorcraft"})
+        self.assertFalse(r.get("isError"), text)
+        self.assertEqual(self.sync_calls(), [{"argv": ["--only", "vectorcraft"], "apps": "vectorcraft"}])
+        self.call("craft_tools", {"app": "vectorcraft"})
+        self.assertEqual(len(self.sync_calls()), 1, "an installed app is not installed again")
+        log = [json.loads(line) for line in open(os.path.join(self.home, "logs", "tools-mcp.jsonl"))]
+        self.assertIn(("tools_install_on_demand", True), [(e["verdict"], e.get("ok")) for e in log])
+
+    def test_a_failed_install_says_why_and_is_not_retried_at_once(self):
+        self.start("fail")
+        r, text = self.call("craft_call", {"app": "vectorcraft", "tool": "x"})
+        self.assertTrue(r.get("isError"))
+        self.assertIn("installing it now failed", text)
+        self.assertIn("Plan9", text, "the installer's own reason reaches the worker")
+        self.call("craft_call", {"app": "vectorcraft", "tool": "x"})
+        self.assertEqual(len(self.sync_calls()), 1, "a failure is not retried on every call")
+
+    def test_an_app_not_in_the_registry_runs_no_installer(self):
+        self.start("install")
+        r, text = self.call("craft_tools", {"app": "nosuchcraft"})
+        self.assertTrue(r.get("isError"))
+        self.assertEqual(self.sync_calls(), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -69,6 +69,20 @@ is a later step, after the file loop is proven.
 
 ## Switches
 
+- `AMUX_TOOLS=1` (server.env, or global in the Scope tab; off by default): the server runs the
+  installer itself, two minutes after it starts and then every six hours, one run at a time
+  (`runtime_jobs/tools_sync.rs`, job `tools-sync`). It runs the first `scripts/tools/sync.py` it
+  finds in `AMUX_REPO_DIR`, `~/Dev/amux`, `/usr/local/share/amux` (the Docker image) or
+  `~/.amux/tools/lib`. `/health` has `tools`: `{"enabled": false}` when off; when on, whether a run
+  is going, the script, and the last run's verdict (`tools_sync_ok`, `tools_sync_failed`,
+  `tools_sync_timeout`, `tools_sync_no_script`) with the counts from `state.json`. The switch is
+  read on each 10-minute tick, so turning it on needs no restart. A machine that also runs the
+  installer from a schedule is safe: the second run steps aside (`tools_sync_busy`).
+- Install on first use: a `craft_tools` or `craft_call` on an app that is in the registry but not
+  installed runs the installer for that app alone (`AMUX_TOOLS_INSTALL_TIMEOUT_S`, default 900),
+  then answers. A failure returns the installer's own reason and is not retried for 10 minutes.
+  `craft_apps` lists the apps that install this way. Verdict `tools_install_on_demand` in
+  `tools-mcp.jsonl`.
 - `AMUX_TOOLS_MCP=0` (scope): never register the proxy. Removing `craft` in the MCP tab is respected;
   `AMUX_TOOLS_MCP=1` puts it back.
 - `AMUX_TOOLS_IDLE_S`, `AMUX_TOOLS_CALL_TIMEOUT_S`: the proxy's idle stop and per-call limit.

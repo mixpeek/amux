@@ -64,8 +64,19 @@ def host_target(system=None, machine=None, mac_arm64=None):
     return t if t in CLI_TARGETS else None
 
 
+def registry_path():
+    """The registry: AMUX_TOOLS_REGISTRY, else the repo's tools/registry.json,
+    else the copy beside this file (a sync installs one in ~/.amux/tools/lib,
+    so the installed sync.py and the proxy run without a checkout)."""
+    if os.environ.get("AMUX_TOOLS_REGISTRY"):
+        return os.environ["AMUX_TOOLS_REGISTRY"]
+    if os.path.exists(REGISTRY):
+        return REGISTRY
+    return os.path.join(HERE, "registry.json")
+
+
 def load_registry(path=None):
-    with open(path or os.environ.get("AMUX_TOOLS_REGISTRY") or REGISTRY) as f:
+    with open(path or registry_path()) as f:
         reg = json.load(f)
     d = reg.get("defaults", {})
     out = {}
