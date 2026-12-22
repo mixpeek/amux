@@ -87,6 +87,13 @@ test('the worker Chat tab reads as a conversation', async ({ page }, info) => {
   const inTerm = (await page.locator('#peek-cmd-row').boundingBox())!;
   expect(Math.abs(inChat.width - inTerm.width), 'one composer, one width').toBeLessThan(2);
   expect(Math.abs(inChat.x - inTerm.x), 'one composer, one place').toBeLessThan(2);
+  // Nothing sits on the expand button (owner, 2026-12-22 screenshot).
+  await page.locator('#peek-cmd-input').focus();
+  if (mouse) {
+    const hint = (await page.locator('#peek-keymode-hint').boundingBox())!;
+    const grow = (await page.locator('#peek-input-expand').boundingBox())!;
+    expect(hint.x + hint.width, 'the key hint sits left of the expand button').toBeLessThanOrEqual(grow.x);
+  }
 });
 
 test('while it works, one line says what it is doing, and stays open if you opened it', async ({ page }, info) => {
