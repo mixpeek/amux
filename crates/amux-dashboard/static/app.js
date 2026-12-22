@@ -1567,20 +1567,29 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 }
 let _modelCatalog = [];
 let _modelCatalogLoad = null;
+let _modelCatalogAt = 0;
+// A page the PWA keeps open for days must still offer a model released after
+// it loaded (owner, 2026-12-22: Opus 5.6 missing from the drop-down), so a
+// list older than this is fetched again on the next open.
+const _MODEL_CATALOG_TTL_MS = 10 * 60 * 1000;
 
 // One provider catalog feeds create, edit, settings, and model filters. The
 // server's WorkerConfig.model remains an open string: the catalog is guidance,
 // never a gate on a model released after this client was built.
 function _loadModelCatalog() {
-  if (_modelCatalogLoad) return _modelCatalogLoad;
+  if (_modelCatalogLoad && (!_modelCatalogAt || Date.now() - _modelCatalogAt < _MODEL_CATALOG_TTL_MS)) return _modelCatalogLoad;
+  // A stale list stays on screen while the fresh one loads; a failed refresh keeps it.
+  const stale = _modelCatalogAt ? _modelCatalog : null;
   _modelCatalogLoad = fetch(API + '/api/models', { headers: _authHeaders() })
     .then(async r => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const d = await r.json();
-      _modelCatalog = Array.isArray(d.models) ? d.models : [];
-      if (!d.measured || d.n_considered !== _modelCatalog.length) {
+      const models = Array.isArray(d.models) ? d.models : [];
+      if (!d.measured || d.n_considered !== models.length) {
         throw new Error('catalog measurement contract failed');
       }
+      _modelCatalog = models;
+      _modelCatalogAt = Date.now();
       return _modelCatalog;
     })
     .catch(e => {
@@ -1592,6 +1601,7 @@ function _loadModelCatalog() {
             ver: (typeof APP_VER !== 'undefined' ? APP_VER : '?') })
         }).catch(() => {});
       } catch (_) {}
+      if (stale && stale.length) { console.warn('[models] refresh failed; keeping the list loaded earlier', e); return stale; }
       throw e;
     });
   return _modelCatalogLoad;

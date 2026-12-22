@@ -342,7 +342,15 @@ fn merge_ids(
 ) {
     for id in ids {
         let existing = by_id.get(&(provider, id.clone()));
-        let (model_type, worker_selectable) = classify(existing, &id);
+        let sibling = if existing.is_none() { family_sibling(by_id.values(), provider, &id) } else { None };
+        let (model_type, worker_selectable) = match (existing, sibling) {
+            (None, Some(s)) => {
+                tracing::info!(target: "amux::models", id = %id, sibling = %s.id, model_type = %s.model_type,
+                    verdict = "model_type_from_family", "a new model id takes its type from a known model of the same family");
+                (s.model_type.clone(), s.worker_selectable)
+            }
+            _ => classify(existing, &id),
+        };
         by_id.insert(
             (provider, id.clone()),
             CatalogEntry { vendor: vendor.to_string(), provider: provider.to_string(), id, model_type, worker_selectable, source },
@@ -416,6 +424,35 @@ fn offer_only_working(entries: &mut [CatalogEntry], providers: &[ProviderStatus]
     tracing::info!(target: "amux::models", dropped, offered = entries.iter().filter(|e| e.worker_selectable).count(),
         codex_listed = codex.listed.len(), codex_hidden = codex.hidden.len(), measured = true, n_considered = entries.len(), verdict = "model_menu_narrowed",
         "models this server's accounts cannot use are not offered");
+}
+
+/// The family of a versioned id: the id with its trailing version segments
+/// removed. `claude-opus-5-6` and `claude-opus-5-6-20261201` are both
+/// `claude-opus`. None when nothing is removed, or when fewer than two named
+/// segments are left (a bare vendor name is not a family).
+fn family_stem(id: &str) -> Option<String> {
+    let parts: Vec<&str> = id.split('-').collect();
+    let mut keep = parts.len();
+    while keep > 0 && parts[keep - 1].chars().all(|c| c.is_ascii_digit() || c == '.') && !parts[keep - 1].is_empty() {
+        keep -= 1;
+    }
+    (keep < parts.len() && keep >= 2).then(|| parts[..keep].join("-"))
+}
+
+/// A known model of the same provider and family as `id`, so a new release
+/// (claude-opus-5-6) is typed like the model it follows (claude-opus-5-5)
+/// instead of by the generic id heuristic, which filed it under a separate
+/// "Flagship" heading below its own family (owner, 2026-12-22: "Why hasn't
+/// opus 5.6 been added to the model drop down"). The newest sibling wins.
+fn family_sibling<'a>(
+    known: impl Iterator<Item = &'a CatalogEntry>,
+    provider: &str,
+    id: &str,
+) -> Option<&'a CatalogEntry> {
+    let stem = family_stem(id)?;
+    known
+        .filter(|e| e.provider == provider && e.id != id && family_stem(&e.id).as_deref() == Some(stem.as_str()))
+        .max_by(|a, b| a.id.cmp(&b.id))
 }
 
 /// Reuse the static classification for an id the static catalog already
@@ -639,6 +676,25 @@ mod tests {
         let (model_type, selectable) = classify(Some(&existing), "gpt-image-2");
         assert_eq!(model_type, "image");
         assert!(!selectable);
+    }
+
+    #[test]
+    fn a_new_release_is_typed_like_its_family_not_as_a_separate_flagship() {
+        let mut by_id = BTreeMap::new();
+        for (id, t) in [("claude-opus-5-5", "opus"), ("claude-sonnet-5-5", "sonnet"), ("claude-haiku-4-5", "haiku")] {
+            by_id.insert(("claude", id.to_string()), CatalogEntry { vendor: "anthropic".into(), provider: "claude".into(),
+                id: id.into(), model_type: t.into(), worker_selectable: true, source: "static" });
+        }
+        merge_ids(&mut by_id, "anthropic", "claude",
+            vec!["claude-opus-5-6".into(), "claude-sonnet-5-6-20261215".into(), "claude-nova-1".into()], "live");
+        let t = |id: &str| by_id[&("claude", id.to_string())].model_type.clone();
+        assert_eq!(t("claude-opus-5-6"), "opus", "the new Opus sits with the other Opus models");
+        assert_eq!(t("claude-sonnet-5-6-20261215"), "sonnet", "a dated id is in its family too");
+        assert_eq!(t("claude-nova-1"), "flagship", "a family nobody has seen still gets the heuristic");
+        assert!(by_id[&("claude", "claude-opus-5-6".to_string())].worker_selectable);
+        assert_eq!(family_stem("claude-opus-5-6"), Some("claude-opus".into()));
+        assert_eq!(family_stem("gpt-6.3-astra"), None, "a version in the middle is not stripped");
+        assert_eq!(family_stem("claude-opus-4-6[1m]"), None);
     }
 
     #[test]
