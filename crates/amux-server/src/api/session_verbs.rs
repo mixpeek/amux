@@ -28975,6 +28975,56 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
     found
 }
 
+/// Tell a worker, once, that a wait loop it started can never finish (#572).
+/// The listing finds the loops (`recount_waits`); this queues one message per
+/// distinct set of held loops under a stable id, so the same set is never
+/// reported twice, a restart adopts the queued or delivered row, and amux never
+/// ends the loop itself. Isolated workers get nothing: the enqueue chokepoint
+/// refuses amux automation into them, and this says so once.
+pub(crate) async fn notify_held_wait_loops(state: &AppState) -> usize {
+    static SENT: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeSet<String>>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::BTreeSet::new()));
+    let mut queued = 0;
+    for (session, loops) in super::sessions_legacy::take_held_wait_loops() {
+        let Some((id, text)) = super::sessions_legacy::held_wait_loop_notice(&session, &loops) else {
+            continue;
+        };
+        if SENT.lock().map(|s| s.contains(&id)).unwrap_or(false) {
+            continue;
+        }
+        let longest_h = loops.iter().map(|h| h.waited_s).max().unwrap_or(0) as f64 / 3600.0;
+        if session_is_isolated(&session) {
+            if SENT.lock().map(|mut s| s.insert(id.clone())).unwrap_or(false) {
+                tracing::info!(session = %session, loops = loops.len(), longest_h, measured = true, n_considered = loops.len(),
+                    verdict = "wait_loop_held_not_told_isolated",
+                    "wait loops that can never finish; the worker is isolated, so amux sends it nothing");
+            }
+            continue;
+        }
+        match steer_enqueue_idempotent_report(state, &session, &text, "wait-loop-held", "", &id).await {
+            Ok(r) => {
+                if let Ok(mut s) = SENT.lock() {
+                    s.insert(id.clone());
+                }
+                if r.disposition == StableEnqueueDisposition::New {
+                    queued += 1;
+                }
+                tracing::warn!(session = %session, queue_id = %r.id, disposition = ?r.disposition, loops = loops.len(),
+                    longest_h, measured = true, n_considered = loops.len(), verdict = "wait_loop_held_told",
+                    "told the worker its wait loops hold each other and can never finish; ending them is left to it");
+            }
+            Err(why) => {
+                if let Ok(mut s) = SENT.lock() {
+                    s.insert(id.clone());
+                }
+                tracing::warn!(session = %session, why, loops = loops.len(), measured = true, n_considered = loops.len(),
+                    verdict = "wait_loop_held_not_told", "the message about held wait loops was refused");
+            }
+        }
+    }
+    queued
+}
+
 /// Background driver. Spawned from lib.rs; ticks every STEER_TICK_SECS.
 pub async fn steer_deliver_loop(state: AppState) {
     loop {
@@ -28995,6 +29045,7 @@ pub async fn steer_deliver_loop(state: AppState) {
             ),
             Err(e) => tracing::warn!(error = %e, "steering delivery tick panicked"),
         }
+        notify_held_wait_loops(&state).await;
         // Time-gated so the 5s steering cadence does not become a 5s fleet-wide
         // pane capture (AMUX-2820).
         let due = {

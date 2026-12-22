@@ -2483,7 +2483,9 @@ fn watch_pgrep_pattern(cmd: &str) -> Option<String> {
 /// kin). af2ae34c5 counted from the lanes' own shells only and said "0 now"
 /// beside two running gates. A loop past 30 minutes with matches still
 /// running logs wait_loop_on_shared_pattern.
-fn recount_waits(jobs: &mut BTreeMap<String, Vec<BackgroundJob>>, all_args: &str) {
+fn recount_waits(jobs: &mut BTreeMap<String, Vec<BackgroundJob>>, all_args: &str) -> Vec<HeldWaitLoop> {
+    let mut held = Vec::new();
+    let bucket = crate::log_dedupe::hour_bucket(crate::config::now_f64());
     let procs: Vec<(&str, &str)> = all_args.lines()
         .filter_map(|l| l.trim_start().split_once(char::is_whitespace).map(|(pid, a)| (pid, a.trim())))
         .filter(|(_, a)| !a.is_empty())
@@ -2498,28 +2500,102 @@ fn recount_waits(jobs: &mut BTreeMap<String, Vec<BackgroundJob>>, all_args: &str
             // waited 7.5-8.3 h with no tiles_round.py running, each kept alive
             // by the others' shells. decb2790b left those shells out and read
             // "0 now" beside them.
-            let hits: Vec<&str> = procs.iter()
+            let hits: Vec<(&str, &str)> = procs.iter()
                 .filter(|(pid, a)| *pid != j.pid && a.contains(w.pattern.as_str()) && !a.starts_with("pgrep") && !a.contains("/pgrep "))
-                .map(|(_, a)| *a)
+                .copied()
+                .collect();
+            let loop_pids: Vec<String> = hits.iter()
+                .filter(|(_, a)| a.contains("eval '") && a.contains("pgrep"))
+                .map(|(pid, _)| pid.to_string())
                 .collect();
             w.matching_now = hits.len();
-            w.other_loops = hits.iter().filter(|a| a.contains("eval '") && a.contains("pgrep")).count();
+            w.other_loops = loop_pids.len();
             j.label = if w.other_loops > 0 {
                 format!("waiting until no {} runs ({} now, {} of them wait loops like this one)", w.pattern, w.matching_now, w.other_loops)
             } else {
                 format!("waiting until no {} runs ({} now)", w.pattern, w.matching_now)
             };
+            // Once when a loop is first seen in this state and once an hour
+            // after (#572): this runs on every session listing, and it wrote
+            // about 5,200 lines for three workers in one day.
+            let log_now = || crate::log_dedupe::first_this_bucket(&format!("wait-loop:{session}:{}", j.pid), bucket);
             if j.elapsed_s > 300 && w.matching_now > 0 && w.matching_now == w.other_loops {
+                held.push(HeldWaitLoop {
+                    session: session.clone(),
+                    pid: j.pid.clone(),
+                    pattern: w.pattern.clone(),
+                    waited_s: j.elapsed_s,
+                    other_loop_pids: loop_pids,
+                });
+                if !log_now() { continue; }
                 tracing::warn!(session = %session, pid = %j.pid, pattern = %w.pattern, loops = w.other_loops,
                     waited_s = j.elapsed_s, measured = true, n_considered = procs.len(), verdict = "wait_loops_hold_each_other",
                     "wait loops on one pattern are keeping each other alive: each pgrep sees the others' shells, and nothing else matches, so none of them will end");
-            } else if j.elapsed_s > 1800 && w.matching_now > 0 {
+            } else if j.elapsed_s > 1800 && w.matching_now > 0 && log_now() {
                 tracing::warn!(session = %session, pid = %j.pid, pattern = %w.pattern, matching_now = w.matching_now,
                     waited_s = j.elapsed_s, measured = true, n_considered = procs.len(), verdict = "wait_loop_on_shared_pattern",
                     "a worker's wait loop is waiting for a process pattern to vanish machine-wide, and it is still running; other lanes may keep it alive for good");
             }
         }
     }
+    held
+}
+
+/// A wait loop that can never finish (#572): every process its pgrep sees is
+/// another wait loop on the same pattern, so none of them will end.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HeldWaitLoop {
+    pub session: String,
+    pub pid: String,
+    pub pattern: String,
+    pub waited_s: i64,
+    /// The other loops' shell pids that keep this one alive.
+    pub other_loop_pids: Vec<String>,
+}
+
+/// Held loops found by the latest listing, waiting for the steering driver to
+/// tell their worker (`notify_held_wait_loops`). Keyed by worker; a newer
+/// listing replaces what an older one found.
+static HELD_WAIT_LOOPS: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, Vec<HeldWaitLoop>>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+
+fn note_held_wait_loops(held: Vec<HeldWaitLoop>) {
+    if held.is_empty() {
+        return;
+    }
+    let mut by_session: BTreeMap<String, Vec<HeldWaitLoop>> = BTreeMap::new();
+    for h in held {
+        by_session.entry(h.session.clone()).or_default().push(h);
+    }
+    if let Ok(mut pending) = HELD_WAIT_LOOPS.lock() {
+        pending.extend(by_session);
+    }
+}
+
+/// Take every held loop noted since the last call, by worker.
+pub(crate) fn take_held_wait_loops() -> BTreeMap<String, Vec<HeldWaitLoop>> {
+    HELD_WAIT_LOOPS.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default()
+}
+
+/// The one message a worker gets about its held loops, and the stable id that
+/// keeps it to one: the same set of loops is never reported twice.
+pub(crate) fn held_wait_loop_notice(session: &str, loops: &[HeldWaitLoop]) -> Option<(String, String)> {
+    if loops.is_empty() {
+        return None;
+    }
+    let mut pids: Vec<&str> = loops.iter().map(|h| h.pid.as_str()).collect();
+    pids.sort_unstable();
+    let id = format!("wait-loop-held:{session}:{}", pids.join(","));
+    let mut text = String::from("[amux] A wait loop you started can never finish:\n");
+    for h in loops {
+        let others = if h.other_loop_pids.is_empty() { "-".to_string() } else { h.other_loop_pids.join(", ") };
+        text.push_str(&format!(
+            "- pid {}: `pgrep {}` has waited {:.1}h. The only processes matching it are other wait loops on the same pattern (pids {}); nothing you are waiting for is running.\n",
+            h.pid, h.pattern, h.waited_s as f64 / 3600.0, others
+        ));
+    }
+    text.push_str("Each loop's pgrep sees the others' shells, so none of them ends. Wait on a process id (`while kill -0 <pid>`) or a finish marker file instead. amux leaves ending the loop to you.");
+    Some((id, text))
 }
 
 /// session -> the pids of the Bash-tool shells directly under its `claude`.
@@ -3238,7 +3314,7 @@ impl FleetSignals {
                                     .stdout(std::process::Stdio::piped())
                                     .stderr(std::process::Stdio::null());
                                 if let Some(all_args) = run_bounded(all, probe_budget(), "ps/wait-patterns") {
-                                    recount_waits(&mut background_jobs, &all_args);
+                                    note_held_wait_loops(recount_waits(&mut background_jobs, &all_args));
                                 }
                             }
                             // A shell running a script is work even while that
@@ -12349,11 +12425,23 @@ Checked, nothing of mine was at risk, no action needed from you.
         let a = wrap("while pgrep -f tiles_round.py >/dev/null; do sleep 30; done");
         let two: std::collections::BTreeMap<String, Vec<String>> = [("msp".to_string(), vec!["501".to_string(), "502".to_string()])].into();
         let mut held = super::background_jobs_from_ps(&two, &format!("501 8:00:00 {a}\n502 7:30:00 {a}\n"));
-        super::recount_waits(&mut held, &format!("501 {a}\n502 {a}\n503 pgrep -f tiles_round.py\n"));
+        let stuck = super::recount_waits(&mut held, &format!("501 {a}\n502 {a}\n503 pgrep -f tiles_round.py\n"));
         for j in &held["msp"] {
             assert_eq!(j.waits_on.as_ref().map(|w| (w.matching_now, w.other_loops)), Some((1, 1)), "{}", j.pid);
             assert_eq!(j.label, "waiting until no tiles_round.py runs (1 now, 1 of them wait loops like this one)");
         }
+        // #572: the held loops come back to be told to their worker, each
+        // naming the loop that holds it, in one message with a stable id.
+        assert_eq!(stuck.iter().map(|h| (h.pid.as_str(), h.other_loop_pids.clone())).collect::<Vec<_>>(),
+            vec![("501", vec!["502".to_string()]), ("502", vec!["501".to_string()])]);
+        let (id, text) = super::held_wait_loop_notice("msp", &stuck).unwrap();
+        assert_eq!(id, "wait-loop-held:msp:501,502");
+        assert!(text.contains("pid 501") && text.contains("pid 502") && text.contains("8.0h") && text.contains("tiles_round.py"), "{text}");
+        assert!(text.contains("kill -0") && text.contains("leaves ending the loop to you"), "{text}");
+        // A loop with a real process behind it is waiting for something: no message.
+        let mut live = super::background_jobs_from_ps(&two, &format!("501 8:00:00 {a}\n502 7:30:00 {a}\n"));
+        let told = super::recount_waits(&mut live, &format!("501 {a}\n502 {a}\n601 python3 tiles_round.py\n"));
+        assert!(told.is_empty(), "{told:?}");
         assert_eq!(j.label, "waiting until no land_gate.py runs (2 now)");
         assert_eq!(super::watch_pgrep_pattern("until ! pgrep -f 'cargo test'; do sleep 5; done").as_deref(), Some("cargo test"));
         assert_eq!(super::watch_pgrep_pattern("while pgrep -x node>/dev/null; do sleep 5; done").as_deref(), Some("node"));
