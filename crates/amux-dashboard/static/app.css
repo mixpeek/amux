@@ -9344,7 +9344,7 @@ body.light .bd-answer-head { color: var(--orange); }
   transition:border-color 0.15s, box-shadow 0.15s; }
 .chatx-row-input:focus-within, #peek-overlay.chat-look .peek-cmd-row.open:focus-within {
   border-color:color-mix(in srgb, var(--text) 28%, var(--border)); box-shadow:var(--shadow-sm); }
-.chatx-row-input .chatx-input, #peek-overlay.chat-look #peek-cmd-input { border-color:transparent; background:transparent; box-shadow:none; }
+.chatx-row-input .chatx-input, #peek-overlay.chat-look #peek-cmd-input { background:transparent; border-color:transparent; box-shadow:none; }
 .chatx-row-input .chatx-input:focus, #peek-overlay.chat-look #peek-cmd-input:focus { outline:none; border-color:transparent; box-shadow:none; }
 #peek-overlay.chat-look .peek-composer-input.key-mode #peek-cmd-input { outline:2px solid var(--accent); }
 .chatx-row-input .chatx-attach-btn, #peek-overlay.chat-look .peek-attach-btn { border-color:transparent; background:none; }

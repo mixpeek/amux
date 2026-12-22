@@ -122,6 +122,42 @@ pub(crate) fn update(id: &str, updates: &[(&str, Value)]) {
     write(id, &m);
 }
 
+fn seen_ids(m: &Map<String, Value>) -> Vec<String> {
+    m.get("chat_seen_msg_ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+/// Record `msg_id` as delivered before the send, under the lock, so two
+/// concurrent sends (an outbox retry overlapping a new send) neither drop
+/// each other's id nor both deliver the same one. False: already recorded.
+fn claim_msg_id(id: &str, msg_id: &str) -> bool {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = load(id);
+    let mut keep = seen_ids(&m);
+    if keep.iter().any(|x| x == msg_id) {
+        return false;
+    }
+    keep.push(msg_id.to_string());
+    let start = keep.len().saturating_sub(64);
+    m.insert("chat_seen_msg_ids".into(), json!(keep[start..]));
+    write(id, &m);
+    true
+}
+
+/// Undo a claim whose send failed, so a retry of that message can go through.
+fn release_msg_id(id: &str, msg_id: &str) {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !exists(id) {
+        return;
+    }
+    let mut m = load(id);
+    let keep: Vec<String> = seen_ids(&m).into_iter().filter(|x| x != msg_id).collect();
+    m.insert("chat_seen_msg_ids".into(), json!(keep));
+    write(id, &m);
+}
+
 /// Every chat's lane key, for boot recovery.
 pub(crate) fn keys() -> Vec<String> {
     std::fs::read_dir(dir())
@@ -519,11 +555,7 @@ pub(crate) async fn session_route(
     if !is_owner(headers) {
         return refused(headers, &id, "send");
     }
-    let seen: Vec<String> = load(&id)
-        .get("chat_seen_msg_ids")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
+    let seen: Vec<String> = seen_ids(&load(&id));
     if !is_post {
         let mid = receipt_msg_id.unwrap_or("").trim();
         return if !mid.is_empty() && seen.iter().any(|m| m == mid) {
@@ -533,30 +565,32 @@ pub(crate) async fn session_route(
         };
     }
     let msg_id: String = body["msg_id"].as_str().unwrap_or("").trim().chars().take(64).collect();
-    if !msg_id.is_empty() && seen.contains(&msg_id) {
-        return (StatusCode::OK, Json(json!({"ok": true, "msg_id": msg_id, "message": "already delivered", "deduped": true}))).into_response();
-    }
     let text = body["text"].as_str().unwrap_or("").to_string();
     if text.trim().is_empty() {
         return bad(StatusCode::BAD_REQUEST, "empty message");
+    }
+    if !msg_id.is_empty() && !claim_msg_id(&id, &msg_id) {
+        tracing::info!(chat = %id, msg_id = %msg_id, measured = true, n_considered = 1, verdict = "chat_thread_send_deduped",
+            "a send whose msg_id was already delivered or in flight was not delivered again");
+        return (StatusCode::OK, Json(json!({"ok": true, "msg_id": msg_id, "message": "already delivered", "deduped": true}))).into_response();
     }
     let id_for_turn = (!msg_id.is_empty()).then(|| msg_id.clone());
     let Dispatch::Handled((ok, message)) =
         super::chat_worker::ChatAdapter.deliver_with_id(state, key, &text, SendOrigin::Owner, id_for_turn).await
     else {
+        if !msg_id.is_empty() {
+            release_msg_id(&id, &msg_id);
+        }
         return bad(StatusCode::INTERNAL_SERVER_ERROR, "the chat engine did not take the message");
     };
     if !ok {
+        if !msg_id.is_empty() {
+            release_msg_id(&id, &msg_id);
+        }
         return (StatusCode::CONFLICT, Json(json!({"ok": false, "error": message, "msg_id": msg_id}))).into_response();
     }
     let m = load(&id);
     let mut up: Vec<(&str, Value)> = vec![("updated", json!(crate::config::now_f64()))];
-    if !msg_id.is_empty() {
-        let mut keep = seen;
-        keep.push(msg_id.clone());
-        let start = keep.len().saturating_sub(64);
-        up.push(("chat_seen_msg_ids", json!(keep[start..])));
-    }
     // An untitled chat is named by its first message (computed, no model call).
     if meta_str(&m, "title").trim().is_empty() {
         let first: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
@@ -707,6 +741,28 @@ mod tests {
         assert_eq!(thread_id("w1@chat"), None);
         assert_eq!(thread_id("../x@thread"), None);
         assert_eq!(thread_id(&format!("{}@thread", id.to_uppercase())), None);
+    }
+
+    #[test]
+    fn a_msg_id_is_claimed_once_and_concurrent_claims_keep_every_id() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(d.path());
+        let id = ulid::Ulid::new().to_string().to_lowercase();
+        std::fs::create_dir_all(dir()).unwrap();
+        assert!(write(&id, &Map::new()));
+        // The same id twice: only the first claim delivers.
+        assert!(claim_msg_id(&id, "m-same"));
+        assert!(!claim_msg_id(&id, "m-same"), "a retry of a delivered or in-flight send must not deliver again");
+        // A failed send releases its claim, so its retry can go through.
+        release_msg_id(&id, "m-same");
+        assert!(claim_msg_id(&id, "m-same"));
+        // Many distinct sends at once: no id is lost (the F1 race).
+        let hs: Vec<_> = (0..16).map(|i| { let id = id.clone(); std::thread::spawn(move || claim_msg_id(&id, &format!("m{i}"))) }).collect();
+        assert!(hs.into_iter().all(|h| h.join().unwrap()));
+        let seen = seen_ids(&load(&id));
+        for i in 0..16 {
+            assert!(seen.contains(&format!("m{i}")), "m{i} was dropped: {seen:?}");
+        }
     }
 
     #[test]
