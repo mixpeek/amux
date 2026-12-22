@@ -387,7 +387,9 @@ pub fn catalog() -> Vec<ModelDescriptor> {
             "claude-sonnet-5-5",
             "claude-sonnet-5",
             "claude-sonnet-4-6",
-            "claude-sonnet-4-6[1m]",
+            // Not "claude-sonnet-4-6[1m]": it answers only with paid usage credits
+            // ("run /usage-credits"), so picking it left a worker unable to reply
+            // (switched to on a live worker, twice, 2026-12-22). A typed id still works.
             "claude-sonnet-4-5",
             "claude-sonnet-4",
             "claude-sonnet-3-7",
