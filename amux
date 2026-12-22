@@ -12254,15 +12254,15 @@ def _patch_ids(repo, shas):
     if not shas:
         return {}
     show = subprocess.run(["git", "-C", repo, "show", "--no-color", "--format=commit %H", *shas],
-                          capture_output=True, text=True).stdout
-    out = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=show, capture_output=True, text=True).stdout
+                          capture_output=True, text=True, errors="replace").stdout
+    out = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=show, capture_output=True, text=True, errors="replace").stdout
     return {c: p for p, c in (l.split() for l in out.splitlines() if len(l.split()) == 2)}
 def _lines_on_main(repo, sha):
     """True when the lines this commit adds are in origin/main's copy of its
     files: a change that landed squashed or rebased with edits has no matching
     patch id, but its lines are there (the governance PRs, squash-merged)."""
     diff = subprocess.run(["git", "-C", repo, "show", "--no-color", "--format=", "--unified=0", sha],
-                          capture_output=True, text=True).stdout
+                          capture_output=True, text=True, errors="replace").stdout
     added, path, cache = 0, None, {}
     for line in diff.splitlines():
         if line.startswith("+++ "):
@@ -12270,7 +12270,7 @@ def _lines_on_main(repo, sha):
         elif line.startswith("+") and path and line[1:].strip():
             if path not in cache:
                 cache[path] = {l.strip() for l in subprocess.run(["git", "-C", repo, "show", "origin/main:" + path],
-                                                                  capture_output=True, text=True).stdout.splitlines()}
+                                                                  capture_output=True, text=True, errors="replace").stdout.splitlines()}
             added += 1
             if line[1:].strip() not in cache[path]:
                 return False
