@@ -164,6 +164,13 @@ pub(crate) fn person_of(state: &AppState, headers: &HeaderMap) -> Option<String>
     super::has_owner_session(state, headers).then(|| "owner".to_string())
 }
 
+/// What a link waiting for approval would open, for the card that asks.
+/// Read only; None once it is decided or gone.
+pub(crate) fn pending_view(home: &Path, id: &str) -> Option<Value> {
+    let l = lookup(load(home), id).filter(Link::is_pending)?;
+    Some(json!({"title": l.title, "path": l.path, "port": l.port, "public": l.is_public()}))
+}
+
 fn links_path(home: &Path) -> PathBuf {
     home.join(LINKS_FILE)
 }

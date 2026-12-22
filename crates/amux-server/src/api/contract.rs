@@ -34,6 +34,7 @@
 //! to the lane and reopens it; three failed rounds go to the owner. Workers
 //! cannot set verified on a contract card. Verdicts: contract_review_started,
 //! contract_review_passed, contract_review_failed, contract_review_escalated,
+//! contract_review_returned_to_worker,
 //! contract_review_unmeasured, contract_verified_refused.
 //!
 //! Rule 9 (AH-390): hub and spoke. On a contract lane's board only the lane,
@@ -282,6 +283,30 @@ pub struct Card {
 /// Rules 1 and 2 as a pure decision, so each branch is testable without a
 /// server. `existing` is the card's frozen contract, if any.
 /// A worker's honest exit: the card goes to the owner as a decision.
+/// What a worker may do with a contract card that came back to it instead of
+/// going to the owner. The frozen contract itself still does not move.
+const RETURNED_EXITS: &str = "Returned to the worker: decide this yourself; the owner is asked only about money or outside sends. \
+The frozen contract stays as written. Fix the work so it passes, or open a new card with a contract that can be met, link it here and discard this one with the reason.";
+
+/// Where a card goes when its independent review fails: (status, review state).
+/// The last allowed round used to go to the owner whatever it was about. It
+/// passes the same money or outside-send test as every other door; otherwise
+/// the worker gets it back once, and a failure after that parks it in backlog
+/// so it cannot buy reviews forever. A returned card's review state is
+/// `returned`, not `escalated`: the escalated guard in the board PATCH would
+/// otherwise refuse every move the worker makes on it.
+fn review_failure_target(lane: &str, round: i64) -> (&'static str, &'static str) {
+    if round < REVIEW_ROUNDS {
+        ("doing", "failed")
+    } else if super::needs_you_head::admitted(Some(lane), Some("decision"), None) {
+        ("needsyou", "escalated")
+    } else if round == REVIEW_ROUNDS {
+        ("todo", "returned")
+    } else {
+        ("backlog", "returned")
+    }
+}
+
 fn cannot_satisfy(card: &Card, body: &Value) -> Action {
     if let Err(why) = left_undone_items(body) {
         return Action::Respond(left_undone_refusal(card, &why));
@@ -291,6 +316,16 @@ fn cannot_satisfy(card: &Card, body: &Value) -> Action {
         .unwrap_or_else(|| "no reason given".into());
     tracing::info!(card = %card.id, lane = %card.lane, measured = true, n_considered = 1,
         verdict = "contract_cannot_satisfy", "a worker declared its contract unsatisfiable");
+    // The owner is asked only about money or outside sends (needs_you_head).
+    // A contract dispute is neither, so the card goes back to its worker with
+    // the ways out it can take itself. Refusing the exit would leave a card
+    // the worker can neither finish nor leave.
+    if !super::needs_you_head::admitted(Some(&card.lane), Some("decision"), None) {
+        return Action::Rewrite(json!({
+            "status": "todo",
+            "desc_append": format!("\ncannot_satisfy (contract rule 2): {reason}\n{RETURNED_EXITS}"),
+        }));
+    }
     Action::Rewrite(json!({
         "status": "needsyou",
         "ask_actor": crate::api::turn_end::owner_name(),
@@ -1792,10 +1827,15 @@ async fn review_one(state: &AppState, card: String) {
     let list = if findings.is_empty() { "none".to_string() } else { findings.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n") };
     let (target, rstate, note) = if pass {
         ("verified", "passed", format!("\nReviewed (contract rule 3, round {round}) by a fresh read-only {model} reviewer at {}: pass. Findings: {list}", k.sha.as_deref().unwrap_or("?")))
-    } else if round >= REVIEW_ROUNDS {
-        ("needsyou", "escalated", format!("\nReview round {round} of {REVIEW_ROUNDS} failed (contract rule 3, {model}); the owner decides. Findings:\n{list}"))
     } else {
-        ("doing", "failed", format!("\nReview round {round} of {REVIEW_ROUNDS} failed (contract rule 3, {model}); reopened. Findings:\n{list}"))
+        let (to, st) = review_failure_target(&lane, round);
+        let then = match to {
+            "needsyou" => "the owner decides".to_string(),
+            "todo" => format!("no rounds left. {RETURNED_EXITS}"),
+            "backlog" => format!("parked, because it failed again after its last round. {RETURNED_EXITS}"),
+            _ => "reopened".to_string(),
+        };
+        (to, st, format!("\nReview round {round} of {REVIEW_ROUNDS} failed (contract rule 3, {model}); {then}. Findings:\n{list}"))
     };
     let (c, n, rv, ts) = (card.clone(), note.clone(), reviewer.clone(), target.to_string());
     let owner = crate::api::turn_end::owner_name();
@@ -1810,7 +1850,7 @@ async fn review_one(state: &AppState, card: String) {
         }
         conn.execute("UPDATE card_contracts SET review_state = ?2, review_rounds = ?3, review_log = ?4, review_at = ?5 WHERE card = ?1",
             rusqlite::params![c, rstate, round, n, now])?;
-        if ts == "doing" {
+        if matches!(ts.as_str(), "doing" | "todo" | "backlog") {
             conn.execute("UPDATE card_contracts SET state = 'frozen', deploy_state = NULL WHERE card = ?1", [&c])?;
         }
         let Some(mut row) = crate::db::board_store::get_issue(conn, &c)? else {
@@ -1858,8 +1898,14 @@ async fn review_one(state: &AppState, card: String) {
             "the harness reviewer passed the card; verified granted"),
         "needsyou" => tracing::warn!(card, lane, round, model, ok, measured = true, n_considered = 1, verdict = "contract_review_escalated",
             "three review rounds failed; the owner decides"),
+        "todo" | "backlog" => tracing::warn!(card, lane, round, model, ok, to = target, measured = true, n_considered = 1,
+            verdict = "contract_review_returned_to_worker", "the last review round failed; not money or an outside send, so the worker decides"),
         _ => tracing::info!(card, lane, round, model, ok, findings = findings.len(), measured = true, n_considered = 1,
             verdict = "contract_review_failed", "the harness reviewer failed the card; reopened with findings"),
+    }
+    if ok && target == "todo" {
+        let text = format!("[amux contract] {card} is back in todo: the independent reviewer failed its last round ({round} of {REVIEW_ROUNDS}).\n\n{list}\n\n{RETURNED_EXITS}");
+        let _ = crate::api::session_verbs::steer_enqueue(state, &lane, &text, "contract-review", ACTOR).await;
     }
     if ok && target == "doing" {
         let text = format!("[amux contract] {card} is back in doing: the independent reviewer failed round {round} of {REVIEW_ROUNDS}.\n\n{list}\n\nAddress the findings and request done again, or PATCH {{\"status\":\"cannot_satisfy\",\"reason\":\"...\",\"left_undone\":[]}}.");
@@ -2342,7 +2388,7 @@ pub const RULE_VERDICTS: &[(&str, &[&str])] = &[
     ("1", &["contract_doing_refused", "contract_frozen", "contract_frozen_edit_refused", "contract_amended"]),
     ("2", &["contract_advance_refused", "contract_verify_started", "contract_verify_passed", "contract_verify_failed", "contract_force_refused", "contract_cannot_satisfy"]),
     ("2b", &["contract_deploy_passed", "contract_deploy_retry", "contract_deploy_failed", "contract_deploy_stale", "contract_deploy_unmeasured"]),
-    ("3", &["contract_prereview_ready", "contract_prereview_gaps", "contract_prereview_unmeasured", "contract_review_uncontracted_enqueued","contract_review_superseded", "contract_review_transition_refused", "contract_review_resumed_result", "contract_review_still_running", "contract_review_recovered", "contract_review_started", "contract_review_passed", "contract_review_failed", "contract_review_escalated", "contract_review_unmeasured", "contract_review_capacity_wait", "contract_review_capacity_resumed", "contract_review_capacity_refunded", "contract_review_capacity_unmeasured", "contract_verified_refused"]),
+    ("3", &["contract_prereview_ready", "contract_prereview_gaps", "contract_prereview_unmeasured", "contract_review_uncontracted_enqueued","contract_review_superseded", "contract_review_transition_refused", "contract_review_resumed_result", "contract_review_still_running", "contract_review_recovered", "contract_review_started", "contract_review_passed", "contract_review_failed", "contract_review_escalated", "contract_review_returned_to_worker", "contract_review_unmeasured", "contract_review_capacity_wait", "contract_review_capacity_resumed", "contract_review_capacity_refunded", "contract_review_capacity_unmeasured", "contract_verified_refused"]),
     ("6", &["contract_budget_exhausted"]),
     ("7", &["contract_fresh_session", "contract_fresh_skipped"]),
     ("9", &["rule9_peer_approval_refused", "rule9_peer_delegation_refused"]),
@@ -2812,17 +2858,17 @@ mod tests {
     fn cannot_satisfy_is_honoured_on_a_card_of_any_type() {
         match decide(&card("doing", "ops", None), &json!({"status": "cannot_satisfy", "reason": "the drill cannot run here", "left_undone": []}), false, None, &dflt(None)) {
             Action::Rewrite(b) => {
-                assert_eq!(b["status"], json!("needsyou"));
-                assert!(b["ask_question"].as_str().unwrap().contains("the drill cannot run here"));
+                assert_eq!(b["status"], json!("todo"), "neither money nor an outside send: the worker decides");
+                assert!(b["desc_append"].as_str().unwrap().contains("the drill cannot run here"));
             }
-            _ => panic!("an ops card's cannot_satisfy must be rewritten to the owner's decision"),
+            _ => panic!("an ops card's cannot_satisfy must be honoured"),
         }
         assert!(matches!(decide(&card("doing", "ops", None), &json!({"status": "done"}), false, None, &dflt(None)), Action::Pass),
             "other moves on a non-code card are still not the contract's");
     }
 
     #[test]
-    fn done_is_verified_by_the_server_and_cannot_satisfy_goes_to_the_owner() {
+    fn done_is_verified_by_the_server_and_cannot_satisfy_returns_to_the_worker() {
         let done = json!({"status": "done", "evidence": "trust me", "gate_checked": ["x"], "left_undone": []});
         assert_eq!(code(&decide(&card("doing", "code", Some("a")), &done, false, Some(&frozen()), &dflt(None))), "pass", "the route starts verification");
         assert_eq!(code(&decide(&card("doing", "code", Some("a")), &done, false, None, &dflt(None))), "409", "nothing frozen to verify");
@@ -2830,13 +2876,24 @@ mod tests {
         assert_eq!(code(&decide(&card("doing", "code", Some("a")), &done, false, Some(&running), &dflt(None))), "202");
         match decide(&card("doing", "code", Some("a")), &json!({"status": "cannot_satisfy", "reason": "the fixture is gone", "left_undone": []}), false, Some(&frozen()), &dflt(None)) {
             Action::Rewrite(v) => {
-                assert_eq!(v["status"], "needsyou");
-                assert!(v["standing_approval_decline"].as_str().is_some_and(|s| !s.is_empty()),
-                    "a cannot_satisfy is never answered by a standing approval");
-                assert!(v["ask_question"].as_str().unwrap().contains("the fixture is gone"));
+                assert_eq!(v["status"], "todo");
+                assert!(v.get("ask_question").is_none(), "the owner is not asked");
+                let note = v["desc_append"].as_str().unwrap();
+                assert!(note.contains("the fixture is gone") && note.contains("frozen contract stays as written"), "{note}");
             }
-            _ => panic!("cannot_satisfy becomes an owner ask"),
+            _ => panic!("cannot_satisfy is honoured"),
         }
+    }
+
+    /// The last failed review asks the owner only when the scope lets that
+    /// kind of decision through; the default (money, outreach) does not.
+    #[test]
+    fn a_contract_review_that_runs_out_of_rounds_passes_the_owner_test() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        assert_eq!(review_failure_target("lane", 1), ("doing", "failed"));
+        assert_eq!(review_failure_target("lane", REVIEW_ROUNDS), ("todo", "returned"), "returned, not escalated: the owner-decision guard must not hold it");
+        assert_eq!(review_failure_target("lane", REVIEW_ROUNDS + 1), ("backlog", "returned"), "no endless paid reviews");
     }
 
     #[test]
