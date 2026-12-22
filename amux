@@ -10318,6 +10318,41 @@ _land_slot_live() { # <slot target>: 0 while the process it names runs
   [ -z "$_st" ] || [ "$(_land_pstart "$_pid")" = "$_st" ]
 }
 
+# _land_slot_scan <dir>: read every slot and wait ticket in <dir> with ONE ls
+# and ONE ps (MSG-162392, 12-22). Each waiter ran readlink, ps and tr for every
+# other ticket on every poll: 32 + 5 x N processes, so 19 waiters at a 30 s poll
+# started about 77 a second, a quarter of all process starts on the Mac. Sets
+# _LAND_SCAN to one " <name> <target> <live|gone|unread>" line per symlink.
+# "unread" is a live pid whose start time ps did not report because ps itself
+# did not run (this shell's own row is missing): nothing is reclaimed on that.
+_land_slot_scan() {
+  local l name tgt pid st pids="$$" links="" rows nl=$'\n' got
+  _LAND_SCAN=""
+  while IFS= read -r l; do
+    case "$l" in *" -> "*) ;; *) continue ;; esac
+    tgt="${l##* -> }"; name="${l% -> *}"; name="${name##* }"
+    links="$links$name $tgt$nl"; pid="${tgt%%@*}"
+    case "$pid" in ''|*[!0-9]*) ;; *) pids="$pids,$pid" ;; esac
+  done <<< "$(exec ls -l "$1" 2>/dev/null)"
+  [ -n "$links" ] || return 0
+  rows="$nl"
+  while read -r pid st; do rows="$rows$pid ${st//[!0-9A-Za-z]/}$nl"; done <<< "$(exec ps -o pid=,lstart= -p "$pids" 2>/dev/null)"
+  while read -r name tgt; do
+    [ -n "$name" ] || continue
+    pid="${tgt%%@*}"; st=""; got=live
+    case "$tgt" in *@*) st="${tgt#*@}" ;; esac
+    case "$pid" in ''|*[!0-9]*) got=gone ;; *) kill -0 "$pid" 2>/dev/null || got=gone ;; esac
+    if [ "$got" = live ] && [ -n "$st" ]; then
+      case "$rows" in
+        *"$nl$pid $st$nl"*) ;;
+        *"$nl$$ "*) got=gone ;;
+        *) got=unread ;;
+      esac
+    fi
+    _LAND_SCAN="$_LAND_SCAN $name $tgt $got$nl"
+  done <<< "$links"
+}
+
 # PRECHECK BOUNDS (mixpeek-meta-worker, 12-07). Every lane's enqueue precheck
 # ran at once: a dozen mixpeek prechecks (pytest, tsc, node) at a time pushed
 # the Mac to load 80 on 28 cores with memory 99% used and swap 6.8 of 8 GB.
@@ -10363,12 +10398,20 @@ _land_pc_is_head() {
   # nobody queued would lead at once: on 12-07 an amux land waited 35+ min at
   # enqueue on slots that mixpeek's rechecks held, with amux's queue empty.
   # The gate path prechecks before cmd_land has set lock; derive it the same way.
-  local _lk="${lock:-}"
+  local _lk="${lock:-}" _t
   if [ -z "${q:-}" ] && [ -z "$_lk" ] && [ -n "${remote:-}" ] && [ -n "${branch:-}" ]; then
-    _lk="$(git remote get-url "$remote" 2>/dev/null)" && _lk="$HOME/.amux/locks/land-$(printf '%s %s' "$_lk" "$branch" | shasum | cut -c1-16)"
+    # The remote's url does not change under a wait, so it is resolved once.
+    if [ "${_LAND_PC_LK_FOR:-}" != "$HOME $PWD $remote $branch" ]; then
+      _LAND_PC_LK=""; _LAND_PC_LK_FOR=""   # a git that could not answer is asked again
+      _lk="$(git remote get-url "$remote" 2>/dev/null)" && _LAND_PC_LK="$HOME/.amux/locks/land-$(printf '%s %s' "$_lk" "$branch" | shasum | cut -c1-16)" \
+        && _LAND_PC_LK_FOR="$HOME $PWD $remote $branch"
+    fi
+    _lk="$_LAND_PC_LK"
   fi
   if [ -z "${q:-}" ] && [ -n "$_lk" ]; then
-    [ ! -d "$_lk" ] && [ -z "$(ls "$_lk.q" 2>/dev/null)" ]; return
+    [ ! -d "$_lk" ] || return 1
+    for _t in "$_lk.q"/*; do [ ! -e "$_t" ] || return 1; done
+    return 0
   fi
   [ -n "${q:-}" ] && [ -n "${tname:-}" ] && [ -f "$q/$tname" ] || return 1
   [ "$(_land_queue_head "$q")" = "$tname" ]
@@ -10382,7 +10425,8 @@ _land_pc_is_head() {
 # the head through) was installed, and nothing landed until it was cancelled.
 _land_pc_upgraded() {
   [ "${AMUX_LAND_SELF_UPGRADE:-1}" = 1 ] && [ -n "${q:-}" ] && [ -n "${tname:-}" ] && [ -f "$q/$tname" ] || return 1
-  local v; v="$(grep -m1 '^LAND_BEHAVIOR_VERSION=' "${AMUX_LAND_SELF_FILE:-$0}" 2>/dev/null | cut -d'"' -f2)"
+  local v; v="$(exec grep -m1 '^LAND_BEHAVIOR_VERSION=' "${AMUX_LAND_SELF_FILE:-$0}" 2>/dev/null)"
+  v="${v#*\"}"; v="${v%%\"*}"
   [ -n "$v" ] && [ "$v" != "$LAND_BEHAVIOR_VERSION" ]
 }
 
@@ -10453,7 +10497,7 @@ _land_precheck_admit() {
   # ticket, wait-<start>-<pid> naming its pid@lstart, and takes a slot only
   # while its place among the live tickets is within the free slots. A gone
   # waiter's ticket is dropped by whoever finds it.
-  local w free place live_w
+  local w free place live_w _tgt _st
   # A RECHECK GOES FIRST (meta, 12-10, from cicd-p90): a ticket whose first
   # precheck went unjudged (LAND_PRECHECK_SKIP, an rc 142 timeout) landed in
   # 53.4 min p50 / 100.2 min p90 against 18.3 / 35.8 for judged ones, mostly
@@ -10469,24 +10513,27 @@ _land_precheck_admit() {
   _LAND_PC_WAIT="$d/${_pfx}$(printf '%012d' "$(date +%s)")-$$"
   ln -sfn "$mine" "$_LAND_PC_WAIT" 2>/dev/null || _LAND_PC_WAIT=""
   while :; do
-    free=0
-    for i in $(seq 1 "$n"); do
-      f="$d/slot-$i"
-      if [ -L "$f" ] && ! _land_slot_live "$(readlink "$f" 2>/dev/null)"; then
-        mv -f -- "$f" "$f.gone.$$" 2>/dev/null && rm -f -- "$f.gone.$$"
+    free=0; place=1; live_w=0
+    _land_slot_scan "$d"
+    while read -r w _tgt _st; do
+      f="$d/$w"
+      # Read once more before removing: the scan is a moment old, and a slot
+      # taken since then belongs to a live holder.
+      if [ "$_st" = gone ] && [ -L "$f" ] && ! _land_slot_live "$(readlink "$f" 2>/dev/null)"; then
+        case "$w" in
+          slot-*) mv -f -- "$f" "$f.gone.$$" 2>/dev/null && rm -f -- "$f.gone.$$" ;;
+          wait-*) rm -f -- "$f"; continue ;;
+        esac
       fi
-      [ -L "$f" ] || free=$((free + 1))
-    done
-    place=1; live_w=0
-    for w in "$d"/wait-*; do
-      [ -L "$w" ] || continue
-      if ! _land_slot_live "$(readlink "$w" 2>/dev/null)"; then rm -f -- "$w"; continue; fi
+      case "$w" in wait-*) ;; *) continue ;; esac
       live_w=$((live_w + 1))
-      [ "$w" \< "${_LAND_PC_WAIT:-$d/wait-~}" ] && place=$((place + 1))
-    done
+      [ "$f" \< "${_LAND_PC_WAIT:-$d/wait-~}" ] && place=$((place + 1))
+    done <<< "$_LAND_SCAN"
+    for ((i = 1; i <= n; i++)); do [ -L "$d/slot-$i" ] || free=$((free + 1)); done
     if [ -z "$_LAND_PC_WAIT" ] || [ "$place" -le "$free" ]; then
-      for i in $(seq 1 "$n"); do
+      for ((i = 1; i <= n; i++)); do
         f="$d/slot-$i"
+        [ ! -L "$f" ] || continue
         if ln -s "$mine" "$f" 2>/dev/null; then
           _LAND_PC_SLOT="$f"; _land_pc_wait_drop
           [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, at place $place of $live_w in line$([ "$_pfx" = wait-0- ] && printf ', ahead of first prechecks as a recheck') (verdict=land_precheck_slot_taken)" >> "$log"
@@ -10752,18 +10799,34 @@ _land_precheck_unjudged() {
     | sed -E 's/^land-precheck: NOT JUDGED HERE: //; s/\. .*$//; s/\.$//' | cut -c1-200
 }
 
+# Builtin reads for the merge line's poll, which ran sed, cat, ls, sort, grep
+# and cut for these (MSG-162392, 12-22). They set a variable, so a caller needs
+# no $( ), which is itself a process.
+_land_line() { # <file> <n>: _LAND_LINE is line n, empty when there is none
+  local _i=0 _l
+  _LAND_LINE=""
+  [ -f "$1" ] || return 0
+  { while [ "$_i" -lt "$2" ] && { IFS= read -r _l || [ -n "$_l" ]; }; do _i=$((_i + 1)); [ "$_i" != "$2" ] || _LAND_LINE="$_l"; _l=""; done < "$1"; } 2>/dev/null || true
+}
+_land_place() { # <queue dir> <ticket>: _LAND_PLACE is its place in line, empty when it is not there
+  local _i=0 _t
+  _LAND_PLACE=""
+  for _t in "$1"/*; do _i=$((_i + 1)); [ "${_t##*/}" != "$2" ] || { _LAND_PLACE="$_i"; return 0; }; done
+}
+
 # _land_queue_head <queue dir>: the ticket that may take the lock, the oldest
 # whose land precheck judged its commits. A ticket's 7th line names what its
 # precheck left unjudged; such a ticket keeps its place but never leads and
 # never joins a batch until its own waiter's recheck judges it
 # (_land_recheck_unjudged). With every ticket unjudged it prints nothing.
-# Builtins only past ls and sort: every waiter calls it on every poll.
+# Builtins only: every waiter calls it on every poll.
 _land_queue_head() {
   local t l7 _x _lender=""
   # During a bisect's loan the lender's own batch is not in line for the lent
   # lock: the head is the first ticket outside it (see PRIORITY LOAN below).
-  _lender="$(_land_loan_live "${1%.q}" 2>/dev/null)" || _lender=""
-  for t in $(ls "$1" 2>/dev/null | sort); do
+  [ ! -e "${1%.q}.loan" ] || _lender="$(_land_loan_live "${1%.q}" 2>/dev/null)" || _lender=""
+  for t in "$1"/*; do   # a glob is in name order, as ls | sort was
+    t="${t##*/}"
     [ -f "$1/$t" ] || continue
     [ -z "$_lender" ] || ! _land_inbatch_of "$1" "$t" "$_lender" || continue
     l7=""
@@ -12023,7 +12086,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-21.82"
+LAND_BEHAVIOR_VERSION="2026-12-22.83"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -14670,6 +14733,7 @@ _land_inbatch_of() { # <queue dir> <ticket> <holder pid>: 0 when that holder has
 }
 _land_loan_blocks() { # <lock> <ticket>: 0 when a bisecting holder lent its lock and this ticket may not borrow it
   local p
+  [ -e "$1.loan" ] || return 1
   p="$(cat "$1.loan" 2>/dev/null)" || return 1
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   if ! kill -0 "$p" 2>/dev/null; then
@@ -16912,7 +16976,8 @@ p.communicate(msg.encode())
     # and a lane that rebased while waiting was excluded for conflicts its
     # queue-time commit had (gs12-planes, 2026-10-01: three exclusions after a
     # clean rebase at 18:25Z).
-    if [ -z "$land_sha" ] && [ -f "${q:?}/${tname:?}" ] && [ "$(sed -n 2p "$q/$tname")" != "$(git rev-parse HEAD 2>/dev/null)" ]; then
+    _land_line "${q:?}/${tname:?}" 2
+    if [ -z "$land_sha" ] && [ -f "${q:?}/${tname:?}" ] && [ "$_LAND_LINE" != "$(exec git rev-parse HEAD 2>/dev/null)" ]; then
       _land_recheck_head "$(git rev-parse HEAD)" && _land_ticket
     fi
     # Already landed? A ticket whose commit is an ancestor of the remote tip
@@ -16921,9 +16986,13 @@ p.communicate(msg.encode())
     # batch ("already in the stack"): gs12-compute's 8a794fe3d76 waited 244
     # min on 2026-10-03 after it had landed. Reads the local remote ref, which
     # every land in the repository keeps fresh; no fetch per poll.
-    local _tk_sha
-    _tk_sha="$(sed -n 2p "${q:?}/${tname:?}" 2>/dev/null || true)"
-    if [ -n "$_tk_sha" ] && _land_ticket_on_remote "$_tk_sha" "$remote/$branch"; then
+    # "Not there" holds for this commit and this remote tip, so it is asked again
+    # only when either moves, or after 5 min in case git could not answer.
+    local _tk_sha _tk_pair
+    _land_line "${q:?}/${tname:?}" 2; _tk_sha="$_LAND_LINE"
+    _tk_pair="$_tk_sha $(exec git rev-parse -q --verify "$remote/$branch" 2>/dev/null)" || true
+    if [ -n "$_tk_sha" ] && { [ "$_tk_pair" != "${_tk_not_on:-}" ] || [ $((SECONDS - ${_tk_not_at:-0})) -ge 300 ]; } \
+       && { _tk_not_on="$_tk_pair"; _tk_not_at=$SECONDS; _land_ticket_on_remote "$_tk_sha" "$remote/$branch"; }; then
       rm -f -- "${q:?}/${tname:?}"
       _land_log "already on $remote/$branch ($(git rev-parse --short "$_tk_sha") landed in another holder's batch, as itself or replayed); leaving the queue, nothing left to land verdict=land_already_on_remote"
       return 0
@@ -16954,9 +17023,11 @@ p.communicate(msg.encode())
     # lifecycle; a version read each 10 s is cheap and bounds adoption time.
     # AMUX_LAND_SELF_UPGRADE=0
     # opts out.
-    if [ "${AMUX_LAND_SELF_UPGRADE:-1}" = 1 ] && [ $(( $(date +%s) - ${_vchk:-0} )) -ge 10 ]; then
-      _vchk=$(date +%s)
-      _newv="$(grep -m1 '^LAND_BEHAVIOR_VERSION=' "$0" 2>/dev/null | cut -d'"' -f2 || true)"
+    local _now; _now="$(exec date +%s)"
+    if [ "${AMUX_LAND_SELF_UPGRADE:-1}" = 1 ] && [ $(( _now - ${_vchk:-0} )) -ge 10 ]; then
+      _vchk=$_now
+      _newv="$(exec grep -m1 '^LAND_BEHAVIOR_VERSION=' "$0" 2>/dev/null)" || true   # outside: exec never reaches one inside
+      _newv="${_newv#*\"}"; _newv="${_newv%%\"*}"
       if [ -n "$_newv" ] && [ "$_newv" != "$LAND_BEHAVIOR_VERSION" ] && [ -e "${q:?}/${tname:?}" ]; then
         _land_log "land code $_newv is installed (this waiter runs $LAND_BEHAVIOR_VERSION); re-executing at its place verdict=land_self_upgrade_reexec check_interval_s=10"
         trap - EXIT INT TERM
@@ -16990,8 +17061,9 @@ p.communicate(msg.encode())
     # A ticket that follows HEAD carries the CURRENT HEAD, so a holder that
     # batches it takes commits made after queueing (gs12-mvs, 2026-10-02).
     if [ -z "$land_sha" ]; then
-      _cur_head="$(git rev-parse HEAD 2>/dev/null || true)"
-      if [ -n "$_cur_head" ] && [ "$_cur_head" != "$(sed -n 2p "${q:?}/${tname:?}" 2>/dev/null || true)" ] \
+      _cur_head="$(exec git rev-parse HEAD 2>/dev/null)" || true
+      _land_line "${q:?}/${tname:?}" 2
+      if [ -n "$_cur_head" ] && [ "$_cur_head" != "$_LAND_LINE" ] \
          && _land_recheck_head "$_cur_head"; then
         _land_ticket
         _land_log "ticket refreshed to HEAD $(git rev-parse --short "$_cur_head")"
@@ -17067,7 +17139,7 @@ p.communicate(msg.encode())
       fi
       rm -f -- "${q:?}/.tohead-$$"
     fi
-    if [ "${_demoted_self:-0}" != 1 ] && [ "${tname:0:3}" != "000" ] && [ $(( $(date +%s) - 10#${tname%%-*} )) -gt "$_age_s" ]; then
+    if [ "${_demoted_self:-0}" != 1 ] && [ "${tname:0:3}" != "000" ] && [ $(( _now - 10#${tname%%-*} )) -gt "$_age_s" ]; then
       local aged
       aged="000$(printf '%09d' $(( 10#${tname%%-*} % 1000000000 )))-$$"
       if mv -- "${q:?}/${tname:?}" "${q:?}/${aged:?}" 2>/dev/null; then
@@ -17080,12 +17152,13 @@ p.communicate(msg.encode())
     fi
     if [ "$head" = "$tname" ] && ! _land_loan_blocks "$lock" "$tname" && mkdir "$lock" 2>/dev/null; then break; fi
     local hpid hsince hwho
-    hpid="$(cat "$lock/pid" 2>/dev/null || true)"; hwho="$(cat "$lock/who" 2>/dev/null || true)"
+    _land_line "$lock/pid" 1; hpid="$_LAND_LINE"; _land_line "$lock/who" 1; hwho="$_LAND_LINE"
     # No `since` yet means a holder between its mkdir and its first write.
     # Reading that as 0 made it look decades old: gs12-cicd deleted
     # gs12-retrievers' brand-new lock at 12:10:44Z and two lanes pushed at
     # once. The directory's own mtime is the floor.
-    hsince="$(cat "$lock/since" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || date +%s)"
+    _land_line "$lock/since" 1; hsince="$_LAND_LINE"
+    [ -n "$hsince" ] || hsince="$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || date +%s)"
     # Only the head of the queue may take a lock over, so waiters behind it
     # cannot race each other into the same decision.
     # A holder whose `git push` or pre-push hook is still running is slow,
@@ -17093,7 +17166,8 @@ p.communicate(msg.encode())
     # gate (mixpeek-override, 2026-10-01, on gs12-gates' .githooks push). Time
     # takes over only a holder with no push in flight, or one past a hard cap
     # of 3x --max-hold, so a truly hung push cannot block the queue forever.
-    local held_s=$(( $(date +%s) - ${hsince:-$(date +%s)} )) timed_out=0
+    _now="$(exec date +%s)"   # after the since read, as before: a hold is never younger than 0
+    local held_s=$(( _now - ${hsince:-$_now} )) timed_out=0
     if [ "$held_s" -gt "$max_hold" ]; then
       if [ -n "$hpid" ] && _land_pushing "$hpid" && [ "$held_s" -le $(( max_hold * 3 )) ]; then
         [ "${deferred_logged:-}" = "$hpid" ] || _land_log "holder ${hwho:-?} (pid $hpid) passed --max-hold ${max_hold}s with its push still running; waiting (hard cap $(( max_hold * 3 ))s)"
@@ -17117,8 +17191,8 @@ p.communicate(msg.encode())
     # AMUX_LAND_WAIT_REPORT_S (default 900) with the place it has now.
     local _hkey="${hwho:-}:${hpid:-}"
     if [ "$announced" = 0 ] || [ "$_hkey" != "${_last_hkey:-}" ] \
-       || [ $(( $(date +%s) - ${_last_report:-0} )) -ge "${AMUX_LAND_WAIT_REPORT_S:-900}" ]; then
-      pos="$(ls "$q" | sort | grep -n -x -F "$tname" | cut -d: -f1)"
+       || [ $(( _now - ${_last_report:-0} )) -ge "${AMUX_LAND_WAIT_REPORT_S:-900}" ]; then
+      _land_place "$q" "$tname"; pos="$_LAND_PLACE"
       if [ "$announced" = 0 ]; then
         if [ -n "$hwho" ]; then
           _land_log "waiting: $branch is being landed by $hwho (pid ${hpid:-?}); queue position ${pos:-?}"
@@ -17145,7 +17219,7 @@ p.communicate(msg.encode())
     # per place past the second, capped at AMUX_LAND_WAIT_POLL_MAX_S (300).
     # Priority and to-head moves still apply on its next wake.
     local _ps=5 _rank _base _per _cap
-    _rank="$(ls "$q" 2>/dev/null | sort | grep -n -x -F "$tname" | cut -d: -f1)"
+    _land_place "$q" "$tname"; _rank="$_LAND_PLACE"
     case "$_rank" in ''|*[!0-9]*) _rank=3 ;; esac
     [ "$head" != "$tname" ] || _rank=1
     if [ "$_rank" -gt 2 ]; then

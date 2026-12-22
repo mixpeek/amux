@@ -159,6 +159,34 @@ wait "$rf" "$rr"
 ok "the first precheck follows, leaving no ticket behind" '[ -s "$TMP/rc-first" ] && [ -z "$(ls "$D" | grep "^wait-")" ]'
 grep -q "ahead of first prechecks as a recheck (verdict=land_precheck_slot_taken)" "$log" && ok "the take says it went ahead as a recheck" true || ok "the take says it went ahead as a recheck" false
 
+echo "5g. a poll costs the same however long the line is (MSG-162392, 12-22: 32 + 5 processes per ticket, 77 a second from 19 waiters)"
+export AMUX_LAND_PRECHECK_SLOTS=1 AMUX_LAND_PRECHECK_MEM_WAIT_S=0
+rm -f "${D:?}"/slot-* "${D:?}"/wait-*
+sleep 120 & h12=$!; ln -s "$h12@$(_land_pstart $h12)" "$D/slot-1"; ahead=""
+for i in 1 2 3 4 5 6 7 8; do
+  sleep 120 & p=$!; ahead="$ahead $p"; ln -s "$p@$(_land_pstart $p)" "$D/wait-00000000000$i-$p"
+done
+mkdir -p "$TMP/shim"
+for n in ls ps readlink tr seq grep cut sed cat sort date git shasum mv rm sleep; do
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$TMP/calls" "$(command -v "$n")" > "$TMP/shim/$n"
+done
+chmod +x "$TMP/shim/"*; : > "$TMP/calls"; : > "$log"
+( export PATH="$TMP/shim:$PATH"; exec bash -c 'source "$1"; set +e; _land_precheck_admit me "$2" enqueue; echo "got=$_LAND_PC_SLOT" > "$3"; _land_precheck_release' _ "$ROOT/amux" "$log" "$TMP/g5g" ) & w=$!
+for _ in $(seq 1 60); do grep -q 'waits at place 9 of 9 in line' "$log" && break; sleep 0.5; done
+ok "eight live tickets put the ninth at place 9" 'grep -q "waits at place 9 of 9 in line" "$log"'
+: > "$TMP/calls"   # counted in polls, not seconds: at load 150 a 1 s poll took 5
+for _ in $(seq 1 240); do [ "$(grep -c '^sleep' "$TMP/calls")" -ge 3 ] && break; sleep 0.5; done
+polls="$(grep -c '^sleep' "$TMP/calls")"; others="$(grep -vc '^sleep' "$TMP/calls")"
+ok "a poll behind eight others starts at most 3 processes ($others in $polls polls)" '[ "$polls" -ge 2 ] && [ "$others" -le $((polls * 3 + 3)) ]'
+ok "and no live ticket is dropped" '[ "$(ls "$D" | grep -c "^wait-")" = 9 ] && [ -L "$D/slot-1" ]'
+printf '#!/bin/sh\nexit 1\n' > "$TMP/shim/ps"; sleep 3
+ok "a ps that does not answer drops nobody and frees no slot" '[ "$(ls "$D" | grep -c "^wait-")" = 9 ] && [ -L "$D/slot-1" ] && [ ! -s "$TMP/g5g" ]'
+printf '#!/bin/sh\nexec /bin/ps "$@"\n' > "$TMP/shim/ps"
+kill $h12 $ahead 2>/dev/null; wait $h12 $ahead 2>/dev/null
+for _ in $(seq 1 30); do [ -s "$TMP/g5g" ] && break; sleep 0.5; done
+ok "it takes the slot once the line ahead is gone" 'grep -q "got=$D/slot-1" "$TMP/g5g"'
+wait "$w"; rm -f "${D:?}"/slot-* "${D:?}"/wait-*
+
 echo "5c. a waiter in a slot wait leaves it when new land code is installed"
 export AMUX_LAND_PRECHECK_SLOTS=1
 q="$TMP/land-y.q"; mkdir -p "$q"; echo lane > "$q/000000000001-1"; sleep 30 & hd=$!; mv "$q/000000000001-1" "$q/000000000001-$hd"
