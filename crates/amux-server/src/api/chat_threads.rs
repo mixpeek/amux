@@ -290,10 +290,11 @@ fn caller(headers: &HeaderMap) -> String {
         .to_string()
 }
 
-/// The owner: no lane identity, or a signed-in person.
+/// The owner, as the server verified it (security review unit 59): the owner
+/// bearer or the sign-in door's proof, or a verified member. A request with no
+/// session header is NOT the owner: a chat runs commands, so absence proves nothing.
 fn is_owner(headers: &HeaderMap) -> bool {
-    let c = caller(headers);
-    c.is_empty() || super::chat_worker::caller_is_person(headers, &c)
+    super::chat_worker::chat_caller(headers, "chat_thread").is_person()
 }
 
 fn refused(headers: &HeaderMap, chat: &str, what: &str) -> Response {
@@ -302,6 +303,11 @@ fn refused(headers: &HeaderMap, chat: &str, what: &str) -> Response {
         "a lane tried to use the owner's chat");
     (StatusCode::FORBIDDEN, Json(json!({"ok": false, "code": "chat_owner_only",
         "error": "chats are the owner's; a worker may read one only when the owner shares it"}))).into_response()
+}
+
+/// Whether `name` is a Chat-tab chat the owner shared with workers to read.
+pub(crate) fn shared_thread(name: &str) -> bool {
+    thread_id(name).is_some_and(|id| load(id).get("shared").and_then(Value::as_bool).unwrap_or(false))
 }
 
 /// The engine's lane routes ask this for a thread key. `write` is a send or an

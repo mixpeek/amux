@@ -29696,15 +29696,10 @@ async fn dispatch_named(
     }
     if super::chat_worker::companion_parent(&name).is_some() {
         let receipt = qs_get(&qs, "msg_id");
-        let caller = headers
-            .get("x-amux-session")
-            .or_else(|| headers.get("x-amux-worker"))
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string();
-        let person = super::chat_worker::caller_is_person(&headers, &caller);
+        // Who is asking is decided from what the server verified on this
+        // request (chat_worker::chat_caller), never from a missing header.
         return super::chat_worker::companion_route(
-            &state, &name, method == Method::POST, &action, receipt, &body, &caller, person,
+            &state, &name, method == Method::POST, &action, receipt, &body, &headers,
         )
         .await;
     }
