@@ -540,7 +540,11 @@ def _run_script_test(sha, t):
             run = [sys.executable if t.endswith(".py") else "node" if t.endswith("js") else "bash", t]
             rc, out = _run_and_end_group(run, tmp, env, _SCRIPT_TEST_TIMEOUT_S)
             if rc != 0:
-                failed = (t, "\n".join(out.strip().splitlines()[-6:]), _failing_cases(out, tmp))
+                lines = out.strip().splitlines()
+                # The cells that failed, then the end: the last six lines alone
+                # were five passing cells and "FAIL", twice, on 2026-12-22.
+                bad = [l for l in lines[:-6] if re.match(r"\s*(FAIL|not ok|✘)", l)][:8]
+                failed = (t, "\n".join(l[:300] for l in bad + lines[-6:]), _failing_cases(out, tmp))
         except subprocess.TimeoutExpired:
             failed = (t, "did not finish in %ds" % _SCRIPT_TEST_TIMEOUT_S, set())
         return failed, time.monotonic() - t0

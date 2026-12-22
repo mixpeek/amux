@@ -7,7 +7,7 @@ AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 fail=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=1; }
-H="$(mktemp -d "${TMPDIR:-/tmp}/lgs.XXXXXX")"; trap 'rm -rf "$H"' EXIT
+H="$(mktemp -d "${TMPDIR:-/tmp}/lgs.XXXXXX")"; trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$H"' EXIT
 # The two functions, from the CLI as written.
 # A file, not <(...): macOS's bash 3.2 cannot source a process substitution.
 sed -n '/^land_gate_slot_take() {/,/^}/p;/^land_gate_run() {/,/^}/p' "$AM" > "$H/fns.sh"
@@ -15,6 +15,16 @@ source "$H/fns.sh"
 type land_gate_run >/dev/null 2>&1 || { echo "FAIL land_gate_run not found in $AM"; exit 1; }
 export HOME="$H" AMUX_LAND_GATE_SLOT_POLL_S=1 AMUX_WORKER=lgs
 gate() { echo "start $1 $(date +%s)" >> "$H/runs"; sleep 3; echo "end $1 $(date +%s)" >> "$H/runs"; }
+# A gate that stays until the other one has started too, 90 s at most. Whether
+# two overlap was read off a 3 s sleep, and at load 80 the second took longer
+# than that to start: the cell failed two unrelated lands on 2026-12-22.
+meet() {
+  local i=0
+  echo "start $1 $(date +%s)" >> "$H/runs"
+  while [ "$(grep -c '^start' "$H/runs")" -lt 2 ] && [ "$i" -lt 180 ]; do sleep 0.5; i=$((i + 1)); done
+  sleep 2; echo "end $1 $(date +%s)" >> "$H/runs"
+}
+export -f meet
 export -f gate; export H
 
 # 1. One slot: two gates run one after the other, and the second says it waited.
@@ -29,8 +39,8 @@ grep -q 'verdict=land_gate_slot_wait' "$H/b.err" && grep -q 'lgs (pid' "$H/b.err
 
 # 2. Two slots: two gates run together.
 : > "$H/runs"
-AMUX_LAND_GATE_SWAP_PCT=0 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate c' 2>/dev/null &
-AMUX_LAND_GATE_SWAP_PCT=0 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate d' 2>/dev/null &
+AMUX_LAND_GATE_SWAP_PCT=0 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'meet c' 2>/dev/null &
+AMUX_LAND_GATE_SWAP_PCT=0 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'meet d' 2>/dev/null &
 wait
 c_end=$(awk '$1=="end" && $2=="c"{print $3}' "$H/runs"); d_start=$(awk '$1=="start" && $2=="d"{print $3}' "$H/runs")
 [ "$d_start" -lt "$c_end" ] && ok "two slots: two gates run at once" || bad "two slots serialized: $(cat "$H/runs")"
@@ -46,8 +56,8 @@ s1_end=$(awk '$1=="end" && $2=="s1"{print $3}' "$H/runs"); s2_start=$(awk '$1=="
 { [ -n "$s1_end" ] && [ -n "$s2_start" ] && [ "$s2_start" -ge "$s1_end" ]; } && ok "swap at 93%: two slots run one gate at a time" || bad "swap high still overlapped: $(cat "$H/runs")"
 grep -q 'verdict=land_gate_slots_narrowed' "$H/s2.err" && ok "and the narrowing is said" || bad "no narrowing line: $(cat "$H/s2.err")"
 : > "$H/runs"
-AMUX_LAND_GATE_SWAP_PCT=40 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate s3' 2>/dev/null &
-AMUX_LAND_GATE_SWAP_PCT=40 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate s4' 2>/dev/null &
+AMUX_LAND_GATE_SWAP_PCT=40 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'meet s3' 2>/dev/null &
+AMUX_LAND_GATE_SWAP_PCT=40 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'meet s4' 2>/dev/null &
 wait
 s3_end=$(awk '$1=="end" && $2=="s3"{print $3}' "$H/runs"); s4_start=$(awk '$1=="start" && $2=="s4"{print $3}' "$H/runs")
 [ "$s4_start" -lt "$s3_end" ] && ok "swap at 40%: two slots run together" || bad "low swap serialized: $(cat "$H/runs")"
@@ -71,7 +81,7 @@ if ! grep -q 'verdict=land_gate_slot_wait' "$H/g.err"; then ok "and taken at onc
 # newer gate that polls more often (12-07: a gate waited 140 min while three
 # newer gates took the slots it was waiting for).
 : > "$H/runs"; rm -rf "$H/.amux/locks/land-gate"; mkdir -p "$H/.amux/locks/land-gate/slot-1"
-sleep 60 & holder=$!
+sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=4 land_gate_run bash -c 'gate old' 2> "$H/old.err" &
 sleep 2
@@ -91,8 +101,8 @@ rc=0; AMUX_LAND_GATE_SLOTS=1 timeout 20 bash -c 'source "$0"; land_gate_run true
 # 5a. A ticket that appears while a poll reads the line is kept: the poll asked
 # ps about the tickets it had seen, and dropped the newcomer's as gone (12-22).
 rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1" "$H/late"
-sleep 63 & holder=$!; echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
-sleep 63 & late=$!
+sleep 600 & holder=$!; echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
+sleep 600 & late=$!
 cat > "$H/late/ps" <<LATE
 #!/bin/sh
 case "\$*" in *pid=,*) [ -e "$H/late/done" ] || { : > "$H/late/done"; printf '%s\n%s\n' $late "\$($(command -v ps) -o lstart= -p $late)" > "$H/.amux/locks/land-gate/wait-000000000001-$late"; } ;; esac
@@ -115,9 +125,9 @@ shims() { # DIR LOG NAME...: each NAME logs its call, then runs the real one
   done
 }
 rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"; line=""
-sleep 62 & holder=$!; echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
+sleep 600 & holder=$!; echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 for i in 1 2 3 4 5 6 7 8; do
-  sleep 62 & p=$!; line="$line $p"
+  sleep 600 & p=$!; line="$line $p"
   printf '%s\n%s\n' "$p" "$(ps -o lstart= -p "$p")" > "$H/.amux/locks/land-gate/wait-00000000000$i-$p"
 done
 shims "$H/shim" "$H/calls" ps head sed awk seq sleep; : > "$H/calls"
@@ -141,7 +151,7 @@ if ! grep -q 'slot' "$H/z.err"; then ok "0 slots: no limit, no slot"; else bad "
 # two light gates still run one at a time, and AMUX_LAND_GATE_LIGHT_SLOTS=0
 # puts them back in the one line.
 : > "$H/runs"; rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"
-sleep 61 & holder=$!
+sleep 600 & holder=$!
 echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
 export AMUX_LAND_GATE_SLOTS=1
 AMUX_LAND_GATE_WEIGHT=light land_gate_run bash -c 'gate l1' 2> "$H/l1.err" & l1=$!
