@@ -3,6 +3,7 @@
 // workers"). Isolated x board on/off through the real page and the real API.
 import { test, expect } from './fixtures';
 import { boot, deleteOwnedWorkers } from './lifecycle/evidence';
+import { cleanup } from './teardown';
 
 test('LC-ISOLATED-BOARD: the owner turns an isolated worker\'s board on and off without ending isolation', async ({ page, request }, info) => {
   test.setTimeout(240_000);
@@ -63,6 +64,6 @@ test('LC-ISOLATED-BOARD: the owner turns an isolated worker\'s board on and off 
     await expect.poll(async () => (await request.get('/api/board', { headers: as(raw) })).status(), { timeout: 60_000 }).toBe(403);
     expect((await request.get(`/api/board/${id}`, { headers })).status()).toBe(200);
   } finally {
-    await deleteOwnedWorkers(page, request, headers, [raw, peer]);
+    await cleanup('delete the isolated and peer test workers', () => deleteOwnedWorkers(page, request, headers, [raw, peer]), info);
   }
 });
