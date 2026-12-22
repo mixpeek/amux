@@ -73,4 +73,26 @@ out=$(commit $'fix: v\n\nAmux-Session: lane-a'); rc=$?
 [ -z "$(grep 'cites no owner request' <<<"$out")" ] && ok "silent" || bad "spoke on bad json"
 sh "$hook" >/dev/null 2>&1; [ $? = 0 ] && ok "hook exits 0" || bad "hook exit non-zero"
 
+echo "7. a replayed commit (rebase, cherry-pick) is not asked about again"
+echo '{"measured": true, "requests": [{"id": "MSG-101", "age_h": 1, "text": "x"}]}' > "$STUB_REQUESTS"
+echo "$RANDOM" >> f && git add f
+GIT_AUTHOR_DATE="2020-01-01T00:00:00" git -c core.hooksPath=/dev/null commit -q -F - <<<$'fix: replayed\n\nAmux-Session: lane-a'
+: > "$STUB_LOG"
+out=$(sh "$hook" 2>&1 >/dev/null)
+[ -z "$(grep 'cites no owner request' <<<"$out")" ] && [ ! -s "$STUB_LOG" ] && ok "no lookup for a replay" || bad "looked up a replay: $out"
+
+echo "8. a slow answer holds the commit for the limit, not for as long as it likes"
+cat > "$work/bin/amux" <<'EOF'
+#!/bin/sh
+# A CLI whose child does the waiting and holds the pipe, as the real one's does.
+sleep 60 &
+wait
+EOF
+chmod +x "$work/bin/amux"
+t0=$(date +%s)
+out=$(AMUX_COMMIT_REQUESTS_S=2 commit $'fix: slow\n\nAmux-Session: lane-a')
+took=$(( $(date +%s) - t0 ))
+[ "$took" -lt 30 ] && ok "returned in ${took}s of a 60s answer" || bad "held the commit for ${took}s"
+[ -z "$(grep 'cites no owner request' <<<"$out")" ] && ok "and says nothing it does not know" || bad "spoke with no answer"
+
 [ $fail = 0 ] && echo "PASS: post-commit open requests" || { echo "FAIL: post-commit open requests"; exit 1; }
