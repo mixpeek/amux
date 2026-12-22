@@ -2408,7 +2408,7 @@ superseded_keep() { # <keep> <targets, colon separated> <cap_kb> [free_gb floor_
   # new copies beside 12 GB of the previous ones, and keep 3 pruned none. The
   # du below took up to 90 s per target under load, which spent the arm's whole
   # budget before it pruned anything. A gate or a lane runs only its newest copy.
-  if [ -n "$free" ] && [ -n "$floor" ] && awk -v f="$free" -v l="$floor" 'BEGIN{exit !(f < l)}'; then
+  if [ -n "$free" ] && [ -n "$floor" ] && awk -v f="$free" -v l="$floor" 'BEGIN{exit !(f >= 0 && f < l)}'; then   # -1 is a df that did not answer, not a full disk
     SUPERSEDED_KEEP_EFFECTIVE=1
     echo "mac-cleanup: superseded artifacts: disk ${free}G free, under its ${floor}G floor; keeping 1 per stem this pass, not $keep (verdict=superseded_keep_lowered_disk_floor)"
     return 0
