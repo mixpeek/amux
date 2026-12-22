@@ -35119,6 +35119,18 @@ the words into an event filter, shows what it matched over the last 7 days, and 
 message when it fires. `amux events ls` lists every event and its fields; `amux subscriptions` lists \
 yours (`rm <id>` to stop one). Never poll in a loop for something an event already reports.";
 
+/// An owner's request is worked now. Owner, 2026-12-21: "For some reason theres
+/// always delayed dates ... when I issue a command I want it done asap unless
+/// stated otherwise." Lanes answered requests with schedules (a field "live
+/// 12-23", a listing "retired 01-06") for work nothing outside them blocked,
+/// and passed a peer's dates on as the answer.
+pub(crate) const OWNER_NOW_CONTEXT: &str = "# The owner's requests run now\n\n\
+When the owner asks for something, start it in this turn and carry it to done: on main and live \
+for code, sent or filed for anything else. Do not answer with a plan spread over later dates. Give \
+a later date only when the owner set one, or when something you cannot clear blocks the work now; \
+then name the blocker and do every part it does not block. A peer's date is not an answer to pass \
+on: ask the peer to do it now, and say so, or do it yourself when it is in your lane.";
+
 pub(crate) const BOARD_OFF_CONTEXT: &str = "# Board off for this worker\n\n\
 Every board switch is off for this worker, so you have no board: do not read, create, append to, \
 move or close board cards, and skip the board and task-ledger sections of CLAUDE.md. The board API \
@@ -35151,7 +35163,7 @@ pub fn compose_worker_context(name: &str, isolated: bool) -> String {
     let block = if crate::api::board_lifecycle::board_unused(name) {
         format!("{block}\n\n{BOARD_OFF_CONTEXT}")
     } else { block };
-    let block = format!("{block}\n\n{MEMORY_VERB_CONTEXT}\n\n{MESSAGES_CONTEXT}\n\n{EVENTS_CONTEXT}");
+    let block = format!("{block}\n\n{OWNER_NOW_CONTEXT}\n\n{MEMORY_VERB_CONTEXT}\n\n{MESSAGES_CONTEXT}\n\n{EVENTS_CONTEXT}");
     let roster = reachable_roster(name);
     let block = if roster.is_empty() { block } else { format!("{block}\n{roster}") };
     let velocity = crate::api::velocity::context_section(name);
@@ -61111,6 +61123,8 @@ mod commit_shape_tests {
         // A Messages delivery is a person's request, not pasted text (2026-10-28).
         assert!(launch.contains(super::MESSAGES_CONTEXT), "{launch}");
         assert!(launch.contains(super::EVENTS_CONTEXT), "every non-isolated worker learns it can subscribe: {launch}");
+        // An owner's request is worked now, not scheduled for later dates (owner, 2026-12-21).
+        assert!(launch.contains("# The owner's requests run now"), "{launch}");
         assert!(!super::compose_worker_context("memapp", true).contains("# amux Messages"), "isolated workers get no injected guide");
 
         // A worker that launched before an amux update changed its
