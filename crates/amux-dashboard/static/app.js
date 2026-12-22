@@ -8915,7 +8915,7 @@ function _niRender() {
     + (it.unblocks ? '<div class="ni-unblocks"><span class="ni-label">Unblocks</span> ' + esc(it.unblocks) + '</div>' : '')
     + (it.email ? '<div class="ni-email"><div><span class="ni-label">To</span> ' + esc(it.email.to || '') + (it.email.cc ? ' <span class="ni-label">cc</span> ' + esc(it.email.cc) : '') + '</div>'
         + '<div><span class="ni-label">Subject</span> ' + esc(it.email.subject || '') + '</div></div>' : '')
-    + (it.outbound ? _niOutboundHtml(it.outbound)
+    + (it.outbound ? _niOutboundHtml(it.outbound, it.approval && it.approval.ref)
         : it.context ? '<details class="ni-context" open><summary>Context</summary><pre>' + esc(it.context) + '</pre></details>' : '')
     + _niPanelHtml(it);
   const hasTarget = !!(it.worker || it.kind === 'email' || it.card);
@@ -8943,7 +8943,7 @@ function _niRender() {
 }
 // A held outbound message, whole: where it goes, why, what it answers, the
 // recent conversation, and the full text (api/outbound.rs context).
-function _niOutboundHtml(o) {
+function _niOutboundHtml(o, ref) {
   const row = (label, v) => v ? '<div><span class="ni-label">' + label + '</span> ' + _linkifyUrls(esc(String(v))) + '</div>' : '';
   const what = [o.channel, o.action].filter(Boolean).join(' ') + (o.account ? ', as ' + o.account : '');
   const p = o.parent && typeof o.parent === 'object' ? o.parent : null;
@@ -8958,6 +8958,7 @@ function _niOutboundHtml(o) {
     + (thread.length ? '<details class="ni-context"><summary>Recent conversation (' + thread.length + ')</summary><pre>'
         + esc(thread.map(m => (m.author || '?') + ': ' + (m.text || '')).join('\n\n')) + '</pre></details>' : '')
     + (o.notes ? row('Notes', o.notes) : '')
+    + _obFilesHtml(ref || '', Array.isArray(o.attachments) ? o.attachments : [], String(ref || '').startsWith('outbound:'))
     + '<details class="ni-context" open><summary>Full text</summary><pre>' + esc(o.text || '') + '</pre></details>';
 }
 
@@ -9098,7 +9099,7 @@ async function _niApply(it, action, typed, rule, surface = 'needs-input triage')
       const body = { approval_ref: it.approval.ref, decision: action === 'decline' ? 'reject' : 'approve' };
       if (typed) body.reason = typed;
       // A held message its worker may still rewrite: approve only the words shown (outbound.rs Edit::seen).
-      if (action !== 'decline' && it.outbound && typeof it.outbound.text === 'string') body.body = { seen: it.outbound.text };
+      if (action !== 'decline' && it.outbound && typeof it.outbound.text === 'string') body.body = { seen: it.outbound.text, seen_files: (it.outbound.attachments || []).map(a => String(a.sha256 || '')) };
       if (action === 'approve_always') {
         const days = Number(((rule && rule.until_days) || 0));
         body.remember = days > 0 ? { until: Math.floor(Date.now() / 1000) + days * 86400 } : {};
@@ -28676,7 +28677,8 @@ function _attachPreviewOpen(f, opener) {
   else if (kind === 'audio') body = `<audio class="attach-preview-audio" src="${esc(src)}" controls></audio>`;
   else if (kind === 'pdf') body = `<iframe class="attach-preview-frame" src="${esc(src)}" title="${esc(f.name)}"></iframe>`;
   else if (kind === 'text') body = '<pre class="attach-preview-text">Loading…</pre>';
-  else body = `<p class="attach-preview-icon">${_fileIcon(f.name)}</p><p class="ui-help">No preview for this kind of file here.</p>`;
+  else body = `<p class="attach-preview-icon">${_fileIcon(f.name)}</p><p class="ui-help">No preview for this kind of file here.</p>`
+    + (f.path ? '' : `<p><a class="btn" href="${esc(src)}" download="${esc(f.name)}">Download</a></p>`);
   if (f.path) body += `<p><button type="button" class="btn" data-open-file>Open in the file viewer</button></p>`;
   const size = f.sizeMB ? f.sizeMB + ' MB' : (f.file && f.file.size ? (f.file.size / 1048576).toFixed(1) + ' MB' : '');
   const state = f.state || (f.path ? 'uploaded' : (f.error ? 'upload failed' : 'uploading'));
@@ -96255,6 +96257,8 @@ function _obRenderDetail(where = 'main') {
   const thread = Array.isArray(it.thread) ? it.thread : [];
   const atts = Array.isArray(it.attachments) ? it.attachments : [];
   const pendingEmail = it.kind === 'email' && (it.state === 'needs' || it.state === 'scheduled');
+  const heldFiles = String(it.ref || '').startsWith('outbound:');
+  const links = Array.isArray(it.links) ? it.links.filter(Boolean) : [];
   const body = editing
     ? '<textarea id="' + _obId(where, 'edit-box') + '" class="input ob-edit" aria-label="Message text" oninput="_ob[' + q2 + '].editText=this.value"' + (pending ? ' readonly' : '') + '></textarea>'
       + '<div class="ob-hint">' + (it.via === 'browser' || (it.kind === 'crm' && it.channel !== 'email')
@@ -96294,11 +96298,10 @@ function _obRenderDetail(where = 'main') {
         + esc(String(parent.text || '').slice(0, 4000)) + '</div></div>' : '')
     + (thread.length ? '<details class="ob-section"><summary class="ob-section-h">Recent thread (' + thread.length + ')</summary>'
         + thread.map(m => '<div class="ob-quote"><div class="ob-quote-who">' + esc(m.author || m.who || '') + '</div>' + esc(String(m.text || m.body || '').slice(0, 2000)) + '</div>').join('') + '</details>' : '')
-    + (atts.length ? '<div class="ob-section"><div class="ob-section-h">Attachments (' + atts.length + ')</div>'
-        + atts.map(a => '<div class="ob-att"><span class="ob-att-name">' + esc(a.filename || 'attachment') + '</span>'
-            + (a.size ? '<span class="ob-dim">' + esc(_apprSize(a.size)) + '</span>' : '')
-            + (pendingEmail ? '<button class="btn" data-id="' + esc(it.id) + '" data-i="' + Number(a.index) + '" onclick="_obAttachment(this.dataset.id,this.dataset.i)">Open</button>' : '')
-            + '</div>').join('') + '</div>' : '')
+    + _obFilesHtml(it.ref, atts, pendingEmail || heldFiles)
+    + (it.notes ? '<div class="ob-section ob-notes"><div class="ob-section-h">Notes from ' + esc(it.worker || 'the worker') + '</div><div class="ob-section-b">' + esc(it.notes) + '</div></div>' : '')
+    + (links.length ? '<div class="ob-section ob-links"><div class="ob-section-h">Links (' + links.length + ')</div><div class="ob-section-b">'
+        + links.map(l => /^https?:\/\//i.test(l) ? '<a href="' + esc(l) + '" target="_blank" rel="noopener">' + esc(l) + '</a>' : esc(l)).join('\n') + '</div></div>' : '')
     + (it.result_url ? '<div class="ob-section"><div class="ob-section-h">Posted</div><a href="' + esc(it.result_url) + '" target="_blank" rel="noopener">' + esc(it.result_url) + '</a></div>' : '')
     + (it.error ? '<div class="ob-section ob-error"><div class="ob-section-h">Error</div>' + esc(it.error) + '</div>' : '')
     + (it.decision_reason && !it.blocked ? '<div class="ob-section"><div class="ob-section-h">Decision note</div>' + esc(it.decision_reason) + '</div>' : ''));
@@ -96390,14 +96393,34 @@ function _obEdit(ref, where = 'main') {
   if (cx.editing) _obEl(where, 'edit-box')?.focus();
 }
 
-async function _obAttachment(id, index) {
-  try {
-    const r = await fetch(API + '/api/email/approvals/' + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(index), { headers: _authHeaders() });
-    if (!r.ok) { showToast('Could not open the attachment: HTTP ' + r.status); return; }
-    const url = URL.createObjectURL(await r.blob());
-    window.open(url, '_blank', 'noopener');
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } catch (e) { showToast('Could not open the attachment: ' + e.message); }
+// THE FILES THAT GO WITH A MESSAGE, by name, each with Open (owner,
+// 2026-12-21: "I dont see any attachments"). One list for the Outbound tab and
+// Needs you. A held outbound file opens as the bytes that were filed, or not at
+// all (outbound_files.rs); Word and PowerPoint open in the file viewer, the
+// rest in the attachment dialog, whose URL is served sandboxed.
+const _obFiles = {};
+function _obFilesHtml(ref, files, openable) {
+  if (!files || !files.length) return '';
+  _obFiles[ref] = files;
+  return '<div class="ob-section ob-files"><div class="ob-section-h">Attachments (' + files.length + ')</div>'
+    + files.map((a, i) => {
+      const gone = openable && a.ok === false;
+      return '<div class="ob-att"><span class="ob-att-name">' + esc(a.filename || 'attachment') + '</span>'
+        + (a.size ? '<span class="ob-dim">' + esc(_apprSize(a.size)) + '</span>' : '')
+        + (gone ? '<span class="ob-error ob-att-changed">' + (String(ref).startsWith('outbound:') ? 'changed since it was filed' : 'cannot be read, so it will not send') + '</span>' : '')
+        + (openable && !gone ? '<button type="button" class="btn ob-att-open" data-ref="' + esc(ref) + '" data-i="' + i + '" onclick="_obFileOpen(this.dataset.ref,+this.dataset.i,this)">Open</button>' : '')
+        + '</div>';
+    }).join('') + '</div>';
+}
+function _obFileOpen(ref, i, opener) {
+  const a = (_obFiles[ref] || [])[i];
+  if (!a) return;
+  const held = String(ref).startsWith('outbound:');
+  const id = String(ref).slice(String(ref).indexOf(':') + 1);
+  if (held && a.path && _OFFICE_RE.test(a.filename || '')) { openFilePreview(a.path); return; }
+  _attachPreviewOpen({ name: a.filename || 'attachment', mime: a.content_type || '', from: held ? 'held-outbound' : 'held-draft',
+    state: 'goes out with this message', sizeMB: typeof a.size === 'number' ? (a.size / 1048576).toFixed(1) : '',
+    url: _authUrl(API + (held ? '/api/outbound/' : '/api/email/approvals/') + encodeURIComponent(id) + '/attachments/' + Number(a.index != null ? a.index : i)) }, opener);
 }
 
 function _obSchedule(ref, where = 'main') {
@@ -96525,7 +96548,11 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
   if (verb === 'approve' && extra && extra.override_duplicate) edit.override_duplicate = true;
   // The words the owner was shown: a worker may rewrite a held message, and
   // the server refuses an approve made on older words (draft_edited_since_viewed).
-  if (verb === 'approve' && String(it.ref || '').startsWith('outbound:') && typeof it.text === 'string') edit.seen = it.text;
+  if (verb === 'approve' && String(it.ref || '').startsWith('outbound:') && typeof it.text === 'string') {
+    edit.seen = it.text;
+    // And the files: the approval covers the exact ones listed here.
+    edit.seen_files = (it.attachments || []).map(a => String(a.sha256 || ''));
+  }
   const r = await _directInteractionFetch(API + '/api/approvals/decide', {
     method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
     // The kind's own fields travel in `body` (approval_cards DecideBody).

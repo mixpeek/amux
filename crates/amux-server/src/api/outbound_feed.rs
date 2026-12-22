@@ -327,7 +327,8 @@ fn email_item(doc: &Value, id: &str, state: &str, decided: Option<f64>, links: &
 fn browser_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out: &mut Vec<Value>) {
     let Ok(mut st) = conn.prepare(
         "SELECT id, worker, channel, action, account, recipient, target_url, host, body, state, created_at, decided_at,
-                done_at, result_url, result_note, window_until, decision_note, send_at, draft_body
+                done_at, result_url, result_note, window_until, decision_note, send_at, draft_body,
+                CASE WHEN json_valid(context) THEN json_object('attachments', json_extract(context, '$.attachments'), 'links', json_extract(context, '$.links')) END
          FROM outbound_requests WHERE ?2 = '' OR worker = ?2 ORDER BY (state='held') DESC, id DESC LIMIT ?1",
     ) else {
         return;
@@ -337,10 +338,10 @@ fn browser_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out
             r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?,
             r.get::<_, String>(8)?, r.get::<_, String>(9)?, r.get::<_, i64>(10)?, r.get::<_, Option<i64>>(11)?,
             r.get::<_, Option<i64>>(12)?, r.get::<_, String>(13)?, r.get::<_, String>(14)?, r.get::<_, Option<i64>>(15)?,
-            r.get::<_, String>(16)?, r.get::<_, Option<i64>>(17)?, r.get::<_, String>(18)?))
+            r.get::<_, String>(16)?, r.get::<_, Option<i64>>(17)?, r.get::<_, String>(18)?, r.get::<_, Option<String>>(19)?))
     });
     let Ok(rows) = rows else { return };
-    for (id, worker, channel, action, account, to, target, host, body, st_, created, decided, done, url, note, window, dnote, send_at, draft) in rows.flatten() {
+    for (id, worker, channel, action, account, to, target, host, body, st_, created, decided, done, url, note, window, dnote, send_at, draft, extra) in rows.flatten() {
         let label = crate::api::outbound::id_label(id);
         let state = browser_state(&st_);
         let mut m = item("outbound", &label, &channel, state, &worker, created as f64, &body, links);
@@ -355,6 +356,11 @@ fn browser_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out
         m.insert("to".into(), json!(to));
         m.insert("target".into(), json!(target));
         m.insert("host".into(), json!(host));
+        // The files and links the worker filed with it (OUT-42: the owner was
+        // asked to approve a reply whose files the list never showed).
+        let extra: Value = extra.and_then(|e| serde_json::from_str(&e).ok()).unwrap_or(Value::Null);
+        m.insert("attachments".into(), json!(crate::api::outbound_files::for_feed(&crate::api::outbound_files::of(&extra))));
+        m.insert("links".into(), extra.get("links").filter(|l| l.is_array()).cloned().unwrap_or_else(|| json!([])));
         if let Some(d) = decided {
             m.insert("decided_at".into(), json!(d));
         }

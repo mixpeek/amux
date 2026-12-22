@@ -5244,6 +5244,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_obFileOpen": {
+      "kind": "command._obFileOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_obLeavePeek": {
       "kind": "command._obLeavePeek",
       "feedback_required": true,

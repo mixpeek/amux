@@ -38,6 +38,7 @@ pub mod customer_isolation;
 pub mod at_rest;
 pub mod approval_cards;
 pub mod outbound;
+pub mod outbound_files;
 pub mod outbound_pace;
 pub mod dictation_clean;
 pub mod dictation_events;

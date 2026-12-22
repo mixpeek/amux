@@ -369,7 +369,7 @@ fn body_str(body: &Value, k: &str) -> String {
 }
 
 /// A MIME content type from a filename extension; octet-stream when unknown.
-fn guess_content_type(name: &str) -> &'static str {
+pub(crate) fn guess_content_type(name: &str) -> &'static str {
     match name
         .rsplit('.')
         .next()

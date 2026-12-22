@@ -12886,6 +12886,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .ob-view-root.ob-detail-open .ob-panes { overflow-y: auto; }
   .ob-back { display: inline-flex; min-width: 44px; min-height: 44px; justify-content: center; }
   .ob-actions .btn { flex: 1; min-height: 44px; }
+  .ob-att-open { min-height: 44px; min-width: 44px; }
   .ob-actions .ob-approve { flex: 1 0 100%; }
 }
 
