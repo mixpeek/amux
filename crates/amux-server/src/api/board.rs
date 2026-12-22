@@ -6757,6 +6757,34 @@ pub async fn create_item(
         },
         _ => None,
     };
+    // NEEDS-YOU ASK COMPLETENESS (owner, 2026-12-21). A worker's ask into
+    // needsyou carries what the owner decides on in `waiting_on`; otherwise
+    // 422 naming the missing fields. grep `needs_you_ask_incomplete`.
+    let ask_waiting = map.get("waiting_on").cloned().unwrap_or(Value::Null);
+    let mut waiting_store: Option<Value> = None;
+    if bs::parse_status(&status_raw) == Some(TaskStatus::NeedsYou)
+        && !super::needs_you_head::owner_authored(&creator)
+        && super::needs_you_head::admitted(Some(&session), body_str(&map, "ask_type").as_deref(), Some("agent"))
+    {
+        let (w, k, d) = (ask_waiting.clone(), body_str(&map, "ask_type"), body_str(&map, "desc").unwrap_or_default());
+        let q = body_str(&map, "ask_question").unwrap_or_else(|| title.clone());
+        let gaps = state.store
+            .read_async(move |conn| Ok(super::needs_you_head::ask_gaps(conn, &crate::config::amux_home(), k.as_deref(), Some("agent"), &w, &q, &d)))
+            .await
+            .unwrap_or_default();
+        if !gaps.is_empty() {
+            tracing::info!(session = %session, door = "create", missing = ?gaps, verdict = "needs_you_ask_incomplete",
+                "needs_you_head: a needs-you ask without what the owner decides on was refused");
+            return err(StatusCode::UNPROCESSABLE_ENTITY, json!({
+                "ok": false, "code": "needsyou_ask_incomplete", "missing": gaps,
+                "error": format!("a needs-you ask must say what the owner decides on; missing: {}", gaps.join(", ")),
+                "how": super::needs_you_head::ASK_HOW,
+            }));
+        }
+        if let Value::Object(m) = &ask_waiting {
+            waiting_store = Some(Value::Object(m.clone()));
+        }
+    }
     let new = bs::NewIssue {
         acceptance_criteria,
         next_action,
@@ -6886,6 +6914,15 @@ pub async fn create_item(
             }
             let now = now_secs();
             let mut row = bs::create_issue(conn, &new, now)?;
+            // The ask's fields join what create recorded (actor, type, question).
+            if let (true, Some(Value::Object(extra))) = (row.status == "needsyou", waiting_store.as_ref()) {
+                let mut o = row.waiting_on.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .filter(Value::is_object).unwrap_or_else(|| json!({}));
+                for (k, v) in extra {
+                    o[k] = v.clone();
+                }
+                row.waiting_on = Some(o.to_string());
+            }
             row.log = Some(bs::append_log(
                 row.log.as_deref(),
                 &hhmm(),
@@ -11745,7 +11782,15 @@ pub async fn patch_item(
         && !super::session_verbs::chat_speaks_for_owner(&caller_lane)
     {
         let lookup = id.clone();
-        if let Ok(Some(row)) = state.store.read_async(move |conn| Ok(bs::get_issue(conn, &lookup)?)).await {
+        let (body_w, body_q, body_k) = (map.get("waiting_on").cloned(), body_str(&map, "ask_question"), body_str(&map, "ask_type"));
+        if let Ok(Some((row, gaps))) = state.store.read_async(move |conn| {
+            let Some(row) = bs::get_issue(conn, &lookup)? else { return Ok(None) };
+            let w = body_w.unwrap_or_else(|| row.waiting_on.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null));
+            let q = body_q.or_else(|| row.ask_question.clone()).unwrap_or_else(|| row.title.clone());
+            let k = body_k.or_else(|| row.ask_type.clone());
+            let gaps = super::needs_you_head::ask_gaps(conn, &crate::config::amux_home(), k.as_deref(), row.source.as_deref(), &w, &q, &row.desc);
+            Ok(Some((row, gaps)))
+        }).await {
             let kind = body_str(&map, "ask_type").or_else(|| row.ask_type.clone());
             let session = row.session.clone().filter(|s| !s.is_empty()).or_else(|| Some(caller_lane.clone()));
             if bs::parse_status(&row.status) != Some(TaskStatus::NeedsYou)
@@ -11767,6 +11812,15 @@ pub async fn patch_item(
                         "how": "Keep the card (todo or doing) and decide it yourself. Only a spend (ask_type budget) or a send to people outside the company (ask_type customer_outbound) goes to the owner.",
                     }),
                 );
+            }
+            if bs::parse_status(&row.status) != Some(TaskStatus::NeedsYou) && !gaps.is_empty() {
+                tracing::info!(card = %row.id, caller = %caller_lane, door = "patch", missing = ?gaps, verdict = "needs_you_ask_incomplete",
+                    "needs_you_head: a needs-you ask without what the owner decides on was refused");
+                return err(StatusCode::UNPROCESSABLE_ENTITY, json!({
+                    "ok": false, "code": "needsyou_ask_incomplete", "item": row.id, "missing": gaps,
+                    "error": format!("a needs-you ask must say what the owner decides on; missing: {}", gaps.join(", ")),
+                    "how": super::needs_you_head::ASK_HOW,
+                }));
             }
         }
     }

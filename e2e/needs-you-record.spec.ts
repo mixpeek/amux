@@ -60,15 +60,29 @@ test('the triage panel shows the record, and says when a field is missing', asyn
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.setViewportSize({ width: 375, height: 800 });
   const queue = [{ key: 'card:RC-1', kind: 'card', card: 'RC-1', title: 'Buy a phone line', worker: 'rec', status: 'needsyou',
-    ask_type: 'budget', question: 'Buy a phone line?', unblocks: '', category: 'money', rank: 0, since: 1, context: 'worker text', chips: [] }];
+    ask_type: 'budget', question: 'Buy a phone line?', unblocks: '', category: 'money', rank: 0, since: Math.floor(Date.now() / 1000), context: 'worker text', chips: [] }];
   await page.route('**/api/needs-input', r => r.fulfill({ json: { items: queue, count: 1, snoozed: [], measured: true, n_considered: 1 } }));
-  await page.route('**/api/board/RC-1', r => r.fulfill({ json: { id: 'RC-1', status: 'needsyou', owner_record: { kind: 'money', total: 0, messages: [],
+  // Seven messages in a batch: five shown, the other two folded. Two options: two buttons.
+  const messages = Array.from({ length: 7 }, (_, n) => ({ id: `TCH-${n}`, to: `Person ${n}`, channel: 'linkedin dm', opening: `Hello ${n}` }));
+  await page.route('**/api/board/RC-1', r => r.fulfill({ json: { id: 'RC-1', status: 'needsyou', owner_record: { kind: 'money', total: 7, messages,
+    options: ['Tello, $5 a month', 'Mint, $15 a month'],
     fields: [{ label: 'Amount', value: null, missing: 'the request does not state an amount' }, { label: 'For', value: 'Buy a phone line?' }] } } }));
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openNeedsInput === 'function');
   await page.evaluate(async () => { await (window as any)._niFetch(); await (window as any).openNeedsInput(); });
+  // The mocked worker is not running, so the card sits behind "Show 1 more".
+  await page.locator('#ni-older-toggle').click();
   const rec = page.locator('#ni-body .owner-record');
   await expect(rec).toContainText('Missing: the request does not state an amount');
   const b = (await rec.boundingBox())!;
   expect(b.x + b.width).toBeLessThanOrEqual(376);
+  const body = page.locator('#ni-body');
+  await expect(body.locator('.or-option')).toHaveCount(2);
+  const o = (await body.locator('.or-options').boundingBox())!;
+  expect(o.x + o.width).toBeLessThanOrEqual(376);
+  await expect(body.locator('details.or-rest summary')).toHaveText('The other 2 messages');
+  await expect(body.getByText('Hello 6')).toBeHidden();
+  await body.locator('details.or-rest summary').click();
+  await expect(body.getByText('Hello 6')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('needs-you-triage-375.png') });
 });

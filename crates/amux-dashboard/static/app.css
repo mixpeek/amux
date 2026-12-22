@@ -9009,6 +9009,11 @@ body.light .status-badge.needs-input { color:var(--orange); border-color:color-m
 #board-detail-overlay #bd-owner-record { padding:var(--space-3) var(--space-4); }
 .or-missing { color:var(--dim); }
 .or-msg { margin-top:var(--space-2-5); }
+.or-options { display:flex; flex-wrap:nowrap; overflow-x:auto; gap:var(--space-2); margin-top:var(--space-2-5); }
+.or-option { min-height:44px; flex:0 0 auto; }
+.or-rest { margin-top:var(--space-2-5); }
+.or-rest > summary { cursor:pointer; color:var(--dim); min-height:44px; display:flex; align-items:center; }
+.or-rest-list { max-height:40dvh; overflow:auto; }
 .ni-label { color:var(--dim); font-size:var(--fs-sm); text-transform:uppercase; letter-spacing:0.04em; margin-right:var(--space-1); }
 .ni-context summary { cursor:pointer; color:var(--dim); font-size:var(--fs-lg); min-height:44px; display:flex; align-items:center; }
 .ni-context pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:var(--fs-md); line-height:1.45; max-height:30dvh; overflow:auto; margin:0; padding:var(--space-2) var(--space-2-5); background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-control); }
