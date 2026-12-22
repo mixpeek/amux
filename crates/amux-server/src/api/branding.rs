@@ -9,7 +9,7 @@
 //!   magic bytes (PNG/JPEG/WebP only; SVG is refused), capped at 5 MB, written to the
 //!   branding dir replacing any older extension of the same asset.
 //! - DELETE /api/branding — remove all `brand_*` prefs and asset files.
-//! - GET /api/branding/asset/{fname} — serve an asset file. PUBLIC in Python
+//! - GET /api/branding/{fname} — serve an asset file. PUBLIC in Python
 //!   (`_PUBLIC_PREFIXES`), because the SPA loads these via plain `<img src>`
 //!   with no auth header — mounted outside require_bearer in api/mod.rs for
 //!   the same reason.
@@ -116,7 +116,7 @@ async fn brand_prefs_and_assets(state: &AppState) -> Result<BrandPrefsAndAssets,
                 if dir.join(format!("{asset}{ext}")).exists() {
                     assets.push((
                         format!("{asset}_url"),
-                        format!("/api/branding/asset/{asset}{ext}"),
+                        format!("/api/branding/{asset}{ext}"),
                     ));
                     break;
                 }
@@ -270,7 +270,7 @@ pub async fn post_branding(State(state): State<AppState>, headers: HeaderMap, ur
         }
         saved.insert(
             format!("{asset}_url"),
-            json!(format!("/api/branding/asset/{asset}{ext}")),
+            json!(format!("/api/branding/{asset}{ext}")),
         );
     }
 
@@ -315,7 +315,7 @@ pub async fn delete_branding(State(state): State<AppState>, headers: HeaderMap, 
     Json(json!({ "ok": true })).into_response()
 }
 
-// ---- GET /api/branding/asset/{fname} (PUBLIC) -------------------------------------
+// ---- GET /api/branding/{fname} (PUBLIC) -------------------------------------
 
 pub async fn serve_asset(AxumPath(fname): AxumPath<String>) -> Response {
     // Python's containment rule: no separators, no dotfiles.
@@ -416,7 +416,7 @@ mod tests {
                     .post(post_branding)
                     .delete(delete_branding),
             )
-            .route("/api/branding/asset/{fname}", axum::routing::get(serve_asset))
+            .route("/api/branding/{fname}", axum::routing::get(serve_asset))
             .route("/manifest.json", axum::routing::get(manifest))
             .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
             .with_state(state)
@@ -544,7 +544,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(v["ok"], json!(true));
         assert_eq!(v["name"], json!("AcmeOps"));
-        assert_eq!(v["icon_url"], json!("/api/branding/asset/icon.png"));
+        assert_eq!(v["icon_url"], json!("/api/branding/icon.png"));
         assert!(dir.path().join("branding/icon.png").exists());
 
         // GET reflects prefs (keys minus brand_ prefix) + detected asset.
@@ -552,11 +552,11 @@ mod tests {
         assert_eq!(v["name"], json!("AcmeOps"));
         assert_eq!(v["tagline"], json!("Ops Console"));
         assert_eq!(v["color"], json!("#ff8800"));
-        assert_eq!(v["icon_url"], json!("/api/branding/asset/icon.png"));
+        assert_eq!(v["icon_url"], json!("/api/branding/icon.png"));
         assert!(v.get("logo_url").is_none());
 
         // The asset serves publicly with its content type and exact bytes.
-        let (st, bytes) = send(&app, "GET", "/api/branding/asset/icon.png", None).await;
+        let (st, bytes) = send(&app, "GET", "/api/branding/icon.png", None).await;
         assert_eq!(st, StatusCode::OK);
         assert!(bytes.starts_with(PNG_MAGIC));
 
@@ -571,7 +571,7 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::OK);
-        assert_eq!(v["icon_url"], json!("/api/branding/asset/icon.jpg"));
+        assert_eq!(v["icon_url"], json!("/api/branding/icon.jpg"));
         assert!(
             !dir.path().join("branding/icon.png").exists(),
             "old asset must be replaced"
@@ -638,10 +638,10 @@ mod tests {
         std::fs::write(dir.path().join("branding/.secret"), b"nope").unwrap();
         let app = app();
         // Dotfiles and misses are the same 404.
-        let (st, v) = send_json(&app, "GET", "/api/branding/asset/.secret", None).await;
+        let (st, v) = send_json(&app, "GET", "/api/branding/.secret", None).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
         assert_eq!(v["error"], json!("not found"));
-        let (st, _) = send_json(&app, "GET", "/api/branding/asset/nothere.png", None).await;
+        let (st, _) = send_json(&app, "GET", "/api/branding/nothere.png", None).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
     }
 
