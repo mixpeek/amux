@@ -23,7 +23,8 @@ names a color, size, radius, shadow or font; it names a token.
 
 Use the existing classes below. Extend a shared component at its source when a
 pattern recurs; do not copy a dialog's HTML/CSS and give it another independent theme.
-Do not replace the owner's original toolbar symbols with a different icon family.
+The toolbar's bell, search and settings are line icons (they were emoji until the owner's
+2026-12-22 ask for a more serious look).
 
 The brand sets the defaults: cool blue-gray neutrals, one blue accent (Athena-inspired),
 Inter for the interface and IBM Plex Mono for code, Lucide icons. amux
@@ -34,6 +35,19 @@ the theme's base, so Failed reads red and text stays readable in every theme.
 Draw an icon with `_icon(name, cls, label)` (Lucide paths in `_LUCIDE`, stroke
 in the current color, `.ic-ok`/`.ic-warn`/`.ic-err`/`.ic-dim` for status); a
 status gets its own shape: circle-check, circle-alert, octagon-x.
+
+**Quiet by default** (owner, 2026-12-22: "way too colorful and playful, it needs to be
+more serious"; measured from Athena's web and Mac apps). `e2e/serious-look.spec.ts` holds it.
+
+- One accent. Everything else is text, dim text and hairlines. A status is a dot and a
+  plain word; only what needs the owner (amber) or failed (red) is coloured text.
+- A label chip is `--bg-inset` with `--dim` text. No coloured fill per kind, no capitals.
+- 600 is the heaviest weight. Capitals only on small section headings.
+- Every text colour reads at 4.5:1 or better on `--bg`, `--bg-inset` and `--card`, in both
+  themes. Never fade text with `opacity`, and never mix a text colour toward black or white:
+  use the token. A tint behind its own colour is 10% at most.
+- A closed worker card says who, how it is going and on what. The rest is in the open card.
+- No emoji as icons, and no counts on the global tabs.
 
 ## Tokens
 

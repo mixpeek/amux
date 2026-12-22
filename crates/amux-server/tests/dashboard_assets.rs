@@ -1614,8 +1614,8 @@ fn the_worker_tab_customizer_is_the_grid_glyph() {
     let end = btn.find("</button>").expect("the button closes");
     let inner = &btn[..end];
     assert!(
-        inner.ends_with("&#x229E;"),
-        "the peek tab customizer must show the ⊞ glyph, not a word: got {:?}",
+        inner.contains("data-ic=\"grid-2x2-plus\"") || inner.ends_with("&#x229E;"),
+        "the peek tab customizer must show the grid icon, not a word: got {:?}",
         &inner[inner.len().saturating_sub(24)..]
     );
     assert!(
@@ -1881,17 +1881,17 @@ fn the_toolbar_buttons_are_boxed_not_borderless() {
 /// to match. Also: the bell button must not re-add an inline border:none that
 /// would beat the stylesheet box.
 #[test]
-fn the_toolbar_icons_render_as_consistent_emoji() {
+fn the_toolbar_icons_are_one_line_icon_set() {
     let html = asset("index.html");
-    let gear = regex::Regex::new(r#"id="settings-btn"[^>]*>([^<]*)</button>"#)
-        .unwrap()
-        .captures(&html)
-        .map(|c| c[1].to_string())
-        .expect("settings-btn must exist");
-    assert!(
-        gear.contains("&#x2699;&#xFE0F;") || gear.contains('\u{2699}'),
-        "the settings gear must render as an emoji (U+2699 + VS16) to match the bell (AMUX-4475); got: {gear:?}"
-    );
+    // Owner, 2026-12-22: "way too colorful and playful", so no emoji on the toolbar.
+    for id in ["settings-btn", "notif-btn", "cmdk-btn"] {
+        let btn = regex::Regex::new(&format!(r#"(?s)id="{id}"[^>]*>(.*?)</button>"#))
+            .unwrap()
+            .captures(&html)
+            .map(|c| c[1].to_string())
+            .unwrap_or_else(|| panic!("{id} must exist"));
+        assert!(btn.trim_start().starts_with("<svg class=\"ic\""), "{id} draws a line icon, not an emoji: {btn:?}");
+    }
     let notif = regex::Regex::new(r#"id="notif-btn"[^>]*style="([^"]*)""#)
         .unwrap()
         .captures(&html)

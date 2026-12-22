@@ -209,7 +209,7 @@ test('settings_select_tabs_display', async ({ page, request }) => {
   await openSettings(page);
 
   const sel = page.locator('#tabs-display-select');
-  await expect(sel).toHaveValue('both'); // default
+  await expect(sel).toHaveValue('text'); // default
 
   const [res] = await Promise.all([
     waitForPrefWrite(page, 'tabs_display'),

@@ -154,7 +154,7 @@
       // env(safe-area-inset-top) so it clears the iOS status bar in standalone.
       bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:100000;' +
         'padding:calc(env(safe-area-inset-top,0px) + var(--space-2-5)) var(--space-3-5) var(--space-3);' +
-        'background:color-mix(in srgb, var(--red) 49%, var(--shade));color:var(--on-solid);font:500 13px/1.45 -apple-system,system-ui,sans-serif;' +
+        'background:var(--red);color:var(--on-solid);font:500 13px/1.45 -apple-system,system-ui,sans-serif;' +
         'box-shadow:var(--shadow-sm);';
       const msg = standalone
         ? 'This app is pinned to amux’s <b>retired address</b> (port ' + (window._AMUX_LEGACY_PORT | 0) + '). ' +
@@ -170,7 +170,7 @@
       go.textContent = 'Open ' + canonical;
       // 44px min touch target (mobile rule).
       go.style.cssText = 'min-height:44px;padding:0 var(--space-4);border-radius:var(--radius-lg);border:0;' +
-        'background:var(--on-solid);color:color-mix(in srgb, var(--red) 49%, var(--shade));font-weight:600;font-size:var(--fs-md);cursor:pointer;';
+        'background:var(--on-solid);color:var(--red);font-weight:600;font-size:var(--fs-md);cursor:pointer;';
       // Always available even when the probe failed: the user can click through
       // a certificate warning, a background fetch cannot.
       go.onclick = () => { location.href = target; };
@@ -536,14 +536,14 @@ const _GH_LIGHT = { bg: '#ffffff', bgInset: '#eaeef2', card: '#f6f8fa', border: 
 // amux's own palettes (the brand page, amux.io/brand): graphite neutrals, one
 // teal signal, status colors that read on every surface. The terminal stays
 // dark in both.
-const _TERM_AMUX = { termBg: '#1a1d22', termText: '#dfe3ec', termDim: '#a9acb2', termAccent: '#436ee5', termBorder: '#43464c',
-  termGreen: '#21c45d', termRed: '#ef4343', termYellow: '#facc14', termCyan: '#56c3f5' };
-const _AMUX_DARK = { bg: '#2a2d32', bgInset: '#202327', card: '#2f3237', border: '#43464c', text: '#dfe3ec', dim: '#a9acb2',
-  accent: '#436ee5', onAccent: '#ffffff', onSolid: '#2a2d32', green: '#21c45d', red: '#ef4343', yellow: '#facc14',
-  cyan: '#56c3f5', orange: '#fb923c', purple: '#b58bf9', pink: '#ec4699', ..._TERM_AMUX, shade: '#000000' };
-const _AMUX_LIGHT = { bg: '#ffffff', bgInset: '#f1f5f9', card: '#f8fafc', border: '#e2e8f0', text: '#0f172a', dim: '#64748b',
-  accent: '#1d4fd7', onAccent: '#ffffff', onSolid: '#ffffff', green: '#16a249', red: '#dc2828', yellow: '#a16207',
-  cyan: '#0da2e7', orange: '#e9590c', purple: '#6b26d9', pink: '#ec4699', ..._TERM_AMUX, shade: '#000000' };
+const _TERM_AMUX = { termBg: '#1a1d22', termText: '#dfe3ec', termDim: '#a9acb2', termAccent: '#8fb0fb', termBorder: '#43464c',
+  termGreen: '#4cc79a', termRed: '#f39a9a', termYellow: '#e3ad55', termCyan: '#7fc6e6' };
+const _AMUX_DARK = { bg: '#2a2d32', bgInset: '#202327', card: '#2f3237', border: '#43464c', text: '#dfe3ec', dim: '#b0b4bb',
+  accent: '#8fb0fb', onAccent: '#10203f', onSolid: '#2a2d32', green: '#4cc79a', red: '#f39a9a', yellow: '#e3ad55',
+  cyan: '#9cc3d6', orange: '#e8a06a', purple: '#b9b2ea', pink: '#e0a3c0', ..._TERM_AMUX, shade: '#000000' };
+const _AMUX_LIGHT = { bg: '#ffffff', bgInset: '#f1f5f9', card: '#f8fafc', border: '#e2e8f0', text: '#0f172a', dim: '#55637a',
+  accent: '#1d4ed8', onAccent: '#ffffff', onSolid: '#ffffff', green: '#046a4e', red: '#b91c1c', yellow: '#9a4708',
+  cyan: '#33566e', orange: '#9a4708', purple: '#524d8a', pink: '#8a3d62', ..._TERM_AMUX, shade: '#000000' };
 const _th = (id, name, base, colors) => ({ schema: THEME_SCHEMA, version: THEME_VERSION, id, name, base, builtin: true, colors });
 // amux Dark and amux Light are the brand's own palettes (amux.io/brand). The
 // dark one takes the Settings > Branding color as its accent when one is set.
@@ -645,6 +645,10 @@ function themeValidate(doc) {
     const hex = _themeHex(raw);
     if (!hex) { errors.push('"colors.' + key + '" must be a hex color like #1f2328, not ' + JSON.stringify(raw) + '.'); filled[key] = base[key]; continue; }   // design-tokens: allow (example text in a message)
     filled[key] = hex;
+  }
+  // An accent that names no text for itself gets whichever reads better on it.
+  if (colors && colors.onAccent === undefined && _themeHex(colors.accent)) {
+    filled.onAccent = [_AMUX_LIGHT.onAccent, _AMUX_DARK.onAccent].sort((a, b) => _themeContrast(b, filled.accent) - _themeContrast(a, filled.accent))[0];
   }
   // A dark theme's terminal uses the theme's own colors unless it names others.
   if (doc.base === 'dark' && colors) {
@@ -1164,9 +1168,9 @@ function _showUpgradeModal(d) {
   wrap.style.cssText = 'position:fixed;inset:0;z-index:99999;background:color-mix(in srgb, color-mix(in srgb, var(--purple) 4%, var(--shade)) 88%, transparent);display:flex;align-items:center;justify-content:center;padding:max(var(--space-4),env(safe-area-inset-top)) var(--space-4) max(var(--space-4),env(safe-area-inset-bottom));';
   wrap.innerHTML =
     '<div style="background:color-mix(in srgb, var(--purple) 7%, var(--bg));color:var(--text);border:1px solid color-mix(in srgb, var(--purple) 28%, var(--card));border-radius:var(--radius-3xl);max-width:440px;width:100%;padding:var(--space-6) var(--space-5);text-align:center;max-height:90dvh;overflow-y:auto;">' +
-      '<div style="font-size:var(--fs-3xl);font-weight:700;margin-bottom:var(--space-1-5);">' +
+      '<div style="font-size:var(--fs-3xl);font-weight:600;margin-bottom:var(--space-1-5);">' +
         (isBudget ? 'Your trial budget is used up' : 'Your trial has ended') + '</div>' +
-      (isBudget && spent ? '<div style="color:color-mix(in srgb, var(--yellow) 91%, var(--on-solid));font-size:var(--fs-3xl);font-weight:600;margin-bottom:var(--space-2-5);">$' + spent + ' of $' + budget + ' used</div>' : '') +
+      (isBudget && spent ? '<div style="color:var(--yellow);font-size:var(--fs-3xl);font-weight:600;margin-bottom:var(--space-2-5);">$' + spent + ' of $' + budget + ' used</div>' : '') +
       '<div style="color:var(--dim);font-size:var(--fs-lg);margin-bottom:var(--space-4);line-height:1.5;">Your workspace and workers are safe. Upgrade to keep your agents running.</div>' +
       '<div style="background:color-mix(in srgb, var(--purple) 12%, var(--bg));border:1px solid color-mix(in srgb, var(--purple) 17%, var(--card));border-radius:var(--radius-xl);padding:var(--space-3-5) var(--space-4);text-align:left;margin-bottom:var(--space-4);">' +
         '<div style="color:color-mix(in srgb, var(--purple) 47%, var(--text));font-size:var(--fs-md);font-weight:600;margin-bottom:var(--space-2);">What you get when you upgrade</div>' +
@@ -1174,12 +1178,12 @@ function _showUpgradeModal(d) {
          'A dedicated, isolated machine for your workloads',
          'Support and maintenance from the amux team',
          'Ongoing workflow creation, tuning, and teaching'].map(f =>
-          ('<div style="color:var(--dim);font-size:var(--fs-md);padding:var(--space-0-5) 0 var(--space-0-5) var(--space-5);position:relative;"><span style="position:absolute;left:2px;color:var(--green);font-weight:700;">' + _icon('check') + '</span>') + f + '</div>').join('') +
+          ('<div style="color:var(--dim);font-size:var(--fs-md);padding:var(--space-0-5) 0 var(--space-0-5) var(--space-5);position:relative;"><span style="position:absolute;left:2px;color:var(--green);font-weight:600;">' + _icon('check') + '</span>') + f + '</div>').join('') +
       '</div>' +
-      '<div style="font-size:var(--fs-3xl);font-weight:700;color:color-mix(in srgb, var(--purple) 47%, var(--text));margin-bottom:var(--space-0-5);">$5,000/month</div>' +
+      '<div style="font-size:var(--fs-3xl);font-weight:600;color:color-mix(in srgb, var(--purple) 47%, var(--text));margin-bottom:var(--space-0-5);">$5,000/month</div>' +
       '<div style="color:var(--dim);font-size:var(--fs-sm);margin-bottom:var(--space-3-5);">amux Platform · includes implementation &amp; enablement</div>' +
       '<button onclick="_upgradeCheckout(\'platform\')" style="display:block;width:100%;min-height:44px;background:color-mix(in srgb, var(--purple) 80%, var(--card));color:var(--on-solid);border:none;border-radius:var(--radius-xl);padding:var(--space-3);font-size:var(--fs-xl);font-weight:600;cursor:pointer;margin-bottom:var(--space-2);">Talk to us &amp; get started</button>' +
-      '<div id="upgrade-modal-err" style="color:color-mix(in srgb, var(--red) 80%, var(--on-solid));font-size:var(--fs-md);min-height:1.1em;"></div>' +
+      '<div id="upgrade-modal-err" style="color:var(--red);font-size:var(--fs-md);min-height:1.1em;"></div>' +
     '</div>';
   document.body.appendChild(wrap);
 }
@@ -3258,7 +3262,7 @@ function _renderOrgSwitcher() {
     undismissedOrgs.forEach(o => {
       const btn = document.createElement('button');
       btn.textContent = `Switch to ${o.name || o.id}`;
-      btn.style.cssText = 'background:color-mix(in srgb, var(--green) 84%, var(--shade));color:var(--on-solid);border:none;border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-2-5);font-size:var(--fs-base);cursor:pointer;margin-left:var(--space-1);';
+      btn.style.cssText = 'background:var(--green);color:var(--on-solid);border:none;border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-2-5);font-size:var(--fs-base);cursor:pointer;margin-left:var(--space-1);';
       btn.onclick = () => _switchOrg(o.id);
       inviteBannerText.appendChild(btn);
     });
@@ -3580,7 +3584,7 @@ function _renderInstanceSwitcher() {
             </div>
             ${isCurr
               ? '<span style="font-size:var(--fs-2xs);color:var(--accent);flex-shrink:0;">current</span>'
-              : `<a href="${c.url+'/?_sync='+encodeURIComponent(btoa(JSON.stringify({servers:[...conns,...(conns.some(x=>x.url.replace(/\/+$/,'')===location.origin)?[]:[{name:location.host,url:location.origin}])],deviceName:localStorage.getItem('amux_device_name')||''})))}" onclick="event.stopPropagation();closeSettings();_switchServerUrl(${i},event);" style="background:var(--accent);color:var(--shade);border:none;border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-2);font-size:var(--fs-xs);cursor:pointer;flex-shrink:0;text-decoration:none;">Open</a>`}
+              : `<a href="${c.url+'/?_sync='+encodeURIComponent(btoa(JSON.stringify({servers:[...conns,...(conns.some(x=>x.url.replace(/\/+$/,'')===location.origin)?[]:[{name:location.host,url:location.origin}])],deviceName:localStorage.getItem('amux_device_name')||''})))}" onclick="event.stopPropagation();closeSettings();_switchServerUrl(${i},event);" style="background:var(--accent);color:var(--on-accent);border:none;border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-2);font-size:var(--fs-xs);cursor:pointer;flex-shrink:0;text-decoration:none;">Open</a>`}
             <button onclick="_removeConnection(${i})" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:var(--fs-lg);padding:0 var(--space-0-5);flex-shrink:0;" title="Remove">${_icon('x')}</button>
           </div>`;
         }).join('');
@@ -4448,7 +4452,7 @@ function showAlertHtml(title, innerHTML) {
   return new Promise(resolve => {
     _modalResolve = resolve;
     document.getElementById('modal-msg').innerHTML =
-      '<div style="font-weight:700;font-size:var(--fs-2xl);margin-bottom:var(--space-3);">' + esc(title) + '</div>' + innerHTML;
+      '<div style="font-weight:600;font-size:var(--fs-2xl);margin-bottom:var(--space-3);">' + esc(title) + '</div>' + innerHTML;
     document.getElementById('modal-btns').innerHTML = '<button class="btn primary" onclick="_modalClose(true)">OK</button>';
     document.getElementById('modal-backdrop').classList.add('open');
   });
@@ -4459,7 +4463,7 @@ function showFormModal(title, innerHTML, confirmLabel = 'Save') {
   return new Promise(resolve => {
     _modalResolve = resolve;
     document.getElementById('modal-msg').innerHTML =
-      '<div style="font-weight:700;font-size:var(--fs-2xl);margin-bottom:var(--space-3);white-space:pre-line;">' + esc(title) + '</div>' + innerHTML;
+      '<div style="font-weight:600;font-size:var(--fs-2xl);margin-bottom:var(--space-3);white-space:pre-line;">' + esc(title) + '</div>' + innerHTML;
     document.getElementById('modal-btns').innerHTML =
       `<button class="btn primary" onclick="_modalClose(true)">${esc(confirmLabel)}</button>` +
       `<button class="btn" onclick="_modalClose(false)">Cancel</button>`;
@@ -4497,7 +4501,7 @@ function _rlRow(s, accent) {
 function _clRow(s) {
   const model = s.credit_limit_model
     ? `<span style="margin-left:auto;color:var(--dim);font-size:var(--fs-sm);white-space:nowrap;">${esc(s.credit_limit_model)}</span>` : '';
-  return `<div style="display:flex;align-items:center;gap:var(--space-2);font-size:var(--fs-md);padding:var(--space-1) var(--space-2);border-radius:var(--radius-md);background:color-mix(in srgb, var(--on-solid) 4%, transparent);"><span style="color:color-mix(in srgb, var(--red) 92%, var(--card));flex-shrink:0;">&#x25CF;</span> <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(s.name)}</span>${model}</div>`;
+  return `<div style="display:flex;align-items:center;gap:var(--space-2);font-size:var(--fs-md);padding:var(--space-1) var(--space-2);border-radius:var(--radius-md);background:color-mix(in srgb, var(--on-solid) 4%, transparent);"><span style="color:var(--red);flex-shrink:0;">&#x25CF;</span> <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(s.name)}</span>${model}</div>`;
 }
 // Limited NOW: a future reset time, or the server's `rate_limited` status with no
 // reset time it could read. The second case used to be dropped by every bulk
@@ -5031,7 +5035,7 @@ async function showSessionInfo(name) {
   const provider = sessionProvider(m);
   const configuredModel = m.configured_model || flagValue(m.flags || '', '--model') || providerDefaultModel(provider);
   const html = `<div style="text-align:left;">
-    <div style="font-size:var(--fs-3xl);font-weight:700;margin-bottom:var(--space-3);">${esc(name)}</div>
+    <div style="font-size:var(--fs-3xl);font-weight:600;margin-bottom:var(--space-3);">${esc(name)}</div>
     ${row('Created', ts(m.created_at))}
     ${row('Creator', m.creator)}
     ${row('Last started', ts(m.last_started))}
@@ -8348,7 +8352,7 @@ function _sessionReadNotice() {
 function _amuxAuthWithheldBanner() {
   if(!document.body || document.getElementById('amux-auth-withheld') || (document.getElementById('settings-menu')?.classList.contains('open') && document.getElementById('stab-integrations')?.classList.contains('active'))) return;
   const bar=document.createElement('div');bar.id='amux-auth-withheld';
-  bar.style.cssText='position:fixed;left:0;right:0;top:0;z-index:100000;min-height:44px;padding:calc(var(--space-3) + env(safe-area-inset-top,0px)) var(--space-3) var(--space-3);background:color-mix(in srgb, var(--red) 49%, var(--shade));color:var(--on-solid);font:14px system-ui;';
+  bar.style.cssText='position:fixed;left:0;right:0;top:0;z-index:100000;min-height:44px;padding:calc(var(--space-3) + env(safe-area-inset-top,0px)) var(--space-3) var(--space-3);background:var(--red);color:var(--on-solid);font:14px system-ui;';
   bar.innerHTML='<b>Not signed in to this server.</b> Cached information may be stale. <button class="btn" onclick="_openConnectionSecurity(event)">Connection &amp; security · Sign in</button>';
   document.body.appendChild(bar);
 }
@@ -9379,7 +9383,7 @@ function _waitingTitle(s) {
 // transcripts (server-verified from subagent JSONL mtimes, not the status bar).
 function _agentsChip(s) {
   return s.agents_working
-    ? ('<span class="status-badge active" style="margin-left:var(--space-1);" title="Background agents are actively writing their transcripts">' + _icon('settings') + ' agents</span>')
+    ? ('<span class="status-badge active card-more" style="margin-left:var(--space-1);" title="Background agents are actively writing their transcripts">' + _icon('settings') + ' agents</span>')
     : '';
 }
 
@@ -9760,7 +9764,7 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   // SAY WHEN THE STATUS IS A GUESS (owner, 2026-12-15). `inferred` means amux
   // read the worker's screen because no report or probe decided it, so the
   // badge carries the word rather than looking as certain as a reported one.
-  if (s.running && s.status_authority === 'inferred' && k !== 'stopped' && k !== 'unknown') badge += '<span class="status-badge status-inferred" title="'
+  if (s.running && s.status_authority === 'inferred' && k !== 'stopped' && k !== 'unknown') badge += '<span class="status-badge status-inferred card-more" title="'
     + esc('Inferred from the screen: no report from the worker or structured probe decided this status, so amux read its pane. The next report replaces it.') + '">inferred</span>';
   if (s.running && (tele.health === 'degraded' || tele.health === 'missing')) badge += '<span class="status-badge telemetry-warn" title="'
     + esc('Status channel ' + tele.health + ': ' + (tele.reason || '') + ' The status shown is ' + (s.status_authority || 'inferred') + '.') + ('">' + _icon('triangle-alert', 'ic-warn') + ' telemetry</span>');
@@ -10229,7 +10233,7 @@ function _runtimeBoardSyncBadge() {
 }
 
 function _runtimeBoardCardlessBadge() {
-  return '<span class="status-badge" style="margin-left:var(--space-1);" title="The server measured this as an explicit informational or control turn, not board work.">cardless turn</span>';
+  return '<span class="status-badge card-more" style="margin-left:var(--space-1);" title="The server measured this as an explicit informational or control turn, not board work.">cardless turn</span>';
 }
 
 function _runtimeBoardSplitBadge(s) {
@@ -10345,7 +10349,7 @@ function _grpSummary(g) {
     (doing || todo) ? `<span>${doing} doing · ${todo} todo</span>` : '',
     sched ? `<span>${sched.n} schedule${sched.n === 1 ? '' : 's'} on</span>` : '',
   ].filter(Boolean);
-  return '<span class="grp-scope-sum">' + parts.join('<span style="opacity:0.35;"> · </span>') + '</span>';
+  return '<span class="grp-scope-sum">' + parts.join('<span> · </span>') + '</span>';
 }
 async function _grpSchedFetch(g) {
   const c = _grpSchedCache[g];
@@ -11299,7 +11303,7 @@ function _renderSessionCard(s) {
     <div class="card-header" onclick="headerTap('${s.name}', event)" onmousedown="tileMouseDown(event,'${s.name}')">
       <div class="card-header-top">
         <div class="card-drag-handle" title="Drag to reorder"><svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor"><circle cx="3" cy="3" r="1.3"/><circle cx="7" cy="3" r="1.3"/><circle cx="3" cy="8" r="1.3"/><circle cx="7" cy="8" r="1.3"/><circle cx="3" cy="13" r="1.3"/><circle cx="7" cy="13" r="1.3"/></svg></div>
-        <div class="card-name">${s.pinned ? ('<span class="pin-icon">' + _icon('pin') + '</span> ') : ''}${s.isolated ? '<span class="card-isolated" title="ISOLATED (raw agent): tmux plus the CLI, no amux harness — no AMUX_SESSION/AMUX_URL, no MCP config or behavioral hooks. Passive lifecycle hooks report status only. Undiscoverable to peers: hidden from their fleet list and roster, and peer sends are refused. You can still peek and send from here. Applies at the next spawn.">ISOLATED</span> ' : ''}<a class="card-name-link" href="${esc(_workerCardHref(s.name))}" title="Open ${esc(s.name)}">${esc(s.name)}</a>${offCached ? (' <span class="card-offline-dot" title="Scrollback saved on this device — readable offline">' + _icon('download') + '</span>') : ''}</div>
+        <div class="card-name">${s.pinned ? ('<span class="pin-icon">' + _icon('pin') + '</span> ') : ''}${s.isolated ? '<span class="card-isolated" title="ISOLATED (raw agent): tmux plus the CLI, no amux harness — no AMUX_SESSION/AMUX_URL, no MCP config or behavioral hooks. Passive lifecycle hooks report status only. Undiscoverable to peers: hidden from their fleet list and roster, and peer sends are refused. You can still peek and send from here. Applies at the next spawn.">Isolated</span> ' : ''}<a class="card-name-link" href="${esc(_workerCardHref(s.name))}" title="Open ${esc(s.name)}">${esc(s.name)}</a>${offCached ? (' <span class="card-offline-dot" title="Scrollback saved on this device — readable offline">' + _icon('download') + '</span>') : ''}</div>
         <button class="card-menu-btn" onclick="event.stopPropagation();toggleMenu('${s.name}')" title="Options">&#x22EF;</button>
         <div class="card-menu" id="menu-${s.name}">
         ${_renderWorkerActionMenu(s, 'card')}
@@ -11329,34 +11333,34 @@ function _renderSessionCard(s) {
           const review = byStatus.review || 0;
           const done = byStatus.done || 0;
           const parts = [];
-          if (s.sched_on || s.sched_off) {
+          if (isExp && (s.sched_on || s.sched_off)) {
             parts.push(_schedCountHTML(s.sched_on, s.sched_off) + ' sched');
           }
           if (d) parts.push(`<span class="mc-doing">${d}</span> doing`);
-          if (todo) parts.push(`<span class="mc-active mc-todo">${todo}</span> todo`);
+          if (isExp && todo) parts.push(`<span class="mc-active mc-todo">${todo}</span> todo`);
           const drive = s.board_drive || null;
           const driveFresh = drive && drive.checked_at && (Date.now()/1000 - drive.checked_at) < 180;
           // A non-empty queue plus an idle badge is never left unexplained.
           // This applies to backlog-only and doing/review lanes too, not only
           // todo: Wingtip was parked on a live trigger and looked abandoned;
           // rtsp-connection had a dependency chain and looked identical.
-          if (s.status === 'idle' && (todo || backlog || d || review) && driveFresh) {
+          if (isExp && s.status === 'idle' && (todo || backlog || d || review) && driveFresh) {
             const ready = Number(drive.eligible_todos || 0);
             const why = _boardDriveCardReason(drive);
             parts.push(`<span class="mc-total" title="${esc(drive.detail || 'Latest board-drive decision')}">${ready} ready · ${esc(why)}</span>`);
           }
-          if (backlog) parts.push(`<span class="mc-total mc-backlog">${backlog}</span> backlog`);
+          if (isExp && backlog) parts.push(`<span class="mc-total mc-backlog">${backlog}</span> backlog`);
           if (needsYou) parts.push(`<span class="mc-total">${needsYou}</span> needs you`);
-          if (review) parts.push(`<span class="mc-total">${review}</span> review`);
-          if (done) parts.push(`<span class="mc-total">${done}</span> done`);
+          if (isExp && review) parts.push(`<span class="mc-total">${review}</span> review`);
+          if (isExp && done) parts.push(`<span class="mc-total">${done}</span> done`);
           // Inside the one meta line, never a second row (css-mobile.md).
           return `<span class="meta-count" title="Board status breakdown; parked or review work does not mean this worker is running">${_ownerReqHTML(s.name, parts.length > 0)}${parts.join(' · ')}</span>`;
         })()}
         ${!online ? '<span class="cached-badge">cached</span>' : ''}
       </div>` : ''}
     </div>
-    ${s.dir ? `<div class="card-dir"><span class="card-dir-path" title="${esc(s.worktree_active && s.worktree_path ? s.worktree_path : s.dir)}">${esc(s.worktree_active && s.worktree_path ? s.worktree_path : s.dir)}</span></div>` : ''}
-    ${s.creator ? `<div class="card-dir" style="font-size:var(--fs-xs);">${esc(s.creator)}</div>` : ''}
+    ${s.dir ? `<div class="card-dir card-more"><span class="card-dir-path" title="${esc(s.worktree_active && s.worktree_path ? s.worktree_path : s.dir)}">${esc(s.worktree_active && s.worktree_path ? s.worktree_path : s.dir)}</span></div>` : ''}
+    ${s.creator ? `<div class="card-dir card-more" style="font-size:var(--fs-xs);">${esc(s.creator)}</div>` : ''}
     ${s.dir ? _renderBranchBadge(s.name, s.branch) : ''}
     ${isExp && s.desc ? `<div class="card-desc">${esc(s.desc)}</div>` : ''}
 
@@ -11383,13 +11387,13 @@ function _renderSessionCard(s) {
     ${((provider && provider !== 'claude') || effort || s.backend === 'herdr' || model || (s.tags||[]).length || s.worktree_active || s.ephemeral || (s.worker_type && s.worker_type !== 'coding') || _goalTileShown(s.goal)) ? `<div class="badges">
       ${_goalTile(s.goal)}
       ${s.worker_type && s.worker_type !== 'coding' ? `<span class="badge worker-type ${esc(s.worker_type)}" title="${esc(_workerTypeInfo(s.worker_type).label)} worker: ${esc(_workerTypeInfo(s.worker_type).description || '')}">${esc(_workerTypeInfo(s.worker_type).label.toLowerCase())}</span>` : ''}
-      ${s.backend === 'herdr' ? `<span class="badge herdr" title="Hosted on herdr">herdr</span>` : ''}
+      ${s.backend === 'herdr' ? `<span class="badge herdr card-more" title="Hosted on herdr">herdr</span>` : ''}
       ${provider && provider !== 'claude' ? `<span class="badge provider ${provider}" onclick="event.stopPropagation();editField('${s.name}','provider','${escJs(provider)}')" title="Change provider">${pLabel}</span>` : ''}
-      ${s.worktree_active ? '<span class="badge worktree" title="Running in an isolated git worktree">worktree</span>' : ''}
-      ${s.ephemeral ? `<span class="badge ephemeral" title="Ephemeral fan-out worker${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}">eph${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}</span>` : ''}
-      ${effort ? `<span class="badge effort" onclick="event.stopPropagation();editField('${s.name}','model','${escJs(model)}','${escJs(provider)}')" title="Reasoning effort — click to change">${esc(effort)}</span>` : ''}
-      ${(s.tags||[]).map(g => `<span class="grp-chip" title="Filter by group ${esc(g)}" onclick="event.stopPropagation();toggleTagFilter('${escJs(g)}')">${esc(g)}</span>`).join('')}
-      ${model ? `<span class="badge model card-model-inline" onclick="event.stopPropagation();editField('${s.name}','model','${escJs(model)}','${escJs(provider)}')" title="Change model">${esc(_modelChangePending(s) && s.active_model ? s.active_model : model)}</span>` : ''}
+      ${s.worktree_active ? '<span class="badge worktree card-more" title="Running in an isolated git worktree">worktree</span>' : ''}
+      ${s.ephemeral ? `<span class="badge ephemeral card-more" title="Ephemeral fan-out worker${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}">eph${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}</span>` : ''}
+      ${effort ? `<span class="badge effort card-more" onclick="event.stopPropagation();editField('${s.name}','model','${escJs(model)}','${escJs(provider)}')" title="Reasoning effort — click to change">${esc(effort)}</span>` : ''}
+      ${(s.tags||[]).map(g => `<span class="grp-chip card-more" title="Filter by group ${esc(g)}" onclick="event.stopPropagation();toggleTagFilter('${escJs(g)}')">${esc(g)}</span>`).join('')}
+      ${model ? `<span class="badge model" onclick="event.stopPropagation();editField('${s.name}','model','${escJs(model)}','${escJs(provider)}')" title="Change model">${esc(_modelChangePending(s) && s.active_model ? s.active_model : model)}</span>` : ''}
       ${_modelChangeBadge(s)}
     </div>` : ''}
     ${!s.running ? `<div style="padding:var(--space-1-5) 0 var(--space-0-5);" onclick="event.stopPropagation()">
@@ -12102,7 +12106,7 @@ function _renderBranchBadge(name, sessionBranch) {
   const cls = gi && gi._conflict ? 'conflict' : isMain ? 'on-main' : 'on-branch';
   const tip = gi && gi._conflict ? 'Another worker shares this branch — risk of conflicts' : isMain ? 'On main — click to create a worker branch' : 'Worker branch';
   const conflictWarn = gi && gi._conflict ? ' ' + _icon('triangle-alert', 'ic-warn', 'Conflict') : '';
-  return `<div class="card-dir"><span class="branch-badge ${cls}" onclick="event.stopPropagation();showBranchPopover('${name}',event)" title="${tip}">⎇ ${esc(displayBranch)}${conflictWarn}</span></div>`;
+  return `<div class="card-dir card-more"><span class="branch-badge ${cls}" onclick="event.stopPropagation();showBranchPopover('${name}',event)" title="${tip}">⎇ ${esc(displayBranch)}${conflictWarn}</span></div>`;
 }
 
 let _gitBranchesLast = 0;
@@ -15809,17 +15813,6 @@ function _homePaste(e) {
   const files = [...((e.clipboardData && e.clipboardData.files) || [])];
   if (files.length) { e.preventDefault(); _homeAttach(files); }
 }
-function _homeMoreToggle(e) {
-  e && e.stopPropagation();
-  const m = document.getElementById('home-more-menu');
-  if (!m) return;
-  const open = m.classList.toggle('open');
-  if (open) {
-    const close = (ev) => { if (!m.contains(ev.target)) { m.classList.remove('open'); document.removeEventListener('click', close, true); } };
-    document.addEventListener('click', close, true);
-  }
-}
-function _homeMoreClose() { const m = document.getElementById('home-more-menu'); if (m) m.classList.remove('open'); }
 
 function _homeKey(e) {
   const i = e.target, picking = i.parentElement.querySelector('.ac-list.open .at-item');
@@ -16187,7 +16180,7 @@ function _homeCardOutcomes(name) {
   const list = _homeOutcomeIndex.by[name] || [];
   if (!list.length) return '';
   const names = list.slice(0, 3).map(o => o.title).join(' · ');
-  return '<div class="card-outcomes" title="Conversations from Home with this worker">From Home: ' + esc(names) + (list.length > 3 ? ' +' + (list.length - 3) : '') + '</div>';
+  return '<div class="card-outcomes card-more" title="Conversations from Home with this worker">From Home: ' + esc(names) + (list.length > 3 ? ' +' + (list.length - 3) : '') + '</div>';
 }
 // The conversations from Intent routed to this worker, in its own Intent tab
 // (owner, 2026-11-19: "These should be in a separate intent tab in the worker
@@ -18732,7 +18725,7 @@ async function _scopeLoad(scope, targetId) {
       }
       return String(v);
     };
-    const chips = (arr) => arr.map(g => '<span class="msg-tag" style="background:color-mix(in srgb, var(--accent) 14%, transparent);color:var(--accent);">' + esc(g) + '</span>').join(' ');
+    const chips = (arr) => arr.map(g => '<span class="msg-tag" style="background:color-mix(in srgb, var(--accent) 10%, transparent);color:var(--accent);">' + esc(g) + '</span>').join(' ');
     let detail = '';
     // Identity and tiles sit side by side on anything with room (owner: "the
     // group thing should be horizontal above the workers below the pills"), and
@@ -19618,7 +19611,7 @@ function _steeringRender() {
     const hasDelay = m.deliver_at > Date.now() / 1000 && !m.system;
     const delayTag = hasDelay ? `<button type="button" class="steer-delay-tag" style="font-size:var(--fs-2xs);font-weight:600;padding:1px var(--space-1-5);border:0;border-radius:var(--radius-sm);background:color-mix(in srgb, color-mix(in srgb, var(--purple) 85%, var(--bg)) 15%, transparent);color:var(--accent);margin-right:var(--space-1-5);cursor:pointer;" onclick="_steeringSetDelay('${m.id}',0)" title="Delivered at the worker's first turn boundary after ${esc(new Date(m.deliver_at * 1000).toLocaleString())}. Click to remove the delay.">${esc(_steerDeliverLabel(m.deliver_at))} ${_icon('x')}</button>` : '';
     const ps = m.local ? _pendingMsgState(m) : null;
-    const pendTag = ps ? `<span class="steer-pending-state" style="font-size:var(--fs-2xs);font-weight:600;padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:color-mix(in srgb, var(--yellow) 16%, transparent);color:var(--yellow);margin-right:var(--space-1-5);">${esc(ps.label)}</span><span class="steer-pending-note" style="font-size:var(--fs-xs);color:var(--dim);">${esc(ps.note)}${m.error && m.decision ? ': ' + esc(m.error) : ''}</span>` : '';
+    const pendTag = ps ? `<span class="steer-pending-state" style="font-size:var(--fs-2xs);font-weight:600;padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:color-mix(in srgb, var(--yellow) 10%, transparent);color:var(--yellow);margin-right:var(--space-1-5);">${esc(ps.label)}</span><span class="steer-pending-note" style="font-size:var(--fs-xs);color:var(--dim);">${esc(ps.note)}${m.error && m.decision ? ': ' + esc(m.error) : ''}</span>` : '';
     if (ps) _steerReportStuck(m, ps);
     // A server row that is still pending has nothing to act on yet; a row saved
     // on this device always does (send again, or remove it).
@@ -21373,7 +21366,7 @@ function _fileSearchHi(text, spans) {
   spans.slice().sort((x, y) => x[0] - y[0]).forEach(([s, e]) => {
     if (s == null || e == null || s < pos) return;
     out += esc(dec.decode(b.slice(pos, s)))
-        + '<mark style="background:color-mix(in srgb, var(--yellow) 35%, transparent);color:inherit;border-radius:var(--radius-xs);">'
+        + '<mark style="background:color-mix(in srgb, var(--yellow) 10%, transparent);color:inherit;border-radius:var(--radius-xs);">'
         + esc(dec.decode(b.slice(s, e))) + '</mark>';
     pos = e;
   });
@@ -24571,8 +24564,8 @@ function _geoRuler() {
   const envTop = _measureEnv('top'), envBot = _measureEnv('bottom');
   const vv = window.visualViewport || {};
   let h = '';
-  h += '<div style="position:fixed;top:0;left:0;right:0;height:' + envTop + 'px;background:color-mix(in srgb, var(--red) 30%, transparent);border-bottom:2px solid var(--red);"></div>';
-  h += '<div style="position:fixed;bottom:0;left:0;right:0;height:' + envBot + 'px;background:color-mix(in srgb, var(--green) 30%, transparent);border-top:2px solid var(--green);"></div>';
+  h += '<div style="position:fixed;top:0;left:0;right:0;height:' + envTop + 'px;background:color-mix(in srgb, var(--red) 10%, transparent);border-bottom:2px solid var(--red);"></div>';
+  h += '<div style="position:fixed;bottom:0;left:0;right:0;height:' + envBot + 'px;background:color-mix(in srgb, var(--green) 10%, transparent);border-top:2px solid var(--green);"></div>';
   h += '<div style="position:fixed;top:0;left:0;right:0;height:3px;background:var(--accent);"></div>';
   h += '<div style="position:fixed;bottom:0;left:0;right:0;height:3px;background:var(--yellow);"></div>';
   for (let y = 0; y <= window.innerHeight; y += 50) {
@@ -25079,7 +25072,7 @@ function ansiToHtml(text) {
   const closeSpan=()=>{ if(!spanOpen)return ''; spanOpen=false; return '</span>'; };
   const openSpan=()=>{
     const s=[];
-    if(bold)s.push('font-weight:bold');
+    if(bold)s.push('font-weight:600');
     if(dim)s.push('opacity:0.5');
     if(italic)s.push('font-style:italic');
     if(uline)s.push('text-decoration:underline');
@@ -25693,9 +25686,9 @@ async function _peekShowRenderSteps() {
     '<tr style="' + (on ? '' : 'opacity:0.45;') + '"><td style="padding:var(--space-0-5) var(--space-2) var(--space-0-5) 0;white-space:nowrap;">' + (on ? (_icon('check')) : '&middot;')
     + ' <code>' + esc(name) + '</code></td><td style="padding:var(--space-0-5) 0;">' + esc(what) + (note ? '<div style="color:var(--dim);font-size:var(--fs-sm);">' + esc(note) + '</div>' : '') + '</td></tr>';
   const table = rows => '<table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);margin:var(--space-1) 0 var(--space-2-5);">' + rows.join('') + '</table>';
-  const h = text => '<div style="font-weight:700;margin-top:var(--space-2);">' + esc(text) + '</div>';
+  const h = text => '<div style="font-weight:600;margin-top:var(--space-2);">' + esc(text) + '</div>';
   const folded = (label, inner) => '<details style="margin:0 0 var(--space-2-5);"><summary style="cursor:pointer;color:var(--dim);font-size:var(--fs-md);min-height:32px;">' + esc(label) + '</summary>' + inner + '</details>';
-  let html = '<div style="font-weight:700;font-size:var(--fs-2xl);margin-bottom:var(--space-1-5);">Rendering steps</div>';
+  let html = '<div style="font-weight:600;font-size:var(--fs-2xl);margin-bottom:var(--space-1-5);">Rendering steps</div>';
   if (!t) {
     html += '<div style="color:var(--dim);font-size:var(--fs-lg);">No frame has been rendered in this peek yet.</div>';
   } else {
@@ -29775,7 +29768,7 @@ async function peekShowTranscripts() {
   }
   _modalResolve = null;
   document.getElementById('modal-msg').innerHTML = `<div style="text-align:left;min-width:320px;max-width:500px">
-    <div style="font-size:var(--fs-2xl);font-weight:700;margin-bottom:var(--space-1)">Transcripts — ${esc(sess)}</div>
+    <div style="font-size:var(--fs-2xl);font-weight:600;margin-bottom:var(--space-1)">Transcripts — ${esc(sess)}</div>
     <p style="font-size:var(--fs-sm);color:var(--dim);margin:0 0 var(--space-3)">JSONL conversation backups (auto-saved before compaction).</p>
     <div style="max-height:260px;overflow-y:auto">${bodyHtml}</div>
   </div>`;
@@ -30554,14 +30547,14 @@ async function _approvalsRefresh() {
         + esc(gp.target || '?') + '</b> across a group boundary</span>'
         + '<span style="opacity:0.7;font-size:var(--fs-sm);">expires in ' + gmins + 'm</span>'
         + '<button onclick="event.preventDefault();_grantApprove(\'' + escJs(g.id) + '\',this)" '
-        + 'style="background:color-mix(in srgb, var(--green) 84%, var(--shade));color:var(--on-solid);border:none;border-radius:var(--radius-md);'
+        + 'style="background:var(--accent);color:var(--on-accent);border:none;border-radius:var(--radius-md);'
         + 'padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;min-height:34px;">Allow once</button>'
         + '<button onclick="event.preventDefault();_grantReject(\'' + escJs(g.id) + '\',this)" '
-        + 'style="background:transparent;color:var(--on-solid);border:1px solid color-mix(in srgb, var(--on-solid) 45%, transparent);'
+        + 'style="background:transparent;color:var(--text);border:1px solid var(--border);'
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;'
         + 'min-height:34px;min-width:44px;">Deny</button>'
         + '</summary>'
-        + '<div style="white-space:pre-wrap;word-break:break-word;background:color-mix(in srgb, var(--shade) 25%, transparent);'
+        + '<div style="white-space:pre-wrap;word-break:break-word;background:var(--bg-inset);'
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-2-5);margin:var(--space-1-5) 0;font-size:var(--fs-md);max-height:220px;overflow:auto;">'
         + esc(gp.preview || '(no message preview)') + '</div></details>';
     }
@@ -30598,7 +30591,7 @@ async function _approvalsRefresh() {
         + (pv.endpoint === 'reply' ? (pv.reply_all ? 'reply all' : 'reply') : 'new email') + '</span>'
         + '<span style="opacity:0.7;font-size:var(--fs-sm);">' + esc(apprWhen) + '</span>'
         + '<button onclick="event.preventDefault();_apprApprove(\'' + escJs(p.id) + '\',this)" '
-        + 'style="background:color-mix(in srgb, var(--green) 84%, var(--shade));color:var(--on-solid);border:none;border-radius:var(--radius-md);'
+        + 'style="background:var(--accent);color:var(--on-accent);border:none;border-radius:var(--radius-md);'
         + 'padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;min-height:34px;">' + (_sched ? 'Send now' : 'Approve') + '</button>'
         // SCHEDULE (owner, 2026-11-08: "when i approve outbound email there
         // should be another button to schedule for a date/time"). Opens a date
@@ -30614,7 +30607,7 @@ async function _approvalsRefresh() {
         // message rather than an edit of this one.
         + '<button ' + (_full ? '' : 'disabled title="The full draft is not available here, so it cannot be edited safely" ')
         + 'onclick="event.preventDefault();_apprEdit(\'' + escJs(p.id) + '\',this)" '
-        + 'style="background:transparent;color:var(--on-solid);border:1px solid color-mix(in srgb, var(--on-solid) 45%, transparent);'
+        + 'style="background:transparent;color:var(--text);border:1px solid var(--border);'
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;'
         + 'min-height:34px;min-width:44px;">Edit</button>'
         // DISCARD (AMUX-3698). Until this existed the only button here was
@@ -30623,7 +30616,7 @@ async function _approvalsRefresh() {
         // example.invalid gate probes sitting in his banner, approve-or-wait.
         // 44x34 keeps it over the mobile touch floor (css-mobile.md).
         + '<button onclick="event.preventDefault();_apprReject(\'' + escJs(p.id) + '\',this)" '
-        + 'style="background:transparent;color:var(--on-solid);border:1px solid color-mix(in srgb, var(--on-solid) 45%, transparent);'
+        + 'style="background:transparent;color:var(--text);border:1px solid var(--border);'
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-3-5);font-size:var(--fs-md);cursor:pointer;'
         + 'min-height:34px;min-width:44px;">Discard</button>'
         + '</summary>'
@@ -30635,7 +30628,7 @@ async function _approvalsRefresh() {
         + _apprHeaders(pv)
         + _apprWorkerEditHtml(p)
         + '<div id="appr-body-' + esc(p.id) + '" '
-        + 'style="white-space:pre-wrap;word-break:break-word;background:color-mix(in srgb, var(--shade) 25%, transparent);'
+        + 'style="white-space:pre-wrap;word-break:break-word;background:var(--bg-inset);'
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-2-5);margin:var(--space-1-5) 0;font-size:var(--fs-md);max-height:320px;overflow:auto;">'
         + esc(_bodyText) + '</div>'
         + _apprAttachHtml(p)
@@ -30645,7 +30638,7 @@ async function _approvalsRefresh() {
         + '<div id="appr-sched-' + esc(p.id) + '" class="appr-sched-row" data-send-at="' + (_sched ? _sched.send_at : '') + '" hidden></div>'
         + (p.schedule_failed ? '<div class="appr-sched-failed">'
           + 'It was scheduled for ' + esc(_apprWhenText(p.schedule_failed.send_at)) + ' and did not send. It is waiting for you again.</div>' : '')
-        + (_full ? '' : '<div style="font-size:var(--fs-sm);color:color-mix(in srgb, var(--yellow) 47%, var(--on-solid));margin:0 0 var(--space-1-5);">Showing only the first '
+        + (_full ? '' : '<div style="font-size:var(--fs-sm);color:var(--yellow);margin:0 0 var(--space-1-5);">Showing only the first '
           + _bodyText.length + ' characters of this draft. Approve sends the complete stored message.</div>')
         + '</details>';
     }
@@ -31280,7 +31273,7 @@ function openCustomChipForm() {
     + 'rows="4" style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);padding:var(--space-2) var(--space-2-5);color:var(--text);font-size:var(--fs-lg);outline:none;resize:vertical;font-family:inherit;"></textarea>'
     + '<div style="display:flex;gap:var(--space-2);justify-content:flex-end;">'
     + '<button onclick="closeChipPicker()" style="padding:var(--space-1-5) var(--space-3-5);border-radius:var(--radius-md);border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer;font-size:var(--fs-lg);">Cancel</button>'
-    + '<button onclick="saveCustomChip()" style="padding:var(--space-1-5) var(--space-3-5);border-radius:var(--radius-md);border:none;background:var(--accent);color:var(--on-solid);cursor:pointer;font-size:var(--fs-lg);font-weight:600;">Add</button>'
+    + '<button onclick="saveCustomChip()" style="padding:var(--space-1-5) var(--space-3-5);border-radius:var(--radius-md);border:none;background:var(--accent);color:var(--on-accent);cursor:pointer;font-size:var(--fs-lg);font-weight:600;">Add</button>'
     + '</div></div>';
   setTimeout(() => document.getElementById('custom-chip-label')?.focus(), 50);
   // Hide search bar while in form view
@@ -32974,7 +32967,7 @@ function _cmdHistRenderChips(items) {
     // 30px min-height keeps these tappable in the PWA without ballooning the row.
     return '<button class="msg-kind-chip" onclick="_cmdHistSetKind(\u0027' + k + '\u0027)" style="'
       + 'border:1px solid ' + (on ? col : 'var(--border)') + ';'
-      + 'background:' + (on ? (km ? km.bg : 'color-mix(in srgb, var(--accent) 14%, transparent)') : 'transparent') + ';'
+      + 'background:' + (on ? (km ? km.bg : 'color-mix(in srgb, var(--accent) 10%, transparent)') : 'transparent') + ';'
       + 'color:' + (on ? col : 'var(--dim)') + ';">' + lbl + ' ' + counts[k] + '</button>';
   }).join('');
 }
@@ -33084,30 +33077,30 @@ function _msgDeliveryChip(e) {
     // The degraded path: no origin stamp, no audit row, arrival unverified.
     // Deliberately the loudest chip on the row — a message that arrived this
     // way must never read as an audited one.
-    label = 'fallback'; color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 16%, transparent)';
+    label = 'fallback'; color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 10%, transparent)';
     title = 'Delivered by raw keystroke injection — NOT origin-stamped, not acknowledged, arrival unverified';
   } else if (rec === 'queued' || (!rec && _msgQueued(e))) {
     const delivered = Number(e.delivered_at) > 0;
     label = delivered ? 'delivered from queue' + waitTxt : 'queued';
-    color = 'var(--yellow)'; bg = 'color-mix(in srgb, var(--yellow) 16%, transparent)';
+    color = 'var(--yellow)'; bg = 'color-mix(in srgb, var(--yellow) 10%, transparent)';
     title = delivered
       ? (wait > 1500 ? 'Delivered at a later turn boundary after ' + _fmtDur(wait) : 'Delivered at the next turn boundary')
       : 'Waiting in the steering queue; delivery has not been confirmed';
   } else if (rec === 'lost') {
-    label = 'not delivered'; color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 16%, transparent)';
+    label = 'not delivered'; color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 10%, transparent)';
     title = 'A server restart interrupted delivery, and the message is not in the worker\'s transcript, so it never arrived. Send it again if it still matters.';
   } else if (rec === 'voided' || rec === 'uncertain') {
     label = rec === 'voided' ? 'not delivered' : 'delivery unknown';
-    color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 16%, transparent)';
+    color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 10%, transparent)';
     title = rec === 'voided' ? 'The queued message was cancelled before delivery' : 'Delivery was interrupted; the message may or may not have reached the worker';
   } else if (rec === 'pane') {
     // F8(c): typed straight into the worker's terminal, observed from the
     // provider's submit hook. amux did not deliver it; without this arm it
     // would fall through to the "direct?" inference below.
-    label = 'typed in pane'; color = 'var(--accent)'; bg = 'color-mix(in srgb, var(--accent) 14%, transparent)';
+    label = 'typed in pane'; color = 'var(--accent)'; bg = 'color-mix(in srgb, var(--accent) 10%, transparent)';
     title = 'Typed directly into the worker\'s terminal, not sent through amux. Recorded from the provider\'s prompt-submit hook.';
   } else if (rec === 'direct') {
-    label = 'direct'; color = 'var(--green)'; bg = 'color-mix(in srgb, var(--green) 14%, transparent)';
+    label = 'direct'; color = 'var(--green)'; bg = 'color-mix(in srgb, var(--green) 10%, transparent)';
     title = 'Handed to a live session at the moment it was sent';
   } else if (rec === 'board') {
     // AMUX-5011. `board` means amux read the message as a work request and
@@ -33124,14 +33117,14 @@ function _msgDeliveryChip(e) {
     // read the purple "board" chip as sent (MSG-68617/68625, 2026-09-24).
     // A later conversational hand-off stamps delivered_at, so say that too.
     if (Number(e.delivered_at) > 0) {
-      label = 'delivered via board'; color = 'var(--purple)'; bg = 'color-mix(in srgb, var(--purple) 16%, transparent)';
+      label = 'delivered via board'; color = 'var(--purple)'; bg = 'color-mix(in srgb, var(--purple) 10%, transparent)';
       title = 'amux routed this through the board first, then handed the text to the worker.';
       return '<span title="' + title + '" style="display:inline-block;font-size:var(--fs-3xs);font-weight:600;'
            + 'padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:' + bg + ';color:' + color + ';margin-right:var(--space-1-5);">'
            + label + '</span>';
     }
     label = 'not sent' + (e.card_id ? ' \u2192 ' + e.card_id : ' \u2192 board');
-    color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 16%, transparent)';
+    color = 'var(--red)'; bg = 'color-mix(in srgb, var(--red) 10%, transparent)';
     title = 'NOT delivered as text. amux read this as a work request and routed it to the board'
           + (e.card_id ? ' — it became ' + e.card_id + '.' : '.')
           + ' The lane sees the resulting card, not this message.';
@@ -33163,9 +33156,9 @@ function _msgSubmitChip(e) {
   if (!v) return '';
   const spec = {
     confirmed:  null,   // the happy path is silent; a chip on every row is noise
-    retried:    { label: 'retried',    color: 'var(--yellow)', bg: 'color-mix(in srgb, var(--yellow) 16%, transparent)',
+    retried:    { label: 'retried',    color: 'var(--yellow)', bg: 'color-mix(in srgb, var(--yellow) 10%, transparent)',
                   title: 'Submitted, but only after a dropped Enter was re-sent — the keystroke path is failing on this lane' },
-    stuck:      { label: 'NOT SENT',   color: 'var(--red)', bg: 'color-mix(in srgb, var(--red) 18%, transparent)',
+    stuck:      { label: 'NOT SENT',   color: 'var(--red)', bg: 'color-mix(in srgb, var(--red) 10%, transparent)',
                   title: 'Text was still sitting in the composer — this message was never submitted' },
     unverified: { label: 'unverified', color: 'var(--dim)', bg: 'color-mix(in srgb, var(--dim) 12%, transparent)',
                   title: 'Keys were delivered but submission could not be confirmed (no input box drawn, or the capture failed)' },
@@ -33186,17 +33179,17 @@ function _fmtDur(ms) {
   return h + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '');
 }
 const _MSG_KIND = {
-  human:    { label: 'Human',     color: 'var(--accent)', bg: 'color-mix(in srgb, var(--accent) 14%, transparent)' },
+  human:    { label: 'Human',     color: 'var(--accent)', bg: 'color-mix(in srgb, var(--accent) 10%, transparent)' },
   // Typed into a worker's Chat tab (stored type "chat"), kept apart from the
   // terminal so the Messages tab can show and filter it (owner, 2026-10-14).
-  chat:     { label: 'Chat',      color: 'var(--pink)', bg: 'color-mix(in srgb, var(--pink) 14%, transparent)' },
+  chat:     { label: 'Chat',      color: 'var(--pink)', bg: 'color-mix(in srgb, var(--pink) 10%, transparent)' },
   // A send an MCP client made with the owner's credential (mcp_lineage.rs):
   // its sender reads "<client> via MCP", and it is never the owner's Human
   // (owner, 2026-12-09: "rather than assuming they're all human").
-  mcp:      { label: 'MCP',       color: 'var(--cyan)', bg: 'color-mix(in srgb, var(--cyan) 14%, transparent)' },
+  mcp:      { label: 'MCP',       color: 'var(--cyan)', bg: 'color-mix(in srgb, var(--cyan) 10%, transparent)' },
   session:  { label: 'Session',   color: 'color-mix(in srgb, var(--purple) 88%, var(--shade))', bg: 'color-mix(in srgb, color-mix(in srgb, var(--purple) 88%, var(--shade)) 16%, transparent)' },
-  schedule: { label: 'Scheduled', color: 'var(--green)', bg: 'color-mix(in srgb, var(--green) 15%, transparent)' },
-  amux:     { label: 'amux',      color: 'var(--dim)', bg: 'color-mix(in srgb, var(--dim) 14%, transparent)' },
+  schedule: { label: 'Scheduled', color: 'var(--green)', bg: 'color-mix(in srgb, var(--green) 10%, transparent)' },
+  amux:     { label: 'amux',      color: 'var(--dim)', bg: 'color-mix(in srgb, var(--dim) 10%, transparent)' },
   // A send that reached the pane as raw keystrokes while the server was
   // unreachable (AMUX-2670). `_msgKind` has returned 'unstamped' for it since
   // that card, and this entry never existed — so it fell through to Human, the
@@ -33209,7 +33202,7 @@ const _MSG_KIND = {
   // the fallback below painted it blue and called it Human, which is the server
   // bug reproduced client-side — so fixing only the server would have changed
   // nothing on screen.
-  unknown:  { label: 'Unclassified', color: 'var(--yellow)', bg: 'color-mix(in srgb, var(--yellow) 14%, transparent)' },
+  unknown:  { label: 'Unclassified', color: 'var(--yellow)', bg: 'color-mix(in srgb, var(--yellow) 10%, transparent)' },
 };
 const _MSG_KIND_ORDER = ['human', 'mcp', 'chat', 'session', 'schedule', 'amux', 'unstamped', 'unknown'];
 // Back-compat shim: _msgOrigin was the old 4-way classifier. Anything still
@@ -33958,7 +33951,7 @@ function _peekMsgRenderChips(items) {
     const on = _peekMsgFilter === k;
     const km = _MSG_KIND[k];
     const col = km ? km.color : 'var(--accent)';
-    return `<button class="msg-kind-chip" onclick="_peekMsgSetFilter('${k}')" style="border:1px solid ${on?col:'var(--border)'};background:${on?(km?km.bg:'color-mix(in srgb, var(--accent) 14%, transparent)'):'transparent'};color:${on?col:'var(--dim)'};">${lbl} ${_n(k)}</button>`;
+    return `<button class="msg-kind-chip" onclick="_peekMsgSetFilter('${k}')" style="border:1px solid ${on?col:'var(--border)'};background:${on?(km?km.bg:'color-mix(in srgb, var(--accent) 10%, transparent)'):'transparent'};color:${on?col:'var(--dim)'};">${lbl} ${_n(k)}</button>`;
   }).join('');
 }
 function _peekMessagesRender() {
@@ -33985,7 +33978,7 @@ function _peekMessagesRender() {
     const id = escJs(p.id);
     return `<div class="pending-msg" data-pending-id="${esc(p.id)}" data-decision="${esc(p.decision || '')}" style="padding:var(--space-2) var(--space-3);background:color-mix(in srgb, var(--yellow) 7%, transparent);border:1px solid color-mix(in srgb, var(--yellow) 45%, transparent);border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);">
       <div style="min-width:0;word-break:break-word;line-height:1.45;">
-        <div style="margin-bottom:var(--space-1);"><span class="pending-msg-state" style="display:inline-block;font-size:var(--fs-xs);padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:color-mix(in srgb, var(--yellow) 16%, transparent);color:var(--yellow);margin-right:var(--space-1-5);">${label}</span><span style="color:var(--dim);font-size:var(--fs-xs);">${ts} &middot; ${note}</span></div>
+        <div style="margin-bottom:var(--space-1);"><span class="pending-msg-state" style="display:inline-block;font-size:var(--fs-xs);padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:color-mix(in srgb, var(--yellow) 10%, transparent);color:var(--yellow);margin-right:var(--space-1-5);">${label}</span><span style="color:var(--dim);font-size:var(--fs-xs);">${ts} &middot; ${note}</span></div>
         <div style="white-space:pre-wrap">${safe}</div>${p.local_notes.some(e => !e.msg_id) ? '<details style="margin-top:var(--space-1);color:var(--dim)"><summary>Matching local history note</summary>' + p.local_notes.map(e => esc(e.text)).join('<br>') + '</details>' : ''}</div>
       <div style="display:flex;gap:var(--space-2);margin-top:var(--space-2);">
         <button type="button" class="btn pending-msg-retry" onclick="event.stopPropagation();_outboxRetryNow('${id}')">${retryLabel}</button>
@@ -44592,7 +44585,7 @@ function _libCard(b, idx) {
       ('<div class="lib-ph" style="display:none;width:100%;aspect-ratio:2/3;border-radius:var(--radius-sm);background:var(--bg);align-items:center;justify-content:center;font-size:var(--fs-6xl);">' + _icon('library') + '</div>')
     : ph;
   const badges = b.formats.map(f => '<span style="font-size:var(--fs-4xs);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-sm);padding:0 var(--space-0-5);color:var(--dim);">' + esc(f.fmt) + '</span>').join(' ');
-  const stars = b.rating ? '<span style="color:color-mix(in srgb, var(--yellow) 95%, var(--on-solid));font-size:var(--fs-4xs);" title="' + b.rating + '">' + (_icon('star', 'ic-fill')).repeat(Math.round(b.rating)) + '</span>' : '';
+  const stars = b.rating ? '<span style="color:var(--yellow);font-size:var(--fs-4xs);" title="' + b.rating + '">' + (_icon('star', 'ic-fill')).repeat(Math.round(b.rating)) + '</span>' : '';
   return '<div class="lib-card" onclick="_libOpenBook(' + idx + ')" style="cursor:pointer;display:flex;flex-direction:column;gap:var(--space-1);" title="' + esc(b.title) + '\\n' + esc(b.authors.join(', ')) + '">' +
     '<div style="position:relative;box-shadow:var(--shadow-sm);border-radius:var(--radius-sm);">' + cover + '</div>' +
     '<div style="font-size:var(--fs-xs);font-weight:600;color:var(--text);line-height:1.2;max-height:2.4em;overflow:hidden;">' + esc(b.title) + '</div>' +
@@ -46415,7 +46408,7 @@ function _emailRenderSubtabs(accounts, health) {
     const on = a === _emailAccount;
     const bad = health[a] && health[a] !== 'ok';
     return '<button class="conn-scope-btn" onclick="_emailPick(\'' + escJs(a) + '\')" '
-      + 'style="min-height:34px;' + (on ? 'background:var(--accent);color:var(--on-solid);' : '') + '">'
+      + 'style="min-height:34px;' + (on ? 'background:var(--accent);color:var(--on-accent);' : '') + '">'
       + esc(a) + (bad ? (' ' + _icon('triangle-alert', 'ic-warn')) : '') + '</button>';
   }).join('');
 }
@@ -46433,7 +46426,7 @@ function _emailRenderFolders() {
     ['scheduled', 'Scheduled' + (nSched ? ' (' + nSched + ')' : '')]].map(([k,label]) => {
     const on = k === _emailFolder;
     return '<button class="conn-scope-btn" onclick="_emailFolderPick(\'' + k + '\')" '
-      + 'style="min-height:34px;' + (on ? 'background:var(--accent);color:var(--on-solid);' : '') + '">'
+      + 'style="min-height:34px;' + (on ? 'background:var(--accent);color:var(--on-accent);' : '') + '">'
       + label + '</button>';
   }).join('');
 }
@@ -48770,12 +48763,12 @@ function _mdaiStandaloneHtml() {
   return '<!doctype html><html><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width,initial-scale=1">'
     + '<title>' + esc(name) + '</title><style>'
-    + 'body{font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:color-mix(in srgb, var(--border) 65%, var(--shade));max-width:820px;margin:var(--space-8) auto;padding:0 var(--space-5);}'
+    + 'body{font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--border);max-width:820px;margin:var(--space-8) auto;padding:0 var(--space-5);}'
     + 'h1,h2,h3,h4{line-height:1.25;margin:1.4em 0 .5em}h1{font-size:1.7em}h2{font-size:1.35em}h3{font-size:1.12em}'
     + 'table{border-collapse:collapse;margin:var(--space-3) 0}th,td{border:1px solid color-mix(in srgb, var(--text) 75%, var(--dim));padding:var(--space-1-5) var(--space-2-5);text-align:left;vertical-align:top}th{background:color-mix(in srgb, var(--term-text) 18%, var(--on-solid))}'
     + 'code{font-family:var(--font-mono);font-size:.88em;background:color-mix(in srgb, var(--term-text) 18%, var(--on-solid));padding:1px var(--space-1);border-radius:var(--radius-sm)}'
     + 'pre{background:color-mix(in srgb, var(--term-text) 18%, var(--on-solid));padding:var(--space-3);border-radius:var(--radius-md);overflow:auto}pre code{background:none;padding:0}'
-    + 'blockquote{border-left:3px solid color-mix(in srgb, var(--text) 75%, var(--dim));margin:0;padding:0 var(--space-3);color:color-mix(in srgb, var(--card) 64%, var(--term-text))}a{color:color-mix(in srgb, var(--accent) 74%, var(--shade))}img{max-width:100%}'
+    + 'blockquote{border-left:3px solid color-mix(in srgb, var(--text) 75%, var(--dim));margin:0;padding:0 var(--space-3);color:color-mix(in srgb, var(--card) 64%, var(--term-text))}a{color:var(--accent)}img{max-width:100%}'
     + '.mdai-export-meta{color:color-mix(in srgb, var(--card) 64%, var(--term-text));font-size:var(--fs-sm);border-bottom:1px solid color-mix(in srgb, var(--text) 75%, var(--dim));padding-bottom:var(--space-2);margin-bottom:var(--space-4)}'
     + '@media print{body{margin:0;max-width:none}}'
     + '</style></head><body>'
@@ -49749,7 +49742,7 @@ function _renderExploreEntries(body, path, data, cacheTs) {
     const displayName = entry.name + (entry.type === 'dir' ? '/' : '');
     const menuBtn = `<button class="explore-menu-btn" title="Options" onclick="event.stopPropagation();_showExploreMenu('${entryPath.replace(/'/g,"\\'")}',this,'${entry.type}')">⋯</button>`;
     const mtime = entry.modified ? `<span class="explore-mtime">${timeAgo(entry.modified)}</span>` : '';
-    const nameHtml = q ? esc(displayName).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'), 'gi'), m => `<mark style="background:color-mix(in srgb, var(--accent) 15%, transparent);color:inherit;border-radius:var(--radius-xs);">${m}</mark>`) : esc(displayName);
+    const nameHtml = q ? esc(displayName).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'), 'gi'), m => `<mark style="background:color-mix(in srgb, var(--accent) 10%, transparent);color:inherit;border-radius:var(--radius-xs);">${m}</mark>`) : esc(displayName);
     row.innerHTML = `<span class="explore-icon">${icon}</span><span class="explore-name">${nameHtml}</span><span class="explore-size">${esc(_fmtSize(entry.size))}</span>${mtime}${menuBtn}`;
     if (entry.type === 'dir') {
       row.onclick = () => loadExplore(entryPath);
@@ -52754,20 +52747,20 @@ function _boardShowMore(colId, pageSize) {
 const _BUILT_IN_STATUS_STYLE = {
   'backlog':   {bg:'color-mix(in srgb, var(--accent) 12%, transparent)',color:'var(--accent)',border:'color-mix(in srgb, var(--accent) 30%, transparent)',dot:'var(--accent)'},
   'todo':      {bg:'color-mix(in srgb, var(--dim) 12%, transparent)',color:'var(--dim)',border:'color-mix(in srgb, var(--dim) 30%, transparent)',dot:'var(--dim)'},
-  'doing':     {bg:'color-mix(in srgb, var(--yellow) 15%, transparent)',color:'var(--yellow)',border:'color-mix(in srgb, var(--yellow) 40%, transparent)',dot:'var(--yellow)'},
-  'done':      {bg:'color-mix(in srgb, var(--green) 15%, transparent)',color:'var(--green)',border:'color-mix(in srgb, var(--green) 40%, transparent)',dot:'var(--green)'},
-  'verified':  {bg:'color-mix(in srgb, var(--cyan) 15%, transparent)',color:'var(--cyan)',border:'color-mix(in srgb, var(--cyan) 40%, transparent)',dot:'var(--cyan)'},
+  'doing':     {bg:'color-mix(in srgb, var(--yellow) 10%, transparent)',color:'var(--yellow)',border:'color-mix(in srgb, var(--yellow) 40%, transparent)',dot:'var(--yellow)'},
+  'done':      {bg:'color-mix(in srgb, var(--green) 10%, transparent)',color:'var(--green)',border:'color-mix(in srgb, var(--green) 40%, transparent)',dot:'var(--green)'},
+  'verified':  {bg:'color-mix(in srgb, var(--cyan) 10%, transparent)',color:'var(--cyan)',border:'color-mix(in srgb, var(--cyan) 40%, transparent)',dot:'var(--cyan)'},
   'discarded': {bg:'color-mix(in srgb, var(--dim) 8%, transparent)',color:'var(--dim)',border:'color-mix(in srgb, var(--dim) 20%, transparent)',dot:'color-mix(in srgb, var(--dim) 40%, transparent)'},
 };
 // Light-mode versions of the same statuses — opaque/dark enough on white
 // Tokens adapt to the theme, so light mode shares the same map.
 const _BUILT_IN_STATUS_STYLE_LIGHT = _BUILT_IN_STATUS_STYLE;
 const _CUSTOM_STATUS_PALETTE = [
-  {bg:'color-mix(in srgb, var(--accent) 15%, transparent)',color:'var(--accent)',border:'color-mix(in srgb, var(--accent) 40%, transparent)',dot:'var(--accent)'},
+  {bg:'color-mix(in srgb, var(--accent) 10%, transparent)',color:'var(--accent)',border:'color-mix(in srgb, var(--accent) 40%, transparent)',dot:'var(--accent)'},
   {bg:'color-mix(in srgb, color-mix(in srgb, var(--purple) 78%, var(--on-solid)) 15%, transparent)',color:'color-mix(in srgb, var(--purple) 78%, var(--on-solid))',border:'color-mix(in srgb, color-mix(in srgb, var(--purple) 78%, var(--on-solid)) 40%, transparent)',dot:'color-mix(in srgb, var(--purple) 78%, var(--on-solid))'},
   {bg:'color-mix(in srgb, color-mix(in srgb, var(--orange) 92%, var(--on-solid)) 15%, transparent)',color:'color-mix(in srgb, var(--orange) 92%, var(--on-solid))',border:'color-mix(in srgb, color-mix(in srgb, var(--orange) 92%, var(--on-solid)) 40%, transparent)',dot:'color-mix(in srgb, var(--orange) 92%, var(--on-solid))'},
-  {bg:'color-mix(in srgb, var(--red) 15%, transparent)',color:'var(--red)',border:'color-mix(in srgb, var(--red) 40%, transparent)',dot:'var(--red)'},
-  {bg:'color-mix(in srgb, var(--cyan) 15%, transparent)',color:'var(--cyan)',border:'color-mix(in srgb, var(--cyan) 40%, transparent)',dot:'var(--cyan)'},
+  {bg:'color-mix(in srgb, var(--red) 10%, transparent)',color:'var(--red)',border:'color-mix(in srgb, var(--red) 40%, transparent)',dot:'var(--red)'},
+  {bg:'color-mix(in srgb, var(--cyan) 10%, transparent)',color:'var(--cyan)',border:'color-mix(in srgb, var(--cyan) 40%, transparent)',dot:'var(--cyan)'},
   {bg:'color-mix(in srgb, color-mix(in srgb, var(--pink) 90%, var(--on-solid)) 15%, transparent)',color:'color-mix(in srgb, var(--pink) 90%, var(--on-solid))',border:'color-mix(in srgb, color-mix(in srgb, var(--pink) 90%, var(--on-solid)) 40%, transparent)',dot:'color-mix(in srgb, var(--pink) 90%, var(--on-solid))'},
 ];
 // Tokens adapt to the theme, so light mode shares the same map.
@@ -52776,11 +52769,11 @@ const _CUSTOM_STATUS_PALETTE_LIGHT = _CUSTOM_STATUS_PALETTE;
 // built-in statuses for the computed categories the /api/board/derived
 // endpoint produces.
 const _DERIVED_STATUS_STYLE = {
-  'aged-needsyou':      {bg:'color-mix(in srgb, var(--red) 18%, transparent)',color:'var(--red)',border:'color-mix(in srgb, var(--red) 50%, transparent)',dot:'var(--red)'},
-  'stalled':            {bg:'color-mix(in srgb, var(--yellow) 22%, transparent)',color:'var(--yellow)',border:'color-mix(in srgb, var(--yellow) 55%, transparent)',dot:'var(--yellow)'},
-  'stale':              {bg:'color-mix(in srgb, var(--dim) 15%, transparent)',color:'color-mix(in srgb, var(--dim) 70%, transparent)',border:'color-mix(in srgb, var(--dim) 35%, transparent)',dot:'color-mix(in srgb, var(--dim) 50%, transparent)'},
+  'aged-needsyou':      {bg:'color-mix(in srgb, var(--red) 10%, transparent)',color:'var(--red)',border:'color-mix(in srgb, var(--red) 50%, transparent)',dot:'var(--red)'},
+  'stalled':            {bg:'color-mix(in srgb, var(--yellow) 10%, transparent)',color:'var(--yellow)',border:'color-mix(in srgb, var(--yellow) 55%, transparent)',dot:'var(--yellow)'},
+  'stale':              {bg:'color-mix(in srgb, var(--dim) 10%, transparent)',color:'color-mix(in srgb, var(--dim) 70%, transparent)',border:'color-mix(in srgb, var(--dim) 35%, transparent)',dot:'color-mix(in srgb, var(--dim) 50%, transparent)'},
   'verified-candidate': {bg:'color-mix(in srgb, var(--cyan) 12%, transparent)',color:'var(--cyan)',border:'color-mix(in srgb, var(--cyan) 35%, transparent)',dot:'var(--cyan)'},
-  'unblocked':          {bg:'color-mix(in srgb, var(--accent) 18%, transparent)',color:'var(--accent)',border:'color-mix(in srgb, var(--accent) 45%, transparent)',dot:'var(--accent)'},
+  'unblocked':          {bg:'color-mix(in srgb, var(--accent) 10%, transparent)',color:'var(--accent)',border:'color-mix(in srgb, var(--accent) 45%, transparent)',dot:'var(--accent)'},
   // AMUX-5238: capture cards open >24h, and open epics whose children are all resolved.
   'unreconciled':       {bg:'color-mix(in srgb, color-mix(in srgb, var(--orange) 92%, var(--on-solid)) 16%, transparent)',color:'color-mix(in srgb, var(--orange) 92%, var(--on-solid))',border:'color-mix(in srgb, color-mix(in srgb, var(--orange) 92%, var(--on-solid)) 45%, transparent)',dot:'color-mix(in srgb, var(--orange) 92%, var(--on-solid))'},
   'awaiting-verify':    {bg:'color-mix(in srgb, color-mix(in srgb, var(--purple) 78%, var(--on-solid)) 15%, transparent)',color:'color-mix(in srgb, var(--purple) 78%, var(--on-solid))',border:'color-mix(in srgb, color-mix(in srgb, var(--purple) 78%, var(--on-solid)) 40%, transparent)',dot:'color-mix(in srgb, var(--purple) 78%, var(--on-solid))'},
@@ -56582,9 +56575,7 @@ function _mapRenderTags() {
   let html = '<button class="map-tag-chip' + (allActive ? ' all-active' : '') + '" onclick="_mapFilterByTag(null)">All</button>';
   const chip = function(tag) {
     const active = _mapFilterTags.has(tag.id);
-    const chipStyle = active
-      ? 'background:' + tag.color + ';border-color:' + tag.color + ';color:var(--on-solid);'
-      : 'color:' + tag.color + ';border-color:' + tag.color + '88;';
+    const chipStyle = '--tag:' + tag.color;   // its own colour is the dot; the words stay readable
     return '<button class="map-tag-chip' + (active ? ' tag-active' : '') + '" style="' + chipStyle + '" onclick="_mapFilterByTag(\x27' + tag.id + '\x27)" oncontextmenu="event.preventDefault();_mapEditTag(\x27' + tag.id + '\x27)" title="Right-click to edit">' + escHtml(tag.name) + '</button>';
   };
   if (_mapTagGroups.length) {
@@ -56604,7 +56595,7 @@ function _mapRenderTags() {
     const andMode = _mapSettings.tagMode === 'and';
     html += '<button class="map-tag-chip map-tag-mode" onclick="_mapToggleTagMode()" title="' +
       (andMode ? 'Matching pins with ALL selected groups — click for ANY' : 'Matching pins with ANY selected group — click for ALL') +
-      '" style="font-weight:700;letter-spacing:0.5px;">' + (andMode ? 'AND' : 'OR') + '</button>';
+      '" style="font-weight:600;letter-spacing:0.5px;">' + (andMode ? 'AND' : 'OR') + '</button>';
   }
   el.innerHTML = html;
 }
@@ -56667,7 +56658,7 @@ function _mapRenderPins() {
     const color = _mapPinColor(pin);
     const tagChips = (pin.tags||[]).map(function(tid) {
       const tag = _mapTags.find(function(t) { return t.id === tid; });
-      return tag ? '<span class="map-pin-tag" style="background:' + tag.color + ';color:var(--on-solid);border-color:' + tag.color + '">' + escHtml(tag.name) + '</span>' : '';
+      return tag ? '<span class="map-pin-tag" style="--tag:' + tag.color + '">' + escHtml(tag.name) + '</span>' : '';
     }).join('');
     const preview = pin.desc || pin.notes || '';
     const hasNotes = !!(pin.notes);
@@ -57352,7 +57343,7 @@ function _mapTableHtml(pins) {
     '<th><input type="checkbox" aria-label="Select all shown" ' + (all ? 'checked ' : '') + 'onclick="_mapSelectAll(this.checked)"></th>' +
     '<th>Name</th><th>Status</th><th>Rating</th><th>Groups</th><th>Last visit</th></tr></thead><tbody>' +
     pins.map(function(p) {
-      const tags = (p.tags || []).map(function(t) { const x = _mapTags.find(function(y) { return y.id === t; }); return x ? '<span class="map-pin-tag" style="background:' + x.color + ';border-color:' + x.color + ';color:var(--on-solid)">' + escHtml(x.name) + '</span>' : ''; }).join('');
+      const tags = (p.tags || []).map(function(t) { const x = _mapTags.find(function(y) { return y.id === t; }); return x ? '<span class="map-pin-tag" style="--tag:' + x.color + '">' + escHtml(x.name) + '</span>' : ''; }).join('');
       return '<tr data-pin="' + escHtml(p.id) + '"' + (_mapSelected.has(p.id) ? ' class="selected"' : '') + '>' +
         '<td><input type="checkbox" aria-label="Select ' + escHtml(p.name || '') + '" ' + (_mapSelected.has(p.id) ? 'checked ' : '') + 'onclick="_mapSelect(\x27' + p.id + '\x27,this.checked)"></td>' +
         '<td><a href="#" onclick="event.preventDefault();_mapFlyToPin(\x27' + p.id + '\x27)">' + escHtml(p.name || 'Unnamed') + '</a></td>' +
@@ -58171,7 +58162,7 @@ function _mapGeoSelect(idx) {
     '<strong>' + escHtml(name) + '</strong><br>' +
     '<span style="font-size:var(--fs-2xs);color:var(--dim)">' + escHtml(r.display_name) + '</span><br>' +
     '<div style="margin-top:var(--space-1-5);display:flex;gap:var(--space-1-5);align-items:center">' +
-    '<button onclick="_mapGeoSavePin(' + idx + ')" style="padding:var(--space-0-5) var(--space-2-5);font-size:var(--fs-sm);cursor:pointer;background:var(--accent);color:var(--on-solid);border:none;border-radius:var(--radius-md);font-family:inherit">+ Save as Pin</button>' +
+    '<button onclick="_mapGeoSavePin(' + idx + ')" style="padding:var(--space-0-5) var(--space-2-5);font-size:var(--fs-sm);cursor:pointer;background:var(--accent);color:var(--on-accent);border:none;border-radius:var(--radius-md);font-family:inherit">+ Save as Pin</button>' +
     '<a href="' + mapsUrl + '" target="_blank" rel="noopener" style="font-size:var(--fs-2xs);color:var(--accent);text-decoration:none">View on Google Maps ↗</a>' +
     '</div></div>'
   ).openPopup();
@@ -58383,7 +58374,7 @@ function renderRawLogs() {
     const isWarn = /warn/i.test(clean);
     const esc = clean.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     if (isErr)  return '<span style="color:var(--red)">'  + esc + '</span>';
-    if (isWarn) return '<span style="color:color-mix(in srgb, var(--yellow) 93%, var(--shade))">' + esc + '</span>';
+    if (isWarn) return '<span style="color:var(--yellow)">' + esc + '</span>';
     if (/^\d{4}-\d{2}-\d{2}/.test(clean)) {
       const tEnd = clean.indexOf(' ', 20);
       if (tEnd > 0) {
@@ -58524,7 +58515,7 @@ function renderStats() {
   const topSessions = Object.entries(sessionActivity).sort((a,b)=>b[1]-a[1]).slice(0,6);
   if (topSessions.length) {
     html += '<div class="stat-card" style="margin-top:0;">';
-    html += '<div style="font-size:var(--fs-xs);font-weight:700;color:var(--text);margin-bottom:var(--space-2-5);">Most Active Workers (24h)</div>';
+    html += '<div style="font-size:var(--fs-xs);font-weight:600;color:var(--text);margin-bottom:var(--space-2-5);">Most Active Workers (24h)</div>';
     const maxVal = topSessions[0][1];
     for (const [s, cnt] of topSessions) {
       const pct = Math.round((cnt/maxVal)*100);
@@ -58549,7 +58540,7 @@ function renderStats() {
   const topActions = Object.entries(actionCounts).sort((a,b)=>b[1]-a[1]).slice(0,8);
   if (topActions.length) {
     html += '<div class="stat-card">';
-    html += '<div style="font-size:var(--fs-xs);font-weight:700;color:var(--text);margin-bottom:var(--space-2-5);">Top Actions (24h)</div>';
+    html += '<div style="font-size:var(--fs-xs);font-weight:600;color:var(--text);margin-bottom:var(--space-2-5);">Top Actions (24h)</div>';
     for (const [k, cnt] of topActions) {
       const [type, action] = k.split('.');
       const tc = _LOG_TYPE_CFG[type] || {icon:'&#x2022;', color:'var(--dim)'};
@@ -58630,7 +58621,7 @@ function _renderHealth(el, stats, analyze) {
     html += '<div class="stat-card"><div class="stat-card-label">API Families</div><div class="stat-card-value">' + fams.length + '</div></div>';
     html += '</div>';
     html += '<div class="stat-card" style="margin-bottom:var(--space-3);overflow-x:auto;">';
-    html += '<div style="font-size:var(--fs-xs);font-weight:700;margin-bottom:var(--space-2);">Latency by API Family</div>';
+    html += '<div style="font-size:var(--fs-xs);font-weight:600;margin-bottom:var(--space-2);">Latency by API Family</div>';
     html += '<table style="width:100%;font-size:var(--fs-xs);border-collapse:collapse;">';
     html += '<tr style="color:var(--dim);text-align:left;"><th style="padding:var(--space-0-5) var(--space-1-5);">Family</th><th style="padding:var(--space-0-5) var(--space-1-5);text-align:right;">Count</th><th style="padding:var(--space-0-5) var(--space-1-5);text-align:right;">Errors</th><th style="padding:var(--space-0-5) var(--space-1-5);text-align:right;">p50</th><th style="padding:var(--space-0-5) var(--space-1-5);text-align:right;">p95</th><th style="padding:var(--space-0-5) var(--space-1-5);text-align:right;">p99</th><th style="padding:var(--space-0-5) var(--space-1-5);">Origin</th></tr>';
     for (const f of fams.slice(0, 30)) {
@@ -58654,12 +58645,12 @@ function _renderHealth(el, stats, analyze) {
     html += '</table></div>';
     if (stats.slow_outliers && stats.slow_outliers.length) {
       html += '<div class="stat-card" style="margin-bottom:var(--space-3);">';
-      html += '<div style="font-size:var(--fs-xs);font-weight:700;margin-bottom:var(--space-2);color:color-mix(in srgb, var(--yellow) 93%, var(--shade));">Slow Outliers (>5x family p50)</div>';
+      html += '<div style="font-size:var(--fs-xs);font-weight:600;margin-bottom:var(--space-2);color:var(--yellow);">Slow Outliers (>5x family p50)</div>';
       for (const o of stats.slow_outliers.slice(0, 15)) {
         const when = new Date((o.ts || 0) * 1000).toLocaleString();
         html += '<div style="display:flex;gap:var(--space-1-5);align-items:center;padding:var(--space-0-5) 0;font-size:var(--fs-xs);border-bottom:1px solid color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 6%, transparent);">';
         html += '<span style="color:var(--dim);font-size:var(--fs-3xs);min-width:90px;">' + escHtml(when) + '</span>';
-        html += '<span style="font-weight:600;color:color-mix(in srgb, var(--yellow) 93%, var(--shade));">' + Math.round(o.latency_ms || 0) + 'ms</span>';
+        html += '<span style="font-weight:600;color:var(--yellow);">' + Math.round(o.latency_ms || 0) + 'ms</span>';
         html += '<span style="font-family:var(--font-mono);font-size:var(--fs-2xs);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escHtml(o.path || '') + '">' + escHtml(o.method || '') + ' ' + escHtml(o.path || '') + '</span>';
         if (o.ratio) html += '<span style="color:var(--dim);font-size:var(--fs-3xs);">' + o.ratio.toFixed(1) + 'x p50</span>';
         html += '</div>';
@@ -58669,12 +58660,12 @@ function _renderHealth(el, stats, analyze) {
   }
   if (analyze && analyze.groups && analyze.groups.length) {
     html += '<div class="stat-card" style="margin-bottom:var(--space-3);">';
-    html += '<div style="font-size:var(--fs-xs);font-weight:700;margin-bottom:var(--space-2);color:var(--red);">Error Groups (24h) — ' + (analyze.total_errors || 0) + ' total errors</div>';
+    html += '<div style="font-size:var(--fs-xs);font-weight:600;margin-bottom:var(--space-2);color:var(--red);">Error Groups (24h) — ' + (analyze.total_errors || 0) + ' total errors</div>';
     for (const g of analyze.groups.slice(0, 20)) {
       const clients = (g.clients || []).join(', ');
       html += '<div style="padding:var(--space-1-5) 0;border-bottom:1px solid color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 8%, transparent);">';
       html += '<div style="display:flex;gap:var(--space-1-5);align-items:center;font-size:var(--fs-sm);">';
-      html += '<span style="font-weight:700;color:var(--red);">' + g.status + '</span>';
+      html += '<span style="font-weight:600;color:var(--red);">' + g.status + '</span>';
       html += '<span style="font-weight:600;">' + escHtml(g.method) + '</span>';
       html += '<span style="font-family:var(--font-mono);font-size:var(--fs-2xs);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escHtml(g.target) + '</span>';
       html += '<span style="font-weight:600;min-width:40px;text-align:right;">' + g.count + 'x</span>';
@@ -58692,7 +58683,7 @@ function _renderHealth(el, stats, analyze) {
   }
   if (analyze && analyze.verdicts && analyze.verdicts.length) {
     html += '<div class="stat-card" style="margin-bottom:var(--space-3);">';
-    html += '<div style="font-size:var(--fs-xs);font-weight:700;margin-bottom:var(--space-1-5);">Route Verdicts</div>';
+    html += '<div style="font-size:var(--fs-xs);font-weight:600;margin-bottom:var(--space-1-5);">Route Verdicts</div>';
     for (const v of analyze.verdicts) {
       html += '<div style="font-size:var(--fs-xs);padding:var(--space-1) 0;border-bottom:1px solid color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 6%, transparent);line-height:1.4;">' + escHtml(v) + '</div>';
     }
@@ -62844,7 +62835,7 @@ function _renderSmartBoard(container, visibleStored) {
     const sty = derivedStatusStyle(ds);
     const label = _DERIVED_STATUS_LABELS[ds] || ds;
     const headStyle = isSpecial
-      ? 'display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2-5) var(--space-1-5) var(--space-1);font-size:var(--fs-sm);font-weight:700;color:' + sty.color + ';text-transform:uppercase;letter-spacing:0.05em;border-left:3px solid ' + sty.dot + ';padding-left:var(--space-2-5);margin-top:var(--space-1-5);'
+      ? 'display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2-5) var(--space-1-5) var(--space-1);font-size:var(--fs-sm);font-weight:600;color:' + sty.color + ';text-transform:uppercase;letter-spacing:0.05em;border-left:3px solid ' + sty.dot + ';padding-left:var(--space-2-5);margin-top:var(--space-1-5);'
       : 'display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2-5) var(--space-1-5) var(--space-1);font-size:var(--fs-sm);font-weight:600;color:' + sty.color + ';text-transform:uppercase;letter-spacing:0.05em;';
     html += '<div class="board-list-group-head" style="' + headStyle + '">'
       + '<span class="board-status-dot" style="background:' + sty.dot + '"></span>' + esc(label)
@@ -63314,7 +63305,7 @@ function _renderBoardColumnsInto(host, items, scope) {
     if (isGlobal) {
       html += '<button class="board-col-collapse" onclick="toggleColCollapse(\'' + st + '\')" title="' + (collapsed ? 'Expand' : 'Collapse') + '">' + (collapsed ? '&#x25B8;' : '&#x25BE;') + '</button>';
     }
-    html += '<span class="board-col-label" style="color:' + sty.color + '">' + esc(stObj.label) + '</span>';
+    html += '<span class="board-col-label">' + esc(stObj.label) + '</span>';
     if (stObj.terminal) {
       html += '<span class="col-terminal-chip" title="Terminal state — cards here are finished">terminal</span>';
     }
@@ -66460,9 +66451,10 @@ function _gcalEventToFc(e) {
     start: e.start_time,
     end: e.end_time || undefined,
     allDay: !!e.all_day,
-    backgroundColor: bg,
+    // The calendar's own colour marks the edge; the block itself stays quiet and readable.
+    backgroundColor: 'color-mix(in srgb, ' + bg + ' 12%, var(--bg))',
     borderColor: bg,
-    textColor: e.fg_color || 'var(--on-solid)',
+    textColor: 'var(--text)',
     classNames: cls,
     // Drag and resize only where this account may change the event; an
     // invite from someone else is answered, not moved.
@@ -66698,9 +66690,9 @@ function _fcGetEvents() {
         start: e.start,
         end: e.end || undefined,
         allDay: !!e.all_day || !String(e.start).includes('T'),
-        backgroundColor: 'color-mix(in srgb, color-mix(in srgb, var(--accent) 92%, var(--shade)) 18%, transparent)',
+        backgroundColor: 'color-mix(in srgb, var(--accent) 12%, var(--bg))',
         borderColor: 'color-mix(in srgb, var(--accent) 92%, var(--shade))',
-        textColor: 'color-mix(in srgb, var(--accent) 78%, var(--on-solid))',
+        textColor: 'var(--text)',
         extendedProps: { _type: 'event', evId: e.id, desc: e.description || '' },
       });
     });
@@ -66715,7 +66707,7 @@ function _fcGetEvents() {
         allDay: !String(i.due).includes('T'),
         backgroundColor: 'color-mix(in srgb, var(--green) 14%, transparent)',
         borderColor: 'var(--green)',
-        textColor: 'color-mix(in srgb, var(--green) 87%, var(--on-solid))',
+        textColor: 'var(--text)',
         editable: false,
         extendedProps: { _type: 'issue', issueId: i.id, desc: i.desc || '' },
       });
@@ -70019,7 +70011,7 @@ function _skillRenderContent(raw) {
       // Render basic markdown: headings, bold, bullets
       let t = p.val
         .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-        .replace(/^#{1,3} (.+)$/gm, '<div style="font-weight:700;margin:var(--space-2) 0 var(--space-1);color:var(--text);">$1</div>')
+        .replace(/^#{1,3} (.+)$/gm, '<div style="font-weight:600;margin:var(--space-2) 0 var(--space-1);color:var(--text);">$1</div>')
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/`([^`]+)`/g, '<code style="background:var(--border);padding:1px var(--space-1);border-radius:var(--radius-sm);font-size:var(--fs-base);">$1</code>')
         .replace(/^[-*] (.+)$/gm, '<div style="padding-left:var(--space-3);">• $1</div>')
@@ -70535,7 +70527,7 @@ async function _offlineInfoRefresh() {
   el.innerHTML =
     `<b>${n}</b> of ${running} running workers saved (${_fmtBytes(kb * 1024)})<br>`
     + `Files: ${filesTxt}<br>`
-    + `<span style="display:inline-block;width:100%;height:4px;background:color-mix(in srgb, var(--dim) 25%, transparent);border-radius:var(--radius-xs);margin:var(--space-1) 0;">`
+    + `<span style="display:inline-block;width:100%;height:4px;background:color-mix(in srgb, var(--dim) 10%, transparent);border-radius:var(--radius-xs);margin:var(--space-1) 0;">`
     + `<span style="display:block;width:${pct}%;height:100%;background:${pct>90?'var(--red)':'var(--accent)'};border-radius:var(--radius-xs);"></span></span>`
     + `${_fmtBytes(totalBytes)} of ${_offlineMB} MB used (${pct}%). Oldest-opened evicted first.`
     + quota
@@ -70554,8 +70546,8 @@ const _TABS_LABEL = { both: 'Icons and text', icons: 'Icons only', text: 'Text o
 let _tabsDisplay = (function () {
   try {
     const v = localStorage.getItem('amux_tabs_display');
-    return _TABS_MODES.includes(v) ? v : 'both';
-  } catch (e) { return 'both'; }
+    return _TABS_MODES.includes(v) ? v : 'text';
+  } catch (e) { return 'text'; }
 })();
 function _tabsDisplayApply() {
   document.body.classList.toggle('tabs-icons', _tabsDisplay === 'icons');
@@ -70579,9 +70571,9 @@ async function _tabsDisplayLoad() {
     // who had already chosen icons-only.
     if (!_TABS_MODES.includes(v)) {
       const old = await (await fetch(API + '/api/prefs?key=tabs_icons_only')).json().catch(() => ({}));
-      v = String((old && old.value) || '') === '1' ? 'icons' : 'both';
+      v = String((old && old.value) || '') === '1' ? 'icons' : 'text';
     }
-    _tabsDisplay = _TABS_MODES.includes(v) ? v : 'both';
+    _tabsDisplay = _TABS_MODES.includes(v) ? v : 'text';
     try { localStorage.setItem('amux_tabs_display', _tabsDisplay); } catch (e2) {}
   } catch (e) {
     // Prefs unreachable (offline PWA, slow start): KEEP the client-cached
@@ -72956,7 +72948,7 @@ async function loadBillingSection() {
         statusText = 'Trial \u2014 ' + days + ' day' + (days !== 1 ? 's' : '') + ' remaining';
       }
       info.innerHTML = '<div style="display:flex;align-items:center;gap:var(--space-2);">' +
-        '<span style="background:var(--accent);color:var(--shade);border-radius:var(--radius-sm);padding:1px var(--space-2);font-size:var(--fs-xs);font-weight:600;">PRO</span>' +
+        '<span style="background:var(--accent);color:var(--on-accent);border-radius:var(--radius-sm);padding:1px var(--space-2);font-size:var(--fs-xs);font-weight:600;">PRO</span>' +
         '<span>' + statusText + '</span></div>' +
         (d.has_billing ? '<button class="btn" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2-5);margin-top:var(--space-2);" onclick="openBillingPortal()">Manage billing</button>' : '');
     } else {
@@ -76800,7 +76792,7 @@ function _torrentRender() {
           return `<div style="display:flex;align-items:center;gap:var(--space-1-5);padding:var(--space-0-5) 0;">
             <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);">${esc(fname)}</span>
             <span style="color:var(--dim);font-size:var(--fs-xs);">${_fmtBytes(f.size)}</span>
-            ${f.complete && isVideo ? `<button onclick="_playVideo('${t.gid}','${encodeURIComponent(f.path)}')" style="background:var(--accent);color:var(--on-solid);border:none;border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-2);font-size:var(--fs-xs);cursor:pointer;">&#9654; Play</button>` : ''}
+            ${f.complete && isVideo ? `<button onclick="_playVideo('${t.gid}','${encodeURIComponent(f.path)}')" style="background:var(--accent);color:var(--on-accent);border:none;border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-2);font-size:var(--fs-xs);cursor:pointer;">&#9654; Play</button>` : ''}
             ${f.complete ? `<a href="${API}/api/torrents/${t.gid}/file?path=${encodeURIComponent(f.path)}" download style="color:var(--accent);font-size:var(--fs-xs);text-decoration:none;">Download</a>` : ''}
           </div>`;
         }).join('')}
@@ -77942,7 +77934,7 @@ function _msgsRenderChips() {
     const col = km ? km.color : 'var(--accent)';
     return '<button class="msg-kind-chip" onclick="_msgsSetKind(\'' + k + '\')" style="'
       + 'border:1px solid ' + (on ? col : 'var(--border)') + ';'
-      + 'background:' + (on ? (km ? km.bg : 'color-mix(in srgb, var(--accent) 14%, transparent)') : 'transparent') + ';'
+      + 'background:' + (on ? (km ? km.bg : 'color-mix(in srgb, var(--accent) 10%, transparent)') : 'transparent') + ';'
       + 'color:' + (on ? col : 'var(--dim)') + ';">' + lbl + ' ' + (c[k] || 0) + '</button>';
   }).join('');
 }
@@ -81548,7 +81540,7 @@ function _gmailCompose() {
   _modalResolve = null;
   document.getElementById('modal-msg').innerHTML = `
     <div style="text-align:left;width:100%;max-width:480px;">
-      <div style="font-size:var(--fs-2xl);font-weight:700;margin-bottom:var(--space-3);">New Email</div>
+      <div style="font-size:var(--fs-2xl);font-weight:600;margin-bottom:var(--space-3);">New Email</div>
       <div style="display:flex;flex-direction:column;gap:var(--space-2);">
         <input id="compose-to" type="email" placeholder="To" style="width:100%;box-sizing:border-box;padding:var(--space-1-5) var(--space-2-5);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);font-size:var(--fs-lg);outline:none;">
         <input id="compose-subject" type="text" placeholder="Subject" style="width:100%;box-sizing:border-box;padding:var(--space-1-5) var(--space-2-5);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);font-size:var(--fs-lg);outline:none;">
@@ -81633,7 +81625,7 @@ async function _gmailConnectAccount() {
   _modalResolve = null;
   document.getElementById('modal-msg').innerHTML = `
     <div style="text-align:left;max-width:420px;">
-      <div style="font-weight:700;margin-bottom:var(--space-2);">Connect \${esc(account)}</div>
+      <div style="font-weight:600;margin-bottom:var(--space-2);">Connect \${esc(account)}</div>
       <p style="font-size:var(--fs-md);color:var(--dim);margin:0 0 var(--space-3);">
         A Google authorization page has opened in a new tab. Sign in as <strong>\${esc(account)}</strong>,
         then paste the authorization code below.
@@ -82255,7 +82247,7 @@ function _graphOpenPanel(node) {
     html += `<div style="font-size:var(--fs-sm);color:var(--dim);margin-bottom:var(--space-2-5);">
       ${node.task ? esc(node.task) : 'no card in flight'}</div>`;
     html += `<button id="graph-side-open"
-      style="width:100%;min-height:34px;padding:var(--space-1-5) var(--space-2-5);background:var(--accent);color:var(--on-solid);border:none;
+      style="width:100%;min-height:34px;padding:var(--space-1-5) var(--space-2-5);background:var(--accent);color:var(--on-accent);border:none;
       border-radius:var(--radius-md);font-size:var(--fs-sm);font-family:inherit;cursor:pointer;">Open worker</button>`;
     body.innerHTML = html;
     // The session name is passed through a closure, never interpolated into an
@@ -83696,7 +83688,7 @@ function _jrnlShowConfig() {
     '<input type="text" id="jrnl-cfg-p3" value="' + esc(_jrnlConfig.prompt3 || '') + '" placeholder="e.g. What did you learn today?" style="width:100%;padding:var(--space-1-5) var(--space-2);margin:var(--space-1) 0 var(--space-2-5);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);font-size:var(--fs-md);font-family:inherit;">' +
     '<div style="display:flex;gap:var(--space-2);justify-content:flex-end;margin-top:var(--space-4);">' +
     '<button onclick="document.getElementById(\'jrnl-config-overlay\').remove()" style="padding:var(--space-1-5) var(--space-3-5);background:none;border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);cursor:pointer;font-family:inherit;">Cancel</button>' +
-    '<button onclick="_jrnlSaveConfig()" style="padding:var(--space-1-5) var(--space-3-5);background:var(--accent);color:var(--on-solid);border:none;border-radius:var(--radius-md);cursor:pointer;font-weight:600;font-family:inherit;">Save</button>' +
+    '<button onclick="_jrnlSaveConfig()" style="padding:var(--space-1-5) var(--space-3-5);background:var(--accent);color:var(--on-accent);border:none;border-radius:var(--radius-md);cursor:pointer;font-weight:600;font-family:inherit;">Save</button>' +
     '</div></div>';
   document.body.appendChild(overlay);
   overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
@@ -86175,7 +86167,7 @@ function _showPinGroupPicker(fp, groups, groupKeys) {
   const fname = fp.split('/').pop();
   let html = '<div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-2xl);'
     + 'padding:var(--space-5);max-width:380px;width:90%;max-height:70vh;overflow-y:auto;color:var(--text);">'
-    + '<div style="font-weight:700;font-size:var(--fs-2xl);margin-bottom:var(--space-3);">Pin: ' + esc(fname) + '</div>';
+    + '<div style="font-weight:600;font-size:var(--fs-2xl);margin-bottom:var(--space-3);">Pin: ' + esc(fname) + '</div>';
 
   // "New pin" option
   html += '<button class="pin-group-opt" data-action="new" style="display:flex;align-items:center;gap:var(--space-2);'
@@ -86298,7 +86290,7 @@ function _cvAvatar(name, worker, key) {
   if (worker) return '<span class="cv-av" style="background:var(--border);color:var(--text)"' + w + ('>' + _icon('bot') + '</span>');
   const pic = _avatarUrl(key);
   if (pic) return '<img class="cv-av cv-av-img" src="' + esc(pic) + '" alt="" title="' + esc(name || '') + '"' + w + '>';
-  return '<span class="cv-av" style="background:' + _cvColor(name) + '"' + w + '>' + esc((name || '?').charAt(0).toUpperCase()) + '</span>';
+  return '<span class="cv-av"' + w + '>' + esc((name || '?').charAt(0).toUpperCase()) + '</span>';
 }
 // "person:<email>", "person:owner" or "worker:<name>" for an avatar, or ''.
 function _whoKey(name, worker, key) {
@@ -94416,14 +94408,7 @@ function _obBadge(where = 'main') {
     el.classList.toggle('has-count', n > 0);
     return;
   }
-  const _obData = _ob.main.data;
-  const lbl = document.querySelector('#tab-outbound .tab-lbl');
-  if (!lbl) return;
-  const n = (_obData && _obData.counts && _obData.counts.needs) || 0;
-  let b = lbl.querySelector('.ob-tab-count');
-  if (!n) { if (b) b.remove(); return; }
-  if (!b) { b = document.createElement('span'); b.className = 'ob-tab-count'; lbl.appendChild(b); }
-  b.textContent = n > 99 ? '99+' : String(n);
+  // No count on the global tab (owner, 2026-12-22: "remove any #s in the global tab").
 }
 
 function _obSetView(v, where = 'main') {

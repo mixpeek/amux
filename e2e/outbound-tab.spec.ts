@@ -94,7 +94,7 @@ test('Outbound tab: list every channel, approve one, discard one, edit and sched
     await page.locator('#ob-worker').selectOption(worker);
     await expect(page.locator('#ob-list .ob-row')).toHaveCount(3);
     await expect(page.locator('#ob-list-head .ob-list-n')).toHaveText(phone ? /.*/ : '3 to review');
-    await expect(page.locator('#tab-outbound .ob-tab-count')).toBeVisible();
+    await expect(page.locator('#tab-outbound'), 'no counts on the global tabs').not.toContainText(/\d/);
     // Channels name how each goes out: X and LinkedIn through the browser.
     await expect(page.locator('#ob-channels .ob-chip[data-c="x"] .ob-dot-browser')).toHaveCount(1);
     await expect(page.locator('#ob-channels .ob-chip[data-c="linkedin"]')).toBeVisible();

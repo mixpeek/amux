@@ -16,6 +16,8 @@ const SESSIONS = [
 const narrow = (page: Page) => page.viewportSize()!.width <= 760;
 
 async function boot(page: Page, mode = 'chats') {
+  await page.route(/\/api\/chats(\?.*)?$/, r => r.request().method() === 'GET' ? r.fulfill({ json: { chats: [], measured: true, n_considered: 0 } }) : r.fallback());   // another spec's chats on the shared server
+  allowUnusedRoute(page, /\/api\/chats(\?.*)?$/);
   await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: SESSIONS }));
   await page.route(/\/api\/intent\/outcomes(?:\?.*)?$/, async r => {
     if (r.request().method() === 'POST') return r.fulfill({ status: 400, json: { error: 'kept' } });
