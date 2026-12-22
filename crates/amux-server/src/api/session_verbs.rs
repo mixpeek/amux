@@ -13737,6 +13737,17 @@ pub(crate) fn send_failure_status(msg: &str) -> (StatusCode, Option<&'static str
             Some("nothing was pasted: the lane's composer holds text or a dialog is open. Open the worker, submit or clear what is there, then resend"),
         );
     }
+    // --- What `block_reason_refused` says when a send was refused before it was
+    //     queued. It answered 500, so messaging an archived worker read as an
+    //     amux fault (subagent-server-gate, 2026-12-22).
+    if m.starts_with("NOT SENT — no worker called '") {
+        return (StatusCode::NOT_FOUND, Some("GET /api/sessions lists the live lanes"));
+    }
+    match refused_target_state(m) {
+        Some("archived") => return (StatusCode::CONFLICT, Some("POST /api/sessions/<name>/wake first, then send again")),
+        Some("paused") => return (StatusCode::CONFLICT, Some("resume the worker first (amux resume)")),
+        _ => {}
+    }
     // --- 404: the target does not exist.
     if m.starts_with("session '") && m.ends_with("not found") {
         return (
@@ -13872,7 +13883,14 @@ pub(crate) fn send_failure_code(msg: &str) -> Option<&'static str> {
     let m = msg.trim();
     let m = m.strip_prefix("auto-wake failed: ").unwrap_or(m);
     if m == "worker_group_boundary" || m == "peer_receive_denied" { return Some(if m == "worker_group_boundary" { "worker_group_boundary" } else { "peer_receive_denied" }); }
+    if refused_target_state(m) == Some("archived") { return Some("archived"); }
     m.starts_with(ISOLATED_REFUSAL_PREFIX).then_some("isolated_target")
+}
+
+/// The lane state a [`block_reason_refused`] sentence names.
+fn refused_target_state(msg: &str) -> Option<&'static str> {
+    let (_, rest) = msg.strip_prefix("NOT SENT — '")?.split_once("' is ")?;
+    ["archived", "paused"].into_iter().find(|s| rest.starts_with(s))
 }
 
 /// A verb's `(ok, msg)` rendered as its HTTP answer, classified by
@@ -22568,6 +22586,14 @@ async fn reset_session(state: &AppState, name: &str) -> (bool, String) {
     }
 }
 
+/// The owner brought a worker back. Recorded on its own, not left to
+/// `session.started`: a start the host refuses (out of memory) writes no start
+/// event, and Intent retirement then archived the worker again on its next
+/// tick (`board_drive::SignsOfLife`).
+pub(crate) async fn record_wake(state: &AppState, name: &str, source: &str) {
+    emit_event(state, name, "session.woken", None, None, source).await;
+}
+
 /// py:25184 wake_session — clear CC_ARCHIVED, un-archive cards, start.
 async fn wake_session(state: &AppState, name: &str) -> (bool, String) {
     if is_session_blocked(name) {
@@ -22582,6 +22608,9 @@ async fn wake_session(state: &AppState, name: &str) -> (bool, String) {
     }
     let mut cfg = parse_env(name);
     let was_paused = cfg.get("CC_PAUSED") == Some("1");
+    // Before the flag clears: a board-drive tick between the two would see a
+    // live, long-idle worker and archive it.
+    record_wake(state, name, "api-wake").await;
     cfg.remove("CC_ARCHIVED");
     if cfg.write(&f).is_err() {
         return (false, "could not write session env".into());
@@ -62289,6 +62318,13 @@ mod refusal_status_tests {
         }
         // Not everything grows a code: a paused lane is a different refusal.
         assert_eq!(send_failure_code("target is paused: amux automation"), None);
+        // A refused send names the lane's state: 409, never a 500.
+        let archived = block_reason_refused("archived", "old-lane");
+        assert_eq!(send_failure_status(&archived).0, StatusCode::CONFLICT);
+        assert_eq!(send_failure_code(&archived), Some("archived"));
+        assert_eq!(send_failure_status(&block_reason_refused("paused", "old-lane")).0, StatusCode::CONFLICT);
+        assert_eq!(send_failure_status(&block_reason_refused("no-env-file", "typo")).0, StatusCode::NOT_FOUND);
+        assert_eq!(send_failure_status(&block_reason_refused("disk", "old-lane")).0, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(send_failure_code("not running"), None);
     }
 
