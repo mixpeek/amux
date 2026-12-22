@@ -1866,6 +1866,50 @@ const CHROME_BAD_FLAGS: [&str; 2] = [
     "--ignore-certificate-errors-spki-list",
 ];
 
+/// Cookie rows each profile held when its browser launched, and whether that
+/// launch was headless, by user-data-dir (#568). Compared on stop.
+static COOKIES_AT_LAUNCH: LazyLock<Mutex<std::collections::HashMap<PathBuf, (i64, bool)>>> =
+    LazyLock::new(Default::default);
+
+/// Cookie rows in a profile's jar, read from a copy so a live jar is never
+/// opened in place. `Some(0)` for a profile never opened; `None` unreadable.
+fn cookie_rows(dir: &Path) -> Option<i64> {
+    let db = dir.join("Default").join("Cookies");
+    if !db.is_file() {
+        return Some(0);
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!("amux-cookie-count-{}-{nanos}.sqlite", std::process::id()));
+    std::fs::copy(&db, &tmp).ok()?;
+    let n = rusqlite::Connection::open(&tmp)
+        .and_then(|c| c.query_row("SELECT COUNT(*) FROM cookies", [], |r| r.get::<_, i64>(0)))
+        .ok();
+    let _ = std::fs::remove_file(&tmp);
+    n
+}
+
+fn note_cookies_at_launch(dir: &Path, headless: bool) {
+    if let Some(n) = cookie_rows(dir) {
+        COOKIES_AT_LAUNCH.lock().unwrap_or_else(|p| p.into_inner()).insert(dir.to_path_buf(), (n, headless));
+    }
+}
+
+/// On stop: how many cookie rows the profile lost across this launch, logged
+/// as `browser_profile_cookies_fell` when it lost any. A headless start of a
+/// Chrome-synced profile on macOS deleted every copied login this way and
+/// nothing said so (#568). `None` when there is no launch count to compare.
+pub(crate) fn cookies_lost_since_launch(profile: &str, dir: &Path) -> Option<i64> {
+    let (before, headless) = COOKIES_AT_LAUNCH.lock().unwrap_or_else(|p| p.into_inner()).remove(dir)?;
+    let after = cookie_rows(dir)?;
+    let lost = before - after;
+    if lost > 0 {
+        tracing::warn!(profile, before, after, lost, headless, measured = true, n_considered = before,
+            verdict = "browser_profile_cookies_fell",
+            "browser stop: the profile holds fewer cookies than when it launched; a login may be gone");
+    }
+    Some(lost)
+}
+
 /// Every flag Chrome is launched with, in order, as ONE list. Pure in its
 /// inputs so the invariants between flags can be tested without spawning a
 /// Chrome (`launch_args_tests`); `start()` feeds it straight to the Command.
@@ -2184,6 +2228,7 @@ pub async fn start(
     #[cfg(unix)]
     cmd.process_group(0);
     let spki = amux_cert_spki_b64(home);
+    note_cookies_at_launch(&target.user_data_dir, headless);
     cmd.args(chrome_launch_args(
         port,
         &target,
@@ -2721,6 +2766,7 @@ pub async fn stop_profile_as_reason(
         "retired only the stopped profile's restart record");
 
     let clean_exit = locks_present(&running.user_data_dir).is_empty();
+    cookies_lost_since_launch(&running.profile, &running.user_data_dir);
     let locks_cleaned = if !clean_exit && is_amux_owned(home, &running.user_data_dir) {
         // The child is reaped; remaining locks are stale by definition.
         clean_locks(&running.user_data_dir)
@@ -3089,6 +3135,31 @@ fn merge_attached_frames(known: &mut Vec<(String, String)>, events: &[Value]) ->
         }
     }
     known.clone()
+}
+
+#[cfg(test)]
+mod cookies_across_launch_tests {
+    use super::*;
+
+    /// #568: a launch that leaves the profile with fewer cookies than it
+    /// started with is counted on stop; one that keeps them reports 0.
+    #[test]
+    fn a_stop_counts_the_cookies_a_launch_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("p568");
+        std::fs::create_dir_all(profile.join("Default")).unwrap();
+        let conn = rusqlite::Connection::open(profile.join("Default").join("Cookies")).unwrap();
+        conn.execute_batch("CREATE TABLE cookies (host_key TEXT, name TEXT);").unwrap();
+        for i in 0..5 {
+            conn.execute("INSERT INTO cookies VALUES ('.example.com', ?1)", [format!("c{i}")]).unwrap();
+        }
+        note_cookies_at_launch(&profile, true);
+        conn.execute("DELETE FROM cookies WHERE name IN ('c0','c1','c2')", []).unwrap();
+        assert_eq!(cookies_lost_since_launch("p568", &profile), Some(3));
+        assert_eq!(cookies_lost_since_launch("p568", &profile), None, "one comparison per launch");
+        note_cookies_at_launch(&profile, false);
+        assert_eq!(cookies_lost_since_launch("p568", &profile), Some(0));
+    }
 }
 
 #[cfg(test)]

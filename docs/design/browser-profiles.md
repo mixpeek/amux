@@ -81,6 +81,14 @@ cookies from the owner's Chrome into each opted-in profile:
 - **Restricted and personal profiles wait for their scope.** Their logins are
   not copied while every worker may use them; narrowing access is owner-only
   (Scope tab), and the next pass after it fills them.
+- **A synced profile never starts headless on macOS** (#568). Headless Chrome
+  there uses a mock keychain, cannot decrypt the copied cookies and deletes
+  them. A headless start of such a profile opens headed and minimized to the
+  Dock (`headless_overridden` in the answer,
+  `verdict=browser_synced_profile_headed_minimized`), and is refused with
+  `synced_profile_needs_keychain` when minimized starts are off. Every stop
+  compares the jar with its size at launch and logs
+  `verdict=browser_profile_cookies_fell` when cookies were lost.
 - Each pass logs `verdict=browser_login_sync` per profile with what was copied,
   removed, signed in and not signed in. A site the owner is not signed in to in
   Chrome is reported as `not_signed_in`: signing in there once fixes it.

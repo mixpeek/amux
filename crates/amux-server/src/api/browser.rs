@@ -1432,6 +1432,43 @@ async fn start_inner(
             }));
         }
     }
+    // A CHROME-SYNCED PROFILE NEEDS THE REAL KEYCHAIN (#568). Its copied
+    // cookies are encrypted with the owner's "Chrome Safe Storage" key. Chrome
+    // in --headless=new on macOS uses a mock keychain, cannot read them, drops
+    // them on load and writes the emptied jar back: 7, 40 and 58 cookies became
+    // 0, 0 and 1 after one headless start, signing out every worker on the
+    // profile. Such a start launches headed and minimized to the Dock instead
+    // (the publisher's way, never on the owner's screen), and is refused with
+    // the way that works when a minimized window is not available.
+    let asked_headless = body.headless.unwrap_or(true);
+    let keychain = keychain_launch(
+        asked_headless,
+        crate::integrations::browser_login_sync::synced_from_chrome(&chrome::registry_load(&home), &body.profile),
+        cfg!(target_os = "macos"),
+        chrome::start_minimized_by_default(),
+        chrome::headed_unavailable_reason().is_some(),
+    );
+    match keychain {
+        KeychainLaunch::AsAsked => {}
+        KeychainLaunch::HeadedMinimized => tracing::info!(profile = %body.profile,
+            session = attrib.as_deref().unwrap_or(""), measured = true, n_considered = 1,
+            verdict = "browser_synced_profile_headed_minimized",
+            "browser: a Chrome-synced profile launches headed and minimized so its copied logins decrypt"),
+        KeychainLaunch::Refuse => {
+            tracing::warn!(profile = %body.profile, session = attrib.as_deref().unwrap_or(""), measured = true,
+                n_considered = 1, verdict = "browser_synced_profile_headless_refused",
+                "browser: a headless start of a Chrome-synced profile would delete its copied logins; refused");
+            return err(StatusCode::CONFLICT, json!({
+                "ok": false, "code": "synced_profile_needs_keychain",
+                "error": format!("'{}' holds logins copied from the owner's Chrome. A headless Chrome on this host \
+                    cannot decrypt them and deletes them on load, signing out every worker on the profile.", body.profile),
+                "next": "Turn minimized starts back on (AMUX_BROWSER_START_MINIMIZED=1, so the profile opens headed and \
+                    minimized to the Dock), start it headed from the dashboard Browser tab, or use a profile that is not \
+                    synced from Chrome.",
+            }));
+        }
+    }
+    let launch_headless = asked_headless && keychain != KeychainLaunch::HeadedMinimized;
     // TAKEOVER GUARD (AMUX-3063). One browser per machine means start REPLACES
     // whatever is running — including another session's staged, logged-in
     // page. Refuse a cross-session replace unless the caller says takeover
@@ -1584,14 +1621,20 @@ async fn start_inner(
         &body.url,
         &session,
         attrib.as_deref().unwrap_or(""),
-        body.headless.unwrap_or(true),
+        launch_headless,
     )
     .await
     {
         Ok(info) => {
             let mut v = serde_json::to_value(&info).unwrap_or_else(|_| json!({}));
             v["ok"] = json!(true);
-            v["headless"] = json!(body.headless.unwrap_or(true));
+            v["headless"] = json!(launch_headless);
+            if keychain == KeychainLaunch::HeadedMinimized {
+                v["headless_overridden"] = json!({
+                    "why": "this profile holds logins copied from the owner's Chrome, and a headless Chrome on this host cannot decrypt them",
+                    "launched": "headed, minimized to the Dock",
+                });
+            }
             // Apply the requested viewport to the tab start just opened —
             // same CDP call as the viewport action. A failure here degrades
             // the FIELD (`viewport_error`), never the start: the browser is
@@ -1628,7 +1671,7 @@ async fn start_inner(
             // off the owner's screen a beat after it appears. Off with
             // AMUX_BROWSER_START_MINIMIZED=0. The pointer notes it so a caller
             // that wants the window can raise it with `amux browser identify`.
-            let headless = body.headless.unwrap_or(true);
+            let headless = launch_headless;
             let minimized = !headless && chrome::start_minimized_by_default();
             v["desktop"] = json!(start_desktop(headless, minimized));
             if let Some(p) = headed_launch_pointer(headless, minimized, &body.profile) {
@@ -1661,7 +1704,7 @@ async fn start_inner(
                     "profile": body.profile,
                     "requested_url": audit_url(&body.url),
                     "url": v.get("launch_url").and_then(Value::as_str).map(audit_url),
-                    "headless": body.headless.unwrap_or(true),
+                    "headless": launch_headless,
                     "pid": v.get("pid"),
                     "cdp_port": v.get("cdp_port"),
                 }),
@@ -1976,6 +2019,38 @@ pub(crate) const DESKTOP_SANDBOX: &str = "sandbox desktop (amux computer)";
 /// The scoped switch that lets one worker open a visible window.
 pub(crate) const OWNER_SCREEN_KEY: &str = "AMUX_BROWSER_OWNER_SCREEN";
 
+/// How a start launches, given whether its profile holds logins copied from
+/// the owner's Chrome (#568).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeychainLaunch {
+    /// Launch the way the caller asked.
+    AsAsked,
+    /// Asked headless, launched headed and minimized, so the real keychain
+    /// decrypts the copied cookies.
+    HeadedMinimized,
+    /// Asked headless, and no minimized window is available: refused, since a
+    /// headless launch would delete the copied logins.
+    Refuse,
+}
+
+/// Pure, so every arm is tested without a Chrome. `mock_keychain_headless`
+/// is true where a headless Chrome cannot use the real keychain (macOS).
+pub(crate) fn keychain_launch(
+    headless: bool,
+    synced_from_chrome: bool,
+    mock_keychain_headless: bool,
+    minimized_available: bool,
+    headed_unavailable: bool,
+) -> KeychainLaunch {
+    if !headless || !synced_from_chrome || !mock_keychain_headless {
+        KeychainLaunch::AsAsked
+    } else if minimized_available && !headed_unavailable {
+        KeychainLaunch::HeadedMinimized
+    } else {
+        KeychainLaunch::Refuse
+    }
+}
+
 pub(crate) fn start_desktop(headless: bool, minimized: bool) -> &'static str {
     match (headless, minimized) {
         (true, _) => DESKTOP_HEADLESS,
@@ -2038,6 +2113,29 @@ mod headed_pointer_tests {
             p.contains("WITHOUT that bar is theirs"),
             "the pointer never says what an unlabelled window means, which is the answer"
         );
+    }
+
+    /// #568: a headless start of a Chrome-synced profile on macOS never
+    /// launches headless, because that deletes the copied logins. It opens
+    /// headed and minimized, or is refused when that is not available.
+    #[test]
+    fn a_chrome_synced_profile_never_launches_headless_where_that_drops_its_logins() {
+        use KeychainLaunch::*;
+        // (headless, synced, mac, minimized, no display) -> launch
+        assert_eq!(keychain_launch(true, true, true, true, false), HeadedMinimized);
+        assert_eq!(keychain_launch(true, true, true, false, false), Refuse, "minimized off: refuse, never headless");
+        assert_eq!(keychain_launch(true, true, true, true, true), Refuse, "no display: refuse, never headless");
+        assert_eq!(keychain_launch(false, true, true, true, false), AsAsked, "headed already uses the real keychain");
+        assert_eq!(keychain_launch(true, false, true, true, false), AsAsked, "a profile not synced from Chrome is unchanged");
+        assert_eq!(keychain_launch(true, true, false, true, false), AsAsked, "a host whose headless reads the keychain");
+        let reg: serde_json::Map<String, Value> = serde_json::from_value(json!({
+            "ethan": {"sync": {"from": "chrome", "sites": ["github.com"]}},
+            "work": {"sync": {"from": "file"}},
+            "plain": {},
+        })).unwrap();
+        use crate::integrations::browser_login_sync::synced_from_chrome;
+        assert!(synced_from_chrome(&reg, "ethan"));
+        assert!(!synced_from_chrome(&reg, "work") && !synced_from_chrome(&reg, "plain") && !synced_from_chrome(&reg, "missing"));
     }
 
     /// The one cell that can catch this being pasted everywhere: a headless

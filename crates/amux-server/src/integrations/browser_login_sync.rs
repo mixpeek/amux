@@ -35,7 +35,11 @@
 //! (the owner's and amux's, which launches the same binary with no mock
 //! keychain) encrypts with the one "Chrome Safe Storage" key, and Chrome binds
 //! a value to its host_key, which is copied unchanged. The same fact
-//! `/profile/combine` relies on.
+//! `/profile/combine` relies on. A HEADLESS Chrome on macOS uses a mock
+//! keychain instead, drops these rows on load and writes the emptied jar back
+//! (#568), so a headless start of a synced profile launches headed and
+//! minimized (`api::browser::keychain_launch`), and a stop logs
+//! `browser_profile_cookies_fell` when a launch lost cookies.
 //!
 //! ONLY LISTED SITES ARE EVER COPIED. The owner's Chrome holds banking,
 //! insurance and health logins; nothing reaches an agent-usable profile unless
@@ -113,6 +117,18 @@ pub fn judge(asked: &str, landed: &str, password_field: bool) -> Option<bool> {
         return Some(false);
     }
     (got == want).then_some(true)
+}
+
+/// True when the registry fills `profile` from the owner's Chrome
+/// (`"sync": {"from": "chrome"}`). Its copied cookies are encrypted with the
+/// real "Chrome Safe Storage" key, which a headless Chrome on macOS cannot
+/// read (#568).
+pub fn synced_from_chrome(reg: &serde_json::Map<String, serde_json::Value>, profile: &str) -> bool {
+    reg.get(profile)
+        .and_then(|e| e.get("sync"))
+        .and_then(|s| s.get("from"))
+        .and_then(|v| v.as_str())
+        == Some("chrome")
 }
 
 /// Every registry entry that opts in.
