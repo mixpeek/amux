@@ -2563,7 +2563,7 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
 # (shared) targets: the reaper owns the rest.
 IDLE_TEST_BIN_MIN=${AMUX_CLEANUP_IDLE_TEST_BIN_MIN:-120}
 prune_idle_test_binaries() { # <targets, colon separated> <dry:0|1> <free_gb> <floor_gb>
-  local targets=$1 dry=${2:-0} free=${3:-} floor=${4:-} t d cands open snap n=0 k_open=0 kb=0 left=0 IFS_OLD=$IFS
+  local targets=$1 dry=${2:-0} free=${3:-} floor=${4:-} t d cands open snap n=0 k_open=0 kb=0 left=0 seen=0 dirs=0 bad=0 all IFS_OLD=$IFS
   IDLE_TEST_BINS_PRUNED=0
   [ "$IDLE_TEST_BIN_MIN" -gt 0 ] 2>/dev/null || { echo "mac-cleanup: idle test programs: off (AMUX_CLEANUP_IDLE_TEST_BIN_MIN=$IDLE_TEST_BIN_MIN)"; return 0; }
   awk -v f="$free" -v l="$floor" 'BEGIN{exit !(f+0 > 0 && f+0 < l+0)}' || { echo "mac-cleanup: idle test programs: disk ${free:-unread}G free, not under the ${floor}G floor; left alone"; return 0; }
@@ -2576,7 +2576,11 @@ prune_idle_test_binaries() { # <targets, colon separated> <dry:0|1> <free_gb> <f
   for t in $targets; do
     IFS=$IFS_OLD
     d="$t/debug/deps"; [ -d "$d" ] || continue
-    find "$d" -maxdepth 1 -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -mmin +"$IDLE_TEST_BIN_MIN" -amin +"$IDLE_TEST_BIN_MIN" 2>/dev/null >> "$cands"
+    # Every program there first, so "none idle" and "none looked at" differ.
+    dirs=$((dirs+1))
+    all=$(find "$d" -maxdepth 1 -type f -perm -u+x -name '*-????????????????' ! -name '*.*' 2>/dev/null | wc -l | tr -d ' ') || bad=$((bad+1))
+    seen=$((seen + ${all:-0}))
+    find "$d" -maxdepth 1 -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -mmin +"$IDLE_TEST_BIN_MIN" -amin +"$IDLE_TEST_BIN_MIN" 2>/dev/null >> "$cands" || bad=$((bad+1))
   done
   IFS=$IFS_OLD
   # Open now: any lsof field equal to the path. getline in BEGIN, never NR==FNR.
@@ -2592,7 +2596,7 @@ prune_idle_test_binaries() { # <targets, colon separated> <dry:0|1> <free_gb> <f
     fi
   fi
   IDLE_TEST_BINS_PRUNED=$n
-  echo "mac-cleanup: idle test programs: $( [ "$dry" = 1 ] && echo 'would prune' || echo pruned ) $n not run for ${IDLE_TEST_BIN_MIN} min ($(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}')), kept open ${k_open}, failed ${left} (verdict=idle_test_programs_pruned measured=true)"
+  echo "mac-cleanup: idle test programs: $( [ "$dry" = 1 ] && echo 'would prune' || echo pruned ) $n not run for ${IDLE_TEST_BIN_MIN} min ($(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}')), kept open ${k_open}, failed ${left} (verdict=idle_test_programs_pruned measured=$( [ "$dirs" -gt 0 ] && [ "$bad" = 0 ] && echo true || echo false ) n_considered=${seen} dirs=${dirs} scan_failed=${bad})"
   rm -f -- "${snap:?}" "${cands:?}" "${open:?}"
 }
 
