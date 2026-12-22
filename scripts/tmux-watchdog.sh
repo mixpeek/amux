@@ -206,19 +206,25 @@ fi
 # ---- Mode 2: tmux is alive, check for dead worker processes ----
 
 # Cooldown: don't scan every 30s, once per minute is enough.
+now=$(date +%s)
 if [[ -f "$WORKER_CHECK_COOLDOWN_FILE" ]]; then
     last_check=$(cat "$WORKER_CHECK_COOLDOWN_FILE" 2>/dev/null || echo 0)
-    now=$(date +%s)
     elapsed=$(( now - last_check ))
     if (( elapsed < WORKER_CHECK_COOLDOWN_SECONDS )); then
         exit 0
     fi
 fi
-date +%s > "$WORKER_CHECK_COOLDOWN_FILE"
+echo "$now" > "$WORKER_CHECK_COOLDOWN_FILE"
 
 # For each registered, non-archived, non-paused worker: check if its tmux
 # session exists AND has a live Claude process. If the session exists but
 # Claude is dead (pane is just a shell), kill the session and restart the worker.
+#
+# ONE tmux AND ONE ps FOR THE WHOLE FLEET (MSG-162392, 2026-12-22). This asked
+# basename, grep, sed, tmux, pgrep and ps about each worker in turn: 1,311
+# processes a scan at 252 env files and 48 live workers, about once a minute,
+# and the scan itself took most of that minute. The env files are read with
+# builtins, and the panes and the process table are read once.
 dead_workers=()
 skipped_provider=0
 skipped_isolated=0
@@ -226,19 +232,44 @@ shopt -s nullglob
 env_files=("$CC_SESSIONS"/*.env)
 shopt -u nullglob
 
+nl=$'\n'
+# The first pane of each session's active window: "<session> <created> <pid>".
+panes="$nl$(tmux list-panes -a -F '#{window_active} #{session_name} #{session_created} #{pane_pid}' 2>/dev/null | sed -n 's/^1 //p')$nl"
+# Panes with a claude child or grandchild (claude may be wrapped in /bin/sh -c):
+# "<pane shell pid>" lines, after a first line "ok" that says ps listed this
+# script itself. Without it ps did not answer, and nobody is judged dead on that.
+claude_parents="$nl$(ps -axo pid=,ppid=,command= 2>/dev/null | LC_ALL=C awk -v me="$$" '
+    { pid = $1; up[pid] = $2; if (pid == me) seen = 1
+      line = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]*/, "", line)
+      if (index(line, "claude")) hit[pid] = 1 }
+    END { if (seen) print "ok"
+          for (p in hit) { print up[p]; if (up[p] in up) print up[up[p]] } }')$nl"
+if [[ "$claude_parents" != "${nl}ok${nl}"* ]]; then
+    log "the process list did not answer, so no worker was judged this scan (verdict=watchdog_ps_unread measured=false)"
+    exit 0
+fi
+
 for f in ${env_files[@]+"${env_files[@]}"}; do
     [[ -f "$f" ]] || continue
-    name=$(basename "$f" .env)
+    name="${f##*/}"; name="${name%.env}"
+
+    archived=0; paused=0; isolated=0; provider=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            CC_ARCHIVED=1*|CC_ARCHIVED=\"1*) archived=1; break ;;
+            CC_PAUSED=1*|CC_PAUSED=\"1*) paused=1; break ;;
+            CC_ISOLATED=1*|CC_ISOLATED=\"1*) isolated=1 ;;
+            CC_PROVIDER=*) provider="${line#CC_PROVIDER=}"; provider="${provider#\"}"; provider="${provider%\"}" ;;
+        esac
+    done < "$f" 2>/dev/null
 
     # Skip archived/paused workers
-    if grep -q '^CC_ARCHIVED="\?1' "$f" 2>/dev/null; then continue; fi
-    if grep -q '^CC_PAUSED="\?1' "$f" 2>/dev/null; then continue; fi
+    if (( archived || paused )); then continue; fi
     # Only a Claude pane has a claude process to look for.
-    provider=$(sed -n 's/^CC_PROVIDER="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$f" | tail -1)
     if [[ -n "$provider" && "$provider" != "claude" ]]; then
         skipped_provider=$((skipped_provider + 1)); continue
     fi
-    if grep -q '^CC_ISOLATED="\?1' "$f" 2>/dev/null; then
+    if (( isolated )); then
         skipped_isolated=$((skipped_isolated + 1)); continue
     fi
 
@@ -246,44 +277,17 @@ for f in ${env_files[@]+"${env_files[@]}"}; do
 
     # If tmux session doesn't exist, start-all will handle it. We only care
     # about sessions that exist but have a dead Claude process.
-    if ! tmux has-session -t "=${tmux_name}" 2>/dev/null; then
-        continue
-    fi
+    [[ "$panes" == *"$nl$tmux_name "* ]] || continue
+    row="${panes#*"$nl$tmux_name "}"; row="${row%%"$nl"*}"
+    created="${row%% *}"; pane_pid="${row##* }"
 
     # Still starting: killing it here restarts the same slow start forever.
-    created=$(tmux display-message -p -t "=${tmux_name}:" '#{session_created}' 2>/dev/null || true)
-    if [[ "$created" =~ ^[0-9]+$ ]] && (( $(date +%s) - created < WORKER_START_GRACE )); then
+    if [[ "$created" =~ ^[0-9]+$ ]] && (( now - created < WORKER_START_GRACE )); then
         continue
     fi
+    [[ "$pane_pid" =~ ^[0-9]+$ ]] || continue
 
-    # Get the pane's shell PID
-    pane_pid=$(tmux list-panes -t "=${tmux_name}" -F '#{pane_pid}' 2>/dev/null | head -1)
-    [[ -n "$pane_pid" ]] || continue
-
-    # Check if any child of the pane shell is a claude process.
-    # pgrep -P gets children of the shell. We look for 'claude' in the
-    # process tree. If there are no children at all, the Claude process
-    # has exited and the pane is just sitting at a bash prompt.
-    has_claude=0
-    while IFS= read -r child_pid; do
-        [[ -n "$child_pid" ]] || continue
-        child_cmd=$(ps -p "$child_pid" -o command= 2>/dev/null || true)
-        if [[ "$child_cmd" == *claude* ]]; then
-            has_claude=1
-            break
-        fi
-        # Also check grandchildren (claude may be wrapped in /bin/sh -c)
-        while IFS= read -r grandchild_pid; do
-            [[ -n "$grandchild_pid" ]] || continue
-            gc_cmd=$(ps -p "$grandchild_pid" -o command= 2>/dev/null || true)
-            if [[ "$gc_cmd" == *claude* ]]; then
-                has_claude=1
-                break 2
-            fi
-        done < <(pgrep -P "$child_pid" 2>/dev/null || true)
-    done < <(pgrep -P "$pane_pid" 2>/dev/null || true)
-
-    if (( has_claude == 0 )); then
+    if [[ "$claude_parents" != *"$nl$pane_pid$nl"* ]]; then
         dead_workers+=("$name")
     fi
 done

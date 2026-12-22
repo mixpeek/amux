@@ -7,6 +7,8 @@
 #   - an isolated Claude worker with a bare shell: left alone
 #   - a worker that keeps dying: restarted WORKER_RESTART_MAX times, then held
 #     with one HOLD line, not restarted every scan
+#   - a scan starts the same few processes however many workers there are, and
+#     judges nobody when the process list does not answer (MSG-162392)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -28,20 +30,20 @@ cat > "$T/bin/tmux" <<'EOF'
 case "$1" in
   list-sessions) echo "amux-x: 1 windows"; exit 0 ;;
   has-session) exit 0 ;;
-  list-panes) case "$3" in =amux-dead) echo 101;; =amux-alive) echo 102;; =amux-codexer) echo 103;; =amux-iso) echo 104;; esac ;;
+  # A second window that is not the active one (109) must not be judged.
+  list-panes) printf '%s\n' '0 amux-alive 1 109' '1 amux-dead 1 101' '1 amux-alive 1 102' '1 amux-codexer 1 103' '1 amux-iso 1 104' ;;
   kill-session) echo "kill $3" >> "$CALLS" ;;
 esac
 EOF
-cat > "$T/bin/pgrep" <<'EOF'
-#!/usr/bin/env bash
-[[ "$2" == 102 ]] && echo 2002
-exit 0
-EOF
+# The process table: alive's claude is wrapped in a shell, as amux starts it.
+# The caller's own row is in it, unless $PSDEAD says ps does not answer.
 cat > "$T/bin/ps" <<'EOF'
 #!/usr/bin/env bash
-[[ "$2" == 2002 ]] && echo "/usr/local/bin/claude --resume"
+[[ ! -e "$PSDEAD" ]] || exit 1
+case "$*" in *ax*) /bin/ps -axo pid= | sed 's/$/ 1 other/'; printf '%s\n' '101 1 bash' '102 1 bash' '2001 102 /bin/sh -c x' '2002 2001 /usr/local/bin/claude --resume' ;; esac
 exit 0
 EOF
+export PSDEAD="$T/psdead"
 cat > "$T/bin/amux" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in url) echo "https://localhost:1";; start) echo "start $2" >> "$CALLS";; esac
@@ -60,6 +62,8 @@ fail=0
 check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 starts() { grep -c "^start $1\$" "$CALLS"; }
 
+touch "$PSDEAD"; run; rm -f "${T:?}/psdead"
+check "no worker is judged when the process list does not answer" '[[ ! -s "$CALLS" ]] && grep -q "verdict=watchdog_ps_unread measured=false" "$T/home/logs/tmux-watchdog.log"'
 run
 check "a Claude worker with a bare shell is restarted" '[[ $(starts dead) == 1 ]]'
 check "a Claude worker with a live claude is left alone" '[[ $(starts alive) == 0 ]]'
@@ -71,6 +75,24 @@ run; run; run; run
 check "a worker that keeps dying is restarted 3 times, then held" '[[ $(starts dead) == 3 ]]'
 check "the hold is logged once, not every scan" '[[ $(grep -c "HOLD dead:" "$T/home/logs/tmux-watchdog.log") == 1 ]]'
 
+# A scan's cost does not grow with the fleet (2026-12-22): it asked about each
+# worker with its own grep, sed, tmux, pgrep and ps, 1,311 processes a scan.
+# In its own home, so nothing here has to be taken out of the one above.
+B="$T/big"; mkdir -p "$B/sessions" "$B/logs" "$T/shim"; : > "$T/started"
+for i in $(seq 1 30); do
+  printf 'CC_PROVIDER="claude"\nCC_ARCHIVED="1"\n' > "$B/sessions/quiet$i.env"
+  printf 'CC_PROVIDER="claude"\n' > "$B/sessions/live$i.env"
+done
+for n in tmux ps pgrep grep sed awk basename head tail cat date; do
+  real="$(PATH="$T/bin:$PATH" command -v "$n")"
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$T/started" "$real" > "$T/shim/$n"
+done
+chmod +x "$T/shim/"*
+CALLS="$CALLS" PATH="$T/shim:$T/bin:$PATH" AMUX_WATCHDOG_HOME="$B" AMUX_BIN="$T/bin/amux" \
+  AMUX_WATCHDOG_WORKER_COOLDOWN=0 AMUX_START_ALL_STAGGER=0 bash "$HERE/tmux-watchdog.sh"
+started=$(wc -l < "$T/started" | tr -d ' ')
+check "a scan over 60 workers starts at most 20 processes (it started $started)" '(( started > 0 && started <= 20 ))'
+
 # A REPLACED server (2026-10-29): tmux crashed and another process started a
 # new one before the next scan, so list-sessions answered and Mode 1 never ran.
 # A changed server pid recovers the fleet once; an unchanged one does not.
@@ -80,7 +102,7 @@ case "$1" in
   list-sessions) echo "amux-x: 1 windows"; exit 0 ;;
   display-message) cat "$PIDF" ;;
   has-session) exit 0 ;;
-  list-panes) echo 102 ;;
+  list-panes) echo '1 amux-alive 1 102' ;;
 esac
 EOF
 cat > "$T/bin/amux" <<'EOF'
@@ -109,7 +131,7 @@ case "$1" in
   new-session) touch "$UP"; echo 777 > "$PIDF" ;;
   display-message) [[ -f "$UP" ]] && cat "$PIDF" ;;
   has-session) exit 0 ;;
-  list-panes) echo 102 ;;
+  list-panes) echo '1 amux-alive 1 102' ;;
 esac
 EOF
 chmod +x "$T/bin/tmux"
@@ -129,7 +151,7 @@ if [[ -z "$REAL" ]]; then
 else
   SOCK="$T/s"; rt() { env -u TMUX "$REAL" -S "$SOCK" "$@"; }
   printf '#!/usr/bin/env bash\n[[ -f "%s" ]] && [[ "$1" == list-sessions ]] && exit 1\nexec env -u TMUX "%s" -S "%s" "$@"\n' "$T/silent" "$REAL" "$SOCK" > "$T/bin/tmux"
-  rm -f "$T/bin/ps" "$T/bin/pgrep" "$T/bin/sleep"
+  rm -f "${T:?}/bin/ps" "${T:?}/bin/sleep"
   rm -f "$T/home/tmux-watchdog-server-pid" "$T/home/tmux-watchdog-last-recovery" "$T/home/sessions/"*.env
   LOGF="$T/home/logs/tmux-watchdog.log"
   rt new-session -d -s fleet 'exec sleep 300'; ONE=$(rt display-message -p '#{pid}'); TWO=""
@@ -157,4 +179,4 @@ fi
 
 echo "kill/start calls:"; sed 's/^/  /' "$CALLS"
 if (( fail )); then echo "test-tmux-watchdog: FAILED"; exit 1; fi
-echo "test-tmux-watchdog: all 23 checks passed"
+echo "test-tmux-watchdog: all 25 checks passed"
