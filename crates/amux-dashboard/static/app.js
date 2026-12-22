@@ -4891,6 +4891,8 @@ function _wselModifierEvent(e) {
   // on any link (owner, 2026-12-16); once a selection is under way (Shift-
   // click, or Select from a card's menu) it adds or removes cards as before.
   if (toggle && !range && e.type === 'click' && !_workerSel.size) return;
+  // The end of a text selection is not a pick (owner, 2026-12-22).
+  if (e.type === 'click' && typeof _clickIsTextSelection === 'function' && _clickIsTextSelection(e)) return;
   const item = _wselItemFor(e);
   if (!item) return;
   e.preventDefault();
@@ -55600,8 +55602,24 @@ function _openHashInNewTab(hash) {
   window.open(location.pathname + hash, '_blank', 'noopener');
   return 'window';
 }
+// Where the last primary press started, so a press that dragged (selecting
+// text) is not read as a Cmd-click when the button comes up over the same card.
+let _cmdPressAt = null;
+document.addEventListener('pointerdown', e => { if (e.button === 0) _cmdPressAt = { x: e.clientX, y: e.clientY }; }, true);
+// A Cmd/Ctrl click that is really the end of a text selection: the pointer
+// moved, or the gesture left text selected (owner, 2026-12-22: "When I select
+// text and press cmd c it opens a new tab").
+function _clickIsTextSelection(e) {
+  const p = _cmdPressAt;
+  if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4) return true;
+  try { return !!(window.getSelection && String(window.getSelection()).length); } catch (_) { return false; }
+}
 document.addEventListener('click', e => {
   if (!(e.metaKey || e.ctrlKey) || e.button !== 0 || e.shiftKey || e.altKey) return;
+  if (_clickIsTextSelection(e)) {
+    console.info('[amux] cmd_click_new_tab', { via: 'none', verdict: 'text_selection_kept' });
+    return;
+  }
   // A real link in a browser is the browser's to open in a tab of its own
   // (peek-path-link-new-tab, worker-card-open-new-worker pin that); the Mac
   // app's web view opens none, so there it becomes a native tab.
