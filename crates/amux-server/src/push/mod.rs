@@ -441,6 +441,35 @@ pub async fn send_all(
     tag: &str,
     url: &str,
 ) -> Vec<Value> {
+    send_to(state, None, title, body, session, tag, url).await
+}
+
+/// `send_all`, but only to one person's devices (`person:<email>` or
+/// `person:owner`). A subscription with no person yet (registered before
+/// `push_subscriptions.person`) counts as the owner's.
+pub async fn send_to_person(state: &AppState, person: &str, title: &str, body: &str, tag: &str, url: &str) -> Vec<Value> {
+    send_to(state, Some(person.to_string()), title, body, "", tag, url).await
+}
+
+/// The SQL that picks the subscriptions for `person` (None: all of them).
+pub(crate) fn subscriptions_sql(person: Option<&str>) -> &'static str {
+    match person {
+        None => "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE ?1 IS NULL",
+        Some(_) => "SELECT endpoint, p256dh, auth FROM push_subscriptions \
+                    WHERE person = ?1 OR (person IS NULL AND ?1 = 'person:owner')",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_to(
+    state: &AppState,
+    person: Option<String>,
+    title: &str,
+    body: &str,
+    session: &str,
+    tag: &str,
+    url: &str,
+) -> Vec<Value> {
     let content = json!({
         "title": title, "body": body, "session": session, "tag": tag, "url": url,
     });
@@ -454,9 +483,9 @@ pub async fn send_all(
         let store = state.store.clone();
         let loaded = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<SubRow>> {
             let conn = store.read()?;
-            let mut stmt = conn.prepare("SELECT endpoint, p256dh, auth FROM push_subscriptions")?;
+            let mut stmt = conn.prepare(subscriptions_sql(person.as_deref()))?;
             let rows = stmt
-                .query_map([], |r| {
+                .query_map([&person], |r| {
                     Ok(SubRow {
                         endpoint: r.get(0)?,
                         p256dh: r.get(1)?,
@@ -590,14 +619,18 @@ async fn subscribe(
         .take(300)
         .collect();
     let created = chrono::Utc::now().timestamp();
+    // Whose device this is, keyed as Messages keys people, so a reminder goes
+    // to the person who set it (conversations/reminders.rs). None for a worker.
+    let person = crate::api::conversations::person_of(&headers).map(|(p, _)| p);
     let res = state
         .store
         .write_async(move |conn| {
             conn.execute(
-                "INSERT INTO push_subscriptions (endpoint, p256dh, auth, ua, created)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, ua=excluded.ua",
-                rusqlite::params![endpoint, p256dh, auth, ua, created],
+                "INSERT INTO push_subscriptions (endpoint, p256dh, auth, ua, created, person)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, ua=excluded.ua,
+                   person=COALESCE(excluded.person, push_subscriptions.person)",
+                rusqlite::params![endpoint, p256dh, auth, ua, created, person],
             )?;
             Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
         })
