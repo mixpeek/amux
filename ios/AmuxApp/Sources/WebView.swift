@@ -776,7 +776,7 @@ struct WebView: UIViewRepresentable {
         /// or a page that is not the dashboard. The outer bounce goes with it,
         /// so a drag at the top no longer drags the whole page.
         func applyPull(_ webView: WKWebView, wanted: Bool) {
-            guard WebView.setPull(webView.scrollView, refresh: refreshControl, wanted: wanted) else { return }
+            guard PullRefresh.set(webView.scrollView, refresh: refreshControl, wanted: wanted) else { return }
             logger.info("verdict=pull_refresh_\(wanted ? "on" : "off", privacy: .public) host=\(webView.url?.host ?? "-", privacy: .public)")
         }
 
@@ -807,15 +807,6 @@ final class SelfHostedTrust: NSObject, URLSessionDelegate {
 
 // Exposed for back/forward control from ContentView
 extension WebView {
-    /// Puts the pull-to-refresh and the outer bounce in the wanted state.
-    /// True when anything changed (Coordinator.applyPull logs it).
-    @discardableResult
-    static func setPull(_ sv: UIScrollView, refresh: UIRefreshControl?, wanted: Bool) -> Bool {
-        guard (sv.refreshControl != nil) != wanted || sv.bounces != wanted else { return false }
-        sv.refreshControl = wanted ? refresh : nil
-        sv.bounces = wanted
-        return true
-    }
     static func goBack(in webView: WKWebView?) { webView?.goBack() }
     static func goForward(in webView: WKWebView?) { webView?.goForward() }
 }

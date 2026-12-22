@@ -1,6 +1,5 @@
 import XCTest
 import SwiftUI
-@testable import AmuxApp
 
 /// The status bar's text color follows the page (owner screenshot,
 /// 2026-12-22: a light page under a white clock read as empty space).

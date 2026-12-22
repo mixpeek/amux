@@ -196,6 +196,11 @@ targets:
       # Screen recording queue, upload URL and audio mixing (ScreenRecordingTests).
       - path: AmuxBroadcast/Sources/ScreenRecordingQueue.swift
       - path: AmuxBroadcast/Sources/AudioTimeline.swift
+      # The status bar's scheme from the page color (PageAppearanceTests) and the
+      # pull-to-refresh state (PullRefreshTests). This bundle has no host app,
+      # so a test cannot `@testable import AmuxApp`: list the file here.
+      - path: AmuxApp/Sources/PageAppearance.swift
+      - path: AmuxApp/Sources/PullRefresh.swift
 
   # UI tests that drive the SYSTEM SHARE SHEET from another app (AMUX-4990).
   #
