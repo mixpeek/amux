@@ -96,6 +96,9 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
     )
     .unwrap();
 
+    // The worker proves its lane with its own token (mixpeek-security, sweep
+    // unit 57): a bare X-Amux-Session names nobody.
+    let tok = amux_server::api::worker_identity::mint(&home, "test-caller").expect("token minted");
     let http = reqwest::Client::new();
     let get = |path: String| {
         let http = http.clone();
@@ -118,7 +121,7 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
     // A worker asks; the number is not on the allowlist, so it is held.
     let r = http
         .post(format!("{amux}/api/calls"))
-        .header("X-Amux-Session", "test-caller")
+        .header("X-Amux-Session", "test-caller").header("x-amux-worker-token", tok.as_str())
         .json(&json!({"to": "555-010-2030", "goal": "Book a table for two this Friday at 7pm", "context": "Name: Owner", "max_minutes": 5}))
         .send()
         .await
@@ -257,7 +260,7 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
     // An allowlisted number skips the hold and dials at once.
     let r = http
         .post(format!("{amux}/api/calls"))
-        .header("X-Amux-Session", "test-caller")
+        .header("X-Amux-Session", "test-caller").header("x-amux-worker-token", tok.as_str())
         .json(&json!({"to": "+1 555 000 0001", "goal": "Leave a reminder about the dentist"}))
         .send()
         .await
@@ -270,7 +273,7 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
     // A declined call never dials and still tells the worker it ended.
     let r: Value = http
         .post(format!("{amux}/api/calls"))
-        .header("X-Amux-Session", "test-caller")
+        .header("X-Amux-Session", "test-caller").header("x-amux-worker-token", tok.as_str())
         .json(&json!({"to": "+44 20 7946 0958", "goal": "Ask about opening hours"}))
         .send()
         .await
@@ -280,7 +283,7 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
         .unwrap();
     let declined = r["id"].as_str().unwrap().to_string();
     let n_before = bridge.received.lock().unwrap().len();
-    let r = http.post(format!("{amux}/api/calls/{declined}/decline")).header("X-Amux-Session", "test-caller").send().await.unwrap();
+    let r = http.post(format!("{amux}/api/calls/{declined}/decline")).header("X-Amux-Session", "test-caller").header("x-amux-worker-token", tok.as_str()).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 403, "a worker cannot decline either");
     let r = http.post(format!("{amux}/api/calls/{declined}/decline")).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 200);
@@ -298,7 +301,7 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
     std::fs::write(home.join("server.env"), "AMUX_CALL_BRIDGE_URL=\nAMUX_CALL_ALLOWLIST=+15550000001\n").unwrap();
     let r = http
         .post(format!("{amux}/api/calls"))
-        .header("X-Amux-Session", "test-caller")
+        .header("X-Amux-Session", "test-caller").header("x-amux-worker-token", tok.as_str())
         .json(&json!({"to": "+15550000001", "goal": "Say hello"}))
         .send()
         .await
@@ -310,5 +313,14 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
     let fid = failed["id"].as_str().unwrap();
     assert!(home.join("calls").join(format!("{fid}.md")).exists(), "a failed call still leaves its record");
     assert_eq!(get("/api/calls".into()).await["bridge_configured"], false);
+    // A worker naming a lane without its token reads no call, and with its
+    // token reads only its own.
+    let r = http.get(format!("{amux}/api/calls")).header("X-Amux-Session", "test-caller").send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 403, "a bare lane claim reads nothing");
+    let r = http.get(format!("{amux}/api/calls/{id}")).header("X-Amux-Session", "other-lane").send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 403);
+    let mine: Value = http.get(format!("{amux}/api/calls?worker=someone-else")).header("X-Amux-Session", "test-caller")
+        .header("x-amux-worker-token", tok.as_str()).send().await.unwrap().json().await.unwrap();
+    assert!(mine["calls"].as_array().unwrap().iter().all(|c| c["worker"] == "test-caller"), "a worker sees only its own calls: {mine}");
     println!("PASS no bridge: the call fails with the reason");
 }
