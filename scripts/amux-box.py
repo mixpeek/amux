@@ -229,6 +229,19 @@ def parse_ttl(s: str) -> int:
     return secs
 
 
+def gcloud_error(stderr: str) -> str:
+    """gcloud's error, without the chatter before it. Under impersonation stderr opens with a
+    WARNING naming the account, so a clipped message read "... failed: WARNING" and hid the refusal
+    (box-tubescience-decomp-app-fba2da, 2026-12-22). A permission refusal also says what else can
+    cause it: a deny policy beats every role, and gcloud words the two the same."""
+    e = " ".join(stderr.strip().split())
+    i = e.find("ERROR:")
+    e = e[i:] if i >= 0 else e
+    if re.search(r"Required '[^']+' permission|PERMISSION_DENIED", e):
+        e = "(a role is missing, or an IAM deny policy blocks it; a deny policy beats any role) " + e
+    return e
+
+
 class Gcloud:
     """Every cloud call goes through here, so --dry-run and the tests see the exact commands."""
 
@@ -259,12 +272,12 @@ class Gcloud:
             return ""
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
-            self.last_error = " ".join(r.stderr.strip().split())[:900]
+            self.last_error = gcloud_error(r.stderr)[:900]
         if check and r.returncode != 0:
             # Keep the head and the tail: a multi-zone refusal puts its reason first, and a 600-character
             # tail showed mxp-presales only "... failed: t in another" (2026-12-14).
-            e = " ".join(r.stderr.strip().split())
-            raise RuntimeError(f"{shlex.join(cmd[:6])}... failed: " + (e if len(e) <= 900 else e[:450] + " ... " + e[-450:]))
+            e = gcloud_error(r.stderr)
+            raise RuntimeError(f"gcloud {shlex.join(args[:3])} failed: " + (e if len(e) <= 900 else e[:450] + " ... " + e[-450:]))
         return r.stdout if r.returncode == 0 else None
 
     def json(self, args):

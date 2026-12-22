@@ -659,5 +659,18 @@ for _ in 1 2 3 4 5 6; do kill -0 $RPID 2>/dev/null || break; sleep 1; done
 ok "the relay ends once its box is no longer running" '! kill -0 $RPID 2>/dev/null && grep -q "verdict=box_ui_relay_ended id=$RB state=deleted" "$T/relay.out"'
 kill $RPID 2>/dev/null || true
 
+# The error a refused create leaves (2026-12-22: the record read "... failed: WARNING").
+python3 - "$BOX" > "$T/out" <<'PYEOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("box_err", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+W = "WARNING: This command is using service account impersonation. All API calls will be executed as [p@x].\n"
+print("deny=" + m.gcloud_error(W + "ERROR: (gcloud.compute.instances.create) Required 'compute.instances.create' permission for 'projects/x'"))
+print("other=" + m.gcloud_error(W + "ERROR: (gcloud.compute.instances.create) Quota 'CPUS' exceeded"))
+print("plain=" + m.gcloud_error("something else\n  broke"))
+PYEOF
+ok "a refused create names the permission, not the impersonation warning" 'grep -q "^deny=(a role is missing, or an IAM deny policy.*compute.instances.create" "$T/out" && ! grep -q "WARNING" "$T/out"'
+ok "another refusal is shown as gcloud said it" 'grep -q "^other=ERROR: .*Quota .CPUS. exceeded" "$T/out"'
+ok "an error with no ERROR line is kept whole" 'grep -q "^plain=something else broke$" "$T/out"'
+
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail
