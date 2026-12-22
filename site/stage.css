@@ -21,6 +21,11 @@
 .st-band .st-kick,.st-band p.st-kick{color:var(--st-accent)!important}
 .st-band.has-art{display:grid;grid-template-columns:1fr 1.1fr;gap:40px;align-items:center;padding:48px 0 48px 56px}
 .st-band.has-art img{width:100%;height:auto;display:block;border-radius:14px 0 0 14px}
+.fig{margin:36px auto 12px;max-width:1050px}
+.fig img{display:block;width:100%;height:auto}
+.fig figcaption{font:400 12px/1.4 var(--mono,'IBM Plex Mono',monospace);color:var(--fg-2,#6b7079);margin-top:8px}
+@media (max-width:820px){.fig{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:24px -16px 8px;padding:0 16px}.fig img{width:760px;max-width:none}
+  .fig::after{content:"swipe to read";display:block;font:400 11px/1 var(--mono,'IBM Plex Mono',monospace);color:var(--fg-2,#6b7079);margin-top:8px}}
 @media (max-width:820px){.st-band{padding:40px 24px;border-radius:16px}.st-band.has-art{grid-template-columns:1fr;padding:40px 24px}
   .st-band.has-art img{border-radius:12px}.st-band .st-field{width:100%;opacity:.35}.st-fig{border-radius:14px;margin-top:28px}}
 @media (prefers-color-scheme:dark){.st-fig{box-shadow:0 0 0 1px rgba(255,255,255,.08),0 40px 90px -40px rgba(0,0,0,.8)}}
