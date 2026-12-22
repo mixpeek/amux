@@ -70,7 +70,10 @@ impl Amux {
     async fn post(&self, path: &str, worker: Option<&str>, body: Value) -> (u16, Value) {
         let mut r = self.http.post(format!("{}{path}", self.url)).json(&body);
         if let Some(w) = worker {
-            r = r.header("X-Amux-Session", w);
+            // A worker proves its lane with its own token; its name alone is nobody.
+            let home = std::path::PathBuf::from(std::env::var("AMUX_HOME").unwrap());
+            let tok = amux_server::api::worker_identity::mint(&home, w).expect("token minted");
+            r = r.header("X-Amux-Session", w).header("x-amux-worker-token", tok.as_str());
         }
         let r = r.send().await.unwrap();
         (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
@@ -95,6 +98,7 @@ async fn a_workers_call_is_followed_questioned_and_controlled() {
     let home = dir.path().join("home");
     std::fs::create_dir_all(home.join("sessions")).unwrap();
     std::fs::write(home.join("sessions/dinner.env"), "CC_DIR=/tmp\n").unwrap();
+    std::fs::write(home.join("sessions/other.env"), "CC_DIR=/tmp\n").unwrap();
     std::env::set_var("AMUX_HOME", &home);
     let b = Bridge::default();
     let bridge = serve(
@@ -162,6 +166,9 @@ async fn a_workers_call_is_followed_questioned_and_controlled() {
     assert_eq!(amux.post(&path, Some("dinner"), answer.clone()).await.0, 403, "a worker cannot decide for the owner");
     assert_eq!(amux.post(&path, Some("other"), json!({"action": "hangup"})).await.0, 403, "nor touch another worker's call");
     assert_eq!(amux.post(&path, None, json!({"action": "explode"})).await.0, 400);
+    let named = amux.http.post(format!("{}{path}", amux.url)).header("X-Amux-Session", "dinner")
+        .json(&json!({"action": "hangup"})).send().await.unwrap();
+    assert_eq!(named.status().as_u16(), 403, "a name with no token steers nothing");
     assert!(b.controls.lock().unwrap().is_empty(), "nothing refused reaches the bridge");
     assert_eq!(amux.post(&path, Some("dinner"), json!({"action": "context", "text": "One is vegetarian"})).await.0, 200);
     let (code, r) = amux.post(&path, None, json!({"action": "answer", "qid": "stale", "text": "Yes"})).await;
