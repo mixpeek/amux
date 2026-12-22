@@ -782,6 +782,10 @@ CRASH_RECENT_MIN=${AMUX_CLEANUP_CRASH_RECENT_MIN:-360}
 # (Mac crashes RCA 20261021-235935). This counts launches, not reports.
 RESPAWN_CMD=${AMUX_CLEANUP_RESPAWN_CMD:-respawn_reading}
 RESPAWN_WINDOW_MIN=${AMUX_CLEANUP_RESPAWN_WINDOW_MIN:-5}
+# `log show` over five minutes took 199-221 s at load 130 (Mac self RCA
+# 20261222-131724): it had no limit, health grew from 42 s to 243 s with it, and
+# the arms after it were skipped. It runs beside the other checks and gets this.
+RESPAWN_BUDGET_S=${AMUX_CLEANUP_RESPAWN_BUDGET_S:-90}
 RESPAWN_N=${AMUX_CLEANUP_RESPAWN_N:-100}
 RESPAWN_REMIND_H=${AMUX_CLEANUP_RESPAWN_REMIND_H:-24}
 RESPAWN_PID_CMD=${AMUX_CLEANUP_RESPAWN_PID_CMD:-pgrep -xo}
@@ -1825,10 +1829,17 @@ PY
 
 # Prints "<launches> <name>" per process launchd reaped in the window, busiest
 # first. The name is launchd's, cut to 15 characters ("EndoCrashpadHan").
-respawn_reading() {
-  log show --last "${RESPAWN_WINDOW_MIN}m" --style compact \
+respawn_reading() { # exit 142 when the log search ran out of time
+  perl -e 'alarm shift; exec @ARGV' "$RESPAWN_BUDGET_S" log show --last "${RESPAWN_WINDOW_MIN}m" --style compact \
     --predicate 'process == "launchd" AND eventMessage BEGINSWITH "removing inactive unmanaged service"' 2>/dev/null \
     | sed -nE 's/.*unmanaged service: com\.apple\.xpc\.launchd\.unmanaged\.(.*)\.[0-9]+$/\1/p' | sort | uniq -c | sort -rn
+  return "${PIPESTATUS[0]}"
+}
+# Starts the reading beside the checks that run before it is needed.
+RESPAWN_OUT="" RESPAWN_JOB=""
+respawn_start() {
+  RESPAWN_OUT=$(mktemp "${TMPDIR:-/tmp}/respawn.XXXXXX") || { RESPAWN_OUT=""; return 0; }
+  $RESPAWN_CMD > "$RESPAWN_OUT" 2>/dev/null & RESPAWN_JOB=$!
 }
 
 crash_responsible() { # <dir> <name prefix>: the app macOS holds responsible in that process's newest crash report
@@ -1855,7 +1866,17 @@ check_respawn_loops() {
   local rows cnt name resp rpid key esc_key esc_at n=0
   RESPAWN_LOOPS=""; RESPAWN_ESC_KEY=""
   export CRASH_SKIP; CRASH_SKIP=$( [ -d "$CRASH_DIR" ] && { crash_simulated "$CRASH_DIR"; crash_user_faults "$CRASH_DIR" | awk '{print $1}'; } )
-  rows=$($RESPAWN_CMD 2>/dev/null || true)
+  local rrc=0
+  if [ -n "$RESPAWN_JOB" ]; then
+    wait "$RESPAWN_JOB" || rrc=$?
+    rows=$(cat "$RESPAWN_OUT" 2>/dev/null || true); rm -f -- "${RESPAWN_OUT:?}"; RESPAWN_JOB=""; RESPAWN_OUT=""
+  else
+    rows=$($RESPAWN_CMD 2>/dev/null) || rrc=$?
+  fi
+  if [ "$rrc" = 142 ]; then
+    echo "mac-cleanup: respawn loops: UNMEASURED, the log search ran past ${RESPAWN_BUDGET_S}s (verdict=respawn_unmeasured measured=false)"
+    return 0
+  fi
   while read -r cnt name; do
     [ -n "${name:-}" ] && [ "${cnt:-0}" -ge "$RESPAWN_N" ] 2>/dev/null || continue
     # A loop is launches that CRASH. Busy launchers are reaped just as often:
@@ -2240,8 +2261,18 @@ demote_background_daemons() { # <dry:0|1>
 system_health() { # <dry:0|1>
   HEALTH_VERDICTS=""; CPU_RESTARTED=0; TEST_ORPHANS_STOPPED=0; CRASH_PRUNED=0
   if [ "$HEALTH_PROBES" = off ]; then echo "mac-cleanup: system health: probes off (AMUX_CLEANUP_HEALTH_PROBES=off)"; return 0; fi
-  check_cpu_hogs "$1"; reap_test_orphans "$1"; reap_orphan_mp_workers "$1"; reap_orphan_crash_handlers "$1"; check_limits; check_respawn_loops; check_crash_reports "$1"
-  check_launchd_failing; check_network; check_thermal; check_agent_volume; check_utilization "$1"; demote_background_daemons "$1"; check_self_runs
+  respawn_start
+  check_cpu_hogs "$1"
+  # One process listing for the three orphan checks: each took its own, 15-17 s
+  # apiece at load 130. The two that signal by argv re-read it first.
+  local ps_snap ORPHAN_PS_CMD=$ORPHAN_PS_CMD
+  if ps_snap=$(mktemp "${TMPDIR:-/tmp}/orphan-ps.XXXXXX") && $ORPHAN_PS_CMD > "$ps_snap" 2>/dev/null; then ORPHAN_PS_CMD="cat $ps_snap"; fi
+  reap_test_orphans "$1"; reap_orphan_mp_workers "$1"; reap_orphan_crash_handlers "$1"
+  [ -z "$ps_snap" ] || rm -f -- "${ps_snap:?}"
+  check_limits; check_launchd_failing; check_network; check_thermal; check_agent_volume; check_utilization "$1"; demote_background_daemons "$1"; check_self_runs
+  # Last: the log search has had all of the above to finish in. The crash reports
+  # name the loop it found, so they follow it.
+  check_respawn_loops; check_crash_reports "$1"
   HEALTH_VERDICTS=$(printf '%s\n' "$HEALTH_VERDICTS" | grep . || true)
 }
 
