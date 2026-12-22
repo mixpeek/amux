@@ -518,11 +518,15 @@ WORKTREE_ROOTS=${AMUX_CLEANUP_WORKTREE_ROOTS:-$HOME/Dev/amux-worktrees@1:$HOME/.
 # hours*60 is integer bash arithmetic, and a fractional hour there is a
 # syntax error, not a rounding one.
 WORKTREE_IDLE_H=${AMUX_CLEANUP_WORKTREE_IDLE_H:-2}
+WORKTREE_REWRITTEN_IDLE_H=${AMUX_CLEANUP_WORKTREE_REWRITTEN_IDLE_H:-24}
 WORKTREE_SCAN_S=${AMUX_CLEANUP_WORKTREE_SCAN_S:-60}
 WORKTREE_WALK_S=${AMUX_CLEANUP_WORKTREE_WALK_S:-30}
 # Repositories whose git worktree registry (.git/worktrees/*/gitdir) names
 # candidates before the find walk runs (glob, colon-separated).
 WORKTREE_REPOS=${AMUX_CLEANUP_WORKTREE_REPOS:-$HOME/Dev/*}
+# Task checkouts beside the repositories (Ethan, 2026-12-22: "Make sure wt are
+# cleaned up when theyre done"): 46 of them sat in ~/Dev with no root over them.
+WORKTREE_TASK_GLOB=${AMUX_CLEANUP_WORKTREE_TASK_GLOB-$HOME/Dev/wt-*}
 WORKTREE_BUDGET_S=${AMUX_CLEANUP_WORKTREE_BUDGET_S:-120}
 # Where a reaped checkout goes: a rename into this dir, then one background
 # delete outside the tick (Mac self RCA 20261208-055707: `git worktree remove`
@@ -2435,7 +2439,7 @@ superseded_keep() { # <keep> <targets, colon separated> <cap_kb> [free_gb floor_
     fi
     kb=$(timeout "$probe_left" ${AMUX_CLEANUP_SUPERSEDED_DU:-du} -sk -- "$t" 2>/dev/null | cut -f1) || kb=''   # a probe cut short is unmeasured
     if [ -z "$kb" ]; then
-      echo "mac-cleanup: superseded artifacts: size of $t UNMEASURED within ${SUPERSEDED_SIZE_PROBE_S:-90}s; keeping $keep per stem (verdict=superseded_keep_cap_unmeasured)"
+      echo "mac-cleanup: superseded artifacts: size of $t UNMEASURED within ${probe_left}s; keeping $keep per stem (verdict=superseded_keep_cap_unmeasured)"
       continue
     fi
     [ "$kb" -gt "$cap_kb" ] && over="$t ($((kb / 1048576)) GiB over the $((cap_kb / 1048576)) GiB cargo budget)"
@@ -2654,23 +2658,35 @@ find_detached_worktrees() { # <colon-roots> <maxdepth> <budget_s>
   local rg rp rr g pat
   local -a repoarr
   IFS=':' read -r -a repoarr <<< "${WORKTREE_REPOS:-}"
-  for pat in ${repoarr[@]+"${repoarr[@]}"}; do
+  # Roots and checkouts are each resolved once, by `cd` in one subshell: a fork
+  # per root per checkout took 43 s of a 60 s pass at load 125 (2026-12-22), so
+  # a tick judged 4 checkouts of 167.
+  local reals; reals=$(for rr in ${rootarr[@]+"${rootarr[@]}"}; do
+    rr=${rr%@*}; rr=${rr%/}; [ -n "$rr" ] && cd "$rr" 2>/dev/null && pwd -P; done) || true   # rc of the last root only
+  while IFS= read -r rp; do
+    [ -n "$rp" ] || continue
+    case "/$rp/" in */claude-[0-9]*/*) continue ;; esac
+    g=no
+    while IFS= read -r rr; do
+      [ -n "$rr" ] || continue
+      case "/$rr/" in */claude-[0-9]*/*) continue ;; esac
+      # Both sides resolved: macOS spells one directory /var and /private/var.
+      case "$rp" in "$rr"/*) g=yes; break ;; esac
+    done <<< "$reals"
+    # A task checkout beside the repositories (~/Dev/wt-<name>). Never its
+    # subfolders, and never <repo>/.worktrees/<worker>: that is a worker's home.
+    if [ "$g" = no ] && [ -n "$WORKTREE_TASK_GLOB" ] && [ "${rp%/*}" = "${WORKTREE_TASK_GLOB%/*}" ]; then
+      # shellcheck disable=SC2254
+      case "${rp##*/}" in ${WORKTREE_TASK_GLOB##*/}) g=yes ;; esac
+    fi
+    [ "$g" = yes ] || continue
+    printf '%s\n' "$rp"; WORKTREES_FROM_REGISTRY=$((WORKTREES_FROM_REGISTRY+1))
+  done < <(for pat in ${repoarr[@]+"${repoarr[@]}"}; do
     for g in $pat/.git/worktrees/*/gitdir; do
-      [ -f "$g" ] || continue
-      rp=$(head -1 "$g" 2>/dev/null); rp=${rp%/.git}
-      [ -n "$rp" ] && [ -f "$rp/.git" ] || continue
-      rp=$(cd "$rp" 2>/dev/null && pwd -P) || continue
-      for rr in ${rootarr[@]+"${rootarr[@]}"}; do
-        rr=${rr%@*}; rr=${rr%/}
-        [ -n "$rr" ] || continue
-        # Both sides resolved: macOS spells one directory /var and /private/var.
-        rr=$(cd "$rr" 2>/dev/null && pwd -P) || continue
-        case "/$rr/" in */claude-[0-9]*/*) continue ;; esac
-        case "/$rp/" in */claude-[0-9]*/*) continue ;; esac
-        case "$rp" in "$rr"/*) printf '%s\n' "$rp"; WORKTREES_FROM_REGISTRY=$((WORKTREES_FROM_REGISTRY+1)); break ;; esac
-      done
+      rp=""; [ -f "$g" ] && { IFS= read -r rp < "$g" || true; }; rp=${rp%/.git}
+      [ -n "$rp" ] && [ -f "$rp/.git" ] && cd "$rp" 2>/dev/null && pwd -P
     done
-  done
+  done)
   # With the registry answering, the walk gets a quarter of the scan budget,
   # so the share goes to judging.
   [ "$WORKTREES_FROM_REGISTRY" -gt 0 ] && deadline=$(( $(date +%s) + budget / 4 ))
@@ -2788,6 +2804,30 @@ worktree_trash_delete_bg() { # [reaped into it this tick]
 # per repository per tick. A worktree this tick removes stays listed; the list is
 # only read to confirm a candidate is a real worktree, and `git worktree remove`
 # re-checks it.
+# The worktrees' real paths, resolved once per repository per tick in one
+# subshell. Resolved per candidate it was a fork per registered worktree each
+# time: 167 candidates against 227 entries, and a tick judged 4 to 22 of them.
+wt_real_once() {
+  local f="$2/real.$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')" l
+  [ -f "$f" ] || wt_list_once "$1" "$2" | ( while IFS= read -r l; do
+      case "$l" in worktree\ *) cd "${l#worktree }" 2>/dev/null && pwd -P ;; esac; done ) > "$f"
+  cat "$f"
+}
+# "<author time>\t<subject>" of each commit on <upstream> in the last 60 days.
+wt_landed_ids_once() { # <toplevel> <upstream> <dir>
+  local f="$3/ids.$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')"
+  [ -f "$f" ] || git -C "$1" log --since='60 days ago' --format='%at%x09%s' "$2" > "$f" 2>/dev/null || true
+  printf '%s' "$f"
+}
+# Is every commit of <head> that is not on <upstream> there in another shape? A
+# replay, a rebase or a cherry-pick keeps the author time and subject, conflict or
+# not. One miss settles "not landed" without `git cherry`, which hashes every
+# diff since the fork point and ran 20 s on an old mixpeek checkout.
+wt_landed_by_id() { # <toplevel> <upstream> <dir> <head>
+  local f; f=$(wt_landed_ids_once "$1" "$2" "$3"); [ -s "$f" ] || return 1
+  git -C "$1" log --format='%at%x09%s' "$2..$4" 2>/dev/null | awk -v f="$f" '
+    BEGIN { while ((getline l < f) > 0) on[l]=1 } { n++; if (!($0 in on)) miss=1 } END { exit !(n > 0 && !miss) }'
+}
 wt_list_once() {
   local f="$2/$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')"
   [ -f "$f" ] || git -C "$1" worktree list --porcelain > "$f" 2>/dev/null || true
@@ -2813,10 +2853,9 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   # first: GNU `stat -f` means --file-system and prints several lines before it
   # fails, which split each candidate into six on CI's Linux runner (found 24
   # of 4). A candidate stat cannot read sorts last within its group.
-  while IFS= read -r d; do
-    printf '%s\t%s\t%s\n' "$(awk -F'\t' -v p="$d" '$2==p { print $1; f=1; exit } END { if (!f) print 0 }' "$judged_db" 2>/dev/null || echo 0)" \
-      "$(wt_mtime "$d/.git")" "$d"
-  done < "$cands" | sort -t$'\t' -k1,1n -k2,2n | cut -f3- > "$cands.o" && mv -f "$cands.o" "$cands"
+  # One perl for all of them: an awk and a stat each took most of a loaded tick.
+  JUDGED_DB="$judged_db" perl -ne 'BEGIN { if (open my $f, "<", $ENV{JUDGED_DB}) { while (<$f>) { chomp; my ($t, $p) = split /\t/, $_, 2; $j{$p} //= $t if defined $p } } }
+    chomp; my @s = stat "$_/.git"; printf "%s\t%s\t%s\n", $j{$_} || 0, @s ? $s[9] : 9999999999, $_' < "$cands" | sort -t$'\t' -k1,1n -k2,2n | cut -f3- > "$cands.o" && mv -f "$cands.o" "$cands"
   WORKTREES_FOUND=$(grep -c . "$cands" || true)
   if $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; then :; else handles=UNMEASURED; fi
   if [ "$handles" = UNMEASURED ]; then
@@ -2853,24 +2892,33 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
     # worktree is kept forever as "not-a-real-worktree" on every single tick.
     real_d=$(cd "$d" 2>/dev/null && pwd -P) || { n_notreal=$((n_notreal+1)); continue; }
     found_self=no
-    while IFS= read -r wt_line; do
-      case "$wt_line" in worktree\ *) wt_path=${wt_line#worktree } ;; *) continue ;; esac
-      real_wt=$(cd "$wt_path" 2>/dev/null && pwd -P) || continue
-      if [ "$real_wt" = "$real_d" ]; then found_self=yes; break; fi
-    done < <(wt_list_once "$toplevel" "$wtlists")
+    ! wt_real_once "$toplevel" "$wtlists" | grep -xF -- "$real_d" >/dev/null || found_self=yes   # not -q: it closes the pipe, and pipefail reads that as absent
     [ "$found_self" = yes ] || { n_notreal=$((n_notreal+1)); continue; }
     head=$(git -C "$d" rev-parse HEAD 2>/dev/null)
     [ -n "$head" ] || { n_dirty=$((n_dirty+1)); continue; }
     how=merged
-    remote_hit=$(git -C "$toplevel" for-each-ref refs/remotes --contains "$head" 2>/dev/null)
-    if [ -z "$remote_hit" ]; then
-      up=$(git -C "$toplevel" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || up=""
-      [ -n "$up" ] || { git -C "$toplevel" show-ref -q --verify refs/remotes/origin/main 2>/dev/null && up=refs/remotes/origin/main; }
-      [ -n "$up" ] || { n_unmerged=$((n_unmerged+1)); continue; }
-      crc=0; cherry=$(perl -e 'alarm shift; exec @ARGV' "$WORKTREE_CHERRY_S" git -C "$d" cherry "$up" "$head" 2>/dev/null) || crc=$?
-      if [ "$crc" != 0 ]; then n_unk=$((n_unk+1)); continue; fi
-      if [ -z "$cherry" ] || printf '%s\n' "$cherry" | grep -q '^+'; then n_unmerged=$((n_unmerged+1)); continue; fi
-      how="landed under new shas"
+    up=$(git -C "$toplevel" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || up=""
+    [ -n "$up" ] || { git -C "$toplevel" show-ref -q --verify refs/remotes/origin/main 2>/dev/null && up=refs/remotes/origin/main; }
+    # The cheap answer first: most finished checkouts sit on a commit of main.
+    # Then whether any remote branch has it: rev-list stops at the first commit
+    # none does, 1-4 s where `for-each-ref --contains` took 3-12 s on mixpeek's
+    # 15,055 refs. A failed read counts as not there.
+    if [ -z "$up" ] || ! git -C "$toplevel" merge-base --is-ancestor "$head" "$up" 2>/dev/null; then
+      remote_hit=""; cherry=$(git -C "$toplevel" rev-list -1 "$head" --not --remotes 2>/dev/null) && [ -z "$cherry" ] && remote_hit=yes
+      if [ -z "$remote_hit" ]; then
+        [ -n "$up" ] || { n_unmerged=$((n_unmerged+1)); continue; }
+        wt_landed_by_id "$toplevel" "$up" "$wtlists" "$head" || { n_unmerged=$((n_unmerged+1)); continue; }
+        crc=0; cherry=$(perl -e 'alarm shift; exec @ARGV' "$WORKTREE_CHERRY_S" git -C "$d" cherry "$up" "$head" 2>/dev/null) || crc=$?
+        if [ "$crc" != 0 ]; then n_unk=$((n_unk+1)); continue; fi
+        if [ -z "$cherry" ]; then n_unmerged=$((n_unmerged+1)); continue; fi
+        how="landed under new shas"
+        if printf '%s\n' "$cherry" | grep -q '^+'; then
+          # Rewritten on the way in: idle a day, and the commit kept under a ref,
+          # because an amend after the landing has the same author time and subject.
+          if [ -n "$(find "$gitdir/HEAD" "$gitdir/logs/HEAD" -mmin "-$(( WORKTREE_REWRITTEN_IDLE_H * 60 ))" -print 2>/dev/null | head -1)" ]; then n_unmerged=$((n_unmerged+1)); continue; fi
+          how="landed rewritten"
+        fi
+      fi
     fi
     # Idle from the checkout's git admin files (HEAD and its reflog: every
     # commit, checkout, reset or rebase writes one; not the index, which any
@@ -2901,6 +2949,9 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
     # </dev/null: this runs inside the loop reading the candidate list.
     $LSOF_CMD > "$lsofsnap" 2>/dev/null </dev/null || true
     if [ ! -s "$lsofsnap" ] || has_open_handle "$d" "$lsofsnap"; then n_open=$((n_open+1)); continue; fi
+    if [ "$how" = "landed rewritten" ] && ! git -C "$toplevel" update-ref "refs/amux/retired/$(basename "$d" | tr -c 'A-Za-z0-9._\n-' '_')-${head:0:9}" "$head" 2>/dev/null </dev/null; then
+      n_fail=$((n_fail+1)); echo "mac-cleanup:   kept worktree $d: its commit could not be saved under refs/amux/retired (verdict=worktree_retire_ref_failed)"; continue
+    fi
     trc=0; worktree_to_trash "$toplevel" "$d" "$gitdir" || trc=$?
     if [ "$trc" = 1 ]; then
       n_fail=$((n_fail+1)); echo "mac-cleanup:   FAILED to remove worktree $d (changed or locked at the last look -- left in place)"

@@ -20,6 +20,9 @@ TICK="$HERE/mac-cleanup-tick.sh"
 # suite would then be building its fixtures exactly where the boundary this arm
 # exists to enforce (scenario 2 below) correctly refuses to look, and every
 # scenario past it would silently find nothing.
+# A worker's shell exports one identity for author and committer, which made the
+# "landed under another sha" commit the same sha when both fell in one second.
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 FIX=$(mktemp -d /tmp/mac-cleanup-wt-test.XXXXXX)
 export AMUX_CLEANUP_FSEVENTSD_CMD=true   # the live fseventsd must not decide a test (DESKT-81)
 export AMUX_CLEANUP_SQLITE_PS_CMD=true   # the live process table must not decide a test (DESKT-94)
@@ -151,6 +154,37 @@ check "the landed one is reaped"            "no"  "$(yn [ -d "$FIX/root8/landed"
 check "its reap line names the landing"     "yes" "$(yn grep -q 'reaped worktree .*landed (idle >= 2h, landed under new shas, clean) (verdict=worktree_landed_reaped)' "$FIX/out8.txt")"
 check "the summary counts it"               "yes" "$(yn grep -q 'landed under new shas 1$' "$FIX/out8.txt")"
 check "the unique commit's worktree is kept" "yes" "$(yn [ -d "$FIX/root8/unique" ])"
+
+echo "8a. a commit that landed REWRITTEN (its replay met a conflict) goes after a day, saved under a ref"
+mkdir -p "$FIX/root8a"
+for n in rewritten rewritten-today; do git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root8a/$n" main; done
+for n in rewritten rewritten-today; do
+  echo mine > "$FIX/root8a/$n/h"; git -C "$FIX/root8a/$n" add h
+  GIT_AUTHOR_DATE="@$(( $(date +%s) - 90000 )) +0000" git -C "$FIX/root8a/$n" -c user.email=t@test -c user.name=t commit -qm "adds h ($n)"
+  # Same author time and subject on main, other bytes.
+  echo "mine, resolved $n" > "$FIX/toplevel/h"; git -C "$FIX/toplevel" add h
+  GIT_AUTHOR_DATE="$(git -C "$FIX/root8a/$n" log -1 --format='@%at +0000')" git -C "$FIX/toplevel" -c user.email=t@test -c user.name=t commit -qm "adds h ($n)"
+done
+git -C "$FIX/toplevel" push -q origin main; git -C "$FIX/toplevel" fetch -q origin
+rw=$(git -C "$FIX/root8a/rewritten" rev-parse HEAD)
+backdate "$FIX/root8a/rewritten"; backdate "$FIX/root8a/rewritten-today"
+gdt=$(sed -n 's/^gitdir: //p' "$FIX/root8a/rewritten-today/.git")
+touch -t "$(date -v-5H +%Y%m%d%H%M 2>/dev/null || date -d '5 hours ago' +%Y%m%d%H%M)" "$gdt/HEAD" "$gdt/logs/HEAD"
+touch -t "$(date -v-30H +%Y%m%d%H%M 2>/dev/null || date -d '30 hours ago' +%Y%m%d%H%M)" "$(sed -n 's/^gitdir: //p' "$FIX/root8a/rewritten/.git")"/{HEAD,logs/HEAD}
+reap_idle_worktrees "$FIX/root8a" 2 0 > "$FIX/out8a.txt"
+check "the rewritten one is reaped"          "no"  "$(yn [ -d "$FIX/root8a/rewritten" ])"
+check "and says how it landed"               "yes" "$(yn grep -q 'reaped worktree .*/rewritten (idle >= 2h, landed rewritten, clean)' "$FIX/out8a.txt")"
+check "its commit is kept under a ref"       "$rw" "$(git -C "$FIX/toplevel" rev-parse -q --verify "refs/amux/retired/rewritten-${rw:0:9}")"
+check "one idle under a day is kept"         "yes" "$(yn [ -d "$FIX/root8a/rewritten-today" ])"
+
+echo "8a2. a task checkout beside the repositories (wt-<name>) is a candidate; a worker's home is not"
+mkdir -p "$FIX/dev/homes"; fixr=$(cd "$FIX" && pwd -P)
+for n in wt-done homes/worker other; do git -C "$FIX/toplevel" worktree add -q --detach "$FIX/dev/$n" main; backdate "$FIX/dev/$n"; done
+WORKTREE_REPOS="$FIX/toplevel" WORKTREE_TASK_GLOB="$fixr/dev/wt-*" find_detached_worktrees "$FIX/none@1" 1 5 > "$FIX/out8a2.txt"
+check "only the task checkout is found"      "$fixr/dev/wt-done" "$(cat "$FIX/out8a2.txt")"
+WORKTREE_REPOS="$FIX/toplevel" WORKTREE_TASK_GLOB="" find_detached_worktrees "$FIX/none@1" 1 5 > "$FIX/out8a2.txt"
+check "an empty glob turns it off"           ""    "$(cat "$FIX/out8a2.txt")"
+
 # A cherry that cannot finish keeps the worktree as unmeasured.
 mkdir -p "$FIX/root8b"
 git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root8b/slow" main
