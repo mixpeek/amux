@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API Management</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0a0a0a;--s1:#111;--s2:#1a1a1a;--border:#2a2a2a;--text:#e5e5e5;--t2:#999;--accent:#3b82f6;--green:#22c55e;--yellow:#eab308;--red:#ef4444;--purple:#a855f7;--r:8px}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
+a{color:var(--accent);text-decoration:none}
+button{cursor:pointer;font:inherit;border:none;border-radius:var(--r);padding:6px 14px;transition:.15s}
+input,select{font:inherit;background:var(--s2);border:1px solid var(--border);border-radius:var(--r);padding:6px 10px;color:var(--text);outline:none}
+input:focus{border-color:var(--accent)}
+.btn{background:var(--accent);color:#fff}.btn:hover{opacity:.9}
+.btn-o{background:transparent;color:var(--t2);border:1px solid var(--border)}.btn-o:hover{color:var(--text)}
+.container{max-width:1100px;margin:0 auto;padding:20px}
+header{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border);margin-bottom:20px}
+header h1{font-size:18px;font-weight:600}
+.tabs{display:flex;gap:2px;background:var(--s2);border-radius:var(--r);padding:2px}
+.tab{padding:6px 16px;border-radius:6px;font-size:13px;color:var(--t2);cursor:pointer}
+.tab.active{background:var(--accent);color:#fff}
+.card{background:var(--s1);border:1px solid var(--border);border-radius:var(--r);padding:16px;margin-bottom:12px}
+.card h3{font-size:14px;font-weight:600;margin-bottom:8px}
+.badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;text-transform:uppercase}
+.badge-worker{background:rgba(168,85,247,.15);color:var(--purple)}
+.badge-sql{background:rgba(59,130,246,.15);color:var(--accent)}
+.badge-auth{background:rgba(34,197,94,.15);color:var(--green)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;padding:8px;border-bottom:1px solid var(--border);color:var(--t2);font-weight:500;font-size:12px;text-transform:uppercase}
+td{padding:8px;border-bottom:1px solid var(--border)}
+.status-ok{color:var(--green)}.status-err{color:var(--red)}.status-pend{color:var(--yellow)}
+.route-list{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+.route-item{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--s2);border-radius:6px;font-size:13px}
+.method{font-weight:700;min-width:50px;font-size:12px}
+.method-GET{color:var(--green)}.method-POST{color:var(--accent)}.method-PUT{color:var(--yellow)}.method-PATCH{color:var(--yellow)}.method-DELETE{color:var(--red)}
+.path{font-family:monospace;color:var(--text)}
+.desc{color:var(--t2);margin-left:auto;font-size:12px}
+.stats{display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.stat{padding:10px 14px;background:var(--s1);border:1px solid var(--border);border-radius:var(--r)}
+.stat-n{font-size:22px;font-weight:700}.stat-l{font-size:11px;color:var(--t2);text-transform:uppercase}
+.empty{text-align:center;padding:32px;color:var(--t2)}
+.key-row{display:flex;align-items:center;gap:8px;padding:8px;background:var(--s2);border-radius:6px;margin-bottom:4px}
+.key-name{font-weight:500;min-width:100px}
+.key-id{font-family:monospace;font-size:12px;color:var(--t2)}
+.key-new{font-family:monospace;background:var(--bg);padding:8px;border-radius:6px;border:1px solid var(--green);color:var(--green);margin:8px 0;word-break:break-all}
+.worker-filter{display:flex;gap:8px;align-items:center;margin-bottom:16px}
+.worker-chip{padding:4px 12px;border-radius:16px;font-size:12px;cursor:pointer;background:var(--s2);border:1px solid var(--border);color:var(--t2)}
+.worker-chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>API Management</h1>
+    <div class="tabs" id="tabs">
+      <div class="tab active" data-tab="overview" onclick="switchTab('overview')">Overview</div>
+      <div class="tab" data-tab="calls" onclick="switchTab('calls')">Call Log</div>
+      <div class="tab" data-tab="keys" onclick="switchTab('keys')">API Keys</div>
+    </div>
+  </header>
+  <div id="content"></div>
+</div>
+<script>
+const BASE = '/api/page-api';
+let pages = [];
+let selectedPage = null;
+let workerFilter = '';
+let currentTab = 'overview';
+
+async function api(path) {
+  const r = await fetch(BASE + path);
+  return r.json();
+}
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  render();
+}
+
+function handlerBadge(h) {
+  return `<span class="badge badge-${h}">${h}</span>`;
+}
+
+function statusCell(s) {
+  if (!s) return '<span class="status-pend">pending</span>';
+  if (s >= 200 && s < 300) return `<span class="status-ok">${s}</span>`;
+  if (s >= 400) return `<span class="status-err">${s}</span>`;
+  return `<span>${s}</span>`;
+}
+
+async function loadPages() {
+  const data = await api('/');
+  pages = data.pages || [];
+  render();
+}
+
+function getWorkers() {
+  const w = new Set();
+  pages.forEach(p => w.add(p.worker));
+  return [...w].sort();
+}
+
+function filteredPages() {
+  if (!workerFilter) return pages;
+  return pages.filter(p => p.worker === workerFilter);
+}
+
+function renderOverview() {
+  const fp = filteredPages();
+  const totalRoutes = fp.reduce((a, p) => a + (p.route_count || 0), 0);
+  const workers = getWorkers();
+
+  let html = `
+    <div class="stats">
+      <div class="stat"><div class="stat-n">${fp.length}</div><div class="stat-l">Apps with APIs</div></div>
+      <div class="stat"><div class="stat-n">${totalRoutes}</div><div class="stat-l">Total Routes</div></div>
+      <div class="stat"><div class="stat-n">${workers.length}</div><div class="stat-l">Workers</div></div>
+    </div>
+    <div class="worker-filter">
+      <span style="font-size:12px;color:var(--t2)">Filter by worker:</span>
+      <div class="worker-chip ${!workerFilter?'active':''}" onclick="workerFilter='';render()">All</div>
+      ${workers.map(w => `<div class="worker-chip ${workerFilter===w?'active':''}" onclick="workerFilter='${w}';render()">${w}</div>`).join('')}
+    </div>`;
+
+  if (fp.length === 0) {
+    html += '<div class="empty">No pages with APIs found. Create a page with routes.json to get started.</div>';
+  }
+
+  for (const p of fp) {
+    const handlers = (p.handlers || []).map(handlerBadge).join(' ');
+    html += `<div class="card">
+      <h3 style="display:flex;align-items:center;gap:8px">
+        ${p.title || p.name}
+        ${handlers}
+        <span style="margin-left:auto;font-size:12px;color:var(--t2)">worker: ${p.worker}</span>
+      </h3>
+      ${p.description ? `<p style="font-size:13px;color:var(--t2);margin-bottom:8px">${p.description}</p>` : ''}
+      <div class="route-list">
+        ${(p.routes || []).map(r => `
+          <div class="route-item">
+            <span class="method method-${r.method}">${r.method}</span>
+            <span class="path">${r.path}</span>
+            ${handlerBadge(r.handler || 'worker')}
+            ${r.user_auth ? '<span class="badge" style="background:rgba(234,179,8,.15);color:var(--yellow)">user-jwt</span>' : ''}
+            ${r.auth_required ? '' : '<span class="badge" style="background:rgba(34,197,94,.15);color:var(--green)">public</span>'}
+            <span class="desc">${r.description || ''}</span>
+          </div>
+        `).join('')}
+      </div>
+      <div style="margin-top:8px;display:flex;gap:6px">
+        <button class="btn-o" style="font-size:12px" onclick="selectedPage='${p.name}';switchTab('calls')">View calls</button>
+        <button class="btn-o" style="font-size:12px" onclick="selectedPage='${p.name}';switchTab('keys')">Manage keys</button>
+        <a href="${BASE}/${p.name}/openapi" target="_blank" style="font-size:12px;padding:6px 14px;border:1px solid var(--border);border-radius:var(--r);color:var(--t2)">OpenAPI spec</a>
+      </div>
+    </div>`;
+  }
+  return html;
+}
+
+async function renderCalls() {
+  const params = new URLSearchParams({ limit: '100' });
+  if (selectedPage) params.set('page', selectedPage);
+  if (workerFilter) params.set('worker', workerFilter);
+  const data = await api('/calls?' + params);
+  const calls = data.calls || [];
+
+  let html = `
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+      <span style="font-size:13px;color:var(--t2)">Page:</span>
+      <select onchange="selectedPage=this.value;render()" style="min-width:120px">
+        <option value="">All pages</option>
+        ${pages.map(p => `<option value="${p.name}" ${selectedPage===p.name?'selected':''}>${p.name}</option>`).join('')}
+      </select>
+      <span style="font-size:13px;color:var(--t2);margin-left:8px">Showing ${calls.length} calls</span>
+    </div>
+    <table>
+      <thead><tr><th>Page</th><th>Method</th><th>Path</th><th>Status</th><th>Worker</th><th>Duration</th><th>Time</th></tr></thead>
+      <tbody>`;
+  for (const c of calls) {
+    html += `<tr>
+      <td>${c.page}</td>
+      <td><span class="method method-${c.method}">${c.method}</span></td>
+      <td style="font-family:monospace">${c.path}</td>
+      <td>${statusCell(c.status)}</td>
+      <td style="color:var(--t2)">${c.worker || '-'}</td>
+      <td>${c.duration_ms != null ? c.duration_ms + 'ms' : '-'}</td>
+      <td style="color:var(--t2);font-size:12px">${c.responded_at ? new Date(c.responded_at).toLocaleString() : '-'}</td>
+    </tr>`;
+  }
+  html += '</tbody></table>';
+  if (calls.length === 0) html += '<div class="empty">No API calls recorded yet.</div>';
+  return html;
+}
+
+async function renderKeys() {
+  if (!selectedPage && pages.length > 0) selectedPage = pages[0].name;
+  if (!selectedPage) return '<div class="empty">No pages with APIs. Create one first.</div>';
+
+  const data = await api('/' + selectedPage + '/api-keys');
+  const keys = data.keys || [];
+
+  let html = `
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+      <span style="font-size:13px;color:var(--t2)">Page:</span>
+      <select onchange="selectedPage=this.value;render()" style="min-width:120px">
+        ${pages.map(p => `<option value="${p.name}" ${selectedPage===p.name?'selected':''}>${p.name}</option>`).join('')}
+      </select>
+      <input id="key-name" placeholder="Key name" style="max-width:200px">
+      <button class="btn" onclick="createKey()">Create Key</button>
+    </div>
+    <div id="new-key-display"></div>`;
+
+  if (keys.length === 0) {
+    html += '<div class="empty">No API keys for this page. Create one to enable external access.</div>';
+  } else {
+    for (const k of keys) {
+      const revoked = k.revoked_at ? ' (revoked)' : '';
+      html += `<div class="key-row">
+        <span class="key-name">${k.name}${revoked}</span>
+        <span class="key-id">${k.id}</span>
+        <span style="color:var(--t2);font-size:12px;margin-left:auto">${k.last_used_at ? 'Last used: ' + new Date(k.last_used_at).toLocaleDateString() : 'Never used'}</span>
+        ${!k.revoked_at ? `<button class="btn-o" style="font-size:12px;color:var(--red);border-color:var(--red)" onclick="revokeKey('${k.id}')">Revoke</button>` : ''}
+      </div>`;
+    }
+  }
+  return html;
+}
+
+async function createKey() {
+  if (!selectedPage) return;
+  const name = document.getElementById('key-name')?.value || 'default';
+  const r = await fetch(BASE + '/' + selectedPage + '/api-keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  const data = await r.json();
+  if (data.key) {
+    document.getElementById('new-key-display').innerHTML =
+      `<div class="key-new">Save this key (shown only once):<br><strong>${data.key}</strong></div>`;
+    setTimeout(render, 2000);
+  }
+}
+
+async function revokeKey(id) {
+  if (!confirm('Revoke this key? It cannot be undone.')) return;
+  await fetch(BASE + '/' + selectedPage + '/api-keys/' + id, { method: 'DELETE' });
+  render();
+}
+
+async function render() {
+  const el = document.getElementById('content');
+  if (currentTab === 'overview') el.innerHTML = renderOverview();
+  else if (currentTab === 'calls') el.innerHTML = await renderCalls();
+  else if (currentTab === 'keys') el.innerHTML = await renderKeys();
+}
+
+loadPages();
+</script>
+</body>
+</html>

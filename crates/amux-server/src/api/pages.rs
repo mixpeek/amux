@@ -67,6 +67,34 @@ pub fn view_routes() -> Router<AppState> {
     Router::new()
         .route("/pages/{name}", get(view))
         .route("/pages/{name}/", get(view))
+        .route(
+            "/pages/{name}/api/{*api_path}",
+            axum::routing::any(page_api_handler),
+        )
+}
+
+async fn page_api_handler(
+    State(state): State<AppState>,
+    axum::extract::Path((name, api_path)): axum::extract::Path<(String, String)>,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
+    let dir = match existing(&name) {
+        Ok(d) => d,
+        Err(r) => return *r,
+    };
+    let caller = headers
+        .get("x-amux-session")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("owner")
+        .to_string();
+    let query = uri.query().unwrap_or("");
+    super::page_api::handle_api_request(
+        &state, &name, &dir, &method, &api_path, query, &headers, &body, &caller, "",
+    )
+    .await
 }
 
 pub(crate) fn root() -> PathBuf {
@@ -280,7 +308,7 @@ const STARTER_HTML: &str = r#"<!doctype html>
 "#;
 
 fn contract(name: &str, dir: &Path, instructions: &str) -> String {
-    format!(
+    let mut out = format!(
         "# Page: {name}\n\n\
 This folder is an amux page. You are its worker: you build it and you are its backend.\n\n\
 - `index.html` is the page. It is served at `/pages/{name}` and in the dashboard's Apps tab,\n  \
@@ -313,7 +341,15 @@ Nothing a person outside the company reads is sent from a page without the owner
         } else {
             instructions.trim()
         },
-    )
+    );
+
+    if let Some(cfg) = super::page_api::load_routes_pub(dir) {
+        if !cfg.routes.is_empty() {
+            out.push_str(&super::page_api::api_contract_section(name, &cfg.routes));
+        }
+    }
+
+    out
 }
 
 /// POST /api/pages {name, html?, instructions?, seed_sql?, description?, worker?}

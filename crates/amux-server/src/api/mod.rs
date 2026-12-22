@@ -197,6 +197,7 @@ pub mod orchestrations;
 pub mod org;
 pub(crate) mod pane_prompts;
 pub mod pages;
+pub mod page_api;
 pub mod photos;
 pub mod palette;
 pub mod palette_history;
@@ -350,6 +351,7 @@ pub fn router_with_connector_transport(
     approval_cards::install_store(state.store.clone());
     crm_email::install_store(state.store.clone());
     schedule_authority::install_store(state.store.clone());
+    page_api::install_state(state.clone());
     let state_for_member_identity = state.clone();
     let state_for_sidecars = state.clone();
     let protected = Router::new()
@@ -621,6 +623,7 @@ pub fn router_with_connector_transport(
         .merge(discover::routes())
         .nest("/api/sql", sql::routes())
         .nest("/api/pages", pages::api_routes())
+        .nest("/api/page-api", page_api::routes())
         .nest("/api/slash-commands", skills::slash_routes())
         .nest("/api/map", map::routes())
         // Models: one inference API for Ollama on this server and on-device runners (models.rs).

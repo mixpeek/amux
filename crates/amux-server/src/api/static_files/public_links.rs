@@ -626,7 +626,19 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
             }
             (0, canon.to_string_lossy().into_owned())
         }
-        _ => return bad(StatusCode::BAD_REQUEST, "kind is internal, app, file or endpoint"),
+        "page" => {
+            let raw = body.path.as_deref().unwrap_or("").trim();
+            let page_name = raw;
+            if !crate::api::pages::valid_name(page_name) {
+                return bad(StatusCode::BAD_REQUEST, "invalid page name");
+            }
+            let page_dir = crate::api::pages::root().join(page_name);
+            if !page_dir.join("index.html").is_file() {
+                return bad(StatusCode::BAD_REQUEST, &format!("no page named {page_name}"));
+            }
+            (0, page_name.to_string())
+        }
+        _ => return bad(StatusCode::BAD_REQUEST, "kind is internal, app, file, endpoint or page"),
     };
     // Governance PR 11: a worker's AMUX_CAP_PUBLISH (public, internal, none).
     // A person publishing is not held to it.
@@ -1262,6 +1274,67 @@ async fn serve_inner(method: Method, headers: &HeaderMap, uri: &Uri, body: Body)
     }
     if link.kind == "file" {
         return serve_link_file(&link, uri.path(), &tail, &method, &headers).await;
+    }
+    // A page-backed link: the page's HTML at the root, its declared API
+    // endpoints under /api/*, authenticated by a page API key.
+    if link.kind == "page" {
+        let page_name = &link.path;
+        let page_dir = crate::api::pages::root().join(page_name);
+        if !page_dir.join("index.html").is_file() {
+            return app_relay::page(
+                StatusCode::NOT_FOUND,
+                "Page not found",
+                "<p>The page behind this link does not exist.</p>",
+            );
+        }
+        let tail_path = tail.split('?').next().unwrap_or("/");
+        if tail_path.starts_with("/api/") || tail_path == "/api" {
+            let api_path = tail_path.strip_prefix("/api/").or_else(|| tail_path.strip_prefix("/api")).unwrap_or("");
+            let routes_cfg = crate::api::page_api::load_routes_pub(&page_dir);
+            let req_origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(String::from);
+            if method == Method::OPTIONS {
+                let mut r = StatusCode::NO_CONTENT.into_response();
+                if let Some(ref cfg) = routes_cfg {
+                    for (k, v) in crate::api::page_api::cors_headers(cfg, req_origin.as_deref()) {
+                        if let (Ok(hn), Ok(hv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
+                            r.headers_mut().insert(hn, hv);
+                        }
+                    }
+                }
+                return r;
+            }
+            let query = uri.query().unwrap_or("");
+            let key_id = crate::api::page_api::authenticate_api_key(&page_dir, &headers, query);
+            let caller = key_id.as_deref().map(|k| format!("api_key:{k}")).unwrap_or_else(|| "anonymous".to_string());
+            let kid = key_id.as_deref().unwrap_or("");
+            let max_body = routes_cfg.as_ref().map(|c| c.max_body_bytes).unwrap_or(1_048_576);
+            let body_bytes = match axum::body::to_bytes(body, max_body).await {
+                Ok(b) => b,
+                Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response(),
+            };
+            if let Some(state) = crate::api::page_api::app_state() {
+                let mut r = crate::api::page_api::handle_api_request(
+                    state, page_name, &page_dir, &method, api_path, query, &headers, &body_bytes, &caller, kid,
+                ).await;
+                if let Some(ref cfg) = routes_cfg {
+                    for (k, v) in crate::api::page_api::cors_headers(cfg, req_origin.as_deref()) {
+                        if let (Ok(hn), Ok(hv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
+                            r.headers_mut().insert(hn, hv);
+                        }
+                    }
+                }
+                return r;
+            }
+            return (StatusCode::INTERNAL_SERVER_ERROR, "server not ready").into_response();
+        }
+        // Serve the page's HTML for the root and any non-API path.
+        let html = std::fs::read_to_string(page_dir.join("index.html")).unwrap_or_default();
+        let mut r = axum::response::Html(html).into_response();
+        r.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("sandbox allow-scripts allow-popups allow-forms allow-popups-to-escape-sandbox allow-modals allow-downloads"),
+        );
+        return r;
     }
     // An app on its own origin: a /pub/ link someone already has goes there.
     if link.origin {

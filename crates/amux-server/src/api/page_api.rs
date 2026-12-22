@@ -1,0 +1,1895 @@
+//! Worker-backed page APIs: external callers hit HTTP endpoints whose logic
+//! lives in a worker's judgment, with every call logged in both the page's
+//! own SQLite and amux's central store.
+//!
+//! A page declares its routes in `routes.json`:
+//! ```json
+//! { "routes": [
+//!   { "method": "GET",  "path": "/items",     "description": "List items" },
+//!   { "method": "POST", "path": "/items",     "description": "Create an item" },
+//!   { "method": "GET",  "path": "/items/:id", "description": "Get one item" }
+//! ]}
+//! ```
+//!
+//! An incoming request to `/pages/<name>/api/<path>` (authenticated, inside
+//! amux) or `/pub/<id>/api/<path>` (public, with an API key) is:
+//!
+//! 1. Validated against `routes.json` (404 if no matching route).
+//! 2. Written to the page's `api_calls` table with status `pending`.
+//! 3. Delivered to the worker as an ask (the same mechanism pages already use).
+//! 4. Waited on: the worker writes the response into `api_calls` and this
+//!    handler polls for it, returning the result to the caller.
+//!
+//! The worker handles the request by reading the `api_calls` row, doing its
+//! work, and updating the row with `status`, `response_status`, `response_body`
+//! and `response_headers`. The page's CLAUDE.md contract tells it how.
+//!
+//! Log signal: `verdict=page_api_call` with method, path, page, status and
+//! duration; `page_api_route_not_found` for a request that matched no route;
+//! `page_api_timeout` when the worker did not respond in time.
+
+use super::pages;
+use super::AppState;
+use axum::extract::{Path as UrlPath, Query};
+use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use futures::Stream;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+static STATE: OnceLock<AppState> = OnceLock::new();
+
+pub fn install_state(state: AppState) {
+    _ = STATE.set(state);
+}
+
+/// Get the installed AppState, for use from handlers outside the auth layer.
+pub(crate) fn app_state() -> Option<&'static AppState> {
+    STATE.get()
+}
+
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+const POLL_INTERVAL: Duration = Duration::from_millis(200);
+
+// ── Page DB schema additions ──
+
+const API_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS api_calls (
+    id INTEGER PRIMARY KEY,
+    method TEXT NOT NULL,
+    path TEXT NOT NULL,
+    query TEXT,
+    headers TEXT,
+    body TEXT,
+    caller TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    response_status INTEGER,
+    response_headers TEXT,
+    response_body TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    responded_at TEXT
+);
+CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    key_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    revoked_at TEXT,
+    last_used_at TEXT
+);
+";
+
+const AUTH_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'user',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE IF NOT EXISTS response_chunks (
+    id INTEGER PRIMARY KEY,
+    call_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    chunk_type TEXT NOT NULL DEFAULT 'data',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_response_chunks_call ON response_chunks(call_id, seq);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+";
+
+/// Ensure the API tables exist in the page's database.
+fn ensure_api_tables(dir: &Path) -> rusqlite::Result<()> {
+    let conn = open_page_db(dir)?;
+    conn.execute_batch(API_SCHEMA)?;
+    conn.execute_batch(AUTH_SCHEMA)?;
+    Ok(())
+}
+
+fn open_page_db(dir: &Path) -> rusqlite::Result<rusqlite::Connection> {
+    let conn = rusqlite::Connection::open(dir.join("page.db"))?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+    Ok(conn)
+}
+
+// ── Route definitions ──
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouteSpec {
+    pub method: String,
+    pub path: String,
+    #[serde(default)]
+    pub description: String,
+    /// Public routes require an API key by default. Set to false only for
+    /// routes that are intentionally open (health checks, public reads).
+    #[serde(default = "default_true")]
+    pub auth_required: bool,
+    #[serde(default)]
+    pub rate_limit_rpm: Option<u32>,
+    /// Handler type: "worker" (default) sends to AI worker, "sql" executes a
+    /// template query directly, "auth" uses built-in user management.
+    #[serde(default = "default_handler")]
+    pub handler: String,
+    /// SQL template for handler="sql". Named params :user_id (from JWT),
+    /// :param (from path/body/query) are bound safely.
+    #[serde(default)]
+    pub sql_template: Option<String>,
+    /// Require a valid user JWT (from /auth/login). Different from
+    /// auth_required, which gates page-level API key access.
+    #[serde(default)]
+    pub user_auth: bool,
+}
+fn default_true() -> bool { true }
+fn default_handler() -> String { "worker".into() }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoutesConfig {
+    #[serde(default)]
+    pub routes: Vec<RouteSpec>,
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+    /// Maximum request body size in bytes (default 1 MB).
+    #[serde(default = "default_max_body")]
+    pub max_body_bytes: usize,
+    /// Global rate limit in requests per minute per API key (0 = no limit).
+    #[serde(default)]
+    pub rate_limit_rpm: Option<u32>,
+    /// Allowed CORS origins. Empty = same-origin only. `["*"]` = any origin.
+    #[serde(default)]
+    pub cors_origins: Vec<String>,
+}
+fn default_max_body() -> usize { 1_048_576 }
+
+fn load_routes(dir: &Path) -> Option<RoutesConfig> {
+    let text = std::fs::read_to_string(dir.join("routes.json")).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Load routes for a page directory (public, for use from public_links).
+pub(crate) fn load_routes_pub(dir: &Path) -> Option<RoutesConfig> {
+    load_routes(dir)
+}
+
+/// Match an incoming method+path against the declared routes. `:param`
+/// segments match any single path segment.
+fn match_route<'a>(routes: &'a [RouteSpec], method: &str, path: &str) -> Option<&'a RouteSpec> {
+    let path_segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+    for r in routes {
+        if r.method != "*" && !r.method.eq_ignore_ascii_case(method) {
+            continue;
+        }
+        let route_segs: Vec<&str> = r.path.trim_matches('/').split('/').collect();
+        if route_segs.len() != path_segs.len() {
+            continue;
+        }
+        let matched = route_segs
+            .iter()
+            .zip(path_segs.iter())
+            .all(|(r, p)| r.starts_with(':') || *r == *p);
+        if matched {
+            return Some(r);
+        }
+    }
+    None
+}
+
+// ── API key management ──
+
+fn hash_key(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(key.as_bytes()))
+}
+
+fn mint_api_key() -> Option<(String, String)> {
+    let mut b = [0u8; 24];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))
+        .ok()?;
+    let key = format!("pgk_{}", hex::encode(b));
+    let h = hash_key(&key);
+    Some((key, h))
+}
+
+// ── User auth (JWT + password hashing) ──
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct JwtClaims {
+    sub: String,
+    email: String,
+    page: String,
+    role: String,
+    exp: usize,
+}
+
+fn jwt_secret(dir: &Path) -> anyhow::Result<String> {
+    let conn = open_page_db(dir)?;
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS _amux_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")?;
+    let existing: Option<String> = conn
+        .query_row(
+            "SELECT value FROM _amux_meta WHERE key = 'jwt_secret'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(s) = existing {
+        return Ok(s);
+    }
+    let mut b = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))?;
+    let secret = hex::encode(b);
+    conn.execute(
+        "INSERT OR REPLACE INTO _amux_meta (key, value) VALUES ('jwt_secret', ?1)",
+        [&secret],
+    )?;
+    Ok(secret)
+}
+
+fn hash_password(password: &str) -> anyhow::Result<String> {
+    use sha2::Sha256;
+    let mut salt = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut salt))?;
+    let salt_hex = hex::encode(salt);
+    let mut dk = [0u8; 32];
+    pbkdf2::pbkdf2::<hmac::Hmac<Sha256>>(password.as_bytes(), &salt, 100_000, &mut dk)
+        .map_err(|e| anyhow::anyhow!("pbkdf2: {e}"))?;
+    Ok(format!("pbkdf2${}${}", salt_hex, hex::encode(dk)))
+}
+
+fn verify_password(password: &str, stored: &str) -> bool {
+    use sha2::Sha256;
+    let parts: Vec<&str> = stored.splitn(3, '$').collect();
+    if parts.len() != 3 || parts[0] != "pbkdf2" {
+        return false;
+    }
+    let salt = match hex::decode(parts[1]) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let expected = match hex::decode(parts[2]) {
+        Ok(e) => e,
+        Err(_) => return false,
+    };
+    let mut dk = [0u8; 32];
+    if pbkdf2::pbkdf2::<hmac::Hmac<Sha256>>(password.as_bytes(), &salt, 100_000, &mut dk).is_err() {
+        return false;
+    }
+    dk[..] == expected[..]
+}
+
+fn sign_jwt(secret: &str, claims: &JwtClaims) -> Result<String, String> {
+    let key = jsonwebtoken::EncodingKey::from_secret(secret.as_bytes());
+    let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
+    jsonwebtoken::encode(&header, claims, &key).map_err(|e| e.to_string())
+}
+
+fn verify_jwt(secret: &str, token: &str) -> Result<JwtClaims, String> {
+    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes());
+    let mut v = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    v.validate_exp = true;
+    v.required_spec_claims.clear();
+    jsonwebtoken::decode::<JwtClaims>(token, &key, &v)
+        .map(|d| d.claims)
+        .map_err(|e| e.to_string())
+}
+
+fn extract_user_jwt(dir: &Path, headers: &HeaderMap, page_name: &str) -> Option<JwtClaims> {
+    let auth = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())?;
+    let token = auth.strip_prefix("Bearer ")?;
+    if token.starts_with("pgk_") {
+        return None;
+    }
+    let secret = jwt_secret(dir).ok()?;
+    let claims = verify_jwt(&secret, token).ok()?;
+    if claims.page != page_name {
+        return None;
+    }
+    Some(claims)
+}
+
+fn handle_auth_request(
+    dir: &Path,
+    page_name: &str,
+    api_path: &str,
+    body: &str,
+    headers: &HeaderMap,
+) -> Response {
+    let body_val: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+
+    match api_path.trim_matches('/') {
+        "auth/signup" => {
+            let email = body_val.get("email").and_then(Value::as_str).unwrap_or("");
+            let password = body_val.get("password").and_then(Value::as_str).unwrap_or("");
+            let name = body_val
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+
+            if email.is_empty() || password.is_empty() {
+                return problem(StatusCode::BAD_REQUEST, "Bad Request", "email and password required");
+            }
+            if !email.contains('@') || email.len() > 255 {
+                return problem(StatusCode::BAD_REQUEST, "Bad Request", "invalid email format");
+            }
+            if password.len() < 8 {
+                return problem(StatusCode::BAD_REQUEST, "Bad Request", "password must be at least 8 characters");
+            }
+
+            let pw_hash = match hash_password(password) {
+                Ok(h) => h,
+                Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("hash: {e}")),
+            };
+            let user_id = ulid::Ulid::new().to_string().to_lowercase();
+            let conn = match open_page_db(dir) {
+                Ok(c) => c,
+                Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")),
+            };
+            if let Err(e) = conn.execute_batch(AUTH_SCHEMA) { tracing::warn!("auth schema: {e}"); }
+
+            match conn.execute(
+                "INSERT INTO users (id, email, password_hash, name) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![user_id, email, pw_hash, name],
+            ) {
+                Ok(_) => {}
+                Err(e) if e.to_string().contains("UNIQUE") => {
+                    return problem(StatusCode::CONFLICT, "Conflict", "email already registered");
+                }
+                Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")),
+            }
+
+            let secret = match jwt_secret(dir) {
+                Ok(s) => s,
+                Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("jwt secret: {e}")),
+            };
+            let exp = (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+                + 86400 * 7) as usize;
+            let claims = JwtClaims {
+                sub: user_id.clone(),
+                email: email.to_string(),
+                page: page_name.to_string(),
+                role: "user".into(),
+                exp,
+            };
+            match sign_jwt(&secret, &claims) {
+                Ok(token) => Json(json!({
+                    "token": token,
+                    "user": { "id": user_id, "email": email, "name": name, "role": "user" },
+                    "expires_in": 86400 * 7,
+                }))
+                .into_response(),
+                Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("jwt: {e}")),
+            }
+        }
+        "auth/login" => {
+            let email = body_val.get("email").and_then(Value::as_str).unwrap_or("");
+            let password = body_val.get("password").and_then(Value::as_str).unwrap_or("");
+            if email.is_empty() || password.is_empty() {
+                return problem(StatusCode::BAD_REQUEST, "Bad Request", "email and password required");
+            }
+            let conn = match open_page_db(dir) {
+                Ok(c) => c,
+                Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")),
+            };
+            if let Err(e) = conn.execute_batch(AUTH_SCHEMA) { tracing::warn!("auth schema: {e}"); }
+
+            let row: Option<(String, String, String, String)> = conn
+                .query_row(
+                    "SELECT id, password_hash, name, role FROM users WHERE email = ?1",
+                    [email],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()
+                .ok()
+                .flatten();
+
+            match row {
+                Some((user_id, pw_hash, name, role)) if verify_password(password, &pw_hash) => {
+                    let secret = match jwt_secret(dir) {
+                        Ok(s) => s,
+                        Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("jwt secret: {e}")),
+                    };
+                    let exp = (std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs()
+                        + 86400 * 7) as usize;
+                    let claims = JwtClaims {
+                        sub: user_id.clone(),
+                        email: email.to_string(),
+                        page: page_name.to_string(),
+                        role: role.clone(),
+                        exp,
+                    };
+                    match sign_jwt(&secret, &claims) {
+                        Ok(token) => Json(json!({
+                            "token": token,
+                            "user": { "id": user_id, "email": email, "name": name, "role": role },
+                            "expires_in": 86400 * 7,
+                        }))
+                        .into_response(),
+                        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("jwt: {e}")),
+                    }
+                }
+                _ => problem(StatusCode::UNAUTHORIZED, "Unauthorized", "invalid email or password"),
+            }
+        }
+        "auth/me" => {
+            match extract_user_jwt(dir, headers, page_name) {
+                Some(claims) => {
+                    let conn = match open_page_db(dir) {
+                        Ok(c) => c,
+                        Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")),
+                    };
+                    if let Err(e) = conn.execute_batch(AUTH_SCHEMA) { tracing::warn!("auth schema: {e}"); }
+                    let row: Option<(String, String, String)> = conn
+                        .query_row(
+                            "SELECT name, role, created_at FROM users WHERE id = ?1",
+                            [&claims.sub],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten();
+                    match row {
+                        Some((name, role, created_at)) => Json(json!({
+                            "user": {
+                                "id": claims.sub,
+                                "email": claims.email,
+                                "name": name,
+                                "role": role,
+                                "created_at": created_at,
+                            }
+                        }))
+                        .into_response(),
+                        None => problem(StatusCode::NOT_FOUND, "Not Found", "user not found"),
+                    }
+                }
+                None => problem(StatusCode::UNAUTHORIZED, "Unauthorized", "valid JWT required"),
+            }
+        }
+        _ => problem(StatusCode::NOT_FOUND, "Not Found", format!("unknown auth endpoint: {api_path}")),
+    }
+}
+
+// ── SQL direct handler ──
+
+fn handle_sql_request(
+    dir: &Path,
+    route: &RouteSpec,
+    body: &str,
+    query_string: &str,
+    path_params: &HashMap<String, String>,
+    user_claims: Option<&JwtClaims>,
+) -> Response {
+    let template = match &route.sql_template {
+        Some(t) if !t.is_empty() => t.clone(),
+        _ => return problem(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", "route has no sql_template"),
+    };
+
+    let body_val: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+
+    // Collect params: JWT claims, path params, body, query string
+    let mut params: HashMap<String, String> = HashMap::new();
+    if let Some(claims) = user_claims {
+        params.insert("user_id".into(), claims.sub.clone());
+        params.insert("user_email".into(), claims.email.clone());
+        params.insert("user_role".into(), claims.role.clone());
+    }
+    for (k, v) in path_params {
+        params.insert(k.clone(), v.clone());
+    }
+    if let Value::Object(map) = &body_val {
+        for (k, v) in map {
+            let val = match v {
+                Value::String(s) => s.clone(),
+                Value::Null => continue,
+                other => other.to_string(),
+            };
+            params.insert(k.clone(), val);
+        }
+    }
+    for pair in query_string.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            params.entry(k.to_string()).or_insert_with(|| v.to_string());
+        }
+    }
+
+    let conn = match open_page_db(dir) {
+        Ok(c) => c,
+        Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")),
+    };
+    if let Err(e) = conn.execute_batch(AUTH_SCHEMA) { tracing::warn!("auth schema: {e}"); }
+
+    // Find all :param references in the template, bind them in order
+    let param_names: Vec<String> = {
+        let mut names = Vec::new();
+        let mut chars = template.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == ':' {
+                let mut name = String::new();
+                while let Some(&nc) = chars.peek() {
+                    if nc.is_alphanumeric() || nc == '_' {
+                        name.push(nc);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                if !name.is_empty() {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    };
+
+    // Build the SQL with ?N placeholders
+    let mut sql = template.clone();
+    for (i, name) in param_names.iter().enumerate() {
+        sql = sql.replacen(&format!(":{name}"), &format!("?{}", i + 1), 1);
+    }
+
+    let param_values: Vec<String> = param_names
+        .iter()
+        .map(|n| params.get(n).cloned().unwrap_or_default())
+        .collect();
+
+    let is_select = sql.trim_start().to_ascii_uppercase().starts_with("SELECT");
+
+    if is_select {
+        let mut stmt = match conn.prepare(&sql) {
+            Ok(s) => s,
+            Err(e) => return bad(StatusCode::BAD_REQUEST, format!("sql error: {e}")),
+        };
+        let col_count = stmt.column_count();
+        let col_names: Vec<String> = (0..col_count)
+            .map(|i| stmt.column_name(i).unwrap_or("?").to_string())
+            .collect();
+
+        let refs: Vec<&dyn rusqlite::types::ToSql> = param_values
+            .iter()
+            .map(|v| v as &dyn rusqlite::types::ToSql)
+            .collect();
+
+        let rows: Result<Vec<Value>, _> = stmt
+            .query_map(refs.as_slice(), |row| {
+                let mut obj = serde_json::Map::new();
+                for (i, name) in col_names.iter().enumerate() {
+                    let val: Value = match row.get_ref(i) {
+                        Ok(rusqlite::types::ValueRef::Null) => Value::Null,
+                        Ok(rusqlite::types::ValueRef::Integer(n)) => json!(n),
+                        Ok(rusqlite::types::ValueRef::Real(f)) => json!(f),
+                        Ok(rusqlite::types::ValueRef::Text(t)) => {
+                            let s = String::from_utf8_lossy(t).to_string();
+                            if let Ok(v) = serde_json::from_str::<Value>(&s) {
+                                if v.is_object() || v.is_array() { v } else { json!(s) }
+                            } else {
+                                json!(s)
+                            }
+                        }
+                        Ok(rusqlite::types::ValueRef::Blob(b)) => json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)),
+                        Err(_) => Value::Null,
+                    };
+                    obj.insert(name.clone(), val);
+                }
+                Ok(Value::Object(obj))
+            })
+            .and_then(|r| r.collect());
+
+        match rows {
+            Ok(data) => Json(json!({ "data": data, "count": data.len() })).into_response(),
+            Err(e) => bad(StatusCode::BAD_REQUEST, format!("query error: {e}")),
+        }
+    } else {
+        let refs: Vec<&dyn rusqlite::types::ToSql> = param_values
+            .iter()
+            .map(|v| v as &dyn rusqlite::types::ToSql)
+            .collect();
+
+        // Check for RETURNING clause
+        let has_returning = sql.to_ascii_uppercase().contains("RETURNING");
+        if has_returning {
+            let mut stmt = match conn.prepare(&sql) {
+                Ok(s) => s,
+                Err(e) => return bad(StatusCode::BAD_REQUEST, format!("sql error: {e}")),
+            };
+            let col_count = stmt.column_count();
+            let col_names: Vec<String> = (0..col_count)
+                .map(|i| stmt.column_name(i).unwrap_or("?").to_string())
+                .collect();
+            let rows: Result<Vec<Value>, _> = stmt
+                .query_map(refs.as_slice(), |row| {
+                    let mut obj = serde_json::Map::new();
+                    for (i, name) in col_names.iter().enumerate() {
+                        let val: Value = match row.get_ref(i) {
+                            Ok(rusqlite::types::ValueRef::Null) => Value::Null,
+                            Ok(rusqlite::types::ValueRef::Integer(n)) => json!(n),
+                            Ok(rusqlite::types::ValueRef::Real(f)) => json!(f),
+                            Ok(rusqlite::types::ValueRef::Text(t)) => json!(String::from_utf8_lossy(t).to_string()),
+                            Ok(rusqlite::types::ValueRef::Blob(b)) => json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)),
+                            Err(_) => Value::Null,
+                        };
+                        obj.insert(name.clone(), val);
+                    }
+                    Ok(Value::Object(obj))
+                })
+                .and_then(|r| r.collect());
+            match rows {
+                Ok(data) => Json(json!({ "data": data, "count": data.len() })).into_response(),
+                Err(e) => bad(StatusCode::BAD_REQUEST, format!("mutation error: {e}")),
+            }
+        } else {
+            match conn.execute(&sql, refs.as_slice()) {
+                Ok(changes) => Json(json!({
+                    "changes": changes,
+                    "last_insert_id": conn.last_insert_rowid(),
+                }))
+                .into_response(),
+                Err(e) => bad(StatusCode::BAD_REQUEST, format!("mutation error: {e}")),
+            }
+        }
+    }
+}
+
+fn extract_path_params(route_path: &str, actual_path: &str) -> HashMap<String, String> {
+    let mut params = HashMap::new();
+    let route_segs: Vec<&str> = route_path.trim_matches('/').split('/').collect();
+    let actual_segs: Vec<&str> = actual_path.trim_matches('/').split('/').collect();
+    for (r, a) in route_segs.iter().zip(actual_segs.iter()) {
+        if let Some(name) = r.strip_prefix(':') {
+            params.insert(name.to_string(), a.to_string());
+        }
+    }
+    params
+}
+
+// ── SSE streaming for worker responses ──
+
+fn stream_worker_response(
+    dir: std::path::PathBuf,
+    call_id: i64,
+    timeout: Duration,
+) -> impl Stream<Item = Result<Event, Infallible>> {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Event>(64);
+    tokio::spawn(async move {
+        _ = tx.send(Event::default().event("connected").data(format!("{{\"call_id\":{call_id}}}"))).await;
+        let start = Instant::now();
+        let mut last_seq: i64 = -1;
+        loop {
+            if start.elapsed() > timeout {
+                _ = tx.send(Event::default().event("timeout").data("{}")).await;
+                break;
+            }
+            let d = dir.clone();
+            let seq = last_seq;
+            if let Ok(Ok((chunks, status))) = tokio::task::spawn_blocking(move || -> rusqlite::Result<_> {
+                let conn = open_page_db(&d)?;
+                let mut stmt = conn.prepare(
+                    "SELECT seq, data, chunk_type FROM response_chunks WHERE call_id = ?1 AND seq > ?2 ORDER BY seq"
+                )?;
+                let chunks: Vec<(i64, String, String)> = stmt
+                    .query_map(rusqlite::params![call_id, seq], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let status: Option<String> = conn
+                    .query_row(
+                        "SELECT status FROM api_calls WHERE id = ?1",
+                        [call_id],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                Ok((chunks, status))
+            })
+            .await
+            {
+                for (s, data, chunk_type) in &chunks {
+                    last_seq = *s;
+                    _ = tx.send(Event::default().event(chunk_type.as_str()).data(data.as_str())).await;
+                }
+                if status.as_deref() == Some("done") || status.as_deref() == Some("error") {
+                    let d2 = dir.clone();
+                    if let Ok(Ok(Some(resp))) = tokio::task::spawn_blocking(move || read_response(&d2, call_id)).await {
+                        _ = tx.send(Event::default().event("complete").data(
+                            json!({"status": resp.status, "body": resp.body}).to_string()
+                        )).await;
+                    }
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    });
+    futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|ev| (Ok(ev), rx))
+    })
+}
+
+// ── The request handler ──
+
+struct ApiRequest {
+    method: String,
+    path: String,
+    query: String,
+    headers: Value,
+    body: String,
+    caller: String,
+}
+
+/// Insert an API call row and return its id.
+fn insert_call(dir: &Path, req: &ApiRequest) -> rusqlite::Result<i64> {
+    let conn = open_page_db(dir)?;
+    if let Err(e) = conn.execute_batch(API_SCHEMA) { tracing::warn!("api schema: {e}"); }
+    conn.execute(
+        "INSERT INTO api_calls (method, path, query, headers, body, caller)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![req.method, req.path, req.query, req.headers.to_string(), req.body, req.caller],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+#[derive(Debug)]
+struct ApiResponse {
+    status: u16,
+    headers: Value,
+    body: String,
+}
+
+/// Poll for the worker's response to an API call.
+fn read_response(dir: &Path, call_id: i64) -> rusqlite::Result<Option<ApiResponse>> {
+    let conn = open_page_db(dir)?;
+    conn.query_row(
+        "SELECT response_status, response_headers, response_body FROM api_calls
+         WHERE id = ?1 AND status = 'done'",
+        [call_id],
+        |r| {
+            Ok(ApiResponse {
+                status: r.get::<_, i64>(0).unwrap_or(200) as u16,
+                headers: r
+                    .get::<_, String>(1)
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or(Value::Null),
+                body: r.get::<_, String>(2).unwrap_or_default(),
+            })
+        },
+    )
+    .optional()
+}
+
+fn delivery_text_for_api(name: &str, dir: &Path, call_id: i64, method: &str, path: &str) -> String {
+    format!(
+        "[page {name} API] call #{call_id}: {method} {path}\n\
+        Read the full request: `sqlite3 -json {db} \"select * from api_calls where id={call_id}\"`\n\
+        Process it, then update the row:\n\
+        ```sql\n\
+        UPDATE api_calls SET status='done', response_status=200,\n\
+          response_body='{{\"your\":\"response\"}}',\n\
+          response_headers='{{\"content-type\":\"application/json\"}}',\n\
+          responded_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')\n\
+        WHERE id={call_id};\n\
+        ```\n\
+        Set response_status to the HTTP status code. The caller is waiting (up to 30s).\n\
+        The contract is in {dir}/CLAUDE.md.",
+        db = dir.join("page.db").display(),
+        dir = dir.display(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn log_central(
+    store: &crate::db::SharedStore,
+    page: &str,
+    method: &str,
+    path: &str,
+    status: Option<u16>,
+    caller: &str,
+    api_key_id: &str,
+    worker: &str,
+    request_body: &str,
+    response_body: &str,
+    duration_ms: u64,
+) {
+    let store = store.clone();
+    let page = page.to_string();
+    let method = method.to_string();
+    let path = path.to_string();
+    let caller = caller.to_string();
+    let api_key_id = api_key_id.to_string();
+    let worker = worker.to_string();
+    let req_body = request_body.chars().take(10000).collect::<String>();
+    let resp_body = response_body.chars().take(10000).collect::<String>();
+    tokio::spawn(async move {
+        if let Err(e) = store
+            .write_async(move |conn| {
+                conn.execute(
+                    "INSERT INTO page_api_calls (page, method, path, status, caller, api_key_id, worker, request_body, response_body, duration_ms, responded_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, strftime('%Y-%m-%dT%H:%M:%f','now'))",
+                    rusqlite::params![page, method, path, status.map(|s| s as i64), caller, api_key_id, worker, req_body, resp_body, duration_ms as i64],
+                )?;
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .await { tracing::warn!("page_api log_central: {e}"); }
+    });
+}
+
+// ── Rate limiting ──
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+struct RateBucket {
+    count: u32,
+    window_start: Instant,
+}
+
+static RATE_LIMITS: OnceLock<Mutex<HashMap<String, RateBucket>>> = OnceLock::new();
+
+fn rate_limiter() -> &'static Mutex<HashMap<String, RateBucket>> {
+    RATE_LIMITS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Returns true if the request should be allowed, false if rate-limited.
+fn check_rate_limit(page: &str, key_id: &str, limit_rpm: u32) -> bool {
+    if limit_rpm == 0 {
+        return true;
+    }
+    let bucket_key = format!("{page}:{key_id}");
+    let mut map = rate_limiter().lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let bucket = map.entry(bucket_key).or_insert(RateBucket {
+        count: 0,
+        window_start: now,
+    });
+    if now.duration_since(bucket.window_start) >= Duration::from_secs(60) {
+        bucket.count = 0;
+        bucket.window_start = now;
+    }
+    if bucket.count >= limit_rpm {
+        return false;
+    }
+    bucket.count += 1;
+    true
+}
+
+// ── RFC 7807 Problem Details error responses ──
+
+fn problem(status: StatusCode, title: &str, detail: impl Into<String>) -> Response {
+    let body = json!({
+        "type": format!("https://amux.dev/problems/{}", title.to_lowercase().replace(' ', "-")),
+        "title": title,
+        "status": status.as_u16(),
+        "detail": detail.into(),
+    });
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/problem+json")],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+fn bad(status: StatusCode, msg: impl Into<String>) -> Response {
+    let m = msg.into();
+    problem(status, status.canonical_reason().unwrap_or("Error"), m)
+}
+
+/// Handle an API request to a page. Called from the pages view route and from
+/// the public links serve path.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn handle_api_request(
+    state: &AppState,
+    page_name: &str,
+    page_dir: &Path,
+    method: &Method,
+    api_path: &str,
+    query: &str,
+    headers: &HeaderMap,
+    body_bytes: &[u8],
+    caller: &str,
+    api_key_id: &str,
+) -> Response {
+    // Path sanitization: reject traversal attempts.
+    if api_path.contains("..") || api_path.contains('\0') {
+        return problem(StatusCode::BAD_REQUEST, "Bad Request", "invalid path");
+    }
+
+    let routes_cfg = match load_routes(page_dir) {
+        Some(cfg) => cfg,
+        None => {
+            return problem(
+                StatusCode::NOT_FOUND,
+                "Not Found",
+                "this page has no API routes defined (add routes.json)",
+            );
+        }
+    };
+
+    // Body size enforcement.
+    if body_bytes.len() > routes_cfg.max_body_bytes {
+        return problem(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Payload Too Large",
+            format!(
+                "request body is {} bytes; maximum is {}",
+                body_bytes.len(),
+                routes_cfg.max_body_bytes
+            ),
+        );
+    }
+
+    let route = match match_route(&routes_cfg.routes, method.as_str(), api_path) {
+        Some(r) => r.clone(),
+        None => {
+            tracing::info!(
+                target: "amux::page_api",
+                page = %page_name, method = %method, path = %api_path,
+                measured = true, n_considered = routes_cfg.routes.len(),
+                verdict = "page_api_route_not_found",
+                "API request matched no declared route"
+            );
+            return problem(StatusCode::NOT_FOUND, "Not Found", format!("no route for {method} {api_path}"));
+        }
+    };
+
+    // Auth enforcement: require a valid API key for public routes.
+    // Internal callers (from the dashboard, behind bearer auth) always pass.
+    let is_internal = caller != "anonymous" && !caller.starts_with("api_key:");
+    if route.auth_required && api_key_id.is_empty() && !is_internal {
+        tracing::info!(
+            target: "amux::page_api",
+            page = %page_name, method = %method, path = %api_path,
+            measured = true, n_considered = 1,
+            verdict = "page_api_auth_required",
+            "API request rejected: missing or invalid API key"
+        );
+        return problem(
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized",
+            "this endpoint requires a valid API key (Authorization: Bearer pgk_...)",
+        );
+    }
+
+    // Rate limiting.
+    let rpm = route
+        .rate_limit_rpm
+        .or(routes_cfg.rate_limit_rpm)
+        .unwrap_or(0);
+    let rate_key = if api_key_id.is_empty() { caller } else { api_key_id };
+    if !check_rate_limit(page_name, rate_key, rpm) {
+        tracing::info!(
+            target: "amux::page_api",
+            page = %page_name, method = %method, path = %api_path,
+            rate_key, rpm,
+            measured = true, n_considered = 1,
+            verdict = "page_api_rate_limited",
+            "API request rate-limited"
+        );
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [
+                (header::CONTENT_TYPE, "application/problem+json"),
+                (header::RETRY_AFTER, "60"),
+            ],
+            json!({
+                "type": "https://amux.dev/problems/rate-limited",
+                "title": "Too Many Requests",
+                "status": 429,
+                "detail": format!("rate limit of {rpm} requests per minute exceeded"),
+            })
+            .to_string(),
+        )
+            .into_response();
+    }
+
+    let started = Instant::now();
+    let body_str = String::from_utf8_lossy(body_bytes).to_string();
+
+    // User JWT auth: extract claims if present. Required for user_auth routes.
+    let user_claims = extract_user_jwt(page_dir, headers, page_name);
+    if route.user_auth && user_claims.is_none() {
+        return problem(
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized",
+            "this endpoint requires a user token (login first, then use Authorization: Bearer <jwt>)",
+        );
+    }
+
+    // ── Handler dispatch ──
+    match route.handler.as_str() {
+        "auth" => {
+            let d = page_dir.to_path_buf();
+            let pn = page_name.to_string();
+            let ap = api_path.to_string();
+            let bs = body_str.clone();
+            let hdrs = headers.clone();
+            let resp = tokio::task::spawn_blocking(move || {
+                if let Err(e) = ensure_api_tables(&d) { tracing::warn!("ensure_api_tables: {e}"); }
+                handle_auth_request(&d, &pn, &ap, &bs, &hdrs)
+            })
+            .await
+            .unwrap_or_else(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")));
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            log_central(&state.store, page_name, method.as_str(), api_path, None, caller, api_key_id, "builtin:auth", &body_str, "", elapsed_ms);
+            return resp;
+        }
+        "sql" => {
+            let path_params = extract_path_params(&route.path, api_path);
+            let d = page_dir.to_path_buf();
+            let r = route.clone();
+            let bs = body_str.clone();
+            let qs = query.to_string();
+            let uc = user_claims.clone();
+            let resp = tokio::task::spawn_blocking(move || {
+                if let Err(e) = ensure_api_tables(&d) { tracing::warn!("ensure_api_tables: {e}"); }
+                handle_sql_request(&d, &r, &bs, &qs, &path_params, uc.as_ref())
+            })
+            .await
+            .unwrap_or_else(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")));
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            log_central(&state.store, page_name, method.as_str(), api_path, None, caller, api_key_id, "builtin:sql", &body_str, "", elapsed_ms);
+            return resp;
+        }
+        _ => {} // "worker" handler falls through to the worker delivery below
+    }
+
+    let hdr_map: Value = {
+        let mut m = serde_json::Map::new();
+        for (k, v) in headers.iter() {
+            if let Ok(s) = v.to_str() {
+                let key = k.as_str().to_lowercase();
+                if !["authorization", "cookie", "x-amux-app-token"].contains(&key.as_str()) {
+                    m.insert(key, json!(s));
+                }
+            }
+        }
+        Value::Object(m)
+    };
+
+    let req = ApiRequest {
+        method: method.to_string(),
+        path: api_path.to_string(),
+        query: query.to_string(),
+        headers: hdr_map,
+        body: body_str.clone(),
+        caller: caller.to_string(),
+    };
+
+    let d = page_dir.to_path_buf();
+    let call_id = match tokio::task::spawn_blocking(move || {
+        ensure_api_tables(&d)?;
+        insert_call(&d, &req)
+    })
+    .await
+    {
+        Ok(Ok(id)) => id,
+        Ok(Err(e)) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
+        Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")),
+    };
+
+    // SSE streaming: if Accept includes text/event-stream, stream the response
+    let wants_stream = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.contains("text/event-stream"))
+        .unwrap_or(false);
+
+    let worker = pages::worker_for(page_name);
+    let text = delivery_text_for_api(page_name, page_dir, call_id, method.as_str(), api_path);
+    let guard = format!("page-api:{page_name}:{call_id}");
+    let out = super::session_verbs::deliver_automated(state, &worker, &text, &guard).await;
+
+    if out.refused {
+        tracing::warn!(
+            target: "amux::page_api",
+            page = %page_name, call_id, worker = %worker,
+            reason = %out.message,
+            measured = true, n_considered = 1,
+            verdict = "page_api_delivery_refused",
+            "API call delivery to worker was refused"
+        );
+        return bad(StatusCode::SERVICE_UNAVAILABLE, "the page's worker could not be reached");
+    }
+
+    let timeout = routes_cfg
+        .timeout_secs
+        .map(|s| Duration::from_secs(s.min(120)))
+        .unwrap_or(RESPONSE_TIMEOUT);
+
+    if wants_stream {
+        let stream = stream_worker_response(page_dir.to_path_buf(), call_id, timeout);
+        return Sse::new(stream)
+            .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+            .into_response();
+    }
+
+    let dir = page_dir.to_path_buf();
+    let resp = tokio::time::timeout(timeout, async {
+        loop {
+            let d = dir.clone();
+            let cid = call_id;
+            if let Ok(Ok(Some(r))) = tokio::task::spawn_blocking(move || read_response(&d, cid)).await {
+                return Some(r);
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await;
+
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    match resp {
+        Ok(Some(api_resp)) => {
+            tracing::info!(
+                target: "amux::page_api",
+                page = %page_name, call_id, method = %method, path = %api_path,
+                status = api_resp.status, duration_ms = elapsed_ms,
+                worker = %worker,
+                measured = true, n_considered = 1,
+                verdict = "page_api_call",
+                "API call completed"
+            );
+
+            log_central(
+                &state.store,
+                page_name,
+                method.as_str(),
+                api_path,
+                Some(api_resp.status),
+                caller,
+                api_key_id,
+                &worker,
+                &body_str,
+                &api_resp.body,
+                elapsed_ms,
+            );
+
+            let status =
+                StatusCode::from_u16(api_resp.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            let content_type = api_resp
+                .headers
+                .get("content-type")
+                .and_then(Value::as_str)
+                .unwrap_or("application/json");
+
+            (
+                status,
+                [(header::CONTENT_TYPE, content_type.to_string())],
+                api_resp.body,
+            )
+                .into_response()
+        }
+        _ => {
+            tracing::warn!(
+                target: "amux::page_api",
+                page = %page_name, call_id, method = %method, path = %api_path,
+                timeout_ms = timeout.as_millis() as u64,
+                worker = %worker,
+                measured = true, n_considered = 1,
+                verdict = "page_api_timeout",
+                "API call timed out waiting for worker response"
+            );
+
+            log_central(
+                &state.store,
+                page_name,
+                method.as_str(),
+                api_path,
+                Some(504),
+                caller,
+                api_key_id,
+                &worker,
+                &body_str,
+                "",
+                elapsed_ms,
+            );
+
+            bad(StatusCode::GATEWAY_TIMEOUT, "the page's worker did not respond in time")
+        }
+    }
+}
+
+// ── Dashboard API routes for managing page APIs ──
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        // Global: all pages with APIs, all calls across pages
+        .route("/", get(global_api_list))
+        .route("/calls", get(global_calls))
+        .route("/ui", get(api_management_ui))
+        // Per-page management
+        .route("/{name}/routes", get(get_routes).put(put_routes))
+        .route("/{name}/api-keys", get(list_keys).post(create_key))
+        .route("/{name}/api-keys/{key_id}", axum::routing::delete(revoke_key))
+        .route("/{name}/calls", get(list_calls))
+        .route("/{name}/openapi", get(openapi_spec))
+}
+
+/// GET /api/page-api/{name}/openapi: generate an OpenAPI 3.1 spec from routes.json.
+async fn openapi_spec(UrlPath(name): UrlPath<String>) -> Response {
+    let Some(dir) = pages::valid_name(&name).then(|| pages::root().join(&name)) else {
+        return bad(StatusCode::BAD_REQUEST, "invalid page name");
+    };
+    if !dir.join("index.html").is_file() {
+        return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
+    }
+    let cfg = load_routes(&dir).unwrap_or_else(|| RoutesConfig {
+        routes: vec![],
+        timeout_secs: None,
+        max_body_bytes: default_max_body(),
+        rate_limit_rpm: None,
+        cors_origins: vec![],
+    });
+    let spec = generate_openapi(&name, &cfg);
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        serde_json::to_string_pretty(&spec).unwrap_or_default(),
+    )
+        .into_response()
+}
+
+fn generate_openapi(page_name: &str, cfg: &RoutesConfig) -> Value {
+    let mut paths = serde_json::Map::new();
+    for route in &cfg.routes {
+        let openapi_path = route
+            .path
+            .split('/')
+            .map(|seg| {
+                if let Some(param) = seg.strip_prefix(':') {
+                    format!("{{{param}}}")
+                } else {
+                    seg.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+
+        let method_lower = route.method.to_ascii_lowercase();
+        let methods = if method_lower == "*" {
+            vec!["get", "post", "put", "patch", "delete"]
+        } else {
+            vec![method_lower.as_str()]
+        };
+
+        let path_entry = paths
+            .entry(openapi_path)
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        for m in methods {
+            let mut op = serde_json::Map::new();
+            if !route.description.is_empty() {
+                op.insert("summary".into(), json!(route.description));
+            }
+            if route.auth_required {
+                op.insert("security".into(), json!([{"ApiKeyAuth": []}]));
+            }
+            op.insert(
+                "responses".into(),
+                json!({"200": {"description": "Success"}}),
+            );
+            if let Value::Object(ref mut m2) = path_entry {
+                m2.insert(m.to_string(), Value::Object(op));
+            }
+        }
+    }
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": format!("{page_name} API"),
+            "version": "1.0.0",
+        },
+        "paths": paths,
+        "components": {
+            "securitySchemes": {
+                "ApiKeyAuth": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "Page API key (pgk_...)"
+                }
+            }
+        }
+    })
+}
+
+/// Build CORS headers for the configured origins.
+pub(crate) fn cors_headers(cfg: &RoutesConfig, origin: Option<&str>) -> Vec<(String, String)> {
+    let mut headers = Vec::new();
+    if cfg.cors_origins.is_empty() {
+        return headers;
+    }
+    let allowed = if cfg.cors_origins.iter().any(|o| o == "*") {
+        "*".to_string()
+    } else if let Some(o) = origin {
+        if cfg.cors_origins.iter().any(|a| a == o) {
+            o.to_string()
+        } else {
+            return headers;
+        }
+    } else {
+        return headers;
+    };
+    headers.push(("access-control-allow-origin".into(), allowed));
+    headers.push((
+        "access-control-allow-methods".into(),
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS".into(),
+    ));
+    headers.push((
+        "access-control-allow-headers".into(),
+        "Authorization, Content-Type".into(),
+    ));
+    headers.push(("access-control-max-age".into(), "600".into()));
+    headers
+}
+
+async fn get_routes(UrlPath(name): UrlPath<String>) -> Response {
+    let Some(dir) = pages::valid_name(&name).then(|| pages::root().join(&name)) else {
+        return bad(StatusCode::BAD_REQUEST, "invalid page name");
+    };
+    if !dir.join("index.html").is_file() {
+        return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
+    }
+    match load_routes(&dir) {
+        Some(cfg) => Json(json!({
+            "routes": cfg.routes,
+            "timeout_secs": cfg.timeout_secs,
+            "measured": true,
+            "n_considered": cfg.routes.len(),
+        }))
+        .into_response(),
+        None => Json(json!({
+            "routes": [],
+            "measured": true,
+            "n_considered": 0,
+        }))
+        .into_response(),
+    }
+}
+
+async fn put_routes(UrlPath(name): UrlPath<String>, Json(body): Json<Value>) -> Response {
+    let Some(dir) = pages::valid_name(&name).then(|| pages::root().join(&name)) else {
+        return bad(StatusCode::BAD_REQUEST, "invalid page name");
+    };
+    if !dir.join("index.html").is_file() {
+        return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
+    }
+    let routes: Vec<RouteSpec> = match body.get("routes").and_then(Value::as_array) {
+        Some(arr) => match serde_json::from_value::<Vec<RouteSpec>>(Value::Array(arr.clone())) {
+            Ok(r) => r,
+            Err(e) => return bad(StatusCode::BAD_REQUEST, format!("invalid routes: {e}")),
+        },
+        None => return bad(StatusCode::BAD_REQUEST, "routes array is required"),
+    };
+    for r in &routes {
+        let m = r.method.to_ascii_uppercase();
+        if !["GET", "POST", "PUT", "PATCH", "DELETE", "*"].contains(&m.as_str()) {
+            return bad(
+                StatusCode::BAD_REQUEST,
+                format!("invalid method {:?} in route {}", r.method, r.path),
+            );
+        }
+        if !r.path.starts_with('/') {
+            return bad(
+                StatusCode::BAD_REQUEST,
+                format!("route path must start with /: {}", r.path),
+            );
+        }
+        if !["worker", "sql", "auth"].contains(&r.handler.as_str()) {
+            return bad(
+                StatusCode::BAD_REQUEST,
+                format!("invalid handler {:?} for route {} (must be worker, sql, or auth)", r.handler, r.path),
+            );
+        }
+        if r.handler == "sql" && r.sql_template.as_ref().map(|s| s.is_empty()).unwrap_or(true) {
+            return bad(
+                StatusCode::BAD_REQUEST,
+                format!("route {} has handler=sql but no sql_template", r.path),
+            );
+        }
+    }
+    let cfg = RoutesConfig {
+        routes,
+        timeout_secs: body.get("timeout_secs").and_then(Value::as_u64),
+        max_body_bytes: body
+            .get("max_body_bytes")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or_else(default_max_body),
+        rate_limit_rpm: body
+            .get("rate_limit_rpm")
+            .and_then(Value::as_u64)
+            .map(|v| v as u32),
+        cors_origins: body
+            .get("cors_origins")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    match std::fs::write(
+        dir.join("routes.json"),
+        serde_json::to_string_pretty(&cfg).unwrap_or_default(),
+    ) {
+        Ok(()) => Json(json!({ "ok": true, "routes": cfg.routes.len() })).into_response(),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn create_key(
+    UrlPath(name): UrlPath<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(dir) = pages::valid_name(&name).then(|| pages::root().join(&name)) else {
+        return bad(StatusCode::BAD_REQUEST, "invalid page name");
+    };
+    if !dir.join("index.html").is_file() {
+        return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
+    }
+    let key_name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .to_string();
+    let Some((key, key_hash)) = mint_api_key() else {
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, "could not generate key");
+    };
+    let id = ulid::Ulid::new().to_string().to_lowercase();
+    let created_by = headers
+        .get("x-amux-session")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("owner")
+        .to_string();
+    let d = dir.clone();
+    let id2 = id.clone();
+    let name2 = key_name.clone();
+    let kh = key_hash.clone();
+    match tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
+        let conn = open_page_db(&d)?;
+        conn.execute_batch(API_SCHEMA)?;
+        conn.execute(
+            "INSERT INTO api_keys (id, name, key_hash, created_at) VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            rusqlite::params![id2, name2, kh],
+        )?;
+        Ok(())
+    })
+    .await
+    {
+        Ok(Ok(())) => {
+            tracing::info!(
+                target: "amux::page_api",
+                page = %name, key_id = %id, key_name = %key_name,
+                created_by = %created_by,
+                measured = true, n_considered = 1,
+                verdict = "page_api_key_created",
+                "API key created for page"
+            );
+            Json(json!({
+                "id": id,
+                "name": key_name,
+                "key": key,
+                "created_by": created_by,
+                "note": "Save this key; it will not be shown again."
+            }))
+            .into_response()
+        }
+        Ok(Err(e)) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")),
+    }
+}
+
+async fn list_keys(UrlPath(name): UrlPath<String>) -> Response {
+    let Some(dir) = pages::valid_name(&name).then(|| pages::root().join(&name)) else {
+        return bad(StatusCode::BAD_REQUEST, "invalid page name");
+    };
+    if !dir.join("index.html").is_file() {
+        return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
+    }
+    let d = dir.clone();
+    match tokio::task::spawn_blocking(move || -> rusqlite::Result<Vec<Value>> {
+        let conn = open_page_db(&d)?;
+        if let Err(e) = conn.execute_batch(API_SCHEMA) { tracing::warn!("api schema: {e}"); }
+        let mut stmt =
+            conn.prepare("SELECT id, name, created_at, revoked_at, last_used_at FROM api_keys ORDER BY created_at DESC")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(json!({
+                    "id": r.get::<_, String>(0)?,
+                    "name": r.get::<_, String>(1)?,
+                    "created_at": r.get::<_, String>(2)?,
+                    "revoked_at": r.get::<_, Option<String>>(3)?,
+                    "last_used_at": r.get::<_, Option<String>>(4)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+    .await
+    {
+        Ok(Ok(keys)) => {
+            let n = keys.len();
+            Json(json!({ "keys": keys, "measured": true, "n_considered": n })).into_response()
+        }
+        Ok(Err(e)) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")),
+    }
+}
+
+async fn revoke_key(UrlPath((name, key_id)): UrlPath<(String, String)>) -> Response {
+    let Some(dir) = pages::valid_name(&name).then(|| pages::root().join(&name)) else {
+        return bad(StatusCode::BAD_REQUEST, "invalid page name");
+    };
+    if !dir.join("index.html").is_file() {
+        return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
+    }
+    let d = dir.clone();
+    let kid = key_id.clone();
+    match tokio::task::spawn_blocking(move || -> rusqlite::Result<usize> {
+        let conn = open_page_db(&d)?;
+        if let Err(e) = conn.execute_batch(API_SCHEMA) { tracing::warn!("api schema: {e}"); }
+        conn.execute(
+            "UPDATE api_keys SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND revoked_at IS NULL",
+            [&kid],
+        )
+    })
+    .await
+    {
+        Ok(Ok(1)) => {
+            tracing::info!(
+                target: "amux::page_api",
+                page = %name, key_id = %key_id,
+                measured = true, n_considered = 1,
+                verdict = "page_api_key_revoked",
+                "API key revoked"
+            );
+            Json(json!({ "ok": true })).into_response()
+        }
+        Ok(Ok(_)) => bad(StatusCode::NOT_FOUND, "key not found or already revoked"),
+        Ok(Err(e)) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct CallsQuery {
+    #[serde(default = "default_limit")]
+    limit: usize,
+    #[serde(default)]
+    status: String,
+}
+fn default_limit() -> usize { 50 }
+
+async fn list_calls(UrlPath(name): UrlPath<String>, Query(q): Query<CallsQuery>) -> Response {
+    let Some(dir) = pages::valid_name(&name).then(|| pages::root().join(&name)) else {
+        return bad(StatusCode::BAD_REQUEST, "invalid page name");
+    };
+    if !dir.join("index.html").is_file() {
+        return bad(StatusCode::NOT_FOUND, format!("no page named {name}"));
+    }
+    let d = dir.clone();
+    let limit = q.limit.min(500);
+    let status_filter = q.status.clone();
+    match tokio::task::spawn_blocking(move || -> rusqlite::Result<Vec<Value>> {
+        let conn = open_page_db(&d)?;
+        if let Err(e) = conn.execute_batch(API_SCHEMA) { tracing::warn!("api schema: {e}"); }
+        let sql = if status_filter.is_empty() {
+            format!(
+                "SELECT id, method, path, query, caller, status, response_status, created_at, responded_at
+                 FROM api_calls ORDER BY id DESC LIMIT {limit}"
+            )
+        } else {
+            format!(
+                "SELECT id, method, path, query, caller, status, response_status, created_at, responded_at
+                 FROM api_calls WHERE status = ?1 ORDER BY id DESC LIMIT {limit}"
+            )
+        };
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = if status_filter.is_empty() {
+            stmt.query_map([], row_to_value)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            stmt.query_map([&status_filter], row_to_value)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        Ok(rows)
+    })
+    .await
+    {
+        Ok(Ok(calls)) => {
+            let n = calls.len();
+            Json(json!({ "calls": calls, "measured": true, "n_considered": n })).into_response()
+        }
+        Ok(Err(e)) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")),
+    }
+}
+
+fn row_to_value(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": r.get::<_, i64>(0)?,
+        "method": r.get::<_, String>(1)?,
+        "path": r.get::<_, String>(2)?,
+        "query": r.get::<_, Option<String>>(3)?,
+        "caller": r.get::<_, Option<String>>(4)?,
+        "status": r.get::<_, String>(5)?,
+        "response_status": r.get::<_, Option<i64>>(6)?,
+        "created_at": r.get::<_, String>(7)?,
+        "responded_at": r.get::<_, Option<String>>(8)?,
+    }))
+}
+
+/// Authenticate an API request using the `Authorization: Bearer pgk_...`
+/// header or `?api_key=pgk_...` query param. Returns the key id or None.
+pub(crate) fn authenticate_api_key(dir: &Path, headers: &HeaderMap, query: &str) -> Option<String> {
+    let key = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(String::from)
+        .or_else(|| {
+            query
+                .split('&')
+                .find_map(|p| p.strip_prefix("api_key="))
+                .map(String::from)
+        })?;
+
+    if !key.starts_with("pgk_") {
+        return None;
+    }
+
+    let h = hash_key(&key);
+    let conn = open_page_db(dir).ok()?;
+    if let Err(e) = conn.execute_batch(API_SCHEMA) { tracing::warn!("api schema: {e}"); }
+    let id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM api_keys WHERE key_hash = ?1 AND revoked_at IS NULL",
+            [&h],
+            |r| r.get(0),
+        )
+        .ok();
+
+    if let Some(ref kid) = id {
+        if let Err(e) = conn.execute(
+            "UPDATE api_keys SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
+            [kid],
+        ) { tracing::warn!("api_key last_used_at: {e}"); }
+    }
+
+    id
+}
+
+// ── CLAUDE.md contract addendum for API pages ──
+
+pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String {
+    let mut s = String::from("\n## API endpoints\n\n\
+        This page exposes API endpoints with three handler types:\n\n\
+        - **worker**: requests are delivered to you for AI-powered processing\n\
+        - **sql**: queries execute directly against page.db (no worker needed)\n\
+        - **auth**: built-in user management (signup, login, JWT tokens)\n\n\
+        ### Worker-handled routes\n\n\
+        When you receive an API call message:\n\n\
+        1. Read it: `sqlite3 -json page.db \"select * from api_calls where status='pending'\"`\n\
+        2. Process the request using the method, path, query, headers and body fields.\n\
+        3. Write your response:\n\
+        ```sql\n\
+        UPDATE api_calls SET status='done', response_status=200,\n\
+          response_body='{\"result\": \"your data\"}',\n\
+          response_headers='{\"content-type\": \"application/json\"}',\n\
+          responded_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')\n\
+        WHERE id=<call_id>;\n\
+        ```\n\
+        For streaming responses, write chunks to `response_chunks`:\n\
+        ```sql\n\
+        INSERT INTO response_chunks (call_id, seq, data) VALUES (<id>, 1, 'chunk...');\n\
+        ```\n\
+        Then set status='done' when finished. Clients using `Accept: text/event-stream`\n\
+        receive chunks via SSE as they are written.\n\n\
+        ### SQL routes\n\n\
+        Routes with `handler: \"sql\"` execute their `sql_template` directly against page.db.\n\
+        Named params (`:user_id`, `:title`, etc.) bind from JWT claims, path params,\n\
+        request body and query string. No worker delivery needed.\n\n\
+        ### Auth routes\n\n\
+        Built-in user management. Users table created automatically.\n\
+        - POST /auth/signup: { email, password, name } -> { token, user }\n\
+        - POST /auth/login: { email, password } -> { token, user }\n\
+        - GET /auth/me: (JWT required) -> { user }\n\n\
+        Routes with `user_auth: true` require a valid user JWT from Authorization header.\n\
+        The JWT carries user_id, email, role, scoped to this page.\n\n\
+        ### Security model\n\n\
+        Two auth layers can be combined:\n\
+        - `auth_required: true` (default): external callers need `Authorization: Bearer pgk_...` (API key)\n\
+        - `user_auth: true`: callers need a valid user JWT from /auth/login\n\
+        Rate limits can be set per route or globally in routes.json.\n\
+        Passwords are hashed with PBKDF2-SHA256 (100k iterations).\n\
+        JWTs use HS256, scoped per page, 7-day expiry.\n\n\
+        ### Declared routes\n\n");
+    for r in routes {
+        let auth_note = if r.auth_required { " [api-key]" } else { " [public]" };
+        let user_note = if r.user_auth { " [user-jwt]" } else { "" };
+        let handler_note = match r.handler.as_str() {
+            "sql" => " [sql]",
+            "auth" => " [auth]",
+            _ => " [worker]",
+        };
+        s.push_str(&format!(
+            "- `{} {}`{}{}{} {}\n",
+            r.method, r.path, handler_note, auth_note, user_note, r.description
+        ));
+    }
+    s
+}
+
+// ── Global API management endpoints ──
+
+async fn global_api_list() -> Response {
+    let root = pages::root();
+    let mut result = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let dir = root.join(&name);
+            if !dir.join("routes.json").is_file() {
+                continue;
+            }
+            let cfg = load_routes(&dir);
+            let page_json: Value = std::fs::read_to_string(dir.join("page.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(Value::Null);
+            let worker = page_json
+                .get("worker")
+                .and_then(Value::as_str)
+                .unwrap_or(&name)
+                .to_string();
+            let route_count = cfg.as_ref().map(|c| c.routes.len()).unwrap_or(0);
+            let handlers: Vec<String> = cfg
+                .as_ref()
+                .map(|c| {
+                    let mut h: Vec<String> = c.routes.iter().map(|r| r.handler.clone()).collect();
+                    h.sort();
+                    h.dedup();
+                    h
+                })
+                .unwrap_or_default();
+            result.push(json!({
+                "name": name,
+                "worker": worker,
+                "route_count": route_count,
+                "handlers": handlers,
+                "title": page_json.get("title").and_then(Value::as_str).unwrap_or(&name),
+                "description": page_json.get("description").and_then(Value::as_str).unwrap_or(""),
+                "routes": cfg.map(|c| c.routes).unwrap_or_default(),
+            }));
+        }
+    }
+    let n = result.len();
+    Json(json!({ "pages": result, "measured": true, "n_considered": n })).into_response()
+}
+
+#[derive(Deserialize)]
+struct GlobalCallsQuery {
+    #[serde(default = "default_limit")]
+    limit: usize,
+    #[serde(default)]
+    page: String,
+    #[serde(default)]
+    worker: String,
+}
+
+async fn global_calls(Query(q): Query<GlobalCallsQuery>) -> Response {
+    let state = match app_state() {
+        Some(s) => s,
+        None => return bad(StatusCode::INTERNAL_SERVER_ERROR, "state not ready"),
+    };
+    let limit = q.limit.min(500);
+    let page_filter = q.page.clone();
+    let worker_filter = q.worker.clone();
+    let store = state.store.clone();
+    match store.read_async(move |conn| -> anyhow::Result<Vec<Value>> {
+        let mut conditions = vec!["1=1".to_string()];
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        let mut idx = 1;
+        if !page_filter.is_empty() {
+            conditions.push(format!("page = ?{idx}"));
+            params.push(Box::new(page_filter));
+            idx += 1;
+        }
+        if !worker_filter.is_empty() {
+            conditions.push(format!("worker = ?{idx}"));
+            params.push(Box::new(worker_filter));
+            #[allow(unused_assignments)]
+            { idx += 1; }
+        }
+        let sql = format!(
+            "SELECT page, method, path, status, caller, api_key_id, worker, duration_ms, responded_at
+             FROM page_api_calls WHERE {} ORDER BY rowid DESC LIMIT {}",
+            conditions.join(" AND "),
+            limit
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let rows = stmt
+            .query_map(refs.as_slice(), |r| {
+                Ok(json!({
+                    "page": r.get::<_, String>(0)?,
+                    "method": r.get::<_, String>(1)?,
+                    "path": r.get::<_, String>(2)?,
+                    "status": r.get::<_, Option<i64>>(3)?,
+                    "caller": r.get::<_, Option<String>>(4)?,
+                    "api_key_id": r.get::<_, Option<String>>(5)?,
+                    "worker": r.get::<_, Option<String>>(6)?,
+                    "duration_ms": r.get::<_, Option<i64>>(7)?,
+                    "responded_at": r.get::<_, Option<String>>(8)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+    .await
+    {
+        Ok(calls) => {
+            let n = calls.len();
+            Json(json!({ "calls": calls, "measured": true, "n_considered": n })).into_response()
+        }
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
+    }
+}
+
+async fn api_management_ui() -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        API_MANAGEMENT_HTML,
+    )
+        .into_response()
+}
+
+const API_MANAGEMENT_HTML: &str = include_str!("page_api_ui.html");
