@@ -145,6 +145,27 @@ polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls")"
 kill $holder $line 2>/dev/null; wait $holder $line 2>/dev/null || true
 wait "$w" && ok "it runs once the line ahead is gone" || bad "it never ran: $(cat "$H/long.err")"
 
+# 5c. A waiter whose ticket is gone puts it back at its place, and a pid that ps
+# leaves out while it is alive keeps its ticket (desktop, 12-22: a land waited
+# 4 h with no ticket while later lands took the slots).
+: > "$H/runs"; rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"; L="$H/.amux/locks/land-gate"
+sleep 600 & holder=$!
+echo "$holder busy 1" > "$L/slot-1/owner"
+AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'gate k1' 2> "$H/k1.err" & k1=$!
+for _ in $(seq 1 120); do t1="$(ls "$L" | grep '^wait-' | head -1 || true)"; [ -z "$t1" ] || break; sleep 0.5; done
+rm -f -- "$L/${t1:?no ticket for k1}"
+for _ in $(seq 1 120); do [ ! -f "$L/$t1" ] || break; sleep 0.5; done
+{ [ -s "$L/$t1" ] && grep -q 'verdict=land_gate_ticket_restored' "$H/k1.err"; } && ok "a lost ticket is put back under its own name, and said" || bad "ticket not restored: $(ls "$L"; cat "$H/k1.err")"
+k1pid="$(head -1 "$L/$t1")"
+( ps() { command ps "$@" | grep -v "^ *$k1pid " || true; }
+  AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'gate k2' 2> "$H/k2.err" ) & k2=$!
+for _ in $(seq 1 120); do ! grep -q 'land_gate_slot_wait' "$H/k2.err" 2>/dev/null || break; sleep 0.5; done
+sleep 3
+! grep -q 'verdict=land_gate_ticket_dropped' "$H/k2.err" && grep -q 'at place 2 of 2' "$H/k2.err" && ok "a live waiter that ps leaves out keeps its place" || bad "live waiter dropped: $(cat "$H/k2.err")"
+kill "$holder"; wait "$holder" 2>/dev/null || true
+wait "$k1" "$k2"
+[ "$(awk '$1=="start"{print $2}' "$H/runs" | paste -sd' ' -)" = "k1 k2" ] && ok "and the longer waiter still goes first" || bad "order: $(cat "$H/runs")"
+
 # 4. The gate's exit status comes through, and 0 slots means no limit.
 rc=0; AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'exit 7' 2>/dev/null || rc=$?
 [ "$rc" = 7 ] && ok "the gate's exit status comes through" || bad "exit status lost"
