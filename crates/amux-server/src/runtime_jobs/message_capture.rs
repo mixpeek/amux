@@ -616,7 +616,6 @@ mod tests {
     fn capture_skip_reason_names_the_first_failing_clause() {
         use crate::api::session_verbs::{capture_skip_reason, CaptureFacts};
         let ok = CaptureFacts { landed: true, titled_or_qualifier: true, ..Default::default() };
-        assert_eq!(capture_skip_reason(CaptureFacts { isolated: true, board_off: true, ..ok }), "isolated");
         assert_eq!(capture_skip_reason(CaptureFacts { board_off: true, ..ok }), "board_off");
         assert_eq!(capture_skip_reason(CaptureFacts { pane_typed: true, ..ok }), "pane_typed");
         assert_eq!(capture_skip_reason(CaptureFacts { landed: false, ..ok }), "not_landed");

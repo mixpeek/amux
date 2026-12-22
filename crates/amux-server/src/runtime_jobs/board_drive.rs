@@ -8152,7 +8152,10 @@ async fn drive_lane<F: Fleet>(state: &AppState, fleet: &F, lane: &str) -> LaneTr
     // (amux-helper: CC_AUTO_PICKUP=0), and the handoff placed at the isolated
     // skip below was never reached for it (AMUX-5668, measured on the live
     // /api/debug/board-drive trace).
-    if fleet.is_isolated(lane) {
+    // An isolated worker with its own board on keeps its cards (2026-12-21).
+    if fleet.is_isolated(lane)
+        && !(crate::api::session_verbs::session_is_isolated(lane) && crate::api::board_lifecycle::lane_has_board(lane))
+    {
         hand_off_isolated(state, fleet, lane).await;
     }
     crate::api::session_verbs::note_project_env_ignored(

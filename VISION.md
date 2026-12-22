@@ -146,8 +146,8 @@ change.
 
 ### A9. Isolation means isolation
 
-An isolated worker gets direct owner-to-CLI transport: no board, no injected prompts, no
-routing. Only the exceptions the owner configured reach it (`crates/amux-server/CLAUDE.md`).
+An isolated worker gets direct owner-to-CLI transport: no injected prompts, no routing, and no
+messages to or from other workers. It has a board only when the owner turns that on. Only the exceptions the owner configured reach it (`crates/amux-server/CLAUDE.md`).
 
 ### A10. One source per fact
 

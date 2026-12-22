@@ -31,6 +31,11 @@ STATE = os.path.join(AMUX_HOME, "tools", "state.json")
 LOG = os.path.join(AMUX_HOME, "logs", "tools-mcp.jsonl")
 IDLE_S = int(os.environ.get("AMUX_TOOLS_IDLE_S", "1800"))
 CALL_TIMEOUT_S = int(os.environ.get("AMUX_TOOLS_CALL_TIMEOUT_S", "600"))
+INSTALL_TIMEOUT_S = int(os.environ.get("AMUX_TOOLS_INSTALL_TIMEOUT_S", "900"))
+# A failed install is not retried for this long, so a worker looping on an app
+# that cannot install here does not start a download per call.
+INSTALL_RETRY_S = 600
+HERE = os.path.dirname(os.path.abspath(__file__))
 PROTOCOL = "2025-06-18"
 OUT = threading.Lock()
 
@@ -250,10 +255,79 @@ class App:
 
 APPS = {}
 APPS_LOCK = threading.Lock()
+INSTALL_LOCK = threading.Lock()
+INSTALL_TRIED = {}  # app id -> (time of the attempt, why it failed)
+
+
+def registry_tools():
+    """Apps in the registry copy the last sync installed that have a CLI."""
+    try:
+        r = json.load(open(os.path.join(AMUX_HOME, "tools", "lib", "registry.json")))
+    except (OSError, ValueError):
+        return set()
+    return {tid for tid, t in r.get("tools", {}).items()
+            if t.get("enabled", True) is not False and "cli" in t.get("kinds", ("cli", "web"))}
+
+
+def why_not_installed(tid, stderr_tail):
+    """The installer's own reason, from state.json, else its last log line."""
+    try:
+        st = (json.load(open(STATE)).get("tools") or {}).get(tid) or {}
+    except (OSError, ValueError):
+        st = {}
+    for key in ("cli_unsupported", "cli_error", "cli_pending", "error"):
+        if st.get(key):
+            return f"{key.replace('_', ' ')}: {st[key] if not isinstance(st[key], list) else ', '.join(st[key])}"
+    if "tools_sync_busy" in stderr_tail:
+        return "another sync is running; try again in a few minutes"
+    return stderr_tail[-300:] or "the installer finished without installing it"
+
+
+def install_on_demand(tid):
+    """Install one app the first time a worker asks for it (MSG-161459: apps
+    install on first use). Runs this machine's installer for that app alone,
+    bounded by AMUX_TOOLS_INSTALL_TIMEOUT_S. Returns None when it is installed,
+    else the reason, which the caller passes to the worker."""
+    with INSTALL_LOCK:
+        if tid in installed():
+            return None
+        tried = INSTALL_TRIED.get(tid)
+        if tried and time.time() - tried[0] < INSTALL_RETRY_S:
+            return tried[1]
+        script = os.path.join(HERE, "sync.py")
+        if not os.path.exists(script):
+            return "no installer beside the proxy (sync.py)"
+        env = dict(os.environ, AMUX_TOOLS_APPS=tid, AMUX_SESSION=os.environ.get("AMUX_SESSION") or "tools-proxy",
+                   PATH=os.path.expanduser("~/.local/bin") + os.pathsep + os.environ.get("PATH", ""))
+        t0 = time.time()
+        log("tools_install_on_demand_started", app=tid)
+        try:
+            r = subprocess.run([sys.executable, script, "--only", tid], env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=INSTALL_TIMEOUT_S)
+            tail = (r.stderr or "").strip().splitlines()
+            tail = tail[-1] if tail else ""
+        except subprocess.TimeoutExpired:
+            tail = f"the install took longer than {INSTALL_TIMEOUT_S}s and was stopped"
+        except OSError as e:
+            tail = f"the installer could not start: {e}"
+        if tid in installed():
+            INSTALL_TRIED.pop(tid, None)
+            log("tools_install_on_demand", app=tid, ok=True, ms=int((time.time() - t0) * 1000), measured=True)
+            return None
+        why = why_not_installed(tid, tail)
+        INSTALL_TRIED[tid] = (time.time(), why)
+        log("tools_install_on_demand", app=tid, ok=False, why=why[:300], ms=int((time.time() - t0) * 1000), measured=True)
+        return why
 
 
 def app(tid):
     inst = installed()
+    if tid not in inst and tid in registry_tools():
+        why = install_on_demand(tid)
+        inst = installed()
+        if tid not in inst:
+            raise LookupError(f"{tid!r} is not installed on this machine and installing it now failed ({why}). "
+                              f"craft_apps lists what is installed: {', '.join(sorted(inst)) or 'none yet'}")
     if tid not in inst:
         raise LookupError(f"{tid!r} is not installed; craft_apps lists what is: {', '.join(sorted(inst)) or 'none yet'}")
     with APPS_LOCK:
@@ -319,7 +393,9 @@ def handle_call(name, args):
                     "version": (v.get("cli") or {}).get("tag"), "tools": (v.get("cli") or {}).get("mcp_tools"),
                     "folder": craft_dir(k), "library": library_roots()}
                    for k, v in sorted(inst.items())]
-            note = "" if out else " None installed yet: scripts/tools/sync.py installs them."
+            more = sorted(registry_tools() - set(inst))
+            note = (f"\nNot installed yet, installed on the first craft_tools or craft_call: {', '.join(more)}"
+                    if more else "" if out else " None installed yet: scripts/tools/sync.py installs them.")
             return text(json.dumps(out, indent=1) + note)
         if name == "craft_tools":
             res = app(tid).call("tools/list", {})

@@ -4799,6 +4799,13 @@ print(json.dumps({"kind":"cli-argument-refused","operation":os.environ["OP"],
 
 cmd_board() {
   local AMUX_API="${AMUX_API:-https://localhost:8824}"
+  # An isolated worker's launch clears AMUX_SESSION and leaves its name in
+  # AMUX_ISOLATED_WORKER. Without a name these calls read as the owner at a
+  # terminal, so its cards were the owner's and its Board switch was never
+  # asked (2026-12-21). It is itself here; the server decides if it has a board.
+  if [[ -z "${AMUX_SESSION:-}${AMUX_WORKER:-}" && -n "${AMUX_ISOLATED_WORKER:-}" ]]; then
+    local -x AMUX_SESSION="$AMUX_ISOLATED_WORKER" AMUX_WORKER="$AMUX_ISOLATED_WORKER"
+  fi
   local subcmd="${1:-help}"; shift 2>/dev/null || true
 
   case "$subcmd" in
@@ -6411,7 +6418,7 @@ for tag in item.get('tags',[]):
       # the flag now, where it can actually fire.
       local _lsout
       if [ -n "$_hdr" ]; then
-        _lsout=$(_curl -sk -D "$_hdr" "$AMUX_API/api/board?$_lsq")
+        _lsout=$(_curl -sk -D "$_hdr" -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/board?$_lsq")
       else
         _lsout=$(_curl -sk "$AMUX_API/api/board?$_lsq")
       fi

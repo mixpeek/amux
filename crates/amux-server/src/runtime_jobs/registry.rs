@@ -130,6 +130,7 @@ pub mod ids {
     pub const STORAGE: &str = "storage";
     pub const HEARTBEAT: &str = "heartbeat";
     pub const TAILNET_WATCH: &str = "tailnet-watch";
+    pub const TOOLS_SYNC: &str = "tools-sync";
     pub const TELEGRAM_POLL: &str = "telegram-poll";
     pub const BRIDGE_OUTBOUND: &str = "bridge-outbound";
     pub const BRIDGE_DISCORD: &str = "bridge-discord";
@@ -204,6 +205,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::STORAGE,
     ids::HEARTBEAT,
     ids::TAILNET_WATCH,
+    ids::TOOLS_SYNC,
     ids::TELEGRAM_POLL,
     ids::BRIDGE_OUTBOUND,
     ids::BRIDGE_DISCORD,
@@ -696,6 +698,20 @@ pub const CATALOG: &[Doc] = &[
         env: NO_ENV,
         pref: None,
         detail: None,
+    },
+    Doc {
+        id: ids::TOOLS_SYNC,
+        name: "Optional tools",
+        purpose: "With AMUX_TOOLS=1, installs and updates the Craft apps on this machine (scripts/tools/sync.py), two minutes after a start and then every six hours, one run at a time; the last run is in /health under `tools`.",
+        env: &[EnvControl {
+            var: "AMUX_TOOLS",
+            effect: "1 = install and update the apps; unset or 0 = the loop ticks and does nothing (the switch is read each tick, so no restart is needed)",
+            // The loop is spawned either way and checks the switch per tick,
+            // so no value stops the job from being spawned.
+            off: None,
+        }],
+        pref: None,
+        detail: Some("/health"),
     },
     Doc {
         id: ids::TELEGRAM_POLL,

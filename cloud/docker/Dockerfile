@@ -190,6 +190,11 @@ COPY amux /usr/local/bin/amux
 # The system libraries the Craft apps' Linux command-line builds load (docs/design/external-tools.md).
 COPY scripts/tools/linux-runtime-deps.sh /tmp/linux-runtime-deps.sh
 RUN bash /tmp/linux-runtime-deps.sh && rm -rf /tmp/linux-runtime-deps.sh /var/lib/apt/lists/*
+# The Craft apps' installer and its registry, in the repo's layout, so a container
+# with AMUX_TOOLS=1 installs them (runtime_jobs/tools_sync.rs looks here) and
+# workers' first craft call installs an app on demand.
+COPY scripts/tools /usr/local/share/amux/scripts/tools
+COPY tools/registry.json /usr/local/share/amux/tools/registry.json
 RUN chmod 0755 /usr/local/bin/amux-server-rs /usr/local/bin/amux-rs /usr/local/bin/amux
 
 WORKDIR /app

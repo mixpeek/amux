@@ -115,7 +115,7 @@ pub fn routes() -> Router<AppState> {
             "/{id}/artifacts/{aid}",
             axum::routing::patch(patch_artifact).delete(delete_artifact),
         )
-        .layer(axum::middleware::from_fn(refuse_isolated_caller))
+        .layer(axum::middleware::from_fn(refuse_board_off_caller))
 }
 
 /// Refusal counts per (worker, path) at which `board_off_write_retried` warns:
@@ -143,22 +143,20 @@ fn note_board_off_refusal(worker: &str, path: &str) -> Option<u64> {
     board_off_warn_at(*n).then_some(*n)
 }
 
-/// An ISOLATED worker has no board (owner, 2026-10-10: "isolated = no
-/// understanding of board").
+/// A worker whose Board switch is off has no board, isolated or not.
 ///
-/// Isolation already stopped the board from reaching the lane: no prompt
-/// capture, no dispatch, no board-drive resume. The other direction stayed
-/// open. Two isolated lanes, amux-helper and mxp-gs12, created, closed and
-/// appended to cards through this API on 2026-10-10 because their own
-/// instructions told them to, and the owner-policy then answered those cards'
-/// asks back into the isolated lanes. Refusing here closes that loop for every
-/// verb: list, read and write.
+/// Isolation alone no longer refuses (owner, 2026-12-21: "Isolated should still
+/// support board, isolated just means it cant communicate with other workers").
+/// An isolated worker's board is opt-in by its own switch (`board_unused_in`).
+/// Two isolated lanes once wrote cards because their instructions told them to,
+/// and the replies came back into them; that stays closed at the queue, which
+/// types no card note into an isolated lane or out of one
+/// (`session_verbs::isolated_card_note_refusal`).
 ///
 /// The caller is named by `X-Amux-Worker` / `X-Amux-Session`, the attribution
 /// every board write already uses. The owner (a verified local member, i.e. the
-/// dashboard) is never refused, so the owner can still put a card on an isolated
-/// lane's board by hand.
-async fn refuse_isolated_caller(
+/// dashboard) is never refused.
+async fn refuse_board_off_caller(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
@@ -168,11 +166,11 @@ async fn refuse_isolated_caller(
         // An admin-group worker keeps the board even when isolated (owner, 2026-10-17).
         // A worker with every Board tab switch off has no board either (same day:
         // "if all these are off, the board is not used").
-        let unused = !name.is_empty() && !crate::api::session_verbs::session_is_isolated(&name)
-            && crate::api::board_lifecycle::board_unused(&name)
+        let unused = !name.is_empty() && crate::api::board_lifecycle::board_unused(&name)
             && !crate::api::session_verbs::is_admin_worker(&name);
         if unused {
-            tracing::info!(target: "amux::board", session = %name, method = %req.method(), path = %req.uri().path(),
+            let isolated = crate::api::session_verbs::session_is_isolated(&name);
+            tracing::info!(target: "amux::board", session = %name, isolated, method = %req.method(), path = %req.uri().path(),
                 measured = true, n_considered = 1, verdict = "board_unused_refused",
                 "board: refused a request from a worker whose board switches are all off");
             // AF-1791: a refusal that repeats is a script or standing
@@ -192,32 +190,14 @@ async fn refuse_isolated_caller(
                 // ONE SHARED RECORD (owner, 2026-12-13; docs/design/task-handoff.md):
                 // private task files drift from the board and nobody can see a
                 // lost task, so the remedy is the explicit switch, not a ledger.
-                "how": format!("Turn your board on explicitly: PATCH /api/sessions/{name}/config {{\"board_enabled\": true, \"reason\": \"<why>\"}}. \
+                "how": if isolated {
+                    "Only the owner can turn on an isolated worker's board, in the worker's Board tab. Until then keep task state in your own files.".to_string()
+                } else {
+                    format!("Turn your board on explicitly: PATCH /api/sessions/{name}/config {{\"board_enabled\": true, \"reason\": \"<why>\"}}. \
                                 It records only and never types into you. A peer in your reach can do the same for you with a reason, \
-                                and the owner can in the worker's Board tab."),
+                                and the owner can in the worker's Board tab.")
+                },
             }));
-        }
-        if !name.is_empty() && crate::api::session_verbs::session_is_isolated(&name)
-            && !crate::api::session_verbs::is_admin_worker(&name)
-        {
-            tracing::info!(
-                target: "amux::board",
-                session = %name,
-                method = %req.method(),
-                path = %req.uri().path(),
-                measured = true,
-                n_considered = 1,
-                verdict = "isolated_board_refused",
-                "board: refused a request from an isolated worker; isolated lanes have no board"
-            );
-            return err(
-                StatusCode::FORBIDDEN,
-                json!({
-                    "error": format!("'{name}' is an isolated worker, and isolated workers have no board"),
-                    "code": "isolated_no_board",
-                    "how": "Keep task state in your own files (a ledger in the repo you work in). The owner can still edit the board from the dashboard.",
-                }),
-            );
         }
     }
     next.run(req).await
@@ -9750,18 +9730,19 @@ mod overlap_reconciliation_tests {
         assert_eq!(permit["allowed"], true);
     }
 
-    /// The owner, 2026-10-10: "isolated = no understanding of board". An isolated
-    /// worker is refused on every board verb, an ordinary worker and the owner
-    /// are not. Both directions, so a guard that refused everyone, or no one,
-    /// fails here.
+    /// Isolated x board on/off (owner, 2026-12-21). Off refuses every verb with
+    /// the ordinary `board_off`; on lists, reads, creates and appends. An
+    /// ordinary worker is the control for a guard that refuses everyone or no one.
     #[tokio::test]
-    async fn an_isolated_worker_is_refused_by_the_board_and_others_are_not() {
+    async fn an_isolated_worker_has_a_board_exactly_when_its_own_switch_is_on() {
         let dir = tempfile::tempdir().expect("tempdir");
         let _home = crate::api::settings::test_env::set_home(dir.path());
         std::fs::create_dir_all(dir.path().join("sessions")).expect("sessions");
         std::fs::write(dir.path().join("sessions/raw.env"), "CC_ISOLATED=\"1\"\n").expect("w");
+        std::fs::write(dir.path().join("sessions/rawon.env"), "CC_ISOLATED=\"1\"\nAMUX_BOARD_FORCE_ADHERENCE=\"1\"\n").expect("w");
         std::fs::write(dir.path().join("sessions/normal.env"), "CC_TAGS=\"amux\"\nCC_AUTO_PICKUP=1\n").expect("w");
         assert!(crate::api::session_verbs::session_is_isolated("raw"), "premise");
+        assert!(crate::api::session_verbs::session_is_isolated("rawon"), "premise");
         assert!(!crate::api::session_verbs::session_is_isolated("normal"), "premise");
 
         let db = store();
@@ -9776,19 +9757,25 @@ mod overlap_reconciliation_tests {
         ] {
             let (status, body) = call(&app, method, uri, "raw", body).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {body}");
-            assert_eq!(body["code"], "isolated_no_board", "{method} {uri}: {body}");
+            assert_eq!(body["code"], "board_off", "{method} {uri}: {body}");
+            assert!(body["how"].as_str().unwrap().contains("Only the owner"), "{body}");
         }
-        let (status, body) = call(&app, "GET", "/api/board", "normal", None).await;
-        assert_eq!(status, StatusCode::OK, "ordinary worker list: {body}");
-        let (status, body) = call(
-            &app,
-            "POST",
-            "/api/board",
-            "normal",
-            Some(json!({"title": "ordinary lane card", "status": "todo"})),
-        )
-        .await;
-        assert!(status.is_success(), "ordinary worker create: {status} {body}");
+        for who in ["rawon", "normal"] {
+            let (status, body) = call(&app, "GET", "/api/board", who, None).await;
+            assert_eq!(status, StatusCode::OK, "{who} list: {body}");
+            let (status, body) = call(&app, "POST", "/api/board", who,
+                Some(json!({"title": format!("{who} writes the release checklist"), "status": "backlog"}))).await;
+            assert!(status.is_success(), "{who} create: {status} {body}");
+            let id = body["id"].as_str().expect("id").to_string();
+            let (status, body) = call(&app, "PATCH", &format!("/api/board/{id}"), who, Some(json!({"desc_append": "progress"}))).await;
+            assert!(status.is_success(), "{who} append: {status} {body}");
+            let (status, body) = call(&app, "GET", &format!("/api/board/{id}"), who, None).await;
+            assert_eq!(status, StatusCode::OK, "{who} read: {body}");
+            assert_eq!(body["session"], who, "{body}");
+        }
+        let (status, body) = call(&app, "POST", "/api/board", "rawon",
+            Some(json!({"title": "work for a peer", "status": "backlog", "session": "normal"}))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "an isolated worker files on no other board: {body}");
     }
 }
 
@@ -11913,6 +11900,8 @@ pub async fn patch_item(
                     // either, and holds the asks waiting on the owner: never
                     // orphaned, and neither is a card a human owns.
                     !from.is_empty()
+                        // An isolated worker hands work to nobody.
+                        && !super::session_verbs::session_is_isolated(&caller_lane)
                         && !from.eq_ignore_ascii_case(super::turn_end::owner_name().trim())
                         && row.owner_type != "human"
                         && !super::session_verbs::session_is_registered(from)

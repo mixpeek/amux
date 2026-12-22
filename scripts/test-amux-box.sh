@@ -115,7 +115,7 @@ case "$1" in
   box) [[ "$2" == _api ]] || exit 9
        echo "api $3 $4 $(cat)" >> "$FAKE_LOG"
        if [[ "$3" == POST && "$4" == /api/board ]]; then
-         [[ -n "${FAKE_NO_BOARD:-}" ]] && { printf '{"error":"isolated_no_board"}\n403'; exit 0; }
+         [[ -n "${FAKE_NO_BOARD:-}" ]] && { printf '{"error":"board_off"}\n403'; exit 0; }
          printf '{"id":"AMUX-77","card_created":true}\n201'
        elif [[ "$3" == GET && "$4" == /api/board/* ]]; then
          [[ "$4" == /api/board/AMUX-404 ]] && { printf '{"error":"not found"}\n404'; exit 0; }; printf '{"id":"x"}\n200'

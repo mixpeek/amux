@@ -9635,7 +9635,8 @@ async function _openStatusDetail(name) {
   dialog.showModal();
   const body = dialog.querySelector('.work-queue-body');
   try {
-    const isolated = !!sessions.find(s => s.name === name)?.isolated;
+    const lane = sessions.find(s => s.name === name);
+    const isolated = !!lane?.isolated && lane?.board_used !== true;
     const [peekRes, boardRes, evidence] = await Promise.all([
       fetch('/api/sessions/' + encodeURIComponent(name) + '/peek?lines=15').then(r => r.json()).catch(() => null),
       isolated ? Promise.resolve([]) : fetch('/api/board?session=' + encodeURIComponent(name) + '&status=doing&slim=0').then(r => r.json()).catch(() => []),
@@ -10209,7 +10210,7 @@ function _refreshBoardActivityOnSessions() {
 // object reports a contradiction, rendering a neutral synchronization state is
 // more honest than rebuilding WORKING from a separate board snapshot.
 function _runtimeBoardPresentation(s) {
-  if (!s || s.isolated || s.status !== 'active') return { syncing: false, cardless: false, cardId: '' };
+  if (!s || (s.isolated && s.board_used !== true) || s.status !== 'active') return { syncing: false, cardless: false, cardId: '' };
   const truth = s.runtime_board;
   if (!truth || truth.measured !== true) return { syncing: true, cardless: false, cardId: '' };
   const status = String(truth.status || truth.verdict || '');
@@ -10376,7 +10377,7 @@ function _workerActionDefinitions(s) {
     { key: 'task-label', icon: (_icon('pencil')), label: 'Task label' + (s.task_override ? '' : ' (none)'),
       run: "editField('" + name + "','task','" + escJs(s.task_override || '') + "')" },
     { separator: true },
-    !s.isolated ? { key: 'task-queue', icon: (_icon('square-kanban')), label: 'Task queue',
+    (!s.isolated || s.board_used === true) ? { key: 'task-queue', icon: (_icon('square-kanban')), label: 'Task queue',
       run: "closeAllMenus();_openWorkQueue('" + name + "')" } : null,
     { key: 'peek-terminal', icon: terminal ? (_icon('laptop')) : (_icon('message-square')), label: terminal ? 'Peek terminal' : 'Open chat',
       run: "closeAllMenus();openPeek('" + name + "')" },
@@ -12014,13 +12015,13 @@ function _idleMovedAt(s) {
 // A worker with no board has no card to have moved (the board is opt-in since
 // 2026-11-02), so "· never" said nothing about it.
 function _idleMovedSuffix(s) {
-  if (s?.isolated || s?.board_used === false) return '';
+  if (s?.board_used === false || (s?.isolated && s?.board_used !== true)) return '';
   const at = _idleMovedAt(s);
   if (!at) return ' · never';
   return ' · ' + esc(timeAgo(at).replace(/ ago$/, ''));
 }
 function _idleMovedTitle(s) {
-  if (s?.isolated || s?.board_used === false) return ' title="Idle — ready for your next message."';
+  if (s?.board_used === false || (s?.isolated && s?.board_used !== true)) return ' title="Idle — ready for your next message."';
   const at = _idleMovedAt(s);
   return at
     ? ' title="Idle right now. Last moved a board card ' + esc(timeAgo(at)) + '."'
@@ -14820,7 +14821,7 @@ async function openOutcome() {
         </div>
       </div>
       <label class="outcome-field">Constraints<textarea id="outcome-constraints" class="input" rows="3">${esc(d.constraints)}</textarea></label>
-      ${chk('outcome-isolated', d.isolated, 'Isolated (no board or harness prompts)')}
+      ${chk('outcome-isolated', d.isolated, 'Isolated (no other workers or harness prompts)')}
       ${chk('outcome-save-preset', false, 'Save as a preset', ' onchange="_outcomePresetSaveToggle()"')}
       <label class="outcome-field" id="outcome-preset-name-field" hidden>Preset name (optional)<input id="outcome-preset-name" class="input" placeholder="Named from the folder and group"></label>
     </details>
@@ -18139,21 +18140,22 @@ const _WORKER_BOARD_CONFIGS = _BOARD_SWITCHES;
 // AMUX_DISPATCH_BACKLOG_WHEN_IDLE=1 made that 120 of 145 workers, all of them
 // with the board doing nothing.
 function _boardOneState(s) {
-  if (!s || s.isolated) return { mode: 'off', on: false, label: 'Off' };
+  if (!s) return { mode: 'off', on: false, label: 'Off' };
   if ('board_enabled' in _pbcPending) return _pbcPending.board_enabled ? { mode: 'on', on: true, label: 'On' } : { mode: 'off', on: false, label: 'Off' };
   // The server's own answer (2026-10-31): `board_used` is the predicate every
   // board gate enforces, so Off here means the board is not used at all. A
   // worker nobody turned on reads Off (the board is opt-in since 2026-11-02).
   if (typeof s.board_used === 'boolean') return s.board_used ? { mode: 'on', on: true, label: 'On' } : { mode: 'off', on: false, label: 'Off' };
+  if (s.isolated) return { mode: 'off', on: false, label: 'Off' };
   const st = _boardSwitchStates(s, _pbcPending);
   return st.board_force_adherence.effective ? { mode: 'on', on: true, label: 'On' } : { mode: 'off', on: false, label: 'Off' };
 }
 const _BOARD_ONE_NOTE = 'On: the board keeps this worker\u2019s cards and turns task-like messages into cards. It never types into the worker: no card starts, nudges or reminders, unless AMUX_BOARD_STEERS=1 is set in its scope. Off: the board is not used for this worker. No cards are filed for it, nothing about the board is typed into it, and its own board calls are refused.';
+const _BOARD_ISOLATED_NOTE = 'This worker is isolated, so it cannot message other workers or be messaged by them. On: it can use its own board, and your task-like messages become cards. Card notes stay on the card and are never typed into any worker. Restart it after turning this on, so it learns how to use the board. Off: it has no board.';
 function _boardOneSwitchHTML(name, s, cls) {
   const b = _boardOneState(s);
-  const dis = s && s.isolated ? ' disabled' : '';
   return '<button type="button" class="btn board-one-switch' + (cls ? ' ' + cls : '') + '" role="switch"'
-    + ' aria-checked="' + String(b.on) + '" data-board-mode="' + b.mode + '"' + dis
+    + ' aria-checked="' + String(b.on) + '" data-board-mode="' + b.mode + '"'
     + ' onclick="event.stopPropagation();_boardOneSet(\'' + escJs(name) + '\',' + (!b.on) + ')"'
     + ' aria-label="Board for ' + esc(name) + '">' + esc(b.label) + '</button>';
 }
@@ -18172,6 +18174,7 @@ async function _boardOneSet(name, on) {
       try { d = await r.json(); } catch (e) {}
       showToast(d.message || (inherit ? 'Board follows the group or fleet setting' : 'Board ' + (on ? 'on' : 'off')));
       const s = (typeof sessions !== 'undefined' ? sessions : []).find(x => x.name === name);
+      if (s && !inherit && s.isolated) s.board_used = !!on;
       if (s && !inherit) for (const c of _BOARD_SWITCHES) { s[c.value] = !!on; if (c.active) s[c.active] = !!on; if (c.own) s[c.own] = true; }
       if (!inherit && d.board_enabled !== undefined && d.board_enabled !== !!on) {
         fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, _skipOutbox: true,
@@ -18336,7 +18339,7 @@ function _workerPrimaryConfigurationsHTML(name) {
   ];
   const permissions = [
     _workerConfigurationRow('yolo', 'Model tool approval bypass (YOLO)', s.yolo ? 'Enabled' : 'Disabled', 'Uses the selected provider’s native tool-permission flag.', sw(!!s.yolo, 'toggleYolo', 'Toggle model tool approval bypass')),
-    _workerConfigurationRow('isolated', 'Isolated raw agent', s.isolated ? 'Enabled' : 'Disabled', 'Direct CLI messages; no boards, task intake, injected prompts, behavioral hooks, MCP config, or peer discovery. Passive lifecycle hooks report status only. Restart to remove an already-loaded harness.', sw(!!s.isolated, 'toggleIsolated', 'Toggle isolated mode')),
+    _workerConfigurationRow('isolated', 'Isolated raw agent', s.isolated ? 'Enabled' : 'Disabled', 'Direct CLI messages; no injected prompts, behavioral hooks, MCP config, or peer discovery. The board stays off until you turn it on in the Board tab. Passive lifecycle hooks report status only. Restart to remove an already-loaded harness.', sw(!!s.isolated, 'toggleIsolated', 'Toggle isolated mode')),
     s.isolated ? '' : _workerConfigurationRow('cross_group', 'Worker messaging', 'Shared groups only', 'Owner input remains permitted.', ''),
     s.isolated ? '' : _workerConfigurationRow('external_email', 'Send external email without approval', s.external_email_allowed ? 'Allowed' : 'Approval required', s.external_email_allowed_own ? 'Worker override; applies immediately.' : 'Inherited/default; disabled by default.', _workerEmailPermissionControls(name, s)),
   ];
@@ -18399,8 +18402,7 @@ async function _workerExternalEmailSet(name, value) {
 
 function _workerBoardConfigurationsHTML(name) {
   const s = sessions.find(x => x.name === name) || {};
-  if (s.isolated) return '<p>Isolated mode: direct CLI messaging. Boards and harness automation are disabled.</p>';
-  const row = _workerConfigurationRow('board_enabled', 'Board', '', _BOARD_ONE_NOTE, _boardOneSwitchHTML(name, s));
+  const row = _workerConfigurationRow('board_enabled', 'Board', '', s.isolated ? _BOARD_ISOLATED_NOTE : _BOARD_ONE_NOTE, _boardOneSwitchHTML(name, s));
   return '<div class="worker-config-grid worker-config-grid-board" data-session="' + esc(name) + '">'
     + _workerConfigurationSection('task-lifecycle', 'Board and this worker', 'Status availability and Board gates below define transition requirements.', [row])
     + '</div>';
@@ -20430,13 +20432,12 @@ function _peekBoardPolicySync() {
   // read on and the worker still stops when its turn ends: summon-project sat
   // idle on 42 cards on 2026-12-20 with nothing on screen saying why.
   const recordsOnly = !iso && s.board_used === true && s.board_steers === false && s.auto_pickup === true;
-  const why = iso ? 'Isolated worker: board automation is off. Turn off isolation to use these.'
-    : recordsOnly ? 'Records only: the board will not start this worker\u2019s cards, so it stops when its turn ends. Set AMUX_BOARD_STEERS=1 in its scope to let the board start them.'
+  const why = recordsOnly ? 'Records only: the board will not start this worker\u2019s cards, so it stops when its turn ends. Set AMUX_BOARD_STEERS=1 in its scope to let the board start them.'
     : '';
   const swHtml = _boardOneSwitchHTML(peekSession, s);
   const sumHtml = why ? _icon('triangle-alert', 'ic-warn') : '&#x24D8;';
   const bodyHtml = (why ? '<p class="pbc-note pbc-why"><b>' + esc(why) + '</b></p>' : '')
-    + '<p class="pbc-help">' + esc(_BOARD_ONE_NOTE) + '</p>';
+    + '<p class="pbc-help">' + esc(iso ? _BOARD_ISOLATED_NOTE : _BOARD_ONE_NOTE) + '</p>';
   // Rebuild only when something changed: the panel was replaced on every board
   // refresh, several times a second, so a click could land on a box that was
   // about to be thrown away (an e2e click saw the node replaced 13 times).

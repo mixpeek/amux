@@ -9380,18 +9380,17 @@ pub(crate) fn should_refresh_with_counts(
 
 /// Why `worker` cannot read its own board, or `None` when it can.
 ///
-/// An isolated worker has no board (CLAUDE.md "Isolated workers"; the board
-/// API answers it 403 `isolated_no_board`), and a worker with every Board tab
-/// switch off has none either. An admin-group isolated worker keeps its board.
+/// A worker whose Board switch is off has no board, isolated or not
+/// (`board_unused_in`). An admin-group isolated worker keeps its board.
 fn board_absence(worker: &str) -> Option<&'static str> {
     use crate::api::session_verbs::{is_admin_worker, session_is_isolated};
-    if session_is_isolated(worker) && !is_admin_worker(worker) {
-        return Some("is isolated and has no board");
+    if !crate::api::board_lifecycle::board_unused(worker) {
+        return None;
     }
-    if crate::api::board_lifecycle::board_unused(worker) {
+    if !session_is_isolated(worker) {
         return Some("has every board switch off");
     }
-    None
+    (!is_admin_worker(worker)).then_some("is isolated and has no board")
 }
 
 /// NEVER FILE ON A BOARD ITS OWNER CANNOT SEE (gs12 review, 2026-10-18).
