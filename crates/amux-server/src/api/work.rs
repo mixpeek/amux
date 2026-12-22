@@ -413,9 +413,29 @@ async fn jobs(State(state): State<AppState>, headers: HeaderMap, Path(worker): P
     Json(json!({"jobs": rows, "total": total, "measured": true})).into_response()
 }
 
-/// A worker reads only what it started: a Work terminal is isolated (A9).
+/// A worker reads only what it started: a Work terminal is isolated (A9). A
+/// caller that gives no name reads only once the server has verified a person.
 fn may_read(headers: &HeaderMap, env: &sv::EnvFile) -> bool {
-    headers.get("x-amux-session").and_then(|v| v.to_str().ok()).is_none_or(|w| env.get("CC_SPAWNED_BY") == Some(w))
+    match headers.get("x-amux-session").and_then(|v| v.to_str().ok()) {
+        Some(w) if !w.starts_with("member:") => env.get("CC_SPAWNED_BY") == Some(w),
+        _ => is_person(headers),
+    }
+}
+
+/// The owner or a member the server VERIFIED (`chat_worker::chat_caller`). A
+/// missing session header proves nothing: any program on this Mac can leave its
+/// name off, and these routes read the owner's work and speak as the owner.
+fn is_person(headers: &HeaderMap) -> bool {
+    super::chat_worker::chat_caller(headers, "work").is_person()
+}
+
+fn refuse_unless_person(headers: &HeaderMap, what: &'static str, why: &str) -> Option<Response> {
+    if is_person(headers) {
+        return None;
+    }
+    tracing::warn!(what, measured = true, n_considered = 1, verdict = "work_refused_not_a_person",
+        "a Work request carried no proof that a person made it");
+    Some(refuse(StatusCode::FORBIDDEN, why))
 }
 
 /// What the terminal's own lifecycle hook last said, and when (unix seconds):
@@ -583,8 +603,8 @@ async fn rename(headers: HeaderMap, Path(name): Path<String>, Json(body): Json<V
 }
 
 async fn promote(State(state): State<AppState>, headers: HeaderMap, Path(name): Path<String>) -> Response {
-    if headers.contains_key("x-amux-session") {
-        return refuse(StatusCode::FORBIDDEN, "promoting a Work terminal is the owner's call");
+    if let Some(r) = refuse_unless_person(&headers, "promote", "promoting a Work terminal is the owner's call") {
+        return r;
     }
     if !is_work(&name) {
         return refuse(StatusCode::NOT_FOUND, format!("{name} is not a Work terminal"));
@@ -607,8 +627,8 @@ async fn promote(State(state): State<AppState>, headers: HeaderMap, Path(name): 
 }
 
 async fn export(State(state): State<AppState>, headers: HeaderMap, Path(name): Path<String>, Json(body): Json<Value>) -> Response {
-    if headers.contains_key("x-amux-session") {
-        return refuse(StatusCode::FORBIDDEN, "exporting a Work terminal is the owner's call");
+    if let Some(r) = refuse_unless_person(&headers, "export", "exporting a Work terminal is the owner's call") {
+        return r;
     }
     if !is_work(&name) {
         return refuse(StatusCode::NOT_FOUND, format!("{name} is not a Work terminal"));
@@ -644,6 +664,38 @@ fn export_message(title: &str, path: &str, note: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::human_proof::{test_override, Mode, OWNER_PROOF_HEADER};
+
+    fn owner() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(OWNER_PROOF_HEADER, "1".parse().unwrap());
+        h
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_proves_nobody_reads_promotes_and_exports_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = super::super::settings::test_env::set_home(home.path());
+        let _o = test_override::set(Mode::Report, true);
+        let sessions = home.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("w.env"), "CC_WORK=\"1\"\nCC_ISOLATED=\"1\"\nCC_SPAWNED_BY=\"boss\"\n").unwrap();
+        let st = super::super::standing_approvals::tests::test_state();
+        let named = |n: &str| { let mut h = HeaderMap::new(); h.insert("x-amux-session", n.parse().unwrap()); h };
+        let q = || Query(std::collections::HashMap::new());
+        for h in [HeaderMap::new(), named("someone"), named("member:fake@x.com")] {
+            assert_eq!(promote(State(st.clone()), h.clone(), Path("w".into())).await.status(), StatusCode::FORBIDDEN, "promote {h:?}");
+            assert_eq!(export(State(st.clone()), h.clone(), Path("w".into()), Json(json!({"worker": "boss"}))).await.status(), StatusCode::FORBIDDEN, "export {h:?}");
+            assert_eq!(read(State(st.clone()), h.clone(), Path("w".into()), q()).await.status(), StatusCode::NOT_FOUND, "read {h:?}");
+            let l = list(State(st.clone()), h.clone()).await;
+            let l: Value = serde_json::from_slice(&axum::body::to_bytes(l.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert_eq!(l["work"], json!([]), "list {h:?}");
+        }
+        assert!(is_work("w"), "nothing was promoted");
+        // The owner, and the worker that started it, still can.
+        assert_eq!(read(State(st.clone()), owner(), Path("w".into()), q()).await.status(), StatusCode::OK);
+        assert_eq!(read(State(st.clone()), named("boss"), Path("w".into()), q()).await.status(), StatusCode::OK);
+    }
 
     #[test]
     fn a_work_terminal_is_a_raw_isolated_cli_with_nothing_tied_to_it() {
@@ -812,7 +864,7 @@ mod tests {
         let mut peer = HeaderMap::new();
         peer.insert("x-amux-session", "someone".parse().unwrap());
         let body = |r: Response| async { serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap() };
-        let mine = body(list(State(st.clone()), HeaderMap::new()).await).await;
+        let mine = body(list(State(st.clone()), owner()).await).await;
         assert!(mine["work"].as_array().unwrap().iter().any(|w| w["name"] == name.as_str()), "{mine}");
         assert_eq!(mine["measured"], true);
         let theirs = body(list(State(st.clone()), peer.clone()).await).await;
@@ -830,7 +882,7 @@ mod tests {
         assert_eq!(r.status(), StatusCode::FORBIDDEN);
         assert!(is_work(&name));
 
-        let r = promote(State(st), HeaderMap::new(), Path(name.clone())).await;
+        let r = promote(State(st), owner(), Path(name.clone())).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert!(!is_work(&name) && !sv::session_is_isolated(&name));
         let env = sv::parse_env(&name);
@@ -949,7 +1001,7 @@ mod tests {
         assert!(ok, "{why}");
         assert_eq!(sv::parse_env("zz-w").get("CC_ARCHIVED"), Some("1"));
         assert!(is_work("zz-w"), "still a Work terminal, so the next send wakes it");
-        let r = export(State(st), HeaderMap::new(), Path("zz-w".into()), Json(json!({}))).await;
+        let r = export(State(st), owner(), Path("zz-w".into()), Json(json!({}))).await;
         assert_eq!(r.status(), StatusCode::CONFLICT, "nothing was said, so there is nothing to export");
     }
 }
