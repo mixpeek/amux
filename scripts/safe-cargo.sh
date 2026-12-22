@@ -359,6 +359,34 @@ _gate_is_waiting() {
   done
   return 1
 }
+# A BUILD THAT CANNOT START TAKES NO TURN (owner, 2026-12-22: "theres a massive
+# backlog of shit that hasn't been released yet"). One build runs at a time in a
+# target folder: cargo locks it. A build given the only turn sat 60 minutes on
+# that lock, held by a cargo started outside this wrapper, while seven land
+# gates that build in another folder waited for the turn. So with a turn free,
+# a build first tries the lock of its own folder; if another cargo has it, the
+# turn stays free for the next in line. Tried at most every 10 s, and only when
+# a turn is free, so a waiter still starts nothing. Not tried: the deploy build
+# (its own turn) and a cargo call that builds nothing.
+_lock_at=-10; _lock_busy=0; _lock_said=0
+_folder_locked() {
+  [ "$_is_deploy" = 0 ] && [ "${AMUX_CARGO_LOCK_CHECK:-1}" != 0 ] || return 1
+  if [ $(( SECONDS - _lock_at )) -ge 10 ]; then
+    _lock_at=$SECONDS; _lock_busy=0
+    local f="${CARGO_TARGET_DIR:-target}/debug/.cargo-lock"
+    if [ -f "$f" ]; then
+      # flock(2), as cargo takes it; released as this perl exits. Anything but
+      # "another process has it" reads as free.
+      perl -e 'use Fcntl ":flock"; open(my $h, "+<", $ARGV[0]) or exit 0; exit(flock($h, LOCK_EX|LOCK_NB) ? 0 : 9)' "$f" 2>/dev/null
+      [ $? != 9 ] || _lock_busy=1
+    fi
+  fi
+  [ "$_lock_busy" = 1 ] || return 1
+  if [ "$_lock_said" = 0 ]; then
+    _lock_said=1
+    echo "safe-cargo.sh: another cargo is building in ${CARGO_TARGET_DIR:-target}, so this build leaves its turn to the next in line until that ends (verdict=cargo_folder_locked_no_turn)" >&2
+  fi
+}
 _unowned_at=-30
 while [ -z "$_throttle_slot" ]; do
   _polls=$(( _polls + 1 ))
@@ -378,6 +406,7 @@ while [ -z "$_throttle_slot" ]; do
     _cand="$_throttle_dir/slot-$_n"
     [ "$_is_deploy" = 0 ] || _cand="$_throttle_dir/slot-deploy"
     _pidfile="$_cand.pid"
+    if [ ! -d "$_cand" ] && _folder_locked; then break; fi
     if [ ! -d "$_cand" ] && mkdir "$_cand" 2>/dev/null; then
       _throttle_slot="$_cand"
       break
@@ -420,7 +449,7 @@ while [ -z "$_throttle_slot" ]; do
     done
   fi
   if [ -z "$_throttle_slot" ]; then
-    if [ "$_throttle_announced" -eq 0 ]; then
+    if [ "$_throttle_announced" -eq 0 ] && [ "$_lock_busy" = 0 ]; then
       echo "safe-cargo.sh: $_throttle_max concurrent local cargo build(s) already running" \
            "through this wrapper -- waiting for a slot (AMUX-4288: unthrottled concurrent" \
            "builds drove this box's load average past 60 and starved the production DB" \
