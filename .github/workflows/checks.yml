@@ -108,7 +108,7 @@ jobs:
       - name: the shared-checkout guard's own matrix
         run: python3 ./scripts/git-hooks/test_git_shared_guard.py
       - name: a land-review finding outside the diff does not block (AF-1798)
-        run: python3 scripts/test_land_review_outside_diff.py
+        run: python3 scripts/test_land_review_outside_diff.py && python3 scripts/test-main-review-sweep.py
       - name: the land gate runs the repo-wide checks a change touches (AF-1821)
         run: python3 scripts/test-land-gate-checks-leg.py
       - name: the land gate runs the push hook's own pushed-commit checks
