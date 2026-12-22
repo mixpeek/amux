@@ -2622,6 +2622,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/usage/profiles",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/usage/accounts",
         methods: &["GET"],
     },
