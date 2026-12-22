@@ -4545,14 +4545,14 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
             <div id="brand-icon-drop" onclick="document.getElementById('brand-icon-file').click()" style="border:1px dashed var(--border);border-radius:var(--radius-md);padding:var(--space-2);text-align:center;cursor:pointer;font-size:var(--fs-xs);color:var(--dim);min-height:40px;display:flex;align-items:center;justify-content:center;">
               <span id="brand-icon-label">Drop or tap</span>
             </div>
-            <input id="brand-icon-file" type="file" accept="image/*" style="display:none;" onchange="brandFileSelected('icon',this)">
+            <input id="brand-icon-file" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" onchange="brandFileSelected('icon',this)">
           </div>
           <div style="flex:1;">
             <label style="font-size:var(--fs-xs);color:var(--dim);display:block;margin-bottom:var(--space-0-5);">Logo (wide)</label>
             <div id="brand-logo-drop" onclick="document.getElementById('brand-logo-file').click()" style="border:1px dashed var(--border);border-radius:var(--radius-md);padding:var(--space-2);text-align:center;cursor:pointer;font-size:var(--fs-xs);color:var(--dim);min-height:40px;display:flex;align-items:center;justify-content:center;">
               <span id="brand-logo-label">Drop or tap</span>
             </div>
-            <input id="brand-logo-file" type="file" accept="image/*" style="display:none;" onchange="brandFileSelected('logo',this)">
+            <input id="brand-logo-file" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" onchange="brandFileSelected('logo',this)">
           </div>
         </div>
         <button class="btn primary btn-sm" style="margin-top:var(--space-0-5);" onclick="saveBranding()">Save branding</button>

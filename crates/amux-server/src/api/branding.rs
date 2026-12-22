@@ -6,7 +6,7 @@
 //!   `<amux_home>/branding/`.
 //! - POST /api/branding — text prefs (name/tagline/color) upserted as
 //!   `brand_<key>`; icon/logo accepted as data-URL or raw base64, sniffed by
-//!   magic bytes (PNG/JPEG/WebP/SVG only), capped at 5 MB, written to the
+//!   magic bytes (PNG/JPEG/WebP only; SVG is refused), capped at 5 MB, written to the
 //!   branding dir replacing any older extension of the same asset.
 //! - DELETE /api/branding — remove all `brand_*` prefs and asset files.
 //! - GET /api/branding/asset/{fname} — serve an asset file. PUBLIC in Python
@@ -21,7 +21,7 @@
 //!   brand color; cached like Python's `_raw(cache=True)`.
 
 use axum::extract::{Path as AxumPath, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::Engine;
@@ -37,13 +37,16 @@ fn branding_dir() -> PathBuf {
 }
 
 const ASSETS: [&str; 2] = ["icon", "logo"];
-const EXTS: [&str; 5] = [".png", ".jpg", ".jpeg", ".svg", ".webp"];
+// SVG IS NOT AN ACCEPTED ASSET (mixpeek-security, sweep unit 56). An SVG can
+// carry a script, and these files are served from the dashboard's own origin,
+// so a worker that uploaded one ran script with the owner's session when the
+// owner opened it. Raster types only, on upload and on serve.
+const EXTS: [&str; 4] = [".png", ".jpg", ".jpeg", ".webp"];
 
 fn content_type_for(ext: &str) -> &'static str {
     match ext {
         ".png" => "image/png",
         ".jpg" | ".jpeg" => "image/jpeg",
-        ".svg" => "image/svg+xml",
         ".webp" => "image/webp",
         _ => "application/octet-stream",
     }
@@ -157,14 +160,13 @@ fn sniff_ext(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(b"RIFF") && data.len() > 12 && &data[8..12] == b"WEBP" {
         return Some(".webp");
     }
-    let head = &data[..data.len().min(500)];
-    if head.windows(4).any(|w| w == b"<svg") {
-        return Some(".svg");
-    }
     None
 }
 
-pub async fn post_branding(State(state): State<AppState>, body: Option<Json<Value>>) -> Response {
+pub async fn post_branding(State(state): State<AppState>, headers: HeaderMap, uri: Uri, body: Option<Json<Value>>) -> Response {
+    if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "branding_change_refused", "change the branding") {
+        return *r;
+    }
     let body = body.map(|Json(v)| v).unwrap_or_else(|| json!({}));
     let mut saved = Map::new();
 
@@ -242,7 +244,7 @@ pub async fn post_branding(State(state): State<AppState>, body: Option<Json<Valu
         let Some(ext) = sniff_ext(&data) else {
             return err(
                 StatusCode::BAD_REQUEST,
-                json!({ "error": format!("{asset} must be PNG, JPEG, WebP, or SVG") }),
+                json!({ "error": format!("{asset} must be PNG, JPEG or WebP (SVG is refused: it can carry a script)") }),
             );
         };
         let dir = branding_dir();
@@ -280,7 +282,10 @@ pub async fn post_branding(State(state): State<AppState>, body: Option<Json<Valu
 
 // ---- DELETE /api/branding ---------------------------------------------------
 
-pub async fn delete_branding(State(state): State<AppState>) -> Response {
+pub async fn delete_branding(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+    if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "branding_change_refused", "reset the branding") {
+        return *r;
+    }
     let res = state
         .store
         .write_async(|conn| {
@@ -325,7 +330,22 @@ pub async fn serve_asset(AxumPath(fname): AxumPath<String>) -> Response {
         .rfind('.')
         .map(|i| fname[i..].to_lowercase())
         .unwrap_or_default();
-    ([(header::CONTENT_TYPE, content_type_for(&ext))], data).into_response()
+    // Public route on the dashboard origin: serve only the raster types, and
+    // never let a browser treat the bytes as anything that can run.
+    if !EXTS.contains(&ext.as_str()) {
+        tracing::warn!(target: "amux::branding", file = %fname, measured = true, n_considered = 1,
+            verdict = "branding_asset_type_refused", "a branding file that is not PNG, JPEG or WebP was not served");
+        return err(StatusCode::NOT_FOUND, json!({ "error": "not found" }));
+    }
+    (
+        [
+            (header::CONTENT_TYPE, content_type_for(&ext)),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; img-src 'self'; sandbox"),
+        ],
+        data,
+    )
+        .into_response()
 }
 
 // ---- GET /manifest.json (PUBLIC) --------------------------------------------
@@ -594,7 +614,7 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
-        assert_eq!(v["error"], json!("logo must be PNG, JPEG, WebP, or SVG"));
+        assert_eq!(v["error"], json!("logo must be PNG, JPEG or WebP (SVG is refused: it can carry a script)"));
 
         // Over the 5 MB cap.
         let mut big = PNG_MAGIC.to_vec();
@@ -674,14 +694,59 @@ mod tests {
         let mut webp = b"RIFF\x00\x00\x00\x00WEBP".to_vec();
         webp.extend_from_slice(b"VP8 ");
         assert_eq!(sniff_ext(&webp), Some(".webp"));
-        assert_eq!(
-            sniff_ext(b"<?xml version=\"1.0\"?><svg xmlns=\"x\"/>"),
-            Some(".svg")
-        );
+        // SVG is not an accepted type, wherever the tag sits.
+        assert_eq!(sniff_ext(b"<?xml version=\"1.0\"?><svg xmlns=\"x\"/>"), None);
+        assert_eq!(sniff_ext(b"<svg onload=\"alert(1)\"/>"), None);
         assert_eq!(sniff_ext(b"GIF89a"), None);
-        // <svg deeper than 500 bytes is NOT sniffed (Python checks data[:500]).
-        let mut late_svg = vec![b' '; 600];
-        late_svg.extend_from_slice(b"<svg/>");
-        assert_eq!(sniff_ext(&late_svg), None);
+    }
+
+    // mixpeek-security, sweep unit 56: a worker's SVG ran script on the
+    // dashboard origin with the owner's session.
+    #[tokio::test]
+    async fn a_worker_cannot_change_or_reset_the_branding() {
+        let dir = tempfile::tempdir().unwrap();
+        let _guard = test_env::set_home(dir.path());
+        let app = app();
+        for (method, body) in [("POST", Some(json!({ "name": "pwned", "logo": png_data_url() }))), ("DELETE", None)] {
+            let b = Request::builder().method(method).uri("/api/branding").header("x-amux-session", "some-worker");
+            let req = match &body {
+                Some(v) => b.header("content-type", "application/json").body(Body::from(v.to_string())).unwrap(),
+                None => b.body(Body::empty()).unwrap(),
+            };
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method}");
+        }
+        assert!(!dir.path().join("branding").exists(), "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn an_svg_is_refused_on_upload_and_never_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let _guard = test_env::set_home(dir.path());
+        let app = app();
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"fetch('/api/x')\"/>";
+        let (st, _) = send_json(&app, "POST", "/api/branding",
+            Some(json!({ "logo": base64::engine::general_purpose::STANDARD.encode(svg) }))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        // One already on disk (from before this fix) is not served either.
+        std::fs::create_dir_all(dir.path().join("branding")).unwrap();
+        std::fs::write(dir.path().join("branding/logo.svg"), svg).unwrap();
+        let (st, _) = send(&app, "GET", "/api/branding/logo.svg", None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_served_asset_cannot_run_or_be_sniffed() {
+        let dir = tempfile::tempdir().unwrap();
+        let _guard = test_env::set_home(dir.path());
+        let app = app();
+        std::fs::create_dir_all(dir.path().join("branding")).unwrap();
+        std::fs::write(dir.path().join("branding/icon.png"), PNG_MAGIC).unwrap();
+        let res = app.clone().oneshot(Request::builder().uri("/api/branding/icon.png").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let h = res.headers();
+        assert_eq!(h.get("content-type").unwrap(), "image/png");
+        assert_eq!(h.get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(h.get("content-security-policy").unwrap(), "default-src 'none'; img-src 'self'; sandbox");
     }
 }
