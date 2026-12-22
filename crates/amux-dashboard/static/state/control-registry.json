@@ -1920,6 +1920,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictAddSnippet": {
+      "kind": "command._dictAddSnippet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictAddWord": {
       "kind": "command._dictAddWord",
       "feedback_required": true,
@@ -1962,6 +1968,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictDelSnippet": {
+      "kind": "command._dictDelSnippet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictDelWord": {
       "kind": "command._dictDelWord",
       "feedback_required": true,
@@ -1970,6 +1982,12 @@
     },
     "_dictDelete": {
       "kind": "command._dictDelete",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictEditSnippet": {
+      "kind": "command._dictEditSnippet",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

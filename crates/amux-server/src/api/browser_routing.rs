@@ -630,7 +630,7 @@ async fn request_inner(
         .and_then(|v| v.to_str().ok())
         .filter(|s| !s.is_empty())
     {
-        if h != r.session {
+        if h != r.session && !super::standing_approvals::is_owner_request(&headers) {
             return error(
                 StatusCode::FORBIDDEN,
                 "session differs from caller identity",

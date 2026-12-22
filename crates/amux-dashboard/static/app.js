@@ -34323,6 +34323,7 @@ async function _peekMessagesLoad(more) {
 let _dictRecording = false, _dictRecorder = null, _dictChunks = [], _dictStream = null;
 let _dictStartedAt = 0;
 let _dictItems = [], _dictWords = [], _dictTotalWords = 0, _dictCfg = null;
+let _dictStatsData = null, _dictSnippets = [];
 let _dictCount = 0;   // history rows for peekSession — drives the tab badge without opening the tab
 
 async function _dictLoad() {
@@ -34539,20 +34540,27 @@ function _dictRenderGlobal() {
   if (!_dictGlobalShown()) return;
   _dictRenderDict();
   _dictRenderSettings();
+  _dictRenderStats();
+  _dictRenderSnippets();
 }
 // The Dictation tab opened: the dictionary, key source and settings, fresh.
 async function _dictGlobalLoad() {
   try {
-    const [d, c, tx] = await Promise.all([
+    const [d, c, tx, , st, sn] = await Promise.all([
       fetch(API + '/api/dictation/dict', { headers: _authHeaders() }).then(r => r.json()),
       fetch(API + '/api/dictation/config', { headers: _authHeaders() }).then(r => r.json()),
       fetch(API + '/api/transcription', { headers: _authHeaders() }).then(r => r.json()).catch(() => null),
       _dictSettingsLoad(),
+      fetch(API + '/api/dictation/stats', { headers: _authHeaders() }).then(r => r.json()).catch(() => null),
+      fetch(API + '/api/dictation/snippets', { headers: _authHeaders() }).then(r => r.json()).catch(() => []),
     ]);
     _dictWords = Array.isArray(d) ? d : []; _dictCfg = c || {}; _dictTx = tx;
+    _dictStatsData = st; _dictSnippets = Array.isArray(sn) ? sn : [];
   } catch (e) { console.warn('dictation: the dictionary did not load', e); }
   _dictRenderDict();
   _dictRenderSettings();
+  _dictRenderStats();
+  _dictRenderSnippets();
   _dictGHistoryLoad();
 }
 function _dictOpenSettings(section) {
@@ -36517,6 +36525,66 @@ async function _dictClearKey() {
   await fetch(API + '/api/dictation/config', { method: 'POST',
     headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ key: '' }) });
   showToast('Reverted to the server key'); _dictGlobalLoad();
+}
+
+function _dictRenderStats() {
+  const el = document.getElementById('dict-stats');
+  if (!el) return;
+  const s = _dictStatsData;
+  if (!s || !s.measured) { el.innerHTML = ''; return; }
+  const fmt = (v, u) => '<div class="dict-stat"><div class="dict-stat-val">' + esc(String(v)) + '</div><div class="dict-stat-lbl">' + esc(u) + '</div></div>';
+  el.innerHTML = fmt(s.words?.toLocaleString() || '0', 'Words')
+    + fmt(s.words_per_minute || '0', 'WPM')
+    + fmt(s.speaking_min || '0', 'Minutes')
+    + fmt(s.day_streak || '0', 'Day streak')
+    + fmt(s.longest_streak || '0', 'Longest streak')
+    + fmt(s.dictations?.toLocaleString() || '0', 'Dictations');
+}
+
+function _dictRenderSnippets() {
+  const el = document.getElementById('dict-snip-body');
+  if (!el) return;
+  let html = '<div class="dict-snipbar"><span class="dict-sniphint">'
+    + esc(_dictSnippets.length + ' of 200') + '</span>'
+    + '<button type="button" class="btn" onclick="_dictAddSnippet()">Add snippet</button></div>';
+  if (!_dictSnippets.length) {
+    html += '<div style="padding:var(--space-2) var(--space-3);color:var(--dim);font-size:var(--fs-sm)">Say a trigger phrase and it expands to stored text during dictation.</div>';
+  } else {
+    for (const sn of _dictSnippets) {
+      html += '<div class="dict-sniprow">'
+        + '<span class="dict-snip-trigger">' + esc(sn.trigger || '') + '</span>'
+        + '<span class="dict-snip-arrow">\u2192</span>'
+        + '<span class="dict-snip-text">' + esc(sn.text || '') + '</span>'
+        + '<button type="button" class="btn btn-sm" onclick="_dictEditSnippet(' + sn.id + ')">\u270E</button>'
+        + '<button type="button" class="btn btn-sm btn-ghost" onclick="_dictDelSnippet(' + sn.id + ')">\u2715</button>'
+        + '</div>';
+    }
+  }
+  el.innerHTML = html;
+}
+
+async function _dictAddSnippet(existing) {
+  const isEdit = existing && existing.id;
+  const html = '<div style="display:flex;flex-direction:column;gap:var(--space-2)">'
+    + '<input id="snip-trigger" class="dict-modal-input" placeholder="Trigger phrase (e.g. my sig)" value="' + esc(existing?.trigger || '') + '">'
+    + '<textarea id="snip-text" class="dict-modal-input" rows="3" placeholder="Expands to this text">' + esc(existing?.text || '') + '</textarea></div>';
+  const ok = await showFormModal(isEdit ? 'Edit snippet' : 'Add snippet', html, isEdit ? 'Save' : 'Add');
+  if (!ok) return;
+  const trigger = (document.getElementById('snip-trigger')?.value || '').trim();
+  const text = (document.getElementById('snip-text')?.value || '').trim();
+  if (!trigger || !text) { showToast('Both fields required'); return; }
+  const url = isEdit ? API + '/api/dictation/snippets/' + existing.id : API + '/api/dictation/snippets';
+  const method = isEdit ? 'PATCH' : 'POST';
+  const r = await fetch(url, { method, headers: _authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ trigger, text }) });
+  const d = await r.json();
+  if (d.error) { showToast(d.error); return; }
+  showToast(isEdit ? 'Updated' : 'Added'); _dictGlobalLoad();
+}
+function _dictEditSnippet(id) { const sn = _dictSnippets.find(x => x.id === id); if (sn) _dictAddSnippet(sn); }
+async function _dictDelSnippet(id) {
+  await fetch(API + '/api/dictation/snippets/' + id, { method: 'DELETE', headers: _authHeaders() });
+  showToast('Removed'); _dictGlobalLoad();
 }
 
 // Peek Cost tab: this session's token/cost breakdown by task (reuses _costRender)

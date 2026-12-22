@@ -1050,6 +1050,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
        dictation tab for both global and worker"). -->
   <section class="settings-section" id="dictation-history-section">
     <div class="settings-section-label">History</div>
+    <div id="dict-stats" class="dict-stats"></div>
     <div class="dict-subtabs">
       <select id="dict-g-scope" class="input dict-scope-sel" aria-label="Which dictations" onchange="_dictGScope=this.value;_dictRenderGHistory()"></select>
       <input type="search" id="dict-g-search" class="dict-search" placeholder="Search&hellip;" aria-label="Search dictations" oninput="_dictRenderGHistory()">
@@ -1058,6 +1059,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div id="dict-g-outbox"></div>
     <div id="dict-g-body" class="dict-body"></div>
+  </section>
+  <section class="settings-section" id="settings-snippets-section">
+    <div class="settings-section-label">Snippets</div>
+    <div id="dict-snip-body"></div>
   </section>
   <section class="settings-section" id="settings-dictionary-section">
     <div class="settings-section-label">Dictionary</div>

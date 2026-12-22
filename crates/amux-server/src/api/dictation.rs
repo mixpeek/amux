@@ -87,6 +87,9 @@ pub fn routes() -> Router<AppState> {
         // /api/dictate itself uses). `any`: Python answers its dictation
         // 404 for non-GET/POST methods, so the handler dispatches methods.
         .route("/config", axum::routing::any(config))
+        .route("/stats", get(stats))
+        .route("/snippets", get(list_snippets).post(add_snippet))
+        .route("/snippets/{id}", axum::routing::patch(patch_snippet).delete(delete_snippet))
         // Python's trailing `return self._json({"error": "dictation route
         // not found"}, 404)` for anything else under /api/dictation.
         // EXPLICIT wildcard routes, not `.fallback()`: in the full
@@ -449,7 +452,8 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             let raw = heard.clone();
             let fixed = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
                 let conn = store.read()?;
-                Ok(correct_words(&raw, &dict_rows(&conn), &dn_targets(&conn)))
+                let t = correct_words(&raw, &dict_rows(&conn), &dn_targets(&conn));
+                Ok(expand_snippets(&t, &snippet_rows(&conn)))
             })
             .await;
             text = match fixed {
@@ -509,11 +513,12 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             let outcome = read_local_result(&t, &werr);
             let outcome_was_no_speech = outcome == LocalResult::NoSpeech;
             if let LocalResult::Text(t) = outcome {
-                raw_text = Some(t.clone());   // history shows what was heard beside what was written
+                raw_text = Some(t.clone());
                 let store = state.store.clone();
                 let fixed = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
                     let conn = store.read()?;
-                    Ok(correct_words(&t, &dict_rows(&conn), &dn_targets(&conn)))
+                    let t = correct_words(&t, &dict_rows(&conn), &dn_targets(&conn));
+                    Ok(expand_snippets(&t, &snippet_rows(&conn)))
                 })
                 .await;
                 match fixed {
@@ -633,11 +638,13 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             }
             return err(StatusCode::BAD_GATEWAY, json!({ "error": e }));
         }
-        // The prompt asks Gemini to use the dictionary; this makes it so.
         let store = state.store.clone();
         let heard = t.clone();
         raw_text = Some(t.clone());
-        text = tokio::task::spawn_blocking(move || store.read().map(|c| correct_words(&heard, &dict_rows(&c), &[])))
+        text = tokio::task::spawn_blocking(move || store.read().map(|c| {
+            let t = correct_words(&heard, &dict_rows(&c), &[]);
+            expand_snippets(&t, &snippet_rows(&c))
+        }))
             .await
             .ok()
             .and_then(Result::ok)
@@ -1185,6 +1192,186 @@ pub async fn edit_history(
         .await;
     match write {
         Ok(_) => Json(json!({ "ok": true, "text": new_text, "ai_edited": 1 })).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+// ---- GET /api/dictation/stats ----------------------------------------------
+
+async fn stats(State(state): State<AppState>) -> Response {
+    let store = state.store.clone();
+    let joined = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+        let conn = store.read()?;
+        let total_words: i64 = conn.query_row(
+            "SELECT COALESCE(SUM(words), 0) FROM dictation_history", [], |r| r.get(0))?;
+        let total_dur_ms: i64 = conn.query_row(
+            "SELECT COALESCE(SUM(dur_ms), 0) FROM dictation_history WHERE dur_ms > 0", [], |r| r.get(0))?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM dictation_history", [], |r| r.get(0))?;
+        let speaking_min = (total_dur_ms as f64 / 60_000.0 * 10.0).round() / 10.0;
+        let wpm = if total_dur_ms > 0 {
+            ((total_words as f64 / (total_dur_ms as f64 / 60_000.0)) * 10.0).round() / 10.0
+        } else { 0.0 };
+
+        let mut days: Vec<String> = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT date(ts / 1000, 'unixepoch', 'localtime') AS d \
+                 FROM dictation_history ORDER BY d DESC")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for r in rows { if let Ok(d) = r { days.push(d); } }
+        }
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let mut streak = 0i64;
+        let mut longest = 0i64;
+        let mut run = 0i64;
+        let mut prev: Option<chrono::NaiveDate> = None;
+        for d in &days {
+            if let Ok(nd) = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+                match prev {
+                    None => { run = 1; }
+                    Some(p) => {
+                        if p - nd == chrono::Duration::days(1) { run += 1; }
+                        else { if run > longest { longest = run; } run = 1; }
+                    }
+                }
+                prev = Some(nd);
+            }
+        }
+        if run > longest { longest = run; }
+        if let Some(first) = days.first() {
+            if *first == today || days.first().and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+                .map(|nd| (chrono::Local::now().date_naive() - nd).num_days() <= 1).unwrap_or(false) {
+                let mut cur = 0i64;
+                let mut p2: Option<chrono::NaiveDate> = None;
+                for d in &days {
+                    if let Ok(nd) = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+                        match p2 {
+                            None => { cur = 1; }
+                            Some(p) => {
+                                if p - nd == chrono::Duration::days(1) { cur += 1; }
+                                else { break; }
+                            }
+                        }
+                        p2 = Some(nd);
+                    }
+                }
+                streak = cur;
+            }
+        }
+
+        Ok(json!({
+            "words": total_words,
+            "words_per_minute": wpm,
+            "speaking_min": speaking_min,
+            "day_streak": streak,
+            "longest_streak": longest,
+            "dictations": count,
+            "measured": true,
+        }))
+    }).await;
+    match joined {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => internal(e),
+        Err(e) => internal(e),
+    }
+}
+
+// ---- GET/POST /api/dictation/snippets --------------------------------------
+
+const SNIPPET_MAX: usize = 200;
+
+async fn list_snippets(State(state): State<AppState>) -> Response {
+    let store = state.store.clone();
+    let joined = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Value>> {
+        let conn = store.read()?;
+        Ok(query_rows_json(
+            &conn,
+            "SELECT id, trigger, text, created FROM dictation_snippets ORDER BY trigger ASC",
+            &[],
+        )?)
+    }).await;
+    match joined {
+        Ok(Ok(rows)) => Json(Value::Array(rows)).into_response(),
+        Ok(Err(e)) => internal(e),
+        Err(e) => internal(e),
+    }
+}
+
+async fn add_snippet(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let trigger = truncate_chars(
+        body.get("trigger").and_then(Value::as_str).unwrap_or("").trim(), 120);
+    let text = truncate_chars(
+        body.get("text").and_then(Value::as_str).unwrap_or("").trim(), 2000);
+    if trigger.is_empty() || text.is_empty() {
+        return err(StatusCode::BAD_REQUEST, json!({"error": "trigger and text required"}));
+    }
+    let slot: Arc<Mutex<Option<i64>>> = Arc::new(Mutex::new(None));
+    let slot_w = slot.clone();
+    let write = state.store.write_async(move |conn| {
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM dictation_snippets", [], |r| r.get(0))?;
+        if n as usize >= SNIPPET_MAX {
+            return Ok(WriteOutcome { applied: false, events: vec![] });
+        }
+        let created = chrono::Utc::now().timestamp();
+        match conn.execute(
+            "INSERT INTO dictation_snippets (trigger, text, created) VALUES (?1, ?2, ?3)",
+            rusqlite::params![trigger, text, created]) {
+            Ok(_) => {
+                let id = conn.last_insert_rowid();
+                *slot_w.lock().expect("slot") = Some(id);
+                Ok(WriteOutcome {
+                    applied: true,
+                    events: vec![ev("dictation_snippets", &id.to_string(), MutationKind::Created)],
+                })
+            }
+            Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::ConstraintViolation => {
+                Ok(WriteOutcome { applied: false, events: vec![] })
+            }
+            Err(other) => Err(other),
+        }
+    }).await;
+    match write {
+        Ok(_) => match slot.lock().expect("slot").take() {
+            Some(id) => (StatusCode::CREATED, Json(json!({"ok": true, "id": id}))).into_response(),
+            None => Json(json!({"ok": true, "already": true})).into_response(),
+        },
+        Err(e) => internal(e),
+    }
+}
+
+async fn patch_snippet(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    let Some(sid) = parse_id(&id) else { return route_not_found(); };
+    let trigger = truncate_chars(
+        body.get("trigger").and_then(Value::as_str).unwrap_or("").trim(), 120);
+    let text = truncate_chars(
+        body.get("text").and_then(Value::as_str).unwrap_or("").trim(), 2000);
+    let write = state.store.write_async(move |conn| {
+        let n = conn.execute(
+            "UPDATE dictation_snippets SET trigger=?1, text=?2 WHERE id=?3",
+            rusqlite::params![trigger, text, sid])?;
+        Ok(WriteOutcome {
+            applied: n > 0,
+            events: if n > 0 { vec![ev("dictation_snippets", &sid.to_string(), MutationKind::Updated)] } else { vec![] },
+        })
+    }).await;
+    match write {
+        Ok(_) => Json(json!({"ok": true})).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+async fn delete_snippet(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(sid) = parse_id(&id) else { return route_not_found(); };
+    let write = state.store.write_async(move |conn| {
+        let n = conn.execute("DELETE FROM dictation_snippets WHERE id=?1", rusqlite::params![sid])?;
+        Ok(WriteOutcome {
+            applied: n > 0,
+            events: if n > 0 { vec![ev("dictation_snippets", &sid.to_string(), MutationKind::Deleted)] } else { vec![] },
+        })
+    }).await;
+    match write {
+        Ok(_) => Json(json!({"ok": true})).into_response(),
         Err(e) => internal(e),
     }
 }
@@ -3184,6 +3371,45 @@ pub(crate) fn dict_rows(conn: &rusqlite::Connection) -> Vec<(String, String)> {
     // Stable, so of two rows for one phrase the newest is tried first.
     rows.sort_by_key(|(w, _)| std::cmp::Reverse(w.chars().count()));
     rows
+}
+
+pub(crate) fn snippet_rows(conn: &rusqlite::Connection) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT trigger, text FROM dictation_snippets ORDER BY id ASC LIMIT 200") {
+        if let Ok(found) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            for (trigger, text) in found.flatten() {
+                let trigger = trigger.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !trigger.is_empty() && !text.is_empty() {
+                    rows.push((trigger, text));
+                }
+            }
+        }
+    }
+    rows.sort_by_key(|(t, _)| std::cmp::Reverse(t.chars().count()));
+    rows
+}
+
+fn expand_snippets(text: &str, snippets: &[(String, String)]) -> String {
+    if snippets.is_empty() { return text.to_string(); }
+    let chars: Vec<char> = text.chars().collect();
+    let rows: Vec<(Vec<char>, &str)> = snippets.iter().map(|(t, s)| (t.chars().collect(), s.as_str())).collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let (mut out, mut i) = (String::new(), 0usize);
+    while i < chars.len() {
+        let starts = i == 0 || !word(chars[i - 1]) || !word(chars[i]);
+        let hit = if starts {
+            rows.iter().find_map(|(w, s)| {
+                let end = phrase_at(&chars, i, w)?;
+                let whole = end >= chars.len() || !word(chars[end]) || !word(chars[end - 1]);
+                whole.then_some((end, *s))
+            })
+        } else { None };
+        match hit {
+            Some((end, expanded)) => { out.push_str(expanded); i = end; }
+            None => { out.push(chars[i]); i += 1; }
+        }
+    }
+    out
 }
 
 /// Where `phrase` (its words joined by single spaces) matches `text` from
