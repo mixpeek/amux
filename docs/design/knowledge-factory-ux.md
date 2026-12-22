@@ -135,8 +135,8 @@ Intent creates a worker for a request only when no existing worker fits, and
 until now that worker stayed forever: one worker per request, piling up.
 Workers Intent creates now carry AMUX_RETIRE_WHEN_DONE=1, and board-drive
 archives one (reversible, with its log, cards and files kept) once it has no
-open card, no enabled schedule, is not mid-turn, and has been quiet for
-AMUX_RETIRE_IDLE_HOURS (default 24). Inside a factory, Intent should route to
+open card, no enabled schedule, is not mid-turn, and has been quiet (no
+message, wake, start or turn) for AMUX_RETIRE_IDLE_HOURS (unset or 0: never, the default). Inside a factory, Intent should route to
 the factory's own workers first, so a new worker is the exception.
 
 ### 4.3 Three levels over one product: Use, Build, Operate
