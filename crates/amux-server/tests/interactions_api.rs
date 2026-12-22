@@ -86,7 +86,22 @@ fn app() -> (Router, Arc<Store>, tempfile::TempDir) {
         )
         .route(
             "/api/sessions/{name}/send",
-            post(|| async { Json(json!({"applied":true})) }),
+            post(
+                |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                    // Only this test's names count: other tests post sends in parallel.
+                    if matches!(name.as_str(), "undelivered" | "delivered") {
+                        SEND_RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    match name.as_str() {
+                        // The keys landed and the composer never took them.
+                        "undelivered" => Json(json!({"ok":true,"effect":"none","submitted":false,
+                            "fix":"press a key explicitly; if the pane remains unchanged, restart the worker"})),
+                        "delivered" => Json(json!({"ok":true,"submitted":true,"submission":"confirmed",
+                            "id":"msg-delivered-1","message":"sent"})),
+                        _ => Json(json!({"applied":true})),
+                    }
+                },
+            ),
         )
         .merge(api::interactions::routes())
         .merge(api::ledger::routes())
@@ -103,6 +118,8 @@ fn app() -> (Router, Arc<Store>, tempfile::TempDir) {
         .layer(axum::middleware::from_fn(api::trace::layer));
     (api::request_log::layer(app, store.clone()), store, dir)
 }
+
+static SEND_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 async fn send(app: &Router, method: &str, path: &str, id: Option<&str>) -> (u16, Value) {
     let mut req = Request::builder().uri(path).method(method);
@@ -552,4 +569,32 @@ async fn a_command_lands_in_the_ledger_under_its_trace_minted_or_inherited() {
     // The trace columns joined the hash, and the chain still verifies.
     let (_, verify) = send(&app, "GET", "/api/ledger/verify", None).await;
     assert_eq!(verify["chain_ok"], true, "{verify}");
+}
+
+// 2026-12-22: a send that never reached the worker was recorded `applied` and
+// replayed to every retry with a body the client cannot read as delivered,
+// while the msg_id receipt said "released, send again": 7,393 retries in a day.
+#[tokio::test]
+async fn an_undelivered_send_is_never_replayed_and_a_delivered_one_replays_what_the_client_checks() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (app, _store, _dir) = app();
+    let before = SEND_RUNS.load(SeqCst);
+    let first = send(&app, "POST", "/api/sessions/undelivered/send", Some("int_undelivered")).await;
+    assert_eq!(first.0, 200);
+    let (_, receipt) = send(&app, "GET", "/api/interactions/int_undelivered", None).await;
+    assert_ne!(receipt["phase"], "applied", "an undelivered send did not apply: {receipt}");
+    let retry = send(&app, "POST", "/api/sessions/undelivered/send", Some("int_undelivered")).await;
+    assert!(retry.1.get("replayed").is_none(), "the retry ran the send again: {}", retry.1);
+    assert_eq!(SEND_RUNS.load(SeqCst) - before, 2, "the handler ran for the retry");
+
+    let first = send(&app, "POST", "/api/sessions/delivered/send", Some("int_delivered")).await;
+    assert_eq!(first.0, 200);
+    let runs = SEND_RUNS.load(SeqCst);
+    let retry = send(&app, "POST", "/api/sessions/delivered/send", Some("int_delivered")).await;
+    assert_eq!(retry.1["replayed"], true, "{}", retry.1);
+    assert_eq!(SEND_RUNS.load(SeqCst), runs, "a delivered send is not typed twice");
+    // What the dashboard's outbox checks before it drops the message.
+    assert_eq!(retry.1["ok"], true);
+    assert_eq!(retry.1["submitted"], true);
+    assert_eq!(retry.1["id"], "msg-delivered-1");
 }
