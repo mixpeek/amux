@@ -10,8 +10,8 @@ test('LC-ISOLATED-BOARD: the owner turns an isolated worker\'s board on and off 
   const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   const tag = `${info.project.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const raw = `iso-board-${tag}`, peer = `iso-peer-${tag}`;
-  const as = (w: string) => ({ 'Content-Type': 'application/json', 'X-Amux-Worker': w, 'X-Amux-Session': w });
+  const raw = `lc-iso-board-${tag}`, peer = `lc-iso-peer-${tag}`;
+  const as = (w: string) => ({ ...headers, 'X-Amux-Worker': w, 'X-Amux-Session': w });
   try {
     for (const [name, isolated] of [[raw, true], [peer, false]] as const) {
       const made = await request.post('/api/sessions', { headers, data: { name, dir: '/tmp', start: false, tags: ['e2e-isolation'], isolated } });
