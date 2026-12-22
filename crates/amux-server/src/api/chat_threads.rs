@@ -530,6 +530,97 @@ pub async fn delete(State(state): State<AppState>, AxPath(id): AxPath<String>, h
 }
 
 // ---------------------------------------------------------------------------
+// @worker mentions: inject worker context into chat thread messages.
+// ---------------------------------------------------------------------------
+
+async fn expand_worker_mentions(state: &AppState, text: &str) -> String {
+    let workers = super::mention_grants::mentioned_workers(text, "", |n| {
+        sv::valid_session_name(n) && sv::env_path(n).is_file()
+    });
+    if workers.is_empty() {
+        return text.to_string();
+    }
+    let mut blocks = Vec::new();
+    for name in &workers {
+        let block = worker_context_block(state, name).await;
+        if !block.is_empty() {
+            blocks.push(block);
+        }
+    }
+    if blocks.is_empty() {
+        return text.to_string();
+    }
+    let n = workers.len();
+    tracing::info!(workers = ?workers, n, measured = true, n_considered = n,
+        verdict = "chat_thread_mention_expanded",
+        "expanded worker mentions in a chat thread message");
+    format!("{text}\n\n[amux: the owner mentioned {n} worker(s) in this message. \
+Their current state follows so you can reference it.]\n\n{}", blocks.join("\n\n"))
+}
+
+async fn worker_context_block(state: &AppState, name: &str) -> String {
+    let meta = sv::load_meta(name);
+    let status = sv::meta_str(&meta, "status");
+    let desc = sv::meta_str(&meta, "desc");
+    let dir = sv::meta_str(&meta, "dir");
+    let model = sv::meta_str(&meta, "active_model");
+
+    let mut parts = vec![format!("### @{name}")];
+
+    let mut info = vec![format!("Status: {}", if status.is_empty() { "unknown" } else { &status })];
+    if !desc.is_empty() {
+        info.push(format!("Description: {desc}"));
+    }
+    if !model.is_empty() {
+        info.push(format!("Model: {model}"));
+    }
+    if !dir.is_empty() {
+        info.push(format!("Directory: {dir}"));
+    }
+    parts.push(info.join("\n"));
+
+    let st = state.clone();
+    let n = name.to_string();
+    if let Ok(board_items) = tokio::task::spawn_blocking(move || {
+        worker_board_items(&st, &n)
+    }).await {
+        if !board_items.is_empty() {
+            parts.push(format!("Board cards (doing/todo):\n{board_items}"));
+        }
+    }
+
+    let peek = sv::tmux_capture(name, 30).await;
+    let trimmed = peek.lines()
+        .rev()
+        .skip_while(|l| l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !trimmed.is_empty() {
+        let capped = if trimmed.len() > 3000 { &trimmed[..3000] } else { &trimmed };
+        parts.push(format!("Recent output (last 30 lines):\n```\n{capped}\n```"));
+    }
+
+    parts.join("\n")
+}
+
+fn worker_board_items(state: &AppState, name: &str) -> String {
+    let Ok(conn) = state.store.read() else { return String::new() };
+    let mut st = match conn.prepare(
+        "SELECT id, title, status FROM board WHERE session=?1 AND status IN ('doing','todo') AND archived=0 ORDER BY CASE status WHEN 'doing' THEN 0 ELSE 1 END, updated DESC LIMIT 5"
+    ) {
+        Ok(s) => s,
+        Err(_) => return String::new(),
+    };
+    let rows: Vec<(String, String, String)> = st.query_map(rusqlite::params![name], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+    }).ok().into_iter().flatten().flatten().collect();
+    rows.iter().map(|(id, title, status)| format!("- [{status}] {id}: {title}")).collect::<Vec<_>>().join("\n")
+}
+
+// ---------------------------------------------------------------------------
 // Send: `/api/sessions/<id>@thread/send`, the composer's normal outbox path.
 // ---------------------------------------------------------------------------
 
@@ -565,10 +656,11 @@ pub(crate) async fn session_route(
         };
     }
     let msg_id: String = body["msg_id"].as_str().unwrap_or("").trim().chars().take(64).collect();
-    let text = body["text"].as_str().unwrap_or("").to_string();
-    if text.trim().is_empty() {
+    let raw_text = body["text"].as_str().unwrap_or("").to_string();
+    if raw_text.trim().is_empty() {
         return bad(StatusCode::BAD_REQUEST, "empty message");
     }
+    let text = expand_worker_mentions(state, &raw_text).await;
     if !msg_id.is_empty() && !claim_msg_id(&id, &msg_id) {
         tracing::info!(chat = %id, msg_id = %msg_id, measured = true, n_considered = 1, verdict = "chat_thread_send_deduped",
             "a send whose msg_id was already delivered or in flight was not delivered again");
