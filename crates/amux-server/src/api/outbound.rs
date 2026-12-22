@@ -477,10 +477,22 @@ fn files_gate(state: &AppState, worker: &str, host: &str) -> Option<Response> {
         let rows = st.query_map(rusqlite::params![worker, host, now()], row_json).ok()?;
         rows.flatten().collect()
     };
-    let (row, bad_files) = rows.into_iter().find_map(|r| {
-        let ch = super::outbound_files::changed(&super::outbound_files::of(&r["context"]));
-        (!ch.is_empty()).then_some((r, ch))
-    })?;
+    // Reading and hashing the files blocks, so it runs off the async worker
+    // (land-gate review, 2026-12-22): a large attachment would otherwise hold
+    // a runtime thread that accepts, handshakes and /health also need.
+    let started = std::time::Instant::now();
+    let found = crate::spawn_guard::off_worker(|| {
+        rows.into_iter().find_map(|r| {
+            let ch = super::outbound_files::changed(&super::outbound_files::of(&r["context"]));
+            (!ch.is_empty()).then_some((r, ch))
+        })
+    });
+    let took = started.elapsed();
+    if took > std::time::Duration::from_millis(500) {
+        tracing::warn!(worker, host, ms = took.as_millis() as u64, measured = true, n_considered = 1,
+            verdict = "outbound_files_check_slow", "outbound: checking an approved message's files took over half a second");
+    }
+    let (row, bad_files) = found?;
     let id = row["id"].as_str().unwrap_or("").to_string();
     let what = super::outbound_files::changed_text(&bad_files);
     tracing::warn!(worker, id = %id, host, files = %what, measured = true, n_considered = bad_files.len(), verdict = "outbound_files_changed", at = "send",
