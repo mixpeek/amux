@@ -47,7 +47,7 @@ test('a browser has no This Mac tab, and the app cannot open one there', async (
 test('inside the app, Settings… opens This Mac, draws the app state, and sends each change back', async ({ page }) => {
   await boot(page, true);
   expect(await page.evaluate(() => (window as any)._macSettingsOpen())).toBe(true);
-  await expect(page.locator('#settings-tab-mac')).toBeVisible();
+  await expect(page.locator((page.viewportSize()?.width || 0) > 600 ? '#settings-tab-mac' : '#settings-tab-mac-legacy')).toBeVisible();
   await expect(page.locator('.settings-tab-btn.active')).toHaveAttribute('data-stab', 'mac');
   const host = page.locator('#mac-settings');
   await expect(host).toContainText('Morning');

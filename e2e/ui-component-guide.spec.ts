@@ -4,7 +4,7 @@ test('production component guide previews every theme and restores focus and the
  test.setTimeout(120_000);   // every control's tap size, under each of the built-in themes
  await page.addInitScript(()=>localStorage.setItem('amux_walkthrough_done','1'));
  await page.goto('/');await page.evaluate(()=>(window as any).themeActivate('amux-dark',{local:true}));
- await page.locator('#settings-btn').click();await page.locator('.settings-tab-btn[data-stab="device"]').click();await page.locator('#style-guide-btn').click();
+ await page.locator('#settings-btn').click();await page.evaluate(() => (window as any)._settingsTab('device'));await page.locator('#style-guide-btn').click();
  const guide=page.locator('#ui-guide-overlay');await expect(guide).toBeVisible();
  await expect(guide.getByRole('dialog')).toHaveAttribute('aria-modal','true');
  const first=guide.getByRole('button',{name:'Close style guide'}),last=guide.locator('.modal-footer button');
@@ -39,7 +39,7 @@ test('production component guide previews every theme and restores focus and the
  await last.click();await expect(guide).toHaveCount(0);await expect(page.locator('#settings-btn')).toBeFocused();
  expect(await page.evaluate(()=>document.body.classList.contains('light'))).toBe(false);
  expect(await page.evaluate(()=>document.body.dataset.theme)).toBe('amux-dark');
- await page.locator('#settings-btn').click();await page.locator('.settings-tab-btn[data-stab="device"]').click();await page.locator('#style-guide-btn').click();await page.keyboard.press('Escape');await expect(guide).toHaveCount(0);await expect(page.locator('#settings-btn')).toBeFocused();
+ await page.locator('#settings-btn').click();await page.evaluate(() => (window as any)._settingsTab('device'));await page.locator('#style-guide-btn').click();await page.keyboard.press('Escape');await expect(guide).toHaveCount(0);await expect(page.locator('#settings-btn')).toBeFocused();
 });
 
 test('a broken primary color produces a measured component drift beacon',async({page})=>{

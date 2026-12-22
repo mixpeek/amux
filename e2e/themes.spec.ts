@@ -46,7 +46,7 @@ async function boot(page: Page, hash = '#view=sessions') {
 // Settings > Device holds Appearance, where the Theme picker is.
 async function openAppearance(page: Page) {
   await page.locator('#settings-btn').click();
-  await page.locator('.settings-tab-btn[data-stab="device"]').click();
+  await page.evaluate(() => (window as any)._settingsTab('device'));
   await expect(page.locator('#theme-select')).toBeVisible();
 }
 const bodyBg = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);

@@ -1,8 +1,9 @@
 import { test, expect } from './fixtures';
 
 // The worker's Chat tab in the chat look (owner, 2026-12-21): a reply is plain
-// text in one reading column, your message is a soft bubble, everything the
-// reply did is one line, and the composer is one rounded card. The global Chat
+// text across the pane, your message is a soft bubble, everything the
+// reply did is one line. It is full width and types into the worker's own
+// composer, the one the Terminal tab has (2026-12-22). The global Chat
 // draws through the same renderer (chat-sessions.spec.ts).
 const NAME = 'chat-look-fixture';
 const T0 = Math.floor(Date.now() / 1000) - 600;
@@ -31,7 +32,6 @@ async function open(page: any) {
 }
 
 test('the worker Chat tab reads as a conversation', async ({ page }, info) => {
-  const phone = (page.viewportSize()?.width || 1280) <= 600;
   await open(page);
   const reply = page.locator('#peek-body .chat-msg.chat-assistant').first();
   const mine = page.locator('#peek-body .chat-msg.chat-user').first();
@@ -76,22 +76,17 @@ test('the worker Chat tab reads as a conversation', async ({ page }, info) => {
     await expect.poll(() => shown(reply)).toBe('1');
   } else expect(await shown(reply)).toBe('1');
 
-  // The composer: one card in the same column as the messages.
-  const card = (await page.locator('#peek-cmd-row').boundingBox())!;
+  // Full width, and the Terminal tab's own composer (owner, 2026-12-22: "make
+  // the chat full width and use the same input").
+  const body = (await page.locator('#peek-body').boundingBox())!;
   const col = (await page.locator('#peek-body .chat-log').boundingBox())!;
-  const send = (await page.locator('#peek-overlay .send-split').first().boundingBox())!;
-  const input = (await page.locator('#peek-cmd-input').boundingBox())!;
-  expect(card.width).toBeLessThanOrEqual(762);
-  expect(Math.abs((card.x + card.width / 2) - (col.x + col.width / 2)), 'card and messages share a centre').toBeLessThan(12);
-  if (phone) {
-    // The message and Send share one row; the owner's quick-command chips keep their own.
-    expect(Math.abs((send.y + send.height / 2) - (input.y + input.height / 2)), 'message and Send on one row').toBeLessThan(24);
-    expect(send.height).toBeGreaterThanOrEqual(44);
-  } else expect(send.y, 'buttons under the message').toBeGreaterThanOrEqual(input.y + input.height - 1);
-
-  // The look belongs to Chat: the Terminal tab keeps its own composer.
+  expect(col.width, 'the chat uses the whole pane').toBeGreaterThan(body.width - 48);
+  const inChat = (await page.locator('#peek-cmd-row').boundingBox())!;
   await page.evaluate(() => (window as any).setPeekTab('terminal'));
   await expect(page.locator('#peek-overlay')).not.toHaveClass(/chat-look/);
+  const inTerm = (await page.locator('#peek-cmd-row').boundingBox())!;
+  expect(Math.abs(inChat.width - inTerm.width), 'one composer, one width').toBeLessThan(2);
+  expect(Math.abs(inChat.x - inTerm.x), 'one composer, one place').toBeLessThan(2);
 });
 
 test('while it works, one line says what it is doing, and stays open if you opened it', async ({ page }, info) => {

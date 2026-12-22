@@ -39,8 +39,8 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
 
     // Asking with nobody named starts a chat with your model. The reply streams
     // into the same renderer a chat worker uses.
-    await page.locator('#home-input').fill('what crates does the workspace have?');
-    await page.locator('#home-input').press('Enter');
+    await page.locator('#home-composer #peek-cmd-input').fill('what crates does the workspace have?');
+    await page.locator('#home-composer #peek-cmd-input').press('ControlOrMeta+Enter');
     await expect(page.locator('#home-view')).toHaveClass(/thread/);
     chatId = await page.evaluate(() => (globalThis as any).eval('_chatx.open'));
     expect(chatId).toMatch(/^[0-9a-z]{26}$/);
@@ -76,7 +76,9 @@ test('a chat streams a reply, renames, and goes to a worker', async ({ page, req
     await expect(page.locator('#chatx-title')).toHaveText('Crate tour');
 
     // Send it to the worker: the chat records where it went.
-    await page.locator('#chatx-push-btn').click();
+    // On a phone it is in the chat's own menu, which leaves the title its room.
+    if (await page.locator('#chatx-push-btn').isVisible()) await page.locator('#chatx-push-btn').click();
+    else { await page.locator('#chatx-more-btn').click(); await page.locator('#chatx-more-menu [data-act="push"]').click(); }
     // No worker is chosen for you, and naming a new one chooses that option.
     await expect(page.locator('#chatx-push-worker')).toHaveValue('');
     await page.locator('#chatx-push-new').fill('someone-new');

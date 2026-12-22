@@ -99,15 +99,18 @@ test('starting Work says so at once, keeps the words and files, then shows the t
   const api = await stubStart(page, [201]);
   await page.evaluate(() => {
     const w = window as any;
-    w.eval('_cardFiles')['__home__'] = [{ name: 'a.png', path: '/tmp/zz/a.png' }];
-    w.renderCardFiles('__home__');
+    w.eval('peekFiles').push({ name: 'a.png', path: '/tmp/zz/a.png' });
+    w.renderPeekFiles();
   });
-  await expect(page.locator('#card-attach-__home__ .peek-attach-chip')).toHaveCount(1);
-  await page.locator('#home-input').fill('rename these');
-  await page.locator('#home-input').press('Enter');
+  // Home has no box of its own: the worker view's composer is docked in it.
+  await expect(page.locator('#home-composer #peek-cmd-row #peek-attach-bar .peek-attach-chip')).toHaveCount(1);
+  await expect(page.locator('#home-composer #peek-chips')).toBeHidden();
+  await page.locator('#home-composer #peek-cmd-input').fill('rename these');
+  await page.locator('#home-composer #peek-cmd-input').press('ControlOrMeta+Enter');
   await expect(page.locator('.home-starting .chat-bubble')).toHaveText('rename these @/tmp/zz/a.png');
   await expect(page.locator('.home-starting-say')).toHaveText('Starting Claude Code');
-  await expect(page.locator('#home-input')).toHaveValue('');
+  await expect(page.locator('#home-composer #peek-cmd-input')).toHaveValue('');
+  await expect(page.locator('#home-composer #peek-attach-bar .peek-attach-chip')).toHaveCount(0);
   if (!narrow(page)) await expect(page.locator('#home-list .home-line.on')).toContainText('Starting');
   await expect(page.locator('#home-term'), 'not while its shell is still loading').toBeHidden();
   await page.screenshot({ path: info.outputPath('work-starting.png') });
@@ -126,8 +129,8 @@ test('starting Work says so at once, keeps the words and files, then shows the t
 test('a server that stalls loses nothing: it is retried as one request, survives a reload, and a refusal gives the words back', async ({ page }) => {
   await boot(page, 'work');
   const api = await stubStart(page, ['drop', 503, 201]);
-  await page.locator('#home-input').fill('sort the folders');
-  await page.locator('#home-input').press('Enter');
+  await page.locator('#home-composer #peek-cmd-input').fill('sort the folders');
+  await page.locator('#home-composer #peek-cmd-input').press('ControlOrMeta+Enter');
   await expect(page.locator('.home-starting-say')).toContainText('Your task is kept');
   await page.reload();
   await page.waitForFunction(() => (window as any).eval('typeof sessions !== "undefined" && sessions.length === 4'));
@@ -141,11 +144,11 @@ test('a server that stalls loses nothing: it is retried as one request, survives
   await stubStart(page, [400]);
   if (narrow(page)) await page.evaluate(() => (window as any).closePeek());
   else await page.locator('#home-new').click();
-  await page.locator('#home-input').fill('do it');
-  await page.locator('#home-input').press('Enter');
+  await page.locator('#home-composer #peek-cmd-input').fill('do it');
+  await page.locator('#home-composer #peek-cmd-input').press('ControlOrMeta+Enter');
   await expect(page.locator('.home-starting-say')).toHaveText('Not started: no room');
   await page.getByRole('button', { name: 'Edit it' }).click();
-  await expect(page.locator('#home-input')).toHaveValue('do it');
+  await expect(page.locator('#home-composer #peek-cmd-input')).toHaveValue('do it');
 });
 
 test('a row menu closes on Escape, on a click elsewhere, and when the terminal beside it takes the click', async ({ page }) => {
@@ -174,28 +177,31 @@ test('Working means its worker is on it; a chat is deleted from its menu', async
   expect(gone).toBe('DELETE');
 });
 
-test('the box has the worker input\'s tools: commands, history, saved messages, full screen, a draft per side', async ({ page }) => {
+test('the box is the worker input itself: commands, history, saved messages, full screen, a draft per side', async ({ page }) => {
   await boot(page);
-  const input = page.locator('#home-input'), items = page.locator('#home-composer .ac-list.open .at-item');
+  const input = page.locator('#home-composer #peek-cmd-input'), items = page.locator('#home-composer .ac-list.open .ac-item');
+  await expect(page.locator('#home-composer #peek-cmd-row'), 'one composer, docked here').toHaveCount(1);
   await input.click();
   await input.pressSequentially('/comp');
   await expect(items.first()).toContainText('/comp');
-  await input.press('Enter');
-  await expect(input).toHaveValue(/^\/comp\w* $/);
+  await input.press('Tab');
+  await expect(input).toHaveValue(/^\/comp\w* ?$/);
   await input.fill('a chat draft');
   await page.locator('#home-mode-work').click();
   await expect(input).toHaveValue('');
   await input.fill('a work draft');
   await page.locator('#home-mode-chats').click();
   await expect(input).toHaveValue('a chat draft');
-  await page.locator('#home-more-btn').click();
-  await expect(page.locator('#home-more-menu button')).toHaveText([/Attach files/, /Dictate/, /Message history/, /Saved messages/, /Full screen/, /Clear/]);
-  await page.locator('#home-more-menu').getByText('Full screen').click();
+  await page.locator('#home-composer #peek-composer-more-btn').click();
+  // The worker's menu, less what opens a worker's tabs.
+  await expect(page.locator('#peek-more-menu button:visible')).toHaveText([/Attach file/, /Message history/, /Saved messages/, /^\s*Dictate$/, /Clear input/]);
+  await page.locator('#home-composer #peek-composer-more-btn').click();
+  await page.locator('#home-composer #peek-input-expand').click();
   await page.locator('#peek-input-fs-ta').fill('a longer draft');
   await page.locator('#peek-input-fs').getByRole('button', { name: /Collapse/ }).click();
   await expect(input).toHaveValue('a longer draft');
-  await page.locator('#home-more-btn').click();
-  await page.locator('#home-more-menu').getByText('Clear').click();
+  await page.locator('#home-composer #peek-composer-more-btn').click();
+  await page.locator('#peek-more-menu').getByText('Clear input').click();
   await expect(input).toHaveValue('');
   const over = await input.evaluate(e => e.scrollHeight - e.clientHeight);
   expect(over, 'an empty box shows no scrollbar').toBeLessThanOrEqual(0);
@@ -231,14 +237,14 @@ test('a Work terminal is promoted, or sent to a worker with a note', async ({ pa
   await expect.poll(() => promoted).toContain('/api/work/zz-photos/promote');
 });
 
-test('@ offers workers on both sides, and Enter picks before it sends', async ({ page }) => {
+test('@ offers workers on both sides, and Tab picks', async ({ page }) => {
   await boot(page);
-  const input = page.locator('#home-input'), open = page.locator('#home-composer .ac-list.open .at-item');
+  const input = page.locator('#home-composer #peek-cmd-input'), open = page.locator('#home-composer .ac-list.open .at-item');
   await input.click();
   await input.pressSequentially('@zz');
   await expect(open).toHaveCount(1);
   await expect(open).toContainText('zz-crm');
-  await input.press('Enter');
+  await input.press('Tab');
   await expect(input).toHaveValue('@zz-crm ');
   await page.locator('#home-mode-work').click();
   await input.fill('');
@@ -390,8 +396,8 @@ test('the model picker chooses what a new terminal and a new chat start on', asy
   const pick = page.locator('#home-engine');
   await expect(pick.locator('option')).toHaveCount(4);
   await pick.selectOption('gemini|gemini-4-pro');
-  await page.locator('#home-input').fill('look at this');
-  await page.locator('#home-send').click();
+  await page.locator('#home-composer #peek-cmd-input').fill('look at this');
+  await page.locator('#home-composer .send-split-main').click();
   await expect.poll(() => work && [work.provider, work.model]).toEqual(['gemini', 'gemini-4-pro']);
   // A phone shows the refused start over the list, so the side is switched from code there.
   if (narrow(page)) await page.evaluate(() => (window as any)._homeSetMode('chats')); else await page.locator('#home-mode-chats').click();
@@ -399,10 +405,10 @@ test('the model picker chooses what a new terminal and a new chat start on', asy
   await expect(pick, 'each side keeps its own pick').toHaveValue('');
   await pick.selectOption('codex|gpt-6.3-astra');
   await page.route(/\/api\/chats$/, r => { if (r.request().method() === 'POST') { chat = r.request().postDataJSON(); return r.fulfill({ status: 500, json: { error: 'stop here' } }); } return r.fallback(); });
-  await page.locator('#home-input').fill('hello');
-  await page.locator('#home-send').click();
+  await page.locator('#home-composer #peek-cmd-input').fill('hello');
+  await page.locator('#home-composer .send-split-main').click();
   await expect.poll(() => chat).toEqual({ provider: 'codex', model: 'gpt-6.3-astra' });
-  const box = (await page.locator('#home-input').boundingBox())!;
+  const box = (await page.locator('#home-composer #peek-cmd-input').boundingBox())!;
   expect(box.width, 'the picker leaves room to type').toBeGreaterThan(120);
 });
 
@@ -418,4 +424,23 @@ test('an open chat and an open terminal can change model', async ({ page }) => {
   await page.locator('#peek-model-badge').click();
   await expect(page.locator('#edit-title')).toHaveText('Change model');
   await expect(page.locator('#edit-select')).toBeVisible();
+});
+
+test('one input everywhere: Home borrows the worker\'s own, at the same size, with the model at the top right', async ({ page }) => {
+  await boot(page, 'work');
+  const row = page.locator('#peek-cmd-row');
+  await expect(page.locator('#peek-cmd-row')).toHaveCount(1);
+  const look = () => row.evaluate(e => { const t = e.querySelector('textarea')!, s = e.querySelector('.send-split-main')!, g = getComputedStyle(t), b = getComputedStyle(s); return [g.fontSize, g.borderRadius, g.borderColor, Math.round(t.getBoundingClientRect().height), b.backgroundColor, b.fontSize, Math.round(s.getBoundingClientRect().height)]; });
+  await expect(page.locator('#home-composer #peek-cmd-row')).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  const home = await look();
+  const pick = (await page.locator('#home-engine').boundingBox())!, view = (await page.locator('#home-view').boundingBox())!;
+  expect(pick.y - view.y, 'the model is at the top').toBeLessThan(narrow(page) ? 130 : 30);
+  expect(view.x + view.width - pick.x - pick.width, 'and on the right').toBeLessThan(40);
+  await page.evaluate(() => (window as any).openPeek('zz-photos'));
+  await expect(page.locator('#peek-overlay #peek-cmd-row')).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  expect(await look(), 'the same box in the worker').toEqual(home);
+  await page.evaluate(() => (window as any).closePeek());
+  await expect(page.locator('#home-composer #peek-cmd-row'), 'back in Home').toBeVisible();
 });

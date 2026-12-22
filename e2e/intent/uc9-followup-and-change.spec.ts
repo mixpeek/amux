@@ -13,8 +13,8 @@ test('a follow-up stays with its helper, and Change moves a misrouted request', 
   await ask(page, 'What should Rafi bring to soccer practice?');
   await expect(page.locator('.cv-post[data-from="helper"] .cv-post-body').first()).toBeVisible();
   const first = await outcomeLike(request, /soccer|rafi/i);
-  await page.locator('#home-input').fill('And what time does it start?');
-  await page.locator('#home-send').click();
+  await page.locator('#home-composer #peek-cmd-input').fill('And what time does it start?');
+  await page.locator('#home-composer .send-split-main').click();
   await expect(page.locator('.cv-post[data-from="you"]')).toHaveCount(2);
   const after = await until(async () => (await (await request.get('/api/intent/outcomes/' + first.id)).json()),
     (v) => (v.thread || []).filter((p: { author_key: string }) => p.author_key.startsWith('worker:')).length >= 2);

@@ -353,7 +353,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         </div>
         <div class="settings-content" id="settings-content">
         <!-- Legacy tab strip hidden but kept for mobile fallback -->
-        <div class="settings-tabs" id="settings-tabs" style="display:none;">
+        <div class="settings-tabs" id="settings-tabs">
           <button class="settings-tab-btn" data-stab="device" data-group="device" onclick="event.stopPropagation();_settingsTab('device')">General</button>
           <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac-legacy" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
           <button class="settings-tab-btn active" data-stab="account" data-group="server" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
@@ -872,7 +872,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="tab-customizer-menu" id="tab-customizer-menu" style="display:none;"></div>
 </div>
 </div>
-<div id="home-view" class="home-view" style="display:none" aria-label="Home" ondragover="cardDragOver(event)" ondragleave="cardDragLeave(event)" ondrop="cardDrop(_HOME_FILES, event)">
+<div id="home-view" class="home-view" style="display:none" aria-label="Home" ondragover="cardDragOver(event)" ondragleave="cardDragLeave(event)" ondrop="_homeDrop(event)">
   <aside class="home-side" aria-label="Chats and work">
     <div class="home-side-top">
     <button type="button" id="home-side-toggle" class="home-new" aria-expanded="true" aria-controls="home-list" aria-label="Hide the sidebar" title="Hide the sidebar" onclick="_homeSideToggle()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
@@ -884,11 +884,14 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="home-find-row">
       <input type="search" id="home-find" class="home-find" placeholder="Search" aria-label="Search this list" autocomplete="off" oninput="_homeFind(this.value)">
       <button type="button" id="home-new" class="home-new" aria-label="New" title="New" onclick="_homeNew()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+      <span id="home-engine-phone" class="chatx-engine"></span>
     </div>
     <div id="home-list" class="home-side-list"></div>
     <div id="home-grip" class="home-grip" role="separator" aria-orientation="vertical" aria-label="Resize the list" tabindex="0" title="Drag to resize · double-click to reset"></div>
   </aside>
   <div class="home-pane-col">
+  <!-- The model picker sits at the top right: here with nothing open, in the chat's own header with one open. -->
+  <div id="home-top" class="home-top"><select id="home-engine" class="home-engine" aria-label="Model" title="Model" onchange="_homeEngineSet(this.value)"><option value="">Default model</option></select></div>
   <div class="home-main">
     <header id="home-hello" class="home-hello"><h1 id="home-greet" class="home-greet"></h1></header>
     <section id="home-chat" class="home-pane"><div id="home-chat-body" class="home-pane-body"></div></section>
@@ -897,7 +900,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="chatx-head" role="toolbar" aria-label="This chat">
       <button type="button" class="btn chatx-back" onclick="_chatxBack()" aria-label="Back to chats">&#x2039;</button>
       <button type="button" class="chatx-title" id="chatx-title" onclick="_chatxRename()" title="Rename">No chat open</button>
-      <button type="button" class="chatx-model" id="chatx-model" onclick="_chatxModel()" hidden></button>
+      <span id="chatx-engine" class="chatx-engine"></span>
       <div class="chatx-pushes" id="chatx-pushes" hidden></div>
       <button type="button" class="btn chatx-push" id="chatx-push-btn" onclick="_chatxPush()" disabled title="Send this chat to a worker, or start a new worker with it">To worker</button>
       <div class="chatx-more-wrap">
@@ -917,32 +920,14 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="chatx-body" class="chatx-body"></div>
   </div>
   <iframe id="home-term" class="home-term" title="Terminal" hidden></iframe>
-  <form id="home-composer" class="home-composer" onsubmit="event.preventDefault();_homeSend()">
-    <div class="peek-attach-bar card-attach-bar" id="card-attach-__home__"></div>
-    <input type="file" id="home-file" multiple hidden onchange="_homeAttach(this.files);this.value=''">
-    <div class="home-composer-box">
-      <div class="peek-more-wrap home-more-wrap">
-        <button type="button" class="home-attach" id="home-more-btn" aria-label="Attach, dictate, history" title="Attach, dictate, history" onclick="_cvMoreToggle(event, 'home-more-menu')">&#x22EE;</button>
-        <div class="peek-more-menu" id="home-more-menu">
-          <button type="button" onclick="_cvMoreClose();document.getElementById('home-file').click()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.234 20.252 21 12.3"/><path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"/></svg> Attach files</button>
-          <button type="button" onclick="_cvMoreClose();_cvDictate('home-input')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg> Dictate</button>
-          <button type="button" onclick="_cvMoreClose();openCmdHistoryModal('')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 10"/></svg> Message history</button>
-          <button type="button" onclick="_cvMoreClose();_openSavedMessages()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Saved messages</button>
-          <button type="button" onclick="_cvMoreClose();_expandPeekInput()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg> Full screen</button>
-          <button type="button" class="peek-more-danger" onclick="_cvMoreClose();_homeClear()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg> Clear</button>
-        </div>
-      </div>
-      <div class="ac-wrap peek-composer-input home-input-wrap">
-        <textarea id="home-input" class="send-input home-input" rows="1" aria-label="Message" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true"
-          oninput="autoGrow(this);cmdHistoryReset();_homeDraftSave(this.value)" onkeydown="_homeKey(event)" onpaste="_homePaste(event)"></textarea>
-        <div class="composer-grip" id="home-composer-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize the message box (double-click to reset)" title="Drag to resize · double-click to reset"></div>
-      </div>
-      <button type="button" class="home-attach" aria-label="Dictate" title="Dictate" onclick="_cvDictate('home-input')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
-      <select id="home-engine" class="home-engine" aria-label="Model" title="Model" onchange="_homeEngineSet(this.value)"><option value="">Default</option></select>
-      <button id="home-send" type="submit" class="btn primary home-send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4l17.5-7.5a1 1 0 000-1.8L3.4 3.6a1 1 0 00-1.4 1.1L4 11l9 1-9 1-2 6.3a1 1 0 001.4 1.1z"/></svg></button>
-    </div>
+  <!-- ONE COMPOSER (owner, 2026-12-22): Home has no message box of its own. The
+       worker view's #peek-cmd-row docks into this slot while Home shows
+       (_composerBorrow), so Chats, Work, a worker's terminal and its Chat tab
+       all type into the same input. -->
+  <div id="home-composer" class="home-composer">
+    <div id="home-composer-slot" class="home-composer-slot"></div>
     <div class="home-trust" id="home-trust"></div>
-  </form>
+  </div>
   </div>
 </div>
 <div id="session-view">
@@ -3883,9 +3868,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
             <button type="button" onclick="_peekMoreClose();openCmdHistoryModal(peekSession||'')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 10"/></svg> Message history</button>
             <button type="button" onclick="_peekMoreClose();_openSavedMessages()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Saved messages</button>
             <button type="button" onclick="_peekMoreClose();_dictOpenPopup()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg> Dictate</button>
-            <button type="button" onclick="_peekMoreClose();setPeekTab('dictation')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg> Dictation history</button>
-            <button type="button" onclick="_peekMoreClose();_readLatestMessage(peekSession)" title="Read the worker's most recent full message aloud"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg> Read aloud latest</button>
-            <button type="button" onclick="_peekMoreClose();setPeekTab('readalouds')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg> Read-aloud history</button>
+            <button type="button" data-needs-worker onclick="_peekMoreClose();setPeekTab('dictation')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg> Dictation history</button>
+            <button type="button" data-needs-worker onclick="_peekMoreClose();_readLatestMessage(peekSession)" title="Read the worker's most recent full message aloud"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg> Read aloud latest</button>
+            <button type="button" data-needs-worker onclick="_peekMoreClose();setPeekTab('readalouds')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg> Read-aloud history</button>
             <!-- Last, and separated: the only DESTRUCTIVE entry in this menu.
                  Everything above opens something; this throws work away, so it
                  does not sit where a thumb lands by accident reaching for

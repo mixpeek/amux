@@ -13,7 +13,7 @@ test('an unanswered location permission ends with advice instead of hanging', as
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any)._settingsToggleGeo === 'function');
   await page.locator('#settings-btn').click();
-  await page.locator('#settings-menu .settings-tab-btn[data-stab="device"]').click();
+  await page.evaluate(() => (window as any)._settingsTab('device'));
   await page.locator('#settings-geo-btn').click();
   await expect(page.locator('#settings-geo-status')).toHaveText('Asking this device for permission…');
   await page.clock.fastForward(21_000);

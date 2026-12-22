@@ -15072,8 +15072,6 @@ const _HOME_VIEWS = { home: 'chat' };
 const _HOME_FILES = '__home__';
 _home.mode = (() => { try { return localStorage.getItem('amux_home_mode') === 'work' ? 'work' : 'chats'; } catch (e) { return 'chats'; } })();
 function _homeEnter(view) {
-  _atAttach(document.getElementById('home-input'), { filesWorker: () => '', slash: true });
-  _composerGripInit('home-composer-grip', 'home-input', 'amux_home_composer_h');
   _homeModePaint();
   _homeGripInit();
   try { _homeSidePaint(localStorage.getItem('amux_home_side_slim') === '1'); } catch (e) { console.warn('[home] storage unreadable', e); }
@@ -15397,6 +15395,7 @@ function _homeIco(name, cls) {
 // What the screen shows: the list alone, a chat, or a terminal.
 function _homePaint() {
   _homeEnginePaint();
+  _homeComposerBorrow();   // the box follows the open chat's draft
   const view = document.getElementById('home-view'), thread = _home.mode === 'chats' && !!_chatx.open, chat = !thread && !!(_home.open || _home.detailsFor || (_home.sending && _home.mode === 'chats'));
   const term = _home.mode === 'work' && !!_home.term, starting = _workStartPane();
   view.classList.toggle('work', _home.mode === 'work');
@@ -15460,7 +15459,7 @@ function _homeFind(q) {
 }
 function _homeNew() {
   if (_home.mode === 'work') { _home.starting = ''; _homeTerm(''); } else { _homeBack(); }
-  document.getElementById('home-input').focus();
+  _homeInput()?.focus();
 }
 function _homeRenderList() {
   if (_home.mode === 'work') return;
@@ -15578,9 +15577,7 @@ function _homeModePaint() {
   document.getElementById('home-new').title = work ? 'New terminal' : 'New chat';
   document.getElementById('home-mode-chats').setAttribute('aria-selected', String(!work));
   document.getElementById('home-mode-work').setAttribute('aria-selected', String(work));
-  const i = document.getElementById('home-input');
-  i.placeholder = work ? 'What needs doing?' : _chatx.open || _home.open ? 'Reply or ask a follow-up' : 'Ask anything, or @ a worker';
-  if (document.activeElement !== i || !i.value) { i.value = _homeDraftGet(); autoGrow(i); }
+  _homeComposerBorrow();
   document.getElementById('home-trust').textContent = work ? 'Opens a terminal on it. Leave it empty for a blank terminal. It shuts down when idle.' : '';
   _homePaint();
   if (work) _homeRenderWork(); else if (_home.outcomes.length) _homeRenderList();
@@ -15670,6 +15667,8 @@ function _homeEngine() { try { return localStorage.getItem(_HOME_ENGINE_KEY[_hom
 function _homeEngineParts() { const [provider, model] = (_homeEngine() || '|').split('|'); return provider ? { provider, model } : {}; }
 async function _homeEnginePaint() {
   const sel = document.getElementById('home-engine'), mode = _home.mode, open = mode === 'chats' && _chatx.open;
+  const place = document.getElementById(open ? 'chatx-engine' : window.matchMedia('(max-width: 760px)').matches ? 'home-engine-phone' : 'home-top');
+  if (sel.parentElement !== place) place.appendChild(sel);
   sel.hidden = mode === 'chats' && !!_home.open;   // a worker's thread runs on that worker's model
   if (sel.hidden) return;
   let models = [];
@@ -15678,10 +15677,10 @@ async function _homeEnginePaint() {
   const c = open ? _chatxCur() : null, cur = c ? (c.model_is_default ? '' : c.provider + '|' + c.model) : open ? '' : _homeEngine();
   const by = {};
   for (const m of models) (by[m.provider] = by[m.provider] || []).push(m.id);
-  const key = mode + cur + models.length;
+  const dflt = c && c.model_is_default ? 'Default · ' + c.model : 'Default model', key = mode + cur + models.length + dflt;
   if (sel._key === key) { sel.value = cur; return; }
   sel._key = key;
-  sel.innerHTML = '<option value="">Default</option>' + Object.keys(by).map(p => '<optgroup label="' + esc(_PROVIDER_LABELS[p] || p) + '">'
+  sel.innerHTML = '<option value="">' + esc(dflt) + '</option>' + Object.keys(by).map(p => '<optgroup label="' + esc(_PROVIDER_LABELS[p] || p) + '">'
     + by[p].slice().sort().reverse().map(id => '<option value="' + esc(p + '|' + id) + '">' + esc(id) + '</option>').join('') + '</optgroup>').join('')
     + (cur && !models.some(m => m.provider + '|' + m.id === cur) ? '<option value="' + esc(cur) + '">' + esc(cur.split('|').pop()) + '</option>' : '');
   sel.value = cur;
@@ -15792,8 +15791,8 @@ function _workStartCancel(id) {
   _workStartsSave(_workStarts().filter(x => x.id !== id));
   delete _workStartLive[id];
   if (_home.starting === id) _home.starting = '';
-  const i = document.getElementById('home-input');
-  if (st && !i.value) { i.value = st.text; _homeDraftSave(st.text); autoGrow(i); }
+  const i = _homeInput();
+  if (st && i && !i.value) { i.value = st.text; _draftInputChanged(i); autoGrow(i); }
   _homeRenderWork();
 }
 function _workStartShow(id) { _homeTerm(''); _home.starting = id; _homeRenderWork(); }
@@ -15808,20 +15807,27 @@ function _workStartPane() {
   if (el.innerHTML !== html) el.innerHTML = html;
   return true;
 }
-function _homeAttach(files) { for (const f of (files || [])) _enqueueUpload(f, _cardSink(_HOME_FILES)); }
-function _homePaste(e) {
-  const files = [...((e.clipboardData && e.clipboardData.files) || [])];
-  if (files.length) { e.preventDefault(); _homeAttach(files); }
+// Home types into the worker view's composer (_composerBorrow): the same box,
+// chips row aside, the same menu, attachments, / @ # lists, history, full
+// screen and Send. What is typed and attached is kept per chat, and per side
+// for a new one, under _homeComposerKey(), apart from every worker's.
+function _homeComposerKey() { return _HOME_FILES + ':' + (_home.mode === 'work' ? 'work' : _chatx.open || _home.open || 'chats'); }
+function _homeComposerBorrow() {
+  if (activeView !== 'home') return;
+  const work = _home.mode === 'work', key = _homeComposerKey();
+  _composerBorrow({ key, slot: document.getElementById('home-composer-slot'), send: _homeSend,
+    legacyDraft: 'amux_home_draft_' + key.slice(_HOME_FILES.length + 1),
+    placeholder: work ? 'What needs doing?' : _chatx.open || _home.open ? 'Reply or ask a follow-up' : 'Ask anything, or @ a worker' });
 }
-
-function _homeKey(e) {
-  const i = e.target, picking = i.parentElement.querySelector('.ac-list.open .at-item');
-  if (!picking && e.key === 'ArrowUp' && i.selectionStart === 0) { e.preventDefault(); cmdHistoryUp(i, ''); return; }
-  if (!picking && e.key === 'ArrowDown' && _cmdHistoryIdx !== -1) { e.preventDefault(); cmdHistoryDown(i, ''); return; }
-  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
-  // Enter picks from an open @ or # list (_atAttach) before it sends.
-  if (picking) return;
-  e.preventDefault(); _homeSend();
+function _homeInput() { return _composerDock && _composerDock.key.startsWith(_HOME_FILES + ':') ? document.getElementById('peek-cmd-input') : null; }
+// A file dropped anywhere on Home is attached to its composer.
+function _homeDrop(e) {
+  if (![...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files')) return;
+  e.preventDefault(); e.stopPropagation();
+  e.currentTarget.classList.remove('card-drop-over');
+  _homeComposerBorrow();
+  if (!_homeInput()) return;
+  for (const f of (e.dataTransfer.files || [])) _enqueueUpload(f);
 }
 // An answer, with each ```draft block (To:, Subject:, blank line, body) shown
 // as a card the person sends from their own mail: amux never sends it.
@@ -15860,16 +15866,16 @@ function _homePlainName(n) {
   const w = String(n || '').replace(/[-_]+/g, ' ');
   return w.charAt(0).toUpperCase() + w.slice(1);
 }
-// What is typed is kept per chat, and per side for a new one, on this device.
-function _homeDraftKey() { return 'amux_home_draft_' + (_home.mode === 'work' ? 'work' : _chatx.open || _home.open || 'chats'); }
-function _homeDraftGet() { try { return localStorage.getItem(_homeDraftKey()) || ''; } catch (e) { return ''; } }
-function _homeDraftSave(v) {
-  try { if (v) localStorage.setItem(_homeDraftKey(), v); else localStorage.removeItem(_homeDraftKey()); } catch (e) { console.warn('[home] draft not kept', e); }
-}
-function _homeClear() {
-  const i = document.getElementById('home-input');
-  i.value = ''; _homeDraftSave(''); autoGrow(i);
-  _clearCardFiles(_HOME_FILES);
+// Empty what was sent from Home under `key` (the chat it was typed for). The
+// box may have moved on since (a new chat opened, a worker took the composer):
+// then only that chat's kept text and files are dropped, never the box's.
+function _homeClear(key) {
+  key = key || _homeComposerKey();
+  _draftClear(key);
+  const i = _homeInput();
+  if (i && _composerDock.key === key) { i.value = ''; autoGrow(i); clearPeekFiles(); return; }
+  for (const f of (_peekFilesBySession[key] || [])) if (_cancelUpload(f) && f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+  delete _peekFilesBySession[key];
 }
 function _homeOpenOutcome(id) {
   _home.detailsFor = null;
@@ -16023,8 +16029,7 @@ function _homeRenderOutcome(o) {
   const head = el.querySelector('.home-thread-head');
   if (pane && working) pane.scrollTop = pane.scrollHeight;
   else if (pane && newest) pane.scrollTop = Math.max(0, newest.offsetTop - pane.offsetTop - (head ? head.offsetHeight : 0) - 8);
-  const i = document.getElementById('home-input');
-  if (i && i.placeholder !== 'Reply or ask a follow-up') { i.placeholder = 'Reply or ask a follow-up'; if (!i.value) { i.value = _homeDraftGet(); autoGrow(i); } }
+  _homeComposerBorrow();
 }
 // Details: what the helper looked at and set up for this request, read from
 // its own tool calls (the emails it opened, the searches it ran, the
@@ -16093,18 +16098,19 @@ function _homeShowWork(worker) {
   setTimeout(() => openPeek(worker), 50);
 }
 async function _homeSend() {
-  const i = document.getElementById('home-input');
-  const files = _cardFiles[_HOME_FILES] || [], work = _home.mode === 'work';
+  const i = _homeInput();
+  if (!i) return;
+  const key = _composerDock.key, files = peekFiles, work = _home.mode === 'work';
   if (_home.sending || _blockedByAttachment(files)) return;
-  const text = [(i?.value || '').trim(), ...files.filter(f => f.path).map(f => '@' + f.path)].filter(Boolean).join(' ');
+  const text = [(i.value || '').trim(), ...files.filter(f => f.path).map(f => '@' + f.path)].filter(Boolean).join(' ');
   if (!text && !work) return;
   _home.sending = true;
-  const btn = document.getElementById('home-send');
+  const btn = i.closest('.peek-cmd-row')?.querySelector('.send-split-main');
   if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
   if (work) {
     _home.sending = false;
     if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
-    _homeClear();
+    _homeClear(key);
     _workStart(text);
     return;
   }
@@ -16115,9 +16121,9 @@ async function _homeSend() {
     _home.sending = false;
     if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
     if (!id) return;
-    _homeClear();
+    _homeClear(key);
     const res = await doSend(_chatxKey(id), text);
-    if (['failed', 'local-failed', 'declined'].includes(res)) { if (!i.value) { i.value = text; _homeDraftSave(text); autoGrow(i); } return; }
+    if (['failed', 'local-failed', 'declined'].includes(res)) { if (_homeInput() === i && !i.value) { i.value = text; _draftInputChanged(i); autoGrow(i); } return; }
     if (_chat.name === _chatxKey(id)) _chatRender();
     setTimeout(_chatxLoad, 600);
     return;
@@ -16135,7 +16141,7 @@ async function _homeSend() {
   _home.sending = false;
   if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
   if (!r.ok) { showToast('Not sent: ' + (r.v.error || 'please try again') + '. Your message is kept.'); if (!_home.open) document.getElementById('home-chat-body').innerHTML = ''; _homePaint(); _homeRefresh(); return; }
-  _homeClear();
+  _homeClear(key);
   const id = r.v.outcome?.id;
   if (id) _homeOpenOutcome(id);
 }
@@ -17665,7 +17671,6 @@ function _draftInputChanged(input) {
   if (!input) return;
   const id = input.id || '';
   if (id === 'peek-cmd-input' || id === 'peek-input-fs-ta') _draftSave(_peekComposerTarget(), input.value);
-  else if (id === 'home-input') _homeDraftSave(input.value);
   else if (id.startsWith('input-')) _draftSave(id.slice(6), input.value);
 }
 // THE CARET STAYS WHERE THE OWNER PUT IT (owner, 2026-12-20: "sometimes when
@@ -19191,6 +19196,7 @@ async function _simpleRender(gen) {
 // stay saved under the coding worker and reappear on every reopen).
 let _peekComposerShown = null;
 function _peekComposerTarget() {
+  if (_composerDock) return _composerDock.key;
   return _peekSidecarTarget() || (typeof _peekChatTarget === 'function' && _peekChatTarget()) || peekSession;
 }
 // The open sidecar the composer sits in (Sidecars tab), as a session key
@@ -19217,6 +19223,59 @@ function _peekComposerSwap() {
   if (!inp) return;
   inp.value = _draftGet(t) || '';
   if (typeof autoGrow === 'function') autoGrow(inp);
+}
+// ── ONE COMPOSER (owner, 2026-12-22: "all inputs should be the same component
+// stop trying to create new ones. Worker terminal, worker chat, home chat home
+// work all should be the same input"). #peek-cmd-row is the only message box.
+// The worker view owns it. A view with no worker behind it (Home) borrows it:
+// the row moves into that view's slot, its draft and attachments are kept under
+// the host's key, and a send calls the host's own send. openPeek takes it back.
+let _composerDock = null;      // {key, slot, send, placeholder, legacyDraft} while borrowed
+let _composerOwnPlace = null;  // where the row sits in the worker view
+function _composerBorrow(host) {
+  const row = document.getElementById('peek-cmd-row'), inp = document.getElementById('peek-cmd-input');
+  if (!row || !inp || !host || !host.slot || peekSession) return false;
+  if (_composerDock && _composerDock.key !== host.key) _composerReturn();
+  if (!_composerOwnPlace && !_composerDock) _composerOwnPlace = { parent: row.parentNode, next: row.nextSibling };
+  const fresh = !_composerDock;
+  _composerDock = host;
+  if (row.parentNode !== host.slot) host.slot.appendChild(row);
+  row.classList.add('open', 'composer-docked');
+  if (fresh) {
+    if (typeof _peekMoreClose === 'function') _peekMoreClose();
+    _peekFilesRestore(host.key);
+    // A draft typed before the host borrowed this box is carried over once.
+    if (!_draftGet(host.key) && host.legacyDraft) {
+      try { const t = localStorage.getItem(host.legacyDraft); if (t) { _draftSave(host.key, t); localStorage.removeItem(host.legacyDraft); } } catch (e) { console.warn('[composer] old draft unreadable', e); }
+    }
+    inp.value = _draftGet(host.key) || '';
+    _peekComposerShown = host.key;
+    autoGrow(inp);
+  }
+  inp.placeholder = host.placeholder || 'Message…';
+  inp.setAttribute('aria-label', inp.placeholder);
+  const btn = row.querySelector('.send-split-main');
+  if (btn && !btn.hasAttribute('aria-busy')) { btn.textContent = 'Send'; btn.title = 'Send (Cmd/Ctrl+Enter)'; btn.disabled = false; btn.closest('.send-split')?.classList.remove('mode-queue'); }
+  return true;
+}
+// The row goes back under the worker's terminal with the borrowed draft and
+// attachments kept for the host's next borrow.
+function _composerReturn() {
+  if (!_composerDock) return;
+  const key = _composerDock.key, row = document.getElementById('peek-cmd-row'), inp = document.getElementById('peek-cmd-input');
+  if (typeof _peekMoreClose === 'function') _peekMoreClose();
+  if (inp) { _draftSave(key, inp.value); inp.value = ''; inp.placeholder = 'Message…'; inp.setAttribute('aria-label', 'Message the worker'); }
+  _peekFilesStash(key);
+  _composerDock = null;
+  _peekComposerShown = null;
+  if (row) {
+    row.classList.remove('composer-docked');
+    const at = _composerOwnPlace;
+    if (at && row.parentNode !== at.parent) {
+      if (at.next && at.next.parentNode === at.parent) at.parent.insertBefore(row, at.next);
+      else at.parent.appendChild(row);
+    }
+  }
 }
 function _peekChatTarget() {
   if (_peekTab !== 'chat' || !peekSession) return null;
@@ -22973,6 +23032,7 @@ function _peekBootReveal(verdict, name) {
 function openPeek(name, opts) {
   _peekBootReveal('worker_opened', name);
   if (_frozenWorker(name)) return;
+  _composerReturn();   // a borrowed composer comes home before this worker's draft loads
   _peekAgentsReset();
   _vxOnPeekOpen(name);   // switching worker ends another worker's live conversation
   if (_chat.name && _chat.name !== name) _chatUnmount('peek-body');
@@ -23398,6 +23458,7 @@ function closePeek() {
   // meant close -> background -> relaunch reopened what the user dismissed.
   try { localStorage.removeItem('amux_peek_state'); } catch(e) {}
   _syncUrlHash();
+  if (activeView === 'home') _homeComposerBorrow();
 }
 
 // ── Peek split pane (file browser) ──
@@ -28337,17 +28398,17 @@ function _peekMoreClose() {
   const m = document.getElementById('peek-more-menu');
   if (m) m.classList.remove('open');
 }
-// The box a composer tool writes to: Home's when no worker is open over it.
-function _composerBox() { return document.getElementById(activeView === 'home' && !peekSession ? 'home-input' : 'peek-cmd-input'); }
+// The box a composer tool writes to. There is one (_composerBorrow), wherever it sits.
+function _composerBox() { return document.getElementById('peek-cmd-input'); }
 function _expandPeekInput() {
   const inp = _composerBox();
   const fs = document.getElementById('peek-input-fs');
   // It lives in the worker view, which is hidden under Home.
-  if (inp && inp.id === 'home-input' && fs.parentElement !== document.body) { fs._home = fs.parentElement; document.body.appendChild(fs); }
+  if (inp && _composerDock && fs.parentElement !== document.body) { fs._home = fs.parentElement; document.body.appendChild(fs); }
   const ta = document.getElementById('peek-input-fs-ta');
   if (!inp || !fs || !ta) return;
   ta.value = inp.value;
-  _atAttach(ta, { filesWorker: () => _peekComposerTarget() || '' });
+  _atAttach(ta, { filesWorker: () => (_composerDock ? '' : _peekComposerTarget()) || '' });
   fs.classList.add('open');
   setTimeout(() => { ta.focus(); try { ta.selectionStart = ta.selectionEnd = ta.value.length; } catch (e) {} }, 50);
 }
@@ -28360,7 +28421,7 @@ function _collapsePeekInput() {
   if (inp) setTimeout(() => inp.focus({ preventScroll: true }), 30);
 }
 function _fsSend() {
-  if (_composerBox().id === 'home-input') { _collapsePeekInput(); _homeSend(); return; }
+  if (_composerDock) { _collapsePeekInput(); sendPeekCmd(); return; }
   const inp = document.getElementById('peek-cmd-input');
   const ta = document.getElementById('peek-input-fs-ta');
   const fs = document.getElementById('peek-input-fs');
@@ -28849,7 +28910,9 @@ function _blockedByAttachment(files) {
 function _peekSink() {
   const files = peekFiles; // bind to the originating worker before any queue wait
   return {
-    session:peekSession, surface:'peek',
+    // A borrowed composer (Home) keeps its files under the host's key, so a
+    // reload puts an unfinished upload back in Home, not in no worker's bar.
+    session:_composerDock ? _composerDock.key : peekSession, surface:'peek',
     push: (p) => files.push(p),
     has: (p) => files.indexOf(p) >= 0,
     drop: (p) => { const i = files.indexOf(p); if (i >= 0) files.splice(i, 1); },
@@ -29484,6 +29547,7 @@ function _syncComposerPending() {
 }
 
 async function sendPeekCmd() {
+  if (_composerDock) return _composerDock.send();
   const session = _peekComposerTarget();
   // The composer belongs to the open worker even when the Chat tab sends to
   // its `<worker>@chat` companion; its attachments live under that worker.
@@ -32417,7 +32481,7 @@ function slashAcUpdate() {
   if (_slashAcSuppressNext) { _slashAcSuppressNext = false; el.classList.remove('open'); slashAcItems = []; return; }
   const val = inp.value;
   // @ mention takes priority (cursor-aware)
-  if (_atRender(inp, el, 'slashAcPick', _peekComposerTarget() || '')) { slashAcItems = []; slashAcSelected = -1; return; }
+  if (_atRender(inp, el, 'slashAcPick', _composerDock ? '' : (_peekComposerTarget() || ''))) { slashAcItems = []; slashAcSelected = -1; return; }
   el._atItems = null; el._atSel = -1;
   if (!val.startsWith('/')) { el.classList.remove('open'); slashAcItems = []; return; }
   if (val === '/' && Date.now() - _slashCmdsLoadedAt > 5000) _loadSlashCommands();
@@ -36645,7 +36709,7 @@ function _pickCmdHistory(text) {
   if (inp) {
     inp.value = _msgStripPrefix(text); _draftInputChanged(inp);
     autoGrow(inp);
-    if (inp.id === 'home-input') inp.focus(); else _focusPeekComposer();
+    if (_composerDock) inp.focus(); else _focusPeekComposer();
   }
   closeCmdHistoryModal();
 }
@@ -53903,8 +53967,6 @@ function _chatxRenderHead() {
   const c = _chatxCur();
   const t = document.getElementById('chatx-title');
   if (t) t.textContent = c ? (c.title || 'New chat') : (_chatx.open ? 'Chat' : 'No chat open');
-  const m = document.getElementById('chatx-model');
-  if (m) { m.textContent = c ? c.model : ''; m.title = c ? (c.model_is_default ? 'Your default model. Tap to choose another.' : 'This chat\u2019s model. Tap to change it.') : ''; m.hidden = !c; }
   const pushes = document.getElementById('chatx-pushes');
   if (pushes) {
     const p = (c && c.pushes) || [];
@@ -53935,7 +53997,7 @@ function _chatxOpen(id, quiet) {
   _chatMount(_chatxKey(id), 'chatx-body');
   _chatxFetchCur();
   if (!quiet) _navVisit('chat', id, (_chatxCur() || {}).title || 'Chat');
-  if (window.innerWidth > 760) document.getElementById('home-input').focus({ preventScroll: true });
+  if (window.innerWidth > 760) _homeInput()?.focus({ preventScroll: true });
 }
 // Phone: back from the conversation to the list.
 function _chatxBack() {
@@ -53971,12 +54033,7 @@ async function _chatxRename() {
   if (t === null) return;
   await _chatxPatch({ title: t });
 }
-async function _chatxModel() {
-  const c = _chatxCur(); if (!c) return;
-  const v = await showPrompt('Model for this chat. Leave it empty for your default (' + (c.model_is_default ? c.model : 'default') + ').', 'e.g. opus, sonnet', c.model_is_default ? '' : c.model);
-  if (v === null) return;
-  await _chatxPatch({ model: v });
-}
+function _chatxModel() { const e = document.getElementById('home-engine'); e.focus(); try { e.showPicker(); } catch (err) { console.warn('[chat] the model list needs a tap to open', err); } }
 function _chatxMoreToggle(e) {
   if (e) e.stopPropagation();
   const m = document.getElementById('chatx-more-menu'); if (!m) return;
@@ -71457,6 +71514,8 @@ function _macSettingsSend(action, name, value) {
 function _macSettingsTabSync() {
   const t = document.getElementById('settings-tab-mac');
   if (t) t.hidden = !_macSettingsBridge();
+  const strip = document.getElementById('settings-tab-mac-legacy');
+  if (strip && t) strip.hidden = t.hidden;
 }
 // The Mac app's Settings window (desktop/amux-settings.swift
 // SettingsWindowController) loads /?settings_window=1: Settings fills that

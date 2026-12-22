@@ -667,8 +667,10 @@
      the global Chat the same). One reading column. A reply is plain text on the
      page; only your own message is a bubble, soft and neutral. What the reply
      did folds into one line above it (.chat-work). Times and buttons show on
-     hover, and always on a touch screen and on the newest reply. */
-  .chat-log, .chatx-row-input, .chatx-attach, #peek-overlay.chat-look .peek-cmd-row { --chat-column: 760px; }
+     hover, and always on a touch screen and on the newest reply.
+     FULL WIDTH (owner, 2026-12-22: "make the chat full width"): the column is
+     the whole pane, as the terminal is. */
+  .chat-log, .chatx-row-input, .chatx-attach { --chat-column: none; }
   .chat-log { display: flex; flex-direction: column; gap: var(--space-4); max-width: var(--chat-column); margin: 0 auto; padding-top: var(--space-2); }
   .chat-msg { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
   .chat-msg.chat-user { align-self: flex-end; align-items: flex-end; max-width: 75%; }
@@ -2648,6 +2650,8 @@
   .settings-sidebar-item.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; }
   .settings-sidebar-item .ic { width: 16px; height: 16px; flex-shrink: 0; }
   .settings-content { flex: 1; min-width: 0; overflow-y: auto; padding: var(--space-2-5) 0; }
+  /* The sidebar on a desktop, the strip of tabs on a phone: always one of them. */
+  @media (min-width: 601px) { .settings-menu .settings-tabs { display: none; } }
   @media (max-width: 600px) {
     .settings-sidebar { display: none; }
     .settings-menu.open { display: block; }
@@ -3196,7 +3200,7 @@
   /* Mobile: 16px input font stops iOS Safari from zooming in on focus (both the
      peek command input and the session-card inputs share .send-input). */
   @media (max-width: 640px) {
-    .send-input,
+    .send-input, .peek-cmd-row .send-input,
     .overlay.vv-compact .peek-cmd-row .send-input { font-size: var(--fs-2xl); }
   }
   .send-split { display: flex; flex-shrink: 0; align-self: flex-end; height: 44px; }
@@ -9366,34 +9370,26 @@ body.light .bd-answer-head { color: var(--orange); }
 @media (max-width: 600px) {
   .chat-code-copy, .chat-copy-btn { min-height:44px; min-width:44px; }
 }
-/* The chat composer: one rounded card in the reading column, the message on top
-   and its buttons below. The worker's Chat tab and the global Chat share it. On
-   a phone it stays one line, so the card adds no row of controls. */
+/* A worker's Chat tab has no composer look of its own: it types into the
+   worker's composer exactly as the terminal does (owner, 2026-12-22). */
 .chat-empty-title { font-size:var(--fs-4xl); font-weight:600; color:var(--text); margin-bottom:var(--space-1); }
-.chatx-row-input, #peek-overlay.chat-look .peek-cmd-row.open {
+.chatx-row-input {
   box-sizing:border-box; width:100%; max-width:var(--chat-column); margin:0 auto; padding:var(--space-2); flex-wrap:wrap;
   background:var(--card); border:1px solid var(--border); border-radius:var(--radius-3xl);
   transition:border-color 0.15s, box-shadow 0.15s; }
-.chatx-row-input:focus-within, #peek-overlay.chat-look .peek-cmd-row.open:focus-within {
+.chatx-row-input:focus-within {
   border-color:color-mix(in srgb, var(--text) 28%, var(--border)); box-shadow:var(--shadow-sm); }
-.chatx-row-input .chatx-input, #peek-overlay.chat-look #peek-cmd-input { background:transparent; border-color:transparent; box-shadow:none; }
-.chatx-row-input .chatx-input:focus, #peek-overlay.chat-look #peek-cmd-input:focus { outline:none; border-color:transparent; box-shadow:none; }
-#peek-overlay.chat-look .peek-composer-input.key-mode #peek-cmd-input { outline:2px solid var(--accent); }
-.chatx-row-input .chatx-attach-btn, #peek-overlay.chat-look .peek-attach-btn { border-color:transparent; background:none; }
+.chatx-row-input .chatx-input { background:transparent; border-color:transparent; box-shadow:none; }
+.chatx-row-input .chatx-input:focus { outline:none; border-color:transparent; box-shadow:none; }
+.chatx-row-input .chatx-attach-btn { border-color:transparent; background:none; }
 .chatx-row-input .chatx-send { border-radius:var(--radius-pill); }
-#peek-overlay.chat-look .send-split-main { border-radius:var(--radius-pill) 0 0 var(--radius-pill); padding-left:var(--space-4); }
-#peek-overlay.chat-look .send-split-arrow { border-radius:0 var(--radius-pill) var(--radius-pill) 0; }
 @media (min-width: 601px) {
-  .chatx-row-input .chatx-input, #peek-overlay.chat-look .peek-composer-input { order:-1; flex:1 0 100%; }
-  .chatx-row-input .chatx-send, #peek-overlay.chat-look .send-split { margin-left:auto; }
+  .chatx-row-input .chatx-input { order:-1; flex:1 0 100%; }
+  .chatx-row-input .chatx-send { margin-left:auto; }
   .chatx-row-input .chatx-attach-btn, .chatx-row-input .chatx-send { min-height:36px; }
-  #peek-overlay.chat-look .send-split { height:36px; }
-  #peek-overlay.chat-look .peek-cmd-row .peek-attach-btn { height:36px; min-height:36px; }
-  /* The menu opens from the card's left edge now. */
-  #peek-overlay.chat-look .peek-more-menu, #peek-overlay.chat-look .dict-popup { left:0; right:auto; }
 }
 @media (max-width: 600px) {
-  .chatx-row-input, #peek-overlay.chat-look .peek-cmd-row.open { padding:var(--space-1); flex-wrap:nowrap; }
+  .chatx-row-input { padding:var(--space-1); flex-wrap:nowrap; }
 }
 /* A worker's active Claude Code /goal (AMUX-5746). */
 .badge.goal { color:var(--dim); border-color:var(--border); }
@@ -12390,7 +12386,7 @@ body.intent-simple .tab-bar-outer { padding-top: env(safe-area-inset-top); }
 body.intent-simple { --chrome-tab-h: 0px; }
 .home-view { flex-direction: row; height: calc(100dvh - var(--mv-top, 120px)); min-height: 0; color: var(--text); font-family: var(--font-ui); }
 .home-main { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-.home-pane-body { max-width: 760px; margin: 0 auto; padding: var(--space-2) var(--space-4) var(--space-4); }
+.home-pane-body { margin: 0 auto; padding: var(--space-2) var(--space-4) var(--space-4); }
 .home-pane-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
 .home-pane-title { font-weight: 600; font-size: var(--fs-3xl); }
 .home-empty-sub { color: var(--dim); font-size: var(--fs-2xl); line-height: 1.5; max-width: 480px; margin: 0 auto; }
@@ -12417,9 +12413,16 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-card-body { font-size: var(--fs-xl); line-height: 1.5; }
 .home-card-actions { display: flex; gap: var(--space-2); margin-top: var(--space-1); flex-wrap: nowrap; overflow-x: auto; }
 .home-card-actions .btn { min-height: 44px; }
-.home-composer { max-width: 680px; width: 100%; margin: 0 auto; padding: var(--space-2) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom)); box-sizing: border-box; flex: none; }
-.home-input { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; resize: none; min-height: 44px; max-height: 40vh; font-size: var(--fs-2xl); line-height: 1.4; }
-.home-send { min-height: 44px; min-width: 64px; border-radius: var(--radius-3xl); }
+.home-composer { width: 100%; margin: 0 auto; padding: var(--space-2) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom)); box-sizing: border-box; flex: none; }
+/* Home borrows the worker's composer (_composerBorrow). What only a worker has
+   stays hidden: its key chips, Queue and the menu entries that open a worker's
+   tabs. */
+.composer-docked .chips, .composer-docked .send-split-arrow, .composer-docked [data-needs-worker] { display: none !important; }
+.composer-docked .send-split-main { border-radius: var(--radius-lg); padding-right: var(--space-3); }
+.home-composer-slot { display: flex; }
+.composer-docked .send-input::placeholder { white-space: nowrap; }
+.home-composer-slot > .peek-cmd-row { flex: 1; min-width: 0; }
+.home-trust:empty { display: none; }
 .home-trust { color: var(--dim); font-size: var(--fs-sm); text-align: center; padding-top: var(--space-1); }
 .home-change { display: flex; flex-direction: column; gap: var(--space-2); max-height: 60vh; overflow-y: auto; }
 .home-choice { flex: none; text-align: left; display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); min-height: 44px; cursor: pointer; }
@@ -12443,10 +12446,9 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-mode button { flex: 1; min-height: 30px; border: 0; background: none; color: var(--dim); font: inherit; font-size: var(--fs-md); font-weight: 500; border-radius: var(--radius-md); cursor: pointer; }
 .home-mode button[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: var(--shadow-sm, 0 0 0 1px var(--border)); }
 .home-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.home-attach, .home-more { flex: none; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--dim); cursor: pointer; border-radius: var(--radius-lg); font-size: var(--fs-2xl); }
-.home-attach { margin-left: calc(-1 * var(--space-2)); }
-.home-attach:hover, .home-more:hover { color: var(--text); }
-.home-attach:focus-visible, .home-more:focus-visible { outline: 2px solid var(--accent); }
+.home-more { flex: none; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--dim); cursor: pointer; border-radius: var(--radius-lg); font-size: var(--fs-2xl); }
+.home-more:hover { color: var(--text); }
+.home-more:focus-visible { outline: 2px solid var(--accent); }
 .home-side { flex: none; position: relative; width: var(--home-side-w, 300px); max-width: 50vw; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2-5) var(--space-2-5) 0; border-right: 1px solid var(--border); box-sizing: border-box; min-height: 0; }
 .home-grip { position: absolute; right: -5px; top: 0; bottom: 0; width: 9px; cursor: col-resize; z-index: 2; touch-action: none; }
 .home-grip:hover, .home-grip:focus-visible, .home-resizing .home-grip { outline: none; background: linear-gradient(to right, transparent 3px, var(--accent) 3px 5px, transparent 5px); }
@@ -12478,9 +12480,6 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .home-chatx { display: none; flex: 1; min-height: 0; flex-direction: column; }
 .home-view.thread .home-chatx { display: flex; }
 .home-view.thread .home-main { display: none !important; }
-.home-more-wrap .peek-more-menu { left: 0; right: auto; }
-.home-input-wrap { display: flex; }
-.home-input::placeholder { white-space: nowrap; }
 .home-term { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg); }
 .home-term[hidden], .home-view.term .home-main, .home-view.term .home-composer { display: none; }
 .home-view.open .home-hello { display: none; }
@@ -12513,16 +12512,13 @@ body.intent-simple { --chrome-tab-h: 0px; }
 @media (prefers-reduced-motion: reduce) { .home-dot.working { animation: none; } }
 .home-greet { font-size: var(--fs-4xl); font-weight: 600; margin: 0; line-height: 1.2; }
 /* On the list the greeting and the ask box scroll away with the sections. */
-.home-composer-box { display: flex; align-items: flex-end; gap: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-3xl); background: var(--bg); padding: var(--space-1-5) var(--space-1-5) var(--space-1-5) var(--space-3); }
-.home-composer-box .ac-list { top: auto; bottom: 100%; border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); z-index: 40; }
-.home-composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-.home-composer-box .home-input { border: none; background: transparent; outline: none; box-shadow: none; padding: var(--space-2) 0; color: var(--text); font-family: inherit; }
-.home-engine { flex: none; max-width: 150px; height: 44px; border: 0; background: none; color: var(--dim); font-family: var(--font-ui); font-size: var(--fs-sm); text-overflow: ellipsis; border-radius: var(--radius-lg); cursor: pointer; }
-.home-engine[hidden] { display: none; }
+.home-top { display: flex; justify-content: flex-end; flex: none; padding: var(--space-2) var(--space-3) 0; }
+.home-view.open .home-top { display: none; }
+.chatx-engine { flex: none; display: inline-flex; }
+.home-engine { flex: none; max-width: 220px; height: 32px; padding: 0 var(--space-2); border: 1px solid var(--border); background: var(--bg); color: var(--dim); font-family: var(--font-ui); font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; border-radius: var(--radius-md); cursor: pointer; }
+.home-engine[hidden], .chatx-engine:empty { display: none; }
 .home-engine:hover { color: var(--text); }
 .home-engine:focus-visible { outline: 2px solid var(--accent); }
-.home-send { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; border-radius: var(--radius-2xl); }
-.home-send[aria-busy="true"] { opacity: .6; }
 .home-pane-body:empty { display: none; }
 .home-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent); }
@@ -12543,8 +12539,6 @@ body.intent-simple { --chrome-tab-h: 0px; }
   .home-side { width: auto; max-width: none; flex: 1; border-right: 0; padding: var(--space-2) var(--space-3) 0; }
   .home-pane-col { flex: none; }
   .home-main, .home-new, .home-grip { display: none !important; }
-  .home-engine { max-width: 72px; }
-  .home-composer-box > .home-attach { display: none; }   /* Dictate is in its menu too */
   .home-chatx .chatx-back { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; font-size: var(--fs-2xl); }
   .home-view.open .home-side { display: none; }
   .home-view.open .home-pane-col { flex: 1; }
@@ -13608,9 +13602,7 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
 .chatx-back { display: none; }
 .chatx-title { flex: 1; min-width: 0; background: none; border: none; color: var(--text); font: inherit; font-weight: 600; font-size: var(--fs-xl);
   text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; min-height: 36px; padding: 0 var(--space-1); }
-.chatx-model { flex-shrink: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 28px;
-  padding: 0 var(--space-2); border-radius: var(--radius-3xl); border: 1px solid var(--border); background: none; color: var(--dim); font-size: var(--fs-xs); cursor: pointer; }
-.chatx-model[hidden], .chatx-pushes[hidden] { display: none; }
+.chatx-pushes[hidden] { display: none; }
 .chatx-pushes { display: flex; gap: var(--space-1); flex-shrink: 1; min-width: 0; overflow-x: auto; }
 .chatx-push-chip { flex-shrink: 0; min-height: 28px; padding: 0 var(--space-2); border-radius: var(--radius-3xl); border: 1px solid var(--green);
   background: color-mix(in srgb, var(--green) 10%, transparent); color: var(--text); font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
@@ -13641,7 +13633,8 @@ body.view-solo #factories-view { padding-top:env(safe-area-inset-top); }
   .chatx-view.has-open .chatx-conv { display: flex; }
   .chatx-back { display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-2xl); }
   .chatx-bar .btn, .chatx-head .btn, .chatx-title { min-height: 44px; min-width: 44px; }
-  .chatx-model { display: none; }
+  .home-top, .chatx-head .chatx-push { display: none; }   /* To worker is in the chat's own menu */
+  .home-engine { max-width: 120px; min-height: 44px; }
   .chatx-pushes { display: none; }
   .chatx-body { padding: var(--space-2-5) var(--space-2); }
   .chatx-input { font-size: var(--fs-2xl); }

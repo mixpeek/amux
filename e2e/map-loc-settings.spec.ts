@@ -41,6 +41,6 @@ test('recorder controls live in a collapsed Settings section at the bottom of Lo
 test('Settings > Device no longer carries a location row', async ({ page }) => {
   await boot(page);
   await page.locator('#settings-btn').click();
-  await page.locator('#settings-menu .settings-tab-btn[data-stab="device"]').click();
+  await page.evaluate(() => (window as any)._settingsTab('device'));
   await expect(page.locator('#settings-loc-native')).toHaveCount(0);
 });

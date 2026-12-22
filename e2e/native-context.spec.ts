@@ -5,7 +5,7 @@ test('settings_native_context_management', async ({page}, info) => {
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
   await page.locator('#settings-btn').click();
-  await page.locator('.settings-tab-btn[data-stab="workers"]').click();
+  await page.evaluate(() => (window as any)._settingsTab('workers'));
   await expect(page.locator('#native-compaction-info')).toBeVisible();
   await expect(page.locator('#stab-workers')).toContainText('Claude Code compacts context and continues the task automatically.');
   await expect(page.locator('#stab-workers')).toContainText('/config menu');

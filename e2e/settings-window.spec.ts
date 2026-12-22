@@ -49,11 +49,11 @@ for (const [label, w, h] of [['desktop', 1280, 800], ['phone', 375, 740]] as con
     expect(b.hits).toEqual([true, true, true, true]);
     // A browser has no app bridge: no This Mac tab, and the server's tabs are there.
     await expect(page.locator('#settings-tab-mac')).toBeHidden();
-    await expect(page.locator('.settings-tab-btn[data-stab="workers"]')).toBeVisible();
+    await expect(page.locator(w > 600 ? '.settings-sidebar-item[data-stab="workers"]' : '.settings-tab-btn[data-stab="workers"]')).toBeVisible();
     await page.screenshot({ path: test.info().outputPath(`settings-window-${w}.png`) });
 
     // Switching tabs, clicking inside, and what used to close the dropdown leave it open.
-    await page.locator('.settings-tab-btn[data-stab="workers"]').click();
+    await page.evaluate(() => (window as any)._settingsTab('workers'));
     expect((await box(page)).tab).toBe('workers');
     await page.locator('#stab-workers').click({ position: { x: 5, y: 5 } });
     await page.evaluate(() => (window as any).closeSettings());

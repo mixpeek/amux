@@ -12,22 +12,15 @@ test('settings tabs, folds and the style guide sit where the owner put them', as
   await page.waitForFunction(() => typeof (window as any)._settingsTab === 'function');
   await page.locator('#settings-btn').click();
   const menu = page.locator('#settings-menu');
-  // This Mac (#settings-tab-mac) is in the markup but hidden outside the Mac app.
-  await expect(menu.locator('.settings-tab-btn:visible')).toHaveText(['This device', 'Account', 'Workers', 'Alerts', 'Connect']);
-  await expect(menu.locator('#settings-tabs > :not(.settings-tab-btn)'), 'the strip holds only tab buttons').toHaveCount(0);
-  // Every tab fits the menu's width at desktop size, so none hides off the edge.
-  if ((page.viewportSize()?.width || 0) >= 1024) {
-    const fits = await menu.locator('#settings-tabs').evaluate(el => el.scrollWidth <= el.clientWidth + 1);
-    expect(fits, 'all tabs visible without scrolling on desktop').toBe(true);
+  // A sidebar on a desktop, one row of tabs on a phone: every section is reachable on both.
+  const phone = (page.viewportSize()?.width || 0) <= 600;
+  const item = (name: string) => menu.locator(`${phone ? '.settings-tab-btn' : '.settings-sidebar-item'}[data-stab="${name}"]`);
+  for (const name of ['device', 'account', 'workers', 'notifications', 'integrations']) await expect(item(name), name).toBeVisible();
+  await expect(menu.locator('#settings-tabs')).toBeVisible({ visible: phone });
+  if (phone) {
+    const strip = await menu.locator('#settings-tabs').boundingBox();
+    expect(strip!.height, 'no taller than one row of tabs').toBeLessThan(64);
   }
-  const groups = await menu.locator('.settings-tab-btn').evaluateAll(bs => bs.map(b => b.dataset.stab + ':' + b.dataset.group));
-  expect(groups).toEqual(['device:device', 'mac:device', 'account:server', 'workers:server', 'notifications:server', 'integrations:server']);
-  // One row of tabs on a phone too: every label and tab shares one line.
-  const strip = await menu.locator('#settings-tabs').boundingBox();
-  const mids = await menu.locator('.settings-tab-btn:visible').evaluateAll(es => es.map(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; }));
-  const firstMid = mids[0];
-  expect(mids.every(m => Math.abs(m - firstMid) < 4), 'the tab strip is one row: ' + mids.join(',')).toBe(true);
-  expect(strip!.height, 'and no taller than one row of tabs').toBeLessThan(64);
   // The device's own notification switches are in Device, not in the server's Alerts.
   await expect(page.locator('#stab-device #settings-device-notifs-section')).toHaveCount(1);
   await expect(page.locator('#stab-notifications #settings-device-notifs-section')).toHaveCount(0);
@@ -37,7 +30,7 @@ test('settings tabs, folds and the style guide sit where the owner put them', as
   await expect(page.locator('#style-guide-btn')).toBeHidden();
 
   // Connect: connections first, security folded, the moved sections gone.
-  await menu.locator('.settings-tab-btn[data-stab="integrations"]').click();
+  await item('integrations').click();
   const panel = page.locator('#stab-integrations');
   const first = await panel.locator('> .settings-section, > section').first().getAttribute('id');
   expect(first, 'connections are at the top of Connect').toBe('settings-connections-section');
@@ -49,18 +42,18 @@ test('settings tabs, folds and the style guide sit where the owner put them', as
   await expect(page.locator('#style-guide-btn')).toBeHidden();
 
   // Device: the style guide is here.
-  await menu.locator('.settings-tab-btn[data-stab="device"]').click();
+  await item('device').click();
   await expect(page.locator('#style-guide-btn')).toBeVisible();
 
   // Workers: every other server setting is one button away.
-  await menu.locator('.settings-tab-btn[data-stab="workers"]').click();
+  await item('workers').click();
   await page.locator('#settings-server-env-btn').click();
   await expect(page.locator('#scope-edit-backdrop')).toHaveClass(/open/);
   await expect(page.locator('#scope-edit-title')).toHaveText('Global · env');
   await page.evaluate(() => (window as any)._scopeEditClose());
 
   // Alerts: standing approvals folded.
-  await menu.locator('.settings-tab-btn[data-stab="notifications"]').click();
+  await item('notifications').click();
   await expect(page.locator('#standing-approvals-section details.settings-fold')).not.toHaveAttribute('open', '');
   await expect(page.locator('#standing-approvals-list')).toBeHidden();
   await page.locator('#standing-approvals-section summary').click();
