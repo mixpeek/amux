@@ -153,7 +153,10 @@ fn private_dir(p: &Path) -> Result<(), &'static str> {
         Ok(_) => return Ok(()),
         Err(_) => {}
     }
-    let _ = std::fs::DirBuilder::new().mode(0o700).create(p);
+    if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(p) {
+        // Checked below: a peer's create racing this one leaves a directory, which is fine.
+        tracing::debug!(path = %p.display(), error = %e, verdict = "endpoint_dir_create_raced", "an endpoint folder create returned an error; rechecking");
+    }
     match std::fs::symlink_metadata(p) {
         Ok(m) if m.is_dir() && !m.file_type().is_symlink() => Ok(()),
         _ => Err("endpoint_dir_not_creatable"),
@@ -205,7 +208,10 @@ pub(crate) fn data_dir(worker: &str, id: &str, sub: &str) -> Result<PathBuf, &'s
     let ignore = root.join(".gitignore");
     if std::fs::symlink_metadata(&ignore).is_err() {
         if let Ok(mut f) = open_private(&ignore, false) {
-            let _ = f.write_all(b"# amux endpoint data: visitor input, never committed\n*\n");
+            if let Err(e) = f.write_all(b"# amux endpoint data: visitor input, never committed\n*\n") {
+                tracing::warn!(path = %ignore.display(), error = %e, measured = true, n_considered = 1, verdict = "endpoint_gitignore_write_failed",
+                    "the endpoint folder's .gitignore could not be written; visitor data may show in git status");
+            }
         }
     }
     let dir = root.join(id);
