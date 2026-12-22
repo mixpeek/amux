@@ -17615,7 +17615,13 @@ function _workerHereRender() {
   let el = document.getElementById('peek-here');
   // Your own other tabs and devices are not someone else.
   const self = _rt.me && _rt.me.actor;
-  const peers = (_workerRoom && _workerRoom.h ? _workerRoom.h.peers() : []).filter(p => p.actor !== self);
+  // Someone shown as "X is typing…" is not also shown as "X also has this
+  // worker open" (owner, 2026-12-22: two lines naming one person read as a
+  // duplicate). The typing line already says they are here.
+  const typing = (_workerRoom && _typingState.get(_workerRoom.worker)) || new Map();
+  const now = Date.now();
+  const peers = (_workerRoom && _workerRoom.h ? _workerRoom.h.peers() : [])
+    .filter(p => p.actor !== self && !(typing.get(p.actor) && typing.get(p.actor).until > now));
   if (!peers.length) { if (el) el.remove(); return; }
   const input = document.getElementById('peek-cmd-input');
   const row = input && (input.closest('.send-row') || input.parentElement);
@@ -17693,6 +17699,7 @@ function _typingRender() {
   const peekT = typeof _peekComposerTarget === 'function' ? _peekComposerTarget() : null;
   const peekInput = document.getElementById('peek-cmd-input');
   _typingPlace(peekInput && (peekInput.closest('.send-row') || peekInput.parentElement), 'typing-peek', peekT ? _typingText(peekT) : '');
+  if (typeof _workerHereRender === 'function') _workerHereRender();
   if (_typingState.size && !_typingTimer) {
     _typingTimer = setInterval(() => { _typingRender(); if (!_typingState.size) { clearInterval(_typingTimer); _typingTimer = null; _typingRender(); } }, 1000);
   }
