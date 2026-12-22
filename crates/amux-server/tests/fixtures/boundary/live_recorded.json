@@ -776,14 +776,16 @@
    "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-owner-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2Fa.txt",
    "status": 400,
    "body": {
-    "error": "not a directory"
+    "error": "not a directory",
+    "exists": true
    }
   },
   "ls_missing": {
    "url": "/api/ls?path=%2Fprivate%2Ftmp%2Fclaude-501%2F-Users-owner-Dev-amux%2Fc70e7c50-636b-4d3c-94b2-bc27d073f6e6%2Fscratchpad%2Ffstree%2Fnope",
    "status": 400,
    "body": {
-    "error": "not a directory"
+    "error": "not a directory",
+    "exists": false
    }
   },
   "ls_nopath": {

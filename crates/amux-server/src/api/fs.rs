@@ -2399,7 +2399,16 @@ fn ls_read_dir(
     opened: &std::collections::HashMap<String, f64>,
 ) -> (u16, Value) {
     if !p.is_dir() {
-        return (400, json!({"error": "not a directory"}));
+        // The error string is a contract (callers match it), so the reason is a
+        // field beside it: `exists:false` says nothing is at the path, which the
+        // Files view shows as a missing folder rather than "not a directory"
+        // (owner, 2026-12-21: a worker's folder that did not exist read as a file).
+        let exists = p.exists();
+        if !exists {
+            tracing::info!(target: "amux::fs", measured = true, n_considered = 1, verdict = "ls_path_missing",
+                "a folder listing asked for a path that does not exist");
+        }
+        return (400, json!({"error": "not a directory", "exists": exists}));
     }
     let rd = match retry_eintr(|| std::fs::read_dir(p)) {
         Ok(rd) => rd,
@@ -3772,6 +3781,22 @@ mod tests {
     }
 
     // ---- last opened (the "Opened" column) ----
+
+    #[tokio::test]
+    async fn a_missing_folder_says_it_does_not_exist_and_a_file_says_it_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(d.join("a.txt"), "x").unwrap();
+        let app = Router::new().route("/api/ls", any(ls)).with_state(state());
+        let q = |p: std::path::PathBuf| format!("/api/ls?path={}", p.to_string_lossy());
+        let (st, v) = call(&app, "GET", &q(d.join("gone")), None, vec![]).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        assert_eq!(v["error"], "not a directory", "callers match this string");
+        assert_eq!(v["exists"], false, "nothing is there: {v}");
+        let (st, v) = call(&app, "GET", &q(d.join("a.txt")), None, vec![]).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        assert_eq!(v["exists"], true, "a file is there: {v}");
+    }
 
     #[tokio::test]
     async fn an_opened_file_carries_its_time_in_the_listing_and_others_stay_null() {

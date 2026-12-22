@@ -45117,7 +45117,15 @@ async function loadFiles(path) {
     const data = await r.json();
     if (!current()) return;
     fresh = true;
-    if (data.error) { body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)">' + esc(data.error) + '</div>'; return; }
+    if (data.error) {
+      // Nothing at the path reads as a missing folder: "not a directory" for a
+      // worker's folder that was never made sent the owner looking for a file.
+      const missing = data.exists === false;
+      if (missing && typeof amuxTrack === 'function') amuxTrack('files_folder_missing', { verdict: 'files_folder_missing', measured: true, n_considered: 1 });
+      const msg = missing ? 'This folder does not exist: ' + path + '. It may have moved or been deleted.' : data.error;
+      body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)" data-files-error="' + (missing ? 'missing' : 'other') + '">' + esc(msg) + '</div>';
+      return;
+    }
     _renderFilesEntries(body, path, data, false);
     _idb.setFile(path, { type: 'dir', data });
     _autoCacheDirFiles(path, data.entries);   // background: cache small text files (.md, …) for offline
