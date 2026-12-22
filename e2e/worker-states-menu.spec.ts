@@ -54,6 +54,13 @@ test('a stopped worker says why it is stopped', async ({ page }, info) => {
   await expect(badge('w-stopped')).toHaveText('stopped');
   await expect(badge('w-slept')).toHaveText(/stopped, idle/);
   await expect(badge('w-slept')).toHaveAttribute('title', /because it was idle.*conversation is kept/i);
+  // Stopped to free memory says so, not only "idle" (owner, 2026-12-22).
+  const reason = (r: string | null) => page.evaluate(r => { (0, eval)('sessions').find((x: any) => x.name === 'w-slept').idle_stop_reason = r; (0, eval)('render()'); }, r);
+  await reason('memory_pressure');
+  await expect(badge('w-slept')).toHaveText(/stopped, low memory/);
+  await expect(badge('w-slept')).toHaveAttribute('title', /to free memory/);
+  await reason('idle');
+  await expect(badge('w-slept')).toHaveText(/stopped, idle/);
   await expect(badge('w-failed')).toHaveText(/start failed/);
   await expect(badge('w-failed')).toHaveAttribute('title', /open-file limit/);
   // The menu on a real card, after a re-render.

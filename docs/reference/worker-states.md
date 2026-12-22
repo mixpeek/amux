@@ -10,7 +10,7 @@ worker by itself. Measured on a 32 GB Mac with 47 workers, 2026-12-20.
 | **Working** | Claude, its MCP servers, tools, jobs | median 375 MiB, 13 GB with dev servers | live | n/a | working, background job, retrying |
 | **Idle**: the turn ended and nothing runs | Claude and its MCP servers | median 131 MiB (87 to 403) | live | any message, schedule or board work | idle |
 | **Waiting, blocked, rate limited, error** | as idle | as idle | live | your answer, or the reset | waiting, blocked, ... |
-| **Stopped, idle**: amux stopped it | none, no terminal | 0 | kept on disk | any message, schedule, board work, Start | stopped, idle |
+| **Stopped, idle**: amux stopped it | none, no terminal | 0 | kept on disk | any message, schedule, board work, Start | stopped, idle (or stopped, low memory) |
 | **Stopped**: you pressed Stop | an empty shell | about 4 MiB | kept | your message or Start; board work and boot recovery hold | stopped |
 | **Paused** | an empty shell | about 4 MiB | kept | Resume only; messages wait | paused section |
 | **Archived** | none, no terminal | 0 | kept | Wake only | archived section |

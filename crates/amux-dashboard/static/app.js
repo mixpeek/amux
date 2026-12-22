@@ -9740,7 +9740,7 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   // the same as the owner's Stop otherwise.
   else if (k === 'stopped') badge = s.start_failure || s.idle_stopped_at
     ? '<button type="button" class="status-badge ' + (s.start_failure ? 'blocked' : 'idle') + '" title="' + esc(_stoppedWhy(s)) + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">'
-      + (s.start_failure ? 'start failed' : 'stopped, idle') + ' ▾</button>'
+      + (s.start_failure ? 'start failed' : s.idle_stop_reason === 'memory_pressure' ? 'stopped, low memory' : 'stopped, idle') + ' ▾</button>'
     : '<span class="status-badge idle">stopped</span>';
   else if (k === 'needs_input') badge = _needsInputBadge(s);
   else if (k === 'waiting') badge = '<span class="status-badge waiting"' + _waitingTitle(s) + '>' + _waitingLabel(s) + '</span>';

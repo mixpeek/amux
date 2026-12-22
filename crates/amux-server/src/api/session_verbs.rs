@@ -8310,9 +8310,30 @@ pub(crate) async fn emit_event_store(
                     source
                 ],
             )?;
-            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            Ok(crate::db::WriteOutcome { applied: true, events: lifecycle_change(&session, &etype) })
         })
         .await;
+}
+
+/// THE OPEN PAGE HEARS A START OR STOP (owner, 2026-12-22: "the status of the
+/// worker is not updating"). A lifecycle event wrote only its ledger row, so a
+/// stop or start reached an open dashboard only when some other worker's change
+/// made it refetch the list. On a quiet fleet an idle stop never showed, and a
+/// restarted worker kept its "stopped" badge until its first turn report. Each
+/// lifecycle event now publishes a Session change, so the client refetches.
+/// The runtime cache is dropped first, inside the writer, so that refetch sees
+/// the new process state (the same order as `report_post`).
+fn lifecycle_change(session: &str, etype: &str) -> Vec<crate::db::PendingEvent> {
+    if !matches!(etype, "session.started" | "session.stopped" | "session.start_failed" | "session.woken") {
+        return vec![];
+    }
+    crate::api::sessions_legacy::invalidate_sessions_runtime_cache();
+    vec![crate::db::PendingEvent {
+        entity_type: amux_core::revision::EntityType::Session,
+        entity_id: session.to_string(),
+        mutation: amux_core::revision::MutationKind::Updated,
+        payload: Some(json!({"lifecycle": etype})),
+    }]
 }
 
 /// Persist the refusal when transport intent tries to make substantive work
@@ -52764,6 +52785,24 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         emit_event(&state, "probe", "session.started", None, None, "start_session").await;
         let (_, detail) = start_session_as("board-dispatch", &state, "probe", "", false).await;
         assert!(detail.contains("paused"), "a start since the stop clears the hold: {detail}");
+    }
+
+    /// A start or stop tells open dashboards to refetch the list (owner,
+    /// 2026-12-22: a restarted worker kept its "stopped, idle" badge). Other
+    /// events stay quiet, so a chat line does not refetch the fleet.
+    #[tokio::test]
+    async fn a_start_or_stop_publishes_a_session_change() {
+        let (state, _dir) = state();
+        let mut rx = state.store.subscribe();
+        for (etype, source) in [("session.stopped", crate::runtime_jobs::idle_reaper::SOURCE),
+                                ("session.started", "start_session"), ("session.start_failed", "api-start"),
+                                ("session.woken", "api-wake")] {
+            emit_event(&state, "probe", etype, None, None, source).await;
+            let ev = rx.try_recv().unwrap_or_else(|e| panic!("{etype} published nothing: {e:?}"));
+            assert_eq!((ev.entity_type, ev.entity_id.as_str()), (amux_core::revision::EntityType::Session, "probe"), "{etype}");
+        }
+        emit_event(&state, "probe", "chat.message", None, None, "chat").await;
+        assert!(rx.try_recv().is_err(), "a non-lifecycle event must not refetch the fleet");
     }
 
     fn idle_fixture(env: &str) -> (tempfile::TempDir, crate::api::settings::test_env::HomeGuard) {
