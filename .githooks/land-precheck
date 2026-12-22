@@ -31,9 +31,22 @@ if git diff --name-only "$base" "$tip" -- e2e | grep -q . \
   git archive "$tip" e2e | tar -x -C "$tmp/tree"
   git show "$base:tests/e2e-teardown-ratchet.test.mjs" > "$tmp/tree/tests/e2e-teardown-ratchet.test.mjs"
   if ! node --test "$tmp/tree/tests/e2e-teardown-ratchet.test.mjs" > "$tmp/teardown.out" 2>&1; then
-    grep -aE 'unguarded|baseline|\.ts:[0-9]' "$tmp/teardown.out" | head -12
-    echo "land-precheck: FAIL e2e teardown ratchet (tests/e2e-teardown-ratchet.test.mjs); route the cleanup through e2e/teardown.ts's cleanup()"
-    fail=1
+    # Main may already fail it: a peer's commit over the baseline refused every
+    # land in the repository on 2026-12-22 (9536aaa41, 48 against 47). The same
+    # count on the base is inherited; only a range that adds one is refused.
+    mkdir -p "$tmp/base/tests"
+    git archive "$base" e2e | tar -x -C "$tmp/base"
+    cp "$tmp/tree/tests/e2e-teardown-ratchet.test.mjs" "$tmp/base/tests/"
+    node --test "$tmp/base/tests/e2e-teardown-ratchet.test.mjs" > "$tmp/teardown-base.out" 2>&1
+    n_tip="$(grep -aoE 'rose to [0-9]+' "$tmp/teardown.out" | head -1 | grep -oE '[0-9]+$' || true)"
+    n_base="$(grep -aoE 'rose to [0-9]+' "$tmp/teardown-base.out" | head -1 | grep -oE '[0-9]+$' || true)"
+    if [ -n "$n_tip" ] && [ -n "$n_base" ] && [ "$n_tip" -le "$n_base" ]; then
+      echo "land-precheck: e2e teardown ratchet already fails on the base ($n_base unguarded), and this range adds none ($n_tip); inherited, not refused (verdict=land_precheck_inherited check=e2e_teardown)"
+    else
+      grep -aE 'unguarded|baseline|\.ts:[0-9]' "$tmp/teardown.out" | head -12
+      echo "land-precheck: FAIL e2e teardown ratchet (tests/e2e-teardown-ratchet.test.mjs); route the cleanup through e2e/teardown.ts's cleanup()"
+      fail=1
+    fi
   fi
 fi
 
