@@ -533,7 +533,8 @@ pub(crate) fn first_name(name: Option<&str>, email: Option<&str>) -> String {
 /// Delete a chat: a record in its own thread takes it off every list. Its
 /// posts stay in Messages' store, so nothing said to a worker is rewritten.
 async fn remove(State(state): State<AppState>, headers: axum::http::HeaderMap, Path(id): Path<String>) -> Response {
-    if headers.contains_key("x-amux-session") {
+    // Proof, never a missing name (chat_worker::chat_caller).
+    if !super::chat_worker::chat_caller(&headers, "chat_delete").is_person() {
         return bad(StatusCode::FORBIDDEN, "deleting a chat is its owner's call");
     }
     if get_outcome(&state, &id).is_none() {
