@@ -20,7 +20,7 @@ test('withholding an owner message requires its own opt-in and force adherence, 
  // Owner, 2026-10-29: "board enabled should never send messages directly to the board".
  assert.match(bl,/pub\(crate\) fn stage_owner_command\(session: &str, text: &str\) -> bool \{\n    setting\(session, STAGE_OWNER_COMMANDS_KEY\)\.is_some_and\([^\n]*\)\n        && enabled\(session\)\n        && force_adherence\(session\)/);
 });
-test('an isolated worker shows all toggles disabled with the reason',()=>{
+test('an isolated worker has a working Board switch and its own note',()=>{
  const fnEnd=(name)=>{const fi=app.indexOf(name);let d=0;for(let k=app.indexOf('{',fi);k<app.length;k++){if(app[k]==='{')d++;else if(app[k]==='}'&&--d===0)return k+1;}};
  const defs=app.slice(app.indexOf('const _BOARD_SWITCHES = ['),fnEnd('function _boardOneSwitchHTML('));
  const ci=app.indexOf('const _PEEK_BOARD_ALL_CONFIGS');
@@ -35,9 +35,15 @@ test('an isolated worker shows all toggles disabled with the reason',()=>{
  };
  run({name:'iso',isolated:true,board_decompose:false,board_force_adherence:false,
       auto_drain_backlog:false,auto_pickup:false,auto_continue:false,standing_orders:false});
- assert.match(el.innerHTML,/pbc-note/);
- assert.match(el.innerHTML,/Isolated worker/);
- assert.match(el.innerHTML,/board-one-switch[^>]* disabled/);
+ assert.match(el.innerHTML,/This worker is isolated/);
+ assert.match(el.innerHTML,/data-board-mode="off"/);
+ assert.doesNotMatch(el.innerHTML,/board-one-switch[^>]* disabled/);
+ assert.match(el.innerHTML,/_boardOneSet\('iso',true\)/);
+ // The server's own answer decides: it reads On, and the worker is still isolated.
+ run({name:'iso',isolated:true,board_used:true,board_decompose:true,board_force_adherence:true,
+      auto_drain_backlog:true,auto_pickup:true,auto_continue:true,standing_orders:true});
+ assert.match(el.innerHTML,/data-board-mode="on"/);
+ assert.match(el.innerHTML,/_boardOneSet\('iso',false\)/);
  // One switch (owner, 2026-10-17, and 2026-10-24 "one toggle ... disable by
  // default"): it reads On exactly when the board steers the worker, Off
  // otherwise, never a third state, and there is exactly one control.

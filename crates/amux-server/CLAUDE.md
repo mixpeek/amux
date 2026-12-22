@@ -46,9 +46,9 @@ recovers.
 
 ## Isolated workers (A9)
 
-Isolated means direct owner-to-CLI transport: no board capture or attribution, command
-decomposition, injected prompts, automated schedule/steering, or amux routing, behavioral hooks
-or MCP. Passive provider lifecycle observation is allowed for status only: it must not add
+Isolated means the worker cannot message other workers or be messaged by them, and gets direct
+owner-to-CLI transport: no injected prompts, automated schedule/steering, or amux routing,
+behavioral hooks or MCP. Passive provider lifecycle observation is allowed for status only: it must not add
 context, change permissions, send prompts, or trigger boards. Preserve owner input, delivery
 receipts and message history. Explicit owner queuing is transport only. Isolation overrides
 stale worker metadata; a restarted raw CLI must not inherit harness routing.
@@ -59,6 +59,14 @@ and the worker boundaries in `boundaries.toml` (payments, email, credentials, re
 subagent cap), whose guard refuses the same tool calls for isolated workers
 (`apply_to_isolated = false` opts out). The guard knows an isolated worker by
 `AMUX_ISOLATED_WORKER`. A refusal injects no prompt and routes nothing.
+
+An isolated worker may have a board (owner, 2026-12-21: "Isolated should still support board,
+isolated just means it cant communicate with other workers"). It is off until the owner turns on
+the worker's own Board switch; a group or fleet setting never does (`board_unused_in`). Off: the
+API answers `board_off` and no message becomes a card. On: it lists, reads and writes the board,
+its task-like messages become cards, and its next start carries the board instructions alone
+(`isolated_board_context`). The board is never a message: no card note is typed into an isolated
+worker, or out of one into another worker (`isolated_card_note_refusal`).
 
 A chat speaks for the owner: a worker's Chat tab or a `chat`-type worker can read, send to,
 queue for and leave card notes that reach any worker, isolated included.

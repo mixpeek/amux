@@ -46,7 +46,7 @@ Status: retired 2026-12-19 by the owner (entry 14): the sidecar added friction. 
 
 Set by the owner, 2026-12-12 (17:49, and restated the same evening).
 
-- An isolated worker, or a worker whose board is off, cannot track issues as
+- A worker whose board is off (an isolated worker starts that way) cannot track issues as
   board cards. Until such workers get a board path, Converse issues are tracked
   in this file, and Converse uses worker-scoped APIs where they exist.
 - Prefer amux primitives (files, schedules, messages, memories) over anything new.

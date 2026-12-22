@@ -86,14 +86,13 @@ pub(crate) fn board_unused(session: &str) -> bool {
 }
 
 /// Does this worker have a board at all? The same predicate the board API's
-/// refusal uses (`isolated_no_board` unless admin, `board_off`). A board
+/// refusal uses (`board_off`). A board
 /// WARNING about a worker with no board is one nobody can act on from that
 /// worker: the gs12 review counted 54 `isolated_cards_unrouted` and 35
 /// `board_census_slow` WARNs for one isolated lane. Warnings scoped by this
 /// demote to debug for a boardless worker and say so in their fields.
 pub(crate) fn lane_has_board(session: &str) -> bool {
-    let isolated = session_verbs::session_is_isolated(session) && !session_verbs::is_admin_worker(session);
-    !isolated && !board_unused(session)
+    !board_unused(session)
 }
 
 /// The Board tab switches. Any of them on at the worker or group layer gives
@@ -112,6 +111,16 @@ pub(crate) fn board_unused_in(home: &std::path::Path, session: &str, drain_proce
     // Only a registered worker (it has an env file) can have its board off.
     if session.is_empty() || !home.join("sessions").join(format!("{session}.env")).exists() {
         return false;
+    }
+    // ISOLATED WORKERS MAY HAVE A BOARD (owner, 2026-12-21: "Isolated should
+    // still support board, isolated just means it cant communicate with other
+    // workers"; this replaces 2026-10-10's "isolated = no understanding of
+    // board"). Only the switch in the worker's OWN settings counts: a group or
+    // fleet default was written for harnessed workers, so it never gives an
+    // isolated one a board the owner did not choose for it.
+    let own = session_verbs::EnvFile::load(&home.join("sessions").join(format!("{session}.env")));
+    if session_verbs::env_flag_on(own.get("CC_ISOLATED")) {
+        return !own.get(FORCE_ADHERENCE_KEY).is_some_and(|v| auto_continue_on(Some(v)));
     }
     // THE BOARD SWITCH IS THE ANSWER (owner, 2026-10-31: "make sure
     // enable/disable board also makes it so board is not used if its disabled.
@@ -164,9 +173,9 @@ pub(crate) fn board_unused_in(home: &std::path::Path, session: &str, drain_proce
         && !crate::runtime_jobs::board_drive::dispatch_backlog_when_idle_in(home, session, drain_process_value)
 }
 
-/// No board for this worker: isolated, or every board switch off.
+/// No board for this worker: its Board switch is off, isolated or not.
 pub(crate) fn no_board(session: &str) -> bool {
-    session_verbs::session_is_isolated(session) || board_unused(session)
+    board_unused(session)
 }
 
 /// Whether an owner message is held for the board dispatcher instead of
@@ -971,7 +980,7 @@ fn apply(
 /// true means this path owns the receipt, including a deferred/failed attempt.
 /// false preserves the legacy path when explicitly disabled or in model-free tests.
 pub(crate) async fn capture(state: &AppState, id: i64, session: &str) -> bool {
-    if !enabled(session) || session_verbs::session_is_isolated(session) {
+    if !enabled(session) {
         return false;
     }
     let Some(client) = board_intake::model_client() else {
@@ -1491,13 +1500,13 @@ async fn commit_plan(
     state
         .store
         .write_async(move |c| {
-            if session_verbs::session_is_isolated(&session) {
+            if no_board(&session) {
                 c.execute("UPDATE cmd_history SET capture_pending=0 WHERE id=?1", [id])?;
                 tracing::info!(
                     session,
                     message_id = id,
-                    verdict = "isolated_plan_discarded",
-                    "isolation enabled during intake; no prepared board changes applied"
+                    verdict = "board_off_plan_discarded",
+                    "board switched off during intake; no prepared board changes applied"
                 );
                 return Ok(WriteOutcome {
                     applied: true,
@@ -1663,6 +1672,11 @@ mod tests {
             ("default-on-off", "AMUX_BOARD_DEFAULT=on\nCC_AUTO_PICKUP=0\n", true),
             ("decompose-only", "AMUX_COMMAND_LIFECYCLE=1\n", true),
             ("iso", "CC_ISOLATED=1\nCC_AUTO_PICKUP=0\n", true),
+            // Isolated: only its own switch turns its board on (2026-12-21).
+            ("iso-unset", "CC_ISOLATED=1\n", true),
+            ("iso-off", "CC_ISOLATED=1\nAMUX_BOARD_FORCE_ADHERENCE=0\n", true),
+            ("iso-pickup-only", "CC_ISOLATED=1\nCC_AUTO_PICKUP=1\nAMUX_BOARD_DEFAULT=on\n", true),
+            ("iso-on", "CC_ISOLATED=1\nAMUX_BOARD_FORCE_ADHERENCE=1\n", false),
         ] {
             std::fs::write(s.join(format!("{name}.env")), env).unwrap();
             assert_eq!(board_unused_in(dir.path(), name, None), unused, "{name}");
@@ -1676,11 +1690,15 @@ mod tests {
         std::fs::write(dir.path().join("env").join("ops.env"), "CC_AUTO_PICKUP=1\n").unwrap();
         std::fs::write(s.join("grouped.env"), "CC_TAGS=ops\n").unwrap();
         assert!(!board_unused_in(dir.path(), "grouped", None), "a group switch gives its workers a board");
+        std::fs::write(dir.path().join("env").join("ops.env"), "CC_AUTO_PICKUP=1\nAMUX_BOARD_FORCE_ADHERENCE=1\n").unwrap();
+        std::fs::write(s.join("iso-grouped.env"), "CC_TAGS=ops\nCC_ISOLATED=1\n").unwrap();
+        assert!(board_unused_in(dir.path(), "iso-grouped", None), "a group switch never gives an isolated worker a board");
         // The global default switch brings the old default back for everyone.
         std::fs::write(dir.path().join("amux.env"), "AMUX_BOARD_DEFAULT=1\n").unwrap();
         assert!(!board_unused_in(dir.path(), "unset", None), "AMUX_BOARD_DEFAULT=1 globally restores the board");
         std::fs::remove_file(dir.path().join("amux.env")).unwrap();
-        assert!(no_board("off") && no_board("iso") && !no_board("steer"));
+        assert!(no_board("off") && no_board("iso") && !no_board("steer") && !no_board("iso-on"));
+        assert!(lane_has_board("iso-on") && !lane_has_board("iso-unset"));
         assert!(!enabled("off"), "no decomposition onto a board that is off");
         assert!(!enabled("off-standing"), "an explicit Off stops decomposition even with the planner key on");
         // Board automation is refused; other automation is not.

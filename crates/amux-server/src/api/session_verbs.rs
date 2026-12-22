@@ -9404,7 +9404,6 @@ pub(crate) fn retire_queued_copies(
 /// The facts the capture predicate in `cmd_hist_record_with_id` reads.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct CaptureFacts {
-    pub isolated: bool,
     pub board_off: bool,
     pub pane_typed: bool,
     pub landed: bool,
@@ -9417,9 +9416,7 @@ pub(crate) struct CaptureFacts {
 /// (AF-1654), checked in the capture predicate's own order so the first
 /// failing clause names the skip. `message_capture_skipped` carries it.
 pub(crate) fn capture_skip_reason(f: CaptureFacts) -> &'static str {
-    if f.isolated {
-        "isolated"
-    } else if f.board_off {
+    if f.board_off {
         "board_off"
     } else if f.pane_typed {
         "pane_typed"
@@ -9589,16 +9586,15 @@ pub(crate) async fn cmd_hist_record_with_id(
     // Admit it and let `attach_prompt_qualifier` decide: with no live card from
     // the prompt before it, capture declines back to exactly this outcome, so
     // the widening can only add the attachment, never a card.
-    let isolated = session_is_isolated(&session);
-    // No board for this worker (every Board tab switch off): no ledger card.
+    // No board for this worker (its Board switch is off, isolated or not): no ledger card.
     let board_off = crate::api::board_lifecycle::board_unused(&session);
+    let isolated_session = session_is_isolated(&session);
     let titled_or_qualifier = amux_core::board::title_from_prompt(&text).is_some()
         || (ctype == "user"
             && amux_core::board::reads_as_qualifier(&text)
             && !amux_core::board::is_conversational_ack(&text));
     let informational = amux_core::board::is_informational_query(&text);
-    let capture_pending = !isolated
-        && !board_off
+    let capture_pending = !board_off
         && task_bearing
         && landed
         && !peer_coordination
@@ -9613,7 +9609,6 @@ pub(crate) async fn cmd_hist_record_with_id(
         && matches!(ctype.as_str(), "user" | "schedule" | "session"))
     .then(|| {
         capture_skip_reason(CaptureFacts {
-            isolated,
             board_off,
             pane_typed: meta.delivery == Some(Delivery::Pane),
             landed,
@@ -9797,11 +9792,13 @@ pub(crate) async fn cmd_hist_record_with_id(
             }
         }
     }
-    if isolated {
+    // An isolated worker with its board off keeps the old pass-through; with it on, it is like any worker.
+    let isolated_no_board = board_off && isolated_session;
+    if isolated_no_board {
         tracing::info!(session=%truth_session, measured=true, n_considered=1,
             verdict="isolated_message_passthrough", "owner message retained without board intake or task attribution");
     }
-    if !isolated && task_bearing && landed {
+    if !isolated_no_board && task_bearing && landed {
         let cardless_reason = if peer_coordination {
             Some("peer-coordination")
         } else if amux_core::board::is_informational_query(&cap_text) {
@@ -10337,8 +10334,8 @@ pub(crate) async fn capture_recorded_message(state: &AppState, row_id: i64) {
         .write_async(move |conn| {
             if crate::api::board_lifecycle::no_board(&cap_session) {
                 conn.execute("UPDATE cmd_history SET capture_pending=0 WHERE id=?1", [row_id])?;
-                tracing::info!(session=%cap_session, message_id=row_id, verdict="isolated_capture_suppressed",
-                    "isolation enabled during intake; no fallback board changes applied");
+                tracing::info!(session=%cap_session, message_id=row_id, verdict="board_off_capture_suppressed",
+                    "board switched off during intake; no fallback board changes applied");
                 return Ok(crate::db::WriteOutcome {applied:true,events:vec![]});
             }
             let pending: bool = conn
@@ -10865,6 +10862,9 @@ async fn steer_enqueue_precond_with_id(
     if let Some(refusal) = queued_peer_input_refusal(sender, name) {
         ask_owner_for_refused_message(sender, name, &refusal);
         return Err(refusal.code);
+    }
+    if let Some(why) = isolated_card_note_refusal(sender, name, guard) {
+        return Err(why);
     }
     // ZERO AMUX HARNESS INTO AN ISOLATED LANE (owner, 2026-08-26: "isolated =
     // zero amux harness, just raw LLM pass through"), gated at the CHOKEPOINT
@@ -14460,6 +14460,33 @@ pub(crate) fn owner_send_staged(owner: bool, skip_board: bool, eligible: impl Fn
 }
 
 #[cfg(test)]
+mod isolated_card_note_tests {
+    /// The board is not a way around isolation, in either direction, and an
+    /// ordinary pair is the control.
+    #[tokio::test]
+    async fn a_card_note_never_crosses_an_isolated_workers_boundary() {
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        let s = home.path().join("sessions");
+        std::fs::create_dir_all(&s).unwrap();
+        let on = "CC_TAGS=team\nAMUX_BOARD_FORCE_ADHERENCE=1\nCC_DIR=/tmp\n";
+        std::fs::write(s.join("raw.env"), format!("{on}CC_ISOLATED=1\n")).unwrap();
+        for n in ["a", "b"] { std::fs::write(s.join(format!("{n}.env")), on).unwrap(); }
+        let store = crate::db::Store::open(&home.path().join("t.db")).unwrap();
+        let store = std::sync::Arc::new(store);
+        for guard in ["board-progress", "status-request", "task-callback:X-1", "board-overlap:c1"] {
+            let out = super::steer_enqueue_store(&store, "a", "note", guard, "raw").await;
+            assert!(matches!(&out, Err(e) if e.contains("sender is isolated")), "out {guard}: {out:?}");
+            let into = super::steer_enqueue_store(&store, "raw", "note", guard, "a").await;
+            assert!(matches!(&into, Err(e) if e.contains("isolated")), "into {guard}: {into:?}");
+            let plain = super::steer_enqueue_store(&store, "b", "note", guard, "a").await;
+            assert!(plain.is_ok(), "ordinary workers are unchanged, {guard}: {plain:?}");
+        }
+        assert!(super::isolated_card_note_refusal("raw", "raw", "board-progress").is_none(), "its own card");
+    }
+}
+
+#[cfg(test)]
 mod owner_send_staged_tests {
     #[test]
     fn no_board_sends_directly_even_on_a_staging_lane() {
@@ -14468,6 +14495,28 @@ mod owner_send_staged_tests {
         assert!(!super::owner_send_staged(false, false, || true), "only owner sends are staged");
         assert!(!super::owner_send_staged(true, false, || false), "a lane that does not stage delivers");
     }
+}
+
+/// Text a board write carries to a worker: a note, a review or status request,
+/// a callback, an overlap notice.
+fn is_card_note_guard(guard: &str) -> bool {
+    is_board_guard(guard) || guard == "status-request" || guard.starts_with("task-callback:")
+}
+
+/// AN ISOLATED WORKER'S CARD NEVER BECOMES A MESSAGE (owner, 2026-12-21:
+/// "isolated just means it cant communicate with other workers"). The card and
+/// its note are kept; only typing them into another worker is refused. Notes
+/// INTO an isolated worker are refused by its isolation gate, which covers
+/// every guard. A bilateral pair (CC_PEERS) may already message each other.
+pub(crate) fn isolated_card_note_refusal(sender: &str, target: &str, guard: &str) -> Option<&'static str> {
+    if sender.is_empty() || sender == target || !is_card_note_guard(guard) || !session_is_isolated(sender)
+        || speaks_for_owner(sender) || bilateral_peers(sender, target)
+    {
+        return None;
+    }
+    tracing::info!(sender, target_worker = target, guard, verdict = "isolated_card_note_not_sent", measured = true, n_considered = 1,
+        "an isolated worker's card note stays on the card; it is not typed into another worker");
+    Some("sender is isolated: its note stays on the card and is not typed into another worker")
 }
 
 pub(crate) fn board_off_refusal(name: &str, guard: &str) -> Option<&'static str> {
@@ -35003,7 +35052,8 @@ pub fn worker_rules_file(name: &str) -> PathBuf {
 ///   "Isolated workers"); providers without a channel are logged when rules
 ///   exist, so a rule that cannot reach its worker says so.
 ///
-/// Every launch logs verdict=rules_delivered|rules_not_delivered|rules_withheld_isolated.
+/// Every launch logs verdict=rules_delivered|rules_not_delivered|rules_withheld_isolated|isolated_board_context_delivered.
+/// An isolated worker whose own Board switch is on gets the board instructions and nothing else.
 pub fn worker_rules_args(name: &str, provider: &str, isolated: bool) -> Vec<String> {
     let block = compose_worker_context(name, isolated);
     let file = worker_rules_file(name);
@@ -35017,6 +35067,27 @@ pub fn worker_rules_args(name: &str, provider: &str, isolated: bool) -> Vec<Stri
             verdict = "rules_not_delivered", why, "binding rules exist for this worker but its launch cannot carry them");
         Vec::new()
     };
+    if isolated && super::board_lifecycle::lane_has_board(name) {
+        let board = isolated_board_context(name);
+        if !write_worker_context_file(name, &board) {
+            tracing::warn!(session = name, provider, measured = true, n_considered = 1, verdict = "isolated_board_context_not_delivered",
+                "the board is on for this isolated worker but its board instructions could not be written");
+            return Vec::new();
+        }
+        let args = match provider {
+            "claude" | "" => vec!["--append-system-prompt-file".to_string(), file.to_string_lossy().into_owned()],
+            "codex" => vec!["-c".to_string(), format!("developer_instructions={}", serde_json::to_string(&board).unwrap_or_default())],
+            "opencode" => Vec::new(),
+            _ => {
+                tracing::warn!(session = name, provider, measured = true, n_considered = 1, verdict = "isolated_board_context_not_delivered",
+                    "the board is on for this isolated worker but its provider has no channel for the board instructions");
+                return Vec::new();
+            }
+        };
+        tracing::info!(session = name, provider, bytes = board.len(), layers, measured = true, n_considered = 1,
+            verdict = "isolated_board_context_delivered", "isolated worker with its board on: board instructions only; rules and memory stay withheld");
+        return args;
+    }
     if isolated {
         // Withholding is the isolation contract working, so it is recorded
         // rather than warned: the gs12 review counted 36 rules_not_delivered
@@ -35068,7 +35139,7 @@ pub fn worker_rules_args(name: &str, provider: &str, isolated: bool) -> Vec<Stri
 /// 2026-10-16 (opencode 2.0.30); before this, every opencode launch logged
 /// `rules_not_delivered` "this provider has no rules channel".
 pub fn worker_rules_env(name: &str, provider: &str, isolated: bool) -> Vec<(String, String)> {
-    if provider != "opencode" || isolated {
+    if provider != "opencode" || (isolated && !super::board_lifecycle::lane_has_board(name)) {
         return Vec::new();
     }
     let file = worker_rules_file(name);
@@ -35143,6 +35214,19 @@ pub(crate) const BOARD_OFF_CONTEXT: &str = "# Board off for this worker\n\n\
 Every board switch is off for this worker, so you have no board: do not read, create, append to, \
 move or close board cards, and skip the board and task-ledger sections of CLAUDE.md. The board API \
 refuses your calls with code board_off. Keep task state in your own files.";
+
+/// The board instructions an isolated worker gets when its owner turned its
+/// board on, and nothing else: rules, memory and rosters stay withheld.
+pub(crate) fn isolated_board_context(name: &str) -> String {
+    format!("# Your amux board\n\n\
+Your owner turned the board on for you. You are the amux worker `{name}`; the `amux board` command knows \
+that and where the server is. Keep your work on your own board: `amux board ls` lists your cards, \
+`amux board add --stdin` files one, `amux board show <ID>` reads one, `amux board doing <ID>` and \
+`amux board done <ID> --evidence-stdin` move it, `amux board progress <ID> --stdin` adds a note. In a raw \
+request use `$(amux url)/api/board` and the header `X-Amux-Session: {name}`.\n\n\
+The board records and never types into you. You are isolated: you cannot message other workers and they \
+cannot message you, so a note on a card is read by whoever opens the card and reaches nobody by itself.")
+}
 
 /// Every non-isolated worker learns where "your memory" lives. Claude Code's
 /// own auto-memory instructions name a directory file shared by every worker
@@ -37527,7 +37611,9 @@ pub(crate) async fn report_post(
 async fn patch_dispatch(state: &AppState, name: &str, action: &str, body: &Value, headers: &HeaderMap) -> Response {
     if let Some(refusal) = membership_patch_refusal(headers, body.get("tags").is_some() || body.get("tag_expires").is_some())
         .or_else(|| reach_patch_refusal(headers, body)) { return refusal; }
-    if action == "config" && body.get("board_enabled").is_some() {
+    if action == "config" && (body.get("board_enabled").is_some()
+        || (body.get("board_force_adherence").is_some() && session_is_isolated(name)))
+    {
         let caller = hdr_worker(headers);
         let owner = caller.is_empty() || super::org::local_member_actor(headers).is_some() || speaks_for_owner(&caller);
         match board_grant_decision(&caller, owner, name, body) {
@@ -38984,10 +39070,16 @@ pub(crate) enum BoardGrant {
 /// - Turning another worker's board off, or back to inherited, is the owner's.
 ///   Before this, any worker could flip any worker's board silently.
 pub(crate) fn board_grant_decision(caller: &str, owner: bool, target: &str, body: &Value) -> BoardGrant {
+    let on = ["board_enabled", "board_force_adherence"].iter()
+        .any(|k| body.get(*k).is_some_and(|v| !v.is_null() && py_truthy(v)));
+    // An isolated worker's board is the owner's to turn on, for itself too.
+    if !owner && caller == target && on && session_is_isolated(target) && !is_admin_worker(target) {
+        return BoardGrant::Refuse(StatusCode::FORBIDDEN, "board_grant_isolated_owner_only",
+            format!("{target} is isolated; only the owner can turn its board on, in its Board tab"));
+    }
     if owner || caller == target {
         return BoardGrant::Allow;
     }
-    let on = body.get("board_enabled").is_some_and(|v| !v.is_null() && py_truthy(v));
     if !on {
         return BoardGrant::Refuse(StatusCode::FORBIDDEN, "board_off_owner_only",
             format!("only the owner or {target} itself can turn {target}'s board off; you may turn it on, with a reason"));
@@ -40125,12 +40217,15 @@ async fn config_patch_with_liveness(
         if let Err(e) = cfg.write(&f) {
             return jresp(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": env_write_error(&f, &e)}));
         }
-        let effective = super::board_lifecycle::force_adherence(name);
+        let isolated = session_is_isolated(name);
+        // An isolated worker's board follows its own switch alone; pickup and
+        // refill never run for it, so they do not decide whether it worked.
+        let effective = if isolated { super::board_lifecycle::lane_has_board(name) } else { super::board_lifecycle::force_adherence(name) };
         let pickup = standing_orders_on(name, "CC_AUTO_PICKUP");
         let drain = crate::runtime_jobs::board_drive::dispatch_backlog_when_idle(name);
-        let agrees = inherit || (effective == on && pickup == on && drain == on);
+        let agrees = inherit || (effective == on && (isolated || (pickup == on && drain == on)));
         if agrees {
-            tracing::info!(session = %name, requested = ?v, effective, measured = true, n_considered = keys.len(),
+            tracing::info!(session = %name, isolated, requested = ?v, effective, measured = true, n_considered = keys.len(),
                 verdict = "board_switch_set", "worker board switch written to every board key");
         } else {
             tracing::warn!(session = %name, requested = ?v, effective, pickup, drain, measured = true, n_considered = keys.len(),
@@ -40142,6 +40237,8 @@ async fn config_patch_with_liveness(
             "inherited": inherit,
             "message": if inherit {
                 format!("Board: worker overrides removed; resolved {}", if effective { "on" } else { "off" })
+            } else if agrees && on && isolated {
+                "Board on for this worker. Restart it when you are ready, so it learns how to use the board".to_string()
             } else if agrees {
                 format!("Board {} for this worker", if on { "on" } else { "off" })
             } else {
@@ -52352,6 +52449,19 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         assert_eq!((st, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("board_grant_isolated_owner_only")), "{v}");
         let (st, v) = call_with(&app, "PATCH", "/api/sessions/gc/config", Some(on(Some("handing it the release checklist"))), &as_ga).await;
         assert_eq!((st, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("board_grant_out_of_reach")), "another group: {v}");
+        // Isolated: neither spelling lets the worker turn its own board on; the
+        // owner can, and the worker may still turn it off (2026-12-21).
+        let as_giso = [("x-amux-session", "giso"), ("x-amux-worker", "giso")];
+        for key in ["board_enabled", "board_force_adherence"] {
+            let (st, v) = call_with(&app, "PATCH", "/api/sessions/giso/config", Some(json!({key: true})), &as_giso).await;
+            assert_eq!((st, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("board_grant_isolated_owner_only")), "{key}: {v}");
+        }
+        assert!(crate::api::board_lifecycle::board_unused("giso"));
+        let (st, v) = call(&app, "PATCH", "/api/sessions/giso/config", Some(json!({"board_enabled": true}))).await;
+        assert_eq!((st, v["board_enabled"].as_bool()), (StatusCode::OK, Some(true)), "{v}");
+        assert!(crate::api::board_lifecycle::lane_has_board("giso") && session_is_isolated("giso"), "on, and still isolated");
+        let (st, v) = call_with(&app, "PATCH", "/api/sessions/giso/config", Some(json!({"board_enabled": false})), &as_giso).await;
+        assert_eq!((st, v["board_enabled"].as_bool()), (StatusCode::OK, Some(false)), "{v}");
         // A worker's own board, and the owner, are unchanged.
         let as_gb = [("x-amux-session", "gb"), ("x-amux-worker", "gb")];
         let (st, v) = call_with(&app, "PATCH", "/api/sessions/gb/config", Some(json!({"board_enabled": false})), &as_gb).await;
@@ -61361,6 +61471,18 @@ mod commit_shape_tests {
         assert_eq!(codex[0], "-c");
         assert!(codex[1].starts_with("developer_instructions=\"") && codex[1].contains("GROUPRULE"), "{codex:?}");
         assert!(super::worker_rules_args("ruled", "claude", true).is_empty(), "isolated gets nothing");
+        // Isolated with its own Board switch on: every launch (a restart runs
+        // the same function) carries the board instructions and no rule.
+        let ruled_env = super::env_path("ruled");
+        let was = std::fs::read_to_string(&ruled_env).unwrap_or_default();
+        std::fs::write(&ruled_env, format!("{was}\nCC_ISOLATED=1\nAMUX_BOARD_FORCE_ADHERENCE=1\n")).unwrap();
+        for launch in ["first start", "restart"] {
+            let board = read(&super::worker_rules_args("ruled", "claude", true));
+            assert_eq!(board, super::isolated_board_context("ruled"), "{launch}: the board text alone");
+        }
+        std::fs::write(&ruled_env, format!("{was}\nCC_ISOLATED=1\nAMUX_BOARD_FORCE_ADHERENCE=0\n")).unwrap();
+        assert!(super::worker_rules_args("ruled", "claude", true).is_empty(), "switched off: the next start carries nothing");
+        std::fs::write(&ruled_env, was).unwrap();
         assert!(super::worker_rules_args("ruled", "gemini", false).is_empty());
 
         // Removing binding rules leaves only the default browser capability.

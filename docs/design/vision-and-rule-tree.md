@@ -76,8 +76,9 @@ busy, though, and the job is different.
   - **A5. An instrument says whether it measured** (`measured`, `n_considered`), so a zero
     is never ambiguous.
   - **A6. Reuse the existing paradigm** for a view, a dialog or a list. No second copy.
-  - **A7. Isolation means isolation:** no board, no injected prompts and no routing for an
-    isolated worker.
+  - **A7. Isolation means isolation:** no injected prompts and no routing for an isolated
+    worker, and no messages to or from other workers. Its board is off until the owner turns it
+    on, and a card note is never typed into or out of it (owner, 2026-12-21).
   - **A8. The owner's gates hold:** money, anyone outside the company, production data, and
     `[owner]` paths.
   - **A9. A durable change carries its recovery,** proven with a real kill and restart.

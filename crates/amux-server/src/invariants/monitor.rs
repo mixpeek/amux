@@ -1998,7 +1998,6 @@ const INTAKE_STATE_SQL: &str = "CASE WHEN NOT json_valid(intake_result) THEN '' 
 
 fn measures_board_capture(session: &str, text: &str) -> bool {
     !session.is_empty()
-        && !crate::api::session_verbs::session_is_isolated(session)
         // Same gate the send path uses to queue capture at all
         // (session_verbs `capture_pending`): a worker with every board switch
         // off gets no capture and no intake verdict on the row (AMUX-6541).
