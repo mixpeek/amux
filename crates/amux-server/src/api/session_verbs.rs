@@ -36240,8 +36240,13 @@ pub(crate) const OWNER_NOW_CONTEXT: &str = "# The owner's requests run now\n\n\
 When the owner asks for something, start it in this turn and carry it to done: on main and live \
 for code, sent or filed for anything else. Do not answer with a plan spread over later dates. Give \
 a later date only when the owner set one, or when something you cannot clear blocks the work now; \
-then name the blocker and do every part it does not block. A peer's date is not an answer to pass \
-on: ask the peer to do it now, and say so, or do it yourself when it is in your lane.";
+then name the blocker and do every part it does not block.\n\n\
+The request is yours end to end. Do every part of it yourself, with your own subagents if more \
+hands help. Do not split it with another worker, relay it to one, or wait on one: the owner asked \
+you, and each handoff loses context and time. Message a peer only for something you cannot get \
+yourself, such as its uncommitted change in a file you need or access only it has. Ask for exactly \
+that in one line and keep working. Another worker gets the work only when the owner names it. A \
+peer's date is not an answer to pass on.";
 
 pub(crate) const BOARD_OFF_CONTEXT: &str = "# Board off for this worker\n\n\
 Every board switch is off for this worker, so you have no board: do not read, create, append to, \
