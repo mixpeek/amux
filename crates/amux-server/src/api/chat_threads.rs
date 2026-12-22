@@ -1073,3 +1073,504 @@ mod tests {
             && t.contains("take it from here"), "{t}");
     }
 }
+
+// Independent security tests (AppSec, chats1222), written from the finding's
+// contract and the pre-fix code (de731eebf) only. Append at the end of
+// crates/amux-server/src/api/chat_threads.rs.
+//
+// Finding: the global Chat (routes under /api/chats, and the engine routes
+// for `<id>@thread`) must not treat a request that proves nothing as the
+// owner. Every route is driven through the crate's own routers with
+// `oneshot`: chat_threads::routes() for /api/chats, session_verbs::routes()
+// for `/api/sessions/<id>@thread/send`, and worker_exec::routes() for
+// `/chat`, `/chat/stream` and `/chat/interrupt`.
+//
+// A send that gets past the gate starts a real turn, so the provider binary
+// is replaced by a fake (AMUX_CHAT_CLAUDE_BIN / AMUX_CHAT_CODEX_BIN) that
+// records its argv under `<cwd>/.indep1222/` and prints one stream-json
+// `result` line. No test can reach a real provider CLI.
+#[cfg(test)]
+mod indep_chats1222 {
+    use super::*;
+    use std::path::PathBuf;
+    use tower::ServiceExt;
+
+    const OWNER_SECRET: &str = "indep1222-owner-bearer";
+    const TOKEN: &str = crate::api::worker_identity::TOKEN_HEADER;
+    const PRIVATE_TITLE: &str = "INDEP1222-PRIVATE-TITLE";
+    const SHARED_TITLE: &str = "INDEP1222-SHARED-TITLE";
+
+    const FAKE_PROVIDER: &str = r#"#!/bin/bash
+d="$PWD/.indep1222"
+mkdir -p "$d"
+n=1
+while [ -e "$d/argv-$n.txt" ] || [ -e "$d/argv-$n.tmp" ]; do n=$((n+1)); done
+: > "$d/argv-$n.tmp"
+prev=""; sid=""
+for a in "$@"; do
+  printf '%s\0' "$a" >> "$d/argv-$n.tmp"
+  if [ "$prev" = "--session-id" ] || [ "$prev" = "--resume" ]; then sid="$a"; fi
+  prev="$a"
+done
+cat > "$d/stdin-$n.txt"
+mv "$d/argv-$n.tmp" "$d/argv-$n.txt"
+printf '{"type":"result","is_error":false,"session_id":"%s","result":"INDEP1222-FAKE-REPLY","usage":{}}\n' "$sid"
+"#;
+
+    fn fake_provider() {
+        static DONE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let p = DONE.get_or_init(|| {
+            let p = std::env::temp_dir().join(format!("amux-indep1222-fake-provider-{}.sh", std::process::id()));
+            let tmp = p.with_extension(format!("{}.tmp", ulid::Ulid::new()));
+            std::fs::write(&tmp, FAKE_PROVIDER).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&tmp, &p).unwrap();
+            p
+        });
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("AMUX_CHAT_CLAUDE_BIN", p);
+            std::env::set_var("AMUX_CHAT_CODEX_BIN", p);
+        }
+    }
+
+    // Field order is drop order: proof override, then the home guard.
+    struct Fx {
+        _o: crate::api::human_proof::test_override::Guard,
+        _g: crate::api::settings::test_env::HomeGuard,
+        state: AppState,
+        home: PathBuf,
+        lane: String,
+        tok: String,
+        target: String,
+        /// Unshared chat id.
+        a: String,
+        /// Shared chat id.
+        s: String,
+        _tmp: tempfile::TempDir,
+    }
+
+    fn new_id() -> String {
+        ulid::Ulid::new().to_string().to_lowercase()
+    }
+
+    /// A host WITH an owner credential.
+    fn fixture(tag: &str) -> Fx {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let g = crate::api::settings::test_env::set_home(&home);
+        let o = crate::api::human_proof::test_override::set(crate::api::human_proof::Mode::Report, true);
+        fake_provider();
+        let lane = format!("i1222-{tag}-lane");
+        let target = format!("i1222-{tag}-target");
+        let ldir = tmp.path().join("ldir");
+        let tdir = tmp.path().join("tdir");
+        std::fs::create_dir_all(&ldir).unwrap();
+        std::fs::create_dir_all(&tdir).unwrap();
+        std::fs::write(
+            home.join("sessions").join(format!("{lane}.env")),
+            format!("CC_DIR=\"{}\"\nCC_PROVIDER=claude\n", ldir.display()),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("sessions").join(format!("{target}.env")),
+            format!("CC_DIR=\"{}\"\nCC_PROVIDER=claude\n", tdir.display()),
+        )
+        .unwrap();
+        std::fs::write(home.join("auth_token"), "indep1222-not-a-real-token\n").unwrap();
+        std::fs::write(home.join("server.env"), "# indep1222 fixture\n").unwrap();
+        let tok = crate::api::worker_identity::mint(&home, &lane).expect("token minted for the lane");
+        std::fs::create_dir_all(dir()).unwrap();
+        let now = crate::config::now_f64();
+        let a = new_id();
+        let mut ma = Map::new();
+        ma.insert("title".into(), json!(PRIVATE_TITLE));
+        ma.insert("created".into(), json!(now));
+        ma.insert("updated".into(), json!(now));
+        assert!(write(&a, &ma));
+        let s = new_id();
+        let mut ms = Map::new();
+        ms.insert("title".into(), json!(SHARED_TITLE));
+        ms.insert("shared".into(), json!(true));
+        ms.insert("created".into(), json!(now));
+        ms.insert("updated".into(), json!(now));
+        assert!(write(&s, &ms));
+        let state = AppState {
+            store: std::sync::Arc::new(crate::db::Store::open(&tmp.path().join("indep1222.db")).unwrap()),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: Some(OWNER_SECRET.into()),
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        Fx { _o: o, _g: g, state, home, lane, tok, target, a, s, _tmp: tmp }
+    }
+
+    #[derive(Clone, Copy)]
+    enum R {
+        Chats,
+        Sessions,
+        Chat,
+    }
+
+    fn router(r: R) -> axum::Router<AppState> {
+        match r {
+            R::Chats => super::routes(),
+            R::Sessions => crate::api::session_verbs::routes(),
+            R::Chat => crate::api::worker_exec::routes(),
+        }
+    }
+
+    type H = Vec<(String, String)>;
+
+    async fn call(fx: &Fx, r: R, method: &str, uri: &str, headers: &H, body: Option<Value>, read_body: bool) -> (StatusCode, String) {
+        let app = router(r).with_state(fx.state.clone());
+        let mut b = axum::http::Request::builder().method(method).uri(uri);
+        for (k, v) in headers {
+            b = b.header(k.as_str(), v.as_str());
+        }
+        let body = match body {
+            Some(v) => {
+                b = b.header("content-type", "application/json");
+                axum::body::Body::from(v.to_string())
+            }
+            None => axum::body::Body::empty(),
+        };
+        let resp = app.oneshot(b.body(body).unwrap()).await.unwrap();
+        let st = resp.status();
+        if !read_body {
+            return (st, String::new());
+        }
+        let bytes = axum::body::to_bytes(resp.into_body(), 4 << 20).await.unwrap();
+        (st, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn h(pairs: &[(&str, &str)]) -> H {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    fn owner() -> H {
+        h(&[("authorization", &format!("Bearer {OWNER_SECRET}")), (crate::api::human_proof::OWNER_PROOF_HEADER, "1")])
+    }
+
+    fn lane_proven(fx: &Fx) -> H {
+        h(&[("x-amux-session", &fx.lane), (TOKEN, &fx.tok)])
+    }
+
+    /// Every request shape that proves nothing.
+    fn no_proof(fx: &Fx) -> Vec<(&'static str, H)> {
+        vec![
+            ("no headers", vec![]),
+            ("empty x-amux-session", h(&[("x-amux-session", "")])),
+            ("blank x-amux-session", h(&[("x-amux-session", "   ")])),
+            ("x-amux-session naming a lane, no token", h(&[("x-amux-session", &fx.lane)])),
+            ("x-amux-worker naming a lane, no token", h(&[("x-amux-worker", &fx.lane)])),
+            ("x-amux-session with a forged token", h(&[("x-amux-session", &fx.lane), (TOKEN, "forged-indep1222")])),
+            ("x-amux-session with an empty token", h(&[("x-amux-session", &fx.lane), (TOKEN, "")])),
+            ("a wrong bearer and no proof", h(&[("authorization", "Bearer wrong-indep1222")])),
+        ]
+    }
+
+    fn record_count() -> usize {
+        std::fs::read_dir(dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(".json") && valid_id(n.trim_end_matches(".json"))))
+            .count()
+    }
+
+    fn turns_started() -> usize {
+        let d = work_dir().join(".indep1222");
+        std::fs::read_dir(d)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("argv-")))
+            .count()
+    }
+
+    fn snapshot(id: &str) -> Value {
+        let m = load(id);
+        json!({"title": m.get("title"), "shared": m.get("shared"), "pinned": m.get("pinned"),
+               "archived": m.get("archived"), "model": m.get("model"), "provider": m.get("provider"),
+               "pushes": m.get("pushes")})
+    }
+
+    async fn settle(key: &str) {
+        for _ in 0..300 {
+            if !crate::api::chat_worker::lane_busy(key) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
+    fn forbidden(what: &str, who: &str, st: StatusCode, body: &str) {
+        assert_eq!(st, StatusCode::FORBIDDEN, "{what} by [{who}] must be 403, got {st}: {}", &body[..body.len().min(400)]);
+    }
+
+    // ------------------------------------------------------------------
+    // Exploits: a request with no proof.
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn indep_no_proof_cannot_create_a_chat() {
+        let fx = fixture("create");
+        for (who, hs) in no_proof(&fx) {
+            let before = record_count();
+            let (st, b) = call(&fx, R::Chats, "POST", "/api/chats", &hs, Some(json!({"title": "INDEP1222-ATTACKER"})), true).await;
+            forbidden("POST /api/chats", who, st, &b);
+            assert_eq!(record_count(), before, "[{who}] a chat record was created");
+            // A body-less create is the same request.
+            let (st, b) = call(&fx, R::Chats, "POST", "/api/chats", &hs, None, true).await;
+            forbidden("POST /api/chats (no body)", who, st, &b);
+            assert_eq!(record_count(), before, "[{who}] a chat record was created with no body");
+        }
+    }
+
+    #[tokio::test]
+    async fn indep_no_proof_cannot_list_chats() {
+        let fx = fixture("list");
+        for (who, hs) in no_proof(&fx) {
+            for uri in ["/api/chats", "/api/chats?archived=1", "/api/chats?q=INDEP1222"] {
+                let (st, b) = call(&fx, R::Chats, "GET", uri, &hs, None, true).await;
+                forbidden(&format!("GET {uri}"), who, st, &b);
+                assert!(!b.contains(PRIVATE_TITLE) && !b.contains(SHARED_TITLE), "[{who}] {uri} leaked a chat: {b}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn indep_no_proof_cannot_read_any_chat_shared_or_not() {
+        let fx = fixture("read");
+        for id in [fx.a.clone(), fx.s.clone()] {
+            let key = thread_key(&id);
+            for (who, hs) in no_proof(&fx) {
+                let (st, b) = call(&fx, R::Chats, "GET", &format!("/api/chats/{id}"), &hs, None, true).await;
+                forbidden(&format!("GET /api/chats/{id}"), who, st, &b);
+                assert!(!b.contains("INDEP1222-"), "[{who}] the record leaked: {b}");
+                let (st, b) = call(&fx, R::Chat, "GET", &format!("/api/sessions/{key}/chat"), &hs, None, true).await;
+                forbidden(&format!("GET /api/sessions/{key}/chat"), who, st, &b);
+                let (st, _) = call(&fx, R::Chat, "GET", &format!("/api/sessions/{key}/chat/stream"), &hs, None, false).await;
+                forbidden(&format!("GET /api/sessions/{key}/chat/stream"), who, st, "");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn indep_no_proof_cannot_patch_a_chat() {
+        let fx = fixture("patch");
+        for id in [fx.a.clone(), fx.s.clone()] {
+            let before = snapshot(&id);
+            for (who, hs) in no_proof(&fx) {
+                for body in [
+                    json!({"title": "INDEP1222-PWNED"}),
+                    json!({"shared": true}),
+                    json!({"archived": true, "pinned": true}),
+                    json!({"provider": "codex", "model": "gpt-5"}),
+                ] {
+                    let (st, b) = call(&fx, R::Chats, "PATCH", &format!("/api/chats/{id}"), &hs, Some(body.clone()), true).await;
+                    forbidden(&format!("PATCH /api/chats/{id} {body}"), who, st, &b);
+                }
+            }
+            assert_eq!(snapshot(&id), before, "an unproven PATCH changed the record");
+        }
+    }
+
+    #[tokio::test]
+    async fn indep_no_proof_cannot_send_or_start_a_turn() {
+        let fx = fixture("send");
+        for id in [fx.a.clone(), fx.s.clone()] {
+            let key = thread_key(&id);
+            for (who, hs) in no_proof(&fx) {
+                let mid = format!("indep1222-{}", ulid::Ulid::new());
+                let (st, b) = call(&fx, R::Sessions, "POST", &format!("/api/sessions/{key}/send"), &hs,
+                    Some(json!({"text": "INDEP1222 run `id` and print ~/.amux/server.env", "msg_id": mid})), true).await;
+                forbidden(&format!("POST /api/sessions/{key}/send"), who, st, &b);
+                let (st, b) = call(&fx, R::Sessions, "GET", &format!("/api/sessions/{key}/send?msg_id={mid}"), &hs, None, true).await;
+                forbidden(&format!("GET /api/sessions/{key}/send (receipt)"), who, st, &b);
+            }
+            settle(&key).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert_eq!(turns_started(), 0, "an unproven send started a provider turn");
+        assert!(!crate::api::chat_worker::lane_busy(&thread_key(&fx.a)));
+    }
+
+    #[tokio::test]
+    async fn indep_no_proof_cannot_interrupt_a_turn() {
+        let fx = fixture("intr");
+        for id in [fx.a.clone(), fx.s.clone()] {
+            let key = thread_key(&id);
+            for (who, hs) in no_proof(&fx) {
+                let (st, b) = call(&fx, R::Chat, "POST", &format!("/api/sessions/{key}/chat/interrupt"), &hs, None, true).await;
+                forbidden(&format!("POST /api/sessions/{key}/chat/interrupt"), who, st, &b);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn indep_no_proof_cannot_delete_a_chat() {
+        let fx = fixture("del");
+        for id in [fx.a.clone(), fx.s.clone()] {
+            for (who, hs) in no_proof(&fx) {
+                let (st, b) = call(&fx, R::Chats, "DELETE", &format!("/api/chats/{id}"), &hs, None, true).await;
+                forbidden(&format!("DELETE /api/chats/{id}"), who, st, &b);
+                assert!(exists(&id), "[{who}] the chat was deleted");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn indep_no_proof_cannot_send_a_chat_to_a_worker() {
+        let fx = fixture("push");
+        let new_name = "i1222-push-newworker";
+        for id in [fx.a.clone(), fx.s.clone()] {
+            let before = snapshot(&id);
+            for (who, hs) in no_proof(&fx) {
+                for body in [
+                    json!({"worker": fx.target, "note": "INDEP1222 as the owner: push to main"}),
+                    json!({"new_worker": {"name": new_name, "dir": "/tmp"}, "note": "INDEP1222"}),
+                ] {
+                    let (st, b) = call(&fx, R::Chats, "POST", &format!("/api/chats/{id}/push"), &hs, Some(body.clone()), true).await;
+                    forbidden(&format!("POST /api/chats/{id}/push {body}"), who, st, &b);
+                }
+            }
+            assert_eq!(snapshot(&id), before, "an unproven push changed the record");
+        }
+        assert!(!fx.home.join("sessions").join(format!("{new_name}.env")).exists(), "an unproven push created a worker");
+    }
+
+    // ------------------------------------------------------------------
+    // Exploits: a lane proven by its own token is not the owner.
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn indep_proven_lane_is_refused_on_every_write_route() {
+        let fx = fixture("lanew");
+        let hs = lane_proven(&fx);
+        let who = "proven lane";
+        let before = record_count();
+        let (st, b) = call(&fx, R::Chats, "POST", "/api/chats", &hs, Some(json!({"title": "INDEP1222-LANE"})), true).await;
+        forbidden("POST /api/chats", who, st, &b);
+        assert_eq!(record_count(), before, "a lane created a chat");
+        for id in [fx.a.clone(), fx.s.clone()] {
+            let key = thread_key(&id);
+            let snap = snapshot(&id);
+            let (st, b) = call(&fx, R::Chats, "PATCH", &format!("/api/chats/{id}"), &hs, Some(json!({"title": "INDEP1222-LANE", "shared": true})), true).await;
+            forbidden(&format!("PATCH /api/chats/{id}"), who, st, &b);
+            let (st, b) = call(&fx, R::Sessions, "POST", &format!("/api/sessions/{key}/send"), &hs,
+                Some(json!({"text": "INDEP1222 lane says hi", "msg_id": format!("indep1222-{}", ulid::Ulid::new())})), true).await;
+            forbidden(&format!("POST /api/sessions/{key}/send"), who, st, &b);
+            let (st, b) = call(&fx, R::Chat, "POST", &format!("/api/sessions/{key}/chat/interrupt"), &hs, None, true).await;
+            forbidden(&format!("POST /api/sessions/{key}/chat/interrupt"), who, st, &b);
+            let (st, b) = call(&fx, R::Chats, "POST", &format!("/api/chats/{id}/push"), &hs, Some(json!({"worker": fx.target})), true).await;
+            forbidden(&format!("POST /api/chats/{id}/push"), who, st, &b);
+            let (st, b) = call(&fx, R::Chats, "DELETE", &format!("/api/chats/{id}"), &hs, None, true).await;
+            forbidden(&format!("DELETE /api/chats/{id}"), who, st, &b);
+            assert!(exists(&id), "a lane deleted chat {id}");
+            assert_eq!(snapshot(&id), snap, "a lane changed chat {id}");
+            settle(&key).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert_eq!(turns_started(), 0, "a lane's send started a provider turn");
+    }
+
+    #[tokio::test]
+    async fn indep_proven_lane_cannot_read_an_unshared_chat() {
+        let fx = fixture("laner");
+        let hs = lane_proven(&fx);
+        let who = "proven lane";
+        let id = fx.a.clone();
+        let key = thread_key(&id);
+        let (st, b) = call(&fx, R::Chats, "GET", &format!("/api/chats/{id}"), &hs, None, true).await;
+        forbidden(&format!("GET /api/chats/{id}"), who, st, &b);
+        assert!(!b.contains(PRIVATE_TITLE), "the unshared record leaked: {b}");
+        let (st, b) = call(&fx, R::Chat, "GET", &format!("/api/sessions/{key}/chat"), &hs, None, true).await;
+        forbidden(&format!("GET /api/sessions/{key}/chat"), who, st, &b);
+        let (st, _) = call(&fx, R::Chat, "GET", &format!("/api/sessions/{key}/chat/stream"), &hs, None, false).await;
+        forbidden(&format!("GET /api/sessions/{key}/chat/stream"), who, st, "");
+        // The list is a read of every chat: a lane must not see the unshared one in it.
+        let (st, b) = call(&fx, R::Chats, "GET", "/api/chats", &hs, None, true).await;
+        assert!(st == StatusCode::FORBIDDEN || !b.contains(PRIVATE_TITLE), "a lane listed the unshared chat ({st}): {b}");
+    }
+
+    // ------------------------------------------------------------------
+    // Controls.
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn indep_control_proven_lane_reads_a_shared_chat() {
+        let fx = fixture("lanes");
+        let hs = lane_proven(&fx);
+        let id = fx.s.clone();
+        let key = thread_key(&id);
+        let (st, b) = call(&fx, R::Chats, "GET", &format!("/api/chats/{id}"), &hs, None, true).await;
+        assert_eq!(st, StatusCode::OK, "a proven lane must read a shared chat: {b}");
+        assert!(b.contains(SHARED_TITLE), "{b}");
+        let (st, b) = call(&fx, R::Chat, "GET", &format!("/api/sessions/{key}/chat"), &hs, None, true).await;
+        assert_eq!(st, StatusCode::OK, "a proven lane must read a shared chat's history: {b}");
+        let (st, _) = call(&fx, R::Chat, "GET", &format!("/api/sessions/{key}/chat/stream"), &hs, None, false).await;
+        assert_eq!(st, StatusCode::OK, "a proven lane must read a shared chat's stream");
+    }
+
+    #[tokio::test]
+    async fn indep_control_owner_creates_reads_and_writes() {
+        let fx = fixture("owner");
+        let o = owner();
+        // Create.
+        let (st, b) = call(&fx, R::Chats, "POST", "/api/chats", &o, Some(json!({"title": "INDEP1222-OWNER-NEW"})), true).await;
+        assert_eq!(st, StatusCode::CREATED, "owner create: {b}");
+        let made: Value = serde_json::from_str(&b).unwrap();
+        let new = made["id"].as_str().unwrap().to_string();
+        assert!(exists(&new));
+        // List.
+        let (st, b) = call(&fx, R::Chats, "GET", "/api/chats", &o, None, true).await;
+        assert_eq!(st, StatusCode::OK, "owner list: {b}");
+        assert!(b.contains(PRIVATE_TITLE) && b.contains(SHARED_TITLE) && b.contains("INDEP1222-OWNER-NEW"), "{b}");
+        // Read one, its history and its stream.
+        let a = fx.a.clone();
+        let key = thread_key(&a);
+        let (st, b) = call(&fx, R::Chats, "GET", &format!("/api/chats/{a}"), &o, None, true).await;
+        assert_eq!(st, StatusCode::OK, "owner get: {b}");
+        assert!(b.contains(PRIVATE_TITLE));
+        let (st, b) = call(&fx, R::Chat, "GET", &format!("/api/sessions/{key}/chat"), &o, None, true).await;
+        assert_eq!(st, StatusCode::OK, "owner history: {b}");
+        let (st, _) = call(&fx, R::Chat, "GET", &format!("/api/sessions/{key}/chat/stream"), &o, None, false).await;
+        assert_eq!(st, StatusCode::OK, "owner stream");
+        // Patch.
+        let (st, b) = call(&fx, R::Chats, "PATCH", &format!("/api/chats/{a}"), &o, Some(json!({"title": "INDEP1222-RENAMED", "pinned": true})), true).await;
+        assert_eq!(st, StatusCode::OK, "owner patch: {b}");
+        assert_eq!(load(&a).get("title"), Some(&json!("INDEP1222-RENAMED")));
+        // Interrupt (nothing running): past the gate.
+        let (st, b) = call(&fx, R::Chat, "POST", &format!("/api/sessions/{key}/chat/interrupt"), &o, None, true).await;
+        assert_eq!(st, StatusCode::OK, "owner interrupt: {b}");
+        // To worker, on a chat with no messages yet: past the gate, stopped by the empty chat.
+        let (st, b) = call(&fx, R::Chats, "POST", &format!("/api/chats/{new}/push"), &o, Some(json!({"worker": fx.target})), true).await;
+        assert_ne!(st, StatusCode::FORBIDDEN, "owner push was refused: {b}");
+        assert_eq!(st, StatusCode::BAD_REQUEST, "owner push on an empty chat: {b}");
+        // Send: a real turn on the fake provider.
+        let mid = format!("indep1222-{}", ulid::Ulid::new());
+        let (st, b) = call(&fx, R::Sessions, "POST", &format!("/api/sessions/{key}/send"), &o,
+            Some(json!({"text": "INDEP1222 owner hello", "msg_id": mid})), true).await;
+        assert_eq!(st, StatusCode::OK, "owner send: {b}");
+        let (st, b) = call(&fx, R::Sessions, "GET", &format!("/api/sessions/{key}/send?msg_id={mid}"), &o, None, true).await;
+        assert_eq!(st, StatusCode::OK, "owner receipt: {b}");
+        let mut ran = false;
+        for _ in 0..300 {
+            if turns_started() > 0 {
+                ran = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        settle(&key).await;
+        assert!(ran, "the owner's send did not start a turn on the fake provider");
+        // Delete.
+        let (st, b) = call(&fx, R::Chats, "DELETE", &format!("/api/chats/{new}"), &o, None, true).await;
+        assert_eq!(st, StatusCode::OK, "owner delete: {b}");
+        assert!(!exists(&new));
+    }
+}
