@@ -7,7 +7,7 @@ AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 fail=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=1; }
-H="$(mktemp -d "${TMPDIR:-/tmp}/lgs.XXXXXX")"; trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$H"' EXIT
+H="$(mktemp -d "${TMPDIR:-/tmp}/lgs.XXXXXX")"; trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$H"' EXIT   # no jobs left makes kill fail, and set -e made that the exit status
 # The two functions, from the CLI as written.
 # A file, not <(...): macOS's bash 3.2 cannot source a process substitution.
 sed -n '/^land_gate_slot_take() {/,/^}/p;/^land_gate_run() {/,/^}/p' "$AM" > "$H/fns.sh"
