@@ -16514,7 +16514,14 @@ p.communicate(msg.encode())
           if [ "$_x" = "--sha" ] && [ -z "$land_sha" ]; then _skip=1; continue; fi
           _ex+=("$_x")
         done
-        AMUX_LAND_ADOPT="$tname" AMUX_LAND_PRECHECKED=1 AMUX_LAND_PRIORITY_CHECKED=1 exec bash "$0" land ${_ex[@]+"${_ex[@]}"}
+        # A waiter is past every guard (the land gate, the vision and queue
+        # checks), so the new code adopts the ticket without running them
+        # again. Without this a foreground land ran its whole gate a second
+        # time and joined the back of the gate line: amux-frustrations'
+        # e3bcd0240 passed a 90-minute gate on 2026-12-22 and was put at
+        # place 13 of 13. A detached land already carried the flag.
+        _land_log "the land gate passed before the re-exec; the new code does not run it again verdict=land_reexec_keeps_gate"
+        AMUX_LAND_GUARDED=1 AMUX_LAND_ADOPT="$tname" AMUX_LAND_PRECHECKED=1 AMUX_LAND_PRIORITY_CHECKED=1 exec bash "$0" land ${_ex[@]+"${_ex[@]}"}
       fi
     fi
     # HEAD marker (`amux land --adopt --head`): stop pinning, follow HEAD.

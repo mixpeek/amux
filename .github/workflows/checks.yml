@@ -855,7 +855,7 @@ jobs:
       - name: land precheck verdict and attributed cancel (2/8)
         run: |
           set -uo pipefail
-          bash scripts/test-land-holder-pid-reused.sh && bash scripts/test-land-cancel-shared-checkout.sh && bash scripts/test-land-refusal-spares.sh && bash scripts/test-land-demote-sticks.sh && bash scripts/test-land-to-head.sh && bash scripts/test-vision-review.sh
+          bash scripts/test-land-holder-pid-reused.sh && bash scripts/test-land-cancel-shared-checkout.sh && bash scripts/test-land-refusal-spares.sh && bash scripts/test-land-demote-sticks.sh && bash scripts/test-land-reexec-keeps-gate.sh && bash scripts/test-land-to-head.sh && bash scripts/test-vision-review.sh
       - name: land precheck verdict and attributed cancel (3/8)
         run: |
           set -uo pipefail
