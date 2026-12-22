@@ -108,6 +108,10 @@ to be torn out?
   and says so in a verdict. Progress is work (an edit, a commit, a land, a send), not a
   status check. Owner, 2026-12-03: "make sure amux capabilities dont introduce excess tokens
   needlessly and get out of the models way". Ethos rule 9 is the check.
+- amux is never what a worker waits on. It invents no question for the owner, puts finished
+  work ahead of unfinished work on the way to live, starts work whose reason to wait is gone,
+  and reads its lists from their source. Owner, 2026-12-22: "Amux should be getting out of the
+  way". Ethos rule 10 is the check.
 
 ### A3. The owner's attention is the scarce resource
 
@@ -235,5 +239,5 @@ sends any violation to the lane that wrote it. That review blocks nothing.
 
 ## Values
 
-The nine rules in `.claude/rules/ethos.md` are the lens every review applies. The incidents
+The ten rules in `.claude/rules/ethos.md` are the lens every review applies. The incidents
 behind them are in `docs/ethos-incidents.md`.
