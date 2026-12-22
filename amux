@@ -12253,9 +12253,11 @@ def _patch_ids(repo, shas):
     """{commit: patch id}, for many commits in one git call each way."""
     if not shas:
         return {}
+    # Bytes end to end: patch-id hashes the diff as git wrote it, so a commit whose diff carries
+    # non-UTF-8 bytes (an image git did not mark binary) gets its true id; only the hex output is decoded.
     show = subprocess.run(["git", "-C", repo, "show", "--no-color", "--format=commit %H", *shas],
-                          capture_output=True, text=True, errors="replace").stdout
-    out = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=show, capture_output=True, text=True, errors="replace").stdout
+                          capture_output=True).stdout
+    out = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=show, capture_output=True).stdout.decode("ascii", "replace")
     return {c: p for p, c in (l.split() for l in out.splitlines() if len(l.split()) == 2)}
 def _lines_on_main(repo, sha):
     """True when the lines this commit adds are in origin/main's copy of its
@@ -12263,6 +12265,9 @@ def _lines_on_main(repo, sha):
     patch id, but its lines are there (the governance PRs, squash-merged)."""
     diff = subprocess.run(["git", "-C", repo, "show", "--no-color", "--format=", "--unified=0", sha],
                           capture_output=True, text=True, errors="replace").stdout
+    if "\ufffd" in diff:
+        # Line matching needs text; say when bytes were replaced so a lossy compare is never silent.
+        print(f"amux requests: {sha[:10]} has non-UTF-8 bytes in its diff; replaced them before matching its lines to origin/main", file=sys.stderr)
     added, path, cache = 0, None, {}
     for line in diff.splitlines():
         if line.startswith("+++ "):
