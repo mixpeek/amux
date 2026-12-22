@@ -37,5 +37,18 @@ run; rc=$?
 [ "$(order)" = "pre gate " ] && echo "ok   a passing precheck runs once, before the gate" || { echo "FAIL order: $(order)"; fail=1; }
 [ "$rc" = 0 ] && [ "$(git --git-dir="$H/origin.git" show main:f 2>/dev/null)" = b ] && echo "ok   and the range lands" || { echo "FAIL rc $rc, not landed"; fail=1; }
 
+# AN ADOPTED TICKET IS NOT PRECHECKED AGAIN (mixpeek-cicd, 2026-12-22): a
+# requeued ticket sits at the head and every waiter defers to it, so its rerun
+# takes its place at once. The precheck here would refuse, so a run shows.
+git fetch -q origin main; git checkout -q --detach origin/main
+echo c > f; git commit -qm two -- f
+key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"; q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"
+printf 'lpf\n%s\n%s\n1\nv\n\n\n' "$(git rev-parse HEAD)" "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)" > "$q/001797954155-$$"
+touch "$H/refuse"; : > "$H/order"
+AMUX_LAND_ADOPT="001797954155-$$" AMUX_LAND_GUARDED=1 run; rc=$?
+[ "$(order)" = "" ] && echo "ok   an adopted ticket takes its place with no second precheck" || { echo "FAIL order: $(order)"; fail=1; }
+[ "$rc" = 0 ] && [ "$(git --git-dir="$H/origin.git" show main:f 2>/dev/null)" = c ] && echo "ok   and it lands" || { echo "FAIL rc $rc, not landed"; fail=1; }
+grep -q 'verdict=land_precheck_adopted' "$H/.amux/logs/land.log" && echo "ok   and land.log says so" || { echo "FAIL no land_precheck_adopted line"; fail=1; }
+
 cd / && rm -rf -- "${H:?}"
 exit $fail

@@ -29,6 +29,10 @@ setup; AMUX_LAND_WRAPPER_PID=4242 _land_requeue 7 "$H/lock" "$H/lock.q"
 setup; AMUX_LAND_WRAPPER_PID=4242 _land_requeue 0 "$H/lock" "$H/lock.q"
 [ -z "$(ls "$H/lock.q")" ] && ok "rc 0 (landed): nothing put back" || bad "rc 0 put back $(ls "$H/lock.q")"
 
+setup; AMUX_LAND_WRAPPER_PID=4242 _land_requeue 2 "$H/lock" "$H/lock.q"
+{ [ -z "$(ls "$H/lock.q")" ] && [ ! -e "$H/.amux/locks/detached/4242.requeue" ] && grep -q 'verdict=land_ticket_not_requeued rc=2' "$H/land.log"; } \
+  && ok "rc 2 (a conflict): nothing put back, and land.log says why" || bad "rc 2: $(ls "$H/lock.q") $(cat "$H/land.log")"
+
 setup; _land_requeue 7 "$H/lock" "$H/lock.q"
 [ -z "$(ls "$H/lock.q")" ] && ok "a foreground land (no wrapper) puts nothing back" || bad "foreground put back $(ls "$H/lock.q")"
 
@@ -57,7 +61,7 @@ case "$1" in
       echo "amux land: ended with rc 7; last command: return 7 (verdict=land_exit_status)"; exit 7
     fi
     echo "$AMUX_LAND_ADOPT" >> "$HOME/adopted"; echo "amux land: landed"; exit 0 ;;
-  send) cat >> "$HOME/sent" ;;
+  send) cat >> "$HOME/sent"; sleep "${FAKE_SEND_S:-0}" ;;
 esac
 FAKE
 chmod +x "$H/fake-amux"; mkdir -p "$H/.amux/logs"
@@ -66,4 +70,11 @@ AMUX_LAND_ME=lane-x AMUX_LAND_DLOG="$H/d.log" AMUX_LAND_SELF="$H/fake-amux" pyth
   && grep -q 'rc 7 without landing' "$H/sent" && grep -q 'land_receipt_held rc=0' "$H/.amux/logs/land.log"; } \
   && ok "detached: the lane is told why, the land runs again adopting its ticket, and the landing is a receipt" \
   || bad "detached rc=$rc adopted=$(cat "$H/adopted" 2>/dev/null) sent=$(cat "$H/sent" 2>/dev/null | head -3)"
+# The message does not hold the rerun: its ticket is at the head meanwhile.
+rm -f "$H/adopted"; t0=$(date +%s)
+FAKE_SEND_S=60 AMUX_LAND_ME=lane-x AMUX_LAND_DLOG="$H/d2.log" AMUX_LAND_SELF="$H/fake-amux" python3 -c "$(cat "$PY")" & w=$!
+for _ in $(seq 1 45); do [ -s "$H/adopted" ] && break; sleep 1; done
+took=$(( $(date +%s) - t0 ))
+{ [ -s "$H/adopted" ] && [ "$took" -lt 45 ]; } && ok "a slow message to the lane does not hold the rerun (${took}s)" || bad "the rerun waited for the message"
+wait "$w"; pkill -P $$ sleep 2>/dev/null
 exit $fail

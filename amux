@@ -14500,12 +14500,18 @@ _land_waiter_exit_note() { # <rc> <last command> <ticket sha> <remote/branch> <l
 # wrapper re-runs the land adopting it and messages the lane. Only a detached
 # land has a process to carry it. AMUX_LAND_REQUEUE_MAX (default 2) bounds
 # the retries of one ticket, so a land that fails the same way stops.
+# NOT A CONFLICT (rc 2): the same commit conflicts again. The holder has kept
+# its place for a rebase (_land_mark_resume), and the lane is told once.
 _land_requeue() { # <rc> <lock dir> <queue dir>
   local t pre n max nt
   t="$(cat "$2/tname" 2>/dev/null || true)"; pre="${t%-*}"
   [ -n "$t" ] && [ -s "$2/ticket" ] || return 0
   if [ "$1" = 0 ]; then rm -f -- "$3/.requeued-$pre"; return 0; fi
   [ -n "${AMUX_LAND_WRAPPER_PID:-}" ] || return 0
+  if [ "$1" = 2 ]; then
+    _land_ahead_say "verdict=land_ticket_not_requeued rc=2 ticket=$t: its commit conflicts, and landing it again would conflict again; the lane rebases"
+    return 0
+  fi
   [ "$(cat "$2/pid" 2>/dev/null)" = "$$" ] || return 0
   [ ! -f "$2/cancelled" ] || return 0
   max="${AMUX_LAND_REQUEUE_MAX:-2}"; case "$max" in ''|*[!0-9]*) max=2 ;; esac
@@ -15725,6 +15731,16 @@ print(json.dumps(d))' "$_q_sha" "$priority" "$prio_reason" "${AMUX_LAND_ALLOW_RE
   # detaching call itself killed (gs12-spend, 2026-10-02 09:05Z, a --detach
   # call SIGTERMed at 237 s). A refusal still reaches the lane in the
   # completion message ("refused before queueing").
+  # An ADOPTED ticket passed its precheck before it queued, and it holds a
+  # place while this runs. A requeued one is at the HEAD, where every waiter
+  # defers to it: mixpeek's main read "holder none" from 18:25Z to 18:51Z on
+  # 2026-12-22 while such a rerun waited 600 s for the machine and then for a
+  # precheck slot at place 26. A HEAD that moved since is rechecked in the queue
+  # (_land_recheck_head), and what was left unjudged is on the ticket.
+  if [ -n "${AMUX_LAND_ADOPT:-}" ] && [ "${AMUX_LAND_PRECHECKED:-}" != 1 ]; then
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "ticket $AMUX_LAND_ADOPT was prechecked before it queued; taking its place now (verdict=land_precheck_adopted) [$key]" >> "$log"
+    export AMUX_LAND_PRECHECKED=1
+  fi
   if [ "${AMUX_LAND_PRECHECKED:-}" != 1 ] && [ "$detach" != 1 ]; then
     _land_precheck "$remote" "$branch" "${land_sha:-HEAD}" "$me" "$log" || return 3
   fi
@@ -15794,8 +15810,12 @@ for _round in range(rounds):
             + f"\nIts ticket is back in the queue at its old place ({tname}) and this land runs again for it "
             + f"(verdict=land_ticket_requeued). Stop it with: amux land --cancel {os.getpid()}\nFull output: {dlog}")
     if (os.environ.get("AMUX_LAND_NOTIFY") or "failures").strip().lower() != "0":
+        # Not waited for: the ticket is at the head of the queue meanwhile.
         p = subprocess.Popen(["bash", amux, "send", me, "--stdin"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        p.communicate(note.encode())
+        try:
+            p.stdin.write(note.encode()); p.stdin.close()
+        except OSError:
+            pass
     env = dict(os.environ, AMUX_LAND_ADOPT=tname)
 tail = [l for l in open(dlog, errors="replace").read().splitlines() if l.startswith("amux land:")][-3:]
 msg = f"amux land (detached) finished with rc {rc}:\n" + "\n".join(tail) + f"\nFull output: {dlog}"
