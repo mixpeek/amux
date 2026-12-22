@@ -23,6 +23,7 @@ use std::time::Duration;
 
 pub const JOB: &str = crate::runtime_jobs::registry::ids::TOOLS_SYNC;
 pub const SWITCH: &str = "AMUX_TOOLS";
+pub const APPS: &str = "AMUX_TOOLS_APPS";
 
 /// How often the job looks at the switch.
 const TICK_SECS: u64 = 600;
@@ -109,6 +110,19 @@ pub fn enabled_in(home: &Path, process_value: Option<&str>) -> bool {
         .get(SWITCH)
         .map(truthy)
         .unwrap_or(false)
+}
+
+/// The apps a machine keeps (`AMUX_TOOLS_APPS`, comma-separated ids): server.env
+/// or the process env first, then the global scope file, the same order as the
+/// switch. Passed to the installer so a Scope tab setting needs no restart.
+pub fn apps_in(home: &Path, process_value: Option<&str>) -> Option<String> {
+    use crate::environment::{resolve_in, Scope};
+    let v = match resolve_in(home, Scope::Global, APPS, process_value) {
+        Some(r) => r.value,
+        None => crate::api::session_verbs::EnvFile::load(&home.join("amux.env")).get(APPS)?.to_string(),
+    };
+    let v = v.trim().to_string();
+    (!v.is_empty()).then_some(v)
 }
 
 pub fn enabled() -> bool {
@@ -274,6 +288,11 @@ async fn run_once() {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    if let Some(apps) = apps_in(&crate::config::amux_home(), crate::environment::process(APPS).as_deref()) {
+        tracing::info!(job = JOB, apps = %apps, measured = true, n_considered = apps.split(',').count(), verdict = "tools_sync_apps_subset",
+            "tools: this machine keeps only the apps AMUX_TOOLS_APPS names");
+        cmd.env(APPS, apps);
+    }
     let child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -396,6 +415,17 @@ mod tests {
         );
         std::fs::write(h.join("server.env"), "AMUX_TOOLS=\n").unwrap();
         assert!(!enabled_in(h, None), "server.env cleared it");
+    }
+
+    #[test]
+    fn the_app_list_reads_server_env_then_global_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = dir.path();
+        assert_eq!(apps_in(h, None), None, "nothing set: every app");
+        std::fs::write(h.join("amux.env"), "AMUX_TOOLS_APPS=vectorcraft,pdfcraft\n").unwrap();
+        assert_eq!(apps_in(h, None).as_deref(), Some("vectorcraft,pdfcraft"), "global scope");
+        std::fs::write(h.join("server.env"), "AMUX_TOOLS_APPS=filmcraft\n").unwrap();
+        assert_eq!(apps_in(h, Some("x")).as_deref(), Some("filmcraft"), "server.env wins");
     }
 
     #[test]

@@ -78,6 +78,10 @@ is a later step, after the file loop is proven.
   `tools_sync_timeout`, `tools_sync_no_script`) with the counts from `state.json`. The switch is
   read on each 10-minute tick, so turning it on needs no restart. A machine that also runs the
   installer from a schedule is safe: the second run steps aside (`tools_sync_busy`).
+- `AMUX_TOOLS_APPS=<id,id,...>` (server.env, or global in the Scope tab): the apps this machine
+  keeps. The server's run passes it to the installer (`tools_sync_apps_subset`), so a Scope tab
+  value takes effect at the next run with no restart. Unset means every app in the registry; an
+  app outside the list still installs the first time a worker calls it.
 - Install on first use: a `craft_tools` or `craft_call` on an app that is in the registry but not
   installed runs the installer for that app alone (`AMUX_TOOLS_INSTALL_TIMEOUT_S`, default 900),
   then answers. A failure returns the installer's own reason and is not retried for 10 minutes.
