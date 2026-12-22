@@ -908,6 +908,8 @@ jobs:
         run: |
           set -uo pipefail
           python3 scripts/test-send-retry-identity.py
+      - name: overlap finds another lane's unlanded work and says what it could not read
+        run: python3 scripts/test-overlap.py
       - name: board help never registers an artifact
         run: python3 scripts/test-board-help.py
       - name: wake watches fire once, expire, cap, share one CI poller, and never read unreadable as no event

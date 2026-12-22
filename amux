@@ -8612,6 +8612,7 @@ ${BOLD}Boundaries and resources:${RESET}
   amux directive ack DIR-<id> "<what stopped, what still runs, first action>"
   amux directive ls [W] [--open]
   amux requests [W|--all] [--open] The owner's requests to a worker: open, on main, live, or closed
+  amux overlap [paths...]        Who else has unlanded work on these files, in any checkout; run it before you start
   amux call <number> --stdin [--context-file F]  Phone a number with the goal on stdin; held for the owner unless allowlisted
   amux calls [ls [W]|show <id>]  Calls placed for workers: status, outcome, transcript
 
@@ -12166,6 +12167,209 @@ _directive_call() { # <method> <url> <sender> <json>; a refusal exits non-zero w
   code="${out##*$'\n'}"; out="${out%$'\n'*}"
   printf '%s\n' "$out"
   case "$code" in 2??) ;; *) return 1 ;; esac
+}
+
+# amux overlap [--days N] [--json] [paths...]: who else has unlanded work on these files.
+#
+# 2026-12-22: three lanes built one feature (mixpeek's extractor registry) at once. Each
+# found out from a review, hours in, that another lane's commit touched the same files, and
+# a finished change then waited behind one in the land queue. Nothing said so earlier.
+#
+# It is computed from git and claims nothing, so there is no claim to forget or go stale:
+# every checkout of this repository on the machine (its worktrees, and the clones lanes
+# keep under ~/.amux/tmp), its commits not on origin/main, and its uncommitted edits.
+# It informs and never refuses. The last line says how many checkouts it could read: an
+# empty answer over none of them is no answer.
+cmd_overlap() {
+  python3 - "$@" <<'PY'
+import argparse, glob, json, os, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+ap = argparse.ArgumentParser(prog="amux overlap", description="Who else has unlanded work on these files.")
+ap.add_argument("paths", nargs="*", help="files or folders; default: what this checkout changed")
+ap.add_argument("--days", type=float, default=3, help="how far back unlanded work counts (default 3)")
+ap.add_argument("--budget", type=float, default=20, help="seconds to spend (default 20)")
+ap.add_argument("--json", action="store_true")
+ap.add_argument("--quiet", action="store_true", help="print nothing when nobody overlaps")
+a = ap.parse_args()
+end = time.monotonic() + a.budget
+
+def git(where, *args, wait=8):
+    left = min(wait, end - time.monotonic())
+    if left <= 0:
+        raise TimeoutError
+    r = subprocess.run(["git", "--no-optional-locks", "-C", where, *args], capture_output=True, text=True, timeout=left)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip()[:120])
+    return r.stdout
+
+try:
+    top = git(".", "rev-parse", "--show-toplevel").strip()
+except Exception:
+    sys.exit("amux overlap: not in a git checkout")
+MAIN = "origin/main"
+try:
+    tip = git(top, "rev-parse", MAIN).strip()
+except Exception:
+    sys.exit("amux overlap: this checkout has no origin/main; fetch it first")
+def common(where):
+    return os.path.realpath(os.path.join(where, git(where, "rev-parse", "--git-common-dir").strip()))
+def origin(where, *file):
+    try:
+        url = git(where, "config", *file, "--get", "remote.origin.url").strip()
+    except Exception:
+        return ""
+    if url.startswith(("/", "file:///", ".")):  # a clone of a checkout on this machine
+        return os.path.realpath(url.removeprefix("file://"))
+    return url.split("@")[-1].split("://")[-1].replace(":", "/").removesuffix(".git").lower()
+
+def mains(where):
+    """What counts as landed there: its own origin/main, and this checkout's, often newer."""
+    refs = []
+    for ref in (MAIN, tip):
+        try:
+            if ref:
+                git(where, "cat-file", "-e", ref + "^{commit}"); refs.append(ref)
+        except TimeoutError:
+            raise
+        except Exception:
+            pass
+    if not refs:
+        raise RuntimeError("no origin/main")
+    return refs
+
+def edits(where, paths):
+    # Not deletions: a checkout still being made, or a sparse one gone wrong, lacks files.
+    out = git(where, "diff", "--name-only", "--diff-filter=d", "HEAD", "--", *paths)
+    return [x for x in out.splitlines() if x]
+def unlanded(where, paths):
+    """[(sha, age, lane, subject, files)] of commits here that origin/main lacks."""
+    return log(where, "HEAD", paths)
+def log(where, head, paths):
+    out = git(where, "log", "--no-merges", "--name-only", "-n", "60", "--since=%d.seconds.ago" % (a.days * 86400),
+              "--format=%x1e%H%x1f%ct%x1f%(trailers:key=Amux-Session,valueonly,separator=%x2C)%x1f%an%x1f%s",
+              head, "--not", *mains(where), "--", *paths)
+    found = []
+    for rec in out.split("\x1e")[1:]:
+        head, _, files = rec.partition("\n")
+        sha, at, lane, author, subject = head.split("\x1f", 4)
+        found.append((sha, int(at), lane.split(",")[0].strip() or author, subject, [f for f in files.splitlines() if f]))
+    return found
+
+paths = a.paths
+if not paths:
+    try:
+        paths = sorted({f for c in unlanded(top, ["."]) for f in c[4]} | set(edits(top, ["."])))
+    except Exception as e:
+        sys.exit("amux overlap: could not read this checkout's own changes (%s); name the paths" % (type(e).__name__,))
+    if not paths:
+        print("This checkout changes nothing yet. Name the files you are about to change: amux overlap <path>...")
+        sys.exit(0)
+else:
+    pre = os.path.relpath(os.getcwd(), top)
+    paths = [os.path.normpath(p if pre == "." or os.path.exists(os.path.join(top, p)) else os.path.join(pre, p)) for p in paths]
+
+me, mine_url = common(top), origin(top)
+home = os.environ.get("AMUX_HOME") or os.path.expanduser("~/.amux")
+seen, places = {os.path.realpath(top)}, []
+for line in git(top, "worktree", "list", "--porcelain").splitlines():
+    if line.startswith("worktree "):
+        w = line[9:]
+        if os.path.realpath(w) not in seen and os.path.isdir(w):
+            seen.add(os.path.realpath(w)); places.append(w)
+clones = [d[:-5] for n in (2, 3) for d in glob.glob(os.path.join(home, "tmp", *["*"] * n, ".git")) if os.path.isdir(d)]
+def ours(d):
+    try:
+        # From its config file: a clone too broken for git to open is still ours, and is
+        # then named as unread rather than left out of the count.
+        url = origin(top, "--file", os.path.join(d, ".git", "config"))
+        return os.path.realpath(d) not in seen and bool(url) and url in (mine_url, os.path.dirname(me), me)
+    except Exception:
+        return False
+def recent(w):
+    """Whether anything moved here in the window: a checkout nobody touched has no new work."""
+    try:
+        gd = git(w, "rev-parse", "--absolute-git-dir").strip()
+        return max(os.path.getmtime(os.path.join(gd, f)) for f in ("HEAD", "index", "logs/HEAD") if os.path.exists(os.path.join(gd, f))) > time.time() - a.days * 86400
+    except TimeoutError:
+        raise
+    except Exception:
+        return True
+
+held = set()
+try:
+    held = {c[0] for c in unlanded(top, paths)}
+    held |= {c[3] for c in unlanded(top, paths)}
+except Exception:
+    pass
+unread = []
+def look(w):
+    try:
+        if not recent(w):
+            return []
+        lane = ""
+        if os.path.realpath(w).startswith(os.path.realpath(os.path.join(home, "tmp")) + os.sep):
+            lane = os.path.relpath(os.path.realpath(w), os.path.realpath(os.path.join(home, "tmp"))).split(os.sep)[0]
+        out = [dict(kind="commit", lane=c[2], at=c[1], sha=c[0][:11], subject=c[3], files=c[4], where=w) for c in unlanded(w, paths) if c[0] not in held and c[3] not in held]
+        dirty = edits(w, paths)
+        if dirty:
+            newest = max([os.path.getmtime(os.path.join(w, f)) for f in dirty if os.path.exists(os.path.join(w, f))] or [0])
+            if newest > time.time() - a.days * 86400:
+                out.append(dict(kind="edit", lane=lane or "unknown", at=int(newest), sha="", subject="uncommitted edits", files=dirty, where=w))
+        return out
+    except Exception as e:
+        unread.append((w, type(e).__name__)); return []
+def queued():
+    """The lands waiting on this repository: a ticket holds its lane, commit and git dir."""
+    out = []
+    for f in glob.glob(os.path.join(home, "locks", "land-*.q", "*")):
+        try:
+            lane, sha, gd = open(f).read().split("\n")[:3]
+            if os.path.realpath(gd) != me:
+                continue
+            git(top, "cat-file", "-e", sha + "^{commit}")
+            for c in log(top, sha, paths):
+                if c[0] not in held and c[3] not in held:
+                    out.append(dict(kind="queued", lane=lane, at=c[1], sha=c[0][:11], subject=c[3], files=c[4], where="the land queue"))
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return out
+with ThreadPoolExecutor(12) as ex:
+    places += [d for d, y in zip(clones, ex.map(ours, clones)) if y]
+    rows = [r for got in ex.map(look, places) for r in got]
+try:
+    rows += queued()
+except TimeoutError:
+    unread.append(("the land queue", "TimeoutError"))
+# One change copied into several checkouts is one piece of work: the newest copy.
+best = {}
+for r in sorted(rows, key=lambda r: r["at"]):
+    key = (r["subject"],) if r["kind"] != "edit" else (r["where"], "")
+    best[key] = r
+try:  # a copy of what main already took under another sha
+    on_main = set(git(top, "log", MAIN, "--since=%d.days.ago" % (a.days + 4), "--format=%s").splitlines())
+except Exception:
+    on_main = set()
+rows = sorted((r for r in best.values() if r["subject"] not in on_main), key=lambda r: -r["at"])
+n, bad = len(places), len(unread)
+if a.json:
+    print(json.dumps(dict(paths=paths, overlaps=rows, checkouts=n, unread=[dict(where=w, why=y) for w, y in unread]), indent=1)); sys.exit(0)
+if a.quiet and not rows and not bad:
+    sys.exit(0)
+def ago(t):
+    m = (time.time() - t) / 60
+    return "%d min" % m if m < 90 else "%.0f h" % (m / 60)
+for r in rows[:12]:
+    more = " and %d more" % (len(r["files"]) - 3) if len(r["files"]) > 3 else ""
+    print("%s: %s%s (%s ago)\n    %s%s\n    in %s" % (r["lane"], r["sha"] + " " if r["sha"] else "", r["subject"], ago(r["at"]), ", ".join(r["files"][:3]), more, r["where"]))
+if len(rows) > 12:
+    print("and %d more; --json lists them" % (len(rows) - 12))
+if rows:
+    print("Read their change before you go on. If it is the same work, ask its lane in one line who finishes it.")
+print("%s: %d of %d checkouts read, unlanded work of the last %g days%s." % (
+    "No overlap" if not rows else "%d overlap%s" % (len(rows), "" if len(rows) == 1 else "s"), n - bad, n, a.days,
+    "; %d NOT read (verdict=overlap_partial), so more may exist" % bad if bad else ""))
+PY
 }
 
 cmd_requests() {
@@ -18698,6 +18902,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     github)           shift; cmd_github "$@" ;;
     directive)        shift; cmd_directive "$@" ;;
     requests)         shift; cmd_requests "$@" ;;
+    overlap)          shift; cmd_overlap "$@" ;;
     velocity)         shift; cmd_velocity "$@" ;;
     browser|br)      shift; cmd_browser "$@" ;;
     cdp)              shift; cmd_cdp "$@" ;;
