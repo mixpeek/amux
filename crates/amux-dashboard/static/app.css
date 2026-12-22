@@ -2620,7 +2620,43 @@
     max-width: calc(100vw - 40px);
     padding: var(--space-2-5) 0;
   }
-  .settings-menu.open { display: block; }
+  .settings-menu.open { display: flex; }
+  .settings-sidebar {
+    width: 180px; flex-shrink: 0; border-right: 1px solid var(--border);
+    padding: var(--space-2) var(--space-1-5); overflow-y: auto;
+    display: flex; flex-direction: column; gap: var(--space-0-5);
+  }
+  .settings-sidebar-header { margin-bottom: var(--space-1); }
+  .settings-sidebar-back {
+    display: flex; align-items: center; gap: var(--space-1);
+    background: none; border: none; color: var(--dim); font-size: var(--fs-md);
+    cursor: pointer; padding: var(--space-1) var(--space-1-5); border-radius: var(--radius-md);
+    width: 100%;
+  }
+  .settings-sidebar-back:hover { background: var(--border); }
+  .settings-sidebar-back .ic { width: 16px; height: 16px; }
+  .settings-sidebar-group-label {
+    font-size: var(--fs-xs); font-weight: 600; color: var(--dim);
+    text-transform: uppercase; letter-spacing: 0.05em;
+    padding: var(--space-2) var(--space-1-5) var(--space-0-5);
+  }
+  .settings-sidebar-item {
+    display: flex; align-items: center; gap: var(--space-1-5);
+    background: none; border: none; color: var(--text); font-size: var(--fs-md);
+    cursor: pointer; padding: var(--space-1) var(--space-1-5); border-radius: var(--radius-md);
+    width: 100%; text-align: left;
+  }
+  .settings-sidebar-item:hover { background: var(--border); }
+  .settings-sidebar-item.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; }
+  .settings-sidebar-item .ic { width: 16px; height: 16px; flex-shrink: 0; }
+  .settings-content { flex: 1; min-width: 0; overflow-y: auto; padding: var(--space-2-5) 0; }
+  @media (max-width: 600px) {
+    .settings-sidebar { display: none; }
+    .settings-menu.open { display: block; }
+    .settings-content { padding: var(--space-2-5) 0; }
+  }
+  html.settings-window .settings-menu.open { display: flex; }
+  html.settings-window .settings-sidebar { width: 200px; }
   /* MOBILE: the menu must ESCAPE the sticky .header-row stacking context.
      .header-row is position:sticky; z-index:40, which traps an absolutely
      positioned child: on a phone the dropdown painted BEHIND #session-view and
@@ -4845,12 +4881,14 @@
      buy back horizontal space once you know what the glyphs mean. The COUNT
      badge deliberately survives icon-only mode -- an unread count is the one
      thing you cannot infer from an icon. */
-  .tab-ico { display: inline-block; margin-right: var(--space-1); opacity: 0.85; font-size: 0.95em; }
+  .tab-ico { display: inline-flex; align-items: center; margin-right: var(--space-1); opacity: 0.85; }
+  .tab-ico .ic { width: 15px; height: 15px; }
   .tab-lbl { display: inline; }
   body.tabs-icons .tab-lbl { display: none; }
   /* Text-only: drop the glyph but keep the count badge — see note above. */
   body.tabs-text .tab-ico { display: none; }
-  body.tabs-icons .tab-ico { margin-right: 0; font-size: 1.15em; opacity: 1; }
+  body.tabs-icons .tab-ico { margin-right: 0; opacity: 1; }
+  body.tabs-icons .tab-ico .ic { width: 18px; height: 18px; }
   /* Icon-only tabs must stay thumb-sized, not shrink to the glyph's width. */
   body.tabs-icons .tab-bar > button,
   body.tabs-icons .peek-tab { min-width: 40px; text-align: center; }
