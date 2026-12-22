@@ -89,6 +89,34 @@ fn signin_wall(url: &str) -> bool {
         .any(|w| u.contains(w))
 }
 
+/// Whether a sign-in page is worth one more try after copying the login again.
+/// Once: a second wall means the owner's own Chrome is signed out too.
+fn resync_and_retry(attempt: u32, at: &str) -> bool {
+    attempt == 0 && signin_wall(at)
+}
+
+/// Copy the owner's Chrome logins into `profile` again. LinkedIn ends a copied
+/// login on its own: one synced at 10:33 on 2026-12-22 met the sign-in page at
+/// 11:03, and row 72 failed at login for the third time in two days, while the
+/// copy runs every six hours. The browser is closed first, because a running
+/// one keeps its old cookies. True: something was copied.
+async fn resync_login(state: &AppState, platform: &'static str, profile: &str) -> bool {
+    release(state).await;
+    for _ in 0..20 {
+        if crate::integrations::browser::running_snapshot_for(profile).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let reports = crate::runtime_jobs::browser_login_sync::run_pass(Some(profile)).await;
+    let copied = reports.iter().filter(|r| r.skipped.is_none()).map(|r| r.copied).sum::<usize>();
+    let why = reports.iter().find_map(|r| r.skipped.clone()).unwrap_or_default();
+    tracing::warn!(platform, profile, copied, why = %why, measured = true, n_considered = reports.len(),
+        verdict = if copied > 0 { "social_browser_login_resynced" } else { "social_browser_login_not_resynced" },
+        "the publisher met a sign-in page; the owner's login was copied again for one more try");
+    copied > 0
+}
+
 /// Where the publisher's page actually is, for an error that has to say.
 pub(crate) async fn landed(state: &AppState) -> String {
     eval(state, "location.href").await.ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
@@ -462,11 +490,19 @@ fn upload_timeout(mb: u64, wait: u64, at: &str, title: &str, editor_open: bool) 
 
 async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure> {
     let drive = |verb: &'static str, body: Value| super::browser::drive(state, SESSION, verb, body);
-    super::browser::drive_status(state, SESSION, "start", start_body(PROFILE, t.url))
-        .await.map_err(start_failure)?;
-    drive("navigate", json!({"url": t.url})).await.map_err(Failure::retry)?;
-    if !until(state, t.ready_js, 30).await.map_err(Failure::retry)? {
-        return Err(no_composer("LinkedIn", t.who, PROFILE, t.url, &landed(state).await));
+    let mut attempt = 0;
+    loop {
+        super::browser::drive_status(state, SESSION, "start", start_body(PROFILE, t.url))
+            .await.map_err(start_failure)?;
+        drive("navigate", json!({"url": t.url})).await.map_err(Failure::retry)?;
+        if until(state, t.ready_js, 30).await.map_err(Failure::retry)? {
+            break;
+        }
+        let at = landed(state).await;
+        if !(resync_and_retry(attempt, &at) && resync_login(state, "linkedin", PROFILE).await) {
+            return Err(no_composer("LinkedIn", t.who, PROFILE, t.url, &at));
+        }
+        attempt += 1;
     }
     if !t.open_js.is_empty() {
         eval(state, t.open_js).await.map_err(Failure::retry)?;
@@ -831,6 +867,15 @@ mod tests {
         assert!(PERSONAL.ready_js.contains("ProseMirror"), "ready means the editor is there");
         assert!(personal_for("Alex Owner").identity_js.contains("Alex Owner"), "the composer is checked to post as the owner");
         assert_eq!(personal_for("").identity_js, "false", "no name set: nothing posts on an unconfirmed profile");
+    }
+
+    #[test]
+    fn a_sign_in_page_gets_one_fresh_login_and_a_slow_page_none() {
+        let wall = "https://www.linkedin.com/uas/login?session_redirect=x";
+        assert!(resync_and_retry(0, wall));
+        assert!(!resync_and_retry(1, wall), "a second wall is the owner's own sign-out: say so");
+        assert!(!resync_and_retry(0, "https://www.linkedin.com/company/1/admin/page-posts/published/"), "a slow page is not a sign-out");
+        assert!(!resync_and_retry(0, ""));
     }
 
     #[test]
