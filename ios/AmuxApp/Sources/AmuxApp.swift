@@ -4,6 +4,8 @@ import SwiftUI
 struct AmuxApp: App {
     @UIApplicationDelegateAdaptor(AmuxAppDelegate.self) private var appDelegate
     @StateObject private var serverManager = ServerManager()
+    /// The status bar follows the page's color (PageAppearance.swift).
+    @ObservedObject private var pageAppearance = PageAppearance.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -23,7 +25,7 @@ struct AmuxApp: App {
                         .environmentObject(serverManager)
                 }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(pageAppearance.scheme)
             // A copied file link (https://<server>/f/<path>, or amux://) opens
             // that file here (DeepLink.swift). onOpenURL receives both the app's
             // scheme and universal links; the activity handler is the same path

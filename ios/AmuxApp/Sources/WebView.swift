@@ -61,6 +61,16 @@ struct WebView: UIViewRepresentable {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = false
         webView.backgroundColor = UIColor(red: 0.165, green: 0.176, blue: 0.196, alpha: 1) // #2A2D32, amux dark bg
+        // The status bar's text color follows the page (PageAppearance.swift).
+        // Only the page on screen decides it: a second server's pane in the
+        // background must not flip the status bar under the one shown.
+        context.coordinator.themeObservation = webView.observe(\.themeColor, options: [.initial, .new]) { [weak coordinator = context.coordinator] view, _ in
+            let color = view.themeColor
+            DispatchQueue.main.async {
+                guard coordinator?.parent.isActive ?? false else { return }
+                PageAppearance.shared.follow(color)
+            }
+        }
 
         // A TWO-FINGER TAP opens Settings. It was a one-finger long press, which
         // is also how iOS starts a text selection, so selecting any text opened
@@ -173,7 +183,11 @@ struct WebView: UIViewRepresentable {
         let wasActive = context.coordinator.parent.isActive
         context.coordinator.parent = self
         context.coordinator.applyPull(webView, wanted: offline != nil || loadError != nil || offDashboard)
-        if isActive && !wasActive { context.coordinator.takeBridges(webView) }
+        if isActive && !wasActive {
+            context.coordinator.takeBridges(webView)
+            // The pane brought forward says the status bar's color now.
+            PageAppearance.shared.follow(webView.themeColor)
+        }
         if context.coordinator.requestedURL != url {
             context.coordinator.requestedURL = url
             if DashboardPage.root(of: previous) != DashboardPage.root(of: url) {
@@ -197,6 +211,8 @@ struct WebView: UIViewRepresentable {
     class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
         var parent: WebView
         weak var webView: WKWebView?
+        /// Watches the page's theme-color (PageAppearance.swift).
+        var themeObservation: NSKeyValueObservation?
         var refreshControl: UIRefreshControl?
         /// The URL we last ASKED the web view to load. Compared against the
         /// desired URL in updateUIView; see the note there for why the web

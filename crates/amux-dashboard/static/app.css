@@ -3140,7 +3140,10 @@
   .overlay.vv-compact .peek-attach-btn { min-height: 30px; }
 
   /* Peek command bar */
-  .peek-cmd-bar { flex-shrink: 0; padding-bottom: max(var(--space-1), env(safe-area-inset-bottom)); }
+  /* The home indicator is a 5pt bar about 8pt above the screen's edge, so
+     controls 20pt up clear it. The full 34pt inset left an empty band under
+     Send on an iPhone (owner screenshot, 2026-12-22). */
+  .peek-cmd-bar { flex-shrink: 0; padding-bottom: max(var(--space-1), calc(env(safe-area-inset-bottom) - var(--space-3-5))); }
   /* Safari-iOS (browser tab, NOT the installed PWA): Safari overlays the
      bottom of the viewport with its toolbar/pill zone and consumes the first
      tap there to re-show its chrome — a dead Send tap that never reaches the
