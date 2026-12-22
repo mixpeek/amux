@@ -1922,6 +1922,13 @@ impl GmailClient {
                 "unread": lids.contains(&"UNREAD"),
                 "labels": lids,
                 "internal_date": internal_date(msg),
+                // Files on the message, for the Email tab's reader. `_data`
+                // (a small part's inline bytes) is dropped: the reader fetches
+                // by attachment_id, and the bytes would bloat every thread.
+                "attachments": collect_attachments(&payload).into_iter().map(|mut a| {
+                    if let Some(o) = a.as_object_mut() { o.remove("_data"); }
+                    a
+                }).collect::<Vec<_>>(),
             }));
         }
         for uid in unread_ids {
@@ -4841,3 +4848,7 @@ mod gmail_rate_limit_tests {
         assert!(!GmailClient::should_retry_upstream(403, &forbidden, 0));
     }
 }
+
+/// The Email tab's conversation view and thread writes (Gmail's shape).
+#[path = "gmail_mailbox.rs"]
+pub mod mailbox;

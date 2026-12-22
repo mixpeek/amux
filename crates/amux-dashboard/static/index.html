@@ -1618,27 +1618,45 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
 </div>
 
-<div id="email-view" style="display:none;flex-direction:column;flex:1;min-height:0;overflow-y:auto;">
-  <div style="padding:var(--space-3) var(--space-4);">
-    <div class="email-head" style="display:flex;align-items:center;gap:var(--space-2-5);flex-wrap:wrap;">
-      <div style="font-size:var(--fs-3xl);font-weight:600;">Email</div>
-      <button class="btn" onclick="_emailLoad()">Refresh</button>
-      <button class="btn" onclick="_emailThemesRefresh(this)" title="Re-infer what matters to you from your recent messages to amux">Re-learn priorities</button>
-      <button class="btn email-about-btn" onclick="document.getElementById('email-view').classList.toggle('email-about-open')" aria-label="How this inbox is ranked" title="How this inbox is ranked">&#9432;</button>
-    </div>
-    <div class="email-about" style="font-size:var(--fs-sm);color:var(--dim);line-height:1.5;margin:var(--space-1-5) 0 var(--space-2-5);">
-      Ranked by what amux infers you care about, learned from the messages you send it and
-      recomputed periodically with the <b>Meta-task model</b> from Settings. Scoring itself is
-      arithmetic over those themes, so opening this costs nothing.
-    </div>
-    <!-- The inference's own provenance, beside the list rather than implied by
-         it: an all-zero ranking means something different when the themes have
-         never been computed. -->
-    <div id="email-themes" class="conn-origin"></div>
-    <div id="email-subtabs" style="display:flex;gap:var(--space-1-5);flex-wrap:wrap;margin:var(--space-2) 0;"></div>
-    <div id="email-folders" style="display:flex;gap:var(--space-1-5);flex-wrap:wrap;margin:0 0 var(--space-2-5);"></div>
-    <div id="email-list"></div>
+<!-- Email: the connected mailboxes in Gmail's layout (owner, 2026-12-22:
+     "reverse engineer Google Calendar and email and bake into amux"). Left
+     rail: Compose, Gmail's folders with counts, the account's labels, and
+     amux's own folders (Priority, Approved, Rejected, Scheduled). Main: the
+     toolbar, the conversation list or one open thread. A floating compose
+     window sits bottom right as in Gmail. app.js _emailLoad. -->
+<div id="email-view" class="gm" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div class="gm-top email-head">
+    <button class="btn gm-rail-btn" onclick="_gmRailToggle()" aria-label="Show folders" title="Folders"><svg class="ic" data-ic="menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></button>
+    <div id="email-subtabs" class="gm-acct"></div>
+    <form class="gm-search" onsubmit="event.preventDefault();_gmSearch(this.q.value)" role="search">
+      <span class="gm-search-ic" aria-hidden="true"><svg class="ic" data-ic="search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+      <input name="q" id="email-search" class="input" type="search" placeholder="Search mail" autocomplete="off" aria-label="Search mail">
+    </form>
+    <button class="btn email-about-btn" onclick="document.getElementById('email-view').classList.toggle('email-about-open')" aria-label="How Priority is ranked" title="How Priority is ranked">&#9432;</button>
   </div>
+  <div class="gm-body">
+    <aside class="gm-rail" aria-label="Folders">
+      <button class="gm-compose-btn" onclick="_gmCompose()" title="Compose (c)"><svg class="ic" data-ic="pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg><span>Compose</span></button>
+      <div id="email-folders" class="gm-folders"></div>
+    </aside>
+    <div class="gm-scrim" onclick="_gmRailToggle(false)"></div>
+    <main class="gm-main">
+      <div class="email-about">
+        Priority ranks this mailbox by what amux infers you care about, learned from the messages you
+        send it and recomputed periodically with the <b>Meta-task model</b> from Settings. Scoring
+        itself is arithmetic over those themes, so opening it costs nothing.
+        <button class="btn" onclick="_emailThemesRefresh(this)" title="Re-infer what matters to you from your recent messages to amux">Re-learn priorities</button>
+      </div>
+      <!-- The inference's own provenance, beside the list rather than implied by
+           it: an all-zero ranking means something different when the themes have
+           never been computed. -->
+      <div id="email-themes" class="conn-origin"></div>
+      <div id="email-toolbar" class="gm-toolbar"></div>
+      <div id="email-list" class="gm-list"></div>
+      <div id="email-thread" class="gm-thread" hidden></div>
+    </main>
+  </div>
+  <div id="email-compose" class="gm-compose" hidden></div>
 </div>
 <div id="vault-view" style="display:none;flex-direction:column;flex:1;min-height:0;overflow-y:auto;"></div>
 <!-- Tasks: every task name a worker's model gave its work, oldest first and

@@ -3474,6 +3474,54 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_gmAct": {
+      "kind": "command._gmAct",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmBulk": {
+      "kind": "command._gmBulk",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmKeydown": {
+      "kind": "command._gmKeydown",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmSearch": {
+      "kind": "command._gmSearch",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmSend": {
+      "kind": "command._gmSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmStar": {
+      "kind": "command._gmStar",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmUndo": {
+      "kind": "command._gmUndo",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_gmWrite": {
+      "kind": "command._gmWrite",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_gmailAddAccount": {
       "kind": "command._gmailAddAccount",
       "feedback_required": true,

@@ -396,8 +396,8 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | ▲ | `_emailAnnotate` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | ▼ | `_emailAnnotate` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | … | `_emailFolderPick` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | Refresh | `_emailLoad` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | + esc(a) + (bad ? ( … | `_emailPick` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | … | `_emailLoad` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | … | `_emailLoad` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Re-learn priorities | `_emailThemesRefresh` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | Browse all events | `_evCatalog` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + New | `_evNew` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
@@ -487,6 +487,16 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Send to workers | `_fvAnnSend` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Delete | `_gcalDelete` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | ${l} | `_gcalRsvp` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
+| app.js | … | `_gmAct` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
+| app.js | … | `_gmAct` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
+| app.js | … | `_gmAct` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
+| app.js | … | `_gmBulk` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | + | `_gmOpen` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | … | `_gmPage` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | … | `_gmPage` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | … | `_gmStar` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | = _gm.threads.length - 1 ?  disabled : ) + &gt;… | `_gmStep` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | … | `_gmStep` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | + Add Gmail account | `_gmailAddAccount` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + Connect Account | `_gmailConnectAccount` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Reconnect ↗ | `_gmailReconnect` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1479,10 +1489,12 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | + | `` | onclick |
 | app.js | + ( | `` | onclick |
 | app.js | + (_home[allKey] ? Show fewer : See all … | `` | onclick |
+| app.js | + (inInbox ? | `` | onclick |
 | app.js | + (it.editable ? | `` | onclick |
 | app.js | Add files | `` | onclick |
 | app.js | Add my files | `` | onclick |
 | app.js | Cancel | `` | onclick |
+| app.js | Cc Bcc | `` | onclick |
 | app.js | Choose a folder | `` | onclick |
 | app.js | Choose files | `` | onclick |
 | app.js | Clear history | `` | onclick |
@@ -1521,8 +1533,10 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | label | `` | onclick |
 | app.js | label | `` | onclick |
 | app.js | label | `` | onclick |
+| app.js | label | `` | onclick |
 | app.js | p.remove())&gt;${_icon(x)} | `` | onclick |
 | app.js | p.remove())&gt;Close | `` | onclick |
+| app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
 | app.js | … | `` | onclick |
@@ -1539,7 +1553,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Connect a model | `` | onclick |
 | index.html | Copy | `` | onclick |
 | index.html | Dismiss | `` | onclick |
-| index.html | How this inbox is ranked | `` | onclick |
+| index.html | How Priority is ranked | `` | onclick |
 | index.html | Reload | `` | onclick |
 | index.html | Select all | `` | onclick |
 | index.html | Select all | `` | onclick |
@@ -1713,6 +1727,17 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | … ) + items.length +  comment…  … | `_fvAnnToggleList` | onclick |
 | app.js | Only | `_gcalOnly` | onclick |
 | index.html | Files | `_gitDiffBack` | onclick |
+| app.js | … | `_gmBack` | onclick |
+| index.html | Compose (c) | `_gmCompose` | onclick |
+| app.js | … | `_gmComposeClose` | onclick |
+| app.js | … | `_gmComposeClose` | onclick |
+| app.js | + | `_gmFitFrames` | onclick |
+| index.html | Show folders | `_gmRailToggle` | onclick |
+| index.html | div | `_gmRailToggle` | onclick |
+| app.js | … | `_gmReply` | onclick |
+| app.js | … Forward | `_gmReply` | onclick |
+| app.js | … Reply | `_gmReply` | onclick |
+| app.js | … Reply all | `_gmReply` | onclick |
 | app.js | ← Back | `_gmailCloseThread` | onclick |
 | app.js | Reply | `_gmailShowReply` | onclick |
 | index.html | button | `_graphClosePanel` | onclick |

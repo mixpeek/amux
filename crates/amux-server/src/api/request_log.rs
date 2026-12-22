@@ -5118,6 +5118,27 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/gmail/send",
         methods: &["POST"],
     },
+    // The Email tab's Gmail-shaped mailbox (integrations/gmail_mailbox.rs).
+    RouteEntry {
+        path: "/api/gmail/threads",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/gmail/counts",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/gmail/threads/modify",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/gmail/threads/trash",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/gmail/attachment",
+        methods: &["GET"],
+    },
     // Merged-router routes the census scanner could not see until it learned
     // to follow `.merge()` (AMUX-2883's table pass): four runtime-jobs debug
     // surfaces and the workers-spelling of the session verb dispatcher.

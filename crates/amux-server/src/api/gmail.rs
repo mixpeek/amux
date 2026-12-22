@@ -48,6 +48,11 @@ pub fn routes_with(client: Arc<GmailClient>) -> Router<AppState> {
         .route("/api/gmail/inbox", get(inbox))
         .route("/api/gmail/thread/{id}", get(thread))
         .route("/api/gmail/send", post(send))
+        .route("/api/gmail/threads", get(threads))
+        .route("/api/gmail/counts", get(counts))
+        .route("/api/gmail/threads/modify", post(threads_modify))
+        .route("/api/gmail/threads/trash", post(threads_trash))
+        .route("/api/gmail/attachment", get(attachment))
         .layer(Extension(client))
 }
 
@@ -125,18 +130,29 @@ async fn send(
     };
     let (account, to) = (s("account"), s("to"));
     let reply_id = s("reply_to_message_id");
+    // Cc, Bcc and the signature are the Email tab's compose window (Gmail's
+    // fields). Absent, the send is exactly the legacy one: no Cc, no Bcc,
+    // signature off. Gmail's send honours a Bcc header and strips it from
+    // what recipients see, so Bcc rides as a header.
+    let bcc = crate::integrations::email::one_line(&s("bcc"));
+    // References defaults to In-Reply-To (python parity); the reader passes
+    // the whole chain so the recipient's client threads a long conversation.
+    let refs = if s("references").trim().is_empty() { reply_id.clone() } else { s("references") };
+    let extra: Vec<(String, String)> = if bcc.trim().is_empty() { vec![] } else { vec![("Bcc".into(), bcc.clone())] };
+    let signature = body.get("signature").and_then(Value::as_bool).unwrap_or(false);
     let result = client
-        .compose_send(
+        .compose_send_with_headers(
             &account,
             &to,
             &s("subject"),
             &s("body"),
-            "",        // cc: not in this legacy contract
+            &s("cc"),
             &reply_id, // In-Reply-To
-            &reply_id, // References defaults to In-Reply-To (python parity)
+            &refs,
             &s("thread_id"),
-            false, // signature OFF — see module docs
-            &[],   // legacy contract carries no attachments
+            signature,
+            &[], // the compose window carries no attachments yet
+            &extra,
         )
         .await;
     match result {
@@ -155,6 +171,8 @@ async fn send(
                     "via": "gmail",
                     "from": account,
                     "to": to,
+                    "cc": s("cc"),
+                    "bcc": bcc,
                     "subject": s("subject"),
                     "session": session,
                 }),
@@ -162,5 +180,133 @@ async fn send(
             Json(v).into_response()
         }
         Err(e) => Json(json!({ "error": e })).into_response(),
+    }
+}
+
+// ---- the Email tab's Gmail-shaped mailbox ---------------------------------
+
+/// A mailbox write is the owner's, as the send above is: a worker files and
+/// archives through its own tools, and an unproven caller is refused where
+/// proof is enforced. `None` means go ahead.
+fn owner_only(headers: &axum::http::HeaderMap, gate: &'static str) -> Option<Response> {
+    if let Some(worker) = super::email::hdr_lane(headers) {
+        tracing::warn!(worker = %worker, gate, measured = true, n_considered = 1, verdict = "gmail_mailbox_worker_refused",
+            "gmail: a worker called the Email tab's mailbox write; refused");
+        return Some((axum::http::StatusCode::FORBIDDEN, Json(json!({
+            "ok": false, "code": "owner_mailbox",
+            "error": "this is the Email tab's mailbox write for the owner",
+        }))).into_response());
+    }
+    if let super::human_proof::Verdict::Refused = super::human_proof::check(headers, gate) {
+        return Some(super::human_proof::refusal(gate));
+    }
+    None
+}
+
+async fn threads(
+    Extension(client): Extension<Arc<GmailClient>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    // `label` absent is the inbox; `label=` (present, empty) is All Mail.
+    let label = q.get("label").map(String::as_str).unwrap_or("INBOX");
+    let max = qp(&q, "max").parse::<usize>().unwrap_or(50);
+    Json(client.list_threads(qp(&q, "account"), label, qp(&q, "q"), qp(&q, "page_token"), max).await).into_response()
+}
+
+async fn counts(
+    Extension(client): Extension<Arc<GmailClient>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let account = qp(&q, "account");
+    let labels = client.list_labels(account).await;
+    let user: Vec<String> = labels
+        .iter()
+        .filter(|l| l.get("type").and_then(Value::as_str) == Some("user"))
+        .filter_map(|l| l.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let counts = client.label_counts(account, &user).await;
+    Json(json!({ "labels": labels, "counts": counts })).into_response()
+}
+
+fn id_list(body: &Value, k: &str) -> Vec<String> {
+    body.get(k)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+fn write_result(action: &str, account: &str, n: usize, failed: Vec<Value>) -> Response {
+    let ok = failed.is_empty();
+    tracing::info!(account = %account, action, n_considered = n, failed = failed.len(), measured = true,
+        verdict = if ok { "gmail_threads_written" } else { "gmail_threads_partial" }, "gmail: Email tab thread write");
+    let status = if ok || failed.len() < n { axum::http::StatusCode::OK } else { axum::http::StatusCode::BAD_GATEWAY };
+    (status, Json(json!({ "ok": ok, "changed": n - failed.len(), "failed": failed }))).into_response()
+}
+
+async fn threads_modify(
+    Extension(client): Extension<Arc<GmailClient>>,
+    headers: axum::http::HeaderMap,
+    body: Option<Json<Value>>,
+) -> Response {
+    if let Some(r) = owner_only(&headers, "gmail_modify") {
+        return r;
+    }
+    let body = body.map(|Json(v)| v).unwrap_or(Value::Null);
+    let account = body.get("account").and_then(Value::as_str).unwrap_or("").to_string();
+    let (ids, add, remove) = (id_list(&body, "ids"), id_list(&body, "add"), id_list(&body, "remove"));
+    if account.is_empty() || ids.is_empty() || (add.is_empty() && remove.is_empty()) {
+        return (axum::http::StatusCode::BAD_REQUEST, Json(json!({
+            "ok": false, "error": "account, ids and at least one of add/remove are required",
+        }))).into_response();
+    }
+    let failed = client.modify_threads(&account, &ids, &add, &remove).await;
+    write_result("modify", &account, ids.len(), failed)
+}
+
+async fn threads_trash(
+    Extension(client): Extension<Arc<GmailClient>>,
+    headers: axum::http::HeaderMap,
+    body: Option<Json<Value>>,
+) -> Response {
+    if let Some(r) = owner_only(&headers, "gmail_trash") {
+        return r;
+    }
+    let body = body.map(|Json(v)| v).unwrap_or(Value::Null);
+    let account = body.get("account").and_then(Value::as_str).unwrap_or("").to_string();
+    let ids = id_list(&body, "ids");
+    if account.is_empty() || ids.is_empty() {
+        return (axum::http::StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": "account and ids are required" }))).into_response();
+    }
+    let undo = body.get("undo").and_then(Value::as_bool).unwrap_or(false);
+    let failed = client.trash_threads(&account, &ids, undo).await;
+    write_result(if undo { "untrash" } else { "trash" }, &account, ids.len(), failed)
+}
+
+/// One attachment's bytes, for the reader's download and image preview.
+async fn attachment(
+    Extension(client): Extension<Arc<GmailClient>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let (account, message, id) = (qp(&q, "account"), qp(&q, "message"), qp(&q, "id"));
+    if account.is_empty() || message.is_empty() || id.is_empty() {
+        return (axum::http::StatusCode::BAD_REQUEST, Json(json!({ "error": "account, message and id are required" }))).into_response();
+    }
+    match client.get_attachment(account, message, id).await {
+        Ok(bytes) => {
+            // Shown inline only for images and PDF; everything else downloads,
+            // so a mailed HTML file never runs as this origin.
+            let mime = qp(&q, "mime").to_ascii_lowercase();
+            let inline_ok = (mime.starts_with("image/") && mime != "image/svg+xml") || mime == "application/pdf";
+            let ctype = if inline_ok { mime.clone() } else { "application/octet-stream".to_string() };
+            let name: String = qp(&q, "filename").chars().filter(|c| !matches!(c, '"' | '\\' | '\r' | '\n')).collect();
+            let disp = format!("{}; filename=\"{}\"", if inline_ok { "inline" } else { "attachment" }, if name.is_empty() { "attachment" } else { &name });
+            let mut resp = bytes.into_response();
+            let h = resp.headers_mut();
+            if let Ok(v) = axum::http::HeaderValue::from_str(&ctype) { h.insert(axum::http::header::CONTENT_TYPE, v); }
+            if let Ok(v) = axum::http::HeaderValue::from_str(&disp) { h.insert(axum::http::header::CONTENT_DISPOSITION, v); }
+            h.insert(axum::http::header::X_CONTENT_TYPE_OPTIONS, axum::http::HeaderValue::from_static("nosniff"));
+            resp
+        }
+        Err(e) => (axum::http::StatusCode::BAD_GATEWAY, Json(json!({ "error": e, "account": account }))).into_response(),
     }
 }

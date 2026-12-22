@@ -36,7 +36,10 @@ test('schedule a held email for a date and time from the approval banner', async
   await page.route(/\/api\/email\/approvals(?:\?.*)?$/, (r) =>
     r.fulfill({ json: scheduledAt ? { pending: [], scheduled: [held({ send_at: scheduledAt })] } : { pending: [held()], scheduled: [] } }));
   await page.route(/\/api\/gmail\/accounts(?:\?.*)?$/, (r) => r.fulfill({ json: { accounts: ['info@example.com'], health: {} } }));
-  await page.route(/\/api\/email\/ranked(?:\?.*)?$/, (r) => r.fulfill({ json: { messages: [], ranking: { measured: true } } }));
+  // The Email tab opens on the Gmail Inbox (2026-12-22), so it lists threads
+  // and counts before the Scheduled folder is picked.
+  await page.route(/\/api\/gmail\/counts(?:\?.*)?$/, (r) => r.fulfill({ json: { labels: [], counts: {} } }));
+  await page.route(/\/api\/gmail\/threads\?/, (r) => r.fulfill({ json: { threads: [], next_page_token: '', result_size_estimate: 0, failed: 0 } }));
   await page.route(/\/api\/grants(?:\?.*)?$/, (r) => r.fulfill({ json: { pending: [] } }));
   await page.route(new RegExp(`/api/email/approve/${ID}$`), async (r) => {
     const body = r.request().postDataJSON();
@@ -96,7 +99,10 @@ test('schedule a held email for a date and time from the approval banner', async
   // The Email tab's Scheduled folder lists it, with its send time.
   await page.evaluate(() => (window as any).switchView('email'));
   const folder = page.locator('#email-folders button', { hasText: 'Scheduled' });
-  await expect(folder).toHaveText('Scheduled (1)');
+  await expect(folder.locator('.gm-folder-count')).toHaveText('1');
+  // On a phone the folders live in a drawer behind the menu button.
+  const railBtn = page.locator('.gm-rail-btn');
+  if (await railBtn.isVisible()) await railBtn.click();
   await folder.click();
   const row = page.locator('.mail-sched-row', { hasText: 'Pricing follow-up' });
   await expect(row).toBeVisible();
