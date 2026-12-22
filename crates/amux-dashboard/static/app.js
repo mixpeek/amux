@@ -8627,6 +8627,22 @@ function _bgJobAge(sec) {
   const m = Math.max(0, Math.round((+sec || 0) / 60));
   return m >= 60 ? Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0') + 'm' : m + 'm';
 }
+// WHAT THE WORKER IS WAITING ON, in a word or two (owner, 2026-12-22: "for these
+// statuses like background I dont think its accurate"). A script reads as its
+// name without the extension ("facetland.watch"), a land as "a land", and any
+// other command line as "a job": a raw command line in the pill read as a status
+// name (owner, 2026-10-28), so it is never shown there.
+function _bgJobName(label) {
+  const l = String(label || '').trim();
+  if (/\bamux land\b|_land\.sh$|-land\.sh$|^land[\w.-]*\.sh$/.test(l)) return 'a land';
+  if (/^[\w.@-]+\.(sh|py|js|mjs|ts|rb)$/.test(l) && !/^__\w+__\.py$/.test(l)) return l.replace(/\.(sh|py|js|mjs|ts|rb)$/, '').slice(0, 24);
+  return 'a job';
+}
+// Past this age a job the turn left running is flagged as possibly stuck: on
+// 2026-12-22 eight of eleven lanes in this state sat on an `amux land` or a
+// watch loop at 0% CPU for 3 to 7 hours, and the pill read the same as a
+// five-minute build.
+const _BG_JOB_LONG_S = 2 * 3600;
 function _needsInputBadge(s, opts) {
   const b = s.owner_block || {};
   const card = b.card || '';
@@ -9497,12 +9513,6 @@ function _waitingTitle(s) {
 }
 // "working · N agents"-style suffix: background agents actively writing their
 // transcripts (server-verified from subagent JSONL mtimes, not the status bar).
-function _agentsChip(s, opts) {
-  if (!s.agents_working) return '';
-  const compact = opts && opts.compact;
-  return '<span class="status-badge active card-more' + (compact ? ' agents-compact' : '') + '" style="margin-left:var(--space-1);" title="Background agents are actively writing their transcripts"'
-    + (compact ? ' aria-label="background agents working"' : '') + '>' + _icon('settings') + (compact ? '' : ' agents') + '</span>';
-}
 
 // ═══════ RENDERING ═══════
 // EXECUTION IDLE AND WORK IDLE ARE DIFFERENT QUESTIONS (AMUX-4029).
@@ -9736,7 +9746,10 @@ function _statusWhy(s, evidence) {
     const nRun = pr.background_jobs_running ?? jobs.length;
     head = 'Turn finished; ' + (jobs.length ? (nRun === 1 ? 'its job ' : nRun + ' jobs it started are still running: ')
       + jobs.map(j => j.label + ' ' + _bgJobAge(j.elapsed_s)).join(', ') + (jobs.length === 1 ? ' is still running' : '') : 'a background job it started is still running') + '.';
-    action = 'Nothing. It picks up again when the job ends.';
+    const longest = jobs.reduce((m, j) => Math.max(m, +j.elapsed_s || 0), 0);
+    action = longest >= _BG_JOB_LONG_S
+      ? 'Check it. The job has run ' + _bgJobAge(longest) + ', long enough that it may be stuck; open the terminal and look at it.'
+      : 'Nothing. It picks up again when the job ends.';
   }
   else if (pr.activity === 'subagents') head = 'Working through subagents.';
   else if (pr.activity === 'tool') head = 'Running a tool call' + (rep.age_s != null ? ' (started ' + ago(rep.age_s) + ')' : '') + '.';
@@ -9769,8 +9782,19 @@ async function _openStatusDetail(name) {
   dialog.addEventListener('close', () => { window.removeEventListener('keydown', esc_, true); dialog.remove(); }, { once: true });
   dialog.showModal();
   const body = dialog.querySelector('.work-queue-body');
+  // WHAT THE LIST ALREADY KNOWS, AT ONCE (owner, 2026-12-22: the dialog sat on
+  // "Loading..." while /status-explain took 20 s on a busy host). The worker's
+  // row carries the same projection fields, so its summary shows now; the
+  // evidence replaces it when it arrives, and a slow answer says so.
+  const row = sessions.find(s => s.name === name);
+  if (row) body.innerHTML = _statusWhyHtml(row, { running: row.running, status: row.status, explain: { projection: {
+    activity: row.activity, agent_state: row.agent_state, background_jobs: row.background_jobs,
+    background_jobs_running: row.background_jobs_running, telemetry: row.telemetry } } })
+    + '<p class="ui-help" data-status-loading>Loading the evidence…</p>';
+  const slow = setTimeout(() => { const p = body.querySelector('[data-status-loading]'); if (p) p.textContent = 'Still loading the evidence: the server is slow to answer.'; }, 5000);
+  dialog.addEventListener('close', () => clearTimeout(slow), { once: true });
   try {
-    const lane = sessions.find(s => s.name === name);
+    const lane = row;
     const isolated = !!lane?.isolated && lane?.board_used !== true;
     const [peekRes, boardRes, evidence] = await Promise.all([
       fetch('/api/sessions/' + encodeURIComponent(name) + '/peek?lines=15').then(r => r.json()).catch(() => null),
@@ -9825,6 +9849,7 @@ async function _openStatusDetail(name) {
       }
     }
     if (!html) html = '<p>No specific blocker information available. Check the worker terminal directly.</p>';
+    clearTimeout(slow);
     body.innerHTML = html;
   } catch (e) {
     if (dialog.open) body.innerHTML = '<p role="alert">Could not load status details.</p>';
@@ -9862,13 +9887,17 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
     // label is the whole command line ("cd /Users/... && AMUX_RESOURCES_ACK=..."),
     // which read as a status name in capitals (owner, 2026-10-28: "these status
     // names are wrong"). The tooltip and the status detail name every job.
+    // Says what it waits on, then how long (the research behind this:
+    // name the waiting party, and give a long wait an expiry).
     const jobs = (s.background_jobs || []).filter(j => !j.waiting);
     const lead = jobs[0];
     const nRun = s.background_jobs_running ?? jobs.length;
-    const text = 'background job' + (lead ? ' ' + _bgJobAge(lead.elapsed_s) + (nRun > 1 ? ' +' + (nRun - 1) : '') : '');
-    const tip = 'The turn is finished; a background job it started is still running. The agent resumes on its own when that ends.'
-      + (jobs.length ? ' ' + jobs.map(j => j.label + ' (' + _bgJobAge(j.elapsed_s) + ')').join(', ') : '');
-    badge = '<span class="status-badge background" title="' + esc(tip) + '">' + text + '</span>';
+    const long = !!lead && lead.elapsed_s >= _BG_JOB_LONG_S;
+    const text = 'waiting on ' + (lead ? _bgJobName(lead.label) + ' · ' + _bgJobAge(lead.elapsed_s) + (nRun > 1 ? ' +' + (nRun - 1) : '') : 'a job');
+    const tip = 'Its turn is finished and it is waiting on a job it started. It picks up on its own when the job ends.'
+      + (long ? ' The job has run ' + _bgJobAge(lead.elapsed_s) + ', which is long: open the terminal to check it is not stuck.' : '')
+      + (jobs.length ? ' Jobs: ' + jobs.map(j => j.label + ' (' + _bgJobAge(j.elapsed_s) + ')').join(', ') : '');
+    badge = '<span class="status-badge background' + (long ? ' long' : '') + '" title="' + esc(tip) + '">' + (long ? _icon('triangle-alert', 'ic-warn') + ' ' : '') + esc(text) + '</span>';
   }
   else if (k === 'starting') badge = '<span class="status-badge idle">starting</span>';
   // SAY WHY IT IS STOPPED: amux's own idle stop, and a start that failed, read
@@ -9880,10 +9909,14 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   else if (k === 'needs_input') badge = _needsInputBadge(s);
   else if (k === 'waiting') badge = '<span class="status-badge waiting"' + _waitingTitle(s) + '>' + _waitingLabel(s) + '</span>';
   else if (k === 'error') badge = '<button type="button" class="status-badge blocked" title="' + esc(s.error_detail || s.state_detail || 'Worker failed; inspect the terminal for the provider error') + '" onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">error ' + _icon('chevron-down') + '</button>';
+  // ONE PILL FOR ONE STATE (owner, 2026-12-22: backend's header read "Working
+  // · agents · Ca", three pills with the last cut off). Live subagents are part
+  // of the label; a cardless turn is board bookkeeping, so it is in the tooltip.
   else if (k === 'working')  badge = runtimeBoard.syncing
     ? _runtimeBoardSyncBadge()
-    : '<span class="status-badge active">working</span>' + _agentsChip(s)
-      + (runtimeBoard.cardless ? _runtimeBoardCardlessBadge() : '');
+    : '<span class="status-badge active" title="' + esc('Working on a turn.' + (s.agents_working ? ' Background agents are writing their transcripts.' : '')
+      + (runtimeBoard.cardless ? ' This turn is informational or control work, not a board card.' : '')) + '">'
+      + (s.agents_working ? 'working · agents' : 'working') + '</span>';
   else if (k === 'unattributed') badge = _runtimeBoardSplitBadge(s);
   else if (k === 'blocked') badge = '<button type="button" class="status-badge blocked" title="Agent is waiting on a permission decision. Click for details." onclick="event.stopPropagation();_openStatusDetail(\'' + escJs(s.name) + '\')">blocked ' + _icon('chevron-down') + '</button>';
   else if (k === 'rate_limited') badge = '<span class="status-badge rate-limited">rate limited</span>';
@@ -9960,7 +9993,8 @@ function updatePeekStatus() {
   // The header keeps the status; background agents shrink to the gear alone,
   // and "cardless turn", board bookkeeping, stays on the worker card and the
   // board's activity list ("Working · conversation").
-  if (_agentsChip(s)) badge = badge.replace(_agentsChip(s), _agentsChip(s, { compact: true }));
+  if (s.agents_working) badge = badge.replace('working · agents</span>', 'working</span>'
+    + '<span class="status-badge active card-more agents-compact" style="margin-left:var(--space-1);" title="Background agents are actively writing their transcripts" aria-label="background agents working">' + _icon('settings') + '</span>');
   if (runtimeBoard.cardless) badge = badge.replace(_runtimeBoardCardlessBadge(), '');
   if (s.running && s.status === 'idle') badge += _stalledChip(s);
   if (s.running && s.rate_limited_until) {
@@ -10368,9 +10402,6 @@ function _runtimeBoardSyncBadge() {
   return '<span class="status-badge active" title="The worker is running; the board link is still being resolved after a restart.">working</span>';
 }
 
-function _runtimeBoardCardlessBadge() {
-  return '<span class="status-badge card-more" style="margin-left:var(--space-1);" title="The server measured this as an explicit informational or control turn, not board work.">cardless turn</span>';
-}
 
 function _runtimeBoardSplitBadge(s) {
   if (!s || s.status !== 'unattributed') return '';
@@ -13535,6 +13566,8 @@ let _peekEmbedOpened = false;
   const apply = () => {
     if (!document.body) return;
     document.body.classList.add('peek-embed');
+    // Home's Work pane shows the whole worker view, header and all (MSG-163224).
+    if (window._peekWork) document.body.classList.add('peek-work');
     _peekEmbedStripSplit();
   };
   if (document.body) apply(); else document.addEventListener('DOMContentLoaded', apply);
@@ -15756,8 +15789,10 @@ function _homeRenderWork() {
     const working = !off && (k === 'working' || k === 'starting'), sent = Number(s.last_activity || 0) * 1000, at = working ? sent : Math.max(sent, Number(s.work_ended_at || 0) * 1000);
     const verb = off ? (s.start_error && !s.archived ? 'Did not start' : 'Completed') : needs ? 'Waiting for you since' : k === 'starting' ? 'Starting since' : k === 'working' ? 'Working since' : 'Answered';
     // A land in flight (api/work.rs landing_count) is not finished: set and forget, 2026-12-23.
+    // Its turn is over and a job it started runs on: say what it waits on, as the Workers pill does.
+    const lead = !s.pending && _workerStatus(s).key === 'background' ? (s.background_jobs || []).find(j => !j.waiting) || {} : null;
     const landing = !needs && !working && s.landing > 0;
-    return { at, needs, working, noWhen: true, title: s.work_title || s.name, find: s.name, line: landing ? 'Landing' : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, ''),
+    return { at, needs, working, noWhen: true, title: s.work_title || s.name, find: s.name, line: landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
   }).concat(starts.map(st => {
@@ -15900,6 +15935,8 @@ async function _homeEngineSet(v) {
   }
   try { if (v) localStorage.setItem(_HOME_ENGINE_KEY[_home.mode], v); else localStorage.removeItem(_HOME_ENGINE_KEY[_home.mode]); } catch (e) { console.warn('[home] storage unwritable', e); }
 }
+// A start the server accepted puts its folder at the top of the recent list.
+function _homeDirUsed(dir) { if (dir) try { _addRecentDir(dir); } catch (e) { console.warn('[home] recent folders not saved', e); } }
 function _workEdit(name, field) {
   const s = _workRows().find(x => x.name === name) || (sessions || []).find(x => x.name === name); if (!s) return;
   const p = sessionProvider(s);
@@ -15995,7 +16032,7 @@ async function _workStartRun(st) {
       v = await r.json().catch(() => ({}));
     } catch (e) { console.warn('[home] starting a terminal: no answer yet', e); } finally { clearTimeout(t); }
     if (!_workStarts().some(x => x.id === st.id)) return;   // cancelled
-    if (r && r.ok && v.name) { name = v.name; title = v.title; break; }
+    if (r && r.ok && v.name) { name = v.name; title = v.title; _homeDirUsed(st.dir); break; }
     if (r && r.status < 500) { live.failed = v.error || 'amux refused it (HTTP ' + r.status + ')'; _homeRenderWork(); return; }
     live.say = 'amux is not answering. Your task is kept and starts when it does';
     _homeRenderWork();
@@ -55886,6 +55923,7 @@ async function _chatxNew() {
     const r = await fetch(API + '/api/chats', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ ..._homeEngineParts(), ..._homeDirParts() }), _skipOutbox: true });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { showToast('Could not start a chat: ' + (d.error || 'HTTP ' + r.status), 'error'); return null; }
+    _homeDirUsed(_homeDir());
     _chatx.list = [d, ..._chatx.list];
     _chatx.cur = d;
     _chatxOpen(d.id);

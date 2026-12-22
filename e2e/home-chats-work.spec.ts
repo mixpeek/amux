@@ -130,6 +130,10 @@ test('starting Work says so at once, keeps the words and files, then shows the t
   expect(tabs.sort()).toEqual(['peek-tab-files', 'peek-tab-messages', 'peek-tab-steering', 'peek-tab-terminal']);
   await expect(at.locator('#peek-tab-customize'), 'no tab list on a terminal').toBeHidden();
   expect(await at.locator('#peek-body').evaluate(e => (e as HTMLElement).style.zoom || '1'), 'the size of everything around it').toBe('1');
+  // The worker view itself, not a Workspace tile (MSG-163224): its header shows and the page is not shrunk.
+  await expect(at.locator('#peek-overlay .overlay-header')).toBeVisible();
+  await expect(at.locator('#peek-session-status')).toBeVisible();
+  expect(await at.locator('body').evaluate(e => getComputedStyle(e).zoom), 'no tile zoom').toBe('1');
   await page.screenshot({ path: info.outputPath('work-terminal.png') });
 });
 

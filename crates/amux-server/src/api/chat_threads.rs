@@ -17,7 +17,8 @@
 //! then it may only read):
 //!   GET    /api/chats                 list; `?q=` keeps chats whose title or messages hold every word,
 //!                                     `?archived=1` lists archived ones
-//!   POST   /api/chats                 {title?, provider?, model?} -> create
+//!   POST   /api/chats                 {title?, provider?, model?, dir?} -> create; `dir` is the folder its
+//!                                     turns run in, fixed for its life (default: the neutral chat folder)
 //!   GET    /api/chats/{id}            one record
 //!   PATCH  /api/chats/{id}            {title?, pinned?, archived?, shared?, provider?, model?}
 //!   DELETE /api/chats/{id}            the record, its messages and its transcript file
@@ -333,6 +334,8 @@ fn view(id: &str, m: &Map<String, Value>) -> Value {
     out.insert("provider".into(), json!(provider_of(m)));
     out.insert("model".into(), json!(model_of(m)));
     out.insert("model_is_default".into(), json!(meta_str(m, "model").trim().is_empty()));
+    out.insert("dir".into(), json!(Some(picked_dir_of(m)).filter(|d| !d.is_empty()).unwrap_or_else(|| work_dir().to_string_lossy().into_owned())));
+    out.insert("dir_is_default".into(), json!(picked_dir_of(m).is_empty()));
     for k in ["pinned", "archived", "shared"] {
         out.entry(k).or_insert(json!(false));
     }
@@ -887,6 +890,37 @@ mod tests {
         assert_eq!(thread_id("w1@chat"), None);
         assert_eq!(thread_id("../x@thread"), None);
         assert_eq!(thread_id(&format!("{}@thread", id.to_uppercase())), None);
+    }
+
+    #[tokio::test]
+    async fn a_chat_runs_in_the_folder_it_was_started_in_or_the_neutral_one() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(d.path());
+        let mk = |body: Value| async move {
+            let r = create(HeaderMap::new(), Some(Json(body))).await;
+            let code = r.status();
+            let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+            (code, serde_json::from_slice::<Value>(&b).unwrap())
+        };
+        let (code, plain) = mk(json!({})).await;
+        assert_eq!(code, StatusCode::CREATED);
+        assert_eq!(plain["dir_is_default"], true);
+        let id = plain["id"].as_str().unwrap();
+        assert_eq!(thread_env(id).get("CC_DIR"), Some(work_dir().to_string_lossy().as_ref()));
+        assert!(turn_prompt(id, true, "hi").contains("neutral folder"));
+
+        let proj = d.path().join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let real = proj.to_string_lossy().into_owned();
+        let (code, chosen) = mk(json!({"dir": proj.to_string_lossy()})).await;
+        assert_eq!(code, StatusCode::CREATED);
+        assert_eq!((chosen["dir"].as_str(), chosen["dir_is_default"].as_bool()), (Some(real.as_str()), Some(false)));
+        let id = chosen["id"].as_str().unwrap();
+        assert_eq!(thread_env(id).get("CC_DIR"), Some(real.as_str()));
+        assert!(turn_prompt(id, true, "hi").contains(&real), "the chat is told where it runs");
+
+        let (code, err) = mk(json!({"dir": "/no/such/folder/here"})).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{err}");
     }
 
     #[test]

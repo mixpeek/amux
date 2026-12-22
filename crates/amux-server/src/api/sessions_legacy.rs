@@ -12499,6 +12499,16 @@ Checked, nothing of mine was at risk, no action needed from you.
         let (status, ex) = s.derive_status_explain("x", true);
         assert_eq!(ex["provider_background_working"], serde_json::json!(true), "{ex}");
         assert_ne!(status, "idle", "background shells are work: {ex}");
+        assert_eq!(ex["projection"]["authority"], "inferred", "the footer alone is a screen reading: {ex}");
+        // The process table shows the job: the status rests on a probe, not a guess.
+        s.background_jobs.insert("x".into(), vec![BackgroundJob { pid: "1".into(), label: "watch.sh".into(), elapsed_s: 4_000, waiting: false, waits_on: None }]);
+        let (_, ex) = s.derive_status_explain("x", true);
+        assert_eq!(ex["projection"]["authority"], "corroborated", "{ex}");
+        assert_eq!(ex["projection"]["activity"], "background_shell", "{ex}");
+        // A job that only waits does not corroborate work.
+        s.background_jobs.insert("x".into(), vec![BackgroundJob { pid: "1".into(), label: "watch.sh".into(), elapsed_s: 4_000, waiting: true, waits_on: None }]);
+        assert_eq!(s.derive_status_explain("x", true).1["projection"]["authority"], "inferred");
+        s.background_jobs.remove("x");
         // Without the marker the lane stays idle: this is the control.
         s.panes.insert("x".into(), "earlier output\n\u{276f}\u{a0}\n  \u{23f5}\u{23f5} bypass permissions on\n".into());
         assert_eq!(s.derive_status_explain("x", true).0, "idle");

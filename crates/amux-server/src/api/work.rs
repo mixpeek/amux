@@ -474,6 +474,18 @@ mod tests {
         assert!(b.get("desc").is_none(), "no description");
     }
 
+    #[tokio::test]
+    async fn a_start_in_a_missing_folder_is_refused_and_makes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = super::super::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        let st = super::super::standing_approvals::tests::test_state();
+        let r = start(State(st), HeaderMap::new(), Json(json!({"text": "tidy up", "dir": "/no/such/folder/here"}))).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        let n = std::fs::read_dir(home.path().join("sessions")).unwrap().count();
+        assert_eq!(n, 0, "no terminal was made");
+    }
+
     #[test]
     fn a_title_is_safe_in_an_env_file_and_a_blank_terminal_has_one() {
         assert_eq!(title_of("  "), "Terminal");

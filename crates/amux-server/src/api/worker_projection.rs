@@ -357,7 +357,16 @@ impl FleetSignals {
         } else {
             decided
         };
-        let authority = authority_of(decided_eff).unwrap_or("inferred");
+        // A BACKGROUND JOB THE PROCESS TABLE SHOWS IS NOT A GUESS (owner,
+        // 2026-12-22: mixpeek-research read "background job 1h05m · inferred"
+        // while its watch script was a live child of claude). The footer marker
+        // alone stays `inferred`; with a running job in the process probe the
+        // status rests on a structured probe, which is what `corroborated` means.
+        let job_live = self.background_jobs.get(name).is_some_and(|j| j.iter().any(|j| !j.waiting));
+        let authority = match authority_of(decided_eff).unwrap_or("inferred") {
+            "inferred" if decided_eff == "contradiction_provider_background_working" && job_live => "corroborated",
+            a => a,
+        };
         // TURN: from authoritative or corroborated evidence only.
         let map_state = |st: &str| match st {
             "active" => "running",

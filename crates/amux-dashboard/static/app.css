@@ -3033,7 +3033,7 @@
   .peek-head-grip span { width:46px; height:4px; border-radius:var(--radius-xs); background:var(--border); transition:background 0.12s; }
   .peek-head-grip:hover span, .peek-head-grip.drag span, .peek-head-grip:focus-visible span { background:var(--accent); }
   .peek-head-grip:focus-visible { outline:none; }
-  body.peek-embed .peek-head-grip { display:none; }
+  body.peek-embed:not(.peek-work) .peek-head-grip { display:none; }
   #peek-overlay[data-head="1"] .overlay-header, #peek-overlay[data-head="2"] .overlay-header {
     flex-direction:row !important; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-0-5) var(--space-2-5) !important; padding-bottom:var(--space-0-5) !important; }
   #peek-overlay[data-head="1"] #peek-title-row, #peek-overlay[data-head="2"] #peek-title-row { width:auto !important; flex:1 1 auto; justify-content:flex-start !important; }
@@ -6045,6 +6045,10 @@
      embedded peek so the FULL session (terminal + command bar + message box) is
      visible by default in a workspace pane instead of being cut off. */
   body.peek-embed { padding: 0 !important; overflow: hidden; zoom: 0.8; }
+  /* Home's Work pane is the worker view itself, not a tile (owner, 2026-12-22,
+     MSG-163224: "re-use the same components for the worker details
+     terminal/peek view"): full size, with its header, task and folder rows. */
+  body.peek-embed.peek-work { zoom: 1; }
   body.peek-embed .chrome-tabs-bar,
   body.peek-embed .chrome-tab-frames,
   body.peek-embed .header-row,
@@ -6056,9 +6060,9 @@
   body.peek-embed #peek-overlay { top: 0 !important; padding-top: 0 !important; }
   /* Tile chrome diet: the pane header already names the session, so the peek's
      own header (title/status/find) + task/dir rows are dead space at tile size */
-  body.peek-embed .overlay-header,
-  body.peek-embed #peek-task-row,
-  body.peek-embed .peek-dir-bar { display: none !important; }
+  body.peek-embed:not(.peek-work) .overlay-header,
+  body.peek-embed:not(.peek-work) #peek-task-row,
+  body.peek-embed:not(.peek-work) .peek-dir-bar { display: none !important; }
   /* General view-embed mode: ?embed=<view> loads the app inside a dock/grid panel
      showing a single view, stripped of the app chrome and filling the iframe. */
   body.embed { padding: 0 !important; margin: 0 !important; overflow: hidden; height: 100dvh; }
@@ -8181,6 +8185,9 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 /* Agent state unknown: neutral grey, deliberately not the green of "working". */
 .status-badge.unknown { cursor: pointer; }
 .status-badge.background { --dot: var(--accent); }
+/* Waiting on its own job for over two hours: may be stuck, so amber. */
+.status-badge.background.long { --dot: var(--yellow); }
+.status-badge.background.long .ic { width: 12px; height: 12px; vertical-align: -2px; }
 .status-badge.telemetry-warn { --dot: var(--yellow); margin-left: var(--space-1); }
 /* A status amux guessed from the screen: quieter than the status it qualifies. */
 .status-badge.status-inferred { background: none; padding-left: 0; margin-left: var(--space-1); }

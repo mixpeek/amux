@@ -22,20 +22,44 @@ async function prepare(page: Page) {
   await expect(page.locator('#cards .card[data-session]')).toHaveCount(workers.length);
 }
 
-// The badge is a status name with the job's age; the job's command line
-// (a label like "cd /Users/... && VAR=... python3 ...") is only in the tooltip
-// (owner, 2026-10-28: "these status names are wrong").
-test('a background job shows as a status with its age, and the tooltip names the job', async ({ page }) => {
+// The badge says what the worker waits on and for how long (owner, 2026-12-22:
+// "for these statuses like background I dont think its accurate"). A script
+// shows as its name; a raw command line (a label like "cd /Users/... && VAR=...
+// python3 ...") never does, only "a job", and stays in the tooltip (owner,
+// 2026-10-28: "these status names are wrong").
+test('a background job shows what it waits on and its age, and the tooltip names every job', async ({ page }) => {
   await prepare(page);
   const badge = page.locator('#cards .card[data-session="etl-lane"] .status-badge.background');
-  await expect(badge).toHaveText('background job 1h02m +1');
-  await expect(badge).not.toContainText('etl_rest2');
+  await expect(badge).toHaveText('waiting on etl_rest2 · 1h02m +1');
+  await expect(badge).not.toHaveClass(/\blong\b/);
   const tip = await badge.getAttribute('title');
   expect(tip).toContain('etl_rest2.sh (1h02m)');
   expect(tip).toContain('cargo build (5m)');
   expect(tip).not.toContain('until grep');
-  // A lane whose row carries no job list keeps the old wording.
-  await expect(page.locator('#cards .card[data-session="plain-lane"] .status-badge.background')).toHaveText('background job');
+  // A lane whose row carries no job list still says it waits.
+  await expect(page.locator('#cards .card[data-session="plain-lane"] .status-badge.background')).toHaveText('waiting on a job');
+});
+
+// On 2026-12-22 eight of eleven such lanes sat on a land or a watch loop for 3
+// to 7 hours and read exactly like a five-minute build. Past two hours the
+// badge turns amber and says to check it; a command line still never shows.
+test('a job running for hours is flagged as possibly stuck', async ({ page }) => {
+  const rows = [
+    { ...base, name: 'old-land', last_activity: 20, background_jobs: [{ pid: '301', label: 'cd $W && amux land --detach', elapsed_s: 6 * 3600 + 18 * 60, waiting: false }] },
+    { ...base, name: 'raw-cmd', last_activity: 10, background_jobs: [{ pid: '302', label: 'export for i in $(seq 1 45); do kubectl get x; done', elapsed_s: 240, waiting: false }] },
+  ];
+  await page.addInitScript(w => {
+    localStorage.setItem('amux_walkthrough_done', '1');
+    localStorage.setItem('amux_sessions_cache', JSON.stringify(w));
+  }, rows);
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: rows }));
+  await page.goto('/');
+  const card = (n: string) => page.locator(`#cards .card[data-session="${n}"]`);
+  const old = card('old-land').locator('.status-badge.background');
+  await expect(old).toHaveText('waiting on a land · 6h18m');
+  await expect(old).toHaveClass(/\blong\b/);
+  expect(await old.getAttribute('title')).toContain('check it is not stuck');
+  await expect(card('raw-cmd').locator('.status-badge.background')).toHaveText('waiting on a job · 4m');
 });
 
 // Owner, 2026-12-15: a card read "idle" and "waiting" while the same worker's
@@ -64,11 +88,28 @@ test('a worker whose own job runs is not shown idle, and an inferred status is l
   await expect(page.locator('#cards .card[data-session]')).toHaveCount(rows.length);
   const card = (n: string) => page.locator(`#cards .card[data-session="${n}"]`);
   for (const n of ['idle-with-job', 'waiting-with-job', 'unattributed-with-job']) {
-    await expect(card(n).locator('.status-badge.background'), n).toHaveText('background job 10m');
+    await expect(card(n).locator('.status-badge.background'), n).toHaveText('waiting on a land · 10m');
     await expect(card(n).locator('.status-badge.idle'), n).toHaveCount(0);
   }
   await expect(card('asks-owner-with-job').locator('.status-badge.background')).toHaveCount(0);
   await expect(card('idle-watch-only').locator('.status-badge.background'), 'a watch loop is not a job').toHaveCount(0);
   await expect(card('guessed').locator('.status-badge.status-inferred')).toHaveText('inferred');
   await expect(card('reported').locator('.status-badge.status-inferred')).toHaveCount(0);
+});
+
+// Owner, 2026-12-22: backend's header read "Working · agents · Ca", three pills
+// for one state with the last one cut off. Working with live subagents is one
+// pill; board bookkeeping is not a pill at all.
+test('a working lane with subagents shows one pill', async ({ page }) => {
+  const rows = [{ ...base, name: 'delegating', activity: 'subagents', turn_state: 'running', agents_working: true, last_activity: 10 }];
+  await page.addInitScript(w => {
+    localStorage.setItem('amux_walkthrough_done', '1');
+    localStorage.setItem('amux_sessions_cache', JSON.stringify(w));
+  }, rows);
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: rows }));
+  await page.goto('/');
+  const card = page.locator('#cards .card[data-session="delegating"]');
+  await expect(card.locator('.status-badge.active')).toHaveCount(1);
+  await expect(card.locator('.status-badge.active')).toHaveText('working · agents');
+  await expect(card.locator('.status-badge', { hasText: 'cardless' })).toHaveCount(0);
 });
