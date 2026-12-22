@@ -14,16 +14,16 @@
      docs/ui-style-guide.md documents every token. */
   :root {
     /* color: surfaces and text */
-    /* amux Dark (amux.io/brand): graphite neutrals, one teal signal */
-    --bg: #212121; --bg-inset: #1a1a1a; --card: #2a2a2a; --border: #3f3f3f;
-    --text: #eeeeee; --dim: #b0b0b0; --accent: #14ffec;
-    --on-accent: #212121; --on-solid: #212121;
+    /* amux Dark: cool blue-gray neutrals, blue accent (Athena-inspired) */
+    --bg: #2a2d32; --bg-inset: #202327; --card: #2f3237; --border: #43464c;
+    --text: #dfe3ec; --dim: #a9acb2; --accent: #436ee5;
+    --on-accent: #ffffff; --on-solid: #2a2d32;
     /* color: status and categorical */
-    --green: #4ade80; --red: #ff8a8a; --yellow: #fbbf24; --cyan: #93c5fd;
-    --orange: #fb923c; --purple: #c4b5fd; --pink: #f9a8d4;
+    --green: #21c45d; --red: #ef4343; --yellow: #facc14; --cyan: #56c3f5;
+    --orange: #fb923c; --purple: #b58bf9; --pink: #ec4699;
     /* color: the terminal and code views, dark in every theme */
-    --term-bg: #171717; --term-text: #e6e6e6; --term-dim: #a0a0a0; --term-accent: #14ffec; --term-border: #3f3f3f;
-    --term-green: #4ade80; --term-red: #ff8a8a; --term-yellow: #fbbf24; --term-cyan: #67e8f9;
+    --term-bg: #1a1d22; --term-text: #dfe3ec; --term-dim: #a9acb2; --term-accent: #436ee5; --term-border: #43464c;
+    --term-green: #21c45d; --term-red: #ef4343; --term-yellow: #facc14; --term-cyan: #56c3f5;
     /* color: the base of shadows and scrims */
     --shade: #000000;
     /* spacing: a 2px grid */
@@ -53,12 +53,12 @@
   }
   body { --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
   body.light {
-    /* amux Light */
-    --bg: #fafafa; --bg-inset: #e8e8e8; --card: #f1f1f1; --border: #dcdcdc;
-    --text: #212121; --dim: #4d4d4d; --accent: #0d7377;
-    --green: #116b2f; --red: #b91c1c; --yellow: #8a4205;
-    --cyan: #1d4ed8; --on-accent: #ffffff; --on-solid: #ffffff;
-    --orange: #c2410c; --purple: #6d28d9; --pink: #be185d;
+    /* amux Light: clean white, blue accent (Athena-inspired) */
+    --bg: #ffffff; --bg-inset: #f1f5f9; --card: #f8fafc; --border: #e2e8f0;
+    --text: #0f172a; --dim: #64748b; --accent: #1d4fd7;
+    --green: #16a249; --red: #dc2828; --yellow: #a16207;
+    --cyan: #0da2e7; --on-accent: #ffffff; --on-solid: #ffffff;
+    --orange: #e9590c; --purple: #6b26d9; --pink: #ec4699;
   }
   /* The theme's own palette under a second name, for a view inside the
      terminal (which re-pins the palette below) that wants the theme back. */
@@ -170,15 +170,15 @@
   @font-face { font-family: "Cambria"; src: local("Cambria"), url("/vendor/fonts/caladea-400-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
   @font-face { font-family: "Cambria"; src: local("Cambria"), url("/vendor/fonts/caladea-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
   @font-face { font-family: "Cambria"; src: local("Cambria"), url("/vendor/fonts/caladea-700-italic.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
-  /* IBM Plex Sans is amux's face (amux.io/brand); Settings > Font can pick another. */
-  :root { --font-sys: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; --font-ui: "IBM Plex Sans", var(--font-sys); }
+  /* Inter is amux's default face (Athena-style); Settings > Font can pick another. */
+  :root { --font-sys: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; --font-ui: "Inter", var(--font-sys); }
   html[data-font="system"] { --font-ui: var(--font-sys); }
   html[data-font="geist"] { --font-ui: "Geist", var(--font-sys); }
   html[data-font="inter"] { --font-ui: "Inter", var(--font-sys); }
   html[data-font="plex"] { --font-ui: "IBM Plex Sans", var(--font-sys); }
-  /* Inter: the open digits and single-storey forms Linear-style UIs use. */
-  html[data-font="inter"] body { font-feature-settings: "cv01", "cv11", "ss03"; }
-  html[data-font] body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  /* Inter: open digits and single-storey forms. Active by default and when explicitly selected. */
+  body { font-feature-settings: "cv01", "cv11", "ss03"; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  html[data-font="plex"] body, html[data-font="geist"] body, html[data-font="system"] body { font-feature-settings: normal; }
   /* Form controls do not inherit the page font by default. */
   button, input, select, textarea { font-family: inherit; }
   html { font-size: var(--fs-2xl); overflow-x: clip; }

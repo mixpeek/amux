@@ -968,15 +968,15 @@ final class DictationBar {
     }
 }
 
-// The amux brand on the floating bar (docs/design/brand-rollout.md): a graphite
-// pill, teal for what is live, the brand's error red for recording. The bar
-// sits over any app, so it carries amux's own colors, not the system accent.
+// The amux brand on the floating bar: a blue-gray pill, blue accent for what
+// is live, the brand's error red for recording. The bar sits over any app, so
+// it carries amux's own colors, not the system accent.
 private enum DictBarColor {
-    static let graphite = NSColor(srgbRed: 33/255, green: 33/255, blue: 33/255, alpha: 1)   // #212121
-    static let line = NSColor(srgbRed: 63/255, green: 63/255, blue: 63/255, alpha: 1)       // #3F3F3F
-    static let accent = NSColor(srgbRed: 20/255, green: 1, blue: 236/255, alpha: 1)         // #14FFEC
-    static let text = NSColor(srgbRed: 238/255, green: 238/255, blue: 238/255, alpha: 1)    // #EEEEEE
-    static let recording = NSColor(srgbRed: 1, green: 138/255, blue: 138/255, alpha: 1)     // #FF8A8A
+    static let graphite = NSColor(srgbRed: 42/255, green: 45/255, blue: 50/255, alpha: 1)   // #2A2D32
+    static let line = NSColor(srgbRed: 67/255, green: 70/255, blue: 76/255, alpha: 1)       // #43464C
+    static let accent = NSColor(srgbRed: 67/255, green: 110/255, blue: 229/255, alpha: 1)   // #436EE5
+    static let text = NSColor(srgbRed: 223/255, green: 227/255, blue: 236/255, alpha: 1)    // #DFE3EC
+    static let recording = NSColor(srgbRed: 239/255, green: 67/255, blue: 67/255, alpha: 1) // #EF4343
 }
 
 private final class ZonesView: NSView {

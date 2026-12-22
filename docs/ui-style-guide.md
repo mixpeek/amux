@@ -25,8 +25,8 @@ Use the existing classes below. Extend a shared component at its source when a
 pattern recurs; do not copy a dialog's HTML/CSS and give it another independent theme.
 Do not replace the owner's original toolbar symbols with a different icon family.
 
-The brand (amux.io/brand) sets the defaults: graphite neutrals, one teal signal,
-IBM Plex Sans for the interface and IBM Plex Mono for code, Lucide icons. amux
+The brand sets the defaults: cool blue-gray neutrals, one blue accent (Athena-inspired),
+Inter for the interface and IBM Plex Mono for code, Lucide icons. amux
 Dark and amux Light are those palettes. Any other theme, built in or uploaded,
 sets the ground, surfaces, accent, categorical and terminal colors; text, lines
 and status colors (`THEME_KEPT` in app.js) always come from amux's palette for

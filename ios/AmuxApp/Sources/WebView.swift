@@ -55,7 +55,7 @@ struct WebView: UIViewRepresentable {
         // side that knows which of its elements are pinned to an edge.
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 0.129, green: 0.129, blue: 0.129, alpha: 1) // #212121, amux graphite
+        webView.backgroundColor = UIColor(red: 0.165, green: 0.176, blue: 0.196, alpha: 1) // #2A2D32, amux dark bg
 
         // A TWO-FINGER TAP opens Settings. It was a one-finger long press, which
         // is also how iOS starts a text selection, so selecting any text opened

@@ -527,14 +527,14 @@ const _GH_LIGHT = { bg: '#ffffff', bgInset: '#eaeef2', card: '#f6f8fa', border: 
 // amux's own palettes (the brand page, amux.io/brand): graphite neutrals, one
 // teal signal, status colors that read on every surface. The terminal stays
 // dark in both.
-const _TERM_AMUX = { termBg: '#171717', termText: '#e6e6e6', termDim: '#a0a0a0', termAccent: '#14ffec', termBorder: '#3f3f3f',
-  termGreen: '#4ade80', termRed: '#ff8a8a', termYellow: '#fbbf24', termCyan: '#67e8f9' };
-const _AMUX_DARK = { bg: '#212121', bgInset: '#1a1a1a', card: '#2a2a2a', border: '#3f3f3f', text: '#eeeeee', dim: '#b0b0b0',
-  accent: '#14ffec', onAccent: '#212121', onSolid: '#212121', green: '#4ade80', red: '#ff8a8a', yellow: '#fbbf24',
-  cyan: '#93c5fd', orange: '#fb923c', purple: '#c4b5fd', pink: '#f9a8d4', ..._TERM_AMUX, shade: '#000000' };
-const _AMUX_LIGHT = { bg: '#fafafa', bgInset: '#e8e8e8', card: '#f1f1f1', border: '#dcdcdc', text: '#212121', dim: '#4d4d4d',
-  accent: '#0d7377', onAccent: '#ffffff', onSolid: '#ffffff', green: '#116b2f', red: '#b91c1c', yellow: '#8a4205',
-  cyan: '#1d4ed8', orange: '#c2410c', purple: '#6d28d9', pink: '#be185d', ..._TERM_AMUX, shade: '#000000' };
+const _TERM_AMUX = { termBg: '#1a1d22', termText: '#dfe3ec', termDim: '#a9acb2', termAccent: '#436ee5', termBorder: '#43464c',
+  termGreen: '#21c45d', termRed: '#ef4343', termYellow: '#facc14', termCyan: '#56c3f5' };
+const _AMUX_DARK = { bg: '#2a2d32', bgInset: '#202327', card: '#2f3237', border: '#43464c', text: '#dfe3ec', dim: '#a9acb2',
+  accent: '#436ee5', onAccent: '#ffffff', onSolid: '#2a2d32', green: '#21c45d', red: '#ef4343', yellow: '#facc14',
+  cyan: '#56c3f5', orange: '#fb923c', purple: '#b58bf9', pink: '#ec4699', ..._TERM_AMUX, shade: '#000000' };
+const _AMUX_LIGHT = { bg: '#ffffff', bgInset: '#f1f5f9', card: '#f8fafc', border: '#e2e8f0', text: '#0f172a', dim: '#64748b',
+  accent: '#1d4fd7', onAccent: '#ffffff', onSolid: '#ffffff', green: '#16a249', red: '#dc2828', yellow: '#a16207',
+  cyan: '#0da2e7', orange: '#e9590c', purple: '#6b26d9', pink: '#ec4699', ..._TERM_AMUX, shade: '#000000' };
 const _th = (id, name, base, colors) => ({ schema: THEME_SCHEMA, version: THEME_VERSION, id, name, base, builtin: true, colors });
 // amux Dark and amux Light are the brand's own palettes (amux.io/brand). The
 // dark one takes the Settings > Branding color as its accent when one is set.
@@ -51943,7 +51943,7 @@ function _applyWorkersPerRow() {
 // plex sans"). Per device, like zoom. index.html applies it before first paint.
 // IBM Plex Sans is the default (amux.io/brand), so '' means Plex and System is
 // a choice of its own. 'plex' predates that and now means the default.
-const _UI_FONTS = { geist: 'Geist', inter: 'Inter', system: '' };
+const _UI_FONTS = { geist: 'Geist', inter: 'Inter', plex: 'IBM Plex Sans', system: '' };
 function saveUiFont(val) {
   const v = Object.prototype.hasOwnProperty.call(_UI_FONTS, val) ? val : '';
   try { v ? localStorage.setItem('amux_font', v) : localStorage.removeItem('amux_font'); } catch (e) {}
@@ -70243,7 +70243,7 @@ async function loadBranding() {
 function applyBranding(d) {
   const name = d.name || 'amux';
   const tagline = d.tagline || 'Claude Code Multiplexer';
-  const color = d.color || '#14ffec';   // design-tokens: allow (the brand color is stored data; this is its default, the brand teal)
+  const color = d.color || '#436ee5';   // design-tokens: allow (the brand color is stored data; this is its default, the brand blue)
   // Header
   const nameEl = document.getElementById('brand-name-header');
   if (nameEl) nameEl.textContent = name;
@@ -70318,7 +70318,7 @@ async function saveBranding() {
   const color = document.getElementById('brand-color-input').value;
   if (name) body.name = name;
   if (tagline) body.tagline = tagline;
-  if (color && color !== '#14ffec') body.color = color;   // design-tokens: allow (brand data default)
+  if (color && color !== '#436ee5') body.color = color;   // design-tokens: allow (brand data default)
   // Include empty strings to clear values
   if (!name && _brandData.name) body.name = '';
   if (!tagline && _brandData.tagline) body.tagline = '';

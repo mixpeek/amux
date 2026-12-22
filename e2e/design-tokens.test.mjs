@@ -88,7 +88,7 @@ test('a theme fills every token, so no surface is left on another theme', () => 
 
 test('validation refuses what would break the UI, before it applies', () => {
   const { themeValidate } = engine();
-  const ok = { schema: 'amux-theme', version: 1, name: 'T', base: 'dark', colors: { bg: '#101010', card: '#181818', border: '#333333', text: '#eeeeee', dim: '#999999', accent: '#55aaff' } };
+  const ok = { schema: 'amux-theme', version: 1, name: 'T', base: 'dark', colors: { bg: '#101010', card: '#181818', border: '#333333', text: '#eeeeee', dim: '#999999', accent: '#336699' } };
   assert.ok(themeValidate(ok).ok);
   const bad = (patch, msg) => { const v = themeValidate({ ...ok, ...patch }); assert.ok(!v.ok && v.errors.some(e => msg.test(e)), JSON.stringify(v.errors)); };
   bad({ schema: 'vscode' }, /schema/);
@@ -101,7 +101,7 @@ test('validation refuses what would break the UI, before it applies', () => {
   // Text, lines and status colors come from amux (amux.io/brand): a theme's own are not used.
   const kept = themeValidate({ ...ok, colors: { ...ok.colors, text: '#151515', red: '#00ff00' } });
   assert.ok(kept.ok, JSON.stringify(kept.errors));
-  assert.ok(kept.theme.colors.text === '#eeeeee' && kept.theme.colors.red === '#ff8a8a', JSON.stringify(kept.theme && kept.theme.colors));
+  assert.ok(kept.theme.colors.text === '#dfe3ec' && kept.theme.colors.red === '#ef4343', JSON.stringify(kept.theme && kept.theme.colors));
   assert.ok(kept.warnings.some(w => /come from amux/.test(w)), kept.warnings.join(' '));
   assert.ok(themeValidate({ ...ok, colors: { ...ok.colors, mystery: '#000000' } }).warnings.some(w => /mystery/.test(w)));
 });
