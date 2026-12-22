@@ -33,7 +33,7 @@ seen() { local i=0; while ! grep -q -- "$2" "$1" 2>/dev/null && [ "$i" -lt 300 ]
 # The cells mostly wait, so they run at once, each a process with a home of its own: one after another
 # they took 97 s, the longest test of any land that touches the gate (2026-12-26). A cell that dies
 # before its end fails the test, as does one that prints nothing.
-CELLS="one_slot two_slots swap taken_back fifo priority late_ticket poll_cost light_line ci_line weights ci_wait"
+CELLS="one_slot two_slots swap taken_back fifo priority late_ticket poll_cost lost_ticket light_line ci_line weights ci_wait"
 
 one_slot() {
 # 1. One slot: two gates run one after the other, and the second says it waited.
@@ -197,6 +197,28 @@ polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls")"
 kill $holder $line 2>/dev/null; wait $holder $line 2>/dev/null || true
 wait "$w" && ok "it runs once the line ahead is gone" || bad "it never ran: $(cat "$H/long.err")"
 
+}
+lost_ticket() {
+# 5c. A waiter whose ticket is gone puts it back at its place, and a pid that ps
+# leaves out while it is alive keeps its ticket (desktop, 12-22: a land waited
+# 4 h with no ticket while later lands took the slots).
+: > "$H/runs"; rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"; L="$H/.amux/locks/land-gate"
+sleep 600 & holder=$!
+echo "$holder busy 1" > "$L/slot-1/owner"
+AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'gate k1' 2> "$H/k1.err" & k1=$!
+for _ in $(seq 1 120); do t1="$(ls "$L" | grep '^wait-' | head -1 || true)"; [ -z "$t1" ] || break; sleep 0.5; done
+rm -f -- "$L/${t1:?no ticket for k1}"
+for _ in $(seq 1 120); do [ ! -f "$L/$t1" ] || break; sleep 0.5; done
+{ [ -s "$L/$t1" ] && grep -q 'verdict=land_gate_ticket_restored' "$H/k1.err"; } && ok "a lost ticket is put back under its own name, and said" || bad "ticket not restored: $(ls "$L"; cat "$H/k1.err")"
+k1pid="$(head -1 "$L/$t1")"
+( ps() { command ps "$@" | grep -v "^ *$k1pid " || true; }
+  AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'gate k2' 2> "$H/k2.err" ) & k2=$!
+for _ in $(seq 1 120); do ! grep -q 'land_gate_slot_wait' "$H/k2.err" 2>/dev/null || break; sleep 0.5; done
+sleep 3
+! grep -q 'verdict=land_gate_ticket_dropped' "$H/k2.err" && grep -q 'at place 2 of 2' "$H/k2.err" && ok "a live waiter that ps leaves out keeps its place" || bad "live waiter dropped: $(cat "$H/k2.err")"
+kill "$holder"; wait "$holder" 2>/dev/null || true
+wait "$k1" "$k2"
+[ "$(awk '$1=="start"{print $2}' "$H/runs" | paste -sd' ' -)" = "k1 k2" ] && ok "and the longer waiter still goes first" || bad "order: $(cat "$H/runs")"
 }
 light_line() {
 # 4. The gate's exit status comes through, and 0 slots means no limit.

@@ -15817,6 +15817,14 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     done
     free=$((eff - busy)); [ "$free" -ge 0 ] || free=0
     place=1; live_w=0
+    # A LOST TICKET IS PUT BACK UNDER ITS OWN NAME (desktop, 12-22). A Blender
+    # land waited 4 h at the gate with no ticket in the line: another waiter had
+    # dropped it. Its variable still named the file, so it was never rewritten,
+    # and lands that arrived later raced it for every slot that freed.
+    if [ -n "$ticket" ] && [ ! -f "$ticket" ]; then
+      printf '%s\n%s\n%s' "$me" "$(ps -o lstart= -p "$me" 2>/dev/null)" "${ident:+$ident$nl}" > "$dir/.back-$me" && mv -f -- "$dir/.back-$me" "$ticket"
+      echo "amux land: WARN this gate's ticket ${ticket##*/} was gone from the line after ${waited}s; it is back at its place (verdict=land_gate_ticket_restored)" >&2
+    fi
     # ONE ps FOR THE WHOLE LINE (MSG-160038, 12-21). Each waiter ran head, ps and
     # sed for every other waiter on every poll, so N waiters started about 6 x N
     # x N processes per poll. The ticket files are read with builtins. This
@@ -15844,7 +15852,12 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
           # A ticket written after the ps list was built was not asked about:
           # dropping it cost a newcomer its place (test-land-gate-slots.sh 5a).
           case ",$pids," in *",${pid:-none},"*) ;; *) now_start="$start" ;; esac
-          if [ -z "$now_start" ] || [ "$now_start" != "$start" ]; then rm -rf -- "$w" "$dir/fold-${w##*/wait-}"; continue; fi ;;
+          # No row for a pid that still answers is ps missing it, not a gone waiter.
+          if [ -z "$now_start" ] && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then now_start="$start"; fi
+          if [ -z "$now_start" ] || [ "$now_start" != "$start" ]; then
+            echo "amux land: dropped ticket ${w##*/} from the line: pid ${pid:-none} started '${now_start:-gone}', its ticket says '$start' (verdict=land_gate_ticket_dropped)" >&2
+            rm -rf -- "$w" "$dir/fold-${w##*/wait-}"; continue
+          fi ;;
       esac
       # A waiter being tested in another gate's stack takes no slot, so it holds
       # nobody up. Its claim has a `by`; a claim without one is a waiter taking a
