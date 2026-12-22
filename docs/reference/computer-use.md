@@ -50,8 +50,11 @@ Cookies carry over. localStorage and IndexedDB do not, so a site that keeps its 
 | `AMUX_COMPUTER_IDLE_S` | `900`; `0` disables idle stop | server.env |
 | `AMUX_COMPUTER_BASE_IMAGE` | `trycua/cua-ubuntu:latest` | server.env |
 | `AMUX_COMPUTER` | on; `0` refuses `start` | worker > group > global |
-| `AMUX_COMPUTER_COLIMA_AUTOSTART` | off; `1` lets `start` run `colima start` | worker > group > global |
-| `AMUX_COMPUTER_COLIMA_PROFILE` | derived from the docker context (`colima-<profile>`) | server.env |
+| `AMUX_COMPUTER_COLIMA_AUTOSTART` | on for the sandbox's own VM (`amux-computer`), off for any other profile; `1` or `0` decides | worker > group > global |
+| `AMUX_COMPUTER_COLIMA_PROFILE` | `amux-computer`, created at 2 CPUs, 6 GB and 30 GB disk on the first start | server.env |
+| `AMUX_COMPUTER_DOCKER_CONTEXT` | `colima-<profile>`; any docker context, such as `desktop-linux` | server.env |
+
+The sandbox's docker commands use that context and ignore the server's own `DOCKER_CONTEXT` and `DOCKER_HOST`, which are set for workers. Before 2026-12-22 the sandbox followed them, and a `DOCKER_CONTEXT` naming a colima profile that did not exist stopped `amux computer start` for every worker.
 
 The `computer-sandbox-reaper` job runs every 60s (`AMUX_COMPUTER_REAP_TICK_S`) and removes, by label only: idle sandboxes, exited ones, a second sandbox for one lane (keeps the newest), and any whose label names no lane. It never starts Docker. Screenshots keep the newest 30 per lane; the response reports how many were pruned.
 

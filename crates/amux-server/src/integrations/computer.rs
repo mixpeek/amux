@@ -145,10 +145,65 @@ pub fn enabled_for(home: &Path, lane: &str) -> bool {
     !scoped(home, lane, "AMUX_COMPUTER").is_some_and(|v| is_off(&v))
 }
 
-/// May `start` run `colima start` when Docker is down? Default OFF: booting a
-/// VM that holds tens of GB is a decision, not a side effect.
+/// May `start` run `colima start` when Docker is down? The scoped switch
+/// decides when it is set. Unset, only the sandbox's own small VM starts
+/// (`amux-computer`): booting another profile, which can hold tens of GB and
+/// belong to other work, is a decision and not a side effect.
 pub fn colima_autostart(home: &Path, lane: &str) -> bool {
-    scoped(home, lane, "AMUX_COMPUTER_COLIMA_AUTOSTART").is_some_and(|v| is_on(&v))
+    autostart_decision(
+        scoped(home, lane, "AMUX_COMPUTER_COLIMA_AUTOSTART").as_deref(),
+        own_vm(),
+    )
+}
+
+fn autostart_decision(scoped: Option<&str>, own_vm: bool) -> bool {
+    match scoped {
+        Some(v) => is_on(v),
+        None => own_vm,
+    }
+}
+
+/// The colima profile made for the sandbox and nothing else.
+pub const OWN_COLIMA_PROFILE: &str = "amux-computer";
+
+/// The Docker context every sandbox command uses, and the colima profile
+/// behind it (None when the context is not a colima one).
+///
+/// The sandbox has its own VM and does not follow the server's
+/// DOCKER_CONTEXT, which is set for workers. On 2026-12-22 server.env named
+/// colima-goal-shared, a profile that did not exist, and `amux computer start`
+/// failed for every worker until one built a VM under that name, while the
+/// sandbox's own profile sat unused (reported by mxp-presales).
+/// AMUX_COMPUTER_DOCKER_CONTEXT names any context; AMUX_COMPUTER_COLIMA_PROFILE
+/// names another colima profile.
+pub fn sandbox_context() -> (String, Option<String>) {
+    context_for(
+        env_nonempty("AMUX_COMPUTER_DOCKER_CONTEXT").as_deref(),
+        env_nonempty("AMUX_COMPUTER_COLIMA_PROFILE").as_deref(),
+    )
+}
+
+fn context_for(context: Option<&str>, profile: Option<&str>) -> (String, Option<String>) {
+    if let Some(c) = context {
+        return (c.to_string(), profile.map(str::to_string).or_else(|| profile_of_context(c)));
+    }
+    let p = profile.unwrap_or(OWN_COLIMA_PROFILE);
+    let c = if p == "default" { "colima".to_string() } else { format!("colima-{p}") };
+    (c, Some(p.to_string()))
+}
+
+/// Whether colima has a profile by this name: its folder under COLIMA_HOME
+/// (default ~/.colima). A missing HOME answers yes, so nothing is resized.
+fn colima_profile_exists(profile: &str) -> bool {
+    let root = std::env::var_os("COLIMA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".colima")));
+    root.is_none_or(|r| r.join(profile).is_dir())
+}
+
+fn own_vm() -> bool {
+    env_nonempty("AMUX_COMPUTER_DOCKER_CONTEXT").is_none()
+        && env_nonempty("AMUX_COMPUTER_COLIMA_PROFILE").is_none_or(|p| p == OWN_COLIMA_PROFILE)
 }
 
 // ---------------------------------------------------------------------------
@@ -254,6 +309,14 @@ pub async fn docker(args: &[&str], timeout: Duration) -> anyhow::Result<Out> {
     run(&bin, args, None, timeout).await
 }
 
+/// Docker talks to the sandbox's own context, never the server's
+/// DOCKER_CONTEXT or DOCKER_HOST (see [`sandbox_context`]).
+fn pin_docker_env(cmd: &mut tokio::process::Command, bin: &Path) {
+    if bin.file_name().is_some_and(|n| n == "docker") {
+        cmd.env("DOCKER_CONTEXT", sandbox_context().0).env_remove("DOCKER_HOST");
+    }
+}
+
 async fn run(
     bin: &Path,
     args: &[&str],
@@ -278,6 +341,7 @@ async fn run(
         "PATH",
         format!("{path}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"),
     );
+    pin_docker_env(&mut cmd, bin);
     let mut child = cmd.spawn()?;
     if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
         pipe.write_all(input.as_bytes()).await?;
@@ -357,17 +421,20 @@ pub async fn probe_docker() -> DockerProbe {
     }
 }
 
-/// Which colima profile backs the current docker context. `colima status`
-/// with no profile checks `default`, which on this box is NOT the running one
-/// (the live VM is `gs7-e`), so the answer has to come from the context name.
+/// Which colima profile backs a docker context. `colima status` with no
+/// profile checks `default`, which is rarely the one in use, so the answer
+/// comes from the context name.
 pub fn colima_profile_for(context: Option<&str>) -> Option<String> {
     if let Some(p) = env_nonempty("AMUX_COMPUTER_COLIMA_PROFILE") {
         return Some(p);
     }
-    match context {
-        Some("colima") => Some("default".into()),
-        Some(c) => c.strip_prefix("colima-").map(str::to_string),
-        None => None,
+    context.and_then(profile_of_context)
+}
+
+fn profile_of_context(c: &str) -> Option<String> {
+    match c {
+        "colima" => Some("default".into()),
+        c => c.strip_prefix("colima-").map(str::to_string),
     }
 }
 
@@ -784,9 +851,10 @@ pub async fn start(home: &Path, lane: &str) -> Result<Started, Refusal> {
                 json!({
                     "error": format!("Docker is not answering: {}", probe.error.clone().unwrap_or_default()),
                     "docker": probe,
-                    "hint": "start it with `colima start --profile <p>`, or set \
+                    "hint": format!("start it with `colima start --profile {}`, or set \
                              AMUX_COMPUTER_COLIMA_AUTOSTART=1 at the worker/group/global scope \
                              to let `amux computer start` do it",
+                             probe.colima_profile.clone().unwrap_or_else(|| "<p>".into())),
                 }),
             ));
         }
@@ -801,14 +869,19 @@ pub async fn start(home: &Path, lane: &str) -> Result<Started, Refusal> {
             .colima_profile
             .clone()
             .unwrap_or_else(|| "default".into());
-        tracing::info!("[computer] verdict=colima_start lane={lane} profile={profile} (AMUX_COMPUTER_COLIMA_AUTOSTART)");
-        let out = run(
-            &colima,
-            &["start", "--profile", &profile],
-            None,
-            Duration::from_secs(600),
-        )
-        .await;
+        // A profile that does not exist yet is created at the sandbox's size;
+        // an existing one keeps its own.
+        let exists = colima_profile_exists(&profile);
+        let mut argv = vec!["start", "--profile", profile.as_str()];
+        if !exists {
+            argv.extend(["--cpu", "2", "--memory", "6", "--disk", "30"]);
+        }
+        tracing::info!(
+            "[computer] verdict=colima_start lane={lane} profile={profile} created={} context={}",
+            !exists,
+            sandbox_context().0
+        );
+        let out = run(&colima, &argv, None, Duration::from_secs(600)).await;
         match out {
             Ok(o) if o.ok => colima_started = true,
             Ok(o) => {
@@ -1463,6 +1536,47 @@ mod tests {
             "read-only fields must not reach setCookies"
         );
         assert_eq!(got[1]["expires"], 1.9e9);
+    }
+
+    #[test]
+    fn the_sandbox_has_its_own_context_unless_one_is_named() {
+        assert_eq!(context_for(None, None), ("colima-amux-computer".into(), Some("amux-computer".into())));
+        assert_eq!(context_for(None, Some("gs7-e")), ("colima-gs7-e".into(), Some("gs7-e".into())));
+        assert_eq!(context_for(None, Some("default")), ("colima".into(), Some("default".into())));
+        assert_eq!(context_for(Some("desktop-linux"), None), ("desktop-linux".into(), None));
+        assert_eq!(context_for(Some("colima-x"), None), ("colima-x".into(), Some("x".into())));
+    }
+
+    #[test]
+    fn only_the_sandboxs_own_vm_starts_unasked() {
+        assert!(autostart_decision(None, true), "its own small VM starts when Docker is down");
+        assert!(!autostart_decision(None, false), "another profile needs the switch");
+        assert!(autostart_decision(Some("1"), false));
+        assert!(!autostart_decision(Some("0"), true), "the switch turns it off");
+    }
+
+    /// A fake `docker` prints the context and host it was given, with the
+    /// server's own DOCKER_CONTEXT and DOCKER_HOST set as on 2026-12-22.
+    #[tokio::test]
+    async fn docker_runs_in_the_sandbox_context_whatever_the_server_has() {
+        if std::env::var("AMUX_COMPUTER_DOCKER_CONTEXT").is_ok() || std::env::var("AMUX_COMPUTER_COLIMA_PROFILE").is_ok() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("docker");
+        std::fs::write(&fake, "#!/bin/sh\nprintf '%s|%s' \"${DOCKER_CONTEXT:-none}\" \"${DOCKER_HOST:-none}\"\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The server's values, as the child would inherit them.
+        let mut cmd = tokio::process::Command::new(&fake);
+        cmd.env("DOCKER_CONTEXT", "colima-goal-shared").env("DOCKER_HOST", "unix:///nowhere.sock");
+        pin_docker_env(&mut cmd, &fake);
+        let out = cmd.output().await.unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "colima-amux-computer|none");
+        // run() goes through the same pin.
+        let code = include_str!("computer.rs").split("#[cfg(test)]").next().unwrap();
+        let body = &code[code.find("async fn run(").unwrap()..];
+        assert!(body[..body.find("cmd.spawn()").unwrap()].contains("pin_docker_env(&mut cmd, bin);"));
     }
 
     #[test]
