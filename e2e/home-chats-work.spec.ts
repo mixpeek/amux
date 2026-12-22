@@ -25,6 +25,8 @@ async function boot(page: Page, mode = 'chats') {
       { id: 'c-ready', worker: 'zz-crm', title: 'Who is due a reply', status: 'ready', latest_reply: 'Three people are due.', updated_ms: OLD },
       { id: 'c-busy', worker: 'zz-crm', title: 'Draft the note', status: 'working', updated_ms: now }] } });
   });
+  allowUnusedRoute(page, /\/api\/intent\/outcomes(?:\?.*)?$/);   // Work and a closed worker card ask nothing about chats
+
   allowUnusedRoute(page, /\/api\/intent\/outcomes\/c-ready$/);   // only the test that opens this chat asks for it
   await page.route(/\/api\/intent\/outcomes\/c-ready$/, r => r.fulfill({ json: { id: 'c-ready', worker: 'zz-crm', title: 'Who is due a reply', status: 'ready',
     receipt: 'Your zz crm helper is on it', thread: [

@@ -20,14 +20,14 @@ test('the font picker loads each face, applies it to controls, and persists', as
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).saveUiFont === 'function');
   await page.locator('#settings-btn').click();
-  await page.locator('#settings-menu .settings-tab-btn[data-stab="device"]').click();
+  await page.locator('#settings-menu [data-stab="device"]:visible').first().click();
   const select = page.locator('#settings-font-select');
   await expect(select).toBeVisible();
   await expect(select).toHaveValue('');
-  const def = await face(page, 'IBM Plex Sans');
-  expect(def.loaded, 'IBM Plex Sans loaded by default').toBe(true);
-  expect(def.body.replace(/"/g, '')).toMatch(/^IBM Plex Sans/);
-  for (const [value, family] of [['geist', 'Geist'], ['inter', 'Inter']]) {
+  const def = await face(page, 'Inter');
+  expect(def.loaded, 'Inter loaded by default').toBe(true);
+  expect(def.body.replace(/"/g, '')).toMatch(/^Inter/);
+  for (const [value, family] of [['geist', 'Geist'], ['plex', 'IBM Plex Sans']]) {
     await select.selectOption(value);
     const r = await face(page, family);
     expect(r.loaded, family + ' loaded').toBe(true);
@@ -35,23 +35,23 @@ test('the font picker loads each face, applies it to controls, and persists', as
     expect(r.control.replace(/"/g, ''), 'controls inherit the font').toMatch(new RegExp('^' + family));
   }
   await select.selectOption('system');
-  expect((await face(page, 'IBM Plex Sans')).body.replace(/"/g, '')).not.toMatch(/^IBM Plex Sans/);
-  await select.selectOption('inter');
+  expect((await face(page, 'Inter')).body.replace(/"/g, '')).not.toMatch(/^Inter/);
+  await select.selectOption('plex');
   await page.reload();
   await page.waitForFunction(() => typeof (window as any).saveUiFont === 'function');
-  expect(await page.evaluate(() => document.documentElement.dataset.font)).toBe('inter');
+  expect(await page.evaluate(() => document.documentElement.dataset.font)).toBe('plex');
   await page.locator('#settings-btn').click();
-  await page.locator('#settings-menu .settings-tab-btn[data-stab="device"]').click();
-  await expect(page.locator('#settings-font-select')).toHaveValue('inter');
+  await page.locator('#settings-menu [data-stab="device"]:visible').first().click();
+  await expect(page.locator('#settings-font-select')).toHaveValue('plex');
   await page.locator('#settings-font-select').selectOption('');
   expect(await page.evaluate(() => [document.documentElement.dataset.font ?? null, localStorage.getItem('amux_font')])).toEqual([null, null]);
-  expect((await face(page, 'IBM Plex Sans')).body.replace(/"/g, '')).toMatch(/^IBM Plex Sans/);
+  expect((await face(page, 'Inter')).body.replace(/"/g, '')).toMatch(/^Inter/);
 });
 
-test('a device that chose Plex before it was the default keeps Plex and shows the default', async ({ page }) => {
+test('a device that chose Plex keeps Plex now that Inter is the default', async ({ page }) => {
   await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); if (!sessionStorage.getItem('seeded')) { localStorage.setItem('amux_font', 'plex'); sessionStorage.setItem('seeded', '1'); } });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).saveUiFont === 'function');
-  expect(await page.evaluate(() => [document.documentElement.dataset.font ?? null, localStorage.getItem('amux_font')])).toEqual([null, null]);
+  expect(await page.evaluate(() => [document.documentElement.dataset.font ?? null, localStorage.getItem('amux_font')])).toEqual(['plex', 'plex']);
   expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily.replace(/"/g, ''))).toMatch(/^IBM Plex Sans/);
 });

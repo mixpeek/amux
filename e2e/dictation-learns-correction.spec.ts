@@ -110,7 +110,7 @@ test('Undo takes the word out, and it is not learned again', async ({ page }) =>
   await expect(learned(page)).toContainText('Mixpeek', { timeout: 6000 });
   await learned(page).getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => posted.length).toBe(2);
-  expect(posted[1]).toEqual({ deleted: '1' });
+  expect(posted[1]).toEqual({ deleted: '1?never_learn=1' });   // and the server keeps it off the list
   await dictateThenEdit(page, 'ping mix peak about pricing', 'ping Mixpeek about pricing');
   await page.waitForTimeout(3500);
   expect(posted.length).toBe(2);

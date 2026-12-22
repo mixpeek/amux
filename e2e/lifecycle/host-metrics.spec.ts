@@ -41,9 +41,9 @@ test('LC-HOST: measured host analysis, refresh and related navigation work at ea
   for (const theme of ['light', 'dark']) {
     if (await page.locator('body').evaluate(el => el.classList.contains('light')) !== (theme === 'light')) {
       await page.locator('#settings-btn').click();
-      await page.locator('#settings-menu .settings-tab-btn[data-stab="device"]').click();
+      await page.locator('#settings-menu [data-stab="device"]:visible').first().click();
       await page.locator('#theme-checkbox + .theme-track').click();
-      await page.locator('#settings-btn').click();
+      await page.locator('.settings-sidebar-back:visible, #settings-close:visible').first().click();
       await expect(page.locator('#settings-menu')).not.toHaveClass(/open/);
     }
     const refreshed = page.waitForResponse(r => r.url().endsWith('/api/metrics/host'));

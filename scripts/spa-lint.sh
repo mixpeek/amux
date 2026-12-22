@@ -21,4 +21,7 @@ node scripts/build-state.mjs --check
 # write started by pointerdown/touch, or an async control the layer cannot see.
 node scripts/button-audit.mjs --check
 
+# Buttons, fields and popups come from the shared components (docs/design/page-system.md).
+node scripts/lint-components.mjs
+
 exec ./node_modules/.bin/eslint 'crates/amux-dashboard/static/*.js'

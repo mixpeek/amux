@@ -6,7 +6,7 @@ import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 async function menu(page: Page, name: string, action: string) {
-  const boardBack=page.locator('#board-detail-overlay.active').getByRole('button',{name:'← Back',exact:true});
+  const boardBack=page.locator('#board-detail-overlay.active').getByRole('button',{name:'Back',exact:true});
   if(await boardBack.isVisible()) await boardBack.click();
   const close = page.locator('#peek-overlay.active').getByRole('button', {name:'Close worker',exact:true});
   if (await close.isVisible()) await close.click();

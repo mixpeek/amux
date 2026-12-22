@@ -36,7 +36,7 @@ test('queued badge opens every task and real editable board details above the wo
   const chip = page.locator('#peek-session-status .work-queued-chip');
   await expect(chip).toHaveAccessibleName('Manage task queue: MG-1295 +5 queued behind MG-1743');
   if (info.project.name === 'mobile') {
-    await expect(chip.locator('.work-queued-short')).toHaveText('6 queued ▾');
+    await expect(chip.locator('.work-queued-short')).toHaveText('6 queued');
     const title = await page.locator('#peek-title').boundingBox();
     expect(title!.width).toBeGreaterThan(30);
   }
@@ -56,7 +56,7 @@ test('queued badge opens every task and real editable board details above the wo
   await expect(page.locator('#bd-session')).toBeVisible();
   await expect(page.locator('#bd-title')).toHaveValue('Current worker task');
   await expect(page.locator('#bd-status-row')).toBeVisible();
-  await page.locator('#board-detail-overlay').getByRole('button',{name:'← Back',exact:true}).click();
+  await page.locator('#board-detail-overlay').getByRole('button',{name:'Back',exact:true}).click();
   await expect(page.locator('#peek-cmd-input')).toHaveValue('Keep my unsent message');
   await chip.click();
   await dialog.locator('[data-queue-card="MG-1520"]').click();

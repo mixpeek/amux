@@ -79,20 +79,59 @@ test('a closed card says who, how it is going and on what; the rest is in the op
   const card = page.locator('.card[data-session="zz-busy"]');
   await expect(card).toContainText('Land the fix');
   await expect(card.locator('.status-badge').first()).toHaveText('working');
-  for (const gone of ['.branch-badge', '.card-dir', '.grp-chip', '.badge.effort']) for (const el of await card.locator(gone).all()) await expect(el, gone).toBeHidden();
+  // The status is a coloured tag: the word takes its state's colour, over a tint of it.
+  const tag = await card.locator('.status-badge').first().evaluate(e => { const p = document.createElement('i'); p.style.color = 'var(--green)'; document.body.append(p); const c = getComputedStyle(e), green = getComputedStyle(p).color; p.remove(); return { word: c.color === green, tint: c.backgroundColor !== 'rgba(0, 0, 0, 0)' }; });
+  expect(tag).toEqual({ word: true, tint: true });
+  for (const gone of ['.card-facts', '.badge.effort']) for (const el of await card.locator(gone).all()) await expect(el, gone).toBeHidden();
   await expect(card).not.toContainText('sched');
   await page.evaluate(() => (window as any).toggle('zz-busy'));
   await expect(card).toHaveClass(/expanded/);
-  await expect(card.locator('.card-dir').first()).toBeVisible();
+  await expect(card.locator('.card-facts')).toBeVisible();
+  await expect(card.locator('.branch-badge')).toHaveCount(0);   // no branch on a card, open or closed
   await expect(card).toContainText('sched');
 });
 
-test('nothing is heavier than 600, shouts in capitals on a badge, or counts on a global tab', async ({ page }) => {
+test('nothing is heavier than 600, or counts on a global tab', async ({ page }) => {
   await boot(page, 'light');
   const r = await page.evaluate(() => ({
     heavy: [...document.querySelectorAll<HTMLElement>('.card *, .tab-bar *, .header-row *')].filter(e => +getComputedStyle(e).fontWeight > 600).map(e => (e.closest('[id]')?.id || '') + '>' + e.tagName + ' ' + e.textContent!.slice(0, 20)).slice(0, 5),
-    caps: [...document.querySelectorAll('.card .badge, .card .status-badge')].filter(e => getComputedStyle(e).textTransform === 'uppercase').length,
     font: getComputedStyle(document.body).fontFamily.split(',')[0], digits: document.querySelector<HTMLElement>('.tab-bar')!.innerText.match(/\d+/)?.[0] || '',
   }));
-  expect(r).toEqual({ heavy: [], caps: 0, font: 'Inter', digits: '' });
+  expect(r).toEqual({ heavy: [], font: 'Inter', digits: '' });
+});
+
+test('one missed refresh keeps the status colours; a list over a minute old greys them', async ({ page }) => {
+  await boot(page, 'light');
+  const grey = (age: number) => page.evaluate(a => { localStorage.setItem('amux_sessions_cache_at', String(Date.now() - a)); (0, eval)("_sessionLoadError = { status: 503, reason: 'http_error' }; render()"); return document.getElementById('cards')!.classList.contains('workers-stale'); }, age);
+  expect(await grey(5_000)).toBe(false);
+  expect(await grey(120_000)).toBe(true);
+});
+
+test('the + menu keeps each entry on one line, and New worker uses the room there is', async ({ page }) => {
+  await boot(page, 'light');
+  await page.locator('#add-btn').click();
+  const m = await page.evaluate(() => { const b = document.getElementById('add-menu')!.getBoundingClientRect(); return { left: b.left, right: b.right, vw: innerWidth, tall: [...document.querySelectorAll('#add-menu .card-menu-item')].filter(e => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].filter(x => x.width > 30).map(x => Math.round(x.top / 12))).size > 1; }).map(e => e.textContent!.trim()) }; });
+  expect(m.tall).toEqual([]);
+  expect(m.left).toBeGreaterThanOrEqual(0);
+  expect(m.right).toBeLessThanOrEqual(m.vw);
+  await page.evaluate(() => { (window as any).closeAddMenu(); (window as any).openCreate(); });
+  const w = await page.locator('#create-overlay .edit-box').evaluate(e => e.getBoundingClientRect().width);
+  expect(w).toBeGreaterThanOrEqual(Math.min(640, m.vw - 48));
+  await page.screenshot({ path: test.info().outputPath('new-worker.png') });
+});
+
+test('no emoji: saved button labels draw Lucide icons, and every tab is free of picture characters', async ({ page }) => {
+  test.setTimeout(120_000);
+  await boot(page, 'light');
+  const html = await page.evaluate(() => ['\u{1F4E5} Load log', '\u2B06 Push', '\u2191 Up', '/clear', 'Yes'].map(l => (0, eval)('_chipLabelHtml')(l)));
+  expect(html.map(h => (h.match(/data-ic="([^"]+)"/) || [])[1] || null)).toEqual(['inbox', 'upload', 'arrow-up', null, null]);
+  expect(html.map(h => h.replace(/<svg.*<\/svg>/, '').trim())).toEqual(['Load log', 'Push', 'Up', '/clear', 'Yes']);
+  const found: string[] = [];
+  for (const t of await page.evaluate(() => [...document.querySelectorAll('.tab-bar button[id^="tab-"]')].map(b => b.id.slice(4)))) {
+    if (t === 'hotkeys') continue;   // the Globe key is printed on the keyboard as this symbol
+    await page.evaluate(v => (window as any).switchView(v), t);
+    await page.waitForTimeout(250);
+    found.push(...(await page.evaluate(() => (document.body.innerText.match(/.{0,12}[\u{1F300}-\u{1FAFF}\u25B6\u23F8].{0,12}/gu) || []))).map(x => t + ': ' + x));
+  }
+  expect([...new Set(found)]).toEqual([]);
 });

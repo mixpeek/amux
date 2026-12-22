@@ -44,7 +44,7 @@ test('LC-BLOCKED-OUTBOX: offline failed changes stay distinct from retryable edi
     // modal lists both, with only the failed one dismissible.
     await expect(badge).toHaveText(/^(1 failed|Sync error)$/);
     await badge.click();
-    const dismiss = modal.getByRole('button', {name:'Dismiss failed change', exact:true});
+    const dismiss = modal.getByRole('button', {name:'Clear failed change', exact:true});
     await expect(dismiss).toHaveCount(1);
     await checkpoint(page, info, 'offline-mixed-queue');
     await expect.poll(async()=>{const hit=await dismiss.boundingBox();return hit?Math.min(hit.width,hit.height):0;}).toBeGreaterThanOrEqual(44);

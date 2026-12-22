@@ -79,7 +79,7 @@ test('a model or provider change says where it stands, on the card and in the to
     // sideways (css-mobile rule): the row stays inside the card, and the
     // badge scrolls into view rather than adding a second row.
     if (testInfo.project.name === 'mobile') {
-      const row = (await card.locator('.badges').boundingBox())!;
+      const row = (await card.locator('.card-key').boundingBox())!;
       const c = (await card.boundingBox())!;
       expect(row.x + row.width, 'the badges row stays inside the card').toBeLessThanOrEqual(c.x + c.width + 1);
       await card.locator('.badge.model-change').scrollIntoViewIfNeeded();

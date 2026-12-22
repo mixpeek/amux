@@ -64,7 +64,7 @@ for (const [label, w, h] of [['desktop', 1280, 800], ['phone', 375, 740]] as con
   });
 }
 
-test('a plain load keeps the gear dropdown, which closes on an outside click', async ({ page }) => {
+test('a plain load opens Settings from the gear as a full page, which its Back closes', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await load(page, '/');
   expect(await page.evaluate(() => (window as any)._settingsWindowMode())).toBe(false);
@@ -73,7 +73,7 @@ test('a plain load keeps the gear dropdown, which closes on an outside click', a
   await expect(page.locator('#settings-menu')).toHaveClass(/open/);
   const b = await box(page);
   expect(b.mode).toBe(false);
-  expect(b.width).toBeLessThan(b.vw / 2);
-  await page.evaluate(() => document.body.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  expect(Math.abs(b.width - b.vw)).toBeLessThanOrEqual(1);
+  await page.locator('.settings-sidebar-back').click();
   await expect(page.locator('#settings-menu')).not.toHaveClass(/open/);
 });

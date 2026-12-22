@@ -89,7 +89,7 @@ test('snippets are added, kept through a re-render while unsaved, and saved', as
   const seen = await settle(page, { snippets: [{ trigger: 'my sig', text: 'Ethan' }] });
   await openSettings(page);
   await expect.poll(() => triggers(page)).toEqual(['my sig']);
-  await page.getByRole('button', { name: 'Add snippet' }).click();
+  await page.locator('.dict-set-actions').getByRole('button', { name: 'Add snippet' }).click();
   await page.locator('.dict-snip-trigger').nth(1).fill('booking link');
   await page.locator('.dict-snip-text').nth(1).fill('https://mixpeek.com/demo');
   // A background repaint must not wipe a snippet being typed.

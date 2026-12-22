@@ -45,7 +45,7 @@ test('network interruption keeps the prior reading and closing the panel stops p
  await open(page); await page.clock.fastForward(30001);
  await expect(claude(page)).toContainText('38% left');
  await expect(page.locator('.usage-connection-note')).toContainText('reconnecting automatically');
- await page.locator('#settings-btn').click(); const before=calls;
+ await page.locator('.settings-sidebar-back:visible, #settings-close:visible').first().click(); const before=calls;
  await page.clock.fastForward(60001);expect(calls).toBe(before);
 });
 test('a stale reading from an ended window is labelled historical',async({page})=>{

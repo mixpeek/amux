@@ -40,6 +40,8 @@ test('the worker activity banner scrolls away with the board instead of staying 
   await expect(banner).toBeVisible();
 
   const panel = page.locator('#peek-issues-panel');
+  // The panel redraws as its reads land; measure once the banner is on screen.
+  await expect.poll(async () => (await banner.boundingBox())?.y ?? -1).toBeGreaterThan(0);
   const before = (await banner.boundingBox())!.y;
   // PRECONDITION: there is something to scroll. Without this the test passes on
   // a board short enough that nothing moves, which is the vacuous green.

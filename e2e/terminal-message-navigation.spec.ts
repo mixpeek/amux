@@ -308,7 +308,7 @@ test('toolbar has one horizontal row, explicit filters and reachable named actio
 
   await page.locator('#peek-overlay').getByRole('button', { name: 'Worker actions', exact: true }).click();
   const tabs = page.getByRole('button', { name: 'Customize worker tabs' });
-  await expect(tabs).toHaveText('⊞'); // grid icon introduced by 7e0b0ecb; accessible name stays explicit
+  await expect(tabs.locator('svg')).toBeVisible();   // a Lucide icon, shown with text-only tabs too; the accessible name stays explicit
   await expect(tabs).toHaveAttribute('title', 'Show, hide or reorder worker tabs');
   const box = await tabs.boundingBox();
   expect(box!.width).toBeGreaterThanOrEqual(44);

@@ -101,7 +101,7 @@ test('validation refuses what would break the UI, before it applies', () => {
   // Text, lines and status colors come from amux (amux.io/brand): a theme's own are not used.
   const kept = themeValidate({ ...ok, colors: { ...ok.colors, text: '#151515', red: '#00ff00' } });
   assert.ok(kept.ok, JSON.stringify(kept.errors));
-  assert.ok(kept.theme.colors.text === '#dfe3ec' && kept.theme.colors.red === '#f39a9a', JSON.stringify(kept.theme && kept.theme.colors));
+  assert.ok(kept.theme.colors.text === '#f1f4f9' && kept.theme.colors.red === '#f7a3a3', JSON.stringify(kept.theme && kept.theme.colors));
   assert.ok(kept.warnings.some(w => /come from amux/.test(w)), kept.warnings.join(' '));
   assert.ok(themeValidate({ ...ok, colors: { ...ok.colors, mystery: '#000000' } }).warnings.some(w => /mystery/.test(w)));
 });

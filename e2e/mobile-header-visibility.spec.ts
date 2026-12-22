@@ -28,9 +28,9 @@ test('loaded fleet header controls stay visible and operable at phone widths',as
     const tops=await page.locator('#cmdk-btn,#conn-status,#notif-btn,#rate-limit-pill,#add-btn,#settings-btn').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().top));
     expect(Math.max(...tops)-Math.min(...tops)).toBeLessThanOrEqual(1);
     await page.locator('#settings-btn').click();await expect(page.locator('#settings-menu')).toBeVisible();
-    expect(await page.locator('#settings-menu').evaluate(e=>e.getBoundingClientRect().top)).toBeGreaterThanOrEqual((await page.locator('#settings-btn').boundingBox())!.y+44);
+    expect(await page.locator('#settings-menu').evaluate(e=>e.getBoundingClientRect().width)).toBe(width);
     await page.screenshot({path:info.outputPath('header-settings-'+width+'.png')});
-    await page.locator('#settings-btn').click();
+    await page.locator('#settings-close').click();
     await page.locator('#add-btn').click();await expect(page.locator('#add-menu')).toBeVisible();
     await page.locator('#add-btn').click();
   }

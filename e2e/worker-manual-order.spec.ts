@@ -72,15 +72,19 @@ async function drag(page: Page, from: string, onto: string, during: { midway?: s
   await page.mouse.up();
 }
 
-test('under a computed sort the grip is hidden, keeps its space, and the card is not a grab target', async ({ page }) => {
+test('under a computed sort there is no grip and no gap for one, and the card is not a grab target', async ({ page }) => {
   await prepare(page, { tall: true, sort: 'natural' });
   const g = grip(page, 'alpha');
-  await expect(g).toHaveCSS('visibility', 'hidden');
-  const box = await g.boundingBox();
-  expect(box && box.width).toBeGreaterThan(10);   // its space is kept
+  await expect(g).toHaveCount(1);
+  await expect(g).toBeHidden();
+  expect(await g.boundingBox()).toBeNull();   // a closed card lines up with no empty column
   await expect(page.locator('#cards .card[data-session="alpha"]')).not.toHaveCSS('cursor', 'grab');
   const before = await names(page);
-  await drag(page, 'charlie', 'alpha');
+  // With no grip to hold, dragging the card itself moves nothing.
+  const at = async (n: string) => (await page.locator(`#cards .card[data-session="${n}"]`).boundingBox())!;
+  const from = await at('charlie'), to = await at('alpha');
+  await page.mouse.move(from.x + 5, from.y + 5); await page.mouse.down();
+  await page.mouse.move(to.x + 5, to.y + 5, { steps: 8 }); await page.mouse.up();
   expect(await names(page)).toEqual(before);
 });
 
@@ -154,8 +158,11 @@ test('clicking a card body expands it under Manual, without starting a drag', as
   await prepare(page, { sort: 'manual', order: arranged });
   const card = page.locator('#cards .card[data-session="bravo"]');
   await card.scrollIntoViewIfNeeded();
-  // The directory line: plain card body, not the title, grip, menu or chips.
-  await card.locator('.card-dir').first().click();
+  // The card's own padding: plain card body, not the title, grip, menu or chips.
+  // The labelled facts show only once the card is open.
+  await expect(card.locator('.card-facts')).toHaveCount(0);
+  await card.click({ position: { x: 5, y: 5 } });
+  await expect(card.locator('.card-facts')).toBeVisible();
   await expect(card).toHaveClass(/expanded/);
   expect(await names(page)).toEqual(['pin-a', 'pin-b', 'alpha', 'bravo', 'charlie']);
 });

@@ -24,10 +24,10 @@ test('a worker with YOLO on has no YOLO pill on its card', async ({ page, reques
     const card = page.locator(`.card[data-session="${name}"]`).locator('visible=true').first();
     await expect(card).toBeVisible({ timeout: 15_000 });
     // The badge row is drawn (the model is in it) without the pill.
-    await expect(card.locator('.badges .badge.model')).toContainText('opus');
+    await expect(card.locator('.card-key .badge.model')).toContainText('opus');
     await expect(card.locator('.badge').filter({ hasText: /yolo/i })).toHaveCount(0);
     await page.evaluate(async () => { await (window as any).fetchSessions(); (window as any).render(); });
-    await expect(card.locator('.badges .badge.model')).toContainText('opus');
+    await expect(card.locator('.card-key .badge.model')).toContainText('opus');
     await expect(card.locator('.badge').filter({ hasText: /yolo/i })).toHaveCount(0);
     if (process.env.AMUX_SHOT_DIR) await card.screenshot({ path: `${process.env.AMUX_SHOT_DIR}/card-${testInfo.project.name}.png` });
   } finally {

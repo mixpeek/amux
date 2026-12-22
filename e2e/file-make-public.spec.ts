@@ -78,7 +78,7 @@ test('Make public: a file\'s menus make its public link, copy it, and list it in
 
     // 2. The right-click menu, on the same file: the same link, still one row.
     await rightClickPath(page, file);
-    const labels = (await page.locator('#file-ctx-menu .card-menu-item').allTextContents()).map(s => s.trim().replace(/^\S+\s+/, ''));
+    const labels = (await page.locator('#file-ctx-menu .card-menu-item').allTextContents()).map(s => s.trim().replace(/^[^\w]+\s*/, ''));
     expect(labels).toContain('Make public');
     await page.locator('#file-ctx-menu .card-menu-item', { hasText: 'Make public' }).click();
     await expect(modalMsg).toContainText('was already public', { timeout: 15000 });

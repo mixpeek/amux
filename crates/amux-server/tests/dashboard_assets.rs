@@ -1750,28 +1750,28 @@ fn the_worker_list_card_has_no_attach_file_button() {
     );
 }
 
-/// The settings menu must ESCAPE the sticky .header-row (position:sticky;
-/// z-index:40) on mobile, or its absolutely-positioned dropdown paints behind
-/// #session-view and is invisible (owner, 2026-09-12: "when I press the
-/// settings button on mobile I don't see anything"). Only leaving that stacking
-/// context (position:fixed) works; raising z-index does not. Pin the mobile
-/// fixed override so a later refactor cannot silently re-trap it.
+/// Settings is a full page (owner, 2026-12-22: "the settings popup should be full
+/// screen") and a child of the sticky .header-row, whose stacking level once hid it
+/// behind the session view (owner, 2026-09-12: "when I press the settings button on
+/// mobile I don't see anything"). So it is fixed at every size and the header is
+/// lifted while it is open. e2e/settings-in-view.spec.ts looks at the result.
 #[test]
-fn the_mobile_settings_menu_escapes_the_sticky_header() {
+fn settings_is_a_fixed_page_lifted_out_of_the_sticky_header() {
     let css = asset("app.css");
-    // Locate the actual selector and declarations. A character budget after
-    // a prose marker failed as soon as the rationale exceeded that budget.
-    let rule = regex::Regex::new(
-        r"(?s)@media\s*\(max-width:\s*600px\)\s*\{\s*\.settings-menu\s*\{([^}]+)",
-    )
-    .unwrap();
-    let captures = rule
+    let menu = regex::Regex::new(r"(?s)\n\s*\.settings-menu\s*\{([^}]+)\}")
+        .unwrap()
         .captures(&css)
-        .expect("the mobile settings-menu rule must be present");
-    let block = &captures[1];
+        .expect("the settings-menu rule must be present")[1]
+        .to_string();
     assert!(
-        block.contains("position: fixed"),
-        "the mobile settings-menu override must use position:fixed to leave the header stacking context"
+        menu.contains("position: fixed") && menu.contains("inset:"),
+        "Settings must fill the window: {menu}"
+    );
+    assert!(
+        regex::Regex::new(r"\.header-row:has\(\.settings-menu\.open\)\s*\{\s*z-index:")
+            .unwrap()
+            .is_match(&css),
+        "the sticky header must be lifted while Settings is open, or it traps the page behind the view"
     );
 }
 

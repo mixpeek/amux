@@ -240,7 +240,7 @@ test('a press on a container never speaks its whole text as the action name', as
 // A read a press starts shows progress and never locks the control (AMUX-5373).
 // Opening Settings fires its loads as reads; locking on them kept the Settings
 // button disabled until they returned, so the menu could not be closed.
-test('Settings: its loading reads show progress but the toggle stays pressable', async ({page}) => {
+test('Settings: its loading reads show progress and never hold its way out', async ({page}) => {
   await boot(page);
   await page.route('**/api/**', async route => {
     if (route.request().method() !== 'GET') return route.fallback();
@@ -253,7 +253,8 @@ test('Settings: its loading reads show progress but the toggle stays pressable',
   // Positive control: the press DID bind a read, or this test proves nothing.
   await expect(btn).toHaveClass(/press-busy/, {timeout: 1000});
   await expect(btn).toBeEnabled();
-  await btn.click({timeout: 1500});
+  // Settings covers the gear, so its own Back (Close on a phone) is the way out.
+  await page.locator('.settings-sidebar-back:visible, #settings-close:visible').first().click({timeout: 1500});
   await expect(page.locator('#settings-menu')).toBeHidden();
 });
 

@@ -35,9 +35,10 @@ test('LC-TORRENT: populated progress, pause, resume and removal render at each v
     return { name: button.getAttribute('aria-label'), width, height };
   }));
   await info.attach('torrent-touch-targets', { body: JSON.stringify(targets), contentType: 'application/json' });
+  const need = page.viewportSize()!.width <= 600 ? 44 : 32;   // a thumb on a phone, a pointer on a desktop
   for (const target of targets) {
-    expect(target.width, `${target.name}: touch target width`).toBeGreaterThanOrEqual(44);
-    expect(target.height, `${target.name}: touch target height`).toBeGreaterThanOrEqual(44);
+    expect(target.width, `${target.name}: touch target width`).toBeGreaterThanOrEqual(need);
+    expect(target.height, `${target.name}: touch target height`).toBeGreaterThanOrEqual(need);
   }
   await checkpoint(page, info, 'torrent-active-fixture');
   await list.getByRole('button', { name: 'Pause', exact: true }).click();

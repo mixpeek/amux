@@ -24,7 +24,7 @@ async function openTeam(page: Page): Promise<void> {
     await page.click('#settings-btn');
   }
   await expect(menu).toHaveClass(/open/);
-  await page.locator('#settings-tabs [data-stab=account]').click();
+  await page.locator('#settings-menu [data-stab=account]:visible').first().click();
   await expect(page.locator('#settings-team-section')).toBeVisible();
 }
 

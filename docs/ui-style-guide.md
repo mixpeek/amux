@@ -39,13 +39,20 @@ status gets its own shape: circle-check, circle-alert, octagon-x.
 **Quiet by default** (owner, 2026-12-22: "way too colorful and playful, it needs to be
 more serious"; measured from Athena's web and Mac apps). `e2e/serious-look.spec.ts` holds it.
 
-- One accent. Everything else is text, dim text and hairlines. A status is a dot and a
-  plain word; only what needs the owner (amber) or failed (red) is coloured text.
-- A label chip is `--bg-inset` with `--dim` text. No coloured fill per kind, no capitals.
-- 600 is the heaviest weight. Capitals only on small section headings.
+- One accent. Everything else is text, dim text and hairlines. A worker's status is
+  the one coloured tag (`.status-badge`, owner, 2026-12-22): set `--dot` for the state and
+  the dot, word and 10% tint follow. Working green, waiting amber, blocked or limited red,
+  background and queued blue, review purple, idle grey.
+- A label chip is `--bg-inset` with `--dim` text. No coloured fill per kind. A worker
+  card is the exception: its group is an accent pill and its model a cyan tag.
+- 600 is the heaviest weight. Capitals only on small section headings and a worker card's
+  status, model and Isolated tags.
 - Every text colour reads at 4.5:1 or better on `--bg`, `--bg-inset` and `--card`, in both
   themes. Never fade text with `opacity`, and never mix a text colour toward black or white:
-  use the token. A tint behind its own colour is 10% at most.
+  use the token. A tint behind its own colour is 14% at most.
+- On a worker card the status, groups and model (`.card-key`) are the strongest thing after the
+  name (owner, 2026-12-22). An open card is parts with a rule between: the task, what the worker
+  is for, then labelled facts (`dl.card-facts`).
 - A closed worker card says who, how it is going and on what. The rest is in the open card.
 - No emoji as icons, and no counts on the global tabs.
 

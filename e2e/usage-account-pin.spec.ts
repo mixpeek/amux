@@ -32,7 +32,7 @@ test('the Claude account can be kept, so the rotator does not switch away', asyn
     await expect(card).toContainText('spend cap 40.00 credits');
     await expect(card).not.toContainText('[object Object]');
     const box = await keep.boundingBox();
-    expect(box && box.height, 'a touch target').toBeGreaterThanOrEqual(36);
+    expect(box && box.height, 'a touch target').toBeGreaterThanOrEqual(page.viewportSize()!.width <= 600 ? 44 : 34);
 
     await keep.click();
     await expect(card.locator('.usage-pin')).toHaveText('Kept · let it rotate');

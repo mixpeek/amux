@@ -46,7 +46,8 @@ try {
   await amux.down();
   await page.evaluate(() => typeof fetchSessions === 'function' && fetchSessions()).catch(() => {});
   await waitFor('client notices the outage', () => page.evaluate(() => !!_sessionLoadError || !online), 30000, 500);
-  await page.evaluate(() => { try { render(); } catch (e) {} });
+  // Statuses grey once the saved list is over a minute old; age it rather than wait.
+  await page.evaluate(() => { localStorage.setItem('amux_sessions_cache_at', String(Date.now() - 120000)); try { render(); } catch (e) {} });
   await shot(page, '1-offline-list');
   check('offline: the saved worker is still listed', await card.isVisible());
   check('offline: no "cached workers are hidden" gate', await page.locator('.offline-cache-gate').count() === 0);

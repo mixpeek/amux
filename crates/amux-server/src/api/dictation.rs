@@ -1219,7 +1219,7 @@ async fn stats(State(state): State<AppState>) -> Response {
                 "SELECT DISTINCT date(ts / 1000, 'unixepoch', 'localtime') AS d \
                  FROM dictation_history ORDER BY d DESC")?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-            for r in rows { if let Ok(d) = r { days.push(d); } }
+            for d in rows.flatten() { days.push(d); }
         }
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         let mut streak = 0i64;

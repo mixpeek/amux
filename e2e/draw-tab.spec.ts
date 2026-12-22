@@ -489,12 +489,14 @@ test('Draw: live mode is zen mode inside the amux shell, and every exit restores
       await expect(page.locator('#draw-view .draw-head')).toBeHidden();
       await expect(page.locator('#draw-view .draw-status')).toBeHidden();
       await expect(page.locator('#draw-lib')).not.toBeInViewport();
-      const shellBottom = Math.max(...before.filter(s => s.visible).map(s => s.bottom!));
+      const shellBottom = Math.max(...before.filter(s => s.visible && s.bottom! < vh / 2).map(s => s.bottom!));   // not the tabs at the side, which reach the floor
       const c = (await page.locator('#draw-host').boundingBox())!;
       const m = { c, shellBottom, vw, vh, sw: await page.evaluate(() => document.documentElement.scrollWidth) };
       expect(c.y, label + ' canvas starts below the shell ' + JSON.stringify(m)).toBeGreaterThanOrEqual(shellBottom - 1);
       expect(c.y - shellBottom, label + ' and right below it ' + JSON.stringify(m)).toBeLessThan(24);
-      expect(c.x, JSON.stringify(m)).toBeLessThanOrEqual(isPhone(page) ? 1 : 24);
+      // A wide window has its tabs at the side; the canvas starts right beside them.
+      const side = await page.evaluate(() => document.body.classList.contains('nav-side') ? document.querySelector('.tab-bar-outer')!.getBoundingClientRect().right : 0);
+      expect(c.x - side, JSON.stringify(m)).toBeLessThanOrEqual(isPhone(page) ? 1 : 24);
       expect(c.x, JSON.stringify(m)).toBeGreaterThanOrEqual(-1);
       expect(c.x + c.width, JSON.stringify(m)).toBeGreaterThanOrEqual(vw - (isPhone(page) ? 1 : 24));
       expect(c.x + c.width, JSON.stringify(m)).toBeLessThanOrEqual(vw + 1);
@@ -747,7 +749,7 @@ for (const zoom of ['130', '80']) {
     await page.evaluate(() => (0, eval)('_draw').api.setActiveTool({type: 'freedraw'}));
     await page.waitForTimeout(300);
     const box = (await page.locator('#draw-host canvas.interactive').boundingBox())!;
-    const y = Math.round(box.y + box.height * 0.5), x0 = Math.round(box.x + box.width * 0.3), x1 = Math.round(box.x + box.width * 0.7);
+    const y = Math.round(box.y + box.height * 0.5), x0 = Math.round(box.x + box.width * 0.45), x1 = Math.round(box.x + box.width * 0.85);   // right of the stroke panel
     await page.mouse.move(x0, y); await page.mouse.down();
     for (let i = 1; i <= 20; i++) await page.mouse.move(x0 + (x1 - x0) * i / 20, y);
     await page.mouse.up();

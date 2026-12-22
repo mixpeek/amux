@@ -76,7 +76,7 @@ test('phone Board: no second title, the + in reach, an open column on the first 
   await expect(page.locator('#board-columns > .board-col').first()).toHaveAttribute('data-col', 'backlog');
 
   await page.setViewportSize({ width: 1400, height: 900 });
-  await expect(page.locator('#board-view .board-page-heading h1'), 'desktop keeps its title').toBeVisible();
+  await expect(page.locator('#page-title'), 'a wide window names the page in its top bar').toHaveText('Board');
 });
 
 // Same request: the phone Scheduler keeps one row of pills (with the + at its

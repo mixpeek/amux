@@ -7,7 +7,7 @@ const source=fs.readFileSync('crates/amux-dashboard/static/app.js','utf8');
 const code=source.slice(source.indexOf('function _workerStatus('),source.indexOf('function _sessStatusKey('))
  +source.slice(source.indexOf('const _workerLifecyclePending ='),source.indexOf('function updatePeekStatus()'));
 function badge(worker) {
- const ctx=vm.createContext({esc:String,escJs:String,_agentsChip:()=>'',_waitingTitle:()=>'',_waitingLabel:()=> 'needs input',_idleMovedTitle:()=>'',_idleMovedSuffix:()=>''});
+ const ctx=vm.createContext({esc:String,escJs:String,_icon:n=>`<svg data-ic="${n}"></svg>`,_agentsChip:()=>'',_waitingTitle:()=>'',_waitingLabel:()=> 'needs input',_idleMovedTitle:()=>'',_idleMovedSuffix:()=>''});
  vm.runInContext(code,ctx);
  return ctx._workerExecutionBadge({name:'test-worker',...worker},{});
 }
@@ -51,7 +51,7 @@ for (const isolated of [true,false]) test(`empty Send on a${isolated?'n isolated
  assert.deepEqual(none.slice(0,2),['POST /api/sessions/raw/send {"text":""}','raw:Enter']);
 });
 test('the worker-details header pill is the status-evidence button, with no separate info icon',()=>{
- const ctx=vm.createContext({esc:String,escJs:String,_agentsChip:()=>'',_waitingTitle:()=>'',_waitingLabel:()=> 'needs input',_idleMovedTitle:()=>'',_idleMovedSuffix:()=>''});
+ const ctx=vm.createContext({esc:String,escJs:String,_icon:n=>`<svg data-ic="${n}"></svg>`,_agentsChip:()=>'',_waitingTitle:()=>'',_waitingLabel:()=> 'needs input',_idleMovedTitle:()=>'',_idleMovedSuffix:()=>''});
  vm.runInContext(code,ctx);
  const header=ctx._workerExecutionBadge({name:'test-worker',running:true,status:'idle'},{},{inspect:false});
  assert.doesNotMatch(header,/ⓘ/);

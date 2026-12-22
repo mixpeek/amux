@@ -296,3 +296,25 @@ test('a send the server refused is still refused, with its status recorded',asyn
  assert.equal(h.queue[0].needs_decision,'refused');assert.equal(h.queue[0].refused_status,403);
  assert.equal(h.run('_outboxSettleDecisions(offlineQueue)'),0,'a real refusal is not re-armed');
 });
+
+// The owner, 2026-12-22: a "Send to desktop" pending for 32 hours ("this keeps
+// happening"). It was a bare Send with no text, re-sent 8,202 times in a day.
+test('an answer of "nothing to deliver" settles the send instead of circling',async()=>{
+ const h=harness([pending({options:{method:'POST',headers:{},body:JSON.stringify({text:'',msg_id:'same-identity'})}})],[{status:200,body:{ok:true,message:'no suggestion found',submitted:false,submission:'no_effect'}}]);
+ await h.drain();
+ assert.equal(h.queue.length,0);assert.equal(h.requests.length,1);
+});
+test('a send released again and again stops at the cap and waits for the reader',async()=>{
+ const released={status:200,body:{accepted:false,released:true,delivered:false,msg_id:'same-identity'}},vague={status:200,body:{ok:true,submission:'unverified'}};
+ const h=harness([pending({delivery_uncertain:true})],[released,vague,released,vague,released,vague,released]);
+ for(let i=0;i<4;i++)await h.drain();
+ assert.equal(h.requests.filter(r=>r.opts.method==='POST').length,3);
+ assert.equal(h.queue.length,1);assert.equal(h.queue[0].needs_decision,'unconfirmed');
+ assert(h.signals.some(s=>s.kind==='acceptance_release_loop'&&s.releases===4));
+});
+test('a blank Send does not outlive the moment it was pressed; a message with text does',()=>{
+ const h=harness([],[]);
+ const kept=h.run(`(()=>{const at=Date.now()-3*60000,mk=(id,text)=>({id,url:'/api/sessions/w/send',options:{body:JSON.stringify({text,msg_id:id})},timestamp:at});
+  const list=[mk('blank',''),mk('words','hello')];const dropped=_outboxDropLifecycle(list);return JSON.stringify([list.map(q=>q.id),dropped.map(d=>d.action+':'+d.worker)]);})()`);
+ assert.equal(kept,'[["words"],["enter:w"]]');
+});

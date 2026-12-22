@@ -2,8 +2,8 @@
 // strip above the header had grown to 17,536px, so the header and its gear sat
 // far below the first screen, and the Settings menu hung under the gear: in an
 // 832px Mac app window it started 55px from the bottom. Now the strip scrolls
-// inside 45% of the window, and Settings opens fully inside the window
-// wherever the gear is (app.js _settingsPlace).
+// inside 45% of the window, and Settings is a full page wherever the gear is
+// (owner, 2026-12-22: "the settings popup should be full screen").
 import { test, expect, Page } from './fixtures';
 
 function held(i: number) {
@@ -45,17 +45,17 @@ test('many held emails leave the header and its gear on the first screen', async
   await page.locator('#settings-btn').click();
   await expect(page.locator('#settings-menu')).toHaveClass(/open/);
   const b = await menuBox(page);
-  expect(b.top).toBeGreaterThanOrEqual(0);
-  expect(b.bottom).toBeLessThanOrEqual(b.vh + 1);
   expect(b.hit).toBe(true);
-  expect(b.right - b.left).toBeLessThanOrEqual(460);
-  // Its tab row is not under the page's own tab bar.
-  const bar = await page.evaluate(() => (document.getElementById('chrome-tabs-bar')?.getBoundingClientRect().bottom) || 0);
-  expect(b.top).toBeGreaterThanOrEqual(bar);
+  // The whole window under the page's own tab bar, and no gap at any edge.
+  const bar = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chrome-tab-h')) || 0);
+  expect(Math.abs(b.top - bar)).toBeLessThanOrEqual(1);
+  expect(b.left).toBe(0);
+  expect(Math.abs(b.right - b.vw)).toBeLessThanOrEqual(1);
+  expect(Math.abs(b.bottom - b.vh)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: test.info().outputPath('settings-with-held-mail.png') });
 });
 
-test('a gear low in the window opens Settings beside it, inside the window, and the gear still closes it', async ({ page }) => {
+test('a gear low in the window still opens the full page, and Back or Escape closes it', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 832 });
   await open(page, 1);
   // Push the header to the bottom edge, as any tall strip above it would.
@@ -63,20 +63,43 @@ test('a gear low in the window opens Settings beside it, inside the window, and 
     const d = document.createElement('div'); d.style.height = (innerHeight - 70) + 'px';
     const h = document.querySelector('.header-row')!; h.parentNode!.insertBefore(d, h); scrollTo(0, 0);
   });
+  const menu = page.locator('#settings-menu');
   await page.locator('#settings-btn').click();
   const b = await menuBox(page);
-  expect(b.top).toBeGreaterThanOrEqual(0);
-  expect(b.bottom).toBeLessThanOrEqual(b.vh + 1);
-  expect(b.left).toBeGreaterThanOrEqual(0);
+  expect(b.bottom - b.top).toBeGreaterThan(b.vh * 0.9);
   expect(b.hit).toBe(true);
+  await page.locator('.settings-sidebar-back').click();
+  await expect(menu).not.toHaveClass(/open/);
   await page.locator('#settings-btn').click();
-  await expect(page.locator('#settings-menu')).not.toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(menu).not.toHaveClass(/open/);
 });
 
-test('on a phone the menu keeps its own placement', async ({ page }) => {
+test('on a phone Settings fills the screen with its tabs and a way out on the first row', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await open(page, 1);
   await page.evaluate(() => (window as any).toggleSettings());
-  const pos = await page.evaluate(() => document.getElementById('settings-menu')!.style.position);
-  expect(pos).toBe('');
+  const b = await menuBox(page);
+  expect(b.left).toBe(0);
+  expect(Math.abs(b.right - b.vw)).toBeLessThanOrEqual(1);
+  expect(b.bottom - b.top).toBeGreaterThan(b.vh * 0.9);
+  for (const tab of ['General', 'Workers', 'Notifications', 'Connections', 'Account']) {
+    const t = page.locator('#settings-tabs').getByRole('button', { name: tab, exact: true });
+    await t.click();
+    await expect(t).toHaveClass(/active/);
+    await expect(page.locator('#settings-close')).toBeInViewport({ ratio: 1 });   // pinned while the strip scrolls
+  }
+  await page.screenshot({ path: test.info().outputPath('settings-phone.png') });
+  await page.locator('#settings-close').click();
+  await expect(page.locator('#settings-menu')).not.toHaveClass(/open/);
+});
+
+test('Settings opened with a worker on screen covers the worker, and its sections use the full width', async ({ page }) => {
+  await open(page, 1);
+  await page.evaluate(() => { document.getElementById('peek-overlay')!.removeAttribute('hidden'); document.getElementById('peek-overlay')!.classList.add('active'); (window as any).toggleSettings(); });
+  const b = await menuBox(page);
+  expect(b.hit).toBe(true);
+  const gap = await page.evaluate(() => { const c = document.getElementById('settings-content')!.getBoundingClientRect(), p = document.querySelector('.settings-tab-panel.active')!.getBoundingClientRect(); return { left: p.left - c.left, right: innerWidth - p.right }; });
+  expect(gap.left).toBe(0);
+  expect(gap.right).toBeLessThanOrEqual(16);   // a scrollbar at most
 });

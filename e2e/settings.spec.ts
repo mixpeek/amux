@@ -594,7 +594,7 @@ test('settings_about_modal_open_close', async ({ page }) => {
   await settle(page);
   await openSettings(page);
 
-  await page.locator('#settings-menu span', { hasText: 'About amux' }).click();
+  await page.locator('#settings-menu span', { hasText: 'About & token stats' }).click();
   await expect(page.locator('#settings-menu')).not.toHaveClass(/open/);
   const overlay = page.locator('#about-overlay');
   await expect(overlay).toHaveClass(/active/);

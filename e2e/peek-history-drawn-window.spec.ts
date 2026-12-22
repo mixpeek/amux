@@ -25,7 +25,7 @@ const hist = (page: import('@playwright/test').Page) => page.locator('#pk-hist')
 
 test('only the recent scrollback is drawn, behind one bar naming the rest', async ({ page }) => {
   const hidden = LINES - 3000;
-  await expect(hist(page).locator('.peek-hist-more')).toHaveText(`▲ Show ${hidden.toLocaleString()} earlier lines`);
+  await expect(hist(page).locator('.peek-hist-more')).toHaveText(`Show ${hidden.toLocaleString()} earlier lines`);
   await expect(hist(page)).toContainText(`scrollback line ${LINES} here`);
   await expect(hist(page)).toContainText(`scrollback line ${hidden + 1} here`);
   await expect(hist(page)).not.toContainText(`scrollback line ${hidden} here`);

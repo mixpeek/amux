@@ -45,7 +45,7 @@ const items = (page: Page) => page.locator('#file-ctx-menu .card-menu-item').all
 test('right-click a file link: open it or open it in a new window', async ({ page }, info) => {
   await openPeek(page);
   await rightClickPath(page, FILE);
-  const labels = (await items(page)).map(s => s.trim().replace(/^\S+\s+/, ''));
+  const labels = (await items(page)).map(s => s.trim().replace(/^[^\w]+\s*/, ''));
   expect(labels).toEqual(['Open', 'Open in new window', 'Copy path', 'Make public']);
   await page.screenshot({ path: info.outputPath('file-link-menu.png') });
 

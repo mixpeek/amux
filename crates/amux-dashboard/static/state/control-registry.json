@@ -1446,6 +1446,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_connClearPending": {
+      "kind": "command._connClearPending",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_connConnect": {
       "kind": "command._connConnect",
       "feedback_required": true,

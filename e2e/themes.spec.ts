@@ -86,6 +86,9 @@ async function probe(page: Page, on: boolean) {
   }, on);
 }
 
+// A prefs read still in the route handler when a test ends is not that test's failure.
+test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }); });
+
 test('every built-in theme is offered in Settings and applies to the whole UI at once', async ({ page }) => {
   await boot(page);
   const ids = await page.evaluate(() => (window as any).themeAll().map((t: any) => t.name));
@@ -285,12 +288,12 @@ test('a theme sets its ground and accent; amux keeps text, lines and status colo
   // The theme's own ground and accent are used ...
   expect(r.colors).toMatchObject({ bg: '#101820', card: '#18222c', accent: '#ff4fa3' });
   // ... and amux's text, lines and status colors, whatever the file says.
-  expect(r.colors).toMatchObject({ text: '#dfe3ec', red: '#f39a9a', border: '#43464c' });
+  expect(r.colors).toMatchObject({ text: '#f1f4f9', red: '#f7a3a3', border: '#4a5059' });
   expect(r.warn).toContain('come from amux');
-  expect(r.light).toMatchObject({ text: '#0f172a', green: '#046a4e', accent: '#2b50aa' });
+  expect(r.light).toMatchObject({ text: '#0b1220', green: '#046a4e', accent: '#2b50aa' });
   // Built-in themes from elsewhere follow the same rule; amux Dark is the brand palette.
-  expect(r.dracula).toMatchObject({ bg: '#282a36', accent: '#bd93f9', red: '#f39a9a', text: '#dfe3ec' });
-  expect(r.amux).toMatchObject({ bg: '#2a2d32', accent: '#8fb0fb', text: '#dfe3ec' });
+  expect(r.dracula).toMatchObject({ bg: '#282a36', accent: '#bd93f9', red: '#f7a3a3', text: '#f1f4f9' });
+  expect(r.amux).toMatchObject({ bg: '#1e2125', accent: '#93b4ff', text: '#f1f4f9' });
   expect(r.amuxName).toBe('amux Dark');
 });
 
