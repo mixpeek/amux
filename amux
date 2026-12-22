@@ -13672,11 +13672,58 @@ Plain markdown with headings, short paragraphs, no filler. Say plainly when some
 # a gate that compiles nothing (scripts/land_gate_weight.py) stood in the same
 # line: 13 of 43 waits in one day, 20.3 h, for browser tests of 42 s. Those have
 # AMUX_LAND_GATE_LIGHT_SLOTS (default 1; 0 puts them back in the one line).
-land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot dir taken
+#
+# ONE GATE FOR ONE WORKER'S WAITING LANDS (MSG-162392, 12-22). Nine gates waited,
+# six of them one worker's, some for 5 h. A gate that takes a slot now claims the
+# same worker's other waiters in this line and tests one stack of all of them
+# (land_gate_fold_run, scripts/land_gate_fold.py). AMUX_LAND_FOLD=0 turns it off;
+# AMUX_LAND_FOLD_MAX (4) bounds the waiters taken along. The files, beside the
+# slots: a ticket that may be claimed carries its worker, checkout and git dir on
+# lines 3 to 5; fold-<ticket> is a directory, so one mkdir decides between a
+# holder claiming the waiter and the waiter taking a slot itself; its `by` names
+# the holder and its slot; its `result` is "pass <sha>" or "fail <sha>". A
+# claimed waiter keeps its ticket and starts nothing while it waits.
+land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot dir taken, or "folded"
   local slots=$1 dir=$2 me=$3 kind=${4:+$4 } i s pid waited=0 said=0 m w free place live_w ticket="" eff swp busy narrowed=0
-  local pids alive start now_start nl=$'\n'
+  local pids alive start now_start nl=$'\n' claim="" ident="${fold_ident:-}" solo=0 hpid hslot opid gone res sha told=0 unnamed=0
   mkdir -p "$dir"
   while :; do
+    if [ -n "$claim" ] && [ -d "$claim" ]; then
+      # Claimed by a gate of this worker. Whether that gate is gone is read
+      # BEFORE its result: it writes the result first and frees its slot after.
+      hpid=""; hslot=""; opid=""; gone=0; res=""; sha=""
+      { { read -r hpid; IFS= read -r hslot; } < "$claim/by"; } 2>/dev/null || true
+      if [ -z "$hslot" ]; then
+        unnamed=$((unnamed + 1)); [ "$unnamed" -lt 6 ] || gone=1   # killed between its mkdir and its write
+      else
+        unnamed=0
+        { read -r opid _ < "$hslot/owner"; } 2>/dev/null || true
+        { [ "$opid" = "$hpid" ] && kill -0 "$hpid" 2>/dev/null; } || gone=1
+      fi
+      { read -r res sha < "$claim/result"; } 2>/dev/null || true
+      if [ "$res" = pass ] && [ "$(git rev-parse HEAD 2>/dev/null)" = "$sha" ]; then
+        echo "amux land: this change passed in the land gate of pid $hpid, stacked with it, after ${waited}s; it takes no slot of its own (verdict=land_gate_folded_pass)" >&2
+        rm -rf -- "$ticket" "$claim"
+        echo folded; return 0
+      elif [ "$res" = pass ]; then
+        echo "amux land: HEAD moved from ${sha:0:12} while it was gated in a stack, so this change is gated again, from the same place in line (verdict=land_gate_fold_moved)" >&2
+        rm -rf -- "$claim"
+      elif [ "$res" = fail ]; then
+        # Its place is its ticket's name, which stays; without lines 3 to 5 no gate claims it again.
+        echo "amux land: the stack this change was gated in did not pass; it keeps its place in line and is gated on its own (verdict=land_gate_fold_released)" >&2
+        solo=1; ident=""
+        printf '%s\n%s\n' "$me" "$(ps -o lstart= -p "$me" 2>/dev/null)" > "$dir/.solo-$me" && mv -f -- "$dir/.solo-$me" "$ticket"
+        rm -rf -- "$claim"
+      elif [ "$gone" = 1 ]; then
+        echo "amux land: the gate testing this change with its own ended without a result; this change keeps its place in line (verdict=land_gate_fold_holder_gone)" >&2
+        rm -rf -- "$claim"
+      else
+        [ "$told" = 1 ] || [ -z "$hpid" ] || { told=1; echo "amux land: this change is being tested in the land gate of pid $hpid, stacked with it (same worker); waiting for that result (verdict=land_gate_fold_wait)" >&2; }
+        sleep "${AMUX_LAND_GATE_SLOT_POLL_S:-10}"; waited=$(( waited + ${AMUX_LAND_GATE_SLOT_POLL_S:-10} ))
+        continue
+      fi
+      told=0; unnamed=0
+    fi
     # ONE GATE AT A TIME WHILE SWAP IS HIGH (Mac cpu RCA 20261209-083459). Two
     # gates each compiled amux-server at 6-11 GB while swap read 90-95%, and
     # the paging that followed was the system CPU behind a 15-min load of 50 on
@@ -13722,8 +13769,15 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
           now_start="${now_start%%"$nl"*}"
           now_start="${now_start#"${now_start%%[! ]*}"}"; now_start="${now_start%"${now_start##*[! ]}"}"
           start="${start#"${start%%[! ]*}"}"; start="${start%"${start##*[! ]}"}"
-          if [ -z "$now_start" ] || [ "$now_start" != "$start" ]; then rm -f -- "$w"; continue; fi ;;
+          # A ticket written after the ps list was built was not asked about:
+          # dropping it cost a newcomer its place (test-land-gate-slots.sh 5a).
+          case ",$pids," in *",${pid:-none},"*) ;; *) now_start="$start" ;; esac
+          if [ -z "$now_start" ] || [ "$now_start" != "$start" ]; then rm -rf -- "$w" "$dir/fold-${w##*/wait-}"; continue; fi ;;
       esac
+      # A waiter being tested in another gate's stack takes no slot, so it holds
+      # nobody up. Its claim has a `by`; a claim without one is a waiter taking a
+      # slot this instant, and it still counts.
+      [ "$w" = "$ticket" ] || [ ! -f "$dir/fold-${w##*/wait-}/by" ] || continue
       live_w=$((live_w + 1))
       [ -n "$ticket" ] && [ "$w" \< "$ticket" ] && place=$((place + 1))
     done
@@ -13733,23 +13787,25 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       s="$dir/slot-$i"
       # mkdir only where no slot stands: a waiter at the front tried every held
       # slot on every poll.
-      if [ "$place" -le "$free" ] && [ ! -d "$s" ] && mkdir "$s" 2>/dev/null; then
-        printf '%s %s %s\n' "$me" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$(date +%s)" > "$s/owner"
-        [ -z "$ticket" ] || rm -f -- "$ticket"
-        [ "$said" = 0 ] || echo "amux land: a gate slot freed after ${waited}s; this gate runs now, at place $place of $live_w in line (verdict=land_gate_slot_taken)" >&2
-        printf '%s\n' "$s"; return 0
+      if [ "$place" -le "$free" ] && [ ! -d "$s" ]; then
+        # A claimable ticket claims itself first; a holder that got there first has this change.
+        [ -z "$ident" ] || [ -z "$ticket" ] || mkdir "$claim" 2>/dev/null || [ ! -d "$claim" ] || continue 2
+        if mkdir "$s" 2>/dev/null; then
+          printf '%s %s %s\n' "$me" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$(date +%s)" > "$s/owner"
+          [ "$solo" = 0 ] || : > "$s/solo"
+          [ -z "$ticket" ] || rm -f -- "$ticket"
+          [ -z "$ident" ] || [ -z "$ticket" ] || rmdir "$claim" 2>/dev/null || true
+          [ "$said" = 0 ] || echo "amux land: a gate slot freed after ${waited}s; this gate runs now, at place $place of $live_w in line (verdict=land_gate_slot_taken)" >&2
+          printf '%s\n' "$s"; return 0
+        fi
+        [ -z "$ident" ] || [ -z "$ticket" ] || rmdir "$claim" 2>/dev/null || true
       fi
       pid=""; { read -r pid _ < "$s/owner"; } 2>/dev/null || true
       if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
         echo "amux land: gate slot $i was held by pid $pid, which is gone; taking it back (verdict=land_gate_slot_reclaimed)" >&2
         rm -rf "$s"
-        # Take it now, rather than saying every slot is busy and waiting a poll.
-        if [ "$place" -le $((free + 1)) ] && mkdir "$s" 2>/dev/null; then
-          printf '%s %s %s\n' "$me" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$(date +%s)" > "$s/owner"
-          [ -z "$ticket" ] || rm -f -- "$ticket"
-          printf '%s\n' "$s"; return 0
-        fi
-        free=$((free + 1))
+        # Look again now, rather than saying every slot is busy and waiting a poll.
+        [ -d "$s" ] || continue 2
       elif [ -z "$pid" ] && [ -d "$s" ]; then
         # A slot whose owner line was never written (killed between mkdir and
         # write) goes after 60s. GNU stat first: on Linux `stat -f` is the FILE
@@ -13762,7 +13818,8 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     done
     if [ -z "$ticket" ]; then
       ticket="$dir/wait-$(printf '%012d' "$(date +%s)")-$me"
-      printf '%s\n%s\n' "$me" "$(ps -o lstart= -p "$me" 2>/dev/null)" > "$ticket"
+      claim="$dir/fold-${ticket##*/wait-}"
+      printf '%s\n%s\n%s' "$me" "$(ps -o lstart= -p "$me" 2>/dev/null)" "${ident:+$ident$nl}" > "$ticket"
       place=$((live_w + 1)); live_w=$place
     fi
     if [ "$said" = 0 ] || [ $(( waited % 300 )) -lt "${AMUX_LAND_GATE_SLOT_POLL_S:-10}" ]; then
@@ -13772,6 +13829,79 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
     sleep "${AMUX_LAND_GATE_SLOT_POLL_S:-10}"; waited=$(( waited + ${AMUX_LAND_GATE_SLOT_POLL_S:-10} ))
   done
 }
+# Lines 3 to 5 of a ticket another gate of this worker may claim: worker,
+# checkout, git dir. Nothing (never claimed, never claims) when folding is off,
+# the worker has no name, or this land's environment changes what its gate is.
+land_gate_fold_ident() {
+  local who="${AMUX_WORKER:-${AMUX_SESSION:-}}" v top common
+  case "${AMUX_LAND_FOLD:-1}" in 0|off|false|no) return 0 ;; esac
+  [ -n "$who" ] && [ -f "${AMUX_LAND_GATE_FOLD_PY:-}" ] || return 0
+  for v in AMUX_SKIP_LAND_GATE AMUX_LAND_GATE_REQUIRED LAND_PRECHECK_SKIP AMUX_LAND_GATE_HOME AMUX_LAND_GATE_MAX_SPECS \
+           AMUX_LAND_GATE_RUST_TIMEOUT_S AMUX_LAND_GATE_E2E_TIMEOUT_S AMUX_LAND_REVIEW_MODEL AMUX_LAND_REVIEW_CLAUDE; do
+    [ -z "${!v:-}" ] || return 0
+  done
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" && common="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)" || return 0
+  printf '%s\n%s\n%s\n' "$who" "$top" "$common"
+}
+# land_gate_fold_run <slot> <dir> <holder pid> <kind> <gate command...>: gate this
+# change and this worker's other waiters as one stack. rc 0: the stack passed and
+# every change in it has its receipt. Anything else: gate this change alone (no
+# waiter could be stacked, or the stack did not pass and its waiters are free
+# again). Alone always, even when the failure looks like this change's own: the
+# review keeps its findings per change, and `--resolve` needs them under this one.
+land_gate_fold_run() {
+  local slot=$1 dir=$2 me=$3 kind=$4 w id pid top who common c ids="" nl=$'\n' n=0 out="" verb rest stack="" specs="" e2e_s="" took="" rc=0 res=pass
+  local args=(); shift 4
+  for w in "$dir"/wait-*; do
+    [ -f "$w" ] && [ "$n" -lt "${AMUX_LAND_FOLD_MAX:-4}" ] || continue
+    pid=""; who=""; top=""; common=""
+    { { read -r pid; read -r _; IFS= read -r who; IFS= read -r top; IFS= read -r common; } < "$w"; } 2>/dev/null || true
+    [ -n "$common" ] && [ "$who$nl$common" = "${fold_ident%%"$nl"*}$nl${fold_ident##*"$nl"}" ] || continue
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    kill -0 "$pid" 2>/dev/null || continue
+    id="${w##*/wait-}"; c="$dir/fold-$id"
+    mkdir "$c" 2>/dev/null || continue
+    # It took a slot, or ended, between the read and the claim.
+    [ -f "$w" ] || { rm -rf -- "$c"; continue; }
+    printf '%s\n%s\n' "$me" "$slot" > "$c/by"
+    ids="$ids $id"; args+=("$id" "$top"); n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] || return 1
+  out="$(python3 "$AMUX_LAND_GATE_FOLD_PY" plan --out "$slot/fold.json" ${kind:+--light} "${args[@]}")" || {
+    out=""
+    echo "amux land: could not stack this worker's $n waiting lands (above); they keep their places (verdict=land_gate_fold_unplanned)" >&2
+  }
+  while read -r verb id rest; do
+    case "$verb" in
+      take) took="$took $id:$rest" ;;
+      skip) echo "amux land: the waiting land ${id##*-} is not in this gate's stack: $rest; it keeps its place ($([ "$rest" = conflict ] && echo verdict=land_gate_fold_conflict || echo verdict=land_gate_fold_skipped))" >&2 ;;
+      stack) stack=$id; read -r specs e2e_s <<< "$rest" ;;
+    esac
+  done <<< "$out"
+  for id in $ids; do
+    case "$took " in *" $id:"*) [ -z "$stack" ] || continue ;; esac
+    rm -rf -- "$dir/fold-$id"
+  done
+  [ -n "$stack" ] || return 1
+  n=0; for c in $took; do n=$((n + 1)); done
+  echo "amux land: this gate tests this change and $n more of ${fold_ident%%"$nl"*}'s waiting lands as one stack, ${stack:0:12} (verdict=land_gate_folded)" >&2
+  AMUX_LAND_GATE_MAX_SPECS=$specs AMUX_LAND_GATE_E2E_TIMEOUT_S=$e2e_s \
+    CARGO_BUILD_JOBS=$jobs NEXTEST_TEST_THREADS=$threads nice -n 10 "$@" --head "$stack" || rc=$?
+  if [ "$rc" = 0 ]; then python3 "$AMUX_LAND_GATE_FOLD_PY" pass "$slot/fold.json" >&2 || rc=1; fi
+  if [ "$rc" != 0 ]; then
+    res=fail
+    python3 "$AMUX_LAND_GATE_FOLD_PY" fail "$slot/fold.json" >&2 || true
+    echo "amux land: the stack of $((n + 1)) changes did not pass (rc $rc, above); its $n waiting lands keep their places, and this change is gated alone now (verdict=land_gate_fold_failed)" >&2
+  fi
+  for w in $took; do
+    id="${w%%:*}"; c="$dir/fold-$id"
+    # A waiter that ended meanwhile left its claim behind.
+    [ -f "$dir/wait-$id" ] || { rm -rf -- "$c"; continue; }
+    # Renamed into place, so a waiter never reads half a result.
+    { printf '%s %s\n' "$res" "${w#*:}" > "$c/.result" && mv -f -- "$c/.result" "$c/result"; } || true
+  done
+  return "$rc"
+}
 land_gate_run() {
   local jobs=${AMUX_LAND_BUILD_JOBS:-12} threads=${AMUX_LAND_TEST_THREADS:-8} slots=${AMUX_LAND_GATE_SLOTS:-2}
   local dir="$HOME/.amux/locks/land-gate" kind=""
@@ -13780,16 +13910,19 @@ land_gate_run() {
     echo "amux land: this change compiles nothing, so its gate waits only for other light gates (verdict=land_gate_light)" >&2
   fi
   (
-    slot="" me=""
+    slot="" me="" fold_ident=""
     if [ "$slots" -gt 0 ] 2>/dev/null; then
       # The holder is this subshell, which lives as long as the gate does. bash
       # 3.2 (macOS's /bin/bash) has no BASHPID; an exec'd sh's parent is us.
       me=${BASHPID:-$(exec sh -c 'echo $PPID')}
+      [ -z "${AMUX_LAND_GATE_FOLD_PY:-}" ] || fold_ident="$(land_gate_fold_ident)" || fold_ident=""
       slot=$(land_gate_slot_take "$slots" "$dir" "$me" "$kind") || exit 1
+      [ "$slot" != folded ] || exit 0
       trap 'rm -rf "$slot"' EXIT
       trap 'rm -rf "$slot"; exit 143' TERM INT HUP
     fi
     echo "amux land: the gate runs at nice 10 with $jobs build jobs and $threads test threads${slot:+, in ${slot##*/} of $slots on this machine} (verdict=land_gate_capped)" >&2
+    if [ -n "$fold_ident" ] && [ ! -e "$slot/solo" ] && land_gate_fold_run "$slot" "$dir" "$me" "$kind" "$@"; then exit 0; fi
     CARGO_BUILD_JOBS=$jobs NEXTEST_TEST_THREADS=$threads nice -n 10 "$@"
   )
 }
@@ -14978,6 +15111,12 @@ cmd_land() {
   # as it always has and says nothing tested the composed tree
   # (verdict=land_gate_undeclared).
   #
+  # Several lands of one worker waiting for a land gate share one: the gate that
+  # takes a slot tests that worker's other waiting changes with its own, as one
+  # stack on origin/main, and each then lands its own commits. A stack that does
+  # not pass is gated one change at a time. --no-batch keeps a land out of it;
+  # AMUX_LAND_FOLD=0 turns it off, AMUX_LAND_FOLD_MAX (4) bounds the stack.
+  #
   # Merge queue (off unless .amux/land.conf sets landMergeQueue = shadow or
   # enforce; see _land_mq_mode): the composed stack goes to refs/heads/mq/<batch>,
   # the repository's workflow is dispatched on it, and with enforce the branch is
@@ -15195,7 +15334,11 @@ cmd_land() {
       local _lg_t0 _lg_w=build; _lg_t0="$(date +%s)"
       [ ! -f "$_lg_dir/scripts/land_gate_weight.py" ] \
         || _lg_w="$(AMUX_LAND_GATE_MAIN="$remote/$branch" python3 "$_lg_dir/scripts/land_gate_weight.py")" || _lg_w=build
-      AMUX_LAND_GATE_WEIGHT="$_lg_w" land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?
+      # The gate reads origin's main whatever is being landed, and --no-batch
+      # (or a skipped precheck) asks for a land alone: neither shares a gate.
+      local _lg_fold="$_lg_dir/scripts/land_gate_fold.py"
+      { [ "$remote/$branch" = origin/main ] && [ "$batch" = 1 ] && [ -f "$_lg_fold" ]; } || _lg_fold=""
+      AMUX_LAND_GATE_FOLD_PY="$_lg_fold" AMUX_LAND_GATE_WEIGHT="$_lg_w" land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?
       AMUX_LAND_GATE_S=$(( $(date +%s) - _lg_t0 )); export AMUX_LAND_GATE_S
     else
       _lg_rc=5

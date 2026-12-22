@@ -88,6 +88,22 @@ mkdir -p "$H/.amux/locks/land-gate"; printf '%s\nnot its start\n' "$$" > "$H/.am
 rc=0; AMUX_LAND_GATE_SLOTS=1 timeout 20 bash -c 'source "$0"; land_gate_run true' "$H/fns.sh" 2> "$H/t.err" || rc=$?
 { [ "$rc" = 0 ] && ! grep -q 'verdict=land_gate_slot_wait' "$H/t.err" && [ ! -e "$H/.amux/locks/land-gate/wait-000000000001-$$" ]; } && ok "a stale ticket is dropped and blocks nobody" || bad "stale ticket rc=$rc: $(cat "$H/t.err")"
 
+# 5a. A ticket that appears while a poll reads the line is kept: the poll asked
+# ps about the tickets it had seen, and dropped the newcomer's as gone (12-22).
+rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1" "$H/late"
+sleep 63 & holder=$!; echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
+sleep 63 & late=$!
+cat > "$H/late/ps" <<LATE
+#!/bin/sh
+case "\$*" in *pid=,*) [ -e "$H/late/done" ] || { : > "$H/late/done"; printf '%s\n%s\n' $late "\$($(command -v ps) -o lstart= -p $late)" > "$H/.amux/locks/land-gate/wait-000000000001-$late"; } ;; esac
+exec $(command -v ps) "\$@"
+LATE
+chmod +x "$H/late/ps"
+PATH="$H/late:$PATH" AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=1 land_gate_run true 2> "$H/late.err" & w=$!
+i=0; while ! grep -q 'verdict=land_gate_slot_wait' "$H/late.err" 2>/dev/null && [ "$i" -lt 40 ]; do sleep 0.5; i=$((i + 1)); done
+{ [ -e "$H/late/done" ] && [ -f "$H/.amux/locks/land-gate/wait-000000000001-$late" ]; } && ok "a ticket written during a poll keeps its place" || bad "the newcomer's ticket was dropped: $(ls "$H/.amux/locks/land-gate")"
+kill "$holder" "$late" 2>/dev/null; wait "$holder" "$late" "$w" 2>/dev/null || true
+
 # 5b. A waiter's poll costs the same however long the line is (MSG-160038,
 # 12-21): it ran ps, head and sed once per ticket, so the line's cost grew with
 # the square of its length.
