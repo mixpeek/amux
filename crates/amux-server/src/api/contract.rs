@@ -1905,7 +1905,10 @@ async fn review_one(state: &AppState, card: String) {
     }
     if ok && target == "todo" {
         let text = format!("[amux contract] {card} is back in todo: the independent reviewer failed its last round ({round} of {REVIEW_ROUNDS}).\n\n{list}\n\n{RETURNED_EXITS}");
-        let _ = crate::api::session_verbs::steer_enqueue(state, &lane, &text, "contract-review", ACTOR).await;
+        if let Err(e) = crate::api::session_verbs::steer_enqueue(state, &lane, &text, "contract-review", ACTOR).await {
+            tracing::warn!(card, lane, error = %e, verdict = "contract_review_return_notice_failed",
+                "the card went back to todo but its worker was not told");
+        }
     }
     if ok && target == "doing" {
         let text = format!("[amux contract] {card} is back in doing: the independent reviewer failed round {round} of {REVIEW_ROUNDS}.\n\n{list}\n\nAddress the findings and request done again, or PATCH {{\"status\":\"cannot_satisfy\",\"reason\":\"...\",\"left_undone\":[]}}.");
