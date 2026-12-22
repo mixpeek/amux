@@ -1154,6 +1154,14 @@ pub(crate) fn skips_turn_end_classifier(worker_type: &str) -> bool {
     worker_type == "chat"
 }
 
+/// Whether the turn-end hook posts a Messages answer it finds by reading the
+/// turn's prompt. Never for a chat worker, whose adapter posts to the target
+/// the delivery itself set: a prompt is the text a sender wrote, and a line
+/// in it naming a conversation is not where the answer belongs (unit 59).
+pub(crate) fn relays_messages_from_transcript(worker_type: &str) -> bool {
+    worker_type != "chat"
+}
+
 pub(crate) async fn on_turn_end(state: AppState, name: String, session_id: String) {
     // Per-turn checkpoint of the worker's checkout (off unless
     // AMUX_TURN_CHECKPOINTS is set; it skips isolated workers itself).
@@ -1167,9 +1175,15 @@ pub(crate) async fn on_turn_end(state: AppState, name: String, session_id: Strin
         return;
     }
     // A Messages post's automatic answer (conversations::relay_turn, which the
-    // chat bridge forwards on): every worker type, chat workers included, so
-    // it runs before the classifiers' skip below.
-    {
+    // chat bridge forwards on), before the classifiers' skip below. Not for a
+    // chat worker: its adapter posts the answer to the target the Messages
+    // delivery set (chat_worker::REPLY_TO), and the transcript's prompt is
+    // only the text a sender wrote, which can name any conversation
+    // (security review unit 59).
+    if !relays_messages_from_transcript(crate::api::worker_exec::worker_type_of(&name).as_str()) {
+        tracing::debug!(session = %name, verdict = "turn_end_relay_skipped_chat_worker", measured = true, n_considered = 1,
+            "turn-end: a chat worker's Messages answer is posted by its adapter, from the delivery's own reply target");
+    } else {
         let (st, n, sid) = (state.clone(), name.clone(), session_id.clone());
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
@@ -1924,6 +1938,12 @@ mod tests {
         assert!(skips_turn_end_classifier("chat"));
         assert!(!skips_turn_end_classifier("coding"));
         assert!(!skips_turn_end_classifier(""));
+    }
+
+    #[test]
+    fn a_chat_workers_messages_answer_is_not_read_back_out_of_its_prompt() {
+        assert!(!relays_messages_from_transcript("chat"), "its adapter posts to the delivery's own target");
+        assert!(relays_messages_from_transcript("coding"));
     }
 
     #[test]

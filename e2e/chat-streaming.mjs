@@ -52,9 +52,13 @@ const pass = m => console.log('PASS ' + m);
 const fail = m => { failures++; console.log('FAIL ' + m); };
 const check = (ok, m) => (ok ? pass(m) : fail(m));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// The owner's credential, as the server injects it into the dashboard: the
+// chat routes answer only a proven owner (security review unit 59).
+const ownerToken = () => { try { return fs.readFileSync(path.join(home, 'auth_token'), 'utf8').trim(); } catch (e) { return ''; } };
+const ownerHeaders = () => (ownerToken() ? { authorization: 'Bearer ' + ownerToken() } : {});
 const api = async (p, body) => {
-  const r = await fetch(base + p, body === undefined ? {} : {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await fetch(base + p, body === undefined ? { headers: ownerHeaders() } : {
+    method: 'POST', headers: { 'content-type': 'application/json', ...ownerHeaders() }, body: JSON.stringify(body) });
   const t = await r.text();
   try { return { status: r.status, body: JSON.parse(t) }; } catch (e) { return { status: r.status, body: t }; }
 };
@@ -71,6 +75,10 @@ async function openChat(browser, width, name) {
   const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 860 },
     ignoreHTTPSErrors: true, serviceWorkers: 'block', deviceScaleFactor: width < 600 ? 2 : 1 });
   const page = await ctx.newPage();
+  // index.html is served from disk below, so the server cannot inject the
+  // owner bearer the way it does for a real dashboard; set it the same way.
+  const tok = ownerToken();
+  await page.addInitScript(t => { window._AMUX_AUTH_TOKEN = t; }, tok);
   const stat = p => path.join(repo, 'crates/amux-dashboard/static', p);
   for (const a of ['app.js', 'app.css', 'state/kernel.js'])
     await page.route('**/' + a, r => r.fulfill({ path: stat(a), contentType: a.endsWith('.css') ? 'text/css' : 'text/javascript' }));
