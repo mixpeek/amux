@@ -351,7 +351,13 @@ pub(crate) async fn start_outcome(state: &AppState, text: &str, outcome: Option<
         return Ok(json!({"ok": true, "outcome": summary(&o, &posts_of(state, &o.id)), "decision": plan,
             "receipt": receipt(&plan, &worker), "measured": true, "n_considered": 1}));
     }
-    let plan = super::intent::plan_request(text, None, &override_hints(state)).await;
+    let plan = match named_worker(text, &super::orchestrate::roster_entries(&crate::config::amux_home())) {
+        Named::Worker(w) => json!({"action": "send", "worker": w, "title": super::intent::fallback_title(text),
+            "why": "You named it.", "via": "mention", "measured": true, "n_considered": 1}),
+        Named::Isolated(w) => return Err((StatusCode::BAD_REQUEST,
+            format!("{w} is isolated, so a chat cannot reach it; write to it from its own page"))),
+        Named::Nobody => super::intent::plan_request(text, None, &override_hints(state)).await,
+    };
     let id = new_id();
     let title = title_hint.filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| plan["title"].as_str().unwrap_or("").to_string());
@@ -422,6 +428,21 @@ async fn resolve_target(_state: &AppState, _text: &str, mut plan: Value) -> Resu
             Ok((name, plan))
         }
     }
+}
+
+#[derive(Debug, PartialEq)]
+enum Named {
+    Worker(String),
+    Isolated(String),
+    Nobody,
+}
+
+/// The worker an @mention names: the first one, so the owner's choice needs no
+/// routing call.
+fn named_worker(text: &str, roster: &[super::orchestrate::RosterEntry]) -> Named {
+    super::conversations::mention_tokens(text).iter()
+        .find_map(|t| roster.iter().find(|w| w.name.to_lowercase() == *t))
+        .map_or(Named::Nobody, |w| if w.isolated { Named::Isolated(w.name.clone()) } else { Named::Worker(w.name.clone()) })
 }
 
 /// Where a request no worker fits goes: the worker it named, when that name is
@@ -694,6 +715,17 @@ mod tests {
         assert_eq!(no_create_target(&roster, "dental-care", "personal").as_deref(), Some("personal"), "a new name goes to the helper");
         assert_eq!(no_create_target(&roster, "private-notes", "personal").as_deref(), Some("personal"), "never an isolated worker");
         assert_eq!(no_create_target(&roster, "camp", "missing").as_deref(), None, "no helper: nothing, and nothing created");
+    }
+
+    #[test]
+    fn an_at_mention_picks_the_worker_and_a_file_or_address_does_not() {
+        use super::super::orchestrate::RosterEntry;
+        let w = |n: &str, iso: bool| RosterEntry { name: n.into(), isolated: iso, ..Default::default() };
+        let roster = vec![w("gtm-crm", false), w("raw", true)];
+        assert_eq!(named_worker("@GTM-CRM, who is due?", &roster), Named::Worker("gtm-crm".into()));
+        assert_eq!(named_worker("ask @raw", &roster), Named::Isolated("raw".into()));
+        assert_eq!(named_worker("read @/tmp/gtm-crm and mail me@gtm-crm", &roster), Named::Nobody);
+        assert_eq!(named_worker("gtm-crm without the at", &roster), Named::Nobody);
     }
 
     #[test]

@@ -12421,6 +12421,29 @@ body.intent-simple { --chrome-tab-h: 0px; }
    top, then Ideas for you, Goals and Your requests as sections of rows. In
    a conversation the greeting goes and the ask box returns to the bottom. */
 .home-hello { max-width: 760px; width: 100%; margin: 0 auto; padding: var(--space-3) var(--space-4) 0; order: 0; }
+.home-mode { display: flex; gap: var(--space-0-5); order: -1; flex: none; width: calc(100% - 2 * var(--space-4)); max-width: calc(760px - 2 * var(--space-4)); margin: var(--space-3) auto 0;
+  padding: var(--space-0-5); box-sizing: border-box; background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--radius-xl); }
+.home-mode button { flex: 1; min-height: 36px; border: 0; background: none; color: var(--dim); font: inherit; font-size: var(--fs-lg); font-weight: 600; border-radius: var(--radius-lg); cursor: pointer; }
+.home-mode button[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
+.home-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.home-view:has(.home-thread) .home-mode, .home-view.work .home-hello, .home-view.work .home-extra { display: none; }
+.home-attach, .home-more { flex: none; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--dim); cursor: pointer; border-radius: var(--radius-lg); font-size: var(--fs-2xl); }
+.home-attach { margin-left: calc(-1 * var(--space-2)); }
+.home-attach:hover, .home-more:hover { color: var(--text); }
+.home-attach:focus-visible, .home-more:focus-visible { outline: 2px solid var(--accent); }
+.home-lines { display: flex; flex-direction: column; }
+.home-group { color: var(--dim); font-size: var(--fs-sm); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; padding: var(--space-3) var(--space-3) var(--space-1); }
+.home-line { display: flex; align-items: center; border-radius: var(--radius-lg); }
+.home-line:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.home-line .home-row { flex: 1; min-width: 0; flex-direction: row; align-items: center; gap: var(--space-2-5); min-height: 52px; padding: var(--space-1-5) var(--space-3); border: 0; background: none; }
+.home-line .home-row-title, .home-line .home-row-snip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-line .home-row-title { font-weight: 500; font-size: var(--fs-xl); }
+.home-line .home-row-snip { font-size: var(--fs-md); }
+.home-row-snip.needs { color: color-mix(in srgb, var(--yellow) 75%, var(--text)); }
+.home-row-snip.working { color: var(--accent); }
+.home-line .home-ring { width: 16px; height: 16px; border-width: 2px; }
+.home-dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--accent); }
+.home-dot.needs { background: var(--yellow); }
 .home-greet { font-size: var(--fs-5xl); font-weight: 700; margin: 0; line-height: 1.2; }
 .home-counts { color: var(--dim); font-size: var(--fs-xl); margin-top: var(--space-1); }
 .home-view:has(.home-thread) .home-hello { display: none; }

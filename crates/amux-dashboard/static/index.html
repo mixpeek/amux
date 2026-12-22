@@ -808,7 +808,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 <div class="tab-bar-outer">
 <div class="tab-bar">
-  <button id="tab-home" title="Intent: ask for anything, and see what is coming up" onclick="switchView('home')"><span class="tab-ico">&#x1F4AC;</span><span class="tab-lbl">Intent</span></button>
+  <button id="tab-home" title="Home: chats, and terminals for one piece of work" onclick="switchView('home')"><span class="tab-ico">&#x2302;</span><span class="tab-lbl">Home</span></button>
   <button id="tab-everything" title="Choose what your bar shows" onclick="_homeShowEverything()"><span class="tab-ico">&#x22EF;</span><span class="tab-lbl">More</span></button>
   <button id="tab-factories" onclick="switchView('factories')" title="Your factories: each does one job for you on a rhythm"><span class="tab-ico">&#x2699;</span><span class="tab-lbl">Factories</span></button>
   <button id="tab-sessions" class="active" onclick="switchView('sessions')"><span class="tab-ico">▦</span><span class="tab-lbl">Workers</span></button>
@@ -858,22 +858,28 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="tab-customizer-menu" id="tab-customizer-menu" style="display:none;"></div>
 </div>
 </div>
-<div id="home-view" class="home-view" style="display:none" aria-label="Intent">
+<div id="home-view" class="home-view" style="display:none" aria-label="Home" ondragover="cardDragOver(event)" ondragleave="cardDragLeave(event)" ondrop="cardDrop(_HOME_FILES, event)">
+  <div class="home-mode" role="tablist" aria-label="Chats or Work">
+    <button type="button" role="tab" id="home-mode-chats" aria-selected="true" onclick="_homeSetMode('chats')">Chats</button>
+    <button type="button" role="tab" id="home-mode-work" aria-selected="false" onclick="_homeSetMode('work')">Work</button>
+  </div>
   <header id="home-hello" class="home-hello"><h1 id="home-greet" class="home-greet"></h1><div id="home-counts" class="home-counts"></div></header>
   <div class="home-main">
+    <section id="home-chat" class="home-pane"><div id="home-chat-body" class="home-pane-body"></div></section>
     <section id="home-ideas" class="home-pane home-extra" aria-label="Ideas for you"><div id="home-ideas-body" class="home-pane-body"></div></section>
     <section id="home-goals" class="home-pane home-extra" aria-label="Goals"><div id="home-goals-body" class="home-pane-body"></div></section>
-    <section id="home-chat" class="home-pane"><div id="home-chat-body" class="home-pane-body"></div></section>
     <section id="home-upcoming" class="home-pane home-extra" aria-label="Coming up"><div id="home-upcoming-body" class="home-pane-body"></div></section>
   </div>
   <form id="home-composer" class="home-composer" onsubmit="event.preventDefault();_homeSend()">
+    <div class="peek-attach-bar card-attach-bar" id="card-attach-__home__"></div>
+    <input type="file" id="home-file" multiple hidden onchange="_homeAttach(this.files);this.value=''">
     <div class="home-composer-box">
-      <span class="home-spark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z"/></svg></span>
+      <button type="button" class="home-attach" aria-label="Attach files" title="Attach files (or paste, or drop them here)" onclick="document.getElementById('home-file').click()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.234 20.252 21 12.3"/><path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"/></svg></button>
       <textarea id="home-input" class="home-input" rows="1" placeholder="What do you want to do?" aria-label="What do you want to do?"
-        oninput="_homeGrow(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();_homeSend()}"></textarea>
+        oninput="_homeGrow(this)" onkeydown="_homeKey(event)" onpaste="_homePaste(event)"></textarea>
       <button id="home-send" type="submit" class="btn primary home-send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4l17.5-7.5a1 1 0 000-1.8L3.4 3.6a1 1 0 00-1.4 1.1L4 11l9 1-9 1-2 6.3a1 1 0 001.4 1.1z"/></svg></button>
     </div>
-    <div class="home-trust">Nothing is sent to anyone or paid for without your OK.</div>
+    <div class="home-trust" id="home-trust">Nothing is sent to anyone or paid for without your OK.</div>
   </form>
 </div>
 <div id="session-view">
@@ -3768,7 +3774,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="peek-tab" id="peek-tab-shell" onclick="setPeekTab('shell')" title="This worker's shell schedules: what runs on this machine for it, live and past output"><span class="tab-ico">$</span><span class="tab-lbl">Shell</span></button>
     <button class="peek-tab" id="peek-tab-scope" onclick="setPeekTab('scope')" title="Edit this worker's configuration and see which layer supplies each value"><span class="tab-ico">&#9707;</span><span class="tab-lbl">Configurations</span></button>
     <button class="peek-tab" id="peek-tab-messages" onclick="setPeekTab('messages')" title="Every message sent to this worker"><span class="tab-ico">✉</span><span class="tab-lbl">Messages</span><span class="peek-tab-count" id="peek-tab-messages-count"></span></button>
-    <button class="peek-tab" id="peek-tab-intent" onclick="setPeekTab('intent')" title="Conversations from Intent routed to this worker" style="display:none;"><span class="tab-ico">&#x25CE;</span><span class="tab-lbl">Intent</span><span class="peek-tab-count" id="peek-tab-intent-count"></span></button>
+    <button class="peek-tab" id="peek-tab-intent" onclick="setPeekTab('intent')" title="Conversations from Home with this worker" style="display:none;"><span class="tab-ico">&#x25CE;</span><span class="tab-lbl">Intent</span><span class="peek-tab-count" id="peek-tab-intent-count"></span></button>
     <button class="peek-tab" id="peek-tab-tasks" onclick="setPeekTab('tasks')" title="The task names this worker has worked on, newest first, as the model named them"><span class="tab-ico">&#x2611;</span><span class="tab-lbl">Tasks</span></button>
     <button class="peek-tab" id="peek-tab-computer" onclick="setPeekTab('computer')" title="What this worker did in apps on this Mac, step by step, with what it saw"><span class="tab-ico">&#x1F5A5;</span><span class="tab-lbl">Computer</span><span class="peek-tab-count" id="peek-tab-computer-count"></span></button>
     <button class="peek-tab" id="peek-tab-dictation" onclick="setPeekTab('dictation')" title="Voice dictation — speak, get clean text"><span class="tab-ico">🎤</span><span class="tab-lbl">Dictation</span><span class="peek-tab-count" id="peek-tab-dictation-count"></span></button>

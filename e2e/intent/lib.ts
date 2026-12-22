@@ -25,17 +25,19 @@ export async function deliveredSends(request: APIRequestContext): Promise<number
   return Number(v.delivered_count ?? (v.log || []).filter((x: { delivered?: boolean }) => x.delivered).length);
 }
 
-/** A new person lands in Chat, a tab in the normal tab bar, with only Chat
- * and More showing. Ideas and what is coming up are sections of Chat. */
+/** Someone whose view opens on Home (a new person lands on Workers since
+ * 2026-12-17, and adds Home). Ideas and what is coming up are sections of it. */
 export async function openHome(page: Page) {
+  for (const [key, value] of [['home', 'intent'], ['tabs_shown', '["home"]'], ['view_home', 'home']]) {
+    expect((await page.request.post('/api/prefs', { data: { key, value } })).ok(), `the ${key} pref is saved`).toBeTruthy();
+  }
   await page.goto('/');
   await expect(page.locator('#home-view')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('#tab-home')).toBeVisible();
-  await expect(page.locator('#tab-home .tab-lbl'), 'the tab is named Intent').toHaveText('Intent');
+  await expect(page.locator('#tab-home .tab-lbl'), 'the tab is named Home').toHaveText('Home');
   await expect(page.locator('#tab-home')).toHaveClass(/active/);
   await expect(page.locator('#tab-everything')).toBeVisible();
   await expect(page.locator('#tab-ideas, #tab-goals, #ideas-view, #goals-view'), 'one tab: Ideas and Goals are sections of Chat').toHaveCount(0);
-  await expect(page.locator('#tab-sessions'), 'the worker tabs are hidden for a new person').toBeHidden();
   await expect(page.locator('#tab-board')).toBeHidden();
   await expect(page.locator('.tab-customize-wrap'), 'the tab list names every worker tab').toBeHidden();
   // More ends the bar: the way to the rest comes after Chat.
@@ -83,6 +85,7 @@ export async function noJargon(page: Page) {
       const c = root.cloneNode(true) as HTMLElement;
       const btns = Array.from(c.querySelectorAll('button'));
       hidden.forEach((h, i) => { if (h) btns[i]?.remove(); });
+      c.querySelector('#tab-sessions')?.remove();   // Workers is always in the bar, and is named that
       c.querySelectorAll('.cv-post-body, .home-row-snip, .home-card-from, .home-draft-meta, .home-draft-body').forEach((n) => n.remove());
       return c.innerText;
     }).join('\n');

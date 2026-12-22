@@ -3620,6 +3620,13 @@ fn intent_worker_done(open: i64, scheds: i64, idle_h: f64, hours: f64) -> bool {
     open == 0 && scheds == 0 && idle_h >= hours
 }
 
+fn work_idle_hours(name: &str) -> f64 {
+    crate::environment::resolve(crate::environment::Scope::Lane(name), crate::api::work::IDLE_MINUTES_KEY)
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(crate::api::work::IDLE_MINUTES_DEFAULT) / 60.0
+}
+
 pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F) -> EphemeralReaperReport {
     let home = crate::config::amux_home();
     let mut report = EphemeralReaperReport { measured: true, ..Default::default() };
@@ -3633,10 +3640,11 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
             continue;
         }
         report.n_considered += 1;
-        let hours = crate::environment::resolve(crate::environment::Scope::Lane(name), RETIRE_IDLE_HOURS_KEY)
+        let work = env.get(crate::api::work::WORK_KEY).map(String::as_str) == Some("1");
+        let hours = if work { work_idle_hours(name) } else { crate::environment::resolve(crate::environment::Scope::Lane(name), RETIRE_IDLE_HOURS_KEY)
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v >= 0.0)
-            .unwrap_or(RETIRE_IDLE_HOURS_DEFAULT);
+            .unwrap_or(RETIRE_IDLE_HOURS_DEFAULT) };
         if hours == 0.0 {
             continue;
         }
@@ -3654,6 +3662,14 @@ pub(crate) async fn retire_intent_workers<F: Fleet>(state: &AppState, fleet: &F)
                 continue;
             }
         };
+        // A Work terminal is timed from its last turn, not from the owner's last
+        // message: a long job would otherwise end the moment it finished.
+        let last_msg = if work {
+            let started = entry.metadata().and_then(|m| m.modified()).ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
+            let turn = crate::api::session_verbs::lane_report(state, name).map(|r| now_ms - (r.age_s * 1000.0) as i64);
+            last_msg.max(started).max(turn)
+        } else { last_msg };
         let idle_h = last_msg.map(|t| (now_ms - t) as f64 / 3_600_000.0).unwrap_or(f64::INFINITY);
         if !intent_worker_done(open, scheds, idle_h, hours) {
             tracing::debug!(session = %name, open, scheds, idle_h, verdict = "intent_worker_kept", "Intent worker still has work or was active recently");
@@ -13434,6 +13450,19 @@ mod tests {
         assert!(!intent_worker_done(0, 1, 30.0, 24.0), "an enabled schedule keeps it");
         assert!(!intent_worker_done(0, 0, 2.0, 24.0), "recent activity keeps it");
         assert!(intent_worker_done(0, 0, f64::INFINITY, 24.0), "never messaged and nothing open");
+    }
+
+    #[test]
+    fn a_work_terminal_shuts_down_ten_minutes_after_its_last_turn_unless_told_otherwise() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/w.env"), "CC_WORK=1\n").unwrap();
+        let hours = work_idle_hours("w");
+        assert!(!intent_worker_done(0, 0, 9.0 / 60.0, hours));
+        assert!(intent_worker_done(0, 0, 11.0 / 60.0, hours));
+        std::fs::write(home.path().join("sessions/w.env"), "CC_WORK=1\nAMUX_WORK_IDLE_MINUTES=0\n").unwrap();
+        assert_eq!(work_idle_hours("w"), 0.0, "0 keeps it up");
     }
 
     #[test]

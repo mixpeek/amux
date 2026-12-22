@@ -11988,6 +11988,25 @@ fn claude_session_file_id(path: &std::path::Path) -> Option<String> {
     v["sessionId"].as_str().map(str::to_string).filter(|s| !s.is_empty())
 }
 
+/// Record the conversation an isolated worker's process is on, while it runs.
+/// amux records none for a raw CLI, and a start resumes only a recorded one.
+/// Returns what is recorded now.
+async fn keep_live_conversation(name: &str) -> Option<String> {
+    let mut meta = load_meta(name);
+    let recorded = Some(meta_str(&meta, "cc_conversation_id")).filter(|c| !c.is_empty());
+    let mut found = live_claude_conversation(name).await;
+    if found.is_none() && recorded.is_none() && super::work::is_work(name) {
+        // Its folder is its own, so the newest conversation there is its own.
+        found = Some(find_latest_session_id(&work_dir_of(&parse_env(name)))).filter(|c| !c.is_empty());
+    }
+    let Some(found) = found else { return recorded };
+    if recorded.as_deref() != Some(found.as_str()) {
+        meta.insert("cc_conversation_id".into(), json!(found));
+        save_meta(name, &meta);
+    }
+    Some(found)
+}
+
 async fn pane_has_live_child(name: &str) -> Option<bool> {
     let stq = st(name);
     let out = tmux(&["list-panes", "-t", &stq, "-F", "#{pane_pid}"]).await?;
@@ -21032,6 +21051,12 @@ pub(crate) async fn archive_session(state: &AppState, name: &str) -> (bool, Stri
             return (false, "could not write session env".into());
         }
         crate::api::sessions_legacy::invalidate_sessions_cache();
+    }
+    if super::work::is_work(name) {
+        let conversation = keep_live_conversation(name).await;
+        tracing::info!(session = name, conversation = ?conversation, measured = true, n_considered = 1,
+            verdict = if conversation.is_some() { "work_conversation_kept" } else { "work_conversation_unknown" },
+            "a Work terminal is shutting down; the next send resumes this conversation, or starts a new one when none is known");
     }
     if is_running(name).await {
         let raw = if backend_of_cfg(&cfg) == "herdr" {
@@ -32953,6 +32978,15 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             return jresp(StatusCode::FORBIDDEN, json!({"ok":false,"code":refusal.code,"error":refusal.reason,"submitted":false}));
         }
     }
+    // A Work terminal shuts down when idle; the owner's next send brings it back.
+    if env_flag_on(parse_env(name).get("CC_ARCHIVED")) && super::work::is_work(name) {
+        let woke = wake_verb(state, name).await;
+        tracing::info!(session = name, status = woke.status().as_u16(), measured = true, n_considered = 1,
+            verdict = "work_woken_by_send", "a send reached a Work terminal that had shut down");
+        if !woke.status().is_success() {
+            return woke;
+        }
+    }
     let hold = match lifecycle_peer_gate(state, name, headers).await {
         Ok(hold) => hold,
         Err(refusal) => return refusal,
@@ -37649,6 +37683,45 @@ async fn patch_dispatch(state: &AppState, name: &str, action: &str, body: &Value
     }
 }
 
+/// A Work terminal's env becomes an ordinary worker's; its title is what the
+/// worker is for.
+pub(crate) fn work_to_worker(name: &str) -> Result<(), String> {
+    let f = env_path(name);
+    let mut cfg = parse_env(name);
+    let title = cfg.get(super::work::TITLE_KEY).unwrap_or("").to_string();
+    for k in [super::work::WORK_KEY, super::work::TITLE_KEY, crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY] {
+        cfg.remove(k);
+    }
+    if !title.is_empty() && cfg.get("CC_DESC").unwrap_or("").is_empty() {
+        cfg.set("CC_DESC", &title);
+    }
+    cfg.write(&f).map_err(|e| env_write_error(&f, &e))?;
+    crate::api::sessions_legacy::invalidate_sessions_cache();
+    Ok(())
+}
+
+/// The harness is attached at spawn, so a promoted terminal restarts into its
+/// own conversation. One that is mid-turn is left to finish.
+pub(crate) async fn apply_promotion(state: &AppState, name: &str) -> &'static str {
+    if env_flag_on(parse_env(name).get("CC_ARCHIVED")) {
+        return if wake_verb(state, name).await.status().is_success() { "woken" } else { "failed" };
+    }
+    if !is_running(name).await {
+        return "next_start";
+    }
+    if lane_report(state, name).is_none_or(|r| r.state != "idle") {
+        return "after_turn";
+    }
+    if restart_for_swap(state, name, &provider_of(&parse_env(name))).await { "restarted" } else { "failed" }
+}
+
+/// The whole conversation as plain text, tool output included.
+pub(crate) async fn plain_transcript(name: &str) -> String {
+    keep_live_conversation(name).await;
+    let Some(path) = session_jsonl_path(name) else { return String::new() };
+    crate::backend::adapter::strip_ansi(&render_transcript_records(iter_jsonl_tail(&path, 20_000_000), usize::MAX, false))
+}
+
 /// The provider/model/effort/yolo restart choreography shared by four config
 /// keys (py:76470-76500 and friends): stash the live conversation id, stop
 /// for restart, start.
@@ -40137,15 +40210,7 @@ async fn config_patch_with_liveness(
         // questions. Read the live process's conversation now, while it runs.
         let mut conversation: Option<String> = None;
         if !on && env_flag_on(cfg.get("CC_ISOLATED")) {
-            let mut meta = load_meta(name);
-            conversation = Some(meta_str(&meta, "cc_conversation_id")).filter(|c| !c.is_empty());
-            if let Some(live) = live_claude_conversation(name).await {
-                if conversation.as_deref() != Some(live.as_str()) {
-                    meta.insert("cc_conversation_id".into(), json!(live));
-                    save_meta(name, &meta);
-                }
-                conversation = Some(live);
-            }
+            conversation = keep_live_conversation(name).await;
             tracing::info!(session = %name, conversation = ?conversation, measured = true, n_considered = 1,
                 verdict = if conversation.is_some() { "isolation_off_conversation_kept" } else { "isolation_off_conversation_unknown" },
                 "isolation off: the next start resumes this conversation, or starts a new one when none is known");

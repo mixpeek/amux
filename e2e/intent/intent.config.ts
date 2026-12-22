@@ -46,6 +46,14 @@ if (!LIVE && !Object.keys(homes).length) {
     fs.writeFileSync(path.join(home, 'household-events.json'), JSON.stringify(hh.events));
     fs.writeFileSync(path.join(home, 'server.env'), '');
     fs.mkdirSync(path.join(home, 'tmux'), { recursive: true });
+    // amux creates no helpers (owner, 2026-11-16), so the ones the stand-in
+    // router names exist from the start, and `personal` takes the rest.
+    fs.mkdirSync(path.join(home, 'sessions'), { recursive: true });
+    for (const name of ['family-helper', 'family-money', 'meal-planner', 'personal']) {
+      const dir = path.join(home, 'chat', name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(home, 'sessions', `${name}.env`), `CC_DIR="${dir}"\nCC_WORKER_TYPE="chat"\nCC_CREATOR="amux"\n`);
+    }
     homes[t.name] = home;
   }
   process.env.AMUX_INTENT_HOMES = JSON.stringify(homes);

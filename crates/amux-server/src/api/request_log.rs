@@ -3566,6 +3566,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/work",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/work/{name}/promote",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/work/{name}/export",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/intent/outcomes",
         methods: &["GET", "POST"],
     },

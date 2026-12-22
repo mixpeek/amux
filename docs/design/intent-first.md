@@ -28,6 +28,19 @@ and into standing goals it pursues without being asked.
 The default screen is the worker list with 31 top-level tabs, so the first thing
 a new person meets is the machinery.
 
+## Home: Chats and Work (owner, 2026-12-22)
+
+The Intent tab is named **Home** and has a `Chats | Work` toggle. Chats is
+everything below: dialogue, routed to a worker. Naming a worker with @ in a new
+chat sends it to that worker with no routing call.
+
+Work is a raw terminal for one thing (`api/work.rs`): an isolated worker with
+`CC_WORK=1`, in a scratch folder, with no board, schedules, groups or
+description, left out of the Workers list. It is archived after
+`AMUX_WORK_IDLE_MINUTES` idle (default 10, 0 keeps it up), which ends its
+processes and keeps its conversation; the owner's next send wakes it. It can be
+promoted to a worker, or its conversation sent to one as a file.
+
 ## Architecture
 
 No new primitive. One routing call and one conversation record, composed from
