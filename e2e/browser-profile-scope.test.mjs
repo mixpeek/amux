@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {chromium} from 'playwright';
+import {launchChromium} from './launch-chromium.mjs';
 
 const app = fs.readFileSync('crates/amux-dashboard/static/app.js', 'utf8');
 const css = fs.readFileSync('crates/amux-dashboard/static/app.css', 'utf8');
@@ -46,7 +46,7 @@ function fixture(allow, deny) {
 
 async function run(width) {
   // PW_EXECUTABLE: point at an installed Chromium when the bundled one is absent.
-  const browser = await chromium.launch(process.env.PW_EXECUTABLE ? {executablePath: process.env.PW_EXECUTABLE} : {});
+  const browser = await launchChromium(process.env.PW_EXECUTABLE ? {executablePath: process.env.PW_EXECUTABLE} : {});
   const page = await browser.newPage({viewport: {width, height: 900}});
   let state = {allow: ['persona-*'], deny: ['netsuite']};
   const writes = [];

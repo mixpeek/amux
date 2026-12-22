@@ -12,6 +12,27 @@ final class KeyboardDictationTests: XCTestCase {
         XCTAssertFalse(KeyboardDictation.isLive(heartbeat: 1_000_100, now: now), "a heartbeat from the future is not trusted")
     }
 
+    func testLoudnessMapsAQuietRoomToZeroAndCloseSpeechToOne() {
+        XCTAssertEqual(KeyboardDictation.level(rms: 0), 0, "silence")
+        XCTAssertEqual(KeyboardDictation.level(rms: 0.0017), 0, accuracy: 0.01, "-55 dBFS is the floor")
+        XCTAssertEqual(KeyboardDictation.level(rms: 0.316), 1, accuracy: 0.01, "-10 dBFS is full scale")
+        XCTAssertEqual(KeyboardDictation.level(rms: 1), 1, "louder is held to 1")
+        let mid = KeyboardDictation.level(rms: 0.03)  // about -30 dBFS, ordinary speech
+        XCTAssertGreaterThan(mid, 0.4); XCTAssertLessThan(mid, 0.7)
+        let samples: [Float] = [0.5, -0.5, 0.5, -0.5]
+        samples.withUnsafeBufferPointer { XCTAssertEqual(KeyboardDictation.rms($0), 0.5, accuracy: 1e-6) }
+        [Float]().withUnsafeBufferPointer { XCTAssertEqual(KeyboardDictation.rms($0), 0) }
+    }
+
+    func testAStaleLevelReadsAsSilenceSoTheBarsDoNotFreeze() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertEqual(KeyboardDictation.freshLevel([0.6, 999_999.8], now: now), 0.6)
+        XCTAssertNil(KeyboardDictation.freshLevel([0.6, 999_999.0], now: now), "a second old: amux stopped publishing")
+        XCTAssertNil(KeyboardDictation.freshLevel(nil, now: now))
+        XCTAssertNil(KeyboardDictation.freshLevel([0.6], now: now))
+        XCTAssertEqual(KeyboardDictation.freshLevel([4.0, 1_000_000], now: now), 1, "held to 0...1")
+    }
+
     func testTheIdleSettingIsHeldToOneToSixtyMinutes() {
         XCTAssertEqual(KeyboardDictation.idleSeconds(nil), 300)
         XCTAssertEqual(KeyboardDictation.idleSeconds(0), 60)

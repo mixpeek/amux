@@ -43,15 +43,18 @@
 }
 .site-header *, .site-header *::before, .site-header *::after { box-sizing: border-box; }
 .site-header a.logo {
-  display: inline-flex; align-items: baseline; gap: 0; flex: none;
+  display: inline-flex; align-items: center; gap: 0; flex: none;
   font-family: inherit; font-weight: 600; font-size: 20px; letter-spacing: -0.02em;
   color: var(--hdr-fg); text-decoration: none;
 }
 /* The wordmark: amux in Plex Sans 600 with the accent dot (brand page, Logo). */
 .site-header a.logo::after {
   content: ""; width: .34em; height: .34em; margin-left: .08em; border-radius: 50%;
-  background: var(--hdr-accent); display: inline-block; flex: none;
+  background: var(--hdr-accent); display: inline-block; flex: none; align-self: flex-end; margin-bottom: .2em;
 }
+/* The mark: the app icon's A, flattened, with the crossbar as three lanes (amux-GTM/brand/STRATEGY.md). */
+.site-header a.logo .logo-mark { width: 1.3em; height: 1.3em; margin-right: .38em; flex: none; }
+.site-header a.logo .logo-mark rect:not([fill]) { fill: var(--hdr-accent); }
 
 .site-header nav { display: flex; align-items: center; gap: 22px; min-width: 0; }
 .site-header nav a {

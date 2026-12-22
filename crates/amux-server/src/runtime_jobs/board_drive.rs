@@ -1884,6 +1884,28 @@ pub(crate) fn hand_off_isolated_cards(
 static UNROUTED_WARNED: std::sync::LazyLock<std::sync::Mutex<HashMap<String, f64>>> =
     std::sync::LazyLock::new(Default::default);
 
+/// Lanes told that their queued cards will not be started, and when.
+static RECORDS_ONLY_WARNED: std::sync::LazyLock<std::sync::Mutex<HashMap<String, f64>>> =
+    std::sync::LazyLock::new(Default::default);
+/// Once per lane per six hours: the state is the owner's configuration, so it
+/// is reported, not nagged about every 60 s tick.
+const RECORDS_ONLY_WARN_EVERY_S: f64 = 6.0 * 3600.0;
+
+fn records_only_warn_due(last: Option<f64>, now: f64) -> bool {
+    last.is_none_or(|at| now - at >= RECORDS_ONLY_WARN_EVERY_S)
+}
+
+/// This lane's agent-owned Backlog cards: work it holds that no To Do count shows.
+fn queued_backlog_count(conn: &Connection, session: &str) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM issues WHERE session=?1 AND deleted IS NULL \
+         AND COALESCE(archived,0)=0 AND status='backlog' AND owner_type='agent'",
+        rusqlite::params![session],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
+
 async fn hand_off_isolated<F: Fleet>(state: &AppState, fleet: &F, lane: &str) {
     let home = crate::config::amux_home();
     let configured = crate::api::contract::lane_setting(&home, lane, "AMUX_ISOLATED_HANDOFF")
@@ -8193,6 +8215,37 @@ async fn drive_lane<F: Fleet>(state: &AppState, fleet: &F, lane: &str) -> LaneTr
     if !fleet.board_steers(lane) {
         tracing::debug!(target: "amux::board_drive", session = lane, eligible, open, measured = true, n_considered = 1,
             verdict = "board_records_only", "board_drive: the board records this lane's cards and does not steer it");
+        // A lane whose pickup switch is on (it passed `opted-out` above) but
+        // which the board may not steer stops for good when it goes idle with
+        // cards queued, and nothing said so: summon-project went idle at
+        // 2026-12-20 10:06 holding 42 backlog cards with pickup, continue and
+        // drain all on, and sat there until the owner noticed 31 min later.
+        // The skip above is debug, so a sweep saw nothing. Say it once per
+        // lane per RECORDS_ONLY_WARN_EVERY_S.
+        if open == 0 {
+            let l = lane.to_owned();
+            let backlog = state.store.read_async(move |conn| Ok(queued_backlog_count(conn, &l))).await;
+            let measured = backlog.is_ok();
+            let backlog = backlog.unwrap_or(0);
+            if eligible > 0 || backlog > 0 {
+                let now = crate::config::now_f64();
+                let due = RECORDS_ONLY_WARNED
+                    .lock()
+                    .map(|mut seen| {
+                        let due = records_only_warn_due(seen.get(lane).copied(), now);
+                        if due {
+                            seen.insert(lane.to_owned(), now);
+                        }
+                        due
+                    })
+                    .unwrap_or(false);
+                if due {
+                    tracing::warn!(target: "amux::board_drive", session = lane, todo = eligible, backlog, measured, n_considered = 1,
+                        verdict = "board_records_only_idle_with_work",
+                        "board_drive: this worker has queued cards and its pickup switch on, but the board may not start them (AMUX_BOARD_STEERS is off), so it stays idle until someone types to it");
+                }
+            }
+        }
         return LaneTrace::skip(
             lane,
             "board-records-only",
@@ -10936,6 +10989,34 @@ mod tests {
     ///
     /// The cost was not the park. The workaround was to CLEAR depends_on on both
     /// cards, destroying the dependency graph the parker exists to enforce.
+    /// summon-project, 2026-12-20: idle with 42 Backlog cards, pickup on, the
+    /// board not allowed to steer it, and no line above debug. The WARN counts
+    /// Backlog (To Do was empty) and fires once per lane per window.
+    #[test]
+    fn a_records_only_lane_idle_with_backlog_is_reported_once_per_window() {
+        let mut conn = Connection::open_in_memory().expect("memdb");
+        crate::db::migrate::apply_all(&mut conn).expect("schema");
+        for (id, status, owner, archived) in [
+            ("SP-1", "backlog", "agent", 0),
+            ("SP-2", "backlog", "agent", 0),
+            ("SP-3", "backlog", "human", 0),
+            ("SP-4", "backlog", "agent", 1),
+            ("SP-5", "verified", "agent", 0),
+        ] {
+            conn.execute(
+                "INSERT INTO issues (id, title, status, type, session, owner_type, archived, created, updated)
+                 VALUES (?1, ?1, ?2, 'code', 'summon-project', ?3, ?4, 1.0, 1.0)",
+                rusqlite::params![id, status, owner, archived],
+            )
+            .expect("insert");
+        }
+        assert_eq!(queued_backlog_count(&conn, "summon-project"), 2);
+        assert_eq!(queued_backlog_count(&conn, "someone-else"), 0);
+        assert!(records_only_warn_due(None, 1000.0));
+        assert!(!records_only_warn_due(Some(1000.0), 1000.0 + RECORDS_ONLY_WARN_EVERY_S - 1.0));
+        assert!(records_only_warn_due(Some(1000.0), 1000.0 + RECORDS_ONLY_WARN_EVERY_S));
+    }
+
     #[test]
     fn a_dependency_parked_on_a_trigger_is_not_promoted_by_its_blocked_sibling() {
         // gs12-planes, 2026-10-01: GP-189 parked with --trigger was promoted

@@ -7,8 +7,17 @@
 //! why the button did nothing and why `route.callers_have_routes` flagged
 //! `/api/tts` as a caller with no route.
 //!
-//! MODEL-AGNOSTIC via `AMUX_TTS_ENGINE` (`say` | `piper` | `auto`, default
-//! `auto`). Local-first and OSS-spirit, per the owner's ask ("best oss ... model,
+//! ELEVENLABS FIRST when it is configured (owner, 2026-12-20: "use eleven labs
+//! more natural voice"): with `ELEVENLABS_API_KEY` set, `auto` speaks through
+//! ElevenLabs (`AMUX_TTS_ELEVENLABS_VOICE`, default "Daniel - Steady
+//! Broadcaster", the narrator of the amux.io videos; `AMUX_TTS_ELEVENLABS_MODEL`,
+//! default `eleven_multilingual_v2`). If the call fails, the answer falls back to
+//! the local engine below and says so (`fallback_from`, a WARN line) rather than
+//! going silent. Each call spends ElevenLabs characters, so unset the key or set
+//! `AMUX_TTS_ENGINE=say` to stay local.
+//!
+//! MODEL-AGNOSTIC via `AMUX_TTS_ENGINE` (`elevenlabs` | `say` | `piper` | `auto`,
+//! default `auto`). Local-first and OSS-spirit, per the owner's ask ("best oss ... model,
 //! model agnostic"): macOS `say` (built in, free, instant — ideal for one-click
 //! read-aloud) is the default where present; Piper (`AMUX_TTS_PIPER_BIN` +
 //! `AMUX_TTS_PIPER_VOICE`, a real cross-platform OSS TTS model, and the path the
@@ -102,6 +111,9 @@ fn piper_bin() -> Option<String> {
 /// Returns the engine name, or an Err with an honest "what to install" message.
 fn resolve_engine() -> Result<&'static str, String> {
     match engine_pref().as_str() {
+        "elevenlabs" => elevenlabs_key().map(|_| "elevenlabs").ok_or_else(|| {
+            "AMUX_TTS_ENGINE=elevenlabs but ELEVENLABS_API_KEY is not set".to_string()
+        }),
         "say" => say_bin()
             .map(|_| "say")
             .ok_or_else(|| "AMUX_TTS_ENGINE=say but macOS `say` is not present".to_string()),
@@ -109,8 +121,10 @@ fn resolve_engine() -> Result<&'static str, String> {
             "AMUX_TTS_ENGINE=piper but no piper binary (set AMUX_TTS_PIPER_BIN)".to_string()
         }),
         _ => {
-            // auto: local, OSS-spirit first.
-            if say_bin().is_some() {
+            // auto: ElevenLabs when configured, then local engines.
+            if elevenlabs_key().is_some() {
+                Ok("elevenlabs")
+            } else if say_bin().is_some() {
                 Ok("say")
             } else if piper_bin().is_some() {
                 Ok("piper")
@@ -121,6 +135,86 @@ fn resolve_engine() -> Result<&'static str, String> {
                     .to_string())
             }
         }
+    }
+}
+
+/// Default ElevenLabs voice: "Daniel - Steady Broadcaster" (premade).
+const ELEVENLABS_DEFAULT_VOICE: &str = "onwK4e9ZLuTAKqWW03F9";
+
+fn elevenlabs_key() -> Option<String> {
+    std::env::var("ELEVENLABS_API_KEY")
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+}
+
+/// An ElevenLabs voice id is 20 ASCII alphanumerics; anything else (a `say`
+/// voice name left in a saved preference) falls back to the configured voice.
+fn elevenlabs_voice(requested: &str) -> String {
+    if requested.len() == 20 && requested.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return requested.to_string();
+    }
+    std::env::var("AMUX_TTS_ELEVENLABS_VOICE")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| ELEVENLABS_DEFAULT_VOICE.to_string())
+}
+
+async fn elevenlabs_synth(
+    text: &str,
+    requested_voice: &str,
+) -> Result<(Vec<u8>, String, String), String> {
+    let key = elevenlabs_key().ok_or_else(|| "ELEVENLABS_API_KEY is not set".to_string())?;
+    let voice = elevenlabs_voice(requested_voice);
+    let model = std::env::var("AMUX_TTS_ELEVENLABS_MODEL")
+        .ok()
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or_else(|| "eleven_multilingual_v2".to_string());
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("http client: {e}"))?;
+    let resp = client
+        .post(format!(
+            "https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_128"
+        ))
+        .header("xi-api-key", key)
+        .header("Accept", "audio/mpeg")
+        .json(&json!({ "text": text, "model_id": model }))
+        .send()
+        .await
+        .map_err(|e| format!("elevenlabs request: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body: String = resp
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(300)
+            .collect();
+        return Err(format!("elevenlabs {status}: {body}"));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("elevenlabs body: {e}"))?
+        .to_vec();
+    if bytes.is_empty() {
+        return Err("elevenlabs returned no audio".to_string());
+    }
+    Ok((bytes, "audio/mpeg".to_string(), voice))
+}
+
+/// The local engine `auto` would pick without ElevenLabs, for the fallback.
+fn local_engine() -> Option<&'static str> {
+    if say_bin().is_some() {
+        Some("say")
+    } else if piper_bin().is_some() {
+        Some("piper")
+    } else {
+        None
     }
 }
 
@@ -265,7 +359,11 @@ fn say_voices(bin: &str) -> Vec<Value> {
 }
 
 /// `POST /api/tts` — synth `text` to audio, returned as a `data:` URL.
-pub async fn synth(State(_state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+pub async fn synth(
+    State(_state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
     let raw = body
         .get("text")
         .and_then(Value::as_str)
@@ -285,24 +383,53 @@ pub async fn synth(State(_state): State<AppState>, headers: HeaderMap, Json(body
         .trim()
         .to_string();
 
-    let engine = match resolve_engine() {
+    let mut engine = match resolve_engine() {
         Ok(e) => e,
         Err(why) => return err(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": why })),
     };
 
+    // ElevenLabs is a network call: run it on the executor, and on failure fall
+    // back to the local engine, saying so in the answer and the log.
+    let mut fallback_from: Option<String> = None;
+    let mut eleven: Option<(Vec<u8>, String, String)> = None;
+    if engine == "elevenlabs" {
+        match elevenlabs_synth(&text, &voice).await {
+            Ok(r) => eleven = Some(r),
+            Err(why) => match local_engine() {
+                Some(local) => {
+                    tracing::warn!(target: "amux::tts", error = %why, fallback = local,
+                        verdict = "tts_elevenlabs_failed_fell_back", "ElevenLabs failed; spoke with the local engine");
+                    fallback_from = Some(format!("elevenlabs: {why}"));
+                    engine = local;
+                }
+                None => return err(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": why })),
+            },
+        }
+    }
+    let voice_local = if fallback_from.is_some() {
+        String::new()
+    } else {
+        voice.clone()
+    };
+
     // `say`/piper block for up to a second on real text — run off the async
     // executor so one read-aloud does not stall every other request.
-    let result = tokio::task::spawn_blocking(move || match engine {
-        "piper" => {
-            let bin = piper_bin().ok_or_else(|| "piper disappeared".to_string())?;
-            piper_synth(&bin, &text, &voice).map(|r| (r.0, r.1, r.2, "piper"))
-        }
-        _ => {
-            let bin = say_bin().ok_or_else(|| "say disappeared".to_string())?;
-            say_synth(&bin, &text, &voice).map(|r| (r.0, r.1, r.2, "say"))
-        }
-    })
-    .await;
+    let result = if let Some(r) = eleven {
+        Ok(Ok((r.0, r.1, r.2, "elevenlabs")))
+    } else {
+        let voice = voice_local;
+        tokio::task::spawn_blocking(move || match engine {
+            "piper" => {
+                let bin = piper_bin().ok_or_else(|| "piper disappeared".to_string())?;
+                piper_synth(&bin, &text, &voice).map(|r| (r.0, r.1, r.2, "piper"))
+            }
+            _ => {
+                let bin = say_bin().ok_or_else(|| "say disappeared".to_string())?;
+                say_synth(&bin, &text, &voice).map(|r| (r.0, r.1, r.2, "say"))
+            }
+        })
+        .await
+    };
 
     match result {
         Ok(Ok((bytes, mime, used_voice, eng))) => {
@@ -310,7 +437,15 @@ pub async fn synth(State(_state): State<AppState>, headers: HeaderMap, Json(body
             // speakers, and nobody could say what played them). The audio is
             // played by whatever page asked for it; this names it. A test
             // server's home is a temp folder, so a test run reads as one.
-            let h = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(120).collect::<String>();
+            let h = |k: &str| {
+                headers
+                    .get(k)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .chars()
+                    .take(120)
+                    .collect::<String>()
+            };
             tracing::info!(target: "amux::tts", caller = %h("x-amux-session"), user_agent = %h("user-agent"),
                 home = %crate::config::amux_home().display(), engine = eng, chars = text_len, bytes = bytes.len(),
                 measured = true, n_considered = 1, verdict = "tts_synthesized",
@@ -322,6 +457,7 @@ pub async fn synth(State(_state): State<AppState>, headers: HeaderMap, Json(body
                 "size": bytes.len(),
                 "engine": eng,
                 "voice": used_voice,
+                "fallback_from": fallback_from,
             }))
             .into_response()
         }
@@ -333,9 +469,50 @@ pub async fn synth(State(_state): State<AppState>, headers: HeaderMap, Json(body
     }
 }
 
+/// The account's ElevenLabs voices; empty (not an error) when the call fails.
+async fn elevenlabs_voices() -> Vec<Value> {
+    let Some(key) = elevenlabs_key() else {
+        return vec![];
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+    else {
+        return vec![];
+    };
+    let Ok(resp) = client
+        .get("https://api.elevenlabs.io/v1/voices")
+        .header("xi-api-key", key)
+        .send()
+        .await
+    else {
+        return vec![];
+    };
+    let Ok(v) = resp.json::<Value>().await else {
+        return vec![];
+    };
+    v.get("voices")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| {
+                    let id = x.get("voice_id")?.as_str()?;
+                    let name = x.get("name").and_then(Value::as_str).unwrap_or(id);
+                    let cat = x
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .unwrap_or("elevenlabs");
+                    Some(json!({ "voice_id": id, "name": name, "category": cat }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// `GET /api/tts/voices` — the voice picker's source.
 pub async fn voices(State(_state): State<AppState>) -> Response {
     let list = match resolve_engine() {
+        Ok("elevenlabs") => elevenlabs_voices().await,
         Ok("say") => say_bin().map(|b| say_voices(&b)).unwrap_or_default(),
         Ok("piper") => {
             // Piper voices are files on disk; the configured one is the choice.
@@ -386,6 +563,21 @@ mod tests {
         );
         assert_eq!(rows[0], ("Samantha".into(), "en_US".into()));
         assert_eq!(rows[1], ("Grandma (Enhanced)".into(), "en_US".into()));
+    }
+
+    #[test]
+    fn elevenlabs_voice_keeps_ids_and_replaces_say_names() {
+        assert_eq!(
+            super::elevenlabs_voice("JBFqnCBsd6RMkjVDRZzb"),
+            "JBFqnCBsd6RMkjVDRZzb"
+        );
+        // A saved `say` voice name is not an ElevenLabs id.
+        let v = super::elevenlabs_voice("Samantha");
+        assert_eq!(
+            v.len(),
+            20,
+            "falls back to a configured or default id, got {v}"
+        );
     }
 
     #[test]

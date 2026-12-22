@@ -147,7 +147,34 @@ fn load_certified_key(cert_pem: &str, key_pem: &str) -> anyhow::Result<Certified
 /// dir (the same files `tailscale cert` writes and the Python server loads).
 pub fn build_server_config(dir: &std::path::Path) -> anyhow::Result<rustls::ServerConfig> {
     let (config, active) = prepare_server_config(dir)?;
+    let pem = active.fallback_pem.clone();
     *active_certificates().write().expect("TLS state lock") = Some(active);
+    // Date/issuer metadata needs a child process (openssl). It only feeds the
+    // Settings view, so it runs after the listener can bind: on 2026-12-20 a
+    // Mac-wide spawn stall held this one spawn for 5m23s and kept every client
+    // out for the whole of it (boot_bind_slow step="tls").
+    std::thread::Builder::new()
+        .name("tls-cert-metadata".into())
+        .spawn(move || {
+            let started = std::time::Instant::now();
+            let result = certificate_metadata(&pem);
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            match result {
+                Ok(meta) => {
+                    let filled = fill_fallback_metadata(&mut active_certificates().write().expect("TLS state lock"), meta);
+                    if elapsed_ms > 5000 {
+                        tracing::warn!(target: "amux::tls", verdict = "certificate_inspector_slow", elapsed_ms, filled, measured = true, n_considered = 1,
+                            "starting openssl took over 5s: this Mac is slow to start processes, which stalls every spawning job");
+                    } else {
+                        tracing::info!(target: "amux::tls", verdict = "connection_certificate_metadata_filled", elapsed_ms, filled, measured = true, n_considered = 1,
+                            "certificate dates read after the listener was free to bind");
+                    }
+                }
+                Err(err) => tracing::warn!(target: "amux::tls", verdict = "connection_certificate_metadata_unmeasured", elapsed_ms, error = %err,
+                    "TLS key loaded but public date/issuer metadata could not be inspected"),
+            }
+        })
+        .ok();
     tracing::info!(target: "amux::tls", verdict="connection_certificate_loaded", "TLS resolver adopted certificates; client trust remains unmeasured");
     let groups = key_exchange_groups();
     let pq = groups.first().is_some_and(|g| g.contains("MLKEM"));
@@ -195,10 +222,10 @@ fn prepare_server_config(dir: &Path) -> anyhow::Result<(rustls::ServerConfig, Ac
     // Capture precisely the certificates adopted by this resolver, never infer
     // active state (or browser trust) from files which may change after startup.
     let active = ActiveCertificates {
-        fallback: Some(certificate_metadata(&material.cert_pem).unwrap_or_else(|_| {
-            tracing::warn!(target:"amux::tls", verdict="connection_certificate_metadata_unmeasured", "TLS key loaded but public date/issuer metadata could not be inspected");
-            serde_json::json!({"sha256":fingerprint(&fallback.cert[0]),"metadata_measured":false,"trust":"unknown_to_server"})
-        })),
+        // No child process here: this runs before the listener binds.
+        // build_server_config fills the dates in afterwards.
+        fallback: Some(serde_json::json!({"sha256":fingerprint(&fallback.cert[0]),"metadata_measured":false,
+            "metadata_pending":true,"trust":"unknown_to_server"})),
         fallback_pem: public_certificate_pem(&material.cert_pem).unwrap_or_default(),
         tailscale: ts_hostname.as_ref().zip(ts_cert.as_ref()).map(|(host, cert)| {
             serde_json::json!({"hostname": host, "sha256": fingerprint(&cert.cert[0])})
@@ -540,6 +567,18 @@ struct ActiveCertificates {
     fallback: Option<serde_json::Value>,
     fallback_pem: String,
     tailscale: Option<serde_json::Value>,
+}
+/// Adopt inspected metadata only for the certificate the resolver still
+/// serves; returns whether it was adopted.
+fn fill_fallback_metadata(active: &mut Option<ActiveCertificates>, meta: serde_json::Value) -> bool {
+    let Some(slot) = active.as_mut().and_then(|a| a.fallback.as_mut()) else {
+        return false;
+    };
+    if slot["sha256"] != meta["sha256"] {
+        return false;
+    }
+    *slot = meta;
+    true
 }
 fn active_certificates() -> &'static std::sync::RwLock<Option<ActiveCertificates>> {
     static ACTIVE: std::sync::OnceLock<std::sync::RwLock<Option<ActiveCertificates>>> =
@@ -940,6 +979,21 @@ mod connection_tests {
                 .cert,
             restored.cert
         );
+    }
+    #[test]
+    fn the_listener_config_is_built_without_starting_a_process_and_dates_arrive_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, active) = prepare_server_config(dir.path()).unwrap();
+        let fallback = active.fallback.clone().unwrap();
+        assert_eq!(fallback["metadata_pending"], true, "boot must not wait on openssl");
+        assert_eq!(fallback["metadata_measured"], false);
+        let sha = fallback["sha256"].clone();
+        let mut slot = Some(active);
+        let stale = serde_json::json!({"sha256": "other", "not_after": 1});
+        assert!(!fill_fallback_metadata(&mut slot, stale), "a replaced certificate keeps its own status");
+        let meta = serde_json::json!({"sha256": sha, "not_after": 2, "valid_now": true});
+        assert!(fill_fallback_metadata(&mut slot, meta.clone()));
+        assert_eq!(slot.unwrap().fallback.unwrap(), meta);
     }
     #[test]
     fn connection_certificate_status_uses_loaded_resolver_and_preserves_tailscale_on_restart() {

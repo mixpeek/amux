@@ -7,6 +7,12 @@ import UIKit
 /// KeyboardDictation.swift for the contract.
 final class KeyboardViewController: UIInputViewController {
     private let mic = UIButton(type: .system)
+    /// Bars either side of the mic that follow the take's loudness, like the
+    /// iOS dictation waveform (owner, 2026-12-20).
+    private let meterLeft = LevelMeter(mirrored: true)
+    private let meterRight = LevelMeter(mirrored: false)
+    private var meterTimer: Timer?
+    private lazy var groupDefaults = group
     private let status = UILabel()
     private var take = ""
     private var waiting = false
@@ -37,6 +43,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         poll?.invalidate(); poll = nil
+        stopMeter()
         // Leaving mid-take keeps nothing half-recorded.
         if phase() == .recording { KeyboardDictation.post(.cancel) }
     }
@@ -89,7 +96,11 @@ final class KeyboardViewController: UIInputViewController {
         keys.spacing = 6
         keys.distribution = .fillProportionally
 
-        let stack = UIStackView(arrangedSubviews: [status, mic, keys])
+        let micRow = UIStackView(arrangedSubviews: [meterLeft, mic, meterRight])
+        micRow.axis = .horizontal
+        micRow.alignment = .center
+        micRow.spacing = 14
+        let stack = UIStackView(arrangedSubviews: [status, micRow, keys])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 10
@@ -139,13 +150,34 @@ final class KeyboardViewController: UIInputViewController {
         case .recording:
             status.text = "Listening… tap to finish"
             setMic("stop.fill", recording: true)
+            startMeter()
+            return
         case .transcribing:
             status.text = "Writing it down…"
             setMic("ellipsis", recording: false)
         }
     }
 
+    /// While recording, read the level amux publishes and draw it. A stale or
+    /// missing level reads as silence, so the bars fall flat rather than
+    /// freezing at the last loud moment.
+    private func startMeter() {
+        guard meterTimer == nil else { return }
+        meterTimer = Timer.scheduledTimer(withTimeInterval: KeyboardDictation.levelInterval, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard self.phase() == .recording else { self.stopMeter(); return }
+            let level = KeyboardDictation.freshLevel(self.groupDefaults?.array(forKey: KeyboardDictation.Key.level)) ?? 0
+            self.meterLeft.show(level); self.meterRight.show(level)
+        }
+    }
+
+    private func stopMeter() {
+        meterTimer?.invalidate(); meterTimer = nil
+        meterLeft.show(0); meterRight.show(0)
+    }
+
     private func setMic(_ symbol: String, recording: Bool) {
+        if !recording { stopMeter() }
         mic.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .semibold)), for: .normal)
         mic.backgroundColor = recording ? .systemRed : UIColor(red: 0.07, green: 0.45, blue: 0.45, alpha: 1)
     }
@@ -228,4 +260,59 @@ final class KeyboardViewController: UIInputViewController {
     @objc private func space() { textDocumentProxy.insertText(" ") }
     @objc private func backspace() { textDocumentProxy.deleteBackward() }
     @objc private func ret() { textDocumentProxy.insertText("\n") }
+}
+
+/// Five rounded bars whose heights follow a 0...1 loudness. The middle-most bar
+/// (next to the mic) moves most; `mirrored` puts it on the right.
+final class LevelMeter: UIView {
+    private var bars: [UIView] = []
+    private var heights: [NSLayoutConstraint] = []
+    private let weights: [CGFloat]
+    private static let minH: CGFloat = 4, maxH: CGFloat = 56
+
+    init(mirrored: Bool) {
+        let w: [CGFloat] = [0.35, 0.55, 0.75, 0.9, 1.0]
+        weights = mirrored ? w : w.reversed()
+        super.init(frame: .zero)
+        isAccessibilityElement = false
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 4
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        for _ in weights {
+            let b = UIView()
+            b.backgroundColor = .systemRed
+            b.layer.cornerRadius = 2.5
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.widthAnchor.constraint(equalToConstant: 5).isActive = true
+            let h = b.heightAnchor.constraint(equalToConstant: Self.minH)
+            h.isActive = true
+            bars.append(b); heights.append(h)
+            row.addArrangedSubview(b)
+        }
+        NSLayoutConstraint.activate([
+            row.centerXAnchor.constraint(equalTo: centerXAnchor),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            widthAnchor.constraint(equalToConstant: 41),
+            heightAnchor.constraint(equalToConstant: Self.maxH),
+        ])
+        show(0)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show(_ level: Double) {
+        let l = CGFloat(min(max(level, 0), 1))
+        for (i, h) in heights.enumerated() {
+            // A little per-bar jitter keeps a steady tone from reading as a block.
+            let jitter = l > 0.02 ? CGFloat.random(in: 0.85...1.0) : 1
+            h.constant = Self.minH + (Self.maxH - Self.minH) * l * weights[i] * jitter
+        }
+        alpha = l > 0.02 ? 1 : 0.35
+        UIView.animate(withDuration: KeyboardDictation.levelInterval, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.layoutIfNeeded()
+        }
+    }
 }

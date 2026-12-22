@@ -651,7 +651,7 @@ async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body:
 /// Approve one touch as the approve route does (crm_approvals.rs, a batch card).
 pub(crate) async fn approve_one(state: &AppState, headers: &HeaderMap, id: &str) -> Result<(), String> {
     let uri: axum::http::Uri = format!("/api/crm/touches/{id}/approve").parse().map_err(|e| format!("{e}"))?;
-    answer(approve_touch_impl(state.clone(), uri, headers.clone(), id.to_string(), false).await).await
+    answer(approve_touch_impl(state.clone(), uri, headers.clone(), id.to_string(), false, None).await).await
 }
 
 /// Decline one draft with a note its worker reads, as Skip with a note does.
@@ -753,11 +753,14 @@ pub(crate) fn approve_in_as(conn: &rusqlite::Connection, id: &str, by: &str) -> 
     Ok(Ok(n))
 }
 
-async fn approve_touch(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    approve_touch_impl(state, uri, headers, id, true).await
+async fn approve_touch(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap, Path(id): Path<String>, body: axum::body::Bytes) -> Response {
+    // `from`: the address the owner picked for a one-off email.
+    let from = serde_json::from_slice::<Value>(&body).ok()
+        .and_then(|b| b["from"].as_str().map(|f| f.trim().to_lowercase())).filter(|f| !f.is_empty());
+    approve_touch_impl(state, uri, headers, id, true, from).await
 }
 
-async fn approve_touch_impl(state: AppState, uri: axum::http::Uri, headers: HeaderMap, id: String, sync: bool) -> Response {
+async fn approve_touch_impl(state: AppState, uri: axum::http::Uri, headers: HeaderMap, id: String, sync: bool, from: Option<String>) -> Response {
     if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "crm_touch_approve_refused", "approve an outreach touch") {
         return *r;
     }
@@ -782,9 +785,18 @@ async fn approve_touch_impl(state: AppState, uri: axum::http::Uri, headers: Head
     let res = state
         .store
         .write_async(move |conn| {
+            if let Some(f) = &from {
+                if let Err((code, why)) = super::crm_mailboxes::choose_one_off(conn, &id, f)? {
+                    *slot(&wr) = Some((code, why, String::new()));
+                    return Ok(WriteOutcome { applied: false, events: vec![] });
+                }
+            }
             let n = match approve_in(conn, &id)? {
                 Ok(n) => n,
                 Err(r) => {
+                    if from.is_some() {
+                        conn.execute("UPDATE crm_touches SET mailbox='' WHERE id=?1 AND status IN ('planned','drafted')", [&id])?;
+                    }
                     *slot(&wr) = Some(r);
                     return Ok(WriteOutcome { applied: false, events: vec![] });
                 }

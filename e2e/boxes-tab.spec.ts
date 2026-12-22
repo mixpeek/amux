@@ -82,6 +82,7 @@ test('boxes show under their owner\'s group with time, cost and actions, and onl
     // Grouped by the owner's group, with what a person needs to judge it.
     await expect(body.locator('section', { has: page.locator(`.box-card[data-box="${s.live}"]`) }).locator('h3')).toContainText(s.group);
     await expect(card).toContainText('run the bench');
+    await expect(card.locator('.box-goal-toggle')).toBeHidden();
     await expect(card).toContainText(/1 h (2[89]|30) min left/);
     await expect(card).toContainText('$0.50/h · $1.00 so far');
     await expect(card).toContainText('n2-standard-8 · spot · us-east1-b · IAP');
@@ -105,7 +106,7 @@ test('boxes show under their owner\'s group with time, cost and actions, and onl
     await expect(card.getByRole('button', { name: 'Extend' }), 'Extend is not built: it says so rather than doing nothing').toBeDisabled();
     // Ended boxes fold into one line under Running; their cards show under Ended.
     await expect(body.locator(`.box-card[data-box="${s.ended}"]`)).toHaveCount(0);
-    await expect(body.locator('.box-ended-line')).toContainText(/Ended \(last 7 days\) \d+ boxes/);
+    await expect(body.locator('.box-ended-line')).toContainText(/Ended \(last 7 days\) \d+ box(?:es)? ·/);
     await body.locator('.box-ended-line').getByRole('button', { name: 'Receipts' }).click();
     await expect(body.locator('.pol-rec', { hasText: s.ended })).toContainText('$0.12');
     await expect(page.locator('#box-spend')).toContainText(/\$\d+\.\d\d\/day/);
@@ -157,6 +158,91 @@ test('boxes show under their owner\'s group with time, cost and actions, and onl
   } finally {
     for (const f of s.files) fs.rmSync(f, { force: true });
   }
+});
+
+test('Boxes shows long goals, unknown costs, verification results and older receipts', async ({ page }, info) => {
+  const live = {
+    id: 'box-video-analysis-6c90b2', owner: 'video-analysis', groups: ['research'], live: true, state: 'running',
+    task: { id: 'AMUX-142' }, machine: 'modal 8 CPU / 32 GiB', zone: 'modal', transport: 'modal',
+    goal: 'Measure how well each model identifies scene changes in the reference videos. Compare the results with the annotated timeline and save the report in the shared folder.\n'
+      + 'Check the longest clips first. Include every missed transition in the final table.\n'
+      + 'Write the results to ~/work/reports/scene-changes.csv.\nKeep the original videos unchanged.',
+    left_s: 26640, ttl_s: 28800, health: { measured: false }, grant_labels: [], usd_hour: null, usd_so_far: null,
+  };
+  const receipts = Array.from({ length: 90 }, (_, i) => ({
+    id: 'box-history-' + i, owner: 'video-analysis', machine: 'n2-standard-8', hours: 1,
+    why: 'goal_met', ended: Math.floor(Date.now() / 1000) - i * 3600, usd: i < 12 ? 1.5 : null,
+  }));
+  const data = { project_set: true, boxes: [live], receipts, idle_min: 30,
+    totals: { usd_day: 0, usd_day_unpriced: 1, usd: 18, unpriced: 78, ended_7d: { boxes: 90, hours: 90, usd: 18, unpriced: 78 } } };
+  await page.route('**/api/boxes?state=running', route => route.fulfill({ json: data }));
+  let attempts = 0;
+  await page.route('**/api/boxes/' + live.id + '/verify', route => {
+    expect(route.request().method()).toBe('POST');
+    if (!attempts++) return route.fulfill({ status: 502, json: { error: 'Box is unreachable' } });
+    return route.fulfill({ json: { ok: true, result: { ok: true, n_considered: 2,
+      checks: [{ name: 'sandbox running', ok: true }, { name: 'door ready', ok: true }] } } });
+  });
+  await boot(page);
+  await openTab(page);
+  const card = page.locator('.box-card[data-box="' + live.id + '"]');
+  const goal = card.locator('.box-goal');
+  const toggle = card.locator('.box-goal-toggle');
+  await expect(toggle).toBeVisible();
+  await expect(card.locator('.box-machine')).toHaveText('Modal · 8 CPU / 32 GiB · on-demand');
+  await expect(card.locator('.box-task')).toHaveText(live.task.id);
+  await expect(card.locator('.box-money')).toContainText('Price unavailable');
+  await expect(page.locator('#box-spend')).toContainText('1 unpriced');
+  await expect(page.locator('#box-spend')).not.toContainText('$0.00');
+  for (const theme of ['amux-light', 'amux-dark']) {
+    await page.evaluate(id => (window as any).themeActivate(id, { local: true }), theme);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator('#toast')).not.toContainText('ResizeObserver loop');
+    await page.screenshot({ path: info.outputPath(theme + '.png'), scale: 'css', fullPage: true });
+    const layout = await card.evaluate(el => {
+      const state = document.getElementById('box-state') as HTMLSelectElement;
+      // Compare against the native select's intrinsic width, including its arrow.
+      const auto = state.cloneNode(true) as HTMLSelectElement;
+      auto.removeAttribute('id');
+      auto.style.cssText = 'position:absolute;visibility:hidden;width:max-content;min-width:0;max-width:none;padding-inline:0';
+      state.after(auto);
+      const clipped = state.offsetWidth < auto.offsetWidth;
+      auto.remove();
+      const actions = Array.from(el.querySelectorAll('.box-btns button')).map(btn => btn.getBoundingClientRect().top);
+      const view = document.getElementById('boxes-body')!;
+      return { clipped, overflow: view.scrollWidth - view.clientWidth, rows: new Set(actions).size,
+        issues: (window as any)._uiComponentCheck(document.getElementById('boxes-view')).issues };
+    });
+    expect(layout).toEqual({ clipped: false, overflow: 0, rows: 1, issues: [] });
+  }
+  expect(await goal.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await toggle.focus();
+  await page.evaluate(() => (window as any)._boxLoad());
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(await goal.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const verify = card.getByRole('button', { name: 'Verify', exact: true });
+  await verify.click();
+  await expect(card.locator('.box-out')).toContainText('Box is unreachable');
+  await verify.click();
+  await expect(card.locator('.box-out')).toContainText('All 2 checks pass.');
+  await card.getByRole('button', { name: 'Dismiss output' }).click();
+  await expect(card.locator('.box-out')).toHaveCount(0);
+  await page.locator('#box-spend').click();
+  await expect(page.locator('#box-receipts-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#box-receipts-toggle')).toBeInViewport();
+  const rows = page.locator('.box-ended-line .pol-rec');
+  await expect(rows).toHaveCount(50);
+  await page.getByRole('button', { name: /Show older receipts/ }).click();
+  await page.evaluate(() => (window as any)._boxLoad());
+  await expect(rows).toHaveCount(90);
+  await expect(rows.last()).toContainText('box-history-89');
+  await page.locator('#box-receipts-toggle').click();
+  await expect(rows).toHaveCount(0);
 });
 
 test('on a phone the Boxes tab keeps one row of controls and the cards fit', async ({ page }, info) => {

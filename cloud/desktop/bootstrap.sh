@@ -184,6 +184,12 @@ if ! command -v caddy &>/dev/null; then
   apt-get update -qq && apt_install caddy
 fi
 
+# The system libraries the Craft apps' Linux command-line builds load (update.sh re-runs this when
+# the list changes). From beside this script, else the root-owned checkout.
+deps="$SELF_DIR/../../scripts/tools/linux-runtime-deps.sh"
+[[ -n "$SELF_DIR" && -f "$deps" ]] || { root_src && deps="$ROOT_SRC/scripts/tools/linux-runtime-deps.sh"; }
+bash "$deps" >/dev/null || log "WARN: the Craft apps' system libraries did not install; update.sh retries"
+
 # Google Chrome from Google's repo. Ubuntu's chromium is a snap, and snaps
 # misbehave inside an xrdp session.
 if ! command -v google-chrome &>/dev/null; then

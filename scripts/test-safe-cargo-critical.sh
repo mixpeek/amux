@@ -54,6 +54,13 @@ echo 3.1 > "$H/load"; wait_for 'cargo_host_critical_single_slot' "$H/rose.out" |
 drop 1; sleep 5
 kill -0 "$w" 2>/dev/null && ok "it waits for both slots once the host is critical" || bad "it ran beside the slot-2 build on a critical host"
 drop 2; ended "$w" && ok "it starts when both are free" || { kill "$w"; bad "it never started"; }
+# A slot whose build was killed before it wrote its pid is taken back.
+mkdir -p "$H/.amux/cargo-throttle/slot-1" "$H/.amux/cargo-throttle/slot-2"
+touch -t 202001010000 "$H/.amux/cargo-throttle/slot-1"
+later "$H/lost.out"; w=$!
+ended "$w" && ok "a slot with no owner is taken back" || { kill "$w"; bad "the lost slot was never reclaimed: $(cat "$H/lost.out")"; }
+grep -q 'slot 1 had no owner.*verdict=cargo_slot_unowned_reclaimed' "$H/lost.out" && ok "it says so" || bad "no reclaim line: $(cat "$H/lost.out")"
+[ -d "$H/.amux/cargo-throttle/slot-2" ] && ok "a slot taken a moment ago is left alone" || bad "a fresh slot was taken"
 for p in $held; do kill "$p" 2>/dev/null; done
 
 [ "$fail" = 0 ] && echo "test-safe-cargo-critical: all checks passed" || { echo "test-safe-cargo-critical: FAILED"; exit 1; }

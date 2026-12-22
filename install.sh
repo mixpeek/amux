@@ -497,11 +497,11 @@ if [[ -f "$SCRIPT_DIR/scripts/hooks/hook-report.sh" ]]; then
   fi
 fi
 
-# Passive status observation for both providers. Codex trust is deliberately
+# Passive status observation for every hook-capable provider. Codex trust is deliberately
 # left to its normal /hooks review; installation never bypasses that review.
 install_hook_from_head scripts/hooks/native-status.py "$AMUX_HOME/native-status.py"
 if [[ "$AMUX_HOME" == "$HOME/.amux" ]]; then
-  for _provider in claude codex; do
+  for _provider in claude codex gemini; do
     _settings="$HOME/.$_provider/settings.json"
     [[ "$_provider" == codex ]] && _settings="${CODEX_HOME:-$HOME/.codex}/hooks.json"
     /usr/bin/python3 "$SCRIPT_DIR/scripts/hooks/install-native-status-hooks.py" \

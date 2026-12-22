@@ -11,9 +11,63 @@ writes: a file tool's write (Edit, Write, MultiEdit, NotebookEdit, from the Post
 report the status hook already sends), a file a Bash command wrote (from the
 observed-edits hook), and every `amux memory` write (content, append, curate). Worker
 writes skip build output and caches and can be turned off with
-`AMUX_VERSIONS_WORKER_WRITES=0`. Not built yet: the pre-image of a worker's FIRST edit
-to a file amux never saw (PostToolUse runs after the write), row assets (phase 3), the
-folder watcher for writes no hook reports, retention and pinning (phase 5).
+`AMUX_VERSIONS_WORKER_WRITES=0`.
+
+Provider coverage (2026-12-20): Claude workers report file tools through
+`hook-report.sh`; Codex and Gemini workers report through the passive status hook
+(`native-status.py`), which sends only the absolute paths a finished file tool wrote
+(`tool.paths`): Codex `apply_patch` (its own tool or a shell heredoc, read from the
+patch headers), Gemini `write_file` / `replace`, Claude `Write` / `Edit`. Gemini
+workers now get that hook (`AfterTool` and its other edges, mapped onto the shared
+names) and the native status launch. An isolated worker's edges stay status only and
+are not versioned.
+
+Pre-image of a worker's edit (built 2026-12-20): on PreToolUse the passive status hook
+(`native-status.py`, installed for Claude, Codex and Gemini) stores the file's current
+bytes as a blob before the tool runs and names it on the edge; the server adds it as a
+`pre_image` version ("before an edit by <worker>") ahead of the post-edit version. The
+hook skips what `never_store_reason` refuses (credential files, secret stores, build
+dirs), files over 20 MB and isolated workers. A pre-image whose edge arrives after a
+newer version was already recorded is not put on top (`pre_image_not_recorded` counts
+it as `late`), and a subagent's PreToolUse edge is not delivered; both blobs are swept.
+
+Retention and pinning: built 2026-12-20 (see Retention).
+
+Records (phase 3, built 2026-12-20): every journaled change to a CRM contact, account
+or deal, a calendar event, a schedule, an outbound request or a memory now carries the
+row as it stood after the change (`payload`, read in the same transaction when the
+writer sent none; `db::RECORD_TABLES`), and `_amux_state_events.actor` names who made it
+(the actor of the interaction the write ran under; NULL for a background write, never a
+guess). Cards already sent their own snapshots. Outbound requests now journal their
+create, edits, decisions and sends. `GET /api/record-versions?asset=<kind>:<id>` lists a
+record's versions newest first, with `without_snapshot` counting older changes that
+cannot be restored. `POST /api/record-versions/restore {asset, event}` puts a row back
+(or recreates a deleted one); it is owner only, and an outbound request restores only
+its words and only while it is held, so a restore cannot move a message past the
+owner's decision. Logs: `record_restored`, `record_restore_failed`,
+`record_versions_unread`.
+
+Older histories (item 7, built 2026-12-20): the daily `versions-sweep` job first copies
+worker memory's `.history/<worker>-<time>.md` and each HTML app's
+`.snapshots/<time>-<reason>/` (`index.html`, `page.db`) into the store, read only and
+idempotent (`import_version`: same bytes, time and source are kept once). Imported
+versions take a `seq` below every existing one, so the newest version stays the newest,
+and they are thinned by the same retention. The old directories are never changed or
+deleted. One line per pass: `version_legacy_imported` (considered, added, failed per
+store); a file that cannot be read logs `version_import_failed`. Email drafts are not
+imported: a held email's `edits[]` keeps every earlier body inside the approval itself,
+which is the record the Outbound view shows, and copying those bodies in as versions of
+the approval's JSON file would name the wrong asset.
+
+Folder watcher (item 8): deferred. Every write a worker makes through a file tool
+(Claude, Codex, Gemini) or a shell command the observed-edits hook sees is already
+versioned, as are dashboard saves, uploads, deletes and `amux memory`. A watcher would
+add FSEvents over every worker directory on a machine that already runs at about two
+loads per core, and its first job would be telling build output, caches and secrets
+apart from work, which the hooks get for free from the tool call. What decides it: a
+count of files changed under a worker's directory during a turn with no version row
+for that change. When that count is a real share of a worker's edits, build the
+watcher scoped to those directories; until then it would cost more than it keeps.
 
 ## Summary
 
@@ -148,6 +202,15 @@ live asset is never pruned. A daily sweep deletes unreferenced blobs and writes 
 line with counts and bytes freed. Retention values are scope settings, so a worker or
 group can keep more.
 
+Built 2026-12-20: the `versions-sweep` job thins each asset before its orphan sweep.
+`AMUX_VERSIONS_KEEP_ALL_DAYS` (default 30) and `AMUX_VERSIONS_KEEP_DAILY_DAYS`
+(default 182) are scoped settings resolved for each writer of an asset; the asset takes
+the widest, so a worker or group that keeps more keeps more of every file it wrote.
+Pinning: `POST /api/versions/pin {path, id, pinned, label}`, `amux history PATH --pin ID
+[NAME]` / `--unpin ID`, and a Pin button in each kept version's row of the file viewer's
+History (no new row of controls). A pinned version is never pruned and is never folded
+into an editor session. Each pass logs `version_retention_pruned`.
+
 Size estimate from the current worker-files index: 12,978 distinct paths, 23,490 recorded
 writes, 0.35 GB of current bytes for those paths. Keeping every recorded write is on the
 order of 1 GB before compression and dedup. Text compresses 3x to 5x. Videos
@@ -195,6 +258,17 @@ while it is losing versions.
 Each step ships with a SIGKILL recovery test at its write boundary (a blob written but
 no row, a row with no blob) per `docs/harness-recovery.md`: an orphan blob is swept, a
 row pointing at a missing blob is flagged on invariants.
+
+Recovery (built 2026-12-20): the `versions-sweep` system job (daily,
+`AMUX_VERSIONS_SWEEP_SECS`) deletes blobs no row names and temp files a killed writer
+left, once they are older than `AMUX_VERSIONS_ORPHAN_GRACE_S` (default 3600); a writer
+reusing an existing blob refreshes its mtime so the grace covers the row it is about to
+add. Each sweep logs `version_orphans_swept` with counts and bytes freed. The invariant
+`versions.rows_have_blobs` fails naming any stored version whose blob is gone, and
+saving the same bytes again rewrites it (`version_blob_healed`). Tests: a child process
+SIGKILLed between the blob and its row (`api::versions::tests::sigkill_between_blob_and_row_*`)
+and `e2e/chaos/versions-recovery.mjs` (saves in flight during a real SIGKILL and
+restart, orphan sweep through the job, missing blob named and healed).
 
 ## Open questions for the owner
 

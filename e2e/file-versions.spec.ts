@@ -135,3 +135,42 @@ test('a version id cannot be read through another file', async ({ page }) => {
   const r = await api(page, 'GET', '/api/versions/content?path=' + encodeURIComponent(b) + '&id=' + id);
   expect(r.status).toBe(404);
 });
+
+test('a kept version can be pinned with a name and unpinned, from the row it is listed in', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'amux-e2e-versions-pin-'));
+  const f = join(dir, 'plan.md');
+  writeFileSync(f, '# Plan\n\n- first\n');
+  await boot(page);
+  await api(page, 'PUT', '/api/file', { path: f, content: '# Plan\n\n- first\n- second\n' });
+  await api(page, 'PUT', '/api/file', { path: f, content: '# Plan\n\n- first\n- second\n- third\n' });
+  await page.evaluate(p => (window as any).openFilePreview(p), f);
+  await expect(page.locator('#file-edit-ta')).toHaveValue('# Plan\n\n- first\n- second\n- third\n');
+  await mdxView(page, 'history');
+  const oldest = page.locator('#mdx-alt .mdx-kept').nth(2);
+  const pin = oldest.locator('[data-act="pin"]');
+  await expect(pin).toHaveText('Pin');
+  // The control sits in the version's own row: no new row of controls.
+  const [row, btn] = await Promise.all([oldest.boundingBox(), pin.boundingBox()]);
+  expect(btn!.y).toBeGreaterThanOrEqual(row!.y);
+  expect(btn!.y + btn!.height).toBeLessThanOrEqual(row!.y + row!.height + 1);
+  expect(btn!.height).toBeGreaterThanOrEqual(28);
+
+  await pin.click();
+  await page.locator('#modal-prompt-input').fill('as found');
+  await page.locator('#modal-btns button', { hasText: 'OK' }).click();
+  await expect(page.locator('#mdx-alt .mdx-kept').nth(2).locator('[data-act="pin"]')).toHaveText('Pinned');
+  await expect(page.locator('#mdx-alt .mdx-kept').nth(2)).toContainText('pinned “as found”');
+  const v = (await versionsOf(page, f)).json.versions[2];
+  expect(v).toMatchObject({ pinned: true, label: 'as found', seq: 1 });
+  await page.screenshot({ path: test.info().outputPath('file-versions-pinned.png') });
+
+  await page.locator('#mdx-alt .mdx-kept').nth(2).locator('[data-act="pin"]').click();
+  await expect(page.locator('#mdx-alt .mdx-kept').nth(2).locator('[data-act="pin"]')).toHaveText('Pin');
+  expect((await versionsOf(page, f)).json.versions[2]).toMatchObject({ pinned: false, label: '' });
+
+  // An id is pinned only through the file it belongs to.
+  const other = join(dir, 'other.md');
+  writeFileSync(other, 'x\n');
+  const wrong = await api(page, 'POST', '/api/versions/pin', { path: other, id: v.id, pinned: true });
+  expect(wrong.status).toBe(404);
+});

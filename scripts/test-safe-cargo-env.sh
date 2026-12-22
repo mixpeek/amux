@@ -7,10 +7,12 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/sce.XXXXXX")"; trap 'rm -rf -- "${T:?}"' EXIT
-mkdir -p "$T/bin" "$T/target"
+mkdir -p "$T/bin" "$T/target" "$T/home"
 printf '#!/bin/sh\nenv | grep "^AMUX_" | cut -d= -f1 | sort > "%s/seen"\n' "$T" > "$T/bin/cargo"; chmod +x "$T/bin/cargo"
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
-run() { rm -f "$T/seen"; env PATH="$T/bin:$PATH" CARGO_TARGET_DIR="$T/target" AMUX_CARGO_THROTTLE=0 AMUX_CARGO_NICE=0 \
+# A private HOME keeps this out of the machine's real build line, where it waited
+# behind gates past the push hooks' 900 s limit (2026-12-21).
+run() { rm -f "$T/seen"; env HOME="$T/home" PATH="$T/bin:$PATH" CARGO_TARGET_DIR="$T/target" AMUX_CARGO_NICE=0 \
   AMUX_CARGO_SPLIT_LIB_TESTS=0 _TC_RECEIPT=1 AMUX_BOARD_DELEGATION=0 AMUX_DISPATCH_BACKLOG_WHEN_IDLE=0 AMUX_TEST_LIVE_TMUX=1 "$@" >"$T/out" 2>&1; }
 run bash "$ROOT/scripts/safe-cargo.sh" test -p x
 { ! grep -qx AMUX_BOARD_DELEGATION "$T/seen" && ! grep -qx AMUX_DISPATCH_BACKLOG_WHEN_IDLE "$T/seen" \

@@ -22,6 +22,7 @@ fail=0
 m=$(curl -s -H 'Cookie: amux_door=member' -H 'X-Amux-Member: FORGED' "127.0.0.1:$P/api/x")
 [[ "$m" == *'"cookie": "amux_member=REAL-TOKEN"'* ]] || { echo "FAIL member: $m"; fail=1; }
 p=$(curl -s -H 'Cookie: amux_door=password' -H 'X-Amux-Member: FORGED' "127.0.0.1:$P/api/x")
+[[ "$p" != *'amux_member={'* ]] || { echo "FAIL the owner's cookie carries Caddy's own text: $p"; fail=1; }
 [[ "$p" != *FORGED* ]] || { echo "FAIL forged header reached amux: $p"; fail=1; }
 a=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Amux-Member: FORGED' "127.0.0.1:$P/api/x")
 [[ "$a" == 401 ]] || { echo "FAIL anonymous got $a"; fail=1; }
@@ -29,5 +30,5 @@ o=$(curl -s -H 'Cookie: amux_door=password' "127.0.0.1:$P/api/x")
 [[ "$o" == *'"x_amux_front_door_owner": "REAL-PROOF"'* ]] || { echo "FAIL owner proof not forwarded: $o"; fail=1; }
 f=$(curl -s -H 'Cookie: amux_door=member' -H 'X-Amux-Front-Door-Owner: FORGED-PROOF' "127.0.0.1:$P/api/x")
 [[ "$f" != *FORGED-PROOF* ]] || { echo "FAIL forged owner proof reached amux: $f"; fail=1; }
-[[ $fail == 0 ]] && echo "PASS 5 checks (member token forwarded, forged header dropped, anonymous refused, owner proof forwarded, forged owner proof dropped)"
+[[ $fail == 0 ]] && echo "PASS 6 checks (owner cookie empty, member token forwarded, forged header dropped, anonymous refused, owner proof forwarded, forged owner proof dropped)"
 exit $fail

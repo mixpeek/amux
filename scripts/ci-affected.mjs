@@ -101,6 +101,9 @@ export const TREE_GUARDS = {
   // Reads every script and git hook for a GNU-safe mktemp template
   // (e4fee90bf). Its CLI checks are already selected by the "amux" path literal.
   cli_syntax_guard: { prefixes: ['amux', 'scripts/', '.githooks/'], lines: /mktemp/ },
+  // Walks the repository for Electron fuses, loosened entitlements and Swift
+  // that stores a credential; the empty prefix matches any path.
+  native_app_guards: { prefixes: [''], lines: /forKey|\.write\(to|electron|RunAsNode|EnableNodeCliInspect|EnableEmbeddedAsar|allow-dyld-environment|disable-library-validation|--entitlements/i },
 };
 export const RUST_ONLY_WALKERS = [
   'dead_pub_api', 'kill_on_drop_guard', 'no_ollama_cli', 'schema_fixtures', 'runtime_tick_bracketing',

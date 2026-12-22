@@ -39,7 +39,12 @@ pub const MAX_ATTEMPTS: i64 = 3;
 
 /// Every platform with a publisher, in the order `GET /api/social` lists them.
 /// The metrics windows are read for exactly these.
-pub const PUBLISHERS: &[&str] = &["youtube", "devto", "linkedin", "x", "instagram"];
+/// The platforms whose publisher reads a post's metrics. The metrics windows
+/// job polls only these: a browser publisher with no metrics read (TikTok,
+/// Threads) would fail every window and retry it daily for nothing.
+pub const MEASURED: &[&str] = &["youtube", "devto", "linkedin", "x", "instagram"];
+
+pub const PUBLISHERS: &[&str] = &["youtube", "devto", "linkedin", "x", "instagram", "tiktok", "threads"];
 
 /// What to post: the request, with the account already resolved.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -154,6 +159,12 @@ pub fn publisher(platform: &str) -> Option<&'static dyn Publisher> {
         "linkedin" => Some(&super::social_native::LinkedInPublisher),
         "x" => Some(&super::social_native::XPublisher),
         "instagram" => Some(&super::social_native::Instagram),
+        // TikTok Studio's web uploader in the signed-in browser profile
+        // (social_tiktok); the Content Posting API needs an audited app.
+        "tiktok" => Some(&super::social_tiktok::TikTok),
+        // threads.com's composer in the signed-in browser profile
+        // (social_threads); the Threads API needs a Meta app token.
+        "threads" => Some(&super::social_threads::Threads),
         _ => None,
     }
 }

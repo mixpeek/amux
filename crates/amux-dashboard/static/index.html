@@ -1314,6 +1314,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <label class="recorder-check" id="recorder-system-row" hidden><input id="recorder-system" type="checkbox" onchange="_recorderSetSystem(this.checked)"> Also record the Mac's sound (calls and meetings). macOS asks for Screen Recording permission the first time.</label>
       <label class="recorder-check"><input id="rec-screen-mic" type="checkbox" onchange="_scrSetPref('mic', this.checked)"> Include my microphone in screen recordings</label>
       <label class="recorder-check" id="rec-screen-amux-row"><input id="rec-screen-amux" type="checkbox" onchange="_scrSetPref('include_amux', this.checked)"> Show amux's own windows in screen recordings (Mac app; left out by default)</label>
+      <label class="recorder-check" id="rec-screen-camera-row"><input id="rec-screen-camera" type="checkbox" onchange="_scrSetPref('camera', this.checked)"> Show my camera in a bubble while recording the screen (Mac app; the camera is on only while a recording runs)</label>
       <div id="recorder-transcriber" class="ui-help"></div>
       <label class="recorder-check"><input id="recorder-opt-live" type="checkbox" onchange="_recorderSetOption('live', this.checked)"> Transcribe live while recording, so the words so far are saved if anything goes wrong</label>
       <label class="recorder-check"><input id="recorder-opt-notes" type="checkbox" onchange="_recorderSetOption('notes', this.checked)"> Write meeting notes from the transcript and your notes</label>
@@ -1760,11 +1761,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="boxes-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="pol-bar" id="boxes-list-bar">
     <div class="pol-title">Boxes</div>
-    <button class="btn primary" onclick="_boxNew()" aria-label="+ New box">+ New<span class="box-new-word"> box</span></button>
     <select class="input box-filter" id="box-group" aria-label="Group" onchange="_boxFilter()"></select>
     <select class="input box-filter" id="box-worker" aria-label="Worker" onchange="_boxFilter()"></select>
     <select class="input box-filter" id="box-state" aria-label="State" onchange="_boxFilter()"><option value="running" selected>Running</option><option value="ended">Ended</option><option value="">All</option></select>
-    <button class="box-spend" id="box-spend" onclick="_boxReceipts()"></button>
+    <button class="btn box-spend" id="box-spend" onclick="_boxReceipts(true)" disabled></button>
+    <button class="btn primary" onclick="_boxNew()" aria-label="+ New box">+ New<span class="box-new-word"> box</span></button>
   </div>
   <div id="boxes-body" class="pol-body"></div>
   <div id="box-ui" class="box-ui" style="display:none;">
@@ -3376,7 +3377,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="btn" onclick="closeBoardDetail()">&#x2190; Back</button>
       <span id="bd-key" class="board-detail-key" onclick="_bdCopyLink()" title="Copy link to this card"></span>
     </div>
-    <button id="bd-delete" class="btn" onclick="boardDetailDelete()" style="display:none;color:var(--red);border-color:color-mix(in srgb, var(--red) 30%, transparent);">Delete</button>
+    <div style="display:flex;align-items:center;gap:var(--space-2);flex:none;">
+      <button id="bd-delete" class="btn" onclick="boardDetailDelete()" style="display:none;color:var(--red);border-color:color-mix(in srgb, var(--red) 30%, transparent);">Delete</button>
+      <button id="bd-history" class="btn vh-more" aria-label="More: history" title="More" onclick="this.dataset.asset='task:'+boardDetailId;this.dataset.title=boardDetailId;_vhMenu(event,this)">⋯</button>
+    </div>
   </div>
   <div class="board-detail-body">
     <div class="board-detail-status-row" id="bd-status-row"></div>
@@ -4137,6 +4141,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div style="display:flex;gap:var(--space-1-5);margin-left:auto;flex:none;align-items:center;">
         <details class="row-note" id="peek-memory-note" hidden><summary class="btn" aria-label="Who receives this memory" title="Who receives this memory">&#x24D8;</summary><div class="row-note-body" id="peek-memory-shared"></div></details>
         <button class="btn" id="peek-memory-pull" onclick="pullPeekMemory()" title="Pull latest from Claude's memory file">↻</button>
+        <button class="btn vh-more" id="peek-memory-history" hidden aria-label="More: history" title="More" onclick="_vhMenu(event,this)">⋯</button>
         <button class="btn primary" id="peek-memory-save" onclick="savePeekMemory()">Save</button>
       </div>
     </div>

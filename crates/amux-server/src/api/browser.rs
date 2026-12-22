@@ -2888,7 +2888,9 @@ struct SyncLoginsBody {
 /// pass the background job runs), for one profile or all that opt in.
 async fn sync_logins(body: Option<Json<SyncLoginsBody>>) -> Response {
     let only = body.and_then(|Json(b)| b.profile).filter(|p| !p.trim().is_empty());
-    match tokio::task::spawn_blocking(move || crate::runtime_jobs::browser_login_sync::run_pass(only.as_deref())).await {
+    // Spawned, so a caller that hangs up does not stop a pass between the copy
+    // and the check.
+    match tokio::spawn(async move { crate::runtime_jobs::browser_login_sync::run_pass(only.as_deref()).await }).await {
         Ok(reports) => Json(json!({ "ok": true, "measured": true, "n_considered": reports.len(), "profiles": reports })).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": with_cause(&e) })),
     }

@@ -79,6 +79,10 @@ struct ScreenRecOptions {
     var mic = true
     var includeAmux = false
     var fps = 30
+    /// The camera bubble's window (amux-screenrec.swift), kept in the picture
+    /// while amux's other windows are left out. Display and region only: a
+    /// one-window recording has no room for it.
+    var cameraWindowID: UInt32?
 }
 
 #if canImport(ScreenCaptureKit) && os(macOS)
@@ -304,7 +308,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
                     size = w.frame.size
                     target = "\(w.owningApplication?.applicationName ?? "?"): \(w.title ?? "")"
                 default:
-                    filter = SCContentFilter(display: disp, excludingApplications: o.includeAmux ? [] : mine, exceptingWindows: [])
+                    let bubble = c.windows.filter { $0.windowID == (o.cameraWindowID ?? 0) }
+                    if o.cameraWindowID != nil, bubble.isEmpty {
+                        NSLog("amux-screenrec: verdict=camera_bubble_not_listed window=%u", o.cameraWindowID ?? 0)
+                    }
+                    filter = SCContentFilter(display: disp, excludingApplications: o.includeAmux ? [] : mine, exceptingWindows: o.includeAmux ? [] : bubble)
                     if #available(macOS 14.0, *) { scale = CGFloat(filter.pointPixelScale) }
                     size = CGSize(width: disp.width, height: disp.height)
                     target = "display \(disp.displayID)"

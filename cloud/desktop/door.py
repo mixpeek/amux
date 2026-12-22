@@ -165,10 +165,12 @@ def check_headers(user, tok):
     """What /_door/check hands Caddy for a signed-in person. A member gets their amux member
     token; the owner (a password account with no member token, whom amux treats as the host
     owner) gets the owner proof, so amux no longer has to infer the owner from an empty cookie."""
-    out = [("X-Door-User", user)]
-    if tok:
-        out.append(("X-Amux-Member", tok))
-    elif user in users():
+    # X-Amux-Member is ALWAYS sent, empty for the owner. Caddy 2.6 (Debian's package, on Modal boxes)
+    # copies a header this answer lacks as its own placeholder text, so amux got the cookie
+    # amux_member={http.reverse_proxy.header.X-Amux-Member}, a member that names nobody, and refused
+    # the owner on every /api call (box import, 2026-12-21).
+    out = [("X-Door-User", user), ("X-Amux-Member", tok or "")]
+    if not tok and user in users():
         proof = owner_proof()
         if proof:
             out.append(("X-Amux-Front-Door-Owner", proof))

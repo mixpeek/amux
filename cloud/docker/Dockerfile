@@ -187,6 +187,9 @@ COPY --from=build /out/amux-rs        /usr/local/bin/amux-rs
 # agent instructions it cannot follow (ethos rule 1: capability that never
 # reaches the model). It needs curl + python3, both installed above.
 COPY amux /usr/local/bin/amux
+# The system libraries the Craft apps' Linux command-line builds load (docs/design/external-tools.md).
+COPY scripts/tools/linux-runtime-deps.sh /tmp/linux-runtime-deps.sh
+RUN bash /tmp/linux-runtime-deps.sh && rm -rf /tmp/linux-runtime-deps.sh /var/lib/apt/lists/*
 RUN chmod 0755 /usr/local/bin/amux-server-rs /usr/local/bin/amux-rs /usr/local/bin/amux
 
 WORKDIR /app

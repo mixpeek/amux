@@ -45,6 +45,18 @@ test('the Board switch description keeps the row width on a phone', async ({ pag
       panel: document.getElementById('peek-issues-panel')!.getBoundingClientRect().width,
     }));
     expect(w.help, `description ${w.help}px of a ${w.panel}px panel`).toBeGreaterThan(w.panel * 0.85);
+    // 2026-12-20 (owner, iPhone: "nothing happens it's behind it"): the open
+    // panel is the topmost thing at its own centre, and the sideways-scrolling
+    // toolbar stops clipping while it is open (iOS cut the panel off there).
+    const top = await page.evaluate(() => {
+      const body = document.querySelector('#peek-board-config .row-note-body')!;
+      const r = body.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const bar = document.querySelector('#peek-issues-panel .peek-board-toolbar')!;
+      return { onTop: !!hit && body.contains(hit), overflowY: getComputedStyle(bar).overflowY };
+    });
+    expect(top.onTop, 'the open panel is not covered').toBe(true);
+    expect(top.overflowY, 'the toolbar does not clip the open panel').toBe('visible');
     void bar;
   } finally {
     await cleanup('delete fixture worker', () => request.delete(`/api/sessions/${encodeURIComponent(name)}`, { headers: auth }));

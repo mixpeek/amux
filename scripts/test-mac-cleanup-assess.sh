@@ -295,7 +295,7 @@ if [ "$(uname)" = Darwin ]; then
   echo MO-9999 > "${msg%.msg}.card"
   state_put "$FIX/tick/state" "esc_disk=$(( $(date +%s) - 7*3600 ))"
   out=$(tick 999999 "$REC")
-  check "after the cooldown a recurrence escalates"     "yes" "$(has "$out" 'recurrence, previous 7.0h ago, card MO-9999')"
+  check "after the cooldown a recurrence escalates"     "yes" "$(grep -qE 'recurrence, previous 7\.[0-9]h ago, card MO-9999' <<< "$out" && echo yes || echo no)"   # .N: a tick on a loaded Mac takes minutes
   msg2=$(sed -n 's/.*file=//p' "$FIX/sent.log" | grep '\.disk\.msg$' | tail -1)
   check "and the prompt quotes the previous card"       "yes" "$(grep -q 'card: MO-9999; measured then: disk=' "$msg2" && echo yes || echo no)"
   # A lane with no board writes its card as a sentence; it is quoted readable.

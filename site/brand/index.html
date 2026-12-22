@@ -68,16 +68,16 @@
     .bdl li { margin:.35rem 0; }
     @media (max-width:600px) { main.brand-main { padding-left:18px; padding-right:18px; } .bsws { grid-template-columns:1fr 1fr; } .bsw-chip { height:64px; } }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261220">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/brand.jpg">
   <meta name="twitter:title" content="amux Brand Guidelines: Logo, Colors, Type and Voice">
   <meta name="twitter:description" content="The amux brand guidelines: the logo and wordmark, the color palette with hex and tokens for dark and light, typography, shape, components and voice. The site, dashboard and apps follow this page.">
-  <script src="/site.js?v=20261212"></script>
+  <script src="/site.js?v=20261220"></script>
 </head>
 <body>
   <header class="site-header">
-    <a class="logo" href="/">amux</a>
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
     <nav aria-label="Main">
       <details class="nav-drop" data-cta-loc="nav-solutions">
         <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
@@ -90,6 +90,7 @@
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
           <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>
@@ -113,30 +114,45 @@
     <h1>Brand guidelines</h1>
     <p class="subtitle">The logo, colors, type, shapes and voice of amux. The website, the dashboard, the iPhone and Mac apps, emails and social posts all follow this page. When something here and something in the product disagree, this page wins and the product gets fixed.</p>
 
-    <nav class="bjump" aria-label="Sections"><a href="#logo">Logo</a><a href="#name">Name</a><a href="#color">Color</a><a href="#type">Type</a><a href="#icons">Icons</a><a href="#shape">Shape</a><a href="#components">Components</a><a href="#voice">Voice</a><a href="#status">Where things stand</a><a href="#downloads">Downloads</a></nav>
+    <nav class="bjump" aria-label="Sections"><a href="#logo">Logo</a><a href="#doors">Doors</a><a href="#name">Name</a><a href="#color">Color</a><a href="#type">Type</a><a href="#icons">Icons</a><a href="#shape">Shape</a><a href="#components">Components</a><a href="#voice">Voice</a><a href="#status">Where things stand</a><a href="#downloads">Downloads</a></nav>
 
     <section id="logo">
       <h2>Logo</h2>
-      <p>amux has two marks. Use the <strong>app icon</strong> wherever amux appears as an app or an avatar, and the <strong>wordmark</strong> wherever the name is read, such as the site header and documents.</p>
+      <p>The <strong>mark</strong> is the app icon's A, drawn flat so it holds up at 16 pixels: two legs meet at the apex, and the crossbar is three lanes, the multiplexer. Many agents in, one place to run them. The <strong>lockup</strong> is the mark beside the wordmark; use it wherever the name is read, such as the site header and documents.</p>
       <div class="bgrid2">
-        <figure class="bcard"><div class="bstage bstage-ink"><img src="/icon.svg" alt="The amux app icon" width="160" height="160"></div>
-          <figcaption><b>App icon.</b> An A drawn as two signal legs, teal and paper, joined by a crossbar with routing dots: many agents in, one place to run them. It sits on its own graphite tile with rounded corners. Use the file as it is.</figcaption></figure>
-        <figure class="bcard"><div class="bstage bstage-ink"><img src="/brand/amux-wordmark-dark.svg" alt="The amux wordmark on a dark background" width="171" height="80"></div><div class="bstage bstage-paper"><img src="/brand/amux-wordmark-light.svg" alt="The amux wordmark on a light background" width="171" height="80"></div>
-          <figcaption><b>Wordmark.</b> <code>amux</code> in IBM Plex Sans SemiBold, tracking &minus;0.02em, followed by a dot in the accent color. The dot is the signal. It stays still.</figcaption></figure>
+        <figure class="bcard"><div class="bstage bstage-ink"><img src="/brand/logo/mark-dark.svg" alt="The amux mark on a dark background" width="140" height="140"></div><div class="bstage bstage-paper"><img src="/brand/logo/mark-light.svg" alt="The amux mark on a light background" width="140" height="140"></div>
+          <figcaption><b>Mark.</b> Legs in the text color, lanes in the accent. On an app tile it sits on graphite with rounded corners (<a href="/brand/logo/app-icon.svg">app-icon.svg</a>).</figcaption></figure>
+        <figure class="bcard"><div class="bstage bstage-ink"><img src="/brand/logo/lockup-dark.svg" alt="The amux lockup on a dark background" height="64"></div><div class="bstage bstage-paper"><img src="/brand/logo/lockup-light.svg" alt="The amux lockup on a light background" height="64"></div>
+          <figcaption><b>Lockup.</b> The mark, then <code>amux</code> in IBM Plex Sans SemiBold at &minus;0.02em with the accent dot. The dot is the signal. It stays still.</figcaption></figure>
       </div>
       <h3>Sizes and space</h3>
-      <div class="bsizes bstage-ink"><img src="/icon.svg" alt="" width="128" height="128"><img src="/icon.svg" alt="" width="64" height="64"><img src="/icon.svg" alt="" width="32" height="32"><img src="/icon.svg" alt="" width="16" height="16"></div>
+      <div class="bsizes bstage-ink"><img src="/brand/logo/mark-dark.svg" alt="" width="128" height="128"><img src="/brand/logo/mark-dark.svg" alt="" width="64" height="64"><img src="/brand/logo/mark-dark.svg" alt="" width="32" height="32"><img src="/brand/logo/mark-dark.svg" alt="" width="16" height="16"></div>
       <ul>
-        <li><strong>Clear space:</strong> keep a margin of at least a quarter of the icon's width on every side, and the height of the letter a around the wordmark.</li>
-        <li><strong>Minimum size:</strong> the icon at 16 pixels (favicon) and the wordmark at 14 pixels of text.</li>
-        <li><strong>Backgrounds:</strong> the icon carries its own graphite tile, so it works on any background. The wordmark has a dark and a light version; use the one made for the background.</li>
+        <li><strong>Clear space:</strong> the height of one lane on every side of the mark, and the height of the letter a around the lockup.</li>
+        <li><strong>Minimum size:</strong> the mark at 16 pixels (favicon), the lockup at 64 pixels wide.</li>
+        <li><strong>Backgrounds:</strong> each file has a dark and a light version; use the one made for the background. The crossbar gap is cut out, so the files work on any solid color.</li>
       </ul>
       <h3>Do not</h3>
       <ul class="bdont">
-        <li>Recolor the icon, swap its legs, or put it on a colored tile.</li>
-        <li>Stretch, rotate, outline or add a shadow or glow beyond the one built in.</li>
+        <li>Recolor the legs, join the three lanes into one bar, or add a gradient or glow.</li>
+        <li>Stretch, rotate or outline the mark.</li>
         <li>Set the wordmark in another font, in capitals, or without the dot.</li>
-        <li>Place either mark on a busy photo or a screenshot without a solid plate behind it.</li>
+        <li>Place the mark on a busy photo or a screenshot without a solid plate behind it.</li>
+      </ul>
+    </section>
+    <section id="doors">
+      <h2>Three doors</h2>
+      <p>amux is one brand that reaches three kinds of people. They share the logo, the colors and the type. Each door has one color, used only to say which door you are in: a small square before its label, the matching lane in the mark, a rule along the top of its documents and video end cards, and its own primary button.</p>
+      <div class="bgrid2">
+        <figure class="bcard"><div class="bstage bstage-ink"><img src="/brand/logo/mark-doors-dark.svg" alt="The amux mark with its three lanes in the three door colors" width="140" height="140"></div><div class="bstage bstage-paper"><img src="/brand/logo/mark-doors-light.svg" alt="" width="140" height="140"></div>
+          <figcaption><b>The doors in the mark.</b> Left to right: Self-host, Cloud, Concierge.</figcaption></figure>
+        <figure class="bcard"><div class="bstage bstage-ink" style="flex-direction:column;gap:14px"><img src="/brand/logo/lockup-selfhost-dark.svg" alt="amux, Self-host" height="44"><img src="/brand/logo/lockup-cloud-dark.svg" alt="amux Cloud" height="44"><img src="/brand/logo/lockup-concierge-dark.svg" alt="amux Concierge" height="44"></div>
+          <figcaption><b>Door lockups.</b> For a page, document or video that belongs to one door.</figcaption></figure>
+      </div>
+      <ul>
+        <li><strong>Self-host</strong> (teal, <code>#14FFEC</code> on dark, <code>#0D7377</code> on light): developers who run it themselves. One action: star the repo and install it.</li>
+        <li><strong>amux Cloud</strong> (blue, <code>#93C5FD</code> / <code>#1D4ED8</code>): builders who want it hosted. One action: start on Cloud.</li>
+        <li><strong>amux Concierge</strong> (apricot, <code>#FFB37A</code> / <code>#A84A00</code>): business owners and operators. One action: book a call. Concierge pages lean light.</li>
       </ul>
     </section>
     <section id="name">
@@ -144,6 +160,7 @@
       <ul>
         <li><strong>amux</strong> is always lowercase, also at the start of a sentence and in titles. Never AMUX or Amux.</li>
         <li><strong>amux Cloud</strong> is the hosted product: lowercase amux, capital C. Plans are <strong>Solo</strong>, <strong>Team</strong> and <strong>Max</strong>.</li>
+        <li><strong>amux Concierge</strong> is the done-for-you service for businesses: lowercase amux, capital C.</li>
         <li>Describe amux as <strong>self-hosted</strong> and <strong>source-available under MIT + Commons Clause</strong>. Do not call it open source.</li>
         <li>One-line description: <em>amux is a self-hosted control plane for running an AI engineering team from one dashboard or your phone.</em></li>
       </ul>

@@ -42,7 +42,7 @@ const FONT = '<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans
 export const BOOK_A_CALL = new Set([
   'concierge/index.html',
   ...['accounting-firms', 'skilled-nursing-facilities', 'healthcare-recruiting', 'dental-practices',
-    'merchant-cash-advance', 'property-management', 'home-services'].map(s => `solutions/${s}/index.html`),
+    'merchant-cash-advance', 'property-management', 'home-services', 'law-firms'].map(s => `solutions/${s}/index.html`),
 ]);
 const bookACall = rel => {
   const campaign = rel === 'concierge/index.html' ? 'concierge' : rel.split('/')[1];

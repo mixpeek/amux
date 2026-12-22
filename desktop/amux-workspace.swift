@@ -1293,6 +1293,12 @@ extension AppDelegate {
             if val("attach_window") == "1" { qa.attachWindow.state = .on }
             if val("attach_selection") == "1" { qa.attachSelection.state = .on }
             if val("send") == "1" { qa.send(nil) }
+        // The agent preview's controls: ?take_over=1 presses Take Over (or Hand
+        // Back), ?follow=1|0 ticks Follow, as a click on each does.
+        case "/agentview":
+            let val = { (k: String) in q.first { $0.name == k }?.value }
+            if val("take_over") == "1" { AgentWatch.shared.preview.takeOverPressed(nil) }
+            if let f = val("follow") { AgentWatch.shared.preview.followBox.state = f == "1" ? .on : .off; AgentWatch.shared.preview.followPressed(nil) }
         case "/status-menu":
             if let n = Int(q.first { $0.name == "needs" }?.value ?? "") {
                 let items = (0..<n).map { ["worker": "test-w\($0 + 1)", "key": "k\($0)", "question": "Approve step \($0 + 1)?"] }

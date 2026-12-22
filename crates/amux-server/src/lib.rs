@@ -126,6 +126,7 @@ pub mod push;
 pub mod reconciliation;
 pub mod runtime_jobs;
 pub mod search_firehose;
+pub mod spawn_guard;
 pub(crate) mod macos_privacy;
 pub mod tls;
 
@@ -908,6 +909,7 @@ async fn async_main() {
     drop(runtime_jobs::model_catalog_refresh::spawn());
     // Converse tab: delete voice conversations past AMUX_CONVERSE_RETENTION_DAYS.
     drop(runtime_jobs::converse_retention::spawn());
+    drop(runtime_jobs::versions_sweep::spawn());
     // Converse tab: stop the sidecars of a call nobody ended.
     drop(runtime_jobs::converse_sidecars::spawn());
 

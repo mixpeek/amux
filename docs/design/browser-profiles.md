@@ -71,6 +71,12 @@ cookies from the owner's Chrome into each opted-in profile:
   logins; nothing reaches an agent-usable profile unless a human named the site.
 - **Mirror, not accumulate.** A sign-out in Chrome removes the site from the
   profile on the next pass.
+- **Signed in means a page proved it.** After the copy, a page that needs the
+  login is loaded in the profile (`CHECKS` in `browser_login_sync.rs`, or
+  `"check": {"site": "url"}` in the registry entry; `"check": false` turns it
+  off). `signed_in` lists only what loaded, `signed_out` what got a sign-in
+  page, and `unproven` what has no page to check. A dead copy is undone: the
+  site gets back the cookies the profile had (`kept_previous`).
 - **Session cookies kept** for 30 days, which is what defect 2 needed.
 - **Restricted and personal profiles wait for their scope.** Their logins are
   not copied while every worker may use them; narrowing access is owner-only

@@ -91,6 +91,7 @@ fn app() -> (Router, Arc<Store>, tempfile::TempDir) {
         .merge(api::interactions::routes())
         .merge(api::ledger::routes())
         .with_state(state)
+        .layer(axum::middleware::from_fn(api::interactions::replay_prior))
         // As in api/mod.rs: the ledger's actor is resolved inside, the
         // interaction receipt (and its ledger row) is written outside.
         .layer(axum::middleware::from_fn(api::ledger::stamp))
@@ -187,6 +188,35 @@ async fn errors_noop_and_accepted_have_truthful_receipts_including_405() {
         .unwrap()
         .iter()
         .any(|g| g["phase"] == "failed" && g["count"] == 1));
+}
+
+#[tokio::test]
+async fn a_retry_of_an_applied_command_returns_its_receipt_without_running_again() {
+    let (app, store, _dir) = app();
+    let first = send(&app, "POST", "/api/test", Some("int_retry")).await;
+    assert_eq!(first.0, 200);
+    let retry = send(&app, "POST", "/api/test", Some("int_retry")).await;
+    assert_eq!(retry.0, 200);
+    assert_eq!(retry.1["replayed"], true);
+    assert_eq!(retry.1["rev"], first.1["rev"], "the receipt is the first run's");
+    let effects: i64 = store
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM _amux_interaction_effects WHERE interaction_id='int_retry'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(effects, 2, "the handler ran once: one write, two linked events");
+    let (_, receipt) = send(&app, "GET", "/api/interactions/int_retry", None).await;
+    assert_eq!(receipt["attempts"], 2);
+    assert_eq!(receipt["phase"], "applied");
+    // A command that failed is retried for real.
+    assert_eq!(send(&app, "POST", "/api/failed", Some("int_fail")).await.0, 500);
+    let again = send(&app, "POST", "/api/failed", Some("int_fail")).await;
+    assert_eq!(again.0, 500);
+    assert!(again.1.get("replayed").is_none());
 }
 
 #[tokio::test]

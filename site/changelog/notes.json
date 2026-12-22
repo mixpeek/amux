@@ -1,5 +1,89 @@
 [
   {
+    "hash": "58b08879aa5454b25553788ff3a679eb909bd0e1",
+    "short": "58b08879",
+    "title": "One History panel for files, cards and contacts",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "versions",
+      "files",
+      "crm"
+    ],
+    "description": "Open History from the menu on a board card, a CRM person, company or deal, an outbound message, a worker's memory or a published page. It lists each version with who changed it and what changed, and Restore puts one back. On a phone it opens as a sheet from the bottom."
+  },
+  {
+    "hash": "f117ee256d5f671c85e19f319e5b831863e754dd",
+    "short": "f117ee25",
+    "title": "Publish to TikTok from amux",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "social",
+      "tiktok"
+    ],
+    "description": "amux can now post a video to TikTok through TikTok Studio, in a browser profile where you are signed in. It checks the signed-in account and the caption before posting. Use draft to rehearse, or private to post for your eyes only; public posts need your setting turned on first."
+  },
+  {
+    "hash": "181ddd751c98873dbc6c0ae5d56d9639159260a1",
+    "short": "181ddd75",
+    "title": "Publish to Threads from amux",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "social",
+      "threads"
+    ],
+    "description": "Threads joins the networks amux can post to, through threads.com in your signed-in browser. The text is read back and compared before anything goes out. Threads has no private posts, so publishing stays off until you allow public posts, and draft fills the composer without posting."
+  },
+  {
+    "hash": "edba20a4d2e900abae362804423c6aa2c5c3ee7c",
+    "short": "edba20a4",
+    "title": "Worker descriptions keep up with the work",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "workers"
+    ],
+    "description": "A worker's description now refreshes after every 10 messages from you, as well as once a day, so the list says what each worker is doing now. Set AMUX_DESC_REFRESH_EVERY_N to change the number, or 0 to turn it off. Descriptions you locked stay as you wrote them."
+  },
+  {
+    "hash": "218c3e39e587355ec4d5d75414867d8f1a7f1725",
+    "short": "218c3e39",
+    "title": "Converse is heard from the first tap on a phone",
+    "date": "2026-12-20",
+    "type": "fix",
+    "tags": [
+      "converse",
+      "voice",
+      "mobile"
+    ],
+    "description": "On an iPhone you sometimes had to mute and unmute before you could hear the voice. Sound now starts with the Start tap, in the browser and in the app. If the phone still blocks it, the screen says to tap anywhere to hear it."
+  },
+  {
+    "hash": "ee3561b19ccde80919a3af9c18a053e9587854cb",
+    "short": "ee3561b1",
+    "title": "Worker chat stays where you were reading",
+    "date": "2026-12-20",
+    "type": "fix",
+    "tags": [
+      "chat",
+      "workers"
+    ],
+    "description": "The chat thread no longer jumps while you read back through it, and tool results you opened stay open when new messages arrive. It follows the newest message only when you are already at the bottom."
+  },
+  {
+    "hash": "273a143aabd8eddaf51c497c791a180a17d9dbab",
+    "short": "273a143a",
+    "title": "Read aloud in a natural voice",
+    "date": "2026-12-20",
+    "type": "feat",
+    "tags": [
+      "voice"
+    ],
+    "description": "Read-aloud and the Text-to-Speech dialog can now speak through ElevenLabs. Add your ELEVENLABS_API_KEY and pick a voice from your account. If a call fails, amux falls back to the voice on your machine and says so."
+  },
+  {
     "hash": "8ec669098ae4bf84b03ca407f30a8373832a6f64",
     "short": "8ec66909",
     "title": "Every edit a worker makes can be given back",

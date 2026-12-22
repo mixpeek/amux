@@ -275,7 +275,7 @@ pub(crate) fn owns_report(name: &str, report: &Value) -> bool {
     report["native_status"].as_bool() == Some(true)
         && report["run_id"] == generation(name)["run_id"]
 }
-fn generation(name: &str) -> Value {
+pub(super) fn generation(name: &str) -> Value {
     let launch = std::fs::read_to_string(root().join(name).join("current.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -426,6 +426,10 @@ fn apply(
     // `session_reports` blob or every status event row.
     if let Some(map) = report.as_object_mut() {
         map.remove("prompt");
+        // Written paths go to the version store (`record_written`,
+        // `record_pre_images`), not the fleet-wide report.
+        map.remove("tool");
+        map.remove("pre_image");
     }
     report["ts"] = event["event_ts"].clone();
     report["received_at"] = json!(now);
@@ -533,6 +537,12 @@ pub(crate) async fn post(state: &AppState, name: &str, body: &Value) -> Response
             // Only an APPLIED edge: a duplicate or replayed observation of the
             // same submit must not write the prompt twice.
             if out.applied {
+                // Before the post-edit capture below can run for a later edge.
+                let (w, e) = (worker.clone(), event.clone());
+                if let Err(err) = tokio::task::spawn_blocking(move || record_pre_images(&w, &e)).await {
+                    tracing::warn!(error = %err, verdict = "pre_image_failed", "the pre-image task did not finish");
+                }
+                record_written(&worker, &event);
                 if let Some(prompt) = prompt {
                     super::pane_prompts::record(state, &worker, &prompt).await;
                 }
@@ -553,6 +563,71 @@ pub(crate) async fn post(state: &AppState, name: &str, body: &Value) -> Response
         )
             .into_response(),
     }
+}
+
+/// Keep a version of every file a Codex, Gemini or Claude file tool wrote
+/// (docs/design/universal-versioning.md). The hook sends only the absolute
+/// paths (`tool.paths`, from `native-status.py`'s `written_paths`), never the
+/// tool's input. An isolated worker's observation stays status only.
+fn record_written(worker: &str, event: &Value) {
+    let Some(paths) = event["tool"]["paths"].as_array() else {
+        return;
+    };
+    let paths = written_paths(paths);
+    if paths.is_empty() || tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    if super::session_verbs::session_is_isolated(worker) {
+        tracing::debug!(worker, n = paths.len(), verdict = "native_write_not_versioned_isolated",
+            "isolated worker: file writes observed for status only");
+        return;
+    }
+    super::versions::record_worker_writes(paths, worker.to_string(), "edit_tool");
+}
+
+/// Name the blobs the hook kept before a file tool ran (`pre_image`), as
+/// versions. Runs to completion before the edge is acknowledged, so the
+/// pre-image is ordered before the edit that follows it. Each outcome other
+/// than `recorded` / `already_newest` is counted in one log line.
+fn record_pre_images(worker: &str, event: &Value) {
+    let Some(items) = event["pre_image"].as_array() else {
+        return;
+    };
+    if super::session_verbs::session_is_isolated(worker) {
+        return;
+    }
+    let at = event["event_ts"].as_f64().unwrap_or(f64::MAX);
+    let mut skipped: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    for item in items.iter().take(64) {
+        let (Some(path), Some(sha)) = (item["path"].as_str(), item["sha256"].as_str()) else {
+            *skipped.entry("malformed").or_default() += 1;
+            continue;
+        };
+        let size = item["size"].as_u64().unwrap_or(0);
+        match super::versions::adopt_pre_image(std::path::Path::new(path), sha, size, worker, at) {
+            Ok("recorded" | "already_newest") => {}
+            Ok(why) => *skipped.entry(why).or_default() += 1,
+            Err(e) => {
+                tracing::warn!(worker, error = %e, verdict = "pre_image_failed", "a pre-image could not be recorded");
+                *skipped.entry("error").or_default() += 1;
+            }
+        }
+    }
+    if !skipped.is_empty() {
+        tracing::info!(worker, skipped = ?skipped, measured = true, n_considered = items.len(),
+            verdict = "pre_image_not_recorded", "pre-images the hook kept that were not added as versions");
+    }
+}
+
+/// Absolute paths from a hook's `tool.paths`, bounded. A relative path is
+/// dropped: the hook resolves against the tool's cwd before sending.
+fn written_paths(raw: &[Value]) -> Vec<std::path::PathBuf> {
+    raw.iter()
+        .filter_map(Value::as_str)
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .take(64)
+        .collect()
 }
 
 /// The prompt a UserPromptSubmit observation carries, if any. Older hooks and
@@ -686,6 +761,7 @@ fn replay_run(state: &AppState, name: &str, dir: &Path) {
         };
         let worker = name.to_owned();
         let prompt = submitted_prompt(&body);
+        let tool = json!({"tool": body["tool"].clone(), "pre_image": body["pre_image"].clone(), "event_ts": body["event_ts"].clone()});
         let current = dir.parent().unwrap_or(dir).join("current.json");
         if let Ok(reply) = state.store.write(move |conn| {
             let launch = std::fs::read_to_string(current)
@@ -696,6 +772,10 @@ fn replay_run(state: &AppState, name: &str, dir: &Path) {
         }) {
             // A prompt submitted while the server was down still belongs in
             // the ledger once the spool is replayed (F8(c)).
+            if reply.applied {
+                record_pre_images(name, &tool);
+                record_written(name, &tool);
+            }
             if let (true, Some(prompt), Ok(rt)) =
                 (reply.applied, prompt, tokio::runtime::Handle::try_current())
             {
@@ -857,6 +937,20 @@ mod tests {
         assert!(path.is_dir());
         assert!(!std::fs::read_dir(home.path()).unwrap().any(|p| p.unwrap().file_name().to_string_lossy().starts_with(".native-status-")));
     }
+    #[test]
+    fn only_absolute_written_paths_reach_the_version_store_bounded() {
+        let raw: Vec<Value> = [json!("/a/b.md"), json!("rel/c.rs"), json!(7), json!("/d")]
+            .into_iter()
+            .chain((0..100).map(|i| json!(format!("/many/{i}"))))
+            .collect();
+        let got = written_paths(&raw);
+        assert_eq!(got[0], std::path::PathBuf::from("/a/b.md"));
+        assert_eq!(got[1], std::path::PathBuf::from("/d"));
+        assert_eq!(got.len(), 64);
+        assert!(got.iter().all(|p| p.is_absolute()));
+        // No runtime (the replay at startup before one exists): nothing is spawned.
+        record_written("w", &json!({"tool":{"paths":["/a/b.md"]}}));
+    }
     fn event(seq: u64, ts: f64, turn: &str, kind: &str) -> Value {
         json!({"run_id":"run","provider":"codex","sequence":seq,"event_ts":ts,"state":"active","turn_id":turn,"event":kind})
     }
@@ -887,11 +981,18 @@ mod tests {
         ] {
             let mut e = event(seq, now - 10.0 + seq as f64, "t", kind);
             e["state"] = json!(status);
+            if kind == "PostToolUse" {
+                e["tool"] = json!({"name":"apply_patch","paths":["/w/written-by-codex.md"]});
+            }
             std::fs::write(folder.join(format!("{seq:020}.json")), e.to_string()).unwrap();
         }
         // These files stand for a network outage across the entire turn.
         replay_run(&state, "native-hermetic-test", &folder);
         let conn = state.store.read().unwrap();
+        let kept: u64 = conn
+            .query_row("SELECT count(*) FROM session_events WHERE instr(data, 'written-by-codex') > 0", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 0, "written paths go to the version store, not the status history");
         let count: u64 = conn
             .query_row(
                 "SELECT count(*) FROM session_events WHERE type='session.native_status'",

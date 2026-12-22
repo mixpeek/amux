@@ -7,8 +7,9 @@ worker picks up a new login without a restart. Claude Code does stop a
 session started under the previous account on its next prompt, with a
 "This session belongs to another account" dialog whose default is Exit;
 the amux server answers it (AMUX_ACCOUNT_SWITCH_ACTION, default continue;
-off leaves it for a human) and the held prompt then goes through. With the
-server answering, a switch disrupts nothing (AF-1747, 2026-12-09).
+off leaves it for a human) and the held prompt then goes through (AF-1747,
+2026-12-09). A background agent cannot show that dialog and dies instead, so
+approve_moves records the same answer before the login changes.
 
 Subcommands:
   statusline     Claude Code status line command. Records the live rate_limits
@@ -1667,6 +1668,22 @@ def mark_refused(email, via, workers=()):
               fix="pay or renew at https://claude.ai/settings/billing, then: claude-rotate.py hold %s now" % email))
 
 
+def status_frame(session):
+    """Tail probes inspect only the visible output. A normal Claude peek
+    also downloads up to 20k lines of scrollback. Keep the legacy path for
+    other backends, whose capture and line semantics differ."""
+    name = urllib.parse.quote(session['name'], safe='')
+    managed = (session.get('backend') != 'herdr' and session.get('provider', 'claude') == 'claude')
+    enabled = os.environ.get('AMUX_ROTATE_LIVE_PEEK', '1') != '0'
+    query = 'lines=0&live=1&notrim=1' if managed and enabled else 'lines=12'
+    peek = _amux(f"/api/sessions/{name}/peek?{query}") or {}
+    if peek.get('error'):
+        log("claude_rotate_frame_unmeasured", worker=session['name'], measured=False,
+            n_considered=0, why_unmeasured=peek.get('verdict', 'peek error'))
+        return ''
+    return peek.get('output') or ''
+
+
 def refused_workers(sessions=None):
     """Running, non-isolated workers whose last lines are the refusal."""
     sessions = sessions if sessions is not None else (_amux("/api/sessions") or [])
@@ -1674,8 +1691,7 @@ def refused_workers(sessions=None):
     for s in sessions:
         if not s.get("running") or s.get("isolated"):
             continue
-        peek = _amux(f"/api/sessions/{urllib.parse.quote(s['name'])}/peek?lines=12") or {}
-        lines = [l for l in (peek.get("output") or "").splitlines() if l.strip()][-10:]
+        lines = [l for l in status_frame(s).splitlines() if l.strip()][-10:]
         if any(refused_text(l) for l in lines):
             out.append(s["name"])
     return out
@@ -1777,8 +1793,7 @@ def resume_auth_lost():
         name = s["name"]
         if time.time() - float(last.get(name, 0)) < RESUME_GAP_S:
             continue
-        peek = _amux(f"/api/sessions/{urllib.parse.quote(name)}/peek?lines=12") or {}
-        if not auth_lost(peek.get("output") or ""):
+        if not auth_lost(status_frame(s)):
             continue
         _amux(f"/api/sessions/{urllib.parse.quote(name)}/send", {"text": "continue"})
         last[name] = time.time()
@@ -2165,6 +2180,76 @@ def _write_oauth_account(acct):
     save(CLAUDE_JSON, data)
 
 
+# Claude Code remembers "Continue, and don't ask again for A -> B" here, one key
+# per direction: login:<account>:<org>>login:<account>:<org>.
+MOVES = "approvedAccountMoves"
+MOVE_KEY = re.compile(r"^login:[0-9a-f-]{36}:[0-9a-f-]{36}>login:[0-9a-f-]{36}:[0-9a-f-]{36}$")
+
+
+def approve_moves(target, target_acct=None):
+    """Before the login moves to `target`, record the owner's standing answer
+    ("Continue, and don't ask again", AMUX_ACCOUNT_SWITCH_ACTION, default
+    continue) for every one of the owner's accounts a running session may have
+    started under.
+
+    2026-12-20 23:36: a switch to hello@amux.io was the first move of an
+    owner@mixpeekvectors.com session to it. The amux server answers Claude
+    Code's dialog on the main screen, but a background agent has no screen: 50
+    seconds later three of them died on "This session belongs to another
+    account, so nothing was sent". An approved pair never asks, so the answer
+    has to be on file before the credential changes.
+
+    Only accounts in the rotator's own list, only toward the account being
+    switched to, only under the `continue` policy, and only while the file
+    holds the key format known here. Returns the number of keys added, None
+    when nothing could be recorded."""
+    policy = (os.environ.get("AMUX_ACCOUNT_SWITCH_ACTION") or "continue").strip().lower() or "continue"
+    if policy != "continue":
+        log("claude_rotate_moves_left", measured=True, n_considered=0, target=target, policy=policy)
+        return None
+    data = load(CLAUDE_JSON, None)
+    known = (data or {}).get("knownAccounts")
+    moves = (data or {}).get(MOVES)
+    why = None
+    if not isinstance(known, dict):
+        why = "no knownAccounts in the Claude config"
+    elif moves is not None and not isinstance(moves, dict):
+        why = "approvedAccountMoves is not an object"
+    elif any(not MOVE_KEY.match(k) for k in moves or {}):
+        why = "approvedAccountMoves holds a key format this version does not know"
+    if why:
+        log("claude_rotate_moves_unapproved", measured=False, target=target, why_unmeasured=why,
+            note="background agents started under another account may stop at this switch")
+        return None
+    mine = {e.lower() for e in (load(ACCOUNTS, {}) or {}).get("accounts") or {}} | {target.lower()}
+    sides = {}
+    for uuid, k in known.items():
+        email = str((k or {}).get("emailAddress") or "").lower()
+        if email in mine:
+            sides.setdefault(email, set()).update(f"login:{uuid}:{org}" for org in (k.get("organizations") or {}))
+    acct = target_acct or {}
+    to = {f"login:{acct['accountUuid']}:{acct['organizationUuid']}"} \
+        if acct.get("accountUuid") and acct.get("organizationUuid") else sides.get(target.lower(), set())
+    froms = set().union(*(v for e, v in sides.items() if e != target.lower())) if sides else set()
+    want = [k for k in (f"{a}>{b}" for a in sorted(froms) for b in sorted(to)) if MOVE_KEY.match(k)]
+    if not want:
+        log("claude_rotate_moves_unapproved", measured=False, target=target,
+            why_unmeasured="the target or every other account is missing from knownAccounts",
+            note="background agents started under another account may stop at this switch")
+        return None
+    missing = [k for k in want if not (moves or {}).get(k)]
+    if missing:
+        # Read again right before the write: every running CLI writes this file.
+        data = load(CLAUDE_JSON, None) or data
+        data.setdefault(MOVES, {}).update({k: True for k in missing})
+        save(CLAUDE_JSON, data)
+    kept = (load(CLAUDE_JSON, {}) or {}).get(MOVES) or {}
+    lost = [k for k in want if not kept.get(k)]
+    log("claude_rotate_moves_lost" if lost else "claude_rotate_moves_approved", measured=True,
+        n_considered=len(want), target=target, added=len(missing), lost=len(lost))
+    return len(missing)
+
+
 def capture_login():
     """Snapshot the logged-in account's token pair under its email. Only when
     the CLI and ~/.claude.json agree on who is logged in."""
@@ -2301,10 +2386,15 @@ def stored_switch(target, before, reason, started):
         except ValueError:
             cred = {}
         cred["claudeAiOauth"] = oauth
+        approve_moves(target, saved.get("oauthAccount"))
         if not _kc_write(CRED_SVC, CRED_ACCT, json.dumps(cred)):
             log("claude_rotate_stored_switch_failed", target=target, via=via, why="keychain write failed")
             return None
         _write_oauth_account(saved.get("oauthAccount") or {})
+        # Checked again: every running CLI rewrites this file whole, and an
+        # approval has gone missing that way (hello@amux.io -> owner@runmixpeek.com,
+        # answered 2026-12-11, asked again 2026-12-13).
+        approve_moves(target, saved.get("oauthAccount"))
         # The trial proved the login, so a second /usage is not asked to prove it
         # again: the endpoint rate limits, and that would roll back a good switch.
         after = cli_email()
@@ -2443,6 +2533,7 @@ def _switch(target, reason):
     upstream = relay_upstream()
     if upstream is not None and upstream != "connected":
         return browser_unreachable(target, reason, upstream)
+    approve_moves(target)
     with tempfile.TemporaryDirectory(prefix="claude-rotate-") as tmp:
         url_file = os.path.join(tmp, "url")
         opener = os.path.join(tmp, "open.sh")

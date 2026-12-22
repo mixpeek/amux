@@ -23,11 +23,36 @@ final class KeyboardDictationHost: ObservableObject {
     private let engine = AVAudioEngine()
     /// The take being written, shared with the audio thread under a lock:
     /// buffers are written in order, straight from the tap.
+    /// While a take records it also measures each buffer's loudness and
+    /// publishes the newest to the App Group about 15 times a second, for the
+    /// keyboard's level meter; `peak` is the loudest level of the take.
     private final class Writer: @unchecked Sendable {
         private let lock = NSLock()
         private var file: AVAudioFile?
-        func set(_ f: AVAudioFile?) { lock.lock(); file = f; lock.unlock() }
-        func write(_ b: AVAudioPCMBuffer) { lock.lock(); defer { lock.unlock() }; try? file?.write(from: b) }
+        private var lastPublish = 0.0
+        private(set) var peak = 0.0
+        /// Buffers measured this take: 0 means the peak is no reading at all.
+        private(set) var measured = 0
+        private let defaults = AmuxStore.defaults
+        func set(_ f: AVAudioFile?) {
+            lock.lock(); file = f; peak = 0; measured = 0; lastPublish = 0; lock.unlock()
+            if f == nil { defaults.removeObject(forKey: KeyboardDictation.Key.level) }
+        }
+        func takePeak() -> (peak: Double, buffers: Int) { lock.lock(); defer { lock.unlock() }; return (peak, measured) }
+        func write(_ b: AVAudioPCMBuffer) {
+            lock.lock(); defer { lock.unlock() }
+            guard let file else { return }
+            try? file.write(from: b)
+            guard let ch = b.floatChannelData, b.frameLength > 0 else { return }
+            let level = KeyboardDictation.level(rms: KeyboardDictation.rms(UnsafeBufferPointer(start: ch[0], count: Int(b.frameLength))))
+            peak = max(peak, level)
+            measured += 1
+            let now = Date().timeIntervalSince1970
+            if now - lastPublish >= KeyboardDictation.levelInterval {
+                lastPublish = now
+                defaults.set([level, now], forKey: KeyboardDictation.Key.level)
+            }
+        }
     }
     private let writer = Writer()
     private var fileURL: URL?
@@ -78,7 +103,7 @@ final class KeyboardDictationHost: ObservableObject {
             }
             input.removeTap(onBus: 0)
             let w = writer
-            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buf, _ in w.write(buf) }
+            input.installTap(onBus: 0, bufferSize: 2048, format: format) { buf, _ in w.write(buf) }
             engine.prepare()
             try engine.start()
         } catch {
@@ -202,8 +227,16 @@ final class KeyboardDictationHost: ObservableObject {
 
     private func finishTake() async {
         guard phase == .recording, let url = fileURL else { return }
+        let (peak, buffers) = writer.takePeak()
         writer.set(nil)  // releases the file, which finalizes it
         let ms = Int((Date().timeIntervalSince(takeStarted ?? Date())) * 1000)
+        // A take that never rose above a quiet room says the mic heard nothing
+        // (a muted route, a call holding the mic), before the server says so.
+        // No buffer measured is a different fact from a quiet room: the tap
+        // never delivered audio, or it was not float PCM.
+        if buffers == 0 { log.warning("keyboard_dictation verdict=take_unmeasured measured=false buffers=0 dur_ms=\(ms)") }
+        else if peak < 0.05 { log.warning("keyboard_dictation verdict=take_silent measured=true buffers=\(buffers) peak=\(peak, format: .fixed(precision: 3)) dur_ms=\(ms)") }
+        else { log.info("keyboard_dictation verdict=take_level measured=true buffers=\(buffers) peak=\(peak, format: .fixed(precision: 3)) dur_ms=\(ms)") }
         let id = take
         setPhase(.transcribing)
         guard let server = AmuxStore.serverURL else {

@@ -915,6 +915,20 @@ top_family() {
           if (best) printf "%d %d %d %d", best, kb[best], n[best], old[best] }'
 }
 
+# `ps -Ao pid=,ppid=,rss=,etime=` rows on stdin, with each rss replaced by that
+# pid's memory footprint from `top -l 1 -stats pid,mem` output in <file>. rss
+# counts file pages the kernel can drop at any time: an rsync that had copied 36G
+# of a VM disk read as a 23.8G family while its footprint was 14 MB (RCA
+# 20261221-101648). A pid top does not list keeps its rss.
+rows_by_footprint() { # <top_output_file>
+  awk -v f="$1" '
+    BEGIN { while ((getline line < f) > 0) { split(line, a, " ");
+              if (a[1] ~ /^[0-9]+$/ && a[2] ~ /^[0-9]+[BKMG]/) {
+                u=a[2]; sub(/^[0-9]+/, "", u); u=substr(u,1,1); v=a[2]+0;
+                kb[a[1]] = (u=="G") ? v*1048576 : (u=="M") ? v*1024 : (u=="K") ? v : v/1024 } } }
+    { if ($1 in kb) $3 = int(kb[$1]); print }'
+}
+
 family_exceeds() { # <family_kb> <phys_kb> <share_pct>
   awk -v f="$1" -v p="$2" -v s="$3" 'BEGIN{ exit !(p+0 > 0 && f+0 > 0 && (f+0)/(p+0)*100 >= s+0) }'
 }
@@ -2353,15 +2367,42 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
 # stopped every build in the shared target (cargo_budget_stopped
 # reason=target_size). The newest copy is the one cargo runs; the older copies
 # beyond it held 24.4 GiB. Over the cap, the pass keeps 1.
-superseded_keep() { # <keep> <targets, colon separated> <cap_kb> -> sets SUPERSEDED_KEEP_EFFECTIVE
-  local keep=$1 targets=$2 cap_kb=$3 t kb over="" IFS_OLD=$IFS
+superseded_keep() { # <keep> <targets, colon separated> <cap_kb> [free_gb floor_gb] -> sets SUPERSEDED_KEEP_EFFECTIVE
+  local keep=$1 targets=$2 cap_kb=$3 free=${4:-} floor=${5:-} t kb over="" IFS_OLD=$IFS
   SUPERSEDED_KEEP_EFFECTIVE=$keep
-  [ "${keep:-0}" -gt 1 ] && [ "${cap_kb:-0}" -gt 0 ] || return 0
+  [ "${keep:-0}" -gt 1 ] || return 0
+  # UNDER THE DISK FLOOR, THE NEWEST COPY ONLY, WITHOUT MEASURING (disk RCA
+  # 20261221-171725). The land gate builds every integration test binary again
+  # for each new main, about 95 of them at ~400 MB, so its target held 33 GB of
+  # new copies beside 12 GB of the previous ones, and keep 3 pruned none. The
+  # du below took up to 90 s per target under load, which spent the arm's whole
+  # budget before it pruned anything. A gate or a lane runs only its newest copy.
+  if [ -n "$free" ] && [ -n "$floor" ] && awk -v f="$free" -v l="$floor" 'BEGIN{exit !(f < l)}'; then
+    SUPERSEDED_KEEP_EFFECTIVE=1
+    echo "mac-cleanup: superseded artifacts: disk ${free}G free, under its ${floor}G floor; keeping 1 per stem this pass, not $keep (verdict=superseded_keep_lowered_disk_floor)"
+    return 0
+  fi
+  [ "${cap_kb:-0}" -gt 0 ] || return 0
+  # THE SIZE PROBE SPENDS FROM THE ARM'S SHARE (Mac self RCA 20261221-181614).
+  # Up to 90 s of du per kept target ran before the prune and outside its
+  # budget: the arm took 110-134 s of a 17-40 s share in three runs, and the
+  # arms after it (user tmp, lane tmp, claude tmp, vm trim) were skipped. The
+  # probe now gets half the arm's share in all; past it a target is unmeasured.
+  # Outside a tick (no share set) the old 90 s per target stands.
+  local share=${TICK_ARM_SHARE:-0} probe_until probe_left
+  [ "$share" -gt 0 ] 2>/dev/null || share=$(( ${SUPERSEDED_SIZE_PROBE_S:-90} * 8 ))
+  probe_until=$(( $(date +%s) + share / 2 ))
   IFS=':'
   for t in $targets; do
     IFS=$IFS_OLD
     [ -n "$t" ] && [ -d "$t" ] || continue
-    kb=$(timeout "${SUPERSEDED_SIZE_PROBE_S:-90}" du -sk -- "$t" 2>/dev/null | cut -f1)
+    probe_left=$(( probe_until - $(date +%s) ))
+    [ "$probe_left" -gt "${SUPERSEDED_SIZE_PROBE_S:-90}" ] && probe_left=${SUPERSEDED_SIZE_PROBE_S:-90}
+    if [ "$probe_left" -lt 1 ]; then
+      echo "mac-cleanup: superseded artifacts: size of $t UNMEASURED, the probe spent its half of the arm's ${share}s share; keeping $keep per stem (verdict=superseded_keep_probe_out_of_share)"
+      continue
+    fi
+    kb=$(timeout "$probe_left" ${AMUX_CLEANUP_SUPERSEDED_DU:-du} -sk -- "$t" 2>/dev/null | cut -f1) || kb=''   # a probe cut short is unmeasured
     if [ -z "$kb" ]; then
       echo "mac-cleanup: superseded artifacts: size of $t UNMEASURED within ${SUPERSEDED_SIZE_PROBE_S:-90}s; keeping $keep per stem (verdict=superseded_keep_cap_unmeasured)"
       continue
@@ -2421,10 +2462,16 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   local cands lsofsnap stats picks open_out t d now cutoff deadline f n_targets=0 n_fail=0 k_open=0 k_recent=0 n_exe=0 n_obj=0 n_tmp=0 kb=0 complete=yes
   SUPERSEDED_PRUNED=0; SUPERSEDED_PRUNED_KB=0
   if [ "${keep:-0}" -le 0 ]; then echo "mac-cleanup: superseded artifacts: off (AMUX_CLEANUP_SUPERSEDED_KEEP=0)"; return 0; fi
-  deadline=$(( $(date +%s) + budget ))
   cands=$(mktemp "${TMPDIR:-/tmp}/sup-cands.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/sup-lsof.XXXXXX")
   stats=$(mktemp "${TMPDIR:-/tmp}/sup-stats.XXXXXX"); picks=$(mktemp "${TMPDIR:-/tmp}/sup-picks.XXXXXX"); open_out=$(mktemp "${TMPDIR:-/tmp}/sup-open.XXXXXX")
-  find_cargo_targets "$roots" "$TARGET_DEPTH" "$TARGET_SCAN_S" | sort -u > "$cands"
+  # THE KEPT TARGETS COME FIRST (disk RCA 20261221-171725). They are the
+  # biggest and always exist, and appended after the scan they were reached
+  # only when the scan left budget: under load it took 134 s of a 40 s share and
+  # the arm pruned 0 targets while the land gate's target grew 33 GB in 2 h.
+  # The budget now starts after the scan, which has its own limit.
+  local scanned; scanned=$(mktemp "${TMPDIR:-/tmp}/sup-scan.XXXXXX")
+  find_cargo_targets "$roots" "$TARGET_DEPTH" "$TARGET_SCAN_S" | sort -u > "$scanned"
+  deadline=$(( $(date +%s) + budget ))
   # THE SHARED TARGETS, WHETHER OR NOT THE SCAN FINDS THEM (disk RCA
   # 20261025-190143). find_cargo_targets keyed on CACHEDIR.TAG then, and
   # ~/.amux/rust-build-target has none, so this arm never saw it (the scan finds
@@ -2438,9 +2485,13 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   for k in $TARGET_KEEP; do
     IFS=$IFS_OLD
     [ -n "$k" ] && [ -d "$k" ] || continue
-    grep -qxF -- "$k" "$cands" || { printf '%s\n' "$k" >> "$cands"; kept_added=$((kept_added+1)); }
+    grep -qxF -- "$k" "$cands" && continue
+    printf '%s\n' "$k" >> "$cands"
+    grep -qxF -- "$k" "$scanned" || kept_added=$((kept_added+1))
   done
   IFS=$IFS_OLD
+  grep -vxF -f "$cands" -- "$scanned" >> "$cands" || true   # an empty pattern file drops nothing
+  rm -f -- "${scanned:?}"
   if ! { $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; }; then
     echo "mac-cleanup: superseded artifacts: open handles UNMEASURED (lsof produced nothing): pruned 0, nothing is deleted without it"
     rm -f -- "${cands:?}" "${lsofsnap:?}" "${stats:?}" "${picks:?}" "${open_out:?}"; return 0
@@ -4311,7 +4362,7 @@ if [ "$plan_now" != "$TICK_ARM_PLAN" ]; then
   WORKTREES_RAN=1
 fi
 tick_arm "cargo targets" TARGET_SCAN_S TARGET_BUDGET_S && reap_idle_cargo_targets "$TARGET_ROOTS" "$tgt_idle" "$DRY"
-tick_arm "superseded artifacts" TARGET_SCAN_S TARGET_BUDGET_S && superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" "$(( ${AMUX_CARGO_MAX_TARGET_GB:-64} * 1048576 ))" \
+tick_arm "superseded artifacts" TARGET_SCAN_S TARGET_BUDGET_S && superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" "$(( ${AMUX_CARGO_MAX_TARGET_GB:-64} * 1048576 ))" "$tgt_free" "$DISK_FLOOR_GB" \
   && prune_superseded_artifacts "$TARGET_ROOTS" "$SUPERSEDED_KEEP_EFFECTIVE" "$SUPERSEDED_MIN_AGE_MIN" "$DRY" "$TARGET_BUDGET_S" \
   && prune_kept_incremental "$TARGET_KEEP" "$DRY"
 VMS_PRUNED=0
@@ -4379,6 +4430,23 @@ fi
 # ── report: the largest process FAMILY, which per-process ranking cannot see ──
 phys_kb=$(awk -v b="$(sysctl -n hw.memsize 2>/dev/null || echo 0)" 'BEGIN{ printf "%d", b/1024 }')
 fam=$(ps -Ao pid=,ppid=,rss=,etime= 2>/dev/null | top_family)
+# Over the share by rss: measure again by footprint, over every family, so mapped
+# files neither raise the alarm nor hide a family that really holds memory. With
+# no footprints to read, the rss answer stands.
+if [ -n "$fam" ] && family_exceeds "$(echo "$fam" | awk '{print $2}')" "$phys_kb" "$FAMILY_SHARE_PCT"; then
+  fam_top=$(mktemp "${TMPDIR:-/tmp}/fam-top.XXXXXX")
+  top -l 1 -stats pid,mem > "$fam_top" 2>/dev/null
+  if [ "$(awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+[BKMG]/' "$fam_top" | wc -l)" -ge 20 ]; then
+    fam_real=$(ps -Ao pid=,ppid=,rss=,etime= 2>/dev/null | rows_by_footprint "$fam_top" | top_family)
+    if [ -n "$fam_real" ]; then
+      echo "mac-cleanup: family by resident size: ppid=$(echo "$fam" | awk '{printf "%d %.1fG", $1, $2/1048576}'); by footprint: ppid=$(echo "$fam_real" | awk '{printf "%d %.1fG", $1, $2/1048576}') (verdict=family_footprint_measured)"
+      fam="$fam_real"
+    fi
+  else
+    echo "mac-cleanup: footprints unreadable, so the family stands by resident size (verdict=family_footprint_unmeasured)"
+  fi
+  rm -f "$fam_top"
+fi
 if [ -n "$fam" ]; then
   set -- $fam
   fam_ppid=$1; fam_kb=$2; fam_n=$3; fam_age=$4

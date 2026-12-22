@@ -125,6 +125,8 @@ jobs:
         run: bash scripts/test-land-ssh-keepalive.sh
       - name: amux box makes a private, expiring, narrowly granted machine and removes all of it
         run: bash scripts/test-amux-box.sh
+      - name: amux import names amux's own refusal, and a large folder reaches a Modal box whole
+        run: python3 scripts/test-amux-import-401.py && python3 scripts/test-box-modal-stdin.py
       - name: amux export --no-workers leaves workers, cards and schedules out
         run: python3 scripts/test-amux-export-no-workers.py
       # A strained Mac gets a polite deploy build (nice 10, half the cores).
@@ -1150,6 +1152,9 @@ jobs:
           bash scripts/test-safe-cargo-env.sh
           bash scripts/test-safe-cargo-split.sh
           bash scripts/test-safe-cargo-critical.sh || exit 1
+          bash scripts/test-safe-cargo-gate-first.sh || exit 1
+          bash scripts/test-safe-cargo-quiet-wait.sh || exit 1
+          bash scripts/test-native-arch-reexec.sh || exit 1
           ./scripts/test-build-activation-authority.sh
           ./scripts/test-build-restamp.sh || exit 1
           ./scripts/test-build-activation-launcher.sh

@@ -486,6 +486,33 @@ def _script_test_failures(sha, tests, secs=None):
     return [f for f, _ in ran if f]
 
 
+def _run_and_end_group(argv, cwd, env, timeout):
+    """(exit status, stdout then stderr) of `argv`, with everything it started
+    ended when it ends or runs out of time. A timeout used to kill the test's own
+    shell only: one from 2026-12-19 left a whole `amux land` and a looping
+    pre-push hook running for two days, 79 CPU-minutes in (MSG-160038). Output
+    goes to files, since a pipe would wait for the leftovers to close it."""
+    import signal
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                             start_new_session=True)
+        try:
+            rc = p.wait(timeout=timeout)
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+                sys.stderr.write("amux pre-push: %s left processes running; ended them "
+                                 "verdict=script_test_leftovers_ended\n" % os.path.basename(argv[-1]))
+            except (ProcessLookupError, PermissionError):
+                pass
+            p.wait()
+        text = []
+        for f in (out, err):
+            f.seek(0)
+            text.append(f.read().decode("utf-8", "replace"))
+        return rc, "".join(text)
+
+
 def _run_script_test(sha, t):
     """One test on a copy of `sha`'s tree: (failure or None, its seconds), with
     no seconds when the tree does not hold it. None: no copy could be made."""
@@ -505,11 +532,9 @@ def _run_script_test(sha, t):
         t0 = time.monotonic()
         try:
             run = [sys.executable if t.endswith(".py") else "node" if t.endswith("js") else "bash", t]
-            r = subprocess.run(run, cwd=tmp, env=env, capture_output=True, text=True,
-                               timeout=_SCRIPT_TEST_TIMEOUT_S)
-            if r.returncode != 0:
-                failed = (t, "\n".join((r.stdout + r.stderr).strip().splitlines()[-6:]),
-                          _failing_cases(r.stdout + r.stderr, tmp))
+            rc, out = _run_and_end_group(run, tmp, env, _SCRIPT_TEST_TIMEOUT_S)
+            if rc != 0:
+                failed = (t, "\n".join(out.strip().splitlines()[-6:]), _failing_cases(out, tmp))
         except subprocess.TimeoutExpired:
             failed = (t, "did not finish in %ds" % _SCRIPT_TEST_TIMEOUT_S, set())
         return failed, time.monotonic() - t0

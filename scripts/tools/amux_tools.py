@@ -22,7 +22,46 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 REGISTRY = os.path.join(HERE, "..", "..", "tools", "registry.json")
 API = "https://api.github.com"
-CLI_TARGET = "macos-aarch64"
+# The machines a CLI is built for, each with the GitHub runner that builds it
+# natively. Linux is built on Ubuntu 22.04 (glibc 2.35), the oldest runner
+# GitHub offers, so one build runs on Ubuntu 22.04 and later and on Debian 12;
+# an older glibc fails its install check by name. ARM Linux (Hetzner CAX,
+# Graviton, a Raspberry Pi 5) is built on GitHub's free ARM runner.
+CLI_TARGETS = {"macos-aarch64": "macos-15", "linux-x86_64": "ubuntu-22.04",
+               "linux-aarch64": "ubuntu-22.04-arm"}
+# The public release the builder's publish job copies every build to, so a
+# machine with no GitHub token (any customer box) can still install them.
+RELEASE_TAG = "tools-builds"
+# Linux libraries the apps' own CI installs before it builds (craft-common-actions gate).
+LINUX_BUILD_PACKAGES = ("pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev "
+                        "libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev "
+                        "libgl1-mesa-dev libasound2-dev")
+
+
+def _mac_hardware_is_arm64():
+    """True on Apple Silicon even when this process runs translated by Rosetta,
+    where platform.machine() says x86_64 (a sync started from an x86 parent,
+    such as Homebrew's Intel coreutils, 2026-12-21)."""
+    import subprocess
+    try:
+        r = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() == "1"
+    except Exception:
+        return False
+
+
+def host_target(system=None, machine=None, mac_arm64=None):
+    """The CLI build this machine runs, or None when none is built for it.
+    `mac_arm64` is whether a Mac's hardware is Apple Silicon (asked of the
+    machine when not given), so a Rosetta-translated sync still gets its CLI."""
+    import platform
+    s = (system or platform.system()).lower()
+    m = (machine or platform.machine()).lower()
+    m = {"arm64": "aarch64", "amd64": "x86_64"}.get(m, m)
+    if s == "darwin" and m == "x86_64" and (mac_arm64 if mac_arm64 is not None else _mac_hardware_is_arm64()):
+        m = "aarch64"
+    t = f"{'macos' if s == 'darwin' else s}-{m}"
+    return t if t in CLI_TARGETS else None
 
 
 def load_registry(path=None):
@@ -50,14 +89,20 @@ def load_registry(path=None):
             "bridge": t.get("bridge", d.get("bridge")),
             "native": [e.lower() for e in t.get("native", [])],
             "also": [e.lower() for e in t.get("also", [])],
+            # The builds it gets. An app that edits no files (Craft Anything)
+            # needs no browser build: ["cli"].
+            "kinds": t.get("kinds", ["cli", "web"]),
+            # False: workers call it, but the Craft tab and Files never offer it.
+            "files": t.get("files", True),
         }
     return out
 
 
-def artifact_names(tid, sha):
-    """The two artifacts one build of `tid` at `sha` makes."""
+def artifact_names(tid, sha, target):
+    """The artifacts one build of `tid` at `sha` makes for a machine of `target`
+    (a CLI_TARGETS key; None for a machine no CLI is built for, so "cli" is None)."""
     s = sha[:12]
-    return {"cli": f"tool-{tid}-{s}-cli-{CLI_TARGET}", "web": f"tool-{tid}-{s}-web"}
+    return {"cli": f"tool-{tid}-{s}-cli-{target}" if target else None, "web": f"tool-{tid}-{s}-web"}
 
 
 def gh_get(path, token=None):
@@ -106,14 +151,24 @@ def plan(tools, exists, force=False, get=gh_get):
         except Exception as e:  # one unreachable repo must not stop the others
             report.append({"id": tid, "verdict": "tool_resolve_failed", "error": str(e)})
             continue
-        names = artifact_names(tid, up["sha"])
-        missing = [k for k, n in names.items() if force or not exists(n)]
+        kinds = t.get("kinds", ("cli", "web"))
+        # One CLI per target machine, one browser build for all of them.
+        wanted = [("cli", tg, artifact_names(tid, up["sha"], tg)["cli"]) for tg in CLI_TARGETS if "cli" in kinds]
+        if "web" in kinds:
+            wanted.append(("web", "", artifact_names(tid, up["sha"], None)["web"]))
+        missing = [w for w in wanted if force or not exists(w[2])]
         report.append({"id": tid, "tag": up["tag"], "sha": up["sha"],
                        "verdict": "tool_build_needed" if missing else "tool_build_current",
-                       "missing": missing})
-        for kind in missing:
-            rows.append({"id": tid, "kind": kind, "repo": t["repo"], "sha": up["sha"], "tag": up["tag"],
-                         "artifact": names[kind], "cli_package": t["cli_package"],
+                       "missing": [f"{k}-{tg}" if tg else k for k, tg, _ in missing],
+                       # Every build this commit should have, built or not: the publish
+                       # job copies any the public release lacks (RELEASE_TAG).
+                       "wanted": [w[2] for w in wanted]})
+        for kind, target, name in missing:
+            rows.append({"id": tid, "kind": kind, "target": target,
+                         "runs_on": CLI_TARGETS.get(target, "ubuntu-latest"),
+                         "packages": LINUX_BUILD_PACKAGES if target.startswith("linux") else "",
+                         "repo": t["repo"], "sha": up["sha"], "tag": up["tag"],
+                         "artifact": name, "cli_package": t["cli_package"],
                          "cli_bin": t["cli_bin"], "web": t["web"] or ""})
     return rows, report
 

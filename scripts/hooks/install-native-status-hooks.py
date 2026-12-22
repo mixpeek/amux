@@ -14,6 +14,10 @@ HOOK_TIMEOUT_S = 10
 COMMON = ('SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse',
           'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'Stop')
 
+# Gemini CLI (0.74) edges; native-status.py maps them onto the names above.
+GEMINI = ('SessionStart', 'SessionEnd', 'BeforeAgent', 'BeforeTool', 'AfterTool',
+          'AfterAgent', 'PreCompress', 'Notification')
+
 
 def merge(data, provider, script):
     hooks = data.setdefault('hooks', {})
@@ -26,11 +30,16 @@ def merge(data, provider, script):
             if items:
                 kept.append(dict(group, hooks=items))
         hooks[event] = kept
-    events = COMMON + (('Interrupt',) if provider == 'codex' else ('Notification', 'PostToolUseFailure', 'StopFailure'))
     command = 'python3 ' + shlex.quote(str(script)) + ' ' + provider
+    if provider == 'gemini':
+        # Gemini CLI's own event names, and its hook timeout is in milliseconds.
+        events, timeout, tool_events = GEMINI, HOOK_TIMEOUT_S * 1000, ('BeforeTool', 'AfterTool')
+    else:
+        events = COMMON + (('Interrupt',) if provider == 'codex' else ('Notification', 'PostToolUseFailure', 'StopFailure'))
+        timeout, tool_events = HOOK_TIMEOUT_S, ('PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure')
     for event in events:
-        group = {'hooks': [{'type': 'command', 'command': command, 'timeout': HOOK_TIMEOUT_S}]}
-        if event in ('PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure'):
+        group = {'hooks': [{'type': 'command', 'command': command, 'timeout': timeout}]}
+        if event in tool_events:
             group['matcher'] = '.*'
         hooks.setdefault(event, []).append(group)
     return data
@@ -57,7 +66,7 @@ def wire_boundary_guard(data, guard):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--provider', required=True, choices=('codex', 'claude'))
+    parser.add_argument('--provider', required=True, choices=('codex', 'claude', 'gemini'))
     parser.add_argument('--settings', type=Path, required=True)
     parser.add_argument('--script', type=Path, required=True)
     parser.add_argument('--boundary-guard', type=Path, default=None,

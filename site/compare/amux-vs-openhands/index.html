@@ -30,16 +30,16 @@
 
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is OpenHands the same as OpenDevin?","acceptedAnswer":{"@type":"Answer","text":"Yes. OpenDevin was renamed OpenHands in mid-2024 after the project moved under the All Hands AI organization. The codebase, community, and GitHub repository (github.com/All-Hands-AI/OpenHands) are the same project. When you search for OpenDevin, you will find OpenHands."}},{"@type":"Question","name":"Does amux replace OpenHands?","acceptedAnswer":{"@type":"Answer","text":"No. They operate at different levels. OpenHands is a fully autonomous single agent: you give it a task, it plans and executes in a Docker container, running tests and fixing errors by itself. amux is an orchestration layer: you coordinate a fleet of 5-50 coding agents (Claude Code, Codex, Gemini CLI), distributing tasks via a shared kanban board and keeping them running overnight through usage limits. Many teams use OpenHands for complex isolated tasks and amux for coordinating the fleet."}},{"@type":"Question","name":"Can I run OpenHands as a worker inside amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux manages tmux sessions, and you can run any CLI tool inside a tmux session, including the OpenHands CLI. This lets you coordinate multiple OpenHands instances from the amux dashboard, assign them tasks from the kanban board, and monitor their output alongside Claude Code or Codex workers in the same fleet view."}},{"@type":"Question","name":"Which is better for overnight runs?","acceptedAnswer":{"@type":"Answer","text":"amux is designed for overnight multi-task fleet runs. It holds delivery through usage limits and resumes each agent at the provider's reset, lets you set Claude Code's compaction threshold, and alerts you when an agent stalls. You queue 50 tasks, close your laptop, and wake up to results. OpenHands is better suited for single complex isolated tasks where deep autonomy (running tests, searching the web, fixing errors) matters more than fleet scale."}},{"@type":"Question","name":"What does OpenHands cost compared to amux?","acceptedAnswer":{"@type":"Answer","text":"OpenHands cloud (openhands.ai) uses a per-task credit model on top of LLM API costs. The self-hosted OSS version is free but requires Docker and your own LLM API keys. amux is free, source-available software under MIT + Commons Clause. You pay only for the LLM API tokens your agents consume. There is no per-task fee, no per-seat charge, and no usage cap on the self-hosted version."}}]}</script>
 
-  <link rel="stylesheet" href="/nav.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261220">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-openhands.jpg">
   <meta name="twitter:title" content="amux vs OpenHands (OpenDevin) 2026 — Fleet Orchestration vs Autonomous Agent">
   <meta name="twitter:description" content="OpenHands executes single complex tasks in a Docker sandbox. amux orchestrates a fleet of 5-50 parallel agents from your own machine. Different tools for different workflows.">
-  <script src="/site.js?v=20261212"></script>
+  <script src="/site.js?v=20261220"></script>
 </head>
 <body>
   <header class="site-header">
-    <a class="logo" href="/">amux</a>
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
     <nav aria-label="Main">
       <details class="nav-drop" data-cta-loc="nav-solutions">
         <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
@@ -52,6 +52,7 @@
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
           <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

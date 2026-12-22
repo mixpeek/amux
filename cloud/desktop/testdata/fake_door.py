@@ -8,7 +8,8 @@ class H(BaseHTTPRequestHandler):
         elif "amux_door=joiner" in c:                                                     # joined after the host was set up
             self.send_response(200); self.send_header("X-Door-User", "late@example.com"); self.send_header("X-Amux-Member", "LATE-TOKEN")
         elif "amux_door=password" in c:
-            self.send_response(200); self.send_header("X-Door-User", "owner")           # no member token
+            self.send_response(200); self.send_header("X-Door-User", "owner")
+            self.send_header("X-Amux-Member", "")                                       # as door.py: sent, empty for the owner
             self.send_header("X-Amux-Front-Door-Owner", "REAL-PROOF")                   # the owner's proof
         else:
             self.send_response(401)

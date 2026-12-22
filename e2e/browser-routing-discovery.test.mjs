@@ -1,13 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {chromium} from 'playwright';
+import {launchChromium} from './launch-chromium.mjs';
 const app=readFileSync('crates/amux-dashboard/static/app.js','utf8');
 const start=app.indexOf('let _bwRouteConfig = {};'),end=app.indexOf('async function _bwAdvanceRouting()',start);
 assert(start>0&&end>start);
 const config={native_profile:'personal',chrome_profile:'',allow_cua:false,profile_routes:{work:{chrome_profile:'Profile Work',cua_profile:'work',allow_cua:true}}};
 async function fixture(run){
- const b=await chromium.launch();const p=await b.newPage();const reports=[];let release,ready;
+ const b=await launchChromium();const p=await b.newPage();const reports=[];let release,ready;
  try{
   await p.route('http://fixture.local/',r=>r.fulfill({contentType:'text/html',body:'<select id="bw-profile" onchange="_bwRoutingProfileChanged()"><option value="">Default</option><option value="personal">Personal</option><option value="work">Work</option></select><select id="bw-cdp-profile" onchange="_bwRoutingEdited()"></select><select id="bw-cua-profile" onchange="_bwRoutingEdited()"></select><input type="checkbox" id="bw-cua-enabled" onchange="_bwRoutingEdited()"><div id="bw-routing-status"></div>'}));
   await p.route('**/api/client-debug',async r=>{reports.push(r.request().postDataJSON());await r.fulfill({json:{ok:true}});});

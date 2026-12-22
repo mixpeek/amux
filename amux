@@ -17,6 +17,22 @@
 # historical incident below predates that installer; retain the read-once
 # wrapper for direct checkout invocations and older symlink installations.
 
+# RUN NATIVE (MSG-160038, 2026-12-21). python3 on this Mac is an Intel build, and
+# whatever it starts inherits x86_64, so a script started through it ran under
+# Rosetta with everything below it. A translated bash fork cost 9 ms of CPU
+# against 1.2 ms native, and about 25 waiting lands
+# were a third of the 400 process starts a second behind a load of 62.
+# Bash's own $OSTYPE/$HOSTTYPE decide, so a native run starts nothing. exec keeps
+# the pid, so the marker stops a loop where no native slice exists and is stale
+# for a child that inherits it. AMUX_NATIVE_ARCH=0 opts out.
+if [ "${OSTYPE%%[0-9]*}:$HOSTTYPE" = darwin:x86_64 ] && [ "${AMUX_NATIVE_ARCH:-1}" != 0 ] \
+   && [ "${_AMUX_NATIVE_PID:-}" != "$$" ] && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -x /usr/bin/arch ]; then
+  export _AMUX_NATIVE_PID=$$
+  shopt -s execfail
+  exec /usr/bin/arch -arm64 -x86_64 "$BASH" "$0" "$@"
+  shopt -u execfail
+fi
+
 set -euo pipefail
 
 # _grep_all FLAGS PATTERN: `grep -q` for a pipe. Under `set -o pipefail`,
@@ -6930,7 +6946,12 @@ USAGE
   code=$(_move_post 1) || code="000"
   case "$code" in
     200) ;;
-    401) die "amux import: $base refused the sign-in (HTTP 401). Check --user and the password." ;;
+    401)
+      # The door says "sign in required" for a wrong password. amux behind it names another reason, and
+      # "check the password" then sends the reader the wrong way (Modal box, 2026-12-21).
+      local why; why=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("reason") or "")' "$resp" 2>/dev/null) || why=""
+      [[ -z "$why" ]] || die "amux import: $base took the request but its amux refused it (HTTP 401, reason: $why). The password is not the problem."
+      die "amux import: $base refused the sign-in (HTTP 401). Check --user and the password." ;;
     403) die "amux import: $base refused the import (HTTP 403): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("error",""))' "$resp" 2>/dev/null). Only the server owner can import." ;;
     *) die "amux import: dry run failed (HTTP $code): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("error",""))' "$resp" 2>/dev/null || head -c 300 "$resp")" ;;
   esac
@@ -9108,6 +9129,8 @@ ${BOLD}amux history${RESET}: versions amux kept of a file
 
   amux history PATH                 List versions, newest first
   amux history PATH --show ID       Print the content of version ID
+  amux history PATH --pin ID [NAME] Keep version ID forever, optionally named
+  amux history PATH --unpin ID      Let version ID be thinned like any other
   amux history --stats              Size of the version store
   amux restore PATH ID              Write version ID back (the current content is kept first)
 EOF
@@ -9117,6 +9140,21 @@ EOF
   esac
   local path; path=$(python3 -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$1")
   local q; q=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$path")
+  if [[ "${2:-}" == --pin || "${2:-}" == --unpin ]]; then
+    [[ -n "${3:-}" ]] || die "usage: amux history PATH --pin ID [NAME]  |  amux history PATH --unpin ID"
+    local pinned=true; [[ "$2" == --unpin ]] && pinned=false
+    local body; body=$(python3 -c 'import json,sys;print(json.dumps({"path":sys.argv[1],"id":int(sys.argv[2]),"pinned":sys.argv[3]=="true","label":sys.argv[4]}))' "$path" "$3" "$pinned" "${4:-}") \
+      || die "ID must be a number"
+    _curl -sk -m 30 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+      -d "$body" "$AMUX_API/api/versions/pin" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if not d.get("ok"):
+    sys.exit("pin refused: %s" % d.get("error"))
+print(("pinned version id %s%s: kept forever" % (d["id"], " as \"%s\"" % d["label"] if d.get("label") else "")) if d["pinned"] else "unpinned version id %s" % d["id"])
+'
+    return
+  fi
   if [[ "${2:-}" == --show ]]; then
     [[ -n "${3:-}" ]] || die "usage: amux history PATH --show ID"
     _curl -skf -m 30 -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/versions/content?path=$q&id=$3" \
@@ -9133,7 +9171,8 @@ print("%d version(s) kept of %s" % (len(vs), d.get("path")))
 for v in vs:
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(v["at"]))
     what = "deleted" if v["deleted"] else ("%d bytes" % v["size"]) + ("" if v["stored"] else " (content not kept: %s)" % v["reason"])
-    print("  id %-6s v%-3s %s  %-9s %-20s %s" % (v["id"], v["seq"], when, v["source"], v["actor"], what))
+    pin = (" pinned" + (" \"%s\"" % v["label"] if v.get("label") else "")) if v.get("pinned") else ""
+    print("  id %-6s v%-3s %s  %-9s %-20s %s%s" % (v["id"], v["seq"], when, v["source"], v["actor"], what, pin))
 '
 }
 
@@ -11929,7 +11968,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-10.81"
+LAND_BEHAVIOR_VERSION="2026-12-21.82"
 
 # SYNC-CHECKOUT (owner, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -12220,16 +12259,21 @@ def _patch_ids(repo, shas):
     """{commit: patch id}, for many commits in one git call each way."""
     if not shas:
         return {}
+    # Bytes end to end: patch-id hashes the diff as git wrote it, so a commit whose diff carries
+    # non-UTF-8 bytes (an image git did not mark binary) gets its true id; only the hex output is decoded.
     show = subprocess.run(["git", "-C", repo, "show", "--no-color", "--format=commit %H", *shas],
-                          capture_output=True, text=True).stdout
-    out = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=show, capture_output=True, text=True).stdout
+                          capture_output=True).stdout
+    out = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=show, capture_output=True).stdout.decode("ascii", "replace")
     return {c: p for p, c in (l.split() for l in out.splitlines() if len(l.split()) == 2)}
 def _lines_on_main(repo, sha):
     """True when the lines this commit adds are in origin/main's copy of its
     files: a change that landed squashed or rebased with edits has no matching
     patch id, but its lines are there (the governance PRs, squash-merged)."""
     diff = subprocess.run(["git", "-C", repo, "show", "--no-color", "--format=", "--unified=0", sha],
-                          capture_output=True, text=True).stdout
+                          capture_output=True, text=True, errors="replace").stdout
+    if "\ufffd" in diff:
+        # Line matching needs text; say when bytes were replaced so a lossy compare is never silent.
+        print(f"amux requests: {sha[:10]} has non-UTF-8 bytes in its diff; replaced them before matching its lines to origin/main", file=sys.stderr)
     added, path, cache = 0, None, {}
     for line in diff.splitlines():
         if line.startswith("+++ "):
@@ -12237,7 +12281,7 @@ def _lines_on_main(repo, sha):
         elif line.startswith("+") and path and line[1:].strip():
             if path not in cache:
                 cache[path] = {l.strip() for l in subprocess.run(["git", "-C", repo, "show", "origin/main:" + path],
-                                                                  capture_output=True, text=True).stdout.splitlines()}
+                                                                  capture_output=True, text=True, errors="replace").stdout.splitlines()}
             added += 1
             if line[1:].strip() not in cache[path]:
                 return False
@@ -13577,6 +13621,7 @@ Plain markdown with headings, short paragraphs, no filler. Say plainly when some
 # AMUX_LAND_GATE_LIGHT_SLOTS (default 1; 0 puts them back in the one line).
 land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot dir taken
   local slots=$1 dir=$2 me=$3 kind=${4:+$4 } i s pid waited=0 said=0 m w free place live_w ticket="" eff swp busy narrowed=0
+  local pids alive start now_start nl=$'\n'
   mkdir -p "$dir"
   while :; do
     # ONE GATE AT A TIME WHILE SWAP IS HIGH (Mac cpu RCA 20261209-083459). Two
@@ -13597,28 +13642,51 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> [kind] -> prints the slot d
       narrowed=1
     fi
     busy=0
-    for i in $(seq 1 "$slots"); do [ -d "$dir/slot-$i" ] && busy=$((busy + 1)); done
+    for ((i = 1; i <= slots; i++)); do [ ! -d "$dir/slot-$i" ] || busy=$((busy + 1)); done
     free=$((eff - busy)); [ "$free" -ge 0 ] || free=0
     place=1; live_w=0
+    # ONE ps FOR THE WHOLE LINE (MSG-160038, 12-21). Each waiter ran head, ps and
+    # sed for every other waiter on every poll, so N waiters started about 6 x N
+    # x N processes per poll. The ticket files are read with builtins. This
+    # shell's own pid is in the list: if its row is missing, ps did not run, and
+    # no ticket is judged gone on that.
+    pids=$$
+    for w in "$dir"/wait-*; do
+      pid=""; [ ! -f "$w" ] || { read -r pid < "$w"; } 2>/dev/null || true
+      case "$pid" in ''|*[!0-9]*) ;; *) pids="$pids,$pid" ;; esac
+    done
+    alive="$nl$(ps -o pid=,lstart= -p "$pids" 2>/dev/null || true)$nl"
+    while case "$alive" in *"$nl "*) true ;; *) false ;; esac; do alive="${alive//$nl /$nl}"; done
     for w in "$dir"/wait-*; do
       [ -f "$w" ] || continue
       # pid and start time, so a reused pid does not hold a place forever.
-      pid=$(head -1 "$w" 2>/dev/null)
-      if [ -z "$pid" ] || [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" != "$(sed -n 2p "$w" 2>/dev/null)" ]; then rm -f -- "$w"; continue; fi
+      pid=""; start=""
+      { { read -r pid; IFS= read -r start; } < "$w"; } 2>/dev/null || true
+      case "$alive" in
+        *"$nl$$ "*)
+          now_start="${alive#*"$nl${pid:-none} "}"
+          [ "$now_start" != "$alive" ] || now_start=""
+          now_start="${now_start%%"$nl"*}"
+          now_start="${now_start#"${now_start%%[! ]*}"}"; now_start="${now_start%"${now_start##*[! ]}"}"
+          start="${start#"${start%%[! ]*}"}"; start="${start%"${start##*[! ]}"}"
+          if [ -z "$now_start" ] || [ "$now_start" != "$start" ]; then rm -f -- "$w"; continue; fi ;;
+      esac
       live_w=$((live_w + 1))
       [ -n "$ticket" ] && [ "$w" \< "$ticket" ] && place=$((place + 1))
     done
     # A newcomer joins the line behind every live ticket.
     [ -n "$ticket" ] || place=$((live_w + 1))
-    for i in $(seq 1 "$slots"); do
+    for ((i = 1; i <= slots; i++)); do
       s="$dir/slot-$i"
-      if [ "$place" -le "$free" ] && mkdir "$s" 2>/dev/null; then
+      # mkdir only where no slot stands: a waiter at the front tried every held
+      # slot on every poll.
+      if [ "$place" -le "$free" ] && [ ! -d "$s" ] && mkdir "$s" 2>/dev/null; then
         printf '%s %s %s\n' "$me" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$(date +%s)" > "$s/owner"
         [ -z "$ticket" ] || rm -f -- "$ticket"
         [ "$said" = 0 ] || echo "amux land: a gate slot freed after ${waited}s; this gate runs now, at place $place of $live_w in line (verdict=land_gate_slot_taken)" >&2
         printf '%s\n' "$s"; return 0
       fi
-      pid=$(awk 'NR==1{print $1}' "$s/owner" 2>/dev/null)
+      pid=""; { read -r pid _ < "$s/owner"; } 2>/dev/null || true
       if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
         echo "amux land: gate slot $i was held by pid $pid, which is gone; taking it back (verdict=land_gate_slot_reclaimed)" >&2
         rm -rf "$s"

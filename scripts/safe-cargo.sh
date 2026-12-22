@@ -25,6 +25,21 @@
 # Usage: scripts/safe-cargo.sh <cargo subcommand and args...>
 #   scripts/safe-cargo.sh check -p amux-server
 #   scripts/safe-cargo.sh clippy -p amux-server --all-targets -- -D warnings
+# RUN NATIVE (MSG-160038, 2026-12-21). python3 on this Mac is an Intel build, and
+# whatever it starts inherits x86_64, so a script started through it ran under
+# Rosetta with everything below it. A translated bash fork cost 9 ms of CPU
+# against 1.2 ms native, and a build waiting its turn polls for as long as the
+# queue lasts. Bash's own $OSTYPE/$HOSTTYPE decide, so a native run starts
+# nothing. exec keeps the pid, so the marker stops a loop where no native slice
+# exists and is stale for a child that inherits it. AMUX_NATIVE_ARCH=0 opts out.
+if [ "${OSTYPE%%[0-9]*}:$HOSTTYPE" = darwin:x86_64 ] && [ "${AMUX_NATIVE_ARCH:-1}" != 0 ] \
+   && [ "${_AMUX_NATIVE_PID:-}" != "$$" ] && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -x /usr/bin/arch ]; then
+  export _AMUX_NATIVE_PID=$$
+  shopt -s execfail
+  exec /usr/bin/arch -arm64 -x86_64 "$BASH" "$0" "$@"
+  shopt -u execfail
+fi
+
 set -euo pipefail
 
 # A concurrency slot bounds invocations, not rustc's internal parallelism or
@@ -210,30 +225,76 @@ esac
 # rule after the load fell: it needed both slots empty in the same poll, and
 # newer builds on the calm host kept taking them. AMUX_CARGO_LOAD_FILE names a
 # file holding the load, for a test that changes it during a wait.
-_load_per_core() {
-  local l="${AMUX_CARGO_LOAD_PER_CORE:-}" n
-  if [ -n "${AMUX_CARGO_LOAD_FILE:-}" ]; then
-    l=$(cat "$AMUX_CARGO_LOAD_FILE" 2>/dev/null || true)
-  elif [ -z "$l" ] && [ -r /proc/loadavg ]; then
-    l=$(awk -v n="$(nproc 2>/dev/null || echo 1)" '{printf "%.2f", $2 / (n > 0 ? n : 1)}' /proc/loadavg 2>/dev/null || true)
-  elif [ -z "$l" ]; then
-    n=$({ /usr/sbin/sysctl -n hw.ncpu || sysctl -n hw.ncpu; } 2>/dev/null || echo 0)
-    l=$({ /usr/sbin/sysctl -n vm.loadavg || sysctl -n vm.loadavg; } 2>/dev/null \
-      | awk -v n="$n" '{ if (n > 0) printf "%.2f", $3 / n }' || true)
+#
+# A WAITER SPAWNS NOTHING WHILE IT WAITS (amux lane, 12-21 13:14). Each 2 s poll
+# forked sysctl twice, awk twice, date, cat, mkdir and sleep: 22 waiters were
+# the parent of 197 of the 1,148 processes born in 30 s, at load 124 with the
+# CPU 31% idle and 40% in the kernel, so the queue kept the host critical and
+# held itself in one-build mode. Now a poll is builtins only: the load file and
+# pid files are read with `read`, the clock is $SECONDS, a slot that exists is
+# not re-created, and the wait is `read -t` on a private pipe. The system load
+# is read at most every AMUX_CARGO_LOAD_RECHECK_S (30) seconds.
+# _hund "4.29" sets _h=429 (hundredths); fails on anything that is not a number.
+_hund() {
+  local i="${1%%.*}" f=0
+  case "$1" in *.*) f="${1#*.}" ;; esac
+  f="${f}00"; f="${f:0:2}"; i="${i:-0}"
+  case "$i$f" in ''|*[!0-9]*) return 1 ;; esac
+  _h=$(( 10#$i * 100 + 10#$f ))
+}
+_ncpu=""; _sys_lpc=""; _sys_at=-999999; _load_reads=0
+_load_recheck="${AMUX_CARGO_LOAD_RECHECK_S:-30}"
+case "$_load_recheck" in ''|*[!0-9]*) _load_recheck=30 ;; esac
+# The 5-minute load per core, as "3.52", from the system at most every
+# _load_recheck seconds. Sets _sys_lpc ("" when unreadable).
+_sys_load() {
+  [ $(( SECONDS - _sys_at )) -ge "$_load_recheck" ] || return 0
+  _sys_at=$SECONDS; _load_reads=$(( _load_reads + 1 ))
+  local raw="" a="" b="" c=""
+  if [ -r /proc/loadavg ]; then
+    read -r a b c < /proc/loadavg || true
+    [ -n "$_ncpu" ] || _ncpu=$(nproc 2>/dev/null || echo 1)
+  else
+    raw=$({ /usr/sbin/sysctl -n vm.loadavg || sysctl -n vm.loadavg; } 2>/dev/null || true)
+    raw="${raw//[\{\}]/}"
+    read -r a b c <<< "$raw" || true
+    [ -n "$_ncpu" ] || _ncpu=$({ /usr/sbin/sysctl -n hw.ncpu || sysctl -n hw.ncpu; } 2>/dev/null || echo 0)
   fi
-  printf '%s' "$l"
+  _sys_lpc=""
+  case "$_ncpu" in ''|*[!0-9]*|0) return 0 ;; esac
+  _hund "$b" || return 0
+  local p=$(( _h / _ncpu )) f
+  f=$(( p % 100 )); [ "$f" -ge 10 ] || f="0$f"
+  _sys_lpc="$(( p / 100 )).$f"
+}
+# Sets _lpc to the load per core: AMUX_CARGO_LOAD_PER_CORE or the file named by
+# AMUX_CARGO_LOAD_FILE (tests; the file is read on every poll), else the system.
+_load_per_core() {
+  _lpc="${AMUX_CARGO_LOAD_PER_CORE:-}"
+  if [ -n "${AMUX_CARGO_LOAD_FILE:-}" ]; then
+    _lpc=""; read -r _lpc < "$AMUX_CARGO_LOAD_FILE" 2>/dev/null || true
+  elif [ -z "$_lpc" ]; then
+    _sys_load; _lpc="$_sys_lpc"
+  fi
 }
 _crit_pc="${AMUX_CARGO_CRITICAL_LOAD_PER_CORE:-2.5}"
 _crit_single=0
 _calm_max="$_throttle_max"; _calm_jobs="${CARGO_BUILD_JOBS:-2}"; _calm_threads="${RUST_TEST_THREADS:-2}"
+_is_critical() {
+  local l c
+  _hund "$1" || return 1; l=$_h
+  _hund "$_crit_pc" || return 1; c=$_h
+  [ "$l" -ge "$c" ]
+}
 _judge_load() {
-  local l; l=$(_load_per_core)
-  if [ -n "$l" ] && awk -v l="$l" -v c="$_crit_pc" 'BEGIN { exit !(l + 0 >= c + 0) }'; then
+  _load_per_core
+  local l="$_lpc"
+  if [ -n "$l" ] && _is_critical "$l"; then
     [ "$_crit_single" = 0 ] || return 0
     _throttle_max=1
     _crit_single=1
-    [ "$_calm_jobs" -gt 1 ] 2>/dev/null && export CARGO_BUILD_JOBS=1
-    [ "$_calm_threads" -gt 1 ] 2>/dev/null && export RUST_TEST_THREADS=1
+    if [ "$_calm_jobs" -gt 1 ] 2>/dev/null; then export CARGO_BUILD_JOBS=1; fi
+    if [ "$_calm_threads" -gt 1 ] 2>/dev/null; then export RUST_TEST_THREADS=1; fi
     echo "safe-cargo.sh: the host is critical (load ${l} per core, limit ${_crit_pc}); one build at a time with ${CARGO_BUILD_JOBS} job (verdict=cargo_host_critical_single_slot)" >&2
   elif [ "$_crit_single" = 1 ]; then
     _throttle_max="$_calm_max"
@@ -247,20 +308,84 @@ _throttle_dir="$HOME/.amux/cargo-throttle"
 mkdir -p "$_throttle_dir" 2>/dev/null || true
 _throttle_slot=""
 _throttle_announced=0
+# A LAND GATE'S BUILD TAKES THE NEXT FREE TURN (velocity audit 2026-12-21).
+# Turns went to whichever process polled first, so a gate holding one of the
+# two land slots waited behind lanes' own clippy and test runs until its time
+# limit ran out: two gates spent 298 minutes and measured nothing, with up to
+# 15 lands in line. A waiting gate leaves gate-waiting-<pid>; other builds take
+# no turn while one is alive, for at most AMUX_CARGO_GATE_YIELD_MAX_S each.
+# AMUX_CARGO_GATE_FIRST=0 on a build ignores the markers and leaves none.
+_gate_first="${AMUX_CARGO_GATE_FIRST:-1}"
+_gate_yield_max="${AMUX_CARGO_GATE_YIELD_MAX_S:-1800}"
+case "$_gate_yield_max" in ''|*[!0-9]*) _gate_yield_max=1800 ;; esac
+_is_gate=0
+case "${CARGO_TARGET_DIR:-}" in */land-gate-target|*/land-gate-target/) _is_gate=1 ;; esac
+_gate_marker=""
+_yielded_from=""
+_wait_from=$SECONDS
+_polls=0
+# The wait between polls is `read -t` on a pipe nobody writes, which sleeps in
+# this process. `sleep` is the fallback when the pipe cannot be made.
+_nap_fd=0
+_nap_fifo="$_throttle_dir/.nap-$$"
+if mkfifo "$_nap_fifo" 2>/dev/null && { exec 9<>"$_nap_fifo"; } 2>/dev/null; then _nap_fd=1; fi
+rm -f "$_nap_fifo" 2>/dev/null || true
+_nap() {
+  if [ "$_nap_fd" = 1 ]; then read -r -t "$1" -u 9 _ 2>/dev/null || true; else sleep "$1"; fi
+}
+if [ "$_gate_first" != 0 ] && [ "$_is_gate" = 1 ]; then
+  _gate_marker="$_throttle_dir/gate-waiting-$$"
+  trap 'rm -f "$_gate_marker"' EXIT
+  : > "$_gate_marker" 2>/dev/null || true
+fi
+_gate_is_waiting() {
+  local m p
+  for m in "$_throttle_dir"/gate-waiting-*; do
+    [ -e "$m" ] || continue
+    p="${m##*-}"
+    if kill -0 "$p" 2>/dev/null; then return 0; fi
+    rm -f "$m" 2>/dev/null || true   # its gate was killed
+  done
+  return 1
+}
+_unowned_at=-30
 while [ -z "$_throttle_slot" ]; do
+  _polls=$(( _polls + 1 ))
   _judge_load
+  if [ "$_gate_first" != 0 ] && [ "$_is_gate" = 0 ] && _gate_is_waiting; then
+    if [ -z "$_yielded_from" ]; then
+      _yielded_from=$SECONDS
+      echo "safe-cargo.sh: a land gate is waiting to build and goes first; this build yields for at most ${_gate_yield_max}s (verdict=cargo_yields_to_gate)" >&2
+    fi
+    if [ $(( SECONDS - _yielded_from )) -lt "$_gate_yield_max" ]; then
+      _nap 2
+      continue
+    fi
+  fi
   _n=1
   while [ "$_n" -le "$_throttle_max" ]; do
     _cand="$_throttle_dir/slot-$_n"
     _pidfile="$_cand.pid"
-    if mkdir "$_cand" 2>/dev/null; then
+    if [ ! -d "$_cand" ] && mkdir "$_cand" 2>/dev/null; then
       _throttle_slot="$_cand"
       break
     elif [ -f "$_pidfile" ]; then
-      _holder="$(cat "$_pidfile" 2>/dev/null || echo)"
+      _holder=""; read -r _holder < "$_pidfile" 2>/dev/null || true
       if [ -n "$_holder" ] && ! kill -0 "$_holder" 2>/dev/null; then
         rmdir "$_cand" 2>/dev/null || true
         rm -f "$_pidfile" 2>/dev/null || true
+        if mkdir "$_cand" 2>/dev/null; then
+          _throttle_slot="$_cand"
+          break
+        fi
+      fi
+    elif [ $(( SECONDS - _unowned_at )) -ge 30 ]; then
+      # A slot with no pid file belongs to a build about to write one, or to one
+      # killed before it could, and that slot was lost for good: only a pid file
+      # was ever checked. Over a minute old means killed. Checked every 30 s.
+      _unowned_at=$SECONDS
+      if [ -n "$(find "$_cand" -maxdepth 0 -mmin +1 2>/dev/null)" ] && [ ! -f "$_pidfile" ] && rmdir "$_cand" 2>/dev/null; then
+        echo "safe-cargo.sh: slot $_n had no owner for over a minute; taken back (verdict=cargo_slot_unowned_reclaimed)" >&2
         if mkdir "$_cand" 2>/dev/null; then
           _throttle_slot="$_cand"
           break
@@ -274,7 +399,7 @@ while [ -z "$_throttle_slot" ]; do
   if [ -n "$_throttle_slot" ] && [ "${_crit_single:-0}" = 1 ]; then
     for _o in "$_throttle_dir"/slot-*; do
       [ -d "$_o" ] && [ "$_o" != "$_throttle_slot" ] || continue
-      _oh="$(cat "$_o.pid" 2>/dev/null || echo)"
+      _oh=""; read -r _oh < "$_o.pid" 2>/dev/null || true
       if [ -n "$_oh" ] && kill -0 "$_oh" 2>/dev/null; then
         rmdir "$_throttle_slot" 2>/dev/null || true
         _throttle_slot=""
@@ -290,15 +415,21 @@ while [ -z "$_throttle_slot" ]; do
            "pool). Set AMUX_CARGO_MAX_CONCURRENT to change the cap." >&2
       _throttle_announced=1
     fi
-    sleep 2
+    _nap 2
   fi
 done
+if [ "$_nap_fd" = 1 ]; then exec 9<&-; fi
 # The pid marker is a SIBLING file, not inside the slot dir: `rmdir` only
 # removes EMPTY directories, so a pid file living inside it would make every
 # release (and every stale-slot reclaim, which runs the identical rmdir) a
 # silent no-op forever -- confirmed live in testing before this shipped, the
 # exact bug this comment is here to stop someone re-introducing.
 echo $$ > "$_throttle_slot.pid" 2>/dev/null || true
+[ -z "$_gate_marker" ] || rm -f "$_gate_marker" 2>/dev/null || true
+_waited_s=$(( SECONDS - _wait_from ))
+if [ "$_waited_s" -ge 30 ]; then
+  echo "safe-cargo.sh: waited ${_waited_s}s for a build turn (verdict=cargo_turn_waited waited_s=${_waited_s} gate=${_is_gate} polls=${_polls} load_reads=${_load_reads} quiet_wait=${_nap_fd} measured=true)" >&2
+fi
 _throttle_release() { rm -f "${_SC_SOURCE_SNAPSHOT:-}"; rmdir "$_throttle_slot" 2>/dev/null || true; rm -f "$_throttle_slot.pid" 2>/dev/null || true; _tmux_release; }
 _tmux_release() { :; }
 trap '_throttle_release' EXIT

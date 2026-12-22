@@ -63,6 +63,20 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
     let deck = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "deckcraft").unwrap();
     assert_eq!(deck["web"], false);
 
+    // A worker-only tool (registry `files: false`) is listed with files=false so
+    // the Craft tab leaves it out; a file editor reads files=true.
+    std::fs::create_dir_all(home.join("tools/lib")).unwrap();
+    std::fs::write(home.join("tools/lib/registry.json"), json!({"tools": {
+        "figcraft": {"repo": "storytold/figcraft", "label": "FigCraft", "native": [".figcraft"]},
+        "craft-anything": {"repo": "storytold/craft-anything", "label": "Craft Anything", "native": [], "files": false, "kinds": ["cli"]}}}).to_string()).unwrap();
+    let (_, _, body) = get(&app, "/api/tools").await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let by = |id: &str| v["tools"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned().unwrap_or_else(|| panic!("{id} missing: {v}"));
+    assert_eq!(by("craft-anything")["files"], false);
+    assert_eq!(by("craft-anything")["web"], false);
+    assert_eq!(by("figcraft")["files"], true);
+    std::fs::remove_file(home.join("tools/lib/registry.json")).unwrap();
+
     let (st, ct, body) = get(&app, "/tools/figcraft/").await;
     assert_eq!((st, body.as_str()), (StatusCode::OK, "<html>figcraft</html>"));
     assert!(ct.starts_with("text/html"));

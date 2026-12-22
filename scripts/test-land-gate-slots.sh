@@ -88,6 +88,33 @@ mkdir -p "$H/.amux/locks/land-gate"; printf '%s\nnot its start\n' "$$" > "$H/.am
 rc=0; AMUX_LAND_GATE_SLOTS=1 timeout 20 bash -c 'source "$0"; land_gate_run true' "$H/fns.sh" 2> "$H/t.err" || rc=$?
 { [ "$rc" = 0 ] && ! grep -q 'verdict=land_gate_slot_wait' "$H/t.err" && [ ! -e "$H/.amux/locks/land-gate/wait-000000000001-$$" ]; } && ok "a stale ticket is dropped and blocks nobody" || bad "stale ticket rc=$rc: $(cat "$H/t.err")"
 
+# 5b. A waiter's poll costs the same however long the line is (MSG-160038,
+# 12-21): it ran ps, head and sed once per ticket, so the line's cost grew with
+# the square of its length.
+shims() { # DIR LOG NAME...: each NAME logs its call, then runs the real one
+  local d=$1 log=$2 n real; shift 2; mkdir -p "$d"
+  for n in "$@"; do
+    real="$(command -v "$n")" || continue
+    printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$log" "$real" > "$d/$n"; chmod +x "$d/$n"
+  done
+}
+rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"; line=""
+sleep 62 & holder=$!; echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
+for i in 1 2 3 4 5 6 7 8; do
+  sleep 62 & p=$!; line="$line $p"
+  printf '%s\n%s\n' "$p" "$(ps -o lstart= -p "$p")" > "$H/.amux/locks/land-gate/wait-00000000000$i-$p"
+done
+shims "$H/shim" "$H/calls" ps head sed awk seq sleep; : > "$H/calls"
+PATH="$H/shim:$PATH" AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=1 land_gate_run true 2> "$H/long.err" & w=$!
+i=0; while ! grep -q 'place 9 of 9' "$H/long.err" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
+grep -q 'place 9 of 9' "$H/long.err" && ok "eight live tickets put the ninth gate at place 9" || bad "place: $(cat "$H/long.err")"
+: > "$H/calls"; sleep 6
+polls="$(grep -c sleep "$H/calls")"; others="$(grep -vc sleep "$H/calls")"
+{ [ "$polls" -ge 2 ] && [ "$others" -le $((polls * 3 + 3)) ]; } && ok "a poll behind eight others starts at most 3 processes ($others in $polls polls)" || bad "$others processes in $polls polls: $(sort "$H/calls" | uniq -c | tr '\n' ' ')"
+[ "$(ls "$H/.amux/locks/land-gate" | grep -c '^wait-')" = 9 ] && ok "and no live ticket is dropped" || bad "tickets: $(ls "$H/.amux/locks/land-gate")"
+kill $holder $line 2>/dev/null; wait $holder $line 2>/dev/null || true
+wait "$w" && ok "it runs once the line ahead is gone" || bad "it never ran: $(cat "$H/long.err")"
+
 # 4. The gate's exit status comes through, and 0 slots means no limit.
 rc=0; AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'exit 7' 2>/dev/null || rc=$?
 [ "$rc" = 7 ] && ok "the gate's exit status comes through" || bad "exit status lost"

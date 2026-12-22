@@ -21,6 +21,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/kit.css?v=20261220">
   <style>
     .pricing-hero {
       text-align: center;
@@ -55,6 +56,10 @@
       .pricing-grid { grid-template-columns: 1fr; max-width: 400px; }
     }
 
+    /* Door colors (amux-GTM brand/STRATEGY.md): a top rule and the chip only. */
+    .pricing-card[data-door], .pricing-concierge[data-door] { border-top: 3px solid var(--door); }
+    .pricing-card .k-chip { margin-bottom: 10px; }
+    .pricing-concierge .pricing-cta-primary { background: var(--door); border-color: var(--door); color: var(--on-door); }
     .pricing-card {
       border: 1px solid var(--border);
       border-radius: 12px;
@@ -222,17 +227,18 @@
       margin-left: 0.3rem;
     }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261220">
+<link rel="stylesheet" href="/stage.css?v=20261221">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/pricing.jpg">
   <meta name="twitter:title" content="Pricing — amux">
   <meta name="twitter:description" content="Free to self-host, amux Cloud from $39 a month, or amux Concierge, where we build and run your automations for you.">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Pricing — amux", "description": "amux pricing: free to self-host, amux Cloud from $39 a month, or amux Concierge, where we build and run your automations for you.", "url": "https://amux.io/pricing/", "image": "https://amux.io/og/pricing.jpg", "isPartOf": {"@type": "WebSite", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "Mixpeek", "url": "https://mixpeek.com"}}</script>
-  <script src="/site.js?v=20261212"></script>
+  <script src="/site.js?v=20261220"></script>
 </head>
 <body>
   <header class="site-header">
-    <a class="logo" href="/">amux</a>
+    <a class="logo" href="/" aria-label="amux home"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><mask id="amux-hdr-m"><rect width="64" height="64" fill="#fff"/><rect x="9.5" y="34" width="45" height="12" rx="6" fill="#000"/></mask></defs><path mask="url(#amux-hdr-m)" d="M32 9 L11 55 M32 9 L53 55" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="12" y="36.5" width="11" height="7" rx="3.5"/><rect x="26.5" y="36.5" width="11" height="7" rx="3.5"/><rect x="41" y="36.5" width="11" height="7" rx="3.5"/></svg>amux</a>
     <nav aria-label="Main">
       <details class="nav-drop" data-cta-loc="nav-solutions">
         <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
@@ -245,6 +251,7 @@
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
           <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/law-firms/" data-cta-loc="nav-solutions-law-firms">Law firms</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>
@@ -265,14 +272,17 @@
   </header>
 
   <main>
-    <div class="pricing-hero">
-      <h1>Simple, transparent pricing</h1>
+    <header class="st-band" style="text-align:left">
+      <img class="st-field" src="/art/field.svg" alt="" aria-hidden="true">
+      <p class="st-kick">Pricing</p>
+      <h1>Simple, transparent pricing.<span class="tt-mute"> Free to self-host.</span></h1>
       <p>Self-host for free, get your own always-on server, or have us build and run it for you.</p>
-    </div>
+    </header>
 
     <div class="pricing-grid">
       <!-- Self-hosted -->
-      <div class="pricing-card">
+      <div class="pricing-card" data-door="selfhost">
+        <span class="k-chip">Self-host</span>
         <div class="pricing-name">Self-hosted</div>
         <div class="pricing-price">$0</div>
         <div class="pricing-note">Free forever</div>
@@ -288,8 +298,9 @@
       </div>
 
       <!-- Cloud Solo -->
-      <div class="pricing-card featured">
+      <div class="pricing-card featured" data-door="cloud">
         <div class="pricing-badge">Most popular</div>
+        <span class="k-chip">amux Cloud</span>
         <div class="pricing-name">Cloud Solo</div>
         <div class="pricing-price">$39 <span>/mo</span></div>
         <div class="pricing-note">Billed monthly &middot; cancel anytime</div>
@@ -305,7 +316,8 @@
         <a href="/start/?plan=solo&amp;source=pricing" class="pricing-cta pricing-cta-primary">Get Solo</a>
       </div>
       <!-- Cloud Team -->
-      <div class="pricing-card">
+      <div class="pricing-card" data-door="cloud">
+        <span class="k-chip">amux Cloud</span>
         <div class="pricing-badge">Best for teams and client work</div>
         <div class="pricing-name">Cloud Team</div>
         <div class="pricing-price">$69 <span>/mo</span></div>
@@ -319,7 +331,8 @@
         <a href="/start/?plan=team&amp;source=pricing" class="pricing-cta pricing-cta-secondary">Get Team</a>
       </div>
       <!-- Cloud Max -->
-      <div class="pricing-card">
+      <div class="pricing-card" data-door="cloud">
+        <span class="k-chip">amux Cloud</span>
         <div class="pricing-name">Cloud Max</div>
         <div class="pricing-price">$129 <span>/mo</span></div>
         <div class="pricing-note">Billed monthly &middot; cancel anytime</div>
@@ -332,9 +345,9 @@
       </div>
     </div>
 
-    <div class="pricing-concierge" data-cta-loc="pricing-concierge">
+    <div class="pricing-concierge" data-cta-loc="pricing-concierge" data-door="concierge">
       <div class="pc-head">
-        <div class="pricing-name">Concierge</div>
+        <span class="k-chip">amux Concierge</span>
         <h2>Not technical? We build and run the automations for you.</h2>
         <p>For business owners who want the results without learning the tool. We set amux up on a computer you own, automate the workflow that eats your week, and keep it running.</p>
         <a href="/concierge/?source=pricing" class="pricing-cta pricing-cta-primary">See Concierge</a>

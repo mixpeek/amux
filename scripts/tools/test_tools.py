@@ -88,7 +88,10 @@ class Plan(unittest.TestCase):
         self.assertGreaterEqual(len(self.tools), 16)
         for tid, t in self.tools.items():
             self.assertEqual(t["cli_bin"], tid + "-cli")
-            self.assertTrue(t["native"] and all(e.startswith(".") for e in t["native"] + t["also"]), tid)
+            # A file editor names its extensions; a worker-only tool (files: false) has none.
+            self.assertEqual(bool(t["native"]), t["files"], tid)
+            self.assertTrue(all(e.startswith(".") for e in t["native"] + t["also"]), tid)
+            self.assertTrue(t["kinds"] and set(t["kinds"]) <= {"cli", "web"}, tid)
             # Folder-confined unless the registry says otherwise (an app whose CLI
             # takes no folder options must not be handed them).
             self.assertEqual("{read}" in t["mcp"], t["confined"], tid)
@@ -99,18 +102,47 @@ class Plan(unittest.TestCase):
         self.assertEqual(up["sha"], "a" * 40)
 
     def test_only_unbuilt_kinds_are_planned_and_one_bad_repo_does_not_stop_the_rest(self):
-        built = {self.at.artifact_names("figcraft", "a" * 40)["cli"]}
+        built = {self.at.artifact_names("figcraft", "a" * 40, "macos-aarch64")["cli"]}
         rows, report = self.at.plan(self.tools, lambda n: n in built, get=self.fake_get)
-        fig = [r for r in rows if r["id"] == "figcraft"]
-        self.assertEqual([r["kind"] for r in fig], ["web"])
-        self.assertEqual(fig[0]["artifact"], "tool-figcraft-aaaaaaaaaaaa-web")
+        fig = {r["artifact"]: r for r in rows if r["id"] == "figcraft"}
+        # The Mac's CLI is built; Linux's CLI and the browser build are not.
+        self.assertEqual(sorted(fig), ["tool-figcraft-aaaaaaaaaaaa-cli-linux-aarch64",
+                                       "tool-figcraft-aaaaaaaaaaaa-cli-linux-x86_64", "tool-figcraft-aaaaaaaaaaaa-web"])
+        linux = fig["tool-figcraft-aaaaaaaaaaaa-cli-linux-x86_64"]
+        # glibc 2.35: one Linux build for Ubuntu 22.04 and later and Debian 12.
+        self.assertEqual((linux["kind"], linux["target"], linux["runs_on"]), ("cli", "linux-x86_64", "ubuntu-22.04"))
+        arm = fig["tool-figcraft-aaaaaaaaaaaa-cli-linux-aarch64"]
+        self.assertEqual((arm["runs_on"], arm["packages"]), ("ubuntu-22.04-arm", linux["packages"]))
+        self.assertIn("libasound2-dev", linux["packages"])
+        self.assertEqual(fig["tool-figcraft-aaaaaaaaaaaa-web"]["packages"], "")
         verdicts = {r["id"]: r["verdict"] for r in report}
         self.assertEqual(verdicts["photocraft"], "tool_resolve_failed")
         self.assertEqual(verdicts["figcraft"], "tool_build_needed")
-        everything = {self.at.artifact_names(t, "a" * 40)[k] for t in self.tools for k in ("cli", "web")}
+        everything = {self.at.artifact_names(t, "a" * 40, tg)[k] for t in self.tools
+                      for tg in self.at.CLI_TARGETS for k in ("cli", "web")}
         rows, report = self.at.plan(self.tools, lambda n: n in everything, get=self.fake_get)
         self.assertEqual(rows, [])
         self.assertTrue(all(r["verdict"] in ("tool_build_current", "tool_resolve_failed") for r in report))
+        # A cli-only tool is never planned a browser build, even when forced.
+        rows, _ = self.at.plan(self.tools, lambda n: False, force=True, get=self.fake_get)
+        self.assertEqual([(r["kind"], r["target"]) for r in rows if r["id"] == "craft-anything"],
+                         [("cli", "macos-aarch64"), ("cli", "linux-x86_64"), ("cli", "linux-aarch64")])
+
+    def test_each_machine_fetches_the_cli_built_for_it(self):
+        ht = self.at.host_target
+        self.assertEqual(ht("Darwin", "arm64"), "macos-aarch64")
+        self.assertEqual(ht("Linux", "x86_64"), "linux-x86_64")
+        self.assertEqual(ht("Linux", "AMD64"), "linux-x86_64")
+        self.assertEqual(ht("Linux", "aarch64"), "linux-aarch64")
+        self.assertEqual(ht("Linux", "arm64"), "linux-aarch64")
+        self.assertIsNone(ht("Linux", "armv7l"))
+        self.assertIsNone(ht("Darwin", "x86_64", mac_arm64=False))
+        # Apple Silicon under Rosetta reports x86_64 and still runs the arm64 CLI.
+        self.assertEqual(ht("Darwin", "x86_64", mac_arm64=True), "macos-aarch64")
+        self.assertEqual(ht("Linux", "x86_64", mac_arm64=True), "linux-x86_64")
+        names = self.at.artifact_names("figcraft", "a" * 40, ht("Linux", "x86_64"))
+        self.assertEqual(names["cli"], "tool-figcraft-aaaaaaaaaaaa-cli-linux-x86_64")
+        self.assertIsNone(self.at.artifact_names("figcraft", "a" * 40, None)["cli"])
 
 
 class Install(unittest.TestCase):
@@ -178,6 +210,170 @@ class Install(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no index.html or .wasm"):
             self.install_web("d" * 40, ["app_bg.wasm"])
         self.assertEqual(os.readlink(os.path.join(web, "current")), "b" * 12, "a refused build never replaces the working one")
+
+    def sync_figcraft(self, target):
+        """One dry-run sync of figcraft on a machine of `target`; the artifact names it asked for."""
+        from unittest import mock
+        asked = []
+        with mock.patch.object(self.sync, "token", lambda: "tok"), \
+                mock.patch.object(self.sync.at, "host_target", lambda: target), \
+                mock.patch.object(self.sync.at, "resolve", lambda tool, get: {"sha": "a" * 40, "tag": "v1"}), \
+                mock.patch.object(self.sync, "find_artifact", lambda name, get: asked.append(name)):
+            self.sync.main(["--only", "figcraft", "--dry-run"])
+        with open(os.path.join(self.home, "tools", "state.json")) as f:
+            return asked, json.load(f)["tools"]["figcraft"]
+
+    def test_a_machine_with_no_cli_build_says_so_instead_of_fetching_another_machines(self):
+        # 2026-12-21: this Linux box fetched the Mac's CLI and every app failed
+        # with "Exec format error".
+        asked, st = self.sync_figcraft("linux-x86_64")
+        self.assertEqual(asked, ["tool-figcraft-aaaaaaaaaaaa-cli-linux-x86_64", "tool-figcraft-aaaaaaaaaaaa-web"])
+        self.assertNotIn("cli_unsupported", st)
+        asked, st = self.sync_figcraft(None)
+        self.assertEqual(asked, ["tool-figcraft-aaaaaaaaaaaa-web"])
+        self.assertIn("no CLI is built for", st["cli_unsupported"])
+        with open(os.path.join(self.home, "logs", "tools-sync.log")) as f:
+            self.assertIn('"verdict": "tool_cli_unsupported"', f.read())
+
+    def test_a_cli_only_tool_with_no_build_for_this_machine_is_not_called_current(self):
+        from unittest import mock
+        tool = dict(self.sync.at.load_registry()["craft-anything"])
+        with mock.patch.object(self.sync, "token", lambda: "tok"), \
+                mock.patch.object(self.sync.at, "host_target", lambda: None), \
+                mock.patch.object(self.sync.at, "resolve", lambda t, get: {"sha": "a" * 40, "tag": "v1"}), \
+                mock.patch.object(self.sync, "find_artifact", lambda name, get: None):
+            self.sync.main(["--only", "craft-anything", "--dry-run"])
+        with open(os.path.join(self.home, "tools", "state.json")) as f:
+            self.assertEqual(json.load(f)["tools"]["craft-anything"]["verdict"], "tool_unsupported")
+        self.assertEqual(tool["kinds"], ["cli"])
+
+    def test_a_box_with_no_github_token_installs_from_the_public_release(self):
+        # Before 2026-12-21 a box with no token stopped at tools_sync_unmeasured,
+        # so no customer Linux box ever got an app.
+        from unittest import mock
+        asked = []
+        with mock.patch.object(self.sync, "token", lambda: None), \
+                mock.patch.object(self.sync.at, "host_target", lambda: "linux-aarch64"), \
+                mock.patch.object(self.sync.at, "resolve", lambda tool, get: {"sha": "a" * 40, "tag": "v1"}), \
+                mock.patch.object(self.sync, "find_artifact", lambda name, get: self.fail("artifacts need a token")), \
+                mock.patch.object(self.sync, "release_asset", lambda name: asked.append(name)):
+            self.sync.main(["--only", "figcraft", "--dry-run"])
+        self.assertEqual(asked, ["tool-figcraft-aaaaaaaaaaaa-cli-linux-aarch64", "tool-figcraft-aaaaaaaaaaaa-web"])
+        with open(os.path.join(self.home, "tools", "state.json")) as f:
+            self.assertTrue(json.load(f)["measured"])
+        with open(os.path.join(self.home, "logs", "tools-sync.log")) as f:
+            log = f.read()
+        self.assertIn('"verdict": "tools_sync_tokenless"', log)
+        self.assertNotIn("tools_sync_unmeasured", log)
+
+    def test_a_machine_can_pick_its_apps_by_env(self):
+        from unittest import mock
+        asked = []
+        with mock.patch.dict(os.environ, {"AMUX_TOOLS_APPS": " figcraft ,"}), \
+                mock.patch.object(self.sync, "token", lambda: "tok"), \
+                mock.patch.object(self.sync.at, "host_target", lambda: "linux-x86_64"), \
+                mock.patch.object(self.sync.at, "resolve", lambda tool, get: asked.append(tool["id"]) or {"sha": "a" * 40, "tag": "v1"}), \
+                mock.patch.object(self.sync, "find_artifact", lambda name, get: None), \
+                mock.patch.object(self.sync, "release_asset", lambda name: None):
+            self.sync.main(["--dry-run"])
+        self.assertEqual(asked, ["figcraft"])
+
+    def test_a_second_sync_while_one_runs_steps_aside(self):
+        import fcntl
+        os.makedirs(os.path.join(self.home, "tools"), exist_ok=True)
+        with open(os.path.join(self.home, "tools", ".sync.lock"), "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(self.sync.main(["--dry-run"]), 0)
+        with open(os.path.join(self.home, "logs", "tools-sync.log")) as f:
+            self.assertIn('"verdict": "tools_sync_busy"', f.read())
+
+    def test_workers_get_the_craft_server_only_once_a_cli_passed_its_check(self):
+        from unittest import mock
+        calls = []
+
+        def sync_with(cli_state):
+            st_file = os.path.join(self.home, "tools", "state.json")
+            os.makedirs(os.path.dirname(st_file), exist_ok=True)
+            with open(st_file, "w") as f:
+                json.dump({"tools": {"figcraft": {"cli": cli_state} if cli_state else {}}}, f)
+            with mock.patch.object(self.sync, "token", lambda: "tok"), \
+                    mock.patch.object(self.sync.at, "host_target", lambda: "linux-x86_64"), \
+                    mock.patch.object(self.sync.at, "resolve", lambda tool, get: {"sha": "a" * 40, "tag": "v1"}), \
+                    mock.patch.object(self.sync, "find_build", lambda name, get, tok: None), \
+                    mock.patch.object(self.sync, "install_lib", lambda: None), \
+                    mock.patch.object(self.sync, "register_mcp", lambda st: calls.append(1) or "tools_mcp_registered"):
+                self.sync.main(["--only", "figcraft"])
+        sync_with(None)
+        self.assertEqual(calls, [])
+        with open(os.path.join(self.home, "logs", "tools-sync.log")) as f:
+            self.assertIn('"verdict": "tools_mcp_skipped_no_cli"', f.read())
+        sync_with({"sha": "a" * 40, "mcp_tools": 2})
+        self.assertEqual(calls, [1])
+
+    def test_an_expired_artifact_falls_back_to_the_release_copy(self):
+        from unittest import mock
+        with mock.patch.object(self.sync, "find_artifact", lambda name, get: None), \
+                mock.patch.object(self.sync, "release_asset", lambda name: {"release_url": "u/" + name}):
+            self.assertEqual(self.sync.find_build("n", None, "tok"), {"release_url": "u/n"})
+        with mock.patch.object(self.sync, "find_artifact", lambda name, get: {"archive_download_url": "a"}):
+            self.assertEqual(self.sync.find_build("n", None, "tok"), {"archive_download_url": "a"})
+
+    def test_a_release_copy_is_named_by_its_sha256_and_checked_against_it(self):
+        import hashlib
+        import urllib.error
+        from unittest import mock
+        digest = "f" * 64
+
+        def fetch(url):
+            if "missing" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            return f"{digest}  x.zip\n"
+        with mock.patch.object(self.sync, "fetch_text", fetch):
+            self.assertIsNone(self.sync.release_asset("tool-missing"))
+            a = self.sync.release_asset("tool-figcraft-aaaaaaaaaaaa-web")
+        self.assertEqual(a["digest"], "sha256:" + digest)
+        self.assertTrue(a["release_url"].endswith("/releases/download/tools-builds/tool-figcraft-aaaaaaaaaaaa-web.zip"))
+        z = self.artifact("1" * 40)
+        url = "file://" + z
+        dest = os.path.join(self.home, "got.zip")
+        with self.assertRaisesRegex(RuntimeError, "digest mismatch"):
+            self.sync.download_artifact({"release_url": url, "digest": "sha256:" + digest}, dest, None)
+        with self.assertRaisesRegex(RuntimeError, "without its sha256"):
+            self.sync.download_artifact({"release_url": url}, dest, None)
+        with open(z, "rb") as f:
+            good = hashlib.sha256(f.read()).hexdigest()
+        self.sync.download_artifact({"release_url": url, "digest": "sha256:" + good}, dest, None)
+        self.assertTrue(zipfile.is_zipfile(dest))
+
+    def test_a_linux_cli_missing_system_libraries_names_them_and_is_not_switched_in(self):
+        from unittest import mock
+        self.install("1" * 40)
+        with mock.patch.object(self.sync.sys, "platform", "linux"), \
+                mock.patch.object(self.sync, "missing_libs", lambda b: ["libxkbcommon.so.0"]):
+            with self.assertRaises(self.sync.MissingLibs) as e:
+                self.install("2" * 40)
+        self.assertEqual(e.exception.libs, ["libxkbcommon.so.0"])
+        self.assertIn("linux-runtime-deps.sh", str(e.exception))
+        self.assertEqual(self.current(), "1" * 12)
+        ldd = ("\tlinux-vdso.so.1 (0x00007ffd)\n\tlibxkbcommon.so.0 => not found\n"
+               "\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x7f)\n\tlibEGL.so.1 => not found\n")
+        run = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, stdout=ldd, stderr="")  # noqa: E731
+        self.assertEqual(self.sync.missing_libs("/x", run=run), ["libEGL.so.1", "libxkbcommon.so.0"])
+
+    def test_the_runtime_library_list_covers_every_build_package(self):
+        # Each -dev package the apps build against has its runtime half in the script.
+        script = os.path.join(HERE, "linux-runtime-deps.sh")
+        out = subprocess.run(["bash", script], capture_output=True, text=True,
+                             env=dict(os.environ, AMUX_DEPS_DRY_RUN="1"), check=True).stdout
+        runtime = set(out.split())
+        runtime_of = {"libxkbcommon-dev": "libxkbcommon0", "libwayland-dev": "libwayland-client0",
+                      "libx11-dev": "libx11-6", "libxcb1-dev": "libxcb1", "libxcursor-dev": "libxcursor1",
+                      "libxrandr-dev": "libxrandr2", "libxi-dev": "libxi6", "libfontconfig1-dev": "libfontconfig1",
+                      "libfreetype-dev": "libfreetype6", "libgl1-mesa-dev": "libgl1",
+                      "libasound2-dev": "libasound2t64|libasound2"}
+        build = set(self.sync.at.LINUX_BUILD_PACKAGES.split()) - {"pkg-config"}
+        self.assertEqual(build, set(runtime_of), "a new build package needs its runtime half here and in the script")
+        self.assertLessEqual(set(runtime_of.values()), runtime)
 
     def test_the_previous_build_is_kept_and_older_ones_pruned(self):
         for c in "456":

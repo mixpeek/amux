@@ -28,7 +28,7 @@
 // every poll (sessions ~880KB, schedules ~850KB, message history ~780KB, board
 // ~360KB, the page itself ~310KB), and the macOS app's localStorage WAL reached
 // 13.7G, with an older install's at 57.9G. So: an identical value is never
-// rewritten, and a cache key (`*_cache`, `amux_app_html`) or ANY value over
+// rewritten, and a cache key (`*_cache`) or ANY value over
 // 16KB is written at most once per 5 min, its latest value flushed when the
 // page hides and returned by getItem meanwhile. The first version throttled
 // only by key name at 30s: on 2026-10-15 the app still wrote 172M chars per 10
@@ -41,7 +41,13 @@
     const st = window._lsWrites = { written: 0, written_bytes: 0, skipped_identical: 0, deferred: 0, by_key: {} };
     const last = {}, pending = {};
     const THROTTLE_MS = 300000, BIG = 16384;
-    const throttled = (k, v) => /_cache$/.test(k) || k === 'amux_app_html' || v.length > BIG;
+    // PENDING WORK IS WRITTEN AT ONCE, whatever its size (MSG-159203). The
+    // outbox, its settled ids and both draft stores hold what the person typed
+    // and has not yet reached the server. Deferring a 16KB+ queue up to 5 min,
+    // flushed only on pagehide, lost it whenever the page was killed instead of
+    // hidden (a crash, an OOM'd tab, iOS evicting a frozen PWA).
+    const DURABLE = new Set(['amux_offline_queue', 'amux_outbox_settled', 'amux_drafts', 'amux_board_drafts']);
+    const throttled = (k, v) => !DURABLE.has(k) && (/_cache$/.test(k) || v.length > BIG);
     const count = (k, v) => { st.written++; st.written_bytes += v.length; st.by_key[k] = (st.by_key[k] || 0) + v.length; };
     function flush() { for (const k in pending) { const v = pending[k]; delete pending[k]; last[k] = Date.now(); try { set.call(ls, k, v); count(k, v); } catch (e) {} } }
     P.getItem = function (k) {
@@ -239,9 +245,35 @@ function _amuxClientIdentity() {
   try { ver = APP_VER; } catch (_) { /* APP_VER is declared later in this file */ }
   return 'id=' + id + '; ver=' + ver + '; engine=' + engine + '; standalone=' + standalone;
 }
+// A SAME-ORIGIN READ THAT GETS NO ANSWER IS ABANDONED AFTER 15s (MSG-159203).
+// fetchSessions, fetchBoard and the state query layer each share one in-flight
+// read. A GET on a connection that went dead (a hung TLS socket after sleep, a
+// tunnel that drops packets) never settled, so every later refresh joined that
+// one promise and the view froze until a reload. A GET or HEAD with no signal
+// of its own now aborts with a TimeoutError if no response headers arrive in
+// 15s. The deadline covers the wait for headers only, so a large body on a slow
+// link is never cut off. Long-lived reads are exempt: `wait=` long-polls (the
+// terminal's output?wait=25), raw file, log and export downloads, the speed
+// test, and the usage attribution report. Each abort is beaconed as
+// kind=fetch-read-timeout. localStorage amux_read_timeout_ms overrides the
+// deadline (e2e/client-offline-robust.spec.ts).
+const _READ_TIMEOUT_MS = (() => { try { return Number(localStorage.getItem('amux_read_timeout_ms')) || 15000; } catch (e) { return 15000; } })();
+const _READ_TIMEOUT_EXEMPT = /[?&]wait=|\/output(?:[?/]|$)|\/speedtest\/|\/file\/raw|\/logs\/raw|\/export(?:[?/]|$)|\/download(?:[?/]|$)|\/usage\/attribution|\/stream(?:[?/]|$)/;
+let _readTimeoutBeacons = 0;
+function _readTimeoutBeacon(path) {
+  console.warn('[amux] read abandoned: no response in ' + (_READ_TIMEOUT_MS / 1000) + 's', path);
+  if (++_readTimeoutBeacons > 20) return;
+  try {
+    fetch('/api/client-debug', {method:'POST', headers:{'Content-Type':'application/json'}, keepalive:true,
+      body:JSON.stringify({kind:'fetch-read-timeout', verdict:'read_no_response_abandoned', measured:true, n_considered:1,
+        path:String(path).split('?')[0].slice(0, 160), timeout_ms:_READ_TIMEOUT_MS, hidden:document.hidden ? 1 : 0})})
+      .catch(e => console.warn('[amux] read-timeout beacon not sent', e));
+  } catch (e) { console.warn('[amux] read-timeout beacon not sent', e); }
+}
 (function installClientIdentityHeader() {
   const _origFetch = window.fetch;
   window.fetch = function(input, init) {
+    let timer = null;
     try {
       const url = typeof input === 'string' ? input : (input instanceof Request ? input.url : String(input || ''));
       if (url.startsWith('/') || url.startsWith(location.origin)) {
@@ -249,9 +281,21 @@ function _amuxClientIdentity() {
         const h = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
         if (!h.has('X-Amux-Client')) h.set('X-Amux-Client', _amuxClientIdentity());
         init.headers = h;
+        const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if ((method === 'GET' || method === 'HEAD') && !init.signal && !(input instanceof Request)
+            && !_READ_TIMEOUT_EXEMPT.test(url)) {
+          const ac = new AbortController();
+          init.signal = ac.signal;
+          timer = setTimeout(() => {
+            _readTimeoutBeacon(url);
+            ac.abort(new DOMException('No response in ' + (_READ_TIMEOUT_MS / 1000) + 's', 'TimeoutError'));
+          }, _READ_TIMEOUT_MS);
+        }
       }
     } catch (_) { /* identity must never block a request */ }
-    return _origFetch.call(this, input, init);
+    const p = _origFetch.call(this, input, init);
+    if (timer) p.then(() => clearTimeout(timer), () => clearTimeout(timer));
+    return p;
   };
 })();
 
@@ -4082,6 +4126,11 @@ function _uiComponentCheck(root = document) {
     if (title.getBoundingClientRect().bottom > box.bottom + 1)
       issues.push((row.dataset.id || 'board-row') + ':board-row-content-overflow');
   });
+  const boxes = root.querySelector('#boxes-body');
+  if (boxes?.clientWidth) {
+    considered++;
+    if (boxes.scrollWidth > boxes.clientWidth + 1) issues.push('boxes-body:horizontal-overflow');
+  }
   const boardHost = root.querySelector('#board-columns');
   if (boardHost && boardHost.getClientRects().length && _boardActivityEntries().length) {
     considered++;
@@ -4314,7 +4363,7 @@ function _dialogReachCheck(root) {
     }, 350);
   };
   new MutationObserver(records => {
-    if (records.some(r => r.type === 'childList' ? r.target === document.body || r.target.matches?.('[data-component="board-list"],#peek-issues-list,#file-body,#mdai-body,#psf-body') :
+    if (records.some(r => r.type === 'childList' ? r.target === document.body || r.target.matches?.('[data-component="board-list"],#peek-issues-list,#file-body,#mdai-body,#psf-body,#boxes-body') :
       r.target.matches?.(_dialogSelector) && !r.target.classList.contains('amux-dialog-viewport'))) refresh();
     else if (records.some(r => r.type === 'attributes' && (r.target === document.body || r.target.matches?.(_dialogSelector + ',#file-body,#mdai-body')))) {
       clearTimeout(timer); timer = setTimeout(refresh, 50);
@@ -17408,8 +17457,45 @@ function _draftInputChanged(input) {
   if (id === 'peek-cmd-input' || id === 'peek-input-fs-ta') _draftSave(_peekComposerTarget(), input.value);
   else if (id.startsWith('input-')) _draftSave(id.slice(6), input.value);
 }
+// THE CARET STAYS WHERE THE OWNER PUT IT (owner, 2026-12-20: "sometimes when
+// im typing it'll reset the input to the left"). Many paths write the peek
+// composer's value (draft swaps, receipts, restores, history). Any write that
+// lands while the owner is typing in it keeps the caret at the same distance
+// from the end, and one that changes the text says so in the client log with
+// the code that did it, so the next report names its writer.
+let _composerTypedAt = 0, _composerRewriteBeaconAt = 0;
+function _composerGuardInstall(el) {
+  if (!el || el._valueGuard) return;
+  const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+  if (!desc || !desc.set) return;
+  el._valueGuard = true;
+  Object.defineProperty(el, 'value', {
+    configurable: true,
+    get() { return desc.get.call(this); },
+    set(v) {
+      const old = desc.get.call(this);
+      const next = v == null ? '' : String(v);
+      const typing = document.activeElement === this && Date.now() - _composerTypedAt < 3000;
+      if (!typing || old === next) { desc.set.call(this, v); return; }
+      const caret = this.selectionEnd == null ? old.length : this.selectionEnd;
+      desc.set.call(this, v);
+      // Same text before the caret: the caret stays put. Otherwise it keeps
+      // its distance from the end, where an edit is least likely to be.
+      const at = next.slice(0, caret) === old.slice(0, caret) ? caret : Math.max(0, next.length - (old.length - caret));
+      try { this.setSelectionRange(at, at); } catch (e) { console.warn('[composer] caret not restored', e); }
+      if (next && Date.now() - _composerRewriteBeaconAt > 10000 && typeof _peekPollBeacon === 'function') {
+        _composerRewriteBeaconAt = Date.now();
+        const where = String((new Error()).stack || '').split('\n').slice(2, 5).map(l => l.trim()).join(' | ');
+        _peekPollBeacon('composer-rewritten-while-typing', typeof _peekComposerShown !== 'undefined' ? _peekComposerShown : null, {
+          old_len: old.length, new_len: next.length, where, verdict: 'composer_rewritten_while_typing', measured: true, n_considered: 1 });
+      }
+    },
+  });
+}
+_composerGuardInstall(document.getElementById('peek-cmd-input'));
 document.addEventListener('input', event => {
   _draftInputChanged(event.target);
+  if (event.target && event.target.id === 'peek-cmd-input') _composerTypedAt = Date.now();
   // Deleting a hand-sized draft down to nothing sizes the box by content again.
   const t = event.target;
   if (t && t.classList && t.classList.contains('user-sized') && !t.value) _composerSetHeight(t, 0);
@@ -18911,8 +18997,11 @@ function _peekPanelessTarget() {
 function _peekComposerSwap() {
   const t = _peekComposerTarget();
   if (t === _peekComposerShown) return;
-  _peekComposerShown = t;
   const inp = document.getElementById('peek-cmd-input');
+  // What is in the box belongs to the target it was typed for: keep it there
+  // before the other target's draft replaces it, so a swap never loses text.
+  if (inp && _peekComposerShown && inp.value !== (_draftGet(_peekComposerShown) || '')) _draftSave(_peekComposerShown, inp.value);
+  _peekComposerShown = t;
   if (!inp) return;
   inp.value = _draftGet(t) || '';
   if (typeof autoGrow === 'function') autoGrow(inp);
@@ -18955,6 +19044,10 @@ async function _peekChatSet(on) {
 // over the composer after the list caught up. Every fresh list settles it.
 function _peekChatStateSync() {
   if (_peekTab !== 'chat' || !peekSession) return;
+  // A list without this worker says nothing about its Chat switch (a partial
+  // or failed read). Flipping to the Off panel on it unmounted the chat and
+  // swapped the composer's draft mid-typing, and the next list flipped back.
+  if (!sessions.some(x => x.name === peekSession)) return;
   const panel = document.getElementById('peek-chat-panel');
   if (panel && panel.classList.contains('active') === !!_peekChatTarget()) setPeekTab('chat');
 }
@@ -20268,17 +20361,40 @@ function _peekBoardPolicySync() {
   const iso = !!s.isolated;
   // One control row per tab: the switch sits in the Board toolbar, and what it
   // does (plus why it is off for an isolated worker) opens from the info button.
-  const why = iso ? 'Isolated worker: board automation is off. Turn off isolation to use these.' : '';
-  const h = '<span class="pbc-one" data-session="' + esc(peekSession) + '">'
-    + '<span class="pbc-label">Board</span>' + _boardOneSwitchHTML(peekSession, s)
-    + '<details class="row-note' + (why ? ' warn' : '') + '"><summary class="btn" aria-label="What the Board switch does" title="What the Board switch does">'
-    + (why ? (_icon('triangle-alert', 'ic-warn')) : '&#x24D8;') + '</summary><div class="row-note-body">'
-    + (why ? '<p class="pbc-note pbc-why"><b>' + esc(why) + '</b></p>' : '')
-    + '<p class="pbc-help">' + esc(_BOARD_ONE_NOTE) + '</p></div></details></span>';
+  // Pickup on but steering off (the 2026-11-03 default) means the switches
+  // read on and the worker still stops when its turn ends: summon-project sat
+  // idle on 42 cards on 2026-12-20 with nothing on screen saying why.
+  const recordsOnly = !iso && s.board_used === true && s.board_steers === false && s.auto_pickup === true;
+  const why = iso ? 'Isolated worker: board automation is off. Turn off isolation to use these.'
+    : recordsOnly ? 'Records only: the board will not start this worker\u2019s cards, so it stops when its turn ends. Set AMUX_BOARD_STEERS=1 in its scope to let the board start them.'
+    : '';
+  const swHtml = _boardOneSwitchHTML(peekSession, s);
+  const sumHtml = why ? _icon('triangle-alert', 'ic-warn') : '&#x24D8;';
+  const bodyHtml = (why ? '<p class="pbc-note pbc-why"><b>' + esc(why) + '</b></p>' : '')
+    + '<p class="pbc-help">' + esc(_BOARD_ONE_NOTE) + '</p>';
   // Rebuild only when something changed: the panel was replaced on every board
   // refresh, several times a second, so a click could land on a box that was
   // about to be thrown away (an e2e click saw the node replaced 13 times).
-  if (el._pbcHtml !== h) { el.innerHTML = h; el._pbcHtml = h; }
+  // The note changes on its own (the records-only warning follows the switch),
+  // so it is patched in place and never replaces the switch beside it.
+  const one = el.querySelector('.pbc-one');
+  const note = one && one.dataset.session === peekSession ? one.querySelector('details.row-note') : null;
+  if (!note) {
+    const h = '<span class="pbc-one" data-session="' + esc(peekSession) + '">'
+      + '<span class="pbc-label">Board</span>' + swHtml
+      + '<details class="row-note' + (why ? ' warn' : '') + '"><summary class="btn" aria-label="What the Board switch does" title="What the Board switch does">'
+      + sumHtml + '</summary><div class="row-note-body">' + bodyHtml + '</div></details></span>';
+    el.innerHTML = h; el._pbcSw = swHtml; el._pbcSum = sumHtml; el._pbcBody = bodyHtml;
+    return;
+  }
+  if (el._pbcSw !== swHtml) {
+    const old = one.querySelector('.board-one-switch');
+    if (old) old.outerHTML = swHtml;
+    el._pbcSw = swHtml;
+  }
+  note.classList.toggle('warn', !!why);
+  if (el._pbcSum !== sumHtml) { note.querySelector('summary').innerHTML = sumHtml; el._pbcSum = sumHtml; }
+  if (el._pbcBody !== bodyHtml) { note.querySelector('.row-note-body').innerHTML = bodyHtml; el._pbcBody = bodyHtml; }
 }
 async function togglePeekBoardPolicy(field, on) {
   const name = peekSession;
@@ -20993,6 +21109,8 @@ async function loadPeekMemory() {
     if (_peekStale(sess, 'memory')) return;   // the newer load for the shown worker fills it
     inp.value = data.content || '';
     inp.dataset.sess = sess;
+    const hb = document.getElementById('peek-memory-history');
+    if (hb) { hb.dataset.asset = data.path ? 'file:' + data.path : ''; hb.dataset.title = sess + ' memory'; hb.hidden = !data.path; }
     _peekMemorySharedBanner(data);
   } catch(e) { if (_peekStale(sess, 'memory')) return; inp.value = ''; inp.dataset.sess = sess; }
   inp.disabled = false; save.disabled = false;
@@ -21610,7 +21728,7 @@ function _chatUnmount() {
   _chat.onRelease = null; _chat.holdUntil = 0;
   _chat.es = null; _chat.name = null; _chat.messages = []; _chat.streaming = null; _chat.gen++;
   _chat.cursor = ''; _chat.stick = true; _chat.unseen = false; _chat.raf = 0; _chat.onScroll = null; _chat.live = null;
-  _chat.loadedAt = 0; _chat.offlineNote = ''; _chat.pendingShown = 0;
+  _chat.loadedAt = 0; _chat.offlineNote = ''; _chat.pendingShown = 0; _chat.renderedHtml = '';
   clearTimeout(_chat.retryTimer); clearTimeout(_chat.graceTimer);
   _chat.retryTimer = 0; _chat.graceTimer = 0; _chat.downSince = 0; _chat.attempts = 0;
   if (_peekChatPaintSkips && typeof _peekPollBeacon === 'function') {
@@ -21858,7 +21976,15 @@ function _chatShowing() {
 }
 
 function _chatMount(name) {
-  if (_chat.name === name && _chat.es) return;
+  // Already showing this chat. Re-applying the tab (a fresh sessions list does)
+  // used to re-mount it whenever the stream was between reconnects, which put
+  // the thread back to "Loading chat…" and the reader back at the top. The
+  // reconnect timer owns a dropped stream; only a chat with no stream and no
+  // retry pending is loaded again, in place.
+  if (_chat.name === name) {
+    if (!_chat.es && !_chat.retryTimer && !_chat.downSince) _chatLoad(name);
+    return;
+  }
   _chatUnmount();
   _chat.name = name;
   const body = document.getElementById('peek-body');
@@ -22206,13 +22332,38 @@ function _chatRender(errorText) {
   // Messages sent while offline, shown in the conversation where they will
   // land (a coding worker shows them only in the pending pill).
   for (const p of pendingSends) html += _chatPendingBubble(p);
-  body.innerHTML = '<div class="chat-log">' + html + '<div class="chat-live-slot"></div>'
+  const full = '<div class="chat-log">' + html + '<div class="chat-live-slot"></div>'
     + '<div class="chat-queued-slot">' + (_chat.queued > 0 ? '<div class="chat-queued">' + _chat.queued + ' message'
       + (_chat.queued > 1 ? 's' : '') + ' queued</div>' : '') + _chatQueuedHtml() + '</div></div>'
     + '<button type="button" class="chat-jump" hidden onclick="_chatJumpToLatest()">Latest &#x2193;</button>';
+  // THE THREAD STAYS WHERE THE READER LEFT IT (owner, 2026-12-20: "Worker Chat
+  // gets buggy it scrolls up for some reason"). The 15 s re-sync and every
+  // queued, terminal or retry event rebuilt the whole thread, which closed any
+  // tool card or thought the reader had opened, so the page under them got
+  // shorter and the view moved. An unchanged thread is now left alone; a
+  // changed one keeps the open cards open and the scroll position unless the
+  // reader is following the bottom.
+  const log = body.querySelector(':scope > .chat-log');
+  if (log && _chat.renderedHtml === full) {
+    if (_chat.streaming && !_chat.live) _chatPaintLive();
+    if (_chat.stick) body.scrollTop = body.scrollHeight;
+    return;
+  }
+  const settledDetails = () => [...body.querySelectorAll('.chat-log details')].filter(d => !d.closest('.chat-live-slot'));
+  const open = log ? settledDetails().map(d => d.open) : [];
+  const top = body.scrollTop;
+  body.innerHTML = full;
+  _chat.renderedHtml = full;
+  if (open.some(Boolean)) settledDetails().forEach((d, i) => { if (open[i]) d.open = true; });
   _chat.live = null;
   if (_chat.streaming) _chatPaintLive();
   if (_chat.stick) body.scrollTop = body.scrollHeight;
+  else if (log) {
+    body.scrollTop = top;
+    const moved = Math.round(body.scrollTop - top);
+    if (moved && typeof _peekPollBeacon === 'function') _peekPollBeacon('chat-rerender-moved', _chat.name, {
+      moved_px: moved, verdict: 'chat_rerender_moved_reader', measured: true, n_considered: 1 });
+  }
 }
 
 // One paint per frame. A slow device (or a busy one) gets breathing room:
@@ -23330,10 +23481,32 @@ function _peekComputerHeadRender() {
       + esc(ask.resource || 'an app') + (ask.asked_at ? ' · ' + esc(timeAgo(ask.asked_at)) : '') + '</span>'
       + '<span class="pcu-ask-btns"><button type="button" class="btn primary" id="pcu-ask-allow" onclick="_pcuDecide(\'approve\')">Allow</button>'
       + '<button type="button" class="btn" id="pcu-ask-keep" onclick="_pcuDecide(\'reject\')">Keep refused</button></span></div>' : '';
-  host.innerHTML = '<div class="pcu-status">' + state + '</div>'
+  // Follow and Take Over (Athena's follow banner): the same two switches the
+  // Mac app's preview panel has (POST /api/computer/mac/control).
+  const ctl = d.control || {};
+  const ctlRow = d.up || ctl.taken_over ? '<div class="pcu-control" role="group" aria-label="Your control of this Mac">'
+      + '<button type="button" class="btn' + (ctl.taken_over ? ' primary' : '') + '" id="pcu-take-over" onclick="_pcuSetControl({taken_over: ' + (ctl.taken_over ? 'false' : 'true') + '})"'
+      + ' title="' + (ctl.taken_over ? 'Let workers act in your apps again' : 'Take the Mac back: every worker\'s clicks and typing wait until you hand it back') + '">'
+      + (ctl.taken_over ? 'Hand back' : 'Take over') + '</button>'
+      + '<label class="pcu-follow" title="The amux Mac app brings the app a worker is using to the front, so you can watch"><input type="checkbox" id="pcu-follow"'
+      + (ctl.follow ? ' checked' : '') + (ctl.taken_over ? ' disabled' : '') + ' onchange="_pcuSetControl({follow: this.checked})"> Follow</label>'
+      + (ctl.taken_over ? '<span class="ui-help">You have the Mac. Workers wait until you hand it back.</span>' : '')
+      + '</div>' : '';
+  host.innerHTML = '<div class="pcu-status">' + state + '</div>' + ctlRow
     + '<div class="pcu-apps"><span class="pcu-apps-label">Apps ' + esc(w) + ' may use:</span>' + chips
     + (sw.any_app ? '' : '<button type="button" class="btn" id="pcu-add-app" onclick="_pcuAddApp()">Add an app…</button>') + '</div>'
     + askRow;
+}
+async function _pcuSetControl(change) {
+  try {
+    const r = await fetch(API + '/api/computer/mac/control', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(Object.assign({ by: 'dashboard' }, change)), _skipOutbox: true, signal: AbortSignal.timeout(8000) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast('Not saved: ' + (out.error || ('HTTP ' + r.status)), 'error'); return; }
+    if ('taken_over' in change) showToast(change.taken_over ? 'You have the Mac: workers wait until you hand it back' : 'Handed back: workers may act again');
+    if (_peekComputerStatus) _peekComputerStatus.control = out.control;
+  } catch (e) { showToast('Not saved: ' + (_isTimeoutError(e) ? 'amux did not answer in 8s' : 'amux is unreachable'), 'error'); }
+  _peekComputerHeadRender();
 }
 // The worker's own apps, written at its worker scope (the owner's dashboard may; a worker may not).
 async function _pcuWriteApps(list, why) {
@@ -38516,7 +38689,7 @@ function _craftKindOf(a) {
 // Every kind amux has an editor for, in the order above; unlisted ones last.
 function _craftKinds() {
   const order = id => { const i = _CRAFT_KINDS.findIndex(k => k.id === id); return i < 0 ? 999 : i; };
-  return (_toolsCache || []).filter(a => a.registered !== false).map(a => ({ ..._craftKindOf(a), app: a }))
+  return (_toolsCache || []).filter(a => a.registered !== false && a.files !== false).map(a => ({ ..._craftKindOf(a), app: a }))
     .sort((x, y) => order(x.id) - order(y.id));
 }
 function _craftCur() { return _craftKinds().find(k => k.id === _craft.kind) || null; }
@@ -40083,7 +40256,8 @@ function _mdxKeptHtml(d, rel) {
     + '<button type="button" class="mdx-commit-main" data-act="diff"' + (v.stored ? '' : ' disabled') + ' title="Compare this version with the text now">'
     + '<span class="mdx-commit-when">' + rel(v.at) + '</span>'
     + '<span class="mdx-commit-subj">v' + v.seq + ' ' + esc(srcName[v.source] || v.source) + (v.stored || v.deleted ? '' : ' · content not kept') + '</span>'
-    + '<span class="mdx-commit-meta">' + esc(v.actor) + (v.reason ? ' · ' + esc(v.reason) : '') + '</span></button>'
+    + '<span class="mdx-commit-meta">' + esc(v.actor) + (v.reason ? ' · ' + esc(v.reason) : '') + (v.pinned ? ' · pinned' + (v.label ? ' “' + esc(v.label) + '”' : '') : '') + '</span></button>'
+    + (v.stored ? '<button type="button" class="btn mdx-commit-restore mdx-kept-pin' + (v.pinned ? ' on' : '') + '" data-act="pin" aria-pressed="' + !!v.pinned + '" title="' + (v.pinned ? 'Pinned: kept forever. Unpin to let it be thinned like other versions.' : 'Keep this version forever (older versions are thinned to one a day, then one a month)') + '">' + (v.pinned ? 'Pinned' : 'Pin') + '</button>' : '')
     + (v.stored && _fileEditable(_fileData) ? '<button type="button" class="btn mdx-commit-restore" data-act="restore" title="Put this version in the editor">Restore</button>' : '')
     + '</div>').join('');
 }
@@ -40120,7 +40294,31 @@ async function _mdxKeptAt(id) {
   if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch (e) { console.warn('kept version: error body unreadable', e); } throw new Error(m); }
   return r.text();
 }
+// Pin or unpin a kept version (POST /api/versions/pin). A pinned version is
+// never thinned by retention; pinning asks for an optional name.
+async function _mdxPinKept(v) {
+  let label = '';
+  if (!v.pinned) {
+    label = await showPrompt('Pin v' + v.seq + ' so it is kept forever. Name it (optional):', 'e.g. sent to the client', '');
+    if (label === null) return;
+  }
+  try {
+    const r = await fetch(API + '/api/versions/pin', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: _fileData.path, id: v.id, pinned: !v.pinned, label }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    showToast(d.pinned ? 'Pinned v' + v.seq + (d.label ? ' as “' + d.label + '”' : '') + '. It is kept forever.' : 'Unpinned v' + v.seq + '.');
+    _mdxBeacon(d.pinned ? 'history_pinned' : 'history_unpinned');
+    _mdx.histFor = null;
+    _mdxRenderHistory();
+  } catch (e) { showToast('Could not change the pin: ' + (e.message || e)); }
+}
 async function _mdxHistoryAct(sha, act, vid) {
+  if (act === 'pin') {
+    const v = (_mdx.histFor?.data?.kept?.versions || []).find(x => String(x.id) === String(vid));
+    if (v) await _mdxPinKept(v);
+    return;
+  }
   let c = null;
   if (vid) {
     const v = (_mdx.histFor?.data?.kept?.versions || []).find(x => String(x.id) === String(vid));
@@ -43881,11 +44079,13 @@ function _filesToolbarCheck() {
 }
 window.addEventListener('resize', _filesToolbarCheck);
 let _filesLoadGeneration = 0;
+let _filesPickedGen = 0;   // the last listing that went to a different folder
 async function loadFiles(path) {
   const generation = ++_filesLoadGeneration;
   const current = () => generation === _filesLoadGeneration;
   const body = document.getElementById('files-body');
   body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)">Loading...</div>';
+  if (path !== _filesPath) _filesPickedGen = generation;
   _filesPath = path;
   if (_fd.path && _fnavDir(_fd.path) !== String(path || '').replace(/\/$/, '')) _fdClose();
   _filesRecentAdd(path, 'dir');
@@ -54754,6 +54954,7 @@ async function _crmDrawerRender() {
   const p = (o.kind === 'deal' ? '/deals/' : path) + encodeURIComponent(o.id);
   let h = '<div class="cx-drawer" role="dialog" aria-label="' + esc(x.name || x.title) + '"><div class="cx-dhead">'
     + (o.kind !== 'deal' ? _crmGrade(x.icp_grade) : '') + '<span class="crm-name crm-dname">' + esc(x.name || x.title) + '</span>'
+    + _vhMenuBtn(({ person: 'crm_contact:', company: 'crm_account:', deal: 'crm_deal:' }[o.kind] || 'crm_contact:') + o.id, x.name || x.title)
     + ('<button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div><div class="cx-dbody">');
   if (o.kind === 'person') {
     h += '<div class="crm-meta">' + esc([x.id, x.source ? 'added by ' + x.source : ''].filter(Boolean).join(' · ')) + '</div>';
@@ -67703,10 +67904,12 @@ function _liveViewKeepScroll(ids, fn) {
 }
 // What another device cleared: the prefs row changed.
 _liveView('header-cleared', { entities: [/^pref$/], root: '', active: () => !window._peekEmbed, load: () => _hdrSave({}, []) });
-_liveView('outbound', { keys: ['outbound'], load: () => _liveViewKeepScroll(['ob-list', 'ob-detail'], () => _obLoad(true)) });
+// The queue keeps its rows in place. Restoring a pre-fetch offset here
+// would undo a scroll or a change of message made while the feed was slow.
+_liveView('outbound', { keys: ['outbound'], load: () => _obLoad(true) });
 // A worker's own Outbound tab: the same key, only while it is the open peek tab.
 _liveView('peek-outbound', { keys: ['outbound'], root: 'obp-view', active: () => _obShown('peek'),
-  load: () => _liveViewKeepScroll(['obp-list', 'obp-detail'], () => _obLoad(true, 'peek')) });
+  load: () => _obLoad(true, 'peek') });
 _liveView('social', { keys: ['social'], load: () => _liveViewKeepScroll(['sq-list'], () => _sqLoad()) });
 _liveView('calls', { keys: ['calls'], load: () => _liveViewKeepScroll(['calls-list'], () => _callsLoad()) });
 _liveView('scheduler', { keys: ['schedules'], minGapMs: 3000,
@@ -68095,9 +68298,12 @@ window.addEventListener('online',    () => _onClientResume('online'));
 // Periodic stale-watchdog — only fires when visible, so it's cheap on phones.
 setInterval(() => {
   if (document.hidden) return;
-  if (_sseFallback) return;
   if (window._peekEmbed) return;
-  if (_sseLooksStale()) _forceSseReconnect('watchdog stale ' + Math.round((Date.now() - _lastDataTime)/1000) + 's');
+  // POLLING MODE CAN GO OFFLINE TOO (MSG-159203). This tick used to return
+  // here while polling, before the no-contact check below, so a server that
+  // stopped answering the 5s poll left the badge on `Polling` forever. Only
+  // the stream reconnect is skipped while polling; the poll owns retries.
+  if (!_sseFallback && _sseLooksStale()) _forceSseReconnect('watchdog stale ' + Math.round((Date.now() - _lastDataTime)/1000) + 's');
   // A HANG MUST EVENTUALLY COUNT AS A FAILURE.
   //
   // `consecutiveFailures` only moves when a fetch RETURNS a failure, and the
@@ -68260,11 +68466,14 @@ if ('serviceWorker' in navigator) {
     // A registration that works clears an earlier failure, so a fixed
     // origin stops being reported as broken (implicit state machines #34).
     try { localStorage.removeItem('amux_sw_error'); } catch (e) {}
-    // Store full page HTML in localStorage as fallback if iOS evicts SW cache
+    // `amux_app_html` held a full copy of the page (~0.9MB of the ~5MB
+    // localStorage quota the outbox and drafts need) and nothing ever read it
+    // back (MSG-159203). It is no longer written, and an old copy is removed.
+    try { localStorage.removeItem('amux_app_html'); } catch (e) { console.warn('[amux] old amux_app_html copy not removed', e); }
+    // Ensure the SW cache has the shell (in case the cache was evicted but the
+    // SW survived). sw.js keeps it only when its asset version matches.
     if (navigator.onLine !== false) {
       fetch('/').then(r => r.text()).then(html => {
-        localStorage.setItem('amux_app_html', html);
-        // Also ensure SW cache has it (in case cache was evicted but SW survived)
         if (reg.active) reg.active.postMessage({ type: 'CACHE_HTML', html });
       }).catch(() => {});
     }
@@ -68353,12 +68562,44 @@ _peekIndexLoad().then(() => {
 setInterval(() => { try { _offlinePrefetch(false, 'interval'); } catch(e) {} }, 10 * 60 * 1000);
 window.addEventListener('online', () => setTimeout(() => { try { _offlinePrefetch(false, 'online'); } catch(e) {} }, 4000));
 
+// THE IDB MIRROR IS MERGED BY ID, NOT RESTORED ONLY WHEN localStorage IS EMPTY
+// (MSG-159203). A page killed after an IndexedDB write but before its
+// localStorage write (or, before the throttle exemption above, with the queue
+// still deferred in memory) left localStorage holding an OLDER queue, not none,
+// so the null-only restore skipped it and the items IDB still held were lost.
+// Every id IDB has and localStorage lacks is put back, unless it is in the
+// settled list: removal from the queue records the id there first, so a
+// delivered or discarded entry is never resurrected. Beaconed as
+// kind=outbox-storage verdict=outbox_idb_merge_recovered.
+function _outboxMergeIdb(current, val) {
+  if (!Array.isArray(val) || !val.length) return 0;
+  const have = new Set(current.map(e => e && e.id));
+  const settled = new Set(_outboxSettledRead());
+  let added = 0, skippedSettled = 0;
+  for (const entry of val) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.id && have.has(entry.id)) continue;
+    if (entry.id && settled.has(entry.id)) { skippedSettled++; continue; }
+    const copy = JSON.parse(JSON.stringify(entry));
+    if (!copy.id) copy.id = crypto.randomUUID();
+    const at = current.findIndex(e => ((e && e.timestamp) || 0) > (copy.timestamp || 0));
+    current.splice(at < 0 ? current.length : at, 0, copy);
+    have.add(copy.id);
+    added++;
+  }
+  if (added) {
+    console.warn('[outbox] recovered ' + added + ' queued item(s) from IndexedDB that localStorage lacked');
+    _outboxDiagnostic('outbox_idb_merge_recovered', {n_considered:val.length, recovered:added,
+      skipped_settled:skippedSettled, queue_count:current.length});
+  }
+  return added;
+}
 _idb.get('offline_queue').then(async val => {
-  if (val && localStorage.getItem('amux_offline_queue') === null && val.length) {
-    await _mutateQueue(current => {
-      if (localStorage.getItem('amux_offline_queue') === null) current.push(...val);
-    });
-    updateConnectionStatus();
+  if (Array.isArray(val) && val.length) {
+    let added = 0;
+    await _mutateQueue(current => { added = _outboxMergeIdb(current, val); })
+      .catch(e => console.warn('[outbox] IndexedDB queue merge failed', e));
+    if (added) updateConnectionStatus();
   }
   // Auto-retry queued ops on startup if online (single replayer: page-side only)
   if (offlineQueue.length || (val && val.length)) {
@@ -72340,9 +72581,19 @@ async function _handleDeeplink(hash) {
     if (dpath) history.replaceState({}, '', location.pathname + '#path=' + _encodeHashPath(dpath));
   }
   if (!dpath) return;
+  const pickedBefore = _filesPickedGen;
   try {
     const r = await fetch(API + '/api/ls?path=' + encodeURIComponent(dpath));
     const d = await r.json();
+    // A folder opened while this answer was on its way is newer than the address
+    // the page booted with (a reload restores the tab's last folder this way). The
+    // late answer used to put that old folder back over the one just opened.
+    // Only a folder link: a file link opens its file whatever folder is shown.
+    if (_filesPickedGen !== pickedBefore && d.error !== 'not a directory') {
+      console.info('[files] a late folder link was dropped', { verdict: 'path_link_superseded' });
+      amuxTrack('path_link_superseded', { verdict: 'path_link_superseded', measured: true, n_considered: 1 });
+      return;
+    }
     if (d.error === 'not a directory') {
       const parent = dpath.split('/').slice(0, -1).join('/') || '/';
       _filesPath = parent;
@@ -78912,7 +79163,7 @@ function _pagesMenu(e, name) {
   const m = document.createElement('div');
   m.className = 'card-menu open'; m.id = 'pub-menu'; m.setAttribute('role', 'menu');
   m.innerHTML = item('open', '&#x2197;', 'Open') + item('annotate', _icon('pencil'), 'Annotate and send')
-    + item('versions', _icon('clock'), 'Versions') + item('worker', _icon('bot'), 'Its worker')
+    + item('versions', _icon('clock'), 'Versions') + item('history', _icon('clock'), 'History of its HTML') + item('worker', _icon('bot'), 'Its worker')
     + item('copy', '&#x2398;', 'Copy address');
   m.addEventListener('click', async ev => {
     const it = ev.target.closest('[data-act]');
@@ -78920,6 +79171,11 @@ function _pagesMenu(e, name) {
     ev.stopPropagation(); _pubMenuClose();
     const act = it.dataset.act;
     if (act === 'copy') return _copyTextWithToast(location.origin + '/pages/' + name, 'Address copied: it opens for you, signed in');
+    if (act === 'history') {
+      const pg = _appsPages.find(p => p.name === name);
+      if (pg && pg.file) return openHistoryPanel('file:' + pg.file, (pg.title || name) + ' (HTML)');
+      return showToast('This page has no file history yet', true);
+    }
     await _pagesOpen(name);
     if (act === 'annotate' && typeof _annToggle === 'function') _annToggle();
     else if (act === 'versions') _pagesVersions();
@@ -83997,12 +84253,29 @@ function _recRenderDetail() {
     if (d.user_notes && !(n.status === 'done' && n.text)) h += '<div class="recorder-live-label">Your notes</div><div class="rec-usernotes">' + esc(d.user_notes) + '</div>';
     body.innerHTML = h;
   } else if (_recTab === 'audio') {
-    const src = d.path ? _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(d.path)) : '';
+    // A trimmed recording plays its trimmed copy (what Share publishes); the
+    // original beside it is untouched, and Restore removes the copy.
+    const tr = d.trim && d.trim.path ? d.trim : null;
+    const playing = tr ? tr.path : d.path;
+    const src = playing ? _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(playing)) : '';
     // A screen recording plays as video; #rec-audio is the element _recSeek drives either way.
     const el = d.media === 'video'
       ? '<video id="rec-audio" controls playsinline preload="metadata" src="' + esc(src) + '" class="rec-video"></video>'
       : '<audio id="rec-audio" controls preload="metadata" src="' + esc(src) + '" class="rec-audio"></audio>';
-    body.innerHTML = src ? el + '<div class="ui-help">' + esc(d.file || '') + '</div>' : '<div class="recorder-empty">No ' + (d.media === 'video' ? 'video' : 'audio') + ' file on the server yet.</div>';
+    // One row under the player (phone: it scrolls sideways): the trim range,
+    // Trim or Restore, and Share, which makes the public link through Apps.
+    const clock = ms => _recClock(Math.max(0, ms || 0));
+    const bar = '<div class="rec-trim" role="group" aria-label="Trim and share">'
+      + (tr ? '<span class="rec-trim-was">Trimmed to ' + esc(clock(tr.from_ms)) + ' to ' + esc(clock(tr.to_ms)) + '</span>'
+            + '<button type="button" class="btn" id="rec-trim-restore" onclick="_recTrim(true)">Restore original</button>'
+          : '<label>Start <input class="input rec-trim-t" id="rec-trim-from" inputmode="numeric" value="' + esc(clock(0)) + '" aria-label="Start of the part to keep"></label>'
+            + '<button type="button" class="btn" title="Start at the playhead" aria-label="Start at the playhead" onclick="_recTrimMark(\'from\')">' + _icon('clock-3') + '</button>'
+            + '<label>End <input class="input rec-trim-t" id="rec-trim-to" inputmode="numeric" value="' + esc(clock(d.dur_ms || 0)) + '" aria-label="End of the part to keep"></label>'
+            + '<button type="button" class="btn" title="End at the playhead" aria-label="End at the playhead" onclick="_recTrimMark(\'to\')">' + _icon('clock-3') + '</button>'
+            + '<button type="button" class="btn" id="rec-trim-go" onclick="_recTrim(false)">Trim</button>')
+      + '<button type="button" class="btn primary" id="rec-share" onclick="_recShare()" title="Make a link anyone can open; turn it off in Apps">Share link</button>'
+      + '</div>';
+    body.innerHTML = src ? el + bar + '<div class="ui-help" id="rec-trim-note" role="status">' + esc((tr ? tr.file : d.file) || '') + '</div>' : '<div class="recorder-empty">No ' + (d.media === 'video' ? 'video' : 'audio') + ' file on the server yet.</div>';
   } else {
     const ses = d.session || {};
     const rows = [['File', d.path || d.file], ['Recorded', d.recorded_at_local], ['Length', _recClock(d.dur_ms)], ['Size', _recorderSize(d.bytes)],
@@ -84011,6 +84284,51 @@ function _recRenderDetail() {
       ['Notes', (d.notes && d.notes.md) || ''], ['Id', d.id]];
     body.innerHTML = '<table class="rec-details">' + rows.filter(r => r[1]).map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + esc(String(r[1])) + '</td></tr>').join('') + '</table>';
   }
+}
+// "1:05", "65", "1:02:03" -> ms; null when it does not read as a time.
+function _recParseClock(t) {
+  const parts = String(t || '').trim().split(':');
+  if (!parts.length || parts.some(p => !/^\d+(\.\d+)?$/.test(p))) return null;
+  return Math.round(parts.reduce((acc, p) => acc * 60 + parseFloat(p), 0) * 1000);
+}
+function _recTrimMark(which) {
+  const a = document.getElementById('rec-audio'), inp = document.getElementById('rec-trim-' + which);
+  if (a && inp) inp.value = _recClock(Math.round(a.currentTime * 1000));
+}
+async function _recTrim(restore) {
+  const d = _recDetail; if (!d || d.live || d.missing) return;
+  let body = { restore: true };
+  if (!restore) {
+    const from = _recParseClock((document.getElementById('rec-trim-from') || {}).value);
+    const to = _recParseClock((document.getElementById('rec-trim-to') || {}).value);
+    if (from === null || to === null || to <= from) { showToast('Choose a start before the end, as minutes:seconds', 'error'); return; }
+    body = { from_ms: from, to_ms: to };
+  }
+  const btn = document.getElementById(restore ? 'rec-trim-restore' : 'rec-trim-go');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch(API + '/api/recordings/' + encodeURIComponent(d.id) + '/trim', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal: AbortSignal.timeout(180000 + (restore ? 0 : (body.to_ms - body.from_ms) * 2)) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || ('HTTP ' + r.status));
+    d.trim = out.trim || null;
+    showToast(restore ? 'The original plays again' : 'Trimmed. The original is kept; Restore original brings it back.');
+    _recRenderDetail();
+  } catch (e) { showToast((restore ? 'Not restored: ' : 'Not trimmed: ') + ((e && e.message) || 'offline'), 'error'); }
+  if (btn) btn.disabled = false;
+}
+// Share: the trimmed copy when there is one, else the recording, through the
+// file viewer's Make public (one link per file, listed and revocable in Apps).
+// A start or end chosen but not trimmed yet shares nothing: the link would
+// carry the whole recording, including the part about to be cut.
+function _recShare() {
+  const d = _recDetail; if (!d || !d.path) return;
+  const pending = ['rec-trim-from', 'rec-trim-to'].map(i => document.getElementById(i)).some(i => i && i.value !== i.defaultValue);
+  if (pending) {   // said under the row: on a phone a toast covers the Trim button it asks for
+    document.getElementById('rec-trim-note').textContent = 'Press Trim first: this link would share the whole recording.';
+    document.getElementById('rec-trim-go').focus();
+    return;
+  }
+  _fileMakePublic(d.trim && d.trim.path ? d.trim.path : d.path);
 }
 let _recLineQuery = '';
 function _recFilterLines(q) {
@@ -84207,6 +84525,8 @@ function _recorderRenderSettings() {
   const smic = document.getElementById('rec-screen-mic'), samux = document.getElementById('rec-screen-amux');
   if (smic) smic.checked = _scrPref('mic', true);
   if (samux) samux.checked = _scrPref('include_amux', false);
+  const scam = document.getElementById('rec-screen-camera');
+  if (scam) scam.checked = _scrPref('camera', false);
   if (c.error) { if (help) help.textContent = 'Settings unavailable: ' + c.error; return; }
   if (inp && document.activeElement !== inp) inp.value = c.dir || '';
   if (help) {
@@ -84524,7 +84844,7 @@ function _scrToggle() {
   if (k === 'ios') { _scrPost('amuxScreenRecorder', {op: 'pick'}); return; }
   if (k === 'mac') {
     if (_scrActive()) { _scrPost('amuxRecorder', {op: 'screen_stop'}); return; }
-    const msg = {op: 'screen_start', mode: _scr.mode, mic: _scrPref('mic', true), system: true, include_amux: _scrPref('include_amux', false)};
+    const msg = {op: 'screen_start', mode: _scr.mode, mic: _scrPref('mic', true), system: true, include_amux: _scrPref('include_amux', false), camera: _scrPref('camera', false)};
     if (_scr.mode === 'window') {
       const sel = document.getElementById('rec-screen-window');
       const id = sel && Number(sel.value);
@@ -87077,6 +87397,7 @@ async function _vxStart() {
   _vxPaintLog();
   _vx.idleMs = _vxIdleMinutes() * 60000;
   _vx.lastActiveAt = Date.now();
+  if (!(want === 'openai' && _vxNativeAvail())) _vxUnlockAudio(_vx);
   if (want === 'openai' && _vxNativeAvail() && _vxNativeStart(id)) {
     _vx.timer = setInterval(() => {
       const el = document.getElementById('vx-elapsed');
@@ -87098,8 +87419,8 @@ async function _vxStart() {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (Ctx) {
-      _vx.ctx = new Ctx();
-      if (_vx.ctx.state === 'suspended') { try { await _vx.ctx.resume(); } catch (e) {} }
+      _vx.ctx = _vx.ctx || new Ctx();
+      if (_vx.ctx.state === 'suspended') { try { await _vx.ctx.resume(); } catch (e) { console.warn('[converse] audio context not resumed', e); } }
       _vx.dest = _vx.ctx.createMediaStreamDestination();
       if (_vx.stream) {
         _vx.src = _vx.ctx.createMediaStreamSource(_vx.stream);
@@ -87541,6 +87862,58 @@ function _vxInterrupt() {
 // The peer connection both APIs use: the microphone out, the voice in, and one
 // event channel. Live also offers video, so a camera or screen can be shared
 // later without a second offer; nothing is captured until the owner asks.
+// HEARD FROM THE FIRST WORD (owner, 2026-12-20: "In mobile I noticed in
+// converse I have to press start then mute unmute to hear them"). iOS lets a
+// page start sound only inside a tap. The worker's voice element was made, and
+// played, after the mic prompt and the session mint, outside the Start tap,
+// and a refused play() was dropped silently; a later tap (Mute) was the first
+// gesture the page saw. Start now makes the element and the AudioContext inside
+// its own tap and plays them there, so iOS treats the call's audio as started
+// by the owner. If iOS still refuses, the next tap anywhere plays it, the log
+// says to tap, and converse_remote_audio_blocked records it.
+function _vxAudioEl() {
+  const el = document.createElement('audio');
+  el.autoplay = true;
+  el.setAttribute('playsinline', '');
+  el.hidden = true;
+  document.body.appendChild(el);
+  return el;
+}
+function _vxUnlockAudio(c) {
+  try {
+    c.audioEl = _vxAudioEl();
+    const p = c.audioEl.play();   // no source yet: only marks the element as started by the owner
+    if (p && p.catch) p.catch(() => {});   // rejects for want of a source; the mark stays
+  } catch (e) { console.warn('[converse] audio element not unlocked', e); }
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx && !c.ctx) { c.ctx = new Ctx(); if (c.ctx.state === 'suspended') c.ctx.resume().catch(e => console.warn('[converse] audio context not resumed', e)); }
+  } catch (e) { console.warn('[converse] audio context not created', e); c.ctx = null; }
+}
+function _vxRemotePlay(el, id, why) {
+  let p;
+  try { p = el.play(); } catch (e) { p = Promise.reject(e); }
+  Promise.resolve(p).then(() => {
+    if (_vx.id === id && _vx.audioBlocked) {
+      _vx.audioBlocked = false;
+      _vxTrack('converse_remote_audio_resumed', { via: why });
+    }
+  }, err => {
+    if (_vx.id !== id || !_vx.active) return;
+    const name = String(err && err.name || err);
+    _vxTrack('converse_remote_audio_blocked', { error: name, via: why, paused: !!el.paused });
+    if (!_vx.audioBlocked) _vxNote('The phone held the worker\u2019s voice back. Tap anywhere to hear it.', 'note');
+    _vx.audioBlocked = true;
+    const c = _vx;
+    if (c.unlockRetry) return;   // a tap is already waiting; each refused tap arms the next
+    c.unlockRetry = () => {
+      document.removeEventListener('pointerdown', c.unlockRetry, true);
+      c.unlockRetry = null;
+      if (_vx === c && c.active && c.remoteEl === el) _vxRemotePlay(el, id, 'tap');
+    };
+    document.addEventListener('pointerdown', c.unlockRetry, true);
+  });
+}
 function _vxRtPeer(id, live) {
   const pc = new RTCPeerConnection();
   _vx.pc = pc;
@@ -87553,14 +87926,12 @@ function _vxRtPeer(id, live) {
     if (st === 'failed') _vxRtReconnect('connection_failed');
     else if (st === 'disconnected') _vx.rtDropTimer = setTimeout(() => { if (_vx.pc === pc && pc.connectionState === 'disconnected') _vxRtReconnect('connection_disconnected'); }, 4000);
   };
-  const el = document.createElement('audio');
-  el.autoplay = true;
-  el.setAttribute('playsinline', '');
+  const el = _vx.audioEl || _vxAudioEl();
   _vx.remoteEl = el;
   pc.ontrack = e => {
     const st = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
     el.srcObject = st;
-    try { el.play().catch(() => {}); } catch (_) {}
+    _vxRemotePlay(el, id, 'track');
     try {
       if (_vx.ctx && _vx.dest && !_vx.remoteSrc) {
         _vx.remoteSrc = _vx.ctx.createMediaStreamSource(st);
@@ -87963,14 +88334,14 @@ function _vxRtClose(c) {
     c.speaking = false;
     c.voiceBeforeMs = c.usage.voice_ms || 0;
     _vxLiveHangUp(c.pc, c.dc);
-    if (c.remoteEl) { c.remoteEl.srcObject = null; c.remoteEl.remove(); }
+    if (c.remoteEl) { c.remoteEl.srcObject = null; if (c.remoteEl !== c.audioEl) c.remoteEl.remove(); }
     c.dc = null; c.pc = null; c.remoteEl = null; c.videoTx = null; c.rtActive = false;
     return;
   }
   c.videoTx = null;
   try { if (c.dc) c.dc.close(); } catch (e) {}
   try { if (c.pc) c.pc.close(); } catch (e) {}
-  try { if (c.remoteEl) { c.remoteEl.srcObject = null; c.remoteEl.remove(); } } catch (e) {}
+  try { if (c.remoteEl) { c.remoteEl.srcObject = null; if (c.remoteEl !== c.audioEl) c.remoteEl.remove(); } } catch (e) { console.warn('[converse] remote audio not released', e); }
   // An answer in flight died with the connection: a reconnect starts with none,
   // or the next question would wait forever for it (land review F1).
   c.dc = null; c.pc = null; c.remoteEl = null; c.rtActive = false;
@@ -88382,6 +88753,8 @@ async function _vxEnd() {
   clearTimeout(c.sendTimer);
   if (c.interim) { c.turns.push({ role: 'user', text: c.interim, t_ms: Date.now() - c.startedAt }); c.interim = ''; }
   _vxInterrupt();
+  if (c.audioEl) { c.audioEl.srcObject = null; c.audioEl.remove(); c.audioEl = null; }
+  if (c.unlockRetry) { document.removeEventListener('pointerdown', c.unlockRetry, true); c.unlockRetry = null; }
   c.active = false;
   c.ending = true;
   clearInterval(c.timer);
@@ -92860,15 +93233,20 @@ async function _sqSlotsEdit() {
 function _obNewCx(where) {
   return {
     where,
-    data: null,          // the last feed
+    data: null,          // counts for every state, items for the loaded state
+    loaded: '',          // empty until the first answer, 'all' covers every view
     state: 'needs',      // the view: needs | scheduled | approved | sent | declined | failed | all
     channel: '',         // channel filter, '' = all
     worker: '',          // worker filter, '' = all (main only; the peek's worker is fixed)
     kind: '',            // source filter, '' = all; 'crm' when the CRM tab's Outbound entry opened it
     query: '',           // search text
     open: '',            // ref of the open item
+    settleUntil: 0,      // prevent a double tap deciding the next message
     selected: new Set(), // refs ticked for a bulk decision
+    from: {},            // ref -> the address the owner picked for a one-off CRM email
     editing: '',         // ref whose text is in an edit box (the poll does not repaint under it)
+    editItem: null,      // original draft shown to the owner, for the approval's "seen" check
+    deferred: false,     // a feed arrived while that editor was open
     // The owner's edited text, kept here rather than read back from the box. Any
     // repaint rebuilds the box, and Approve repaints to show "Working…" BEFORE it
     // sends: reading the box after that sent the worker's original draft as an
@@ -92880,7 +93258,7 @@ function _obNewCx(where) {
 }
 const _ob = { main: _obNewCx('main'), peek: _obNewCx('peek') };
 let _obConnectors = {};      // connector id -> connector, for "how it goes out"
-const _obBusy = new Set();       // refs with a decision in flight
+const _obBusy = new Map();       // ref -> action in flight
 // Element ids: the main tab keeps its `ob-*` ids; the peek copy is `obp-*`.
 function _obId(where, name) { return (where === 'peek' ? 'obp-' : 'ob-') + name; }
 function _obEl(where, name) { return document.getElementById(_obId(where, name)); }
@@ -92942,7 +93320,7 @@ window.addEventListener('resize', _obFit);
 // feed (api/live.rs), and _liveView('outbound') reloads it in place. The
 // 30 s timer this replaced was the only refresh (owner, 2026-12-08).
 function _obEnter() {
-  _obEnsureShell('main');
+  _obRender('main');
   _obFit();
   _obLoad();
 }
@@ -92950,6 +93328,22 @@ function _obLeave() {}
 
 // Whether amux is linked to the owner's WhatsApp (GET /api/whatsapp/status).
 let _obWa = null;
+
+// Status adds delivery hints. A slow or unavailable connector must never
+// stand between a reviewer and the message text.
+async function _obRoutes(quiet, where) {
+  if (quiet && _obWa && Object.keys(_obConnectors).length) return;
+  const get = path => fetch(API + path, { headers: _authHeaders() })
+    .then(r => r.ok ? r.json() : null).catch(() => null);
+  const [wa, catalog] = await Promise.all([
+    quiet && _obWa ? null : get('/api/whatsapp/status'),
+    quiet && Object.keys(_obConnectors).length ? null : get('/api/connectors'),
+  ]);
+  if (wa) _obWa = wa;
+  if (catalog) _obConnectors = Object.fromEntries((catalog.connectors || []).map(c => [c.id, c]));
+  const cx = _ob[where];
+  if ((wa || catalog) && cx.loaded && !cx.editing && _obShown(where)) _obRender(where);
+}
 
 async function _obLoad(quiet, where = 'main') {
   const cx = _ob[where];
@@ -92965,30 +93359,32 @@ async function _obLoad(quiet, where = 'main') {
     }
   }
   const gen = ++cx.gen;
-  if (!quiet || !_obWa) fetch(API + '/api/whatsapp/status', { headers: _authHeaders() })
-    .then(r => r.ok ? r.json() : null).then(w => { _obWa = w; if (w && !cx.editing && _obShown(where)) _obRender(where); }).catch(() => {});
+  // The feed scopes its expensive CRM lookups and bodies to the requested
+  // state, but returns full counts for the other tabs and channels.
+  const state = cx.state;
+  const params = new URLSearchParams();
+  if (sess) params.set('worker', sess);
+  if (state !== 'all') params.set('state', state);
+  _obRoutes(quiet, where);
   let feed;
   try {
-    const [r, rc] = await Promise.all([
-      fetch(API + '/api/outbound/feed' + (sess ? '?worker=' + encodeURIComponent(sess) : ''), { headers: _authHeaders() }),
-      quiet && Object.keys(_obConnectors).length ? null : fetch(API + '/api/connectors', { headers: _authHeaders() }),
-    ]);
-    const d = await r.json().catch(() => ({}));
-    feed = r.ok ? d : { items: [], counts: {}, channels: {}, error: d.why_unmeasured || d.error || ('HTTP ' + r.status) };
-    if (rc && rc.ok) {
-      const c = await rc.json().catch(() => ({}));
-      _obConnectors = {};
-      (c.connectors || []).forEach(x => { _obConnectors[x.id] = x; });
-    }
+    const r = await fetch(API + '/api/outbound/feed' + (params.toString() ? '?' + params : ''), { headers: _authHeaders() });
+    const d = await r.json();
+    if (!r.ok || !Array.isArray(d.items)) throw new Error(d.why_unmeasured || d.error || ('HTTP ' + r.status));
+    feed = d;
   } catch (e) {
-    feed = { items: [], counts: {}, channels: {}, error: e.message };
+    feed = { items: [], counts: cx.data?.counts, channels: cx.data?.channels, kinds: cx.data?.kinds, n_considered: cx.data?.n_considered, error: e.message };
   }
   // A reply for a worker no longer open, or overtaken by a newer load, is dropped.
-  if (gen !== cx.gen || (where === 'peek' && _peekStale(sess, 'outbound'))) return;
+  if (gen !== cx.gen || state !== cx.state || (where === 'peek' && _peekStale(sess, 'outbound'))) return;
+  if (_obBusy.has(cx.open)) return;
+  cx.loaded = state;
   cx.data = feed;
+  _obWatchSent(feed);
   _obBadge(where);
-  // Never repaint under an edit: the box holds what the owner is changing.
-  if (cx.editing) return;
+  // Keep the list fresh without replacing a live editor. Apply it when
+  // editing finishes or the owner chooses another message.
+  if (cx.editing) { cx.deferred = true; return; }
   _obRender(where);
 }
 
@@ -93013,7 +93409,16 @@ function _obBadge(where = 'main') {
   b.textContent = n > 99 ? '99+' : String(n);
 }
 
-function _obSetView(v, where = 'main') { const cx = _ob[where]; cx.state = v; cx.selected.clear(); cx.open = ''; _obRender(where); }
+function _obSetView(v, where = 'main') {
+  const cx = _ob[where];
+  if (cx.state === v && !cx.data?.error) return;
+  cx.state = v; cx.selected.clear(); cx.open = ''; cx.editing = '';
+  _obRoot(where).classList.remove('ob-detail-open');
+  const refresh = cx.data?.error || (cx.loaded !== v && cx.loaded !== 'all');
+  if (refresh) cx.loaded = '';
+  _obRender(where);
+  if (refresh) return _obLoad(true, where);
+}
 function _obSetChannel(c, where = 'main') { const cx = _ob[where]; cx.channel = cx.channel === c ? '' : c; _obRender(where); }
 function _obSetWorker(w, where = 'main') { _ob[where].worker = w; _obRender(where); }
 function _obSetKind(k, where = 'main') { const cx = _ob[where]; cx.kind = k || ''; cx.selected.clear(); cx.open = ''; _obRender(where); }
@@ -93065,6 +93470,7 @@ function _obRoute(it) {
   if (it.via === 'mac_app') return { ok: true, text: 'Sent through ' + (it.connector_label || 'the app on this Mac'), kind: 'mac_app' };
   if (it.connector === 'whatsapp-native') {
     const w = _obWa;
+    if (!w) return { ok: null, kind: 'whatsapp', text: 'WhatsApp link status unknown' };
     const linked = !!(w && (w.logged_in || (w.linked_on_disk && !w.logged_out)));
     return { ok: w ? linked : null, kind: 'whatsapp',
       text: linked ? 'Sent by amux from your WhatsApp account (a linked device), so it goes out while the Mac is locked'
@@ -93085,6 +93491,7 @@ function _obRender(where = 'main') {
   const q = _obQ(where);
   const view = _obEnsureShell(where);
   if (!view || (where === 'main' && view.style.display === 'none')) return;
+  cx.deferred = false;
   const _obState = cx.state, _obKind = cx.kind, _obChannel = cx.channel, _obWorker = cx.worker;
   const d = cx.data || { items: [], counts: {}, channels: {} };
   // Every message on record (of the kind in view); the list itself is capped per source.
@@ -93109,7 +93516,7 @@ function _obRender(where = 'main') {
     });
   }
   const chans = Object.entries(chanMap).sort((a, b) => (b[1].needs - a[1].needs) || (b[1].total - a[1].total));
-  const workers = [...new Set(kindItems.map(i => i.worker).filter(Boolean))].sort();
+  const workers = [...new Set([_obWorker, ...kindItems.map(i => i.worker)].filter(Boolean))].sort();
   const kindEl = _obEl(where, 'kind');
   if (kindEl) kindEl.innerHTML = _obKind ? '<button class="cx-filter ob-chip ob-kind-chip on" data-k="' + esc(_obKind) + '" onclick="_obSetKind(\'\',' + q + ')"'
     + ' title="Showing only ' + esc((_OB_KIND_LABEL[_obKind] || _obKind).toLowerCase()) + ' messages. Tap to show every message." aria-label="Remove the ' + esc(_OB_KIND_LABEL[_obKind] || _obKind) + ' filter">'
@@ -93117,7 +93524,7 @@ function _obRender(where = 'main') {
   const chip = (c, info) => {
     const [ico, name] = _obChan(c);
     const r = _obRoute({ via: info.via, connector: info.connector, connector_label: info.connector_label });
-    const dot = r.ok === false ? ' ob-dot-bad' : (info.via === 'browser' ? ' ob-dot-browser' : ' ob-dot-ok');
+    const dot = r.ok === null ? ' ob-dot-unknown' : r.ok === false ? ' ob-dot-bad' : (info.via === 'browser' ? ' ob-dot-browser' : ' ob-dot-ok');
     return '<button class="cx-filter ob-chip' + (_obChannel === c ? ' on' : '') + '" data-c="' + esc(c) + '" title="' + esc(r.text) + '"'
       + ' onclick="_obSetChannel(this.dataset.c,' + q + ')"><span class="ob-chip-ico">' + esc(ico) + '</span>' + esc(name)
       + (info.needs ? ' <span class="ob-chip-n">' + info.needs + '</span>' : '') + '<span class="ob-dot' + dot + '" aria-hidden="true"></span></button>';
@@ -93128,34 +93535,47 @@ function _obRender(where = 'main') {
   const ws = _obEl(where, 'worker');
   if (ws) ws.innerHTML = '<option value="">All workers</option>' + workers.map(w => '<option value="' + esc(w) + '"' + (w === _obWorker ? ' selected' : '') + '>' + esc(w) + '</option>').join('');
   const note = _obEl(where, 'note');
-  // The peek copy before its first answer says so rather than "nothing waiting".
-  note.textContent = d.error ? 'Could not load outbound: ' + d.error : (!cx.data && where === 'peek' ? 'Loading ' + (cx.sess || 'this worker') + '\'s outbound…' : '');
+  note.textContent = cx.loaded && d.error ? 'Could not load outbound: ' + d.error : '';
   note.hidden = !note.textContent;
   _obRenderList(where);
   _obRenderDetail(where);
 }
 
-function _obRenderList(where = 'main') {
+function _obListHead(rows, where) {
   const cx = _ob[where];
   const q = _obQ(where);
-  const _obState = cx.state, _obKind = cx.kind, _obSelected = cx.selected;
-  const list = _obEl(where, 'list');
-  if (!list) return;
-  const rows = _obVisible(where);
-  if (cx.open && !rows.some(r => r.ref === cx.open)) cx.open = '';
-  // Desktop opens the first item; a phone shows the list until one is tapped.
-  if (!cx.open && rows.length && !window.matchMedia('(max-width: 600px)').matches) cx.open = rows[0].ref;
-  const _obOpen = cx.open;
-  for (const ref of [..._obSelected]) if (!rows.some(r => r.ref === ref && r.decidable)) _obSelected.delete(ref);
-  const decidable = rows.filter(r => r.decidable);
+  const _obState = cx.state, _obSelected = cx.selected;
+  const decidable = new Set(rows.filter(r => r.decidable).map(r => r.ref));
+  for (const ref of _obSelected) if (!decidable.has(ref)) _obSelected.delete(ref);
   const head = _obEl(where, 'list-head');
-  const allOn = decidable.length && decidable.every(r => _obSelected.has(r.ref));
-  head.innerHTML = (decidable.length ? '<input type="checkbox" class="ob-check" aria-label="Select all" ' + (allOn ? 'checked' : '')
+  const allOn = decidable.size === _obSelected.size;
+  head.innerHTML = (decidable.size ? '<input type="checkbox" class="ob-check" aria-label="Select all" ' + (allOn ? 'checked' : '')
       + ' onchange="_obSelectAll(this.checked,' + q + ')">' : '')
     + '<span class="ob-list-n">' + rows.length + ' ' + (_obState === 'needs' ? 'to review' : (rows.length === 1 ? 'message' : 'messages'))
       + (_obCapped(rows.length, where) ? ' <span class="ob-dim">(the latest of ' + _obCapped(rows.length, where) + ')</span>' : '') + '</span>'
     + (_obSelected.size ? '<span class="ob-bulk"><button class="btn primary" onclick="_obBulk(\'approve\',' + q + ')">Approve ' + _obSelected.size + '</button>'
       + '<button class="btn" onclick="_obBulk(\'reject\',' + q + ')">Discard ' + _obSelected.size + '</button></span>' : '');
+}
+
+function _obRenderList(where = 'main') {
+  const cx = _ob[where];
+  const q = _obQ(where);
+  const _obState = cx.state, _obKind = cx.kind;
+  const list = _obEl(where, 'list');
+  if (!list) return;
+  const loading = cx.loaded !== 'all' && cx.loaded !== cx.state;
+  list.setAttribute('aria-busy', String(loading));
+  if (loading || cx.data?.error) {
+    cx.open = '';
+    _obEl(where, 'list-head').replaceChildren();
+    list.innerHTML = '<div class="ob-empty" role="status">' + (loading ? 'Loading messages…' : 'Refresh Outbound to try again.') + '</div>';
+    return;
+  }
+  const rows = _obVisible(where);
+  if (cx.open && !rows.some(r => r.ref === cx.open)) cx.open = '';
+  // Desktop opens the first item; a phone shows the list until one is tapped.
+  if (!cx.open && rows.length && !window.matchMedia('(max-width: 600px)').matches) cx.open = rows[0].ref;
+  _obListHead(rows, where);
   if (!rows.length) {
     const who = where === 'peek' ? (cx.sess || 'this worker') : 'a worker';
     const empty = { needs: 'Nothing is waiting for you. When ' + who + ' wants to message someone outside, it shows up here first.',
@@ -93164,13 +93584,15 @@ function _obRenderList(where = 'main') {
       : (_obKind === 'crm' && _obState === 'needs' ? 'No CRM drafts are waiting for you. Workers put them here when a sequence step comes due.' : empty)) + '</div>';
     return;
   }
-  list.innerHTML = rows.map(it => {
+  // Keep identical rows through a live refresh, even between pointerdown
+  // and click. Selection and the open row are local to the reader.
+  _putKids(list, rows.map(it => {
     const [ico] = _obChan(it.channel);
     const route = _obRoute(it);
     const pill = it.withdrawn ? ['cx-idle', 'withdrawn'] : (_OB_STATE_PILL[it.state] || ['cx-idle', it.state]);
-    return '<div class="ob-row' + (it.ref === _obOpen ? ' open' : '') + (it.state === 'needs' ? ' waiting' : '') + '" role="button" tabindex="0"'
-      + ' data-ref="' + esc(it.ref) + '" onclick="_obOpenItem(this.dataset.ref,' + q + ')" onkeydown="if(event.key===\'Enter\')_obOpenItem(this.dataset.ref,' + q + ')">'
-      + (it.decidable ? '<input type="checkbox" class="ob-check" aria-label="Select" ' + (_obSelected.has(it.ref) ? 'checked' : '')
+    return '<div class="ob-row' + (it.state === 'needs' ? ' waiting' : '') + '" role="button" tabindex="0"'
+      + ' data-ref="' + esc(it.ref) + '" onclick="_obOpenItem(this.dataset.ref,' + q + ')" onkeydown="if(event.target===this && (event.key===\'Enter\' || event.key===\' \')){event.preventDefault();this.click()}">'
+      + (it.decidable ? '<input type="checkbox" class="ob-check" aria-label="Select"'
         + ' data-ref="' + esc(it.ref) + '" onclick="event.stopPropagation()" onchange="_obSelect(this.dataset.ref,this.checked,' + q + ')">' : '<span class="ob-check-gap"></span>')
       + '<span class="ob-ico ob-ch-' + esc(it.channel) + '" aria-label="' + esc(_obChan(it.channel)[1]) + '">' + esc(ico) + '</span>'
       + '<div class="ob-row-main">'
@@ -93182,7 +93604,9 @@ function _obRenderList(where = 'main') {
       + (it.state !== 'needs' && _obState === 'all' ? ' <span class="cx-pill ' + pill[0] + '">' + esc(pill[1]) + '</span>' : '')
       + (it.blocked && it.state === 'needs' ? ' <span class="cx-pill cx-bad ob-blocked-pill" title="' + esc(it.blocked) + '">blocked</span>' : '')
       + '</div></div></div>';
-  }).join('');
+  }).join(''));
+  _obMarkOpen(where);
+  _obCheckRows(where);
 }
 
 // The view's total when the list holds fewer (history is capped per source);
@@ -93195,18 +93619,91 @@ function _obCapped(shown, where = 'main') {
   return total > shown ? total : 0;
 }
 
-function _obSelect(ref, on, where = 'main') { const s = _ob[where].selected; if (on) s.add(ref); else s.delete(ref); _obRenderList(where); }
-function _obSelectAll(on, where = 'main') { const s = _ob[where].selected; _obVisible(where).filter(r => r.decidable).forEach(r => on ? s.add(r.ref) : s.delete(r.ref)); _obRenderList(where); }
+function _obCheckRows(where) {
+  for (const box of _obEl(where, 'list').querySelectorAll('.ob-check')) box.checked = _ob[where].selected.has(box.dataset.ref);
+}
+function _obSelect(ref, on, where = 'main') {
+  const s = _ob[where].selected;
+  if (on) s.add(ref); else s.delete(ref);
+  _obListHead(_obVisible(where), where);
+}
+function _obSelectAll(on, where = 'main') {
+  const rows = _obVisible(where), s = _ob[where].selected;
+  s.clear();
+  if (on) for (const it of rows) if (it.decidable) s.add(it.ref);
+  _obCheckRows(where);
+  _obListHead(rows, where);
+}
+function _obMarkOpen(where) {
+  const list = _obEl(where, 'list'), ref = _ob[where].open;
+  const prev = list.querySelector('.ob-row.open');
+  if (prev?.dataset.ref === ref) return;
+  if (prev) { prev.classList.remove('open'); prev.removeAttribute('aria-current'); }
+  const row = ref && list.querySelector('.ob-row[data-ref="' + CSS.escape(ref) + '"]');
+  if (row) { row.classList.add('open'); row.setAttribute('aria-current', 'true'); }
+}
+function _obDetailTop(where) {
+  _obEl(where, 'detail').scrollTop = 0;
+  _obEl(where, 'side').scrollTop = 0;
+  _obRoot(where).querySelector('.ob-panes').scrollTop = 0;
+}
+function _obShowDetail(where) {
+  if (_ob[where].deferred && !_ob[where].editing) _obRender(where);
+  else { _obMarkOpen(where); _obRenderDetail(where); }
+  _obDetailTop(where);
+}
 function _obOpenItem(ref, where = 'main') {
   const cx = _ob[where];
   if (cx.editing && cx.editing !== ref) cx.editing = '';
   cx.open = ref;
   _obRoot(where).classList.add('ob-detail-open');
-  _obRenderList(where); _obRenderDetail(where);
-  const d = _obEl(where, 'detail'); if (d) d.scrollTop = 0;
+  _obShowDetail(where);
 }
-function _obBack(where = 'main') { const cx = _ob[where]; cx.open = ''; cx.editing = ''; _obRoot(where).classList.remove('ob-detail-open'); _obRender(where); }
-function _obItem(ref, where = 'main') { const d = _ob[where].data; return ((d && d.items) || []).find(i => i.ref === ref); }
+function _obBack(where = 'main') {
+  const cx = _ob[where];
+  cx.open = ''; cx.editing = '';
+  _obRoot(where).classList.remove('ob-detail-open');
+  _obShowDetail(where);
+}
+// FROM, FOR A ONE-OFF CRM EMAIL (owner, 2026-12-21: an email card showed no
+// From). The feed offers the connected addresses (`from_options`) when no
+// sequence chose one; the owner's pick goes with the approval and amux sends
+// it from there (crm_sender, one_off).
+function _obFrom(it, where = 'main') {
+  if (!Array.isArray(it.from_options)) return '';
+  const pick = _ob[where].from[it.ref];
+  return pick === undefined ? (it.account || '') : pick;
+}
+function _obSetFrom(ref, v, where = 'main') { _ob[where].from[ref] = v; _obRenderDetail(where); }
+function _obFromField(it, where) {
+  if (!Array.isArray(it.from_options)) {
+    return _obField('From', it.account || (it.channel === 'email' && it.kind === 'crm' && it.state === 'approved' ? 'chosen by ' + (it.worker || 'the worker') + ' when it sends' : ''));
+  }
+  const cur = _obFrom(it, where);
+  return '<div class="ob-field"><label class="ob-field-k" for="' + _obId(where, 'from') + '">From</label><span class="ob-field-v"><select id="' + _obId(where, 'from') + '" class="input ob-from" data-ref="' + esc(it.ref)
+    + '" onchange="_obSetFrom(this.dataset.ref,this.value,' + _obQ(where) + ')"' + (_obBusy.has(it.ref) ? ' disabled' : '') + '>'
+    + (cur ? '' : '<option value="" selected>Choose an address</option>')
+    + it.from_options.map(a => '<option value="' + esc(a) + '"' + (a === cur ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select></span></div>';
+}
+// An approved email amux sends itself: say once when it has gone, or could not.
+const _obWatch = new Map();   // ref -> who it is to
+function _obWatchSent(d) {
+  if (!_obWatch.size || !d || !Array.isArray(d.items)) return;
+  for (const it of d.items) {
+    const to = _obWatch.get(it.ref);
+    if (to === undefined || (it.state !== 'sent' && it.state !== 'failed')) continue;
+    _obWatch.delete(it.ref);
+    _interactionDiagnostic({ verdict: it.state === 'sent' ? 'outbound_email_sent_noticed' : 'outbound_email_failed_noticed', measured: true, n_considered: 1 });
+    showToast(it.state === 'sent' ? 'Sent to ' + to + (it.account ? ' from ' + it.account : '') + '.'
+      : 'Not sent to ' + to + ': ' + (it.decision_reason || it.error || 'open it under Failed to see why'));
+  }
+}
+
+function _obItem(ref, where = 'main') {
+  const cx = _ob[where];
+  if (ref && cx.editing === ref && cx.editItem?.ref === ref) return cx.editItem;
+  return cx.data?.items?.find(i => i.ref === ref);
+}
 
 function _obField(label, value) {
   return label && value ? '<div class="ob-field"><span class="ob-field-k">' + esc(label) + '</span><span class="ob-field-v">' + esc(value) + '</span></div>' : '';
@@ -93239,36 +93736,38 @@ function _obRenderDetail(where = 'main') {
   }
   const [ico, chName] = _obChan(it.channel);
   const st = it.withdrawn ? ['cx-idle', 'withdrawn'] : (_OB_STATE_PILL[it.state] || ['cx-idle', it.state]);
-  // Disabled while a decision is in flight, and for a moment after the last
-  // one opened this message (see _obSettleUntil).
-  const busy = _obBusy.has(it.ref) || Date.now() < _obSettleUntil;
+  // Protect the next decision from a double tap, but let the owner start
+  // editing the next draft as soon as it opens.
+  const pending = _obBusy.get(it.ref);
+  const lock = pending ? 'disabled' : Date.now() < cx.settleUntil ? 'disabled data-ob-settling' : '';
   const editing = cx.editing === it.ref;
   const waited = it.state === 'needs' ? 'waiting ' + timeAgo(Math.floor(it.created)).replace(' ago', '') : '';
   const q = esc(it.ref);
   let actions = '';
   if (it.decidable) {
-    actions = '<button class="btn primary ob-approve" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\',' + q2 + ')">'
-        + (_obBusy.has(it.ref) ? 'Working…' : (editing ? 'Approve edited' : 'Approve')) + '</button>'
+    const noFrom = Array.isArray(it.from_options) && !_obFrom(it, where);
+    actions = '<button class="btn primary ob-approve" ' + (noFrom ? 'disabled title="Choose the address it goes from first"' : lock) + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\',' + q2 + ')">'
+        + (pending === 'approve' ? 'Approving…' : (editing ? 'Approve edited' : 'Approve')) + '</button>'
       // Schedule is for a message amux sends itself; Edit is for any held
       // message with words (AF-1661: CRM touches and browser posts too).
-      + (it.kind === 'email' || it.schedulable ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref,' + q2 + ')">Schedule</button>' : '')
-      + (it.kind === 'email' || it.editable ? '<button class="btn ob-edit-btn" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref,' + q2 + ')">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
-      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">Discard</button>';
+      + (it.kind === 'email' || it.schedulable ? '<button class="btn ob-schedule" ' + lock + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref,' + q2 + ')">Schedule</button>' : '')
+      + (it.kind === 'email' || it.editable ? '<button class="btn ob-edit-btn" ' + (pending ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref,' + q2 + ')">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
+      + '<button class="btn ob-discard" ' + lock + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">' + (pending === 'reject' ? 'Discarding…' : 'Discard') + '</button>';
   } else if (it.kind === 'crm' && it.state === 'needs') {
     // A CRM draft that cannot go out as it stands: Approve says why not, and
     // Discard tells its worker to move on.
     actions = '<button class="btn primary ob-approve" disabled title="' + esc(it.blocked || 'Cannot be approved yet') + '">Approve</button>'
-      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">Discard</button>';
+      + '<button class="btn ob-discard" ' + lock + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">' + (pending === 'reject' ? 'Discarding…' : 'Discard') + '</button>';
   } else if (it.cancellable) {
     // A WhatsApp, iMessage or SMS message amux sends itself, approved or
     // scheduled and not yet out: the owner can still call it off.
-    actions = '<button class="btn ob-discard ob-cancel" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref,' + q2 + ')">Cancel send</button>';
+    actions = '<button class="btn ob-discard ob-cancel" ' + lock + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref,' + q2 + ')">' + (pending === 'cancel' ? 'Cancelling…' : 'Cancel send') + '</button>';
   }
   // A CRM touch: the person, a redraft by its worker, and the full record
   // (brief, checks, later steps, edit), the same as the CRM tab offers.
   if (it.kind === 'crm') {
     actions += (it.contact_id ? '<button class="btn ob-crm-person" data-id="' + esc(it.contact_id) + '" onclick="_obCrmPerson(this.dataset.id,' + q2 + ')">Open person</button>' : '')
-      + (it.worker && it.state === 'needs' ? '<button class="btn ob-crm-redraft" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCrmRedraft(this.dataset.ref,' + q2 + ')" title="Ask ' + esc(it.worker) + ' to redraft it, with your note">Redraft</button>' : '')
+      + (it.worker && it.state === 'needs' ? '<button class="btn ob-crm-redraft" ' + lock + ' data-ref="' + q + '" onclick="_obCrmRedraft(this.dataset.ref,' + q2 + ')" title="Ask ' + esc(it.worker) + ' to redraft it, with your note">Redraft</button>' : '')
       + '<button class="btn ob-crm-review" data-ref="' + q + '" onclick="_obCrmReview(this.dataset.ref,' + q2 + ')" title="The brief, the checks, later steps, and Edit">Full review</button>';
   }
   const parent = it.parent && (it.parent.text || it.parent.author) ? it.parent : null;
@@ -93276,7 +93775,7 @@ function _obRenderDetail(where = 'main') {
   const atts = Array.isArray(it.attachments) ? it.attachments : [];
   const pendingEmail = it.kind === 'email' && (it.state === 'needs' || it.state === 'scheduled');
   const body = editing
-    ? '<textarea id="' + _obId(where, 'edit-box') + '" class="input ob-edit" aria-label="Message text" oninput="_ob[' + q2 + '].editText=this.value"' + (busy ? ' readonly' : '') + '>' + esc(cx.editText) + '</textarea>'
+    ? '<textarea id="' + _obId(where, 'edit-box') + '" class="input ob-edit" aria-label="Message text" oninput="_ob[' + q2 + '].editText=this.value"' + (pending ? ' readonly' : '') + '></textarea>'
       + '<div class="ob-hint">' + (it.via === 'browser' || (it.kind === 'crm' && it.channel !== 'email')
         ? 'Approve tells ' + esc(it.worker || 'the worker') + ' to post exactly what is in this box.'
         : 'Approve sends what is in this box.') + ' The edit is recorded in the send ledger.</div>'
@@ -93288,13 +93787,14 @@ function _obRenderDetail(where = 'main') {
       + '<span class="ob-ico ob-ch-' + esc(it.channel) + '">' + esc(ico) + '</span>'
       + '<span class="ob-detail-title">' + esc(it.worker_label || it.worker || 'unknown worker') + ' <span class="ob-dim">· ' + esc(it.action || 'message') + '</span></span>'
       + (waited ? '<span class="ob-dim ob-waited">' + esc(waited) + '</span>' : '<span class="cx-pill ' + st[0] + '">' + esc(st[1]) + '</span>')
+      + (String(it.ref || '').startsWith('outbound:') ? _vhMenuBtn(it.ref, (it.action || 'message') + ' by ' + (it.worker_label || it.worker || 'a worker')) : '')
       + '</div>'
     + (actions ? '<div class="ob-actions">' + actions + '</div>' : '')
     + (it.blocked && it.state === 'needs' ? '<div class="ob-section ob-error ob-blocked"><div class="ob-section-h">Blocked: ' + esc(it.blocked) + '</div>'
         + 'Edit it in the full review, ask ' + esc(it.worker || 'its worker') + ' to redraft it, or discard it so the worker moves on.</div>' : '')
     + '<div id="' + _obId(where, 'sched-row') + '" class="ob-sched" data-ref="' + q + '" hidden></div>'   // _putKids keeps an open form for this message
     + '<div class="ob-fields">'
-      + _obField('From', it.account) + _obField('To', it.to || it.target) + _obField('Cc', it.cc)
+      + _obFromField(it, where) + _obField('To', it.to || it.target) + _obField('Cc', it.cc)
       + _obField('Subject', it.subject) + _obField('Where', it.target && it.to ? it.target : '')
       + _obField('Replying', replying)
       + _obField('Sends', it.state === 'scheduled' && it.scheduled_at ? _apprWhenText(it.scheduled_at) : '')
@@ -93322,7 +93822,10 @@ function _obRenderDetail(where = 'main') {
     + (it.error ? '<div class="ob-section ob-error"><div class="ob-section-h">Error</div>' + esc(it.error) + '</div>' : '')
     + (it.decision_reason && !it.blocked ? '<div class="ob-section"><div class="ob-section-h">Decision note</div>' + esc(it.decision_reason) + '</div>' : ''));
   _obRenderSide(it, where);
-  if (editing) { const ta = _obEl(where, 'edit-box'); if (ta && document.activeElement !== ta) ta.focus(); }
+  if (editing) {
+    const ta = _obEl(where, 'edit-box');
+    if (ta && ta.value !== cx.editText) ta.value = cx.editText;
+  }
 }
 
 function _obRenderSide(it, where = 'main') {
@@ -93397,10 +93900,13 @@ function _obCrmRedraft(ref, where = 'main') {
 
 function _obEdit(ref, where = 'main') {
   const cx = _ob[where];
-  cx.editing = cx.editing === ref ? '' : ref;
   const it = _obItem(ref, where);
-  cx.editText = cx.editing && it ? (it.text || '') : '';
-  _obRenderDetail(where);
+  cx.editing = cx.editing === ref ? '' : ref;
+  cx.editItem = cx.editing ? it : null;
+  cx.editText = cx.editItem?.text || '';
+  if (cx.deferred && !cx.editing) _obRender(where);
+  else _obRenderDetail(where);
+  if (cx.editing) _obEl(where, 'edit-box')?.focus();
 }
 
 async function _obAttachment(id, index) {
@@ -93424,9 +93930,9 @@ function _obSchedule(ref, where = 'main') {
   row.hidden = false;
 }
 // Answered, so the next redraw starts without it.
-function _obScheduleClose(where) {
+function _obScheduleClose(ref, where) {
   const row = _obEl(where, 'sched-row');
-  if (row) { row.hidden = true; row.innerHTML = ''; }
+  if (row?.dataset.ref === ref) { row.hidden = true; row.innerHTML = ''; }
 }
 
 async function _obScheduleConfirm(ref, btn, where = 'main') {
@@ -93434,34 +93940,50 @@ async function _obScheduleConfirm(ref, btn, where = 'main') {
   const it = _obItem(ref, where);
   const inp = _obEl(where, 'sched-at');
   const when = inp && inp.value ? new Date(inp.value) : null;
+  if (_obBusy.has(ref)) return;
   if (!it || !when || isNaN(when) || when.getTime() <= Date.now()) { showToast('Pick a time in the future'); return; }
   if (btn) { btn.disabled = true; btn.textContent = 'Scheduling…'; }
   const body = { send_at: when.getTime() / 1000 };
   if (cx.editing === ref) body.body = cx.editText;
+  _obBusy.set(ref, 'schedule'); _obRenderDetail(where);
+  let result;
+  try {
+    result = await _obScheduleSend(it, body, where);
+  } catch (e) {
+    result = { error: e.message || 'Could not reach the server' };
+  } finally {
+    _obBusy.delete(ref);
+    _obScheduleClose(ref, where);
+  }
+  if (result.error) {
+    showToast('Not scheduled: ' + result.error);
+    if (cx.open === ref) _obRenderDetail(where);
+  } else {
+    showToast('Scheduled: sends ' + _apprWhenText(result.send_at));
+    _obConfirmed(it, where);
+  }
+  _obReloadOther(where);
+  await _obLoad(true, where);
+}
+
+async function _obScheduleSend(it, body, where) {
   if (it.kind !== 'email') {
     // A message amux sends itself: the approval carries the time and any edit.
     let err = await _obDecideOne(it, 'approve', '', body, where);
-    if (err && err.repeat) {
+    if (Array.isArray(err?.repeat)) {
       // A repeat is scheduled the way it is approved: only on the owner's Send anyway.
       err = (await showConfirm(_obRepeatText(err), 'Send anyway', true))
         ? await _obDecideOne(it, 'approve', '', { ...body, override_duplicate: true }, where)
         : { why: 'it repeats an earlier send; left waiting' };
     }
-    if (!err) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(body.send_at)); }
-    else showToast('Not scheduled: ' + (err.why || err));
-    _obScheduleClose(where);
-    await _obLoad(false, where);
-    return;
+    return err ? { error: err.why || err } : { send_at: body.send_at };
   }
   let r = await _obEmailRelease(it.id, body);
   if (!r.ok && r.d && r.d.code === 'repeat_needs_override'
       && await showConfirm(_obRepeatText({ repeat: r.d.repeats || [], why: r.d.error }), 'Send anyway', true)) {
     r = await _obEmailRelease(it.id, { ...body, override_duplicate: true });
   }
-  if (r.ok && r.d.scheduled) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(r.d.send_at)); }
-  else showToast('Not scheduled: ' + (r.d.error || ('HTTP ' + r.status)));
-  _obScheduleClose(where);
-  await _obLoad(false, where);
+  return r.ok && r.d.scheduled ? { send_at: r.d.send_at } : { error: r.d.error || ('HTTP ' + r.status) };
 }
 
 // The owner's release of a held email, the same request the approvals strip
@@ -93473,7 +93995,9 @@ async function _obEmailRelease(id, body) {
   return { ok: r.ok, status: r.status, d: await r.json().catch(() => ({})) };
 }
 
-// One decision through the item's own path. Returns '' on success, else why not.
+// Only a server answer can advance the queue. Match email approve/reject
+// (already direct): never replay a release from the offline outbox.
+// Returns '' on success, an error string or a repeat with its prior sends.
 async function _obDecideOne(it, verb, reason, extra, where = 'main') {
   const cx = _ob[where];
   const _obEditing = cx.editing, _obEditText = cx.editText;
@@ -93486,14 +94010,15 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
     // An email touch keeps its subject line, which the feed shows apart.
     if (verb === 'approve' && it.editable && _obEditing === it.ref && _obEditText.trim() && _obEditText !== (it.text || '')) {
       const words = it.channel === 'email' && it.subject ? 'Subject: ' + it.subject + '\n' + _obEditText : _obEditText;
-      const r = await fetch(API + '/api/crm/touches/' + encodeURIComponent(it.id), {
+      const r = await _directInteractionFetch(API + '/api/crm/touches/' + encodeURIComponent(it.id), {
         method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: words }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || d.ok === false) return 'the edit was not saved: ' + (d.error || d.reason || d.code || ('HTTP ' + r.status));
     }
     const url = API + '/api/crm/touches/' + encodeURIComponent(it.id) + (verb === 'approve' ? '/approve' : '');
-    const r = await fetch(url, verb === 'approve'
-      ? { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}' }
+    const from = _obFrom(it, where);
+    const r = await _directInteractionFetch(url, verb === 'approve'
+      ? { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(from ? { from } : {}) }
       : { method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'skipped', result: 'declined by the owner' + (reason ? ': ' + reason : '') }) });
     const d = await r.json().catch(() => ({}));
     return r.ok && d.ok !== false ? '' : (d.error || d.code || ('HTTP ' + r.status));
@@ -93503,14 +94028,14 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
       const rel = { ...(_obEditing === it.ref ? { body: _obEditText } : {}), ...((extra && extra.override_duplicate) ? { override_duplicate: true } : {}) };
       const r = await _obEmailRelease(it.id, Object.keys(rel).length ? rel : null);
       if (!r.ok && r.d && r.d.code === 'repeat_needs_override') return { repeat: r.d.repeats || [], why: r.d.error };
-      return r.ok ? '' : (r.d.error || ('HTTP ' + r.status));
+      return r.ok && r.d.ok !== false ? '' : (r.d.error || ('HTTP ' + r.status));
     }
     const r = await fetch(API + '/api/email/reject/' + encodeURIComponent(it.id), {
       method: 'POST', headers: { ..._authHeaders(), 'X-Amux-Approver': 'dashboard', 'Content-Type': 'application/json' },
       body: JSON.stringify(reason ? { reason } : {}),
     });
     const d = await r.json().catch(() => ({}));
-    return r.ok ? '' : (d.error || ('HTTP ' + r.status));
+    return r.ok && d.ok !== false ? '' : (d.error || ('HTTP ' + r.status));
   }
   // A message amux sends itself takes the owner's edit (and a time, from
   // Schedule) with the approval; outbound.rs decide_with applies them.
@@ -93520,7 +94045,7 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
   // The words the owner was shown: a worker may rewrite a held message, and
   // the server refuses an approve made on older words (draft_edited_since_viewed).
   if (verb === 'approve' && String(it.ref || '').startsWith('outbound:') && typeof it.text === 'string') edit.seen = it.text;
-  const r = await fetch(API + '/api/approvals/decide', {
+  const r = await _directInteractionFetch(API + '/api/approvals/decide', {
     method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
     // The kind's own fields travel in `body` (approval_cards DecideBody).
     body: JSON.stringify({ approval_ref: it.ref, decision: verb, reason: reason || undefined, body: Object.keys(edit).length ? edit : undefined }),
@@ -93545,44 +94070,86 @@ function _obRepeatText(rep) {
 // After a decision the next message opens with its Approve button where the
 // last one was. A double tap must not decide that one too, so decisions are
 // ignored for a moment after an advance.
-let _obSettleUntil = 0;
 const _OB_SETTLE_MS = 700;
+
+// Only advance after the server accepts the decision. Retire the confirmed
+// row now and let the feed fill in the actual delivery state in the background.
+// A slow confirmation must not take over another message the owner opened.
+function _obConfirmed(it, where) {
+  const cx = _ob[where], d = cx.data;
+  const ref = it.ref;
+  if (_obItem(ref, where)?.state !== it.state) return;
+  const advance = cx.open === ref;
+  if (advance) {
+    const rows = _obVisible(where), i = rows.findIndex(r => r.ref === ref);
+    cx.open = (rows[i + 1] || rows[i - 1])?.ref || '';
+    cx.settleUntil = Date.now() + _OB_SETTLE_MS;
+    // Release only the temporary locks. The new message may already
+    // have a selection in its editor or an open schedule picker.
+    setTimeout(() => {
+      if (Date.now() < cx.settleUntil) return;
+      for (const btn of _obEl(where, 'detail')?.querySelectorAll('[data-ob-settling]') || []) {
+        btn.removeAttribute('data-ob-settling');
+        btn.disabled = false;
+      }
+    }, _OB_SETTLE_MS + 30);
+  }
+  if (cx.editing === ref) cx.editing = '';
+  cx.selected.delete(ref);
+  d.items = d.items.filter(r => r.ref !== ref);
+  for (const counts of [d.counts, d.kinds?.[it.kind]?.counts, it.state === 'needs' && d.channels?.[it.channel]]) {
+    if (counts && counts[it.state]) counts[it.state]--;
+  }
+  _obBadge(where);
+  if (cx.editing) cx.deferred = true;
+  else {
+    _obRender(where);
+    if (advance) _obDetailTop(where);
+  }
+}
 
 async function _obDecide(ref, verb, where = 'main') {
   const cx = _ob[where];
   const it = _obItem(ref, where);
   if (!it || _obBusy.has(ref)) return;
-  if (Date.now() < _obSettleUntil) { _interactionDiagnostic({ verdict: 'outbound_decide_ignored_after_advance', action: verb, measured: true, n_considered: 1 }); return; }
+  if (Date.now() < cx.settleUntil) { _interactionDiagnostic({ verdict: 'outbound_decide_ignored_after_advance', action: verb, measured: true, n_considered: 1 }); return; }
   let reason = '';
   if (verb === 'reject') {
     const r = await showPrompt('Discard this ' + _obChan(it.channel)[1] + ' message? Nothing is sent. A note for ' + (it.worker || 'the worker') + ' (optional):', 'Why not');
     if (r === null) return;
     reason = String(r).trim();
   }
-  _obBusy.add(ref); _obRenderDetail(where);
-  let err = await _obDecideOne(it, verb, reason, undefined, where);
-  if (err && err.repeat) {
-    _interactionDiagnostic({ verdict: 'outbound_repeat_override_asked', action: verb, measured: true, n_considered: err.repeat.length });
-    err = (await showConfirm(_obRepeatText(err), 'Send anyway', true))
-      ? await _obDecideOne(it, verb, reason, { override_duplicate: true }, where)
-      : 'it repeats an earlier send; left waiting';
-    if (err && err.repeat) err = err.why || 'it repeats an earlier send';
+  _obBusy.set(ref, verb); _obRenderDetail(where);
+  let err;
+  try {
+    err = await _obDecideOne(it, verb, reason, undefined, where);
+    if (Array.isArray(err?.repeat)) {
+      _interactionDiagnostic({ verdict: 'outbound_repeat_override_asked', action: verb, measured: true, n_considered: err.repeat.length });
+      err = (await showConfirm(_obRepeatText(err), 'Send anyway', true))
+        ? await _obDecideOne(it, verb, reason, { override_duplicate: true }, where)
+        : 'it repeats an earlier send; left waiting';
+      if (Array.isArray(err?.repeat)) err = err.why || 'it repeats an earlier send';
+    }
+  } catch (e) {
+    err = e.message || 'Could not reach the server';
+  } finally {
+    _obBusy.delete(ref);
   }
-  _obBusy.delete(ref);
-  if (err) showToast((verb === 'approve' ? 'Not approved: ' : 'Not discarded: ') + err);
-  else {
-    showToast(verb === 'approve' ? (it.via === 'browser' ? 'Approved. ' + (it.worker || 'The worker') + ' may post it now.' : 'Approved') : 'Discarded. Nothing was sent.');
-    if (cx.editing === ref) cx.editing = '';
-    // Move to the next item, so a run of approvals is one click each.
-    const rows = _obVisible(where); const i = rows.findIndex(r => r.ref === ref);
-    const next = rows[i + 1] || rows[i - 1];
-    cx.open = next ? next.ref : '';
-    _obSettleUntil = Date.now() + _OB_SETTLE_MS;
-    setTimeout(() => { if (_obShown(where) && !cx.editing) _obRenderDetail(where); }, _OB_SETTLE_MS + 30);
+  if (err) {
+    showToast((verb === 'approve' ? 'Not approved: ' : 'Not discarded: ') + err);
+    if (cx.open === ref) _obRenderDetail(where);
+  } else {
+    const from = _obFrom(it, where) || it.account || '', to = _obWho(it);
+    const amuxSends = verb === 'approve' && it.kind === 'crm' && it.channel === 'email' && from;
+    if (amuxSends) _obWatch.set(ref, to);
+    showToast(verb !== 'approve' ? 'Discarded. Nothing was sent.'
+      : it.via === 'browser' ? 'Approved. ' + (it.worker || 'The worker') + ' may post it now.'
+      : amuxSends ? 'Approved. Sending to ' + to + ' from ' + from + '.' : 'Approved');
+    _obConfirmed(it, where);
   }
-  await _obLoad(false, where);
   // The other copy (the tab across workers, or this worker's) shows the decision too.
   _obReloadOther(where);
+  await _obLoad(true, where);
 }
 function _obReloadOther(where) {
   const other = where === 'peek' ? 'main' : 'peek';
@@ -93609,15 +94176,28 @@ async function _obCancel(ref, where = 'main') {
   if (!it || _obBusy.has(ref)) return;
   const ok = await showConfirm('Cancel this ' + _obChan(it.channel)[1] + ' message? Nothing is sent.', 'Cancel send', true);
   if (!ok) return;
-  _obBusy.add(ref); _obRenderDetail(where);
-  const r = await fetch(API + '/api/outbound/' + encodeURIComponent(it.id) + '/cancel', {
-    method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}',
-  });
-  const d = await r.json().catch(() => ({}));
-  _obBusy.delete(ref);
-  showToast(r.ok ? 'Cancelled. Nothing was sent.' : 'Not cancelled: ' + (d.error || d.code || ('HTTP ' + r.status)));
-  await _obLoad(false, where);
+  _obBusy.set(ref, 'cancel'); _obRenderDetail(where);
+  let err;
+  try {
+    const r = await _directInteractionFetch(API + '/api/outbound/' + encodeURIComponent(it.id) + '/cancel', {
+      method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}',
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.ok === false) err = d.error || d.code || ('HTTP ' + r.status);
+  } catch (e) {
+    err = e.message || 'Could not reach the server';
+  } finally {
+    _obBusy.delete(ref);
+  }
+  if (err) {
+    showToast('Could not confirm cancellation. ' + err);
+    if (_ob[where].open === ref) _obRenderDetail(where);
+  } else {
+    showToast('Cancelled. Nothing was sent.');
+    _obConfirmed(it, where);
+  }
   _obReloadOther(where);
+  await _obLoad(true, where);
 }
 
 async function _obBulk(verb, where = 'main') {
@@ -93636,16 +94216,23 @@ async function _obBulk(verb, where = 'main') {
   let failed = 0;
   for (const ref of refs) {
     const it = _obItem(ref, where);
-    if (!it) continue;
-    _obBusy.add(ref);
-    const err = await _obDecideOne(it, verb, reason, undefined, where);
-    _obBusy.delete(ref);
-    if (err) failed++;
-    else _obSelected.delete(ref);
+    if (!it || _obBusy.has(ref)) { failed++; continue; }
+    // A one-off email waits for the owner to pick its From; it stays selected.
+    if (verb === 'approve' && Array.isArray(it.from_options) && !_obFrom(it, where)) { failed++; continue; }
+    _obBusy.set(ref, verb);
+    try {
+      const err = await _obDecideOne(it, verb, reason, undefined, where);
+      if (err) failed++;
+      else _obSelected.delete(ref);
+    } catch (_) {
+      failed++;
+    } finally {
+      _obBusy.delete(ref);
+    }
   }
   showToast((refs.length - failed) + ' ' + (verb === 'approve' ? 'approved' : 'discarded') + (failed ? ', ' + failed + ' failed (still selected)' : ''));
-  await _obLoad(false, where);
   _obReloadOther(where);
+  await _obLoad(true, where);
 }
 
 // ═══════ POLICIES ═══════
@@ -93907,32 +94494,42 @@ async function _polTry() {
 // to SSH and verify this all"). Each box is one goal's cloud machine from `amux box`
 // (docs/design/amux-box.md). It belongs to a worker, so it groups by that worker's groups.
 // Every action runs the same `amux box` verb a worker would (api/boxes.rs).
-const _box = { data: null, error: '', group: '', worker: '', state: 'running', receipts: false, grants: {}, out: {}, busy: {}, timer: null };
+const _box = { data: null, error: '', group: '', worker: '', state: 'running', receiptLimit: 0, grants: {}, goals: new Set(), out: {}, busy: {}, timer: null, seq: 0 };
 
 function _boxEnter() {
   if (_boxUi.id) return; // a box's own amux is open in the tab; Back returns to the list
   _boxFillFilters();
+  _boxRender();
   _boxLoad();
   clearInterval(_box.timer);
   _box.timer = setInterval(() => { if (!document.hidden) _boxLoad(); }, 15000);
 }
 function _boxLeave() { clearInterval(_box.timer); _box.timer = null; }
 
+const _boxNarrow = window.matchMedia?.('(max-width: 600px)');
+_boxNarrow?.addEventListener?.('change', () => {
+  if (_box.timer) { _boxFillFilters(); _boxRender(); }
+});
 function _boxFillFilters() {
+  const narrow = _boxNarrow?.matches;
   const groups = [...new Set((sessions || []).flatMap(s => s.tags || []))].sort();
   const workers = (sessions || []).map(s => s.name).sort();
   const g = document.getElementById('box-group'), w = document.getElementById('box-worker');
-  if (g) g.innerHTML = '<option value="">All groups</option>' + groups.map(x => '<option' + (x === _box.group ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
-  if (w) w.innerHTML = '<option value="">All workers</option>' + workers.map(x => '<option' + (x === _box.worker ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
+  if (g) g.innerHTML = '<option value="">' + (narrow ? 'Group' : 'All groups') + '</option>' + groups.map(x => '<option' + (x === _box.group ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
+  if (w) w.innerHTML = '<option value="">' + (narrow ? 'Worker' : 'All workers') + '</option>' + workers.map(x => '<option' + (x === _box.worker ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
 }
 function _boxFilter() {
   _box.group = document.getElementById('box-group')?.value || '';
   _box.worker = document.getElementById('box-worker')?.value || '';
   _box.state = document.getElementById('box-state')?.value || '';
+  _box.data = null;
+  _box.error = '';
+  _boxRender();
   _boxLoad();
 }
 
 async function _boxLoad() {
+  const seq = ++_box.seq;
   const q = new URLSearchParams();
   if (_box.group) q.set('group', _box.group);
   if (_box.worker) q.set('worker', _box.worker);
@@ -93941,13 +94538,19 @@ async function _boxLoad() {
     const r = await fetch(API + '/api/boxes' + (q.toString() ? '?' + q : ''));
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    if (seq !== _box.seq) return; // a filter change overtook this poll
     _box.data = d; _box.error = '';
-  } catch (e) { _box.error = 'Could not load boxes: ' + e.message; }
+  } catch (e) {
+    if (seq !== _box.seq) return;
+    _interactionDiagnostic({ verdict: 'boxes_load_failed', measured: false, n_considered: 0 });
+    _box.error = 'Could not load boxes: ' + e.message;
+  }
   _boxRender();
 }
 
 function _boxLeft(s) {
-  if (s <= 0) return 'ended';
+  if (s <= 0) return 'Time expired';
+  if (s < 60) return 'Under 1 min left';
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return (h ? h + ' h ' : '') + m + ' min left';
 }
@@ -93959,9 +94562,11 @@ function _boxUsd(v) { return v === null || v === undefined ? 'price unmeasured' 
 function _boxHealthState(b) {
   const h = b.health || {};
   const measured = (h.chips || []).filter(c => c.ok !== null);
-  if (!h.measured || !measured.length) return { cls: 'unk', label: 'not verified yet' };
+  if (!h.measured) return { cls: 'unk', label: 'not verified yet' };
   const bad = measured.filter(c => !c.ok);
-  return bad.length ? { cls: 'bad', label: bad.map(c => c.label).join(', ') + ' failing' } : { cls: 'ok', label: 'ready' };
+  if (bad.length) return { cls: 'bad', label: bad.map(c => c.label).join(', ') + ' failing' };
+  if (h.ok === false) return { cls: 'bad', label: 'Verification failed' };
+  return measured.length ? { cls: 'ok', label: 'ready' } : { cls: 'unk', label: 'no checks measured' };
 }
 function _boxDot(b) {
   const st = _boxHealthState(b);
@@ -93969,8 +94574,10 @@ function _boxDot(b) {
 }
 function _boxChips(b) {
   const h = b.health || {};
-  if (!h.measured) return '<span class="box-dim">Not verified yet: Verify checks it is private, ready and signed in.</span>';
-  return (h.chips || []).map(c => {
+  if (!h.measured) return '<span class="box-dim">' + _icon('circle-help') + ' Not verified</span>';
+  const chips = h.chips || [];
+  const failed = h.ok === false && !chips.some(c => c.ok === false);
+  return (failed ? '<span class="status-badge box-chip box-fail">' + _icon('x') + ' Verification failed</span>' : '') + chips.map(c => {
     const cls = c.ok === null ? 'idle' : c.ok ? 'active' : 'box-fail';
     const mark = c.ok === null ? '' : _icon(c.ok ? 'check' : 'x') + ' ';
     const title = c.ok === null ? 'Not checked by the last verify' : c.ok ? 'Passed the last verify' : c.detail;
@@ -93987,97 +94594,172 @@ function _boxChipWhy(id, key) {
 function _boxTtl(b) { return b.ttl_s || Math.max(1, (b.expires || 0) - (b.created || 0)); }
 function _boxTimeBar(b) {
   const pct = Math.max(0, Math.min(100, Math.round(100 * (b.left_s || 0) / _boxTtl(b))));
-  const idle = (_box.data && _box.data.idle_min) || 30;
+  const idle = Number(_box.data?.idle_min ?? 30);
   const off = b.last_seen && /TERMINATED|STOPPED|SUSPENDED/.test(b.last_seen.status || '');
-  const def = 'Idle stop: after ' + idle + ' min with no login session and load under 0.3, the box powers itself off and the reaper deletes it.';
-  return '<div class="box-time"><progress class="box-bar" aria-label="Time left" max="100" value="' + pct + '"></progress>'
-    + '<span>' + esc(_boxLeft(b.left_s)) + '</span>'
-    + '<span class="box-dim box-idle" title="' + esc(def) + '">' + (off ? 'stopped (idle stop)' : 'idle stop after ' + idle + ' min idle') + '</span></div>';
+  const def = b.transport === 'modal' ? 'Modal stops the sandbox after ' + idle + ' minutes of inactivity.'
+    : 'After ' + idle + ' min with no login session and load under 0.3, the box powers off and the reaper deletes it.';
+  const left = _boxLeft(b.left_s);
+  return '<div class="box-time"><div class="box-line"><strong>' + _icon('clock') + ' ' + esc(left) + '</strong>'
+    + '<button class="btn pol-mini" disabled title="The end time is fixed when the box starts">Extend</button></div>'
+    + '<progress class="box-bar" aria-label="Time left" aria-valuetext="' + esc(left) + '" max="100" value="' + pct + '"></progress>'
+    + '<span class="box-dim box-idle" title="' + esc(def) + '">' + (off ? 'Stopped after inactivity' : 'Stops after ' + idle + ' min idle') + '</span></div>';
 }
+
+function _boxMachine(b) {
+  const mode = b.spot ? 'spot' : 'on-demand';
+  // Modal records repeat the provider in machine, zone and transport.
+  if (b.transport === 'modal') return ['Modal', (b.machine || '').replace(/^modal\s*/i, ''), mode].filter(Boolean).join(' · ');
+  return [b.machine, mode, b.zone, b.transport === 'tailscale' ? 'Tailscale' : 'IAP'].filter(Boolean).join(' · ');
+}
+
+// Measure the rendered goal so short goals need no disclosure, even when the tab changes width.
+function _boxFitGoals() {
+  const goals = Array.from(document.querySelectorAll('#boxes-body .box-goal:not(.expanded)'));
+  const fits = goals.map(el => el.scrollHeight <= el.clientHeight + 1);
+  goals.forEach((el, i) => { el.nextElementSibling.hidden = fits[i]; });
+}
+function _boxToggleGoal(id, button) {
+  const open = button.previousElementSibling.classList.toggle('expanded');
+  if (open) _box.goals.add(id); else _box.goals.delete(id);
+  button.setAttribute('aria-expanded', String(open));
+  button.textContent = open ? 'Show less' : 'Show full goal';
+  if (!open) _boxFitGoals();
+}
+
 function _boxCard(b) {
   const id = b.id;
   const live = !!b.live;
   const busy = _box.busy[id];
   const out = _box.out[id] || '';
   const J = esc(JSON.stringify(id));
-  const groups = (b.groups || []).join(', ');
+  const groups = (b.groups || []).filter(g => g !== (_box.group || b.groups[0]));
   const labels = b.grant_labels || [];
-  const money = (b.usd_hour != null ? '$' + Number(b.usd_hour).toFixed(2) + '/h · ' : '') + _boxUsd(b.usd_so_far) + (live ? ' so far' : '');
-  return '<div class="box-card' + (live ? '' : ' ended') + '" data-box="' + esc(id) + '">'
-    + '<div class="box-head">' + (live ? _boxDot(b) : '<span class="pol-effect">' + esc(b.state || '?') + '</span>')
+  const expanded = _box.goals.has(id);
+  const money = (b.usd_hour != null ? _boxUsd(b.usd_hour) + '/h · ' : '')
+    + (b.usd_so_far == null ? 'Price unavailable' : _boxUsd(b.usd_so_far) + (live ? ' so far' : ''));
+  return '<article class="pol-sec box-card' + (live ? '' : ' ended') + '" data-box="' + esc(id) + '">'
+    + '<div class="box-main"><div class="box-head">' + _icon('box')
     + '<b class="box-id">' + esc(id) + '</b>'
-    + '<span class="box-owner" onclick="openPeek(' + esc(JSON.stringify(b.owner)) + ')" title="Open ' + esc(b.owner) + '">' + esc(b.owner) + '</span>'
-    + (groups ? '<span class="box-dim">· ' + esc(groups) + '</span>' : '') + '</div>'
-    + '<div class="box-goal">' + esc(b.goal || '') + '</div>'
-    // Who is responsible (the owner, above) and the task it works (owner, 2026-12-15): the card on
-    // that worker's board, or why there is none.
-    + '<div class="box-task">' + (b.task && b.task.id
-      ? '<span class="box-dim">task</span> <button class="btn pol-mini" onclick="_openIssue(' + esc(JSON.stringify(b.task.id)) + ')">' + esc(b.task.id) + '</button>'
-      : '<span class="box-dim" title="' + esc((b.task && b.task.error) || 'started before boxes filed a task card') + '">no task card</span>') + '</div>'
-    + '<div class="box-line"><span class="box-dim">' + esc([b.machine, b.spot ? 'spot' : 'on-demand', b.zone, b.transport === 'tailscale' ? 'Tailscale' : b.transport === 'modal' ? 'Modal' : 'IAP'].filter(Boolean).join(' · ')) + '</span>'
-    + '<span class="box-money">' + esc(money) + '</span></div>'
-    + (live ? _boxTimeBar(b) : '')
-    + (b.receipt ? '<div class="pol-why">Ended (' + esc(b.receipt.why) + ') after ' + esc(String(b.receipt.hours)) + ' h, ' + esc(_boxUsd(b.receipt.usd)) + '</div>' : '')
-    + (live ? '<div class="box-chips">' + _boxChips(b)
-      + (labels.length ? '<button class="btn pol-mini box-grants" aria-expanded="' + (_box.grants[id] ? 'true' : 'false') + '" onclick="_boxGrants(' + J + ')">grants: ' + labels.length + '</button>'
-        : '<span class="box-dim">no grants</span>') + '</div>'
-      + (_box.grants[id] && labels.length ? '<div class="box-grant-list">' + labels.map(l => '<code>' + esc(l) + '</code>').join('') + '</div>' : '')
+    + (!live ? '<span class="status-badge idle">' + esc(b.state || 'ended') + '</span>' : '') + '</div>'
+    + '<div class="box-links"><button class="btn box-link box-owner" onclick="openPeek(' + esc(JSON.stringify(b.owner)) + ')" title="Open worker ' + esc(b.owner) + '">' + _icon('bot') + esc(b.owner) + '</button>'
+    + (b.task?.id
+      ? '<button class="btn box-link box-task" onclick="_openIssue(' + esc(JSON.stringify(b.task.id)) + ')" title="Open task">' + _icon('clipboard-list') + esc(b.task.id) + '</button>'
+      : '<span title="' + esc(b.task?.error || 'This box started before task cards were available') + '">No task card</span>')
+    + (groups.length ? '<span>' + esc(groups.join(', ')) + '</span>' : '') + '</div>'
+    + (b.goal ? '<div><div class="box-goal' + (expanded ? ' expanded' : '') + '">' + esc(b.goal) + '</div>'
+      + '<button class="btn box-link box-goal-toggle" aria-expanded="' + expanded + '" onclick="_boxToggleGoal(' + J + ',this)"' + (expanded ? '' : ' hidden') + '>' + (expanded ? 'Show less' : 'Show full goal') + '</button></div>' : '')
+    + '<div class="box-machine box-dim">' + _icon('monitor') + ' ' + esc(_boxMachine(b)) + '</div></div>'
+    + '<div class="box-stats">' + (live ? _boxTimeBar(b) : '')
+    + (b.receipt ? '<div>Ended (' + esc(b.receipt.why) + ') after ' + esc(String(b.receipt.hours)) + ' h, ' + esc(_boxUsd(b.receipt.usd)) + '</div>'
+      : '<div class="box-line box-money"><span class="box-dim">Cost</span><span>' + esc(money) + '</span></div>') + '</div>'
+    + (live ? '<div class="box-footer"><div class="box-chips">' + _boxChips(b)
+      + '<button class="btn pol-mini box-verify" title="Check readiness, privacy and provider sign-ins" ' + (busy ? 'disabled' : '') + ' onclick="_boxVerify(' + J + ')">' + (busy === 'verify' ? 'Verifying…' : 'Verify') + '</button>'
+      + (labels.length ? '<button class="btn pol-mini box-grants" aria-expanded="' + !!_box.grants[id] + '" onclick="_boxGrants(' + J + ')">' + _icon('key-round') + ' Grants: ' + labels.length + ' ' + _icon(_box.grants[id] ? 'chevron-up' : 'chevron-down') + '</button>'
+        : '<span class="box-dim box-grants">' + _icon('key-round') + ' No grants</span>') + '</div>'
       + '<div class="box-btns">'
-      + '<button class="btn pol-mini primary" onclick="_boxUiOpen(' + J + ')" title="This box\'s own amux, here in the tab">Open</button>'
-      + '<button class="btn pol-mini" onclick="_boxUiWindow(' + J + ')">Open in window</button>'
-      + '<button class="btn pol-mini" onclick="_boxUiOpen(' + J + ',\'files\')">Files</button>'
-      + '<button class="btn pol-mini" disabled title="Not built yet: amux box has no extend verb, so the end time is the one set at start">Extend</button>'
-      + '<button class="btn pol-mini danger" ' + (busy ? 'disabled' : '') + ' onclick="_boxDown(' + J + ')">' + (busy === 'down' ? 'Stopping…' : 'Stop') + '</button></div>' : '')
-    + (out ? '<pre class="box-out">' + out + '</pre>' : '')
-    + '</div>';
+      + '<button class="btn pol-mini primary" onclick="_boxUiOpen(' + J + ')" title="Open in this tab">Open</button>'
+      + '<button class="btn pol-mini" onclick="_boxUiWindow(' + J + ')" aria-label="Open in window" title="Open in window">' + _icon('external-link') + '<span class="box-window-label">Open in window</span></button>'
+      + '<button class="btn pol-mini" onclick="_boxUiOpen(' + J + ',\'files\')">' + _icon('folder') + ' Files</button>'
+      + '<button class="btn pol-mini danger" ' + (busy ? 'disabled' : '') + ' onclick="_boxDown(' + J + ')">' + (busy === 'down' ? 'Stopping…' : 'Stop') + '</button></div></div>'
+      + (_box.grants[id] && labels.length ? '<div class="box-grant-list">' + labels.map(l => '<code>' + esc(l) + '</code>').join('') + '</div>' : '') : '')
+    + (out ? '<div class="box-result"><pre class="box-out" role="status">' + out + '</pre>'
+      + '<button class="btn pol-mini" aria-label="Dismiss output" title="Dismiss output" onclick="_boxDismiss(' + J + ')">' + _icon('x') + '</button></div>' : '')
+    + '</article>';
 }
+function _boxDismiss(id) { delete _box.out[id]; _boxRender(); }
 function _boxGrants(id) { _box.grants[id] = !_box.grants[id]; _boxRender(); }
-function _boxReceipts() { _box.receipts = !_box.receipts; _boxRender(); }
+function _boxReceipts(jump = false) {
+  if (!_box.receiptLimit) _box.receiptLimit = 50;
+  else if (!jump) _box.receiptLimit = 0;
+  _boxRender();
+  if (jump) {
+    const button = document.getElementById('box-receipts-toggle');
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'start' });
+  }
+}
 
-function _boxSpend(d) {
-  const el = document.getElementById('box-spend');
+function _boxMoreReceipts() {
+  _box.receiptLimit += 50;
+  _boxRender();
+}
+
+function _boxSpend(d, el) {
   if (!el) return;
-  const t = (d && d.totals) || {};
+  // On phones the daily rate lives with the weekly total, leaving room for all filters.
+  const week = document.querySelector('#boxes-body .box-ended-line');
+  if (week && _boxNarrow?.matches) week.prepend(el);
+  else if (!el.closest('#boxes-list-bar')) document.querySelector('#boxes-list-bar .primary').before(el);
+  const t = d?.totals;
+  el.disabled = !t;
+  if (!t) { el.textContent = ''; return; }
   const cap = t.cap_usd_day;
   const rate = Number(t.usd_day || 0);
-  el.className = 'box-spend' + (cap != null && rate >= cap ? ' over' : cap != null && rate >= 0.8 * cap ? ' near' : '');
-  el.textContent = '$' + rate.toFixed(2) + '/day' + (cap != null ? ' of $' + Number(cap).toFixed(0) + ' cap' : '') + (t.usd_day_unpriced ? ' + ' + t.usd_day_unpriced + ' unpriced' : '');
-  el.title = cap != null ? 'Running boxes at their quoted rate, against AMUX_BOX_FLEET_USD_DAY_MAX' : 'Running boxes at their quoted rate. No fleet cap is set (AMUX_BOX_FLEET_USD_DAY_MAX).';
+  const unpriced = t.usd_day_unpriced || 0;
+  el.className = 'btn box-spend' + (cap != null && rate >= cap ? ' over' : cap != null && rate >= 0.8 * cap ? ' near' : '');
+  const price = !rate && unpriced ? 'Daily rate unknown' : _boxUsd(rate) + '/day';
+  const limit = cap == null ? '' : ' · ' + _boxUsd(cap) + ' cap';
+  el.innerHTML = esc(price + limit + (unpriced ? ' · ' + unpriced + ' unpriced' : '')) + ' ' + _icon('chevron-down');
+  el.title = 'View receipts. ' + (cap != null ? 'Running boxes at their quoted rate, against AMUX_BOX_FLEET_USD_DAY_MAX' : 'Running boxes at their quoted rate. No fleet cap is set (AMUX_BOX_FLEET_USD_DAY_MAX).');
+}
+
+function _boxHistory(d) {
+  const t = d.totals || {}, w = t.ended_7d || {};
+  const receipts = d.receipts || [];
+  const open = _box.receiptLimit > 0;
+  const cost = (total, count) => {
+    const unknown = total.unpriced || 0;
+    if (unknown && unknown === count) return unknown + ' unpriced';
+    return _boxUsd(total.usd || 0) + (unknown ? ' · ' + unknown + ' unpriced' : '');
+  };
+  let html = '<section class="pol-sec box-ended-line"><div class="box-line"><div class="box-week">'
+    + '<b>' + _icon('clock-3') + ' Ended (last 7 days)</b> <span>' + esc(w.boxes || 0) + (w.boxes === 1 ? ' box' : ' boxes') + ' · ' + esc(w.hours || 0) + ' h · ' + esc(cost(w, w.boxes)) + '</span></div>'
+    + '<button id="box-receipts-toggle" class="btn pol-mini" aria-expanded="' + open + '" onclick="_boxReceipts()">Receipts ' + _icon(open ? 'chevron-up' : 'chevron-down') + '</button></div>';
+  if (open) {
+    html += '<h3>All receipts <span class="pol-count">' + receipts.length + ' · ' + esc(cost(t, receipts.length)) + '</span></h3>'
+      + (receipts.length ? receipts.slice(0, _box.receiptLimit).map(r => '<div class="pol-rec"><span class="pol-effect">' + esc(r.why) + '</span><div><div>' + esc(r.id) + ' · ' + esc(r.owner)
+        + ' · ' + esc(String(r.hours)) + ' h · ' + esc(_boxUsd(r.usd)) + '</div><div class="pol-why">' + esc(r.machine + (r.spot ? ' spot' : '')) + ' · ' + esc(r.goal || '')
+        + (r.cleanup_errors && r.cleanup_errors.length ? ' · cleanup left ' + r.cleanup_errors.length + ' item(s)' : '') + ' · ' + esc(timeAgo(r.ended)) + '</div></div></div>').join('')
+        : '<div class="pol-empty">No receipts yet.</div>');
+    if (receipts.length > _box.receiptLimit) html += '<button class="btn pol-mini" onclick="_boxMoreReceipts()">Show older receipts (' + (receipts.length - _box.receiptLimit) + ' more)</button>';
+  }
+  return html + '</section>';
 }
 
 function _boxRender() {
   const root = document.getElementById('boxes-body');
   if (!root) return;
   const d = _box.data;
-  _boxSpend(d);
-  if (!d) { root.innerHTML = '<div class="pol-empty">' + (_box.error ? esc(_box.error) + ' <button class="btn" onclick="_boxLoad()">Retry</button>' : 'Loading boxes…') + '</div>'; return; }
-  const t = d.totals || {};
-  let html = (d.project_set ? '' : '<section class="pol-sec"><div class="pol-why">No cloud project is set' + (_box.worker ? ' for ' + esc(_box.worker) : '')
-      + '. Set AMUX_BOX_PROJECT for a worker, a group or everyone in the Scope tab (docs/design/amux-box.md).</div></section>')
-    + (_box.error ? '<section class="pol-sec"><div class="pol-why">' + esc(_box.error) + '</div></section>' : '');
-  const live = d.boxes.filter(b => b.live), ended = d.boxes.filter(b => !b.live);
-  const section = (title, list) => {
-    const byGroup = {};
-    for (const b of list) { const g = _box.group || (b.groups && b.groups[0]) || 'No group'; (byGroup[g] = byGroup[g] || []).push(b); }
-    return Object.keys(byGroup).sort().map(g => '<section class="pol-sec"><h3>' + esc(title) + ' · ' + esc(g) + ' <span class="pol-count">' + byGroup[g].length + '</span></h3>'
+  const spend = document.getElementById('box-spend');
+  let html = _box.error ? '<div class="pol-empty" role="alert">' + esc(_box.error) + ' <button class="btn" onclick="_boxLoad()">Retry</button></div>' : '';
+  if (!d) {
+    root.innerHTML = html || '<div class="pol-empty" role="status">Loading boxes…</div>';
+    _boxSpend(d, spend);
+    return;
+  }
+  if (!d.project_set) html += '<div class="pol-why">' + _icon('circle-help') + ' To start a Google Cloud box, set <code>AMUX_BOX_PROJECT</code> in Scope'
+    + (_box.worker ? ' for ' + esc(_box.worker) : '') + '.</div>';
+  const section = (title, list, cls) => {
+    const byGroup = Object.create(null);
+    for (const b of list) { const g = _box.group || b.groups?.[0] || 'No group'; (byGroup[g] ||= []).push(b); }
+    return Object.keys(byGroup).sort().map(g => '<section class="box-group"><h3>' + _icon('users', 'ic-dim') + esc(g)
+      + '<span class="status-badge ' + cls + '">' + byGroup[g].length + ' ' + title + '</span></h3>'
       + byGroup[g].map(_boxCard).join('') + '</section>').join('');
   };
-  if (live.length) html += section('Running', live);
-  if (ended.length) html += section('Ended', ended);
+  html += section('starting', d.boxes.filter(b => b.live && b.state === 'creating'), 'waiting')
+    + section('running', d.boxes.filter(b => b.live && b.state !== 'creating'), 'active')
+    + section('ended', d.boxes.filter(b => !b.live), 'idle');
   if (!d.boxes.length) html += '<section class="pol-sec"><div class="pol-empty">No ' + (_box.state === 'ended' ? 'ended ' : _box.state === 'running' ? 'running ' : '') + 'boxes'
-    + (_box.group || _box.worker ? ' here' : '') + '. A worker starts one with <code>amux box up --goal "..."</code>, or use + New box.</div></section>';
-  const w = t.ended_7d || {};
-  html += '<section class="pol-sec box-ended-line"><div class="box-line"><span><b>Ended (last 7 days)</b> ' + (w.boxes || 0) + ' boxes · ' + (w.hours || 0) + ' h · $' + Number(w.usd || 0).toFixed(2)
-    + (w.unpriced ? ', ' + w.unpriced + ' unpriced' : '') + '</span>'
-    + '<button class="btn pol-mini" aria-expanded="' + (_box.receipts ? 'true' : 'false') + '" onclick="_boxReceipts()">Receipts</button></div></section>';
-  if (_box.receipts) {
-    html += '<section class="pol-sec"><h3>Receipts <span class="pol-count">' + (d.receipts || []).length + '</span> <span class="box-dim">$' + Number(t.usd || 0).toFixed(2) + ' in all</span></h3>'
-      + ((d.receipts || []).length ? d.receipts.slice(0, 50).map(r => '<div class="pol-rec"><span class="pol-effect">' + esc(r.why) + '</span><div><div>' + esc(r.id) + ' · ' + esc(r.owner)
-        + ' · ' + esc(String(r.hours)) + ' h · ' + esc(_boxUsd(r.usd)) + '</div><div class="pol-why">' + esc(r.machine + (r.spot ? ' spot' : '')) + ' · ' + esc(r.goal || '')
-        + (r.cleanup_errors && r.cleanup_errors.length ? ' · cleanup left ' + r.cleanup_errors.length + ' item(s)' : '') + ' · ' + esc(timeAgo(r.ended)) + '</div></div></div>').join('')
-        : '<div class="pol-empty">No receipts yet.</div>') + '</section>';
-  }
-  root.innerHTML = html;
+    + (_box.group || _box.worker ? ' match these filters.' : _box.state === 'ended' ? ' yet.' : '. Use + New box or run <code>amux box up --goal "..."</code>.') + '</div></section>';
+  // The poll replaces the list every 15s. Restore focus on the same box and action.
+  const focused = root.contains(document.activeElement) ? document.activeElement : null;
+  const action = focused?.getAttribute('onclick');
+  const boxId = focused?.closest('[data-box]')?.dataset.box;
+  root.innerHTML = html + _boxHistory(d);
+  _boxSpend(d, spend);
+  _boxFitGoals();
+  if (action) Array.from(root.querySelectorAll('button')).find(el =>
+    el.closest('[data-box]')?.dataset.box === boxId && el.getAttribute('onclick') === action)?.focus({ preventScroll: true });
 }
 
 function _boxCopy(text) {
@@ -94089,7 +94771,10 @@ async function _boxAct(id, kind, path, body) {
   _box.busy[id] = kind; _box.out[id] = ''; _boxRender();
   let res = null;
   try {
-    const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    // Verify needs a live result. The outbox's synthetic 202 hides a 502 and its
+    // 15 s deadline can cut off a check the server allows up to 180 s to finish.
+    const immediate = kind === 'verify' ? { _skipOutbox: true, signal: AbortSignal.timeout(190000) } : {};
+    const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), ...immediate });
     res = await r.json();
     if (!r.ok && !('exit' in res)) throw new Error(res.error || ('HTTP ' + r.status));
   } catch (e) { res = { ok: false, error: e.message }; }
@@ -94098,14 +94783,16 @@ async function _boxAct(id, kind, path, body) {
 }
 
 async function _boxVerify(id) {
+  if (_box.busy[id]) return;
   const r = await _boxAct(id, 'verify', '/api/boxes/' + encodeURIComponent(id) + '/verify');
-  const v = r && r.result;
-  _box.out[id] = v && v.checks
+  const v = Array.isArray(r?.result?.checks) ? r.result : null;
+  if (!v) _interactionDiagnostic({ verdict: 'box_verify_unmeasured', measured: false, n_considered: 0 });
+  _box.out[id] = v
     ? v.checks.map(c => (c.ok ? (_icon('check') + ' ') : (_icon('x') + ' ')) + esc(c.name) + (c.detail ? '  <span class="box-dim">' + esc(c.detail) + '</span>' : '')).join('\n')
       + '\n' + (v.ok ? 'All ' + v.n_considered + ' checks pass.' : (v.checks.filter(c => !c.ok).length + ' of ' + v.n_considered + ' checks fail.'))
     : esc('Verify did not finish: ' + ((r && (r.error || r.stderr)) || 'no result'));
   showToast(v ? (v.ok ? 'Box verified' : 'Box verify found problems') : 'Verify failed');
-  _boxLoad();
+  await _boxLoad();
 }
 
 async function _boxExec(id) {
@@ -94122,7 +94809,7 @@ async function _boxDown(id) {
   const line = ((r.stdout || '').split('\n').find(l => l.startsWith('amux box receipt:')) || r.error || r.stderr || '').trim();
   _box.out[id] = esc(line || ('exit ' + r.exit));
   showToast(r.ok ? 'Box stopped' : 'Stop did not finish cleanly');
-  _boxLoad();
+  await _boxLoad();
 }
 
 // A box's own amux inside this tab (owner, 2026-12-14: "open it as an amux ui like I can
@@ -94214,7 +94901,10 @@ function _boxUiFit() {
   const top = Math.round(el.getBoundingClientRect().top + window.scrollY) + 'px';
   if (el.style.getPropertyValue('--box-ui-top') !== top) el.style.setProperty('--box-ui-top', top);
 }
-window.addEventListener('resize', () => requestAnimationFrame(_boxUiFit));
+window.addEventListener('resize', () => requestAnimationFrame(() => {
+  if (_boxUi.id) _boxUiFit();
+  else if (_box.timer) _boxFitGoals();
+}));
 
 // Files: the box's own file view, in the same frame (its session is already signed in).
 function _boxUiFiles() {
@@ -94407,7 +95097,13 @@ async function _boxNew() {
   const up = lines.find(l => l.includes('verdict=box_up'));
   const refused = lines.find(l => l.includes('box_refused_over_cap'));
   showToast(up ? 'Box started' : refused ? 'Refused: the owner is over its daily cap' : 'Box not started: ' + ((r.stdout || r.stderr || '').trim().split('\n').pop() || 'exit ' + r.exit));
-  _box.worker = ''; _boxLoad();
+  if (up) {
+    _box.worker = '';
+    _box.state = 'running';
+    document.getElementById('box-state').value = _box.state;
+    _boxFillFilters();
+  }
+  _boxLoad();
 }
 
 // ── Models tab (owner, 2026-12-15; redesigned 2026-12-16) ──
@@ -96596,4 +97292,118 @@ async function _facSet(id, key, value) {
     Object.assign(f, meta);
     showToast('Saved');
   } catch (e) { showToast('Not saved: ' + e.message); }
+}
+
+// ── Shared History panel (universal versioning, phase 6) ─────────────────────
+// One panel lists the versions of any asset amux keeps: a file (`file:<path>`,
+// the version store) or a record (`crm_contact:PPL-1`, `outbound:12`,
+// `schedule:…`, `cal_event:…`, `memory:…`, `task:AMUX-1`, the state-events
+// journal). Every surface opens it the same way, from its ⋯ menu
+// (`_vhMenu`), so the list, the restore and the phone sheet are one thing.
+// On a phone the dialog sits at the bottom edge as a sheet (`.vh-sheet`).
+let _vh = null;
+function _vhMenuBtn(asset, title) {
+  return '<button class="btn vh-more" aria-label="More: history" title="More" data-asset="' + esc(asset) + '" data-title="' + esc(title || '') + '" onclick="_vhMenu(event,this)">⋯</button>';
+}
+function _vhMenuClose() { document.getElementById('vh-menu')?.remove(); }
+function _vhMenu(e, btn) {
+  e.preventDefault(); e.stopPropagation();
+  _vhMenuClose();
+  const m = document.createElement('div');
+  m.className = 'card-menu open'; m.id = 'vh-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = '<div class="card-menu-item" role="menuitem" tabindex="0" data-act="history"><span class="mi">&#x1F552;</span> History</div>';
+  m.addEventListener('click', ev => {
+    const it = ev.target.closest('[data-act]');
+    if (!it) return;
+    ev.stopPropagation(); _vhMenuClose();
+    openHistoryPanel(btn.dataset.asset, btn.dataset.title);
+  });
+  document.body.appendChild(m);
+  _placeMenuAtPointer(m, e);
+  setTimeout(() => document.addEventListener('click', _vhMenuClose, { once: true }), 0);
+}
+// apiCall answers with the Response (null when queued offline); the panel
+// needs the body, and a refusal is shown rather than read as "no versions".
+async function _vhJson(url) {
+  const r = await apiCall(url);
+  if (!r) throw new Error('offline');
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+function _vhIsFile(asset) { return String(asset || '').startsWith('file:'); }
+async function _vhLoad(asset) {
+  if (_vhIsFile(asset)) {
+    const d = await _vhJson(API + '/api/versions?path=' + encodeURIComponent(asset.slice(5)));
+    return (d.versions || []).map(v => ({ id: v.id, at: v.at * 1000, actor: v.actor || '', what: (v.source || '') + (v.reason ? ' · ' + v.reason : ''), size: v.size, deleted: !!v.deleted, stored: !!v.stored, pinned: !!v.pinned, label: v.label || '', snapshot: null }));
+  }
+  const d = await _vhJson(API + '/api/record-versions?asset=' + encodeURIComponent(asset));
+  return (d.versions || []).map(v => ({ id: v.event, at: Date.parse(v.at), actor: v.actor || '', what: (v.mutation && (v.mutation.kind || v.mutation)) || '', snapshot: v.snapshot }));
+}
+// What changed against the version before it (older), field by field.
+function _vhChanged(cur, prev) {
+  if (!cur) return '';
+  if (!prev) return Object.keys(cur).length + ' fields';
+  const keys = Object.keys(cur).filter(k => JSON.stringify(cur[k]) !== JSON.stringify(prev[k]) && !/^(updated|updated_at|rev|version)$/.test(k));
+  return keys.length ? 'changed ' + keys.slice(0, 4).join(', ') + (keys.length > 4 ? ' +' + (keys.length - 4) : '') : 'no field changed';
+}
+async function openHistoryPanel(asset, title) {
+  closeHistoryPanel();
+  _vh = { asset, title: title || asset, rows: null, error: '' };
+  const o = document.createElement('div');
+  o.id = 'vh-panel'; o.className = 'modal-overlay active vh-sheet';
+  o.innerHTML = '<section class="modal vh-modal" role="dialog" aria-modal="true" aria-labelledby="vh-title">'
+    + '<header class="modal-header"><h3 id="vh-title">History</h3><button class="modal-close" aria-label="Close history" onclick="closeHistoryPanel()">×</button></header>'
+    + '<div class="modal-body"><div class="ui-help vh-of"></div><div class="vh-list" role="list" aria-busy="true">Loading…</div></div></section>';
+  o.addEventListener('click', e => { if (e.target === o) closeHistoryPanel(); });
+  o.addEventListener('keydown', e => { if (e.key === 'Escape') closeHistoryPanel(); });
+  document.body.appendChild(o);
+  o.querySelector('.vh-of').textContent = _vh.title;
+  o.querySelector('.modal-close').focus();
+  try { _vh.rows = await _vhLoad(asset); } catch (e) { _vh.error = e.message || String(e); }
+  _vhRender();
+}
+function closeHistoryPanel() { document.getElementById('vh-panel')?.remove(); _vh = null; }
+function _vhRender() {
+  const list = document.querySelector('#vh-panel .vh-list');
+  if (!list || !_vh) return;
+  list.removeAttribute('aria-busy');
+  if (_vh.error) { list.innerHTML = '<div class="ui-error">Could not read the history: ' + esc(_vh.error) + '</div>'; return; }
+  const rows = _vh.rows || [];
+  if (!rows.length) { list.innerHTML = '<div class="ui-help">No versions kept yet. The next change keeps one.</div>'; return; }
+  const file = _vhIsFile(_vh.asset);
+  list.innerHTML = rows.map((v, i) => {
+    const restorable = file ? v.stored && !v.deleted && i > 0 : !!v.snapshot && i > 0;
+    const meta = [timeAgo(Math.floor(v.at / 1000)), v.actor || (file ? '' : 'unattributed'), file ? v.what : _vhChanged(v.snapshot, rows[i + 1] && rows[i + 1].snapshot)]
+      .filter(Boolean).join(' · ') + (v.pinned ? ' · pinned' + (v.label ? ' “' + v.label + '”' : '') : '');
+    return '<div class="vh-row" role="listitem"><div class="vh-main"><span class="vh-when">' + (i === 0 ? 'Current' : esc(file ? 'Version ' + v.id : (v.what || 'change'))) + '</span>'
+      + '<span class="ui-help vh-meta">' + esc(meta) + '</span></div>'
+      + (restorable ? '<button class="btn vh-restore" data-i="' + i + '" onclick="_vhRestore(+this.dataset.i)">Restore</button>' : '')
+      + '</div>';
+  }).join('');
+}
+async function _vhRestore(i) {
+  const v = _vh && _vh.rows && _vh.rows[i];
+  if (!v) return;
+  const asset = _vh.asset;
+  const when = new Date(v.at).toLocaleString();
+  if (!(await showConfirm('Put ' + _vh.title + ' back as it was at ' + when + '? The current version stays in its history.', 'Restore'))) return;
+  let r, d;
+  if (_vhIsFile(asset)) {
+    r = await fetch(API + '/api/versions/restore', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ path: asset.slice(5), id: v.id }) });
+  } else if (asset.startsWith('task:')) {
+    // A card goes back through the board's own edit, so its gates still apply.
+    const s = v.snapshot || {};
+    r = await fetch(API + '/api/board/' + encodeURIComponent(asset.slice(5)), { method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ title: s.title, desc: s.desc }) });
+  } else {
+    r = await fetch(API + '/api/record-versions/restore', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ asset, event: v.id }) });
+  }
+  d = await r.json().catch(() => ({}));
+  fetch(API + '/api/client-debug', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'history-panel', verdict: r.ok ? 'restored' : 'restore_refused', kind_of: asset.split(':')[0], status: r.status, measured: true, n_considered: 1, ver: APP_VER }) })
+    .catch(e => console.warn('[history] restore beacon not sent', e));
+  if (!r.ok) { showToast('Not restored: ' + (d.why || d.error || d.code || ('HTTP ' + r.status)), true); return; }
+  showToast('Restored. The version it replaced is in the history.');
+  try { _vh.rows = await _vhLoad(asset); } catch (e) { _vh.error = e.message || String(e); }
+  _vhRender();
 }

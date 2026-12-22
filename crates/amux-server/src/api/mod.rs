@@ -122,6 +122,7 @@ pub mod google_sa;
 pub mod grants;
 pub mod vault;
 pub mod versions;
+pub mod record_versions;
 pub mod vault_secrets;
 pub mod vault_spend;
 pub mod chatgpt_app;
@@ -149,6 +150,8 @@ pub mod launch_context;
 pub mod layout_presets;
 pub mod social;
 pub mod social_browser;
+pub mod social_threads;
+pub mod social_tiktok;
 pub mod social_account;
 pub mod social_api;
 pub mod social_verbs;
@@ -228,6 +231,8 @@ mod shell_owner_proof_independent;
 pub mod sessions_git;
 pub mod worker_worktrees;
 pub(crate) mod owner_sessions;
+pub(crate) mod owner_direction;
+mod peer_update;
 pub mod sessions_legacy;
 pub mod worker_files;
 pub mod artifacts;
@@ -510,6 +515,7 @@ pub fn router_with_connector_transport(
         // (api/fs.rs), same wire shapes.
         .nest("/api/fs", fs::routes().layer(axum::middleware::from_fn(capabilities::fs_gate)))
         .nest("/api/versions", versions::routes().layer(axum::middleware::from_fn(capabilities::fs_gate)))
+        .nest("/api/record-versions", record_versions::routes())
         .route("/api/workers/{name}/capabilities", axum::routing::get(capabilities::view))
         .route("/api/workers/{name}/sandbox", axum::routing::get(cli_sandbox::view))
         .route("/api/workers/{name}/isolation", axum::routing::get(customer_isolation::view))
@@ -832,6 +838,9 @@ pub fn router_with_connector_transport(
         )
         // The address copied links are built on (deep_links.rs).
         .merge(deep_links::routes())
+        // A retry of an already-applied command gets its receipt instead of a
+        // second run (interactions.rs). Innermost, so every gate below admits it first.
+        .layer(axum::middleware::from_fn(interactions::replay_prior))
         // Who may act on a worker, and which names may address one.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

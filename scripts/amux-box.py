@@ -2404,6 +2404,16 @@ def box_scope_switches(g, st) -> tuple:
     return rc == 0, "AMUX_NEEDS_YOU=0 and AMUX_GUARDS=0 in the box's global scope" if rc == 0 else f"exit {rc}: {(out + err).strip()[-200:]}"
 
 
+# A Claude worker with no sign-in opens on the login screen: the brief is typed into it and the step
+# reads as started. A Modal box has no Claude sign-in step at all (2026-12-21).
+CLAUDE_SIGNED_IN = (
+    "claude_in() { CLAUDE_CONFIG_DIR=\"$1\" timeout 20 claude auth status 2>/dev/null | grep -q '\"loggedIn\": true'; }; "
+    "in=no; timeout 20 claude auth status 2>/dev/null | grep -q '\"loggedIn\": true' && in=yes; "
+    "grep -qE '^ANTHROPIC_API_KEY=.' ~/.amux/server.env 2>/dev/null && in=yes; "
+    "for d in ~/.amux/claude-accounts/*/; do [ $in = yes ] && break; [ -d \"$d\" ] && claude_in \"$d\" && in=yes; done; "
+    "[ $in = yes ] || { echo CLAUDE_SIGNED_OUT; exit 5; }; ")
+
+
 def start_goal_worker(g, st, agent: str) -> tuple:
     """Register and start one worker in the box's own amux on the goal, and hand it the brief."""
     workdir = st.get("goal_workdir") or "~"
@@ -2427,7 +2437,7 @@ def start_goal_worker(g, st, agent: str) -> tuple:
         else shlex.quote(workdir)
     pane = f"amux-{GOAL_WORKER}"
     one_line = " ".join(brief.split())
-    cmd = (f"cd && (tmux has-server 2>/dev/null || tmux new-session -d -s amux-keep) && "
+    cmd = ((CLAUDE_SIGNED_IN if agent == "claude" else "") + f"cd && (tmux has-server 2>/dev/null || tmux new-session -d -s amux-keep) && "
            f"(amux register {GOAL_WORKER} --dir {qdir} {flags} >/dev/null 2>&1 || true) && "
            f"amux start {GOAL_WORKER} --detach >/dev/null 2>&1; "
            f"for i in $(seq 1 60); do tmux has-session -t {pane} 2>/dev/null && break; sleep 2; done; "
@@ -2442,6 +2452,11 @@ def start_goal_worker(g, st, agent: str) -> tuple:
         rc = 4
     st["goal_worker"] = {"agent": agent, "workdir": workdir, "started": int(time.time()), "rc": rc}
     save(st)
+    if "CLAUDE_SIGNED_OUT" in out:
+        say(f"WARN verdict=box_claude_signed_out id={st['id']} provider={st.get('provider')}")
+        how = ("A Modal box has no Claude sign-in step: use --agent codex, or sign in on the box"
+               if is_modal(st) else f"Run: amux box provision {st['id']} --only accounts")
+        return False, f"Claude is not signed in on the box, so its worker was not started. {how}, then: amux box provision {st['id']} --only worker"
     return rc == 0, (f"{agent} worker '{GOAL_WORKER}' started on the goal in {workdir}" if rc == 0
                      else f"exit {rc}: {(out + err).strip()[-300:]}")
 
@@ -2850,7 +2865,7 @@ def main(argv=None):
     up.add_argument("--repo", action="append", default=[], help="clone owner/name[:DEST] with a read-only token for it")
     pv = sub.add_parser("provision")
     pv.add_argument("id")
-    pv.add_argument("--only", choices=["bootstrap", "ready", "import", "config", "files", "github", "accounts"])
+    pv.add_argument("--only", choices=["bootstrap", "ready", "import", "config", "files", "github", "accounts", "worker"])
     pv.add_argument("--dir", action="append", default=[])
     pv.add_argument("--repo", action="append", default=[])
     pv.add_argument("--no-accounts", action="store_true")

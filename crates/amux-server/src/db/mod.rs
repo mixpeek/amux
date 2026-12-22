@@ -1352,11 +1352,19 @@ fn apply_write(
             // Snapshot rides in the same INSERT as the event it describes —
             // journal row and payload cannot disagree about which transaction
             // produced them (RR-0111a).
-            let payload_json = ev.payload.as_ref().map(|p| p.to_string());
+            // A record asset whose writer sent no snapshot gets one read
+            // here, in the same transaction (universal versioning, phase 3).
+            let payload_json = match &ev.payload {
+                Some(p) => Some(p.to_string()),
+                None if !matches!(ev.mutation, amux_core::revision::MutationKind::Deleted) => {
+                    record_snapshot(conn, &entity_type_str, &ev.entity_id).map(|v| v.to_string())
+                }
+                None => None,
+            };
             conn.execute(
-                "INSERT INTO _amux_state_events (rev, entity_type, entity_id, mutation, at, payload)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                rusqlite::params![rev, entity_type_str, ev.entity_id, mutation_json, now.to_rfc3339(), payload_json],
+                "INSERT INTO _amux_state_events (rev, entity_type, entity_id, mutation, at, payload, actor)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT actor FROM _amux_interactions WHERE id = ?7))",
+                rusqlite::params![rev, entity_type_str, ev.entity_id, mutation_json, now.to_rfc3339(), payload_json, interaction_id],
             )?;
             if let Some(id) = interaction_id {
                 conn.execute("INSERT INTO _amux_interaction_effects (interaction_id,event_id,kind,entity_kind,entity_id,rev)
@@ -1393,6 +1401,45 @@ fn apply_write(
         rev,
         events: committed_events,
     })
+}
+
+/// Record assets whose journal events carry a snapshot of the row, by the
+/// event's entity tag: (tag, table, key column). Tasks already send their own.
+pub const RECORD_TABLES: &[(&str, &str, &str)] = &[
+    ("crm_contact", "crm_contacts", "id"),
+    ("crm_account", "crm_accounts", "id"),
+    ("crm_deal", "crm_deals", "id"),
+    ("cal_event", "cal_events", "id"),
+    ("schedule", "schedules", "id"),
+    ("outbound", "outbound_requests", "id"),
+    ("memory", "_amux_memories", "id"),
+];
+
+/// The row `id` of a record asset's table, as a JSON object of its columns,
+/// or None for an entity that is not a record asset or a row that is gone.
+pub fn record_snapshot(conn: &rusqlite::Connection, tag: &str, id: &str) -> Option<serde_json::Value> {
+    let (_, table, key) = RECORD_TABLES.iter().find(|(t, _, _)| *t == tag)?;
+    if id.is_empty() {
+        return None;
+    }
+    let mut q = conn.prepare_cached(&format!("SELECT * FROM {table} WHERE {key} = ?1")).ok()?;
+    let names: Vec<String> = q.column_names().map(|s| s.to_string()).collect();
+    q.query_row([id], |r| {
+        let mut m = serde_json::Map::new();
+        for (i, n) in names.iter().enumerate() {
+            use rusqlite::types::ValueRef;
+            let v = match r.get_ref(i)? {
+                ValueRef::Null => serde_json::Value::Null,
+                ValueRef::Integer(x) => serde_json::json!(x),
+                ValueRef::Real(x) => serde_json::json!(x),
+                ValueRef::Text(t) => serde_json::json!(String::from_utf8_lossy(t)),
+                ValueRef::Blob(_) => continue,
+            };
+            m.insert(n.clone(), v);
+        }
+        Ok(serde_json::Value::Object(m))
+    })
+    .ok()
 }
 
 /// Shared handle used by API state.
@@ -1678,6 +1725,61 @@ mod amux4744_write_queue_tests {
     /// at `api/interactions.rs:101` cost 589ms, which cannot be statement time.
     /// Per-site optimisation cannot move a shared commit floor, and without this
     /// split the only way to see that was to compare sites against each other.
+    /// Universal versioning, phase 3: a record's journal event keeps the row
+    /// as it stood after the change and the actor of the interaction it ran
+    /// under; a write outside any interaction says NULL rather than guessing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_record_change_is_journaled_with_its_row_and_its_actor() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("records.db")).unwrap();
+        store
+            .write(|c| {
+                c.execute("INSERT INTO _amux_interactions (id,command_kind,method,path,actor,target_kind,target_id,phase,created_at,updated_at)
+                           VALUES ('ix-1','http','POST','/api/crm/contacts','ada-worker','','','sending',0,0)", [])?;
+                Ok(WriteOutcome { applied: false, events: vec![] })
+            })
+            .unwrap();
+        let ev = |mutation| PendingEvent {
+            entity_type: amux_core::revision::EntityType::Other("crm_contact".into()),
+            entity_id: "PPL-9".into(),
+            mutation,
+            payload: None,
+        };
+        let s2 = store.clone();
+        interactions::CURRENT
+            .scope("ix-1".to_string(), async move {
+                s2.write_async(move |c| {
+                    c.execute("INSERT INTO crm_contacts (id, name, created, updated) VALUES ('PPL-9', 'Ada', 1, 1)", [])?;
+                    Ok(WriteOutcome { applied: true, events: vec![ev(amux_core::revision::MutationKind::Created)] })
+                })
+                .await
+                .unwrap();
+            })
+            .await;
+        store
+            .write_async(move |c| {
+                c.execute("UPDATE crm_contacts SET name = 'Ada L' WHERE id = 'PPL-9'", [])?;
+                Ok(WriteOutcome { applied: true, events: vec![ev(amux_core::revision::MutationKind::Updated)] })
+            })
+            .await
+            .unwrap();
+        let c = store.read().unwrap();
+        let rows: Vec<(Option<String>, Option<String>)> = c
+            .prepare("SELECT actor, payload FROM _amux_state_events WHERE entity_type='crm_contact' AND entity_id='PPL-9' ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0.as_deref(), Some("ada-worker"));
+        let first: serde_json::Value = serde_json::from_str(rows[0].1.as_deref().unwrap()).unwrap();
+        assert_eq!(first["name"], "Ada");
+        assert_eq!(rows[1].0, None, "a write outside an interaction names no actor");
+        let second: serde_json::Value = serde_json::from_str(rows[1].1.as_deref().unwrap()).unwrap();
+        assert_eq!(second["name"], "Ada L");
+    }
+
     #[test]
     fn a_slow_write_separates_its_commit_from_its_statements() {
         let dir = tempfile::tempdir().unwrap();

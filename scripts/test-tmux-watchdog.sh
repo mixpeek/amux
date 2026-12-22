@@ -121,6 +121,40 @@ check "a dead server is recovered" '[[ $(grep -c "^start-all$" "$CALLS") == 1 ]]
 run
 check "the server Mode 1 started is not read as a replacement" '[[ $(grep -c "^start-all$" "$CALLS") == 1 ]]'
 
+# A server that is ALIVE but silent is never replaced (2026-12-21), against a
+# real tmux on a private socket: the failure is in how tmux treats its socket.
+REAL="$(PATH="${PATH//$T\/bin:/}" command -v tmux || true)"
+if [[ -z "$REAL" ]]; then
+  echo "FAIL no real tmux on PATH; the live-server checks did not run"; fail=1
+else
+  SOCK="$T/s"; rt() { env -u TMUX "$REAL" -S "$SOCK" "$@"; }
+  printf '#!/usr/bin/env bash\n[[ -f "%s" ]] && [[ "$1" == list-sessions ]] && exit 1\nexec env -u TMUX "%s" -S "%s" "$@"\n' "$T/silent" "$REAL" "$SOCK" > "$T/bin/tmux"
+  rm -f "$T/bin/ps" "$T/bin/pgrep" "$T/bin/sleep"
+  rm -f "$T/home/tmux-watchdog-server-pid" "$T/home/tmux-watchdog-last-recovery" "$T/home/sessions/"*.env
+  LOGF="$T/home/logs/tmux-watchdog.log"
+  rt new-session -d -s fleet 'exec sleep 300'; ONE=$(rt display-message -p '#{pid}'); TWO=""
+  trap 'kill "$ONE" ${TWO:+"$TWO"} 2>/dev/null; rm -rf -- "${T:?}"' EXIT
+  run; : > "$CALLS"
+  touch "$T/silent"; run; rm -f "$T/silent"
+  check "one unanswered scan starts no second server" '[[ $(rt display-message -p "#{pid}") == "$ONE" && ! -s "$CALLS" ]]'
+  check "it is logged as unanswered" 'grep -q "verdict=tmux_server_unanswered" "$LOGF"'
+  mv "$SOCK" "$T/lost"; run; run; run
+  check "a lost socket is remade and the fleet's sessions are back" '[[ $(rt list-sessions -F "#{session_name}" 2>/dev/null) == fleet ]]'
+  check "no worker was started for it" '[[ ! -s "$CALLS" ]] && grep -q "verdict=tmux_server_reconnected" "$LOGF"'
+  mv "$SOCK" "$T/lost2"; rt new-session -d -s intruder 'exec sleep 300'; TWO=$(rt display-message -p '#{pid}')
+  run
+  check "a live server whose socket was taken gets it back" '[[ "$TWO" != "$ONE" && $(rt display-message -p "#{pid}") == "$ONE" ]]'
+  check "the fleet is not started twice" '[[ ! -s "$CALLS" ]] && grep -q "verdict=tmux_server_socket_taken_back" "$LOGF"'
+  w fresh 'CC_PROVIDER="claude"'; rt new-session -d -s amux-fresh 'exec sleep 300'
+  run
+  check "a worker still starting is not killed" '[[ $(starts fresh) == 0 ]] && rt has-session -t =amux-fresh'
+  AMUX_WATCHDOG_START_GRACE=0 run
+  check "past the grace a worker with no claude is restarted" '[[ $(starts fresh) == 1 ]]'
+  kill "$ONE" "$TWO"; while kill -0 "$ONE" 2>/dev/null; do sleep 0.1; done
+  rm -f "$T/home/tmux-watchdog-last-recovery"; : > "$CALLS"; run; ONE=$(rt display-message -p '#{pid}')
+  check "a server that really died is still recovered" '[[ $(grep -c "^start-all$" "$CALLS") == 1 ]]'
+fi
+
 echo "kill/start calls:"; sed 's/^/  /' "$CALLS"
 if (( fail )); then echo "test-tmux-watchdog: FAILED"; exit 1; fi
-echo "test-tmux-watchdog: all 14 checks passed"
+echo "test-tmux-watchdog: all 23 checks passed"

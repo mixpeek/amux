@@ -36,10 +36,20 @@ test('Files opened before the home folder is known moves to it; a folder picked 
 
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.goto('about:blank');
+    // The reload also asks for the folder this tab last showed. On CI that answer came after
+    // the pick and put the old folder back, so here it always comes after it.
+    let lsAnswered = () => {};
+    const oldFolderAnswered = new Promise<void>(r => { lsAnswered = r; });
+    await page.route(u => u.pathname === '/api/ls' && u.searchParams.get('path') === dir, async route => {
+      await new Promise(r => setTimeout(r, 1500));
+      await route.continue();
+      lsAnswered();
+    });
     release = await homeAnswersLate(page, dir);
     await page.evaluate(() => (window as any).switchView('files'));
     await page.evaluate(d => (window as any).loadFiles(d), picked);
     await expect(crumb).toContainText(basename(picked));
+    await oldFolderAnswered;
     const answered = page.waitForResponse(r => r.url().includes('key=files_cwd'));
     release();
     await answered;

@@ -301,6 +301,36 @@ def main():
         check("and each one's time is kept", sorted(secs), ["scripts/test-a.sh", "scripts/test-b.sh"])
         check("a tree that cannot be read is not a pass",
               mod._script_test_failures("no-such-commit", ["scripts/test-a.sh"]), None)
+
+        # What a test starts ends with it, on a timeout and on a normal exit
+        # (MSG-160038: a timed-out test left a land and a looping hook for two days).
+        import time
+
+        def ended(pid_file):
+            pid = int(open(pid_file).read())
+            for _ in range(50):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return True
+                time.sleep(0.1)
+            os.kill(pid, 9)
+            return False
+
+        slow, left = os.path.join(tmp, "slow.pid"), os.path.join(tmp, "left.pid")
+        try:
+            mod._run_and_end_group(["bash", "-c", "sleep 300 & echo $! > '%s'; wait" % slow], tmp, dict(os.environ), 3)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        check("a test past its limit still reads as a timeout", timed_out, True)
+        check("and what it started is ended with it", ended(slow), True)
+        t0 = time.monotonic()
+        got = mod._run_and_end_group(
+            ["bash", "-c", "sleep 300 & echo $! > '%s'; echo out; echo err >&2; exit 3" % left], tmp, dict(os.environ), 60)
+        check("a test that leaves a child behind keeps its own result", got, (3, "out\nerr\n"))
+        check("and is not waited on for that child", time.monotonic() - t0 < 30, True)
+        check("whose process is ended", ended(left), True)
     finally:
         os.chdir(before)
         shutil.rmtree(tmp, ignore_errors=True)

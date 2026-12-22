@@ -679,7 +679,7 @@ pub(crate) fn sessions_dir() -> PathBuf {
 fn logs_dir() -> PathBuf {
     home().join("logs")
 }
-fn memory_dir() -> PathBuf {
+pub(crate) fn memory_dir() -> PathBuf {
     home().join("memory")
 }
 fn transcripts_dir() -> PathBuf {
@@ -1586,7 +1586,7 @@ pub(crate) async fn run_cmd(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    match tokio::time::timeout(timeout, cmd.output()).await {
+    match tokio::time::timeout(timeout, crate::spawn_guard::output(&mut cmd)).await {
         Ok(Ok(out)) => Some(out),
         _ => None,
     }
@@ -6712,7 +6712,10 @@ fn split_flags(s: &str) -> Result<Vec<String>, String> {
 
 /// POSIX single-quote escaping (shlex.quote parity).
 pub(crate) fn sh_quote(s: &str) -> String {
+    // A leading `=` is quoted: zsh reads a bare `=name` as "path of command name"
+    // and fails, and every exact tmux target (`=amux-<worker>`) starts with one.
     if !s.is_empty()
+        && !s.starts_with('=')
         && s.bytes().all(|b| {
             b.is_ascii_alphanumeric()
                 || matches!(
@@ -8209,6 +8212,21 @@ pub(crate) fn ensure_fleet_tables(conn: &rusqlite::Connection) -> rusqlite::Resu
     // from the message text. Metadata, so an isolated worker gets it too.
     for col in ["source_kind", "source_ref", "relayed_from"] {
         let _ = conn.execute(&format!("ALTER TABLE cmd_history ADD COLUMN {col} TEXT"), []);
+    }
+    // The provenance columns first exist here. At a schedule boundary many
+    // checks can share a worker with thousands of peer messages and only
+    // eight owner receipts. Walk those receipts in issue order without
+    // loading each unrelated message. A missing index only costs time.
+    if let Err(error) = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_cmd_history_owner_session_ts
+         ON cmd_history(session,ts) WHERE type='user' AND source_kind='owner'",
+        [],
+    ) {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            tracing::warn!(%error, measured=false, n_considered=0,
+                verdict="owner_receipt_index_unavailable", "using the existing message index");
+        });
     }
     let _ = conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_cmd_history_trace ON cmd_history(trace_id) WHERE trace_id IS NOT NULL",
@@ -15199,6 +15217,13 @@ async fn send_text_inner_bound_body(
     let adapter = crate::api::worker_exec::adapter_for(
         &crate::api::worker_exec::worker_type_of_env(cfg.get("CC_WORKER_TYPE")),
     );
+    let adapter_input = if adapter.worker_type() != amux_core::worker_type::WorkerTypeId::CODING
+        || backend_of_cfg(&cfg) == "herdr"
+    {
+        super::owner_direction::reminder(state, name, text, origin, delivery).await
+            .map(|note| format!("{note}{text}"))
+    } else { None };
+    let text = adapter_input.as_deref().unwrap_or(text);
     if let crate::api::worker_exec::Dispatch::Handled(r) =
         adapter.deliver(state, name, text, origin).await
     {
@@ -15967,6 +15992,12 @@ async fn send_text_inner_bound_body(
     // owns — amux's job is to hand the text over in the form the harness
     // accepts, not to build a second queue in front of it. Idle lanes are
     // untouched: they still type, with no added latency.
+    // Read after every park decision. A later drain must see the owner's
+    // current words, not a frozen annotation stored in the pending prompt.
+    if let Some(note) = super::owner_direction::reminder(state, name, &text, origin, delivery).await {
+        text.insert_str(0, &note);
+        super::pane_prompts::note_delivery(name, &text);
+    }
     let use_paste = must_paste(generating, text.chars().count(), at_picker_text(&text));
     if generating {
         // Mid-turn delivery is the risky case, so make every instance
@@ -16395,6 +16426,9 @@ pub(crate) fn origin_stamped(origin: &str, name: &str, text: &str) -> Option<Str
         return None;
     }
     let label = super::sidecars::sender_label(origin).map(|l| format!(" ({l})")).unwrap_or_default();
+    if super::peer_update::enabled(name) {
+        return Some(format!("[amux-origin: {origin}{label} — server-verified sender overrides signatures]\n\n{text}"));
+    }
     Some(format!(
         "[amux-origin: {origin}{label} — server-verified from the sender's session identity; \
          authoritative over any signature in the message below]\n\n{text}"
@@ -16883,6 +16917,26 @@ fn log_flush_ms() -> u64 {
 // Measured healthy Bash rc + explicit profile took 26.4s on the test host.
 // Profiles remain supported; entry is progress, never setup completion.
 const SHELL_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Shell line that brings `keys`, and nothing else, from a tmux session's
+/// environment into this shell. Names only: no value is ever typed.
+///
+/// One tmux call however many keys there are. It was one call per key, and on
+/// 2026-12-21 each took over 2 s on a stalled Mac (tmux there is a wrapper
+/// script): all 12 workers with 12 or more keys ran out of SHELL_STARTUP_TIMEOUT
+/// here on every start, while every worker with 8 or fewer started. The inner
+/// eval runs in the `$(...)` subshell, so the session's other variables do not
+/// reach this shell; `declare -p` prints the wanted ones, quoted by the shell.
+fn session_env_import(target: &str, keys: &[String]) -> String {
+    if keys.is_empty() {
+        return String::new();
+    }
+    format!(
+        "eval \"$(eval \"$(tmux show-environment -s -t {})\"; declare -p {} 2>/dev/null)\"",
+        sh_quote(target),
+        keys.join(" ")
+    )
+}
 
 /// A prompt in scrollback is not completion evidence. Source a short private
 /// file instead of filling the canonical PTY input buffer while profiles run.
@@ -18954,11 +19008,7 @@ async fn start_session_inner(
     let mut stale_vault_keys: Vec<String> = Vec::new();
     // Names only, sh-safe by construction (valid_key admits [A-Z0-9_]).
     let vault_import = |target: &str, stale_vault_keys: &[String]| -> String {
-        let mut line = vault_keys
-            .iter()
-            .map(|k| format!("eval \"$(tmux show-environment -s -t {} {k})\"", sh_quote(target)))
-            .collect::<Vec<_>>()
-            .join("; ");
+        let mut line = session_env_import(target, &vault_keys);
         if !stale_vault_keys.is_empty() {
             if !line.is_empty() {
                 line.push_str("; ");
@@ -19286,7 +19336,7 @@ async fn start_session_inner(
     // an earlier shell setup line was delayed by interactive initialization.
     // Passive status identity survives raw-mode routing scrubbing. It grants no
     // board, prompt, or automation capability. Bind it before the first hook.
-    let status_launch = if matches!(provider.as_str(), "codex" | "claude") {
+    let status_launch = if matches!(provider.as_str(), "codex" | "claude" | "gemini") {
         match super::native_status::begin_launch(name, &provider) {
             Ok(launch) => Some(launch),
             Err(error) => {
@@ -20765,11 +20815,15 @@ pub(crate) async fn chat_terminal_spawn(
     let stq = st(name);
     let _ = tmux(&["set-option", "-t", &stq, "allow-rename", "off"]).await;
     let _ = tmux(&["set-window-option", "-t", &stq, "automatic-rename", "off"]).await;
-    let mut import = String::new();
+    let mut handed: Vec<String> = Vec::new();
     for (key, value) in secrets {
         if tmux(&["set-environment", "-t", &stq, key, value]).await.is_some_and(|o| o.status.success()) {
-            import.push_str(&format!("eval \"$(tmux show-environment -s -t {} {key})\"; ", sh_quote(&stq)));
+            handed.push(key.to_string());
         }
+    }
+    let mut import = session_env_import(&stq, &handed);
+    if !import.is_empty() {
+        import.push_str("; ");
     }
     let line = format!("HISTFILE=/dev/null; {rc}{import}{launch}; exit");
     let deadline = tokio::time::Instant::now() + SHELL_STARTUP_TIMEOUT;
@@ -22968,7 +23022,8 @@ const FLEET_ROSTER_HEADER: &str = "\n## Workers you can reach (auto-generated, d
      to every worker, and peers the owner paired with you. Workers outside these are not listed, \
      because you cannot message them; work for them goes through the owner. Message one with \
      `amux send <name> --stdin`; wait on a peer's event with `amux signal wait <CARD> <name>` (the \
-     peer clears it with `amux signal raise <name>`).\n\n\
+     peer clears it with `amux signal raise <name>`). Send what changed, evidence (commit or MSG id), \
+     and any remaining ask. Name corrections explicitly. Use a separate Evidence: paragraph for long logs.\n\n\
      | worker | groups | description |\n|---|---|---|\n";
 
 /// The fleet roster every worker gets, regenerated on each write.
@@ -33161,11 +33216,16 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
                  Server-verified: the owner started the companion turn that sent this.]\n\n{text}"
             );
             relayed_by = Some(std::mem::take(&mut origin));
-        } else if let Some(stamped) = origin_stamped(&origin, name, &text) {
-            text = stamped;
-        } else if !origin.is_empty() && origin != name {
-            tracing::info!(session = name, origin = %origin, verdict = "origin_stamp_skipped_slash_command",
-                "peer slash command delivered bare; the origin is still recorded in history and on the queue row");
+        } else {
+            if let Some(delta) = super::peer_update::update(state, name, &origin, &text).await {
+                text = delta;
+            }
+            if let Some(stamped) = origin_stamped(&origin, name, &text) {
+                text = stamped;
+            } else if !origin.is_empty() && origin != name {
+                tracing::info!(session = name, origin = %origin, verdict = "origin_stamp_skipped_slash_command",
+                    "peer slash command delivered bare; the origin is still recorded in history and on the queue row");
+            }
         }
     }
     // A MEMBER'S WORDS SAY WHOSE THEY ARE (governance PR 14). A peer worker's
@@ -35209,6 +35269,18 @@ the words into an event filter, shows what it matched over the last 7 days, and 
 message when it fires. `amux events ls` lists every event and its fields; `amux subscriptions` lists \
 yours (`rm <id>` to stop one). Never poll in a loop for something an event already reports.";
 
+/// An owner's request is worked now. Owner, 2026-12-21: "For some reason theres
+/// always delayed dates ... when I issue a command I want it done asap unless
+/// stated otherwise." Lanes answered requests with schedules (a field "live
+/// 12-23", a listing "retired 01-06") for work nothing outside them blocked,
+/// and passed a peer's dates on as the answer.
+pub(crate) const OWNER_NOW_CONTEXT: &str = "# The owner's requests run now\n\n\
+When the owner asks for something, start it in this turn and carry it to done: on main and live \
+for code, sent or filed for anything else. Do not answer with a plan spread over later dates. Give \
+a later date only when the owner set one, or when something you cannot clear blocks the work now; \
+then name the blocker and do every part it does not block. A peer's date is not an answer to pass \
+on: ask the peer to do it now, and say so, or do it yourself when it is in your lane.";
+
 pub(crate) const BOARD_OFF_CONTEXT: &str = "# Board off for this worker\n\n\
 Every board switch is off for this worker, so you have no board: do not read, create, append to, \
 move or close board cards, and skip the board and task-ledger sections of CLAUDE.md. The board API \
@@ -35241,7 +35313,7 @@ pub fn compose_worker_context(name: &str, isolated: bool) -> String {
     let block = if crate::api::board_lifecycle::board_unused(name) {
         format!("{block}\n\n{BOARD_OFF_CONTEXT}")
     } else { block };
-    let block = format!("{block}\n\n{MEMORY_VERB_CONTEXT}\n\n{MESSAGES_CONTEXT}\n\n{EVENTS_CONTEXT}");
+    let block = format!("{block}\n\n{OWNER_NOW_CONTEXT}\n\n{MEMORY_VERB_CONTEXT}\n\n{MESSAGES_CONTEXT}\n\n{EVENTS_CONTEXT}");
     let roster = reachable_roster(name);
     let block = if roster.is_empty() { block } else { format!("{block}\n{roster}") };
     let velocity = crate::api::velocity::context_section(name);
@@ -37176,6 +37248,14 @@ pub(crate) async fn report_post(
                 "target": name,
             }),
         );
+    }
+    // A synchronous read from the current launch. Never enqueue it as a
+    // lifecycle event or replay a context snapshot from the status spool.
+    if let Some(action) = body["direction_check"].as_str() {
+        if origin != name || origin.is_empty() || !valid_session_name(name) {
+            return jresp(StatusCode::FORBIDDEN, json!({"error":"direction is private to this worker"}));
+        }
+        return j200(super::owner_direction::hook(state, name, body_str(body, "run_id"), action).await);
     }
     if body["native_status"].as_bool() == Some(true) {
         return super::native_status::post(state, name, body).await;
@@ -54078,6 +54158,59 @@ mod steer_boundary_tests {
     }
 
     #[tokio::test]
+    async fn owner_direction_reads_at_drain_and_hook_without_spawning_a_worker() {
+        let (state, dir) = tstate();
+        let _home = crate::api::settings::test_env::set_home(dir.path());
+        let worker = "direction-fixture";
+        let (run, _) = crate::api::native_status::begin_launch(worker, "claude").unwrap();
+        state.store.write_async(|c| {
+            ensure_fleet_tables(c)?;
+            c.execute_batch("INSERT INTO steering_queue(id,session,text,guard,queued_at) VALUES
+                ('scheduled','direction-fixture','Run step 3','sched:fixture',1),
+                ('human','direction-fixture','Run step 3','',1);
+                INSERT INTO cmd_history(session,text,type,ts,delivery,submit_verdict,origin,source_kind,source_ref) VALUES
+                ('direction-fixture','Wait for step 3','session',1,'direct','confirmed','ci','worker','ci'),
+                ('direction-fixture','/goal clear','user',2,'direct','confirmed','','owner','owner'),
+                ('direction-fixture','Pause step 3','user',3,'direct','confirmed','','owner','owner'),
+                ('direction-fixture','Save the notes','user',4,'direct','confirmed','','owner','owner'),
+                ('direction-fixture','Submit step 3','session',5,'direct','confirmed','ci','worker','ci');")?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let read = |id| crate::api::owner_direction::reminder(&state, worker, "Run step 3", SendOrigin::Owner, Some(id));
+        assert!(read("scheduled").await.unwrap().contains("Pause step 3"));
+        assert!(read("human").await.is_none());
+        let mut headers = HeaderMap::new();
+        let body = json!({"direction_check":"batch", "run_id":run});
+        assert_eq!(report_post(&state, worker, &headers, &body).await.status(), StatusCode::FORBIDDEN);
+        headers.insert("x-amux-session", worker.parse().unwrap());
+        async fn check(state: &AppState, name: &str, h: &HeaderMap, body: &Value) -> Value {
+            let resp = report_post(state, name, h, body).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 8192).await.unwrap()).unwrap()
+        }
+        let shadow = check(&state, worker, &headers, &body).await;
+        assert_eq!(shadow["shadow"], true, "{shadow}");
+        assert!(shadow["owner_msg"].is_number() && shadow["crossed_clear"].is_number(), "{shadow}");
+        assert_eq!(shadow["context"], "");
+        let compact = json!({"direction_check":"compact","run_id":run});
+        let result = check(&state, worker, &headers, &compact).await;
+        let text = result["context"].as_str().unwrap();
+        assert!(text.contains("Pause step 3") && text.contains("Save the notes") && text.contains("2 queued"), "{text}");
+        let stale = json!({"direction_check":"compact","run_id":"old"});
+        assert_eq!(check(&state, worker, &headers, &stale).await["measured"], false);
+        assert!(crate::api::native_status::history(&state.store.read().unwrap(), worker).is_empty());
+        state.store.write_async(|c| {
+            c.execute("INSERT INTO cmd_history(session,text,type,ts,delivery,submit_verdict,source_kind,source_ref)
+                VALUES('direction-fixture','Resume step 3','user',6,'direct','confirmed','owner','owner')", [])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        assert!(read("scheduled").await.is_none());
+        std::fs::create_dir_all(dir.path().join("sessions")).unwrap();
+        std::fs::write(dir.path().join("sessions/direction-fixture.env"), "CC_ISOLATED=1\n").unwrap();
+        assert_eq!(check(&state, worker, &headers, &compact).await["measured"], false);
+    }
+
+    #[tokio::test]
     async fn empty_control_probe_never_becomes_queued_boot_work() {
         let (state, _tmp) = tstate();
         for text in ["", " "] {
@@ -61250,6 +61383,8 @@ mod commit_shape_tests {
         // A Messages delivery is a person's request, not pasted text (2026-10-28).
         assert!(launch.contains(super::MESSAGES_CONTEXT), "{launch}");
         assert!(launch.contains(super::EVENTS_CONTEXT), "every non-isolated worker learns it can subscribe: {launch}");
+        // An owner's request is worked now, not scheduled for later dates (owner, 2026-12-21).
+        assert!(launch.contains("# The owner's requests run now"), "{launch}");
         assert!(!super::compose_worker_context("memapp", true).contains("# amux Messages"), "isolated workers get no injected guide");
 
         // A worker that launched before an amux update changed its
@@ -62818,9 +62953,41 @@ mod spawn_argv_secret_tests {
         let argv_block = &src[new_session..new_session + argv_end];
         assert!(!argv_block.contains("vault_values"), "vault values must not reach new-session argv");
         let import_fn = src.find("let vault_import = |target: &str, stale_vault_keys: &[String]|").expect("importer");
-        let body = &src[import_fn..import_fn + 600];
-        assert!(body.contains("show-environment -s -t") && !body.contains("value"),
+        let body = &src[import_fn..import_fn + 400];
+        assert!(body.contains("session_env_import(target, &vault_keys)") && !body.contains("value"),
             "the typed import names keys only: {body}");
+    }
+
+    /// 2026-12-21: one tmux call per vault key ran every worker with 12 or more
+    /// keys out of its startup budget. Runs the real line in the shells a worker
+    /// can have, against a stand-in tmux that counts its calls.
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_imports_every_vault_key_with_one_tmux_call() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let env = "A_KEY=\"q\\\"d\\$HOME \\`x\\` \\\\ 'one'\"; export A_KEY;\nB_KEY=\"line1\nline2\"; export B_KEY;\nunset GONE;\nSCOPED=\"from tmux\"; export SCOPED;\n";
+        std::fs::write(dir.path().join("env"), env).unwrap();
+        let fake = dir.path().join("tmux");
+        std::fs::write(&fake, format!("#!/bin/sh\necho call >> '{0}/calls'\ncat '{0}/env'\n", dir.path().display())).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let keys: Vec<String> = ["A_KEY", "B_KEY", "MISSING_KEY"].iter().map(|k| k.to_string()).collect();
+        let line = super::session_env_import("=amux-w", &keys);
+        assert_eq!(super::session_env_import("=amux-w", &[]), "");
+        let mut ran = 0;
+        for shell in ["/bin/bash", "/bin/zsh"].iter().filter(|s| std::path::Path::new(s).exists()) {
+            let _ = std::fs::remove_file(dir.path().join("calls"));
+            let script = dir.path().join("command");
+            // A child process prints them, so this also proves they are exported.
+            std::fs::write(&script, format!("SCOPED=mine\n{line}\n/bin/sh -c 'printf \"%s|%s|%s\" \"$A_KEY\" \"$B_KEY\" \"${{MISSING_KEY-none}}\"'\nprintf '|%s' \"$SCOPED\"\n")).unwrap();
+            let out = std::process::Command::new(shell).arg("-c").arg(format!(". '{}'", script.display()))
+                .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display())).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "q\"d$HOME `x` \\ 'one'|line1\nline2|none|mine",
+                "{shell}: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(std::fs::read_to_string(dir.path().join("calls")).unwrap().lines().count(), 1, "{shell}");
+            ran += 1;
+        }
+        assert!(ran > 0, "no shell to test with");
     }
 
     /// Deferring is only half of it: a set-environment nobody imports leaves the

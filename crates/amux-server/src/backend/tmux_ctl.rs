@@ -305,7 +305,7 @@ async fn spawn(args: &[&str], timeout: Duration) -> Option<std::process::Output>
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let out = match tokio::time::timeout(timeout, cmd.output()).await {
+    let out = match tokio::time::timeout(timeout, crate::spawn_guard::output(&mut cmd)).await {
         Ok(Ok(out)) => Some(out),
         _ => None,
     };

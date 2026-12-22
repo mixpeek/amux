@@ -3180,6 +3180,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/computer/mac/broker/result",
         methods: &["POST"],
     },
+    RouteEntry {
+        path: "/api/computer/mac/control",
+        methods: &["GET", "POST"],
+    },
     // -- file viewer / files / fs
     RouteEntry {
         path: "/api/file",
@@ -3339,6 +3343,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/versions/restore",
+        methods: ANY,
+    },
+    RouteEntry {
+        path: "/api/record-versions",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/record-versions/restore",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/versions/pin",
         methods: ANY,
     },
     RouteEntry {
@@ -4961,6 +4977,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/recordings/{id}/transcribe",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/recordings/{id}/trim",
         methods: &["POST"],
     },
     // Recording sessions (docs/design/recorder.md).

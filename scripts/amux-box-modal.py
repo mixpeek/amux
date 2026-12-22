@@ -31,7 +31,10 @@ import modal  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 APP = os.environ.get("AMUX_BOX_MODAL_APP", "amux-box")
-BASE = os.environ.get("AMUX_BOX_MODAL_BASE_IMAGE", "ghcr.io/mixpeek/amux:latest")
+# :main, as every other cloud server follows (cloud-image-main.yml). :latest moves only with a full
+# cloud deploy, so a box could be older than this Mac, whose settings it then refused to import
+# ("bundle schema 207 is newer than this server's 206", 2026-12-21).
+BASE = os.environ.get("AMUX_BOX_MODAL_BASE_IMAGE", "ghcr.io/mixpeek/amux:main")
 ENTRY = REPO / "cloud" / "modal" / "box-entry.sh"
 DOOR = REPO / "cloud" / "desktop" / "door.py"
 STATE = Path(os.environ.get("AMUX_BOX_DIR") or Path.home() / ".amux" / "boxes") / "modal-image.json"
@@ -146,13 +149,27 @@ def cmd_create():
     out({"sandbox_id": sb.object_id, "url": url, "image_id": img.object_id, "image_reused": reused})
 
 
+# Modal's stdin writer holds 2 MiB between drains and raises BufferError past it: `--dir` with a
+# 436 MB folder failed on its first write (2026-12-21).
+STDIN_CHUNK = 1 << 20
+
+
+def send_stdin(src, dst) -> int:
+    """Everything `src` has, to a Modal process's stdin, drained every chunk; returns the bytes sent."""
+    n = 0
+    while chunk := src.read(STDIN_CHUNK):
+        dst.write(chunk)
+        dst.drain()
+        n += len(chunk)
+    return n
+
+
 def cmd_exec(sid, argv):
     sb = modal.Sandbox.from_id(sid)
     # Bytes both ways: `amux box pull` streams a tar archive out, `--dir` streams one in.
     p = sb.exec("bash", "-lc", " ".join(argv) if len(argv) != 1 else argv[0], text=False)
-    data = sys.stdin.buffer.read() if not sys.stdin.isatty() else b""
-    if data:
-        p.stdin.write(data)
+    if not sys.stdin.isatty():
+        send_stdin(sys.stdin.buffer, p.stdin)
     p.stdin.write_eof()
     p.stdin.drain()
     for chunk in p.stdout:

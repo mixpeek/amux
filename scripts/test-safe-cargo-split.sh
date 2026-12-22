@@ -6,10 +6,13 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/scs.XXXXXX")"; trap 'rm -rf -- "${T:?}"' EXIT
-mkdir -p "$T/bin" "$T/target"
+mkdir -p "$T/bin" "$T/target" "$T/home"
 printf '#!/bin/sh\necho "$*" >> "%s/calls"\n' "$T" > "$T/bin/cargo"; chmod +x "$T/bin/cargo"
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
-run() { rm -f "$T/calls"; env PATH="$T/bin:$PATH" CARGO_TARGET_DIR="$T/target" AMUX_CARGO_HOST_MB=98304 AMUX_CARGO_NICE=0 "$@" >"$T/out" 2>&1; }
+# A private HOME keeps this out of the machine's real build line, where it waited
+# behind gates past the push hooks' 900 s limit (2026-12-21).
+# _TC_RECEIPT=1 skips the test receipt, a git snapshot of about 20 s per call.
+run() { rm -f "$T/calls"; env HOME="$T/home" _TC_RECEIPT=1 PATH="$T/bin:$PATH" CARGO_TARGET_DIR="$T/target" AMUX_CARGO_HOST_MB=98304 AMUX_CARGO_NICE=0 "$@" >"$T/out" 2>&1; }
 run bash "$ROOT/scripts/safe-cargo.sh" nextest run --workspace -E 'kind(lib)'
 [ "$(sed -n 1p "$T/calls" 2>/dev/null)" = "test --no-run --workspace --lib --quiet" ] && [ "$(sed -n 2p "$T/calls")" = "nextest run --workspace -E kind(lib)" ] \
   && ok "nextest --workspace: lib tests are built first, then the run" || bad "nextest calls: $(tr '\n' '|' < "$T/calls" 2>/dev/null)"

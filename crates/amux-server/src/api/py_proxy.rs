@@ -174,6 +174,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/upload", "chunked upload protocol (api/upload.rs)"),
     ("/api/uploads", "serving uploaded files (api/upload.rs)"),
     ("/api/versions", "versions kept of a file: list, show, restore (api/versions.rs)"),
+    ("/api/record-versions", "versions of a record from the state-events journal: list, restore (api/record_versions.rs)"),
     ("/api/groups", "group list + per-group config (api/groups.rs)"),
     ("/api/tags", "legacy spelling of the group list (api/groups.rs)"),
     ("/api/journal", "journal"),

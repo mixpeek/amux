@@ -2963,6 +2963,10 @@ impl Deliverer for LiveDeliverer {
     }
 
     async fn deliver(&self, sched: &DurableSchedule, source: &str) -> RunOutcome {
+        // Inspect the full command before a long brief becomes a pointer.
+        // Adoption of an already-running shell never calls deliver again.
+        crate::api::owner_direction::review_schedule(&self.state, sched.str_field("session").trim(),
+            sched.id(), sched.str_field("command")).await;
         if sched.str_field("kind") == "shell" {
             // NOT GATED BY THE RESERVE, and the exemption is the point: a shell
             // schedule wakes no model turn, so it consumes none of the plan

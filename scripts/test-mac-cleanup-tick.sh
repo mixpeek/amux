@@ -183,6 +183,15 @@ check "unknown physical RAM never fires"   "no"  "$(family_exceeds 46514176 0 15
 # division by zero, which also returns non-zero and reads as "did not fire".
 # The observable difference is the error on stderr, so assert THAT.
 check "unknown physical RAM produces no awk error" "" "$(family_exceeds 46514176 0 15 2>&1 >/dev/null)"
+# 2026-12-21: an rsync's 23.8G was mapped file pages; its footprint was 16M.
+FT=$(mktemp "${TMPDIR:-/tmp}/fam-top-test.XXXXXX")
+printf 'Processes: 900 total\nPID    MEM\n101 16M\n102 9G+\n103 3136K-\n' > "$FT"
+FROWS=$(printf '%s\n' "101 700 24956108 00:30:00" "102 800 1048576 01:00:00" "103 800 4096 00:10" "104 800 2048 00:10")
+check "by resident size the mapped file wins" "700" "$(printf '%s\n' "$FROWS" | top_family | awk '{print $1}')"
+check "by footprint the family holding memory wins" "800 9442368" "$(printf '%s\n' "$FROWS" | rows_by_footprint "$FT" | top_family | awk '{print $1, $2}')"
+check "a pid top does not list keeps its resident size" "2048" "$(printf '%s\n' "$FROWS" | rows_by_footprint "$FT" | awk '$1==104{print $3}')"
+check "a mapped file alone is under the share" "no" "$(family_exceeds "$(printf '%s\n' "101 700 24956108 00:30:00" | rows_by_footprint "$FT" | top_family | awk '{print $2}')" 100663296 15 && echo yes || echo no)"
+rm -f "$FT"
 check "a 40h family is past a 12h ceiling" "yes" "$(family_too_old 144000 12 && echo yes || echo no)"
 check "a young family is not"              "no"  "$(family_too_old 600 12 && echo yes || echo no)"
 
@@ -261,7 +270,7 @@ case "$out" in *"largest family"*"under the"*) echo "  ok   under both threshold
 echo "7c2. this suite never lets the cargo-target arm near the real tree"
 out=$(AMUX_CLEANUP_PURGE_CMD=true AMUX_CLEANUP_FREE_FLOOR_GB=0 AMUX_CLEANUP_PRESSURE_PURGE=99 \
       AMUX_CLEANUP_SNAPSHOT_FLOOR_GB=999999 AMUX_CLEANUP_AGENTS="" AMUX_CLEANUP_REPORT_GB=99999 "$TICK" --dry-run 2>&1)
-check "the arm scanned no roots under this suite" "yes" "$(printf '%s' "$out" | grep -q 'cargo targets: found 0 under 0 root(s)' && echo yes || echo no)"
+check "the arm scanned no roots under this suite" "yes" "$(grep -qE 'cargo targets: found 0 \([0-9]+ untagged\) under 0 root\(s\)' <<< "$out" && echo yes || echo no)"
 
 echo "7d. the stale-process arm parses 08 and 09 in elapsed times (bash reads them as octal)"
 # 2026-09-24: SCHED-465 printed "value too great for base" because this arm did its
