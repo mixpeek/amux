@@ -598,7 +598,7 @@ fn scan_skill_uses(projects: &Path) -> (usize, Vec<SkillUse>) {
     (files.len(), out)
 }
 
-fn claude_projects_dir() -> PathBuf {
+pub(crate) fn claude_projects_dir() -> PathBuf {
     std::env::var("CLAUDE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {

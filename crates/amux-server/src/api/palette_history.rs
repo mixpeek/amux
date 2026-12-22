@@ -31,7 +31,7 @@ pub fn routes() -> Router<AppState> {
 
 /// What the palette can open; anything else is refused.
 const KINDS: &[&str] = &[
-    "worker", "view", "file", "card", "group", "schedule", "action", "pin", "connector", "skill", "secret", "payment",
+    "worker", "view", "file", "card", "group", "schedule", "action", "pin", "connector", "skill", "secret", "payment", "chat",
 ];
 /// Rows kept, newest first. Older rows add nothing a person would notice.
 const KEEP_VISITS: i64 = 500;

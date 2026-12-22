@@ -381,6 +381,28 @@ fn helper_cli_command(cli: &str, prompt: &str, model: &str) -> std::process::Com
     cmd
 }
 
+/// Where `helper_answer` would send a prompt now, without sending one: a
+/// local ollama model (at `url`), the Anthropic Messages API (a key is set),
+/// or only the helper CLI. Callers on a latency budget (dictation cleanup)
+/// use it to skip a model that cannot answer in time instead of waiting for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HelperRoute {
+    Ollama { model: String, url: String },
+    Api { model: String },
+    Cli { model: String },
+}
+
+pub(crate) fn helper_route() -> HelperRoute {
+    let model = resolve_helper_model();
+    if is_ollama_model(&model) {
+        return HelperRoute::Ollama { model, url: ollama_url() };
+    }
+    if std::env::var("ANTHROPIC_API_KEY").map(|k| !k.trim().is_empty()).unwrap_or(false) {
+        return HelperRoute::Api { model };
+    }
+    HelperRoute::Cli { model }
+}
+
 pub(crate) async fn helper_answer(prompt: &str) -> Result<(String, String), (StatusCode, String)> {
     // AF-86: helper_answer makes UP TO TWO bounded attempts (a fast primary —
     // ollama or the Anthropic API — then the CLI), each capped at

@@ -907,6 +907,7 @@ extension AppDelegate {
             saveConfig(cfg)
             config = cfg
             dlog("verdict=settings_limit_set name=\(name) value=\(v.map { String($0) } ?? "default")")
+        case "dictation": GlobalDictation.shared.setMacSetting(name, m["value"])
         case "update-check": Updater.shared.check(); return
         case "update-install": Updater.shared.install(); return
         default:
@@ -958,6 +959,7 @@ extension AppDelegate {
                 "snapToGrid": c.snapToGrid ?? true,
                 "zoomAllWindows": c.zoomAllWindows ?? true,
             ],
+            "dictation": GlobalDictation.shared.macSettings(),
             "computerUseNow": MacComputer.shared.stateLine,
             "openAtLoginNow": openAtLoginStatus,
             "spacesCanMove": Spaces.canMove,

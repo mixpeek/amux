@@ -250,6 +250,17 @@ enum AmuxClient {
         return data
     }
 
+    /// GET an amux API path as the owner, returning the decoded object.
+    /// Keyboard dictation reads its settings with it (GET /api/dictation/settings).
+    static func getJSON(path: String, server: URL) async throws -> [String: Any] {
+        let data = try await authedData({
+            var req = URLRequest(url: server.appendingPathComponent(path), timeoutInterval: 15)
+            req.httpMethod = "GET"
+            return req
+        }, server: server)
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
     /// POST a JSON body to an amux API path as the owner, returning the decoded
     /// object. The app's location history upload uses this (AMUX-5458): the same
     /// per-process bootstrap and one retry on a 401 as every other call here.
@@ -271,11 +282,12 @@ enum AmuxClient {
     /// file is never read into memory. Throws on anything but a 2xx; returns
     /// the server's JSON object, or an empty one when the body is not JSON.
     static func uploadFile(_ fileURL: URL, to url: URL, contentType: String,
-                           server: URL) async throws -> [String: Any] {
+                           server: URL, headers: [String: String] = [:]) async throws -> [String: Any] {
         func build() -> URLRequest {
             var req = URLRequest(url: url, timeoutInterval: 120)
             req.httpMethod = "POST"
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
             return req
         }
         var req = build()

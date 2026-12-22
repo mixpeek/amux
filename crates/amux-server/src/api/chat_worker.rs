@@ -103,6 +103,27 @@ pub(crate) fn converse_key(worker: &str) -> String {
     format!("{worker}{CONVERSE_SUFFIX}")
 }
 
+/// CHAT SESSIONS (owner, 2026-12-20, MSG-159186: "It should not be workers ...
+/// It should just be chat sessions"). A conversation in the Chat tab is a lane
+/// of this engine keyed `<id>@thread`, with its record and state in
+/// `chat_threads.rs`. It belongs to no worker. docs/design/chat-sessions.md.
+pub(crate) const THREAD_SUFFIX: &str = "@thread";
+
+pub(crate) fn thread_key(id: &str) -> String {
+    format!("{id}{THREAD_SUFFIX}")
+}
+
+/// The chat id a lane key names, or None for any other key.
+pub(crate) fn thread_id(key: &str) -> Option<&str> {
+    key.strip_suffix(THREAD_SUFFIX).filter(|id| super::chat_threads::valid_id(id))
+}
+
+/// A lane that is not a worker: a worker's Chat tab or Converse sidecar, or a
+/// chat session. None of them has a launch record, fleet status or steering.
+pub(crate) fn is_side_lane(name: &str) -> bool {
+    companion_parent(name).is_some() || thread_id(name).is_some()
+}
+
 /// The worker a companion key (Chat tab or Converse sidecar) belongs to, or
 /// the name itself. For attributing a companion's sends to its worker.
 pub(crate) fn lane_owner(name: &str) -> &str {
@@ -137,6 +158,9 @@ fn companion_meta_path_for(key: &str) -> Option<std::path::PathBuf> {
 /// the same provider default as terminal launch; inheriting global config here
 /// can select a desktop-only model that a ChatGPT CLI account cannot use.
 fn parse_env(name: &str) -> super::session_verbs::EnvFile {
+    if let Some(id) = thread_id(name) {
+        return super::chat_threads::thread_env(id);
+    }
     let Some(worker) = companion_parent(name) else {
         return super::session_verbs::parse_env(name);
     };
@@ -170,6 +194,9 @@ fn parse_env(name: &str) -> super::session_verbs::EnvFile {
 
 /// A chat lane's meta: the worker meta, or a companion's own file.
 pub(crate) fn load_meta(name: &str) -> serde_json::Map<String, Value> {
+    if let Some(id) = thread_id(name) {
+        return super::chat_threads::load(id);
+    }
     let Some(path) = companion_meta_path_for(name) else {
         return super::session_verbs::load_meta(name);
     };
@@ -181,6 +208,10 @@ pub(crate) fn load_meta(name: &str) -> serde_json::Map<String, Value> {
 }
 
 fn update_meta(name: &str, updates: &[(&str, Value)]) {
+    // A chat session's state is in its own record, never in sessions/.
+    if let Some(id) = thread_id(name) {
+        return super::chat_threads::update(id, updates);
+    }
     let Some(path) = companion_meta_path_for(name) else {
         return super::session_verbs::update_meta(name, updates);
     };
@@ -323,6 +354,9 @@ pub(crate) async fn companion_route(
 /// Does this chat lane exist? A chat worker has an env file; a Chat tab
 /// exists whenever its worker does.
 pub(crate) fn lane_exists(name: &str) -> bool {
+    if let Some(id) = thread_id(name) {
+        return super::chat_threads::exists(id);
+    }
     match companion_parent(name) {
         Some(worker) => env_path(worker).exists(),
         None => super::session_verbs::valid_session_name(name) && env_path(name).exists(),
@@ -627,9 +661,9 @@ async fn report_state(state: &AppState, name: &str, st: &str, event: &str, turn:
 /// `extra` keys (tool name, model, conversation id) ride along the way a
 /// provider hook's payload would carry them.
 async fn report_state_with(state: &AppState, name: &str, st: &str, event: &str, turn: &str, extra: Value) {
-    // A Chat tab is not a worker: it has no fleet status of its own, and its
-    // live state reaches the tab through the chat stream.
-    if companion_parent(name).is_some() {
+    // A Chat tab (or a chat session) is not a worker: it has no fleet status
+    // of its own, and its live state reaches the tab through the chat stream.
+    if is_side_lane(name) {
         return;
     }
     let meta = load_meta(name);
@@ -677,7 +711,7 @@ impl ExecutionAdapter for ChatAdapter {
             return Dispatch::Handled((false, format!("chat worker dir {dir}: {e}")));
         }
         let provider = provider_of(name);
-        if companion_parent(name).is_some() {
+        if is_side_lane(name) {
             // No launch record, no session.started event and no steering
             // sweep: those belong to workers.
             update_meta(
@@ -853,8 +887,11 @@ async fn pump(state: AppState, name: String) {
             }
         }
     }
-    // The turn boundary: the same trigger an idle hook report fires.
-    super::session_verbs::steer_deliver_for_session(&state, &name).await;
+    // The turn boundary: the same trigger an idle hook report fires. A chat
+    // session takes no steering: nothing but the owner sends to it.
+    if thread_id(&name).is_none() {
+        super::session_verbs::steer_deliver_for_session(&state, &name).await;
+    }
 }
 
 /// What one provider invocation produced: the same assembly the stream
@@ -1189,6 +1226,9 @@ async fn finish_turn(
         TurnFiles::new(&turn_id, attempt).remove();
     }
     lane.publish(json!({"type": "done", "turn_id": turn_id, "message": msg}));
+    if let Some(id) = thread_id(name) {
+        super::chat_threads::turn_finished(id, &msg, error.as_deref());
+    }
     match &error {
         None => tracing::info!(session = %name, turn = %turn_id, duration_ms,
             chars = a.text.len(), tools = a.tools.len(), interrupted, measured = true,
@@ -1887,6 +1927,12 @@ async fn execute(
             &super::session_verbs::headless_turn_prelude(worker, provider, &work_dir),
             name,
         ),
+        // A chat session: the global scope (the owner's account and
+        // environment), its own identity, and auto-memory off like a Chat tab.
+        None if thread_id(name).is_some() => companion_prelude(
+            &super::session_verbs::headless_turn_prelude(name, provider, &work_dir),
+            name,
+        ),
         None => super::session_verbs::headless_turn_prelude(name, provider, &work_dir),
     };
     // Vault secrets: a Chat tab runs with its worker's, resolved at every turn
@@ -1904,7 +1950,9 @@ async fn execute(
     // The companion context is computed before the spawn: the prompt reaches
     // the provider through the turn's stdin file.
     let companion_of = cfg.get_or("CC_COMPANION_OF", "").trim().to_string();
-    let text: String = if companion_of.is_empty() {
+    let text: String = if thread_id(name).is_some() {
+        super::chat_threads::turn_prompt(fresh, text)
+    } else if companion_of.is_empty() {
         text.to_string()
     } else {
         companion_prompt_for(state, name, &companion_of, fresh, text).await
@@ -2485,6 +2533,13 @@ pub async fn recover_all(state: &AppState) -> (usize, usize, usize) {
             resumed += r;
         }
     }
+    // Chat sessions recover the same way: a turn outlives a restart.
+    for key in super::chat_threads::keys() {
+        workers += 1;
+        let (i, r) = recover(state, &key).await;
+        interrupted += i;
+        resumed += r;
+    }
     let dir = home().join("sessions");
     let Ok(rd) = std::fs::read_dir(&dir) else {
         return (workers, interrupted, resumed);
@@ -2965,9 +3020,13 @@ pub(crate) async fn history_route(
     State(state): State<AppState>,
     AxumPath(name): AxumPath<String>,
     RawQuery(q): RawQuery,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     if !lane_exists(&name) {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "unknown worker"}))).into_response();
+    }
+    if let Some(refusal) = super::chat_threads::refuse_lane(&name, &headers, false) {
+        return refusal;
     }
     let limit = qs_i64(&q, "limit").unwrap_or(200).clamp(1, 1000);
     let before = qs_i64(&q, "before");
@@ -2997,7 +3056,11 @@ pub(crate) async fn history_route(
     };
     let queue = queue_view(&lane.queue.lock().unwrap());
     let queued = queue.len();
-    let wt = super::worker_exec::worker_type_of(&name);
+    let wt = if thread_id(&name).is_some() {
+        WorkerTypeId::parse(WorkerTypeId::CHAT).unwrap_or_default()
+    } else {
+        super::worker_exec::worker_type_of(&name)
+    };
     Json(json!({
         "name": name,
         "worker_type": wt,
@@ -3034,6 +3097,9 @@ pub(crate) async fn stream_route(
 ) -> Response {
     if !lane_exists(&name) {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "unknown worker"}))).into_response();
+    }
+    if let Some(refusal) = super::chat_threads::refuse_lane(&name, &headers, false) {
+        return refusal;
     }
     let params = super::fs::parse_qs(q.as_deref().unwrap_or(""));
     // Last-Event-ID wins: on an automatic reconnect the browser sends the
@@ -3118,9 +3184,12 @@ fn sse_event(serialized: &str) -> Event {
 /// `POST /api/sessions/{name}/chat/interrupt`: stop the running turn and
 /// keep the worker (and its queue). The chat equivalent of pressing Escape in
 /// a terminal worker. The partial reply is kept and marked interrupted.
-pub(crate) async fn interrupt_route(AxumPath(name): AxumPath<String>) -> Response {
+pub(crate) async fn interrupt_route(AxumPath(name): AxumPath<String>, headers: axum::http::HeaderMap) -> Response {
     if !lane_exists(&name) {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "unknown worker"}))).into_response();
+    }
+    if let Some(refusal) = super::chat_threads::refuse_lane(&name, &headers, true) {
+        return refusal;
     }
     let (interrupted, detail) = interrupt_turn(&name);
     Json(json!({"ok": true, "interrupted": interrupted, "detail": detail})).into_response()

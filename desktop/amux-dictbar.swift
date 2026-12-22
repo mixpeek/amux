@@ -3,6 +3,7 @@ import AVFoundation
 import AudioToolbox
 import ApplicationServices
 import Carbon.HIToolbox
+import CoreAudio
 
 // Dictation into any app (owner, 2026-12-12: "make it as smooth as" Athena's,
 // "across the entire Mac experience. And it's global."). Athena, studied from
@@ -46,6 +47,7 @@ final class GlobalDictation {
     private var micAt: Date?
     private var target: NSRunningApplication?
     private var cancelAsked = false
+    fileprivate var takeSerial = 0         // one more per take: a late restore knows a new take began
     private var limitWork: DispatchWorkItem?
     private var escKey: EventHotKeyRef?
 
@@ -103,12 +105,24 @@ final class GlobalDictation {
         if !desktopTestMode, let m = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { [weak self] e in self?.globalEvent(e) }) {
             monitors.append(m)
         }
-        // 🌐 let go after amux came to the front mid-take.
-        if let m = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged], handler: { [weak self] e in
-            if e.keyCode == 63, !e.modifierFlags.contains(.function), self?.held == true { self?.globeChanged(down: false) }
+        // The hold key let go after amux came to the front mid-take; and a hold
+        // key other than 🌐 pressed in amux dictates into the page, as 🌐 does
+        // there (amux-workspace.swift has 🌐).
+        if let m = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { [weak self] e in
+            guard let self = self else { return e }
+            if e.type == .flagsChanged, self.held, Self.prefs.hold.isDown(keyCode: e.keyCode, flags: e.modifierFlags.rawValue) == false {
+                self.globeChanged(down: false)
+            } else if !desktopTestMode {
+                self.amuxFrontKey(keyCode: e.type == .flagsChanged ? e.keyCode : nil, flags: e.modifierFlags.rawValue)
+            }
             return e
         }) { monitors.append(m) }
-        dlog("verdict=global_dictation_ready accessibility=\(AXIsProcessTrusted() ? 1 : 0) place=\(b.place.rawValue)")
+        adoptLeftovers()
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.releaseHolds(why: "quit", globeDelay: 0)
+        }
+        if let why = applyChord() { dlog("verdict=global_dictation_toggle_key_refused why=\(why.replacingOccurrences(of: " ", with: "_"))") }
+        dlog("verdict=global_dictation_ready accessibility=\(AXIsProcessTrusted() ? 1 : 0) place=\(b.place.rawValue) hold_key=\(Self.prefs.holdKey) toggle_key=\(Self.prefs.toggleChord.isEmpty ? "-" : Self.prefs.toggleChord) mute_output=\(Self.prefs.muteOutput ? 1 : 0)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.prepare(); self?.refreshDictionary() }
         // ⌘⌃V pastes the last dictation again (Athena's shortcut). A quiet test
         // copy takes none of the owner's keys.
@@ -150,14 +164,11 @@ final class GlobalDictation {
     // ── 🌐 ──
 
     /// An app that already dictates on a held fn: both would paste the same words.
-    private func fnOwner() -> String? { fnOwnerName }
+    /// Only while 🌐 is the hold key: Right ⌥ or Right ⌘ leave fn to that app.
+    private func fnOwner() -> String? { Self.prefs.hold == .fn ? fnOwnerName : nil }
 
     private func globalEvent(_ e: NSEvent) {
-        if e.type == .flagsChanged {
-            if e.keyCode == 63 { globeChanged(down: e.modifierFlags.contains(.function)) }
-            else if down { used = true; cancelPrelisten() }
-            return
-        }
+        if e.type == .flagsChanged { holdKeyEvent(keyCode: e.keyCode, flags: e.modifierFlags.rawValue); return }
         // A key with 🌐 (fn+arrow is Home or End) is not dictation.
         if down && !held { used = true; cancelPrelisten() }
     }
@@ -175,7 +186,7 @@ final class GlobalDictation {
             let w = DispatchWorkItem { [weak self] in
                 guard let self = self, self.down, !self.used else { return }
                 self.held = true
-                self.begin(how: "fn")
+                self.begin(how: Self.prefs.hold.rawValue)
             }
             holdWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: w)
@@ -305,6 +316,8 @@ final class GlobalDictation {
         stopAsked = false
         cancelAsked = false
         holdEscape(true)
+        takeSerial += 1
+        takeHolds(how: how)
         // A take nobody ended would hold the microphone for good.
         let limit = desktopTestMode ? Double(ProcessInfo.processInfo.environment["AMUX_DICTATION_MAX_S"] ?? "") ?? 900 : 900
         let lw = DispatchWorkItem { [weak self] in
@@ -338,6 +351,8 @@ final class GlobalDictation {
                 self.holdEscape(false)
                 self.limitWork?.cancel()
                 self.stopMic()
+                self.releaseHolds(why: "start_failed", globeDelay: 0.6)
+                self.electronDone(why: "start_failed")
                 self.bar?.recording(false)
                 let why = (error as? DictationError)?.errorDescription ?? error.localizedDescription
                 dlog("verdict=global_dictation_unavailable why=\(why)")
@@ -353,6 +368,7 @@ final class GlobalDictation {
         limitWork?.cancel()
         holdEscape(false)
         stopMic()
+        releaseHolds(why: cancelled ? "cancel" : tooLong ? "time_limit" : "stop", globeDelay: 0.6)
         lock.lock(); take = nil; lock.unlock()
         bar?.recording(false)
         chime("Pop")
@@ -368,6 +384,7 @@ final class GlobalDictation {
                     let keep = !cancelled && r.ms >= 800 && (r.audio?.count ?? 0) > 2000
                     dlog("verdict=global_dictation_\(cancelled ? "cancelled" : "empty") ms=\(r.ms) sent_to_server=\(keep ? 1 : 0)")
                     if keep { self.save(r, ms: ms) }
+                    self.electronDone(why: "empty")
                     self.bar?.say(cancelled ? "Cancelled" : keep ? "Heard nothing here. Sent to amux to transcribe" : "Heard nothing")
                     return
                 }
@@ -376,6 +393,7 @@ final class GlobalDictation {
                 if cancelled {
                     // Not typed and not stored: you threw it away. Undo does both.
                     dlog("verdict=global_dictation_cancelled words=\(words) ms=\(ms)")
+                    self.electronDone(why: "cancel")
                     self.bar?.say("Cancelled \u{00B7} click to undo", seconds: 5) { [weak self] in
                         guard let self = self, !self.running else { return }
                         self.target = NSWorkspace.shared.frontmostApplication
@@ -387,13 +405,14 @@ final class GlobalDictation {
                 }
                 // Past the limit you may be anywhere by now: it is kept, not typed.
                 if tooLong {
+                    self.electronDone(why: "time_limit")
                     self.lastText = text
                     self.bar?.say("Stopped after 15 minutes. It is in Dictation history", seconds: 8)
                     self.save(r, ms: ms)
                     return
                 }
                 let pasted = self.paste(text)
-                if pasted { self.watchEdits(of: text) }
+                if pasted { self.watchEdits(of: text) } else { self.electronDone(why: "not_pasted") }
                 self.lastStopToTextMs = Int(Date().timeIntervalSince(stopAt) * 1000)
                 dlog("verdict=global_dictation_done words=\(words) ms=\(ms) finish_ms=\(r.finishMs) stop_to_text_ms=\(self.lastStopToTextMs) pasted=\(pasted ? 1 : 0) dict_words=\(self.dictionary.count) dict_changed=\(text == r.text ? 0 : 1) app=\(self.target?.bundleIdentifier ?? "-")")
                 self.save(r, ms: ms)
@@ -401,6 +420,7 @@ final class GlobalDictation {
             } catch {
                 self.running = false
                 self.prepare()
+                self.electronDone(why: "failed")
                 dlog("verdict=global_dictation_failed error=\(error.localizedDescription)")
                 self.bar?.say("Dictation failed")
             }
@@ -1109,8 +1129,9 @@ final class BarView: NSView {
 extension GlobalDictation {
     /// What hovering the bar says: how to dictate from here.
     var fnHint: String {
-        if let who = fnOwnerName { return "Click to dictate (fn is \(who)'s)" }
-        return "Dictate  fn"
+        let k = GlobalDictation.prefs.hold
+        if k == .fn, let who = fnOwnerName { return "Click to dictate (fn is \(who)'s)" }
+        return "Dictate  \(k.short)"
     }
     fileprivate var fnOwnerName: String? {
         if desktopTestMode { return nil }
@@ -1139,6 +1160,10 @@ extension GlobalDictation {
         case "esc": cancel()
         case "paste-last": pasteLast()
         case "dict": refreshDictionary()
+        case "key":
+            // A flagsChanged from another app: keyCode and modifier flags as numbers.
+            holdKeyEvent(keyCode: UInt16(v("code") ?? "") ?? 0, flags: UInt(v("flags") ?? "") ?? 0)
+        case "toggle": toggleKey()
         case "picture": if let p = v("path") { bar?.picture(to: p) }
         case "hover": bar?.hover(v("on") != "0")
         case "dock": if let p = DictBarPlace(rawValue: v("place") ?? "") { bar?.dock(p) }
@@ -1155,7 +1180,9 @@ extension GlobalDictation {
         guard let path = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_STATE"], let b = bar else { return }
         let st: [String: Any] = ["shows": "\(b.shows)", "place": b.place.rawValue, "frame": NSStringFromRect(b.frame),
                                  "visible": b.visible, "running": running, "text": lastText,
-                                 "stop_to_text_ms": lastStopToTextMs, "label": b.label, "dictionary": dictionary.count]
+                                 "stop_to_text_ms": lastStopToTextMs, "label": b.label, "dictionary": dictionary.count,
+                                 "hold_key": Self.prefs.holdKey, "toggle_key": Self.prefs.toggleChord, "chord_note": Self.chordNote,
+                                 "mute_output": Self.prefs.muteOutput, "restore": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.restoreStore.value))) ?? [:]]
         if let d = try? JSONSerialization.data(withJSONObject: st) { try? d.write(to: URL(fileURLWithPath: path + ".dictbar")) }
     }
 }
@@ -1195,7 +1222,8 @@ extension GlobalDictation {
         // The app reads the paste a moment after ⌘V.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             guard let el = GlobalDictation.focusedField(), let base = GlobalDictation.axValue(el), base.contains(dictated.prefix(12)) else {
-                dlog("verdict=global_dictation_edit_watch_unavailable")
+                dlog("verdict=global_dictation_edit_watch_unavailable electron=\(GlobalDictation.restoreStore.value.electron.isEmpty ? 0 : 1)")
+                GlobalDictation.shared.electronDone(why: "no_field")
                 return
             }
             GlobalDictation.watch = (el, dictated, base, Date().addingTimeInterval(60), base)
@@ -1210,6 +1238,8 @@ extension GlobalDictation {
         GlobalDictation.watchTimer = nil
         GlobalDictation.watch = nil
         dlog("verdict=global_dictation_edit_watch_ended why=\(why)")
+        // The next take's watch reads the same app: it keeps the text exposed.
+        if why != "next_dictation" { electronDone(why: "watch_" + why) }
     }
 
     /// The text has settled at `w.last`: learn what was fixed, then stop.
@@ -1286,4 +1316,336 @@ extension GlobalDictation {
             }
         }
     }
+}
+
+// ── This Mac's dictation settings (Settings > This Mac > Dictation in any app) ──
+// The hold key (🌐, Right ⌥ or Right ⌘), a shortcut that starts and stops a
+// take, and muting other sound while one runs (Athena research items 6 and 7).
+// Kept beside the app's config: <config>-dictation.json.
+// Logs: verdict=global_dictation_setting / _toggle_key / _toggle_key_refused.
+extension GlobalDictation {
+    private static func siblingURL(_ suffix: String) -> URL {
+        configURL.deletingLastPathComponent().appendingPathComponent(configURL.deletingPathExtension().lastPathComponent + suffix)
+    }
+    static var prefs: DictMacPrefs {
+        get { (try? Data(contentsOf: siblingURL("-dictation.json"))).flatMap { try? JSONDecoder().decode(DictMacPrefs.self, from: $0) } ?? DictMacPrefs() }
+        set { try? JSONEncoder().encode(newValue).write(to: siblingURL("-dictation.json"), options: .atomic) }
+    }
+    /// Why the last shortcut asked for was refused, "" when it was not.
+    static var chordNote = ""
+
+    /// What the This Mac tab draws (amux-settings.swift macSettingsState).
+    func macSettings() -> [String: Any] {
+        let p = Self.prefs
+        return ["holdKey": p.holdKey, "holdKeys": DictHoldKey.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+                "toggleChord": p.toggleChord, "toggleShown": DictChord(p.toggleChord)?.symbols ?? "",
+                "chordNote": Self.chordNote, "muteOutput": p.muteOutput, "fnOwner": fnOwnerName ?? ""]
+    }
+
+    /// One change from Settings (amux-settings.swift settingsAction "dictation").
+    func setMacSetting(_ name: String, _ value: Any?) {
+        var p = Self.prefs
+        switch name {
+        case "holdKey":
+            guard let k = DictHoldKey(rawValue: value as? String ?? "") else { return }
+            p.holdKey = k.rawValue
+        case "muteOutput": p.muteOutput = value as? Bool ?? false
+        case "toggleChord":
+            let text = (value as? String ?? "").trimmingCharacters(in: .whitespaces)
+            if text.isEmpty { p.toggleChord = ""; Self.chordNote = "" }
+            else if let c = DictChord(text) {
+                if let why = chordConflict(c) { Self.chordNote = why; dlog("verdict=global_dictation_toggle_key_refused chord=\(c.text) why=conflict"); return }
+                let was = p.toggleChord
+                p.toggleChord = c.text
+                Self.prefs = p
+                if let why = applyChord() { p.toggleChord = was; Self.prefs = p; _ = applyChord(); Self.chordNote = why; return }
+                Self.chordNote = ""
+            } else {
+                Self.chordNote = "That key needs ⌃, ⌥ or ⌘ with it"
+                dlog("verdict=global_dictation_toggle_key_refused chord=\(text.prefix(40)) why=no_modifier")
+                return
+            }
+        default: dlog("verdict=global_dictation_setting_unknown name=\(name)"); return
+        }
+        Self.prefs = p
+        if name == "toggleChord" { _ = applyChord() }
+        if name == "holdKey" { bar?.layout(animated: false) }
+        dlog("verdict=global_dictation_setting name=\(name) hold_key=\(p.holdKey) toggle_key=\(p.toggleChord.isEmpty ? "-" : p.toggleChord) mute_output=\(p.muteOutput ? 1 : 0)")
+    }
+
+    /// Why `c` cannot be the shortcut: amux's own keys, then macOS's.
+    func chordConflict(_ c: DictChord) -> String? {
+        let ours: [(chord: DictChord, what: String)] = [
+            (DictChord(code: "Space", opt: true), "open Quick Ask"),
+            (DictChord(code: "Space", ctrl: true, opt: true), "show amux"),
+            (DictChord(code: "KeyR", ctrl: true, opt: true), "start a recording"),
+            (DictChord(code: "KeyV", cmd: true, ctrl: true), "paste the last dictation"),
+        ]
+        var system: [DictSystemKey] = []
+        if let all = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys") {
+            for (k, v) in all {
+                guard let id = Int(k), let d = v as? [String: Any] else { continue }
+                let on = (d["enabled"] as? NSNumber)?.boolValue ?? false
+                let params = ((d["value"] as? [String: Any])?["parameters"] as? [Int]) ?? []
+                system.append(DictSystemKey(id: id, enabled: on, keyCode: params.count > 2 ? params[1] : -1, mods: params.count > 2 ? params[2] : 0))
+            }
+        }
+        return dictChordConflict(c, system: system, ours: ours)
+    }
+
+    private static var chordRef: EventHotKeyRef?
+    private static var chordHandler: EventHandlerRef?
+
+    /// Registers the shortcut in Prefs (none: unregisters). The reason when it cannot.
+    /// A quiet test copy checks it and registers nothing.
+    @discardableResult
+    func applyChord() -> String? {
+        if let r = Self.chordRef { UnregisterEventHotKey(r); Self.chordRef = nil }
+        guard let c = DictChord(Self.prefs.toggleChord) else { return nil }
+        if desktopTestMode { return nil }
+        if Self.chordHandler == nil {
+            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            // Its own signature ('amxd'), so amux-desktop.swift's handler is never asked about it.
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                var hk = EventHotKeyID()
+                GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                                  MemoryLayout<EventHotKeyID>.size, nil, &hk)
+                guard hk.signature == OSType(0x616D7864) else { return OSStatus(eventNotHandledErr) }
+                DispatchQueue.main.async { GlobalDictation.shared.toggleKey() }
+                return noErr
+            }, 1, &spec, nil, &Self.chordHandler)
+        }
+        var ref: EventHotKeyRef?
+        let st = RegisterEventHotKey(UInt32(c.keyCode), UInt32(c.carbonMods), EventHotKeyID(signature: OSType(0x616D7864), id: 1),
+                                     GetApplicationEventTarget(), 0, &ref)
+        guard st == noErr else {
+            dlog("verdict=global_dictation_toggle_key_refused chord=\(c.text) why=taken status=\(st)")
+            return st == OSStatus(eventHotKeyExistsErr) ? "Another app already uses \(c.symbols)" : "macOS refused \(c.symbols) (\(st))"
+        }
+        Self.chordRef = ref
+        dlog("verdict=global_dictation_toggle_key chord=\(c.text) registered=1")
+        return nil
+    }
+
+    /// The shortcut: starts a take, or ends the one running.
+    func toggleKey() {
+        dlog("verdict=global_dictation_toggle_key pressed=1 running=\(running ? 1 : 0)")
+        clicked()
+    }
+
+    /// A flagsChanged from another app: the hold key going down or up, or any
+    /// other modifier (which makes a held key a chord, not dictation).
+    func holdKeyEvent(keyCode: UInt16, flags: UInt) {
+        if let d = Self.prefs.hold.isDown(keyCode: keyCode, flags: flags) { globeChanged(down: d) }
+        else if down { used = true; cancelPrelisten() }
+    }
+
+    private static var front = (down: false, used: false, held: false)
+    private static var frontWork: DispatchWorkItem?
+    /// Right ⌥ or Right ⌘ held in amux: the page dictates, sent as 🌐 is.
+    /// `keyCode` nil is a key press, which makes the hold a chord.
+    fileprivate func amuxFrontKey(keyCode: UInt16?, flags: UInt) {
+        let k = Self.prefs.hold
+        guard k != .fn, !running else { return }
+        guard let code = keyCode, let d = k.isDown(keyCode: code, flags: flags) else {
+            if Self.front.down { Self.front.used = true }
+            return
+        }
+        let app = NSApp.delegate as? AppDelegate
+        if d {
+            Self.front = (true, false, false)
+            Self.frontWork?.cancel()
+            let w = DispatchWorkItem {
+                guard Self.front.down, !Self.front.used else { return }
+                Self.front.held = true
+                app?.sendGlobe("Globe Hold")
+            }
+            Self.frontWork = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
+        } else {
+            Self.frontWork?.cancel()
+            let wasHeld = Self.front.held
+            Self.front = (false, false, false)
+            if wasHeld { app?.sendGlobe("Globe Release") }
+        }
+    }
+}
+
+// ── What a take changes on this Mac, and putting it back ──
+// Muting other sound (a setting, off by default), holding off the Globe key's
+// own action while 🌐 dictates, and switching on an Electron app's text for
+// Accessibility. Each prior value is written to <config>-dictation-restore-
+// <bundle id>.json before the change, so a crash or kill mid-take is put right
+// at the next launch. Logs: verdict=dictation_output_mute / dictation_globe_action /
+// dictation_electron_text, each with op= and result=.
+extension GlobalDictation {
+    static let restoreStore = DictRestoreStore(url: configURL.deletingLastPathComponent().appendingPathComponent(
+        configURL.deletingPathExtension().lastPathComponent + "-dictation-restore-\(Bundle.main.bundleIdentifier ?? "amux").json"))
+
+    static var outputMute: DictOutputMute? {
+        let env = ProcessInfo.processInfo.environment
+        if desktopTestMode {
+            // A test copy never touches this Mac's sound: a file stands in for it.
+            guard let f = env["AMUX_DESKTOP_TEST_AUDIO_OUT"], !f.isEmpty else { return nil }
+            return DictOutputMute(out: FileOutput(path: f), store: restoreStore)
+        }
+        return DictOutputMute(out: CoreAudioOutput(), store: restoreStore)
+    }
+
+    static var globeAction: DictGlobeAction? {
+        if desktopTestMode {
+            guard let f = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_FN_USAGE"], !f.isEmpty else { return nil }
+            return DictGlobeAction(get: { (try? String(contentsOfFile: f, encoding: .utf8)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) } },
+                                   update: { try? String($0).write(toFile: f, atomically: true, encoding: .utf8) }, store: restoreStore)
+        }
+        guard let t = tis else { return nil }
+        return DictGlobeAction(get: { t.get() }, update: { t.update($0) }, store: restoreStore)
+    }
+
+    /// HIToolbox's private Globe key calls, the ones Athena's helper uses.
+    private static let tis: (get: @convention(c) () -> Int32, update: @convention(c) (Int32) -> Void)? = {
+        let any = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
+        guard let g = dlsym(any, "TISGetFnUsageType"), let u = dlsym(any, "TISUpdateFnUsageType") else {
+            dlog("verdict=dictation_globe_action op=load result=missing")
+            return nil
+        }
+        return (unsafeBitCast(g, to: (@convention(c) () -> Int32).self), unsafeBitCast(u, to: (@convention(c) (Int32) -> Void).self))
+    }()
+
+    static let electronText = DictElectronText(
+        get: { pid, attr in
+            var v: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), attr as CFString, &v) == .success else { return nil }
+            return (v as? Bool) ?? (v as? NSNumber)?.boolValue
+        },
+        set: { pid, attr, on in
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), attr as CFString, (on ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef).rawValue
+        },
+        store: restoreStore)
+
+    private static func alive(_ pid: Int32, _ bundle: String) -> Bool {
+        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundle
+    }
+
+    /// At launch: whatever a take that never ended left changed.
+    fileprivate func adoptLeftovers() {
+        let r = Self.restoreStore.value
+        guard !r.isEmpty else { return }
+        if r.mute != nil, let m = Self.outputMute { dlog("verdict=dictation_output_mute op=adopt \(m.release())") }
+        if r.fnUsage != nil, let g = Self.globeAction { dlog("verdict=dictation_globe_action op=adopt \(g.release())") }
+        if !r.electron.isEmpty {
+            let n = desktopTestMode ? 0 : Self.electronText.restore(alive: Self.alive)
+            dlog("verdict=dictation_electron_text op=adopt restored=\(n) of=\(r.electron.count)")
+        }
+        // Anything a test copy could not put back (no stand-in) is dropped, never left for the owner's app.
+        Self.restoreStore.value = DictRestore()
+    }
+
+    /// As a take starts.
+    fileprivate func takeHolds(how: String) {
+        if Self.prefs.muteOutput, let m = Self.outputMute { dlog("verdict=dictation_output_mute op=hold \(m.hold())") }
+        if Self.prefs.hold == .fn, let g = Self.globeAction { dlog("verdict=dictation_globe_action op=hold how=\(how) \(g.hold())") }
+        exposeTarget()
+    }
+
+    /// As listening stops. The Globe key's action comes back a moment after
+    /// 🌐 is let go, so that release is not the one that opens it.
+    fileprivate func releaseHolds(why: String, globeDelay: Double) {
+        if Self.restoreStore.value.mute != nil, let m = Self.outputMute { dlog("verdict=dictation_output_mute op=release why=\(why) \(m.release())") }
+        guard Self.restoreStore.value.fnUsage != nil, let g = Self.globeAction else { return }
+        if globeDelay <= 0 { dlog("verdict=dictation_globe_action op=release why=\(why) \(g.release())"); return }
+        let serial = takeSerial
+        DispatchQueue.main.asyncAfter(deadline: .now() + globeDelay) { [weak self] in
+            guard let self = self, self.takeSerial == serial else { return }   // a new take holds it on
+            dlog("verdict=dictation_globe_action op=release why=\(why) \(g.release())")
+        }
+    }
+
+    /// The take's app, when it is built on Electron, shows its text to Accessibility.
+    private func exposeTarget() {
+        guard let app = target, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        let pid = app.processIdentifier, bundle = app.bundleIdentifier ?? "-"
+        // Another app exposed by an earlier take is put back first.
+        if !desktopTestMode { _ = Self.electronText.restore(keep: pid, alive: Self.alive) }
+        guard dictIsElectron(app.bundleURL) else { return }
+        // A test copy never touches the owner's apps.
+        let r = desktopTestMode ? "result=test_copy" : Self.electronText.expose(pid: pid, bundle: bundle)
+        dlog("verdict=dictation_electron_text op=expose app=\(bundle) \(r)")
+    }
+
+    /// The take's reads are over: put the app back as it was.
+    func electronDone(why: String) {
+        guard !desktopTestMode, !Self.restoreStore.value.electron.isEmpty, !running else { return }
+        let n = Self.electronText.restore(alive: Self.alive)
+        dlog("verdict=dictation_electron_text op=restore why=\(why) restored=\(n)")
+    }
+}
+
+/// The system's default output through CoreAudio.
+struct CoreAudioOutput: DictOutput {
+    private func addr(_ sel: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: sel, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+    private func device(_ uid: String) -> AudioObjectID? {
+        for id in allDevices() where uidOf(id) == uid { return id }
+        return nil
+    }
+    private func allDevices() -> [AudioObjectID] {
+        var a = addr(kAudioHardwarePropertyDevices), n: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &n) == noErr else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(n) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &n, &ids) == noErr else { return [] }
+        return ids
+    }
+    private func uidOf(_ id: AudioObjectID) -> String? {
+        var a = addr(kAudioDevicePropertyDeviceUID), s: Unmanaged<CFString>?, n = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &a, 0, nil, &n, &s) == noErr, let v = s?.takeRetainedValue() else { return nil }
+        return v as String
+    }
+    var defaultUID: String? {
+        var a = addr(kAudioHardwarePropertyDefaultOutputDevice), id = AudioObjectID(0), n = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &n, &id) == noErr, id != 0 else { return nil }
+        return uidOf(id)
+    }
+    private func settable(_ id: AudioObjectID, _ a: inout AudioObjectPropertyAddress) -> Bool {
+        var ok: DarwinBoolean = false
+        return AudioObjectHasProperty(id, &a) && AudioObjectIsPropertySettable(id, &a, &ok) == noErr && ok.boolValue
+    }
+    func muted(_ uid: String) -> Bool? {
+        guard let id = device(uid) else { return nil }
+        var a = addr(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput), v: UInt32 = 0, n = UInt32(MemoryLayout<UInt32>.size)
+        guard settable(id, &a), AudioObjectGetPropertyData(id, &a, 0, nil, &n, &v) == noErr else { return nil }
+        return v != 0
+    }
+    func setMuted(_ uid: String, _ on: Bool) -> Bool {
+        guard let id = device(uid) else { return false }
+        var a = addr(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput), v: UInt32 = on ? 1 : 0
+        return AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<UInt32>.size), &v) == noErr
+    }
+    func volume(_ uid: String) -> Float? {
+        guard let id = device(uid) else { return nil }
+        var a = addr(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput), v: Float32 = 0, n = UInt32(MemoryLayout<Float32>.size)
+        guard settable(id, &a), AudioObjectGetPropertyData(id, &a, 0, nil, &n, &v) == noErr else { return nil }
+        return v
+    }
+    func setVolume(_ uid: String, _ v: Float) -> Bool {
+        guard let id = device(uid) else { return false }
+        var a = addr(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput), x = Float32(v)
+        return AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<Float32>.size), &x) == noErr
+    }
+}
+
+/// A test copy's output: {"uid", "muted" (absent: no mute), "volume"} in a file.
+struct FileOutput: DictOutput {
+    let path: String
+    private var d: [String: Any] { (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:] }
+    private func write(_ k: String, _ v: Any) -> Bool {
+        var x = d; x[k] = v
+        return (try? JSONSerialization.data(withJSONObject: x).write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+    }
+    var defaultUID: String? { d["uid"] as? String }
+    func muted(_ uid: String) -> Bool? { uid == defaultUID ? d["muted"] as? Bool : nil }
+    func setMuted(_ uid: String, _ on: Bool) -> Bool { write("muted", on) }
+    func volume(_ uid: String) -> Float? { uid == defaultUID ? (d["volume"] as? NSNumber)?.floatValue : nil }
+    func setVolume(_ uid: String, _ v: Float) -> Bool { write("volume", v) }
 }

@@ -196,6 +196,15 @@ final class KeyboardViewController: UIInputViewController {
         case .ready:
             take = UUID().uuidString
             g.set(take, forKey: KeyboardDictation.Key.take)
+            // The field around the cursor, only when Dictation settings allow it.
+            let kinds = g.dictionary(forKey: KeyboardDictation.Key.contextKinds) as? [String: Bool] ?? [:]
+            if let c = KeyboardDictation.takeContext(take: take, before: textDocumentProxy.documentContextBeforeInput,
+                                                     after: textDocumentProxy.documentContextAfterInput,
+                                                     selection: textDocumentProxy.selectedText, kinds: kinds) {
+                g.set(c, forKey: KeyboardDictation.Key.context)
+            } else {
+                g.removeObject(forKey: KeyboardDictation.Key.context)
+            }
             KeyboardDictation.post(.start)
         case .recording:
             KeyboardDictation.post(.stop)

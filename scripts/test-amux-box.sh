@@ -593,6 +593,14 @@ ok "verify reads a Modal box without Google Cloud checks (review F2)" '! grep -q
 echo running > "$T_MODAL/state"; : > "$T/log"
 AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" down "$ID" > "$T/out" 2>&1 || true
 ok "ending a Modal box terminates the sandbox and checks it is gone" 'grep -q "modal terminate sb-fake1" "$T/log" && grep -q "modal status sb-fake1" "$T/log" && grep -q "verdict=box_deleted" "$T/out" && [[ "$(cat "$T_MODAL/state")" == stopped ]]'
+python3 - "$T/boxes/$ID.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); r = d["receipt"]
+r.update(started=1000, ended=1720, hours=0.2, why="goal_met", cleanup_errors=["modal sandbox still running"])
+d["state"] = "cleanup_incomplete"; json.dump(d, open(sys.argv[1], "w"))
+PY
+AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" down "$ID" > "$T/out" 2>&1 || true
+ok "finishing a cleanup later keeps when and why the box ended" 'python3 -c "import json,sys; r=json.load(open(sys.argv[1]))[\"receipt\"]; assert (r[\"ended\"], r[\"hours\"], r[\"why\"], r[\"cleanup_errors\"]) == (1720, 0.2, \"goal_met\", []), r" "$T/boxes/$ID.json"'
 
 # 19. The box works its goal by itself (owner, 2026-12-14: "issue amux box and then forget about it").
 unset AMUX_BOX_MODAL_PYTHON

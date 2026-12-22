@@ -21,6 +21,12 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   A microphone plugged in or unplugged shows a toast saying whether dictation uses it
   (`MicWatch`, `window._dictMicsChanged`); `amux://test/mics?add=|remove=|default=` fakes one
   (`mic-change-e2e.py`).
+- Dictation in any app (`amux-dictbar.swift`) has its own section on This Mac: the key you hold
+  (fn, Right ⌥ or Right ⌘), a start/stop shortcut checked against macOS's and amux's keys, and
+  muting other sound. A take writes what it changes (sound, the Globe key's action, an Electron
+  app's AXManualAccessibility) to `<config>-dictation-restore-<bundle id>.json` first, and the next
+  launch puts back what a crash left. A test copy changes none of these on the Mac: files stand in
+  (`AMUX_DESKTOP_TEST_AUDIO_OUT`, `AMUX_DESKTOP_TEST_FN_USAGE`; `dictbar-keys-e2e.py`).
 - An agent's build is **Amux Dev** (`com.amux.desktop.dev`, no `amux://` handler, never a
   login item), a separate app from the owner's Amux. A test copy (`AMUX_DESKTOP_TEST=1`) is
   quiet: no Dock icon or menu bar, it never comes to the front or posts a notification, and

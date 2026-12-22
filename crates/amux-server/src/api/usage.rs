@@ -424,6 +424,8 @@ fn routes_with_probes(probes: UsageProbes) -> Router<AppState> {
     Router::new()
         .route("/", axum::routing::get(get_usage))
         .route("/attribution", axum::routing::get(get_attribution))
+        // Sessions amux did not start (opt-in pref `outside_sessions`).
+        .route("/outside", axum::routing::get(super::outside_sessions::list))
         // AMUX-4584: the same numbers as markdown, deterministic, for MDAI.
         .route("/report.md", axum::routing::get(get_usage_report_md))
         // Per-account Claude usage history for the account rotator (0129).

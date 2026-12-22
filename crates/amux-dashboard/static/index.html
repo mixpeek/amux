@@ -812,6 +812,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-everything" title="Choose what your bar shows" onclick="_homeShowEverything()"><span class="tab-ico">&#x22EF;</span><span class="tab-lbl">More</span></button>
   <button id="tab-factories" onclick="switchView('factories')" title="Your factories: each does one job for you on a rhythm"><span class="tab-ico">&#x2699;</span><span class="tab-lbl">Factories</span></button>
   <button id="tab-sessions" class="active" onclick="switchView('sessions')"><span class="tab-ico">▦</span><span class="tab-lbl">Workers</span></button>
+  <button id="tab-chat" title="Chat: conversations with your model that read and act on amux for you. Send one to a worker when it should become work" onclick="switchView('chat')"><span class="tab-ico">&#x1F5E8;</span><span class="tab-lbl">Chat</span></button>
   <button id="tab-board" onclick="switchView('board')"><span class="tab-ico">☷</span><span class="tab-lbl">Board</span></button>
   <button id="tab-crm" title="CRM: people, companies, deals and follow-ups, for Mixpeek, amux and personal" onclick="switchView('crm')"><span class="tab-ico">&#x1F465;</span><span class="tab-lbl">CRM</span></button>
   <button id="tab-outbound" title="Outbound: every message a worker wants to send outside, on every channel, waiting for your approval" onclick="switchView('outbound')"><span class="tab-ico">&#x27A4;</span><span class="tab-lbl">Outbound</span></button>
@@ -998,6 +999,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="dict-subtabs">
       <select id="dict-g-scope" class="input dict-scope-sel" aria-label="Which dictations" onchange="_dictGScope=this.value;_dictRenderGHistory()"></select>
       <input type="search" id="dict-g-search" class="dict-search" placeholder="Search&hellip;" aria-label="Search dictations" oninput="_dictRenderGHistory()">
+      <button type="button" class="btn" id="dict-file-btn" onclick="document.getElementById('dict-file-input').click()" title="Transcribe an audio or video file (up to 25 MB) into Dictation history">Add file</button>
+      <input type="file" id="dict-file-input" accept="audio/*,video/*" hidden onchange="_dictTranscribeFile(this)">
     </div>
     <div id="dict-g-outbox"></div>
     <div id="dict-g-body" class="dict-body"></div>
@@ -1720,6 +1723,51 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Filled by _obShellHtml('main') (app.js), the same markup a worker's own
      Outbound tab (#obp-view in the peek) is built from. -->
 <div id="outbound-view" class="ob-view-root"></div>
+<!-- Chat tab (app.js _chatx*, api/chat_threads.rs): a list of chats and one
+     conversation, drawn by the worker Chat tab's renderer. On a phone the
+     list and the conversation are two screens. -->
+<div id="chat-view" class="chatx-view">
+  <aside class="chatx-list" aria-label="Chats">
+    <div class="chatx-bar" role="toolbar" aria-label="Chats">
+      <button type="button" class="btn primary chatx-new" onclick="_chatxNew()" aria-label="New chat">+ New</button>
+      <input id="chatx-search" class="input chatx-search" type="search" placeholder="Search" autocomplete="off" aria-label="Search chats" oninput="_chatxSearch(this.value)">
+      <button type="button" class="btn chatx-archived" id="chatx-archived-btn" onclick="_chatxToggleArchived()" aria-pressed="false" title="Show archived chats">Archived</button>
+    </div>
+    <div id="chatx-threads" class="chatx-threads"></div>
+  </aside>
+  <section class="chatx-conv" aria-label="Conversation">
+    <div class="chatx-head" role="toolbar" aria-label="This chat">
+      <button type="button" class="btn chatx-back" onclick="_chatxBack()" aria-label="Back to chats">&#x2039;</button>
+      <button type="button" class="chatx-title" id="chatx-title" onclick="_chatxRename()" title="Rename">No chat open</button>
+      <button type="button" class="chatx-model" id="chatx-model" onclick="_chatxModel()" hidden></button>
+      <div class="chatx-pushes" id="chatx-pushes" hidden></div>
+      <button type="button" class="btn chatx-push" id="chatx-push-btn" onclick="_chatxPush()" disabled title="Send this chat to a worker, or start a new worker with it">To worker</button>
+      <div class="chatx-more-wrap">
+        <button type="button" class="btn chatx-more" id="chatx-more-btn" onclick="_chatxMoreToggle(event)" aria-label="More chat actions" aria-haspopup="true" disabled>&#x22EF;</button>
+        <div class="peek-more-menu chatx-more-menu" id="chatx-more-menu" role="menu">
+          <button type="button" data-act="rename" onclick="_chatxAct('rename')">Rename</button>
+          <button type="button" data-act="model" onclick="_chatxAct('model')">Model</button>
+          <button type="button" data-act="pin" onclick="_chatxAct('pin')">Pin</button>
+          <button type="button" data-act="push" onclick="_chatxAct('push')">Send to a worker</button>
+          <button type="button" data-act="worker" onclick="_chatxAct('worker')" hidden>Open worker</button>
+          <button type="button" data-act="share" onclick="_chatxAct('share')">Share with workers (read only)</button>
+          <button type="button" data-act="archive" onclick="_chatxAct('archive')">Archive</button>
+          <button type="button" data-act="delete" class="peek-more-danger" onclick="_chatxAct('delete')">Delete</button>
+        </div>
+      </div>
+    </div>
+    <div id="chatx-body" class="chatx-body"><div class="chatx-empty">Choose a chat, or type below to start one.</div></div>
+    <div class="chatx-composer">
+      <div id="card-attach-__chatx__" class="peek-attach-bar chatx-attach"></div>
+      <div class="chatx-ac" id="chatx-ac"></div>
+      <div class="chatx-row-input">
+        <label class="btn chatx-attach-btn" id="chatx-attach-btn" aria-label="Attach files" title="Attach files">&#x1F4CE;<input type="file" multiple hidden onchange="_chatxAttach(this.files);this.value=''"></label>
+        <textarea id="chatx-input" class="input chatx-input" rows="1" placeholder="Message" title="Type @ to mention a worker" aria-label="Message" oninput="_chatxOnInput(this)" onkeydown="_chatxOnKey(event)" onpaste="_chatxPaste(event)"></textarea>
+        <button type="button" class="btn primary chatx-send" id="chatx-send" onclick="_chatxSend()" aria-label="Send">Send</button>
+      </div>
+    </div>
+  </section>
+</div>
 <div id="calls-view" class="calls-view">
   <div id="calls-bar" class="calls-bar" role="toolbar" aria-label="Filter calls">
     <div id="calls-filters" class="calls-filters"></div>
@@ -2145,6 +2193,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <select id="cost-group" onchange="_costLoad()" class="lib-facet">
       <option value="">All workers</option>
     </select>
+    <button class="btn" role="switch" id="cost-outside" aria-checked="false" onclick="_costOutsideToggle()" title="Also list Claude Code and Codex sessions amux did not start, read from their transcripts. Read only.">Outside amux</button>
     <span id="cost-updated" style="font-size:var(--fs-xs);color:var(--dim);"></span>
   </div>
   <div id="cost-body"><div style="color:var(--dim);padding:var(--space-6);">Loading…</div></div>
@@ -3710,6 +3759,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="peek-tab" id="peek-tab-sidecars" onclick="setPeekTab('sidecars')" title="Named terminals beside this worker: its CLI and folder, each with its own history; nothing is delivered to them"><span class="tab-ico">&#x29C9;</span><span class="tab-lbl">Sidecars</span><span class="peek-tab-count" id="peek-tab-sidecars-count"></span></button>
     <button class="peek-tab" id="peek-tab-artifacts" onclick="setPeekTab('artifacts')" title="The decks, PDFs, pages and images this worker made"><span class="tab-ico">&#x1F4C4;</span><span class="tab-lbl">Artifacts</span></button>
     <button class="peek-tab" id="peek-tab-apps" onclick="setPeekTab('apps')" title="The apps aligned to this worker: its HTML apps, apps inside amux and public apps and files. Assign one in Apps"><span class="tab-ico">&#x25A4;</span><span class="tab-lbl">Apps</span><span class="peek-tab-count" id="peek-tab-apps-count"></span></button>
+    <button class="peek-tab" id="peek-tab-boxes" onclick="setPeekTab('boxes')" title="The cloud boxes this worker is responsible for, running and ended"><span class="tab-ico">&#x2601;</span><span class="tab-lbl">Boxes</span><span class="peek-tab-count" id="peek-tab-boxes-count"></span></button>
     <button class="peek-tab" id="peek-tab-simple" onclick="setPeekTab('simple')" title="Translate this worker's output — plain English by default, or your own prompt"><span class="tab-ico">◍</span><span class="tab-lbl">Translate</span></button>
     <button class="peek-tab" id="peek-tab-chat" onclick="setPeekTab('chat')" title="Chat about this worker's work: ask its status in plain language and direct it"><span class="tab-ico">&#128172;</span><span class="tab-lbl">Chat</span></button>
     <button class="peek-tab" id="peek-tab-converse" onclick="setPeekTab('converse')" title="Talk with this worker hands-free by voice; every conversation is logged to replay and expires automatically"><span class="tab-ico">&#x1F399;</span><span class="tab-lbl">Converse</span></button>
@@ -4111,6 +4161,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="peek-apps-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div id="peek-apps-list" class="wapp-list"></div>
   </div>
+  <!-- The boxes this worker owns, now and before (app.js _peekBoxes*). -->
+  <div id="peek-boxes-panel" class="peek-tasks-panel" style="padding:0;gap:0;">
+    <div id="peek-boxes-body" class="pol-body"></div>
+  </div>
   <div id="peek-intent-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div id="peek-msg-convs" class="peek-msg-convs"></div>
   </div>
@@ -4162,6 +4216,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <span id="peek-git-worktree-badge" style="display:none;font-size:var(--fs-xs);background:color-mix(in srgb, color-mix(in srgb, var(--purple) 85%, var(--bg)) 15%, transparent);color:var(--purple);border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-1-5);">worktree</span>
         <span style="flex:1;"></span>
         <button class="btn" id="peek-git-filter-btn" onclick="toggleGitFilter()" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);display:none;" title="Toggle between worker files and all changes">Worker</button>
+        <button class="btn" id="peek-git-turns-btn" onclick="_ckptOpen()" style="font-size:var(--fs-sm);padding:var(--space-0-5) var(--space-2);" title="This worker's files at the end of each recent turn, with a restore">Turns</button>
         <button class="btn" id="peek-git-push-btn" onclick="peekGitPush()" style="font-size:var(--fs-sm);padding:var(--space-0-5) var(--space-2);" title="Push branch">Push</button>
         <button class="btn" id="peek-git-pr-btn" onclick="peekGitOpenPR()" style="font-size:var(--fs-sm);padding:var(--space-0-5) var(--space-2);" title="Open pull request">PR ↗</button>
       </div>

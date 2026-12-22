@@ -2466,6 +2466,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/chats",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/chats/{id}",
+        methods: &["GET", "PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/chats/{id}/push",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/chatgpt-app",
         methods: &["GET"],
     },
@@ -2611,6 +2623,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/usage/accounts",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/usage/outside",
         methods: &["GET"],
     },
     RouteEntry {
@@ -4936,6 +4952,9 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/dictation/dict/{id}",
         methods: &["PATCH", "DELETE"],
     },
+    RouteEntry { path: "/api/dictation/dict/export", methods: &["GET"] },
+    RouteEntry { path: "/api/dictation/dict/import", methods: &["POST"] },
+    RouteEntry { path: "/api/dictation/clean", methods: &["POST"] },
     RouteEntry {
         path: "/api/dictation/config",
         methods: ANY,
@@ -5329,6 +5348,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry {
         path: "/api/workers/{name}/sandbox",
         methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/workers/{name}/checkpoints",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/workers/{name}/checkpoints/{n}/restore",
+        methods: &["POST"],
     },
     RouteEntry {
         path: "/api/workers/{name}/isolation",

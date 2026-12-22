@@ -11,6 +11,7 @@
 //! | deny write: another worker's folder | `capabilities::worker_folders`, minus folders that contain this worker's own and `AMUX_CAP_FOLDERS` grants |
 //! | deny read + write: amux's own secrets | the owner token, `server.env`, connector grants, Gmail tokens, the vault, minted tokens, other workers' and other groups' env files |
 //! | deny read: other workers' folders | only when the owner sets `AMUX_CAP_READ_FOLDERS=own` |
+//! | deny read + write: home credential files | [`CREDENTIALS`]: the ones no lane uses are denied by default, plus ssh, aws, gcloud and gnupg (which Claude's own preset already denies); the ones lanes use without a preset (kube, docker, npm, pypi, netrc, pgpass) only when `AMUX_CAP_CREDENTIALS` says so; the same key grants any of them, which for a preset one writes `allowRead` |
 //! | write only the worker's own folder (no home) | only when the owner sets `AMUX_CAP_WRITE_FOLDERS=own` |
 //! | network | unrestricted (`*`) unless the owner sets `AMUX_CAP_NETWORK=<domains>` |
 //!
@@ -50,6 +51,96 @@ pub const NETWORK_KEY: &str = "AMUX_CAP_NETWORK";
 pub const READ_KEY: &str = "AMUX_CAP_READ_FOLDERS";
 /// `own`: the worker's shell writes only its folder, temp and granted folders.
 pub const WRITE_KEY: &str = "AMUX_CAP_WRITE_FOLDERS";
+/// Home credential files: `gcloud,ssh` grants those, `-kube` denies one that is
+/// allowed by default, `*` grants every one, `-*` denies every one. The most
+/// specific layer (worker, then group, then global) wins.
+pub const CREDENTIALS_KEY: &str = "AMUX_CAP_CREDENTIALS";
+
+/// One home credential file (or folder) and whether it is denied by default.
+pub struct Credential {
+    pub name: &'static str,
+    /// Paths under the user's home.
+    pub paths: &'static [&'static str],
+    /// Denied unless granted. False for files a lane's normal work reads, so a
+    /// worker's `kubectl` or `docker push` keeps working until the owner opts
+    /// that worker into the deny.
+    pub default_deny: bool,
+    /// Claude Code's sandbox already denies these by its own credentials
+    /// preset (measured 2026-12-20, Claude Code 2.1.353: a sandboxed
+    /// `wc -c < ~/.aws/config` got "Operation not permitted", and the same
+    /// command with `~/.aws` in `sandbox.filesystem.allowRead` printed 450).
+    /// So for these a GRANT is what changes anything: it writes `allowRead`.
+    pub claude_preset: bool,
+    pub what: &'static str,
+}
+
+/// Measured 2026-12-20 on the owner's Mac: `.pgpass`, `.netrc`, `.npmrc`,
+/// `.pypirc`, `~/.aws`, `~/.config/gcloud`, `~/.kube/config` and
+/// `~/.docker/config.json` exist, and lanes use them (four lanes set
+/// `CLOUDSDK_CORE_ACCOUNT` and `AMUX_KUBE_IMPERSONATE`; mixpeek's image builds
+/// push with docker; iab-mapper publishes with the pypi file). Those without a
+/// Claude preset stay readable unless the owner opts a worker into the deny.
+/// `ssh`, `aws`, `gcloud` and `gnupg` are denied by Claude's own preset today,
+/// so they stay denied by default and a lane that needs one is granted it
+/// (`AMUX_CAP_CREDENTIALS=gcloud`) instead of being silently broken. The rest
+/// are read by nothing a worker does here.
+pub const CREDENTIALS: &[Credential] = &[
+    Credential { name: "mysql", paths: &[".my.cnf"], default_deny: true, claude_preset: false, what: "MySQL client password" },
+    Credential { name: "s3cmd", paths: &[".s3cfg"], default_deny: true, claude_preset: false, what: "s3cmd keys" },
+    Credential { name: "vault", paths: &[".vault-token"], default_deny: true, claude_preset: false, what: "HashiCorp Vault token" },
+    Credential { name: "op", paths: &[".config/op"], default_deny: true, claude_preset: false, what: "1Password CLI session" },
+    Credential { name: "pass", paths: &[".password-store"], default_deny: true, claude_preset: false, what: "pass password store" },
+    Credential { name: "git-credentials", paths: &[".git-credentials"], default_deny: true, claude_preset: false, what: "git's plain-text credential store" },
+    Credential { name: "gemini", paths: &[".gemini/oauth_creds.json"], default_deny: true, claude_preset: false, what: "Gemini CLI sign-in" },
+    // Only Claude lanes are sandboxed, so a Codex sign-in is always another provider's.
+    Credential { name: "codex", paths: &[".codex/auth.json"], default_deny: true, claude_preset: false, what: "Codex CLI sign-in (another provider's)" },
+    Credential { name: "ssh", paths: &[".ssh"], default_deny: true, claude_preset: true, what: "SSH keys (git over ssh)" },
+    Credential { name: "gnupg", paths: &[".gnupg"], default_deny: true, claude_preset: true, what: "GnuPG keys (signed commits)" },
+    Credential { name: "aws", paths: &[".aws"], default_deny: true, claude_preset: true, what: "AWS keys and config" },
+    Credential { name: "gcloud", paths: &[".config/gcloud"], default_deny: true, claude_preset: true, what: "gcloud sign-ins and credential databases" },
+    Credential { name: "pgpass", paths: &[".pgpass"], default_deny: false, claude_preset: false, what: "Postgres passwords" },
+    Credential { name: "netrc", paths: &[".netrc"], default_deny: false, claude_preset: false, what: "netrc logins (curl, git over https)" },
+    Credential { name: "kube", paths: &[".kube/config"], default_deny: false, claude_preset: false, what: "kubectl config" },
+    Credential { name: "docker", paths: &[".docker/config.json"], default_deny: false, claude_preset: false, what: "docker registry logins" },
+    Credential { name: "npm", paths: &[".npmrc"], default_deny: false, claude_preset: false, what: "npm token" },
+    Credential { name: "pypi", paths: &[".pypirc"], default_deny: false, claude_preset: false, what: "PyPI upload token" },
+];
+
+/// Which credentials `lane` is denied, each with the reason (default or the
+/// layer that set it). Unknown names in the key are reported, never guessed.
+pub fn credential_decisions(home: &Path, lane: &str) -> (Vec<(&'static Credential, bool, String)>, Vec<String>) {
+    let layer = super::capabilities::layers(home, lane, CREDENTIALS_KEY).into_iter().next();
+    let toks: Vec<String> = layer.as_ref().map(|l| split_list(&l.value)).unwrap_or_default();
+    let mut unknown = Vec::new();
+    for t in &toks {
+        let n = t.trim_start_matches('-');
+        if n != "*" && !CREDENTIALS.iter().any(|c| c.name == n) {
+            unknown.push(t.clone());
+        }
+    }
+    let src = layer.as_ref().map(|l| format!("{CREDENTIALS_KEY} ({})", l.layer)).unwrap_or_default();
+    let out = CREDENTIALS
+        .iter()
+        .map(|c| {
+            // Last mention wins, so `-*,gcloud` denies all but gcloud.
+            let mut deny = c.default_deny;
+            let mut why = match (deny, c.claude_preset) {
+                (true, true) => "denied by default: Claude's own sandbox preset denies it too".to_string(),
+                (true, false) => "denied by default: no lane reads it".to_string(),
+                _ => "allowed by default: lanes use it".to_string(),
+            };
+            for t in &toks {
+                let (neg, n) = match t.strip_prefix('-') { Some(r) => (true, r), None => (false, t.as_str()) };
+                if n == "*" || n == c.name {
+                    deny = neg;
+                    why = format!("{} by {src}", if neg { "denied" } else { "granted" });
+                }
+            }
+            (c, deny, why)
+        })
+        .collect();
+    (out, unknown)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -264,6 +355,25 @@ pub fn plan_in(home: &Path, lane: &str, work_dir: &Path, hd: &Path) -> Plan {
         push(&mut entries, "denyWrite", &p, why);
     }
 
+    let (creds, unknown) = credential_decisions(home, lane);
+    for (c, deny, why) in creds {
+        for rel in c.paths {
+            let p = hd.join(rel);
+            let why = format!("home credential {} ({}): {why}", c.name, c.what);
+            if deny {
+                push(&mut entries, "denyRead", &p, why.clone());
+                push(&mut entries, "denyWrite", &p, why);
+            } else if c.claude_preset {
+                // Lifts Claude's own preset deny for this worker.
+                push(&mut entries, "allowRead", &p, why);
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        tracing::warn!(session = lane, verdict = "cli_sandbox_credentials_unknown_name", names = %unknown.join(","),
+            "AMUX_CAP_CREDENTIALS names a credential amux does not know; it was ignored");
+    }
+
     let (network, network_source) = match super::capabilities::layers(home, lane, NETWORK_KEY).first() {
         Some(l) => (split_list(&l.value), format!("{NETWORK_KEY} ({})", l.layer)),
         None => (vec!["*".to_string()], "unrestricted by default (A2)".to_string()),
@@ -304,6 +414,7 @@ pub fn claude_settings(plan: &Plan, enabled: bool) -> Value {
                 "allowWrite": paths(plan, "allowWrite"),
                 "denyWrite": paths(plan, "denyWrite"),
                 "denyRead": paths(plan, "denyRead"),
+                "allowRead": paths(plan, "allowRead"),
             },
             "network": { "allowedDomains": plan.network },
         },
@@ -429,6 +540,7 @@ fn last_launch(home: &Path, lane: &str) -> Option<Value> {
 
 pub fn view_for(home: &Path, lane: &str, work_dir: &Path) -> Value {
     let p = plan(home, lane, work_dir);
+    let (creds, unknown) = credential_decisions(home, lane);
     let rt = runtime();
     let m = mode();
     let status = match (m, rt.available) {
@@ -444,6 +556,14 @@ pub fn view_for(home: &Path, lane: &str, work_dir: &Path) -> Value {
         "runtime": { "available": rt.available, "missing": rt.missing, "platform": rt.platform, "measured": true },
         "entries": p.entries.iter().map(|e| json!({"rule": e.rule, "path": e.path, "source": e.source})).collect::<Vec<_>>(),
         "network": { "allowed_domains": p.network, "source": p.network_source },
+        "credentials": {
+            "key": CREDENTIALS_KEY,
+            "items": creds.iter().map(|(c, deny, why)| json!({
+                "name": c.name, "what": c.what, "paths": c.paths, "denied": deny,
+                "default": if c.default_deny { "deny" } else { "allow" }, "claude_preset": c.claude_preset, "source": why,
+            })).collect::<Vec<_>>(),
+            "unknown_names": unknown,
+        },
         "settings_file": settings_path(home, lane),
         "last_launch": last_launch(home, lane),
         "covers": "Claude's Bash tool through its sandbox; its Read and Edit tools through permissions.deny in the same file",
@@ -618,6 +738,50 @@ mod tests {
         let deny = v["permissions"]["deny"].as_array().unwrap();
         assert!(deny.iter().any(|d| d.as_str().unwrap().contains("auth_token")), "{v}");
         assert!(deny.iter().any(|d| d.as_str().unwrap().starts_with("Edit(/") && d.as_str().unwrap().contains("customers/fabrikam")), "{v}");
+    }
+
+    #[test]
+    fn home_credentials_unused_by_lanes_are_denied_and_used_ones_are_opt_in() {
+        let (_t, home, hd) = setup();
+        let p = plan_in(&home, "contoso", &hd.join("customers/contoso"), &hd);
+        for s in [".pgpass", ".my.cnf", ".s3cfg", ".vault-token", ".config/op", ".password-store", ".codex/auth.json"] {
+            let want = s != ".pgpass";
+            assert_eq!(has(&p, "denyRead", s), want, "{s}: {p:?}");
+        }
+        // Files lanes use stay readable until the owner opts the worker in.
+        for s in [".kube/config", ".docker/config.json", ".npmrc", ".netrc"] {
+            assert!(!has(&p, "denyRead", s), "{s}: {p:?}");
+        }
+        // Claude's preset already denies these; amux says so and does not lift it.
+        for s in [".aws", ".config/gcloud", ".ssh"] {
+            assert!(has(&p, "denyRead", s) && !has(&p, "allowRead", s), "{s}: {p:?}");
+        }
+        let v = claude_settings(&p, true);
+        assert!(v["permissions"]["deny"].as_array().unwrap().iter().any(|d| d.as_str().unwrap().ends_with(".vault-token)")), "{v}");
+    }
+
+    #[test]
+    fn the_credentials_key_grants_and_denies_per_worker_most_specific_first() {
+        let (_t, home, hd) = setup();
+        // The group denies everything; the worker grants gcloud and kube back.
+        std::fs::write(home.join("env/customers.env"), "AMUX_CAP_CREDENTIALS=-*\n").unwrap();
+        let p = plan_in(&home, "fabrikam", &hd.join("customers/fabrikam"), &hd);
+        assert!(has(&p, "denyRead", ".kube/config") && has(&p, "denyRead", ".config/gcloud"), "{p:?}");
+        std::fs::write(home.join("sessions/contoso.env"),
+            format!("CC_DIR={}\nCC_TAGS=customers\nAMUX_CAP_CREDENTIALS=-*,gcloud,kube,vault,bogus\n", hd.join("customers/contoso").display())).unwrap();
+        let p = plan_in(&home, "contoso", &hd.join("customers/contoso"), &hd);
+        for s in [".kube/config", ".config/gcloud", ".vault-token"] {
+            assert!(!has(&p, "denyRead", s), "granted {s}: {p:?}");
+        }
+        // A granted preset credential lifts Claude's own deny; a plain one needs nothing.
+        assert!(has(&p, "allowRead", ".config/gcloud") && !has(&p, "allowRead", ".kube/config"), "{p:?}");
+        let v = claude_settings(&p, true);
+        assert!(v["sandbox"]["filesystem"]["allowRead"].to_string().contains(".config/gcloud"), "{v}");
+        assert!(has(&p, "denyRead", ".aws") && has(&p, "denyRead", ".pgpass"), "{p:?}");
+        let (decisions, unknown) = credential_decisions(&home, "contoso");
+        assert_eq!(unknown, vec!["bogus".to_string()]);
+        let kube = decisions.iter().find(|(c, _, _)| c.name == "kube").unwrap();
+        assert!(!kube.1 && kube.2.contains("worker contoso"), "{}", kube.2);
     }
 
     #[test]

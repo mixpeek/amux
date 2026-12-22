@@ -39,6 +39,48 @@ enum KeyboardDictation {
         static let result = "kbd.result"              // [String: Any]: Result.dictionary
         static let idleMinutes = "kbd.idleMinutes"    // Int: session length after the last take
         static let level = "kbd.level"                // [Double]: [loudness 0...1, seconds since 1970]
+        static let contextKinds = "kbd.contextKinds"  // [String: Bool]: which context kinds the owner allows
+        static let context = "kbd.context"            // [String: String]: the field around the cursor, for one take
+    }
+
+    // MARK: Context for cleanup
+    //
+    // The server can fit a take's words to the text already in the field
+    // (api/dictation_clean.rs, research item 1). A keyboard may read the text
+    // before and after the cursor and the selection (documentContextBeforeInput,
+    // documentContextAfterInput, selectedText), nothing else of the app. It
+    // does so only when Dictation settings > Context for cleanup allows that
+    // kind: amux reads the settings at each session start and writes the
+    // switches here; the keyboard writes the context for the take it starts.
+
+    /// The kinds the keyboard may send, from the server's `context_kinds`.
+    static func contextKinds(fromSettings settings: [String: Any]) -> [String: Bool] {
+        let k = (settings["settings"] as? [String: Any])?["context_kinds"] as? [String: Any] ?? [:]
+        return ["surrounding": k["surrounding"] as? Bool ?? false, "selection": k["selection"] as? Bool ?? false]
+    }
+
+    /// The context the keyboard keeps for a take: only allowed kinds, each cut
+    /// to the server's share (6000 characters before, 3000 after and selected).
+    static func takeContext(take: String, before: String?, after: String?, selection: String?, kinds: [String: Bool]) -> [String: String]? {
+        var c: [String: String] = [:]
+        if kinds["surrounding"] == true {
+            if let b = before, !b.isEmpty { c["before"] = String(b.suffix(6000)) }
+            if let a = after, !a.isEmpty { c["after"] = String(a.prefix(3000)) }
+        }
+        if kinds["selection"] == true, let s = selection, !s.isEmpty { c["selection"] = String(s.prefix(3000)) }
+        guard !c.isEmpty else { return nil }
+        c["take"] = take
+        return c
+    }
+
+    /// The `X-Amux-Dictation-Context` header for a take's stored context, or
+    /// nil when it holds none or belongs to another take.
+    static func contextHeader(_ stored: Any?, take: String) -> [String: String] {
+        guard let d = stored as? [String: String], d["take"] == take else { return [:] }
+        var body = d
+        body.removeValue(forKey: "take")
+        guard !body.isEmpty, let json = try? JSONSerialization.data(withJSONObject: body) else { return [:] }
+        return ["X-Amux-Dictation-Context": json.base64EncodedString()]
     }
 
     /// The host's state, as the keyboard shows it.

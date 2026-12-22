@@ -2,6 +2,23 @@ import XCTest
 
 /// The contract between the amux keyboard and the app (Shared/KeyboardDictation.swift).
 final class KeyboardDictationTests: XCTestCase {
+    func testTheKeyboardSendsOnlyTheContextKindsTheSettingsAllow() {
+        let off = KeyboardDictation.contextKinds(fromSettings: ["settings": ["context_kinds": ["app": true]]])
+        XCTAssertEqual(off, ["surrounding": false, "selection": false], "off unless the server says on")
+        XCTAssertNil(KeyboardDictation.takeContext(take: "t1", before: "Hi", after: "x", selection: "y", kinds: off))
+        let on = KeyboardDictation.contextKinds(fromSettings: ["settings": ["context_kinds": ["surrounding": true, "selection": false]]])
+        let c = KeyboardDictation.takeContext(take: "t1", before: String(repeating: "b", count: 7000), after: "after", selection: "sel", kinds: on)
+        XCTAssertEqual(c?["before"]?.count, 6000, "the end of the text before the cursor")
+        XCTAssertEqual(c?["after"], "after")
+        XCTAssertNil(c?["selection"], "selection is its own switch")
+        let h = KeyboardDictation.contextHeader(c, take: "t1")
+        XCTAssertNotNil(h["X-Amux-Dictation-Context"])
+        XCTAssertTrue(KeyboardDictation.contextHeader(c, take: "t2").isEmpty, "never another take's context")
+        let decoded = try? JSONSerialization.jsonObject(with: Data(base64Encoded: h["X-Amux-Dictation-Context"] ?? "")!) as? [String: String]
+        XCTAssertEqual(decoded?["after"], "after")
+        XCTAssertNil(decoded?["take"])
+    }
+
     func testASessionIsLiveOnlyWhileItsHeartbeatIsFresh() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         XCTAssertTrue(KeyboardDictation.isLive(heartbeat: 999_999, now: now))

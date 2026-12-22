@@ -75,6 +75,7 @@ final class KeyboardDictationHost: ObservableObject {
     func start() {
         observe()
         Task { await sendWaiting() }
+        Task { await loadContextKinds() }
         if phase != .off { touch(); return }
         if Self.testClip != nil { begin(); return }
         // Asked for first: starting the engine without an answer gives an
@@ -244,8 +245,12 @@ final class KeyboardDictationHost: ObservableObject {
             publish(KeyboardDictation.Result(take: id, error: "No amux server is chosen in the app"))
             setPhase(.ready); return
         }
+        // The keyboard's context for this take, if the settings allowed it. Logged by size only.
+        let ctx = KeyboardDictation.contextHeader(defaults.object(forKey: KeyboardDictation.Key.context), take: id)
+        defaults.removeObject(forKey: KeyboardDictation.Key.context)
+        if let h = ctx.values.first { log.info("keyboard_dictation verdict=take_context_sent bytes=\(h.count)") }
         do {
-            let d = try await AmuxClient.uploadFile(url, to: KeyboardDictation.dictateURL(server: server, take: id, ms: ms), contentType: "audio/mp4", server: server)
+            let d = try await AmuxClient.uploadFile(url, to: KeyboardDictation.dictateURL(server: server, take: id, ms: ms), contentType: "audio/mp4", server: server, headers: ctx)
             let text = d["text"] as? String ?? ""
             let error = d["error"] as? String ?? ""
             publish(KeyboardDictation.Result(take: id, text: text, error: !error.isEmpty ? error : text.isEmpty ? "Heard nothing. Tap to try again" : ""))
@@ -261,6 +266,18 @@ final class KeyboardDictationHost: ObservableObject {
         }
         setPhase(.ready)
         touch()
+    }
+
+    /// Which context kinds the keyboard may send (Dictation settings > Context
+    /// for cleanup), written to the App Group for the keyboard. A server that
+    /// cannot be read leaves them off.
+    private func loadContextKinds() async {
+        var kinds = ["surrounding": false, "selection": false]
+        if let server = AmuxStore.serverURL, let s = try? await AmuxClient.getJSON(path: "api/dictation/settings", server: server) {
+            kinds = KeyboardDictation.contextKinds(fromSettings: s)
+        }
+        defaults.set(kinds, forKey: KeyboardDictation.Key.contextKinds)
+        log.info("keyboard_dictation verdict=context_kinds_loaded surrounding=\(kinds["surrounding"] == true) selection=\(kinds["selection"] == true)")
     }
 
     // MARK: Takes waiting for a connection

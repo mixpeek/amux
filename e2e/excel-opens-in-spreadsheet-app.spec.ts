@@ -83,7 +83,7 @@ test('an Excel file falls back to the built-in viewer when the app never answers
   const dir = samples(home, info.project.name + '-silent');
   await withGridcraft(page, false);
   // This build already came up once without answering (_toolSilentSet).
-  await page.addInitScript(() => localStorage.setItem('amux_tool_silent', JSON.stringify({ gridcraft: 'v1' })));
+  await page.addInitScript(() => localStorage.setItem('amux_tool_silent_2', JSON.stringify({ gridcraft: 'v1' })));
   await page.goto('/');
   await page.evaluate(p => (window as any).openFilePreview(p), path.join(dir, 'budget.xlsx'));
   // The built-in viewer: its editor, or on a slow page its read-only table.

@@ -1050,6 +1050,90 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_chatxAct": {
+      "kind": "command._chatxAct",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxAttach": {
+      "kind": "command._chatxAttach",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxBack": {
+      "kind": "command._chatxBack",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxEnter": {
+      "kind": "command._chatxEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxFetchCur": {
+      "kind": "command._chatxFetchCur",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxModel": {
+      "kind": "command._chatxModel",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxNew": {
+      "kind": "command._chatxNew",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxOnKey": {
+      "kind": "command._chatxOnKey",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxOpen": {
+      "kind": "command._chatxOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxPaste": {
+      "kind": "command._chatxPaste",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxPatch": {
+      "kind": "command._chatxPatch",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxPush": {
+      "kind": "command._chatxPush",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxRename": {
+      "kind": "command._chatxRename",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chatxSend": {
+      "kind": "command._chatxSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_checkDirGit": {
       "kind": "command._checkDirGit",
       "feedback_required": true,
@@ -1154,6 +1238,12 @@
     },
     "_chromeViewFollow": {
       "kind": "command._chromeViewFollow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_ckptRestore": {
+      "kind": "command._ckptRestore",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1496,6 +1586,12 @@
     },
     "_costOpenSession": {
       "kind": "command._costOpenSession",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_costOutsideToggle": {
+      "kind": "command._costOutsideToggle",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1902,6 +1998,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictExport": {
+      "kind": "command._dictExport",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictFlushOffline": {
       "kind": "command._dictFlushOffline",
       "feedback_required": true,
@@ -1916,6 +2018,12 @@
     },
     "_dictGlobalLoad": {
       "kind": "command._dictGlobalLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictImport": {
+      "kind": "command._dictImport",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -2106,6 +2214,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictSetNested": {
+      "kind": "command._dictSetNested",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictSettingsPut": {
       "kind": "command._dictSettingsPut",
       "feedback_required": true,
@@ -2120,6 +2234,12 @@
     },
     "_dictSilentCheck": {
       "kind": "command._dictSilentCheck",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictSnipSave": {
+      "kind": "command._dictSnipSave",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -2150,6 +2270,12 @@
     },
     "_dictToggleRec": {
       "kind": "command._dictToggleRec",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictTranscribeFile": {
+      "kind": "command._dictTranscribeFile",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7616,6 +7742,12 @@
     },
     "_toolMount": {
       "kind": "command._toolMount",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_toolViewSwitch": {
+      "kind": "command._toolViewSwitch",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
