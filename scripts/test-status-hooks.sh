@@ -346,6 +346,28 @@ grep -q 'state-replay source=state-outage-hook.*state_queue=delivered.*verdict=r
   "$TMP/home/.amux/logs/hook-report-failures.log"
 echo "ok   successful state replay is sweep-visible with identity and verdict"
 
+# One tool-call report starts four commands: cat, the parser, the queue writer
+# and the drain (MSG-162392, 2026-12-22). It runs on every tool call of every
+# lane, and it also ran sed twice, mkdir and chmod, 14 processes in all with the
+# subshells around them. The python path is absolute in the hook, so the copy
+# under test names the counting one.
+mkdir -p "$TMP/count-bin"
+for n in cat sed mkdir chmod date grep tr head tail wc curl python3; do
+  real="$(command -v "$n")"; [ "$n" != python3 ] || real=/usr/bin/python3
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$TMP/count" "$real" > "$TMP/count-bin/$n"
+done
+chmod +x "$TMP/count-bin/"*
+sed "s#/usr/bin/python3#$TMP/count-bin/python3#g" scripts/hooks/hook-report.sh > "$TMP/hook-counted.sh"
+printf '{"canonical_url":"%s","legacy_port":8822}' "$URL" > "$TMP/private/endpoint.json"
+mkdir -p "$TMP/private/hook-report-queue"
+HOME="$TMP/home" AMUX_HOME="$TMP/private" PATH="$TMP/count-bin:$PATH" AMUX_URL= AMUX_SESSION=counted \
+  bash "$TMP/hook-counted.sh" active counted-hook <<<'{"session_id":"abc-123","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{},"tool_use_id":"count-1"}'
+wait_for 'any(r["body"].get("source")=="counted-hook" and (r["body"].get("tool") or {}).get("use_id")=="count-1" for r in rows)'
+STARTED=$(wc -l < "$TMP/count" | tr -d ' ')
+[ "$STARTED" -ge 3 ] && [ "$STARTED" -le 4 ] || {
+  echo "FAIL one tool-call report started $STARTED commands, at most 4 expected: $(sort "$TMP/count" | uniq -c | tr '\n' ' ')" >&2; exit 1; }
+echo "ok   one tool-call report starts $STARTED commands and still delivers its tool record"
+
 # A queue left by an expired drain is awakened by an ordinary prompt hook.
 QF="$TMP/home/.amux/hook-report-queue/probe.json"
 /usr/bin/python3 - "$QF" "$URL" <<'PY'
