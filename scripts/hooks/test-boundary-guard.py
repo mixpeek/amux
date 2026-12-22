@@ -467,6 +467,53 @@ ASK = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [{
                                       {"label": "Wait", "description": "owner reviews first"}]}]}}
 
 
+def allow_workers_cases(home: str, boundaries: list[dict]) -> None:
+    """`allow_workers` (payments, live Stripe for mixpeek-finances): the named
+    worker passes only from its own pane; a claimed name from another pane, or
+    another worker, is refused; every other provider stays refused for it."""
+    b = next((x for x in boundaries if x.get("id") == "payments"), None)
+    rule = next((r for r in (b or {}).get("deny") or [] if r.get("allow_workers")), None)
+    expect("payments carries a rule with allow_workers", rule is not None)
+    if not rule:
+        return
+    worker = rule["allow_workers"][0]
+    live = rule["block_examples"][0]
+
+    def verdicts(ev: list[dict]) -> list[str]:
+        return [e.get("verdict") for e in ev if e.get("boundary") == "payments"]
+
+    def pane(name: str) -> dict:
+        """A `tmux` that says this test's process is `name`'s pane ("" for no pane),
+        so the guard's own walk up the process tree is what answers."""
+        d = os.path.join(home, "fake-tmux-" + (name or "none"))
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "tmux"), "w") as f:
+            f.write("#!/bin/sh\n" + (f"echo '{os.getpid()} {name}'\n" if name else ""))
+        os.chmod(os.path.join(d, "tmux"), 0o755)
+        return {"PATH": d + os.pathsep + os.environ.get("PATH", "")}
+
+    code, ev = run(live, home, {"AMUX_SESSION": worker, **pane(f"amux-{worker}")})
+    expect(f"allow_workers: {worker} in its own pane may call live Stripe, and it is logged",
+           code == 0 and "boundary_allowed_worker" in verdicts(ev), f"exit {code} {ev}")
+    code, ev = run(live, home, {"AMUX_SESSION": worker, **pane("amux-some-other-lane")})
+    expect(f"allow_workers: AMUX_SESSION={worker} from another worker's pane is refused and says why",
+           code == 2 and "boundary_worker_unverified" in verdicts(ev) and "boundary_refused" in verdicts(ev), f"exit {code} {ev}")
+    code, ev = run(live, home, {"AMUX_SESSION": worker, **pane("")})
+    expect(f"allow_workers: AMUX_SESSION={worker} outside any amux pane is refused", code == 2, f"exit {code} {ev}")
+    code, ev = run(live, home, {"AMUX_SESSION": worker, "AMUX_BOUNDARIES_PANE_SESSION_SAMPLE": f"amux-{worker}", **pane("amux-some-other-lane")})
+    expect("allow_workers: no environment variable stands in for the pane", code == 2, f"exit {code} {ev}")
+    code, ev = run(live, home, {"AMUX_SESSION": worker})
+    expect(f"allow_workers: AMUX_SESSION={worker} from this test's real process tree is refused",
+           code == 2 and "boundary_worker_unverified" in verdicts(ev), f"exit {code} {ev}")
+    code, ev = run(live, home, {"AMUX_SESSION": "some-other-lane", **pane(f"amux-{worker}")})
+    expect("allow_workers: an unlisted worker is refused live Stripe", code == 2, f"exit {code} {ev}")
+    others = [r for r in b["deny"] if r is not rule]
+    for r in others:
+        for ex in r.get("block_examples") or []:
+            code, ev = run(ex, home, {"AMUX_SESSION": worker, **pane(f"amux-{worker}")})
+            expect(f"allow_workers: {worker} is still refused: {ex[:60]}", code == 2, f"exit {code} {ev}")
+
+
 def modal_cases(home: str, boundaries: list[dict]) -> None:
     """orchestrator-modal (2026-10-27): an orchestrator never opens a modal prompt."""
     b = next((b for b in boundaries if b.get("kind") == "modal"), None)
@@ -1190,6 +1237,7 @@ def main() -> int:
             expect("subagents: apply_to_isolated = false still caps a non-isolated worker", code == 2, f"exit {code} {ev}")
 
         modal_cases(home, boundaries)
+        allow_workers_cases(home, boundaries)
         scheduling_cases(home, boundaries)
         tenant_gate_cases(home, boundaries)
         push_gate_cases(home, boundaries)

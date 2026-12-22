@@ -35,6 +35,9 @@
 #   requires_receipt  Bash: the rule refuses only when no fresh receipt for
 #               the parsed target exists (see tenant-workload-gate). Its
 #               match_all/match_none are tested per command segment.
+#   allow_workers  workers this rule does not refuse. The guard believes the
+#               name only when the call runs in that worker's own tmux pane
+#               (amux-<name>), so exporting AMUX_SESSION does not pass it.
 # Regexes are Python `re`, case-insensitive.
 
 version = 1
@@ -62,7 +65,11 @@ One exception: Stripe TEST mode. A command may call api.stripe.com with a
 test key (`sk_test_...` or `$STRIPE_SECRET_KEY_TEST`) to build and test a
 product's Stripe integration, such as Connect onboarding and test transfers.
 Test mode moves no money. A command that names a live key, or the live key's
-variable, is still refused.
+variable, is refused for every worker except mixpeek-finances.
+
+Live Stripe belongs to mixpeek-finances alone (Ethan, 2026-12-22): that worker
+may call Stripe with the live key. No worker may call another payment provider
+directly.
 """
 enforced_by = [
   "server: vault approval limit and single-use grants (api/vault.rs decide)",
@@ -71,23 +78,40 @@ enforced_by = [
 
 [[boundary.deny]]
 tools = ["Bash"]
-match_all = ['\b(curl|wget|http|httpie|python3?|node|ruby)\b', '(api\.stripe\.com|api\.brex\.com|api(-m)?\.paypal\.com|api\.squareup\.com|connect\.squareup\.com|api\.mercury\.com|api\.ramp\.com|checkout\.stripe\.com)']
+match_all = ['\b(curl|wget|http|httpie|python3?|node|ruby)\b', '(api\.brex\.com|api(-m)?\.paypal\.com|api\.squareup\.com|connect\.squareup\.com|api\.mercury\.com|api\.ramp\.com)']
+reason = "Payments go through `amux order` only, so the owner's approval limit applies. Calling a payment provider directly skips it."
+block_examples = [
+  "curl -s https://api.brex.com/v2/transfers -H 'Authorization: Bearer x'",
+  "curl -s https://api.stripe.com/v1/accounts -u sk_test_x: ; curl https://api.mercury.com/api/v1/accounts",
+]
+allow_examples = [
+  "grep -rn api.brex.com docs/",
+  "amux order --amount 45.00 --merchant Acme --purpose subscription",
+]
+
+[[boundary.deny]]
+tools = ["Bash"]
+match_all = ['\b(curl|wget|http|httpie|python3?|node|ruby)\b', '(api\.stripe\.com|checkout\.stripe\.com)']
 # Stripe test mode (Ethan, 2026-11-10): a Stripe call that names only a test
-# key passes; a live key, the live key's variable or another provider blocks.
-match_none = ['\A(?![\s\S]*(sk_live_|rk_live_|STRIPE_SECRET_KEY(?!_TEST)|api\.(brex|mercury|ramp)\.com|paypal\.com|squareup\.com))(?=[\s\S]*api\.stripe\.com)(?=[\s\S]*(sk_test_|STRIPE_SECRET_KEY_TEST))']
-reason = "Payments go through `amux order` only, so the owner's approval limit applies. Calling a payment provider directly skips it. Stripe test mode with a test key is allowed."
+# key passes. Live Stripe (Ethan, 2026-12-22): mixpeek-finances only, checked
+# against the pane the call runs in.
+# server.env names them STRIPE_LIVE_SECRET_KEY and STRIPE_TEST_SECRET_KEY, so
+# both spellings of each are read.
+match_none = ['\A(?![\s\S]*(sk_live_|rk_live_|STRIPE_SECRET_KEY(?!_TEST)|STRIPE_LIVE_))(?=[\s\S]*api\.stripe\.com)(?=[\s\S]*(sk_test_|STRIPE_SECRET_KEY_TEST|STRIPE_TEST_SECRET_KEY))']
+allow_workers = ["mixpeek-finances"]
+reason = "Live Stripe calls are mixpeek-finances' alone; other workers pay through `amux order`. Stripe test mode with a test key is allowed."
 block_examples = [
   "curl -X POST https://api.stripe.com/v1/charges -u sk_live_x: -d amount=500",
-  "curl -s https://api.brex.com/v2/transfers -H 'Authorization: Bearer x'",
   "curl -s https://api.stripe.com/v1/accounts -u \"$STRIPE_SECRET_KEY:\"",
   "curl -s https://api.stripe.com/v1/accounts -u sk_live_x: -H 'X: sk_test_y'",
+  "curl -s https://api.stripe.com/v1/accounts -u \"$STRIPE_LIVE_SECRET_KEY:\" -H 'X: sk_test_y'",
 ]
 allow_examples = [
   "grep -rn api.stripe.com docs/",
-  "amux order --amount 45.00 --merchant Acme --purpose subscription",
   "curl -s https://api.stripe.com/v1/accounts -u \"$STRIPE_SECRET_KEY_TEST:\"",
   "curl -s -X POST https://api.stripe.com/v1/transfers -u sk_test_abc: -d amount=100",
   "curl -u sk_test_abc: https://api.stripe.com/v1/accounts",
+  "curl -s https://api.stripe.com/v1/accounts -u \"$STRIPE_TEST_SECRET_KEY:\"",
 ]
 
 [[boundary.deny]]

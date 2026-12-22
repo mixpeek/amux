@@ -153,6 +153,53 @@ def is_isolated(session: str) -> bool:
     return False
 
 
+def pane_session_of_caller() -> tuple[str | None, str]:
+    """The tmux session whose pane this hook runs under, read from the process
+    tree, so a worker that exports AMUX_SESSION=<other worker> is not believed.
+
+    Walks this process's ancestors and returns the session of the first one
+    that is a pane's shell on the default tmux server (where amux runs its
+    workers as amux-<name>). TMUX is dropped from the env so a private tmux
+    server named in it cannot answer. Returns (session or None, cause)."""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if k != "TMUX"}
+    try:
+        ps = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=3).stdout
+        panes = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_pid} #{session_name}"],
+                               capture_output=True, text=True, timeout=3, env=env).stdout
+    except Exception as e:  # noqa: BLE001 - unverified means the rule applies
+        return None, f"process or pane list unreadable ({e})"
+    parent = {}
+    for line in ps.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            parent[int(parts[0])] = int(parts[1])
+    pane = {}
+    for line in panes.splitlines():
+        pid, _, name = line.strip().partition(" ")
+        if pid.isdigit():
+            pane[int(pid)] = name
+    pid, seen = os.getpid(), 0
+    while pid > 1 and seen < 64:
+        if pid in pane:
+            return pane[pid], "pane"
+        pid, seen = parent.get(pid, 0), seen + 1
+    return None, "no tmux pane among this call's ancestors"
+
+
+def worker_exempt(rule: dict) -> tuple[bool, str]:
+    """A deny rule's `allow_workers` names the workers it does not refuse.
+    The claimed worker must also own the pane the call runs in (amux-<name>);
+    an unverified claim leaves the rule in force."""
+    allowed = rule.get("allow_workers") or []
+    if not allowed or not WORKER or WORKER not in allowed:
+        return False, ""
+    pane, cause = pane_session_of_caller()
+    if pane in (f"amux-{WORKER}", WORKER):
+        return True, "pane"
+    return False, f"claimed {WORKER} but runs in {pane or 'no amux pane'} ({cause})"
+
+
 def search(pattern: str, text: str) -> bool:
     return re.search(pattern, text, re.IGNORECASE | re.MULTILINE) is not None
 
@@ -1958,6 +2005,15 @@ def main() -> None:
                     sys.stderr.write(msg)
                     sys.exit(code)
                 continue
+            if hit and rule.get("allow_workers"):
+                exempt, why = worker_exempt(rule)
+                if exempt:
+                    log({"verdict": "boundary_allowed_worker", "boundary": b.get("id"), "rule": i, "tool": tool,
+                         "subject": redact(command or path), "measured": True, "n_considered": 1})
+                    continue
+                if why:
+                    log({"level": "WARN", "verdict": "boundary_worker_unverified", "boundary": b.get("id"),
+                         "rule": i, "error": why, "measured": True, "n_considered": 1})
             if hit:
                 log({"verdict": "boundary_refused", "boundary": b.get("id"), "rule": i, "tool": tool,
                      "subject": redact(command or path), "measured": True, "n_considered": 1})
