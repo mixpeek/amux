@@ -119,6 +119,9 @@ struct WebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "amuxConverse")
         // Messages notifications (NotifyBridge.swift).
         config.userContentController.add(context.coordinator, name: "amuxNotify")
+        // Messages reminders, scheduled as local notifications so they fire with
+        // the app suspended (NotifyBridge.remind).
+        config.userContentController.add(context.coordinator, name: "amuxRemind")
         // The Bluetooth tab's sensors, streamed natively (BluetoothBridge.swift).
         config.userContentController.add(context.coordinator, name: "amuxBluetooth")
         // Teleprompter selfie takes go to Photos through this bridge (AA-39).
@@ -438,6 +441,10 @@ struct WebView: UIViewRepresentable {
             }
             if message.name == "amuxNotify" {
                 NotifyBridge.shared.handle(message.body as? [String: Any] ?? [:])
+                return
+            }
+            if message.name == "amuxRemind" {
+                NotifyBridge.shared.remind(message.body as? [String: Any] ?? [:])
                 return
             }
             if message.name == "amuxScreenRecorder" {

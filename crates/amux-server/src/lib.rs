@@ -761,6 +761,8 @@ async fn async_main() {
     drop(runtime_jobs::capture_reconcile::spawn(state.clone()));
     // AMUX-5240: one daily owner digest of pending outbound-email approvals.
     drop(runtime_jobs::email_approval_digest::spawn(state.clone()));
+    // Messages reminders: push a post back to the person who asked (Doron, 2026-12-22).
+    drop(api::conversations::reminders::spawn(state.clone()));
     drop(runtime_jobs::email_scheduled_send::spawn(state.clone()));
     drop(runtime_jobs::outbound_sender::spawn(state.clone()));
     // Expiring group membership (owner, 2026-12-08).

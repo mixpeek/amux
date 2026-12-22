@@ -7615,6 +7615,9 @@ async function _pushReconcile() {
   let verdict = '';
   if (!_notifsNative && sub) verdict = (await _pushUnsubscribe()) ? 'push_unsubscribed_device_off' : 'push_unsubscribe_failed';
   else if (_notifsNative && !sub && Notification.permission === 'granted') verdict = (await _pushSubscribe()).ok ? 'push_resubscribed' : 'push_resubscribe_failed';
+  // Registered already: say it again so the server knows whose device it is
+  // (push_subscriptions.person), which a Messages reminder needs to reach only you.
+  else if (_notifsNative && sub) _pushSubscribe();
   if (verdict) {
     try { _interactionDiagnostic({ kind: 'notification', verdict, measured: true, n_considered: 1 }); } catch (e) { console.warn('amux: ' + verdict, e); }
   }
@@ -86448,6 +86451,7 @@ async function _cvLoadList() {
     if (!r.ok) return;
     _cv.list = await r.json();
   } catch (e) { return; }
+  if (!_cvRemLoaded) _cvLoadReminders();
   _cvRenderBadge();
   _cvRenderMe();
   if (_cvViewOn()) _cvRenderSide();
@@ -86720,7 +86724,7 @@ function _cvBack() { document.getElementById('messages-view').classList.remove('
 function _cvSelect(sel, auto) {
   setTimeout(_whereSoon, 0);
   if (_cv.thread && _cv.thread.conv !== sel) _cvCloseThread();
-  if (_cv.sel !== sel) _cv.editing = null;
+  if (_cv.sel !== sel) { _cv.editing = null; _cv.holdUnread = null; }
   if (_cv.sel && _cv.sel !== sel) _cvSavePosition(document.getElementById('cv-posts'), true);
   _cv.sel = sel; try { localStorage.setItem('amux_cv_sel', sel); } catch (e) {}
   if (!auto) _cv.picked = true;
@@ -87020,6 +87024,7 @@ async function _cvPollOnce(full) {
   const hadMore = _cv.info && _cv.info.has_more;
   const pinsWere = JSON.stringify(((_cv.info || {}).pins || []).map(x => x.id));
   _cv.info = d;
+  if (Array.isArray(d.reminders)) _cvSetReminders(d.reminders, sel);
   const pinsChanged = hadInfo && pinsWere !== JSON.stringify((d.pins || []).map(x => x.id));
   if (!full) _cv.info.has_more = hadMore;
   Object.assign(_cvProfiles, d.profiles || {});
@@ -87314,6 +87319,8 @@ function _cvPostHtml(p, showConv, inThread, opts) {
     + '<button type="button" title="Copy link" aria-label="Copy link" onclick="_cvCopyLink(' + p.id + ',' + (p.parent_id || 0) + (')">' + _icon('link') + '</button>')
     + (pinned ? '<button type="button" title="Unpin" aria-label="Unpin" onclick="_cvPin(' + p.id + (',false)">' + _icon('pin') + '&#xFE0E;</button>')
       : '<button type="button" title="Pin to this conversation" aria-label="Pin" onclick="_cvPin(' + p.id + (',true)">' + _icon('pin') + '</button>'))
+    + '<button type="button" title="Mark unread from here" aria-label="Mark unread" onclick="_cvMarkUnread(' + p.id + ')">' + _icon('mail') + '</button>'
+    + (_cvMeKey().indexOf('person:') === 0 ? '<button type="button" title="Remind me about this" aria-label="Remind me" onclick="_cvRemind(' + p.id + ')">' + _icon('alarm-clock') + '</button>' : '')
     + (mine ? '<button type="button" title="Edit" aria-label="Edit" onclick="_cvEdit(' + p.id + (')">' + _icon('pencil') + '</button>') : '')
     + (mine || owner ? '<button type="button" title="Delete" aria-label="Delete" onclick="_cvDelete(' + p.id + (')">' + _icon('trash-2') + '</button>') : '')
     + '</div><button type="button" class="cv-more" aria-label="More actions" onclick="_cvMore(this)">&#x22EF;</button>' : '';
@@ -87330,6 +87337,7 @@ function _cvPostHtml(p, showConv, inThread, opts) {
     '<span class="cv-post-ts" title="' + esc(t.toLocaleString()) + '">' + t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '</span>' +
     (p.edited_at && !p.deleted ? '<span class="cv-edited" title="' + esc(new Date(p.edited_at).toLocaleString()) + '">(edited)</span>' : '') +
     (pinned && !p.deleted ? '<span class="cv-post-pinned" title="' + esc(_cvPinTitle(p.id)) + ('">' + _icon('pin') + ' Pinned</span>') : '') +
+    (real && !p.deleted && _cvRem.has(p.id) ? '<button type="button" class="cv-post-remind" title="Change or cancel this reminder" onclick="_cvRemind(' + p.id + ')">' + _icon('alarm-clock') + ' ' + esc(_cvWhen(_cvRem.get(p.id).due_at)) + '</button>' : '') +
     (showConv ? '<span class="cv-post-conv" data-cv="' + esc(p.conv) + '" onclick="_cvOpenThreadOrScroll(this.dataset.cv,' + (p.parent_id || p.id) + ')">in ' + esc(_cvFindName(p.conv)) + (p.parent_id ? ' (thread)' : '') + '</span>' : '') +
     (p.pending ? '<span class="cv-post-tag">Queued: sends when you are back online</span>' : p.tag ? '<span class="cv-post-tag">' + esc(p.tag) + '</span>' : '') +
     '</div>' + body + (p.snippet ? '<div class="cv-snippet">' + esc(p.snippet).replace(/\[\[/g, '<mark>').replace(/\]\]/g, '</mark>') + '</div>' : '')
@@ -87410,6 +87418,130 @@ async function _cvPin(id, on) {
     _cvRenderPosts(false); if (_cv.thread) _cvRenderThread();
     showToast(on ? 'Pinned' : 'Unpinned');
   } catch (e) { showToast('Not saved: ' + e.message, 'error'); }
+}
+// ── Mark unread and reminders (Doron, 2026-12-22: "mark messages unread and
+// also set a reminder that sends a push notification to return to that
+// message"). Mark unread moves your read marker back to just before the post.
+// A reminder is kept on the server (api/conversations/reminders.rs), which
+// marks the post unread when it is due and pushes it to your devices only. The
+// iOS app also schedules it as a local notification, since iOS sends no web
+// push to a suspended app; this page shows it when it is open.
+const _cvRem = new Map();   // post id -> your pending reminder, every conversation
+let _cvRemLoaded = false;
+function _cvSetReminders(list, conv) {
+  if (conv) { for (const [k, r] of [..._cvRem]) if (r.conv === conv) _cvRem.delete(k); }
+  else _cvRem.clear();
+  (list || []).forEach(r => _cvRem.set(r.post_id, r));
+}
+async function _cvLoadReminders() {
+  _cvRemLoaded = true;
+  try {
+    const r = await fetch(API + '/api/conversations/reminders');
+    if (!r.ok) { _cvRemLoaded = false; return; }
+    _cvSetReminders((await r.json()).reminders, null);
+  } catch (e) { _cvRemLoaded = false; return; }
+  // A reminder set on another device reaches this iPhone's schedule too.
+  _cvRem.forEach(r => _cvIosRemind(r));
+  if (_cvViewOn() && _cv.sel) _cvRenderPosts(false);
+}
+function _cvWhen(ms) {
+  const d = new Date(ms), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === new Date().toDateString()) return t;
+  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + t;
+}
+async function _cvMarkUnread(id) {
+  const p = _cvFindPost(id), conv = (p && p.conv) || _cv.sel;
+  if (!conv || conv[0] === '@') return;
+  try {
+    const r = await fetch(API + '/api/conversations/' + encodeURIComponent(conv) + '/unread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ post_id: id }) });
+    const d = await r.json();
+    if (!r.ok) { showToast(d.error || 'Not marked unread', 'error'); return; }
+    if (_cv.sel === conv) _cv.holdUnread = conv;
+    showToast('Marked unread');
+    _cvLoadList();
+    if (_cvMobile() && _cv.sel === conv) _cvBack();
+  } catch (e) { showToast('Not marked unread: ' + e.message, 'error'); }
+}
+// The choices, from `now`: 20 minutes, 1 hour, 3 hours, tomorrow 9 AM, next Monday 9 AM.
+function _cvRemindPresets(now) {
+  const d = new Date(now);
+  const at = (days) => { const x = new Date(d); x.setDate(x.getDate() + days); x.setHours(9, 0, 0, 0); return x.getTime(); };
+  return [['In 20 minutes', now + 20 * 60000], ['In 1 hour', now + 3600000], ['In 3 hours', now + 3 * 3600000],
+    ['Tomorrow at 9 AM', at(1)], ['Next Monday at 9 AM', at(((8 - d.getDay()) % 7) || 7)]];
+}
+async function _cvRemind(id) {
+  const cur = _cvRem.get(id), now = Date.now();
+  const pad = n => String(n).padStart(2, '0'), h = new Date(now + 3600000);
+  let custom = h.getFullYear() + '-' + pad(h.getMonth() + 1) + '-' + pad(h.getDate()) + 'T' + pad(h.getHours()) + ':' + pad(h.getMinutes());
+  const html = (cur ? '<div class="cv-remind-cur">' + _icon('alarm-clock') + ' Set for ' + esc(_cvWhen(cur.due_at)) + '</div>' : '')
+    + '<div class="cv-sheet">' + _cvRemindPresets(now).map(x => '<button type="button" class="btn cv-sheet-item cv-remind-pick" data-at="' + x[1] + '">'
+      + '<span>' + esc(x[0]) + '</span><span class="cv-remind-when">' + esc(_cvWhen(x[1])) + '</span></button>').join('')
+    + (cur ? '<button type="button" class="btn cv-sheet-item cv-remind-pick" data-at="cancel">' + _icon('trash-2') + ' <span>Cancel the reminder</span></button>' : '')
+    + '</div><label class="cv-remind-custom">Or pick a time <input type="datetime-local" class="input" id="cv-remind-at" value="' + custom + '"></label>';
+  const v = await new Promise(resolve => {
+    setTimeout(() => {
+      document.querySelectorAll('.cv-remind-pick').forEach(el => el.onclick = () => { resolve(el.dataset.at); _modalClose(false); });
+      const inp = document.getElementById('cv-remind-at'); if (inp) inp.oninput = () => { custom = inp.value; };
+    }, 0);
+    showFormModal('Remind me about this message', html, 'Set reminder').then(ok => resolve(ok ? String(new Date(custom).getTime()) : null));
+  });
+  if (!v) return;
+  if (v === 'cancel') return _cvRemindSave(id, null);
+  const at = Number(v);
+  if (!at) { showToast('Pick a time for the reminder', 'error'); return; }
+  return _cvRemindSave(id, at);
+}
+async function _cvRemindSave(id, at) {
+  try {
+    const r = await fetch(API + '/api/conversations/posts/' + id + '/remind', at
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at }) } : { method: 'DELETE' });
+    const d = await r.json();
+    if (!r.ok) { showToast(d.error || 'Reminder not saved', 'error'); return; }
+    const was = _cvRem.get(id);
+    _cvRem.delete(id);
+    (d.reminders || []).forEach(x => _cvRem.set(x.post_id, x));
+    _cvIosRemind(_cvRem.get(id) || { post_id: id, cancel: true, id: was && was.id });
+    _cvRenderPosts(false); if (_cv.thread) _cvRenderThread();
+    showToast(at ? 'Reminder set for ' + _cvWhen(d.due_at) : 'Reminder cancelled');
+  } catch (e) { showToast('Reminder not saved: ' + e.message, 'error'); }
+}
+// The iOS app's scheduler (ios/AmuxApp/Sources/NotifyBridge.swift). Only an
+// app that has it gets the message; an older app would post it at once.
+function _cvIosRemindBridge() {
+  try { return (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxRemind) || null; } catch (e) { return null; }
+}
+function _cvIosRemind(r) {
+  const b = _cvIosRemindBridge(); if (!b || !r) return;
+  const key = 'remind-post-' + r.post_id;
+  try {
+    b.postMessage(r.cancel ? { op: 'cancel', id: key } : { op: 'set', id: key, at: r.due_at,
+      title: 'Reminder: ' + (r.author_name || 'a message') + ' in ' + _cvFindName(r.conv), body: r.snippet || '',
+      url: '#messages=' + r.conv + '&post=' + (r.parent_id || r.post_id) });
+  } catch (e) { console.warn('amux: the app did not take the reminder', e); }
+}
+// A reminder came due (the server's live `reminder` event names only the
+// post). It is yours when it is in your list; anyone else's is ignored.
+function _cvReminderDue(ev) {
+  const r = _cvRem.get(ev.id); if (!r) return;
+  _cvRem.delete(ev.id);
+  if (_cv.sel === r.conv) _cvRenderPosts(false);
+  if (_cvIosRemindBridge()) return;   // the iPhone already shows its own
+  const title = 'Reminder: ' + (r.author_name || 'a message') + ' in ' + _cvFindName(r.conv);
+  const url = '#messages=' + r.conv + '&post=' + (r.parent_id || r.post_id);
+  if (!document.hidden) { showToast(title + (r.snippet ? ': ' + r.snippet.slice(0, 80) : '')); return; }
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxNotify) {
+      window.webkit.messageHandlers.amuxNotify.postMessage({ title, body: r.snippet || '', url, tag: 'remind-' + r.id });
+      return;
+    }
+  } catch (e) { console.warn('amux: the app did not take the reminder notification; trying the browser', e); }
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      // Same tag as the server's web push, so a browser that gets both shows one.
+      const n = new Notification(title, { body: r.snippet || '', tag: 'remind-' + r.id, icon: '/icon-notification-192.png', badge: '/icon-badge-96.png' });
+      n.onclick = () => { window.focus(); location.hash = url; };
+    }
+  } catch (e) { console.warn('amux: reminder notification not shown', e); }
 }
 // The pinned list opens from the 📌 count in the header (one control in the
 // header row, no new bar). Choosing one goes to it: in the list when it is a
@@ -87808,6 +87940,8 @@ function _cvSavePosition(box, now) {
 }));
 async function _cvMarkRead() {
   if (!_cv.sel || _cv.sel[0] === '@' || document.hidden) return;
+  // Marked unread while still here: it stays unread until you leave and come back.
+  if (_cv.holdUnread === _cv.sel) return;
   try { await fetch(API + '/api/conversations/' + encodeURIComponent(_cv.sel) + '/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ last_id: Math.max(_cv.lastId, _cv.readId || 0) }) }); } catch (e) {}
   _cvLoadList();
 }
@@ -87947,6 +88081,7 @@ function _cvOnLive(ev) {
   clearTimeout(_cv.liveListT);
   _cv.liveListT = setTimeout(_cvLoadList, 300);
   if (ev.op === 'created') _cvMaybeNotify(ev);
+  if (ev.op === 'reminder') _cvReminderDue(ev);
   if (_cvViewOn() && _cv.sel === ev.conv) {
     if ((ev.op === 'created' && !ev.parent_id) || ev.op === 'pinned' || ev.op === 'unpinned') _cvPoll(false);
     else _cvRefreshPost(ev.parent_id || ev.id);

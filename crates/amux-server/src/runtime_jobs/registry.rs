@@ -159,6 +159,7 @@ pub mod ids {
     pub const EMAIL_APPROVAL_DIGEST: &str = "email-approval-digest";
     pub const EMAIL_SCHEDULED_SEND: &str = "email-scheduled-send";
     pub const OUTBOUND_SENDER: &str = "outbound-sender";
+    pub const CONVERSATION_REMINDERS: &str = "conversation-reminders";
     pub const DECISION_DIGEST: &str = "decision-digest";
     pub const DIRECTIVE: &str = "directive";
     pub const NEEDS_INPUT_AUTO: &str = "needs-input-auto";
@@ -244,6 +245,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::EMAIL_APPROVAL_DIGEST,
     ids::EMAIL_SCHEDULED_SEND,
     ids::OUTBOUND_SENDER,
+    ids::CONVERSATION_REMINDERS,
     ids::DECISION_DIGEST,
     ids::DIRECTIVE,
     ids::NEEDS_INPUT_AUTO,
@@ -1361,6 +1363,14 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/email/approvals"),
+    },
+    Doc {
+        id: ids::CONVERSATION_REMINDERS,
+        name: "Messages reminders",
+        purpose: "Every 20 seconds, takes each Messages reminder that has come due, marks its post unread for the person who set it, and sends a web push to that person's devices only, with a link to the post. Each reminder is claimed once, so it is never sent twice.",
+        env: &[EnvControl { var: "AMUX_CONVERSATION_REMINDERS_SECS", effect: "0 disables the job", off: Some("0") }],
+        pref: None,
+        detail: Some("/api/conversations/reminders"),
     },
     Doc {
         id: ids::OUTBOUND_SENDER,

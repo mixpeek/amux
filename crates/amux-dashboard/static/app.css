@@ -11602,6 +11602,12 @@ body.native-panes #peek-split-toggle .psp-btn-caret { display: none; }
 .cv-edited { font-size:var(--fs-3xs); color:var(--dim); }
 /* Pinned messages: the tag on a pinned post, the header count, the list. */
 .cv-post-pinned { font-size:var(--fs-3xs); color:var(--dim); }
+.cv-post-remind { font-size:var(--fs-3xs); color:var(--accent); background:none; border:0; padding:0; cursor:pointer; font-family:var(--font-ui); }
+.cv-post-remind:hover { text-decoration:underline; }
+.cv-remind-cur { color:var(--dim); margin-bottom:var(--space-2); }
+.cv-remind-pick { display:flex; justify-content:space-between; gap:var(--space-2); }
+.cv-remind-when { color:var(--dim); }
+.cv-remind-custom { display:flex; flex-direction:column; gap:var(--space-1); margin-top:var(--space-3); color:var(--dim); }
 .cv-pins-btn { flex:none; white-space:nowrap; min-height:44px; }
 .pm-pin-row { display:flex; gap:var(--space-2); align-items:center; }
 .pm-pin-row .cv-pin-item { flex:1; min-width:0; }

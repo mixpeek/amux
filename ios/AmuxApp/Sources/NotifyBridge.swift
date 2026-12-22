@@ -9,9 +9,12 @@
 // to an app that iOS has suspended needs APNs push from the server, which
 // needs the owner's Apple push key.
 
+import os
 import UIKit
 import UserNotifications
 import WebKit
+
+private let remindLog = Logger(subsystem: "io.amux.app", category: "remind")
 
 final class NotifyBridge: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotifyBridge()
@@ -41,6 +44,47 @@ final class NotifyBridge: NSObject, UNUserNotificationCenterDelegate {
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             self.asked = true
             if granted { post() }
+        }
+    }
+
+    // A Messages reminder (app.js _cvIosRemind; Doron, 2026-12-22): scheduled
+    // here as a local notification at its time, so it fires with the app
+    // suspended, where no web push arrives. `id` is the post's
+    // ("remind-post-<id>"): setting it again replaces it, `cancel` removes it.
+    // A tap opens the post the same way as any Messages notification.
+    func remind(_ body: [String: Any]) {
+        let center = UNUserNotificationCenter.current()
+        guard let id = body["id"] as? String, id.hasPrefix("remind-post-") else { return }
+        if (body["op"] as? String) == "cancel" {
+            center.removePendingNotificationRequests(withIdentifiers: [id])
+            remindLog.info("ios_reminder verdict=cancelled id=\(id, privacy: .public)")
+            return
+        }
+        guard let atMs = (body["at"] as? NSNumber)?.doubleValue else { return }
+        let wait = atMs / 1000 - Date().timeIntervalSince1970
+        guard wait > 0 else {
+            remindLog.info("ios_reminder verdict=already_due id=\(id, privacy: .public)")
+            return
+        }
+        let schedule = {
+            let c = UNMutableNotificationContent()
+            c.title = (body["title"] as? String) ?? "Reminder"
+            c.body = (body["body"] as? String) ?? ""
+            c.sound = .default
+            c.threadIdentifier = "reminders"
+            c.userInfo = ["hash": (body["url"] as? String) ?? "#view=messages"]
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, wait), repeats: false)
+            center.add(UNNotificationRequest(identifier: id, content: c, trigger: trigger)) { err in
+                remindLog.info("ios_reminder verdict=\(err == nil ? "scheduled" : "refused", privacy: .public) id=\(id, privacy: .public) in_s=\(Int(wait))")
+            }
+        }
+        if asked {
+            schedule()
+            return
+        }
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            self.asked = true
+            if granted { schedule() } else { remindLog.info("ios_reminder verdict=not_allowed id=\(id, privacy: .public)") }
         }
     }
 

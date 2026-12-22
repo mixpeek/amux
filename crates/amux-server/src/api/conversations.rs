@@ -27,6 +27,8 @@
 //! send is stored on the post. Workers answer by POSTing to the same route
 //! (plain-text body), with their `X-Amux-Session` as the author.
 
+pub(crate) mod reminders;
+
 use super::org::{self, MemberScope};
 use super::AppState;
 use axum::body::Bytes;
@@ -63,6 +65,7 @@ pub fn routes() -> Router<AppState> {
         // still holding the old instruction gets the new one, not a bare 404.
         .route("/api/channels", get(channels_moved))
         .route("/api/channels/{a}/{b}/messages", get(channels_moved).post(channels_moved).delete(channels_moved))
+        .merge(reminders::routes())
 }
 
 async fn channels_moved(uri: axum::http::Uri) -> Response {
@@ -1235,8 +1238,10 @@ async fn posts(
     // Every page carries the conversation's pins: a pin changes no post, so a
     // client polling with `after=` learns of it here.
     let pins = pins_of(&conn, &key);
+    // The reader's own pending reminders here, so each post can show its own.
+    let reminders = reminders::pending(&conn, &me.key(), Some(key.as_str()));
     Json(json!({"conv": key, "posts": rows, "last_read": last_read, "latest_id": latest_id, "thread": thread, "has_more": has_more && thread.is_none(),
-        "pins": pins,
+        "pins": pins, "reminders": reminders,
         "profiles": profiles,
         "people": ppl, "workers": workers_in(&conv, &lanes),
         "mentionable_workers": mentionable,
