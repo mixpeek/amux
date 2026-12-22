@@ -909,7 +909,9 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let _g = crate::api::settings::test_env::set_home(d.path());
         let mk = |body: Value| async move {
-            let r = create(HeaderMap::new(), Some(Json(body))).await;
+            let mut owner = HeaderMap::new();
+            owner.insert(crate::api::human_proof::OWNER_PROOF_HEADER, "1".parse().unwrap());
+            let r = create(owner, Some(Json(body))).await;
             let code = r.status();
             let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
             (code, serde_json::from_slice::<Value>(&b).unwrap())
@@ -933,6 +935,47 @@ mod tests {
 
         let (code, err) = mk(json!({"dir": "/no/such/folder/here"})).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{err}");
+    }
+
+    /// Security review unit 59: a request with no session header used to be the
+    /// owner here too, so any process could start a chat's turn, or push a
+    /// message to a worker as the owner's.
+    #[tokio::test]
+    async fn no_proof_is_not_the_owner_on_any_chat_route() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(d.path());
+        let _m = crate::api::human_proof::test_override::set(crate::api::human_proof::Mode::Report, true);
+        let id = ulid::Ulid::new().to_string().to_lowercase();
+        std::fs::create_dir_all(dir()).unwrap();
+        assert!(write(&id, &Map::new()));
+        let h = |pairs: &[(&'static str, &str)]| {
+            let mut m = HeaderMap::new();
+            for (k, v) in pairs {
+                m.insert(*k, v.parse().unwrap());
+            }
+            m
+        };
+        let token = crate::api::worker_identity::mint(d.path(), "lane-a").expect("token minted");
+        let lane = h(&[("x-amux-session", "lane-a"), (crate::api::worker_identity::TOKEN_HEADER, &token)]);
+        let none = [h(&[]), h(&[("x-amux-session", "")]), h(&[("x-amux-session", "lane-a")])];
+        for m in &none {
+            assert!(!is_owner(m), "{m:?} proves nothing");
+            assert_eq!(create(m.clone(), None).await.status(), StatusCode::FORBIDDEN, "create: {m:?}");
+            assert_eq!(get_one(AxPath(id.clone()), m.clone()).await.status(), StatusCode::FORBIDDEN, "read: {m:?}");
+            assert_eq!(patch(AxPath(id.clone()), m.clone(), Json(json!({"title": "x"}))).await.status(), StatusCode::FORBIDDEN, "patch: {m:?}");
+            assert!(refuse_lane(&thread_key(&id), m, true).is_some(), "interrupt: {m:?}");
+        }
+        assert!(!is_owner(&lane), "a worker that proves its name is still not the owner");
+        assert!(refuse_lane(&thread_key(&id), &lane, false).is_some(), "an unshared chat is not a worker's to read");
+        // Sharing opens reading, never sending.
+        update(&id, &[("shared", json!(true))]);
+        assert!(shared_thread(&thread_key(&id)));
+        assert!(refuse_lane(&thread_key(&id), &lane, false).is_none());
+        assert!(refuse_lane(&thread_key(&id), &lane, true).is_some(), "sharing is read only");
+        // Control: the owner's proof still works, so the refusals mean something.
+        let owner = h(&[("authorization", "Bearer t"), ("x-amux-internal-owner-proof", "1")]);
+        assert!(is_owner(&owner), "the owner's proof is accepted");
+        assert_eq!(create(owner, None).await.status(), StatusCode::CREATED);
     }
 
     #[test]
