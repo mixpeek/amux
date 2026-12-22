@@ -3614,44 +3614,12 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
-        path: "/api/intent/ideas",
-        methods: &["GET"],
-    },
-    RouteEntry {
-        path: "/api/intent/ideas/refresh",
-        methods: &["POST"],
-    },
-    RouteEntry {
-        path: "/api/intent/ideas/{id}/start",
-        methods: &["POST"],
-    },
-    RouteEntry {
-        path: "/api/intent/ideas/{id}/dismiss",
-        methods: &["POST"],
-    },
-    RouteEntry {
-        path: "/api/intent/goals",
-        methods: &["GET"],
-    },
-    RouteEntry {
-        path: "/api/intent/goals/{id}",
-        methods: &["PATCH"],
-    },
-    RouteEntry {
-        path: "/api/intent/goals/{id}/check",
-        methods: &["POST"],
-    },
-    RouteEntry {
-        path: "/api/intent/goals/{id}/approve",
-        methods: &["POST"],
-    },
-    RouteEntry {
         path: "/api/intent/reminders",
         methods: &["GET"],
     },
     RouteEntry {
         path: "/api/intent/todos",
-        methods: &["POST"],
+        methods: &["GET", "POST"],
     },
     RouteEntry {
         path: "/api/tmux-sessions",

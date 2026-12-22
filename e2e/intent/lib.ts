@@ -53,7 +53,7 @@ export async function ask(page: Page, text: string) {
   if (await page.locator('#home-composer').isHidden()) await page.locator('#tab-home').click();
   if (await page.locator('.home-back').isVisible()) await page.locator('.home-back').click();
   else if (await page.locator('#home-new').isVisible()) await page.locator('#home-new').click();
-  // Routed by amux (what ideas and goals use). Typed with nobody named, it is a
+  // Routed by amux (POST /api/intent/outcomes). Typed with nobody named, it is a
   // chat with the model instead (chat-sessions.spec.ts).
   await page.evaluate(async (t) => {
     const w = window as any, r = await w._homeJson('/api/intent/outcomes', { method: 'POST', body: JSON.stringify({ text: t }) });
@@ -62,9 +62,6 @@ export async function ask(page: Page, text: string) {
   }, text);
   await expect(page.locator('.home-thread-title')).toBeVisible({ timeout: LIVE ? 180_000 : 90_000 });
   await expect(page.locator('.home-receipt')).not.toBeEmpty();
-  // An open conversation shows only itself: what is coming up and ideas wait on the list.
-  await expect(page.locator('#home-goals'), 'coming up hides in a conversation').toBeHidden();
-  await expect(page.locator('#home-ideas'), 'ideas hide in a conversation').toBeHidden();
   await expect(page.locator('#home-hello'), 'the greeting hides in a conversation').toBeHidden();
   const box = async (sel: string) => (await page.locator(sel).boundingBox())?.y ?? -1;
   expect(await box('#home-composer'), 'the ask box is below the conversation').toBeGreaterThan(await box('.home-main'));
@@ -99,45 +96,7 @@ export async function noJargon(page: Page) {
   expect(hit?.[0] ?? null, `jargon on the default path: "${hit?.[0]}" in: ${text.slice(Math.max(0, (hit?.index ?? 0) - 60), (hit?.index ?? 0) + 60)}`).toBeNull();
 }
 
-/** Chat, or one of its sections (ideas; goals, which is what is coming up),
- * shown below the requests when no conversation is open. */
-export async function pane(page: Page, name: 'chat' | 'ideas' | 'goals') {
-  await page.locator('#tab-home').click();
-  await expect(page.locator('#home-view')).toBeVisible();
-  if (name === 'chat') return;
-  // Back out of a conversation (and its details, two levels): the sections
-  // show only on the list. Retried, since the open thread redraws as it polls.
-  await expect(async () => {
-    const back = page.locator('.home-thread .home-back').first();
-    if (await back.isVisible()) await back.click({ timeout: 2_000 });
-    else if (await page.locator('#home-new').isVisible()) await page.locator('#home-new').click({ timeout: 2_000 });
-    await expect(page.locator('.home-thread')).toHaveCount(0, { timeout: 1_000 });
-  }).toPass({ timeout: 20_000 });
-  if (await page.locator('#home-extras-btn').getAttribute('aria-expanded') !== 'true') await page.locator('#home-extras-btn').click();
-  const sec = page.locator(`#home-${name}`);
-  await expect(sec).toBeVisible();
-  await sec.scrollIntoViewIfNeeded();
-}
-
-/** A goal's row under Goals, on whichever tab (Tracking or Ongoing) holds it,
- * past "See all" when the tab shows only its first three. */
-export async function goalRow(page: Page, re: RegExp) {
-  const row = page.locator('#home-goals .home-card').filter({ hasText: re }).first();
-  await expect(async () => {
-    if (await row.isVisible()) return;
-    for (const t of ['Tracking', 'Ongoing']) {
-      const tab = page.locator('#home-goals [role="tab"]', { hasText: t });
-      if ((await tab.count()) && (await tab.isEnabled())) await tab.click({ timeout: 2_000 });
-      const all = page.locator('#home-goals .home-see-all', { hasText: /see all/i });
-      if (await all.isVisible()) await all.click({ timeout: 2_000 });
-      if (await row.isVisible()) return;
-    }
-    throw new Error(`no goal row matching ${re}`);
-  }).toPass({ timeout: 30_000 });
-  return row;
-}
-
-/** Poll an API until `ok` holds (the ideas pass runs in the background). */
+/** Poll an API until `ok` holds (helpers work in the background). */
 export async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = LIVE ? 600_000 : 120_000): Promise<T> {
   const end = Date.now() + ms;
   let v = await fn();

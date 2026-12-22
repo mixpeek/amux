@@ -44,14 +44,13 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// Which helpers amux created for outcomes have gone idle: every outcome
-/// routed to them is older than `idle_days` and no active goal uses them.
+/// routed to them is older than `idle_days`.
 /// Pure, so the rule is tested without a fleet.
-pub(crate) fn idle_helpers(created_by_amux: &[String], outcomes: &[OutcomeRow], goal_workers: &[String], now_ms: i64, idle_days: i64)
+pub(crate) fn idle_helpers(created_by_amux: &[String], outcomes: &[OutcomeRow], now_ms: i64, idle_days: i64)
     -> Vec<String> {
     let cutoff = now_ms - idle_days * 86_400_000;
     created_by_amux.iter().filter(|w| {
-        !goal_workers.contains(w)
-            && !outcomes.iter().any(|o| &o.worker == *w && o.updated_ms >= cutoff)
+        !outcomes.iter().any(|o| &o.worker == *w && o.updated_ms >= cutoff)
     }).cloned().collect()
 }
 
@@ -74,8 +73,7 @@ async fn tidy_inner(state: AppState, q: HashMap<String, String>) -> Response {
         Ok(r) => r,
         Err(e) => return Json(json!({"stopped": [], "measured": false, "n_considered": 0, "why_unmeasured": e})).into_response(),
     };
-    let goal_workers = super::intent_items::active_goal_workers(&state);
-    let idle = idle_helpers(&mine, &rows, &goal_workers, now_ms(), idle_days);
+    let idle = idle_helpers(&mine, &rows, now_ms(), idle_days);
     let mut stopped = vec![];
     for w in &idle {
         if super::session_verbs::is_running(w).await {
@@ -489,14 +487,7 @@ async fn start(State(state): State<AppState>, Json(body): Json<Value>) -> Respon
     let text = body["text"].as_str().unwrap_or("");
     let outcome = body["outcome"].as_str();
     match start_outcome(&state, text, outcome, None, None, json!([])).await {
-        Ok(v) => {
-            // A new request is what Ideas and Goals read: look now, in the
-            // background, so they appear while the person is still here.
-            if outcome.is_none_or(str::is_empty) {
-                super::intent_items::pass_after_outcome(&state);
-            }
-            Json(v).into_response()
-        }
+        Ok(v) => Json(v).into_response(),
         Err((code, msg)) => bad(code, msg),
     }
 }
@@ -504,7 +495,7 @@ async fn start(State(state): State<AppState>, Json(body): Json<Value>) -> Respon
 async fn list(State(state): State<AppState>) -> Response {
     match all_outcomes(&state) {
         Ok(rows) => {
-            // A goal's conversation is listed under Goals: say which ones are.
+            // A conversation an old goal opened is not a chat: say which ones are.
             let goals = super::intent_items::goal_ids(&state);
             let items: Vec<Value> = rows.iter().map(|o| {
                 let mut v = summary(o, &posts_of(&state, &o.id));
@@ -806,15 +797,15 @@ mod tests {
     }
 
     #[test]
-    fn only_idle_amux_helpers_without_a_goal_are_tidied() {
+    fn only_idle_amux_helpers_are_tidied() {
         let day = 86_400_000;
         let now = 100 * day;
         let o = |w: &str, at: i64| OutcomeRow { worker: w.into(), updated_ms: at, ..Default::default() };
         let rows = vec![o("meals", now - 10 * day), o("family", now - day), o("school", now - 30 * day)];
         let made: Vec<String> = ["meals", "family", "school", "never-used"].iter().map(|s| s.to_string()).collect();
-        let idle = idle_helpers(&made, &rows, &["school".to_string()], now, 7);
-        assert_eq!(idle, vec!["meals".to_string(), "never-used".to_string()],
-            "recent work keeps family, an active goal keeps school");
+        let idle = idle_helpers(&made, &rows, now, 7);
+        assert_eq!(idle, vec!["meals".to_string(), "school".to_string(), "never-used".to_string()],
+            "recent work keeps family");
     }
 
     #[test]

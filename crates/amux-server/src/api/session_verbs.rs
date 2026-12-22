@@ -6380,6 +6380,32 @@ mod peek_history_is_verbatim {
     }
 }
 
+#[cfg(test)]
+mod closed_terminal_tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_closed_terminal_shows_commands_as_typed_and_not_the_lines_that_closed_it() {
+        let sys = |c: &str| json!({"type": "system", "subtype": "local_command", "content": c});
+        let t = super::render_transcript_records(vec![
+            sys("<command-name>/rename</command-name>\n<command-message>rename</command-message>\n<command-args>u-go-thru</command-args>"),
+            sys("<local-command-stdout>Session renamed to: u-go-thru</local-command-stdout>"),
+            sys("<command-name>/model</command-name>\n<command-args>opus</command-args>"),
+            sys("<local-command-stdout>Set model to Opus</local-command-stdout>"),
+            sys("Conversation compacted"),
+        ], 10_000, true);
+        let t = crate::backend::adapter::strip_ansi(&t);
+        assert!(!t.contains('<') && !t.contains("rename"), "{t}");
+        assert!(t.contains("/model opus") && t.contains("Set model to Opus") && t.contains("Conversation compacted"), "{t}");
+    }
+
+    #[test]
+    fn only_the_exit_question_is_answered() {
+        assert!(super::exit_question_open("Background work is running\n 1. Exit and stop tasks\n 3. Stay\nenter to confirm · esc to cancel"));
+        assert!(!super::exit_question_open("It said: Background work is running"));
+    }
+}
+
 fn render_transcript_records(
     records: Vec<Value>,
     max_chars: usize,
@@ -6420,6 +6446,24 @@ fn render_transcript_records(
         // the presence of text, not a list of subtypes that will go stale.
         if t == "system" {
             if let Some(text) = o["content"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                // A slash command is recorded as tags; show it as it was typed.
+                // The lines amux types to close a terminal are not conversation.
+                if text.contains("<command-name>") || text.contains("<local-command-stdout>") {
+                    let tag = |re: &regex::Regex| re.captures(text).map(|c| c[1].trim().to_string()).unwrap_or_default();
+                    let (cmd, arg, said) = (tag(cmd_re), tag(arg_re), tag(out_re));
+                    let own = matches!(cmd.as_str(), "/rename" | "/exit") || said.starts_with("Session renamed to:");
+                    if !own && !(cmd.is_empty() && said.is_empty()) {
+                        flush_tool_run(&mut out, &mut tool_run, &mut tool_names);
+                        if !cmd.is_empty() {
+                            out.push(user_echo_ansi(format!("{cmd} {arg}").trim()));
+                        }
+                        if !said.is_empty() {
+                            out.push(format!("\x1b[38;5;246m  \u{23bf}  {}\x1b[0m", said.replace('\n', "\n     ")));
+                        }
+                        out.push(String::new());
+                    }
+                    continue;
+                }
                 flush_tool_run(&mut out, &mut tool_run, &mut tool_names);
                 out.push(format!("\x1b[38;5;180m\u{2139} {}\x1b[0m", text.replace('\n', "\n  ")));
                 out.push(String::new());
@@ -20753,10 +20797,13 @@ pub(crate) async fn stop_session_process(name: &str) -> (bool, String) {
     // second Escape opens Claude's rewind menu, another dialog.
     send_key(name, "Escape").await;
     sleep_ms(200).await;
-    let _ = send_literal(name, &format!("/rename {name}")).await;
-    sleep_ms(150).await;
-    send_key(name, "Enter").await;
-    sleep_ms(800).await;
+    // A Work terminal resumes by its conversation id, so it needs no rename line.
+    if !super::work::is_work(name) {
+        let _ = send_literal(name, &format!("/rename {name}")).await;
+        sleep_ms(150).await;
+        send_key(name, "Enter").await;
+        sleep_ms(800).await;
+    }
     meta.insert("cc_session_name".into(), json!(name));
     save_meta(name, &meta);
     // Detach pipe-pane before shell-visible commands (py:24995).
@@ -21574,6 +21621,20 @@ async fn wake_session(state: &AppState, name: &str) -> (bool, String) {
         };
     }
     start_session_as("api-wake", state, name, "", false).await
+}
+
+/// A shutdown a server restart cut short leaves the terminal running, marked
+/// shut down, and often at Claude Code's "Background work is running" exit
+/// question. Answer it with Esc (stay) and mark the terminal open again.
+pub(crate) async fn undo_interrupted_close(state: &AppState, name: &str) -> bool {
+    if exit_question_open(&strip_ansi(&tmux_capture(name, 40).await)) {
+        send_key(name, "Escape").await;
+    }
+    wake_session(state, name).await.0
+}
+
+pub(crate) fn exit_question_open(frame: &str) -> bool {
+    frame.contains("Background work is running") && frame.contains("Exit and stop tasks") && frame.contains("esc to cancel")
 }
 
 /// py:25832 _resize_pane — refuse when a real client is attached.
@@ -37783,8 +37844,18 @@ pub(crate) async fn apply_promotion(state: &AppState, name: &str) -> &'static st
 /// The whole conversation as plain text, tool output included.
 pub(crate) async fn plain_transcript(name: &str) -> String {
     keep_live_conversation(name).await;
-    let Some(path) = session_jsonl_path(name) else { return String::new() };
-    crate::backend::adapter::strip_ansi(&render_transcript_records(iter_jsonl_tail(&path, 20_000_000), usize::MAX, false))
+    if let Some(path) = session_jsonl_path(name).filter(|_| provider_of(&parse_env(name)) == "claude") {
+        return crate::backend::adapter::strip_ansi(&render_transcript_records(iter_jsonl_tail(&path, 20_000_000), usize::MAX, false));
+    }
+    // Another CLI keeps its conversation elsewhere: its terminal's text, live or
+    // as saved when it shut down.
+    let live = match is_running(name).await {
+        true => run_cmd("tmux", &["capture-pane", "-t", &pt(name), "-p", "-S", "-20000"], CAPTURE_TIMEOUT).await
+            .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()),
+        false => None,
+    };
+    let text = live.or_else(|| std::fs::read(log_path(name)).ok().map(|b| String::from_utf8_lossy(&b).into_owned())).unwrap_or_default();
+    strip_ansi(&text).trim().to_string()
 }
 
 /// The provider/model/effort/yolo restart choreography shared by four config

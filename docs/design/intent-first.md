@@ -1,5 +1,11 @@
 # Intent first: describe what you want, amux works out how
 
+> **2026-12-22: Ideas and Goals are gone** (owner: "get rid of all the goals and
+> ideas"). The pass that inferred them, its schedules, routes and panel were
+> removed, and the 1,306 open cards it had made were discarded (they can be
+> restored). Reminders and to-dos stay: `GET /api/intent/reminders`,
+> `/api/intent/todos`. What is said below about Ideas and Goals is history.
+
 Owner request, 2026-11-12. Status: built; see [What shipped](#what-shipped) at the end.
 
 Today a person has to understand workers, models, execution modes and
@@ -34,13 +40,12 @@ The Intent tab is named **Home** and has a `Chats | Work` toggle. Chats is
 everything below: dialogue, routed to a worker. Naming a worker with @ in a new
 chat sends it to that worker with no routing call; with nobody named it is a chat
 with the person's model (`api/chat_threads.rs`, the Chat tab until 2026-12-22,
-which is gone). Only ideas and goals still use the router. A goal's own
+which is gone). A goal's own
 conversation is never listed as a chat.
 
 The layout follows Athena's: a list on the left (toggle, search, Needs you, Today,
 Older; its edge drags), one pane on the right with the composer at the bottom. A
 Work terminal opens in that pane. A phone shows the list, or what it opened.
-Ideas, goals and what is coming up wait behind one row under the list.
 
 Work is a raw terminal for one thing (`api/work.rs`): an isolated worker with
 `CC_WORK=1`, in a scratch folder, with no board, schedules, groups or
@@ -49,7 +54,12 @@ named from the task, two words at most. It is archived after
 `AMUX_WORK_IDLE_MINUTES` idle (default 10, 0 keeps it up), which ends its
 processes and keeps its conversation; the owner's next send wakes it. It is opened
 with its task (`claude -- "<task>"`), and a start is retried under one request id, so
-a stalled server neither loses it nor makes two. Agents reach it over
+a stalled server neither loses it nor makes two. A terminal with any job of its own
+still running, even one that only waits, is never shut down: on 2026-12-22 one was
+closed under a commit queued for a build. Its status is the worker status
+(`FleetSignals`), and it has the Terminal, Steering, Messages and Files tabs. The
+model picker beside Send chooses what the next chat or terminal starts on, and
+changes the open chat; an open terminal changes model from its model badge or menu. Agents reach it over
 `/api/work`, the MCP tool `work` and `amux work`. It can be
 promoted to a worker, or its conversation sent to one as a file.
 

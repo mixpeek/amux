@@ -585,7 +585,9 @@ pub(crate) fn tool_defs() -> Value {
           "inputSchema": { "type": "object", "properties": {
               "action": { "type": "string", "enum": ["start", "list", "read", "send"] },
               "text": { "type": "string", "description": "start: the task; send: the message" },
-              "name": { "type": "string", "description": "read, send: the name start returned" } }, "required": ["action"] },
+              "name": { "type": "string", "description": "read, send: the name start returned" },
+              "model": { "type": "string", "description": "start: a model id; empty is the default" },
+              "provider": { "type": "string", "description": "start: claude, codex, gemini, ...; needed when the model is not Claude's" } }, "required": ["action"] },
           "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false } },
         { "name": "events", "title": "Events you can subscribe to",
           "description": "Every event type amux emits: count, meaning and fields. Pass type for one type with an example. Subscribe with POST /api/subscriptions instead of polling.",
@@ -779,7 +781,11 @@ pub(crate) async fn call_tool_as(ident: &[(String, String)], name: &str, args: &
         }
         "session" => session_tool(ident, &s("worker")).await,
         "work" => match work_call(&s("action"), &s("name"), &s("text")) {
-            Ok((method, path, body)) => {
+            Ok((method, path, mut body)) => {
+                if let Some(b) = body.as_mut().filter(|_| s("action") == "start") {
+                    b["provider"] = json!(s("provider"));
+                    b["model"] = json!(s("model"));
+                }
                 let (code, v) = local(ident, method, &path, body).await;
                 tracing::info!(target: "amux::discover", action = %s("action"), status = code, measured = true, n_considered = 1, verdict = "mcp_work", "an MCP client used Work");
                 text_result(&v, !(200..300).contains(&code))

@@ -131,9 +131,30 @@ pub(crate) fn title_if_blank(name: &str, text: &str) {
     }
 }
 
-fn create_body(name: &str, title: &str, text: &str, yolo: bool, dir: &str) -> Value {
-    json!({"name": name, "dir": dir, "prompt": text, "isolated": true, "chat": false, "tags": [],
-        "yolo": yolo, "worktree": false, "retire_when_done": true, "work_title": title})
+/// The engine picked for it; empty is the fleet default.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Engine {
+    pub provider: String,
+    pub model: String,
+}
+
+impl Engine {
+    fn from_body(body: &Value) -> Self {
+        let s = |k: &str| body[k].as_str().unwrap_or("").trim().to_string();
+        Engine { provider: s("provider").to_ascii_lowercase(), model: s("model") }
+    }
+}
+
+fn create_body(name: &str, title: &str, text: &str, yolo: bool, dir: &str, engine: &Engine) -> Value {
+    let mut b = json!({"name": name, "dir": dir, "prompt": text, "isolated": true, "chat": false, "tags": [],
+        "yolo": yolo, "worktree": false, "retire_when_done": true, "work_title": title});
+    if !engine.provider.is_empty() {
+        b["provider"] = json!(engine.provider);
+    }
+    if !engine.model.is_empty() {
+        b["model"] = json!(engine.model);
+    }
+    b
 }
 
 fn scratch_dir(name: &str) -> std::path::PathBuf {
@@ -158,8 +179,9 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     let base = if text.is_empty() { "terminal".to_string() } else { slug_of(&title) };
     let name = outcome_plan::unique(&base, &taken);
     let dir = scratch_dir(&name).to_string_lossy().into_owned();
+    let engine = Engine::from_body(&body);
     let made = super::sessions_legacy::create_session_legacy(State(state), headers,
-        Some(Json(create_body(&name, &title, &text, body["yolo"].as_bool().unwrap_or(false), &dir)))).await;
+        Some(Json(create_body(&name, &title, &text, body["yolo"].as_bool().unwrap_or(false), &dir, &engine)))).await;
     if !made.status().is_success() {
         return made;
     }
@@ -169,7 +191,7 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     if !request.is_empty() {
         sv::set_env_key(&name, REQUEST_KEY, &request);
     }
-    tracing::info!(session = %name, measured = true, n_considered = 1, verdict = "work_started", "a Work terminal was started");
+    tracing::info!(session = %name, provider = %engine.provider, model = %engine.model, measured = true, n_considered = 1, verdict = "work_started", "a Work terminal was started");
     (StatusCode::CREATED, Json(json!({"ok": true, "name": name, "title": title}))).into_response()
 }
 
@@ -194,10 +216,34 @@ fn state_of(event: &str) -> &'static str {
     }
 }
 
-fn row(state: &AppState, name: &str, env: &sv::EnvFile) -> Value {
-    let asleep = sv::env_flag_on(env.get("CC_ARCHIVED"));
+/// The status Workers shows, from the same signals, in this API's words.
+fn worker_status(status: &str, background: bool) -> Option<&'static str> {
+    match status {
+        "active" => Some("working"),
+        "waiting" | "blocked" => Some("waiting"),
+        "starting" => Some("starting"),
+        "idle" if background => Some("working"),
+        "idle" => Some("ready"),
+        _ => None,
+    }
+}
+
+fn row(state: &AppState, name: &str, env: &sv::EnvFile, signals: Option<&super::sessions_legacy::FleetSignals>) -> Value {
     let event = last_event(state, name);
-    let status = if asleep { "finished" } else { event.map_or("starting", |e| e.0) };
+    let running = signals.map(|s| s.agent_running(&format!("amux-{name}")));
+    let seen = signals.filter(|_| running == Some(true)).and_then(|s| {
+        let (status, ex) = s.derive_status_explain(name, true);
+        worker_status(&status, crate::runtime_jobs::board_drive::explain_has_background_work(&ex))
+    });
+    let asleep = running != Some(true) && sv::env_flag_on(env.get("CC_ARCHIVED"));
+    // Only Claude Code sends the lifecycle events that say a new one is up.
+    let claude = sv::provider_of(env) == "claude";
+    let status = match event {
+        _ if asleep => "finished",
+        Some(e) => seen.unwrap_or(e.0),
+        None if claude => "starting",
+        None => seen.unwrap_or("starting"),
+    };
     json!({"name": name, "title": env.get(TITLE_KEY).unwrap_or(""), "status": status, "asleep": asleep,
         "started_by": env.get("CC_SPAWNED_BY"), "last_event_at": event.map(|e| e.1), "url": format!("/#peek={name}")})
 }
@@ -207,6 +253,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let Ok(rd) = std::fs::read_dir(&dir) else {
         return Json(json!({"work": [], "measured": false, "n_considered": 0, "why_unmeasured": format!("cannot read {}", dir.display())})).into_response();
     };
+    let signals = sv::boundary_signals(&state, None).await;
     let mut n = 0;
     let mut rows: Vec<(std::time::SystemTime, Value)> = vec![];
     for e in rd.flatten() {
@@ -215,7 +262,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> Response {
         n += 1;
         let env = sv::parse_env(name);
         if sv::env_flag_on(env.get(WORK_KEY)) && may_read(&headers, &env) {
-            rows.push((e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), row(&state, name, &env)));
+            rows.push((e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), row(&state, name, &env, signals.as_ref())));
         }
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.0));
@@ -231,7 +278,8 @@ async fn read(State(state): State<AppState>, headers: HeaderMap, Path(name): Pat
     let tail: usize = q.get("tail").and_then(|t| t.parse().ok()).unwrap_or(4000).min(200_000);
     let text = sv::plain_transcript(&name).await;
     let skip = text.chars().count().saturating_sub(tail);
-    let mut v = row(&state, &name, &env);
+    let signals = sv::boundary_signals(&state, Some(&name)).await;
+    let mut v = row(&state, &name, &env, signals.as_ref());
     v["conversation"] = json!(text.chars().skip(skip).collect::<String>());
     v["truncated"] = json!(skip > 0);
     Json(v).into_response()
@@ -316,7 +364,7 @@ mod tests {
 
     #[test]
     fn a_work_terminal_is_a_raw_isolated_cli_with_nothing_tied_to_it() {
-        let b = create_body("fix-nav", "Fix nav", "fix the nav", true, "/h/work/fix-nav");
+        let b = create_body("fix-nav", "Fix nav", "fix the nav", true, "/h/work/fix-nav", &Engine::default());
         assert_eq!(b["isolated"], true, "no harness, no coordination");
         assert_eq!(b["tags"], json!([]), "no groups");
         assert_eq!(b["retire_when_done"], true, "it ends by itself");
@@ -377,6 +425,15 @@ mod tests {
         assert_eq!(sv::parse_env("b").get(TITLE_KEY), Some("Convert video"));
         title_if_blank("b", "now something else");
         assert_eq!(sv::parse_env("b").get(TITLE_KEY), Some("Convert video"));
+    }
+
+    #[test]
+    fn the_picked_engine_reaches_the_create_and_none_means_the_default() {
+        let b = create_body("x", "X", "", false, "/h/work/x", &Engine::default());
+        assert!(b.get("provider").is_none() && b.get("model").is_none());
+        let e = Engine::from_body(&json!({"provider": " Codex ", "model": " gpt-6.3-astra "}));
+        let b = create_body("x", "X", "", false, "/h/work/x", &e);
+        assert_eq!((b["provider"].as_str(), b["model"].as_str()), (Some("codex"), Some("gpt-6.3-astra")));
     }
 
     #[test]

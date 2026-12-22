@@ -48,7 +48,6 @@ test('Chats and Work are one toggle, each list grouped, and nothing overflows', 
   await expect(page.locator('#home-list .home-group > span')).toHaveText(['Needs you', 'Today', 'Older']);
   await expect(page.locator('#home-list .home-row-title')).toHaveText(['Fix the invoice', 'Rename the photos', 'Convert the video']);
   await expect(page.locator('#home-list .home-row-snip').last()).toContainText('Finished');
-  for (const id of ['home-ideas', 'home-goals', 'home-upcoming']) await expect(page.locator('#' + id)).toBeHidden();
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(wide).toBeLessThanOrEqual(0);
   const toggle = (await page.locator('.home-mode').boundingBox())!, box = (await page.locator('#home-composer').boundingBox())!, list = (await page.locator('#home-list').boundingBox())!;
@@ -116,7 +115,7 @@ test('starting Work says so at once, keeps the words and files, then shows the t
   await expect(at.locator('#peek-title')).toHaveText('Rename the photos', { timeout: 20_000 });
   if (!narrow(page)) await expect(page.locator('#home-list .home-line.on')).toContainText('Rename the photos');
   const tabs = await at.locator('[id^="peek-tab-"].peek-tab').evaluateAll(els => els.filter(e => (e as HTMLElement).style.display !== 'none' && e.id !== 'peek-tab-customize').map(e => e.id));
-  expect(tabs.sort()).toEqual(['peek-tab-files', 'peek-tab-terminal']);
+  expect(tabs.sort()).toEqual(['peek-tab-files', 'peek-tab-messages', 'peek-tab-steering', 'peek-tab-terminal']);
   await expect(at.locator('#peek-tab-customize'), 'no tab list on a terminal').toBeHidden();
   expect(await at.locator('#peek-body').evaluate(e => (e as HTMLElement).style.zoom || '1'), 'the size of everything around it').toBe('1');
   await page.screenshot({ path: info.outputPath('work-terminal.png') });
@@ -264,17 +263,16 @@ test('a file and a worker named in an answer open on a click', async ({ page }, 
   await page.screenshot({ path: info.outputPath('home-thread.png') });
 });
 
-test('search narrows the list, and ideas and goals wait behind one quiet row', async ({ page }, info) => {
+test('search narrows the list; no ideas, goals, small print or tab numbers', async ({ page }) => {
   await boot(page);
-  await expect(page.locator('#home-goals')).toBeHidden();
   await page.locator('#home-find').fill('draft');
   await expect(page.locator('#home-list .home-row-title')).toHaveText(['Draft the note']);
   await page.locator('#home-find').fill('');
-  await page.locator('#home-extras-btn').click();
-  await expect(page.locator('#home-goals')).toBeVisible();
-  await page.screenshot({ path: info.outputPath('home-extras.png') });
-  await page.locator('#home-extras-btn').click();
-  await expect(page.locator('#home-goals')).toBeHidden();
+  // Owner, 2026-12-22: "get rid of all the goals and ideas", "get rid of these".
+  await expect(page.locator('#home-view')).not.toContainText(/ideas|goals|without your OK/i);
+  await page.evaluate(() => { const w = window as any; w.eval('_cv').list = { totals: { mentions: 1822, unread: 9 }, channels: [], people: [] }; });
+  await page.waitForTimeout(300);
+  expect(await page.locator('.tab-bar').first().innerText(), 'no numbers on the tabs').not.toMatch(/\d/);
 });
 
 test('the list is resized by dragging its edge, keeps its width, and resets', async ({ page }) => {
@@ -309,19 +307,6 @@ test('the terminal pane is at its own tab\'s zoom, when it opens and when that c
   expect(await page.evaluate(() => (window as any)._zoomNow())).toBe(120);
 });
 
-test('Clear deletes what is finished in a group and nothing that is working or waiting', async ({ page }) => {
-  await boot(page, 'work');
-  const gone: string[] = [];
-  await page.route(/\/api\/sessions\/[^/]+\/delete$/, r => { gone.push(r.request().url().split('/').slice(-2)[0]); return r.fulfill({ json: { ok: true } }); });
-  await expect(page.locator('.home-clear'), 'today has only a working and a waiting one').toHaveCount(1);
-  await page.locator('.home-clear').click();
-  await expect(page.locator('#modal-msg')).toContainText('Delete 1 finished terminal from before today?');
-  await page.locator('#modal-btns .btn').filter({ hasText: 'Delete 1' }).click();
-  await expect(page.locator('#home-list [data-work="zz-done"]')).toHaveCount(0);
-  expect(gone).toEqual(['zz-done']);
-  await expect(page.locator('#home-list .home-row')).toHaveCount(2);
-});
-
 test('narrowing the window with a terminal open leaves no empty half', async ({ page }) => {
   await boot(page, 'work');
   if (narrow(page)) return;
@@ -339,4 +324,96 @@ test('an open chat fills a narrow screen', async ({ page }) => {
   await page.evaluate(() => { const w = window as any; w.eval('_chatx').list = [{ id: 'zz-t', title: 'A chat', updated: Date.now() / 1000 }]; w._homeShowThread('zz-t'); });
   const head = (await page.locator('.home-chatx').boundingBox())!, view = (await page.locator('#home-view').boundingBox())!;
   expect(head.y - view.y, 'nothing empty above it').toBeLessThan(12);
+});
+
+test('a long title is cut short before its time, never under it', async ({ page }) => {
+  await boot(page, 'work');
+  const t = page.locator('#home-list [data-work="zz-done"]').first();
+  await t.locator('.home-row-title').evaluate(e => { e.textContent = 'A very long title that does not fit in this narrow list at all, whatever its width is'; });
+  const title = (await t.locator('.home-row-title').boundingBox())!, when = (await t.locator('.home-row-when').boundingBox())!;
+  expect(title.x + title.width).toBeLessThanOrEqual(when.x);
+  await expect(page.locator('#home-list')).not.toContainText('Clear');
+});
+
+test('a message to a terminal that shut down says it is waking up, here and in the list', async ({ page }) => {
+  await boot(page, 'work');
+  let sent = 0;
+  await page.route(/\/api\/sessions\/zz-done\/send$/, async r => { sent++; await new Promise(z => setTimeout(z, 1500)); return r.fulfill({ json: { ok: true, message: 'sent' } }); });
+  await page.evaluate(() => { const w = window as any; w.openPeek('zz-done'); });
+  await expect(page.locator('#peek-session-status')).toContainText(/stopped/i);
+  await page.evaluate(() => { (window as any).doSend('zz-done', 'carry on'); });
+  await expect(page.locator('#work-waking')).toHaveText(/Waking it up/);
+  await expect(page.locator('#peek-session-status')).toContainText(/starting/i);
+  await expect.poll(() => sent).toBe(1);
+  await page.evaluate(() => (window as any).closePeek());
+  await expect(page.locator('#home-list [data-work="zz-done"].home-row')).toContainText('Starting');
+});
+
+test('a terminal marked shut down but still running reads as running', async ({ page }) => {
+  await boot(page, 'work');
+  await page.evaluate(() => { const w = window as any, l = w.eval('sessions'); Object.assign(l.find((s: any) => s.name === 'zz-done'), { running: true, archived: true, status: 'active' }); w._homeRenderWork(); });
+  await expect(page.locator('#home-list [data-work="zz-done"].home-row')).toContainText('Working');
+});
+
+test('the sidebar hides and comes back, and stays as it was left', async ({ page }, info) => {
+  await boot(page, 'work');
+  const b = page.locator('#home-side-toggle');
+  if (narrow(page)) { await expect(b, 'a phone shows one column at a time').toBeHidden(); await expect(page.locator('#home-list')).toBeVisible(); return; }
+  const pane = async () => (await page.locator('.home-pane-col').boundingBox())!;
+  const wide = await pane();
+  await b.click();
+  await expect(page.locator('#home-list')).toBeHidden();
+  await expect(page.locator('#home-new')).toBeVisible();
+  await expect(b).toHaveAttribute('aria-label', 'Show the sidebar');
+  expect((await pane()).width).toBeGreaterThan(wide.width + 150);
+  await page.screenshot({ path: info.outputPath('home-slim.png') });
+  await page.reload();
+  await expect(b).toBeVisible();
+  await expect(page.locator('#home-list'), 'still hidden after a reload').toBeHidden();
+  await b.click();
+  await expect(page.locator('#home-list .home-row').first()).toBeVisible();
+  expect(Math.abs((await pane()).width - wide.width)).toBeLessThan(3);
+});
+
+const CATALOG = { measured: true, n_considered: 3, models: [
+  { id: 'claude-opus-5-6', provider: 'claude', model_type: 'opus', worker_selectable: true },
+  { id: 'gpt-6.3-astra', provider: 'codex', model_type: 'gpt', worker_selectable: true },
+  { id: 'gemini-4-pro', provider: 'gemini', model_type: 'pro', worker_selectable: true }] };
+
+test('the model picker chooses what a new terminal and a new chat start on', async ({ page }) => {
+  await page.route(/\/api\/models$/, r => r.fulfill({ json: CATALOG }));
+  let work: any = null, chat: any = null;
+  await page.route(/\/api\/work$/, r => { if (r.request().method() === 'POST') { work = r.request().postDataJSON(); return r.fulfill({ status: 400, json: { error: 'stop here' } }); } return r.fulfill({ json: { work: [] } }); });
+  await boot(page, 'work');
+  const pick = page.locator('#home-engine');
+  await expect(pick.locator('option')).toHaveCount(4);
+  await pick.selectOption('gemini|gemini-4-pro');
+  await page.locator('#home-input').fill('look at this');
+  await page.locator('#home-send').click();
+  await expect.poll(() => work && [work.provider, work.model]).toEqual(['gemini', 'gemini-4-pro']);
+  // A phone shows the refused start over the list, so the side is switched from code there.
+  if (narrow(page)) await page.evaluate(() => (window as any)._homeSetMode('chats')); else await page.locator('#home-mode-chats').click();
+  await expect(pick.locator('option'), 'chats run on Claude or Codex').toHaveCount(3);
+  await expect(pick, 'each side keeps its own pick').toHaveValue('');
+  await pick.selectOption('codex|gpt-6.3-astra');
+  await page.route(/\/api\/chats$/, r => { if (r.request().method() === 'POST') { chat = r.request().postDataJSON(); return r.fulfill({ status: 500, json: { error: 'stop here' } }); } return r.fallback(); });
+  await page.locator('#home-input').fill('hello');
+  await page.locator('#home-send').click();
+  await expect.poll(() => chat).toEqual({ provider: 'codex', model: 'gpt-6.3-astra' });
+  const box = (await page.locator('#home-input').boundingBox())!;
+  expect(box.width, 'the picker leaves room to type').toBeGreaterThan(120);
+});
+
+test('an open chat and an open terminal can change model', async ({ page }) => {
+  await page.route(/\/api\/models$/, r => r.fulfill({ json: CATALOG }));
+  await boot(page);
+  let patched: any = null;
+  await page.route(/\/api\/chats\/zz-c$/, r => { if (r.request().method() === 'PATCH') { patched = r.request().postDataJSON(); return r.fulfill({ json: { id: 'zz-c', title: 'A chat', provider: 'codex', model: 'gpt-6.3-astra', updated: Date.now() / 1000 } }); } return r.fulfill({ json: { id: 'zz-c', title: 'A chat', provider: 'claude', model: 'claude-opus-5-6', model_is_default: true, updated: Date.now() / 1000 } }); });
+  await page.evaluate(() => { const w = window as any; w.eval('_chatx').list = [{ id: 'zz-c', title: 'A chat', provider: 'claude', model: 'claude-opus-5-6', model_is_default: true, updated: Date.now() / 1000 }]; w._homeShowThread('zz-c'); });
+  await page.locator('#home-engine').selectOption('codex|gpt-6.3-astra');
+  await expect.poll(() => patched).toEqual({ provider: 'codex', model: 'gpt-6.3-astra' });
+  await page.evaluate(() => { (window as any)._homeSetMode('work'); (window as any).openPeek('zz-photos'); });
+  await page.locator('#peek-model-badge').click();
+  await expect(page.locator('#edit-title')).toHaveText('Change model');
+  await expect(page.locator('#edit-select')).toBeVisible();
 });

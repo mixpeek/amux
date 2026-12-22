@@ -12965,6 +12965,7 @@ function _savePeekTabPrefs() {
   } catch(e) {}
   _persistPeekTabPrefs();
 }
+const _WORK_TABS = ['terminal', 'steering', 'messages', 'files'];
 function _applyPeekTabVisibility() {
   const bar = document.querySelector('.peek-tabs');
   if (!bar) return;
@@ -13002,8 +13003,8 @@ function _applyPeekTabVisibility() {
         || (t.id === 'intent' && !(peekSession && _peekIntentList().length));
       // Schedules are shown for isolated workers too: a schedule is owner
       // configuration and delivers into them (owner, 2026-09-26).
-      // A Work terminal has nothing tied to it: the terminal and its files, always, and no tab list.
-      el.style.display = _isWork ? (['terminal', 'files'].includes(t.id) ? '' : 'none') : !alwaysShown && (peekHiddenTabs.has(t.id) || typeHides) ? 'none' : '';
+      // A Work terminal has no board, schedules or settings: only what every terminal has, always, and no tab list.
+      el.style.display = _isWork ? (_WORK_TABS.includes(t.id) ? '' : 'none') : !alwaysShown && (peekHiddenTabs.has(t.id) || typeHides) ? 'none' : '';
     }
   });
   if (custBtn) custBtn.style.display = _isWork ? 'none' : '';
@@ -15062,6 +15063,7 @@ function _homeEnter(view) {
   _composerGripInit('home-composer-grip', 'home-input', 'amux_home_composer_h');
   _homeModePaint();
   _homeGripInit();
+  try { _homeSidePaint(localStorage.getItem('amux_home_side_slim') === '1'); } catch (e) { console.warn('[home] storage unreadable', e); }
   if (document.body.classList.contains('intent-simple')) {
     // A first-run tour of workers that opened before Chat did is closed:
     // Chat is this person's first run.
@@ -15072,7 +15074,6 @@ function _homeEnter(view) {
   _home.pane = 'chat';
   if (_chatx.open) _chatMount(_chatxKey(_chatx.open), 'chatx-body');
   _homeFit();
-  _home.extrasAt = 0;
   _homeRefresh();
   _homeEnsureTimer();
 }
@@ -15323,10 +15324,6 @@ function _homeLeave() {
 function _homeSetPane(p) {
   if (activeView !== 'home') switchView('home');
   if (_home.mode === 'work') _homeSetMode('chats');
-  if (p === 'chat') return;
-  if (_home.open) _homeBack();
-  _home.extras = true; _homePaint();
-  _homeExtrasLoad(true).then(() => document.getElementById(p === 'ideas' ? 'home-ideas' : 'home-goals')?.scrollIntoView({ block: 'start' }));
 }
 async function _homeJson(path, opts) {
   // Bounded: one request that hangs (a busy server) must not freeze the
@@ -15351,37 +15348,12 @@ async function _homeRefresh() {
     if (_home.mode === 'work' || _home.sending) return;
     if (ap.ok) _home.heldConvs = new Set((ap.v.pending || []).map(p => (p.preview || {}).conv).filter(Boolean));
     // Chat lists what the person asked for. A goal's own thread (marked
-    // item_kind goal) lives under Goals, behind its Open button: listed here,
+    // item_kind goal, made until 2026-12-22) is not one: listed here,
     // the pass's goals buried the request she had just made (final uc5).
     if (r.ok) _home.outcomes = (r.v.outcomes || []).filter(o => o.item_kind !== 'goal');
     if (r.ok) _home.owner = r.v.owner || '';
     _homeRenderList();
-    _homeExtrasLoad(false);
   }
-}
-// What is coming up and ideas, below the requests: every 20 seconds at most
-// (the request list polls every few seconds), or at once when forced.
-async function _homeExtrasLoad(force) {
-  if (!force && Date.now() - (_home.extrasAt || 0) < 20000) return;
-  _home.extrasAt = Date.now();
-  await Promise.all([_homeIdeasLoad(), _homeGoalsLoad()]);
-}
-async function _homeIdeasLoad() {
-  const r = await _homeJson('/api/intent/ideas');
-  _home.ideas = r.ok ? (r.v.ideas || []) : [];
-  _homeRenderIdeas(r.ok ? r.v : null);
-}
-async function _homeGoalsLoad() {
-  const [r, rm, ev] = await Promise.all([_homeJson('/api/intent/goals'), _homeJson('/api/intent/reminders'), _homeJson('/api/cal-events')]);
-  _home.goals = r.ok ? (r.v.goals || []) : [];
-  _home.todos = r.ok ? (r.v.todos || []) : [];
-  _home.reminders = rm.ok ? (rm.v.reminders || []) : [];
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const week = new Date(today.getTime() + 8 * 86400000);
-  _home.events = (ev.ok ? (Array.isArray(ev.v) ? ev.v : ev.v.events || []) : [])
-    .filter(e => { const d = _homeLocalDate(e.start); return !isNaN(d) && d >= today && d < week; })
-    .sort((a, b) => String(a.start).localeCompare(String(b.start)));
-  _homeRenderGoals(r.ok ? r.v : null);
 }
 function _homeAgo(ms) {
   if (!ms) return '';
@@ -15409,33 +15381,15 @@ const _HOME_ICO = {
 function _homeIco(name, cls) {
   return '<span class="' + (cls || 'home-ico') + '" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (_HOME_ICO[name] || '') + '</svg></span>';
 }
-// A section of the Intent screen: an icon, its title, and "See all" when
-// there is more than it shows.
-function _homeSectionHead(ico, title, more, extra) {
-  return '<div class="home-sec-head">' + _homeIco(ico, 'home-sec-ico') + '<span class="home-pane-title">' + esc(title) + '</span>'
-    + (extra || '') + (more ? '<button type="button" class="home-link home-see-all" onclick="' + more.onclick + '">' + esc(more.label) + '</button>' : '') + '</div>';
-}
-// Tapping a row shows its details and its other actions, and hides them again.
-// Which rows are open survives the screen's refresh.
-function _homeToggleRow(ev, el) {
-  if (ev.target.closest('button, a, input, textarea')) return;
-  const open = el.classList.toggle('open');
-  el.setAttribute('aria-expanded', open ? 'true' : 'false');
-  const key = el.dataset.idea || el.dataset.goal;
-  _home.openRows = _home.openRows || new Set();
-  if (key) open ? _home.openRows.add(key) : _home.openRows.delete(key);
-}
-function _homeRowOpen(id) { return !!(_home.openRows && _home.openRows.has(id)); }
-// What the screen shows: the list alone, a chat, a terminal, or the extras.
+// What the screen shows: the list alone, a chat, or a terminal.
 function _homePaint() {
+  _homeEnginePaint();
   const view = document.getElementById('home-view'), thread = _home.mode === 'chats' && !!_chatx.open, chat = !thread && !!(_home.open || _home.detailsFor || (_home.sending && _home.mode === 'chats'));
-  const extras = !!_home.extras && !chat && !thread && _home.mode === 'chats', term = _home.mode === 'work' && !!_home.term, starting = _workStartPane();
+  const term = _home.mode === 'work' && !!_home.term, starting = _workStartPane();
   view.classList.toggle('work', _home.mode === 'work');
   view.classList.toggle('open', chat || term || thread || starting);
   view.classList.toggle('thread', thread);
-  view.classList.toggle('extras', extras);
   view.classList.toggle('term', term);
-  document.getElementById('home-extras-btn').setAttribute('aria-expanded', String(extras));
   document.getElementById('home-term').hidden = !term;
   document.getElementById('home-greet').textContent = _home.mode === 'work' ? 'What needs doing?' : 'What should we work on?';
   document.querySelectorAll('#home-list .home-row').forEach(r => {
@@ -15450,6 +15404,18 @@ function _homeListHtml(html) {
   _homePaint();
 }
 // The list's width: drag its edge, or arrow keys on it. Kept on this device.
+// Show or hide the list. Hidden, a slim strip stays with the button that brings
+// it back and New. A phone shows one column at a time, so it has no toggle.
+function _homeSidePaint(slim) {
+  document.getElementById('home-view').classList.toggle('slim', slim);
+  const b = document.getElementById('home-side-toggle'), say = slim ? 'Show the sidebar' : 'Hide the sidebar';
+  b.setAttribute('aria-expanded', String(!slim)); b.setAttribute('aria-label', say); b.title = say;
+}
+function _homeSideToggle() {
+  const slim = !document.getElementById('home-view').classList.contains('slim');
+  _homeSidePaint(slim);
+  try { localStorage.setItem('amux_home_side_slim', slim ? '1' : ''); } catch (e) { console.warn('[home] storage unwritable', e); }
+}
 function _homeGripInit() {
   const g = document.getElementById('home-grip'), view = document.getElementById('home-view');
   if (g._wired) return;
@@ -15480,14 +15446,8 @@ function _homeFind(q) {
   if (_home.mode === 'work') _homeRenderWork(); else _homeRenderList();
 }
 function _homeNew() {
-  if (_home.mode === 'work') { _home.starting = ''; _homeTerm(''); } else { _homeExtrasShow(false); _homeBack(); }
+  if (_home.mode === 'work') { _home.starting = ''; _homeTerm(''); } else { _homeBack(); }
   document.getElementById('home-input').focus();
-}
-function _homeExtrasShow(on) {
-  _home.extras = !!on;
-  if (on && _home.open) _homeBack();
-  _homePaint();
-  if (on) _homeExtrasLoad(true);
 }
 function _homeRenderList() {
   if (_home.mode === 'work') return;
@@ -15501,11 +15461,11 @@ function _homeRenderList() {
     const snip = _homePlainReply(o.latest_reply || '').replace(/[#*_`>]/g, '').slice(0, 140);
     return { at: o.updated_ms, needs: held, working, unseen: !asked && (_home.seen[o.id] || _home.seenFrom) < o.updated_ms, title: o.title || 'Chat', find: (o.latest_reply || '') + ' ' + (o.worker || ''),
       line: held ? 'An email is waiting for your OK' : working ? 'Working' : asked ? 'No answer yet' : snip || 'Answered',
-      attrs: 'data-outcome="' + esc(o.id) + '" onclick="_homeOpenOutcome(this.dataset.outcome)"', menu: _homeMore('outcome', o.id), del: () => _homeDeleteOutcome(o.id) };
+      attrs: 'data-outcome="' + esc(o.id) + '" onclick="_homeOpenOutcome(this.dataset.outcome)"', menu: _homeMore('outcome', o.id) };
   }).concat(_chatx.list.map(c => {
     const at = (c.updated || 0) * 1000, sub = String(c.preview || '').replace(/[#*`_>|]+/g, '').replace(/\s+/g, ' ').trim();
     return { at, working: !!c.busy, unseen: !c.busy && c.id !== _chatx.open && (_home.seen[c.id] || _home.seenFrom) < at, title: c.title || 'New chat', find: c.preview || '',
-      line: c.busy ? 'Working' : sub.slice(0, 140) || 'Nothing said yet', attrs: 'data-chat="' + esc(c.id) + '" onclick="_chatxOpen(this.dataset.chat)"', menu: _homeMore('chat', c.id), del: () => _homeDeleteChat(c.id) };
+      line: c.busy ? 'Working' : sub.slice(0, 140) || 'Nothing said yet', attrs: 'data-chat="' + esc(c.id) + '" onclick="_chatxOpen(this.dataset.chat)"', menu: _homeMore('chat', c.id) };
   }));
   _homeListHtml(_homeGroupedHtml(items, 'outcomesAll', '_homeRenderList()'));
 }
@@ -15521,50 +15481,24 @@ function _homeGroupedHtml(items, allKey, redraw) {
   const today = new Date().toDateString();
   const sorted = items.slice().sort((a, b) => (b.needs - a.needs) || (b.working - a.working) || (b.at - a.at));
   const shown = _home[allKey] ? sorted : sorted.slice(0, 30);
-  // One group per heading; a finished one can be cleared in one go.
+  // One group per heading.
   const groups = [];
   for (const x of shown) {
     const g = x.needs ? 'Needs you' : x.working || new Date(x.at || 0).toDateString() === today ? 'Today' : 'Older';
     if (!groups.length || groups[groups.length - 1].name !== g) groups.push({ name: g, rows: [] });
     groups[groups.length - 1].rows.push(x);
   }
-  const clearable = g => sorted.filter(x => x.del && !x.needs && !x.working && (g === 'Older') === (new Date(x.at || 0).toDateString() !== today));
   const rows = groups.map(g => {
-    const n = g.name === 'Needs you' ? 0 : clearable(g.name).length;
-    return '<div class="home-group"><span>' + g.name + '</span>' + (n ? '<button type="button" class="home-clear" onclick="_homeClearGroup(\'' + g.name + '\')" title="Delete the ' + n + ' finished here">Clear</button>' : '') + '</div>'
+    return '<div class="home-group"><span>' + g.name + '</span></div>'
       + g.rows.map(x => '<div class="home-line' + (x.working ? ' busy' : '') + '"><button type="button" class="home-row" ' + x.attrs + '>'
-      + '<span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + esc(x.title) + '</span>'
+      + '<span class="home-line-top"><span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + esc(x.title) + '</span>'
+      + (x.at && !x.working ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + '</span>'
       + '<span class="home-row-snip' + (x.needs ? ' needs' : x.working ? ' working' : '') + '">'
       + (x.needs || x.working || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : x.working ? ' working' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : x.working ? 'Working' : 'New') + '"></span>' : '')
-      + esc(x.line) + '</span></button>' + (x.at && !x.working ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + (x.menu || '') + '</div>').join('');
+      + esc(x.line) + '</span></button>' + (x.menu || '') + '</div>').join('');
   }).join('');
-  _home.clearable = clearable;
   return '<div class="home-lines">' + rows + '</div>' + (items.length > 30 ? '<button type="button" class="home-link home-see-all" onclick="_home.' + allKey
     + '=!_home.' + allKey + ';' + redraw + '">' + (_home[allKey] ? 'Show fewer' : 'See all ' + items.length) + '</button>' : '');
-}
-async function _homeClearGroup(g) {
-  const list = _home.clearable(g), n = list.length; if (!n) return;
-  const what = _home.mode === 'work' ? (n === 1 ? 'finished terminal' : 'finished terminals') : (n === 1 ? 'finished chat' : 'finished chats');
-  if (!(await showConfirm('Delete ' + n + ' ' + what + (g === 'Older' ? ' from before today' : ' from today') + '? Anything working or waiting for you stays.', 'Delete ' + n, true))) return;
-  const results = await Promise.all(list.map(x => x.del().catch(e => { console.warn('[home] not deleted', e); return false; })));
-  const kept = results.filter(ok => !ok).length;
-  showToast(kept ? (n - kept) + ' deleted, ' + kept + ' could not be' : n + ' deleted');
-  if (_home.mode === 'work') _homeRenderWork(); else _homeRenderList();
-}
-async function _homeDeleteOutcome(id) {
-  const r = await _homeJson('/api/intent/outcomes/' + encodeURIComponent(id), { method: 'DELETE' });
-  if (r.ok) _home.outcomes = _home.outcomes.filter(x => x.id !== id);
-  return r.ok;
-}
-async function _homeDeleteChat(id) {
-  const r = await _homeJson('/api/chats/' + encodeURIComponent(id), { method: 'DELETE' });
-  if (r.ok) _chatx.list = _chatx.list.filter(x => x.id !== id);
-  return r.ok;
-}
-async function _workDeleteNow(name) {
-  const r = await fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/delete', { method: 'POST', _skipOutbox: true, headers: _authHeaders({ 'Content-Type': 'application/json', 'X-Amux-UI-Token': (window._AMUX_UI_TOKEN || '') }), body: '{}' });
-  if (r.ok) { _workRows(); _home.pend[name] = { at: Date.now(), gone: true }; }
-  return r.ok;
 }
 function _homeMore(kind, id) {
   return '<button type="button" class="home-more" data-kind="' + kind + '" data-id="' + esc(id) + '" aria-label="Actions" onclick="_homeMenu(event,this)">&#x22EF;</button>';
@@ -15620,7 +15554,7 @@ function _homeSetMode(m) {
   _home.mode = m === 'work' ? 'work' : 'chats';
   try { localStorage.setItem('amux_home_mode', _home.mode); } catch (e) { console.warn('[home] storage unwritable', e); }
   _homeCloseThread();
-  _home.open = null; _home.detailsFor = null; _home.detail = null; _home.extras = false;
+  _home.open = null; _home.detailsFor = null; _home.detail = null;
   _home.q = ''; document.getElementById('home-find').value = '';
   document.getElementById('home-chat-body').innerHTML = '';
   _homeModePaint();
@@ -15634,7 +15568,7 @@ function _homeModePaint() {
   const i = document.getElementById('home-input');
   i.placeholder = work ? 'What needs doing?' : _chatx.open || _home.open ? 'Reply or ask a follow-up' : 'Ask anything, or @ a worker';
   if (document.activeElement !== i || !i.value) { i.value = _homeDraftGet(); autoGrow(i); }
-  document.getElementById('home-trust').textContent = work ? 'Opens Claude Code on it. Leave it empty for a blank terminal. It shuts down when idle.' : '';
+  document.getElementById('home-trust').textContent = work ? 'Opens a terminal on it. Leave it empty for a blank terminal. It shuts down when idle.' : '';
   _homePaint();
   if (work) _homeRenderWork(); else if (_home.outcomes.length) _homeRenderList();
 }
@@ -15647,9 +15581,9 @@ function _homeRenderWork() {
   for (const st of starts) if (!_workStartLive[st.id]) _workStartRun(st);
   if (!list.length && !starts.length) return _homeListHtml('<div class="home-none">No terminals yet</div>');
   const html = _homeGroupedHtml(list.map(s => {
-    const k = s.pending || ((s.steering || []).length ? 'starting' : _sessStatusKey(s)), off = s.archived || k === 'stopped', needs = !off && (k === 'waiting' || k === 'blocked');
+    const k = s.pending || ((s.steering || []).length ? 'starting' : _sessStatusKey(s)), off = k === 'stopped', needs = !off && (k === 'waiting' || k === 'blocked');
     const at = Number(s.last_activity || 0) * 1000;
-    return { at, needs, working: !off && (k === 'working' || k === 'starting'), title: s.work_title || s.name, find: s.name, del: off ? () => _workDeleteNow(s.name) : null,
+    return { at, needs, working: !off && (k === 'working' || k === 'starting'), title: s.work_title || s.name, find: s.name,
       line: off ? 'Finished' : needs ? 'Waiting for you' : k === 'starting' ? 'Starting' : k === 'working' ? 'Working' : 'Ready for more',
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
@@ -15659,6 +15593,8 @@ function _homeRenderWork() {
       attrs: 'data-start="' + esc(st.id) + '" onclick="_workStartShow(this.dataset.start)"' };
   })), 'workAll', '_homeRenderWork()');
   _homeListHtml(html);
+  const open = _home.term && (sessions || []).find(s => s.name === _home.term);
+  if (open) try { document.getElementById('home-term').contentWindow._embedRow?.({ ...open }); } catch (e) { console.warn('[home] the open terminal was not updated', e); }
 }
 // Beside the list where there is room, else the full worker view. The pane is
 // the Workspace tile's page (?peekEmbed=), with everything a terminal has.
@@ -15679,7 +15615,7 @@ function _homeTerm(name) {
 }
 function _workMenu(e, name) {
   const s = _workRows().find(x => x.name === name); if (!s) return;
-  const go = { 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
+  const go = { model: n => _workEdit(n, 'model'), provider: n => _workEdit(n, 'provider'), 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
   _homeMenuShow(e, _workActions(s).map(a => ({ ...a, go: () => go[a.key](name) })));
 }
 // The live list can trail a loaded server by half a minute, so what was just
@@ -15687,7 +15623,7 @@ function _workMenu(e, name) {
 function _workRows() {
   const now = Date.now(), p = _home.pend = _home.pend || {};
   const live = (sessions || []).filter(s => s.work);
-  for (const n of Object.keys(p)) if (now - p[n].at > 180000 || (!p[n].gone && live.some(s => s.name === n && (s.running || s.archived)))) delete p[n];
+  for (const n of Object.keys(p)) if (now - p[n].at > 180000 || (!p[n].gone && live.some(s => s.name === n && (s.running || (s.archived && p[n].row?.pending !== 'starting'))))) delete p[n];
   return Object.values(p).filter(x => x.row).map(x => x.row).concat(live.filter(s => !p[s.name]));
 }
 async function _workDelete(name) {
@@ -15705,12 +15641,54 @@ async function _workDelete(name) {
 function _workActions(s) {
   const n = escJs(s.name);
   return [
+    { key: 'model', icon: '&#x25C7;', label: 'Change model', run: "_workEdit('" + n + "','model')" },
+    { key: 'provider', icon: '&#x21C4;', label: 'Change provider', run: "_workEdit('" + n + "','provider')" },
     { key: 'work-promote', icon: '&#x2191;', label: 'Promote to a worker', run: "_workPromote('" + n + "')" },
     { key: 'work-export', icon: _icon('send'), label: 'Send to a worker', run: "_workExport('" + n + "')" },
     s.running && !s.archived ? { key: 'work-end', icon: _icon('circle-stop'), label: 'End now', run: "_workEnd('" + n + "')" } : null,
     { key: 'delete', icon: _icon('x'), label: 'Delete', danger: true, run: "_workDelete('" + n + "')" },
   ].filter(Boolean);
 }
+// THE MODEL PICKER beside Send. For a chat that is open it changes that chat; with
+// none open it is what the next chat or terminal starts on, kept on this device
+// per side. The list is the live catalog; chats run on Claude or Codex only.
+const _HOME_ENGINE_KEY = { chats: 'amux_chat_engine', work: 'amux_work_engine' };
+function _homeEngine() { try { return localStorage.getItem(_HOME_ENGINE_KEY[_home.mode]) || ''; } catch (e) { console.warn('[home] storage unreadable', e); return ''; } }
+function _homeEngineParts() { const [provider, model] = (_homeEngine() || '|').split('|'); return provider ? { provider, model } : {}; }
+async function _homeEnginePaint() {
+  const sel = document.getElementById('home-engine'), mode = _home.mode, open = mode === 'chats' && _chatx.open;
+  sel.hidden = mode === 'chats' && !!_home.open;   // a worker's thread runs on that worker's model
+  if (sel.hidden) return;
+  let models = [];
+  try { models = (await _loadModelCatalog()).filter(m => m.worker_selectable && (mode === 'work' || m.provider === 'claude' || m.provider === 'codex')); } catch (e) { console.warn('[home] model list unavailable', e); }
+  if (_home.mode !== mode) return;
+  const c = open ? _chatxCur() : null, cur = c ? (c.model_is_default ? '' : c.provider + '|' + c.model) : open ? '' : _homeEngine();
+  const by = {};
+  for (const m of models) (by[m.provider] = by[m.provider] || []).push(m.id);
+  const key = mode + cur + models.length;
+  if (sel._key === key) { sel.value = cur; return; }
+  sel._key = key;
+  sel.innerHTML = '<option value="">Default</option>' + Object.keys(by).map(p => '<optgroup label="' + esc(_PROVIDER_LABELS[p] || p) + '">'
+    + by[p].slice().sort().reverse().map(id => '<option value="' + esc(p + '|' + id) + '">' + esc(id) + '</option>').join('') + '</optgroup>').join('')
+    + (cur && !models.some(m => m.provider + '|' + m.id === cur) ? '<option value="' + esc(cur) + '">' + esc(cur.split('|').pop()) + '</option>' : '');
+  sel.value = cur;
+}
+async function _homeEngineSet(v) {
+  const c = _home.mode === 'chats' && _chatx.open ? _chatxCur() : null;
+  if (c) {
+    const [provider, model] = v ? v.split('|') : [c.provider, ''];
+    const ok = await _chatxPatch(provider === c.provider ? { model } : { provider, model });
+    if (ok) showToast('This chat now answers on ' + (model || ok.model));
+    return _homeEnginePaint();
+  }
+  try { if (v) localStorage.setItem(_HOME_ENGINE_KEY[_home.mode], v); else localStorage.removeItem(_HOME_ENGINE_KEY[_home.mode]); } catch (e) { console.warn('[home] storage unwritable', e); }
+}
+function _workEdit(name, field) {
+  const s = _workRows().find(x => x.name === name) || (sessions || []).find(x => x.name === name); if (!s) return;
+  const p = sessionProvider(s);
+  editField(name, field, field === 'provider' ? p : sessionConfiguredModel(s), p);
+}
+function _peekModelEdit() { if (peekSession) _workEdit(peekSession, 'model'); }
 async function _workPromote(name) {
   closeAllMenus();
   const want = await showPrompt('Promote to a worker\nIt keeps this conversation and joins your other workers.', 'Worker name', name);
@@ -15753,7 +15731,7 @@ const _WORK_STARTS = 'amux_work_starts';
 function _workStarts() { try { return JSON.parse(localStorage.getItem(_WORK_STARTS) || '[]'); } catch (e) { return []; } }
 function _workStartsSave(list) { try { localStorage.setItem(_WORK_STARTS, JSON.stringify(list)); } catch (e) { console.warn('[home] a starting terminal is not kept for a reload', e); } }
 function _workStart(text) {
-  const st = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2), text, at: Date.now() };
+  const st = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2), text, at: Date.now(), engine: _homeEngineParts() };
   _workStartsSave(_workStarts().concat([st]));
   _home.starting = st.id;
   _homeTerm('');
@@ -15770,7 +15748,7 @@ async function _workStartRun(st) {
     let r = null, v = {};
     try {
       r = await fetch(API + '/api/work', { method: 'POST', _skipOutbox: true, signal: ctl.signal, headers: _authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ text: st.text, yolo: _yoloDefault, request_id: st.id }) });
+        body: JSON.stringify({ text: st.text, yolo: _yoloDefault, request_id: st.id, ...(st.engine || {}) }) });
       v = await r.json().catch(() => ({}));
     } catch (e) { console.warn('[home] starting a terminal: no answer yet', e); } finally { clearTimeout(t); }
     if (!_workStarts().some(x => x.id === st.id)) return;   // cancelled
@@ -15780,7 +15758,7 @@ async function _workStartRun(st) {
     _homeRenderWork();
     await new Promise(res => setTimeout(res, Math.min(15000, 1500 * (n + 1))));
   }
-  live.say = 'Starting Claude Code'; live.name = name;
+  live.say = 'Starting ' + ((st.engine || {}).provider ? _PROVIDER_LABELS[st.engine.provider] || st.engine.provider : 'Claude Code'); live.name = name;
   _homeRenderWork();
   // Shown once Claude Code is up, not while its shell is still loading.
   for (let n = 0; n < 45; n++) {
@@ -15886,7 +15864,7 @@ function _homeOpenOutcome(id) {
   _homeSeenInit(); _home.seen[id] = Date.now(); _homeSeenSave();
   _home.detail = null;
   _home.openStatus = 'working';
-  _home.extras = false;
+ 
   document.getElementById('home-chat-body').innerHTML = '';
   _homePaint();
   _homeEnsureTimer();
@@ -15894,7 +15872,7 @@ function _homeOpenOutcome(id) {
 }
 function _homeShowThread(id) {
   if (_home.mode !== 'chats') { _home.mode = 'chats'; try { localStorage.setItem('amux_home_mode', 'chats'); } catch (e) { console.warn('[home] storage unwritable', e); } }
-  _home.open = null; _home.detailsFor = null; _home.extras = false;
+  _home.open = null; _home.detailsFor = null;
   _homeSeenInit(); _home.seen[id] = Date.now(); _homeSeenSave();
   _chatx.open = id;
   _homeModePaint();
@@ -15962,25 +15940,6 @@ function _homeTurnReminders(thread, reminders, worker, now) {
     turns.push([ms(p.ts) - 5000, reply ? ms(reply.ts) + 15000 : now]);
   });
   return reminders.filter(x => x.worker === worker && turns.some(([a, b]) => ms(x.created) >= a && ms(x.created) <= b));
-}
-// Her to-dos: cards on her own board tagged todo (POST /api/intent/todos from
-// a helper). Done closes the card through the board's own update.
-function _homeTodosHtml() {
-  const t = _home.todos || [];
-  if (!t.length) return '';
-  return '<div class="home-pane-head"><span class="home-pane-title home-sub-title">To-dos</span></div><div class="home-list">'
-    + t.map(x => '<div class="home-card"><div class="home-card-top"><span class="home-card-title">' + esc(x.title) + '</span>'
-      + '<button type="button" class="btn" onclick="_homeTodoDone(\'' + escJs(x.id) + '\',this)">Done</button></div>'
-      + (x.due ? '<div class="home-card-from">Due ' + esc(_homeLocalDate(x.due).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })) + '</div>' : '')
-      + '</div>').join('') + '</div>';
-}
-async function _homeTodoDone(id, btn) {
-  if (btn) btn.disabled = true;
-  const r = await _homeJson('/api/board/' + encodeURIComponent(id), { method: 'PATCH',
-    body: JSON.stringify({ status: 'done', evidence: 'none: marked done in Goals', gate_ack: true }) });
-  if (!r.ok) { showToast('Not marked done: ' + (r.v.error || 'please try again')); if (btn) btn.disabled = false; return; }
-  showToast('Done');
-  _homeExtrasLoad(true);
 }
 // A held email (POST /api/email/send from her helper, held for her OK), with
 // the approvals banner's own Send and Discard (_apprApprove/_apprReject).
@@ -16184,167 +16143,6 @@ async function _homeChange(id) {
   showToast(res.ok ? (res.v.receipt || 'Moved') : ('Not moved: ' + (res.v.error || 'error')));
   _home.detail = null;
   _homeRefresh();
-}
-function _homeSourcesText(sources) {
-  const kinds = { message: 'your message', email: 'an email', event: 'your calendar', outcome: 'an earlier request', request: 'your request', post: 'your message' };
-  const seen = [];
-  for (const s of sources || []) {
-    const label = kinds[s.kind] || s.kind;
-    const t = label + (s.text ? ': "' + String(s.text).slice(0, 60) + (String(s.text).length > 60 ? '...' : '') + '"' : '');
-    if (seen.length < 2 && !seen.includes(t)) seen.push(t);
-  }
-  return seen.length ? 'From ' + seen.join('; ') : '';
-}
-function _homeIdeaIco(it) {
-  const k = (it.sources || []).map(x => x.kind);
-  return k.includes('email') ? 'mail' : k.includes('event') ? 'cal' : 'bulb';
-}
-// One short line saying where an idea came from: the email's sender and
-// subject, the calendar event, or the request it follows.
-function _homeIdeaSub(it) {
-  const src = it.sources || [];
-  const mail = src.find(x => x.kind === 'email');
-  if (mail) {
-    const [from, subject] = String(mail.text || '').split(' | ');
-    const who = String(from || '').replace(/^From\s+/, '').replace(/<[^>]*>/g, '').replace(/"/g, '').trim();
-    const name = who.includes('@') ? who.split('@')[0] : who;
-    return 'Email' + (name ? ' from ' + name : '') + (subject ? ': ' + subject.trim() : '');
-  }
-  const ev = src.find(x => x.kind === 'event');
-  if (ev) return 'Your calendar: ' + String(ev.text || '').trim();
-  return src.some(x => x.kind === 'outcome' || x.kind === 'request') ? 'Follows something you asked for' : _homeSourcesText(src);
-}
-function _homeRenderIdeas(v) {
-  const el = document.getElementById('home-ideas-body');
-  if (!el) return;
-  const ideas = _home.ideas || [];
-  const refresh = '<button type="button" class="home-link" id="home-ideas-refresh" onclick="_homeIdeasRefresh()">Look for new ideas</button>';
-  if (!ideas.length) {
-    el.innerHTML = '<div class="home-sec">' + _homeSectionHead('bulb', 'Ideas for you', null) + '<div class="home-sec-empty">'
-      + (v && v.measured === false ? 'Ideas could not be checked just now.' : 'As you ask for things, ideas for the next useful step show up here.')
-      + ' ' + refresh + '</div></div>';
-    return;
-  }
-  const shown = _home.ideasAll ? ideas : ideas.slice(0, 3);
-  const more = ideas.length > 3 ? { label: _home.ideasAll ? 'Show fewer' : 'See all ' + ideas.length, onclick: '_home.ideasAll=!_home.ideasAll;_homeRenderIdeas()' } : null;
-  el.innerHTML = '<div class="home-sec">' + _homeSectionHead('bulb', 'Ideas for you', more) + '<div class="home-list">' + shown.map(it =>
-    '<div class="home-card home-item' + (_homeRowOpen(it.id) ? ' open' : '') + '" data-idea="' + esc(it.id) + '" role="button" tabindex="0" aria-expanded="' + _homeRowOpen(it.id) + '" onclick="_homeToggleRow(event,this)"'
-    + ' onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();_homeToggleRow(event,this)}">'
-    + _homeIco(_homeIdeaIco(it)) + '<div class="home-item-text"><div class="home-card-title">' + esc(it.title) + '</div>'
-    + '<div class="home-card-from" title="' + esc(_homeSourcesText(it.sources)) + '">' + esc(_homeIdeaSub(it)) + '</div>'
-    + '<div class="home-item-more"><div class="home-card-body">' + esc(it.body || '') + '</div>'
-    + '<div class="home-card-actions"><button type="button" class="btn" onclick="_homeIdeaDismiss(\'' + escJs(it.id) + '\')">Not now</button></div></div></div>'
-    + '<button type="button" class="home-play" aria-label="Do it" title="Do it" onclick="_homeIdeaStart(\'' + escJs(it.id) + '\')">'
-    + '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">' + _HOME_ICO.play + '</svg></button></div>').join('')
-    + '</div><div class="home-sec-foot">' + refresh + '</div></div>';
-}
-async function _homeIdeasRefresh() {
-  const b = document.getElementById('home-ideas-refresh');
-  if (b) { b.disabled = true; b.textContent = 'Looking...'; }
-  const r = await _homeJson('/api/intent/ideas/refresh', { method: 'POST', body: '{}' });
-  if (!r.ok) showToast('Could not look for ideas just now.');
-  _homeExtrasLoad(true);
-}
-async function _homeIdeaStart(id) {
-  const r = await _homeJson('/api/intent/ideas/' + encodeURIComponent(id) + '/start', { method: 'POST', body: '{}' });
-  if (!r.ok) { showToast('Not started: ' + (r.v.error || 'error')); return; }
-  _homeSetPane('chat', true);
-  if (r.v.outcome?.id) _homeOpenOutcome(r.v.outcome.id);
-}
-async function _homeIdeaDismiss(id) {
-  await _homeJson('/api/intent/ideas/' + encodeURIComponent(id) + '/dismiss', { method: 'POST', body: '{}' });
-  _homeExtrasLoad(true);
-}
-function _homeDaysLeft(due) {
-  if (!due) return '';
-  // Calendar days between today and the due date, the way a person counts.
-  const t = new Date(); const today = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
-  const [yy, mm, dd] = String(due).split('-').map(Number);
-  const d = Math.round((Date.UTC(yy, (mm || 1) - 1, dd || 1) - today) / 86400000);
-  if (isNaN(d)) return '';
-  return d < 0 ? 'past due' : d === 0 ? 'due today' : d === 1 ? '1 day left' : d + ' days left';
-}
-function _homeGoalCard(g) {
-  const days = g.tier === 'tracking' ? _homeDaysLeft(g.due) : '';
-  const badge = g.pending_ask ? '<span class="home-badge wait">Awaiting you</span>'
-    : days ? '<span class="home-badge' + (/past|today|^1 day/.test(days) ? ' wait' : '') + '">' + esc(days) + '</span>' : '';
-  const ask = g.pending_ask ? '<div class="home-ask"><div>' + esc(g.pending_ask) + '</div>'
-    + '<button type="button" class="btn primary" onclick="_homeGoalApprove(\'' + escJs(g.id) + '\')">Yes, go ahead</button>'
-    + '<div class="ui-help">An email still waits for your OK in its conversation.</div></div>' : '';
-  return '<div class="home-card home-item' + (_homeRowOpen(g.id) ? ' open' : '') + '" data-goal="' + esc(g.id) + '" role="button" tabindex="0" aria-expanded="' + _homeRowOpen(g.id) + '" onclick="_homeToggleRow(event,this)"'
-    + ' onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();_homeToggleRow(event,this)}">'
-    + _homeIco(g.tier === 'tracking' ? 'cal' : 'target') + '<div class="home-item-text"><div class="home-card-title">' + esc(g.title) + '</div>'
-    + '<div class="home-status-line">' + esc(g.status_line || 'Getting started...') + '</div>'
-    + '<div class="home-item-more">' + (g.status_at ? '<div class="home-card-from">Checked ' + esc(_homeAgo(g.status_at)) + '</div>' : '')
-    + ask + '<div class="home-card-actions">'
-    + (g.outcome_id ? '<button type="button" class="btn" onclick="_homeSetPane(\'chat\',true);_homeOpenOutcome(\'' + escJs(g.outcome_id) + '\')">Open</button>' : '')
-    + '<button type="button" class="btn" onclick="_homeGoalRename(\'' + escJs(g.id) + '\')">Reword</button>'
-    + '<button type="button" class="btn" onclick="_homeGoalDismiss(\'' + escJs(g.id) + '\')">Stop</button></div></div></div>'
-    + badge + '</div>';
-}
-// Goals with a deadline (Tracking) and standing ones (Ongoing), one at a time.
-function _homeGoalTab(t) { _home.goalTab = t; _home.goalsAll = false; _homeRenderGoals(); }
-function _homeRenderGoals(v) {
-  _homeRenderUpcoming();
-  const el = document.getElementById('home-goals-body');
-  if (!el) return;
-  const goals = _home.goals || [];
-  if (!goals.length) {
-    el.innerHTML = '<div class="home-sec">' + _homeSectionHead('target', 'Goals', null) + '<div class="home-sec-empty">'
-      + (v && v.measured === false ? 'Goals could not be checked just now.' : 'When something keeps coming up, a goal appears here and is kept up to date for you.') + '</div></div>';
-    return;
-  }
-  const tracking = goals.filter(g => g.tier === 'tracking');
-  const ongoing = goals.filter(g => g.tier !== 'tracking');
-  const tab = _home.goalTab === 'ongoing' || !tracking.length ? 'ongoing' : 'tracking';
-  const list = tab === 'tracking' ? tracking : ongoing;
-  const shown = _home.goalsAll ? list : list.slice(0, 3);
-  const more = list.length > 3 ? { label: _home.goalsAll ? 'Show fewer' : 'See all ' + list.length, onclick: '_home.goalsAll=!_home.goalsAll;_homeRenderGoals()' } : null;
-  const tabBtn = (t, label, n) => '<button type="button" role="tab" class="home-seg-btn' + (tab === t ? ' on' : '') + '" aria-selected="' + (tab === t) + '"'
-    + (n ? '' : ' disabled') + ' onclick="_homeGoalTab(\'' + t + '\')">' + label + ' (' + n + ')</button>';
-  el.innerHTML = '<div class="home-sec">' + _homeSectionHead('target', 'Goals', more)
-    + '<div class="home-seg" role="tablist" aria-label="Goals">' + tabBtn('tracking', 'Tracking', tracking.length) + tabBtn('ongoing', 'Ongoing', ongoing.length) + '</div>'
-    + '<div class="home-pane-sub">' + (tab === 'tracking' ? 'Things with a deadline' : 'Kept up to date for you, week after week') + '</div>'
-    + '<div class="home-list" role="tabpanel">' + shown.map(_homeGoalCard).join('') + '</div></div>';
-}
-// What is coming up: the next week of the calendar, reminders and to-dos.
-function _homeRenderUpcoming() {
-  const el = document.getElementById('home-upcoming-body');
-  if (!el) return;
-  // One row per subject here (the server keeps one per subject in each
-  // conversation, so a conversation still shows its own).
-  const remSeen = new Set();
-  const remAll = (_home.reminders || []).filter(x => { const k = String(x.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); return !remSeen.has(k) && remSeen.add(k); });
-  const remShown = _home.remindersAll ? remAll : remAll.slice(0, 5);
-  const rem = remAll.length ? '<div class="home-pane-head"><span class="home-pane-title home-sub-title">Reminders</span>'
-    + (remAll.length > 5 ? '<button type="button" class="home-link" onclick="_home.remindersAll=!_home.remindersAll;_homeRenderUpcoming()">' + (_home.remindersAll ? 'Show fewer' : 'Show all ' + remAll.length) + '</button>' : '')
-    + '</div><div class="home-pane-sub">You get these here, at the time shown</div><div class="home-list">'
-    + remShown.map(x => '<div class="home-card"><div class="home-card-title">' + esc(x.title) + '</div><div class="home-card-from">'
-      + esc(_homeReminderWhen(x)) + '</div></div>').join('') + '</div>' : '';
-  const fmtEv = (e) => { const d = _homeLocalDate(e.start); const allDay = e.all_day || String(e.start).length <= 10;
-    return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + (allDay ? '' : ', ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); };
-  const up = (_home.events || []).length ? '<div class="home-pane-sub">Your calendar for the next week</div><div class="home-list">'
-    + _home.events.map(e => '<div class="home-agenda"><span class="home-agenda-when">' + esc(fmtEv(e)) + '</span><span class="home-agenda-what">' + esc(e.title || '')
-      + (e.location ? ' · ' + esc(e.location) : '') + '</span></div>').join('') + '</div>' : '';
-  const todos = _homeTodosHtml();
-  el.innerHTML = up || rem || todos ? '<div class="home-sec">' + _homeSectionHead('cal', 'Coming up', null) + up + rem + todos + '</div>' : '';
-}
-async function _homeGoalDismiss(id) {
-  if (!await showConfirm('Stop keeping track of this?', 'Stop')) return;
-  await _homeJson('/api/intent/goals/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ status: 'dismissed' }) });
-  _homeExtrasLoad(true);
-}
-async function _homeGoalRename(id) {
-  const g = (_home.goals || []).find(x => x.id === id);
-  const t = await showPrompt('Reword this goal', g?.title || '');
-  if (!t || !t.trim()) return;
-  await _homeJson('/api/intent/goals/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ title: t.trim() }) });
-  _homeExtrasLoad(true);
-}
-async function _homeGoalApprove(id) {
-  const r = await _homeJson('/api/intent/goals/' + encodeURIComponent(id) + '/approve', { method: 'POST', body: '{}' });
-  showToast(r.ok ? 'Approved' : ('Not approved: ' + (r.v.error || 'error')));
-  _homeExtrasLoad(true);
 }
 // Each worker's conversations from Chat, for its card line. One fetch
 // of /api/intent/outcomes, refreshed at most every 20 seconds.
@@ -17201,6 +16999,41 @@ async function doRestart(name) {
 let _sendingSnapshot = null; // peek HTML snapshot before send
 let _sendingTimer = null;
 
+function _workAsleep(name) { const r = (sessions || []).find(s => s.name === name); return !!(r && r.work && !r.running && r.status !== 'starting'); }
+// A message to a Work terminal that shut down starts it again first, which takes
+// a while on a busy Mac. Say so from the moment it is sent (owner, 2026-12-22:
+// "tried to send a command ... nothing happened").
+function _workWaking(name) {
+  if (!_workAsleep(name)) return;
+  const row = sessions.find(s => s.name === name), at = Date.now();
+  const wrap = document.getElementById('peek-body')?.parentElement;
+  document.getElementById('work-waking')?.remove();
+  const note = document.createElement('div');
+  note.id = 'work-waking'; note.className = 'sending-indicator'; note.setAttribute('role', 'status');
+  note.textContent = 'Waking it up. Your message goes in as soon as it is ready.';
+  if (peekSession === name && wrap) wrap.appendChild(note);
+  const mark = () => { const r = sessions.find(s => s.name === name); if (r && !r.running) { r.status = 'starting'; r.archived = false; } if (peekSession === name) updatePeekStatus(); };
+  row.status = 'starting'; mark();
+  try { if (window.parent !== window) window.parent._workMark?.(name); } catch (e) { console.warn('[home] the list around this terminal was not told', e); }
+  _workMark(name);
+  const t = setInterval(() => {
+    const r = sessions.find(s => s.name === name), up = r && r.running && r.last_progress_at * 1000 > at;
+    if (up || Date.now() - at > 180000 || peekSession !== name) { clearInterval(t); note.remove(); } else mark();
+  }, 1000);
+}
+// Home's row for it says Starting at once; the live list takes over when it runs.
+function _workMark(name) {
+  const row = (sessions || []).find(s => s.name === name && s.work); if (!row || row.running) return;
+  (_home.pend = _home.pend || {})[name] = { at: Date.now(), row: { ...row, archived: false, pending: 'starting' } };
+  if (activeView === 'home' && _home.mode === 'work') _homeRenderWork();
+}
+// The terminal beside the list is its own page with its own copy of the list;
+// it takes the row Home drew, so the two never disagree about its status.
+function _embedRow(row) {
+  const i = sessions.findIndex(s => s.name === row.name);
+  if (i < 0) sessions.push(row); else if (sessions[i].status !== 'starting' || row.running) sessions[i] = row;
+  if (peekSession === row.name) updatePeekStatus();
+}
 function showSendingIndicator() {
   // Snapshot current peek output to detect change
   _sendingSnapshot = lastPeekHTML;
@@ -17318,6 +17151,7 @@ async function _sendPreflight(name, text) {
 }
 
 async function doSend(name, text, identity = {}) {
+  _workWaking(name);
   if (/^\/[a-z]/.test(text.trim())) showSendingIndicator();
   // Slash commands (e.g. /clear, /compact) must be sent verbatim — no timestamp prefix
   const isSlashCmd = /^\/[a-z]/.test(text.trim());
@@ -27345,7 +27179,9 @@ async function _refreshPeekFrame(liveOnly, request) {
       if (b) b.style.setProperty('--peek-cols', data.pane_cols);
       _peekTraceFrame('wrap-at-pane-width', data.pane_cols + ' columns');
     }
-    const rawOutput = (data.live != null) ? data.live : (data.output || '(no output)');
+    const asleep = _workAsleep(name);
+    const rawOutput = asleep && (!data.live || data.live === '(no output)') ? (data.live != null ? 'Shut down while idle. Send a message to carry on.' : data.output || 'Shut down while idle. Send a message to carry on.')
+      : (data.live != null) ? data.live : (data.output || '(no output)');
     const histRaw = (data.history != null) ? data.history : null;   // null ⇒ live-only poll
     if (typeof rawOutput !== 'string' || (histRaw !== null && typeof histRaw !== 'string')) throw new Error('Malformed terminal frame');
     if (histRaw !== null) _peekThin = data.history_source === 'tmux-scrollback';
@@ -53981,6 +53817,7 @@ function _chatxWhen(ts) {
   return typeof timeAgo === 'function' ? timeAgo(Math.floor(ts)) : new Date(ts * 1000).toLocaleString();
 }
 function _chatxRenderHead() {
+  if (activeView === 'home') _homeEnginePaint();
   const c = _chatxCur();
   const t = document.getElementById('chatx-title');
   if (t) t.textContent = c ? (c.title || 'New chat') : (_chatx.open ? 'Chat' : 'No chat open');
@@ -54024,7 +53861,7 @@ function _chatxBack() {
 }
 async function _chatxNew() {
   try {
-    const r = await fetch(API + '/api/chats', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: '{}', _skipOutbox: true });
+    const r = await fetch(API + '/api/chats', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(_homeEngineParts()), _skipOutbox: true });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { showToast('Could not start a chat: ' + (d.error || 'HTTP ' + r.status), 'error'); return null; }
     _chatx.list = [d, ..._chatx.list];
@@ -86448,17 +86285,8 @@ async function _cvLoadList() {
     if (!r.ok) return;
     _cv.list = await r.json();
   } catch (e) { return; }
-  _cvRenderBadge();
   _cvRenderMe();
   if (_cvViewOn()) _cvRenderSide();
-}
-function _cvRenderBadge() {
-  const tab = document.getElementById('tab-messages'); if (!tab || !_cv.list) return;
-  let b = document.getElementById('tab-messages-badge');
-  if (!b) { b = document.createElement('span'); b.id = 'tab-messages-badge'; b.className = 'cv-badge cv-badge-red'; b.style.marginLeft = '4px'; tab.appendChild(b); }
-  const t = _cv.list.totals || {};
-  b.textContent = t.mentions ? String(t.mentions) : (t.unread ? '•' : '');
-  b.title = (t.mentions || 0) + ' mention(s), ' + (t.unread || 0) + ' unread';
 }
 function _cvItem(conv, ico, label, u, m, extra) {
   const cls = 'cv-item' + (_cv.sel === conv ? ' active' : '') + (u ? ' unread' : '');

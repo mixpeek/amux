@@ -2340,19 +2340,6 @@ pub(crate) async fn amux_post_to_outcome(state: &AppState, id: &str, body: &str)
 /// The name amux's own posts carry (`amux_post_to_outcome`, `record_post`).
 const AMUX_AUTHOR_NAME: &str = "amux";
 
-/// amux's own follow-up into an outcome that DOES reach its worker: a goal's
-/// change check (intent_items.rs). Author `amux:goal`, so the worker is told
-/// amux sent it and its history records it as amux's (type `system`), never
-/// as an owner request (AF-1346: 29 goal checks in a day, 40 open as the
-/// owner's requests). Mentions are stripped like amux_post_to_outcome's.
-pub(crate) async fn amux_wake_outcome(state: &AppState, id: &str, body: &str) -> Result<Value, String> {
-    let conv = Conv::parse(&format!("o:{id}")).ok_or_else(|| format!("not an outcome: {id}"))?;
-    let me = Who::Person { email: "owner".into(), scope: MemberScope::Global };
-    let body: String = body.replace('@', "").chars().take(MAX_BODY).collect();
-    post_inner(state, conv, &me, "amux:goal".into(), AMUX_AUTHOR_NAME.into(), body, HeaderMap::new(), None, None, json!([]), None, None).await
-        .map_err(|_| format!("the goal follow-up into outcome {id} was refused"))
-}
-
 /// A record post (`intent_record.rs`): an outcome's routing, an idea or a
 /// goal, or a change to one. Author `amux:record`; it reaches no worker and
 /// notifies nobody (`notifies_owner`), and Home leaves it out of the thread.
@@ -3750,40 +3737,6 @@ pub(crate) mod tests {
         assert!(owner.starts_with("owner asked for this in amux") && owner.contains("Treat it as owner's own request"), "{owner}");
         assert_eq!(delivery_body("x", true)["history_type"], json!("system"));
         assert!(delivery_body("x", false).get("history_type").is_none());
-    }
-
-    /// AF-1346 end to end: the goal follow-up goes through post_inner to the
-    /// outcome's worker and lands in its history as amux's (type `system`,
-    /// kind `amux`), so `amux requests` (sender=owner, kind=human) skips it.
-    #[tokio::test]
-    async fn a_goal_follow_up_reaches_the_worker_and_is_not_an_owner_request() {
-        let dir = tempfile::tempdir().unwrap();
-        let _g = crate::api::settings::test_env::set_home(dir.path());
-        std::fs::create_dir_all(dir.path().join("sessions")).unwrap();
-        std::fs::write(dir.path().join("sessions/goal-wake-w.env"), "CC_PAUSED=1\n").unwrap();
-        crate::api::intent_store::test_route("ogoalwake1", "goal-wake-w");
-        let state = AppState {
-            store: std::sync::Arc::new(crate::db::Store::open(&dir.path().join("g.db")).unwrap()),
-            started: std::time::Instant::now(),
-            build_hash: "test".into(),
-            auth_token: None,
-            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
-        };
-        amux_wake_outcome(&state, "ogoalwake1", "Something changed for this goal").await.unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let rows = loop {
-            let rows: Vec<(String, String)> = state.store.read().unwrap()
-                .prepare("SELECT type, text FROM cmd_history WHERE session='goal-wake-w'").unwrap()
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().flatten().collect();
-            if !rows.is_empty() || std::time::Instant::now() > deadline {
-                break rows;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        };
-        assert_eq!(rows.len(), 1, "the worker got the follow-up once: {rows:?}");
-        assert_eq!(rows[0].0, "system", "recorded as amux's, not the owner's: {rows:?}");
-        assert_eq!(crate::api::history::msg_kind(&rows[0].0), "amux");
-        assert!(rows[0].1.contains("the owner did not write it"), "{rows:?}");
     }
 
     #[test]
