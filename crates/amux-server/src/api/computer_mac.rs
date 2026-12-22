@@ -283,9 +283,11 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     for p in pids {
         apps.push(mac::app_for_pid(p).await);
     }
-    // An app the owner named in his own message to this worker is granted on
-    // those words (capabilities::owner_named); a blocked app stays blocked,
-    // since decide() refuses it whatever the list says.
+    // An app the owner named in his own message to this worker is allowed for
+    // THIS request (capabilities::owner_named); nothing is written, so the
+    // next request without his words asks again (mixpeek-security, sweep unit
+    // 57: a mention once wrote a permanent grant). A blocked app stays
+    // blocked, since decide() refuses it whatever the list says.
     if let Err(r) = mac::decide(&tool, &args, &apps, &policy) {
         if r.code == "app_not_allowed" {
             let missing: Vec<&mac::App> = apps.iter().filter(|a| !mac::allowed(&policy, a)).collect();
@@ -296,9 +298,9 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
             }).collect();
             if let Some((msg, _)) = super::capabilities::owner_named(&w, &names, chrono::Utc::now().timestamp_millis()) {
                 let ids: Vec<String> = missing.iter().map(|a| if a.bundle_id.is_empty() { a.name.clone() } else { a.bundle_id.clone() }).collect();
-                if super::capabilities::grant_on_owner_words(&home, &w, "mac_apps", &ids.join(","), msg) {
-                    policy = mac::Policy::for_worker(&home, &w);
-                }
+                tracing::warn!(worker = %w, apps = %ids.join(","), msg = %format!("MSG-{msg}"), measured = true, n_considered = ids.len(),
+                    verdict = "mac_app_allowed_once_by_owner_words", "the owner named this app to this worker: allowed for this request, nothing granted");
+                policy.apps.extend(ids);
             }
         }
     }

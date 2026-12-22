@@ -289,7 +289,11 @@ pub(super) async fn control_route(State(state): State<AppState>, headers: Header
     if !["hangup", "answer", "context", "transfer"].contains(&action.as_str()) {
         return bad(StatusCode::BAD_REQUEST, "action must be hangup, answer, context or transfer");
     }
-    let caller = super::email::hdr_lane(&headers);
+    // A worker's own token names it; a bare lane header steers no call.
+    let caller = match super::calls::call_viewer(&state, &headers, &uri) {
+        super::calls::CallViewer::Lane(l) => Some(l),
+        _ => None,
+    };
     let own = caller.as_deref().is_some_and(|w| !w.is_empty() && call["worker"] == w);
     // A question for the owner is a decision, and the worker's word is not theirs.
     let deciding = action == "answer" && call["question"]["to"] != "worker";

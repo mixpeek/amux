@@ -82,6 +82,9 @@ fn env_value(path: &Path, key: &str) -> Option<String> {
 /// then each of its groups (its own `CC_TAGS`), then the global `amux.env`.
 pub fn layers(home: &Path, lane: &str, key: &str) -> Vec<Layered> {
     let mut out = Vec::new();
+    if !valid_lane(lane) {
+        return out;
+    }
     if let Some(v) = env_value(&home.join("sessions").join(format!("{lane}.env")), key) {
         out.push(Layered { value: v, layer: format!("worker {lane}") });
     }
@@ -94,6 +97,13 @@ pub fn layers(home: &Path, lane: &str, key: &str) -> Vec<Layered> {
         out.push(Layered { value: v, layer: "global amux.env".into() });
     }
     out
+}
+
+/// A worker name that may become a path: `^[A-Za-z0-9_-]{1,64}$`
+/// (mixpeek-security, sweep unit 57). `..%2Fx` once reached
+/// `sessions/../x.env` and told the caller whether any `*.env` existed.
+pub fn valid_lane(name: &str) -> bool {
+    (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn split_list(v: &str) -> Vec<String> {
@@ -402,24 +412,35 @@ pub fn cross_with(home: &Path, lane: &str, capability: &str, resource: &str, det
             None
         }
         Verdict::Refuse => {
-            // The owner told this worker to do it: his words are the grant
-            // (owner_named), the same setting a card's Approve writes.
+            // A MENTION IS NOT A GRANT (mixpeek-security, sweep unit 57). Any
+            // owner message naming the resource ("do not touch fabrikam"
+            // counts) used to write a permanent AMUX_CAP_* setting. Now only
+            // the card's Approve writes a grant. The owner's words still do
+            // two things: a Mac app he named is opened for THIS request only
+            // (owner, 2026-12-16: "open athena intelligence app on my mac"),
+            // and the card quotes his message so he can approve at a glance.
             let names: Vec<String> = split_list(detail)
                 .into_iter()
                 .chain(std::iter::once(resource.to_string()))
                 .filter_map(|n| n.trim_end_matches('/').rsplit('/').next().map(str::to_string))
                 .collect();
-            if let Some((msg, _)) = owner_named(lane, &names, chrono::Utc::now().timestamp_millis()) {
-                if grant_on_owner_words(home, lane, capability, detail, msg) {
-                    receipt(lane, capability, resource, "allow_owner_words", &format!("MSG-{msg}"));
-                    return None;
-                }
+            let named = owner_named(lane, &names, chrono::Utc::now().timestamp_millis());
+            if let (Some((msg, _)), "mac_apps") = (&named, capability) {
+                counters::bump(&format!("{capability}.allowed_once_by_owner_words"));
+                tracing::warn!(worker = lane, capability, resource, msg = %format!("MSG-{msg}"), measured = true, n_considered = 1,
+                    verdict = "capability_allowed_once_by_owner_words", "the owner named this app to this worker: allowed for this request, nothing granted");
+                receipt(lane, capability, resource, "allow_once_owner_words", &format!("MSG-{msg}"));
+                return None;
             }
             counters::bump(&format!("{capability}.refused"));
             tracing::warn!(worker = lane, capability, resource, measured = true, n_considered = 1,
                 verdict = "capability_refused", "a worker was refused outside its capabilities");
             receipt(lane, capability, resource, "deny", &hint);
-            file_card(home, lane, capability, resource, &hint, grant_write(home, lane, capability, detail));
+            let hint_card = match &named {
+                Some((msg, text)) => format!("{hint} The owner wrote to this worker (MSG-{msg}): \"{}\"", quote_line(text, 300)),
+                None => hint.clone(),
+            };
+            file_card(home, lane, capability, resource, &hint_card, grant_write(home, lane, capability, detail));
             Some(refusal(lane, capability, resource, &hint))
         }
     }
@@ -651,26 +672,14 @@ pub fn names_word(text: &str, name: &str) -> bool {
     false
 }
 
-/// Grant `capability` for `detail` to `lane` on the owner's own message
-/// `msg_id`: the same worker-layer setting the card's Approve writes, a cleared
-/// ask, and a WARN line naming the message, so the audit shows why.
-pub fn grant_on_owner_words(home: &Path, lane: &str, capability: &str, detail: &str, msg_id: i64) -> bool {
-    let Some(write) = grant_write(home, lane, capability, detail) else { return false };
-    let updates: Vec<(String, Option<String>)> = write
-        .as_object()
-        .map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().map(str::to_string))).collect())
-        .unwrap_or_default();
-    let f = home.join("sessions").join(format!("{lane}.env"));
-    if let Err(e) = crate::api::session_verbs::EnvFile::merge_plain(&f, &updates) {
-        tracing::warn!(lane, capability, detail, msg = msg_id, error = %e, measured = true, n_considered = 1,
-            verdict = "capability_owner_words_grant_failed", "the owner's message named this, but the grant could not be written");
-        return false;
+/// One line of someone else's words for a card or a prompt: whitespace and
+/// line breaks collapsed, cut at `max` characters.
+pub fn quote_line(text: &str, max: usize) -> String {
+    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= max {
+        return one;
     }
-    clear_ask(home, lane, capability);
-    counters::bump(&format!("{capability}.granted_by_owner_words"));
-    tracing::warn!(lane, capability, detail, msg = %format!("MSG-{msg_id}"), measured = true, n_considered = 1,
-        verdict = "capability_granted_by_owner_words", "granted on the owner's own message to this worker");
-    true
+    format!("{}…", one.chars().take(max).collect::<String>())
 }
 
 /// The one worker-layer setting that grants `capability` to `lane`, merged
@@ -870,12 +879,48 @@ fn body_target_paths(ct: &str, body: &[u8]) -> Vec<String> {
     paths
 }
 
+/// Who `/api/fs` and `view` hold to a lane (mixpeek-security, sweep unit 57).
+/// A bare claim (a header naming a lane with no valid token) once counted as
+/// that lane, so a worker could name another and get "the worker's own
+/// folder". Only a token-proven lane owns a folder.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FsActor {
+    /// A person, or an in-process job acting for a worker: not held to folders.
+    Exempt,
+    /// A worker that proved its lane with its own token.
+    Proven(String),
+    /// A worker call with no proven lane: owns no folder.
+    Unproven(Option<String>),
+}
+
+pub fn fs_actor(home: &Path, headers: &HeaderMap) -> FsActor {
+    use super::connector_scope::{Principal, WorkerProof};
+    match super::connector_scope::resolve(home, headers) {
+        Principal::Human(_) => FsActor::Exempt,
+        Principal::Worker { proof: WorkerProof::Human(_) | WorkerProof::Job(_), .. } => FsActor::Exempt,
+        Principal::Worker { lane, proof: WorkerProof::Token } if valid_lane(&lane) => FsActor::Proven(lane),
+        Principal::Worker { lane, .. } => FsActor::Unproven(Some(lane)),
+        Principal::Anonymous => FsActor::Unproven(None),
+    }
+}
+
+/// A caller that owns no folder, at `path`: any worker's folder is a boundary.
+fn unproven_decision(home: &Path, path: &Path) -> FolderDecision {
+    let target = normalize(path);
+    let folders = worker_folders(home);
+    match folders.iter().filter(|(_, d)| target.starts_with(d)).max_by_key(|(_, d)| d.components().count()) {
+        Some((owner, owner_dir)) => FolderDecision::Boundary { owner: owner.clone(), owner_dir: owner_dir.clone() },
+        None => FolderDecision::Allowed("outside every worker's folder".into()),
+    }
+}
+
 /// Middleware on `/api/fs/*`: a worker touching another worker's folder.
 pub async fn fs_gate(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let home = crate::config::amux_home();
-    let Some(lane) = acting_worker(&home, req.headers()) else {
+    let actor = fs_actor(&home, req.headers());
+    if actor == FsActor::Exempt {
         return next.run(req).await;
-    };
+    }
     let query = req.uri().query().unwrap_or("").to_string();
     let mut paths = qs_paths(&query);
     let ct = req
@@ -903,11 +948,39 @@ pub async fn fs_gate(req: axum::extract::Request, next: axum::middleware::Next) 
     let mut crossed = false;
     for raw in &paths {
         let p = expand(&hd, raw);
-        if let FolderDecision::Boundary { owner, owner_dir } = folder_decision(&home, &lane, &p) {
+        let decision = match &actor {
+            FsActor::Proven(lane) => folder_decision(&home, lane, &p),
+            _ => unproven_decision(&home, &p),
+        };
+        if let FolderDecision::Boundary { owner, owner_dir } = decision {
             crossed = true;
             let resource = format!("folder {} ({owner}'s)", owner_dir.display());
             let detail = owner_dir.to_string_lossy().into_owned();
-            if let Some(resp) = cross(&home, &lane, "folders", &resource, &detail) {
+            let refused = match &actor {
+                FsActor::Proven(lane) => cross(&home, lane, "folders", &resource, &detail),
+                // No lane to file a card for or grant to: count it, and refuse
+                // in enforce mode.
+                FsActor::Unproven(claim) => {
+                    let who = claim.as_deref().unwrap_or("no lane");
+                    match verdict_for(mode()) {
+                        Verdict::Allow => None,
+                        Verdict::WouldRefuse => {
+                            counters::bump("folders.unproven_would_refuse");
+                            tracing::warn!(claimed = who, resource = %resource, measured = true, n_considered = 1,
+                                verdict = "capability_unproven_lane_would_refuse", "a worker call with no proven lane reached a worker's folder (report mode: allowed)");
+                            None
+                        }
+                        Verdict::Refuse => {
+                            counters::bump("folders.unproven_refused");
+                            tracing::warn!(claimed = who, resource = %resource, measured = true, n_considered = 1,
+                                verdict = "capability_unproven_lane_refused", "a worker call with no proven lane was refused at a worker's folder");
+                            Some(refusal(who, "folders", &resource, "Send your worker token (amux sets it in your environment); a lane name alone owns no folder."))
+                        }
+                    }
+                }
+                FsActor::Exempt => None,
+            };
+            if let Some(resp) = refused {
                 return resp;
             }
         }
@@ -928,8 +1001,14 @@ pub async fn view(
     headers: HeaderMap,
 ) -> Response {
     let home = crate::config::amux_home();
+    if !valid_lane(&name) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "a worker name is letters, digits, _ and -", "code": "capability_view_bad_name"}))).into_response();
+    }
     let human = super::human_proof::proven(&headers).is_some();
-    let me = acting_worker(&home, &headers);
+    let me = match fs_actor(&home, &headers) {
+        FsActor::Proven(l) => Some(l),
+        _ => None,
+    };
     if !human && me.as_deref() != Some(name.as_str()) {
         return (
             StatusCode::FORBIDDEN,
@@ -973,20 +1052,57 @@ mod tests {
         assert!(!names_word("hello", ""), "an empty name matches nothing and returns");
     }
 
-    /// The grant on the owner's words writes the same worker setting the
-    /// card's Approve writes, merged with what the worker had.
+    /// mixpeek-security, sweep unit 57: only `^[A-Za-z0-9_-]{1,64}$` becomes a path.
     #[test]
-    fn a_grant_on_the_owners_words_writes_the_workers_app_list() {
+    fn a_lane_name_that_could_leave_sessions_is_refused() {
+        for bad in ["../x", "..", "a/b", "a.b", "", "x%2F", &"a".repeat(65)] {
+            assert!(!valid_lane(bad), "{bad}");
+        }
+        for ok in ["amux", "mxp-tube_science-2", &"a".repeat(64)] {
+            assert!(valid_lane(ok), "{ok}");
+        }
         let home = tempfile::tempdir().unwrap();
-        let dir = home.path().join("w");
-        worker(home.path(), "lane-a", &dir, "", "AMUX_MAC_APPS=com.apple.Safari\n");
-        assert!(grant_on_owner_words(home.path(), "lane-a", "mac_apps", "com.athenaintel.desktop", 154607));
-        let env = std::fs::read_to_string(home.path().join("sessions/lane-a.env")).unwrap();
-        assert!(env.contains("AMUX_MAC_APPS=com.apple.Safari,com.athenaintel.desktop"), "{env}");
-        // Granting again changes nothing.
-        assert!(grant_on_owner_words(home.path(), "lane-a", "mac_apps", "com.athenaintel.desktop", 154607));
-        let again = std::fs::read_to_string(home.path().join("sessions/lane-a.env")).unwrap();
-        assert_eq!(again.matches("com.athenaintel.desktop").count(), 1, "{again}");
+        std::fs::write(home.path().join("x.env"), "AMUX_CAP_FOLDERS=*\n").unwrap();
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        assert!(layers(home.path(), "../x", FOLDERS_KEY).is_empty(), "a traversing name reads nothing");
+    }
+
+    /// mixpeek-security, sweep unit 57: an owner message that only MENTIONS
+    /// a folder ("do not touch fabrikam") wrote a permanent grant in enforce
+    /// mode. Now it writes nothing; a Mac app he named is allowed once.
+    #[test]
+    fn a_mention_writes_no_grant_and_a_named_app_is_allowed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("cap.db")).unwrap();
+        crate::test_tempdirs::keep(dir);
+        install_store(std::sync::Arc::new(store));
+        let lane = "lane-mention-57";
+        let now = chrono::Utc::now().timestamp_millis();
+        STORE.get().unwrap().write(move |c| {
+            if !c.prepare("SELECT 1 FROM pragma_table_info('cmd_history') WHERE name='source_kind'")?.exists([])? {
+                c.execute("ALTER TABLE cmd_history ADD COLUMN source_kind TEXT", [])?;
+            }
+            c.execute("INSERT INTO cmd_history (text, session, ts, source_kind) VALUES ('do not touch fabrikam or athena', ?1, ?2, 'owner')",
+                rusqlite::params![lane, now])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        worker(home.path(), lane, &home.path().join("w"), "", "");
+        let env = home.path().join("sessions").join(format!("{lane}.env"));
+        let before = std::fs::read_to_string(&env).unwrap();
+        let r = cross_with(home.path(), lane, "folders", "folder /x/fabrikam (b's)", "/x/fabrikam", Mode::Enforce);
+        assert!(r.is_some(), "a mention does not open another worker's folder");
+        assert!(cross_with(home.path(), lane, "mac_apps", "app athena", "athena", Mode::Enforce).is_none(), "a named app, this once");
+        assert_eq!(std::fs::read_to_string(&env).unwrap(), before, "nothing was granted");
+    }
+
+    /// Someone else's words on a card are one line, capped.
+    #[test]
+    fn a_quote_is_one_line_and_capped() {
+        assert_eq!(quote_line("do not\n\ntouch   fabrikam\r\n", 100), "do not touch fabrikam");
+        let long = quote_line(&"x".repeat(600), 500);
+        assert_eq!(long.chars().count(), 501);
+        assert!(long.ends_with('…'));
     }
 
     fn worker(home: &Path, name: &str, dir: &Path, tags: &str, extra: &str) {
