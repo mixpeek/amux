@@ -39,8 +39,15 @@ sleep 5
 # The off switch and the time limit both let a build through past a live marker.
 build rust-build-target "$H/off.out" AMUX_CARGO_GATE_FIRST=0
 ended "$last" && ok "AMUX_CARGO_GATE_FIRST=0 does not yield" || bad "the off switch still yields: $(cat "$H/off.out")"
+echo gate > "$T/last-turn"
 build rust-build-target "$H/max.out" AMUX_CARGO_GATE_YIELD_MAX_S=3
-ended "$last" && ok "a build stops yielding after its limit" || bad "it yields forever: $(cat "$H/max.out")"
+ended "$last" && ok "a build past its limit goes when a gate had the last turn" || bad "it yields forever: $(cat "$H/max.out")"
+[ "$(cat "$T/last-turn")" = lane ] && ok "and records that a lane had this one" || bad "last-turn: $(cat "$T/last-turn")"
+# Two old lane builds in a row starve the gate: the second waits for a gate's turn.
+build rust-build-target "$H/alt.out" AMUX_CARGO_GATE_YIELD_MAX_S=5; alt=$last
+wait_for 'verdict=cargo_turns_alternate' "$H/alt.out" && kill -0 "$alt" 2>/dev/null && [ ! -d "$T/slot-1" ] \
+  && ok "the next lane build past its limit leaves the turn to the gate" || bad "a second lane build took the turn: $(cat "$H/alt.out")"
+ended "$alt" && ok "but a gate that never starts holds it for four limits at most" || bad "held for good: $(cat "$H/alt.out")"
 
 kill -CONT "$gate"
 ended "$gate" && ok "the gate builds" || bad "the gate never got a turn: $(cat "$H/gate.out")"

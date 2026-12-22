@@ -315,6 +315,11 @@ _throttle_announced=0
 # limit ran out: two gates spent 298 minutes and measured nothing, with up to
 # 15 lands in line. A waiting gate leaves gate-waiting-<pid>; other builds take
 # no turn while one is alive, for at most AMUX_CARGO_GATE_YIELD_MAX_S each.
+# Past that limit turns ALTERNATE (2026-12-22): every old lane build stopped
+# yielding at once and raced for a critical host's one turn, and both land gates
+# waited over an hour behind them. A build past its limit goes only when a gate
+# had the last turn; past four times the limit it goes regardless, so a gate that
+# is alive and cannot start holds nobody for good.
 # AMUX_CARGO_GATE_FIRST=0 on a build ignores the markers and leaves none.
 _gate_first="${AMUX_CARGO_GATE_FIRST:-1}"
 _gate_yield_max="${AMUX_CARGO_GATE_YIELD_MAX_S:-1800}"
@@ -332,7 +337,7 @@ case "${CARGO_TARGET_DIR:-}" in */land-gate-target|*/land-gate-target/) _is_gate
 _is_deploy=0
 [ "${AMUX_CARGO_DEPLOY_TURN:-0}" != 1 ] || _is_deploy=1
 _gate_marker=""
-_yielded_from=""
+_yielded_from=""; _yielded_s=0; _last_turn=""; _alternate_said=0
 _wait_from=$SECONDS
 _polls=0
 # The wait between polls is `read -t` on a pipe nobody writes, which sleeps in
@@ -396,7 +401,13 @@ while [ -z "$_throttle_slot" ]; do
       _yielded_from=$SECONDS
       echo "safe-cargo.sh: a land gate is waiting to build and goes first; this build yields for at most ${_gate_yield_max}s (verdict=cargo_yields_to_gate)" >&2
     fi
-    if [ $(( SECONDS - _yielded_from )) -lt "$_gate_yield_max" ]; then
+    _yielded_s=$(( SECONDS - _yielded_from )); _last_turn=""
+    [ "$_yielded_s" -lt "$_gate_yield_max" ] || read -r _last_turn < "$_throttle_dir/last-turn" 2>/dev/null || true
+    if [ "$_yielded_s" -lt "$_gate_yield_max" ] || { [ "$_last_turn" = lane ] && [ "$_yielded_s" -lt $(( _gate_yield_max * 4 )) ]; }; then
+      if [ "$_yielded_s" -ge "$_gate_yield_max" ] && [ "$_alternate_said" = 0 ]; then
+        _alternate_said=1
+        echo "safe-cargo.sh: yielded ${_yielded_s}s; a lane's build had the last turn, so the next is the land gate's and this build's comes after it (verdict=cargo_turns_alternate)" >&2
+      fi
       _nap 2
       continue
     fi
@@ -466,6 +477,7 @@ if [ "$_nap_fd" = 1 ]; then exec 9<&-; fi
 # silent no-op forever -- confirmed live in testing before this shipped, the
 # exact bug this comment is here to stop someone re-introducing.
 echo $$ > "$_throttle_slot.pid" 2>/dev/null || true
+if [ "$_is_deploy" = 0 ]; then if [ "$_is_gate" = 1 ]; then echo gate; else echo lane; fi > "$_throttle_dir/last-turn" 2>/dev/null || true; fi
 [ "$_is_deploy" = 0 ] || echo "safe-cargo.sh: the deploy build runs in its own turn, ahead of every waiting build (verdict=cargo_deploy_turn waited_s=$(( SECONDS - _wait_from )))" >&2
 [ -z "$_gate_marker" ] || rm -f "$_gate_marker" 2>/dev/null || true
 _waited_s=$(( SECONDS - _wait_from ))
