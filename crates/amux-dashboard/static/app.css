@@ -12640,6 +12640,16 @@ body.intent-simple { --chrome-tab-h: 0px; }
 .composer-docked .send-input::placeholder { white-space: nowrap; }
 .home-composer-slot > .peek-cmd-row { flex: 1; min-width: 0; }
 .home-trust:empty { display: none; }
+.home-track { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-1) var(--space-2); padding-top: var(--space-1-5); color: var(--dim); font-size: var(--fs-sm); }
+.home-track[hidden], .home-track label[hidden] { display: none; }
+.home-track label { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.home-track .input { width: auto; max-width: 260px; }
+.peek-jobs { flex: none; max-height: 40%; overflow-y: auto; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
+.peek-jobs[hidden] { display: none; }
+.peek-jobs-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.peek-jobs-none, .peek-job-line { color: var(--dim); font-size: var(--fs-sm); }
+.home-row.peek-job { gap: var(--space-0-5); min-height: 44px; padding: var(--space-1-5) 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; box-shadow: none; }
+.peek-job-title, .peek-job-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .home-trust { color: var(--dim); font-size: var(--fs-sm); text-align: center; padding-top: var(--space-1); }
 .home-change { display: flex; flex-direction: column; gap: var(--space-2); max-height: 60vh; overflow-y: auto; }
 .home-choice { flex: none; text-align: left; display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); min-height: 44px; cursor: pointer; }

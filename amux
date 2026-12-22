@@ -1270,9 +1270,26 @@ if not isinstance(cid, str) or not cid.strip():
 # fails, and the whole point here is to avoid a launch that silently does
 # something else.
 home = os.path.expanduser("~/.claude/projects")
+def other_worker(path):
+    # The transcript's last title names its worker. Another active worker's
+    # conversation is refused, as the server's launch does (2026-12-21:
+    # mixpeek-frustrations resumed amux-cloud's after a reboot).
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - 262144))
+        titles = [l for l in f.read().splitlines() if b'"customTitle"' in l[:400]]
+    try:
+        title = json.loads(titles[-1]).get("customTitle") if titles else ""
+    except ValueError:
+        title = ""
+    env = os.path.join(os.path.dirname(os.environ["META"]), "%s.env" % title)
+    if not title or title == os.environ["NAME"] or "/" in title or not os.path.isfile(env):
+        return ""
+    return "" if 'CC_ARCHIVED="1"' in open(env).read() else title
 for d in os.listdir(home) if os.path.isdir(home) else []:
-    if os.path.isfile(os.path.join(home, d, cid.strip() + ".jsonl")):
-        print(cid.strip())
+    path = os.path.join(home, d, cid.strip() + ".jsonl")
+    if os.path.isfile(path):
+        if not other_worker(path):
+            print(cid.strip())
         break
 PYEOF
 }

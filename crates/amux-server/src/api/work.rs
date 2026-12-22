@@ -11,13 +11,19 @@
 //! (`board_drive::retire_intent_workers`), which ends its processes and keeps
 //! its conversation. The owner's next send wakes it (`session_verbs::send_post`).
 //!
-//! - `POST /api/work {text?, yolo?, dir?}`: start one, already working on `text`, in
-//!   `dir` or a scratch folder of its own. A
+//! - `POST /api/work {text?, yolo?, dir?, worker?, checkout?}`: start one, already working on `text`,
+//!   in `dir`, its own copy of `worker`'s repo (`checkout: copy`) or a scratch folder of its own. A
 //!   person, an MCP client or a worker may; a worker's is the owner's to read.
+//!   `worker` tracks it as that worker's job: a link on the job's own env, and nothing
+//!   else. The worker is sent no message and the job is given none of its
+//!   conversation, inbox or orders. `checkout: "copy"` runs it in its own
+//!   worktree of the worker's repo, so no two sessions write in one checkout.
 //! - `GET  /api/work`: every one, newest first.
 //! - `GET  /api/work/{name}`: its state, its last answer and `tail` of the conversation.
 //! - `PATCH /api/work/{name} {title}`: rename it (the owner's); its folder stays.
 //! - `POST /api/work/{name}/send {text}`: say more; it wakes if it had shut down.
+//! - `POST /api/work/{name}/track {worker}`: track it later, or not ("").
+//! - `GET /api/work/{worker}/jobs`: a worker's jobs, with their messages and commits.
 //! - `POST /api/work/{name}/promote`: make it an ordinary worker.
 //! - `POST /api/work/{name}/export {worker?, note?}`: write its conversation to
 //!   a file and, when a worker is named, send that worker the file.
@@ -32,6 +38,11 @@ use serde_json::{json, Value};
 
 pub(crate) const WORK_KEY: &str = "CC_WORK";
 pub(crate) const TITLE_KEY: &str = "CC_WORK_TITLE";
+/// The worker this job is tracked under.
+pub(crate) const FOR_KEY: &str = "CC_WORK_FOR";
+/// Jobs one read returns, newest first; each costs two bounded git reads.
+const JOBS_MAX: usize = 30;
+const JOB_COMMITS_MAX: &str = "20";
 /// Minutes a Work terminal sits idle before it shuts down; scoped, 0 keeps it up.
 pub(crate) const IDLE_MINUTES_KEY: &str = "AMUX_WORK_IDLE_MINUTES";
 pub(crate) const IDLE_MINUTES_DEFAULT: f64 = 10.0;
@@ -41,6 +52,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/work", get(list).post(start))
         .route("/api/work/{name}", get(read).patch(rename))
         .route("/api/work/{name}/send", post(send))
+        .route("/api/work/{name}/jobs", get(jobs))
+        .route("/api/work/{name}/track", post(track))
         .route("/api/work/{name}/promote", post(promote))
         .route("/api/work/{name}/export", post(export))
 }
@@ -189,6 +202,36 @@ pub(crate) fn picked_dir(body: &Value) -> Result<Option<String>, String> {
     Err(format!("{raw} {why}"))
 }
 
+/// A worker a job can be tracked under: one that exists, is not itself a Work
+/// terminal, and is not archived.
+#[allow(clippy::result_large_err)]
+fn trackable(worker: &str) -> Result<(), Response> {
+    let known = !worker.contains(['/', '\\']) && sv::env_path(worker).is_file();
+    if !known || is_work(worker) {
+        return Err(refuse(StatusCode::NOT_FOUND, format!("there is no worker named {worker}")));
+    }
+    if sv::env_flag_on(sv::parse_env(worker).get("CC_ARCHIVED")) {
+        return Err(refuse(StatusCode::CONFLICT, format!("{worker} is archived; restore it to track work under it")));
+    }
+    Ok(())
+}
+
+/// The repo a worker works in, for a job's own copy of it.
+async fn repo_of(worker: &str) -> Option<String> {
+    let dir = sv::parse_env(worker).get("CC_DIR").unwrap_or("").trim().to_string();
+    if dir.is_empty() {
+        return None;
+    }
+    git(&dir, &["rev-parse", "--show-toplevel"]).await.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+async fn git(dir: &str, args: &[&str]) -> Option<String> {
+    let run = tokio::process::Command::new("git").arg("-C").arg(dir).args(args)
+        .stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+    let out = tokio::time::timeout(std::time::Duration::from_secs(8), run).await.ok()?.ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 fn scratch_dir(name: &str) -> std::path::PathBuf {
     crate::config::amux_home().join("work").join(name)
 }
@@ -207,7 +250,33 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
         Ok(d) => d,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, e),
     };
-    let taken = outcome_plan::taken_names(&crate::config::amux_home());
+    let worker = body["worker"].as_str().unwrap_or("").trim().to_string();
+    if !worker.is_empty() {
+        // A worker's own job is its own; nobody files work under a peer.
+        if headers.get("x-amux-session").is_some_and(|v| v.to_str().ok() != Some(worker.as_str())) {
+            return refuse(StatusCode::FORBIDDEN, "a worker may track work only under itself");
+        }
+        if let Err(r) = trackable(&worker) {
+            return r;
+        }
+    }
+    // The repo a job works in its own copy of; None is the picked or a scratch folder.
+    let repo = match body["checkout"].as_str().unwrap_or("scratch") {
+        "scratch" => None,
+        "copy" if picked.is_some() => return refuse(StatusCode::BAD_REQUEST, "choose a folder or a copy of the worker's repo, not both"),
+        "copy" if worker.is_empty() => return refuse(StatusCode::BAD_REQUEST, "choose the worker whose repo this should work in"),
+        "copy" => match repo_of(&worker).await {
+            Some(repo) => Some(repo),
+            None => return refuse(StatusCode::CONFLICT, format!("{worker} does not work in a git repo, so there is no copy to make; use a scratch folder")),
+        },
+        other => return refuse(StatusCode::BAD_REQUEST, format!("checkout is \"scratch\" or \"copy\", not \"{other}\"")),
+    };
+    let mut taken = outcome_plan::taken_names(&crate::config::amux_home());
+    if let Some(repo) = &repo {
+        // A folder already there is someone's checkout, and a start would reuse it.
+        let copies = std::path::Path::new(repo).join(".worktrees");
+        taken.extend(std::fs::read_dir(copies).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
+    }
     // Named from what it is about, folder and all: "u-go-thru" was the first
     // words of "Can u go thru all the wt- folders" (owner, 2026-12-22).
     // The words name it at once and the model's name follows: waiting for the
@@ -221,8 +290,14 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     let in_picked = picked.is_some();
     let dir = picked.unwrap_or_else(|| scratch_dir(&name).to_string_lossy().into_owned());
     let engine = Engine::from_body(&body);
+    let mut create = create_body(&name, &title, &text, body["yolo"].as_bool().unwrap_or(false), &dir, &engine);
+    create["work_for"] = json!(worker);
+    if let Some(repo) = repo {
+        create["dir"] = json!(repo);
+        create["worktree"] = json!(true);
+    }
     let made = super::sessions_legacy::create_session_legacy(State(state), headers,
-        Some(Json(create_body(&name, &title, &text, body["yolo"].as_bool().unwrap_or(false), &dir, &engine)))).await;
+        Some(Json(create))).await;
     if !made.status().is_success() {
         return made;
     }
@@ -230,8 +305,112 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body): Js
     if !request.is_empty() {
         sv::set_env_key(&name, REQUEST_KEY, &request);
     }
-    tracing::info!(session = %name, provider = %engine.provider, model = %engine.model, in_picked_dir = in_picked, measured = true, n_considered = 1, verdict = "work_started", "a Work terminal was started");
-    (StatusCode::CREATED, Json(json!({"ok": true, "name": name, "title": title}))).into_response()
+    tracing::info!(session = %name, provider = %engine.provider, model = %engine.model, in_picked_dir = in_picked, tracked_under = %worker, measured = true, n_considered = 1, verdict = "work_started", "a Work terminal was started");
+    (StatusCode::CREATED, Json(json!({"ok": true, "name": name, "title": title, "worker": worker}))).into_response()
+}
+
+async fn track(headers: HeaderMap, Path(name): Path<String>, Json(body): Json<Value>) -> Response {
+    if headers.contains_key("x-amux-session") {
+        return refuse(StatusCode::FORBIDDEN, "tracking a Work terminal is the owner's call");
+    }
+    if !is_work(&name) {
+        return refuse(StatusCode::NOT_FOUND, format!("{name} is not a Work terminal"));
+    }
+    let worker = body["worker"].as_str().unwrap_or("").trim().to_string();
+    if !worker.is_empty() {
+        if let Err(r) = trackable(&worker) {
+            return r;
+        }
+    }
+    if let Err(e) = sv::set_work_for(&name, &worker) {
+        return refuse(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    tracing::info!(session = %name, tracked_under = %worker, measured = true, n_considered = 1, verdict = "work_tracked",
+        "a Work terminal's tracking link changed");
+    Json(json!({"ok": true, "name": name, "worker": worker})).into_response()
+}
+
+struct Job {
+    name: String,
+    title: String,
+    dir: String,
+    copy: bool,
+    archived: bool,
+    messages: i64,
+    first_ms: Option<i64>,
+    last_ms: Option<i64>,
+}
+
+/// A worker's jobs, newest message first. A link made before the worker was
+/// renamed still counts.
+fn jobs_of(conn: &rusqlite::Connection, worker: &str) -> rusqlite::Result<Vec<Job>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(sv::sessions_dir()).into_iter().flatten().flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        let Some(name) = file.strip_suffix(".env") else { continue };
+        let env = sv::parse_env(name);
+        let under = env.get(FOR_KEY).unwrap_or("");
+        if !sv::env_flag_on(env.get(WORK_KEY)) || under.is_empty() || (under != worker && !sv::origin_renamed_to(conn, under, worker)) {
+            continue;
+        }
+        let (messages, first_ms, last_ms) = conn.query_row(
+            "SELECT COUNT(*), MIN(ts), MAX(ts) FROM cmd_history WHERE session=?1", [name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        out.push(Job {
+            name: name.to_string(), title: env.get(TITLE_KEY).unwrap_or(BLANK_TITLE).to_string(),
+            dir: env.get("CC_DIR").unwrap_or("").to_string(), copy: env.get("CC_WORKTREE") == Some("1"),
+            archived: sv::env_flag_on(env.get("CC_ARCHIVED")), messages, first_ms, last_ms,
+        });
+    }
+    out.sort_by_key(|j| std::cmp::Reverse(j.last_ms));
+    Ok(out)
+}
+
+/// `sha \x1f subject` lines as commits, dropping a subject already in `skip`
+/// (a landed commit is the same work under a new sha).
+fn commits(text: &str, on_main: bool, skip: &[Value]) -> Vec<Value> {
+    text.lines().filter_map(|l| l.split_once('\x1f'))
+        .filter(|(_, s)| !skip.iter().any(|c| c["subject"] == *s))
+        .map(|(sha, s)| json!({"sha": sha, "subject": s, "on_main": on_main})).collect()
+}
+
+/// The commits a job made in its own copy: on main by the session stamp every
+/// commit carries, and the rest from the copy itself. `None`: not readable.
+async fn job_commits(job: &Job) -> Option<Vec<Value>> {
+    // At least 1: git reads `@0` as now, which hides every landed commit.
+    let since = format!("--since=@{}", (job.first_ms.unwrap_or(0) / 1000).max(1));
+    let stamp = format!("--grep=^Amux-Session: {}$", regex::escape(&job.name));
+    let copy = std::path::Path::new(&job.dir).join(".worktrees").join(&job.name);
+    let copy = copy.to_string_lossy().into_owned();
+    let on_main = ["log", "origin/main", "-n", JOB_COMMITS_MAX, &since, "-E", &stamp, "--format=%h%x1f%s"];
+    let in_copy = ["log", "origin/main..HEAD", "-n", JOB_COMMITS_MAX, "--format=%h%x1f%s"];
+    let (landed, waiting) = tokio::join!(git(&job.dir, &on_main), git(&copy, &in_copy));
+    if landed.is_none() && waiting.is_none() {
+        return None;
+    }
+    let mut out = commits(&landed.unwrap_or_default(), true, &[]);
+    let more = commits(&waiting.unwrap_or_default(), false, &out);
+    out.extend(more);
+    Some(out)
+}
+
+async fn jobs(State(state): State<AppState>, headers: HeaderMap, Path(worker): Path<String>) -> Response {
+    if headers.contains_key("x-amux-session") {
+        return refuse(StatusCode::FORBIDDEN, "a worker's separate jobs are listed for the owner");
+    }
+    let read = state.store.read_async(move |conn| Ok(jobs_of(conn, &worker)?)).await;
+    let mut list = match read {
+        Ok(v) => v,
+        Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("could not read the jobs: {e}")),
+    };
+    let total = list.len();
+    list.truncate(JOBS_MAX);
+    let made = futures::future::join_all(list.iter().map(|j| async move { if j.copy { job_commits(j).await } else { Some(Vec::new()) } })).await;
+    let rows: Vec<Value> = list.iter().zip(made).map(|(j, c)| json!({
+        "name": j.name, "title": j.title, "checkout": if j.copy { "copy" } else if std::path::Path::new(&j.dir) == scratch_dir(&j.name) { "scratch" } else { "folder" }, "archived": j.archived,
+        "messages": j.messages, "started_ms": j.first_ms, "last_message_ms": j.last_ms,
+        "commits_measured": c.is_some(), "commits": c.unwrap_or_default(),
+    })).collect();
+    Json(json!({"jobs": rows, "total": total, "measured": true})).into_response()
 }
 
 /// A worker reads only what it started: a Work terminal is isolated (A9).
@@ -657,6 +836,101 @@ mod tests {
         let env = sv::parse_env(&name);
         assert_eq!(env.get(crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY), None, "a worker is not shut down on idle");
         assert_eq!(env.get("CC_DESC"), Some("Rename photos"), "routing can tell what it is for");
+    }
+
+    async fn body_of(r: Response) -> Value {
+        serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap()
+    }
+
+    fn run_git(dir: &std::path::Path, args: &[&str]) {
+        let o = std::process::Command::new("git").arg("-C").arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"])
+            .args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    }
+
+    /// Tracking is a link: the worker gets no message, the job gets nothing of
+    /// the worker's, and the job works in its own copy of the worker's repo.
+    #[tokio::test]
+    async fn a_job_is_tracked_under_a_worker_that_is_told_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = super::super::settings::test_env::set_home(home.path());
+        let sessions = home.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let repo = home.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "-q"]);
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        std::fs::write(sessions.join("backend.env"), format!("CC_DIR=\"{}\"\nCC_TAGS=\"mvs\"\n", repo.display())).unwrap();
+        std::fs::write(sessions.join("old.env"), "CC_ARCHIVED=\"1\"\n").unwrap();
+        let st = super::super::standing_approvals::tests::test_state();
+        let go = |b: Value| start(State(st.clone()), HeaderMap::new(), Json(b));
+
+        assert_eq!(go(json!({"text": "x", "worker": "nobody"})).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(go(json!({"text": "x", "worker": "old"})).await.status(), StatusCode::CONFLICT);
+        assert_eq!(go(json!({"text": "x", "checkout": "copy"})).await.status(), StatusCode::BAD_REQUEST);
+        let folder = tempfile::tempdir().unwrap();
+        let picked = folder.path().to_string_lossy().into_owned();
+        assert_eq!(go(json!({"text": "x", "worker": "backend", "checkout": "copy", "dir": picked})).await.status(), StatusCode::BAD_REQUEST, "a folder or a copy, not both");
+
+        let made = body_of(go(json!({"text": "fix the queue", "worker": "backend", "checkout": "copy"})).await).await;
+        let job = made["name"].as_str().unwrap().to_string();
+        let env = sv::parse_env(&job);
+        assert_eq!(env.get(FOR_KEY), Some("backend"));
+        assert_eq!(env.get("CC_WORKTREE"), Some("1"), "its own checkout, never the worker's");
+        assert_eq!(std::fs::canonicalize(env.get("CC_DIR").unwrap()).unwrap(), std::fs::canonicalize(&repo).unwrap());
+        assert_eq!(env.get("CC_TAGS"), None, "none of the worker's groups");
+        assert!(sv::session_is_isolated(&job));
+        let told: i64 = st.store.read().unwrap().query_row(
+            "SELECT (SELECT COUNT(*) FROM cmd_history WHERE session='backend') + (SELECT COUNT(*) FROM steering_queue WHERE session='backend')",
+            [], |r| r.get(0)).unwrap();
+        assert_eq!(told, 0, "the worker's conversation is left alone");
+        std::fs::create_dir_all(repo.join(".worktrees/tidy-logs")).unwrap();
+        let other = body_of(go(json!({"text": "tidy logs", "worker": "backend", "checkout": "copy"})).await).await;
+        assert_ne!(other["name"], "tidy-logs", "a checkout already there is someone else's");
+        assert_eq!(track(HeaderMap::new(), Path(other["name"].as_str().unwrap().into()), Json(json!({"worker": ""}))).await.status(), StatusCode::OK);
+        let mut lane = HeaderMap::new();
+        lane.insert("x-amux-session", "someone".parse().unwrap());
+        assert_eq!(start(State(st.clone()), lane, Json(json!({"text": "x", "worker": "backend"}))).await.status(), StatusCode::FORBIDDEN, "never under a peer");
+
+        let list = |w: &str| jobs(State(st.clone()), HeaderMap::new(), Path(w.to_string()));
+        let v = body_of(list("backend").await).await;
+        assert_eq!(v["total"], 1);
+        assert_eq!(v["jobs"][0]["title"], made["title"]);
+        assert_eq!(v["jobs"][0]["checkout"], "copy");
+
+        let mut peer = HeaderMap::new();
+        peer.insert("x-amux-session", "backend".parse().unwrap());
+        assert_eq!(jobs(State(st.clone()), peer.clone(), Path("backend".to_string())).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(track(peer, Path(job.clone()), Json(json!({"worker": ""}))).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(track(HeaderMap::new(), Path(job.clone()), Json(json!({"worker": ""}))).await.status(), StatusCode::OK);
+        assert_eq!(body_of(list("backend").await).await["total"], 0, "untracked");
+        let there = body_of(go(json!({"text": "sort the photos", "worker": "backend", "dir": picked})).await).await;
+        assert_eq!(sv::parse_env(there["name"].as_str().unwrap()).get("CC_DIR"), Some(picked.as_str()));
+        assert_eq!(body_of(list("backend").await).await["jobs"][0]["checkout"], "folder", "not called a scratch folder");
+        assert_eq!(track(HeaderMap::new(), Path("backend".into()), Json(json!({"worker": ""}))).await.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_jobs_commits_say_which_are_on_main() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        run_git(repo, &["init", "-q"]);
+        run_git(repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        run_git(repo, &["worktree", "add", "-q", "--detach", ".worktrees/job"]);
+        run_git(repo, &["commit", "-q", "--allow-empty", "-m", "landed one\n\nAmux-Session: job"]);
+        run_git(repo, &["commit", "-q", "--allow-empty", "-m", "a peer's\n\nAmux-Session: job-2"]);
+        run_git(repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let wt = repo.join(".worktrees/job");
+        run_git(&wt, &["commit", "-q", "--allow-empty", "-m", "landed one\n\nAmux-Session: job"]);
+        run_git(&wt, &["commit", "-q", "--allow-empty", "-m", "still here"]);
+        let mut job = Job { name: "job".into(), title: String::new(), dir: repo.to_string_lossy().into(), copy: true,
+            archived: false, messages: 0, first_ms: Some(1), last_ms: None };
+        let got: Vec<(String, bool)> = job_commits(&job).await.unwrap().iter()
+            .map(|c| (c["subject"].as_str().unwrap().to_string(), c["on_main"].as_bool().unwrap())).collect();
+        assert_eq!(got, [("landed one".to_string(), true), ("still here".to_string(), false)]);
+        job.dir = tmp.path().join("gone").to_string_lossy().into();
+        assert!(job_commits(&job).await.is_none(), "an unreadable repo is not zero commits");
     }
 
     #[tokio::test]

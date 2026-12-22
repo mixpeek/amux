@@ -4186,6 +4186,38 @@ fn resumable_conversation(name: &str, projects: &Path, work_dir: &str, conv_id: 
     true
 }
 
+/// The other active worker a conversation belongs to, by the name its
+/// transcript last carried. `None` for the worker's own, one with a free title,
+/// one whose worker is gone or archived, or one that followed a rename.
+///
+/// 2026-12-21: after a reboot mixpeek-frustrations resumed 0e0b762d, whose every
+/// title record since the 17th said amux-cloud. Its saved id was wrong and
+/// nothing between that id and `--resume` asked whose conversation it was.
+fn conversation_of_another_worker(name: &str, transcript: &Path, renamed_to_us: &dyn Fn(&str) -> bool) -> Option<String> {
+    let title = transcript_display_name(transcript)?;
+    if title == name || title.contains(['/', '\\']) || !env_path(&title).is_file() {
+        return None;
+    }
+    (!env_flag_on(parse_env(&title).get("CC_ARCHIVED")) && !renamed_to_us(&title)).then_some(title)
+}
+
+/// The newest conversation filed for `work_dir` that carries this worker's own
+/// name and that no other worker claims.
+fn own_latest_conversation(name: &str, projects: &Path, work_dir: &str) -> Option<String> {
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(projects.join(project_name(work_dir)))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("jsonl"))
+        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        .collect();
+    files.sort_by_key(|e| std::cmp::Reverse(e.0));
+    files.into_iter().find_map(|(_, p)| {
+        let id = p.file_stem()?.to_str()?.to_string();
+        (transcript_display_name(&p).as_deref() == Some(name) && conversation_owned_by_other(&id, name).is_empty()).then_some(id)
+    })
+}
+
 /// Why a worker that has run before is about to start with no conversation to
 /// resume. `None` for a first start, or when it will resume.
 fn conversation_lost_reason(conv_id: &str, resumable: bool, start_count: i64) -> Option<&'static str> {
@@ -4211,6 +4243,71 @@ fn note_conversation_lost(name: &str, meta: &mut Map<String, Value>, reason: Opt
         verdict = "worker_started_new_conversation",
         "a worker that had run before started a new conversation; its earlier context is gone");
     meta.insert("start_conversation_lost".into(), json!(reason));
+}
+
+#[cfg(test)]
+mod resume_ownership_tests {
+    use super::*;
+
+    const THEIRS: &str = "0e0b762d-3e8c-4b52-b232-73ecbd532a85";
+    const OURS: &str = "158fd9c2-4a81-47bd-90fe-39c9ad5283db";
+
+    fn home() -> (tempfile::TempDir, crate::api::settings::test_env::HomeGuard, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = crate::api::settings::test_env::set_home(dir.path());
+        std::env::set_var("HOME", dir.path());
+        std::fs::create_dir_all(sessions_dir()).unwrap();
+        let projects = claude_home().join("projects");
+        for w in ["cloud", "frustrations"] {
+            std::fs::write(env_path(w), format!("CC_DIR=\"/r/{w}\"\n")).unwrap();
+        }
+        (dir, guard, projects)
+    }
+
+    fn transcript(projects: &Path, dir: &str, id: &str, titles: &[&str]) -> PathBuf {
+        let d = projects.join(project_name(dir));
+        std::fs::create_dir_all(&d).unwrap();
+        let body: String = titles.iter().map(|t| format!("{}\n", json!({"type": "custom-title", "customTitle": t}))).collect();
+        let p = d.join(format!("{id}.jsonl"));
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    /// The 2026-12-21 case: the other worker's conversation is refused, and the
+    /// worker's own newest one is found.
+    #[test]
+    fn a_worker_never_resumes_another_active_workers_conversation() {
+        let (_d, _g, projects) = home();
+        let t = transcript(&projects, "/r/cloud", THEIRS, &["a first prompt", "cloud"]);
+        transcript(&projects, "/r/frustrations", OURS, &["frustrations"]);
+        let no = |_: &str| false;
+        assert_eq!(conversation_of_another_worker("frustrations", &t, &no).as_deref(), Some("cloud"));
+        assert_eq!(conversation_of_another_worker("cloud", &t, &no), None, "its own");
+        assert_eq!(own_latest_conversation("frustrations", &projects, "/r/frustrations").as_deref(), Some(OURS));
+        assert_eq!(own_latest_conversation("cloud", &projects, "/r/frustrations"), None);
+    }
+
+    #[test]
+    fn a_rename_a_free_title_and_a_retired_worker_still_resume() {
+        let (_d, _g, projects) = home();
+        let t = transcript(&projects, "/r/cloud", THEIRS, &["cloud"]);
+        assert_eq!(conversation_of_another_worker("frustrations", &t, &|old| old == "cloud"), None, "an explicit rename");
+        let free = transcript(&projects, "/r/x", OURS, &["fix the login page"]);
+        assert_eq!(conversation_of_another_worker("frustrations", &free, &|_| false), None, "a title that is no worker");
+        std::fs::write(env_path("cloud"), "CC_ARCHIVED=\"1\"\n").unwrap();
+        assert_eq!(conversation_of_another_worker("frustrations", &t, &|_| false), None, "an archived worker's");
+    }
+
+    /// The claim can expire while the conversation is still the other worker's.
+    #[test]
+    fn a_report_cannot_adopt_a_conversation_named_for_another_worker() {
+        let (_d, _g, projects) = home();
+        transcript(&projects, "/r/cloud", THEIRS, &["cloud"]);
+        update_meta("frustrations", &[("cc_conversation_id", json!(OURS))]);
+        assert_eq!(adopt_reported_conv_id("frustrations", THEIRS), ConvAdopt::Conflict { owner: "cloud".into() });
+        assert_eq!(meta_str(&load_meta("frustrations"), "cc_conversation_id"), OURS);
+        assert_eq!(adopt_reported_conv_id("cloud", THEIRS), ConvAdopt::Adopted { was: String::new() });
+    }
 }
 
 #[cfg(test)]
@@ -18908,17 +19005,31 @@ async fn start_session_inner(
     // coexistence gap — a stale UUID still falls back to a fresh --name start.
     let mut session_flag = String::new();
     if !skip_conv_id && provider == "claude" {
-        let conv_id = meta_str(&meta, "cc_conversation_id");
+        let mut conv_id = meta_str(&meta, "cc_conversation_id");
         let mut resumable = false;
+        let projects = super::claude_config::for_session(name).join("projects");
+        let theirs = find_conversation_jsonl(&projects, &conv_id).and_then(|t| {
+            conversation_of_another_worker(name, &t, &|title| {
+                state.store.read().is_ok_and(|conn| origin_renamed_to(&conn, title, name))
+            })
+        });
+        if let Some(owner) = &theirs {
+            let own = own_latest_conversation(name, &projects, &work_dir).unwrap_or_default();
+            tracing::warn!(session = name, refused = %conv_id, %owner, resumed = %own, measured = true, n_considered = 1,
+                verdict = "resume_refused_other_worker",
+                "the saved conversation belongs to another worker; it is left alone, and this worker resumes its own or starts a new one");
+            conv_id = own;
+            meta.insert("cc_conversation_id".into(), json!(conv_id));
+        }
         if !conv_id.is_empty() && uuid_re.is_match(&conv_id) {
             // Under the folder the worker's Claude last ran in: a resume that
             // looked only in ~/.claude found no file for a worker on another
             // CLAUDE_CONFIG_DIR and started it fresh, dropping its conversation.
-            resumable = resumable_conversation(
-                name, &super::claude_config::for_session(name).join("projects"), &work_dir, &conv_id);
+            resumable = resumable_conversation(name, &projects, &work_dir, &conv_id);
         }
         session_flag = claude_session_flag(name, &conv_id, resumable);
-        let lost = conversation_lost_reason(&conv_id, resumable, meta_i64(&meta, "start_count"));
+        let lost = if theirs.is_some() && !resumable { Some("conversation_of_another_worker") }
+            else { conversation_lost_reason(&conv_id, resumable, meta_i64(&meta, "start_count")) };
         note_conversation_lost(name, &mut meta, lost);
     }
     // A new Work terminal's conversation is named here, not found later, so a wake
@@ -31306,6 +31417,17 @@ pub(crate) fn adopt_reported_conv_id(name: &str, reported: &str) -> ConvAdopt {
         }
         return ConvAdopt::Unchanged;
     }
+    // The transcript outlives the claim: an id nobody claims any more, or whose
+    // claim went stale, can still be another worker's conversation.
+    let transcript = find_conversation_jsonl(&super::claude_config::for_session(name).join("projects"), reported);
+    if let Some(owner) = transcript.and_then(|t| conversation_of_another_worker(name, &t, &|_| false)) {
+        if first_in_window("conv_adopt_other_worker", &format!("{name}:{reported}"), 3600.0) {
+            tracing::warn!(session = name, conv_id = reported, %owner, measured = true, n_considered = 1,
+                verdict = "conversation_adopt_refused_other_worker",
+                "a report named a conversation that carries another worker's name; this worker keeps its own");
+        }
+        return ConvAdopt::Conflict { owner };
+    }
     let owner = conversation_owned_by_other(reported, name);
     if !owner.is_empty() {
         let now = crate::config::now_f64() as i64;
@@ -36941,7 +37063,8 @@ async fn clone_post(state: &AppState, name: &str, body: &Value) -> Response {
             "api-clone",
             state,
             &new_name,
-            &format!("--resume {session_id} --fork-session"),
+            // Named, or the fork keeps its source's title and reads as its conversation.
+            &format!("--resume {session_id} --fork-session --name {}", sh_quote(&new_name)),
             true,
         )
         .await;
@@ -38732,13 +38855,23 @@ pub(crate) fn set_env_key(name: &str, key: &str, value: &str) -> bool {
     ok
 }
 
+/// Track a Work terminal under a worker, or under none ("").
+pub(crate) fn set_work_for(name: &str, worker: &str) -> Result<(), String> {
+    let f = env_path(name);
+    let mut cfg = parse_env(name);
+    if worker.is_empty() { cfg.remove(super::work::FOR_KEY); } else { cfg.set(super::work::FOR_KEY, worker); }
+    cfg.write(&f).map_err(|e| env_write_error(&f, &e))?;
+    crate::api::sessions_legacy::invalidate_sessions_cache();
+    Ok(())
+}
+
 /// A Work terminal's env becomes an ordinary worker's; its title is what the
 /// worker is for.
 pub(crate) fn work_to_worker(name: &str) -> Result<(), String> {
     let f = env_path(name);
     let mut cfg = parse_env(name);
     let title = cfg.get(super::work::TITLE_KEY).unwrap_or("").to_string();
-    for k in [super::work::WORK_KEY, super::work::TITLE_KEY, crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY] {
+    for k in [super::work::WORK_KEY, super::work::TITLE_KEY, super::work::FOR_KEY, crate::runtime_jobs::board_drive::RETIRE_WHEN_DONE_KEY] {
         cfg.remove(k);
     }
     if !title.is_empty() && cfg.get("CC_DESC").unwrap_or("").is_empty() {

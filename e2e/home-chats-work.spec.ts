@@ -271,6 +271,73 @@ test('a Work terminal is promoted, or sent to a worker with a note', async ({ pa
   await expect.poll(() => promoted).toContain('/api/work/zz-photos/promote');
 });
 
+test('Work is tracked under a worker, in its own copy of the repo, and the worker is not messaged', async ({ page }, info) => {
+  await boot(page, 'work');
+  const sent: any[] = [], messaged: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && /\/api\/(sessions|workers)\/zz-crm\/send/.test(r.url())) messaged.push(r.url()); });
+  await page.route(/\/api\/work$/, r => { sent.push(r.request().postDataJSON()); return r.fulfill({ status: 201, json: { ok: true, name: 'zz-photos' } }); });
+  let opened = 0;
+  await page.route(/\/api\/work\/zz-photos\?tail=0$/, r => { opened++; return r.fulfill({ json: { name: 'zz-photos', status: 'working' } }); });
+  await expect(page.locator('#work-for option'), 'workers only, no other terminal').toHaveText(['no worker', 'zz-crm']);
+  await expect(page.locator('#work-in-wrap')).toBeHidden();
+  await page.locator('#work-for').selectOption('zz-crm');
+  await expect(page.locator('#work-in')).toHaveValue('copy');
+  await expect(page.locator('#home-trust')).toHaveText('');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: info.outputPath('work-track.png') });
+  await page.locator('#home-composer #peek-cmd-input').fill('fix the export');
+  await page.locator('#home-composer #peek-cmd-input').press('ControlOrMeta+Enter');
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({ text: 'fix the export', worker: 'zz-crm', checkout: 'copy' });
+  await expect.poll(() => opened, 'the started job is opened').toBeGreaterThan(0);
+  expect(messaged).toEqual([]);
+});
+
+test('a tracked job uses the chosen folder only when it is not a copy of the repo', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('amux_work_dir', '/tmp/zz-picked'));
+  await boot(page, 'work');
+  const sent: any[] = [];
+  await page.route(/\/api\/work$/, r => { sent.push(r.request().postDataJSON()); return r.fulfill({ status: 201, json: { ok: true, name: 'zz-photos' } }); });
+  await page.locator('#work-for').selectOption('zz-crm');
+  await expect(page.locator('#work-in option')).toHaveText(['its own copy of the repo', 'the folder chosen above']);
+  await page.evaluate(() => (window as any)._workStart('in a copy'));
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({ worker: 'zz-crm', checkout: 'copy' });
+  expect(sent[0]).not.toHaveProperty('dir');
+  await page.evaluate(() => { (document.getElementById('work-in') as HTMLSelectElement).value = 'scratch'; (window as any)._workStart('in the folder'); });
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toMatchObject({ worker: 'zz-crm', checkout: 'scratch', dir: '/tmp/zz-picked' });
+});
+
+test('a terminal is tracked under a worker later, from its menu', async ({ page }) => {
+  await boot(page, 'work');
+  let tracked: any = null;
+  await page.route(/\/api\/work\/zz-photos\/track$/, r => { tracked = r.request().postDataJSON(); return r.fulfill({ json: { ok: true } }); });
+  await page.locator('.home-more[data-work="zz-photos"]').click();
+  await page.locator('#file-ctx-menu [data-act="work-track"]').click();
+  await page.locator('#work-track-to').selectOption('zz-crm');
+  await page.locator('#modal-btns .btn.primary').click();
+  await expect.poll(() => tracked).toEqual({ worker: 'zz-crm' });
+});
+
+test("a worker's Tasks tab lists its separate jobs, and New job starts one under it", async ({ page }, info) => {
+  await boot(page);
+  await page.route(/\/api\/work\/zz-crm\/jobs$/, r => r.fulfill({ json: { measured: true, total: 2, jobs: [
+    { name: 'zz-photos', title: 'Rename the photos', checkout: 'copy', archived: false, messages: 2, last_message_ms: now, commits_measured: true,
+      commits: [{ sha: 'abc1234', subject: 'fix(photos): landed', on_main: true }, { sha: 'def5678', subject: 'wip: more', on_main: false }] },
+    { name: 'zz-done', title: 'Convert the video', checkout: 'copy', archived: true, messages: 1, last_message_ms: OLD, commits_measured: false, commits: [] }] } }));
+  await page.evaluate(() => { const w = window as any; w.openPeek('zz-crm'); w.setPeekTab('tasks'); });
+  const jobs = page.locator('#peek-jobs .peek-job');
+  await expect(jobs).toHaveCount(2);
+  await expect(jobs.first()).toContainText('Working · 2 messages · 1 on main, 1 not on main');
+  await expect(jobs.first()).toContainText('wip: more (not on main)');
+  await expect(jobs.last(), 'an unread repo never reads as no commits').toContainText('Finished · 1 message · commits not readable');
+  await page.screenshot({ path: info.outputPath('worker-jobs.png') });
+  await page.locator('#peek-jobs .btn', { hasText: 'New job' }).click();
+  await expect(page.locator('#home-mode-work')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#work-for')).toHaveValue('zz-crm');
+});
+
 test('@ offers workers on both sides, and Tab picks', async ({ page }) => {
   await boot(page);
   const input = page.locator('#home-composer #peek-cmd-input'), open = page.locator('#home-composer .ac-list.open .at-item');

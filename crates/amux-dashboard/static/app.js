@@ -15793,6 +15793,8 @@ function _homeModePaint() {
   document.getElementById('home-mode-chats').setAttribute('aria-selected', String(!work));
   document.getElementById('home-mode-work').setAttribute('aria-selected', String(work));
   _homeComposerBorrow();
+  document.getElementById('home-track').hidden = !work;
+  if (work) _homeTrackFill();
   // Owner, 2026-12-23 (screenshot): "get rid of this". The Work hint under the
   // composer is gone; the placeholder and the list say what Work does.
   document.getElementById('home-trust').textContent = '';
@@ -15817,9 +15819,9 @@ function _homeRenderWork() {
     // Its turn is over and a job it started runs on: say what it waits on, as the Workers pill does.
     const lead = !s.pending && _workerStatus(s).key === 'background' ? (s.background_jobs || []).find(j => !j.waiting) || {} : null;
     const landing = !needs && !working && s.landing > 0;
-    return { at, needs, working, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, ''),
+    return { at, needs, working, noWhen: true, title: s.work_title || s.name, by: s.created_by, find: s.name, line: (landing ? 'Landing' : !off && !needs && lead ? 'Waiting on ' + _bgJobName(lead.label) + (lead.elapsed_s != null ? ' · ' + _bgJobAge(lead.elapsed_s) : '') : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, '')) + (s.work_for ? ' · ' + s.work_for : ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
-      menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
+      menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Track, promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
   }).concat(starts.map(st => {
     const live = _workStartLive[st.id] || {};
     return { at: st.at, needs: !!live.failed, working: !live.failed, noWhen: true, title: st.text.slice(0, 80) || 'Terminal', line: (live.failed ? 'Did not start ' : 'Starting since ') + _homeDay(st.at),
@@ -15828,6 +15830,68 @@ function _homeRenderWork() {
   _homeListHtml(html);
   const open = _home.term && (sessions || []).find(s => s.name === _home.term);
   if (open) try { document.getElementById('home-term').contentWindow._embedRow?.({ ...open }); } catch (e) { console.warn('[home] the open terminal was not updated', e); }
+}
+// "Track under": the job is linked to a worker, which is sent nothing and gives
+// the job nothing. Only the choice is kept here; the server owns the link.
+function _workHosts() {
+  return (sessions || []).filter(s => !s.work && !s.archived).map(s => s.name).sort();
+}
+function _homeTrackFill() {
+  const sel = document.getElementById('work-for'), names = _workHosts();
+  const want = names.includes(_home.trackFor) ? _home.trackFor : '';
+  const html = '<option value="">no worker</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+  if (sel._html !== html) { sel.innerHTML = html; sel._html = html; }
+  if (sel.value !== want) sel.value = want;
+  document.getElementById('work-in-wrap').hidden = !want;
+  document.getElementById('work-in').options[1].text = _homeDir() ? 'the folder chosen above' : 'a scratch folder';
+}
+function _homeTrackPick(name) { _home.trackFor = name; _homeTrackFill(); }
+async function _workTrack(name) {
+  closeAllMenus();
+  const cur = (sessions.find(s => s.name === name) || {}).work_for || '';
+  const ok = await showFormModal('Track under a worker', '<label class="outcome-field">Worker<select id="work-track-to" class="input"><option value="">No worker</option>'
+    + _workHosts().map(w => '<option' + (w === cur ? ' selected' : '') + '>' + esc(w) + '</option>').join('') + '</select></label>', 'Save');
+  if (!ok) return;
+  const worker = document.getElementById('work-track-to').value;
+  const r = await _homeJson('/api/work/' + encodeURIComponent(name) + '/track', { method: 'POST', body: JSON.stringify({ worker }) });
+  showToast(!r.ok ? 'Not saved: ' + (r.v.error || 'please try again') : worker ? 'Tracked under ' + worker : 'Not tracked under a worker');
+  await fetchSessions();
+  _homeRenderWork();
+}
+// A worker's jobs that ran in a session of their own (its Tasks tab).
+async function _peekJobsLoad() {
+  const el = document.getElementById('peek-jobs'), w = peekSession;
+  const rec = (sessions || []).find(s => s.name === w);
+  if (!el || !w || (rec && rec.work)) { if (el) el.hidden = true; return; }
+  if (el.dataset.worker !== w) { el.dataset.worker = w; el.innerHTML = ''; }
+  const r = await _homeJson('/api/work/' + encodeURIComponent(w) + '/jobs');
+  if (peekSession !== w) return;
+  el.hidden = false;
+  const jobs = r.ok ? r.v.jobs || [] : [];
+  el.innerHTML = '<div class="peek-jobs-head"><b>Jobs in their own session</b><button type="button" class="btn" onclick="_peekNewJob()" title="Start a clean session tracked under this worker. The worker is not messaged.">New job</button></div>'
+    + (!r.ok ? '<div class="peek-jobs-none">Could not load jobs: ' + esc(r.v.error || 'please try again') + '</div>'
+      : !jobs.length ? '<div class="peek-jobs-none">None yet. A job starts clean and leaves this worker\'s conversation alone.</div>'
+      : jobs.map(_peekJobHtml).join('') + (r.v.total > jobs.length ? '<div class="peek-jobs-none">Showing the newest ' + jobs.length + ' of ' + r.v.total + '</div>' : ''));
+}
+function _peekJobHtml(j) {
+  const s = (sessions || []).find(x => x.name === j.name) || { name: j.name, archived: j.archived }, k = _sessStatusKey(s);
+  const state = s.archived || k === 'stopped' ? 'Finished' : k === 'waiting' || k === 'blocked' ? 'Waiting for you' : k === 'working' || k === 'starting' ? 'Working' : 'Ready for more';
+  const main = j.commits.filter(c => c.on_main).length, rest = j.commits.length - main;
+  const made = !j.commits_measured ? 'commits not readable' : [main ? main + ' on main' : '', rest ? rest + ' not on main' : ''].filter(Boolean).join(', ');
+  const n = j.messages + ' message' + (j.messages === 1 ? '' : 's');
+  return '<button type="button" class="home-row peek-job" data-job="' + esc(j.name) + '" title="Open this job\'s terminal. A reply there continues the same job." onclick="openPeek(this.dataset.job)">'
+    + '<span class="peek-job-title">' + esc(j.title) + '</span>'
+    + '<span class="peek-job-line">' + esc([state, n, made, j.last_message_ms ? _homeDay(j.last_message_ms) : ''].filter(Boolean).join(' · ')) + '</span>'
+    + j.commits.slice(0, 3).map(c => '<span class="peek-job-line"><code>' + esc(c.sha) + '</code> ' + esc(c.subject) + (c.on_main ? '' : ' (not on main)') + '</span>').join('')
+    + '</button>';
+}
+function _peekNewJob() {
+  _home.trackFor = peekSession;
+  closePeek();
+  switchView('home');
+  _homeSetMode('work');
+  _homeTerm('');
+  _homeInput()?.focus();
 }
 // Beside the list where there is room, else the full worker view. The pane is
 // the Workspace tile's page (?peekEmbed=), with everything a terminal has.
@@ -15848,7 +15912,7 @@ function _homeTerm(name) {
 }
 function _workMenu(e, name) {
   const s = _workRows().find(x => x.name === name); if (!s) return;
-  const go = { rename: _workRename, model: n => _workEdit(n, 'model'), provider: n => _workEdit(n, 'provider'), 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
+  const go = { 'work-track': _workTrack, rename: _workRename, model: n => _workEdit(n, 'model'), provider: n => _workEdit(n, 'provider'), 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
   _homeMenuShow(e, _workActions(s).map(a => ({ ...a, go: () => go[a.key](name) })), s.created_by);
 }
 // The live list can trail a loaded server by half a minute, so what was just
@@ -15875,6 +15939,7 @@ function _workActions(s) {
   const n = escJs(s.name);
   return [
     { key: 'rename', icon: _icon('pencil'), label: 'Rename', run: "_workRename('" + n + "')" },
+    { key: 'work-track', icon: _icon('pin'), label: s.work_for ? 'Tracked under ' + s.work_for : 'Track under a worker', run: "_workTrack('" + n + "')" },
     { key: 'model', icon: _icon('cpu'), label: 'Change model', run: "_workEdit('" + n + "','model')" },
     { key: 'provider', icon: _icon('arrow-left-right'), label: 'Change provider', run: "_workEdit('" + n + "','provider')" },
     { key: 'work-promote', icon: _icon('arrow-up'), label: 'Promote to a worker', run: "_workPromote('" + n + "')" },
@@ -15926,6 +15991,7 @@ async function _homeDirPick() {
       _ocHistRecordDir(dir);
     }
     try { if (dir) localStorage.setItem(key, dir); else localStorage.removeItem(key); } catch (e) { showToast('This browser did not keep the folder', 'error'); console.warn('[home] storage unwritable', e); }
+    if (mode === 'work') _homeTrackFill();
     return _homeEnginePaint();
   }
 }
@@ -16037,6 +16103,10 @@ function _workStarts() { try { return JSON.parse(localStorage.getItem(_WORK_STAR
 function _workStartsSave(list) { try { localStorage.setItem(_WORK_STARTS, JSON.stringify(list)); } catch (e) { console.warn('[home] a starting terminal is not kept for a reload', e); } }
 function _workStart(text) {
   const st = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2), text, at: Date.now(), engine: _homeEngineParts(), ..._homeDirParts() };
+  // Its own copy of the worker's repo is a folder already; the picked one is for the rest.
+  const worker = document.getElementById('work-for').value;
+  if (worker) Object.assign(st, { worker, checkout: document.getElementById('work-in').value });
+  if (st.checkout === 'copy') delete st.dir;
   _workStartsSave(_workStarts().concat([st]));
   _home.starting = st.id;
   _homeTerm('');
@@ -16053,7 +16123,7 @@ async function _workStartRun(st) {
     let r = null, v = {};
     try {
       r = await fetch(API + '/api/work', { method: 'POST', _skipOutbox: true, signal: ctl.signal, headers: _authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ text: st.text, yolo: _yoloDefault, request_id: st.id, ...(st.engine || {}), ...(st.dir ? { dir: st.dir } : {}) }) });
+        body: JSON.stringify({ text: st.text, yolo: _yoloDefault, request_id: st.id, worker: st.worker, checkout: st.checkout, ...(st.engine || {}), ...(st.dir ? { dir: st.dir } : {}) }) });
       v = await r.json().catch(() => ({}));
     } catch (e) { console.warn('[home] starting a terminal: no answer yet', e); } finally { clearTimeout(t); }
     if (!_workStarts().some(x => x.id === st.id)) return;   // cancelled
@@ -80918,6 +80988,7 @@ async function _tasksLoad(sc, toEnd) {
     const w = (typeof peekSession !== 'undefined' && peekSession) || '';
     if (w !== s.worker) { s.open.clear(); s.offset = 0; }
     s.worker = w;
+    _peekJobsLoad();
   }
   if (!_tasksEl(sc, 'list') || (s.fixed && !s.worker)) return;
   if (s.mode === 'timeline') return _tasksTimelineLoad(sc);

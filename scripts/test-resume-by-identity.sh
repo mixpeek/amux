@@ -78,6 +78,17 @@ is "an id with no transcript is refused" "$(_lane_conversation_id alpha)" ""
 mkmeta alpha "conv-real"
 is "an id whose transcript exists is used" "$(_lane_conversation_id alpha)" "conv-real"
 
+# Another active worker's conversation is not ours, whatever our meta says.
+title() { printf '{"type":"custom-title","customTitle":"%s"}\n' "$1" > "$HOME/.claude/projects/-shared/conv-real.jsonl"; }
+title beta
+is "a conversation titled for another active worker is refused" "$(_lane_conversation_id alpha)" ""
+title alpha
+is "our own titled conversation is used" "$(_lane_conversation_id alpha)" "conv-real"
+title "fix the login page"
+is "a title that names no worker is used" "$(_lane_conversation_id alpha)" "conv-real"
+title beta; echo 'CC_ARCHIVED="1"' >> "$CC_SESSIONS/beta.env"
+is "an archived worker's conversation may be resumed" "$(_lane_conversation_id alpha)" "conv-real"
+
 # ── the shipped decision, asserted against the launch block's own bytes ────
 blk=$(awk '/RESUME BY IDENTITY WHEN THE DIRECTORY IS SHARED/,/^    fi$/' "$CLI")
 if [[ -z "$blk" ]]; then

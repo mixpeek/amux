@@ -63,6 +63,23 @@ changes the open chat; an open terminal changes model from its model badge or me
 `/api/work`, the MCP tool `work` and `amux work`. It can be
 promoted to a worker, or its conversation sent to one as a file.
 
+### One worker, many jobs
+
+A Work terminal can be tracked under a worker: "Track under" in the composer,
+"Track under a worker" in its menu, or "New job" in the worker's Tasks tab. The
+link is one key on the job's own env (`CC_WORK_FOR`). The worker is sent no
+message, and the job gets none of its conversation, inbox, groups or orders. By
+default a tracked job works in its own worktree of the worker's repo, so two
+sessions never write in one checkout. The worker's Tasks tab lists its jobs with
+their messages and commits, and says which commits are on main. Opening a job and
+replying continues that job.
+
+A launch resumes a conversation only if it is the worker's own. The transcript's
+last title names its worker; one that names another active worker is refused
+(`resume_refused_other_worker`), the worker's own latest conversation is resumed
+or a new one starts, and the refused one is left untouched. A rename follows. On
+2026-12-21 mixpeek-frustrations resumed amux-cloud's conversation after a reboot.
+
 ## Architecture
 
 No new primitive. One routing call and one conversation record, composed from

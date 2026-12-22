@@ -6414,6 +6414,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_peekNewJob": {
+      "kind": "command._peekNewJob",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_peekNewSchedule": {
       "kind": "command._peekNewSchedule",
       "feedback_required": true,
@@ -9362,6 +9368,12 @@
     },
     "_workStartShow": {
       "kind": "command._workStartShow",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workTrack": {
+      "kind": "command._workTrack",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

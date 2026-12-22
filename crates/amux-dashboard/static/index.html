@@ -944,6 +944,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
        all type into the same input. -->
   <div id="home-composer" class="home-composer">
     <div id="home-composer-slot" class="home-composer-slot"></div>
+    <div class="home-track" id="home-track" hidden>
+      <label>Track under <select class="input" id="work-for" onchange="_homeTrackPick(this.value)"><option value="">no worker</option></select></label>
+      <label id="work-in-wrap" hidden>in <select class="input" id="work-in"><option value="copy">its own copy of the repo</option><option value="scratch">a scratch folder</option></select></label>
+    </div>
     <div class="home-trust" id="home-trust"></div>
   </div>
   </div>
@@ -4179,6 +4183,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <p>A task is what this worker's model said it was working on, recorded each time its "Task:" line changed. The board is separate: a task links to a board card only when the worker took it from one, and workers with the board off have no cards at all.</p>
       <p><span aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span> messages the worker received during the task · <span aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/></svg></span> its board card · open a task for its timeline of connections. Every link opens that thing on its own page.</p></div></details>
     </div>
+    <section id="peek-jobs" class="peek-jobs" aria-label="Jobs in their own session" hidden></section>
     <div id="peek-tasks-list" class="tasks-list"></div>
     <div id="peek-tasks-pager" class="tasks-pager"></div>
   </div>

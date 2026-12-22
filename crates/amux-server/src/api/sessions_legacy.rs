@@ -6970,6 +6970,10 @@ pub async fn create_session_legacy(
     if !work_title.is_empty() {
         pairs.push((crate::api::work::WORK_KEY, "1".to_string()));
         pairs.push((crate::api::work::TITLE_KEY, work_title));
+        let work_for = s("work_for");
+        if !work_for.is_empty() {
+            pairs.push((crate::api::work::FOR_KEY, work_for));
+        }
     }
     if let Err(e) = write_env_file(&path, &pairs) {
         return (
@@ -7640,6 +7644,7 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
                 // Why its last start failed; empty once one works.
                 row["start_error"] = crate::api::session_verbs::load_meta(&name).get("start_error").cloned().unwrap_or(json!(""));
             }
+            row["work_for"] = json!(env.get(crate::api::work::FOR_KEY).cloned().unwrap_or_default());
             row["worker_type"] = json!(worker_type);
             row["renderer"] = json!(worker_type.descriptor().renderer);
             // Why a stopped worker is stopped: amux's idle stop (it wakes on a
