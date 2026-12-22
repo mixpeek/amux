@@ -599,7 +599,13 @@ async fn worker_context_block(state: &AppState, name: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     if !trimmed.is_empty() {
-        let capped = if trimmed.len() > 3000 { &trimmed[..3000] } else { &trimmed };
+        let capped = if trimmed.len() > 3000 {
+            let mut end = 3000;
+            while end > 0 && !trimmed.is_char_boundary(end) { end -= 1; }
+            &trimmed[..end]
+        } else {
+            &trimmed
+        };
         parts.push(format!("Recent output (last 30 lines):\n```\n{capped}\n```"));
     }
 
