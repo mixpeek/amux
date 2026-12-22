@@ -100,7 +100,7 @@ is a later step, after the file loop is proven.
 ## Switches
 
 - `AMUX_TOOLS=1` (server.env, or global in the Scope tab; off by default): the server runs the
-  installer itself, two minutes after it starts and then every six hours, one run at a time
+  installer itself, six minutes after it starts and then every six hours, one run at a time
   (`runtime_jobs/tools_sync.rs`, job `tools-sync`). It runs the first `scripts/tools/sync.py` it
   finds in `AMUX_REPO_DIR`, `~/Dev/amux`, `/usr/local/share/amux` (the Docker image) or
   `~/.amux/tools/lib`. `/health` has `tools`: `{"enabled": false}` when off; when on, whether a run

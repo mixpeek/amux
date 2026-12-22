@@ -706,7 +706,7 @@ pub const CATALOG: &[Doc] = &[
     Doc {
         id: ids::TOOLS_SYNC,
         name: "Optional tools",
-        purpose: "With AMUX_TOOLS=1, installs and updates the Craft apps on this machine (scripts/tools/sync.py), two minutes after a start and then every six hours, one run at a time; the last run is in /health under `tools`.",
+        purpose: "With AMUX_TOOLS=1, installs and updates the Craft apps on this machine (scripts/tools/sync.py), six minutes after a start and then every six hours, one run at a time; the last run is in /health under `tools`.",
         env: &[EnvControl {
             var: "AMUX_TOOLS",
             effect: "1 = install and update the apps; unset or 0 = the loop ticks and does nothing (the switch is read each tick, so no restart is needed)",

@@ -232,7 +232,7 @@ def parse_ttl(s: str) -> int:
 def gcloud_error(stderr: str) -> str:
     """gcloud's error, without the chatter before it. Under impersonation stderr opens with a
     WARNING naming the account, so a clipped message read "... failed: WARNING" and hid the refusal
-    (box-tubescience-decomp-app-fba2da, 2026-12-22). A permission refusal also says what else can
+    (a worker's box, 2026-12-22). A permission refusal also says what else can
     cause it: a deny policy beats every role, and gcloud words the two the same."""
     e = " ".join(stderr.strip().split())
     i = e.find("ERROR:")
