@@ -114,7 +114,11 @@ pub(crate) fn new_session(id: &str) -> Option<String> {
 /// Whether any `amux_app_<id>` cookie on the request is a session this server
 /// issued for `id`. Planted cookies of the same name are ignored, not trusted.
 pub(crate) fn has_session(id: &str, headers: &HeaderMap) -> bool {
-    let name = format!("amux_app_{id}");
+    has_session_named(&format!("amux_app_{id}"), id, headers)
+}
+
+/// `has_session` for a cookie of another name (a box uses `__Host-amux_app_<id>`).
+pub(crate) fn has_session_named(name: &str, id: &str, headers: &HeaderMap) -> bool {
     let values: Vec<String> = headers
         .get_all(header::COOKIE)
         .iter()

@@ -240,6 +240,13 @@ pub async fn create(
         opt("description"),
         opt("rrule"),
     );
+    let rrule = match rrule {
+        None => None,
+        Some(r) => match crate::integrations::calendar::clean_rrule(&r) {
+            Some(c) => Some(c),
+            None => return rrule_refused(),
+        },
+    };
 
     let slot: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
     let slot_w = slot.clone();
@@ -273,6 +280,12 @@ use super::py_truthy as truthy;
 
 // ---- PATCH /api/cal-events/{id} -------------------------------------------
 
+fn rrule_refused() -> Response {
+    tracing::warn!(target: "amux::calendar", measured = true, n_considered = 1, verdict = "cal_rrule_refused",
+        "a recurrence rule with characters an RRULE cannot hold was refused");
+    err(StatusCode::BAD_REQUEST, json!({ "error": "rrule must be an RRULE value such as FREQ=WEEKLY;BYDAY=MO (A-Z, 0-9 and = ; , : + -, up to 300 characters)" }))
+}
+
 const PATCH_ALLOWED: [&str; 7] = [
     "title",
     "start",
@@ -302,6 +315,11 @@ pub async fn patch_event(
             rusqlite::types::Value::Null
         } else {
             match v {
+                Value::String(s) if k == "rrule" => match crate::integrations::calendar::clean_rrule(s) {
+                    Some(c) => rusqlite::types::Value::Text(c),
+                    None => return rrule_refused(),
+                },
+                _ if k == "rrule" => return rrule_refused(),
                 Value::String(s) => rusqlite::types::Value::Text(s.clone()),
                 Value::Number(n) if n.is_i64() => {
                     rusqlite::types::Value::Integer(n.as_i64().unwrap_or(0))
@@ -535,6 +553,28 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
         assert_eq!(e["error"], json!("title and start are required"));
+    }
+
+    // mixpeek-security, sweep unit 56: a CR/LF in a rule injected lines into
+    // the subscribed feed.
+    #[tokio::test]
+    async fn a_rule_with_line_breaks_is_refused_and_the_prefix_is_not_doubled() {
+        let (app, _dir, _reg) = app();
+        let (st, _) = send(&app, "POST", "/api/cal-events",
+            Some(json!({ "title": "x", "start": "2026-09-01", "rrule": "FREQ=DAILY\r\nATTENDEE:mailto:a@b.c" }))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, ev) = send(&app, "POST", "/api/cal-events",
+            Some(json!({ "title": "y", "start": "2026-09-01", "rrule": "RRULE:FREQ=WEEKLY;BYDAY=MO" }))).await;
+        assert!(st.is_success(), "{ev}");
+        assert_eq!(ev["rrule"], json!("FREQ=WEEKLY;BYDAY=MO"));
+        let id = ev["id"].as_str().unwrap().to_string();
+        let (st, _) = send(&app, "PATCH", &format!("/api/cal-events/{id}"), Some(json!({ "rrule": "FREQ=DAILY\nEND:VEVENT" }))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, _) = send(&app, "PATCH", &format!("/api/cal-events/{id}"), Some(json!({ "rrule": ["FREQ=DAILY"] }))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, p) = send(&app, "PATCH", &format!("/api/cal-events/{id}"), Some(json!({ "rrule": "" }))).await;
+        assert_eq!(st, StatusCode::OK, "clearing a rule still works: {p}");
+        assert_eq!(p["rrule"], Value::Null);
     }
 
     #[tokio::test]
