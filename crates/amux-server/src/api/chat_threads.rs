@@ -272,12 +272,12 @@ pub(crate) fn shared_thread(name: &str) -> bool {
 /// interrupt, which only the owner makes; a read is allowed for a shared chat.
 pub(crate) fn refuse_lane(name: &str, headers: &HeaderMap, write: bool) -> Option<Response> {
     let id = thread_id(name)?;
-    if is_owner(headers) {
-        return None;
-    }
-    let shared = load(id).get("shared").and_then(Value::as_bool).unwrap_or(false);
-    if shared && !write {
-        return None;
+    // Sharing is with workers, so a shared read still has to prove which one is
+    // reading (security review unit 59): no proof reads nothing, shared or not.
+    match super::chat_worker::chat_caller(headers, "chat_thread") {
+        c if c.is_person() => return None,
+        super::chat_worker::ChatCaller::Lane(_) if !write && shared_thread(name) => return None,
+        _ => {}
     }
     Some(refused(headers, id, if write { "write" } else { "read" }))
 }
@@ -882,6 +882,30 @@ mod tests {
         assert!(shared_thread(&thread_key(&id)));
         assert!(refuse_lane(&thread_key(&id), &lane, false).is_none());
         assert!(refuse_lane(&thread_key(&id), &lane, true).is_some(), "sharing is read only");
+        // Every route that reads a chat, while it is shared: no proof gets 403,
+        // a worker that proves its name reads. The chat and stream routes serve
+        // the messages, `/api/chats/<id>` the record.
+        use tower::ServiceExt;
+        let state = AppState {
+            store: std::sync::Arc::new(crate::db::Store::open(&d.path().join("t.db")).unwrap()),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let app = routes().merge(super::super::worker_exec::routes()).with_state(state);
+        let key = thread_key(&id);
+        for path in [format!("/api/chats/{id}"), format!("/api/sessions/{key}/chat"), format!("/api/sessions/{key}/chat/stream")] {
+            let get = |m: &HeaderMap| {
+                let mut q = axum::http::Request::builder().uri(&path).body(axum::body::Body::empty()).unwrap();
+                q.headers_mut().extend(m.clone());
+                app.clone().oneshot(q)
+            };
+            for m in &none {
+                assert_eq!(get(m).await.unwrap().status(), StatusCode::FORBIDDEN, "{path} with {m:?}");
+            }
+            assert_eq!(get(&lane).await.unwrap().status(), StatusCode::OK, "{path} for a proven worker");
+        }
         // Control: the owner's proof still works, so the refusals mean something.
         let owner = h(&[("authorization", "Bearer t"), ("x-amux-internal-owner-proof", "1")]);
         assert!(is_owner(&owner), "the owner's proof is accepted");
