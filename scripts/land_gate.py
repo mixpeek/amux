@@ -420,6 +420,87 @@ def readers(tree, pkgs, crate_dir, sub):
     return out
 
 
+_src_cache = {}
+STRING_LITERAL = re.compile(r'"([^"\n]{1,400})"')
+
+
+def _crate_sources(tree, pkgs):
+    """(sources, index): (pkg, crate_dir, path, text) of every .rs file under
+    the crates' src/ and tests/, read once per gate, and an index from each
+    path part named in a string literal (`"../../amux"` gives `amux`) to the
+    sources that name it. A 700-file change searched every source once per
+    changed file, minutes of regex; the index narrows each to a few."""
+    key = (tree, tuple(sorted(pkgs.items())))
+    if key not in _src_cache:
+        out, index = [], {}
+        for d, pkg in sorted(pkgs.items()):
+            for sub in ("src", "tests"):
+                for path in glob.glob(os.path.join(tree, "crates", d, sub, "**", "*.rs"), recursive=True):
+                    try:
+                        with open(path, encoding="utf-8", errors="replace") as fh:
+                            text = fh.read()
+                    except OSError:
+                        continue
+                    i = len(out)
+                    out.append((pkg, d, path, text))
+                    for lit in set(STRING_LITERAL.findall(text)):
+                        for part in lit.split("/"):
+                            if part:
+                                index.setdefault(part, set()).add(i)
+        _src_cache[key] = (out, index)
+    return _src_cache[key]
+
+
+def path_needles(f):
+    """Regexes a Rust source uses to name the repo file `f`: its whole path, a
+    `../../f` or `join("f")` for a top-level file, the last two parts of a
+    nested path, and a quoted file name with an extension."""
+    base = os.path.basename(f)
+    if "/" not in f:
+        # A bare top-level name (`amux`) is a common word; only a path to it counts.
+        pats = [r'join\(\s*"%s"\s*\)' % re.escape(f), r'/%s"' % re.escape(f)]
+    else:
+        pats = [re.escape(f), re.escape("/".join(f.split("/")[-2:]))]
+    if "." in base.strip(".") and len(base) >= 5:
+        pats.append('"%s"' % re.escape(base))
+    return re.compile("|".join(pats))
+
+
+def path_readers(tree, pkgs, f):
+    """nextest clauses for the tests whose source names the non-Rust file `f`
+    (a repo-relative path): an integration binary, or a unit module. A Rust
+    test reads the `amux` script and its curl rule went red on main from a
+    change that touched no Rust file, because nothing chose it (GitHub #570).
+    Returns (clauses, binary names)."""
+    pat, clauses, binaries = path_needles(f), set(), set()
+    srcs, index = _crate_sources(tree, pkgs)
+    for i in sorted(index.get(os.path.basename(f), ())):
+        pkg, d, path, text = srcs[i]
+        if os.path.relpath(path, tree) == f or not pat.search(text):
+            continue
+        tdir = os.path.join(tree, "crates", d, "tests")
+        if path.startswith(tdir + os.sep):
+            parts = os.path.relpath(path, tdir).split(os.sep)
+            name = parts[0][:-3] if len(parts) == 1 else parts[0]
+            if name in test_targets(tree, d):
+                clauses.add("(package(=%s) & binary(=%s))" % (pkg, name))
+                binaries.add(name)
+            continue
+        parts = os.path.relpath(path, os.path.join(tree, "crates", d, "src"))[:-3].split(os.sep)
+        if parts[0] == "bin" or parts == ["main"]:
+            clauses.add("(package(=%s) & kind(bin))" % pkg)
+            continue
+        if parts[-1] in ("mod", "lib", "main"):
+            parts = parts[:-1] + ["tests"]
+        clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, "::".join(parts)))
+    return clauses, binaries
+
+
+# A change past this many filter clauses runs its crates whole: 688 changed
+# files made a filter nextest could not parse, and no test ran, twice (#570).
+MAX_RUST_CLAUSES = int(os.environ.get("AMUX_LAND_GATE_MAX_RUST_CLAUSES", "300"))
+
+
 def rust_filter(files, pkgs, tree=None):
     """Unit tests of each changed module, and the integration test binaries of
     each changed crate (the tree-walking contract tests that redden main live
@@ -439,6 +520,12 @@ def rust_filter(files, pkgs, tree=None):
     for f in files:
         m = re.match(r"^crates/([^/]+)/(.*)$", f)
         if not m or m.group(1) not in pkgs:
+            if tree and not f.endswith(".rs"):
+                found, names = path_readers(tree, pkgs, f)
+                if found:
+                    clauses |= found
+                    edited |= names
+                    log("verdict=rust_file_readers file=%s readers=%d" % (f, len(found)))
             continue
         pkg, rest = pkgs[m.group(1)], m.group(2)
         crates.add(pkg)
@@ -449,6 +536,19 @@ def rust_filter(files, pkgs, tree=None):
         elif not rest.endswith(".md") and not re.match(r"^tests/", rest):
             stems[pkg] = None
         tm = re.match(r"^tests/([^/.]+)", rest)
+        if tm and (tree and tm.group(1) not in test_targets(tree, m.group(1))
+                   or not tree and not re.match(r"^tests/[^/]+(\.rs$|/.*\.rs$)", rest)):
+            # A fixture or a helper under tests/ is no test binary, and a
+            # binary(=fixtures) clause made nextest refuse the whole filter,
+            # so no Rust test ran (GitHub #570). Run the tests that name it,
+            # or the crate's integration tests when none does.
+            found, names = path_readers(tree, pkgs, f) if tree else (set(), set())
+            clauses |= found
+            edited |= names
+            if not found:
+                stems[pkg] = None
+            log("verdict=rust_tests_dir_file file=%s readers=%d" % (f, len(found)))
+            continue
         if sm:
             parts = sm.group(1).split("/")
             if parts[:1] == ["bin"]:
@@ -501,6 +601,20 @@ def rust_filter(files, pkgs, tree=None):
             continue
         for b in sorted(set(picked) - set(skipped)):
             clauses.add("(package(=%s) & binary(=%s))" % (pkg, b))
+    if len(clauses) > MAX_RUST_CLAUSES:
+        whole = set()
+        named = sorted(set(re.findall(r"package\(=([^)]+)\)", " ".join(clauses))))
+        dirs = {v: k for k, v in pkgs.items()}
+        for pkg in named:
+            if not tree or os.path.isfile(os.path.join(tree, "crates", dirs.get(pkg, ""), "src", "lib.rs")):
+                whole.add("(package(=%s) & kind(lib))" % pkg)
+            if "(package(=%s) & kind(bin))" % pkg in clauses:
+                whole.add("(package(=%s) & kind(bin))" % pkg)
+            whole.add("(package(=%s) & kind(test)%s)" % (pkg, not_slow))
+        log("verdict=rust_filter_widened clauses=%d limit=%d packages=%s" % (
+            len(clauses), MAX_RUST_CLAUSES, ",".join(named)))
+        clauses = whole
+        crates |= set(named)
     return " | ".join(sorted(clauses)), (skipped if crates else [])
 
 
@@ -898,11 +1012,35 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
         text = r.stdout + r.stderr
     fails = sorted({"%s %s" % m for m in NEXTEST_FAIL.findall(text)})
     summary = re.findall(r"^\s+Summary \[.*$", text, re.M)
+    if r.returncode != 0 and not fails and (r.returncode == NEXTEST_INVALID_FILTERSET
+                                            or re.search(r"failed to parse filterset|didn.t match any binary names", text)):
+        why = filter_parse_message(text)
+        log("verdict=rust_filter_invalid exit=%d filter_len=%d message=%s" % (r.returncode, len(expr), why[:300]))
+        return None, "rust_filter_invalid: nextest refused the test filter (%d chars): %s" % (len(expr), why), \
+            time.time() - t0
     if r.returncode != 0 and not fails:
         return None, text[-2500:], time.time() - t0
     if r.returncode == 0 and not summary:
         return None, "nextest printed no Summary line:\n" + text[-1500:], time.time() - t0
     return fails, (summary[-1].strip() if summary else ""), time.time() - t0
+
+
+NEXTEST_INVALID_FILTERSET = 94
+
+
+def filter_parse_message(text):
+    """nextest's reason for refusing a filterset, without the expression: for a
+    long filter the receipt held only the parser's underline (#570)."""
+    out = []
+    for l in text.splitlines():
+        l = l.rstrip()
+        if re.match(r"^\s*error", l) and len(l) < 400:
+            out.append(l.strip())
+            continue
+        m = re.search(r"[\^]+[\s\-─]*(\S.*)$", l)
+        if m and len(m.group(1)) < 300:
+            out.append(m.group(1).strip())
+    return " | ".join(dict.fromkeys(out))[:800] or text[-400:].strip()
 
 
 def by_test_expr(names):
@@ -919,6 +1057,8 @@ def rust_leg(repo, tree, files, base_tree_fn):
     if skipped:
         out["note"] = "not run here, CI runs them: " + ", ".join(skipped)
     if fails is None:
+        if str(detail).startswith("rust_filter_invalid"):
+            out["why_unmeasured"] = "rust_filter_invalid"
         return dict(out, verdict="rust_unmeasured", detail=detail)
     out["summary"] = detail
     if not fails:
