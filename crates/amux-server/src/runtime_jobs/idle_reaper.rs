@@ -39,8 +39,10 @@ pub const SOURCE: &str = "idle-stop";
 const MAX_PER_TICK: usize = 5;
 const TICK: Duration = Duration::from_secs(60);
 /// Reports and hooks need a moment after a server start before "idle" means
-/// anything.
-const FIRST_TICK: Duration = Duration::from_secs(180);
+/// anything. It must also come before the system-jobs check calls a job that
+/// never ticked stalled: at 180 s the job read "stalled" for 15 s after every
+/// restart (live trial, 2026-12-22).
+const FIRST_TICK: Duration = Duration::from_secs(120);
 
 fn num(v: Option<String>, default: i64) -> i64 {
     v.and_then(|v| v.trim().parse::<i64>().ok()).filter(|n| *n >= 0).unwrap_or(default)
@@ -459,6 +461,12 @@ pub fn spawn(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_pass_comes_before_the_job_reads_stalled() {
+        let budget = crate::runtime_jobs::registry::stall_after_s(TICK.as_secs_f64());
+        assert!(FIRST_TICK.as_secs_f64() + 15.0 < budget, "first pass {FIRST_TICK:?}, stalled after {budget} s");
+    }
 
     fn c(name: &str, idle_min: i64, holds: &[&'static str]) -> Candidate {
         Candidate { name: name.into(), idle_s: idle_min * 60, limit_min: 30, holds: holds.to_vec() }
