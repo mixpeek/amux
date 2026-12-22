@@ -2032,6 +2032,16 @@ pub(crate) async fn post_inner(
                     let k = conv2.key();
                     text = text.replace(&format!("amux post '{k}' <<'EOF'"), &format!("amux post '{k}' --thread {root} <<'EOF'"));
                 }
+                // Where a chat worker's answer is posted, as a field beside the
+                // text (chat_worker::REPLY_TO), never parsed back out of it.
+                let reply_to = if reply == "here" {
+                    match (thread_root, isolated) {
+                        (Some(root), false) => format!("amux post '{}' --thread {root}", conv2.key()),
+                        _ => format!("amux post '{}'", conv2.key()),
+                    }
+                } else {
+                    String::new()
+                };
                 if !thread_ctx.is_empty() {
                     // Every worker in the thread gets it, an isolated one too:
                     // these are the thread's own posts, people's words with no
@@ -2048,7 +2058,9 @@ pub(crate) async fn post_inner(
                 // (a refusal, 4xx, is not). Bounded: four tries over ~17s.
                 let mut attempt = 0usize;
                 let (status, v) = loop {
-                    let resp = super::session_verbs::send_post(&st, &w, &hdrs, &delivery_body(&text, by_amux)).await;
+                    let resp = super::chat_worker::REPLY_TO
+                        .scope(reply_to.clone(), super::session_verbs::send_post(&st, &w, &hdrs, &delivery_body(&text, by_amux)))
+                        .await;
                     let status = resp.status();
                     let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap_or_default();
                     let v: Value = serde_json::from_slice(&bytes).unwrap_or(json!({}));

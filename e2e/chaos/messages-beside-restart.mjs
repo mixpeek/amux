@@ -7,11 +7,14 @@
 // the owner cleared from the header is kept too. A fake agent on a private tmux
 // server takes the sends: no model, no live worker.
 import fs from 'node:fs';
+import path from 'node:path';
 import { startAmux, waitFor } from './harness.mjs';
 const checks = [];
 const check = (name, ok, detail) => { checks.push({ name, ok: !!ok, detail }); if (!ok) throw new Error(name + ': ' + JSON.stringify(detail)); };
 const amux = await startAmux({ binary: process.env.AMUX_CHAOS_BINARY, env: { AMUX_ISOLATED: '0' } });
 const W = 'beside';
+// The owner's credential, as the dashboard sends it on every call.
+const OWNER = { Authorization: 'Bearer ' + fs.readFileSync(path.join(amux.home, 'auth_token'), 'utf8').trim() };
 const history = async (q = '') => (await amux.req('GET', `/api/history?session=${W}&limit=200${q}`)).body;
 const texts = rows => rows.map(r => r.text).sort();
 const sidecars = async (q = '') => (await amux.req('GET', `/api/sessions/${W}/sidecars${q}`)).body;
@@ -69,7 +72,8 @@ try {
 
   // The browser engine sends each utterance to the Converse lane, which records it.
   const b0 = Date.now();
-  const lane = await amux.req('POST', `/api/sessions/${encodeURIComponent(W + '@converse')}/send`, { text: 'what is left\n\n(Voice conversation)', msg_id: 'm-voice-1' });
+  // A companion lane takes only the owner's words, proven by the bearer the page sends.
+  const lane = await amux.req('POST', `/api/sessions/${encodeURIComponent(W + '@converse')}/send`, { text: 'what is left\n\n(Voice conversation)', msg_id: 'm-voice-1' }, 30000, OWNER);
   check('the Converse lane took it', lane.status === 200, lane);
   const heard = { id: 'cv-browser-1', engine: 'browser', started_at: b0 - 2000, rev: 1, turns: [{ role: 'user', text: 'what is left', t_ms: 1500 }] };
   await save(heard);
@@ -80,8 +84,12 @@ try {
   // ---- chat tab -----------------------------------------------------------
   const chat = { text: 'is the page public', msg_id: 'm-chat-1' };
   const chatKey = encodeURIComponent(W + '@chat');
-  check('the Chat tab took it', (await amux.req('POST', `/api/sessions/${chatKey}/send`, chat)).status === 200);
-  await amux.req('POST', `/api/sessions/${chatKey}/send`, chat);
+  // The Chat tab takes only the owner's words, and the owner is a proven fact
+  // (the bearer the dashboard sends), never a missing session header.
+  const anon = await amux.req('POST', `/api/sessions/${chatKey}/send`, { text: 'not the owner', msg_id: 'm-chat-anon' });
+  check('a send with no owner proof is refused', anon.status === 403 && anon.body.code === 'chat_owner_only', anon);
+  check('the Chat tab took it', (await amux.req('POST', `/api/sessions/${chatKey}/send`, chat, 30000, OWNER)).status === 200);
+  await amux.req('POST', `/api/sessions/${chatKey}/send`, chat, 30000, OWNER);
   check('a Chat tab message is recorded once', texts(await history()).filter(t => t === chat.text).length === 1);
 
   // ---- SIGKILL ------------------------------------------------------------
