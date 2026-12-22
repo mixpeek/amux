@@ -68,6 +68,7 @@ pub mod converse_sidecars;
 pub mod contract_watch;
 pub mod land_queue;
 pub mod deploy_wake;
+pub mod land_recover;
 pub mod memory_dream;
 pub mod disk_watch;
 pub mod decision_digest;

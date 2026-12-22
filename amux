@@ -11592,6 +11592,186 @@ _land_pid_cwd() {
   return 0
 }
 
+# LAND RECORDS (GitHub #571): the Mac restarted at 09:41 on 2026-12-21 and a
+# land that had waited 5 h 45 min, second in line, ended with it. Its ticket
+# names a pid, so nothing could tell it from a land that finished, nothing
+# started it again and nothing told its lane. Every waiting land now keeps a
+# record in ~/.amux/land-pending: lines 1-7 are its checkout, 1 when pinned
+# with --sha, its queue dir, its ticket name, remote, branch and the time it
+# queued; lines 8-14 are the ticket itself (worker, commit, ...). The record is
+# removed when the land ends on its own (landed, refused, an error) or is
+# cancelled, and kept when a signal ends it (a restart, a kill). The server
+# runs `amux land --recover` once after it starts, which queues each kept land
+# again at its old place, in arrival order. AMUX_LAND_PENDING=0 writes none.
+_land_pending_dir() { printf '%s\n' "$HOME/.amux/land-pending"; }
+
+# _land_pending_note: write this waiter's record. From _land_ticket, so it
+# reads land's locals (q tname me key remote branch land_sha).
+_land_pending_note() {
+  [ "${AMUX_LAND_PENDING:-1}" = 0 ] && return 0
+  local d qt; d="$(_land_pending_dir)"
+  mkdir -p "$d" 2>/dev/null || return 0
+  [ -n "${_LP_REC:-}" ] || _LP_REC="$d/$key-${tname%-*}-$(printf '%s' "$me" | tr -c 'A-Za-z0-9._-' '_')"
+  [ -n "${_LP_TOP:-}" ] || _LP_TOP="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
+  qt="$(sed -n 7p "$_LP_REC" 2>/dev/null || true)"; [ -n "$qt" ] || qt="$(date +%s)"
+  if { printf '%s\n' "$_LP_TOP" "${land_sha:+1}" "$q" "$tname" "$remote" "$branch" "$qt"; cat -- "$q/$tname" 2>/dev/null; } > "$_LP_REC.tmp.$$" 2>/dev/null; then
+    mv -f -- "$_LP_REC.tmp.$$" "$_LP_REC" 2>/dev/null || rm -f -- "$_LP_REC.tmp.$$"
+  fi
+  return 0
+}
+
+# _land_pending_exit <rc> [lock dir]: from an EXIT trap. A land that ends on
+# its own drops its record; one a signal ended (rc > 128) keeps it for
+# --recover, unless its hold was cancelled.
+_land_pending_exit() {
+  [ -n "${_LP_REC:-}" ] && [ -f "$_LP_REC" ] || return 0
+  if [ "${1:-0}" -gt 128 ] 2>/dev/null && ! { [ -n "${2:-}" ] && [ -f "$2/cancelled" ]; }; then
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$(sed -n 8p "$_LP_REC" 2>/dev/null)" "verdict=land_pending_kept rc=$1: a signal ended this land; amux land --recover queues it again ($_LP_REC)" >> "$HOME/.amux/logs/land.log" 2>/dev/null || true
+    return 0
+  fi
+  rm -f -- "$_LP_REC"
+  return 0
+}
+
+# _land_pending_live <record>: its land is still running (the pid on its
+# ticket name is alive and is an amux process).
+_land_pending_live() {
+  local pid; pid="$(sed -n 4p "$1" 2>/dev/null)"; pid="${pid##*-}"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  ps -o command= -p "$pid" 2>/dev/null | grep -qiE 'amux|land'
+}
+
+# _land_pending_forget <lane> [checkout] [waiter pid]: a cancel drops that
+# lane's records whose land is gone, so a cancelled land is never recovered.
+_land_pending_forget() {
+  local r d; d="$(_land_pending_dir)"
+  for r in "$d"/*; do
+    [ -f "$r" ] || continue
+    case "$r" in *.tmp.*) continue ;; esac
+    [ "$(sed -n 8p "$r" 2>/dev/null)" = "$1" ] || continue
+    [ -z "${2:-}" ] || [ "$(sed -n 1p "$r" 2>/dev/null)" = "$2" ] || continue
+    if [ -n "${3:-}" ]; then
+      case "$(sed -n 4p "$r" 2>/dev/null)" in *-"$3") ;; *) continue ;; esac
+    fi
+    _land_pending_live "$r" && continue
+    rm -f -- "$r"
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$1" "verdict=land_pending_cancelled: cancelled, so its record is dropped (${r##*/})" >> "$HOME/.amux/logs/land.log" 2>/dev/null || true
+  done
+  return 0
+}
+
+# _land_pending_list <dir>: the records, oldest arrival first (the ticket
+# name without its pid). A function: bash 3.2 cannot parse a case inside $().
+_land_pending_list() {
+  local r
+  for r in "$1"/*; do
+    [ -f "$r" ] || continue
+    case "$r" in *.tmp.*) continue ;; esac
+    printf '%s\t%s\n' "$(sed -n 4p "$r" 2>/dev/null | sed 's/-[0-9]*$//')" "$r"
+  done | sort | cut -f2-
+}
+
+# `amux land --recover`: queue again every recorded land whose process is
+# gone, oldest first, each at its old place. The server runs it once after it
+# starts (runtime_jobs::land_recover). A land whose commit is on the branch
+# already is dropped quietly; one that cannot be queued again (its checkout or
+# commit is gone, it waited past AMUX_LAND_RECOVER_MAX_AGE_S, default two
+# days, or the new land did not take its ticket) is dropped and its lane is
+# told why. Each re-queue is the --adopt hand-off: the old ticket is put back
+# under this process's pid, and a detached land renames it to its own.
+_land_recover() {
+  local d r log n=0 ok=0 bad=0 skip=0 gone=0 maxage now
+  d="$(_land_pending_dir)"; log="$HOME/.amux/logs/land.log"; mkdir -p "$HOME/.amux/logs"
+  if [ "${AMUX_LAND_RECOVER:-1}" = 0 ]; then
+    echo "amux land --recover: off (AMUX_LAND_RECOVER=0); verdict=land_recover_off"; return 0
+  fi
+  maxage="${AMUX_LAND_RECOVER_MAX_AGE_S:-172800}"; case "$maxage" in ''|*[!0-9]*) maxage=172800 ;; esac
+  local list; list="$(_land_pending_list "$d")"
+  _lr_fail() { # <record> <lane> <why>
+    rm -f -- "$1"; bad=$((bad + 1))
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$2" "WARN verdict=land_recover_failed: not queued again: $3 (${1##*/})" >> "$log"
+    echo "amux land --recover: $2: not queued again: $3"
+    [ "${AMUX_LAND_NOTIFY:-failures}" = 0 ] && return 0
+    printf '%s\n' "Your queued land (${1##*/}) ended when the machine or its process stopped, and amux could not queue it again: $3. Nothing of it was pushed; run amux land again when it is ready (verdict=land_recover_failed)." \
+      | bash "$0" send "$2" --stdin >/dev/null 2>&1 || true
+  }
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ -f "$r" ] || continue
+    n=$((n + 1))
+    local top pinned q tk remote branch qt who sha bt pre t dup="" lk restored got nb pin
+    top="$(sed -n 1p "$r")"; pinned="$(sed -n 2p "$r")"; q="$(sed -n 3p "$r")"; tk="$(sed -n 4p "$r")"
+    remote="$(sed -n 5p "$r")"; branch="$(sed -n 6p "$r")"; qt="$(sed -n 7p "$r")"
+    who="$(sed -n 8p "$r")"; sha="$(sed -n 9p "$r")"; bt="$(sed -n 11p "$r")"
+    pre="${tk%-*}"
+    if _land_pending_live "$r"; then skip=$((skip + 1)); continue; fi
+    # The same land, alive under another pid (adopted, re-queued by its wrapper,
+    # or holding the lock): it owns this record.
+    for t in "$q"/*; do
+      [ -f "$t" ] && kill -0 "${t##*-}" 2>/dev/null || continue
+      case "${t##*/}" in "$pre"-*) dup="${t##*/}"; break ;; esac
+      if [ "$(sed -n 1p "$t")" = "$who" ] && [ "$(sed -n 2p "$t")" = "$sha" ]; then dup="${t##*/}"; break; fi
+    done
+    lk="${q%.q}"
+    if [ -z "$dup" ] && [ -f "$lk/pid" ] && kill -0 "$(cat "$lk/pid" 2>/dev/null)" 2>/dev/null \
+       && [ "$(cat "$lk/who" 2>/dev/null)" = "$who" ] && [ "$(sed -n 2p "$lk/ticket" 2>/dev/null)" = "$sha" ]; then
+      dup="the lock holder $(cat "$lk/pid")"
+    fi
+    if [ -n "$dup" ]; then
+      skip=$((skip + 1))
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$who" "verdict=land_recover_skipped: still queued as $dup (${r##*/})" >> "$log"
+      continue
+    fi
+    now="$(date +%s)"
+    case "$qt" in ''|*[!0-9]*) qt="$now" ;; esac
+    if [ $((now - qt)) -gt "$maxage" ]; then
+      _lr_fail "$r" "$who" "it was queued $(( (now - qt) / 3600 )) h ago, past AMUX_LAND_RECOVER_MAX_AGE_S=${maxage}s"; continue
+    fi
+    if [ -z "$top" ] || ! git -C "$top" rev-parse --git-dir >/dev/null 2>&1; then
+      _lr_fail "$r" "$who" "its checkout ${top:-?} is gone"; continue
+    fi
+    if [ -z "$sha" ] || ! git -C "$top" cat-file -e "$sha^{commit}" 2>/dev/null; then
+      _lr_fail "$r" "$who" "its commit ${sha:-?} no longer exists in $top"; continue
+    fi
+    git -C "$top" fetch -q "${remote:-origin}" "${branch:-main}" >/dev/null 2>&1 || true
+    if ( cd "$top" && _land_ticket_on_remote "$sha" "${remote:-origin}/${branch:-main}" ); then
+      rm -f -- "$r"; gone=$((gone + 1))
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$who" "verdict=land_recover_already_landed: ${sha:0:11} is on ${remote:-origin}/${branch:-main}; not queued again (${r##*/})" >> "$log"
+      continue
+    fi
+    # Put the ticket back under this process's pid, so no waiter sweeps it as
+    # dead before the new land takes it.
+    mkdir -p "$q" || { _lr_fail "$r" "$who" "cannot create its queue $q"; continue; }
+    restored="$q/$pre-$$"
+    if [ -f "$q/$tk" ]; then mv -f -- "$q/$tk" "$restored"; else sed -n '8,14p' "$r" > "$restored"; fi
+    nb=""; case "$bt" in 1|0r) ;; *) nb="--no-batch" ;; esac
+    pin=()
+    if [ "$pinned" = 1 ] || ! git -C "$top" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then pin=(--sha "$sha"); fi
+    rm -f -- "$q/.adopt-$$"
+    ( cd "$top" && AMUX_WORKER="$who" AMUX_LAND_ADOPT="${restored##*/}" AMUX_LAND_PRECHECKED=1 AMUX_LAND_PRIORITY_CHECKED=1 \
+        AMUX_LAND_VISION_CHECKED=1 AMUX_LAND_PENDING_REC="$r" \
+        bash "$0" land --remote "${remote:-origin}" --branch "${branch:-main}" ${pin[@]+"${pin[@]}"} --no-gate --detach $nb >/dev/null 2>&1 ) || true
+    got=""
+    local _w=0
+    while [ "$_w" -lt "${AMUX_LAND_RECOVER_WAIT_S:-60}" ]; do
+      [ -f "$q/.adopt-$$" ] && { got="$(cat "$q/.adopt-$$" 2>/dev/null || true)"; [ -n "$got" ] && break; }
+      sleep 1; _w=$((_w + 1))
+    done
+    rm -f -- "$q/.adopt-$$"
+    if [ -n "$got" ] && [ "$got" != gone ]; then
+      ok=$((ok + 1))
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$who" "verdict=land_recovered: queued again at its place as $got (was $tk, ${sha:0:11}, from $top)" >> "$log"
+      echo "amux land --recover: $who: queued again at its place as $got (${sha:0:11})"
+    else
+      rm -f -- "$restored"
+      _lr_fail "$r" "$who" "the new land did not take its ticket within ${AMUX_LAND_RECOVER_WAIT_S:-60}s (${got:-no answer})"
+    fi
+  done <<< "$list"
+  printf '%s %s %s\n' "$(date -u +%FT%TZ)" "${AMUX_WORKER:-${AMUX_SESSION:-server}}" "verdict=land_recover_summary records=$n recovered=$ok failed=$bad already_landed=$gone still_running=$skip" >> "$log"
+  echo "amux land --recover: $n record(s): $ok queued again, $bad could not be, $gone already landed, $skip still running (verdict=land_recover_summary)"
+  return 0
+}
+
 # `amux land --adopt [pid|--all]` (promised to mixpeek-override, 2026-10-01):
 # move this lane's waiters that run OLDER land code onto the installed code
 # without losing their place. The old waiter is frozen (SIGSTOP keeps its pid
@@ -11817,6 +11997,7 @@ _land_cancel_for() {
       kill -TERM "$want" 2>/dev/null || true
     fi
     _land_await_exit "$want" "${pg:-$want}"
+    _land_pending_forget "$lane" "" "$want"
     rm -f -- "${tk:?}"
     [ -n "$pg" ] && rm -f -- "$HOME/.amux/locks/detached/$pg"
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "cancelled $lane's queued land (waiter pid $want, pgid ${pg:-?}, ticket ${tk##*/}); reason: $reason" >> "$HOME/.amux/logs/land.log"
@@ -12077,6 +12258,7 @@ _land_cancel() {
       _land_await_exit "$pid" "$pid"
       n=$((n + 1))
     fi
+    _land_pending_forget "$me" "$where"
     rm -f -- "${f:?}"
   done
   # Lands with no record at all (started before --cancel recorded them, or by
@@ -12113,6 +12295,7 @@ _land_cancel() {
       kill -TERM -- "-$pgid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
       _land_cancel_in_batch "$pid" "$me" "$_ibu"
       _land_await_exit "$pid" "$pgid"
+      _land_pending_forget "$me" "$here"
       echo "amux land: cancelled unrecorded land pid $pid (process group $pgid) in $here"
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "cancelled unrecorded land (pid $pid, pgid $pgid, $here)" >> "$HOME/.amux/logs/land.log"
       n=$((n + 1))
@@ -15543,6 +15726,9 @@ cmd_land() {
   # reason names a grant (AMUX_LAND_PRIORITY_GRANT_RE, default "grant"): seven
   # lanes queued ordinary work with it in one afternoon and two ordinary
   # waiters sat 109 and 114 min (mixpeek-override, MO-4102).
+  # `amux land --recover` queues again, at their old places, the waiting lands
+  # a restart or a kill ended (records in ~/.amux/land-pending); the server
+  # runs it once after it starts (GitHub #571).
   # `amux land --demote <lane>` moves that lane's priority ticket back into
   # ordinary order at its arrival time; the waiter does the rename itself.
   #
@@ -15665,6 +15851,7 @@ cmd_land() {
       --reason) prio_reason="${2:?}"; fwd_args+=("$1" "$2"); shift 2 ;;
       --demote) shift; _land_demote "${1:-}"; return $? ;;
       --adopt) shift; _land_adopt "${1:-}" "${2:-}" "${3:-}"; return $? ;;
+      --recover) _land_recover; return $? ;;
       --batch-max) batch_max="${2:?}"; fwd_args+=("$1" "$2"); shift 2 ;;
       --detach) detach=1; shift ;;
       --sha) land_sha="${2:?}"; fwd_args+=("$1" "$2"); shift 2 ;;
@@ -16751,6 +16938,9 @@ p.communicate(msg.encode())
   # batch writes the outcome to "$lock.r/<ticket>".
   local q="$lock.q" rdir="$lock.r" tname waited=0 announced=0 head pos t res batchable="$batch" anon_refused=0 _vchk="" _newv="" _cur_head="" _last_hkey="" _last_pos="" _last_report=0
   mkdir -p "$q" "$rdir"
+  # This land's record (_land_pending_note): handed over by --recover or a
+  # self-upgrade exec, never inherited further by what the land runs.
+  _LP_REC="${AMUX_LAND_PENDING_REC:-}"; _LP_TOP=""; unset AMUX_LAND_PENDING_REC
   # A ticket's NAME is its place: waiters, including ones started before
   # --priority existed, find the head by sorting names. Ordinary tickets are a
   # 12-digit zero-padded epoch (0017...). A priority ticket is "000" plus the
@@ -16830,7 +17020,7 @@ p.communicate(msg.encode())
   # Line 7: what the land precheck left unjudged in the commit line 2 names,
   # empty when it judged everything (_land_queue_head).
   _land_ticket_to() { _LT_TICKET="${_LT_TICKET:-$(date +%s)}"; printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" "${AMUX_LAND_UNJUDGED:-}" > "$1"; }
-  _land_ticket() { _land_ticket_to "${q:?}/${tname:?}"; }
+  _land_ticket() { _land_ticket_to "${q:?}/${tname:?}"; _land_pending_note; }
   if [ -n "${AMUX_LAND_ADOPT:-}" ]; then
     # --adopt: take over an old-code waiter's ticket, keeping its NAME (its
     # arrival time, so its place) and only swapping the pid suffix.
@@ -17059,7 +17249,7 @@ p.communicate(msg.encode())
   # shellcheck disable=SC2064,SC2154  # expanded now on purpose, see the comment above; _sf is the trap's own loop variable
   # A waiter killed during a skip-recheck gives its slot back here: left
   # behind, a reused pid would keep it held for good (land review F2, 12-06).
-  trap "_LAND_EXIT_RC=\$?; _land_waiter_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\" \"\$(sed -n 2p '${q:?}/${tname:?}' 2>/dev/null)\" '$remote/$branch' '${log:-}' '${me:-}' '${key:-}' || true; rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'; for _sf in '${q:?}'/.skip-recheck-*; do [ -L \"\$_sf\" ] || continue; case \"\$(readlink \"\$_sf\")\" in $$|$$@*) rm -f -- \"\$_sf\" ;; esac; done; true" EXIT
+  trap "_LAND_EXIT_RC=\$?; _land_pending_exit \$_LAND_EXIT_RC; _land_waiter_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\" \"\$(sed -n 2p '${q:?}/${tname:?}' 2>/dev/null)\" '$remote/$branch' '${log:-}' '${me:-}' '${key:-}' || true; rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'; for _sf in '${q:?}'/.skip-recheck-*; do [ -L \"\$_sf\" ] || continue; case \"\$(readlink \"\$_sf\")\" in $$|$$@*) rm -f -- \"\$_sf\" ;; esac; done; true" EXIT
   # INT/TERM must END the process, then EXIT cleans up. A trap that only ran
   # the cleanup let a cancelled waiter live on, and its HEAD refresh rewrote
   # the ticket: gs12-mvs's 13730 survived `--cancel` and took main at 14:46:01Z
@@ -17219,7 +17409,7 @@ p.communicate(msg.encode())
         # e3bcd0240 passed a 90-minute gate on 2026-12-22 and was put at
         # place 13 of 13. A detached land already carried the flag.
         _land_log "the land gate passed before the re-exec; the new code does not run it again verdict=land_reexec_keeps_gate"
-        AMUX_LAND_GUARDED=1 AMUX_LAND_ADOPT="$tname" AMUX_LAND_PRECHECKED=1 AMUX_LAND_PRIORITY_CHECKED=1 exec bash "$0" land ${_ex[@]+"${_ex[@]}"}
+        AMUX_LAND_GUARDED=1 AMUX_LAND_ADOPT="$tname" AMUX_LAND_PRECHECKED=1 AMUX_LAND_PRIORITY_CHECKED=1 AMUX_LAND_PENDING_REC="${_LP_REC:-}" exec bash "$0" land ${_ex[@]+"${_ex[@]}"}
       fi
     fi
     # HEAD marker (`amux land --adopt --head`): stop pinning, follow HEAD.
@@ -17273,7 +17463,7 @@ p.communicate(msg.encode())
         done
         orig_args=(${_da[@]+"${_da[@]}"})
         # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when the trap runs
-        trap "rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
+        trap "_land_pending_exit \$?; rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
         head="$(_land_queue_head "$q")"
       fi
       rm -f -- "${q:?}/.demote-$$"
@@ -17306,7 +17496,7 @@ p.communicate(msg.encode())
         _land_log "moved to the head of the queue by $(head -1 "${q:?}/.tohead-$$" 2>/dev/null || echo ?): $(sed -n 2p "${q:?}/.tohead-$$" 2>/dev/null)"
         tname="$_hd"; _demoted_self=1
         # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when the trap runs
-        trap "rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
+        trap "_land_pending_exit \$?; rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
         head="$(_land_queue_head "$q")"
       fi
       rm -f -- "${q:?}/.tohead-$$"
@@ -17318,7 +17508,7 @@ p.communicate(msg.encode())
         _land_log "waited past ${_age_s}s; ticket aged into the priority order at its arrival time"
         tname="$aged"
         # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when the trap runs
-        trap "rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
+        trap "_land_pending_exit \$?; rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
         head="$(_land_queue_head "$q")"
       fi
     fi
@@ -17429,7 +17619,7 @@ p.communicate(msg.encode())
   # A hold cancelled by another lane (--cancel-for) names who and why in the
   # holder's OWN output: gs12-compute's detached log ended at "batching ..."
   # with neither, and it read as a crash (2026-10-02 20:31Z).
-  trap "_LAND_EXIT_RC=\$?; _land_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\"; _land_requeue \$_LAND_EXIT_RC '${lock:?}' '${lock:?}.q'; _land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
+  trap "_LAND_EXIT_RC=\$?; _land_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\"; _land_requeue \$_LAND_EXIT_RC '${lock:?}' '${lock:?}.q'; _land_pending_exit \$_LAND_EXIT_RC '${lock:?}'; _land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
   [ "$waited" -gt 0 ] && _land_log "acquired $branch after waiting ${waited}s"
   _LAND_RL_REMOTE="$remote"; _LAND_RL_BRANCH="$branch"
   _land_rl_prep_start "$remote" "$branch" "$lock" || true

@@ -779,6 +779,9 @@ async fn async_main() {
     // when it was. This boot is that moment; tell the lanes whose commits it
     // carries. One-shot, deduped per (lane, sha), AMUX_DEPLOY_WAKE=0 to stop.
     runtime_jobs::deploy_wake::spawn(state.clone());
+    // GitHub #571: a restart ended every waiting `amux land` and nothing queued
+    // them again. One-shot: re-queue the recorded ones at their old places.
+    runtime_jobs::land_recover::spawn();
 
     // STORAGE RETENTION (AMUX-2700). Seven append-only tables and three cache
     // directories had no retention at all — not leaking, just working as
