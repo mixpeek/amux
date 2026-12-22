@@ -25611,8 +25611,28 @@ pub(crate) fn block_reason_explain(reason: &str, name: &str) -> String {
     }
 }
 
+/// A message a PERSON queued waits for the worker's turn to end, however long
+/// the turn is (owner, 2026-12-22: "queue should be the next turn and wait until
+/// its idle"). `AMUX_STEER_MAX_AGE_S` used to push it into the running turn after
+/// ten minutes: five of his went into one turn that morning. Send is the way
+/// into a running turn. A person's row carries no guard and no sending worker.
+pub(crate) fn steer_waits_for_turn_end(guard: Option<&str>, sender: Option<&str>) -> bool {
+    let blank = |v: Option<&str>| v.unwrap_or("").trim().is_empty();
+    blank(guard) && (blank(sender) || matches!(sender, Some("owner")))
+}
+
+/// [`steer_waits_for_turn_end`] for a queued row. An unreadable row reads as
+/// not a person's, so it keeps the bounded wait.
+fn steer_row_waits_for_turn_end(state: &AppState, id: &str) -> bool {
+    let Ok(conn) = state.store.read() else { return false };
+    conn.query_row("SELECT guard, sender FROM steering_queue WHERE id=?1", [id], |r| {
+        Ok(steer_waits_for_turn_end(r.get::<_, Option<String>>(0)?.as_deref(), r.get::<_, Option<String>>(1)?.as_deref()))
+    }).unwrap_or(false)
+}
+
 /// How long a queued message may wait for an idle boundary before it is
-/// delivered mid-turn anyway. `AMUX_STEER_MAX_AGE_S`, default 10 minutes.
+/// delivered mid-turn anyway. `AMUX_STEER_MAX_AGE_S`, default 10 minutes. Not
+/// for a person's message ([`steer_waits_for_turn_end`]).
 pub(crate) fn steer_max_age_s() -> f64 {
     crate::environment::process("AMUX_STEER_MAX_AGE_S")
         .and_then(|v| v.parse::<f64>().ok())
@@ -26141,6 +26161,11 @@ fn format_local_time(epoch: f64) -> String {
 }
 
 pub(crate) async fn steer_delivery_for(state: &AppState, name: &str, age_s: f64) -> SteerDelivery {
+    steer_delivery_within(state, name, age_s, steer_max_age_s()).await
+}
+
+/// [`steer_delivery_for`] with the longest wait for a boundary given.
+async fn steer_delivery_within(state: &AppState, name: &str, age_s: f64, max_age_s: f64) -> SteerDelivery {
     let Some(signals) = boundary_signals(state, Some(name)).await else {
         return steer_no_signal(name, age_s, "no-boundary-signals");
     };
@@ -26195,7 +26220,7 @@ pub(crate) async fn steer_delivery_for(state: &AppState, name: &str, age_s: f64)
         Some(&status),
         None,
         age_s,
-        steer_max_age_s(),
+        max_age_s,
         background_working,
     );
     let turn_ended = lane_report(state, name).is_some_and(|r| r.applies && r.state == "idle");
@@ -27296,8 +27321,20 @@ pub async fn steer_deliver_tick(state: &AppState) -> usize {
             }
         }
         let age = now_f64() - due_at;
-        let decision = steer_delivery_for(state, &session, age).await;
+        let waits = steer_row_waits_for_turn_end(state, &id);
+        let max_age = if waits { f64::INFINITY } else { steer_max_age_s() };
+        let decision = steer_delivery_within(state, &session, age, max_age).await;
         let mid_turn = match decision {
+            SteerDelivery::Hold if waits => {
+                skip(&session, &id, "not-at-turn-boundary (queued by a person: waits for the turn to end)");
+                if age >= steer_max_age_s() && first_in_window("steer_person_waits", &id, 3600.0) {
+                    tracing::info!(session = %session, delivery_id = %id, age_s = age as i64, measured = true, n_considered = 1,
+                        verdict = "steer_waits_for_turn_end", "a person's queued message is past the old mid-turn deadline and still waits for the turn to end");
+                }
+                // A machine's younger message keeps its own deadline, so the
+                // lane is not done.
+                continue;
+            }
             SteerDelivery::Hold => {
                 let reason = if age >= steer_max_age_s() {
                     "not-at-turn-boundary (background work hard hold)"
@@ -28205,7 +28242,7 @@ pub async fn steer_deliver_for_session(state: &AppState, session: &str) -> bool 
         // boundary is not in question; the age still decides whether a lane
         // that flickers idle-then-busy gets an overdue delivery.
         let age = now_f64() - queued_at;
-        let mid = age >= steer_max_age_s();
+        let mid = age >= steer_max_age_s() && !steer_row_waits_for_turn_end(state, &rid);
         // hook_confirmed_idle=true: the Stop hook just reported idle — trust
         // it over the pane scrape. The pane may still show "esc to interrupt"
         // from background agents, which is NOT generation.
@@ -59778,6 +59815,18 @@ mod steer_freeze_tests {
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod steer_max_age_tests {
+    #[test]
+    fn a_message_a_person_queued_is_never_forced_into_a_running_turn() {
+        use super::{steer_decide_with_background as decide, steer_waits_for_turn_end as waits, SteerDelivery};
+        assert!(waits(None, None) && waits(Some(""), Some("")) && waits(None, Some("owner")), "the Queue button's rows");
+        assert!(!waits(Some("board-drive"), None) && !waits(None, Some("backend")) && !waits(Some("scoped-context"), Some("owner")),
+            "a machine's or a worker's message keeps the deadline");
+        let day = 86_400.0;
+        assert!(matches!(decide(Some("active"), None, day, f64::INFINITY, false), SteerDelivery::Hold), "a day into the turn it still waits");
+        assert!(matches!(decide(Some("idle"), None, 1.0, f64::INFINITY, false), SteerDelivery::AtBoundary), "and goes in when the turn ends");
+        assert!(matches!(decide(Some("active"), None, day, 600.0, false), SteerDelivery::OverdueMidTurn), "the deadline itself still works");
+    }
+
     use super::*;
 
     const MAX: f64 = 600.0;
