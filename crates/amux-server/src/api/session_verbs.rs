@@ -35055,18 +35055,10 @@ pub fn worker_rules_file(name: &str) -> PathBuf {
 /// Every launch logs verdict=rules_delivered|rules_not_delivered|rules_withheld_isolated|isolated_board_context_delivered.
 /// An isolated worker whose own Board switch is on gets the board instructions and nothing else.
 pub fn worker_rules_args(name: &str, provider: &str, isolated: bool) -> Vec<String> {
-    let block = compose_worker_context(name, isolated);
     let file = worker_rules_file(name);
-    if block.is_empty() {
-        let _ = std::fs::remove_file(&file);
-        return Vec::new();
-    }
-    let layers = block.matches("<!-- from ").count();
-    let refuse = |why: &str| {
-        tracing::warn!(session = name, provider, layers, measured = true, n_considered = layers,
-            verdict = "rules_not_delivered", why, "binding rules exist for this worker but its launch cannot carry them");
-        Vec::new()
-    };
+    // Checked before the composed block: an isolated worker with its board on
+    // gets the board instructions even when it has no rules or memory at all
+    // (land review F1, 2026-12-22).
     if isolated && super::board_lifecycle::lane_has_board(name) {
         let board = isolated_board_context(name);
         if !write_worker_context_file(name, &board) {
@@ -35084,10 +35076,21 @@ pub fn worker_rules_args(name: &str, provider: &str, isolated: bool) -> Vec<Stri
                 return Vec::new();
             }
         };
-        tracing::info!(session = name, provider, bytes = board.len(), layers, measured = true, n_considered = 1,
+        tracing::info!(session = name, provider, bytes = board.len(), measured = true, n_considered = 1,
             verdict = "isolated_board_context_delivered", "isolated worker with its board on: board instructions only; rules and memory stay withheld");
         return args;
     }
+    let block = compose_worker_context(name, isolated);
+    if block.is_empty() {
+        let _ = std::fs::remove_file(&file);
+        return Vec::new();
+    }
+    let layers = block.matches("<!-- from ").count();
+    let refuse = |why: &str| {
+        tracing::warn!(session = name, provider, layers, measured = true, n_considered = layers,
+            verdict = "rules_not_delivered", why, "binding rules exist for this worker but its launch cannot carry them");
+        Vec::new()
+    };
     if isolated {
         // Withholding is the isolation contract working, so it is recorded
         // rather than warned: the gs12 review counted 36 rules_not_delivered
@@ -61492,6 +61495,13 @@ mod commit_shape_tests {
         let defaults = read(&super::worker_rules_args("ruled", "claude", false));
         assert!(!defaults.contains("GLOBALRULE") && !defaults.contains("GROUPRULE") && !defaults.contains("WORKERRULE"));
         assert!(defaults.contains("amux browser route advance"));
+
+        // A fresh isolated worker with no rules and no memory still gets its
+        // board instructions when its Board switch is on (land review F1).
+        std::fs::write(h.join("sessions/fresh.env"), "CC_ISOLATED=1\nAMUX_BOARD_FORCE_ADHERENCE=1\n").unwrap();
+        assert!(super::compose_worker_context("fresh", true).is_empty(), "premise: nothing composed for it");
+        let fresh = read(&super::worker_rules_args("fresh", "claude", true));
+        assert_eq!(fresh, super::isolated_board_context("fresh"));
     }
 
     /// OpenCode has no argv channel for ambient instructions; its composed
