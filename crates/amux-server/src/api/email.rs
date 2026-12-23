@@ -1580,6 +1580,22 @@ fn approval_required_response(
 /// Attributed like approve, and for the same reason: a discard is a decision
 /// about someone else's queued work, and "why was this not sent" is a question
 /// the ledger could not answer for ANY unsent draft. It can now.
+/// Hand a held email's text to the decision record: a held email lives in a
+/// file, which the record's own reader cannot see.
+fn stage_decision(id: &str, doc: &Value, edited: Option<String>) {
+    let p = |k: &str| doc.get("payload").and_then(|p| p.get(k)).and_then(Value::as_str).unwrap_or("").to_string();
+    let preview = doc.get("preview").cloned().unwrap_or(Value::Null);
+    crate::api::decision_record::stage("email", id, crate::api::decision_record::Content {
+        worker: doc.get("session").and_then(Value::as_str).unwrap_or("").to_string(),
+        does: doc.get("endpoint").and_then(Value::as_str).unwrap_or("send").to_string(),
+        proposal: p("body"),
+        final_text: edited,
+        context: json!({"to": resolved_envelope(&preview, "to", &p("to")), "cc": resolved_envelope(&preview, "cc", &p("cc")),
+            "subject": resolved_envelope(&preview, "subject", &p("subject"))}),
+        proposed_at: doc.get("created").and_then(Value::as_f64),
+    });
+}
+
 pub async fn reject(
     Extension(ctx): Extension<Arc<EmailCtx>>,
     headers: HeaderMap,
@@ -1652,6 +1668,7 @@ pub async fn reject(
                 approval = %id, session = %session, by = %by, reason = %reason,
                 "[email] approval DISCARDED — the draft was never sent (AMUX-3698)"
             );
+            stage_decision(&id, &doc, None);
             crate::api::approval_cards::resolved("email", &id, "rejected", &by,
                 (!reason.is_empty()).then(|| reason.clone())).await;
             // AMUX-4974, second half. This row recorded WHO rejected and WHY
@@ -1986,6 +2003,7 @@ pub async fn approve(
                     let before = doc.get("payload").and_then(|p| p.get("body")).and_then(Value::as_str).unwrap_or("");
                     crate::api::edit_feedback::note(doc.get("session").and_then(Value::as_str).unwrap_or(""), "email", &id, before, e);
                 }
+                stage_decision(&id, &doc, edit.map(str::to_string));
                 crate::api::approval_cards::resolved("email", &id, "approved", &approver,
                     Some(format!("scheduled to send at {send_at}"))).await;
                 email_log(
@@ -2049,6 +2067,7 @@ pub async fn approve(
     let edited_body = body
         .and_then(|Json(v)| v.get("body").and_then(Value::as_str).map(str::to_string))
         .filter(|b| !b.trim().is_empty());
+    stage_decision(&id, &doc, edited_body.clone());
     let mut approver_edited = false;
     if let Some(edited) = edited_body {
         let before = payload

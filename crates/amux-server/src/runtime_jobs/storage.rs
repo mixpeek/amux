@@ -307,6 +307,16 @@ pub struct SweepSpec {
 /// has anything to delete on tick one (1,845 of 20,626 rows); every other table
 /// holds less history than its cap, so tick one is a no-op for them.
 pub const SPECS: &[SweepSpec] = &[
+    // Decisions with their text (api/decision_record.rs), about 4 KB a row and
+    // tens a day: ten years is well under 1 GB. Kept long because what a person
+    // decided cannot be collected again.
+    SweepSpec {
+        table: "decision_records",
+        ts_col: "decided_at",
+        unit: TsUnit::Secs,
+        env: "AMUX_DECISION_RECORDS_RETAIN_DAYS",
+        default_days: 3650.0,
+    },
     // 180k rows, 101 B/row, ~4,742 rows/day, 7 insert sites in board_drive driven
     // by a periodic loop — i.e. it grows whether or not anyone is using amux.
     // 90d x 4,742 x 101B = ~43MB steady state.

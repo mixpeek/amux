@@ -5425,6 +5425,26 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/decisions",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/decisions/readiness",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/decisions/rules",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/decisions/export",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/decisions/{id}",
+        methods: &["DELETE"],
+    },
+    RouteEntry {
         path: "/api/land/approvals/reject",
         methods: &["POST"],
     },

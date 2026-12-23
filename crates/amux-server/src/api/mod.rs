@@ -39,6 +39,7 @@ pub mod outside_sessions;
 pub mod customer_isolation;
 pub mod at_rest;
 pub mod approval_cards;
+pub mod decision_record;
 pub mod outbound;
 pub mod outbound_files;
 pub mod outbound_pace;
@@ -610,6 +611,7 @@ pub fn router_with_connector_transport(
         // Outbound phone calls (calls.rs, docs/design/phone-calls.md).
         .merge(calls::routes())
         .merge(approval_cards::routes())
+        .merge(decision_record::routes())
         .merge(outbound::routes())
         .merge(outbound_feed::routes())
         .merge(whatsapp::routes())
@@ -1056,6 +1058,8 @@ pub fn router_with_connector_transport(
         store_for_reqlog.clone(),
         interactions::middleware,
     ));
+    // What a reviewer's screen reports about a review (decision_record.rs).
+    let app = app.layer(axum::middleware::from_fn(decision_record::layer));
     // Every request runs inside its trace (trace.rs): inherited from its
     // `traceparent`, else minted here at the origin. Outside the interaction
     // receipt so the ledger row it writes carries the trace.

@@ -419,6 +419,11 @@ pub async fn resolved_with(
         Some(p) => super::attribution::note_as(&store, kind, item_id, what, p, reason.clone()).await,
         None => super::attribution::note(&store, kind, item_id, what, by, reason.clone()).await,
     }
+    // Every kind ends here, so this is where a decision is recorded with its
+    // text, whether or not cards are on.
+    super::decision_record::capture(&store, super::decision_record::Decided {
+        kind, item: item_id, decision, by, reason: reason.as_deref(), standing_id,
+    }).await;
     if !enabled() {
         return;
     }
@@ -455,6 +460,9 @@ pub fn expire_in(conn: &Connection, now: f64) -> rusqlite::Result<Vec<String>> {
     };
     let mut out = Vec::new();
     for (kind, item) in due {
+        // Nobody answered: that is a decision's absence, and worth keeping.
+        super::decision_record::capture_in(conn, &super::decision_record::Decided {
+            kind: &kind, item: &item, decision: "expired", by: "its own time limit", reason: None, standing_id: None });
         if let Some(card) = resolve_in(conn, &kind, &item, "expired", "its own time limit", None, None, None, now)? {
             out.push(card);
         }

@@ -588,6 +588,7 @@ pub fn person(conn: &Connection, s: &Subject) -> rusqlite::Result<Value> {
 fn not_kept_here() -> Value {
     json!([
         "messages they wrote (Messages posts) and files they uploaded",
+        "the text of drafts that were decided on (decision_records): DELETE /api/decisions/<id> removes one and its exported copies",
         "worker terminal transcripts and agent CLI session files",
         "the request log (_amux_request_log, 14 days) and server logs under logs/",
         "their org_members row: remove it with offboarding (POST /api/org/members/<id>/offboard)",
@@ -671,12 +672,13 @@ pub fn erase(conn: &Connection, s: &Subject, p: &Principal, dry_run: bool) -> ru
         receipts += conn.execute("UPDATE _amux_policy_receipts SET actor = ?2, rationale = ?3 WHERE id = ?1",
             rusqlite::params![rid, actor, rationale])?;
     }
+    let decisions = super::decision_record::erase_person(conn, &s.email, &token)?;
     counters::bump(&counters::ERASURES, 1);
     counters::bump(&counters::ERASED_ROWS, n as u64);
     tracing::warn!(erasure = %id, ledger_rows = n, interactions = gone, receipts, verdict = "person_erased",
         measured = true, n_considered = n, "a person's name was erased from the ledger; hashes kept");
     Ok(json!({"ok": true, "erasure_id": id, "token": token, "ledger_rows": n, "interactions_deleted": gone,
-        "policy_receipts_redacted": receipts, "digest": digest, "ledger_event_id": event_id,
+        "policy_receipts_redacted": receipts, "decisions_redacted": decisions, "digest": digest, "ledger_event_id": event_id,
         "not_erased": not_kept_here()}))
 }
 
