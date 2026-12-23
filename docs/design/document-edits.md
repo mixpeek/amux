@@ -102,6 +102,8 @@ name beside it while it moves, and an initial (the robot icon for a worker) in t
 their line and in the status line. On a phone the name shows in the status line instead of over
 the text. Name, colour and `is_worker` come from the server.
 
+Undo in a live document takes back this page's own edits (`Y.UndoManager`).
+
 **Members.** A member with Global access edits like the owner. A member whose access is one
 group or worker can open the file and watch: `rt::room_access` gives any non-global scope read
 only, the same as the file routes (`org::authorize_local_member_request`: GET only).
