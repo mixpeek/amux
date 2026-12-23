@@ -11660,7 +11660,8 @@ body.native-panes #peek-split-toggle .psp-btn-caret { display: none; }
 .cv-edited { font-size:var(--fs-3xs); color:var(--dim); }
 /* Pinned messages: the tag on a pinned post, the header count, the list. */
 .cv-post-pinned { font-size:var(--fs-3xs); color:var(--dim); }
-.cv-post-remind { font-size:var(--fs-3xs); color:var(--accent); background:none; border:0; padding:0; cursor:pointer; font-family:var(--font-ui); }
+.cv-post-remind { font-size:var(--fs-3xs); color:var(--accent); background:none; border:0; border-radius:0; padding:0; min-width:0; min-height:0; font-weight:400; cursor:pointer; font-family:var(--font-ui); }
+.cv-post-remind:hover, .cv-post-remind:active { background:none; }
 .cv-post-remind:hover { text-decoration:underline; }
 .cv-remind-cur { color:var(--dim); margin-bottom:var(--space-2); }
 .cv-remind-pick { display:flex; justify-content:space-between; gap:var(--space-2); }
@@ -12138,7 +12139,7 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .sq-dnum { font-weight: 700; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
 .sq-dnum.today { min-width: 26px; height: 26px; line-height: 26px; border-radius: 13px; background: var(--accent); color: #fff; text-align: center; font-size: var(--fs-md); }
 .sq-col-h .sq-n, .sq-dayhead .sq-n { padding: 0 6px; border-radius: var(--radius-sm); background: var(--bg-inset); font-size: var(--fs-xs); }
-.sq-add { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--radius-md); background: none; color: var(--dim); cursor: pointer; }
+.sq-add { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-width: 0; min-height: 0; padding: 0; font-size: var(--fs-md); border: 0; border-radius: var(--radius-md); background: none; color: var(--dim); cursor: pointer; }
 .sq-add:hover { background: var(--bg-inset); color: var(--text); }
 .sq-col-b { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-2-5) var(--space-8); display: flex; flex-direction: column; gap: var(--space-3); }
 /* A post card. */
@@ -12147,7 +12148,7 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .sq-card.sq-off { opacity: 0.6; }
 .sq-card-h { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .sq-acct-n { flex: 1; min-width: 0; font-weight: 600; font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sq-card-more { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--radius-md); background: none; color: var(--dim); cursor: pointer; flex: 0 0 auto; }
+.sq-card-more { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-width: 0; min-height: 0; padding: 0; font-size: var(--fs-md); border: 0; border-radius: var(--radius-md); background: none; color: var(--dim); cursor: pointer; flex: 0 0 auto; }
 .sq-card-more:hover { background: var(--bg-inset); color: var(--text); }
 .sq-media { position: relative; aspect-ratio: 16 / 9; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-inset); }
 .sq-media img, .sq-media video { width: 100%; height: 100%; object-fit: cover; display: block; }

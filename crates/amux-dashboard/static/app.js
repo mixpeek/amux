@@ -88539,7 +88539,7 @@ function _cvPostHtml(p, showConv, inThread, opts) {
     '<span class="cv-post-ts" title="' + esc(t.toLocaleString()) + '">' + t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '</span>' +
     (p.edited_at && !p.deleted ? '<span class="cv-edited" title="' + esc(new Date(p.edited_at).toLocaleString()) + '">(edited)</span>' : '') +
     (pinned && !p.deleted ? '<span class="cv-post-pinned" title="' + esc(_cvPinTitle(p.id)) + ('">' + _icon('pin') + ' Pinned</span>') : '') +
-    (real && !p.deleted && _cvRem.has(p.id) ? '<button type="button" class="cv-post-remind" title="Change or cancel this reminder" onclick="_cvRemind(' + p.id + ')">' + _icon('alarm-clock') + ' ' + esc(_cvWhen(_cvRem.get(p.id).due_at)) + '</button>' : '') +
+    (real && !p.deleted && _cvRem.has(p.id) ? '<button type="button" class="btn cv-post-remind" title="Change or cancel this reminder" onclick="_cvRemind(' + p.id + ')">' + _icon('alarm-clock') + ' ' + esc(_cvWhen(_cvRem.get(p.id).due_at)) + '</button>' : '') +
     (showConv ? '<span class="cv-post-conv" data-cv="' + esc(p.conv) + '" onclick="_cvOpenThreadOrScroll(this.dataset.cv,' + (p.parent_id || p.id) + ')">in ' + esc(_cvFindName(p.conv)) + (p.parent_id ? ' (thread)' : '') + '</span>' : '') +
     (p.pending ? '<span class="cv-post-tag">Queued: sends when you are back online</span>' : p.tag ? '<span class="cv-post-tag">' + esc(p.tag) + '</span>' : '') +
     '</div>' + body + (p.snippet ? '<div class="cv-snippet">' + esc(p.snippet).replace(/\[\[/g, '<mark>').replace(/\]\]/g, '</mark>') + '</div>' : '')
@@ -95656,7 +95656,7 @@ function _sqCardHtml(r, opts) {
   return '<article class="sq-card' + (o.row ? ' sq-card-row' : '') + (r.status === 'held' ? ' sq-held' : '') + (r.status === 'cancelled' ? ' sq-off' : '')
     + '" data-id="' + esc(String(r.id)) + '" data-status="' + esc(r.status) + '" data-platform="' + esc(r.platform) + '">'
     + '<header class="sq-card-h">' + _sqLogo(r.platform, 20) + '<span class="sq-acct-n" title="' + esc(_sqPlat(r.platform) + (r.account ? ' · ' + r.account : '')) + '">' + esc(who) + '</span>'
-    + '<button class="sq-card-more" data-id="' + esc(String(r.id)) + '" aria-label="More options for this ' + esc(_sqPlat(r.platform)) + ' post" aria-haspopup="menu" onclick="_sqCardMenu(event,this.dataset.id)">' + _icon('ellipsis') + '</button></header>'
+    + '<button class="btn sq-card-more" data-id="' + esc(String(r.id)) + '" aria-label="More options for this ' + esc(_sqPlat(r.platform)) + ' post" aria-haspopup="menu" onclick="_sqCardMenu(event,this.dataset.id)">' + _icon('ellipsis') + '</button></header>'
     + _sqMediaHtml(r)
     + '<div class="sq-cap">' + esc(text || '(no caption)') + '</div>'
     + (r.error && !_SQ_LIVE.has(r.status) ? '<div class="sq-err">' + esc(r.error) + '</div>' : '')
@@ -95735,13 +95735,13 @@ function _sqModeSet(v) { _sqMode = v; _sqRender(); }
 
 function _sqSideHtml(rows) {
   const held = rows.filter(r => r.status === 'held' && _sqInChannel(r)).length;
-  const sec = _SQ_SECTIONS.map(([v, label, ic]) => '<button class="sq-nav' + (_sqSection === v ? ' on' : '') + '" data-v="' + v + '" aria-pressed="' + (_sqSection === v) + '" onclick="_sqSectionSet(this.dataset.v)">'
+  const sec = _SQ_SECTIONS.map(([v, label, ic]) => '<button class="btn sq-nav' + (_sqSection === v ? ' on' : '') + '" data-v="' + v + '" aria-pressed="' + (_sqSection === v) + '" onclick="_sqSectionSet(this.dataset.v)">'
     + _icon(ic) + '<span>' + esc(label) + '</span>' + (v === 'review' && held ? '<b class="sq-badge">' + held + '</b>' : '') + '</button>').join('');
   const live = rows.filter(r => r.status !== 'cancelled');
   const counts = {};
   live.forEach(r => { counts[r.platform] = (counts[r.platform] || 0) + 1; });
   const plats = [...new Set([..._SQ_ORDER.filter(p => counts[p]), ...Object.keys(counts)])];
-  const ch = ['all', ...plats].map(p => '<button class="sq-nav sq-ch' + (_sqChannel === p ? ' on' : '') + '" data-v="' + esc(p) + '" aria-pressed="' + (_sqChannel === p) + '" onclick="_sqChannelSet(this.dataset.v)">'
+  const ch = ['all', ...plats].map(p => '<button class="btn sq-nav sq-ch' + (_sqChannel === p ? ' on' : '') + '" data-v="' + esc(p) + '" aria-pressed="' + (_sqChannel === p) + '" onclick="_sqChannelSet(this.dataset.v)">'
     + (p === 'all' ? _icon('layers') : _sqLogo(p, 18)) + '<span>' + esc(p === 'all' ? 'All channels' : _sqPlat(p)) + '</span><span class="sq-n">' + (p === 'all' ? live.length : counts[p]) + '</span></button>').join('');
   return { sec, ch, held, plats };
 }
@@ -95812,7 +95812,7 @@ function _sqScheduleHtml(rows, n) {
     return '<span class="sq-dow">' + esc(dt.toLocaleDateString(undefined, { weekday: 'short' })) + '</span><span class="sq-dnum' + (t === today ? ' today' : '') + '">' + dt.getDate() + '</span>'
       + (cnt ? '<span class="sq-n">' + cnt + '</span>' : '');
   };
-  const newBtn = t => '<button class="sq-add" data-t="' + t + '" aria-label="New post on ' + esc(new Date(t).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + '" onclick="_sqNew(+this.dataset.t)">' + _icon('plus') + '</button>';
+  const newBtn = t => '<button class="btn sq-add" data-t="' + t + '" aria-label="New post on ' + esc(new Date(t).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + '" onclick="_sqNew(+this.dataset.t)">' + _icon('plus') + '</button>';
   if (_sqMode === 'list' && n > 1) {
     const end = _sqAddDays(_sqStart, n);
     const inRange = shown.filter(r => r.scheduled_at * 1000 >= _sqStart && r.scheduled_at * 1000 < end).sort((a, b) => a.scheduled_at - b.scheduled_at || a.id - b.id);
