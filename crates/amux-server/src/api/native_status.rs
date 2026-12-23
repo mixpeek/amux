@@ -51,7 +51,7 @@ const CLAUDE_HOOK_EVENTS: &[&str] = &[
 ];
 
 /// `shlex.quote`, so the command is byte-identical to what install.sh writes.
-fn sh_word(s: &str) -> String {
+pub(crate) fn sh_word(s: &str) -> String {
     if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"@%+=:,./-_".contains(&b)) {
         s.to_string()
     } else {
@@ -75,8 +75,8 @@ fn sh_word(s: &str) -> String {
 /// timeout is rewritten, so hosts installed at 3 s are corrected.
 pub(crate) const STATUS_HOOK_TIMEOUT_S: u64 = 10;
 
-pub(crate) fn ensure_claude_hooks(settings: &Path, script: &Path) -> std::io::Result<bool> {
-    let command = format!("python3 {} claude", sh_word(&script.to_string_lossy()));
+pub(crate) fn ensure_claude_hooks(settings: &Path, python: &str, script: &Path) -> std::io::Result<bool> {
+    let command = format!("{python} {} claude", sh_word(&script.to_string_lossy()));
     let mut data: Value = match std::fs::read_to_string(settings) {
         Ok(t) => serde_json::from_str(&t)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{}: {e}", settings.display())))?,
@@ -211,7 +211,7 @@ pub(crate) fn ensure_claude_hooks_here() {
     }
     let home = crate::config::amux_home();
     let settings = super::session_verbs::claude_home().join("settings.json");
-    match ensure_claude_hooks(&settings, &home.join("native-status.py")) {
+    match ensure_claude_hooks(&settings, &super::hook_python::command(&home), &home.join("native-status.py")) {
         Ok(true) => tracing::warn!(measured = true, n_considered = 1, verdict = "claude_status_hooks_installed",
             settings = %settings.display(),
             "Claude settings did not register the status observer; registered it so workers report their state"),
@@ -898,7 +898,7 @@ mod tests {
         let settings = dir.path().join("settings.json");
         let script = Path::new("/home/amux/.amux/native-status.py");
         std::fs::write(&settings, r#"{"model":"opus","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 guard.py"}]},{"hooks":[{"type":"command","command":"python3 /old/native-status.py claude"}]}]}}"#).unwrap();
-        assert!(ensure_claude_hooks(&settings, script).unwrap());
+        assert!(ensure_claude_hooks(&settings, "python3", script).unwrap());
         let d: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
         assert_eq!(d["model"], "opus");
         let pre = d["hooks"]["PreToolUse"].as_array().unwrap();
@@ -908,10 +908,15 @@ mod tests {
             assert!(d["hooks"][ev].to_string().contains("python3 /home/amux/.amux/native-status.py claude"), "{ev}");
         }
         let written = std::fs::read(&settings).unwrap();
-        assert!(!ensure_claude_hooks(&settings, script).unwrap(), "complete settings are not rewritten");
+        assert!(!ensure_claude_hooks(&settings, "python3", script).unwrap(), "complete settings are not rewritten");
         assert_eq!(std::fs::read(&settings).unwrap(), written);
+        // A host whose hook Python changes gets its entries replaced, not doubled.
+        assert!(ensure_claude_hooks(&settings, "/h/amux-python", script).unwrap());
+        let text = std::fs::read_to_string(&settings).unwrap();
+        assert_eq!(text.matches("/h/amux-python /home/amux/.amux/native-status.py claude").count(), CLAUDE_HOOK_EVENTS.len());
+        assert_eq!(text.matches("native-status.py").count(), CLAUDE_HOOK_EVENTS.len());
         let fresh = dir.path().join("none").join("settings.json");
-        assert!(ensure_claude_hooks(&fresh, Path::new("/a path/native-status.py")).unwrap());
+        assert!(ensure_claude_hooks(&fresh, "python3", Path::new("/a path/native-status.py")).unwrap());
         assert!(std::fs::read_to_string(&fresh).unwrap().contains("python3 '/a path/native-status.py' claude"));
     }
 
@@ -922,14 +927,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let settings = dir.path().join("settings.json");
         let script = Path::new("/home/amux/.amux/native-status.py");
-        assert!(ensure_claude_hooks(&settings, script).unwrap());
+        assert!(ensure_claude_hooks(&settings, "python3", script).unwrap());
         let mut d: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
         for ev in CLAUDE_HOOK_EVENTS {
             d["hooks"][ev][0]["hooks"][0]["timeout"] = json!(3);
         }
         d["hooks"]["Stop"].as_array_mut().unwrap().push(json!({"hooks": [{"type": "command", "command": "echo other", "timeout": 3}]}));
         std::fs::write(&settings, d.to_string()).unwrap();
-        assert!(ensure_claude_hooks(&settings, script).unwrap(), "a 3 s observer entry is rewritten");
+        assert!(ensure_claude_hooks(&settings, "python3", script).unwrap(), "a 3 s observer entry is rewritten");
         let d: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
         for ev in CLAUDE_HOOK_EVENTS {
             let ours: Vec<&Value> = d["hooks"][ev].as_array().unwrap().iter()
@@ -938,7 +943,7 @@ mod tests {
             assert_eq!(ours[0]["timeout"], json!(STATUS_HOOK_TIMEOUT_S), "{ev}");
         }
         assert!(d["hooks"]["Stop"].to_string().contains("echo other"), "another hook is kept, its timeout untouched");
-        assert!(!ensure_claude_hooks(&settings, script).unwrap(), "at the new timeout nothing is rewritten");
+        assert!(!ensure_claude_hooks(&settings, "python3", script).unwrap(), "at the new timeout nothing is rewritten");
     }
 
     #[test]

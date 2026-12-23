@@ -276,7 +276,7 @@ fn install_hooks(dir: &Path) {
     }
     let home = crate::config::amux_home();
     let settings = dir.join("settings.json");
-    match super::native_status::ensure_claude_hooks(&settings, &home.join("native-status.py")) {
+    match super::native_status::ensure_claude_hooks(&settings, &super::hook_python::command(&home), &home.join("native-status.py")) {
         Ok(true) => tracing::warn!(measured = true, n_considered = 1, verdict = "claude_status_hooks_installed",
             settings = %settings.display(),
             "a worker's Claude config folder did not register the status observer; registered it, effective from the worker's next start"),
