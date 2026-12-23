@@ -1734,7 +1734,7 @@ async fn pause_schedules(state: &AppState, name: &str, paused: bool, hold: bool)
                 })
                 .collect::<Vec<_>>();
             let ids = |rows: &[(String, String)]| rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
-            *slot_w.lock().expect("schedules slot") = if paused {
+            *slot_w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = if paused {
                 json!({
                     "schedules": listed.iter().map(|(id, title, kind)| json!({"id": id, "title": title, "kind": kind})).collect::<Vec<_>>(),
                     "schedules_action": if hold { "held" } else { "kept" },
@@ -1751,7 +1751,7 @@ async fn pause_schedules(state: &AppState, name: &str, paused: bool, hold: bool)
             measured = false, n_considered = 0, "could not read or change the worker's schedules on pause or resume");
         return json!({"schedules_error": e.to_string()});
     }
-    let out = slot.lock().expect("schedules slot").clone();
+    let out = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     if paused && !hold {
         let n = out["schedules"].as_array().map_or(0, Vec::len);
         if n > 0 {
