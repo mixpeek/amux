@@ -22,6 +22,11 @@ test('an app opens its own file, saves it, and sees a worker\'s edit', async ({ 
 
   await page.goto('/');
   await page.evaluate(p => (window as any).openFilePreview(p), file);
+  // A phone opens the built-in viewer first (test below); the switch opens the app.
+  if (await page.evaluate(() => (window as any)._toolPhone())) {
+    await expect(page.locator('#file-body')).toContainText('hello from disk');
+    await page.evaluate(p => (window as any)._toolViewSwitch(p, false), file);
+  }
   const app = page.frameLocator('#file-body iframe.file-tool-frame');
   await expect(app.locator('#doc')).toHaveValue('hello from disk');
   await expect(app.locator('#status')).toHaveText('opened doc.fakecraft');
@@ -44,4 +49,29 @@ test('an app opens its own file, saves it, and sees a worker\'s edit', async ({ 
   await app.locator('#save').click();
   await expect(page.locator('#file-body .file-tool-note')).toContainText(/saved|changed on disk/);
   expect(fs.readFileSync(file, 'utf8')).toBe('the worker saved again');
+});
+
+// The owner, 2026-12-23: "on mobile it should use the lightweight non craft
+// version of everything with an option to switch". On a phone-width screen a
+// file in an app's format shows in the built-in viewer, and the switch opens
+// the app for that file.
+test('on a phone a file opens in the built-in viewer, and the switch opens its app', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'sets its own phone width; one project is enough');
+  const home = String(info.project.metadata?.home || '');
+  seedCraftFixture(home);
+  const work = path.join(home, 'work-phone-' + info.project.name);
+  fs.mkdirSync(work, { recursive: true });
+  const file = path.join(work, 'doc.fakecraft');
+  fs.writeFileSync(file, 'hello from disk');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.evaluate(() => (window as any)._toolsList());
+  await page.evaluate(p => (window as any).openFilePreview(p), file);
+  await expect(page.locator('#file-body')).toContainText('hello from disk');
+  await expect(page.locator('#file-body iframe.file-tool-frame')).toHaveCount(0);
+
+  await page.evaluate(p => (window as any)._toolViewSwitch(p, false), file);
+  const app = page.frameLocator('#file-body iframe.file-tool-frame');
+  await expect(app.locator('#doc')).toHaveValue('hello from disk');
 });

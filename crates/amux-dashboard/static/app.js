@@ -39476,8 +39476,19 @@ function _toolsFor(path) {
 // drawer, and from the ⋯ menu's Quick view.
 const _TOOL_VIEW_EXTS = ['.xlsx', '.xls', '.docx'];
 let _fileQuickView = '';   // the path the owner asked to see in the built-in viewer
+// ON A PHONE THE BUILT-IN VIEWER IS THE DEFAULT (owner, 2026-12-23: "on mobile it
+// should use the lightweight non craft version of everything with an option to
+// switch"). A Craft app is a large download that sat on "Loading GridCraft..." on
+// a phone; the ⋯ menu's "Open in <app>" still opens it, for that file.
+let _fileAppView = '';    // the path the owner asked to open in its app on a phone
+function _toolPhone() {
+  try { return !!(window.matchMedia && matchMedia('(max-width: 700px)').matches); } catch (e) { return false; }
+}
+function _toolQuick(path) {
+  return _fileQuickView === path || (_toolPhone() && _fileAppView !== path);
+}
 function _toolViewerFor(path) {
-  if (!_TOOL_VIEW_EXTS.includes(_toolExt(path)) || _fileQuickView === path) return null;
+  if (!_TOOL_VIEW_EXTS.includes(_toolExt(path)) || _toolQuick(path)) return null;
   const { own, other } = _toolsFor(path);
   return own[0] || other[0] || null;
 }
@@ -39491,6 +39502,7 @@ async function _toolViewSwitch(path, quick) {
     s.dirty = false;
   }
   _fileQuickView = quick ? path : '';
+  _fileAppView = quick ? '' : path;
   if (/\.xlsx?$/i.test(path)) _openXlsxPreview(path);
   else if (_fileData && _fileData.path === path) _renderFileBody(_fileData, _fileViewMode);
   else openFilePreview(path);
@@ -40004,7 +40016,7 @@ function _renderFileBody(data, mode) {
   const body = document.getElementById('file-body');
   // A Word file waits for the app list once, like Excel, so the built-in viewer
   // does not draw first and then get replaced.
-  const inApp = !!(data && data.path) && _TOOL_VIEW_EXTS.includes(_toolExt(data.path)) && _fileQuickView !== data.path;
+  const inApp = !!(data && data.path) && _TOOL_VIEW_EXTS.includes(_toolExt(data.path)) && !_toolQuick(data.path);
   if (inApp && _toolsCache === null) {
     _toolTeardown();
     body.className = 'file-overlay-body';
@@ -40030,7 +40042,8 @@ function _renderFileBody(data, mode) {
   // Before the app list has loaded once, the file renders as it always did and
   // is re-rendered in its app if the list says it belongs to one: holding every
   // file for the list delayed every first open (file-view-bottom.spec.ts).
-  if (data && data.path) {
+  // On a phone the file shows in the built-in viewer; the ⋯ menu's Edit opens the app.
+  if (data && data.path && !_toolQuick(data.path)) {
     if (_toolsCache === null) {
       _toolsList().then(() => { if (_fileData === data && _toolsFor(data.path).own.length) _renderFileBody(data, mode); });
     } else {
@@ -43078,6 +43091,7 @@ async function openFilePreview(path, options = {}) {
   // Quick view holds for the file it was chosen on until another file opens;
   // coming back to that file opens it in its app again.
   if (_fileQuickView && _fileQuickView !== path) _fileQuickView = '';
+  if (_fileAppView && _fileAppView !== path) _fileAppView = '';
   // .mdai files open in the dedicated MDAI viewer (owner, AMUX-3317): it shows
   // the node's metadata (model / date / cached), lets you scroll the run
   // versions, and RUNS THE CHAIN on open — none of which the generic file body
