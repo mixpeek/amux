@@ -56,6 +56,8 @@ pub mod loopback_trust;
 pub mod contract_fresh;
 pub mod prod_change;
 pub mod runner;
+pub mod doc_api;
+pub mod doc_merge;
 pub mod done_line;
 pub mod board_intake;
 pub mod board_lifecycle;
@@ -524,6 +526,8 @@ pub fn router_with_connector_transport(
         // (api/fs.rs), same wire shapes.
         .nest("/api/fs", fs::routes().layer(axum::middleware::from_fn(capabilities::fs_gate)))
         .nest("/api/versions", versions::routes().layer(axum::middleware::from_fn(capabilities::fs_gate)))
+        // Edit a text file as a participant in its room (api/doc_api.rs).
+        .nest("/api/doc", doc_api::routes().layer(axum::middleware::from_fn(capabilities::fs_gate)))
         .nest("/api/record-versions", record_versions::routes())
         .route("/api/workers/{name}/capabilities", axum::routing::get(capabilities::view))
         .route("/api/workers/{name}/sandbox", axum::routing::get(cli_sandbox::view))

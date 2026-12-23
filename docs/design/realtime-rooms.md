@@ -125,6 +125,9 @@ Client: `rtJoinY` in app.js, with Yjs from `vendor/yjs.js` (built by
 
   Saves are debounced (700 ms) and forced when a room empties, so a deploy
   loses nothing written.
+- **Edits through the API** (`docs/design/document-edits.md`): a worker's edit is applied to
+  the room's doc by the server and relayed as a `y` whose `from` names the proven caller, with
+  `on_behalf_of` when it acts for a person.
 - **Disk changes.** When a markdown file changes on disk (a worker, another
   editor), the server merges that edit into the doc, keeping live edits
   elsewhere in it, and relays it as a `y` from `server`.

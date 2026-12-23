@@ -973,6 +973,10 @@ jobs:
         run: |
           set -uo pipefail
           python3 tests/cli_post.py
+      - name: amux doc sends the edit it was given and prints the current text when refused
+        run: |
+          set -uo pipefail
+          python3 tests/cli_doc.py
       - name: the multiplayer browser contract's shape holds
         run: |
           set -uo pipefail

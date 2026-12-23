@@ -508,6 +508,18 @@ impl Inner {
         }
     }
 
+    /// Send every member a doc update the server itself made or merged.
+    fn relay_y(&mut self, room: &str, from: Value, update: &[u8]) {
+        let Some(r) = self.rooms.get_mut(room) else { return };
+        r.seq += 1;
+        let seq = r.seq;
+        let members = r.members.clone();
+        let body = json!({"type": "y", "room": room, "from": from, "u": super::rt_y::b64(update)});
+        for m in members {
+            self.send(m, Item::new(Some(room), None, Some(seq), body.clone()));
+        }
+    }
+
     fn leave(&mut self, cid: u64, room: &str, why: &str) {
         let Some(c) = self.clients.get_mut(&cid) else { return };
         if c.rooms.remove(room).is_none() {
@@ -1051,6 +1063,103 @@ fn ensure_y_saver() {
     });
 }
 
+// ── The server's own edits to a document (api/doc_api.rs) ──
+
+pub(crate) struct Edited {
+    /// The whole text now.
+    pub text: String,
+    pub changes: usize,
+    /// The caller's version was not the newest one.
+    pub merged: bool,
+    /// The file's room was live.
+    pub open: bool,
+}
+
+pub(crate) enum NotEdited {
+    /// Why, and the text as it is now.
+    Refused(super::doc_merge::Refused, String),
+    Failed(String),
+}
+
+pub(crate) fn file_room(path: &Path) -> String {
+    format!("file:{}", path.to_string_lossy())
+}
+
+/// A document's text as its readers see it: the room's when one holds it,
+/// else the file's. True when a room does.
+pub(crate) fn doc_text(path: &Path) -> Result<(String, bool), String> {
+    let docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(d) = docs.get(&file_room(path)).filter(|d| d.is_markdown()) {
+        return Ok((d.text(super::rt_y::MD_TEXT), true));
+    }
+    std::fs::read_to_string(path).map(|t| (t, false)).map_err(|e| e.to_string())
+}
+
+/// Make `edits`, written against `version`, to the document at `path`: in its
+/// room when one is open, so every page sees them as they land, otherwise in a
+/// doc opened from the file with the same code. Blocking: file and lock work.
+pub(crate) fn edit_doc(path: &Path, version: Option<&str>, edits: &[super::doc_merge::Edit], who: &super::doc_api::Who) -> Result<Edited, NotEdited> {
+    use super::rt_y::{save_room, Backing, Saved, YRoom, MD_TEXT};
+    let room = file_room(path);
+    let base = version.and_then(|v| super::doc_api::text_of_version(path, v));
+    let plan = |cur: &str| -> Result<(Vec<super::doc_merge::Change>, bool), NotEdited> {
+        let plan = super::doc_merge::plan(base.as_deref(), cur, edits).map_err(|r| NotEdited::Refused(r, cur.to_string()))?;
+        Ok((plan, version.is_some_and(|v| v != super::doc_api::version_of(cur))))
+    };
+    // The hub lock first, always (rt_y::Docs).
+    let mut g = hub().inner.lock().unwrap_or_else(|p| p.into_inner());
+    let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(d) = docs.get_mut(&room).filter(|d| d.is_markdown()) {
+        let (changes, merged) = plan(&d.text(MD_TEXT))?;
+        if changes.is_empty() {
+            return Ok(Edited { text: d.text(MD_TEXT), changes: 0, merged, open: true });
+        }
+        let update = d.edit(&changes, &who.name);
+        drop(docs);
+        g.stats.y_updates += 1;
+        g.relay_y(&room, from_who(who), &update);
+        drop(g);
+        doc_presence(path, who, "editing");
+        // On disk before the caller is answered: it may read the file next. A
+        // change found on disk first takes a pass of its own.
+        for _ in 0..3 {
+            y_save_pass();
+            let docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+            let text = match docs.get(&room) {
+                Some(d) if d.unsaved() => continue,
+                Some(d) => d.text(MD_TEXT),
+                // The last page left, and closing the room saved it.
+                None => std::fs::read_to_string(path).map_err(|e| NotEdited::Failed(e.to_string()))?,
+            };
+            return Ok(Edited { text, changes: changes.len(), merged, open: true });
+        }
+        return Err(NotEdited::Failed("the edit is in the open document but could not be saved to the file yet; it is retried".into()));
+    }
+    drop(g);
+    // Not open. The docs lock is held to the end, so a page that opens the
+    // file meanwhile reads it after this edit is on disk.
+    let mut d = YRoom::open(Backing::Markdown(path.to_path_buf()));
+    let (changes, merged) = plan(&d.text(MD_TEXT))?;
+    if !changes.is_empty() {
+        d.edit(&changes, &who.name);
+        if let Saved::Failed(e) = save_room(&mut d, Instant::now(), true) {
+            return Err(NotEdited::Failed(e));
+        }
+    }
+    Ok(Edited { text: d.text(MD_TEXT), changes: changes.len(), merged, open: false })
+}
+
+/// The `from` of a change the server makes for a caller, from what it proved.
+fn from_who(who: &super::doc_api::Who) -> Value {
+    let color = COLORS[who.actor.bytes().map(usize::from).sum::<usize>() % COLORS.len()];
+    json!({"cid": 0, "actor": who.actor, "label": who.label(), "color": color, "on_behalf_of": who.on_behalf_of})
+}
+
+/// Tell the pages in a document's room that `who` is `doing` something in it.
+pub(crate) fn doc_presence(path: &Path, who: &super::doc_api::Who, doing: &str) -> usize {
+    presence_from(&file_room(path), from_who(who), &format!("p:{}", who.actor), json!({"doing": doing, "ttl_ms": 8000}))
+}
+
 pub(crate) fn y_save_pass() {
     let now = Instant::now();
     let mut relay: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1091,15 +1200,7 @@ pub(crate) fn y_save_pass() {
     for (room, u) in relay {
         g.stats.y_disk_readbacks += 1;
         tracing::info!(room = %room, verdict = "rt_y_disk_readback", "a shared file changed on disk; the change was merged into its room");
-        let Some(r) = g.rooms.get_mut(&room) else { continue };
-        r.seq += 1;
-        let seq = r.seq;
-        let members = r.members.clone();
-        let body = json!({"type": "y", "room": room, "from": {"cid": 0, "actor": "server", "label": "file on disk", "color": "#5A5A5A"},
-            "u": super::rt_y::b64(&u)});
-        for m in members {
-            g.send(m, Item::new(Some(&room), None, Some(seq), body.clone()));
-        }
+        g.relay_y(&room, json!({"cid": 0, "actor": "server", "label": "file on disk", "color": "#5A5A5A"}), &u);
     }
     // After the relays, so a page has the text before it hears it is saved.
     for (room, disk) in saved {
@@ -1114,13 +1215,17 @@ pub(crate) fn y_save_pass() {
 /// the typing list for `worker:<name>`. Nothing is sent when nobody is in
 /// the room. Returns how many members got it.
 pub(crate) fn server_presence(room: &str, label: &str, data: Value) -> usize {
+    presence_from(room, json!({"cid": 0, "actor": "server", "label": label, "color": "#5A5A5A"}), "p:server", data)
+}
+
+fn presence_from(room: &str, from: Value, key: &str, data: Value) -> usize {
     let mut g = hub().inner.lock().unwrap_or_else(|p| p.into_inner());
     let Some(r) = g.rooms.get(room) else { return 0 };
     let members = r.members.clone();
-    let body = json!({"type": "presence", "room": room, "from": {"cid": 0, "actor": "server", "label": label, "color": "#5A5A5A"}, "data": data});
+    let body = json!({"type": "presence", "room": room, "from": from, "data": data});
     g.stats.presence += 1;
     for m in &members {
-        g.send(*m, Item::state(Some(room), Some("p:server".into()), body.clone()));
+        g.send(*m, Item::state(Some(room), Some(key.to_string()), body.clone()));
     }
     members.len()
 }

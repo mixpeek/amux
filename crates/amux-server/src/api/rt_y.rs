@@ -35,7 +35,7 @@ pub(crate) const MD_TEXT: &str = "content";
 /// How long a doc waits after its last change before it is saved.
 pub(crate) const SAVE_DEBOUNCE_MS: u128 = 700;
 /// The largest markdown file a room will mirror (bigger stays a plain file).
-const MAX_MD_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_MD_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Backing {
@@ -66,6 +66,9 @@ pub(crate) struct YRoom {
     /// Who changed the doc since its last save, so the saved version names
     /// them instead of a fixed "editor" (A13).
     editors: Vec<String>,
+    /// The next save pass writes this doc without waiting out the debounce:
+    /// an API caller reads the file as soon as it is answered.
+    save_soon: bool,
 }
 
 /// A file replaced by unlink and create is missing for a moment; only one
@@ -120,7 +123,7 @@ impl YRoom {
     /// or nothing.
     pub(crate) fn open(backing: Backing) -> Self {
         let doc = new_doc();
-        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, told_saved: None, gone: None, editors: Vec::new() };
+        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, told_saved: None, gone: None, editors: Vec::new(), save_soon: false };
         match room.backing.clone() {
             Backing::Doc(path) => {
                 if let Ok(bytes) = std::fs::read(&path) {
@@ -163,9 +166,7 @@ impl YRoom {
     /// Apply a member's update and remember who made it, for the saved version.
     pub(crate) fn apply_from(&mut self, bytes: &[u8], actor: &str) -> Result<(), String> {
         self.apply(bytes)?;
-        if !actor.is_empty() && !self.editors.iter().any(|e| e == actor) {
-            self.editors.push(actor.to_string());
-        }
+        self.changed_by(actor);
         Ok(())
     }
 
@@ -227,6 +228,44 @@ impl YRoom {
         Ok(Some(upd))
     }
 
+    pub(crate) fn is_markdown(&self) -> bool {
+        matches!(self.backing, Backing::Markdown(_))
+    }
+
+    /// An edit the server made is not in the file yet.
+    pub(crate) fn unsaved(&self) -> bool {
+        self.save_soon && self.dirty.is_some()
+    }
+
+    /// Make the server's own edits to the shared text for `who` (`changes` in
+    /// order, against the text as it is now). Returns the update to relay.
+    pub(crate) fn edit(&mut self, changes: &[super::doc_merge::Change], who: &str) -> Vec<u8> {
+        let t = self.doc.get_or_insert_text(MD_TEXT);
+        let before = self.doc.transact().state_vector();
+        {
+            let mut txn = self.doc.transact_mut();
+            // Last first, so the earlier offsets stay true.
+            for (at, del, ins) in changes.iter().rev() {
+                if *del > 0 {
+                    t.remove_range(&mut txn, *at, *del);
+                }
+                if !ins.is_empty() {
+                    t.insert(&mut txn, *at, ins);
+                }
+            }
+        }
+        self.changed_by(who);
+        self.save_soon = true;
+        self.doc.transact().encode_state_as_update_v1(&before)
+    }
+
+    fn changed_by(&mut self, actor: &str) {
+        self.dirty = Some(Instant::now());
+        if !actor.is_empty() && !self.editors.iter().any(|e| e == actor) {
+            self.editors.push(actor.to_string());
+        }
+    }
+
     /// The whole doc as one update, or what a client holding `sv` is missing.
     pub(crate) fn state(&self, sv: Option<&[u8]>) -> Vec<u8> {
         let sv = sv.and_then(|b| StateVector::decode_v1(b).ok()).unwrap_or_default();
@@ -260,7 +299,7 @@ pub(crate) enum Saved {
 /// Save a room if its debounce has passed, and for a markdown file pick up a
 /// change made on disk by something else.
 pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
-    let due = r.dirty.is_some_and(|t| force || now.duration_since(t).as_millis() >= SAVE_DEBOUNCE_MS);
+    let due = r.dirty.is_some_and(|t| force || r.save_soon || now.duration_since(t).as_millis() >= SAVE_DEBOUNCE_MS);
     match r.backing.clone() {
         Backing::Memory => Saved::Nothing,
         Backing::Doc(path) => {
@@ -335,6 +374,7 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
                     r.disk_text = text;
                     r.disk_mtime = mtime(&path);
                     r.dirty = None;
+                    r.save_soon = false;
                     r.sync_base();
                     Saved::Wrote
                 }
@@ -353,7 +393,7 @@ pub(crate) fn text_hash(s: &str) -> u32 {
 /// The edits that turn `old` into `new`, as (offset, deleted length, inserted
 /// text) in UTF-16 units of `old`, in order. Found line by line, so two changes
 /// far apart are two small edits and the lines between them are not touched.
-fn line_edits(old: &str, new: &str) -> Vec<(u32, u32, String)> {
+pub(crate) fn line_edits(old: &str, new: &str) -> Vec<(u32, u32, String)> {
     let (o, n): (Vec<&str>, Vec<&str>) = (old.split_inclusive('\n').collect(), new.split_inclusive('\n').collect());
     let mut pre = 0;
     while pre < o.len() && pre < n.len() && o[pre] == n[pre] {

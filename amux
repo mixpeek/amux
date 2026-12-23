@@ -8608,6 +8608,9 @@ ${BOLD}Dashboard:${RESET}
                                  Float a file as an always-on-top macOS overlay window
   amux files pin <path> [--group G | --global | --worker W]
                                  Pin a file or folder to the file viewer (saved on the server); unpin, pins
+  amux doc read <file>           A text file and its version; amux doc edit <file> --version V
+                                 --find X --replace Y merges your edit into it, live for
+                                 anyone who has it open
   amux history PATH [--show ID]  Versions amux kept of a file, newest first; --stats
   amux restore PATH ID           Write a version back (the current content is kept first)
 
@@ -9555,6 +9558,89 @@ print("%d pin(s) for %s" % (len(d.get("pins") or []), d.get("worker") or "everyo
       echo "{\"path\":\"/abs/path\",\"scope\":\"worker|worker:<w>|group:<g>|global\",\"label\":\"...\"}." ;;
     *) die "amux files: unknown command $sub (pin, unpin, pins)" ;;
   esac
+}
+
+# amux doc read|edit: a text file edited as a participant (api/doc_api.rs). An
+# edit made against an older version is merged, never written over newer text.
+cmd_doc() {
+  local sub="${1:-}"; shift || true
+  local api="${AMUX_API:-https://localhost:8824}" path="" out code
+  case "$sub" in
+    read|edit) ;;
+    -h|--help|help|"") _doc_usage; return 0 ;;
+    *) die "amux doc: unknown command $sub (read, edit)" ;;
+  esac
+  local as_json="" version="" all="" from_stdin="" find="" replace="" has_find="" has_replace=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json) as_json=1; shift ;;
+      --version) version="${2:?--version needs the version a read printed}"; shift 2 ;;
+      --find) [[ $# -ge 2 ]] || die "--find needs text"; find="$2"; has_find=1; shift 2 ;;
+      --replace) [[ $# -ge 2 ]] || die "--replace needs text"; replace="$2"; has_replace=1; shift 2 ;;
+      --all) all=1; shift ;;
+      --edits-stdin) from_stdin=1; shift ;;
+      -h|--help) _doc_usage; return 0 ;;
+      -*) die "amux doc $sub: unknown option $1; nothing was changed" ;;
+      *) [[ -z "$path" ]] || die "amux doc $sub: one file at a time (got $path and $1)"; path="$1"; shift ;;
+    esac
+  done
+  [[ -n "$path" ]] || die "amux doc $sub <file>"
+  [[ "$path" = /* ]] || path="$(cd "$(dirname "$path")" 2>/dev/null && pwd)/$(basename "$path")"
+  if [[ "$sub" == read ]]; then
+    out=$(_curl -sk -m 60 -w $'\n%{http_code}' -G -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+          --data-urlencode "path=$path" "$api/api/doc") || true
+  else
+    [[ -n "$from_stdin" || ( -n "$has_find" && -n "$has_replace" ) ]] \
+      || die "amux doc edit: say what to change with --find and --replace, or --edits-stdin"
+    [[ -z "$from_stdin" || -z "$has_find$has_replace" ]] || die "amux doc edit: use --find and --replace, or --edits-stdin, not both"
+    local body
+    body=$(P="$path" V="$version" F="$find" R="$replace" ALL="$all" STDIN="$from_stdin" python3 -c 'import json, os, sys
+e = os.environ
+if e["STDIN"]:
+    try: edits = json.load(sys.stdin)
+    except ValueError as x: sys.exit("amux doc edit: --edits-stdin is not JSON: %s" % x)
+    if isinstance(edits, dict): edits = [edits]
+else:
+    edits = [{"find": e["F"], "replace": e["R"], "all": bool(e["ALL"])}]
+print(json.dumps({"path": e["P"], "version": e["V"], "edits": edits}))') || return 2
+    out=$(printf '%s' "$body" | _curl -sk -m 60 -w $'\n%{http_code}' -X POST -H 'Content-Type: application/json' \
+          -H "X-Amux-Session: ${AMUX_SESSION:-}" --data-binary @- "$api/api/doc/edit") || true
+  fi
+  code="${out##*$'\n'}"; out="${out%$'\n'*}"
+  if [[ -n "$as_json" ]]; then
+    printf '%s\n' "$out"
+    [[ "$code" == 2?? ]]; return
+  fi
+  # Through a pipe: a document is larger than an environment variable may be.
+  printf '%s' "$out" | CODE="$code" SUB="$sub" python3 -c 'import json, os, sys
+code, sub = os.environ["CODE"], os.environ["SUB"]
+try: d = json.load(sys.stdin)
+except ValueError: sys.exit("amux doc %s: no answer from the server (HTTP %s)" % (sub, code or "none"))
+if not code.startswith("2"):
+    if d.get("content") is not None:
+        sys.stdout.write(d["content"])
+        print("version %s" % d.get("version"), file=sys.stderr)
+        sys.exit("amux doc %s: nothing was changed: %s (%s, edit %s). The current text is above." % (sub, d.get("error"), d.get("code"), d.get("edit")))
+    sys.exit("amux doc %s: %s (HTTP %s)" % (sub, d.get("error") or "failed", code))
+if sub == "read":
+    sys.stdout.write(d["content"])
+    print("version %s%s" % (d["version"], " (open now)" if d.get("open") else ""), file=sys.stderr)
+else:
+    who = d.get("actor") if d.get("actor") != "anonymous" else "unproven %s" % (d.get("claimed") or "caller")
+    print("%s change(s) to %s as %s%s%s" % (d["changes"], d["path"], who,
+        ", merged with newer text" if d.get("merged") else "", ", live in the open document" if d.get("open") else ""))
+    print("version %s" % d["version"])'
+}
+
+_doc_usage() {
+  echo "Usage: amux doc read <file> [--json]"
+  echo "       amux doc edit <file> [--version V] --find <text> --replace <text> [--all]"
+  echo "       amux doc edit <file> [--version V] --edits-stdin    (JSON: one edit or a list)"
+  echo "Edit a text file other people may have open. read prints the text, and its version on stderr."
+  echo "Edits made against an older version are merged with what changed since; pages that have the"
+  echo "file open see them at once, under your name. An edit whose text is gone changes nothing,"
+  echo "prints the current text and exits 1. Each edit is {\"find\",\"replace\",\"all\"?} or"
+  echo "{\"start\",\"end\",\"text\"} with UTF-16 offsets into that version. API: GET /api/doc, POST /api/doc/edit."
 }
 
 cmd_pin() {
@@ -19487,6 +19573,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     url)              shift; cmd_url "$@" ;;
     pin)              shift; cmd_pin "$@" ;;
     files)            shift; cmd_files "$@" ;;
+    doc)              shift; cmd_doc "$@" ;;
     help|--help|-h)
       # `amux help computer` is how the access-ladder rule names this verb.
       if [[ "${2:-}" == "computer" || "${2:-}" == "cu" ]]; then cmd_computer help; else cmd_help; fi ;;
