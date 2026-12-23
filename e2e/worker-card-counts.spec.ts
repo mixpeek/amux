@@ -18,7 +18,9 @@ async function appTokens(page: Page): Promise<{ token: string; ui: string }> {
 }
 
 test('worker card shows the truthful board status breakdown on the sched row', async ({ page, request }, testInfo) => {
-  test.setTimeout(60_000);
+  // More than its own waits add up to (45 + 20 + 15 + 15 + 15 s, twice a page
+  // load): at 60 s a loaded Mac ended the test inside a wait that was still good.
+  test.setTimeout(180_000);
   await page.goto('/');
   const { token, ui } = await appTokens(page);
   const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
