@@ -96954,10 +96954,12 @@ function _obRenderSide(it, where = 'main') {
       : (route.ok === false ? '<button class="btn ob-card-btn" onclick="_obLeavePeek(' + q + ');switchView(\'connectors\')">Connect it</button>' : ''))
     + (it.via === 'browser' && it.state === 'approved' && it.window_until ? '<div class="ob-dim">The worker may post until ' + esc(new Date(it.window_until * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + '</div>' : '')
     + '</div>';
+  // The worker's name is the card's headline, like the recipient's above, so
+  // the card does not say "Worker" twice (owner, 2026-12-23: "This doesnt feel right").
   html += '<div class="ob-card"><div class="ob-card-h">Worker</div>'
-    + '<div class="ob-kv"><span>Worker</span><span>' + esc(it.worker || '-') + '</span></div>'
+    + '<div class="ob-person"><div class="ob-person-name">' + esc(it.worker || 'Unknown') + '</div></div>'
     + '<div class="ob-kv"><span>Asked</span><span>' + esc(new Date(it.created * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</span></div>'
-    + (it.card ? '<div class="ob-kv"><span>Card</span><span>' + esc(it.card) + '</span></div>' : '')
+    + (it.card ? '<div class="ob-kv"><span>Card</span><span><a href="#issue=' + encodeURIComponent(it.card) + '" onclick="_obLeavePeek(' + q + ')">' + esc(it.card) + '</a></span></div>' : '')
     + (it.worker && where !== 'peek' ? '<button class="btn ob-card-btn" data-w="' + esc(it.worker) + '" onclick="openPeek(this.dataset.w)">Open worker</button>' : '') + '</div>';
   html += '<div class="ob-card"><div class="ob-card-h">Scheduling</div><div class="ob-dim">'
     + esc(it.scheduled_at ? (it.state === 'sent' ? 'Was due ' : 'Sends ') + _apprWhenText(it.scheduled_at)

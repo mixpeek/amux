@@ -12858,6 +12858,8 @@ details.ob-section > summary { cursor: pointer; }
 .ob-kv { display: flex; justify-content: space-between; gap: var(--space-2); font-size: var(--fs-sm); }
 .ob-kv > span:first-child { color: var(--dim); }
 .ob-kv > span:last-child { text-align: right; word-break: break-word; }
+.ob-kv a { color: var(--accent); text-decoration: none; }
+.ob-kv a:hover { text-decoration: underline; }
 .ob-route { font-size: var(--fs-sm); }
 .ob-route.bad { color: var(--red); font-weight: 600; }
 .ob-card-btn { align-self: flex-start; }
