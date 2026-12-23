@@ -7814,9 +7814,13 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
         .iter()
         .filter_map(|v| v["name"].as_str().map(|s| s.to_lowercase()))
         .collect();
-    for s in python_fleet_sessions(&signals) {
-        if let Some(n) = s["name"].as_str() {
+    for mut s in python_fleet_sessions(&signals) {
+        if let Some(n) = s["name"].as_str().map(str::to_string) {
             if !rust_names.contains(&n.to_lowercase()) {
+                // Home says when a terminal finished; last_activity is only when it was last sent something.
+                if s["work"] == json!(true) {
+                    s["work_ended_at"] = json!(crate::api::work::turn_ended_at(&crate::api::native_status::history(conn, &n)));
+                }
                 out.push(s);
             }
         }

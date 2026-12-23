@@ -937,6 +937,8 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Discard this queued change | `_removeQueuedOperation` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_resourcesLoad` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Retry connection | `_retrySessionRead` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | More for  | `_richFileMenu` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Open  | `_richFileOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Ping server | `_runPing` | async (reads) | no busy state (request after an await); disables itself; failure only in Recent actions | yes | yes |
 | app.js | + Run now | `_runSystemJob` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | Type to ${esc(s.name \|\| this sidecar)} | `_scActivate` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -2030,6 +2032,12 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | clear filter | `_reclaimSetCat` | onclick |
 | app.js | ${_icon(x)} | `_removeConnection` | onclick |
 | app.js | … | `_removeConnection` | onclick |
+| app.js | Download code | `_richCodeSave` | onclick |
+| app.js | Close table | `_richTableClose` | onclick |
+| app.js | Copy | `_richTableCopy` | onclick |
+| app.js | Copy table | `_richTableCopy` | onclick |
+| app.js | Expand table | `_richTableOpen` | onclick |
+| app.js | Download CSV | `_richTableSave` | onclick |
 | app.js | Add | `_scopeBpAddInput` | onclick |
 | app.js | Add to Allow | `_scopeBpMode` | onclick |
 | app.js | Add to Deny | `_scopeBpMode` | onclick |

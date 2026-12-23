@@ -18,6 +18,7 @@
 //! - `POST /api/intent/outcomes {text, outcome?}`: start one, or follow up.
 //! - `GET  /api/intent/outcomes`: every outcome, newest first, with status.
 //! - `GET  /api/intent/outcomes/{id}`: one, with its posts.
+//! - `PATCH /api/intent/outcomes/{id} {title}`: rename it.
 //! - `POST /api/intent/outcomes/{id}/change {worker? | new: true}`.
 //! - `GET  /api/intent/stats`: decisions, overrides and the override rate.
 //! - `GET  /api/intent/home`: which first screen this person gets.
@@ -35,7 +36,7 @@ use std::sync::{OnceLock, RwLock};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/intent/outcomes", get(list).post(start))
-        .route("/api/intent/outcomes/{id}", get(one).delete(remove))
+        .route("/api/intent/outcomes/{id}", get(one).delete(remove).patch(rename))
         .route("/api/intent/outcomes/{id}/change", post(change))
         .route("/api/intent/stats", get(stats))
         .route("/api/intent/home", get(home))
@@ -192,6 +193,9 @@ pub(crate) fn outcome_of(id: &str, recs: &[&super::intent_record::Rec], updated_
         if let Some(rt) = r.data.get("route") {
             o.worker = rt["worker"].as_str().unwrap_or("").to_string();
             o.decision = rt["decision"].clone();
+        }
+        if let Some(t) = r.data["renamed"]["title"].as_str() {
+            o.title = t.to_string();
         }
         if let Some(ch) = r.data.get("change") {
             o.worker = ch["to"].as_str().unwrap_or("").to_string();
@@ -547,6 +551,25 @@ async fn remove(State(state): State<AppState>, headers: axum::http::HeaderMap, P
     Json(json!({"ok": true, "id": id})).into_response()
 }
 
+/// Rename a chat: a record in its own thread, like every other change to it.
+async fn rename(State(state): State<AppState>, headers: axum::http::HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    if headers.contains_key("x-amux-session") {
+        return bad(StatusCode::FORBIDDEN, "renaming a chat is its owner's call");
+    }
+    if get_outcome(&state, &id).is_none() {
+        return bad(StatusCode::NOT_FOUND, format!("no chat {id}"));
+    }
+    let title = super::work::typed_title(body["title"].as_str().unwrap_or(""));
+    if title.is_empty() {
+        return bad(StatusCode::BAD_REQUEST, "a title needs at least one letter");
+    }
+    if let Err(e) = super::intent_record::write(&state, &format!("o:{id}"), "Renamed", json!({"renamed": {"title": title, "ts": now_ms()}})).await {
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    tracing::info!(outcome = %id, measured = true, n_considered = 1, verdict = "chat_renamed", "the owner renamed a chat");
+    Json(json!({"ok": true, "id": id, "title": title})).into_response()
+}
+
 async fn one(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(o) = get_outcome(&state, &id) else { return bad(StatusCode::NOT_FOUND, format!("no outcome {id}")) };
     let posts = posts_of(&state, &id);
@@ -719,6 +742,8 @@ mod tests {
         assert_eq!(o.decision["action"], "create", "a re-route carries its decision");
         assert_eq!(o.overrides.as_array().unwrap().len(), 1, "only a Change is the owner's override");
         assert_eq!(override_stats(&[o])["overridden"], 1);
+        let named = rec(11, 450, json!({"renamed": {"title": "Summer camp", "ts": 450}}));
+        assert_eq!(outcome_of("o1", &[&first, &route, &named], 450).unwrap().title, "Summer camp");
         let gone = rec(12, 500, json!({"deleted": {"ts": 500}}));
         assert!(outcome_of("o1", &[&first, &route, &gone], 500).is_none(), "a deleted chat is on no list");
         // A thread with no first record is not an outcome (o:ideas, o:goals, a stray post).

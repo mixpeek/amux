@@ -15629,12 +15629,12 @@ function _homeRenderList() {
     const working = asked && (fresh || (!!w && !w.archived && ['working', 'starting'].includes(_sessStatusKey(w)))), held = !!(_home.heldConvs && _home.heldConvs.has('o:' + o.id));
     const snip = _homePlainReply(o.latest_reply || '').replace(/[#*_`>]/g, '').slice(0, 140);
     return { at: o.updated_ms, needs: held, working, unseen: !asked && (_home.seen[o.id] || _home.seenFrom) < o.updated_ms, title: o.title || 'Chat', find: (o.latest_reply || '') + ' ' + (o.worker || ''),
-      line: held ? 'An email is waiting for your OK' : working ? 'Working' : asked ? 'No answer yet' : snip || 'Answered',
+      line: held ? 'An email is waiting for your OK' : working ? 'Working since ' + _homeDay(o.updated_ms) : asked ? 'No answer yet' : snip || 'Answered',
       attrs: 'data-outcome="' + esc(o.id) + '" onclick="_homeOpenOutcome(this.dataset.outcome)"', menu: _homeMore('outcome', o.id) };
   }).concat(_chatx.list.map(c => {
     const at = (c.updated || 0) * 1000, sub = String(c.preview || '').replace(/[#*`_>|]+/g, '').replace(/\s+/g, ' ').trim();
     return { at, working: !!c.busy, unseen: !c.busy && c.id !== _chatx.open && (_home.seen[c.id] || _home.seenFrom) < at, title: c.title || 'New chat', find: c.preview || '',
-      line: c.busy ? 'Working' : sub.slice(0, 140) || 'Nothing said yet', attrs: 'data-chat="' + esc(c.id) + '" onclick="_chatxOpen(this.dataset.chat)"', menu: _homeMore('chat', c.id) };
+      line: c.busy ? 'Working since ' + _homeDay(at) : sub.slice(0, 140) || 'Nothing said yet', attrs: 'data-chat="' + esc(c.id) + '" onclick="_chatxOpen(this.dataset.chat)"', menu: _homeMore('chat', c.id) };
   }));
   _homeListHtml(_homeGroupedHtml(items, 'outcomesAll', '_homeRenderList()'));
 }
@@ -15661,7 +15661,7 @@ function _homeGroupedHtml(items, allKey, redraw) {
     return '<div class="home-group"><span>' + g.name + '</span></div>'
       + g.rows.map(x => '<div class="home-line' + (x.working ? ' busy' : '') + '"><button type="button" class="home-row" ' + x.attrs + '>'
       + '<span class="home-line-top"><span class="home-row-title' + (x.unseen ? ' unseen' : '') + '">' + esc(x.title) + '</span>'
-      + (x.at && !x.working ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + '</span>'
+      + (x.at && !x.working && !x.noWhen ? '<span class="home-row-when">' + esc(_homeDay(x.at)) + '</span>' : '') + '</span>'
       + '<span class="home-row-snip' + (x.needs ? ' needs' : x.working ? ' working' : '') + '">'
       + (x.needs || x.working || x.unseen ? '<span class="home-dot' + (x.needs ? ' needs' : x.working ? ' working' : '') + '" role="img" aria-label="' + (x.needs ? 'Needs you' : x.working ? 'Working' : 'New') + '"></span>' : '')
       + esc(x.line) + '</span></button>' + (x.menu || '') + '</div>').join('');
@@ -15690,7 +15690,7 @@ function _homeMenuShow(e, actions) {
 function _homeMenu(e, b) {
   const { kind, id } = b.dataset, open = kind === 'chat' ? () => _chatxOpen(id, true) : null;
   _homeMenuShow(e, [
-    kind === 'chat' ? { key: 'rename', icon: _icon('pencil'), label: 'Rename', go: () => { open(); _chatxAct('rename'); } } : null,
+    { key: 'rename', icon: _icon('pencil'), label: 'Rename', go: () => kind === 'chat' ? (open(), _chatxAct('rename')) : _homeRename(id) },
     kind === 'chat' ? { key: 'push', icon: _icon('send'), label: 'Send to a worker', go: () => { open(); _chatxAct('push'); } }
       : { key: 'change', icon: _icon('send'), label: 'Move to another worker', go: () => _homeChange(id) },
     kind === 'chat' ? { key: 'archive', icon: _icon('package'), label: 'Archive', go: () => { open(); _chatxAct('archive'); } } : null,
@@ -15750,16 +15750,19 @@ function _homeRenderWork() {
   for (const st of starts) if (!_workStartLive[st.id]) _workStartRun(st);
   if (!list.length && !starts.length) return _homeListHtml('<div class="home-none">No terminals yet</div>');
   const html = _homeGroupedHtml(list.map(s => {
-    const k = s.pending || ((s.steering || []).length ? 'starting' : _sessStatusKey(s)), off = k === 'stopped', needs = !off && (k === 'waiting' || k === 'blocked');
-    const at = Number(s.last_activity || 0) * 1000;
-    return { at, needs, working: !off && (k === 'working' || k === 'starting'), title: s.work_title || s.name, find: s.name,
-      // A land in flight (api/work.rs landing_count) is not finished: set and forget, 2026-12-23.
-      line: !needs && k !== 'working' && k !== 'starting' && s.landing > 0 ? 'Landing' : off ? (s.start_error && !s.archived ? 'Did not start' : 'Finished') : needs ? 'Waiting for you' : k === 'starting' ? 'Starting' : k === 'working' ? 'Working' : 'Ready for more',
+    const own = _sessStatusKey(s), k = s.pending || ((s.steering || []).length && own !== 'working' ? 'starting' : own), off = k === 'stopped', needs = !off && (k === 'waiting' || k === 'blocked');
+    // One line per row: what it is doing and when (owner, 2026-12-23). A working one
+    // counts from the last message sent to it, a done one from when its turn ended.
+    const working = !off && (k === 'working' || k === 'starting'), sent = Number(s.last_activity || 0) * 1000, at = working ? sent : Math.max(sent, Number(s.work_ended_at || 0) * 1000);
+    const verb = off ? (s.start_error && !s.archived ? 'Did not start' : 'Completed') : needs ? 'Waiting for you since' : k === 'starting' ? 'Starting since' : k === 'working' ? 'Working since' : 'Answered';
+    // A land in flight (api/work.rs landing_count) is not finished: set and forget, 2026-12-23.
+    const landing = !needs && !working && s.landing > 0;
+    return { at, needs, working, noWhen: true, title: s.work_title || s.name, find: s.name, line: landing ? 'Landing' : at ? verb + ' ' + _homeDay(at) : verb.replace(/ since$/, ''),
       attrs: 'data-work="' + esc(s.name) + '" onclick="_workOpen(this.dataset.work)"',
       menu: '<button type="button" class="home-more" data-work="' + esc(s.name) + '" aria-label="Actions" title="Promote, send to a worker, end" onclick="_workMenu(event,this.dataset.work)">&#x22EF;</button>' };
   }).concat(starts.map(st => {
     const live = _workStartLive[st.id] || {};
-    return { at: st.at, needs: !!live.failed, working: !live.failed, title: st.text.slice(0, 80) || 'Terminal', line: live.failed ? 'Not started' : 'Starting',
+    return { at: st.at, needs: !!live.failed, working: !live.failed, noWhen: true, title: st.text.slice(0, 80) || 'Terminal', line: (live.failed ? 'Did not start ' : 'Starting since ') + _homeDay(st.at),
       attrs: 'data-start="' + esc(st.id) + '" onclick="_workStartShow(this.dataset.start)"' };
   })), 'workAll', '_homeRenderWork()');
   _homeListHtml(html);
@@ -15785,7 +15788,7 @@ function _homeTerm(name) {
 }
 function _workMenu(e, name) {
   const s = _workRows().find(x => x.name === name); if (!s) return;
-  const go = { model: n => _workEdit(n, 'model'), provider: n => _workEdit(n, 'provider'), 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
+  const go = { rename: _workRename, model: n => _workEdit(n, 'model'), provider: n => _workEdit(n, 'provider'), 'work-promote': _workPromote, 'work-export': _workExport, 'work-end': _workEnd, delete: _workDelete };
   _homeMenuShow(e, _workActions(s).map(a => ({ ...a, go: () => go[a.key](name) })));
 }
 // The live list can trail a loaded server by half a minute, so what was just
@@ -15811,6 +15814,7 @@ async function _workDelete(name) {
 function _workActions(s) {
   const n = escJs(s.name);
   return [
+    { key: 'rename', icon: _icon('pencil'), label: 'Rename', run: "_workRename('" + n + "')" },
     { key: 'model', icon: _icon('cpu'), label: 'Change model', run: "_workEdit('" + n + "','model')" },
     { key: 'provider', icon: _icon('arrow-left-right'), label: 'Change provider', run: "_workEdit('" + n + "','provider')" },
     { key: 'work-promote', icon: _icon('arrow-up'), label: 'Promote to a worker', run: "_workPromote('" + n + "')" },
@@ -15902,6 +15906,32 @@ function _workEdit(name, field) {
   editField(name, field, field === 'provider' ? p : sessionConfiguredModel(s), p);
 }
 function _peekModelEdit() { if (peekSession) _workEdit(peekSession, 'model'); }
+// Its title only: the folder, the conversation and the terminal keep their name.
+async function _workRename(name) {
+  closeAllMenus();
+  const s = _workRows().find(x => x.name === name) || {}, was = s.work_title || name;
+  const title = await showPrompt('Rename this terminal', 'Title', was);
+  if (!title || title === was) return;
+  const r = await _homeJson('/api/work/' + encodeURIComponent(name), { method: 'PATCH', body: JSON.stringify({ title }) });
+  if (!r.ok) { showToast('Not renamed: ' + (r.v.error || 'please try again'), 'error'); return; }
+  const live = (sessions || []).find(x => x.name === name), pend = _home.pend[name];
+  if (live) live.work_title = r.v.title;
+  if (pend && pend.row) pend.row.work_title = r.v.title;
+  // The open terminal is its own page: its heading is told, since its list comes later.
+  if (_home.term === name) try { document.getElementById('home-term').contentDocument.getElementById('peek-title').textContent = r.v.title; } catch (e) { console.warn('[home] the open terminal shows the new title on its next refresh', e); }
+  if (activeView === 'home') _homeRenderWork();
+  fetchSessions();
+}
+async function _homeRename(id) {
+  const o = _home.outcomes.find(x => x.id === id) || {};
+  const title = await showPrompt('Rename this chat', 'Title', o.title || '');
+  if (!title || title === o.title) return;
+  const r = await _homeJson('/api/intent/outcomes/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ title }) });
+  if (!r.ok) { showToast('Not renamed: ' + (r.v.error || 'please try again'), 'error'); return; }
+  o.title = r.v.title;
+  if (_home.open === id) _homeLoadOutcome(id, true);
+  _homeRenderList();
+}
 async function _workPromote(name) {
   closeAllMenus();
   const want = await showPrompt('Promote to a worker\nIt keeps this conversation and joins your other workers.', 'Worker name', name);
@@ -22689,21 +22719,164 @@ function _chatLinkify(html) {
 // Markdown file links need the worker's cwd just like plain output paths.
 // The shared renderer and delegated handler preserve labels, sanitize HTML,
 // and leave external URLs and heading anchors with their usual behavior.
-function _chatMarkdown(text) {
+function _chatMarkdown(text, opts) {
   const dir = typeof peekSessionDir === 'string' ? peekSessionDir : '';
   const base = dir ? dir.replace(/\/$/, '') + '/.amux-chat.md' : '';
-  return _chatLinkify(renderMarkdown(text, base));
+  return _richHtml(_chatLinkify(renderMarkdown(text, base)), opts);
 }
 
-// COPY LIKE OPENAI'S CHAT (owner, 2026-10-08): a finished reply copies its raw
-// text from the meta line, and every code block in it has its own Copy.
-function _chatCodeCopy(html) {
-  return html.replace(/<pre(\s[^>]*)?>/g, (m0) => '<div class="chat-code"><button type="button" class="chat-code-copy" onclick="_chatCopy(this)" title="Copy code" aria-label="Copy code">Copy</button>' + m0)
-    .replace(/<\/pre>/g, '</pre></div>');
+// RICH ANSWERS (owner, 2026-12-23: "in chat (home chat, worker chat, etc.) we
+// should have the same kind of rich output as chatgpt ... for any sort of chat ux
+// in amux"). Every chat surface passes its sanitized, linked HTML through here:
+// - a link to a service amux knows shows that service's mark;
+// - a table copies as a table and opens full screen;
+// - a code block names its language, is highlighted, copies and downloads;
+// - `files`: what the answer hands over ends it as cards that open.
+// Markdown is all a model writes; nothing here needs a special syntax.
+// docs/design/chat-rich-answers.md.
+const _RICH_SOURCES = [
+  [/^mail\.google\.com$/, 'Gmail', '/connectors/google-gmail.png'],
+  [/^(drive|docs|sheets|slides)\.google\.com$/, 'Google Drive', '/connectors/google-drive.png'],
+  [/^calendar\.google\.com$/, 'Google Calendar', '/connectors/google-calendar.png'],
+  [/(^|\.)slack\.com$/, 'Slack', '/connectors/slack.png'],
+  [/^(t\.me|web\.telegram\.org)$/, 'Telegram', '/connectors/telegram.svg'],
+  [/^(gist\.)?github\.com$/, 'GitHub', ''],
+];
+const _RICH_GITHUB = '<svg class="rich-src" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2 0 1.9 1.2 1.9 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.3-3.1-.2-.4-.6-1.6 0-3.2 0 0 1-.3 3.4 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8 0 3.2.9.8 1.3 1.9 1.3 3.2 0 4.6-2.8 5.6-5.5 5.9.5.4.9 1 .9 2.2v3.3c0 .3.1.7.8.6A12 12 0 0 0 12 .3"/></svg>';
+function _richSource(href) {
+  let host = '';
+  try { host = new URL(href).hostname.toLowerCase(); } catch (e) { return null; }
+  const hit = _RICH_SOURCES.find(x => x[0].test(host));
+  return hit ? { name: hit[1], icon: hit[2] ? '<img class="rich-src" src="' + hit[2] + '" alt="">' : _RICH_GITHUB } : null;
+}
+// What a person opens rather than reads in the answer: [extension, its name, icon].
+const _RICH_KINDS = [
+  [/^(docx?|odt|rtf)$/, 'Document', 'file-text'], [/^pdf$/, 'PDF', 'file-text'], [/^(pptx?|key|odp)$/, 'Slides', 'presentation'],
+  [/^(xlsx?|ods|csv|tsv)$/, 'Spreadsheet', 'table-2'], [/^(mp4|mov|webm|m4v)$/, 'Video', 'film'], [/^(mp3|m4a|wav|flac)$/, 'Audio', 'music'],
+  [/^(png|jpe?g|gif|webp|svg|heic|psd|ai|fig)$/, 'Image', 'image'], [/^html?$/, 'Web page', 'globe'], [/^(zip|dmg|epub)$/, 'File', 'archive'],
+];
+const _RICH_FILES_MAX = 4;
+function _richKind(path) {
+  const ext = (/\.([a-z0-9]{1,5})$/i.exec(path) || [])[1];
+  const hit = ext && _RICH_KINDS.find(k => k[0].test(ext.toLowerCase()));
+  return hit ? { label: hit[1], icon: hit[2], ext: ext.toLowerCase() } : null;
+}
+// The files an answer hands over, each once. A longer list is already a list to
+// click through, so it gets no cards.
+function _richFilesHtml(root) {
+  const seen = new Map();
+  root.querySelectorAll('.md-file-link[data-file]:not([data-dir]), .file-link[data-path], .md-link[data-path], a[href^="https://drive.google.com/file/"], a[href^="https://docs.google.com/"]').forEach(a => {
+    if (a.closest('pre')) return;
+    const url = a.dataset.file || a.dataset.path ? '' : a.href, path = (a.dataset.file || a.dataset.path || '').replace(/(?::\d+){1,2}$/, '');
+    const kind = url ? { label: (_richSource(url) || {}).name || 'Link', html: (_richSource(url) || {}).icon || '' } : _richKind(path);
+    if (!kind || seen.has(url || path)) return;
+    seen.set(url || path, { url, path, kind, name: url ? a.textContent.trim() : path.split('/').pop(), md: !!a.dataset.file });
+  });
+  if (!seen.size || seen.size > _RICH_FILES_MAX) return '';
+  return '<div class="rich-files">' + [...seen.values()].map(f => {
+    const text = '<span class="rich-file-ico" aria-hidden="true">' + (f.url ? f.kind.html : _icon(f.kind.icon)) + '</span><span class="rich-file-t"><span class="rich-file-n">' + esc(f.name)
+      + '</span><span class="rich-file-k">' + esc(f.kind.label + (f.kind.ext && f.kind.label.toLowerCase() !== f.kind.ext ? ' · ' + f.kind.ext.toUpperCase() : '')) + '</span></span>';
+    if (f.url) return '<div class="rich-file">' + text + '<a class="btn" href="' + esc(f.url) + '" target="_blank" rel="noopener" aria-label="Open ' + esc(f.name) + '">Open</a></div>';
+    const at = f.md ? 'class="rich-file md-file-link-card" data-file="' : 'class="rich-file" data-path="';
+    return '<div ' + at + esc(f.path) + '" title="' + esc(f.path) + '">' + text + '<button type="button" class="btn" aria-label="Open ' + esc(f.name) + '" onclick="_richFileOpen(this)">Open</button>'
+      + '<button type="button" class="btn rich-file-more" aria-label="More for ' + esc(f.name) + '" aria-haspopup="menu" onclick="_richFileMenu(event,this)">' + _icon('chevron-down') + '</button></div>';
+  }).join('') + '</div>';
+}
+function _richFileOpen(btn) {
+  const d = btn.closest('.rich-file').dataset;
+  if (d.file || /^[~/]/.test(d.path)) openFilePreview(d.file || d.path); else _openPathFromOutput(d.path);
+}
+// The menu a right-click on the file's link has.
+function _richFileMenu(e, btn) {
+  const d = btn.closest('.rich-file').dataset, link = document.createElement('span');
+  if (d.file) { link.className = 'md-file-link'; link.dataset.file = d.file; } else { link.className = 'file-link'; link.dataset.path = d.path; }
+  _fileCtxMenu(e, link);
+}
+function _richLang(code) { const m = /(?:^|\s)language-([\w+#.-]+)/.exec(code ? code.className : ''); return m ? m[1].toLowerCase() : ''; }
+const _RICH_LANG_NAMES = { js: 'JavaScript', javascript: 'JavaScript', ts: 'TypeScript', typescript: 'TypeScript', py: 'Python', python: 'Python', sh: 'Shell', bash: 'Bash', zsh: 'Shell', json: 'JSON', yaml: 'YAML', yml: 'YAML', html: 'HTML', css: 'CSS', sql: 'SQL', rs: 'Rust', rust: 'Rust', go: 'Go', md: 'Markdown', diff: 'Diff', toml: 'TOML' };
+const _RICH_LANG_EXT = { javascript: 'js', typescript: 'ts', python: 'py', bash: 'sh', shell: 'sh', zsh: 'sh', rust: 'rs', markdown: 'md', text: 'txt', plaintext: 'txt', yml: 'yaml' };
+function _richHtml(html, opts) {
+  opts = opts || {};
+  if (!html || !/<(a|pre|table|span)[\s>]/i.test(html)) return html;
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  const root = t.content;
+  const files = opts.files ? _richFilesHtml(root) : '';
+  root.querySelectorAll('a[href^="http"]').forEach(a => {
+    if (a.querySelector('img, svg') || a.closest('pre')) return;
+    const src = _richSource(a.getAttribute('href'));
+    if (src) { a.insertAdjacentHTML('afterbegin', src.icon); if (!a.title) a.title = src.name; }
+  });
+  root.querySelectorAll('.table-scroll').forEach(w => {
+    const box = document.createElement('div');
+    box.className = 'rich-table';
+    w.replaceWith(box);
+    box.append(w);
+    box.insertAdjacentHTML('beforeend', '<div class="rich-bar"><button type="button" class="btn rich-btn" onclick="_richTableCopy(this)" aria-label="Copy table" title="Copy table">' + _icon('copy')
+      + '</button><button type="button" class="btn rich-btn" onclick="_richTableOpen(this)" aria-label="Expand table" title="Expand table">' + _icon('maximize-2') + '</button></div>');
+  });
+  root.querySelectorAll('pre').forEach(pre => {
+    const code = pre.querySelector('code'), lang = _richLang(code);
+    if (lang === 'mermaid' || pre.closest('.chat-code')) return;   // drawn as a diagram (_mermaidHydrate)
+    if (code && lang && !opts.live && window.hljs && hljs.getLanguage(lang) && code.textContent.length <= 60000 && !code.children.length) {
+      try { code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value; code.classList.add('hljs'); } catch (e) { console.warn('[chat] code not highlighted', lang, e); }
+    }
+    const box = document.createElement('div');
+    box.className = 'chat-code';
+    pre.replaceWith(box);
+    box.innerHTML = '<div class="chat-code-head"><span class="chat-code-lang">' + esc(_RICH_LANG_NAMES[lang] || lang || 'Code') + '</span>'
+      + '<button type="button" class="btn rich-btn" data-lang="' + esc(lang) + '" onclick="_richCodeSave(this)" title="Download code" aria-label="Download code">' + _icon('download') + '</button>'
+      + '<button type="button" class="chat-code-copy" onclick="_chatCopy(this)" title="Copy code" aria-label="Copy code">Copy</button></div>';
+    box.append(pre);
+  });
+  const out = document.createElement('div');
+  out.append(root);
+  return out.innerHTML + files;
+}
+function _richSaveText(name, text, type) {
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type }));
+  a.href = url; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function _richCodeSave(btn) {
+  const lang = btn.dataset.lang || '';
+  _richSaveText('code.' + (_RICH_LANG_EXT[lang] || (/^[a-z]{1,5}$/.test(lang) ? lang : 'txt')), btn.closest('.chat-code').querySelector('pre').innerText, 'text/plain');
+}
+function _richRows(table) { return [...table.rows].map(r => [...r.cells].map(c => c.innerText.replace(/\s+/g, ' ').trim())); }
+// As a table into a document or sheet, as tab-separated text anywhere else.
+async function _richTableCopy(btn) {
+  const table = btn.closest('.rich-table, .rich-full').querySelector('table'), text = _richRows(table).map(r => r.join('\t')).join('\n');
+  let ok = false;
+  try {
+    const plain = document.createElement('table');
+    _richRows(table).forEach((r, i) => { const tr = plain.insertRow(); r.forEach(c => { const cell = document.createElement(i ? 'td' : 'th'); cell.textContent = c; tr.append(cell); }); });
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([plain.outerHTML], { type: 'text/html' }) })]);
+    ok = true;
+  } catch (e) { try { await navigator.clipboard.writeText(text); ok = true; } catch (e2) { console.warn('[chat] table not copied', e2); } }
+  showToast(ok ? 'Table copied' : 'The browser did not allow copying', ok ? undefined : 'error');
+}
+function _richTableClose() { const o = document.getElementById('rich-full'); if (!o) return; o.remove(); document.removeEventListener('keydown', _richTableKey, true); }
+function _richTableKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _richTableClose(); } }
+function _richTableOpen(btn) {
+  const table = btn.closest('.rich-table').querySelector('table').cloneNode(true);
+  _richTableClose();
+  const o = document.createElement('div');
+  o.id = 'rich-full'; o.className = 'rich-full'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Table');
+  o.innerHTML = '<div class="rich-full-bar"><button type="button" class="btn" onclick="_richTableCopy(this)">Copy</button><button type="button" class="btn" onclick="_richTableSave(this)">Download CSV</button>'
+    + '<button type="button" class="btn rich-full-x" onclick="_richTableClose()" aria-label="Close table">' + _icon('x') + '</button></div><div class="rich-full-body chat-bubble"></div>';
+  o.lastElementChild.append(table);
+  document.body.append(o);
+  document.addEventListener('keydown', _richTableKey, true);
+  o.querySelector('.rich-full-x').focus();
+}
+function _richTableSave(btn) {
+  const q = c => /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c;
+  _richSaveText('table.csv', _richRows(btn.closest('.rich-full').querySelector('table')).map(r => r.map(q).join(',')).join('\n') + '\n', 'text/csv');
 }
 async function _chatCopy(btn) {
   const text = btn.dataset.copy != null ? decodeURIComponent(btn.dataset.copy)
-    : (btn.parentElement.querySelector('pre')?.innerText || '');
+    : (btn.closest('.chat-code')?.querySelector('pre')?.innerText || '');
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; }
   catch (e) {
@@ -22713,9 +22886,9 @@ async function _chatCopy(btn) {
     try { ok = document.execCommand('copy'); } catch (e2) {}
     ta.remove();
   }
-  const was = btn.textContent;
-  btn.textContent = ok ? 'Copied' : 'Copy failed';
-  setTimeout(() => { btn.textContent = was; }, 1500);
+  const was = btn.innerHTML, say = ok ? 'Copied' : 'Copy failed';
+  btn.innerHTML = btn.classList.contains('chat-act') ? _icon(ok ? 'check' : 'x') + '<span class="sr-only">' + say + '</span>' : say;
+  setTimeout(() => { btn.innerHTML = was; }, 1500);
 }
 
 // READ ALOUD BESIDE COPY (owner, 2026-10-13: "in chat next to the Copy button
@@ -22732,16 +22905,18 @@ function _chatReadLabel(ph) { return ph === 'loading' ? 'Loading…' : ph === 'p
 function _chatReadBtnHtml(m) {
   const key = _chatReadKey(m);
   const ph = _chatReadPhase(key);
-  return ' <button type="button" class="chat-copy-btn chat-read-btn" data-ra-key="' + esc(key) + '" data-ra-phase="' + ph
+  return ' <button type="button" class="chat-copy-btn chat-act chat-read-btn" data-ra-key="' + esc(key) + '" data-ra-phase="' + ph
     + '" data-read="' + encodeURIComponent(m.text) + '" onclick="_chatReadAloud(this)" title="Read reply aloud"'
     + ' aria-pressed="' + (ph !== 'idle') + '" aria-label="' + (ph === 'idle' ? 'Read reply aloud' : 'Stop reading') + '">'
-    + _chatReadLabel(ph) + '</button>';
+    + _chatReadFace(ph) + '</button>';
 }
+// An icon at rest; while it loads or speaks, the word says what a press does.
+function _chatReadFace(ph) { return ph === 'idle' ? _icon('volume-2') + '<span class="sr-only">' + _chatReadLabel(ph) + '</span>' : _chatReadLabel(ph); }
 function _chatReadPaint() {
   document.querySelectorAll('.chat-read-btn').forEach(b => {
     const ph = _chatReadPhase(b.dataset.raKey || '');
     b.dataset.raPhase = ph;
-    b.textContent = _chatReadLabel(ph);
+    b.innerHTML = _chatReadFace(ph);
     b.setAttribute('aria-pressed', String(ph !== 'idle'));
     b.setAttribute('aria-label', ph === 'idle' ? 'Read reply aloud' : 'Stop reading');
   });
@@ -22974,9 +23149,9 @@ function _chatMessageHtml(m) {
   // The work row already says how long it took.
   const more = head || !m.duration_ms ? [] : [_chatSecs(m.duration_ms)];
   more.push(..._chatUsageBits(m));
-  const copy = m.text ? ' <button type="button" class="chat-copy-btn" data-copy="' + encodeURIComponent(m.text) + '" onclick="_chatCopy(this)" title="Copy reply" aria-label="Copy reply">Copy</button>'
+  const copy = m.text ? ' <button type="button" class="chat-copy-btn chat-act" data-copy="' + encodeURIComponent(m.text) + '" onclick="_chatCopy(this)" title="Copy reply" aria-label="Copy reply">' + _icon('copy') + '<span class="sr-only">Copy</span></button>'
     + _chatReadBtnHtml(m) : '';
-  return _chatBubble('assistant', head + _chatCodeCopy(_chatMarkdown(m.text || '')), esc(bits.filter(Boolean).join(' · '))
+  return _chatBubble('assistant', head + _chatMarkdown(m.text || '', { files: true }), esc(bits.filter(Boolean).join(' · '))
     + (more.length ? '<span class="chat-meta-more"> · ' + esc(more.join(' · ')) + '</span>' : '') + copy,
     m.interrupted ? 'is-interrupted' : 'is-settled');
 }
@@ -23287,7 +23462,7 @@ function _chatPaintLive() {
   // remend closes an unfinished fence, link or emphasis for this frame only
   // (Streamdown's healing step), so raw markup never flashes.
   const healed = _chatHoldPartialTable((typeof remend === 'function') ? remend(tailRaw) : tailRaw);
-  if (L.tailRaw !== tailRaw) { L.tail.innerHTML = healed ? _chatMarkdown(healed) : ''; L.tailRaw = tailRaw; }
+  if (L.tailRaw !== tailRaw) { L.tail.innerHTML = healed ? _chatMarkdown(healed, { live: true }) : ''; L.tailRaw = tailRaw; }
   _chatLiveWork();
   L.typing.hidden = !!st.text || !L.work.hidden;
   L.root.classList.toggle('has-text', !!st.text);
@@ -76803,7 +76978,7 @@ function _peekAskToggle() {
 function _askFormat(answer) {
   const box = document.createElement('div');
   box.className = 'ask-md markdown md-content';
-  box.innerHTML = renderMarkdown(String(answer || '').replace(/^\s+/, ''));
+  box.innerHTML = _richHtml(renderMarkdown(String(answer || '').replace(/^\s+/, '')), { files: true });
   const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   const hits = [];
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
@@ -89755,11 +89930,11 @@ function _cvBodyHtml(p) {
     const k = names[tok.replace(/\.$/, '').toLowerCase()];
     return k ? pre + '<span class="cv-mention' + (k === me ? ' me' : '') + '">@' + tok + '</span>' : m;
   });
-  return h + _cvThumbsHtml(body);
+  return _richHtml(h, { files: !/^person:/.test(p.author_key || '') && !_cvImageRefs(body).length }) + _cvThumbsHtml(body);
 }
 // Files, cards and workers named in rendered text open on a click.
 function _cvEnrichHtml(html, body) {
-  return _linkifyCardIds(_linkifyWorkerNames(_cvLinkPaths(html))) + _cvThumbsHtml(body);
+  return _richHtml(_linkifyCardIds(_linkifyWorkerNames(_cvLinkPaths(html))), { files: !_cvImageRefs(body).length }) + _cvThumbsHtml(body);
 }
 function _cvThumbsHtml(body) {
   const imgs = _cvImageRefs(body);
@@ -102096,7 +102271,7 @@ function _facSaid(f, m) {
 const FAC_TURNS = 4;
 function _facTurnHtml(f, m) {
   const s = _facSaid(f, m), r = _fac.replies[m.id], when = esc(_facAgo(m.ts / 1000));
-  const reply = r && r.text ? `<div class="fac-msg fac-it">${renderMarkdown(r.text, f.dir)}</div>` : '';
+  const reply = r && r.text ? `<div class="fac-msg fac-it">${_richHtml(renderMarkdown(r.text, f.dir), { files: true })}</div>` : '';
   if (s.event) return `<section class="fac-turn"><header class="fac-turn-h"><b>${esc(s.event)}</b><span>${when}</span></header>
     <blockquote class="fac-words">${esc(s.words)}</blockquote>${reply || '<p class="fac-sys">Not answered yet.</p>'}</section>`;
   return (s.sys ? `<p class="fac-sys">${esc(s.sys)} · ${when}</p>` : `<div class="fac-msg fac-me">${esc(s.me)}</div>`) + reply;

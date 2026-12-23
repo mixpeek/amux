@@ -3587,7 +3587,7 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/work/{name}",
-        methods: &["GET"],
+        methods: &["GET", "PATCH"],
     },
     RouteEntry {
         path: "/api/work/{name}/send",
@@ -3607,7 +3607,7 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/intent/outcomes/{id}",
-        methods: &["DELETE", "GET"],
+        methods: &["DELETE", "GET", "PATCH"],
     },
     RouteEntry {
         path: "/api/intent/outcomes/{id}/change",

@@ -1458,7 +1458,8 @@ pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &
              `amux peek {worker}` shows its terminal, `amux info {worker}` its configuration, `amux board ls` \
              the board, and you can read files in its directory and in ~/.amux/logs (Read, Grep, Glob). To direct the work, send the worker an \
              instruction with `amux send {worker} --stdin` and tell the owner what you sent. Leave edits in \
-             its checkout to the worker unless the owner asks you to make them.\n\n"
+             its checkout to the worker unless the owner asks you to make them. Form: {}\n\n",
+            super::chat_threads::RICH_ANSWERS
         ));
     }
     let running = super::session_verbs::is_running(worker).await;

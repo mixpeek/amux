@@ -9331,16 +9331,56 @@ body.light .bd-answer-head { color: var(--orange); }
 
 /* Chat copy buttons (owner, 2026-10-08) and room below a code block for its
    scrollbar, which sat on the next paragraph's first line. */
-.chat-code { position:relative; margin:var(--space-1-5) 0 var(--space-3); }
-.chat-code pre { margin:0; padding-bottom:var(--space-3); }
-.chat-code-copy { position:absolute; top:4px; right:4px; z-index:1; font-size:var(--fs-xs); padding:var(--space-0-5) var(--space-2); border-radius:var(--radius-md);
-  border:1px solid var(--border); background:var(--card); color:var(--dim); cursor:pointer; opacity:0.85; }
-.chat-code-copy:hover, .chat-code-copy:focus { opacity:1; color:var(--text); }
+.chat-code { position:relative; margin:var(--space-1-5) 0 var(--space-3); border:1px solid var(--border); border-radius:var(--radius-lg); overflow:hidden; background:color-mix(in srgb, var(--text) 4%, transparent); }
+.chat-code pre, .chat-bubble .chat-code pre { margin:0; padding:var(--space-2-5) var(--space-3) var(--space-3); border-radius:0; background:none; overflow-x:auto; }
+.chat-code-head { display:flex; align-items:center; gap:var(--space-1); padding:var(--space-1) var(--space-1) 0 var(--space-3); min-height:28px; }
+.chat-code-lang { flex:1; min-width:0; font-size:var(--fs-xs); color:var(--dim); }
+/* The theme's own colours: the file viewer's palette is for its dark page only. */
+.chat-code code.hljs { color:var(--text); background:none; padding:0; }
+.chat-code :is(.hljs-comment, .hljs-quote, .hljs-meta) { color:var(--dim); }
+.chat-code :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-type, .hljs-doctag) { color:var(--purple); }
+.chat-code :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-symbol) { color:var(--green); }
+.chat-code :is(.hljs-number, .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-property) { color:var(--orange); }
+.chat-code :is(.hljs-title, .hljs-section, .hljs-name, .hljs-built_in, .hljs-selector-id, .hljs-selector-class) { color:var(--cyan); }
+.chat-code .hljs-deletion { color:var(--red); }
+.chat-code :is(.hljs-subst, .hljs-params, .hljs-tag, .hljs-operator, .hljs-punctuation) { color:inherit; }
+/* Rich answers (_richHtml): the same on every chat surface. */
+.btn.rich-btn { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:0; border-radius:var(--radius-md); background:none; color:var(--dim); cursor:pointer; }
+.btn.rich-btn:hover, .btn.rich-btn:focus-visible { color:var(--text); background:color-mix(in srgb, var(--text) 8%, transparent); }
+.rich-src { display:inline-block; width:1em; height:1em; margin:0 0.3em 0 0; vertical-align:-0.13em; border-radius:0; object-fit:contain; }
+.chat-bubble img.rich-src, .md-content img.rich-src, .cv-md img.rich-src { display:inline-block; width:1em; height:1em; margin:0 0.3em 0 0; border-radius:0; }
+.rich-table { position:relative; margin:var(--space-2) 0 var(--space-3); max-width:100%; }
+.rich-table .table-scroll { border:0; margin:0; border-radius:0; overflow-x:auto; }
+:is(.rich-table, .rich-full) table { border-collapse:collapse; min-width:100%; margin:0; }
+:is(.rich-table, .rich-full) :is(th, td) { border:0; border-bottom:1px solid var(--border); padding:var(--space-2) var(--space-4) var(--space-2) 0; text-align:left; vertical-align:top; background:none; white-space:normal; min-width:8ch; }
+:is(.rich-table, .rich-full) th { font-weight:600; border-bottom-color:color-mix(in srgb, var(--text) 35%, transparent); }
+:is(.rich-table, .rich-full) tbody tr, :is(.rich-table, .rich-full) thead { background:none; }
+:is(.rich-table, .rich-full) tbody tr:last-child td { border-bottom:0; }
+.rich-bar { position:absolute; right:0; top:calc(var(--space-1) * -1); display:flex; gap:var(--space-0-5); padding:var(--space-0-5); border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--card); }
+@media (hover: hover) { .rich-bar { opacity:0; transition:opacity 0.15s; } .rich-table:hover .rich-bar, .rich-bar:focus-within { opacity:1; } }
+@media (hover: none) { .rich-bar { position:static; width:fit-content; margin-top:var(--space-1); border:0; padding:0; background:none; } }
+.rich-full { position:fixed; inset:0; z-index:var(--layer-dialog); display:flex; flex-direction:column; background:var(--bg); padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.rich-full-bar { display:flex; gap:var(--space-2); padding:var(--space-2) var(--space-3); border-bottom:1px solid var(--border); }
+.rich-full-x { margin-left:auto; }
+.rich-full-body { flex:1; min-height:0; overflow:auto; padding:var(--space-3) var(--space-4); }
+.rich-files { display:flex; flex-direction:column; gap:var(--space-2); margin-top:var(--space-3); max-width:640px; white-space:normal; }
+.rich-file { display:flex; align-items:center; gap:var(--space-2); min-width:0; padding:var(--space-2) var(--space-3); border:1px solid var(--border); border-radius:var(--radius-xl); background:color-mix(in srgb, var(--text) 3%, transparent); }
+.rich-file-ico { flex:none; display:inline-flex; font-size:var(--fs-3xl); color:var(--dim); }
+.rich-file-t { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.35; }
+.rich-file-n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; color:var(--text); }
+.rich-file-k { font-size:var(--fs-xs); color:var(--dim); }
+.rich-file .btn { flex:none; }
+.rich-file-more { padding-left:var(--space-1-5); padding-right:var(--space-1-5); }
+.chat-act { display:inline-flex; align-items:center; justify-content:center; min-height:24px; }
+.chat-code-copy { font-size:var(--fs-xs); padding:var(--space-0-5) var(--space-2); border-radius:var(--radius-md);
+  border:0; background:none; color:var(--dim); cursor:pointer; min-height:28px; }
+.chat-code-copy:hover, .chat-code-copy:focus { color:var(--text); }
 .chat-copy-btn { margin-left:var(--space-1-5); font-size:var(--fs-xs); padding:1px var(--space-2); border-radius:var(--radius-md); border:none;
   background:none; color:var(--dim); cursor:pointer; }
 .chat-copy-btn:hover, .chat-copy-btn:focus { color:var(--text); background:color-mix(in srgb, var(--text) 7%, transparent); }
 @media (max-width: 600px) {
-  .chat-code-copy, .chat-copy-btn { min-height:44px; min-width:44px; }
+  .chat-code-copy, .chat-copy-btn, .btn.rich-btn { min-height:44px; min-width:44px; }
+  .rich-file .btn { min-height:44px; min-width:44px; }
 }
 /* A worker's Chat tab has no composer look of its own: it types into the
    worker's composer exactly as the terminal does (owner, 2026-12-22). */

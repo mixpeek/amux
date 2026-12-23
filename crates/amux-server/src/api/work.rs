@@ -16,6 +16,7 @@
 //!   person, an MCP client or a worker may; a worker's is the owner's to read.
 //! - `GET  /api/work`: every one, newest first.
 //! - `GET  /api/work/{name}`: its state, its last answer and `tail` of the conversation.
+//! - `PATCH /api/work/{name} {title}`: rename it (the owner's); its folder stays.
 //! - `POST /api/work/{name}/send {text}`: say more; it wakes if it had shut down.
 //! - `POST /api/work/{name}/promote`: make it an ordinary worker.
 //! - `POST /api/work/{name}/export {worker?, note?}`: write its conversation to
@@ -38,7 +39,7 @@ pub(crate) const IDLE_MINUTES_DEFAULT: f64 = 10.0;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/work", get(list).post(start))
-        .route("/api/work/{name}", get(read))
+        .route("/api/work/{name}", get(read).patch(rename))
         .route("/api/work/{name}/send", post(send))
         .route("/api/work/{name}/promote", post(promote))
         .route("/api/work/{name}/export", post(export))
@@ -106,9 +107,11 @@ fn name_later(name: &str, text: &str) {
         return;
     }
     let (name, text) = (name.to_string(), text.to_string());
+    let given = sv::parse_env(&name).get(TITLE_KEY).unwrap_or("").to_string();
     tokio::spawn(async move {
         if let Some(title) = sv::name_for_task(&text, std::time::Duration::from_secs(60)).await {
-            if is_work(&name) {
+            // Renamed meanwhile: what the owner typed stays.
+            if is_work(&name) && sv::parse_env(&name).get(TITLE_KEY).unwrap_or("") == given {
                 sv::set_work_title(&name, &title);
             }
         }
@@ -244,6 +247,15 @@ pub(crate) fn last_event(state: &AppState, name: &str) -> Option<(&'static str, 
     Some((state_of(v["event"].as_str().unwrap_or("")), v["event_ts"].as_f64()?))
 }
 
+/// When a Work terminal's last turn ended, from its lifecycle events, newest
+/// first: the newest `Stop`, not the exit that follows ten idle minutes later.
+pub(crate) fn turn_ended_at(events: &[Value]) -> Option<f64> {
+    let at = |v: &Value| v["event_ts"].as_f64();
+    events.iter().find(|v| v["event"] == "Stop").and_then(at).or_else(|| {
+        events.iter().find(|v| state_of(v["event"].as_str().unwrap_or("")) == "ready").and_then(at)
+    })
+}
+
 fn state_of(event: &str) -> &'static str {
     match event {
         "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "SubagentStart" | "SubagentStop" | "PreCompact" => "working",
@@ -365,6 +377,30 @@ async fn send(State(state): State<AppState>, headers: HeaderMap, Path(name): Pat
 
 /// Make it an ordinary worker. Its conversation is kept: isolation is cleared
 /// through the worker's own config route, which records the live conversation.
+/// A title as typed, held to one line an env file can carry.
+pub(crate) fn typed_title(raw: &str) -> String {
+    raw.chars().map(|c| if c.is_control() || matches!(c, '"' | '`' | '$' | '\\') { ' ' } else { c }).collect::<String>()
+        .split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>().trim_end().to_string()
+}
+
+async fn rename(headers: HeaderMap, Path(name): Path<String>, Json(body): Json<Value>) -> Response {
+    if headers.contains_key("x-amux-session") {
+        return refuse(StatusCode::FORBIDDEN, "renaming a Work terminal is the owner's call");
+    }
+    if !is_work(&name) {
+        return refuse(StatusCode::NOT_FOUND, format!("{name} is not a Work terminal"));
+    }
+    let title = typed_title(body["title"].as_str().unwrap_or(""));
+    if title.is_empty() {
+        return refuse(StatusCode::BAD_REQUEST, "a title needs at least one letter");
+    }
+    if !sv::set_work_title(&name, &title) {
+        return refuse(StatusCode::INTERNAL_SERVER_ERROR, "the title could not be saved");
+    }
+    tracing::info!(session = %name, measured = true, n_considered = 1, verdict = "work_renamed", "the owner renamed a Work terminal");
+    Json(json!({"ok": true, "name": name, "title": title})).into_response()
+}
+
 async fn promote(State(state): State<AppState>, headers: HeaderMap, Path(name): Path<String>) -> Response {
     if headers.contains_key("x-amux-session") {
         return refuse(StatusCode::FORBIDDEN, "promoting a Work terminal is the owner's call");
@@ -501,6 +537,14 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_ended_at_its_stop_not_at_the_exit_after_it() {
+        let ev = |e: &str, t: f64| json!({"event": e, "event_ts": t});
+        assert_eq!(turn_ended_at(&[ev("SessionEnd", 900.0), ev("Stop", 300.0), ev("UserPromptSubmit", 100.0), ev("Stop", 50.0)]), Some(300.0));
+        assert_eq!(turn_ended_at(&[ev("SessionEnd", 900.0), ev("PostToolUse", 300.0)]), Some(900.0), "killed mid-turn: when it exited");
+        assert_eq!(turn_ended_at(&[ev("PreToolUse", 300.0)]), None);
+    }
+
+    #[test]
     fn the_first_message_names_a_blank_terminal_and_only_that() {
         let home = tempfile::tempdir().unwrap();
         let _g = super::super::settings::test_env::set_home(home.path());
@@ -581,6 +625,14 @@ mod tests {
         let theirs = body(list(State(st.clone()), peer.clone()).await).await;
         assert_eq!(theirs["work"], json!([]), "a worker does not see terminals it did not start");
         assert_eq!(read(State(st.clone()), peer.clone(), Path(name.clone()), Query(Default::default())).await.status(), StatusCode::NOT_FOUND);
+        let r = rename(peer.clone(), Path(name.clone()), Json(json!({"title": "Mine"}))).await;
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        assert_eq!(rename(HeaderMap::new(), Path(name.clone()), Json(json!({"title": " \n"}))).await.status(), StatusCode::BAD_REQUEST);
+        let r = body(rename(HeaderMap::new(), Path(name.clone()), Json(json!({"title": " Trip \"photos\"\n2026 $(x) "}))).await).await;
+        assert_eq!(r["title"], "Trip photos 2026 (x)");
+        assert_eq!(sv::parse_env(&name).get(TITLE_KEY), Some("Trip photos 2026 (x)"), "saved, and safe in an env file");
+        assert_eq!(rename(HeaderMap::new(), Path("nobody".into()), Json(json!({"title": "x"}))).await.status(), StatusCode::NOT_FOUND);
+        sv::set_work_title(&name, "Rename photos");
         let r = promote(State(st.clone()), peer, Path(name.clone())).await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN);
         assert!(is_work(&name));

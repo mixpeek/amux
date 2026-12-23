@@ -228,6 +228,12 @@ pub(crate) fn tool_flags(flags: &str, yolo_default: bool) -> String {
     out.trim().to_string()
 }
 
+/// How an answer looks to the owner, said to every chat: the page draws the rest
+/// from plain Markdown (docs/design/chat-rich-answers.md).
+pub(crate) const RICH_ANSWERS: &str = "the owner sees Markdown drawn richly. Compare things in a table. \
+Link what you cite with its title as the words (GitHub, Gmail, Drive and web links show their source). \
+Name a file you made or found by its full path: it becomes a card that opens. Give code its language; a mermaid block is drawn as a diagram.";
+
 /// What a chat is told on a fresh conversation, before the owner's words.
 pub(crate) fn turn_prompt(id: &str, fresh: bool, text: &str) -> String {
     if !fresh {
@@ -244,7 +250,8 @@ messages, calendar, CRM, groups and environment. `amux help` lists its verbs.\n\
 - workers: `@name` in the owner's message names an amux worker. Read it with `amux peek name` (`amux workers` lists \
 them). Send to a worker only when the owner asks you to.\n\
 - files: files the owner attaches are saved under {} and their paths appear in the message; read them.\n\
-- accuracy: state a fact only from something you read this turn and name its source.\n\n{text}",
+- accuracy: state a fact only from something you read this turn and name its source.\n\
+- form: {RICH_ANSWERS}\n\n{text}",
         uploads.display()
     )
 }
@@ -910,6 +917,7 @@ mod tests {
         let _g = crate::api::settings::test_env::set_home(d.path());
         let id = ulid::Ulid::new().to_string().to_lowercase();
         let p = turn_prompt(&id, true, "what is on the board?");
+        assert!(p.contains(RICH_ANSWERS), "{p}");
         assert!(p.contains("not a worker") && p.contains("amux peek") && p.contains("neutral folder") && p.ends_with("what is on the board?"), "{p}");
         assert_eq!(turn_prompt(&id, false, "again"), "again");
     }

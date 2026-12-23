@@ -4140,6 +4140,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeRename": {
+      "kind": "command._homeRename",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeRenderList": {
       "kind": "command._homeRenderList",
       "feedback_required": true,
@@ -7482,6 +7488,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_richFileMenu": {
+      "kind": "command._richFileMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_richFileOpen": {
+      "kind": "command._richFileOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_rtBeacon": {
       "kind": "command._rtBeacon",
       "feedback_required": true,
@@ -9200,6 +9218,12 @@
     },
     "_workQueueLog": {
       "kind": "command._workQueueLog",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workRename": {
+      "kind": "command._workRename",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

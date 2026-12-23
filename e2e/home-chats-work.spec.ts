@@ -10,7 +10,7 @@ const SESSIONS = [
   { ...base, name: 'zz-crm', running: true, status: 'idle' },
   { ...base, name: 'zz-photos', running: true, status: 'active', isolated: true, work: true, work_title: 'Rename the photos', last_activity: now / 1000 },
   { ...base, name: 'zz-ask', running: true, status: 'waiting', waiting_reason: 'owner', isolated: true, work: true, work_title: 'Fix the invoice', last_activity: now / 1000 },
-  { ...base, name: 'zz-done', running: false, status: 'stopped', archived: true, isolated: true, work: true, work_title: 'Convert the video', last_activity: OLD / 1000 },
+  { ...base, name: 'zz-done', running: false, status: 'stopped', archived: true, isolated: true, work: true, work_title: 'Convert the video', last_activity: OLD / 1000 - 90_000, work_ended_at: OLD / 1000 },
 ];
 
 const narrow = (page: Page) => page.viewportSize()!.width <= 760;
@@ -51,7 +51,12 @@ test('Chats and Work are one toggle, each list grouped, and nothing overflows', 
   await expect(page.locator('#home-mode-work')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#home-list .home-group > span')).toHaveText(['Needs you', 'Today', 'Older']);
   await expect(page.locator('#home-list .home-row-title')).toHaveText(['Fix the invoice', 'Rename the photos', 'Convert the video']);
-  await expect(page.locator('#home-list .home-row-snip').last()).toContainText('Finished');
+  const snips = page.locator('#home-list .home-row-snip');
+  await expect(snips.nth(0)).toHaveText(/^Waiting for you since \d+:\d\d [AP]M$/);
+  await expect(snips.nth(1)).toHaveText(/^Working since \d+:\d\d [AP]M$/);
+  const day = await page.evaluate(t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }), OLD);
+  await expect(snips.nth(2), 'another day is just the day, and the day it finished').toHaveText('Completed ' + day);
+  await expect(page.locator('#home-list .home-row-when'), 'the time is said once').toHaveCount(0);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(wide).toBeLessThanOrEqual(0);
   const toggle = (await page.locator('.home-mode').boundingBox())!, box = (await page.locator('#home-composer').boundingBox())!, list = (await page.locator('#home-list').boundingBox())!;
@@ -218,6 +223,29 @@ test('the helper picker lists each worker in its own readable row', async ({ pag
   const clash = await page.locator('.home-choice').evaluateAll(els => els.some((e, i) => e.scrollHeight > e.clientHeight + 1 || (i > 0 && e.getBoundingClientRect().top < els[i - 1].getBoundingClientRect().bottom)));
   expect(clash, 'no row overlaps the next or spills its text').toBe(false);
   await page.screenshot({ path: info.outputPath('helper-picker.png') });
+});
+
+test('a terminal and a chat with a worker are renamed from their row menu', async ({ page }) => {
+  await boot(page, 'work');
+  const sent: any[] = [];
+  await page.route(/\/api\/work\/zz-photos$/, r => { sent.push(r.request().method(), r.request().postDataJSON()); return r.fulfill({ json: { ok: true, title: 'Trip photos' } }); });
+  await page.locator('.home-more[data-work="zz-photos"]').click();
+  await page.locator('#file-ctx-menu [data-act="rename"]').click();
+  await expect(page.locator('#modal-prompt-input')).toHaveValue('Rename the photos');
+  await page.locator('#modal-prompt-input').fill('Trip photos');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => sent).toEqual(['PATCH', { title: 'Trip photos' }]);
+  await expect(page.locator('#home-list .home-row-title').filter({ hasText: 'Trip photos' })).toBeVisible();
+
+  await page.evaluate(() => (window as any)._homeSetMode('chats'));
+  await page.route(/\/api\/intent\/outcomes\/c-ready$/, r => r.request().method() === 'PATCH' ? r.fulfill({ status: 500, json: { error: 'disk full' } }) : r.fallback());
+  const row = page.locator('#home-list .home-row').filter({ hasText: 'Who is due a reply' });
+  await expect(row).toBeVisible();
+  await page.evaluate(() => { (window as any)._homeRename('c-ready'); });
+  await page.locator('#modal-prompt-input').fill('Replies due');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#toast')).toContainText('Not renamed: disk full');
+  await expect(row, 'a refused rename keeps the title').toBeVisible();
 });
 
 test('a Work terminal is promoted, or sent to a worker with a note', async ({ page }) => {
