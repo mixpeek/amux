@@ -17,7 +17,7 @@
 import { readFileSync, writeFileSync, appendFileSync, unlinkSync, existsSync, mkdirSync, openSync, realpathSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { homedir } from 'os';
-import { resolve } from 'path';
+import { basename, dirname, resolve } from 'path';
 import { spawn, execFileSync, spawnSync } from 'child_process';
 import net from 'net';
 import { syncSite, siteOf, fingerprint, profilesIndex, coveringProfile, isSessionBound, log as syncLog } from './profile-sync.mjs';
@@ -411,6 +411,53 @@ class CDP {
 async function getPages(cdp) {
   const { targetInfos } = await cdp.send('Target.getTargets');
   return targetInfos.filter(t => t.type === 'page' && !t.url.startsWith('chrome://'));
+}
+
+// WHICH CHROME PROFILE THIS IS (amux-consulting-ops, 2026-12-23). Chrome shares
+// ONE profile over its debugging connection, and a Chrome restart can come back
+// sharing another: the amux.io sign-ins were there at 11:30 and gone at 12:24,
+// and `list` said nothing. chrome://version is the only page that names the
+// profile, so it is read once per Chrome launch, in a minimized window that is
+// closed at once, and remembered. Never fails the command it runs beside.
+const PROFILE_CACHE = resolve(RUNTIME_DIR, 'chrome-profile.json');
+async function chromeProfileNote(cdp) {
+  if (process.env.CDP_PORT || process.env.AMUX_PROFILE) return; // an amux profile: the caller named it
+  let targetId = '';
+  try {
+    const { defaultBrowserContextId } = await cdp.send('Target.getBrowserContexts');
+    const key = `${directWsUrl(null)} ${defaultBrowserContextId || ''}`;
+    let was = null;
+    try { was = JSON.parse(readFileSync(PROFILE_CACHE, 'utf8')); } catch {}
+    let now = was;
+    if (was?.key !== key) {
+      ({ targetId } = await cdp.send('Target.createTarget', { url: 'chrome://version', newWindow: true, background: true }));
+      try {
+        const { windowId } = await cdp.send('Browser.getWindowForTarget', { targetId });
+        await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
+      } catch {}
+      const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+      let path = '';
+      for (let i = 0; i < 20 && !path; i++) {
+        const r = await cdp.send('Runtime.evaluate', { expression: `document.querySelector('#profile_path')?.textContent || ''`, returnByValue: true }, sessionId);
+        path = String(r.result?.value || '').trim();
+        if (!path) await sleep(150);
+      }
+      if (!path) throw new Error('chrome://version named no profile');
+      let info = {};
+      try { info = JSON.parse(readFileSync(resolve(dirname(path), 'Local State'), 'utf8')).profile?.info_cache?.[basename(path)] || {}; } catch {}
+      now = { key, dir: basename(path), name: info.name || '', account: info.user_name || '', since: new Date().toISOString() };
+      writeFileSync(PROFILE_CACHE, JSON.stringify(now), { mode: 0o600 });
+    }
+    const say = p => `"${p.name || p.dir}" (${p.dir}${p.account ? `, signed in as ${p.account}` : ''})`;
+    process.stderr.write(`[amux] Chrome profile: ${say(now)}. Chrome shares only this one here; tabs and sign-ins of its other profiles are out of reach.\n`);
+    if (was && was.dir !== now.dir) {
+      process.stderr.write(`[amux] verdict=cdp_chrome_profile_changed: it was ${say(was)} until Chrome restarted. Sign-ins you used there are not here.\n`);
+    }
+  } catch (e) {
+    process.stderr.write(`[amux] verdict=cdp_chrome_profile_unknown: ${e.message}\n`);
+  } finally {
+    if (targetId) await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+  }
 }
 
 function formatPageList(pages) {
@@ -831,6 +878,23 @@ async function runDaemon(targetId) {
   }
   helperLog({ ...(await emulateFocus(cdp, sessionId)), target: targetId, session: process.env.AMUX_SESSION || '' });
 
+  // A worker's window is minimized, and Chrome throttles a page nobody sees:
+  // Google's sign-in hung after the password, and Stripe Atlas and Calendly
+  // rendered nothing (amux-consulting-ops, 2026-12-23). This tells the page it
+  // has focus, for tabs a worker opened or navigates. Never for a tab the
+  // owner has open: a chat there would mark his messages read.
+  let awake = false;
+  async function keepAwake() {
+    if (awake) return;
+    try {
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
+      awake = true;
+    } catch (e) {
+      syncLog({ verdict: 'cdp_focus_emulation_failed', target: targetId, error: e.message });
+    }
+  }
+  if (workerTabs().includes(targetId)) await keepAwake();
+
   // SAVE LOGINS TO AN AMUX PROFILE (owner, 2026-09-28). When a worker drives
   // a site in the real Chrome, carry that site's logins into an amux saved
   // profile so the next worker reaches it natively: once if no profile covers
@@ -963,7 +1027,7 @@ async function runDaemon(targetId) {
         case 'eval': result = await evalStr(cdp, sessionId, args[0]); break;
         case 'shot': case 'screenshot': result = await shotStr(cdp, sessionId, args[0], targetId); break;
         case 'html': result = await htmlStr(cdp, sessionId, args[0]); break;
-        case 'nav': case 'navigate': result = await navStr(cdp, sessionId, args[0]); break;
+        case 'nav': case 'navigate': await keepAwake(); result = await navStr(cdp, sessionId, args[0]); break;
         case 'net': case 'network': result = await netStr(cdp, sessionId); break;
         case 'click': result = await clickStr(cdp, sessionId, args[0]); break;
         case 'clickxy': result = await clickXyStr(cdp, sessionId, args[0], args[1]); break;
@@ -1140,7 +1204,8 @@ const USAGE = `cdp - lightweight Chrome DevTools Protocol CLI (no Puppeteer)
 
 Usage: cdp <command> [args]
 
-  list                              List open pages (shows unique target prefixes)
+  list                              List open pages (shows unique target prefixes) and, on stderr,
+                                    which Chrome profile they are in
   relay                             Status of the shared connection (one "Allow" per Chrome launch)
   save-profile <target> [profile]   Save the tab's site logins into an amux profile (appends to the
                                     profile already registered for the site). Done automatically
@@ -1298,6 +1363,7 @@ async function main() {
   if (cmd === 'list' || cmd === 'ls') {
     const cdp = new CDP();
     await cdp.connect(getWsUrl());
+    await chromeProfileNote(cdp);
     const pages = await getPages(cdp);
     cdp.close();
     writeFileSync(PAGES_CACHE, JSON.stringify(pages), { mode: 0o600 });
@@ -1318,6 +1384,7 @@ async function main() {
     // with the automation banner on top (2026-10-20). Run by hand (no
     // AMUX_SESSION) it still opens where you are looking.
     const worker = !!process.env.AMUX_SESSION;
+    await chromeProfileNote(cdp);
     const { targetId } = await cdp.send('Target.createTarget', worker ? { url, newWindow: true, background: true } : { url });
     // OFF THE OWNER'S SCREEN (owner, 12-11: "worker clicks and typing never
     // land on the screen the owner is using"). The background window is minimized
