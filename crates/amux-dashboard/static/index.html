@@ -2490,9 +2490,18 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     #sql-view .db-ask-loading .dot:nth-child(3) { animation-delay:0.3s; }
     @keyframes askPulse { 0%,80%,100%{opacity:0.3} 40%{opacity:1} }
     @media (max-width:600px){
-      #sql-view .db-side{ width:150px; }
+      /* The switch has the full width above the list and its pane: beside the list it ran
+         off the screen, and Ask could not be reached. */
+      #sql-view .db-wrap { display:grid; grid-template-columns:150px minmax(0,1fr); }
+      #sql-view .db-main { display:contents; }
+      #sql-view .db-head { grid-column:1 / -1; }
+      #sql-view .db-modes { order:1; flex:1 0 100%; }
+      #sql-view .db-modes button { flex:1 1 auto; min-width:44px; }
+      #sql-view .db-side { grid-column:1; grid-row:2; width:auto; }
+      #sql-view .db-pane { grid-column:2; grid-row:2; min-width:0; }
       #sql-view .db-grid,#sql-view .sql-results{ max-height:none; }
       #sql-view .db-ask-input-row { flex-direction:column; }
+      #sql-view .db-ask-input { width:100%; }
       #sql-view .db-ask-send { width:100%; }
       #sql-view .db-ask-result-grid { max-height:220px; }
       #sql-view .db-ask-sql-actions { position:static; padding:var(--space-1) var(--space-2-5); justify-content:flex-end; border-bottom:1px solid var(--border); }

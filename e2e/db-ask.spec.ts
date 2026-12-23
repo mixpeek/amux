@@ -32,9 +32,25 @@ test.describe('Database Ask mode', () => {
     await expect(btn).toHaveText('Ask');
   });
 
-  test('clicking Ask shows the Ask pane with input and empty state', async ({ page }) => {
+  test('clicking Ask shows the Ask pane with input and empty state', async ({ page }, info) => {
     await page.evaluate(() => (window as any).switchView('sql'));
+    // Every part of the switch is on screen, in one row; on a phone each is a 44px target.
+    // Beside the table list it once ran off a phone's right edge and Ask could not be tapped.
+    const parts = await page.locator('#sql-view .db-modes button').evaluateAll(els => els.map(e => {
+      const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: Math.round(r.top), w: r.width, h: r.height }; }));
+    const vw = page.viewportSize()!.width;
+    expect(parts).toHaveLength(4);
+    expect(new Set(parts.map(p => p.top)).size, 'one row').toBe(1);
+    for (const p of parts) {
+      expect(p.left).toBeGreaterThanOrEqual(0);
+      expect(p.right).toBeLessThanOrEqual(vw);
+      if (vw <= 600) { expect(p.w).toBeGreaterThanOrEqual(44); expect(p.h).toBeGreaterThanOrEqual(44); }
+    }
     await page.locator('#db-mode-ask').click();
+    // The question box stays in its own column, clear of the table list.
+    const ask = (await page.locator('#db-ask-input').boundingBox())!, side = (await page.locator('#sql-view .db-side').boundingBox())!;
+    expect(ask.x, 'the box starts after the table list').toBeGreaterThanOrEqual(side.x + side.width);
+    await page.screenshot({ path: info.outputPath('db-ask.png') });
 
     const pane = page.locator('#db-pane-ask');
     await expect(pane).toBeVisible();
