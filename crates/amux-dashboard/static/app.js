@@ -15649,7 +15649,9 @@ function _homeModePaint() {
   document.getElementById('home-mode-chats').setAttribute('aria-selected', String(!work));
   document.getElementById('home-mode-work').setAttribute('aria-selected', String(work));
   _homeComposerBorrow();
-  document.getElementById('home-trust').textContent = work ? 'Opens a terminal on it. Leave it empty for a blank terminal. It shuts down when idle.' : '';
+  // Owner, 2026-12-23 (screenshot): "get rid of this". The Work hint under the
+  // composer is gone; the placeholder and the list say what Work does.
+  document.getElementById('home-trust').textContent = '';
   _homePaint();
   if (work) _homeRenderWork(); else if (_home.outcomes.length) _homeRenderList();
 }

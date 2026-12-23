@@ -463,3 +463,20 @@ test('the terminal in Home never shows a second Home, even when it is closed ins
   await expect(pane.locator('#home-view')).toBeHidden();
   expect(page.frames().filter(f => f.url().includes('peekEmbed=')).length, 'one terminal, not one inside another').toBe(1);
 });
+
+// Owner, 2026-12-23 (two phone screenshots): the expand button sat over the
+// placeholder of an empty box (WebKit ignores the padding there), the resize
+// mark stuck out of the corner, and Work showed a hint line under the box.
+test('an empty Home composer shows no expand button, a phone shows no resize mark, and Work has no hint line', async ({ page }) => {
+  await boot(page, 'work');
+  const input = page.locator('#home-composer #peek-cmd-input');
+  await expect(input).toBeVisible();
+  await input.fill('');
+  await expect(page.locator('#home-composer #peek-input-expand'), 'nothing to expand in an empty box').toBeHidden();
+  await expect(page.locator('#home-trust'), 'no hint under the Work composer').toHaveText('');
+  await expect(page.locator('#home-trust')).toBeHidden();
+  if (page.viewportSize()!.width <= 600) await expect(page.locator('#home-composer #peek-composer-grip'), 'no resize mark on a phone').toBeHidden();
+  else await expect(page.locator('#home-composer #peek-composer-grip')).toBeVisible();
+  await input.fill('something to expand');
+  await expect(page.locator('#home-composer #peek-input-expand'), 'text brings the expand button back').toBeVisible();
+});

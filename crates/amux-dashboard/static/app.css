@@ -3302,6 +3302,11 @@
   .peek-input-expand { position: absolute; top: 5px; right: 5px; z-index: 3; line-height: 1;
     background: color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 16%, transparent); border: none; color: var(--dim); font-size: var(--fs-md);
     padding: var(--space-0-5) var(--space-1); border-radius: var(--radius-md); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  /* An empty box has nothing to expand, and WebKit draws the placeholder
+     under the button whatever the padding says ("Ask anything, or @ a worker"
+     ran under it on the owner's iPhone, 2026-12-23). The button shows once
+     there is text. */
+  .peek-composer-input:has(.send-input:placeholder-shown) .peek-input-expand { display: none; }
   .peek-input-expand:hover { color: var(--text); background: color-mix(in srgb, color-mix(in srgb, var(--shade) 50%, var(--on-solid)) 30%, transparent); }
   /* Phone composer menus open from the ⋮ and stay inside the viewport. (The
      full-row input rule that lived here is gone on purpose: see the ONE
@@ -11260,8 +11265,10 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 .composer-grip:hover, .composer-grip.dragging { opacity: 1; background-color: var(--card); }
 @media (max-width: 600px) {
   /* A 44px target around a small visible grip. */
-  .composer-grip { width: 22px; height: 22px; top: -11px; left: -11px; }
-  .composer-grip::before { content: ''; position: absolute; inset: -11px; }
+  /* No resize grip on a phone (owner, 2026-12-23, screenshot of the Home
+     composer): the box grows as you type and the expand button opens a full
+     screen editor, so the corner mark was clutter sticking out of the box. */
+  .composer-grip { display: none; }
 }
 
 /* Disk Cleanup: quarantine banner and safe one-click cleanups (2026-10-20). */
