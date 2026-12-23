@@ -323,6 +323,14 @@ few=$(calls15 1 1); many=$(calls15 40 40)
 [ "$few" -gt 0 ] && [ "$many" -le $((few + 2)) ] && grep -q '40 moved to the cold drive (verdict=lane_tmp_cold_link_kept)' "$T/o15" \
   && [ -L "$T/root15.40/lane/cold39" ] && [ -d "$T/root15.40/lane/new39" ] && [ ! -e "$T/root15.40/lane/junk" ] \
   && echo "ok   78 more kept entries start $((many - few)) more programs, and junk among them still goes" || { echo "FAIL per-entry programs: $few then $many; $(tail -1 "$T/o15" | cut -c1-300)"; fail=1; }
+grep -q '; 1 of 81 entries needed a find of their own;' "$T/o15" && ! grep -q lane_tmp_batch_lookup_failed "$T/o15" \
+  && echo "ok   the summary counts the entries asked one by one" || { echo "FAIL own-find count: $(tail -1 "$T/o15" | cut -c1-900)"; fail=1; }
+# A lookup that fails is said out loud, and the pass still keeps what it should.
+printf '#!/bin/sh\ncase "$*" in *"-mindepth 2"*) exit 3 ;; esac\nexec %s "$@"\n' "$(command -v find)" > "$CSTUB/find"; chmod +x "$CSTUB/find"; warm "$CSTUB/find"
+calls15 5 5 > /dev/null
+grep -q 'WARN a lookup for all entries at once failed (cold links rc=3, just written rc=3), so 11 of 11 were asked with a program each (verdict=lane_tmp_batch_lookup_failed)' "$T/o15" \
+  && [ -L "$T/root15.5/lane/cold4" ] && [ -d "$T/root15.5/lane/new4" ] && [ ! -e "$T/root15.5/lane/junk" ] \
+  && echo "ok   a failed lookup is named, and nothing it would have kept is removed" || { echo "FAIL failed lookup: $(tail -2 "$T/o15" | cut -c1-400)"; fail=1; }
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$F"; rm -rf -- "${T:?}"
 exit $fail
