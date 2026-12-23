@@ -159,6 +159,7 @@ pub mod ids {
     pub const CAPTURE_RECONCILE: &str = "capture-reconcile";
     pub const EMAIL_APPROVAL_DIGEST: &str = "email-approval-digest";
     pub const EMAIL_SCHEDULED_SEND: &str = "email-scheduled-send";
+    pub const CONVERSATION_SCHEDULE: &str = "conversation-schedule";
     pub const OUTBOUND_SENDER: &str = "outbound-sender";
     pub const CONVERSATION_REMINDERS: &str = "conversation-reminders";
     pub const DECISION_DIGEST: &str = "decision-digest";
@@ -246,6 +247,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::CAPTURE_RECONCILE,
     ids::EMAIL_APPROVAL_DIGEST,
     ids::EMAIL_SCHEDULED_SEND,
+    ids::CONVERSATION_SCHEDULE,
     ids::OUTBOUND_SENDER,
     ids::CONVERSATION_REMINDERS,
     ids::DECISION_DIGEST,
@@ -1397,6 +1399,16 @@ pub const CATALOG: &[Doc] = &[
         env: &[EnvControl { var: "AMUX_CONVERSATION_REMINDERS_SECS", effect: "0 disables the job", off: Some("0") }],
         pref: None,
         detail: Some("/api/conversations/reminders"),
+    },
+    Doc {
+        id: ids::CONVERSATION_SCHEDULE,
+        name: "Scheduled messages and reminders",
+        purpose: "Every 10 seconds, posts each Messages post whose author scheduled it for a time that has come, \
+                  as that author and with their access now, and gives each reminder in Later that is due. A post is \
+                  marked sent in the transaction that writes it, so a restart neither loses nor repeats one.",
+        env: &[EnvControl { var: "AMUX_CONVERSATION_SCHEDULE_SECS", effect: "0 disables the job", off: Some("0") }],
+        pref: None,
+        detail: Some("/api/conversations/drafts"),
     },
     Doc {
         id: ids::OUTBOUND_SENDER,

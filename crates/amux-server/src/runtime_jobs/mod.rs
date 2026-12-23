@@ -86,6 +86,7 @@ pub mod task_titles;
 pub mod desc_refresh;
 pub mod email_events;
 pub mod linkedin_events;
+pub mod conversation_schedule;
 pub mod crm_sender;
 pub mod outbound_sender;
 pub mod crm_watch;

@@ -191,7 +191,8 @@ test('a profile picture uploads and shows on your posts', async ({ page }) => {
   if (phone(page)) await page.evaluate(c => (window as any)._cvSelect(c), CONV);
   await page.locator('#cv-input').fill('with my picture ' + Date.now());
   await page.locator('#cv-send').click();
-  await expect(page.locator('#cv-posts .cv-post').last().locator('img.cv-av-img')).toBeVisible();
+  // One person's messages in a row share the first one's picture.
+  await expect(page.locator('#cv-posts .cv-post:not(.cv-cont)').last().locator('img.cv-av-img')).toBeVisible();
 });
 
 test('a link to a private address is never fetched for a preview', async ({ page, request }) => {

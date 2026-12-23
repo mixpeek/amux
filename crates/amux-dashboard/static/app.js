@@ -88543,6 +88543,7 @@ function _cvRenderMe() {
   const b = document.getElementById('cv-me'); if (!b) return;
   const me = (_cv.list && _cv.list.me) || {};
   b.innerHTML = _cvAvatar(me.name || 'you', false, me.key);
+  const n = document.getElementById('cv-me-name'); if (n) n.textContent = me.name || 'You';
 }
 async function _cvSetAvatar(key, file) {
   if (!file) return;
@@ -88580,6 +88581,7 @@ function _cvFindName(conv) {
   if (conv && conv.indexOf('w:') === 0) return conv.slice(2);
   // A worker's direct message with you (`d:<worker>|<you>`): the worker.
   if (conv && conv.indexOf('d:') === 0) return conv.slice(2).split('|')[0];
+  if (conv && conv.indexOf('m:') === 0) return _cvRoomName(conv);
   // Two workers' direct message (`ww:<a>|<b>`): both names.
   if (conv && conv.indexOf('ww:') === 0) return conv.slice(3).split('|').join(' \u2194 ');
   // A direct message the list has not named (not loaded yet, or not in it):
@@ -88614,23 +88616,26 @@ function _cvItem(conv, ico, label, u, m, extra) {
 // NEW MESSAGE (owner, 2026-10-28: "i want to be able to create/add messages").
 // One picker over everything you can write to: channels, people and workers.
 // Picking opens that conversation with whatever you had typed still in the box.
-const _cvNew = { items: [], shown: [], pick: null };
+const _cvNew = { items: [], shown: [], pick: null, group: [] };
 function _cvNewCandidates() {
   const L = _cv.list || {};
   return [
     ...(L.channels || []).map(c => ({ conv: c.conv, label: '#' + (c.title || c.name), kind: 'channel', ico: '<span class="cv-ico">#</span>' })),
-    ...(L.people || []).filter(p => p.conv).map(p => ({ conv: p.conv, label: p.me ? p.name + ' (you)' : p.name, kind: 'person', ico: _cvAvatar(p.name, false, p.email) })),
+    ...(L.people || []).filter(p => p.conv).map(p => ({ conv: p.conv, label: p.me ? p.name + ' (you)' : p.name, kind: 'person', key: p.me ? '' : p.key, ico: _cvAvatar(p.name, false, p.email) })),
+    ...(L.rooms || []).map(d => ({ conv: d.conv, label: _cvRoomName(d.conv), kind: 'group message', ico: '<span class="cv-ico">' + _icon('users') + '</span>' })),
     ...(L.direct || []).map(d => ({ conv: d.conv, label: d.worker, kind: 'direct message', ico: _cvAvatar(d.worker, true) })),
     ...(L.pairs || []).map(d => ({ conv: d.conv, label: d.a + ' \u2194 ' + d.b, kind: 'workers\u2019 direct message', ico: _cvAvatar(d.a, true) })),
-    ...(L.workers || []).map(w => ({ conv: w.conv, label: w.name, kind: 'worker', ico: _cvAvatar(w.name, true) })),
+    ...(L.workers || []).map(w => ({ conv: w.conv, label: w.name, kind: 'worker', key: 'worker:' + w.name, ico: _cvAvatar(w.name, true) })),
   ];
 }
 function _cvNewFilter(q) {
   q = String(q || '').trim().toLowerCase().replace(/^[@#]/, '');
   _cvNew.shown = _cvNew.items.filter(c => !q || c.label.toLowerCase().replace(/^#/, '').includes(q));
   const box = document.getElementById('cv-new-list'); if (!box) return;
-  box.innerHTML = _cvNew.shown.slice(0, 40).map((c, i) => '<button type="button" class="cv-item' + (i === 0 && q ? ' active' : '') + '" onclick="_cvNewPick(' + i + ')">'
-    + c.ico + '<span class="cv-lbl">' + esc(c.label) + '</span><small class="cv-new-kind">' + c.kind + '</small></button>').join('')
+  // "+" adds a person or worker to a group message; the row itself opens a 1:1.
+  box.innerHTML = _cvNew.shown.slice(0, 40).map((c, i) => '<div class="cv-new-row"><button type="button" class="cv-item' + (i === 0 && q ? ' active' : '') + '" onclick="_cvNewPick(' + i + ')">'
+    + c.ico + '<span class="cv-lbl">' + esc(c.label) + '</span><small class="cv-new-kind">' + c.kind + '</small></button>'
+    + (c.key ? '<button type="button" class="btn cv-new-add" onclick="_cvNewAdd(' + i + ')" aria-pressed="' + _cvNew.group.includes(c.key) + '" aria-label="Add ' + esc(c.label) + ' to a group message">' + _icon(_cvNew.group.includes(c.key) ? 'check' : 'plus') + '</button>' : '') + '</div>').join('')
     || '<div class="cv-empty">Nobody you can write to matches</div>';
 }
 function _cvNewPick(i) {
@@ -88638,52 +88643,59 @@ function _cvNewPick(i) {
   _cvNew.pick = c.conv;
   _modalClose(true);
 }
+// Everyone added so far, and the conversation they make: one is a 1:1, more a
+// group message addressed by who is in it (conversations.rs Conv::Room).
+function _cvNewAdd(i) {
+  const k = _cvNew.shown[i].key, at = _cvNew.group.indexOf(k);
+  if (at >= 0) _cvNew.group.splice(at, 1); else if (_cvNew.group.length < 8) _cvNew.group.push(k); else { showToast('A group message holds nine; make a channel for more', 'error'); return; }
+  const to = document.getElementById('cv-new-to'); to.value = ''; _cvNewFilter(''); to.focus();
+  document.getElementById('cv-new-who').textContent = _cvNew.group.length ? 'Together: you, ' + _cvNew.group.map(x => (_cvNew.items.find(c => c.key === x) || {}).label).join(', ') : '';
+}
+function _cvNewGroup() {
+  const g = _cvNew.group;
+  return !g.length ? null : g.length === 1 ? (_cvNew.items.find(c => c.key === g[0]) || {}).conv : 'm:' + [_cvMeKey(), ...g].sort().join(',');
+}
 async function _cvNewMessage() {
   if (!_cvViewOn()) switchView('messages');
   if (!_cv.list) await _cvLoadList();
-  _cvNew.items = _cvNewCandidates(); _cvNew.pick = null;
+  _cvNew.items = _cvNewCandidates(); _cvNew.pick = null; _cvNew.group = [];
   const shown = showFormModal('New message',
     '<input id="cv-new-to" class="dict-modal-input" placeholder="To: a channel, person or worker" autocomplete="off" style="width:100%"'
     + ' oninput="_cvNewFilter(this.value)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();_cvNewPick(0)}">'
-    + '<div id="cv-new-list" class="cv-nav cv-new-list"></div>', 'Open');
+    + '<div id="cv-new-who" class="cv-ch-dim" aria-live="polite"></div><div id="cv-new-list" class="cv-nav cv-new-list"></div>', 'Open');
   _cvNewFilter('');
   setTimeout(() => document.getElementById('cv-new-to')?.focus(), 30);
   const ok = await shown;
-  const conv = _cvNew.pick || (ok ? (_cvNew.shown[0] || {}).conv : null);
+  const conv = _cvNew.pick || (ok ? _cvNewGroup() || (_cvNew.shown[0] || {}).conv : null);
   if (!conv) return;
+  _cv.carry = document.getElementById('cv-input').value;
   _cvSelect(conv);
   setTimeout(() => document.getElementById('cv-input')?.focus(), 60);
 }
 function _cvRenderSide() {
   const L = _cv.list; if (!L) return;
   const t = L.totals || {};
-  document.getElementById('cv-mentions-n').textContent = t.mentions || '';
+  document.getElementById('cv-mentions-n').textContent = (t.mentions || 0) + (t.reactions || 0) || '';
   document.getElementById('cv-unread-n').textContent = t.unread || '';
   document.querySelectorAll('#cv-side .cv-nav > .cv-item[data-cv^="@"]').forEach(b => b.classList.toggle('active', b.dataset.cv === _cv.sel));
   const allItem = document.getElementById('cv-all-item');
   if (allItem) allItem.style.display = L.me && L.me.scope_level && L.me.scope_level !== 'global' ? 'none' : '';
   const admin = !!(L.me && L.me.can_admin_channels);
-  document.getElementById('cv-channels').innerHTML = ((L.channels || []).map(c =>
-    _cvItem(c.conv, '<span class="cv-ico">' + (c.private ? (_icon('lock')) : '#') + '</span>', c.title || c.name, c.unread, c.mentions)).join('') || '<div class="cv-empty">No channels yet</div>')
+  const rows = kind => (L[kind] || []).filter(_cvInPlace).map(x => _cvSideRow(kind, x)).join('');
+  document.getElementById('cv-channels').innerHTML = (rows('channels') || (((_cv.list || {}).channels || []).length ? '' : '<div class="cv-empty">No channels yet</div>'))
     // Owners and admins manage channels from here (AA-52). The server refuses
     // everyone else, so this only hides a button nobody else could use.
     + (admin ? '<button type="button" class="cv-item" id="cv-manage-channels" onclick="_cvManageChannels()"><span class="cv-ico">+</span><span class="cv-lbl">Manage channels</span></button>' : '');
-  const ppl = (L.people || []), dms = (L.direct || []), pairs = (L.pairs || []);
-  document.getElementById('cv-people-sec').style.display = ppl.length || dms.length || pairs.length ? '' : 'none';
+  document.getElementById('cv-people-sec').style.display = ['people', 'rooms', 'direct', 'pairs'].some(k => (L[k] || []).length) ? '' : 'none';
   // Your own entry opens your notes to yourself, as in Slack (owner,
-  // 2026-11-06: "i should also be able to open my own"). A worker that wrote
-  // to you directly is listed here too, as its 1:1 with you.
-  document.getElementById('cv-people').innerHTML = ppl.map(p => p.me && !p.conv
+  // 2026-11-06: "i should also be able to open my own"). Group messages, a
+  // worker that wrote to you directly, and two workers' direct messages with
+  // each other are listed here too.
+  document.getElementById('cv-people').innerHTML = (L.people || []).filter(_cvInPlace).map(p => p.me && !p.conv
     ? '<div class="cv-item" style="cursor:default">' + _cvAvatar(p.name, false, p.email) + '<span class="cv-lbl">' + esc(p.name) + ' (you)</span><span class="cv-dot on"></span></div>'
-    : _cvItem(p.conv, _cvAvatar(p.name, false, p.email), p.me ? p.name + ' (you)' : p.name, p.unread, p.mentions, '<span class="cv-dot' + (p.me || p.online ? ' on' : '') + '" title="' + (p.me || p.online ? 'online' : 'away') + '"></span>')).join('')
-    + dms.map(d => _cvItem(d.conv, _cvAvatar(d.worker, true), d.worker, d.unread, d.mentions, '<span class="cv-dm-tag" title="A direct message from this worker">DM</span>')).join('')
-    // Two workers' direct messages with each other (was the channel drawer).
-    + pairs.map(d => _cvItem(d.conv, _cvAvatar(d.a, true), d.a + ' \u2194 ' + d.b, d.unread, d.mentions, '<span class="cv-dm-tag" title="A direct message between two workers">DM</span>')).join('');
-  const sess = (typeof sessions !== 'undefined' && Array.isArray(sessions)) ? sessions : [];
-  document.getElementById('cv-workers').innerHTML = (L.workers || []).map(w => {
-    const s = sess.find(x => x.name === w.name); const act = s && /active|working|running/i.test(String(s.status || ''));
-    return _cvItem(w.conv, _cvAvatar(w.name, true), w.name, w.unread, w.mentions, '<span class="cv-dot' + (act ? ' on' : '') + '" title="' + (act ? 'working' : 'idle') + '"></span>');
-  }).join('') || '<div class="cv-empty">No workers you can reach</div>';
+    : _cvSideRow('people', p)).join('') + rows('rooms') + rows('direct') + rows('pairs');
+  document.getElementById('cv-workers').innerHTML = rows('workers') || '<div class="cv-empty">No workers you can reach</div>';
+  _cvRenderSections();
   _cvApplyFolds();
 }
 // CHANNEL SETTINGS (AA-52, the owner 2026-10-28: "only owners/admins can but i
@@ -88853,7 +88865,7 @@ function _cvEnter() {
     if (_cv.picked) return;
     if (_cvMobile()) { document.getElementById('messages-view').classList.remove('cv-open'); _cvRenderSide(); return; }
     let sel = _cv.sel || localStorage.getItem('amux_cv_sel') || '';
-    const L = _cv.list || {}; const known = c => [...(L.channels || []), ...(L.people || []), ...(L.workers || [])].some(x => x.conv === c);
+    const L = _cv.list || {}; const known = c => [...(L.channels || []), ...(L.people || []), ...(L.rooms || []), ...(L.direct || []), ...(L.pairs || []), ...(L.workers || [])].some(x => x.conv === c);
     if (!sel || (sel[0] !== '@' && !known(sel)) || (sel === '@all' && L.me && L.me.scope_level !== 'global')) {
       const first = (L.channels || []).find(c => c.unread) || (L.channels || [])[0];
       sel = first ? first.conv : '@mentions';
@@ -88867,6 +88879,17 @@ function _cvSelect(sel, auto) {
   if (_cv.thread && _cv.thread.conv !== sel) _cvCloseThread();
   if (_cv.sel !== sel) { _cv.editing = null; _cv.holdUnread = null; }
   if (_cv.sel && _cv.sel !== sel) _cvSavePosition(document.getElementById('cv-posts'), true);
+  { // Each conversation keeps its own unsent words. A message started from New
+    // message goes along to where it is sent (_cv.carry).
+    const box = document.getElementById('cv-input');
+    if (sel !== _cv.sel) {
+      const carry = _cv.carry; _cv.carry = null;
+      if (carry && sel[0] !== '@') { if (_cv.sel) _cvDraftSave(_cv.sel, 0, ''); _cvDraftSave(sel, 0, carry); }
+      else if (_cv.sel && _cv.sel[0] !== '@') _cvDraftSave(_cv.sel, 0, box.value);
+      if (sel[0] !== '@') _cvDraftLoad(box, sel, 0);
+    }
+    _cv.feed = null;
+  }
   _cv.sel = sel; try { localStorage.setItem('amux_cv_sel', sel); } catch (e) {}
   if (!auto) _cv.picked = true;
   if (!auto || !_cvMobile()) document.getElementById('messages-view').classList.add('cv-open');
@@ -88879,7 +88902,8 @@ function _cvSelect(sel, auto) {
   document.getElementById('cv-typing').textContent = '';
   document.getElementById('cv-head-people').innerHTML = '';
   { const pb = document.getElementById('cv-pins-btn'); if (pb) pb.hidden = true; }
-  if (sel === '@mentions') return _cvLoadFeed('/api/conversations/mentions', 'Mentions', 'Messages that mention you');
+  { const more = document.getElementById('cv-conv-more'); if (more) more.hidden = sel[0] === '@'; }
+  if (_CV_FEEDS[sel]) return _CV_FEEDS[sel]();
   if (sel === '@unread') return _cvRenderUnread();
   if (sel.indexOf('@search:') === 0) return _cvSearchPage(sel.slice(8));
   _cv.posts = []; _cv.lastId = 0; _cv.readId = 0; _cv.info = null; _cv.history = [];
@@ -88993,6 +89017,7 @@ function _cvSqConvs() {
   return [].concat(
     (L.channels || []).map(c => ({ conv: c.conv, name: '#' + (c.title || c.name), kind: 'Channel', key: c.name, ico: '<span class="cv-ico">' + (c.private ? (_icon('lock')) : '#') + '</span>' })),
     (L.people || []).filter(p => !p.me).map(p => ({ conv: p.conv, name: p.name, kind: 'Person', key: String(p.email || p.name).split('@')[0], ico: _cvAvatar(p.name, false, p.email) })),
+    (L.rooms || []).map(d => ({ conv: d.conv, name: _cvRoomName(d.conv), kind: 'Group message', key: d.conv, ico: '<span class="cv-ico">' + _icon('users') + '</span>' })),
     (L.direct || []).map(d => ({ conv: d.conv, name: d.worker, kind: 'Direct message', key: d.worker, ico: _cvAvatar(d.worker, true) })),
     (L.workers || []).map(w => ({ conv: w.conv, name: w.name, kind: 'Worker', key: w.name, ico: _cvAvatar(w.name, true) })));
 }
@@ -89223,13 +89248,15 @@ function _cvRenderHead(sel, d) {
   if (sel.indexOf('g:') === 0) {
     const g = sel.slice(2);
     const ch = ((_cv.list || {}).channels || []).find(c => c.conv === sel) || {};
-    meta.textContent = ppl.length + (ppl.length === 1 ? ' person' : ' people') + ' · ' + wk.length + (wk.length === 1 ? ' worker' : ' workers') + ' · ' +
+    meta.textContent = (ch.topic ? ch.topic + ' · ' : '') + ppl.length + (ppl.length === 1 ? ' person' : ' people') + ' · ' + wk.length + (wk.length === 1 ? ' worker' : ' workers') + ' · ' +
       (g === 'general' ? 'Everyone with workspace access' : ch.private ? 'Private: only people added' : 'Everything in the ' + g + ' group');
     if (_cv.list && _cv.list.me && _cv.list.me.can_admin_channels) {
       document.getElementById('cv-head-people').innerHTML = ppl.slice(0, 4).map(p => _cvAvatar(p.name, false, p.key)).join('')
         + '<button type="button" class="btn cv-chan-gear" id="cv-chan-gear" data-ch="' + esc(g) + ('" onclick="_cvManageChannels(this.dataset.ch)" aria-label="Channel settings" title="Channel settings">' + _icon('settings') + '</button>');
       return;
     }
+  } else if (sel.indexOf('m:') === 0) {
+    meta.textContent = 'Group message. ' + (ppl.length === 1 ? 'Messages here go to ' + wk.join(' and ') + '.' : wk.length ? '@mention ' + wk.join(' or ') + ' to give them something to do.' : 'Only the people in it can read this.');
   } else if (sel.indexOf('w:') === 0) {
     meta.textContent = 'Messages here go to ' + sel.slice(2) + '. It replies here. ' + ppl.length + ' people can read this.';
     // The owner can give a worker its picture from its thread.
@@ -89274,7 +89301,11 @@ function _cvBodyHtml(p) {
   const names = {};
   (p.mentions || []).forEach(k => { if (k.indexOf('person:') !== 0) return; const n = k.slice(7); names[n.split('@')[0].toLowerCase()] = k; });
   ((_cv.info && _cv.info.people) || []).forEach(pp => { if ((p.mentions || []).includes(pp.key)) names[pp.name.toLowerCase()] = pp.key; });
+  // @here, @channel, @workers and named groups, when they reached somebody.
+  const many = (p.mentions || []).length ? ['here', 'channel', 'everyone', 'workers', ...((_cv.list || {}).usergroups || []).map(g => g.handle)] : [];
   h = h.replace(/(^|[^\w.])@([\w.\-]+)(?![^<]*>)/g, (m, pre, tok) => {
+    const wide = tok.replace(/\.$/, '').toLowerCase();
+    if (many.includes(wide) && !names[wide]) return pre + '<span class="cv-mention' + (wide !== 'workers' && (p.mentions || []).includes(me) ? ' me' : '') + '">@' + tok + '</span>';
     const k = names[tok.replace(/\.$/, '').toLowerCase()];
     return k ? pre + '<span class="cv-mention' + (k === me ? ' me' : '') + '">@' + tok + '</span>' : m;
   });
@@ -89425,7 +89456,7 @@ function _cvDelivHtml(p) {
     // terminal (an isolated worker gets the owner's words with no reply route).
     const where = d.reply === 'pane' ? '; it answers in its terminal' : d.reply === 'thread' ? '; it answers in its thread' : '';
     if (d.state === 'queued') return '<span title="' + esc(d.detail || '') + ('">' + _icon('hourglass') + ' queued for ') + esc(w) + esc(where) + '</span>';
-    return d.ok ? ('<span class="ok">' + _icon('check') + ' delivered to ') + esc(w) + esc(where) + '</span>'
+    return d.ok ? ('<span class="ok">' + _icon('check') + ' delivered to ') + esc(w) + esc(where) + (_cvWorkerActive(w) && !(p.repliers || []).includes(w) && Date.now() - p.ts < 3600000 ? ', working now' : '') + '</span>'
       : '<span class="bad" title="' + esc(d.detail || '') + ('">' + _icon('x') + ' not delivered to ') + esc(w) + (d.detail ? ': ' + esc(String(d.detail).slice(0, 60)) : '') + '</span>';
   });
   return '<div class="cv-deliv">' + chips.join('') + '</div>';
@@ -89456,7 +89487,10 @@ function _cvPostHtml(p, showConv, inThread, opts) {
     + (p.last_reply_ts ? '<span class="cv-thread-last">Last reply ' + esc(new Date(p.last_reply_ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + '</span>' : '') + '</button>' : '';
   const acts = real && !p.deleted && !p.pending ? '<div class="cv-acts" role="toolbar" aria-label="Message actions">'
     + _CV_QUICK.slice(0, 3).map(e => '<button type="button" title="React ' + e + '" aria-label="React ' + e + '" onclick="_cvReact(' + p.id + ',\'' + e + '\')">' + e + '</button>').join('')
-    + (!inThread ? '<button type="button" title="Reply in thread" aria-label="Reply in thread" onclick="_cvOpenThread(' + p.id + (')">' + _icon('message-square') + '</button>') : '')
+    + '<button type="button" title="Another reaction" aria-label="Add a reaction" onclick="_cvReactPick(' + p.id + ')">' + _icon('smile') + '</button>'
+    + (!inThread ? '<button type="button" title="Reply in thread" aria-label="Reply in thread" onclick="_cvOpenThread(' + (p.parent_id || p.id) + (')">' + _icon('message-square') + '</button>') : '')
+    + '<button type="button" title="Forward" aria-label="Forward" onclick="_cvForward(' + p.id + ')">' + _icon('forward') + '</button>'
+    + '<button type="button" title="Save for later" aria-label="Save for later" onclick="_cvSave(' + p.id + ')">' + _icon('save') + '</button>'
     + '<button type="button" title="Copy link" aria-label="Copy link" onclick="_cvCopyLink(' + p.id + ',' + (p.parent_id || 0) + (')">' + _icon('link') + '</button>')
     + (pinned ? '<button type="button" title="Unpin" aria-label="Unpin" onclick="_cvPin(' + p.id + (',false)">' + _icon('pin') + '&#xFE0E;</button>')
       : '<button type="button" title="Pin to this conversation" aria-label="Pin" onclick="_cvPin(' + p.id + (',true)">' + _icon('pin') + '</button>'))
@@ -89464,6 +89498,7 @@ function _cvPostHtml(p, showConv, inThread, opts) {
     + (_cvMeKey().indexOf('person:') === 0 ? '<button type="button" title="Remind me about this" aria-label="Remind me" onclick="_cvRemind(' + p.id + ')">' + _icon('alarm-clock') + '</button>' : '')
     + (mine ? '<button type="button" title="Edit" aria-label="Edit" onclick="_cvEdit(' + p.id + (')">' + _icon('pencil') + '</button>') : '')
     + (mine || owner ? '<button type="button" title="Delete" aria-label="Delete" onclick="_cvDelete(' + p.id + (')">' + _icon('trash-2') + '</button>') : '')
+    + '<button type="button" title="More" aria-label="Worker, task, copy text" onclick="_cvPostMenu(event,' + p.id + ')">' + _icon('ellipsis') + '</button>'
     + '</div><button type="button" class="cv-more" aria-label="More actions" onclick="_cvMore(this)">&#x22EF;</button>' : '';
   if (plain) {
     const name = opts.name || p.author_name || '';
@@ -89481,12 +89516,13 @@ function _cvPostHtml(p, showConv, inThread, opts) {
     (real && !p.deleted && _cvRem.has(p.id) ? '<button type="button" class="btn cv-post-remind" title="Change or cancel this reminder" onclick="_cvRemind(' + p.id + ')">' + _icon('alarm-clock') + ' ' + esc(_cvWhen(_cvRem.get(p.id).due_at)) + '</button>' : '') +
     (showConv ? '<span class="cv-post-conv" data-cv="' + esc(p.conv) + '" onclick="_cvOpenThreadOrScroll(this.dataset.cv,' + (p.parent_id || p.id) + ')">in ' + esc(_cvFindName(p.conv)) + (p.parent_id ? ' (thread)' : '') + '</span>' : '') +
     (p.pending ? '<span class="cv-post-tag">Queued: sends when you are back online</span>' : p.tag ? '<span class="cv-post-tag">' + esc(p.tag) + '</span>' : '') +
-    '</div>' + body + (p.snippet ? '<div class="cv-snippet">' + esc(p.snippet).replace(/\[\[/g, '<mark>').replace(/\]\]/g, '</mark>') + '</div>' : '')
+    '</div>' + (p.broadcast ? '<button type="button" class="btn btn-text cv-bcast" onclick="_cvOpenThread(' + p.parent_id + ')">' + (inThread ? 'Also sent to ' + esc(_cvFindName(p.conv)) : 'Replied to a thread') + '</button>' : '') + body + (p.snippet ? '<div class="cv-snippet">' + esc(p.snippet).replace(/\[\[/g, '<mark>').replace(/\]\]/g, '</mark>') + '</div>' : '')
     + (reacts ? '<div class="cv-reacts">' + reacts + '</div>' : '') + _cvDelivHtml(p) + thread + '</div>' + acts + '</div>';
 }
 // An audio note plays in place, with its transcript.
 function _cvAttachHtml(p) {
   return (p.attachments || []).map(a => {
+    if (a.kind === 'post') return _cvQuoteHtml(a);
     if (a.kind !== 'audio' || !a.path) return '';
     const src = _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(a.path));
     return '<div class="cv-audio"><audio controls preload="none" src="' + esc(src) + '"></audio>'
@@ -89597,7 +89633,7 @@ async function _cvMarkUnread(id) {
     const r = await fetch(API + '/api/conversations/' + encodeURIComponent(conv) + '/unread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ post_id: id }) });
     const d = await r.json();
     if (!r.ok) { showToast(d.error || 'Not marked unread', 'error'); return; }
-    if (_cv.sel === conv) _cv.holdUnread = conv;
+    if (_cv.sel === conv) { _cv.holdUnread = conv; if (p && !p.parent_id) { _cv.unreadFrom = id; _cvRenderPosts(false); } }
     showToast('Marked unread');
     _cvLoadList();
     if (_cvMobile() && _cv.sel === conv) _cvBack();
@@ -89763,7 +89799,9 @@ function _cvCopyLink(id, parent) {
 }
 // ── Threads ──
 function _cvOpenThread(root) {
+  { const cur = _cv.thread; if (cur) _cvDraftSave(cur.conv, cur.root, document.getElementById('cv-thread-input').value); }
   _cv.thread = { conv: _cv.sel, root, posts: [] };
+  _cvDraftLoad(document.getElementById('cv-thread-input'), _cv.sel, root); _cvAlso(false);
   const el = document.getElementById('cv-thread'); el.hidden = false;
   document.getElementById('messages-view').classList.add('cv-thread-open');
   document.getElementById('cv-thread-posts').innerHTML = '<div class="cv-empty">Loading…</div>';
@@ -89771,6 +89809,7 @@ function _cvOpenThread(root) {
   if (!_cvMobile()) _cvFocusSoon(document.getElementById('cv-thread-input'));
 }
 function _cvCloseThread() {
+  if (_cv.thread) _cvDraftSave(_cv.thread.conv, _cv.thread.root, document.getElementById('cv-thread-input').value);
   _cv.thread = null;
   document.getElementById('cv-thread').hidden = true;
   document.getElementById('messages-view').classList.remove('cv-thread-open');
@@ -89780,9 +89819,11 @@ async function _cvLoadThread() {
   try {
     const d = await (await fetch(API + '/api/conversations/' + encodeURIComponent(t.conv) + '/posts?thread=' + t.root + '&limit=500')).json();
     if (_cv.thread !== t) return;
-    t.posts = d.posts || [];
+    t.posts = d.posts || []; t.following = d.following;
     Object.assign(_cvProfiles, d.profiles || {});
     _cvRenderThread(true);
+    // Seen in the pane is read in Threads.
+    if (!document.hidden && t.posts.length > 1) fetch(API + '/api/conversations/threads/' + t.root, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"read":true}' }).catch(() => {});
   } catch (e) {}
 }
 function _cvRenderThread(scroll) {
@@ -89794,23 +89835,28 @@ function _cvRenderThread(scroll) {
   box.innerHTML = t.posts.map((p, i) => _cvPostHtml(p, false, true) + (i === 0 && n ? '<div class="cv-day">' + n + (n === 1 ? ' reply' : ' replies') + '</div>' : '')).join('')
     || '<div class="cv-empty">This thread is empty.</div>';
   _cvEditAfterRender(box);
+  _cvThreadWorking();
   if (scroll) box.scrollTop = box.scrollHeight;
 }
 async function _cvSendThread() {
   const t = _cv.thread; if (!t) return;
   const el = document.getElementById('cv-thread-input'), btn = document.getElementById('cv-thread-send');
   const voice = _cvVoice.thread && _cvVoice.thread.note;
-  const body = el.value.trim() || (voice ? 'Voice note' : '');
+  const body = _cvEmojify(el.value.trim()) || (voice ? 'Voice note' : '');
   if (!body || btn.disabled) return;
+  const ran = await _cvSlash(body, { conv: t.conv, root: t.root });
+  if (ran !== undefined) { if (ran) { el.value = ''; autoGrow(el); _cvDraftSave(t.conv, t.root, ''); } return; }
+  if (!(await _cvConfirmBroad(body, _cv.info))) return;
   btn.disabled = true;
   try {
-    const payload = { body, parent_id: t.root };
+    const payload = { body, parent_id: t.root, broadcast: !!_cv.alsoSend };
     if (voice) payload.attachments = [voice];
     const r = await fetch(API + '/api/conversations/' + encodeURIComponent(t.conv) + '/posts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { showToast(d.error || ('Not sent: HTTP ' + r.status), 'error'); return; }
     _cvWarnUnreachable(d);
-    el.value = ''; el.style.height = ''; _cvVoiceClear('thread');
+    el.value = ''; el.style.height = ''; _cvVoiceClear('thread'); _cvDraftSave(t.conv, t.root, '');
+    if (_cv.alsoSend) { _cvAlso(false); _cvPoll(false); }
     await _cvLoadThread();
     _cvRefreshPost(t.root);
   } catch (e) { showToast('Not sent: ' + e.message, 'error'); }
@@ -89982,11 +90028,16 @@ function _cvRenderPosts(scroll) {
       : sel.indexOf('p:') === 0 || sel.indexOf('d:') === 0 ? 'Start a direct message.' : 'No messages yet. Say hello, or @mention a worker to give it a task.') + '</div>';
     return;
   }
-  let html = '', day = '';
+  let html = '', day = '', prev = null, prevDay = '';
   for (const p of all) {
     const dl = _cvDayLabel(p.ts); if (dl !== day) { day = dl; html += '<div class="cv-day">' + esc(dl) + '</div>'; }
     if (_cv.unreadFrom && p.id === _cv.unreadFrom) html += '<div class="cv-unread-line" role="separator"><span>New</span></div>';
-    html += _cvPostHtml(p, false);
+    // One person's messages close together read as one: later ones drop the
+    // name and picture (CSS cv-cont; the time shows on hover).
+    const cont = prev && prev.author_key === p.author_key && p.ts - prev.ts < 300000 && dl === prevDay && _cv.unreadFrom !== p.id
+      && !p.tag && !prev.tag && !p.pending && !p.edited_at && !p.broadcast && !prev.deleted && !_cvPinnedIds().has(p.id);
+    html += cont ? _cvPostHtml(p, false).replace('class="cv-post', 'class="cv-post cv-cont') : _cvPostHtml(p, false);
+    prev = p; prevDay = dl;
   }
   // The post at the top of the view before this render, so a re-render (a
   // reaction, an edit, a preview arriving) leaves you on the same post.
@@ -90089,61 +90140,68 @@ async function _cvMarkRead() {
   try { await fetch(API + '/api/conversations/' + encodeURIComponent(_cv.sel) + '/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ last_id: Math.max(_cv.lastId, _cv.readId || 0) }) }); } catch (e) {}
   _cvLoadList();
 }
-async function _cvLoadFeed(url, title, meta) {
-  document.getElementById('cv-title').textContent = title;
-  document.getElementById('cv-meta').textContent = meta;
-  const box = document.getElementById('cv-posts'); box.innerHTML = '<div class="cv-empty">Loading…</div>';
-  try {
-    const r = await fetch(API + url); const d = await r.json();
-    const posts = (d.posts || []);
-    box.innerHTML = posts.length ? posts.map(p => _cvPostHtml(p, true)).join('') : '<div class="cv-empty">Nothing here.</div>';
-  } catch (e) { box.innerHTML = '<div class="cv-empty">Could not load: ' + esc(e.message) + '</div>'; }
-}
 function _cvRenderUnread() {
   document.getElementById('cv-title').textContent = 'Unread';
   document.getElementById('cv-meta').textContent = 'Conversations with messages you have not opened';
   const L = _cv.list || {};
-  const rows = [...(L.channels || []).map(c => [c, '#' + c.name]), ...(L.people || []).filter(p => !p.me).map(p => [p, p.name]), ...(L.direct || []).map(d => [d, d.worker]), ...(L.workers || []).map(w => [w, w.name])]
-    .filter(([x]) => x.unread).sort((a, b) => b[0].last_ts - a[0].last_ts);
+  const rows = [...(L.channels || []).map(c => [c, '#' + c.name]), ...(L.people || []).filter(p => !p.me).map(p => [p, p.name]), ...(L.rooms || []).map(d => [d, _cvRoomName(d.conv)]), ...(L.direct || []).map(d => [d, d.worker]), ...(L.workers || []).map(w => [w, w.name])]
+    .filter(([x]) => x.unread && !((x.prefs || {}).muted || (x.prefs || {}).hidden)).sort((a, b) => b[0].last_ts - a[0].last_ts);
   document.getElementById('cv-posts').innerHTML = rows.length ? '<div class="cv-nav">' + rows.map(([x, n]) => _cvItem(x.conv, '', n, x.unread, x.mentions)).join('') + '</div>'
     : '<div class="cv-empty">You are all caught up.</div>';
 }
-// Composer: Enter sends, Shift+Enter is a new line, @ opens the picker.
-function _cvAcCandidates(q) {
-  const d = _cv.info || {}; const me = _cvMeKey(); q = q.toLowerCase();
-  const ppl = (d.people || []).filter(p => p.key !== me).map(p => ({ handle: p.name.replace(/\s+/g, ''), label: p.name, kind: 'person', key: p.key }));
-  const wks = (d.mentionable_workers || []).map(w => ({ handle: w, label: w, kind: 'worker' }));
-  return [...ppl, ...wks].filter(c => c.handle.toLowerCase().startsWith(q) || c.label.toLowerCase().includes(q)).slice(0, 8);
+// Composer: Enter sends, Shift+Enter is a new line. "@" offers people,
+// workers, groups and the broad mentions; ":" emoji; "#" channels; "/" at the
+// start, commands. The same in the conversation's box and a thread's.
+function _cvAcCandidates(kind, q) {
+  const d = _cv.info || {}, L = _cv.list || {}, me = _cvMeKey(); q = q.toLowerCase();
+  const mini = t => '<span class="cv-ico">' + t + '</span>';
+  if (kind === ':') return q.length < 2 ? [] : _cvEmojiFind(q).slice(0, 8).map(x => ({ put: x.e, label: ':' + x.names[0] + ':', ico: mini(x.e), what: '' }));
+  if (kind === '/') return Object.entries(_CV_SLASH).filter(([k]) => k.startsWith(q)).map(([k, c]) => ({ put: '/' + k, label: '/' + k + (c.args ? ' ' + c.args : ''), ico: '', what: c.what }));
+  if (kind === '#') return (L.channels || []).filter(c => c.name.startsWith(q)).slice(0, 8).map(c => ({ put: '#' + c.name, label: '#' + c.name, ico: mini('#'), what: c.title || '' }));
+  const ppl = (d.people || []).filter(p => p.key !== me).map(p => ({ handle: p.name.replace(/\s+/g, ''), label: p.name, what: 'person', ico: _cvAvatar(p.name, false, p.key) }));
+  const wks = (d.mentionable_workers || []).map(w => ({ handle: w, label: w, what: _cvWorkerActive(w) ? 'worker, working' : 'worker', ico: _cvAvatar(w, true) }));
+  const ugs = (L.usergroups || []).map(g => ({ handle: g.handle, label: g.handle, what: 'group of ' + g.members.length, ico: mini(_icon('users')) }));
+  const wide = [...(ppl.length > 1 ? [['here', 'people online now'], ['channel', 'everyone here']] : []), ...((d.workers || []).length > 1 ? [['workers', d.workers.length + ' workers here']] : [])]
+    .map(([handle, what]) => ({ handle, label: handle, what, ico: mini(_icon(handle === 'workers' ? 'bot' : 'users')) }));
+  return [...ppl, ...wks, ...ugs, ...wide].filter(c => c.handle.toLowerCase().startsWith(q) || c.label.toLowerCase().includes(q)).slice(0, 8).map(c => ({ ...c, put: '@' + c.handle }));
 }
+const _cvAcBox = el => document.getElementById(el.id === 'cv-thread-input' ? 'cv-thread-ac' : 'cv-ac');
+function _cvAcClose() { _cv.ac.open = false; document.querySelectorAll('#cv-ac, #cv-thread-ac').forEach(b => b.classList.remove('open')); }
 function _cvOnInput(el) {
-  const upto = el.value.slice(0, el.selectionStart); const m = upto.match(/(^|\s)@([\w.\-]*)$/);
-  const ac = document.getElementById('cv-ac');
-  if (m) {
-    _cv.ac.items = _cvAcCandidates(m[2]); _cv.ac.i = 0; _cv.ac.open = _cv.ac.items.length > 0;
-    ac.innerHTML = _cv.ac.items.map((c, i) => '<button type="button" class="' + (i === 0 ? 'sel' : '') + '" onmousedown="event.preventDefault();_cvAcPick(' + i + ')">' +
-      _cvAvatar(c.label, c.kind === 'worker', c.key) + '<span>' + esc(c.label) + '</span><small>' + (c.kind === 'worker' ? 'worker' : 'person') + '</small></button>').join('');
-    ac.classList.toggle('open', _cv.ac.open);
-  } else { _cv.ac.open = false; ac.classList.remove('open'); }
+  const upto = el.value.slice(0, el.selectionStart);
+  const m = upto.match(/(?:^|\s)([@:#])([\w.+\-]*)$/) || upto.match(/^(\/)([a-z]*)$/);
+  const ac = _cvAcBox(el), items = m ? _cvAcCandidates(m[1], m[2]) : [];
+  if (items.length) {
+    _cv.ac = { items, i: 0, open: true, el, n: m[2].length + 1 };
+    ac.innerHTML = items.map((c, i) => '<button type="button" class="' + (i === 0 ? 'sel' : '') + '" onmousedown="event.preventDefault();_cvAcPick(' + i + ')">' +
+      c.ico + '<span>' + esc(c.label) + '</span><small>' + esc(c.what) + '</small></button>').join('');
+    ac.classList.add('open');
+  } else _cvAcClose();
+  const t = el.id === 'cv-thread-input' ? _cv.thread : null;
+  _cvDraftSave(t ? t.conv : _cv.sel, t ? t.root : 0, el.value, true);
   if (el.value.trim() && Date.now() - _cv.typingAt > 3000 && _cv.sel && _cv.sel[0] !== '@') {
     _cv.typingAt = Date.now();
     fetch(API + '/api/conversations/' + encodeURIComponent(_cv.sel) + '/typing', { method: 'POST' }).catch(() => {});
   }
 }
 function _cvAcPick(i) {
-  const c = _cv.ac.items[i]; if (!c) return;
-  const el = document.getElementById('cv-input'); const pos = el.selectionStart;
-  const before = el.value.slice(0, pos).replace(/@([\w.\-]*)$/, '@' + c.handle + ' ');
+  const c = _cv.ac.items[i], el = _cv.ac.el; if (!c || !el) return;
+  const pos = el.selectionStart, before = el.value.slice(0, pos - _cv.ac.n) + c.put + ' ';
   el.value = before + el.value.slice(pos); el.selectionStart = el.selectionEnd = before.length;
-  _cv.ac.open = false; document.getElementById('cv-ac').classList.remove('open'); el.focus();
+  _cvAcClose(); el.focus(); el.dispatchEvent(new Event('input'));
 }
-function _cvOnKey(e) {
-  if (_cv.ac.open) {
-    const btns = document.querySelectorAll('#cv-ac button');
+function _cvOnKey(e, send) {
+  if (_cv.ac.open && _cv.ac.el === e.target) {
+    const btns = _cvAcBox(e.target).querySelectorAll('button');
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); _cv.ac.i = (_cv.ac.i + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length; btns.forEach((b, i) => b.classList.toggle('sel', i === _cv.ac.i)); return; }
-    if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); _cvAcPick(_cv.ac.i); return; }
-    if (e.key === 'Escape') { _cv.ac.open = false; document.getElementById('cv-ac').classList.remove('open'); return; }
+    // A command typed in full runs on Enter instead of being completed again.
+    const whole = e.key === 'Enter' && e.target.value.trim() === (_cv.ac.items[_cv.ac.i] || {}).put && e.target.value[0] === '/';
+    if ((e.key === 'Enter' || e.key === 'Tab') && !whole) { e.preventDefault(); _cvAcPick(_cv.ac.i); return; }
+    if (e.key === 'Escape') { e.preventDefault(); _cvAcClose(); return; }
+    if (whole) _cvAcClose();
   }
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); _cvSend(); }
+  if (_cvComposerKey(e)) return;
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); (send || _cvSend)(); }
 }
 // An @worker you cannot reach from here is sent nothing; say so instead of
 // leaving it as plain text that looks delivered (2026-10-28).
@@ -90175,7 +90233,9 @@ function _cvDictate(id) {
 function _cvClearInput(where) {
   const el = document.getElementById(where === 'main' ? 'cv-input' : 'cv-thread-input');
   if (el) { el.value = ''; el.style.height = ''; autoGrow(el); el.focus(); }
-  if (where === 'main') { _clearCardFiles(_CV_FILES); _cv.ac.open = false; document.getElementById('cv-ac').classList.remove('open'); }
+  if (where === 'main') { _clearCardFiles(_CV_FILES); }
+  _cvAcClose();
+  { const t = where === 'main' ? null : _cv.thread; _cvDraftSave(t ? t.conv : _cv.sel, t ? t.root : 0, ''); }
   _cvVoiceClear(where);
 }
 function _cvPaste(e) {
@@ -90185,7 +90245,7 @@ function _cvPaste(e) {
 }
 async function _cvSend() {
   const el = document.getElementById('cv-input'), btn = document.getElementById('cv-send');
-  const text = el.value.trim(); const sel = _cv.sel;
+  const text = _cvEmojify(el.value.trim()); const sel = _cv.sel;
   const cf = _cardFiles[_CV_FILES] || [];
   if (!sel || sel[0] === '@' || btn.disabled) return;
   if (_blockedByAttachment(cf)) return;
@@ -90193,6 +90253,11 @@ async function _cvSend() {
   const voice = _cvVoice.main && _cvVoice.main.note;
   const body = (text ? (refs ? text + ' ' + refs : text) : refs) || (voice ? 'Voice note' : '');
   if (!body) return;
+  if (text && !refs) {
+    const ran = await _cvSlash(text, { conv: sel });
+    if (ran !== undefined) { if (ran) { el.value = ''; autoGrow(el); _cvDraftSave(sel, 0, ''); } return; }
+  }
+  if (!(await _cvConfirmBroad(text, _cv.info))) return;
   btn.disabled = true;
   try {
     const payload = { body };
@@ -90201,7 +90266,9 @@ async function _cvSend() {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { if (typeof showToast === 'function') showToast(d.error || ('Not sent: HTTP ' + r.status), 'error'); return; }
     _cvWarnUnreachable(d);
-    el.value = ''; el.style.height = ''; _cv.typingAt = 0;
+    // Only what was sent is cleared: you may have moved to another conversation.
+    if (_cv.sel === sel) { el.value = ''; el.style.height = ''; } _cv.typingAt = 0; _cvAcClose(); _cvDraftSave(sel, 0, '');
+    if (_cv.holdUnread === sel) _cv.holdUnread = null;
     _clearCardFiles(_CV_FILES); _cvVoiceClear('main');
     // OFFLINE: the outbox accepted it and sends it on reconnect. Show it now,
     // marked, until the server has it, instead of a cleared box and nothing.
@@ -90221,14 +90288,17 @@ async function _cvSend() {
 // and badge refresh once per burst; a post addressed to you notifies.
 function _cvOnLive(ev) {
   if (!ev || !ev.conv) return;
+  if (ev.op === 'note_due') { _cvNoteDue(ev); return; }
   _cv.liveAt = Date.now();
+  // An open feed shows what changed without a reload.
+  if (_cvViewOn() && (_cv.sel === '@threads' || _cv.sel === '@mentions')) { clearTimeout(_cv.feedT); _cv.feedT = setTimeout(() => { if (_CV_FEEDS[_cv.sel]) _CV_FEEDS[_cv.sel](); }, 500); }
   clearTimeout(_cv.liveListT);
   _cv.liveListT = setTimeout(_cvLoadList, 300);
   if (ev.op === 'created') _cvMaybeNotify(ev);
   if (ev.op === 'reminder') _cvReminderDue(ev);
   if (_cvViewOn() && _cv.sel === ev.conv) {
     if ((ev.op === 'created' && !ev.parent_id) || ev.op === 'pinned' || ev.op === 'unpinned') _cvPoll(false);
-    else _cvRefreshPost(ev.parent_id || ev.id);
+    else { _cvRefreshPost(ev.parent_id || ev.id); if (ev.op === 'created') _cvPoll(false); }   // a reply also sent to the conversation
   }
   if (_cv.thread && _cv.thread.conv === ev.conv && (ev.parent_id === _cv.thread.root || ev.id === _cv.thread.root)) _cvLoadThread();
 }
@@ -90262,30 +90332,631 @@ async function _cvMaybeNotify(ev) {
   } catch (e) { return; }
   if (!p || p.author_key === _cvMeKey()) return;
   const me = _cvMeKey();
-  const addressed = (p.mentions || []).includes(me) || ev.conv.indexOf('w:') === 0 || ev.conv.indexOf('p:') === 0 || ev.conv.indexOf('d:') === 0 || !!ev.parent_id;
-  if (!addressed) return;
+  const mentioned = (p.mentions || []).includes(me);
+  const addressed = mentioned || /^(w|p|d|m):/.test(ev.conv) || !!ev.parent_id;
+  if (!_cvWants(ev.conv, addressed, mentioned)) return;
   _cvNotified.add(ev.id);
   const title = (p.author_name || 'Someone') + (ev.parent_id ? ' replied in ' : ' in ') + _cvFindName(ev.conv);
   const body = String(p.body || '').replace(/\s+/g, ' ').slice(0, 180) || 'New message';
   const url = '#messages=' + ev.conv + '&post=' + (ev.parent_id || ev.id);
-  try {
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxNotify) {
-      window.webkit.messageHandlers.amuxNotify.postMessage({ title, body, url, tag: 'conv-' + ev.conv });
-      return;
-    }
-  } catch (e) {}
-  try {
-    if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-      const n = new Notification(title, { body, tag: 'conv-' + ev.conv, icon: '/icon-notification-192.png', badge: '/icon-badge-96.png' });
-      n.onclick = () => { window.focus(); location.hash = url; };
-    }
-  } catch (e) {}
+  _cvNotifyShow(title, body, url, 'conv-' + ev.conv);
 }
 
 // The tab badge stays current in every view, not only while Messages is open.
 setInterval(() => { if (!_cvViewOn() && _fleetPollOk('conversations')) _cvLoadList(); }, 20000);
 setTimeout(_cvLoadList, 3000);
 setTimeout(_cvLoadProfiles, 3500);
+
+// ── MESSAGES AS THE TEAM'S CHAT (owner, 2026-12-23, MSG-164268: "it should be
+// like Slack, an amux version of Slack") ──
+// Server: api/conversations/collab.rs. What was read from Slack, what was built
+// and what was left out: docs/design/messages-team-chat.md. Everything here
+// adds to the conversation code above and draws through it (_cvPostHtml, the
+// pointer menu _homeMenuShow, the shared dialogs).
+async function _cvReq(method, path, body) {
+  try {
+    const r = await fetch(API + '/api/conversations' + path, body === undefined ? { method } :
+      { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(d.error || ('Not done: HTTP ' + r.status), 'error'); return null; }
+    return d;
+  } catch (e) { showToast('Not done: ' + e.message, 'error'); return null; }
+}
+const _cvUrl = conv => '/' + encodeURIComponent(conv);
+// Any conversation's row in the list: {conv, prefs, topic, unread, ...}.
+function _cvRow(conv) {
+  const L = _cv.list || {};
+  for (const k of ['channels', 'people', 'direct', 'pairs', 'rooms', 'workers']) { const x = (L[k] || []).find(r => r.conv === conv); if (x) return x; }
+  return null;
+}
+const _cvPrefs = conv => (_cvRow(conv) || {}).prefs || {};
+async function _cvSetPrefs(conv, patch, said) {
+  const d = await _cvReq('PATCH', _cvUrl(conv) + '/prefs', patch); if (!d) return;
+  const row = _cvRow(conv); if (row) row.prefs = d.prefs;
+  _cvRenderSide();
+  if (said) showToast(said);
+}
+
+// ── Sidebar ──
+function _cvStatusHtml(s) {
+  if (!s) return '';
+  const away = s.dnd_until ? 'Notifications paused until ' + new Date(s.dnd_until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  return (s.emoji || s.text ? '<span class="cv-status" title="' + esc(s.text || '') + '">' + esc(s.emoji || '\u{1F4AC}') + '</span>' : '')
+    + (away ? '<span class="cv-status" title="' + esc(away) + '">' + _icon('moon', '', away) + '</span>' : '');
+}
+function _cvRoomName(conv) {
+  const row = _cvRow(conv), me = _cvMeKey();
+  const all = row && row.members ? row.members : conv.slice(2).split(',').map(k => ({ key: k, name: k.split(':').slice(1).join(':').split('@')[0] }));
+  return all.filter(m => m.key !== me).map(m => m.name).join(', ');
+}
+// One conversation as a sidebar row, wherever it is listed.
+function _cvSideRow(kind, x) {
+  const on = (v, yes, no) => '<span class="cv-dot' + (v ? ' on' : '') + '" title="' + (v ? yes : no) + '"></span>';
+  const row = (ico, label, extra) => {
+    const quiet = (x.prefs || {}).muted;
+    const h = _cvItem(x.conv, ico, label, quiet ? 0 : x.unread, x.mentions, extra);
+    return quiet ? h.replace('class="cv-item', 'class="cv-item cv-muted') : h;
+  };
+  if (kind === 'channels') return row('<span class="cv-ico">' + (x.private ? _icon('lock') : '#') + '</span>', x.title || x.name);
+  if (kind === 'people') return row(_cvAvatar(x.name, false, x.email), x.me ? x.name + ' (you)' : x.name, _cvStatusHtml(x.status) + on(x.me || x.online, 'online', 'away'));
+  if (kind === 'direct') return row(_cvAvatar(x.worker, true), x.worker, '<span class="cv-dm-tag" title="A direct message from this worker">DM</span>');
+  if (kind === 'pairs') return row(_cvAvatar(x.a, true), x.a + ' \u2194 ' + x.b, '<span class="cv-dm-tag" title="A direct message between two workers">DM</span>');
+  if (kind === 'rooms') return row('<span class="cv-ico">' + _icon('users') + '</span>', _cvRoomName(x.conv));
+  const act = _cvWorkerActive(x.name);
+  return row(_cvAvatar(x.name, true), x.name, on(act, 'working', 'idle'));
+}
+function _cvWorkerActive(name) {
+  const s = (typeof sessions !== 'undefined' && Array.isArray(sessions) ? sessions : []).find(x => x.name === name);
+  return !!s && /active|working|running/i.test(String(s.status || ''));
+}
+// A starred conversation, or one in a section of your own, is listed there and
+// not twice; one you left is not listed until you rejoin it.
+const _cvInPlace = x => !(x.prefs && (x.prefs.starred || x.prefs.section || x.prefs.hidden));
+function _cvRenderSections() {
+  const L = _cv.list || {}, box = document.getElementById('cv-custom'); if (!box) return;
+  const by = new Map();
+  for (const k of ['channels', 'people', 'rooms', 'direct', 'pairs', 'workers']) for (const x of (L[k] || [])) {
+    const p = x.prefs || {}; if (!x.conv || p.hidden || _cvInPlace(x)) continue;
+    const name = p.starred ? '' : p.section;
+    if (!by.has(name)) by.set(name, []);
+    by.get(name).push(_cvSideRow(k, x));
+  }
+  const names = [...by.keys()].sort();
+  box.innerHTML = names.map(n => '<button type="button" class="cv-sec" data-sec="custom-' + esc(n) + '" onclick="_cvToggleSec(this.dataset.sec)" aria-expanded="true">'
+    + '<span class="cv-sec-caret" aria-hidden="true">' + _icon('chevron-down') + '</span>' + esc(n || 'Starred') + '</button>'
+    + '<div class="cv-nav" id="cv-custom-' + esc(n) + '">' + by.get(n).join('') + '</div>').join('');
+  const t = L.totals || {};
+  const put = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = n || ''; };
+  put('cv-threads-n', t.threads); put('cv-later-n', t.later); put('cv-drafts-n', t.drafts);
+}
+// The menu behind "Messages": what Slack keeps under the workspace's name.
+function _cvHomeMenu(e) {
+  const st = ((_cv.list || {}).me || {}).status || {};
+  _homeMenuShow(e, [
+    { key: 'status', icon: _icon('smile'), label: st.text || st.emoji ? 'Change your status' : 'Set a status', go: _cvStatusDialog },
+    { key: 'dnd', icon: _icon('moon'), label: st.dnd_until ? 'Resume notifications' : 'Pause notifications', go: () => st.dnd_until ? _cvDnd(null) : _cvPauseDialog() },
+    { key: 'browse', icon: _icon('list'), label: 'Browse channels', go: _cvBrowse },
+    { key: 'groups', icon: _icon('users'), label: 'Mention groups', go: _cvGroupsDialog },
+    { key: 'keys', icon: _icon('keyboard'), label: 'Shortcuts and commands', go: _cvHelp },
+  ]);
+}
+async function _cvBrowse() {
+  const rows = () => ((_cv.list || {}).channels || []).map(c => {
+    const out = (c.prefs || {}).hidden;
+    return '<div class="cv-ch-row" data-ch="' + esc(c.name) + '"><span class="cv-ch-name">' + (c.private ? _icon('lock') + ' ' : '#') + esc(c.title || c.name)
+      + '<small class="cv-ch-dim">' + c.people + (c.people === 1 ? ' person' : ' people') + ' · ' + c.workers + (c.workers === 1 ? ' worker' : ' workers') + (c.topic ? ' · ' + esc(c.topic) : '') + '</small></span>'
+      + '<button type="button" class="btn" data-cv="' + esc(c.conv) + '" onclick="_cvJoin(this.dataset.cv,' + !!out + ')">' + (out ? 'Join' : 'Leave') + '</button></div>';
+  }).join('') || '<div class="cv-empty">No channels yet</div>';
+  _cv.browse = () => { const b = document.getElementById('cv-browse'); if (b) b.innerHTML = rows(); };
+  await showFormModal('Channels you can read', '<div id="cv-browse" class="cv-ch-body">' + rows() + '</div>', 'Done');
+  _cv.browse = null;
+}
+async function _cvJoin(conv, join) {
+  await _cvSetPrefs(conv, join ? { hidden: false } : { hidden: true, starred: false });
+  if (_cv.browse) _cv.browse();
+}
+
+// ── One conversation's menu and details ──
+function _cvConvMenu(e) {
+  const conv = _cv.sel; if (!conv || conv[0] === '@') return;
+  const p = _cvPrefs(conv), chan = conv.indexOf('g:') === 0;
+  _homeMenuShow(e, [
+    { key: 'about', icon: _icon('info'), label: 'People and workers', go: _cvAbout },
+    { key: 'files', icon: _icon('paperclip'), label: 'Files and links', go: _cvFilesDialog },
+    { key: 'star', icon: _icon('star'), label: p.starred ? 'Remove star' : 'Star', go: () => _cvSetPrefs(conv, { starred: !p.starred }) },
+    { key: 'section', icon: _icon('folder'), label: 'Move to a section', go: () => _cvSectionDialog(conv) },
+    { key: 'mute', icon: _icon(p.muted ? 'volume-2' : 'volume-x'), label: p.muted ? 'Unmute' : 'Mute', go: () => _cvSetPrefs(conv, { muted: !p.muted }, p.muted ? 'Unmuted' : 'Muted: only mentions show') },
+    { key: 'notify', icon: _icon('bell'), label: 'Notifications', go: () => _cvNotifyDialog(conv) },
+    chan ? { key: 'topic', icon: _icon('pencil'), label: 'Set the topic', go: () => _cvTopicDialog(conv) } : null,
+    { key: 'link', icon: _icon('link'), label: 'Copy link', go: () => { navigator.clipboard.writeText(location.origin + '/#messages=' + conv); showToast('Link copied'); } },
+    chan && conv !== 'g:general' ? { key: 'leave', icon: _icon('x'), label: 'Leave', danger: true, go: () => _cvJoin(conv, false).then(() => { showToast('Left ' + _cvFindName(conv) + '. Browse channels brings it back.'); _cvSelect('g:general'); }) } : null,
+  ].filter(Boolean));
+}
+async function _cvAbout() {
+  const d = _cv.info || {}, row = _cvRow(_cv.sel) || {};
+  const who = (d.people || []).map(p => '<div class="cv-ch-row">' + _cvAvatar(p.name, false, p.key) + '<span class="cv-ch-name">' + esc(p.name)
+      + '<small class="cv-ch-dim">' + (p.online ? 'online' : 'away') + '</small></span>' + _cvStatusHtml(((_cv.list || {}).people || []).filter(x => x.key === p.key).map(x => x.status)[0]) + '</div>').join('');
+  const wk = (d.workers || []).map(w => '<div class="cv-ch-row">' + _cvAvatar(w, true) + '<span class="cv-ch-name">' + esc(w) + '<small class="cv-ch-dim">' + (_cvWorkerActive(w) ? 'working' : 'idle') + '</small></span>'
+      + '<button type="button" class="btn" data-w="' + esc(w) + '" onclick="_modalClose(false);_cvInsert(\'@\' + this.dataset.w + \' \')">Mention</button></div>').join('');
+  await showFormModal(_cvFindName(_cv.sel), '<div class="cv-ch-body">' + (row.topic ? '<div>' + esc(row.topic) + '</div>' : '') + (row.purpose ? '<div class="cv-ch-dim">' + esc(row.purpose) + '</div>' : '')
+    + '<div class="cv-ch-dim cv-ch-sub">People (' + (d.people || []).length + ')</div>' + who + '<div class="cv-ch-dim cv-ch-sub">Workers (' + (d.workers || []).length + ')</div>'
+    + (wk || '<div class="cv-ch-dim">None of its own. @mention any worker you can reach to bring it into a thread.</div>') + '</div>', 'Done');
+}
+async function _cvFilesDialog() {
+  const d = await _cvReq('GET', _cvUrl(_cv.sel) + '/files'); if (!d) return;
+  const rows = [], seen = new Set();
+  const add = (p, key, html) => { if (!seen.has(key)) { seen.add(key); rows.push('<div class="cv-ch-row"><span class="cv-ch-name">' + html + '<small class="cv-ch-dim">' + esc(p.author_name) + ' · ' + esc(_cvSqWhen(p.ts)) + '</small></span></div>'); } };
+  (d.posts || []).forEach(p => {
+    (p.attachments || []).forEach(a => { if (a.path) add(p, a.path, _cvPathSpan(a.path, a.path.split('/').pop())); });
+    const t = document.createElement('template'); t.innerHTML = _cvLinkPaths(esc(p.body));
+    t.content.querySelectorAll('[data-path]').forEach(el => add(p, el.dataset.path, _cvPathSpan(el.dataset.path, el.dataset.path.replace(/\/$/, '').split('/').pop())));
+    _cvLinks(p).forEach(u => add(p, u, '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(u.replace(/^https?:\/\//, '').slice(0, 70)) + '</a>'));
+  });
+  await showFormModal('Files and links in ' + _cvFindName(_cv.sel), '<div class="cv-ch-body">' + (rows.join('') || '<div class="cv-empty">Nothing shared here yet</div>') + '</div>', 'Done');
+}
+// One choice out of a few, on the shared dialog. Resolves its value, or null.
+async function _cvChoose(title, options, after) {
+  let picked = null;
+  const done = showFormModal(title, '<div class="cv-sheet">' + options.map((o, i) => '<button type="button" class="btn cv-choice" data-i="' + i + '">' + (o.icon || '') + '<span>' + esc(o.label) + '</span>'
+    + (o.note ? '<small class="cv-ch-dim">' + esc(o.note) + '</small>' : '') + '</button>').join('') + '</div>' + (after || ''), 'OK');
+  document.querySelectorAll('#modal-msg .cv-choice').forEach(b => { b.onclick = () => { picked = options[+b.dataset.i].value; _modalClose(false); }; });
+  const ok = await done;
+  return picked !== null ? { value: picked } : ok ? { ok: true } : null;
+}
+async function _cvNotifyDialog(conv) {
+  const now = _cvPrefs(conv).notify || '';
+  const c = await _cvChoose('Notify me about ' + _cvFindName(conv), [['', 'Messages addressed to me', 'mentions, direct messages, replies in my threads'], ['all', 'Every message', ''], ['mentions', 'Only @mentions', ''], ['none', 'Nothing', '']]
+    .map(([value, label, note]) => ({ value, label, note, icon: value === now ? _icon('check') : '' })));
+  if (c && c.value !== undefined) _cvSetPrefs(conv, { notify: c.value }, 'Saved');
+}
+async function _cvSectionDialog(conv) {
+  const have = [...new Set(['channels', 'people', 'rooms', 'direct', 'pairs', 'workers'].flatMap(k => ((_cv.list || {})[k] || []).map(x => (x.prefs || {}).section).filter(Boolean)))].sort();
+  const cur = _cvPrefs(conv).section || '';
+  const c = await _cvChoose('Move to a section', have.filter(n => n !== cur).map(n => ({ value: n, label: n, icon: _icon('folder') })).concat(cur ? [{ value: '', label: 'Take it out of ' + cur, icon: _icon('x') }] : []),
+    '<input id="cv-sec-new" class="input" placeholder="New section name" autocomplete="off" aria-label="New section name">');
+  if (!c) return;
+  const v = c.value !== undefined ? c.value : (document.getElementById('cv-sec-new') || {}).value || '';
+  if (c.value !== undefined || v.trim()) _cvSetPrefs(conv, { section: v.trim() });
+}
+async function _cvTopicDialog(conv) {
+  const v = await showPrompt('Topic of ' + _cvFindName(conv), 'What this channel is about', (_cvRow(conv) || {}).topic || '');
+  if (v !== null) _cvSetTopic(conv, v);
+}
+async function _cvSetTopic(conv, topic) {
+  if (!(await _cvReq('PUT', _cvUrl(conv) + '/topic', { topic }))) return;
+  const row = _cvRow(conv); if (row) row.topic = topic;
+  if (_cv.sel === conv && _cv.info) _cvRenderHead(conv, _cv.info);
+}
+
+// ── Times ──
+function _cvTimes(now) {
+  const at = (days, h) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d.getTime(); };
+  const day = new Date(now).getDay(), toMonday = ((8 - day) % 7) || 7;
+  return [['In 20 minutes', now + 20 * 60000], ['In 1 hour', now + 3600000], ['In 3 hours', now + 3 * 3600000], ['Tomorrow at 9 AM', at(1, 9)], ['Monday at 9 AM', at(toMonday, 9)]];
+}
+// "20m", "in 2 hours", "tomorrow at 9", "at 3pm", "monday 10:30": epoch ms, or
+// null when it is none of these. Returns what is left of the text too.
+function _cvParseWhen(text, now) {
+  now = now || Date.now();
+  const s = String(text || '').trim();
+  let m = s.match(/^(?:in\s+)?(\d+)\s*(m|min|mins|minutes?|h|hrs?|hours?|d|days?|w|weeks?)\b\s*/i);
+  if (m) { const u = m[2][0].toLowerCase(); return { at: now + m[1] * (u === 'm' ? 60000 : u === 'h' ? 3600000 : u === 'd' ? 86400000 : 604800000), rest: s.slice(m[0].length) }; }
+  const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  m = s.match(/^(?:on\s+)?(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)?\s*(?:at\s+)?(?:(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?(?=\s|$)\s*/i);
+  if (!m || (!m[1] && !m[2]) || (!m[1] && m[2] && !m[3] && !m[4] && !/^at\s/i.test(s))) return null;
+  const d = new Date(now); let h = m[2] === undefined ? 9 : +m[2];
+  if (m[4]) h = h % 12 + (/pm/i.test(m[4]) ? 12 : 0);
+  if (h > 23 || +(m[3] || 0) > 59) return null;
+  const w = (m[1] || '').toLowerCase();
+  if (w === 'tomorrow') d.setDate(d.getDate() + 1);
+  else if (days.includes(w)) d.setDate(d.getDate() + (((days.indexOf(w) - d.getDay() + 7) % 7) || 7));
+  d.setHours(h, +(m[3] || 0), 0, 0);
+  if (d.getTime() <= now) { if (w === 'today') return null; d.setDate(d.getDate() + 1); }
+  return { at: d.getTime(), rest: s.slice(m[0].length) };
+}
+async function _cvPickTime(title) {
+  const c = await _cvChoose(title, _cvTimes(Date.now()).map(([label, value]) => ({ label, value, note: _cvWhen(value), icon: _icon('clock') })),
+    '<input id="cv-when" class="input" type="datetime-local" aria-label="Another time">');
+  if (!c) return null;
+  if (c.value) return c.value;
+  const t = new Date((document.getElementById('cv-when') || {}).value || '').getTime();
+  if (!(t > Date.now())) { showToast('Pick a time that has not passed', 'error'); return null; }
+  return t;
+}
+
+// ── Status, do-not-disturb, mention groups, help ──
+async function _cvStatusSave(patch, said) {
+  const d = await _cvReq('PUT', '/status', patch); if (!d) return;
+  if (_cv.list && _cv.list.me) _cv.list.me.status = d.status;
+  _cvLoadList(); if (said) showToast(said);
+}
+async function _cvStatusDialog() {
+  const st = ((_cv.list || {}).me || {}).status || {};
+  const c = await _cvChoose('Your status', [['\u{1F4C5}', 'In a meeting', 1], ['\u{1F3A7}', 'Focusing', 2], ['\u{1F37D}\uFE0F', 'At lunch', 1], ['\u{1F912}', 'Out sick', 12], ['\u{1F334}', 'Away', 0]]
+    .map(([e, t, h]) => ({ value: { emoji: e, text: t, until: h ? Date.now() + h * 3600000 : null }, label: e + ' ' + t, note: h ? 'for ' + h + (h === 1 ? ' hour' : ' hours') : 'until you clear it' }))
+    .concat(st.text || st.emoji ? [{ value: { emoji: '', text: '', until: null }, label: 'Clear status', icon: _icon('x') }] : []),
+    '<input id="cv-status-text" class="input" maxlength="100" placeholder="Or write your own" value="' + esc(st.text || '') + '" aria-label="Status">');
+  if (!c) return;
+  _cvStatusSave(c.value || { emoji: st.emoji || '\u{1F4AC}', text: document.getElementById('cv-status-text').value, until: null }, 'Status saved');
+}
+async function _cvPauseDialog() { const t = await _cvPickTime('Pause notifications until'); if (t) _cvDnd(t); }
+function _cvDnd(until) { return _cvStatusSave({ dnd_until: until }, until ? 'Notifications paused until ' + _cvWhen(until) : 'Notifications are on'); }
+async function _cvGroupsDialog() {
+  const L = _cv.list || {}, admin = !!(L.me && L.me.can_admin_channels);
+  const list = (L.usergroups || []).map(g => '<div class="cv-ch-row"><span class="cv-ch-name">@' + esc(g.handle) + '<small class="cv-ch-dim">' + esc(g.members.map(m => m.split(':').slice(1).join(':').split('@')[0]).join(', ')) + '</small></span>'
+    + (admin ? '<button type="button" class="btn danger" data-h="' + esc(g.handle) + '" onclick="_cvGroupDelete(this.dataset.h)">Remove</button>' : '') + '</div>').join('') || '<div class="cv-ch-dim">No groups yet. A group is one @name for several people and workers.</div>';
+  const pick = [...(L.people || []).map(p => [p.key, p.name]), ...(L.workers || []).map(w => ['worker:' + w.name, w.name])];
+  const ok = await showFormModal('Mention groups', '<div class="cv-ch-body">' + list + (admin ? '<div class="cv-ch-sub cv-ch-dim">New group</div>'
+    + '<input id="cv-ug-handle" class="input" placeholder="handle, like oncall" autocomplete="off" aria-label="Group handle">'
+    + '<div class="cv-ug-pick">' + pick.map(([k, n]) => '<label class="cv-ch-check"><input type="checkbox" value="' + esc(k) + '"> ' + esc(n) + '</label>').join('') + '</div>' : '') + '</div>', admin ? 'Save group' : 'Done');
+  if (!ok || !admin) return;
+  const handle = document.getElementById('cv-ug-handle').value.trim(), members = [...document.querySelectorAll('.cv-ug-pick input:checked')].map(i => i.value);
+  if (!handle && !members.length) return;
+  if (await _cvReq('POST', '/usergroups', { handle, members })) { showToast('@' + handle.replace(/^@/, '') + ' saved'); _cvLoadList(); }
+}
+async function _cvGroupDelete(h) { if (await _cvReq('DELETE', '/usergroups/' + encodeURIComponent(h))) { _modalClose(false); await _cvLoadList(); _cvGroupsDialog(); } }
+function _cvHelp() {
+  const row = (k, v) => '<div class="cv-ch-row"><code class="cv-help-k">' + esc(k) + '</code><span>' + esc(v) + '</span></div>';
+  showFormModal('Shortcuts and commands', '<div class="cv-ch-body">' + [['@name', 'a person, a worker or a group'], ['@here  @channel', 'people online now, or everyone here'], ['@workers', 'every worker of this channel'], [':smile', 'an emoji'], ['#channel', 'a link to a channel'],
+    ['/', 'search'], ['\u2191 in an empty box', 'edit your last message'], ['Alt \u2191  Alt \u2193', 'previous or next conversation'], ['\u2318B  \u2318I  \u2318\u21E7X', 'bold, italic, strikethrough'], ['Esc', 'close the thread']].map(r => row(r[0], r[1])).join('')
+    + '<div class="cv-ch-sub cv-ch-dim">Commands</div>' + Object.entries(_CV_SLASH).map(([k, c]) => row('/' + k + (c.args ? ' ' + c.args : ''), c.what)).join('') + '</div>', 'Done');
+}
+
+// ── Emoji ──
+const _CV_EMOJI = ('\u{1F44D}thumbsup +1 yes|\u{1F44E}thumbsdown -1 no|\u2705white_check_mark done check|\u{1F440}eyes looking|\u2764\uFE0Fheart love|\u{1F602}joy laugh|\u{1F64F}pray thanks please|\u{1F389}tada party|\u{1F525}fire|\u{1F680}rocket ship launch|\u{1F4AF}100|\u{1F44F}clap'
+  + '|\u{1F604}smile happy|\u{1F600}grinning|\u{1F609}wink|\u{1F60A}blush|\u{1F60D}heart_eyes|\u{1F60E}sunglasses cool|\u{1F914}thinking hmm|\u{1F605}sweat_smile|\u{1F62D}sob cry|\u{1F622}cry sad|\u{1F621}rage angry|\u{1F631}scream|\u{1F644}rolling_eyes|\u{1F634}sleeping|\u{1F643}upside_down|\u{1F972}smiling_tear|\u{1F917}hug|\u{1F92F}exploding_head mind_blown|\u{1F973}partying_face|\u{1F62C}grimacing|\u{1F610}neutral_face|\u{1F615}confused|\u{1F61E}disappointed|\u{1F923}rofl|\u{1FAE1}salute|\u{1F937}shrug|\u{1F926}facepalm|\u{1F480}skull dead'
+  + '|\u{1F44B}wave hello bye|\u{1F64C}raised_hands|\u{1F4AA}muscle strong|\u{1F91D}handshake deal|\u270C\uFE0Fv peace|\u{1F91E}crossed_fingers|\u{1F448}point_left|\u{1F449}point_right|\u{1F446}point_up|\u{1F447}point_down|\u{1F44C}ok_hand|\u270B hand stop|\u{1F916}robot worker|\u{1F47B}ghost|\u{1F9E0}brain|\u{1F984}unicorn|\u{1F41B}bug|\u{1F422}turtle slow|\u{1F436}dog|\u{1F431}cat'
+  + '|\u274Cx no cancel|\u26A0\uFE0Fwarning|\u2757exclamation|\u2753question|\u{1F6A8}rotating_light alert incident|\u{1F6D1}stop_sign|\u{1F6A7}construction wip|\u23F3hourglass waiting|\u23F0alarm_clock|\u{1F512}lock|\u{1F511}key|\u{1F4A1}bulb idea|\u{1F4CC}pushpin|\u{1F4CE}paperclip|\u{1F4DD}memo note|\u{1F4C8}chart_up|\u{1F4C9}chart_down|\u{1F4C5}calendar date|\u{1F4E3}mega announce|\u{1F514}bell|\u{1F4B0}money|\u{1F4B8}money_with_wings|\u{1F4E6}package|\u{1F527}wrench fix|\u{1F6E0}\uFE0Ftools|\u2699\uFE0Fgear|\u{1F9EA}test_tube test|\u{1F50D}mag search|\u{1F517}link|\u267B\uFE0Frecycle|\u2795plus|\u2796minus|\u27A1\uFE0Farrow_right|\u{1F504}arrows_counterclockwise retry'
+  + '|\u{1F7E2}green_circle|\u{1F7E1}yellow_circle|\u{1F534}red_circle|\u{1F535}blue_circle|\u26AAwhite_circle|\u2B50star|\u2728sparkles|\u26A1zap fast|\u{1F31F}star2|\u{1F3C6}trophy win|\u{1F3AF}dart target goal|\u{1F381}gift|\u{1F37E}champagne|\u{1F37B}beers|\u2615coffee|\u{1F355}pizza|\u{1F370}cake|\u{1F3A7}headphones|\u{1F3B5}music|\u{1F4F7}camera|\u{1F30D}earth|\u{1F308}rainbow|\u2600\uFE0Fsunny|\u{1F319}moon|\u2744\uFE0Fsnowflake|\u{1F334}palm_tree vacation|\u2708\uFE0Fairplane travel|\u{1F3E0}house home|\u{1F912}sick|\u{1F49A}green_heart|\u{1F499}blue_heart|\u{1F49C}purple_heart|\u{1F494}broken_heart')
+  .split('|').map(x => { const m = x.match(/^([^a-z0-9_+-]+|\p{Extended_Pictographic}\uFE0F?)\s*(.*)$/u); return { e: m[1].trim(), names: m[2].split(' ') }; });
+const _cvEmojiFind = q => _CV_EMOJI.filter(x => x.names.some(n => n.startsWith(q))).concat(_CV_EMOJI.filter(x => !x.names.some(n => n.startsWith(q)) && x.names.some(n => n.includes(q))));
+// ":tada:" typed out becomes the emoji, except in code.
+function _cvEmojify(text) {
+  return String(text).split(/(```[\s\S]*?```|`[^`\n]*`)/).map((part, i) => i % 2 ? part : part.replace(/(^|\s):([a-z0-9_+-]+):(?=\s|$|[.,!?])/g, (m, pre, n) => { const x = _CV_EMOJI.find(y => y.names.includes(n)); return x ? pre + x.e : m; })).join('');
+}
+async function _cvPickEmoji() {
+  let picked = null;
+  const grid = q => _cvEmojiFind(q).map(x => '<button type="button" class="btn btn-text cv-emoji" title=":' + x.names[0] + ':" aria-label="' + x.names[0].replace(/_/g, ' ') + '">' + x.e + '</button>').join('') || '<div class="cv-empty">No emoji by that name</div>';
+  const done = showFormModal('Emoji', '<input id="cv-emoji-q" class="input" placeholder="Search" autocomplete="off" aria-label="Search emoji"><div id="cv-emoji-grid" class="cv-emoji-grid">' + grid('') + '</div>', 'Done');
+  const box = document.getElementById('cv-emoji-grid'), q = document.getElementById('cv-emoji-q');
+  const take = b => { if (b) { picked = b.textContent; _modalClose(false); } };
+  box.onclick = e => take(e.target.closest('.cv-emoji'));
+  q.oninput = () => { box.innerHTML = grid(q.value.trim().toLowerCase().replace(/^:|:$/g, '').replace(/ /g, '_')); };
+  q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); take(box.querySelector('.cv-emoji')); } };
+  if (!_cvMobile()) setTimeout(() => q.focus(), 30);
+  await done;
+  return picked;
+}
+async function _cvReactPick(id) { const e = await _cvPickEmoji(); if (e) _cvReact(id, e); }
+// Text put where the caret is, in the conversation's box or the thread's.
+function _cvInsert(text, id) {
+  const el = document.getElementById(id || 'cv-input'); if (!el) return;
+  const a = el.selectionStart, b = el.selectionEnd;
+  el.focus(); el.setRangeText(text, a, b, 'end'); el.dispatchEvent(new Event('input'));
+}
+async function _cvInsertEmoji(id) { const e = await _cvPickEmoji(); if (e) _cvInsert(e, id); }
+// Bold, italic, strike, code, link, quote, lists: the markdown posts render.
+function _cvFormat(kind, id) {
+  const el = document.getElementById(id || 'cv-input'); if (!el) return;
+  const a = el.selectionStart, b = el.selectionEnd, sel = el.value.slice(a, b);
+  const wrap = { bold: '**', italic: '_', strike: '~~', code: '`' }[kind];
+  el.focus();
+  if (wrap) { el.setRangeText(wrap + sel + wrap, a, b, 'end'); if (!sel) el.selectionStart = el.selectionEnd = a + wrap.length; }
+  else if (kind === 'block') el.setRangeText('```\n' + sel + '\n```', a, b, 'end');
+  else if (kind === 'link') { el.setRangeText('[' + (sel || 'text') + '](https://)', a, b, 'end'); el.selectionStart = el.selectionEnd = el.selectionEnd - 1; }
+  else {
+    const from = el.value.lastIndexOf('\n', a - 1) + 1; let n = 0;
+    el.setRangeText(el.value.slice(from, b).split('\n').map(l => (kind === 'quote' ? '> ' : kind === 'ol' ? (++n) + '. ' : '- ') + l).join('\n'), from, b, 'end');
+  }
+  el.dispatchEvent(new Event('input'));
+}
+function _cvFormatMenu(e, id) {
+  _homeMenuShow(e, [['bold', 'Bold', 'asterisk'], ['italic', 'Italic', 'pencil'], ['strike', 'Strikethrough', 'delete'], ['code', 'Code', 'terminal'], ['block', 'Code block', 'square'], ['link', 'Link', 'link'], ['quote', 'Quote', 'corner-down-right'], ['ul', 'Bulleted list', 'list'], ['ol', 'Numbered list', 'clipboard-list']]
+    .map(([key, label, icon]) => ({ key, label, icon: _icon(icon), go: () => _cvFormat(key, id) })));
+}
+
+// ── Commands: a message that starts with one of these runs it ──
+const _CV_SLASH = {
+  remind: { args: 'in 20m text', what: 'remind you later', run: async (a) => {
+    const w = _cvParseWhen(a.replace(/^me\s+/i, '')); if (!w) return 'Say when first: /remind in 20m check the deploy';
+    const note = w.rest.replace(/^(to|that)\s+/i, '').trim(); if (!note) return 'Say what to remind you of';
+    if (await _cvReq('POST', '/saved', { note, remind_at: w.at })) { showToast('I will remind you ' + _cvWhen(w.at)); return true; } } },
+  schedule: { args: 'tomorrow at 9 text', what: 'send a message later', run: async (a, c) => {
+    const w = _cvParseWhen(a); if (!w || !w.rest.trim()) return 'Say when, then the message: /schedule tomorrow at 9 good morning';
+    return _cvScheduleAt(c, w.rest, w.at); } },
+  status: { args: 'text', what: 'set your status (empty clears it)', run: async a => { const m = a.match(/^(\p{Extended_Pictographic}\uFE0F?)\s*(.*)$/u); await _cvStatusSave({ emoji: m ? m[1] : a ? '\u{1F4AC}' : '', text: m ? m[2] : a, until: null }, a ? 'Status saved' : 'Status cleared'); return true; } },
+  dnd: { args: '1h', what: 'pause notifications (off resumes them)', run: async a => { if (/^off$/i.test(a)) { await _cvDnd(null); return true; } const w = _cvParseWhen(a || '1h'); if (!w) return 'Say how long: /dnd 1h'; await _cvDnd(w.at); return true; } },
+  topic: { args: 'text', what: 'set the channel\u2019s topic', run: async (a, c) => { if (c.conv.indexOf('g:')) return 'Only a channel has a topic'; await _cvSetTopic(c.conv, a); return true; } },
+  mute: { what: 'mute or unmute this conversation', run: async (a, c) => { const m = _cvPrefs(c.conv).muted; await _cvSetPrefs(c.conv, { muted: !m }, m ? 'Unmuted' : 'Muted'); return true; } },
+  star: { what: 'star or unstar this conversation', run: async (a, c) => { await _cvSetPrefs(c.conv, { starred: !_cvPrefs(c.conv).starred }); return true; } },
+  dm: { args: '@name text', what: 'message a person or worker', run: async a => {
+    const m = a.match(/^@?(\S+)\s*([\s\S]*)$/); const to = m && _cvNewCandidates().find(x => x.kind !== 'channel' && x.label.replace(/ \(you\)$/, '').replace(/\s+/g, '').toLowerCase() === m[1].toLowerCase());
+    if (!to) return 'Nobody by that name';
+    if (m[2].trim() && !(await _cvReq('POST', _cvUrl(to.conv) + '/posts', { body: m[2].trim() }))) return false;
+    _cvSelect(to.conv); return true; } },
+  search: { args: 'words', what: 'search every conversation', run: async a => { if (!a) return 'Say what to search for'; _cvSearch(a); return true; } },
+  who: { what: 'who is in this conversation', run: async () => { _cvAbout(); return true; } },
+  files: { what: 'files and links shared here', run: async () => { _cvFilesDialog(); return true; } },
+  task: { args: 'title', what: 'add a card to the board', run: async a => a ? _cvMakeTask(a, '') : 'Say what the task is' },
+  shortcuts: { what: 'this list', run: async () => { _cvHelp(); return true; } },
+};
+// true: ran, clear the box. false: failed, keep the words. undefined: not a command.
+async function _cvSlash(text, where) {
+  const m = text.match(/^\/([a-z]+)(?:\s+([\s\S]*))?$/); const c = m && Object.hasOwn(_CV_SLASH, m[1]) && _CV_SLASH[m[1]];
+  if (!c) return undefined;
+  const r = await c.run((m[2] || '').trim(), where);
+  if (typeof r === 'string') { showToast(r, 'error'); return false; }
+  return r === true;
+}
+// @workers starts a turn on each of them: say how many before it goes.
+async function _cvConfirmBroad(text, info) {
+  const toks = (text.match(/(^|[^\w.])@([\w.-]+)/g) || []).map(t => t.replace(/^[^@]*@/, '').toLowerCase());
+  const n = toks.includes('workers') ? (info && info.workers || []).length : 0, ppl = toks.some(t => t === 'channel' || t === 'everyone') ? (info && info.people || []).length : 0;
+  if (n > 1) return showConfirm('This starts ' + n + ' workers: ' + info.workers.slice(0, 8).join(', ') + (n > 8 ? '\u2026' : '') + '. Send it?', 'Send to ' + n + ' workers');
+  if (ppl > 6) return showConfirm('This notifies ' + ppl + ' people. Send it?', 'Notify ' + ppl + ' people');
+  return true;
+}
+async function _cvScheduleAt(where, body, at) {
+  const payload = { body: _cvEmojify(body.trim()), send_at: at };
+  if (where.root) { payload.parent_id = where.root; payload.broadcast = !!_cv.alsoSend; }
+  if (!(await _cvReq('POST', _cvUrl(where.conv) + '/schedule', payload))) return false;
+  showToast('Scheduled for ' + _cvWhen(at)); _cvLoadList();
+  return true;
+}
+async function _cvScheduleSend(thread) {
+  const el = document.getElementById(thread ? 'cv-thread-input' : 'cv-input');
+  const where = thread ? { conv: _cv.thread.conv, root: _cv.thread.root } : { conv: _cv.sel };
+  if (!thread && (_cardFiles[_CV_FILES] || []).length) { showToast('Attachments cannot be scheduled yet; send them now or remove them', 'error'); return; }
+  if (!el.value.trim()) { showToast('Write the message first'); el.focus(); return; }
+  const at = await _cvPickTime('Send later');
+  if (at && await _cvScheduleAt(where, el.value, at)) { el.value = ''; autoGrow(el); _cvDraftSave(where.conv, where.root || 0, ''); }
+}
+
+// ── Drafts: the words you left in a box, on every device ──
+const _cvDraftT = {};
+function _cvDrafts() { try { return JSON.parse(localStorage.getItem('amux_cv_drafts') || '{}') || {}; } catch (e) { return {}; } }
+function _cvDraftSave(conv, root, body, soon) {
+  if (!conv || conv[0] === '@') return;
+  const k = conv + '#' + (root || 0), all = _cvDrafts();
+  if ((all[k] || '') === body) return;
+  if (body.trim()) all[k] = body; else delete all[k];
+  try { localStorage.setItem('amux_cv_drafts', JSON.stringify(all)); } catch (e) { console.warn('draft not kept on this device', e); }
+  clearTimeout(_cvDraftT[k]);
+  // Quiet when offline: this device has it, and the next keystroke tries again.
+  _cvDraftT[k] = setTimeout(() => fetch(API + '/api/conversations' + _cvUrl(conv) + '/draft', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body, root: root || 0 }) }).catch(() => {}), soon ? 1200 : 0);
+}
+function _cvDraftLoad(el, conv, root) {
+  const v = _cvDrafts()[conv + '#' + (root || 0)] || '';
+  if (el.value !== v) { el.value = v; autoGrow(el); }
+}
+async function _cvDraftsSync() {
+  let d; try { const r = await fetch(API + '/api/conversations/drafts'); if (!r.ok) return; d = await r.json(); } catch (e) { return; }
+  const all = _cvDrafts(); let n = 0;
+  (d.drafts || []).forEach(x => { const k = x.conv + '#' + x.root; if (!(k in all)) { all[k] = x.body; n++; } });
+  if (n) try { localStorage.setItem('amux_cv_drafts', JSON.stringify(all)); } catch (e) { console.warn('drafts not kept on this device', e); }
+}
+
+// ── The feeds: Threads, Activity, Later, Drafts and sent ──
+const _CV_FEEDS = { '@threads': _cvThreadsFeed, '@mentions': _cvActivityFeed, '@later': _cvLaterFeed, '@drafts': _cvDraftsFeed };
+async function _cvFeed(sel, title, path, draw) {
+  document.getElementById('cv-title').textContent = title;
+  document.getElementById('cv-meta').textContent = '';
+  const box = document.getElementById('cv-posts');
+  if (_cv.feed !== sel) box.innerHTML = '<div class="cv-empty">Loading\u2026</div>';
+  _cv.feed = sel;
+  let d;
+  try { const r = await fetch(API + '/api/conversations' + path); d = await r.json(); if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status)); }
+  catch (e) { if (_cv.sel === sel) box.innerHTML = '<div class="cv-empty">Could not load: ' + esc(e.message) + '</div>'; return; }
+  if (_cv.sel === sel) box.innerHTML = draw(d);
+}
+const _cvChips = (key, options, cur) => '<div class="cv-sr-bar" role="toolbar" aria-label="Show">' + options.map(([v, l]) => '<button type="button" class="cv-sq-chip' + (v === cur ? ' on' : '') + '" aria-pressed="' + (v === cur) + '" data-v="' + v + '" onclick="_cv.' + key + '=this.dataset.v;_CV_FEEDS[_cv.sel]()">' + esc(l) + '</button>').join('') + '</div>';
+function _cvThreadsFeed() {
+  return _cvFeed('@threads', 'Threads', '/threads', d => (d.threads || []).map(t => {
+    const hid = t.reply_count - t.replies.length;
+    return '<section class="cv-tcard' + (t.unread ? ' unread' : '') + '" data-root="' + t.root.id + '"><div class="cv-tcard-head"><button type="button" class="btn btn-text" data-cv="' + esc(t.root.conv) + '" onclick="_cvGoThread(this.dataset.cv,' + t.root.id + ')">' + esc(_cvFindName(t.root.conv)) + '</button>'
+      + (t.unread ? '<span class="cv-badge">' + t.unread + ' new</span>' : '') + '</div>' + _cvPostHtml(t.root, false, true, { plain: true, body: _cvBodyHtml(t.root) })
+      + (hid > 0 ? '<button type="button" class="btn btn-text" data-cv="' + esc(t.root.conv) + '" onclick="_cvGoThread(this.dataset.cv,' + t.root.id + ')">' + hid + ' more ' + (hid === 1 ? 'reply' : 'replies') + '</button>' : '')
+      + t.replies.map(p => _cvPostHtml(p, false, true, { plain: true, body: _cvBodyHtml(p) })).join('')
+      + '<button type="button" class="btn btn-sm" data-cv="' + esc(t.root.conv) + '" onclick="_cvGoThread(this.dataset.cv,' + t.root.id + ')">Reply</button></section>';
+  }).join('') || '<div class="cv-empty">No threads yet. Reply to a message, or mention a worker, and it is followed here.</div>');
+}
+async function _cvGoThread(conv, root) { _cvSelect(conv); _cvOpenThread(root); }
+function _cvActivityFeed() {
+  const cur = _cv.actTab || 'all';
+  return _cvFeed('@mentions', 'Activity', '/activity', d => {
+    const items = (d.items || []).filter(i => cur === 'all' || i.kind === cur);
+    if (d.items && d.items.some(i => i.ts > d.seen)) fetch(API + '/api/conversations/activity', { method: 'POST' }).catch(() => {});
+    return _cvChips('actTab', [['all', 'All'], ['mention', 'Mentions'], ['reply', 'Thread replies'], ['reaction', 'Reactions']], cur)
+      + (items.map(i => (i.kind === 'reaction' ? '<div class="cv-act-line">' + esc(i.emoji) + ' ' + esc(i.by) + ' reacted to your message \u00B7 ' + esc(_cvSqWhen(i.ts)) + '</div>' : '')
+        + _cvPostHtml(i.post, true).replace('class="cv-post', 'class="cv-post' + (i.ts > d.seen ? ' cv-new' : ''))).join('') || '<div class="cv-empty">Nothing here yet.</div>');
+  });
+}
+function _cvLaterFeed() {
+  const cur = _cv.laterTab || 'open';
+  return _cvFeed('@later', 'Later', '/saved', d => {
+    const now = Date.now(), items = (d.items || []).filter(i => i.state === cur);
+    return _cvChips('laterTab', [['open', 'To do'], ['done', 'Done']], cur) + (items.map(i => '<div class="cv-later' + (i.remind_at && i.remind_at <= now ? ' due' : '') + '" data-id="' + i.id + '">'
+      + (i.post ? _cvPostHtml(i.post, true) : '<div class="cv-post-body">' + esc(i.note) + '</div>')
+      + '<div class="cv-later-acts">' + (i.remind_at ? '<span class="cv-ch-dim">' + _icon('bell') + ' ' + esc((i.remind_at <= now ? 'Due ' : '') + _cvWhen(i.remind_at)) + '</span>' : '')
+      + (cur === 'open' ? '<button type="button" class="btn btn-sm" onclick="_cvLater(' + i.id + ',\'done\')">Done</button><button type="button" class="btn btn-sm" onclick="_cvLater(' + i.id + ',\'remind\',' + (i.post_id || 0) + ')">Remind me</button>'
+        : '<button type="button" class="btn btn-sm" onclick="_cvLater(' + i.id + ',\'open\')">Back to do</button>')
+      + '<button type="button" class="btn btn-sm" onclick="_cvLater(' + i.id + ',\'delete\')">Remove</button></div></div>').join('')
+      || '<div class="cv-empty">' + (cur === 'open' ? 'Nothing saved. Save a message to come back to it, or type /remind.' : 'Nothing done yet.') + '</div>');
+  });
+}
+async function _cvLater(id, what, post) {
+  if (post) { await _cvRemind(post); _cvLoadList(); if (_cv.sel === '@later') _cvLaterFeed(); return; }
+  const at = what === 'remind' ? await _cvPickTime('Remind me') : null;
+  if (what === 'remind' && !at) return;
+  if (await (what === 'delete' ? _cvReq('DELETE', '/saved/' + id) : _cvReq('PATCH', '/saved/' + id, at ? { remind_at: at } : { state: what }))) { _cvLoadList(); if (_cv.sel === '@later') _cvLaterFeed(); }
+}
+function _cvDraftsFeed() {
+  const cur = _cv.draftTab || 'drafts';
+  return _cvFeed('@drafts', 'Drafts & sent', '/drafts', d => {
+    // Words typed a moment ago may still be on their way to the server.
+    const seen = new Set((d.drafts || []).map(x => x.conv + '#' + x.root));
+    d.drafts = Object.entries(_cvDrafts()).filter(([k]) => !seen.has(k)).map(([k, body]) => {
+      const i = k.lastIndexOf('#'); return { conv: k.slice(0, i), root: +k.slice(i + 1), body, ts: Date.now() };
+    }).concat(d.drafts || []);
+    const line = (conv, sub, body, acts) => '<div class="cv-later"><div class="cv-post-head"><span class="cv-post-who">' + esc(_cvFindName(conv)) + '</span><span class="cv-post-ts">' + esc(sub) + '</span></div><div class="cv-post-body">' + esc(body) + '</div><div class="cv-later-acts">' + acts + '</div></div>';
+    const lists = {
+      drafts: (d.drafts || []).map(x => line(x.conv, (x.root ? 'reply in a thread \u00B7 ' : '') + _cvSqWhen(x.ts), x.body,
+        '<button type="button" class="btn btn-sm" data-cv="' + esc(x.conv) + '" onclick="_cvDraftOpen(this.dataset.cv,' + x.root + ')">Open</button><button type="button" class="btn btn-sm" data-cv="' + esc(x.conv) + '" onclick="_cvDraftDrop(this.dataset.cv,' + x.root + ')">Delete</button>')),
+      scheduled: (d.scheduled || []).map(x => line(x.conv, x.state === 'failed' ? 'Not sent: ' + x.error : 'Sends ' + _cvWhen(x.send_at), x.body,
+        '<button type="button" class="btn btn-sm" onclick="_cvSched(' + x.id + ',\'now\')">Send now</button><button type="button" class="btn btn-sm" onclick="_cvSched(' + x.id + ',\'time\')">Change time</button><button type="button" class="btn btn-sm" onclick="_cvSched(' + x.id + ',\'cancel\')">Cancel</button>')),
+      sent: (d.sent || []).map(p => _cvPostHtml(p, true)),
+    };
+    return _cvChips('draftTab', [['drafts', 'Drafts ' + (lists.drafts.length || '')], ['scheduled', 'Scheduled ' + (lists.scheduled.length || '')], ['sent', 'Sent']], cur) + (lists[cur].join('') || '<div class="cv-empty">Nothing here.</div>');
+  });
+}
+function _cvDraftOpen(conv, root) {
+  _cvDraftsSync().then(() => { _cvSelect(conv); if (root) _cvOpenThread(root); });
+}
+async function _cvDraftDrop(conv, root) {
+  const all = _cvDrafts(); delete all[conv + '#' + root]; localStorage.setItem('amux_cv_drafts', JSON.stringify(all));
+  if (await _cvReq('PUT', _cvUrl(conv) + '/draft', { body: '', root })) { _cvDraftsFeed(); _cvLoadList(); }
+}
+async function _cvSched(id, what) {
+  const at = what === 'now' ? Date.now() : what === 'time' ? await _cvPickTime('Send at') : null;
+  if (what !== 'cancel' && !at) return;
+  if (await (what === 'cancel' ? _cvReq('DELETE', '/scheduled/' + id) : _cvReq('PATCH', '/scheduled/' + id, { send_at: at }))) {
+    if (what === 'now') showToast('Sending within ten seconds');
+    _cvDraftsFeed(); _cvLoadList();
+  }
+}
+
+// ── A post's other actions ──
+function _cvPostMenu(e, id) {
+  const p = _cvFindPost(id); if (!p) return;
+  const root = p.parent_id || p.id;
+  _homeMenuShow(e, [
+    { key: 'worker', icon: _icon('bot'), label: 'Give to a worker', go: () => _cvGive(p) },
+    { key: 'task', icon: _icon('square-check'), label: 'Make a task', go: () => _cvMakeTask(String(p.body).replace(/\s+/g, ' ').slice(0, 120), 'From ' + p.author_name + ' in ' + _cvFindName(p.conv) + ':\n\n' + p.body + '\n\n' + location.origin + '/#messages=' + p.conv + '&post=' + root) },
+    { key: 'copy', icon: _icon('copy'), label: 'Copy text', go: () => { navigator.clipboard.writeText(p.body); showToast('Copied'); } },
+  ]);
+}
+async function _cvSave(id) {
+  if (await _cvReq('POST', '/saved', { post_id: id })) { showToast('Saved in Later'); _cvLoadList(); }
+}
+// A worker takes a post in the post's own thread, so what it did stays with
+// what was asked and it hears every later reply.
+async function _cvGive(p) {
+  const all = (_cv.info || {}).mentionable_workers || [];
+  if (!all.length) { showToast('No worker you can reach', 'error'); return; }
+  const ok = await showFormModal('Give this to a worker', '<div class="cv-ch-body"><input id="cv-give-w" class="input" list="cv-give-l" placeholder="Worker" autocomplete="off" aria-label="Worker"><datalist id="cv-give-l">' + all.map(w => '<option value="' + esc(w) + '">').join('')
+    + '</datalist><textarea id="cv-give-t" class="input" rows="3" placeholder="What to do (optional)" aria-label="What to do"></textarea></div>', 'Give it');
+  if (!ok) return;
+  const w = document.getElementById('cv-give-w').value.trim().replace(/^@/, ''), what = document.getElementById('cv-give-t').value.trim();
+  if (!all.includes(w)) { showToast('No worker named ' + (w || 'nothing') + ' here', 'error'); return; }
+  const root = p.parent_id || p.id;
+  if (await _cvReq('POST', _cvUrl(p.conv) + '/posts', { body: '@' + w + ' ' + (what || 'please take this.'), parent_id: root })) { if (_cv.sel === p.conv) { _cvOpenThread(root); _cvRefreshPost(root); } }
+}
+async function _cvMakeTask(title, desc) {
+  try {
+    const r = await fetch(API + '/api/board', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, desc, status: 'todo' }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(d.error || 'Task not made', 'error'); return false; }
+    showToast((r.status === 200 && !d.card_created ? 'Added to ' : 'Made ') + d.id); return true;
+  } catch (e) { showToast('Task not made: ' + e.message, 'error'); return false; }
+}
+async function _cvForward(id) {
+  let picked = null; const items = _cvNewCandidates();
+  const draw = q => items.filter(c => !q || c.label.toLowerCase().includes(q)).slice(0, 30).map(c => '<button type="button" class="cv-item" data-cv="' + esc(c.conv) + '">' + c.ico + '<span class="cv-lbl">' + esc(c.label) + '</span><small class="cv-new-kind">' + c.kind + '</small></button>').join('');
+  const done = showFormModal('Forward to', '<input id="cv-fw-q" class="input" placeholder="A channel, person or worker" autocomplete="off" aria-label="Forward to"><div id="cv-fw-list" class="cv-nav cv-new-list">' + draw('') + '</div>'
+    + '<textarea id="cv-fw-t" class="input" rows="2" placeholder="Add a message (optional)" aria-label="Add a message"></textarea>', 'Forward');
+  const list = document.getElementById('cv-fw-list'), q = document.getElementById('cv-fw-q');
+  q.oninput = () => { picked = null; list.innerHTML = draw(q.value.trim().toLowerCase()); };
+  list.onclick = e => { const b = e.target.closest('[data-cv]'); if (!b) return; picked = b.dataset.cv; list.querySelectorAll('.cv-item').forEach(x => x.classList.toggle('active', x === b)); };
+  if (!(await done)) return;
+  if (!picked) { showToast('Pick where to forward it', 'error'); return; }
+  const body = document.getElementById('cv-fw-t').value.trim() || 'Forwarded a message';
+  if (await _cvReq('POST', _cvUrl(picked) + '/posts', { body, attachments: [{ kind: 'post', id }] })) showToast('Forwarded to ' + _cvFindName(picked));
+}
+function _cvQuoteHtml(a) {
+  return '<div class="cv-quote" data-cv="' + esc(a.conv) + '" onclick="_cvOpenThreadOrScroll(this.dataset.cv,' + Number(a.parent_id || a.id) + ')"><div class="cv-quote-who">' + esc(a.author_name) + ' <span class="cv-ch-dim">in ' + esc(_cvFindName(a.conv)) + ' \u00B7 ' + esc(_cvSqWhen(a.ts)) + '</span></div>'
+    + '<div class="cv-post-body cv-md">' + _cvLinkPaths(renderMarkdown(String(a.body || ''), '')) + '</div></div>';
+}
+
+// ── Threads: following, "also send", and who is on it ──
+function _cvThreadMore(e) {
+  const t = _cv.thread; if (!t) return;
+  _homeMenuShow(e, [
+    { key: 'follow', icon: _icon('bell'), label: t.following ? 'Stop following' : 'Follow this thread', go: async () => { if (await _cvReq('POST', '/threads/' + t.root, { following: !t.following })) { t.following = !t.following; showToast(t.following ? 'Following' : 'No longer in your Threads'); _cvLoadList(); } } },
+    { key: 'link', icon: _icon('link'), label: 'Copy link', go: () => _cvCopyLink(t.root, 0) },
+  ]);
+}
+function _cvAlso(on) {
+  _cv.alsoSend = on; const el = document.getElementById('cv-thread-input'), b = document.getElementById('cv-also'); if (!_cv.thread) return;
+  const name = _cvFindName(_cv.thread.conv);
+  el.placeholder = on ? 'Reply here and in ' + name : 'Reply in the thread';
+  if (b) { b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.innerHTML = _icon(on ? 'check' : 'reply-all') + ' Also send to ' + esc(name); }
+}
+// Workers given this thread that are at it now and have not answered since.
+function _cvAtWork(posts) {
+  const out = [];
+  posts.forEach(p => (p.deliveries || []).forEach(d => { if (d.ok && _cvWorkerActive(d.worker) && !out.includes(d.worker) && !posts.some(q => q.id > p.id && q.author_key === 'worker:' + d.worker)) out.push(d.worker); }));
+  return out;
+}
+function _cvThreadWorking() {
+  const el = document.getElementById('cv-thread-typing'); if (!el || !_cv.thread) return;
+  const w = _cvAtWork(_cv.thread.posts || []);
+  el.innerHTML = w.length ? '<span class="cv-dot on"></span> ' + esc(w.join(', ')) + (w.length > 1 ? ' are' : ' is') + ' working on it\u2026' : '';
+}
+setInterval(() => { if (_cv.thread && _cvViewOn()) _cvThreadWorking(); }, 4000);
+
+// ── Keys ──
+function _cvComposerKey(e) {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+    const k = e.key.toLowerCase(), f = e.shiftKey ? { x: 'strike', c: 'code', 9: 'quote', '(': 'quote', 8: 'ul', '*': 'ul', 7: 'ol', '&': 'ol' }[k] : { b: 'bold', i: 'italic' }[k];
+    if (f) { e.preventDefault(); _cvFormat(f, e.target.id); return true; }
+  }
+  if (e.key === 'ArrowUp' && !e.altKey && !e.target.value) {
+    const posts = e.target.id === 'cv-input' ? _cv.posts : (_cv.thread || {}).posts || [];
+    const mine = [...posts].reverse().find(p => typeof p.id === 'number' && !p.deleted && p.author_key === _cvMeKey());
+    if (mine) { e.preventDefault(); _cvEdit(mine.id); return true; }
+  }
+  return false;
+}
+document.addEventListener('keydown', e => {
+  if (!_cvViewOn() || document.querySelector('#modal-backdrop.open, .card-menu.open')) return;
+  if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const rows = [...document.querySelectorAll('#cv-side .cv-item[data-cv]')].filter(b => b.offsetParent); if (!rows.length) return;
+    const i = rows.findIndex(b => b.dataset.cv === _cv.sel);
+    e.preventDefault(); _cvSelect(rows[(i + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].dataset.cv);
+  } else if (e.key === 'Escape' && _cv.thread && !_cv.ac.open && !_cv.editing && !e.defaultPrevented) _cvCloseThread();
+});
+
+// ── Notifications ──
+// Your own settings for the conversation, then do-not-disturb.
+function _cvWants(conv, addressed, mentioned) {
+  const st = ((_cv.list || {}).me || {}).status || {}, p = _cvPrefs(conv);
+  if (st.dnd_until && st.dnd_until > Date.now()) return false;
+  if (p.notify === 'none') return false;
+  if (p.muted || p.notify === 'mentions') return mentioned;
+  return p.notify === 'all' || addressed;
+}
+function _cvNotifyShow(title, body, url, tag) {
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxNotify) { window.webkit.messageHandlers.amuxNotify.postMessage({ title, body, url, tag }); return; }
+  } catch (e) { console.warn('native notification failed', e); }
+  try {
+    if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+      const n = new Notification(title, { body, tag, icon: '/icon-notification-192.png', badge: '/icon-badge-96.png' });
+      n.onclick = () => { window.focus(); location.hash = url; };
+    }
+  } catch (e) { console.warn('browser notification failed', e); }
+}
+async function _cvNoteDue(ev) {
+  if (ev.reader !== _cvMeKey() || _cvNotified.has('later' + ev.id)) return;
+  _cvNotified.add('later' + ev.id);
+  let i; try { i = ((await (await fetch(API + '/api/conversations/saved')).json()).items || []).find(x => x.id === ev.id); } catch (e) { return; }
+  if (!i) return;
+  const text = i.note;
+  showToast('Reminder: ' + text.slice(0, 140));
+  _cvNotifyShow('Reminder', text.slice(0, 180), '#messages=@later', 'later-' + ev.id);
+  _cvLoadList(); if (_cv.sel === '@later') _cvLaterFeed();
+}
+setTimeout(_cvDraftsSync, 3200);
 
 // ── Converse tab: hands-free voice conversations with a worker ──────────────
 // The owner, 2026-10-11: "create a new tab in the worker details page called

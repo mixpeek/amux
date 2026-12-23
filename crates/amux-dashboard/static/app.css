@@ -9793,7 +9793,7 @@ button.cv-sec:hover { color:var(--text); }
 .cv-head-people .cv-av { margin-left:calc(var(--space-1-5) * -1); border:2px solid var(--bg); }
 /* Channel settings (AA-52): a button in the channel header and one dialog. */
 .cv-chan-gear { margin-left:var(--space-2); min-width:36px; min-height:36px; padding:0; font-size:var(--fs-xl); }
-.cv-ch-body { display:flex; flex-direction:column; gap:var(--space-1-5); max-height:min(60vh, 520px); overflow-y:auto; min-width:min(420px, 80vw); }
+.cv-ch-body { text-align:left; display:flex; flex-direction:column; gap:var(--space-1-5); max-height:min(60vh, 520px); overflow-y:auto; min-width:min(420px, 80vw); }
 .cv-ch-row { display:flex; align-items:center; gap:var(--space-2); min-width:0; }
 .cv-ch-row .input { flex:1; min-width:0; }
 .cv-ch-name { flex:1; min-width:0; display:flex; flex-direction:column; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
@@ -11772,6 +11772,54 @@ body.native-panes #peek-split-toggle .psp-btn-caret { display: none; }
 /* The picture's own box before the picture arrives (/api/profiles): an empty
    button had no size, so the header jumped and the folded rail measured 0. */
 .cv-me { border:none; background:none; padding:0; cursor:pointer; display:inline-flex; margin-right:var(--space-1-5); width:26px; height:26px; flex:0 0 26px; }
+/* Messages as the team's chat (app.js, api/conversations/collab.rs). */
+.btn.cv-home-btn { display:inline-flex; align-items:center; gap:var(--space-1); min-width:0; padding:0 var(--space-1); min-height:36px; color:var(--text); font-weight:600; }
+/* With the side nav the page bar already says Messages: the menu is your name. */
+.cv-me-name { display:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--fs-lg); }
+body.nav-side .cv-me-name { display:inline; }
+#messages-view.cv-side-folded .cv-home-btn { display:none; }
+.cv-home-btn .ic { width:14px; height:14px; flex:none; }
+.cv-item.cv-muted { opacity:.55; }
+.cv-status { flex:0 0 auto; font-size:var(--fs-sm); line-height:1; }
+.cv-conv-more { flex:none; min-width:36px; min-height:36px; padding:0; }
+.cv-conv-more[hidden] { display:none; }
+.cv-new-row { display:flex; align-items:center; gap:var(--space-1); }
+.cv-new-row .cv-item { flex:1; min-width:0; }
+.cv-new-add { flex:none; min-width:36px; min-height:36px; padding:0; }
+.cv-new-add[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+/* The same person again within five minutes: the words line up, the head and
+   picture go, and the time shows on hover. */
+.cv-cont { padding-top:0; }
+.cv-cont > .cv-av { visibility:hidden; height:0; }
+.cv-cont .cv-post-head { display:none; }
+.cv-bcast { padding:0; min-height:0; font-size:var(--fs-sm); color:var(--dim); }
+.cv-quote { margin-top:var(--space-1-5); padding:var(--space-1-5) var(--space-2-5); border-left:3px solid var(--border); max-width:640px; max-height:240px; overflow:auto; cursor:pointer; }
+.cv-quote:hover { border-left-color:var(--accent); }
+.cv-quote-who { font-weight:600; font-size:var(--fs-sm); }
+.cv-tcard { padding:var(--space-2) 0 var(--space-3); border-bottom:1px solid var(--border); }
+.cv-tcard-head { display:flex; align-items:center; gap:var(--space-2); }
+.cv-tcard-head .btn { padding-left:0; font-weight:600; }
+.cv-tcard .cv-post + .cv-post, .cv-tcard > .btn-text + .cv-post { margin-left:var(--space-6); }
+.cv-tcard > .btn { margin-left:var(--space-6); }
+.cv-tcard.unread { box-shadow:inset 2px 0 0 var(--accent); padding-left:var(--space-2-5); }
+.cv-act-line { color:var(--dim); font-size:var(--fs-sm); margin-top:var(--space-2); }
+.cv-post.cv-new { background:color-mix(in srgb, var(--accent) 6%, transparent); }
+.cv-later { padding:var(--space-2) 0; border-bottom:1px solid var(--border); }
+.cv-later.due { box-shadow:inset 2px 0 0 var(--red); padding-left:var(--space-2-5); }
+.cv-later-acts { display:flex; align-items:center; gap:var(--space-1-5); flex-wrap:wrap; margin-top:var(--space-1); }
+.cv-choice { display:flex; align-items:center; justify-content:flex-start; text-align:left; gap:var(--space-2); min-height:44px; width:100%; }
+.cv-choice small { margin-left:auto; }
+#modal-msg .cv-sheet + .input, #modal-msg #cv-emoji-q, #modal-msg #cv-fw-q, #modal-msg #cv-fw-t { width:100%; box-sizing:border-box; margin-top:var(--space-2); }
+.cv-emoji-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(44px, 1fr)); max-height:min(46vh, 320px); overflow-y:auto; margin-top:var(--space-2); }
+.btn.cv-emoji { min-height:44px; padding:0; font-size:var(--fs-4xl); }
+.cv-ug-pick { display:flex; flex-direction:column; gap:var(--space-1); max-height:30vh; overflow-y:auto; }
+.cv-help-k { flex:0 0 190px; white-space:pre-wrap; }
+@media (max-width: 600px) {
+  .cv-conv-more, .cv-new-add { min-width:44px; min-height:44px; }
+  .cv-later-acts .btn, .cv-tcard .btn { min-height:44px; }
+  .cv-later-acts > .cv-ch-dim { flex-basis:100%; }
+  .cv-help-k { flex-basis:130px; }
+}
 .cv-me .cv-av { width:26px; height:26px; flex-basis:26px; }
 .cv-thread { width:min(420px, 40vw); flex:0 0 auto; display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--border); }
 .cv-thread[hidden] { display:none; }

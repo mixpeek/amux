@@ -138,6 +138,7 @@ async fn set_reminder(State(state): State<AppState>, Path(id): Path<i64>, header
              ON CONFLICT(reader, post_id) DO UPDATE SET due_at=excluded.due_at, created_at=excluded.created_at, fired_at=NULL, devices=NULL",
             rusqlite::params![r2, c2, id, due, now],
         )?;
+        collab::save_post(c, &r2, id)?;
         Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
     }).await;
     if let Err(e) = w {
@@ -232,6 +233,7 @@ fn place_of(conv: &str) -> String {
         Some(Conv::Group(g)) => format!("#{g}"),
         Some(Conv::Worker(w)) => w,
         Some(Conv::Direct(w, _)) => format!("a direct message with {w}"),
+        Some(Conv::Room(_)) => "a group message".into(),
         Some(Conv::Pair(a, b)) => format!("{a} and {b}'s direct message"),
         _ => "a direct message".into(),
     }

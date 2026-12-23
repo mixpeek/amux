@@ -19,6 +19,10 @@
 //!   the other under the poster's identity, and a person who can reach both
 //!   reads it and may write in it (delivered to the workers it @mentions, or
 //!   both). A worker opens one with `amux post 'ww:<other>'`.
+//! - `m:<key>,<key>,...`: a group message, three to nine people and workers
+//!   (at least one a person), addressed by who is in it as Slack's are. A
+//!   lone person's posts reach every worker in it; with two or more people,
+//!   the workers they @mention.
 //!
 //! People are invited members (`org_members`) plus the owner. A post that
 //! @mentions a worker (or any post in a worker's thread) is delivered with the
@@ -28,6 +32,7 @@
 //! (plain-text body), with their `X-Amux-Session` as the author.
 
 pub(crate) mod reminders;
+pub(crate) mod collab;
 
 use super::org::{self, MemberScope};
 use super::AppState;
@@ -66,6 +71,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/channels", get(channels_moved))
         .route("/api/channels/{a}/{b}/messages", get(channels_moved).post(channels_moved).delete(channels_moved))
         .merge(reminders::routes())
+        .merge(collab::routes())
 }
 
 async fn channels_moved(uri: axum::http::Uri) -> Response {
@@ -80,6 +86,13 @@ const GENERAL: &str = "general";
 const MAX_BODY: usize = 8000;
 const ONLINE_FOR: Duration = Duration::from_secs(45);
 const TYPING_FOR: Duration = Duration::from_secs(6);
+
+/// The scheduled-post and reminder pass, for the integration tests: the job's
+/// own clock (runtime_jobs/conversation_schedule.rs) does not run in them.
+#[doc(hidden)]
+pub async fn run_schedule_for_test(state: &AppState, now: i64) -> (usize, usize, usize) {
+    collab::run_due(state, now).await
+}
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -565,6 +578,8 @@ pub(crate) enum Conv {
     Outcome(String, String),
     /// (a, b), sorted: two workers' direct message with each other.
     Pair(String, String),
+    /// Member keys, sorted: a group message among people and workers.
+    Room(Vec<String>),
 }
 
 /// The key of two workers' direct message, `ww:<a>|<b>` with the names sorted.
@@ -607,6 +622,7 @@ impl Conv {
                 }
                 Some(Conv::Direct(w, p))
             }
+            "m" => collab::room_members(rest).map(Conv::Room),
             _ => None,
         }
     }
@@ -618,6 +634,7 @@ impl Conv {
             Conv::Direct(w, p) => format!("d:{w}|{p}"),
             Conv::Outcome(id, _) => format!("o:{id}"),
             Conv::Pair(a, b) => format!("ww:{a}|{b}"),
+            Conv::Room(m) => format!("m:{}", m.join(",")),
         }
     }
 }
@@ -716,6 +733,8 @@ fn may_read(who: &Who, conv: &Conv, lanes: &Fleet) -> bool {
         // covers both (the owner always, so history with a retired worker
         // stays readable).
         (Who::Worker { name, .. }, Conv::Pair(a, b)) => name == a || name == b,
+        // A group message is its members'. The owner is not let into others'.
+        (w, Conv::Room(m)) => m.contains(&w.key()),
         (Who::Person { email, scope }, Conv::Pair(a, b)) => {
             email == "owner" || (person_allows(scope, a, lanes) && person_allows(scope, b, lanes))
         }
@@ -755,6 +774,16 @@ fn mentionable_workers(who: &Who, conv: &Conv, lanes: &[Lane]) -> Vec<String> {
         Conv::Outcome(_, w) => if w.is_empty() { Vec::new() } else { vec![w.clone()] },
         // Two workers' direct message reaches those two, while they are lanes.
         Conv::Pair(a, b) => [a, b].into_iter().filter(|w| lanes.iter().any(|l| &&l.name == w)).cloned().collect(),
+        // The workers in it first; a person may bring in any other they reach.
+        Conv::Room(m) => {
+            let mine = collab::room_workers(m);
+            let mut v: Vec<String> = lanes.iter().filter(|l| mine.contains(&l.name)).map(|l| l.name.clone()).collect();
+            if let Who::Person { scope, .. } = who {
+                v.retain(|w| person_allows(scope, w, lanes));
+                v.extend(lanes.iter().filter(|l| !mine.contains(&l.name) && person_allows(scope, &l.name, lanes)).map(|l| l.name.clone()));
+            }
+            v
+        }
         // A direct message is two people: either may hand a worker a task
         // from it, the same workers they could reach from #general.
         Conv::People(..) => match who {
@@ -776,7 +805,7 @@ fn mentionable_isolated(who: &Who, conv: &Conv, iso: &[Lane]) -> Vec<String> {
             Conv::Group(g) if g == GENERAL => person_allows(scope, &l.name, iso),
             // Any channel, as for other workers: a person brings in a worker
             // they can reach. An isolated one answers in its terminal.
-            Conv::Group(_) | Conv::People(..) => person_allows(scope, &l.name, iso),
+            Conv::Group(_) | Conv::People(..) | Conv::Room(_) => person_allows(scope, &l.name, iso),
             Conv::Worker(_) | Conv::Direct(..) | Conv::Outcome(..) | Conv::Pair(..) => false,
         })
         .map(|l| l.name.clone())
@@ -800,6 +829,7 @@ fn workers_in(conv: &Conv, lanes: &[Lane]) -> Vec<String> {
         Conv::Worker(w) | Conv::Direct(w, _) => vec![w.clone()],
         Conv::Outcome(_, w) => if w.is_empty() { Vec::new() } else { vec![w.clone()] },
         Conv::Pair(a, b) => vec![a.clone(), b.clone()],
+        Conv::Room(m) => collab::room_workers(m),
         Conv::People(..) => Vec::new(),
     }
 }
@@ -1027,10 +1057,11 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> Response {
     // Shown so the Messages tab can offer channel settings; every settings
     // route checks again on its own.
     me_v["can_admin_channels"] = json!(channel_admin(&headers, &lanes).is_ok());
-    Json(json!({"me": me_v, "channels": channels, "people": ppl, "direct": direct, "pairs": pairs, "workers": wks,
+    let mut out = json!({"me": me_v, "channels": channels, "people": ppl, "direct": direct, "pairs": pairs, "workers": wks,
         "totals": {"unread": tu, "mentions": tm},
-        "measured": true, "n_considered": lanes.len()}))
-    .into_response()
+        "measured": true, "n_considered": lanes.len()});
+    collab::decorate(&conn, &me, &lanes, &all, &mut out);
+    Json(out).into_response()
 }
 
 /// (conv key, worker) for every worker direct message with `email` that has a
@@ -1182,6 +1213,7 @@ fn post_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "deleted": deleted.is_some(),
         "reactions": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or(json!({})),
         "attachments": if deleted.is_some() { json!([]) } else { parse(r.get(12)?) },
+        "broadcast": r.get::<_, i64>(13)? != 0,
     }))
 }
 
@@ -1221,7 +1253,7 @@ fn profiles_for(conn: &rusqlite::Connection, rows: &[Value]) -> Value {
     Value::Object(out)
 }
 
-const POST_COLS: &str = "id, conv, author_key, author_name, body, mentions, deliveries, ts, parent_id, edited_at, deleted_at, reactions, attachments";
+const POST_COLS: &str = "id, conv, author_key, author_name, body, mentions, deliveries, ts, parent_id, edited_at, deleted_at, reactions, attachments, broadcast";
 
 fn qs(raw: &Option<String>) -> BTreeMap<String, String> {
     super::fs::parse_qs(raw.as_deref().unwrap_or("")).into_iter().collect()
@@ -1267,7 +1299,7 @@ async fn posts(
         Some(t) => (format!(
             "SELECT * FROM (SELECT {POST_COLS} FROM conversation_posts WHERE conv=?1 AND id>?2 AND id<?4 AND (id=?5 OR parent_id=?5) ORDER BY id DESC LIMIT ?3) ORDER BY id"), t),
         None => (format!(
-            "SELECT * FROM (SELECT {POST_COLS} FROM conversation_posts WHERE conv=?1 AND id>?2 AND id<?4 AND parent_id IS NULL AND ?5=?5 ORDER BY id DESC LIMIT ?3) ORDER BY id"), 0),
+            "SELECT * FROM (SELECT {POST_COLS} FROM conversation_posts WHERE conv=?1 AND id>?2 AND id<?4 AND (parent_id IS NULL OR broadcast=1) AND ?5=?5 ORDER BY id DESC LIMIT ?3) ORDER BY id"), 0),
     };
     let mut rows: Vec<Value> = conn
         .prepare(&sql)
@@ -1277,7 +1309,7 @@ async fn posts(
         add_thread_summaries(&conn, &mut rows);
     }
     let has_more = rows.first().and_then(|r| r["id"].as_i64()).is_some_and(|first| {
-        conn.query_row("SELECT 1 FROM conversation_posts WHERE conv=?1 AND id<?2 AND parent_id IS NULL LIMIT 1",
+        conn.query_row("SELECT 1 FROM conversation_posts WHERE conv=?1 AND id<?2 AND (parent_id IS NULL OR broadcast=1) LIMIT 1",
             rusqlite::params![key, first], |_| Ok(())).is_ok()
     });
     let profiles = profiles_for(&conn, &rows);
@@ -1305,6 +1337,7 @@ async fn posts(
     let reminders = reminders::pending(&conn, &me.key(), Some(key.as_str()));
     Json(json!({"conv": key, "posts": rows, "last_read": last_read, "latest_id": latest_id, "thread": thread, "has_more": has_more && thread.is_none(),
         "pins": pins, "reminders": reminders,
+        "following": thread.map(|t| collab::follows(&conn, &me.key(), t)),
         "profiles": profiles,
         "people": ppl, "workers": workers_in(&conv, &lanes),
         "mentionable_workers": mentionable,
@@ -1388,7 +1421,7 @@ async fn search(State(state): State<AppState>, headers: HeaderMap, RawQuery(raw)
         .prepare(&sql)
         .and_then(|mut s| s.query_map(rusqlite::params_from_iter(args.iter()), |r| {
             let mut v = post_row(r)?;
-            v["snippet"] = json!(r.get::<_, String>(13)?);
+            v["snippet"] = json!(r.get::<_, String>(14)?);
             Ok(v)
         })?.collect())
         .unwrap_or_default();
@@ -1584,6 +1617,9 @@ fn delivery_text(conv: &Conv, author: &str, body: &str) -> String {
         // get them to do work ... and it does the thread shit inline").
         Conv::People(..) => (format!("{author} mentioned you in a direct message (amux Messages):"), "that message's thread".to_string()),
         Conv::Direct(..) => (format!("{author} wrote to you in your direct message with them (amux Messages):"), "that direct message".to_string()),
+        Conv::Room(m) => (format!("{author} wrote to you in a group message with {} (amux Messages):",
+            m.iter().map(|k| k.split_once(':').map(|(_, n)| n).unwrap_or(k)).collect::<Vec<_>>().join(", ")),
+            "that message's thread".to_string()),
         // Two workers: the message is from the other worker (or a person
         // reading both), and the answer goes back in the same direct message.
         Conv::Pair(a, b) => (format!("{author} wrote to you in the direct message between {a} and {b} (amux Messages):"),
@@ -1749,6 +1785,12 @@ async fn create_post(
         return err(StatusCode::FORBIDDEN, "not a conversation you can post in");
     }
     let body = body_text(&headers, &bytes);
+    let json_body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let attachments = json_body.get("attachments").cloned().filter(Value::is_array).unwrap_or(json!([]));
+    let attachments = match collab::resolve_forwards(&state, &me, &lanes, attachments) {
+        Ok(a) => a,
+        Err(r) => return *r,
+    };
     if body.is_empty() {
         return err(StatusCode::BAD_REQUEST, "empty message");
     }
@@ -1787,14 +1829,21 @@ async fn create_post(
             return err(StatusCode::BAD_REQUEST, "a direct message with a worker needs a known person");
         }
     }
+    if let Conv::Room(m) = &conv {
+        if let Some(why) = state.store.read().ok().and_then(|c| collab::room_refusal(&c, &me, m, &all, &lanes)) {
+            return err(StatusCode::BAD_REQUEST, why);
+        }
+    }
     // Written by an MCP client through this server's hop: named as it.
     let author_name = super::mcp_lineage::post_author_name(author_name);
     let hdrs = send_headers(&me, &headers);
-    let json_body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     let parent = json_body.get("parent_id").and_then(Value::as_i64)
         .or_else(|| headers.get("x-amux-thread").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()));
-    let attachments = json_body.get("attachments").cloned().filter(Value::is_array).unwrap_or(json!([]));
-    match post_inner(&state, conv, &me, me.key(), author_name, body, hdrs, None, parent, attachments, dm_to, None).await {
+    // "Also send to #channel": the reply shows in the conversation too.
+    let wide = json_body.get("broadcast").and_then(Value::as_bool).unwrap_or(false)
+        || headers.get("x-amux-broadcast").is_some_and(|v| v == "1");
+    let also: Option<AlsoWrite> = wide.then(|| Box::new(move |c: &rusqlite::Connection, id: i64| collab::mark_broadcast(c, id, true)) as AlsoWrite);
+    match post_inner(&state, conv, &me, me.key(), author_name, body, hdrs, None, parent, attachments, dm_to, also).await {
         Ok(v) => (StatusCode::CREATED, Json(v)).into_response(),
         Err(r) => *r,
     }
@@ -1858,6 +1907,18 @@ pub(crate) async fn post_inner(
         tracing::info!(conv = %conv.key(), tokens = ?mention_tokens(&body), measured = true, n_considered = 1,
             verdict = "conversation_event_mentions_ignored", "an event notice quoted @names; they were not mentioned");
     }
+    // @here, @channel, @workers and named groups become the people and workers
+    // they stand for. Only for the poster's own words: the chat bridge and
+    // amux's notices carry other people's text.
+    if !quoted_only && author_key == me.key() {
+        let more = state.store.read().map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "store unavailable".to_string()))
+            .and_then(|c| collab::expand_mentions(&c, me, &body, &workers_in(&conv, &lanes), &workers, &thread_readers, &mentions)
+                .map_err(|m| (StatusCode::BAD_REQUEST, m)));
+        match more {
+            Ok(m) => mentions.extend(m),
+            Err((code, m)) => return Err(Box::new(err(code, m))),
+        }
+    }
     // An @name that is a worker this poster cannot reach used to vanish: the
     // post landed as plain text and nobody was told. Name it in the reply and
     // the log instead.
@@ -1894,6 +1955,17 @@ pub(crate) async fn post_inner(
         if !w.is_empty() && !targets.contains(w) {
             targets.push(w.clone());
             mentions.push(format!("worker:{w}"));
+        }
+    }
+    // A group message: one person and their workers are talking to each other,
+    // so a post naming nobody reaches them all. With more people in it, people
+    // can talk among themselves, and a worker is reached by @mention.
+    if let (Conv::Room(m), Who::Person { .. }) = (&conv, me) {
+        if targets.is_empty() && parent.is_none() && m.iter().filter(|k| k.starts_with("person:")).count() == 1 {
+            for w in collab::room_workers(m).into_iter().filter(|w| workers.contains(w)) {
+                mentions.push(format!("worker:{w}"));
+                targets.push(w);
+            }
         }
     }
     // Two workers' direct message: a worker's post goes to the other one; a
@@ -2016,7 +2088,8 @@ pub(crate) async fn post_inner(
     // Deliver to workers in the background; the post exists either way, and
     // each outcome is written back onto it.
     if !targets.is_empty() {
-        let (st, conv2, author, text_body) = (state.clone(), conv.clone(), author_name.clone(), body.clone());
+        let (st, conv2, author, text_body) = (state.clone(), conv.clone(), author_name.clone(),
+            format!("{body}{}", collab::forwarded_text(&attachments)));
         // amux's own post (author `amux:*`, e.g. a goal's change check) is
         // recorded in the worker's history as amux's, not as the owner's.
         let by_amux = author_key.starts_with("amux:");
@@ -2027,7 +2100,7 @@ pub(crate) async fn post_inner(
                 let (mut text, reply) = delivery_for(&conv2, &author, &text_body, isolated);
                 // In a channel, the answer goes in a thread under the post that
                 // asked (Slack's way); a reply stays in its thread.
-                let thread_root = parent.or(if matches!(conv2, Conv::Group(_) | Conv::People(..)) { Some(id) } else { None });
+                let thread_root = parent.or(if matches!(conv2, Conv::Group(_) | Conv::People(..) | Conv::Room(_)) { Some(id) } else { None });
                 if let (Some(root), false) = (thread_root, isolated) {
                     let k = conv2.key();
                     text = text.replace(&format!("amux post '{k}' <<'EOF'"), &format!("amux post '{k}' --thread {root} <<'EOF'"));
@@ -2569,6 +2642,7 @@ fn notifies_owner(conn: &rusqlite::Connection, conv: &Conv, author_key: &str, me
         Conv::Worker(_) | Conv::Outcome(..) => return true,
         Conv::People(a, b) if a == "owner" || b == "owner" => return true,
         Conv::Direct(_, p) if p == "owner" => return true,
+        Conv::Room(m) if m.iter().any(|k| k == "person:owner") => return true,
         _ => {}
     }
     parent.is_some_and(|root| conn.query_row(
@@ -2664,7 +2738,10 @@ pub(crate) async fn converse_log_post(state: &AppState, log: &ConverseLog, autho
 #[allow(clippy::too_many_arguments)]
 async fn notify_owner(state: &AppState, conv: &Conv, author_key: &str, author_name: &str, body: &str, id: i64,
     parent: Option<i64>, mentions: &[String]) {
-    let yes = state.store.read().map(|c| notifies_owner(&c, conv, author_key, mentions, parent)).unwrap_or(false);
+    let mentioned = mentions.iter().any(|m| m == "person:owner");
+    // Their own settings for this conversation, and do-not-disturb, decide last.
+    let yes = author_key != "person:owner" && state.store.read().map(|c| collab::wants_notification(&c, "person:owner", &conv.key(),
+        notifies_owner(&c, conv, author_key, mentions, parent), mentioned)).unwrap_or(false);
     if !yes {
         return;
     }
@@ -2675,6 +2752,7 @@ async fn notify_owner(state: &AppState, conv: &Conv, author_key: &str, author_na
         Conv::Direct(w, _) => format!("a direct message from {w}"),
         Conv::Outcome(..) => "a request you made".into(),
         Conv::Pair(a, b) => format!("{a} and {b}'s direct message"),
+        Conv::Room(_) => "a group message".into(),
     };
     let title = if parent.is_some() { format!("{author_name} replied in {place}") } else { format!("{author_name} in {place}") };
     let snippet: String = body.chars().take(180).collect();
@@ -2777,7 +2855,8 @@ async fn react_post(State(state): State<AppState>, Path(id): Path<i64>, headers:
         let mut m: serde_json::Map<String, Value> = serde_json::from_str(&raw).unwrap_or_default();
         let list = m.entry(emoji.clone()).or_insert_with(|| json!([]));
         let mut who: Vec<String> = serde_json::from_value(list.clone()).unwrap_or_default();
-        if let Some(i) = who.iter().position(|k| k == &key) { who.remove(i); } else { who.push(key.clone()); }
+        let on = if let Some(i) = who.iter().position(|k| k == &key) { who.remove(i); false } else { who.push(key.clone()); true };
+        collab::log_reaction(c, id, &emoji, &key, on)?;
         if who.is_empty() { m.remove(&emoji); } else { m.insert(emoji.clone(), json!(who)); }
         let js = Value::Object(m);
         c.execute("UPDATE conversation_posts SET reactions=?1 WHERE id=?2", rusqlite::params![js.to_string(), id])?;

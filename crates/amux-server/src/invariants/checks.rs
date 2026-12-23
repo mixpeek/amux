@@ -1386,6 +1386,20 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     // Channel settings (0139): conversations.rs writes the channel columns
     // with Utc::now().timestamp() and membership rows with now_ms().
     ("conversation_members", "ts", true),
+    // 0210 and 0211: api/conversations/reminders.rs and collab.rs write now_ms().
+    ("conversation_reminders", "due_at", true),
+    ("conversation_reminders", "created_at", true),
+    ("conversation_reminders", "fired_at", true),
+    ("conversation_prefs", "updated_at", true),
+    ("conversation_saved", "remind_at", true),
+    ("conversation_saved", "reminded_at", true),
+    ("conversation_saved", "created_at", true),
+    ("conversation_drafts", "updated_at", true),
+    ("conversation_scheduled", "send_at", true),
+    ("conversation_scheduled", "created_at", true),
+    ("conversation_status", "updated_at", true),
+    ("conversation_usergroups", "updated_at", true),
+    ("conversation_reaction_log", "ts", true),
     ("group_config", "channel_created_at", false),
     ("group_config", "channel_archived_at", false),
     ("link_previews", "fetched_at", true),

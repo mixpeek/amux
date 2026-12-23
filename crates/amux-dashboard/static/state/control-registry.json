@@ -1686,6 +1686,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_cvActivityFeed": {
+      "kind": "command._cvActivityFeed",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_cvAttach": {
       "kind": "command._cvAttach",
       "feedback_required": true,
@@ -1694,6 +1700,18 @@
     },
     "_cvClearInput": {
       "kind": "command._cvClearInput",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvCloseThread": {
+      "kind": "command._cvCloseThread",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvConvMenu": {
+      "kind": "command._cvConvMenu",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1710,6 +1728,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_cvDraftOpen": {
+      "kind": "command._cvDraftOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvDraftSave": {
+      "kind": "command._cvDraftSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_cvEditKey": {
       "kind": "command._cvEditKey",
       "feedback_required": true,
@@ -1718,6 +1748,42 @@
     },
     "_cvEnter": {
       "kind": "command._cvEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvFormatMenu": {
+      "kind": "command._cvFormatMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvGive": {
+      "kind": "command._cvGive",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvGoThread": {
+      "kind": "command._cvGoThread",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvHomeMenu": {
+      "kind": "command._cvHomeMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvLoadThread": {
+      "kind": "command._cvLoadThread",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvMakeTask": {
+      "kind": "command._cvMakeTask",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1758,12 +1824,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_cvOnKey": {
-      "kind": "command._cvOnKey",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_cvOnLive": {
       "kind": "command._cvOnLive",
       "feedback_required": true,
@@ -1772,6 +1832,12 @@
     },
     "_cvOpenPath": {
       "kind": "command._cvOpenPath",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvOpenThread": {
+      "kind": "command._cvOpenThread",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1806,8 +1872,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_cvPostMenu": {
+      "kind": "command._cvPostMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_cvReact": {
       "kind": "command._cvReact",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvReactPick": {
+      "kind": "command._cvReactPick",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1820,6 +1898,12 @@
     },
     "_cvSaveEdit": {
       "kind": "command._cvSaveEdit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvScheduleSend": {
+      "kind": "command._cvScheduleSend",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -1886,6 +1970,12 @@
     },
     "_cvSqSetTok": {
       "kind": "command._cvSqSetTok",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cvThreadMore": {
+      "kind": "command._cvThreadMore",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

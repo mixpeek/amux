@@ -1947,23 +1947,25 @@ USAGE
 # X-Amux-Session (api/conversations.rs).
 cmd_post() {
   local conv="${1:-}"
-  [[ -n "$conv" ]] || die "usage: amux post <g:group | #group | w:worker | p:<person email or name>> [--thread <post id>] [--file <path> | --stdin | [--] text]   (no text: read stdin)
+  [[ -n "$conv" ]] || die "usage: amux post <g:group | #group | w:worker | p:<person email or name> | m:<key>,<key>,...> [--thread <post id> [--broadcast]] [--file <path> | --stdin | [--] text]   (no text: read stdin)
   From a worker, p:<person> posts in your direct message with that person (d:<you>|<their email>),
-  which only the two of you read; their answers there come back to you."
+  which only the two of you read; their answers there come back to you.
+  m:person:<email>,worker:<name>,... is a group message (three to nine, you included)."
   shift
   [[ "$conv" == \#* ]] && conv="g:${conv#\#}"
   # --thread <id>: reply in that post's thread (a Messages thread, like Slack's).
   # --file and --stdin as `amux send` has them. An unknown --flag is refused:
   # it used to be posted as the text, and 21 of one worker's posts to the owner
   # (11-09 to 11-10) arrived as "--file /path". `--` ends the flags.
-  local thread="" file="" from_stdin="" text
+  local thread="" file="" from_stdin="" wide="" text
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --thread) thread="${2:-}"; shift 2 || shift; [[ "$thread" =~ ^[0-9]+$ ]] || die "--thread takes a post id" ;;
+      --broadcast) wide=1; shift ;;   # a thread reply shown in the conversation too
       --file)   file="${2:-}"; shift 2 || shift; [[ -n "$file" && -f "$file" && -r "$file" ]] || die "amux post: --file needs a readable file (got '${file}'); nothing was posted" ;;
       --stdin|-) from_stdin=1; shift ;;
       --) shift; break ;;
-      --*) die "amux post: unknown option '$1'; nothing was posted. Flags: --thread <id>, --file <path>, --stdin. To post text that starts with --, put -- before it." ;;
+      --*) die "amux post: unknown option '$1'; nothing was posted. Flags: --thread <id>, --broadcast, --file <path>, --stdin. To post text that starts with --, put -- before it." ;;
       *) break ;;
     esac
   done
@@ -1980,7 +1982,7 @@ cmd_post() {
   local api="${AMUX_API:-https://localhost:8824}" enc out code
   enc=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=":"))' "$conv")
   out=$(printf '%s' "$text" | _curl -sk -m 20 -w $'\n%{http_code}' -X POST \
-        -H 'Content-Type: text/plain' -H "X-Amux-Session: ${AMUX_SESSION:-}" ${thread:+-H "X-Amux-Thread: $thread"} \
+        -H 'Content-Type: text/plain' -H "X-Amux-Session: ${AMUX_SESSION:-}" ${thread:+-H "X-Amux-Thread: $thread"} ${wide:+-H "X-Amux-Broadcast: 1"} \
         --data-binary @- "$api/api/conversations/$enc/posts") || true
   code="${out##*$'\n'}"; out="${out%$'\n'*}"
   case "$code" in
