@@ -22895,6 +22895,59 @@ function _chatMessageHtml(m) {
     m.interrupted ? 'is-interrupted' : 'is-settled');
 }
 
+// ── SUGGESTED NEXT MESSAGE (owner, 2026-12-23: "chat should have a suggested
+// next thing", from the chat's own model; docs/design/chat-next-suggestion.md).
+// The server stores it on the reply (`suggestions`): Claude's own prompt
+// suggestion, or the line a Codex turn was asked to end with. Shown under the
+// newest reply while no turn runs and the box is empty; a tap or Tab puts it in
+// the message box and never sends it.
+function _chatSuggestions() {
+  if (_chat.busy || _chat.streaming || (_chat.queue || []).length) return [];
+  const last = _chat.messages[_chat.messages.length - 1];
+  if (!last || last.role !== 'assistant' || last.error || last.interrupted || !Array.isArray(last.suggestions)) return [];
+  return last.suggestions.filter(t => typeof t === 'string' && t.trim()).slice(0, 3);
+}
+function _chatSuggestHtml() {
+  const list = _chatSuggestions();
+  if (!list.length) return '';
+  return '<div class="chat-suggest" role="group" aria-label="Suggested next message">'
+    + list.map(t => '<button type="button" class="btn btn-sm chat-suggest-chip" data-text="' + esc(t)
+      + '" onclick="_chatUseSuggestion(this.dataset.text)" title="Put this in the message box (Tab)">' + esc(t) + '</button>').join('')
+    + '</div>';
+}
+// Hidden while the box has text: what the owner types wins.
+function _chatSuggestSync() {
+  const box = _chatBody()?.querySelector('.chat-suggest');
+  if (!box) return;
+  const inp = document.getElementById('peek-cmd-input');
+  box.hidden = !!(inp && inp.value.trim());
+}
+function _chatUseSuggestion(text) {
+  const inp = document.getElementById('peek-cmd-input');
+  if (!inp || !text) return;
+  // The owner asked for this text, so the typing guard (_composerGuardInstall)
+  // must not treat it as a background rewrite; the caret goes to its end.
+  _composerTypedAt = 0;
+  inp.value = text;
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  if (typeof autoGrow === 'function') autoGrow(inp);
+  inp.focus();
+  try { inp.setSelectionRange(text.length, text.length); } catch (e) { console.warn('[chat] caret not moved', e); }
+  amuxTrack('chat_suggestion_used', { session: _chat.name, verdict: 'chat_suggestion_filled', ver: APP_VER });
+}
+document.addEventListener('input', e => { if (e.target && e.target.id === 'peek-cmd-input') _chatSuggestSync(); });
+// Tab in an empty box takes the first suggestion (capture: before the box's
+// own key handling, and only when there is one to take).
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab' || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+  const inp = e.target;
+  if (!inp || inp.id !== 'peek-cmd-input' || inp.value.trim() || !_chatShowing()) return;
+  const chip = _chatBody()?.querySelector('.chat-suggest:not([hidden]) .chat-suggest-chip');
+  if (!chip) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  _chatUseSuggestion(chip.dataset.text);
+}, true);
+
 // Full rebuild: history loads and turn boundaries only. Deltas never come
 // through here; they go to _chatPaintLive.
 function _chatRender(errorText) {
@@ -22943,7 +22996,7 @@ function _chatRender(errorText) {
   for (const p of pendingSends) html += _chatPendingBubble(p);
   const full = '<div class="chat-log">' + html + '<div class="chat-live-slot"></div>'
     + '<div class="chat-queued-slot">' + (_chat.queued > 0 ? '<div class="chat-queued">' + _chat.queued + ' message'
-      + (_chat.queued > 1 ? 's' : '') + ' queued</div>' : '') + _chatQueuedHtml() + '</div></div>'
+      + (_chat.queued > 1 ? 's' : '') + ' queued</div>' : '') + _chatQueuedHtml() + '</div>' + _chatSuggestHtml() + '</div>'
     + '<button type="button" class="chat-jump" hidden onclick="_chatJumpToLatest()">Latest &#x2193;</button>';
   // THE THREAD STAYS WHERE THE READER LEFT IT (owner, 2026-12-20: "Worker Chat
   // gets buggy it scrolls up for some reason"). The 15 s re-sync and every
@@ -22954,6 +23007,7 @@ function _chatRender(errorText) {
   // reader is following the bottom.
   const log = body.querySelector(':scope > .chat-log');
   if (log && _chat.renderedHtml === full) {
+    _chatSuggestSync();
     if (_chat.streaming && !_chat.live) _chatPaintLive();
     if (_chat.stick) body.scrollTop = body.scrollHeight;
     return;
@@ -22969,6 +23023,7 @@ function _chatRender(errorText) {
   _chat.renderedHtml = full;
   if (open.some(Boolean)) settledDetails().forEach((d, i) => { if (open[i]) d.open = true; });
   _chat.live = null;
+  _chatSuggestSync();
   if (_chat.streaming) _chatPaintLive();
   if (liveTurn) for (const w of body.querySelectorAll('.chat-work')) if (w.dataset.turn === liveTurn) w.open = true;
   if (_chat.stick) body.scrollTop = body.scrollHeight;

@@ -33,6 +33,51 @@ pub(crate) const TOOL_RESULT_MAX: usize = 8 * 1024;
 pub(crate) const TOOL_ARGS_MAX: usize = 16 * 1024;
 pub(crate) const THINKING_MAX: usize = 64 * 1024;
 
+/// The line a provider with no native next-prompt suggestion (Codex) is asked
+/// to end its reply with, in the same turn (docs/design/chat-next-suggestion.md).
+/// amux strips it from the visible reply and shows its text as a suggestion.
+pub(crate) const NEXT_MARKER: &str = "amux-next:";
+/// At most this many suggestions are kept per turn, each at most
+/// `SUGGESTION_MAX` bytes (longer ones are cut on a char boundary).
+pub(crate) const SUGGESTIONS_MAX: usize = 3;
+pub(crate) const SUGGESTION_MAX: usize = 300;
+
+/// Split a reply into its visible text and the suggested next messages it
+/// carries on trailing `amux-next:` lines. Only lines at the END of the reply
+/// count (blank lines between them are allowed), so a reply that merely
+/// mentions the marker in its body is left alone. Backticks, bold markers and a
+/// leading list dash around the line are tolerated: models dress it up.
+pub(crate) fn split_next(text: &str) -> (String, Vec<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut keep = lines.len();
+    let mut found: Vec<String> = vec![];
+    while keep > 0 {
+        let raw = lines[keep - 1];
+        let t = raw.trim().trim_start_matches(['-', '*', ' ']).trim_matches(['`', '*', '_', ' ']);
+        if t.is_empty() {
+            keep -= 1;
+            continue;
+        }
+        let lower = t.to_ascii_lowercase();
+        let Some(rest) = lower.strip_prefix(NEXT_MARKER).map(|r| &t[t.len() - r.len()..]) else {
+            break;
+        };
+        let v = rest.trim_matches(|c: char| c == '"' || c == '`' || c == '*' || c.is_whitespace());
+        if !v.is_empty() {
+            found.push(clip(v, SUGGESTION_MAX).0.to_string());
+        }
+        keep -= 1;
+    }
+    if found.is_empty() {
+        return (text.to_string(), vec![]);
+    }
+    found.reverse();
+    found.dedup();
+    found.truncate(SUGGESTIONS_MAX);
+    let visible = lines[..keep].join("\n").trim_end().to_string();
+    (visible, found)
+}
+
 /// Longest prefix of `s` that is at most `max` bytes and ends on a char
 /// boundary, plus how many bytes were dropped.
 pub(crate) fn clip(s: &str, max: usize) -> (&str, usize) {
@@ -87,6 +132,9 @@ pub(crate) struct Parser {
     /// `turn.completed` for Codex). The reply is complete from here even if
     /// the process stays alive on a background command it started.
     pub turn_ended: bool,
+    /// The provider sent its suggested next prompt for this turn (Claude's
+    /// `prompt_suggestion`, which arrives AFTER `result`).
+    pub suggestion_seen: bool,
 }
 
 impl Parser {
@@ -229,6 +277,16 @@ impl Parser {
                     }
                 }
             }
+            // Claude Code's own predicted next prompt (`--prompt-suggestions`),
+            // the same one its terminal shows as ghost text. It comes after
+            // `result`, from the CLI's own model, so amux makes no call for it.
+            "prompt_suggestion" => {
+                let t = v["suggestion"].as_str().unwrap_or("").trim();
+                if !t.is_empty() {
+                    self.suggestion_seen = true;
+                    evs.push(json!({"type": "suggestion", "text": clip(t, SUGGESTION_MAX).0, "source": "provider"}));
+                }
+            }
             "rate_limit_event" => {
                 let i = &v["rate_limit_info"];
                 evs.push(json!({"type": "limit",
@@ -279,7 +337,15 @@ impl Parser {
                 let started = kind == "item.started";
                 match item["type"].as_str().unwrap_or("") {
                     "agent_message" if done => {
-                        evs.extend(self.text_delta(item["text"].as_str().unwrap_or(""), None));
+                        // Codex has no native suggestion: the turn was asked to
+                        // end with an `amux-next:` line, cut here before the
+                        // text reaches anyone (a Codex message arrives whole).
+                        let (visible, next) = split_next(item["text"].as_str().unwrap_or(""));
+                        evs.extend(self.text_delta(&visible, None));
+                        for t in next {
+                            self.suggestion_seen = true;
+                            evs.push(json!({"type": "suggestion", "text": t, "source": "in_turn"}));
+                        }
                     }
                     "reasoning" if done => {
                         let t = item["text"].as_str().unwrap_or("");
@@ -383,6 +449,10 @@ pub(crate) struct Assembly {
     pub error: Option<String>,
     pub phase: String,
     pub model: String,
+    /// Suggested next messages for the owner (at most `SUGGESTIONS_MAX`).
+    pub suggestions: Vec<String>,
+    /// Where they came from: `provider` (the CLI's own) or `in_turn`.
+    pub suggestion_source: String,
 }
 
 impl Assembly {
@@ -478,6 +548,13 @@ impl Assembly {
             "error" => self.error = Some(s("text")),
             "phase" => self.phase = s("phase"),
             "meta" => self.model = s("model"),
+            "suggestion" => {
+                let t = s("text");
+                if !t.is_empty() && !self.suggestions.contains(&t) && self.suggestions.len() < SUGGESTIONS_MAX {
+                    self.suggestions.push(t);
+                    self.suggestion_source = s("source");
+                }
+            }
             _ => {}
         }
     }
@@ -644,6 +721,58 @@ mod tests {
         assert_eq!(a.text, "hi there\n\ndone");
         assert_eq!(a.thinking, "ponder");
         assert_eq!(a.usage["cost_usd"], 0.01);
+    }
+
+    /// The two lines a real resumed `claude -p --output-format stream-json
+    /// --prompt-suggestions true` turn ended with on 2026-12-23 (haiku): the
+    /// suggestion comes AFTER the result.
+    #[test]
+    fn claude_prompt_suggestion_after_result_becomes_the_turns_suggestion() {
+        let lines = [
+            r#"{"type":"result","is_error":false,"session_id":"f1354fa6","total_cost_usd":0.0105,"result":"43","usage":{}}"#,
+            r#"{"type":"prompt_suggestion","suggestion":"And one between 50 and 60?","uuid":"184aeaf3","session_id":"f1354fa6"}"#,
+        ]
+        .join("\n");
+        let (p, a, evs) = run("claude", &lines);
+        assert!(p.turn_ended && p.suggestion_seen);
+        assert_eq!(a.text, "43");
+        assert_eq!(a.suggestions, vec!["And one between 50 and 60?".to_string()]);
+        assert_eq!(a.suggestion_source, "provider");
+        assert!(evs.iter().any(|e| e["type"] == "suggestion" && e["source"] == "provider"));
+    }
+
+    #[test]
+    fn codex_reply_loses_its_next_line_and_keeps_it_as_a_suggestion() {
+        let lines = [
+            r#"{"type":"thread.started","thread_id":"th-9"}"#,
+            r#"{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"The answer is 6.\n\namux-next: Now multiply it by 7"}}"#,
+            r#"{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}"#,
+        ]
+        .join("\n");
+        let (p, a, evs) = run("codex", &lines);
+        assert_eq!(a.text, "The answer is 6.");
+        assert!(!evs.iter().any(|e| e["type"] == "delta" && e["text"].as_str().unwrap_or("").contains("amux-next")));
+        assert_eq!(a.suggestions, vec!["Now multiply it by 7".to_string()]);
+        assert_eq!(a.suggestion_source, "in_turn");
+        assert!(p.suggestion_seen);
+    }
+
+    #[test]
+    fn split_next_takes_only_trailing_marker_lines() {
+        // Dressed up, several, blank lines between.
+        let (v, s) = split_next("Done.\n\n- `amux-next: Run the tests`\n**AMUX-NEXT:** \"Ship it\"\n\n");
+        assert_eq!(v, "Done.");
+        assert_eq!(s, vec!["Run the tests".to_string(), "Ship it".to_string()]);
+        // A mention in the body is left alone.
+        let body = "Write amux-next: lines at the end.\nThat is all.";
+        assert_eq!(split_next(body), (body.to_string(), vec![]));
+        // No marker: the text is returned byte for byte.
+        assert_eq!(split_next("hi\n\n"), ("hi\n\n".to_string(), vec![]));
+        // At most three, each clipped.
+        let many = format!("x\n{}", (0..5).map(|i| format!("amux-next: s{i}")).collect::<Vec<_>>().join("\n"));
+        assert_eq!(split_next(&many).1.len(), SUGGESTIONS_MAX);
+        let long = format!("x\namux-next: {}", "é".repeat(400));
+        assert!(split_next(&long).1[0].len() <= SUGGESTION_MAX);
     }
 
     #[test]

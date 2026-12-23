@@ -372,6 +372,63 @@ const TURN_IDLE_TIMEOUT: Duration = Duration::from_secs(900);
 /// Chat tab on "responding…" with a message queued behind it, and the idle
 /// timeout would then have killed the loop along with the turn.
 const RESULT_EXIT_GRACE: Duration = Duration::from_secs(3);
+/// The same grace while a Claude turn's suggested next prompt is still due.
+/// Claude Code writes `prompt_suggestion` after `result` and exits right after
+/// it (measured 2026-12-23: 1.6 s after the result on haiku); a CLI that
+/// decides on none exits at once, so this only waits on one being written.
+const SUGGESTION_EXIT_GRACE: Duration = Duration::from_secs(10);
+
+// ── SUGGESTED NEXT MESSAGE (owner, 2026-12-23: "chat should have a suggested
+// next thing ... reliant on whatever the native model that is being used is").
+// docs/design/chat-next-suggestion.md. Claude: the CLI's own
+// `--prompt-suggestions`, the ghost text its terminal shows, so amux makes no
+// call. Codex has none: the same turn is asked to end with an `amux-next:`
+// line, which chat_stream::split_next cuts from the reply. Off with
+// AMUX_CHAT_SUGGESTIONS=0 at any scope.
+
+/// Whether suggestions are on for this chat (default on).
+fn suggestions_on(name: &str) -> bool {
+    let owner = companion_parent(name).unwrap_or(name);
+    let v = super::session_verbs::scoped_setting_in(&home(), owner, "AMUX_CHAT_SUGGESTIONS")
+        .or_else(|| std::env::var("AMUX_CHAT_SUGGESTIONS").ok())
+        .unwrap_or_default();
+    !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+}
+
+/// What a Codex turn is asked to add, appended to the prompt it reads.
+pub(crate) fn codex_next_instruction() -> String {
+    format!(
+        "\n\n(amux: end your reply with one final line `{} <the message I am most likely to send you next, \
+         under 15 words, in my voice>`. amux hides that line and offers it to me as a suggestion.)",
+        super::chat_stream::NEXT_MARKER
+    )
+}
+
+/// Does this Claude binary take `--prompt-suggestions`? Asked once per server
+/// process (its `--help`, through the turn's own prelude so PATH matches), as
+/// an older CLI refuses an unknown option and the turn would fail.
+static CLAUDE_SUGGESTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+async fn claude_takes_suggestions(prelude: &str) -> bool {
+    if let Some(v) = CLAUDE_SUGGESTS.get() {
+        return *v;
+    }
+    let script = format!("{prelude}{} --help", sh_quote(&provider_bin("claude")));
+    let probe = tokio::time::timeout(
+        Duration::from_secs(20),
+        tokio::process::Command::new("bash").arg("-c").arg(&script).stdin(std::process::Stdio::null()).kill_on_drop(true).output(),
+    )
+    .await;
+    let (yes, why) = match probe {
+        Ok(Ok(o)) => (String::from_utf8_lossy(&o.stdout).contains("--prompt-suggestions"), "help read"),
+        Ok(Err(_)) => (false, "help could not run"),
+        Err(_) => (false, "help timed out"),
+    };
+    tracing::info!(supported = yes, why, measured = true, n_considered = 1,
+        verdict = if yes { "chat_suggestions_supported" } else { "chat_suggestions_unsupported" },
+        "whether the Claude CLI emits its own suggested next prompt in a chat turn");
+    *CLAUDE_SUGGESTS.get_or_init(|| yes)
+}
 /// How often a running turn re-asserts `active` (well under the 120s the
 /// status projection trusts a native report for).
 const HEARTBEAT: Duration = Duration::from_secs(45);
@@ -1193,7 +1250,15 @@ async fn finish_turn(
         "error": error,
         "interrupted": interrupted,
         "conversation_id": out.conversation_id,
+        // Shown as chips above the composer (app.js _chatSuggestHtml).
+        "suggestions": if error.is_none() && !interrupted { json!(a.suggestions) } else { json!([]) },
+        "suggestion_source": a.suggestion_source,
     });
+    let produced = !a.suggestions.is_empty() && error.is_none() && !interrupted;
+    tracing::info!(session = %name, turn = %turn_id, provider, count = a.suggestions.len(),
+        source = %a.suggestion_source, measured = true, n_considered = 1,
+        verdict = if produced { "chat_suggestion_produced" } else if error.is_some() || interrupted { "chat_suggestion_dropped" } else { "chat_suggestion_missing" },
+        "suggested next message for a finished chat turn");
     emit_event(
         state,
         name,
@@ -1961,13 +2026,20 @@ async fn execute(
     // The companion context is computed before the spawn: the prompt reaches
     // the provider through the turn's stdin file.
     let companion_of = cfg.get_or("CC_COMPANION_OF", "").trim().to_string();
-    let text: String = if thread_id(name).is_some() {
+    let mut text: String = if thread_id(name).is_some() {
         super::chat_threads::turn_prompt(fresh, text)
     } else if companion_of.is_empty() {
         text.to_string()
     } else {
         companion_prompt_for(state, name, &companion_of, fresh, text).await
     };
+    if suggestions_on(name) {
+        if provider == "codex" {
+            text.push_str(&codex_next_instruction());
+        } else if claude_takes_suggestions(&prelude).await {
+            args.extend(["--prompt-suggestions".to_string(), "true".to_string()]);
+        }
+    }
     let files = TurnFiles::new(turn_id, u32::from(force_fresh));
     // Recorded BEFORE the spawn: a restart can only find this turn's files if
     // it knows their name, and the provider's output file is created by the
@@ -2220,8 +2292,14 @@ async fn follow_turn(
                     draining = true;
                     continue;
                 }
+                // A Claude turn's suggestion is written after its result.
+                let grace = if provider != "codex" && !parser.suggestion_seen && CLAUDE_SUGGESTS.get() == Some(&true) {
+                    SUGGESTION_EXIT_GRACE
+                } else {
+                    RESULT_EXIT_GRACE
+                };
                 if parser.turn_ended
-                    && ended_at.get_or_insert_with(std::time::Instant::now).elapsed() >= RESULT_EXIT_GRACE
+                    && ended_at.get_or_insert_with(std::time::Instant::now).elapsed() >= grace
                 {
                     // The reply is complete. The process group is left alone:
                     // what keeps it alive is work the turn started on purpose.

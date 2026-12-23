@@ -1643,6 +1643,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | … | `_callsFilterSet` | onclick |
 | app.js | Copy code | `_chatCopy` | onclick |
 | app.js | Copy reply | `_chatCopy` | onclick |
+| app.js | … | `_chatUseSuggestion` | onclick |
 | index.html | More chat actions | `_chatxMoreToggle` | onclick |
 | app.js | div | `_chromeSwitchTab` | onclick |
 | app.js | button | `_chromeToggleCollapse` | onclick |

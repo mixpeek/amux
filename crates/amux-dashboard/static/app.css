@@ -693,6 +693,12 @@
   .chat-log { display: flex; flex-direction: column; gap: var(--space-4); max-width: var(--chat-column); margin: 0 auto; padding-top: var(--space-2); }
   /* The live-reply and queued slots stay in the DOM for the renderer; empty, each still took a 16px flex gap, and on a phone the 32px sat as a blank band under the last reply (owner screenshot, 2026-12-22). */
   .chat-live-slot:empty, .chat-queued-slot:empty { display: none; }
+  /* Suggested next message under the newest reply (docs/design/chat-next-suggestion.md): your next words, so they sit on your side; a long one wraps. */
+  .chat-suggest { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1-5); }
+  .chat-suggest[hidden] { display: none; }
+  .chat-suggest .chat-suggest-chip { white-space: normal; text-align: start; flex-shrink: 1; max-width: 100%; height: auto; color: var(--dim); border-style: dashed; }
+  .chat-suggest .chat-suggest-chip:hover, .chat-suggest .chat-suggest-chip:focus-visible { color: var(--text); border-color: var(--accent); }
+  @media (max-width: 600px) { .chat-suggest .chat-suggest-chip { min-height: 44px; } }
   .chat-msg { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
   .chat-msg.chat-user { align-self: flex-end; align-items: flex-end; max-width: 75%; }
   .chat-msg.chat-assistant { align-self: stretch; }
