@@ -4511,6 +4511,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/tools/{id}/install",
+        methods: &["POST", "DELETE"],
+    },
+    RouteEntry {
         path: "/api/healthkit/samples",
         methods: &["GET", "POST"],
     },

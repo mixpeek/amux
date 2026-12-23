@@ -23,7 +23,7 @@ workers reach them through the MCP registry they already get, and the registry i
 |---|---|---|
 | Registry | `tools/registry.json` | Every outside app: repo, what to track, its CLI, its web build, its MCP arguments, the extensions it owns. Add an app = add an entry. |
 | Builder | `.github/workflows/tools-build.yml` | Every 6 h (and on dispatch): for each app, the commit its newest release names; builds what is not built yet: the CLI for each machine amux runs on (`CLI_TARGETS`: macOS aarch64 on `macos-15`; Linux x86_64 on `ubuntu-22.04` and Linux aarch64 on `ubuntu-22.04-arm`, with the system packages the apps' own CI installs; glibc 2.35, so Ubuntu 22.04 and later and Debian 12), the browser build. Artifacts are named `tool-<id>-<sha12>-{cli-<target>,web}`. Runs on GitHub's runners, not the Mac, which runs the fleet. The build jobs have a read-only token and no secrets, since upstream build scripts run there. A separate `publish` job, which runs no upstream code and alone has `contents: write`, copies each build to the public prerelease `tools-builds` as `<name>.zip` and `<name>.zip.sha256` and removes copies of commits no longer current. |
-| Installer | `scripts/tools/sync.py` (schedule, every 6 h; `--only` or `AMUX_TOOLS_APPS` picks a subset) | For each app: the same upstream commit; fetch that commit's builds by name, the CLI for this machine's target (`host_target`; a machine with none built logs `tool_cli_unsupported` and gets the browser build only) (download capped at 4 MB/s). With a GitHub token it takes the Actions artifact; with none (a customer box, `tools_sync_tokenless`), or when the artifact has expired, it takes the `tools-builds` release copy and refuses one whose sha256 does not match. On Linux, `ldd` must find every library the CLI links, else `tool_cli_missing_libs` names them and `scripts/tools/linux-runtime-deps.sh` (run by `cloud/desktop/bootstrap.sh`, `update.sh` and the Docker image) installs them. Check them (the CLI answers an MCP `tools/list`, the web build has `index.html` and its wasm); switch `current` by rename; keep the previous build. Writes `~/.amux/tools/state.json`. |
+| Installer | `scripts/tools/sync.py` (schedule, every 6 h; installs only the apps chosen in Craft > Apps; `--only` or `AMUX_TOOLS_APPS` overrides) | For each app: the same upstream commit; fetch that commit's builds by name, the CLI for this machine's target (`host_target`; a machine with none built logs `tool_cli_unsupported` and gets the browser build only) (download capped at 4 MB/s). With a GitHub token it takes the Actions artifact; with none (a customer box, `tools_sync_tokenless`), or when the artifact has expired, it takes the `tools-builds` release copy and refuses one whose sha256 does not match. On Linux, `ldd` must find every library the CLI links, else `tool_cli_missing_libs` names them and `scripts/tools/linux-runtime-deps.sh` (run by `cloud/desktop/bootstrap.sh`, `update.sh` and the Docker image) installs them. Check them (the CLI answers an MCP `tools/list`, the web build has `index.html` and its wasm); switch `current` by rename; keep the previous build. Writes `~/.amux/tools/state.json`. |
 | Worker access | `scripts/tools/mcp_proxy.py`, registered once in `~/.amux/mcp.json` as `craft` | One small process per worker with three tools (`craft_apps`, `craft_tools`, `craft_call`). It starts an app's headless MCP server on first call, confined to the worker's folder and its scratch folder, and stops it after 30 idle minutes. |
 | Files view | server `/tools/<id>/` + dashboard | A file with an app's extension opens in that app's browser build inside amux, fed through `craft-web-host`; a save goes back through `PUT /api/file` with the ETag it opened, so a worker's newer save is never overwritten. |
 
@@ -76,6 +76,35 @@ GridCraft's Save makes a workbook. So amux opens a CSV through the app's page AP
 the app would write holds the same cells, reopens it with every value as text when it does not, and
 falls back to the built-in table when neither is exact (`tool_csv_opened` with `as_text`,
 `tool_csv_not_exact`). A save writes CSV to the same file with its line endings kept.
+
+## Apps: every app, each opt-in
+
+Owner, 2026-12-23: "a view so that I can see all of the applications ... Make sure that it has
+Blender as an example and these should all be opt-in installs".
+
+- The Craft tab's home has a Make | Apps switch. Apps lists every registry app, installed or not,
+  grouped as Make files, Desktop apps and For workers, with its state and Install or Remove. Make
+  shows only installed apps.
+- `~/.amux/tools/chosen.json` is what this machine chose. Only `POST`/`DELETE
+  /api/tools/{id}/install` writes it, and never for a worker (403 `tools_owner_choice`). Install
+  runs `sync.py --only <id>` in the background; Remove runs `sync.py --remove <id>`, which takes the
+  builds and state entry and keeps `~/Craft/<id>`.
+- The installer installs only chosen apps (unless `--only` or `AMUX_TOOLS_APPS` says otherwise). A
+  machine with no list seeds it from what is already installed (`tools_chosen_seeded`), so an
+  existing machine keeps its apps and a new one starts empty.
+- A worker cannot install an app nobody chose: the proxy refuses and names Craft > Apps
+  (`tools_install_not_chosen`). Install on first use still covers a chosen app the sync has not
+  reached.
+
+## Vendor downloads (Blender)
+
+An entry with `"source": "download"` is a vendor's own release, which amux never builds (`plan`
+skips it). Its `download` block names the vendor's index, the series and version patterns, the
+published sha256 file and the file for each machine. The installer takes the newest series that
+has this machine's file, refuses it unless its sha256 matches the vendor's, mounts the dmg (macOS)
+or unpacks the tarball (Linux), checks that `--version` names the release, and switches
+`<id>/app/current`. Blender is the first: workers run it headless (`Blender -b`), and the Apps card
+shows the path. It has no browser build, so Make and Files do not offer it.
 
 ## Staying current
 

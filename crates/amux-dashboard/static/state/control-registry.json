@@ -1674,6 +1674,36 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_craftAppInstall": {
+      "kind": "command._craftAppInstall",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftAppRemove": {
+      "kind": "command._craftAppRemove",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftAppsRefresh": {
+      "kind": "command._craftAppsRefresh",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftAppsRender": {
+      "kind": "command._craftAppsRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftAppsWatch": {
+      "kind": "command._craftAppsWatch",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_craftEnter": {
       "kind": "command._craftEnter",
       "feedback_required": true,

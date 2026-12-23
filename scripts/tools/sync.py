@@ -2,6 +2,10 @@
 """Install and update the outside apps on this machine (docs/design/external-tools.md).
 
     sync.py [--only id,id] [--dry-run]
+    sync.py --remove id          # the app's builds and its state entry; its files stay
+
+Which apps: --only, else AMUX_TOOLS_APPS, else the apps this machine chose in
+the Craft tab's Apps view (tools/chosen.json). Every app is opt-in.
 
 For each tool in tools/registry.json: find the commit its newest upstream release
 names, fetch that commit's builds (the CLI for this machine, the browser build)
@@ -265,6 +269,98 @@ def install_kind(tool, kind, up, art, tok):
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def sha256_file(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch_url(url, dest):
+    """Download a vendor file at the machine's shared rate cap."""
+    r = subprocess.run(["curl", "-fsSL", "--retry", "3", "--limit-rate", RATE, "-o", dest, url],
+                       capture_output=True, text=True, timeout=3600)
+    if r.returncode != 0:
+        raise RuntimeError(f"download failed ({r.returncode}): {r.stderr.strip()[:300]}")
+
+
+def install_download(tool, up):
+    """Install a vendor release (source: download): fetch it, refuse it unless
+    its sha256 is the one the vendor published, unpack it, check that it runs,
+    and switch <id>/app/current to it. Returns the state entry."""
+    kind_dir = os.path.join(ROOT, tool["id"], "app")
+    os.makedirs(kind_dir, exist_ok=True)
+    ver = up["tag"]
+    final = os.path.join(kind_dir, ver)
+    stage = tempfile.mkdtemp(prefix=f".{ver}.", dir=kind_dir)
+    try:
+        f = os.path.join(stage, up["asset"])
+        fetch_url(up["url"], f)
+        got = sha256_file(f)
+        if got != up["sha"]:
+            raise RuntimeError(f"sha256 {got[:16]}… does not match the published {up['sha'][:16]}…")
+        out = os.path.join(stage, "x")
+        os.makedirs(out)
+        bins = (tool.get("download") or {}).get("binary", {})
+        if f.endswith(".dmg"):
+            mnt = os.path.join(stage, "mnt")
+            os.makedirs(mnt)
+            r = subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mnt, f],
+                               capture_output=True, text=True, timeout=300)
+            if r.returncode != 0:
+                raise RuntimeError(f"the disk image did not mount: {r.stderr.strip()[:300]}")
+            try:
+                apps = [a for a in os.listdir(mnt) if a.endswith(".app")]
+                if not apps:
+                    raise RuntimeError("the disk image holds no .app")
+                subprocess.run(["ditto", os.path.join(mnt, apps[0]), os.path.join(out, apps[0])], check=True, timeout=900)
+            finally:
+                subprocess.run(["hdiutil", "detach", mnt, "-force"], capture_output=True, timeout=120)
+            subprocess.run(["xattr", "-dr", "com.apple.quarantine", out], capture_output=True)
+            rel = bins.get("macos", "")
+        elif f.endswith((".tar.xz", ".tar.gz", ".tgz")):
+            subprocess.run(["tar", "-xf", f, "-C", out], check=True, timeout=900)
+            rel = bins.get("linux", "")
+        else:
+            raise RuntimeError(f"no unpacker for {up['asset']}")
+        os.unlink(f)
+        binary = os.path.join(out, rel.format(version=ver))
+        if not os.access(binary, os.X_OK):
+            raise RuntimeError(f"no program at {rel.format(version=ver)} in the release")
+        v = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=180)
+        line = next((ln.strip() for ln in (v.stdout or "").splitlines() if ln.strip()), "")
+        if v.returncode != 0 or ver not in line:
+            raise RuntimeError(f"it did not run: --version said {line[:120]!r} (exit {v.returncode})")
+        if os.path.exists(final):
+            shutil.rmtree(final)
+        os.replace(out, final)
+        switch(kind_dir, ver)
+        return {"sha": up["sha"], "tag": ver, "version": line, "installed_at": int(time.time()),
+                "path": os.path.join(kind_dir, "current", rel.format(version=ver))}
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def remove(tid):
+    """Take an app off this machine: its builds and its state entry. The files
+    made with it (~/Craft/<id>) are the owner's and stay."""
+    if not re.fullmatch(r"[a-z0-9-]{1,64}", tid or ""):
+        log("tool_remove_refused", tool=tid, why="not an app id")
+        return 2
+    shutil.rmtree(os.path.join(ROOT, tid), ignore_errors=True)
+    try:
+        state = json.load(open(os.path.join(ROOT, "state.json")))
+    except (OSError, ValueError):
+        state = None
+    if state is not None:
+        (state.get("tools") or {}).pop(tid, None)
+        write_state(state)
+    log("tool_removed", tool=tid, measured=True)
+    return 0
+
+
 def install_lib():
     """This module, the proxy and the registry, as the copy that ran this sync,
     so the proxy every worker starts matches the state it reads."""
@@ -312,6 +408,37 @@ def register_mcp(state):
     return "tools_mcp_registered"
 
 
+def sync_download(tool, st, dry):
+    """One vendor-download app: its newest release for this machine, installed
+    when it is not already. Returns 1 when an install failed, else 0."""
+    tid = tool["id"]
+    try:
+        up = at.resolve_download(tool)
+    except Exception as e:
+        st.update({"verdict": "tool_resolve_failed", "error": str(e)[:300]})
+        log("tool_resolve_failed", tool=tid, error=str(e)[:300])
+        return 0
+    st.pop("error", None)
+    st["upstream"] = {"tag": up["tag"], "sha": up["sha"], "url": up["url"]}
+    if installed_sha(os.path.join(ROOT, tid, "app")) == up["tag"] and st.get("app"):
+        st["verdict"] = "tool_current"
+        return 0
+    if dry:
+        log("tool_update_available", tool=tid, kind="app", tag=up["tag"])
+        return 0
+    try:
+        st["app"] = install_download(tool, up)
+        st.pop("app_error", None)
+        st["verdict"] = "tool_current"
+        log("tool_installed", tool=tid, kind="app", tag=up["tag"], sha=up["sha"][:12])
+        return 0
+    except Exception as e:
+        st["app_error"] = str(e)[:500]
+        st["verdict"] = "tool_partial" if st.get("app") else "tool_not_installed"
+        log("tool_install_failed", tool=tid, kind="app", tag=up["tag"], error=str(e)[:500])
+        return 1
+
+
 def write_state(state):
     p = os.path.join(ROOT, "state.json")
     tmp = p + f".{os.getpid()}"
@@ -329,11 +456,17 @@ def main(argv):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        log("tools_sync_busy", why="another sync holds tools/.sync.lock")
-        return 0
-    # --only, else AMUX_TOOLS_APPS: a machine that wants a subset of the apps.
-    picked = argv[argv.index("--only") + 1] if "--only" in argv else os.environ.get("AMUX_TOOLS_APPS", "")
-    only = {t.strip() for t in picked.split(",") if t.strip()} or None
+        # A periodic sync can skip a turn. A run someone asked for (an Install
+        # or Remove in Craft > Apps, which pass --only or --remove) waits its
+        # turn: exiting 0 here read as "installed" to the server (land review
+        # F2, 2026-12-23).
+        if "--only" not in argv and "--remove" not in argv:
+            log("tools_sync_busy", why="another sync holds tools/.sync.lock")
+            return 0
+        log("tools_sync_waiting", why="another sync holds tools/.sync.lock; a requested run waits for it")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    if "--remove" in argv:
+        return remove(argv[argv.index("--remove") + 1] if argv.index("--remove") + 1 < len(argv) else "")
     dry = "--dry-run" in argv
     tools = at.load_registry()
     try:
@@ -341,6 +474,19 @@ def main(argv):
     except (OSError, ValueError):
         state = {}
     state.setdefault("tools", {})
+    # --only, else AMUX_TOOLS_APPS, else what this machine chose in the Apps view.
+    picked = argv[argv.index("--only") + 1] if "--only" in argv else os.environ.get("AMUX_TOOLS_APPS", "")
+    only = {t.strip() for t in picked.split(",") if t.strip()}
+    if not only:
+        chosen = at.read_chosen(ROOT)
+        if chosen is None:
+            chosen = at.installed_ids(state)
+            if not dry:
+                at.write_chosen(ROOT, chosen)
+            log("tools_chosen_seeded", apps=chosen, measured=True, n_considered=len(chosen))
+        only = set(chosen)
+        if not only:
+            log("tools_sync_nothing_chosen", why="no app is chosen in the Craft tab's Apps view", measured=True)
     tok = token()
     if not tok:
         # A customer box has no GitHub token. Upstream releases are public (60
@@ -350,11 +496,14 @@ def main(argv):
     get = lambda path: at.gh_get(path, tok or "")  # noqa: E731
     failed = 0
     for tid, tool in sorted(tools.items()):
-        if only and tid not in only:
+        if tid not in only:
             continue
         st = state["tools"].setdefault(tid, {})
         st.update({"label": tool["label"], "group": tool["group"], "repo": tool["repo"],
                    "native": tool["native"], "also": tool["also"], "bridge": tool["bridge"]})
+        if tool["source"] == "download":
+            failed += sync_download(tool, st, dry)
+            continue
         try:
             up = at.resolve(tool, get)
         except Exception as e:
@@ -427,7 +576,7 @@ def main(argv):
                 log(v, n_cli=len(clis))
             except Exception as e:
                 log("tools_mcp_register_failed", error=str(e)[:300])
-    n = len([t for t in state["tools"] if not only or t in only])
+    n = len([t for t in state["tools"] if t in only])
     state.update({"schema": 1, "measured": True, "n_considered": n, "checked_at": int(time.time()), "root": ROOT})
     state.pop("why_unmeasured", None)
     write_state(state)

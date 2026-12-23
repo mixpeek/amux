@@ -40481,13 +40481,16 @@ const _CRAFT_KINDS = [
   { id: 'cadcraft', group: '3D and technical', name: 'Technical drawings', one: 'drawing', about: 'Floor plans and parts, drawn to scale', icon: 'drafting-compass', tone: 'cyan' },
   { id: 'materialcraft', group: '3D and technical', name: '3D materials', one: 'material', about: 'Metal, wood, fabric and other surfaces', icon: 'layers', tone: 'orange' },
   { id: 'texturecraft', group: '3D and technical', name: '3D textures', one: 'texture', about: 'Paint the surface of a 3D model', icon: 'brush', tone: 'red' },
+  { id: 'blender', group: '3D and technical', name: '3D scenes', one: 'scene', about: 'Model, animate and render in 3D', icon: 'box', tone: 'orange' },
+  { id: 'craft-anything', group: 'For workers', name: 'Study any app', one: 'study', about: 'How a program, site or file works', icon: 'search', tone: 'dim' },
 ];
 const _CRAFT_RECENT = 24, _CRAFT_WALK_MAX = 80, _CRAFT_WALK_DEPTH = 3;
-const _craft = { kind: '', path: '', q: '', size: 'm', view: 'grid', rows: null, partial: false, err: '', gen: 0, edit: null, barKey: '' };
+const _craft = { kind: '', path: '', q: '', size: 'm', view: 'grid', tab: 'make', rows: null, partial: false, err: '', gen: 0, edit: null, barKey: '' };
 try {
   const u = JSON.parse(localStorage.getItem('amux_craft_ui') || '{}');
   if (['s', 'm', 'l'].includes(u.size)) _craft.size = u.size;
   if (['grid', 'list'].includes(u.view)) _craft.view = u.view;
+  if (['make', 'apps'].includes(u.tab)) _craft.tab = u.tab;
 } catch (e) { console.warn('[craft] saved layout not read', e); }
 function _craftKindOf(a) {
   const k = _CRAFT_KINDS.find(x => x.id === (a && a.id));
@@ -40495,10 +40498,11 @@ function _craftKindOf(a) {
   const name = String(a && (a.label || a.id) || 'Other');
   return { id: a && a.id, group: 'More', name, one: name + ' file', about: String(a && a.about || ''), icon: 'box', tone: 'accent' };
 }
-// Every kind amux has an editor for, in the order above; unlisted ones last.
+// Every kind amux has an editor for that this machine chose to install (apps
+// are opt-in, the Apps view), in the order above; unlisted ones last.
 function _craftKinds() {
   const order = id => { const i = _CRAFT_KINDS.findIndex(k => k.id === id); return i < 0 ? 999 : i; };
-  return (_toolsCache || []).filter(a => a.registered !== false && a.files !== false).map(a => ({ ..._craftKindOf(a), app: a }))
+  return (_toolsCache || []).filter(a => a.registered !== false && a.files !== false && a.chosen !== false).map(a => ({ ..._craftKindOf(a), app: a }))
     .sort((x, y) => order(x.id) - order(y.id));
 }
 function _craftCur() { return _craftKinds().find(k => k.id === _craft.kind) || null; }
@@ -40571,13 +40575,14 @@ async function _craftLoad() {
   if (!_craft.edit) _craftRender();
 }
 function _craftSaveUi() {
-  try { localStorage.setItem('amux_craft_ui', JSON.stringify({ size: _craft.size, view: _craft.view })); } catch (e) { console.warn('[craft] layout not saved', e); }
+  try { localStorage.setItem('amux_craft_ui', JSON.stringify({ size: _craft.size, view: _craft.view, tab: _craft.tab })); } catch (e) { console.warn('[craft] layout not saved', e); }
 }
 function _craftSet(key, value) { _craft[key] = value; if (key !== 'q') _craftSaveUi(); _craft.barKey = key === 'q' ? _craft.barKey : ''; _craftRender(); }
 function _craftBar() {
   const bar = document.getElementById('craft-bar'), cur = _craftCur();
   if (!bar) return;
-  const key = JSON.stringify([_craft.kind, _craft.path, _craft.size, _craft.view]);
+  const key = JSON.stringify([_craft.kind, _craft.path, _craft.size, _craft.view, _craft.tab]);
+  const apps = !cur && _craft.tab === 'apps';
   if (_craft.barKey === key) return;   // the filter keeps its focus and caret
   _craft.barKey = key;
   const seg = (k, opts, label) => '<span class="art-seg" role="group" aria-label="' + label + '">' + opts.map(([v, html, tip]) =>
@@ -40587,20 +40592,22 @@ function _craftBar() {
         + (cur.app.web ? '<button type="button" class="btn primary craft-new" onclick="_craftNew()">' + _icon('plus') + ' New ' + esc(cur.one) + '</button>' : '')
         + '<button type="button" class="btn craft-upload" onclick="document.getElementById(\'craft-upload-input\').click()">' + _icon('upload') + ' Upload</button>'
         + '<input id="craft-upload-input" type="file" multiple hidden onchange="_craftUpload(this)">'
-      : '<span class="craft-title">Craft</span>')
+      : '<span class="craft-title">Craft</span>' + seg('tab', [['make', 'Make', 'Make: what you can create'], ['apps', 'Apps', 'Apps: every Craft app, installed or not']], 'Craft view'))
     + '<span class="craft-gap"></span>'
-    + '<input class="input craft-q" type="search" autocomplete="off" placeholder="' + (cur ? 'Filter this folder' : 'Find a file') + '" aria-label="' + (cur ? 'Filter this folder' : 'Find a file') + '" value="' + esc(_craft.q) + '" oninput="_craftSet(\'q\',this.value)">'
-    + seg('size', [['s', 'S', 'Small'], ['m', 'M', 'Medium'], ['l', 'L', 'Large']], 'Card size')
-    + seg('view', [['grid', _icon('layout-grid'), 'Grid'], ['list', _icon('list'), 'List']], 'Layout')
-    + '<button type="button" class="btn craft-icon-btn" aria-label="Refresh" title="Refresh" onclick="_craftLoad()">' + _icon('refresh-cw') + '</button>';
+    + '<input class="input craft-q" type="search" autocomplete="off" placeholder="' + (apps ? 'Find an app' : cur ? 'Filter this folder' : 'Find a file') + '" aria-label="' + (apps ? 'Find an app' : cur ? 'Filter this folder' : 'Find a file') + '" value="' + esc(_craft.q) + '" oninput="_craftSet(\'q\',this.value)">'
+    + (apps ? '' : seg('size', [['s', 'S', 'Small'], ['m', 'M', 'Medium'], ['l', 'L', 'Large']], 'Card size')
+      + seg('view', [['grid', _icon('layout-grid'), 'Grid'], ['list', _icon('list'), 'List']], 'Layout'))
+    + '<button type="button" class="btn craft-icon-btn" aria-label="Refresh" title="Refresh" onclick="' + (apps ? '_craftAppsRefresh()' : '_craftLoad()') + '">' + _icon('refresh-cw') + '</button>';
 }
 function _craftRender() {
   const body = document.getElementById('craft-body');
   if (!body || _craft.edit) return;
   const kinds = _craftKinds(), cur = _craftCur();
   _craftBar();
+  if (!cur && _craft.tab === 'apps') { _craftAppsRender(body); return; }
   if (!kinds.length) {
-    body.innerHTML = '<div class="craft-note">Nothing to make with yet. amux is still installing its editors on this machine; they appear here on their own within a few hours.</div>';
+    body.innerHTML = '<div class="craft-note">Nothing to make with yet. Every Craft app is opt-in: '
+      + '<button type="button" class="btn" onclick="_craftSet(\'tab\',\'apps\')">Choose apps to install</button></div>';
     return;
   }
   const q = _craft.q.trim().toLowerCase();
@@ -40634,6 +40641,92 @@ function _craftRender() {
   body.appendChild(box);
   if (_craft.view === 'list') _fselApply();
 }
+// APPS (owner, 2026-12-23: "a view so that I can see all of the applications
+// ... rather than just the files that can be created. Make sure that it has
+// Blender as an example and these should all be opt-in installs"). Every app in
+// the registry, installed or not, with Install and Remove. Nothing installs
+// until it is chosen here (GET/POST/DELETE /api/tools[/<id>/install]).
+let _craftAppsPoll = null;
+function _craftAppGroup(a) {
+  if (a.source === 'download') return 'Desktop apps';
+  if (a.files === false) return 'For workers';
+  return 'Make files';
+}
+function _craftAppState(a) {
+  if (a.installing) return { cls: 'busy', text: 'Installing…' };
+  if (a.installed) {
+    const v = String(a.app_version || a.web_tag || a.cli_tag || '').replace(/-nightly\..*$/, ' nightly');
+    const partial = a.verdict === 'tool_partial' ? ' · part of it is still installing' : '';
+    return { cls: 'on', text: 'Installed' + (v ? ' · ' + v : '') + partial };
+  }
+  if ((a.errors || []).length) return { cls: 'err', text: 'Did not install: ' + String(a.errors[a.errors.length - 1]).slice(0, 160) };
+  if (a.chosen) return { cls: 'busy', text: (a.pending || []).length ? 'Chosen · its build is not ready yet' : 'Chosen · installs on the next sync' };
+  return { cls: 'off', text: 'Not installed' };
+}
+function _craftAppsRender(body) {
+  const q = _craft.q.trim().toLowerCase();
+  const all = (_toolsCache || []).filter(a => a.registered !== false);
+  const apps = all.filter(a => !q || [a.label, a.id, a.about, _craftKindOf(a).name].some(x => String(x || '').toLowerCase().includes(q)));
+  const n = all.filter(a => a.installed).length;
+  const groups = ['Make files', 'Desktop apps', 'For workers'];
+  body.innerHTML = '<div class="craft-apps"><h1 class="craft-h1">Apps</h1><div class="craft-dim craft-apps-sub">'
+    + 'Every app is opt-in: nothing installs until you choose it here. ' + n + ' of ' + all.length + ' installed.</div>'
+    + (!all.length ? '<div class="craft-note">The app list is not available on this machine yet.</div>' : !apps.length ? '<div class="craft-note">No app matches "' + esc(_craft.q.trim()) + '".</div>' : '')
+    + groups.map(g => {
+      const list = apps.filter(a => _craftAppGroup(a) === g);
+      if (!list.length) return '';
+      return '<section class="craft-group"><h2>' + esc(g) + '</h2><div class="craft-app-grid">' + list.map(a => {
+        const k = _craftKindOf(a), st = _craftAppState(a);
+        const btn = a.installing
+          ? '<button type="button" class="btn" disabled>' + _icon('loader') + ' Installing</button>'
+          : a.installed || a.chosen
+            ? '<button type="button" class="btn craft-app-remove" data-app="' + esc(a.id) + '" onclick="_craftAppRemove(this.dataset.app)">' + _icon('trash-2') + ' Remove</button>'
+              + ((a.errors || []).length && !a.installed ? '<button type="button" class="btn primary" data-app="' + esc(a.id) + '" onclick="_craftAppInstall(this.dataset.app)">Try again</button>' : '')
+            : '<button type="button" class="btn primary" data-app="' + esc(a.id) + '" onclick="_craftAppInstall(this.dataset.app)">' + _icon('download') + ' Install</button>';
+        const extra = a.source === 'download' && a.installed && a.app_path
+          ? '<div class="craft-dim craft-app-path" title="' + esc(a.app_path) + '">' + _icon('terminal') + ' Workers run it headless: <code>' + esc(a.app_path) + ' -b</code></div>' : '';
+        return '<div class="craft-app" data-app="' + esc(a.id) + '">'
+          + '<div class="craft-app-top">' + _craftIco(k.icon, k.tone) + '<div class="craft-app-title"><b>' + esc(a.label || a.id) + '</b>'
+          + '<span class="craft-dim">' + esc(k.name) + (a.homepage ? ' · <a href="' + esc(a.homepage) + '" target="_blank" rel="noopener">' + esc(a.homepage.replace(/^https?:\/\//, '')) + '</a>' : '') + '</span></div></div>'
+          + '<div class="craft-app-about">' + esc(a.about || k.about || '') + '</div>' + extra
+          + '<div class="craft-app-foot"><span class="craft-app-state craft-app-' + st.cls + '" role="status">' + esc(st.text) + '</span><span class="craft-gap"></span>' + btn + '</div></div>';
+      }).join('') + '</div></section>';
+    }).join('') + '</div>';
+  _craftAppsWatch();
+}
+// While anything installs, read the list every few seconds until it settles.
+function _craftAppsWatch() {
+  const busy = (_toolsCache || []).some(a => a.installing);
+  if (busy && !_craftAppsPoll) {
+    _craftAppsPoll = setInterval(async () => {
+      await _toolsList(true);
+      if (_craft.tab === 'apps' && !_craft.kind && !_craft.edit) _craftRender();
+      if (!(_toolsCache || []).some(a => a.installing)) { clearInterval(_craftAppsPoll); _craftAppsPoll = null; }
+    }, 4000);
+  }
+}
+async function _craftAppsRefresh() { await _toolsList(true); _craftRender(); }
+async function _craftAppInstall(id) {
+  const a = (_toolsCache || []).find(x => x.id === id);
+  try {
+    const r = await fetch(API + '/api/tools/' + encodeURIComponent(id) + '/install', { method: 'POST', headers: _authHeaders() });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast('Could not install ' + (a && a.label || id) + ': ' + (d.error || 'HTTP ' + r.status)); return; }
+    showToast('Installing ' + (a && a.label || id) + '. It keeps going if you leave this page.');
+  } catch (e) { showToast('Could not install ' + (a && a.label || id) + ': ' + (e.message || e)); return; }
+  await _craftAppsRefresh();
+}
+async function _craftAppRemove(id) {
+  const a = (_toolsCache || []).find(x => x.id === id);
+  try {
+    const r = await fetch(API + '/api/tools/' + encodeURIComponent(id) + '/install', { method: 'DELETE', headers: _authHeaders() });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast('Could not remove ' + (a && a.label || id) + ': ' + (d.error || 'HTTP ' + r.status)); return; }
+    showToast('Removed ' + (a && a.label || id) + '. Files made with it stay in ' + (d.files_kept || 'its folder') + '.');
+  } catch (e) { showToast('Could not remove ' + (a && a.label || id) + ': ' + (e.message || e)); return; }
+  await _craftAppsRefresh();
+}
+
 function _craftTiles(kinds) {
   const wrap = document.createElement('div');
   const groups = [...new Set(kinds.map(k => k.group))];

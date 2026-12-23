@@ -13381,6 +13381,24 @@ span.box-grants { padding-left:var(--space-2); }
 #craft-view .craft-t-yellow { --tone:var(--yellow); }
 #craft-view .craft-t-dim { --tone:var(--dim); }
 #craft-view .craft-head { display:flex;align-items:center;gap:var(--space-3); }
+/* Craft > Apps: every app, installed or not, each an opt-in install. */
+#craft-view .craft-apps-sub { margin-top:var(--space-1); }
+#craft-view .craft-app-grid { display:grid;grid-template-columns:repeat(auto-fill, minmax(19rem, 1fr));gap:var(--space-3); }
+#craft-view .craft-app { display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-xl);min-width:0; }
+#craft-view .craft-app-top { display:flex;align-items:center;gap:var(--space-3);min-width:0; }
+#craft-view .craft-app-title { display:flex;flex-direction:column;gap:var(--space-0-5);min-width:0; }
+#craft-view .craft-app-title b { font-size:var(--fs-lg);font-weight:600; }
+#craft-view .craft-app-title a { color:var(--accent);text-decoration:none; }
+#craft-view .craft-app-about { font-size:var(--fs-md);line-height:1.45;flex:1; }
+#craft-view .craft-app-path { display:flex;align-items:center;gap:var(--space-1);overflow:hidden;white-space:nowrap;text-overflow:ellipsis; }
+#craft-view .craft-app-path code { overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-sm); }
+#craft-view .craft-app-foot { display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap; }
+#craft-view .craft-app-foot .btn { display:inline-flex;align-items:center;gap:var(--space-1-5);min-height:40px; }
+#craft-view .craft-app-state { font-size:var(--fs-sm);color:var(--dim);min-width:0; }
+#craft-view .craft-app-on { color:var(--green); }
+#craft-view .craft-app-busy { color:var(--orange); }
+#craft-view .craft-app-err { color:var(--red); }
+@media (max-width: 600px) { #craft-view .craft-app-grid { grid-template-columns:1fr; } #craft-view .craft-app-foot .btn { min-height:44px; } }
 #craft-view .craft-head-text { min-width:0;overflow-wrap:anywhere; }
 #craft-view .craft-files-head { margin:var(--space-6) 0 var(--space-3);display:flex;gap:var(--space-2);align-items:baseline;flex-wrap:wrap; }
 #craft-view .craft-grid { --card-w:14rem;display:grid;grid-template-columns:repeat(auto-fill, minmax(var(--card-w), 1fr));gap:var(--space-3); }

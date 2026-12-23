@@ -228,7 +228,7 @@ pub fn due(last: Option<&LastRun>, now: f64) -> bool {
     last.is_none_or(|l| now - l.at >= EVERY_SECS)
 }
 
-fn child_path(user_home: Option<&Path>) -> String {
+pub(crate) fn child_path(user_home: Option<&Path>) -> String {
     // The installer calls `amux url`, which lives in ~/.local/bin on every box.
     let mut parts = Vec::new();
     if let Some(h) = user_home {

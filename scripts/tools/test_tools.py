@@ -92,6 +92,12 @@ class Plan(unittest.TestCase):
     def test_registry_names_every_tool_with_a_cli_and_extensions(self):
         self.assertGreaterEqual(len(self.tools), 16)
         for tid, t in self.tools.items():
+            if t["source"] == "download":
+                # A vendor's own release (Blender): amux builds nothing, and the
+                # Craft tab and Files never host it.
+                self.assertEqual((t["kinds"], t["files"], t["native"]), (["app"], False, []), tid)
+                self.assertTrue(t["download"]["assets"] and t["download"]["sha256"], tid)
+                continue
             self.assertEqual(t["cli_bin"], tid + "-cli")
             # A file editor names its extensions; a worker-only tool (files: false) has none.
             self.assertEqual(bool(t["native"]), t["files"], tid)
@@ -619,11 +625,128 @@ class OnDemand(unittest.TestCase):
         self.call("craft_call", {"app": "vectorcraft", "tool": "x"})
         self.assertEqual(len(self.sync_calls()), 1, "a failure is not retried on every call")
 
+    def test_an_app_nobody_chose_is_not_installed_for_a_worker(self):
+        self.start("install")
+        json.dump({"apps": ["figcraft"]}, open(os.path.join(self.home, "tools", "chosen.json"), "w"))
+        r, text = self.call("craft_tools", {"app": "vectorcraft"})
+        self.assertTrue(r.get("isError"))
+        self.assertIn("Apps", text, "the worker is told where the owner installs it")
+        self.assertEqual(self.sync_calls(), [], "no installer runs for an app nobody chose")
+
     def test_an_app_not_in_the_registry_runs_no_installer(self):
         self.start("install")
         r, text = self.call("craft_tools", {"app": "nosuchcraft"})
         self.assertTrue(r.get("isError"))
         self.assertEqual(self.sync_calls(), [])
+
+
+class OptIn(unittest.TestCase):
+    """Every app is opt-in (owner, 2026-12-23): a machine installs only what was
+    chosen in the Craft tab's Apps view, and a vendor's own release (Blender)
+    installs from its index, checked by its published sha256."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        os.environ["AMUX_HOME"] = self.home
+        import importlib
+        import sync
+        self.sync = importlib.reload(sync)
+        self.at = self.sync.at
+        self.root = os.path.join(self.home, "tools")
+        os.makedirs(self.root, exist_ok=True)
+
+    def run_sync(self, argv=("--dry-run",)):
+        from unittest import mock
+        asked = []
+        with mock.patch.dict(os.environ, {"AMUX_TOOLS_APPS": ""}), \
+                mock.patch.object(self.sync, "token", lambda: "tok"), \
+                mock.patch.object(self.sync.at, "host_target", lambda: "linux-x86_64"), \
+                mock.patch.object(self.sync.at, "resolve", lambda tool, get: asked.append(tool["id"]) or {"sha": "a" * 40, "tag": "v1"}), \
+                mock.patch.object(self.sync.at, "resolve_download", lambda tool: asked.append(tool["id"]) or (_ for _ in ()).throw(LookupError("offline"))), \
+                mock.patch.object(self.sync, "find_artifact", lambda name, get: None), \
+                mock.patch.object(self.sync, "release_asset", lambda name: None):
+            self.sync.main(list(argv))
+        return asked
+
+    def test_a_new_machine_installs_nothing_until_an_app_is_chosen(self):
+        self.assertEqual(self.run_sync(), [])
+        self.at.write_chosen(self.root, ["vectorcraft", "blender"])
+        self.assertEqual(sorted(self.run_sync()), ["blender", "vectorcraft"])
+
+    def test_a_machine_from_before_the_choice_keeps_what_it_had(self):
+        json.dump({"tools": {"figcraft": {"web": {"sha": "x"}}, "pdfcraft": {"verdict": "tool_not_installed"}}},
+                  open(os.path.join(self.root, "state.json"), "w"))
+        self.assertEqual(self.run_sync([]), ["figcraft"])
+        self.assertEqual(self.at.read_chosen(self.root), ["figcraft"])
+
+    def test_the_build_plan_never_builds_a_vendor_download(self):
+        tools = self.at.load_registry()
+        self.assertEqual(tools["blender"]["source"], "download")
+        rows, report = self.at.plan({"blender": tools["blender"]}, lambda n: False, get=lambda p: self.fail(p))
+        self.assertEqual((rows, report), ([], []))
+
+    def test_blender_resolves_the_newest_series_that_has_this_machines_file(self):
+        t = self.at.load_registry()["blender"]
+        sha = "c" * 64
+        pages = {
+            "https://download.blender.org/release/": '<a href="Blender5.2/">x</a><a href="Blender5.10/">y</a>',
+            "https://download.blender.org/release/Blender5.10/": '<a href="blender-5.10.0-linux-x64.tar.xz"></a><a href="blender-5.10.0.sha256"></a>',
+            "https://download.blender.org/release/Blender5.10/blender-5.10.0.sha256": "d" * 64 + "  blender-5.10.0-windows-x64.zip\n",
+            "https://download.blender.org/release/Blender5.2/": '<a href="blender-5.2.1-macos-arm64.dmg"></a><a href="blender-5.2.1.sha256"></a>',
+            "https://download.blender.org/release/Blender5.2/blender-5.2.1.sha256": sha + "  blender-5.2.1-macos-arm64.dmg\n",
+        }
+        up = self.at.resolve_download(t, fetch=lambda u: pages[u], asset="blender-{version}-macos-arm64.dmg")
+        self.assertEqual((up["tag"], up["sha"], up["asset"]), ("5.2.1", sha, "blender-5.2.1-macos-arm64.dmg"))
+        with self.assertRaises(LookupError):
+            self.at.resolve_download(t, fetch=lambda u: pages[u], asset="blender-{version}-linux-x64.tar.xz")
+
+    def vendor_release(self, version="1.2.3"):
+        src = tempfile.mkdtemp(dir=self.home)
+        d = os.path.join(src, f"blender-{version}-linux-x64")
+        os.makedirs(d)
+        with open(os.path.join(d, "blender"), "w") as f:
+            f.write(f"#!/bin/sh\necho 'Blender {version}'\n")
+        os.chmod(os.path.join(d, "blender"), 0o755)
+        tar = os.path.join(src, f"blender-{version}-linux-x64.tar.xz")
+        subprocess.run(["tar", "-cJf", tar, "-C", src, f"blender-{version}-linux-x64"], check=True)
+        return tar
+
+    def test_a_vendor_release_is_checked_by_its_sha256_then_switched_in(self):
+        tool = self.at.load_registry()["blender"]
+        tar = self.vendor_release()
+        up = {"tag": "1.2.3", "sha": self.sync.sha256_file(tar), "url": "file://" + tar, "asset": os.path.basename(tar)}
+        with self.assertRaises(RuntimeError) as bad:
+            self.sync.install_download(tool, dict(up, sha="0" * 64))
+        self.assertIn("does not match", str(bad.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "blender", "app", "current")))
+        e = self.sync.install_download(tool, up)
+        self.assertEqual(e["version"], "Blender 1.2.3")
+        self.assertTrue(os.access(e["path"], os.X_OK))
+        self.assertEqual(os.readlink(os.path.join(self.root, "blender", "app", "current")), "1.2.3")
+
+    def test_remove_takes_the_builds_and_the_state_entry_and_keeps_the_files(self):
+        os.makedirs(os.path.join(self.root, "blender", "app", "1"))
+        craft = os.path.join(self.home, "craft", "blender")
+        os.makedirs(craft)
+        json.dump({"tools": {"blender": {"app": {"sha": "x"}}, "figcraft": {}}}, open(os.path.join(self.root, "state.json"), "w"))
+        self.assertEqual(self.sync.main(["--remove", "blender"]), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "blender")))
+        self.assertEqual(list(json.load(open(os.path.join(self.root, "state.json")))["tools"]), ["figcraft"])
+        self.assertTrue(os.path.isdir(craft))
+        self.assertEqual(self.sync.main(["--remove", "../x"]), 2)
+
+    def test_a_requested_remove_waits_for_a_running_sync_and_still_removes(self):
+        import fcntl
+        import threading
+        os.makedirs(os.path.join(self.root, "blender", "app", "1"))
+        json.dump({"tools": {"blender": {"app": {"sha": "x"}}}}, open(os.path.join(self.root, "state.json"), "w"))
+        held = open(os.path.join(self.root, ".sync.lock"), "w")
+        fcntl.flock(held, fcntl.LOCK_EX)
+        threading.Timer(0.5, lambda: held.close()).start()
+        self.assertEqual(self.sync.main(["--remove", "blender"]), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "blender")))
+        self.assertEqual(json.load(open(os.path.join(self.root, "state.json")))["tools"], {})
 
 
 if __name__ == "__main__":

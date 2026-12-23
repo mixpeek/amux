@@ -413,8 +413,24 @@ def install_on_demand(tid):
         return why
 
 
+def chosen():
+    """The apps this machine opted into in the Craft tab's Apps view, or None
+    on a machine that never chose (it keeps installing on first use)."""
+    try:
+        d = json.load(open(os.path.join(AMUX_HOME, "tools", "chosen.json")))
+    except (OSError, ValueError):
+        return None
+    return set(d.get("apps") or []) if isinstance(d, dict) else None
+
+
 def app(tid):
     inst = installed()
+    picked = chosen()
+    if tid not in inst and tid in registry_tools() and picked is not None and tid not in picked:
+        # Every app is opt-in (owner, 2026-12-23): a worker cannot install one.
+        log("tools_install_not_chosen", app=tid, measured=True)
+        raise LookupError(f"{tid!r} is not installed on this machine. Apps are opt-in: the owner installs it "
+                          f"in amux's Craft tab, under Apps. Installed: {', '.join(sorted(inst)) or 'none yet'}")
     if tid not in inst and tid in registry_tools():
         why = install_on_demand(tid)
         inst = installed()
@@ -504,9 +520,13 @@ def handle_call(name, args):
                     "version": (v.get("cli") or {}).get("tag"), "tools": (v.get("cli") or {}).get("mcp_tools"),
                     "folder": craft_dir(k), "library": library_roots()}
                    for k, v in sorted(inst.items())]
-            more = sorted(registry_tools() - set(inst))
+            picked = chosen()
+            more = sorted((registry_tools() if picked is None else registry_tools() & picked) - set(inst))
+            others = sorted(registry_tools() - set(inst) - set(more))
             note = (f"\nNot installed yet, installed on the first craft_tools or craft_call: {', '.join(more)}"
-                    if more else "" if out else " None installed yet: scripts/tools/sync.py installs them.")
+                    if more else "" if out else " None installed yet.")
+            if others:
+                note += f"\nNot chosen on this machine (the owner installs these in the Craft tab, under Apps): {', '.join(others)}"
             return text(json.dumps(out, indent=1) + note)
         if name == "craft_tools":
             res = ask(tid, "tools/list", {})

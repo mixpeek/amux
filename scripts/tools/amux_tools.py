@@ -105,8 +105,106 @@ def load_registry(path=None):
             "kinds": t.get("kinds", ["cli", "web"]),
             # False: workers call it, but the Craft tab and Files never offer it.
             "files": t.get("files", True),
+            # build: amux's tools-build workflow builds it from its repo.
+            # download: the vendor's own release, fetched and checked by its
+            # published sha256 (Blender). Never built by amux.
+            "source": t.get("source", "build"),
+            "homepage": t.get("homepage", ""),
+            "about": t.get("about", ""),
         }
+        if out[tid]["source"] == "download":
+            out[tid]["kinds"] = t.get("kinds", ["app"])
+            out[tid]["download"] = t.get("download", {})
     return out
+
+
+# ---- What this machine chose to install (owner, 2026-12-23: "these should all
+# be opt-in installs"). The Craft tab's Apps view writes the list through the
+# server (POST/DELETE /api/tools/<id>/install); the installer and the worker
+# proxy read it. Missing means the machine predates the choice: the installer
+# seeds it from what is already installed, so nothing it had is dropped and a
+# new machine starts with nothing.
+
+CHOSEN = "chosen.json"
+
+
+def read_chosen(root):
+    """The ids this machine opted into, or None when it never chose."""
+    try:
+        with open(os.path.join(root, CHOSEN)) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    apps = d.get("apps") if isinstance(d, dict) else None
+    return sorted({a for a in apps if isinstance(a, str)}) if isinstance(apps, list) else None
+
+
+def write_chosen(root, ids):
+    os.makedirs(root, exist_ok=True)
+    p = os.path.join(root, CHOSEN)
+    tmp = p + f".{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump({"apps": sorted(set(ids)), "updated": int(__import__("time").time())}, f)
+    os.replace(tmp, p)
+
+
+def installed_ids(state):
+    """Apps with any build installed, from the installer's state.json."""
+    return sorted(t for t, st in (state.get("tools") or {}).items()
+                  if any(isinstance(st.get(k), dict) for k in ("cli", "web", "app")))
+
+
+# ---- Vendor downloads (source: download) -------------------------------------
+
+def download_asset_name(tool, system=None, machine=None, mac_arm64=None):
+    """The file of this machine's build in the vendor's release, as a pattern
+    with {version}, or None when the vendor ships none for it."""
+    import platform
+    s = (system or platform.system()).lower()
+    m = (machine or platform.machine()).lower()
+    m = {"arm64": "aarch64", "amd64": "x86_64"}.get(m, m)
+    if s == "darwin" and m == "x86_64" and (mac_arm64 if mac_arm64 is not None else _mac_hardware_is_arm64()):
+        m = "aarch64"
+    key = f"{'macos' if s == 'darwin' else s}-{m}"
+    return (tool.get("download") or {}).get("assets", {}).get(key)
+
+
+def fetch_text(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": "amux-tools"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _vkey(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v))
+
+
+def resolve_download(tool, fetch=fetch_text, asset=None):
+    """The newest release that has this machine's build, from the vendor's
+    index: {tag: version, sha: its published sha256, url, asset}. Blender's
+    index is release/Blender<major.minor>/ holding blender-<v>-<platform>.<ext>
+    and blender-<v>.sha256. At most four series are read, newest first."""
+    dl = tool.get("download") or {}
+    pattern = asset or download_asset_name(tool)
+    if not pattern:
+        raise LookupError(f"{tool['id']}: the vendor ships no build for this machine")
+    base = dl["index"].rstrip("/") + "/"
+    series = sorted(set(re.findall(dl["series"], fetch(base))), key=_vkey, reverse=True)
+    for ser in series[:4]:
+        page = fetch(base + ser + "/")
+        names = set(re.findall(r'href="([^"/]+)"', page))
+        versions = sorted({m.group(1) for n in names for m in [re.match(dl["version"], n)] if m}, key=_vkey, reverse=True)
+        for v in versions:
+            name = pattern.format(version=v)
+            sums = dl["sha256"].format(version=v)
+            if name not in names or sums not in names:
+                continue
+            for line in fetch(base + ser + "/" + sums).splitlines():
+                parts = line.split()
+                if len(parts) == 2 and parts[1].lstrip("*") == name and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
+                    return {"tag": v, "sha": parts[0], "url": base + ser + "/" + name, "asset": name}
+            raise LookupError(f"{tool['id']}: {sums} has no sha256 for {name}")
+    raise LookupError(f"{tool['id']}: no release in the newest series has {pattern}")
 
 
 def artifact_names(tid, sha, target):
@@ -157,6 +255,8 @@ def plan(tools, exists, force=False, get=gh_get):
     artifact of each kind (`exists(name)`). Returns (matrix rows, per-tool report)."""
     rows, report = [], []
     for tid, t in sorted(tools.items()):
+        if t.get("source", "build") != "build":
+            continue  # a vendor download (Blender): amux builds nothing for it
         try:
             up = resolve(t, get)
         except Exception as e:  # one unreachable repo must not stop the others
