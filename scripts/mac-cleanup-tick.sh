@@ -3804,6 +3804,72 @@ reap_lane_tmp() { # <dry:0|1>
   fi
   named=$(printf '%s\n' "$named" | grep -oE '(~|\$HOME|\$\{HOME\}|'"$HOME"')/\.amux/tmp/[^/[:space:]"'"'"';,`)|&<>]+/[^/[:space:]"'"'"';,`)|&<>]+' \
     | sed -E 's#^.*/\.amux/tmp/##' | sort -u)
+  local n_open=0 n_cold=0 cold_root
+  cold_root=$(sed -n 's/.*"cold_root"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${LANE_TMP_TIERING:-${AMUX_HOME:-$HOME/.amux}/tiering.json}" 2>/dev/null | head -1)
+  # WHAT IS PLAINLY KEPT IS SET ASIDE FIRST, by one program: links tiering left,
+  # entries written lately, a schedule's files, small files, small folders and
+  # marked ones. Each used to start two to ten programs of its own to be kept,
+  # so a pass reached a few hundred of 35,000 entries (2026-12-23: 34,844 not
+  # reached at 13:12). 205 of 32,966 needed a full look that afternoon.
+  # It runs before the open-file scans, which took a whole 29 s share at load
+  # 163, and on half the share at most. A verdict is remembered for
+  # LANE_TMP_KEPT_H hours, so a pass goes on where the last one stopped. Every
+  # verdict here only KEEPS an entry: a stale one delays a removal, and nothing
+  # is removed without the checks in the loop below. An entry not judged yet
+  # waits for the next pass. If the program fails, every entry is asked one by
+  # one as before, and that is said, since the slow way is what loaded the Mac.
+  local -a ents=(); local look="" lrc=0 look_s kept_file="" total=0 n_wait=0 n_reused=0 look_failed="" n_asked=0 nl=$'\n' lx
+  [ -n "${STATE_DIR:-}" ] && kept_file="$STATE_DIR/lane-tmp.kept"
+  [ -z "$kept_file" ] || mkdir -p "$STATE_DIR"
+  look_s=$(( $(_lt_setup_s) / 2 )); [ "$look_s" -ge "$step_min" ] || look_s=$step_min
+  look=$(NAMED="$named" perl -e 'alarm shift; exec @ARGV' $((look_s + 5)) perl -e '
+    use strict; my ($root,$cold,$idle,$kb,$mf,$dkb,$limit,$cache,$ttl,$dry)=@ARGV;
+    my $now=time; my $cut=$now-$idle*60; my (%old,%n,@left,@todo,@hot,@out);
+    my %named=map { $_=>1 } grep { length } split /\n/, $ENV{NAMED};
+    if (length $cache and open(my $c,"<",$cache)) { while (<$c>) { chomp; my ($v,$t,$r)=split /\t/,$_,3; $old{$r}=[$v,$t] if defined $r and $v=~/^[fcsdm]$/ } }
+    opendir(my $d,$root) or exit 3;
+    for my $l (sort readdir $d) { next if $l=~/^\./; opendir(my $e,"$root/$l") or next;
+      my @x=grep { !/^\./ and !/[\n\t]/ } readdir $e; next unless @x;
+      if (-e "$root/$l/.git") { push @left,"$l/".(sort @x)[0]; next }
+      for my $x (@x) { my $r="$l/$x"; $n{all}++; my $o=$old{$r};
+        if ($o and $now-$o->[1]<$ttl) { $n{reused}++; done1($r,$o->[0],$o->[1]) } else { push @todo,[$o?$o->[1]:0,$r] } } }
+    for my $t (sort { $a->[0]<=>$b->[0] or $a->[1] cmp $b->[1] } @todo) { my $r=$t->[1];
+      if (time-$now>=$limit) { if ($t->[0]) { $n{reused}++; done1($r,$old{$r}[0],$t->[0]) } else { $n{wait}++ } next }
+      my $v=judge("$root/$r"); next if $v eq "gone"; if ($v eq "left") { if ($named{$r}) { $n{n}++ } else { push @left,$r } } else { push @hot,$r if $v eq "f"; done1($r,$v,$now) } }
+    if (length $cache and !$dry and open(my $c,">","$cache.new")) { print $c @out; close $c and rename "$cache.new",$cache }
+    print "-$_\n" for sort @left; print "~$_\n" for @hot;
+    print "=",join(" ",map { $n{$_}||0 } qw(all wait reused c s d m n)),"\n";
+    sub done1 { my ($r,$v,$t)=@_; push @out,"$v\t$t\t$r\n"; $n{$v ne "f" && $named{$r} ? "n" : $v}++ }
+    sub judge { my $f=shift; my @s=lstat $f or return "gone"; return "f" if $s[9]>$cut;
+      if (-l _) { return length $cold && index(readlink($f)||"","$cold/")==0 ? "c" : "left" }
+      if (-f _) { return $s[12]*512<$kb*1024 ? "s" : "left" }
+      return "left" unless -d _; return "m" if -e "$f/.amux-keep"; return "left" if -e "$f/.git";
+      my @q=($f); my ($files,$blk,$seen)=(0,$s[12],0);
+      while (defined(my $p=pop @q)) { opendir(my $h,$p) or return "left";
+        for my $x (readdir $h) { next if $x eq "." or $x eq ".."; my @i=lstat "$p/$x" or next; $seen++; $blk+=$i[12];
+          return "f" if $i[9]>$cut; if (-d _) { push @q,"$p/$x" } elsif (-f _) { $files++ }
+          return "left" if $files>$mf or $seen>4*$mf or $blk*512>=$dkb*1024 } }
+      return $files ? "d" : "left" }
+    ' "$root" "$cold_root" "$LANE_TMP_IDLE_MIN" "$small_kb" "$keep_dir_files" "$keep_dir_kb" "$look_s" "$kept_file" $(( ${LANE_TMP_KEPT_H:-6} * 3600 )) "$dry" 2>/dev/null) || lrc=$?
+  case "$lrc$nl$look" in
+    0"$nl"*=*) ;;
+    *) look=""; look_failed="rc=$lrc"
+       # One glob, no stat per entry: the per-entry test took 10s of a 12s
+       # listing of 24,452 entries at load 21 (Mac self RCA 20261208-014626).
+       local _ng; _ng=$(shopt -p nullglob); shopt -s nullglob; ents=("$root"/*/*); eval "$_ng"; total=${#ents[@]} ;;
+  esac
+  local hot=""
+  while IFS= read -r e; do
+    case "$e" in
+      -*) ents+=("$root/${e#-}") ;;
+      "~"*) hot="$hot${e#\~}$nl" ;;
+      =*) read -r total n_wait n_reused n_cold n_small n_small_dir n_marked n_named lx <<< "${e#=}" ;;
+    esac
+  done <<< "$look"
+  # An entry somebody writes again has no notice pending any more.
+  if [ -n "$hot" ] && [ -n "$notice_file" ] && [ -s "$notice_file" ]; then
+    printf '%s' "$hot" | awk -F'\t' 'FNR==NR { hot[$1]=1; next } !($1 in hot)' - "$notice_file" > "$notice_file.new" && mv "$notice_file.new" "$notice_file"
+  fi
   # Resolved here, not only at the top: the suites run this function on its own.
   local lsof_bin=${LSOF_BIN:-${AMUX_CLEANUP_LSOF_BIN:-$(command -v lsof 2>/dev/null || echo /usr/sbin/lsof)}}
   inuse=$(perl -e 'alarm shift; exec @ARGV' "$(_lt_setup_s)" "$lsof_bin" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sed 's|^/private||')
@@ -3826,40 +3892,15 @@ reap_lane_tmp() { # <dry:0|1>
   fi
   refs=$( { printf '%s\n' "$lsall" | sed -n 's/^n//p'; ps -axww -o args= 2>/dev/null | tr -s " \t=:,;'\"" '\n\n\n\n\n\n\n\n'; } \
     | sed -e 's|^/private||' -e "s|^$root/|$root_c/|" | grep -F "$root_c/" | sort -u)
-  local n_open=0 n_cold=0 cold_root
-  cold_root=$(sed -n 's/.*"cold_root"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${LANE_TMP_TIERING:-${AMUX_HOME:-$HOME/.amux}/tiering.json}" 2>/dev/null | head -1)
   # Resumes where the last pass ran out of time or hit the cap, as reap_claude_tmp
   # does, so the same front entries cannot use up every tick's budget.
-  local -a ents=(); local j nall start=0 stopped="" rc out n_unk=0 n_unsized=0 n_over=0 t_setup=$(( SECONDS - t0 ))
+  local j nall start=0 stopped="" rc out n_unk=0 n_unsized=0 n_over=0 t_setup=$(( SECONDS - t0 ))
   local walk=${LANE_TMP_WALK_S:-20} cursor_file="" wl
   [ -n "${STATE_DIR:-}" ] && cursor_file="$STATE_DIR/lane-tmp.cursor"
-  # One glob, no stat per entry: the per-entry test took 10s of a 12s listing
-  # of 24,452 entries at load 21, and the loop below checks each entry it
-  # reaches anyway (Mac self RCA 20261208-014626).
-  local _ng; _ng=$(shopt -p nullglob); shopt -s nullglob; ents=("$root"/*/*); eval "$_ng"
   nall=${#ents[@]}
   if [ "$nall" -gt 0 ] && [ -n "$cursor_file" ] && [ -s "$cursor_file" ]; then
     local cursor; cursor=$(cat "$cursor_file")
     for ((j=0; j<nall; j++)); do if ! [[ "${ents[$j]}" < "$cursor" ]]; then start=$j; break; fi; done
-  fi
-  # ASKED ONCE FOR ALL ENTRIES: which are links tiering left, and which were
-  # written lately themselves. Each entry used to start a find, a grep and a
-  # readlink of its own to learn it is kept; 3,060 were such links on
-  # 2026-12-23, when this tick was the largest starter of processes on a Mac
-  # where each start took 180 ms. A find that fails leaves the list empty and
-  # the entry is asked on its own below, as before.
-  # A find that ran out of time, or failed with nothing to show, is said so
-  # below: the slow way back is what loaded the Mac, and it is silent.
-  local nl=$'\n' cold_links="" fresh="" brc batch_failed="" n_asked=0
-  if [ "$nall" -gt 0 ]; then
-    if [ -n "$cold_root" ]; then
-      brc=0; cold_links=$(perl -e 'alarm shift; exec @ARGV' "$(_lt_setup_s)" find "$root" -mindepth 2 -maxdepth 2 -type l -lname "$cold_root/*" 2>/dev/null) || brc=$?
-      if [ "$brc" = 142 ] || { [ "$brc" != 0 ] && [ -z "$cold_links" ]; }; then batch_failed="cold links rc=$brc"; fi
-      cold_links=$nl$cold_links$nl
-    fi
-    brc=0; fresh=$(perl -e 'alarm shift; exec @ARGV' "$(_lt_setup_s)" find "$root" -mindepth 2 -maxdepth 2 -mmin -"$LANE_TMP_IDLE_MIN" 2>/dev/null) || brc=$?
-    if [ "$brc" = 142 ] || { [ "$brc" != 0 ] && [ -z "$fresh" ]; }; then batch_failed="${batch_failed:+$batch_failed, }just written rc=$brc"; fi
-    fresh=$nl$fresh$nl
   fi
   named=$nl$named$nl
   # Each step of an entry waits what the budget has left, and once it is spent,
@@ -3894,13 +3935,8 @@ reap_lane_tmp() { # <dry:0|1>
     # five 20s steps on one entry ran the arm to 196s of an 81s share (Mac self
     # RCA 20261127-095953). A step cut short keeps the entry, as a timeout does.
     # LANE_TMP_STEP_MIN_S is the floor, so a pass near its end still judges.
-    if [ -L "$e" ]; then case "$cold_links" in *"$nl$e$nl"*) n_cold=$((n_cold+1)); continue ;; esac; fi
-    rc=0
-    case "$fresh" in
-      *"$nl$e$nl"*) out=$e ;;
-      *) _lt_wl; n_asked=$((n_asked+1))
-         out=$(perl -e 'alarm shift; exec @ARGV' "$wl" find "$e" -mmin -"$LANE_TMP_IDLE_MIN" -print -quit 2>/dev/null) || rc=$? ;;
-    esac
+    _lt_wl; n_asked=$((n_asked+1))
+    rc=0; out=$(perl -e 'alarm shift; exec @ARGV' "$wl" find "$e" -mmin -"$LANE_TMP_IDLE_MIN" -print -quit 2>/dev/null) || rc=$?
     if [ "$rc" = 142 ]; then n_unk=$((n_unk+1)); continue; fi
     if [ -n "$out" ]; then
       [ -n "$notice_file" ] && [ -s "$notice_file" ] && awk -F'\t' -v r="${e#"$root"/}" '$1!=r' "$notice_file" > "$notice_file.new" && mv "$notice_file.new" "$notice_file"
@@ -4041,8 +4077,8 @@ reap_lane_tmp() { # <dry:0|1>
   if [ "$dry" != 1 ] && [ -n "$cursor_file" ]; then
     if [ -n "$stopped" ]; then mkdir -p "$STATE_DIR" && printf '%s\n' "$stopped" > "$cursor_file"; else rm -f "$cursor_file"; fi
   fi
-  [ -z "$batch_failed" ] || echo "mac-cleanup: lane tmp: WARN a lookup for all entries at once failed ($batch_failed), so $n_asked of $nall were asked with a program each (verdict=lane_tmp_batch_lookup_failed)"
-  echo "mac-cleanup: lane tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n entr$([ "$n" = 1 ] && echo y || echo ies) idle over ${LANE_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}') ($root); kept $n_named named by an enabled schedule, $n_small small file(s) under ${small_kb}K, $n_small_dir small dir(s) (<= ${keep_dir_files} files, under ${keep_dir_kb}K in all), $n_marked marked .amux-keep, $n_cold moved to the cold drive (verdict=lane_tmp_cold_link_kept), $n_unsaved git checkout(s) with unsaved work, $n_open open or named by a running process (verdict=lane_tmp_in_use_kept)$([ "$n_held" -gt 0 ] && echo "; $n_held of them held in $held_root for ${hold_h} h")$([ "$n_purged" -gt 0 ] && echo "; deleted $n_purged held past ${hold_h} h")$([ "$n_purge_left" -gt 0 ] && echo "; $n_purge_left held past ${hold_h} h left for the next tick, the ${budget}s budget spent (verdict=lane_tmp_held_purge_deferred)")$([ "$n_notice" -gt 0 ] && echo "; gave notice for $n_notice large entr(ies)")$([ "$n_notice_wait" -gt 0 ] && echo "; $n_notice_wait large entr(ies) inside their ${notice_min} min notice")$([ "$capped" = 1 ] && echo "; capped at $LANE_TMP_MAX this tick, the rest next tick")$([ "$n_unk" -gt 0 ] && echo "; kept $n_unk whose idle walk ran past ${walk}s (idleness unknown)")$([ "$n_unsized" -gt 0 ] && echo "; kept $n_unsized idle whose size could not be read (verdict=lane_tmp_size_unmeasured)")$([ "$n_over" -gt 0 ] && echo "; $n_over not reached inside the ${budget}s budget")$([ -n "$stopped" ] && [ "$dry" != 1 ] && echo ", the next tick starts at ${stopped#"$root"/}"); $n_asked of $nall entries needed a find of their own; setup (held purge, schedules, open files) ${t_setup}s of the ${budget}s budget"
+  [ -z "$look_failed" ] || echo "mac-cleanup: lane tmp: WARN the one-program look at all entries failed ($look_failed), so they are asked one by one with programs of their own (verdict=lane_tmp_batch_lookup_failed)"
+  echo "mac-cleanup: lane tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n entr$([ "$n" = 1 ] && echo y || echo ies) idle over ${LANE_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}') ($root); kept $n_named named by an enabled schedule, $n_small small file(s) under ${small_kb}K, $n_small_dir small dir(s) (<= ${keep_dir_files} files, under ${keep_dir_kb}K in all), $n_marked marked .amux-keep, $n_cold moved to the cold drive (verdict=lane_tmp_cold_link_kept), $n_unsaved git checkout(s) with unsaved work, $n_open open or named by a running process (verdict=lane_tmp_in_use_kept)$([ "$n_held" -gt 0 ] && echo "; $n_held of them held in $held_root for ${hold_h} h")$([ "$n_purged" -gt 0 ] && echo "; deleted $n_purged held past ${hold_h} h")$([ "$n_purge_left" -gt 0 ] && echo "; $n_purge_left held past ${hold_h} h left for the next tick, the ${budget}s budget spent (verdict=lane_tmp_held_purge_deferred)")$([ "$n_notice" -gt 0 ] && echo "; gave notice for $n_notice large entr(ies)")$([ "$n_notice_wait" -gt 0 ] && echo "; $n_notice_wait large entr(ies) inside their ${notice_min} min notice")$([ "$capped" = 1 ] && echo "; capped at $LANE_TMP_MAX this tick, the rest next tick")$([ "$n_unk" -gt 0 ] && echo "; kept $n_unk whose idle walk ran past ${walk}s (idleness unknown)")$([ "$n_unsized" -gt 0 ] && echo "; kept $n_unsized idle whose size could not be read (verdict=lane_tmp_size_unmeasured)")$([ "$n_over" -gt 0 ] && echo "; $n_over not reached inside the ${budget}s budget")$([ -n "$stopped" ] && [ "$dry" != 1 ] && echo ", the next tick starts at ${stopped#"$root"/}"); $total entries, $nall need a full look and $n_asked got one, $n_wait not judged yet, $n_reused kept on an earlier verdict; setup (held purge, schedules, open files) ${t_setup}s of the ${budget}s budget"
 }
 
 reap_user_tmp() { # <dry:0|1>

@@ -309,11 +309,11 @@ o14="$(LANE_TMP_ROOT="$R14" LANE_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_lane_tm
 # entry used to go through.
 CSTUB="$T/countstub"; mkdir -p "$CSTUB"
 for p in perl grep; do printf '#!/bin/sh\necho x >> "%s/calls"\nexec %s "$@"\n' "$T" "$(command -v $p)" > "$CSTUB/$p"; chmod +x "$CSTUB/$p"; warm "$CSTUB/$p"; done
-calls15() { # <cold links> <entries just written>: programs started
+calls15() { # <cold links> <entries just written, and as many old small files>: programs started
   local r="$T/root15.$1" i; mkdir -p "$r/lane"
   for ((i=0; i<$1; i++)); do ln -s "$T/cold/tier/ro" "$r/lane/cold$i"; done
   touch -h -t 202609300000 "$r"/lane/cold*
-  for ((i=0; i<$2; i++)); do mkdir "$r/lane/new$i"; done
+  for ((i=0; i<$2; i++)); do mkdir "$r/lane/new$i"; echo note > "$r/lane/small $i.txt"; touch -t 202609300000 "$r/lane/small $i.txt"; done
   mkdir "$r/lane/junk"; head -c 2000000 /dev/zero > "$r/lane/junk/big"; touch -t 202609300000 "$r/lane/junk/big" "$r/lane/junk"
   : > "$T/calls"
   PATH="$CSTUB:$PATH" LSOF_BIN="$T/fast-lsof" LANE_TMP_ROOT="$r" LANE_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_lane_tmp 0" > "$T/o15" 2>&1
@@ -321,16 +321,34 @@ calls15() { # <cold links> <entries just written>: programs started
 }
 few=$(calls15 1 1); many=$(calls15 40 40)
 [ "$few" -gt 0 ] && [ "$many" -le $((few + 2)) ] && grep -q '40 moved to the cold drive (verdict=lane_tmp_cold_link_kept)' "$T/o15" \
-  && [ -L "$T/root15.40/lane/cold39" ] && [ -d "$T/root15.40/lane/new39" ] && [ ! -e "$T/root15.40/lane/junk" ] \
-  && echo "ok   78 more kept entries start $((many - few)) more programs, and junk among them still goes" || { echo "FAIL per-entry programs: $few then $many; $(tail -1 "$T/o15" | cut -c1-300)"; fail=1; }
-grep -q '; 1 of 81 entries needed a find of their own;' "$T/o15" && ! grep -q lane_tmp_batch_lookup_failed "$T/o15" \
-  && echo "ok   the summary counts the entries asked one by one" || { echo "FAIL own-find count: $(tail -1 "$T/o15" | cut -c1-900)"; fail=1; }
+  && [ -L "$T/root15.40/lane/cold39" ] && [ -d "$T/root15.40/lane/new39" ] && [ -f "$T/root15.40/lane/small 39.txt" ] && grep -q '40 small file(s)' "$T/o15" && [ ! -e "$T/root15.40/lane/junk" ] \
+  && echo "ok   117 more kept entries start $((many - few)) more programs, and junk among them still goes" || { echo "FAIL per-entry programs: $few then $many; $(tail -1 "$T/o15" | cut -c1-300)"; fail=1; }
+grep -q '; 121 entries, 1 need a full look and 1 got one, 0 not judged yet,' "$T/o15" && ! grep -q lane_tmp_batch_lookup_failed "$T/o15" \
+  && echo "ok   the summary counts what was set aside and what was looked into" || { echo "FAIL set-aside count: $(tail -1 "$T/o15" | cut -c1-900)"; fail=1; }
 # A lookup that fails is said out loud, and the pass still keeps what it should.
-printf '#!/bin/sh\ncase "$*" in *"-mindepth 2"*) exit 3 ;; esac\nexec %s "$@"\n' "$(command -v find)" > "$CSTUB/find"; chmod +x "$CSTUB/find"; warm "$CSTUB/find"
+printf '#!/bin/sh\ncase "$*" in *NAMED*) exit 3 ;; esac\nexec %s "$@"\n' "$(command -v perl)" > "$CSTUB/perl"; warm "$CSTUB/perl"
 calls15 5 5 > /dev/null
-grep -q 'WARN a lookup for all entries at once failed (cold links rc=3, just written rc=3), so 11 of 11 were asked with a program each (verdict=lane_tmp_batch_lookup_failed)' "$T/o15" \
-  && [ -L "$T/root15.5/lane/cold4" ] && [ -d "$T/root15.5/lane/new4" ] && [ ! -e "$T/root15.5/lane/junk" ] \
+grep -q 'WARN the one-program look at all entries failed (rc=3), so they are asked one by one with programs of their own (verdict=lane_tmp_batch_lookup_failed)' "$T/o15" \
+  && [ -L "$T/root15.5/lane/cold4" ] && [ -d "$T/root15.5/lane/new4" ] && [ -f "$T/root15.5/lane/small 4.txt" ] && [ ! -e "$T/root15.5/lane/junk" ] \
   && echo "ok   a failed lookup is named, and nothing it would have kept is removed" || { echo "FAIL failed lookup: $(tail -2 "$T/o15" | cut -c1-400)"; fail=1; }
+# Verdicts are remembered: the next pass reuses them, looks at what is new, and
+# removes what is idle junk even when most of the folder was not looked at again.
+R16="$T/root16"; S16="$T/state16"; mkdir -p "$R16/lane/junk1"
+for ((i=0; i<30; i++)); do echo note > "$R16/lane/s$i"; done
+pass16() { LSOF_BIN="$T/fast-lsof" STATE_DIR="$S16" LANE_TMP_ROOT="$R16" LANE_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_lane_tmp 0" 2>&1; }
+head -c 2000000 /dev/zero > "$R16/lane/junk1/big"; find "$R16/lane" -exec touch -t 202609300000 {} +
+o16="$(pass16)"; k16=$(grep -c . "$S16/lane-tmp.kept")
+mkdir "$R16/lane/junk2"; head -c 2000000 /dev/zero > "$R16/lane/junk2/big"; touch -t 202609300000 "$R16/lane/junk2/big" "$R16/lane/junk2"
+o16b="$(pass16)"
+[ "$k16" = 30 ] && [ ! -e "$R16/lane/junk1" ] && printf '%s' "$o16" | grep -q ' 0 kept on an earlier verdict;' \
+  && [ ! -e "$R16/lane/junk2" ] && [ -f "$R16/lane/s29" ] && printf '%s' "$o16b" | grep -q '30 small file(s).* 30 kept on an earlier verdict;' \
+  && echo "ok   verdicts are reused, and new junk beside them still goes" || { echo "FAIL reuse: $k16; $(printf '%s' "$o16b" | tail -1 | cut -c1-900)"; fail=1; }
+# A remembered verdict only keeps: one for a file since grown large delays it, and expires.
+printf 's\t%s\tlane/grown\n' "$(date +%s)" >> "$S16/lane-tmp.kept"; head -c 2000000 /dev/zero > "$R16/lane/grown"; touch -t 202609300000 "$R16/lane/grown"
+pass16 > /dev/null; g1=$([ -e "$R16/lane/grown" ] && echo kept || echo gone)
+awk -F'\t' 'BEGIN { OFS="\t" } { $2=1; print }' "$S16/lane-tmp.kept" > "$S16/k" && mv "$S16/k" "$S16/lane-tmp.kept"
+pass16 > /dev/null; g2=$([ -e "$R16/lane/grown" ] && echo kept || echo gone)
+[ "$g1 $g2" = "kept gone" ] && [ -f "$R16/lane/s0" ] && echo "ok   an old verdict delays a removal and then expires" || { echo "FAIL expiry: $g1 $g2"; fail=1; }
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$F"; rm -rf -- "${T:?}"
 exit $fail
