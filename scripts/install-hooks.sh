@@ -326,6 +326,7 @@ install -m 0755 "$ROOT/scripts/git-hooks/prepare-commit-msg" "$HOOKS/prepare-com
 install -m 0755 "$ROOT/scripts/git-hooks/pre-push" "$HOOKS/pre-push"
 install -m 0755 "$ROOT/scripts/git-hooks/append-only-push-guard" "$HOOKS/append-only-push-guard"
 install -m 0755 "$ROOT/scripts/git-hooks/post-commit" "$HOOKS/post-commit"
+install -m 0755 "$ROOT/scripts/git-hooks/post-checkout" "$HOOKS/post-checkout"
 
 # THE FIFTH GUARD, which is not a git hook and had no installer at all (AF-409).
 #
@@ -393,7 +394,7 @@ fi
 # commits printed "Security scan passed" from a scanner that could match none of
 # them.
 fail=0
-for h in pre-commit amux-staged-guard prepare-commit-msg pre-push post-commit append-only-push-guard; do
+for h in pre-commit amux-staged-guard prepare-commit-msg pre-push post-commit post-checkout append-only-push-guard; do
   if cmp -s "$ROOT/scripts/git-hooks/$h" "$HOOKS/$h"; then
     echo "  ok   $HOOKS/$h matches scripts/git-hooks/$h"
   else

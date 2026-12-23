@@ -1,0 +1,26 @@
+#!/bin/sh
+# Records who made a worktree, at the moment it is made, so the harness worktree
+# reaper (scripts/worktree-reaper.py) can attribute it later (owner, 2026-12-23:
+# worktrees sitting idle should be cleaned up at the harness level).
+#
+# `git worktree add` runs post-checkout with the null sha as its first argument,
+# and so does a clone; an ordinary checkout or switch passes a real sha and is
+# ignored here. The marker goes in the worktree's own git admin dir
+# (.git/worktrees/<name>/amux-owner), never in the work tree, so it dirties
+# nothing and git deletes it with the worktree. An existing marker is kept: the
+# first writer is the creator.
+#
+# Never fails the checkout: every step is best effort and the hook exits 0.
+[ "$1" = "0000000000000000000000000000000000000000" ] || exit 0
+gd=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 0
+cd_=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+# The main checkout's git dir IS the common dir; only a linked worktree differs.
+[ "$gd" != "$cd_" ] || exit 0
+[ -e "$gd/amux-owner" ] && exit 0
+{
+  printf 'session=%s\n' "${AMUX_SESSION:-}"
+  printf 'created=%s\n' "$(date +%s)"
+  printf 'creator_pid=%s\n' "$PPID"
+  printf 'cwd=%s\n' "$(pwd -P)"
+} > "$gd/amux-owner" 2>/dev/null || true
+exit 0

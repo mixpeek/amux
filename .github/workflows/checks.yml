@@ -628,6 +628,10 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-mac-cleanup-worktrees.sh
+      - name: the harness worktree reaper removes only landed, clean, unused worktrees and hands off orphaned work
+        run: |
+          set -uo pipefail
+          ./scripts/test-worktree-reaper.sh
       - name: the assess stage names what is still constrained and escalates it once per cooldown (DESKT-57)
         run: |
           set -uo pipefail
