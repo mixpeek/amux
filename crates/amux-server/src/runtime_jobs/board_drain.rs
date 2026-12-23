@@ -52,7 +52,13 @@ pub struct DrainState {
     /// review, needsyou. done/verified/discarded/quarantined are finished work
     /// for this question; verification has its own loop.
     pub n_considered: usize,
+    /// Unblocked todo cards the lease would offer now.
     pub ready: usize,
+    /// Unblocked todo cards the lease would NOT offer now: claimed inside the
+    /// reclaim cooldown, past the freshness window, tagged needs:you, or not
+    /// delegated on a delegated-only lane. Counted in `ready` before
+    /// 2026-12-23, so "ready 2" sat beside "NOTHING TO LEASE" (summon-project).
+    pub withheld: Vec<String>,
     pub running: Vec<RunningCard>,
     pub blocked: Vec<BlockedCard>,
     pub review: usize,
@@ -241,6 +247,7 @@ pub fn drain_state_unmeasured(lane: &str) -> DrainState {
         measured: false,
         n_considered: 0,
         ready: 0,
+        withheld: vec![],
         running: vec![],
         blocked: vec![],
         review: 0,
@@ -271,6 +278,14 @@ pub fn drain_state(conn: &Connection, lane: &str, now: i64) -> DrainState {
         }
     };
     let attempts = crate::db::attempts::running_attempt_numbers(conn).unwrap_or_default();
+    // Read only when the lane has an unblocked todo: the fleet view runs this
+    // per lane and the query costs ~0.2 s (DELIVERED_MESSAGE_CARD_SQL).
+    let offered = std::cell::OnceCell::new();
+    let offered_has = |id: &str| {
+        offered
+            .get_or_init(|| crate::runtime_jobs::board_drive::dispatchable_todo_ids(conn, lane, now as f64))
+            .contains(id)
+    };
     let status_of = |id: &str| -> String {
         conn.query_row(
             "SELECT status FROM issues WHERE id=?1 AND deleted IS NULL",
@@ -305,7 +320,8 @@ pub fn drain_state(conn: &Connection, lane: &str, now: i64) -> DrainState {
                 heartbeat_age_s: row.lease_heartbeat_at.map(|h| now - h),
                 lease_expires_in_s: row.lease_expires_at.map(|e| e - now),
             }),
-            "todo" if blockers.is_empty() && blocked_on.is_none() => st.ready += 1,
+            "todo" if blockers.is_empty() && blocked_on.is_none() && offered_has(&row.id) => st.ready += 1,
+            "todo" if blockers.is_empty() && blocked_on.is_none() => st.withheld.push(row.id.clone()),
             "backlog" if blockers.is_empty() && blocked_on.is_none() => st.parked += 1,
             "todo" | "backlog" => st.blocked.push(as_blocked(blockers)),
             "blocked" => {
@@ -383,6 +399,33 @@ mod tests {
         assert_eq!(verdict(0, 0, &[], 0, 0, 0, 0), "drained");
     }
 
+    /// summon-project, 2026-12-23: "NOTHING TO LEASE: no-eligible-card" beside
+    /// "ready 2". The two todo cards were filed from schedule messages already
+    /// delivered to the worker, which the lease never offers. `ready` now
+    /// counts what the lease would offer and names the rest as withheld.
+    #[test]
+    fn ready_counts_what_the_lease_offers_and_names_the_rest() {
+        let conn = crate::db::migrate::test_memdb();
+        let now = chrono::Utc::now().timestamp();
+        for id in ["OFFERED", "DELIVERED"] {
+            conn.execute(
+                "INSERT INTO issues (id,title,desc,status,session,created,updated,owner_type,type,depends_on) \
+                 VALUES (?1,?1,'','todo','lane',?2,?2,'agent','chore','[]')",
+                rusqlite::params![id, now],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO cmd_history (text,type,session,ts,delivery,delivered_at,card_id) \
+             VALUES ('wake','schedule','lane',?1,'direct',?1,'DELIVERED')",
+            [now * 1000],
+        )
+        .unwrap();
+        let st = drain_state(&conn, "lane", now);
+        assert_eq!(st.ready, 1, "only the card the lease would offer is ready");
+        assert_eq!(st.withheld, vec!["DELIVERED".to_string()], "the delivered message's card is named as withheld");
+    }
+
     #[test]
     fn drain_state_reads_the_same_dependency_rule_dispatch_uses() {
         let conn = crate::db::migrate::test_memdb();
@@ -402,6 +445,7 @@ mod tests {
         ins("ASK", "needsyou", "decision", "[]");
         let st = drain_state(&conn, "lane", 100);
         assert!(st.measured);
+        assert!(st.withheld.is_empty(), "nothing here is withheld from the lease: {:?}", st.withheld);
         assert_eq!(
             st.n_considered, 4,
             "done is not open work for this question"

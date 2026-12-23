@@ -1975,6 +1975,25 @@ async fn hand_off_isolated<F: Fleet>(state: &AppState, fleet: &F, lane: &str) {
     }
 }
 
+/// The ids `eligible_todo_count` counts: what pickup would offer this lane
+/// now, before its per-card refusal guards. The drain view reads this so its
+/// `ready` agrees with the lease (summon-project, 2026-12-23: "NOTHING TO
+/// LEASE: no-eligible-card" printed beside "ready 2").
+pub(crate) fn dispatchable_todo_ids(conn: &Connection, session: &str, now: f64) -> std::collections::HashSet<String> {
+    let fresh_cut = pickup_fresh_cut(now);
+    let reclaim_cut = now - reclaim_cooldown_s();
+    let delegated = if delegated_only_pickup(session) {
+        " AND COALESCE(i.requested_by,'')<>'' AND i.requested_by<>?1"
+    } else {
+        ""
+    };
+    let sql = format!("SELECT i.id FROM issues i WHERE {dw}{delegated}", dw = dispatchable_where());
+    let Ok(mut st) = conn.prepare(&sql) else { return Default::default() };
+    st.query_map(rusqlite::params![session, fresh_cut, reclaim_cut], |r| r.get::<_, String>(0))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+}
+
 fn eligible_todo_count(conn: &Connection, session: &str, now: f64) -> i64 {
     let fresh_cut = pickup_fresh_cut(now);
     let reclaim_cut = now - reclaim_cooldown_s();

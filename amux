@@ -6079,7 +6079,9 @@ else:
     print("NOTHING TO LEASE: "+str(d.get("reason")))
 print("drain: %s (ready %s, running %s, blocked %s, review %s, needs human %s, parked %s)" % (
     dr.get("verdict"), dr.get("ready"), len(dr.get("running") or []), len(dr.get("blocked") or []),
-    dr.get("review"), dr.get("needs_human"), dr.get("parked")))'
+    dr.get("review"), dr.get("needs_human"), dr.get("parked")))
+w=dr.get("withheld") or []
+if w: print("withheld from the lease: %s (claimed recently, stale, needs:you, or filed from a message the worker already has)" % ", ".join(w))'
       return $?
       ;;
     claim)
