@@ -9141,7 +9141,7 @@ for f in s.get("fields") or []:
       after=$(echo "$result" | python3 -c 'import json,sys; s=json.load(sys.stdin).get("submit") or {}; print(s.get("url_after") or ""); print(s.get("heading") or "")' 2>/dev/null | paste -sd' ' - || true)
       case "$outcome" in
         confirmed) echo "order submitted and confirmed by the page ($after)" ;;
-        unconfirmed)
+        uncertain|unconfirmed)
           # MF-5243: say what the checkout was showing, then the verdict last,
           # so a caller that keeps only the tail of the output still has both.
           echo "$result" | python3 -c '
@@ -9152,13 +9152,18 @@ if s.get("button"): print("  clicked: %s%s" % (s["button"], " [%s]" % s["testid"
 for b in p.get("submit_buttons") or []:
   st=[k for k in ("disabled","busy") if b.get(k)]
   print("  submit button now: %s%s" % (b.get("label") or "?", " [" + ", ".join(st) + "]" if st else ""))
+for n in s.get("notices") or []: print("  page text (not a refusal): %s" % n)
 for c in p.get("challenges") or []: print("  challenge showing: %s" % c)
 for d in p.get("dialogs") or []: print("  dialog open: %s" % d)
 for f in s.get("fields") or []:
   flags=[k for k in ("empty","invalid") if f.get(k)]
   if flags: print("  field %s%s [%s]" % (f.get("name") or "?", " \"%s\"" % f["label"] if f.get("label") else "", ", ".join(flags)))
 ' >&2 2>/dev/null || true
-          echo "amux order: submit was clicked, but the page showed no confirmation and no error within 45s; treat it as NOT paid until the merchant shows it. Page: $after (verdict=order_submit_unconfirmed)" >&2
+          # 12-23: a click may have charged the card. Never tell a caller to
+          # treat it as unpaid: a retry of a paid order is a second charge.
+          local hold
+          hold=$(echo "$result" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("submit") or {}).get("hold") or "")' 2>/dev/null || true)
+          echo "amux order: uncertain: check the merchant before retrying. The submit was clicked and the page showed neither a confirmation nor a refusal. Page: $after${hold:+. A retry at this merchant is refused until the owner clears hold $hold} (verdict=order_submit_uncertain)" >&2
           return 1 ;;
         "") echo "order submitted (this server does not check the page after submit; confirm with the merchant)" ;;
         *) echo "amux order: submit ended as '$outcome'. Page: $after (verdict=order_submit_$outcome)" >&2; return 1 ;;

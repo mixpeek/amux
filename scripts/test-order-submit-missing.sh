@@ -30,13 +30,20 @@ ok "a confirmed order returns 0 and names the page" '[ "$rc" = 0 ] && grep -q "^
 
 reply='{"ok":true,"filled":["number"],"submit":{"submitted":true,"outcome":"unconfirmed","url_after":"https://x.test/pay"}}'
 cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?
-ok "an unconfirmed order returns 1 and says it is not paid" '[ "$rc" = 1 ] && grep -q "verdict=order_submit_unconfirmed" "$TMP/e" && ! grep -q "^order submitted" "$TMP/o"'
+ok "an unconfirmed order returns 1, says it is uncertain, and never says it is not paid" '[ "$rc" = 1 ] && grep -q "uncertain: check the merchant before retrying" "$TMP/e" && grep -q "verdict=order_submit_uncertain" "$TMP/e" && ! grep -qi "not paid" "$TMP/e" && ! grep -q "^order submitted" "$TMP/o"'
 
 # MF-5243: an unconfirmed submit says what the checkout showed, verdict last.
 reply='{"ok":true,"filled":["number"],"submit":{"submitted":true,"outcome":"unconfirmed","url_after":"https://x.test/pay","button":"Subscribe","testid":"hosted-payment-submit-button","pending":{"submit_buttons":[{"label":"Processing","disabled":true,"busy":true}],"challenges":["newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html"],"dialogs":["Enter the code sent to your phone"]},"fields":[{"name":"phoneNumber","label":"Phone","empty":true}]}}'
 cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?
 ok "an unconfirmed order names what the checkout was showing" '[ "$rc" = 1 ] && grep -q "clicked: Subscribe \[hosted-payment-submit-button\]" "$TMP/e" && grep -q "submit button now: Processing \[disabled, busy\]" "$TMP/e" && grep -q "challenge showing: newassets.hcaptcha.com" "$TMP/e" && grep -q "dialog open: Enter the code sent to your phone" "$TMP/e" && grep -q "field phoneNumber \"Phone\" \[empty\]" "$TMP/e"'
-ok "and ends on the verdict, so a tail of the output keeps it" '[ "$(tail -1 "$TMP/e" | grep -c "verdict=order_submit_unconfirmed")" = 1 ]'
+ok "and ends on the verdict, so a tail of the output keeps it" '[ "$(tail -1 "$TMP/e" | grep -c "verdict=order_submit_uncertain")" = 1 ]'
+
+# 12-23: an uncertain submit (Link text left on a page that moved, or no
+# answer in time) says check the merchant, names the hold, ends on the verdict.
+reply='{"ok":true,"filled":["number"],"submit":{"submitted":true,"outcome":"uncertain","url_after":"https://x.test/dash","notices":["Use Link to check out","Sign in"],"hold":"hold_abc"}}'
+cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?
+ok "an uncertain order returns 1 and names its hold" '[ "$rc" = 1 ] && grep -q "refused until the owner clears hold hold_abc" "$TMP/e" && ! grep -q "order_submit_rejected" "$TMP/e"'
+ok "and lists Link text as page text, never as a refusal" 'grep -q "page text (not a refusal): Use Link to check out" "$TMP/e" && [ "$(tail -1 "$TMP/e" | grep -c "verdict=order_submit_uncertain")" = 1 ]'
 
 reply='{"ok":true,"filled":["number"],"submit":{"submitted":true,"outcome":"rejected","url_after":"https://x.test/failed"}}'
 cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?

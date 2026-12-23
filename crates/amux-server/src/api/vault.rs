@@ -951,23 +951,172 @@ pub(crate) const ORDER_OUTCOME_JS: &str = r#"(() => {
   return { url: location.href, errors, heading, success, failed, fields: fields(), challenges, submit_buttons, dialogs };
 })()"#;
 
+/// Words a checkout uses when it refuses a payment or a field: a decline, an
+/// invalid or missing field, a failure. Text on an alert that carries none of
+/// them is a notice, never a refusal.
+///
+/// 12-23: a Stripe Checkout with Link showed "Use Link to check out" and
+/// "Sign in" in an alert region right after the click. The submit read that as
+/// the form refusing the payment and printed order_submit_rejected, while the
+/// charge went through and the page moved to the merchant's dashboard. A
+/// worker told "rejected" retries, and a retry of a paid order is a second
+/// charge.
+static REFUSAL_WORDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"(?i)declin|invalid|incorrect|incomplete|required|expired|insufficient|fail|",
+        r"could ?n[o']?t|unable|try again|not supported|not accepted|denied|blocked|",
+        r"problem|went wrong|error|missing|cannot|can't|too (short|long)|exceed|not enough|",
+        r"unsuccessful|not valid|doesn't match|does not match"
+    )).expect("refusal words")
+});
+
+/// Split what a checkout's alert regions said into refusals (text naming a
+/// decline or a refused field) and notices (everything else, such as Link's
+/// "Use Link to check out / Sign in"). Only a refusal may call a submit
+/// rejected.
+pub(crate) fn split_refusals<'a>(texts: impl IntoIterator<Item = &'a str>) -> (Vec<String>, Vec<String>) {
+    let (mut refusals, mut notices) = (Vec::new(), Vec::new());
+    for t in texts {
+        let t = t.trim();
+        if t.is_empty() { continue; }
+        if REFUSAL_WORDS.is_match(t) { refusals.push(t.to_string()) } else { notices.push(t.to_string()) }
+    }
+    (refusals, notices)
+}
+
+fn strs(v: &Value) -> Vec<&str> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
 /// The submit outcome from what one read of the page showed, in rank order
-/// (land review F1, F2): an error, a success heading, a failure heading or
+/// (land review F1, F2): a refusal, a success heading, a failure heading or
 /// address, a new page. None means keep watching.
-fn decide_order_outcome(has_error: bool, success: bool, failed: bool, moved: bool, timed_out: bool) -> Option<&'static str> {
-    if has_error {
+///
+/// `uncertain` is every end that proves neither a payment nor a refusal: the
+/// page moved on while still showing text that is neither, or nothing
+/// decided within the wait. It is reported as "check the merchant before
+/// retrying" and holds a retry at that merchant until the owner looks
+/// (order holds below), since a click may have charged the card.
+fn decide_order_outcome(refused: bool, success: bool, failed: bool, moved: bool, notices: bool, timed_out: bool) -> Option<&'static str> {
+    if refused {
         Some("rejected")
     } else if success {
         Some("confirmed")
     } else if failed {
         Some("rejected")
+    } else if moved && notices {
+        Some("uncertain")
     } else if moved {
         Some("confirmed")
     } else if timed_out {
-        Some("unconfirmed")
+        Some("uncertain")
     } else {
         None
     }
+}
+
+// ---------------------------------------------------------------------------
+// Order holds: a submit whose outcome is uncertain blocks a retry at that
+// merchant until the owner has looked.
+// ---------------------------------------------------------------------------
+
+fn order_holds_path(home: &Path) -> PathBuf {
+    vault_dir(home).join("order_holds.json")
+}
+
+/// The merchant a hold covers, compared without case or spacing, so a retry
+/// that spells it differently is still held. A hold covers every card and
+/// every amount at that merchant: a second card charged for the same order is
+/// the same double charge.
+fn merchant_key(m: &str) -> String {
+    m.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+pub(crate) fn load_order_holds(home: &Path) -> Vec<Value> {
+    std::fs::read_to_string(order_holds_path(home)).ok()
+        .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_order_holds(home: &Path, holds: &[Value]) -> std::io::Result<()> {
+    let dir = vault_dir(home);
+    std::fs::create_dir_all(&dir)?;
+    let tmp = dir.join(format!(".order_holds.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(holds).unwrap_or_default())?;
+    std::fs::rename(&tmp, order_holds_path(home))
+}
+
+/// Record that a submit at `merchant` may have charged the card. Returns the
+/// hold's id. No card value is stored: the item id, the stated amount and
+/// what the page showed (address and heading).
+pub(crate) fn record_order_hold(home: &Path, item: &str, amount: f64, merchant: &str, session: &str, seen: &Value) -> String {
+    let id = format!("hold_{:x}", (now_f64() * 1e6) as u128);
+    let mut holds = load_order_holds(home);
+    holds.push(json!({"id": id, "merchant": merchant, "merchant_key": merchant_key(merchant), "item": item,
+        "amount_usd": amount, "session": session, "at": now_f64(), "url_after": seen["url_after"],
+        "heading": seen["heading"], "notices": seen["notices"]}));
+    if let Err(e) = save_order_holds(home, &holds) {
+        tracing::warn!(error = %e, merchant = %merchant, verdict = "order_hold_unwritable",
+            "could not record an uncertain order's hold; a retry will not be refused");
+    }
+    id
+}
+
+/// The open hold at this merchant, if any.
+pub(crate) fn order_hold_for(home: &Path, merchant: &str) -> Option<Value> {
+    let k = merchant_key(merchant);
+    load_order_holds(home).into_iter().find(|h| h["merchant_key"].as_str() == Some(k.as_str()))
+}
+
+/// Refuse a charge at a merchant with an open hold, before any approval is
+/// spent or any spend reserved. Audited and logged.
+fn refuse_if_held(home: &Path, merchant: &str, session: &str, base_audit: &Value) -> Option<Response> {
+    let h = order_hold_for(home, merchant)?;
+    let mut a = base_audit.clone();
+    a["decision"] = json!("refused_order_held");
+    a["hold"] = h["id"].clone();
+    audit(home, a);
+    tracing::warn!(session = %session, merchant = %merchant, hold = %h["id"], measured = true, n_considered = 1,
+        verdict = "order_retry_held",
+        "charge refused: an earlier submit at this merchant has an uncertain outcome and the owner has not cleared it");
+    Some(err(StatusCode::CONFLICT, json!({"ok": false, "held": true, "hold": h,
+        "error": format!("uncertain: an earlier submit at {merchant} may already have charged the card. Check the merchant before retrying. \
+            A retry here is refused until the owner clears hold {} (verdict=order_retry_held)", h["id"].as_str().unwrap_or("?")),
+        "next": "tell the owner. The owner checks the merchant, then clears it with DELETE /api/vault/order-holds/<id>."})))
+}
+
+async fn list_order_holds() -> Response {
+    Json(json!({"holds": load_order_holds(&amux_home())})).into_response()
+}
+
+/// The owner clears a hold once the merchant shows whether it was paid.
+async fn clear_order_hold(headers: HeaderMap, AxPath(hid): AxPath<String>) -> Response {
+    if non_owner_worker(&headers, "vault_order_hold_clear") {
+        return err(StatusCode::FORBIDDEN, json!({"error": "a worker may not clear an order hold",
+            "why": "the hold exists so the owner checks the merchant before any retry"}));
+    }
+    let by = if is_worker_origin(&headers) {
+        origin_name(&headers)
+    } else {
+        match owner_decider(&headers, "vault_order_hold_clear") {
+            Ok(by) => by,
+            Err(refused) => return refused,
+        }
+    };
+    let home = amux_home();
+    let mut holds = load_order_holds(&home);
+    let before = holds.len();
+    holds.retain(|h| h["id"].as_str() != Some(hid.as_str()));
+    if holds.len() == before {
+        return err(StatusCode::NOT_FOUND, json!({"error": "no such order hold"}));
+    }
+    if let Err(e) = save_order_holds(&home, &holds) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": format!("could not save order holds: {e}")}));
+    }
+    audit(&home, json!({"ts": now_f64(), "event": "order_hold_cleared", "hold": hid, "by": by}));
+    tracing::info!(hold = %hid, by = %by, measured = true, n_considered = 1, verdict = "order_hold_cleared",
+        "an uncertain order's hold was cleared");
+    Json(json!({"ok": true})).into_response()
 }
 
 /// An address that names a failed or abandoned checkout (a cancel_url, a
@@ -1034,15 +1183,17 @@ async fn order_outcome(
         // or a failure address is `rejected`; then a new page is `confirmed`.
         let success = last["success"].as_bool() == Some(true);
         let failed = last["failed"].as_bool() == Some(true) || failure_address(&now);
-        let outcome = decide_order_outcome(!errors.is_empty(), success, failed, moved,
+        // Only text naming a refusal rejects (12-23: Link's "Sign in" did).
+        let (mut refusals, notices) = split_refusals(errors.iter().map(String::as_str));
+        let outcome = decide_order_outcome(!refusals.is_empty(), success, failed, moved, !notices.is_empty(),
             std::time::Instant::now() >= deadline);
-        if outcome == Some("rejected") && errors.is_empty() {
-            errors.push(last["heading"].as_str().filter(|h| !h.is_empty()).unwrap_or("the page moved to a failure address").to_string());
+        if outcome == Some("rejected") && refusals.is_empty() {
+            refusals.push(last["heading"].as_str().filter(|h| !h.is_empty()).unwrap_or("the page moved to a failure address").to_string());
         }
         if let Some(o) = outcome {
             return json!({"outcome": o, "url_after": now, "heading": last["heading"],
-                "page_errors": errors, "fields": if o == "confirmed" { json!([]) } else { json!(fields) },
-                "pending": if o == "unconfirmed" { pending } else { json!({}) }, "polls": polls});
+                "page_errors": refusals, "notices": notices, "fields": if o == "confirmed" { json!([]) } else { json!(fields) },
+                "pending": if o == "uncertain" { pending } else { json!({}) }, "polls": polls});
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
@@ -1253,6 +1404,9 @@ async fn fill(headers: HeaderMap, AxPath(id): AxPath<String>, Json(body): Json<V
     };
     let base_audit = json!({"ts": now_f64(), "event": "fill", "item": id, "session": session,
         "amount_usd": amount, "currency": currency, "merchant": merchant, "purpose": purpose});
+    if let Some(r) = refuse_if_held(&home, &merchant, &session, &base_audit) {
+        return r;
+    }
     let spend = match gate_charge(&home, &id, &item, &session, amount, &currency, &merchant, &purpose, "fill", &base_audit) {
         Ok(s) => s,
         Err(r) => return *r,
@@ -1521,6 +1675,9 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
     let base_audit = json!({"ts": now_f64(), "event": "complete_order", "item": id,
         "session": session, "amount_usd": amount, "currency": currency,
         "merchant": merchant, "purpose": purpose, "url": url, "dry_run": dry_run});
+    if let Some(r) = refuse_if_held(&home, &merchant, &session, &base_audit) {
+        return r;
+    }
     let spend = match gate_charge(&home, &id, &item, &session, amount, &currency, &merchant, &purpose, "complete_order", &base_audit) {
         Ok(s) => s,
         Err(r) => return *r,
@@ -1637,7 +1794,15 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                 found.or(top)
             };
             let mut r = r.unwrap_or_else(|| json!({"submitted": false, "reason": "the submit step did not run"}));
-            let refused_at_click = r["errors"].as_array().is_some_and(|e| !e.is_empty());
+            // What the form said at the click, split: a refusal rejects, a
+            // notice (Link's "Use Link to check out / Sign in") does not, and
+            // the page is then watched like any other submit (12-23).
+            let (refusals, notices) = split_refusals(strs(&r["errors"]));
+            r["errors"] = json!(refusals);
+            if !notices.is_empty() {
+                r["notices"] = json!(notices);
+            }
+            let refused_at_click = !refusals.is_empty();
             if r["submitted"].as_bool() == Some(true) && !refused_at_click {
                 let before = fill_result.as_ref().ok().and_then(|f| f["url"].as_str()).unwrap_or("").to_string();
                 let o = order_outcome(&mut cdp, &before, &payment_frame_hosts(), std::time::Duration::from_secs(45)).await;
@@ -1645,9 +1810,16 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                     r["errors"] = o["page_errors"].clone();
                     r["fields"] = o["fields"].clone();
                 }
-                if o["outcome"] == "unconfirmed" {
+                if o["outcome"] == "uncertain" {
                     r["fields"] = o["fields"].clone();
                     r["pending"] = o["pending"].clone();
+                    r["notices"] = o["notices"].clone();
+                    let hold = record_order_hold(&home, &id, amount, &merchant, &session, &o);
+                    tracing::warn!(item = %id, session = %session, merchant = %merchant, hold = %hold,
+                        url_after = %o["url_after"], heading = %o["heading"], notices = %o["notices"],
+                        measured = true, n_considered = 1, verdict = "order_submit_uncertain",
+                        "submit clicked; the page proved neither a payment nor a refusal. A retry at this merchant is held for the owner");
+                    r["hold"] = json!(hold);
                 }
                 tracing::info!(item = %id, session = %session, outcome = %o["outcome"], url_after = %o["url_after"],
                     heading = %o["heading"], page_errors = %o["page_errors"], pending = %o["pending"], fields = %o["fields"],
@@ -1834,6 +2006,8 @@ pub fn routes() -> Router<super::AppState> {
         .route("/api/vault/{id}", axum::routing::patch(update).delete(remove))
         .route("/api/vault/{id}/fill", post(fill))
         .route("/api/browser/complete-order", post(complete_order))
+        .route("/api/vault/order-holds", get(list_order_holds))
+        .route("/api/vault/order-holds/{id}", axum::routing::delete(clear_order_hold))
 }
 
 #[cfg(test)]
@@ -1874,13 +2048,51 @@ mod tests {
 
     #[test]
     fn a_submit_outcome_ranks_error_success_failure_then_a_new_page() {
-        //                         error  success failed moved  timed_out
-        assert_eq!(decide_order_outcome(true, true, false, true, false), Some("rejected"));
-        assert_eq!(decide_order_outcome(false, true, true, true, false), Some("confirmed"), "a thank-you heading that mentions cancel");
-        assert_eq!(decide_order_outcome(false, false, true, true, false), Some("rejected"), "a redirect to a cancel page");
-        assert_eq!(decide_order_outcome(false, false, false, true, false), Some("confirmed"));
-        assert_eq!(decide_order_outcome(false, false, false, false, false), None);
-        assert_eq!(decide_order_outcome(false, false, false, false, true), Some("unconfirmed"));
+        //                         refused success failed moved notices timed_out
+        assert_eq!(decide_order_outcome(true, true, false, true, false, false), Some("rejected"));
+        assert_eq!(decide_order_outcome(false, true, true, true, false, false), Some("confirmed"), "a thank-you heading that mentions cancel");
+        assert_eq!(decide_order_outcome(false, false, true, true, false, false), Some("rejected"), "a redirect to a cancel page");
+        assert_eq!(decide_order_outcome(false, false, false, true, false, false), Some("confirmed"));
+        assert_eq!(decide_order_outcome(false, false, false, true, true, false), Some("uncertain"), "moved, still showing a notice");
+        assert_eq!(decide_order_outcome(false, false, false, false, true, false), None, "a notice alone is no answer yet");
+        assert_eq!(decide_order_outcome(false, false, false, false, false, false), None);
+        assert_eq!(decide_order_outcome(false, false, false, false, true, true), Some("uncertain"));
+        assert_eq!(decide_order_outcome(false, false, false, false, false, true), Some("uncertain"));
+    }
+
+    /// 12-23: a paid Stripe Checkout with Link showed "Use Link to check out"
+    /// and "Sign in" in an alert region, and the submit called the payment
+    /// rejected. Link text is a notice; a decline or a refused field is a
+    /// refusal.
+    #[test]
+    fn link_text_on_a_healthy_checkout_is_not_a_refusal() {
+        let (r, n) = split_refusals(["Use Link to check out", "Sign in", "Confirm it's you", "Pay without Link",
+            "Save my info for faster checkout"]);
+        assert!(r.is_empty(), "{r:?}");
+        assert_eq!(n.len(), 5);
+        let (r, n) = split_refusals(["Your card was declined.", "Your card number is incomplete.",
+            "Your card's security code is invalid.", "This field is required", "Something went wrong. Try again.",
+            "Your card has insufficient funds."]);
+        assert_eq!(r.len(), 6, "{r:?}");
+        assert!(n.is_empty());
+    }
+
+    /// An uncertain submit holds every retry at that merchant (any card, any
+    /// amount, any spelling) until the owner clears it.
+    #[test]
+    fn an_uncertain_order_holds_a_retry_at_that_merchant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        assert!(order_hold_for(home, "Example Shop").is_none());
+        let id = record_order_hold(home, "vlt_fake1", 12.0, "Example Shop", "w1",
+            &json!({"url_after": "https://shop.example/dash", "heading": "", "notices": ["Sign in"]}));
+        let h = order_hold_for(home, "  example   SHOP ").expect("held");
+        assert_eq!(h["id"], json!(id));
+        assert!(order_hold_for(home, "Another Shop").is_none());
+        let refused = refuse_if_held(home, "Example shop", "w1", &json!({})).expect("refused");
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+        let audit = std::fs::read_to_string(audit_path(home)).unwrap();
+        assert!(audit.contains("refused_order_held"), "{audit}");
     }
 
     #[test]
