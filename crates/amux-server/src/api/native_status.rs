@@ -453,7 +453,7 @@ fn apply(
     reports[name] = report.clone();
     conn.execute("INSERT INTO prefs(key,value) VALUES('session_reports',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [reports.to_string()])?;
     conn.execute("INSERT INTO session_events(ts,session,type,data,source) VALUES(?1,?2,'session.native_status',?3,'native-hook')",
-        rusqlite::params![now, name, report.to_string()])?;
+        rusqlite::params![now, name, history_report(&report).to_string()])?;
     if !super::session_verbs::session_is_isolated(name) {
         crate::db::board_store::refresh_lease_heartbeat(conn, name, now as i64)?;
     }
@@ -478,7 +478,7 @@ fn apply(
     let (mutation, payload) = session_event(
         prev["state"].as_str().unwrap_or(""),
         event["state"].as_str().unwrap_or(""),
-        report,
+        history_report(&report),
     );
     Ok(WriteOutcome {
         applied: true,
@@ -489,6 +489,19 @@ fn apply(
             payload,
         }],
     })
+}
+
+/// The report as history keeps it. The live report in `session_reports` holds
+/// the subagent ledger's bookkeeping (`seen_events`, `agent_edges`), which only
+/// the next merge reads. Copied into every tool call's row it was 95% of the
+/// row and changed in under 2% of them: 531K rows, 3.5 GB of amux.db
+/// (2026-12-22). A past row answers "how many, which, as of when".
+fn history_report(report: &Value) -> Value {
+    let mut kept = report.clone();
+    if let Some(sub) = kept.get_mut("subagents").and_then(Value::as_object_mut) {
+        sub.retain(|k, _| matches!(k.as_str(), "count" | "live_ids" | "ts"));
+    }
+    kept
 }
 
 /// The state event for one lifecycle observation. A real transition carries
@@ -1141,6 +1154,35 @@ mod tests {
             .unwrap();
         assert!(!reports.contains("a private instruction"));
         assert!(!events.contains("a private instruction"));
+    }
+
+    #[test]
+    fn a_status_row_keeps_the_subagent_count_and_not_its_bookkeeping() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&tmp.path().join("test.db")).unwrap();
+        let now = crate::config::now_f64();
+        let launch = json!({"run_id":"run","provider":"codex","started":now-20.0});
+        let l2 = launch.clone();
+        store.write(move |c| apply(c, "native-slim", &event(1, now - 3.0, "t", "UserPromptSubmit"), &l2)).unwrap();
+        store
+            .write(|c| {
+                let v: String = c.query_row("SELECT value FROM prefs WHERE key='session_reports'", [], |r| r.get(0))?;
+                let mut v: Value = serde_json::from_str(&v).unwrap();
+                v["native-slim"]["subagents"] = json!({"count":1,"live_ids":["a"],"ts":5.0,
+                    "seen_events":["bookkeeping-1"],"agent_edges":{"a":{"state":"live"}}});
+                c.execute("UPDATE prefs SET value=?1 WHERE key='session_reports'", [v.to_string()])?;
+                Ok(WriteOutcome { applied: true, events: vec![] })
+            })
+            .unwrap();
+        let out = store.write(move |c| apply(c, "native-slim", &event(2, now - 2.0, "t", "Stop"), &launch)).unwrap();
+        assert!(out.applied);
+        let conn = store.read().unwrap();
+        let row = &history(&conn, "native-slim")[0];
+        assert_eq!(row["event"], "Stop");
+        assert_eq!(row["subagents"], json!({"count":1,"live_ids":["a"],"ts":5.0}));
+        // The live report keeps everything: the next merge dedupes against it.
+        let live: String = conn.query_row("SELECT value FROM prefs WHERE key='session_reports'", [], |r| r.get(0)).unwrap();
+        assert!(live.contains("bookkeeping-1") && live.contains("agent_edges"));
     }
 
     #[test]
