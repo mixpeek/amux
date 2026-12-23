@@ -113,3 +113,106 @@ Home list reads "Landing"), and `n_landing` beside `n_considered` in
   committed and never ran `amux land`) is not detected. The detached-land record
   is the signal used here; a commit-on-main check per terminal needs the
   terminal's checkout, which Work does not record.
+
+## Stage 2: the land hand-off service (owner, 15:42, items 2 to 4)
+
+Items 2 to 4 of the owner's 15:42 message (a merge service that batches,
+tests and bisects; fast land with revert-on-red and flaky quarantine; wake on
+events) mostly exist already, behind a switch amux has never thrown:
+
+- `crates/amux-server/src/api/land_queue.rs` is the merge service. One owner
+  (the server), bounded concurrency, composes queued commits on origin/main,
+  gates the batch as one tree, bisects a red batch so one lane's change never
+  refuses another's, returns only the culprit to its lane, and messages the
+  lane on the outcome. It turns on for a repository that declares
+  `amux.queueGate` in `.amux/land.conf`.
+- `crates/amux-server/src/api/land_red.rs` is revert-on-red (SA-9). It
+  watches every push the queue made against `amux.queueChecks`, re-runs a red
+  run's failed jobs once (a pass is `land_red_flaky`), and on a second red
+  with a green base queues a revert at priority (`amux.queueOnRed = revert`),
+  capped at 2 a day, never reverting a revert.
+- amux has no `.amux/land.conf`, so every amux land takes the client path.
+
+So the next stage is to declare those keys for amux, with the gate command
+being the hand-off below, and the executor pluggable. It is not flipped in
+this change: it moves every lane's land path at once and must first be run on
+one change that lands and one that is refused (the same proof the pool's
+`land.yml` needs).
+
+### What a worker submits
+
+`amux land --detach`, unchanged. The CLI posts `POST /api/land`:
+
+| field | meaning |
+|---|---|
+| `repo` | the checkout's common git dir (the queue key) |
+| `sha` | the tip; the range is `merge-base(origin/main, sha)..sha` |
+| `lane` | the worker (`X-Amux-Session`), who is woken on a refusal |
+| `card` | optional board card the land closes or annotates |
+| `tree` | the checkout it came from |
+
+The worker then ends its turn. Nothing else is asked of it.
+
+### What the service does per batch
+
+1. Compose the batch on origin/main in its own worktree (exists).
+2. Review on the Mac (`land_review.py`, model calls, needs the Claude login).
+   A red review refuses the entry before anything is dispatched.
+3. Executor, chosen by `AMUX_LAND_EXECUTOR` (`local` today, `ci`, `pool`):
+   `local` runs `land_gate.py --no-review` here; `ci` and `pool` push
+   `refs/heads/land-ci/<id>` and dispatch `land.yml` with `id, base, head,
+   push=false` and read `land-verdict.json`. The service, never the executor,
+   moves main: on `land_pass` it fast-forwards main to `head` if main is still
+   `base`, otherwise it recomposes (`land_stale` from either side).
+4. Red batch: bisect with `push=false` probes on prefixes (exists for the
+   local executor).
+5. After the push: land_red watches `amux.queueChecks`; red twice on a green
+   base is a revert at priority (exists).
+
+### What the service reports back, per entry
+
+`{entry_id, lane, sha, verdict: merged|refused|reverted|unmeasured,
+landed_sha, revert_sha, run_url, failing[], flaky[], card}`, written to the
+`land_queue` row (exists, minus `flaky` and `revert_sha`, which land_red
+records on its episode) and delivered as one wake:
+
+- `merged`: a receipt on the lane, no wake (as the detached wrapper does).
+- `refused` or `reverted`: one message to the lane with the failing tests and
+  the run url, and a `desc_append` on `card` when one was given.
+- `unmeasured`: resubmitted by the service, at most twice, then refused as
+  unmeasured; never a pass.
+
+### Flaky quarantine
+
+A test named in `flaky` (failed, then passed on rerun) or failing on main too
+is quarantined: the service files one card per test on the owning board
+(`land_flaky: <test>`), and the gate's existing "passes on rerun or fails on
+main: named, does not block" rule (CLAUDE.md, Gate before main) keeps it from
+refusing a land. Not built yet.
+
+### Wake on events
+
+The verdict's arrival is the event. A workflow cannot call this Mac's server
+(no public address), and GitHub's `workflow_run` webhook has nowhere to land
+for the same reason, so the service reads verdicts with one bounded poll per
+tick for all in-flight runs (one runs-list call, filtered by the `land <id>`
+run names), instead of one poll loop per gate as 39aba0e93 does. The worker
+never polls: it is woken by the service's one message. A card parked on a land
+is woken by the same delivery (`card` above).
+
+### Where the pool contract does not fit (for amux-cloud)
+
+1. `push=true` (the pool lands on green) puts two writers on main: the service
+   and the pool. Parallel runs then race and most end `land_stale` on a busy
+   main. Proposal: the service always dispatches `push=false` and moves main
+   itself as a fast-forward of the exact `head` the pool tested.
+2. Step 5 ("the caller sends its review verdict before dispatch") has no field
+   in the inputs. With item 1 it is unneeded: the service dispatches only
+   after its own review passed.
+3. `flaky` needs a shape for quarantine: `[{test, file, first: fail, rerun:
+   pass, also_red_on_main: bool}]`.
+4. `land_unmeasured` from a spot preemption needs a resubmit cap on one side;
+   proposal: the service retries twice.
+5. The service needs the run's id without listing runs: a `run-name` of
+   `land <id>` works with one filtered list call per tick; a `repository
+   dispatch` that returns the run id would remove even that.
