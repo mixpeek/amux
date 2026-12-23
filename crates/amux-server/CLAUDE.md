@@ -79,6 +79,11 @@ or listing; those answer 403 naming what is allowed (`conversation_isolated_refu
 typed into no worker's terminal and mentions no worker. A person's
 reply there reaches it as owner words only, the way an @mention does.
 
+Event subscriptions are not an exception: a `send` subscription into an isolated worker is
+refused when it is made or edited (422 `target_isolated`), and a send refused at fire time goes to
+the owner in Messages and does not count as a fire. Such a worker's events reach it through the
+owner: a `notify` subscription, or its own schedule (`amux wake`) that reads its inbox.
+
 A chat speaks for the owner: a worker's Chat tab or a `chat`-type worker can read, send to,
 queue for and leave card notes that reach any worker, isolated included.
 

@@ -725,6 +725,25 @@ fn refusal_for(creator: &str, action: &str, target: &str) -> Option<String> {
     None
 }
 
+/// Why a subscription could never deliver, or `None`. A send into an isolated
+/// worker is refused at every fire ([`super::session_verbs::isolation_refusal`]),
+/// so it was accepted with "Subscribed" and then dropped every event it matched
+/// (a worker's subscription #2, 2026-12-23: its events never reached it).
+pub(crate) fn undeliverable_reason(action: &str, target: &str, target_isolated: bool) -> Option<String> {
+    (action == "send" && target_isolated).then(|| format!(
+        "{target} is an isolated worker: amux never delivers a subscription's message into it, so this would \
+         match and send nothing. Use action notify (the owner gets it in Messages with a push), or turn off \
+         {target}'s isolation first."
+    ))
+}
+
+fn undeliverable(action: &str, target: &str) -> Option<String> {
+    let why = undeliverable_reason(action, target, super::session_verbs::session_is_isolated(target))?;
+    tracing::warn!(target: "amux::signals", action, session = target, measured = true, n_considered = 1,
+        verdict = "subscription_target_isolated_refused", "{why}");
+    Some(why)
+}
+
 async fn create_subscription(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -783,6 +802,9 @@ async fn create_subscription(
     }
     if let Some(why) = refusal_for(&creator, &body.action, body.action_target.trim()) {
         return reply(StatusCode::FORBIDDEN, json!({"error": why}));
+    }
+    if let Some(why) = undeliverable(&body.action, body.action_target.trim()) {
+        return reply(StatusCode::UNPROCESSABLE_ENTITY, json!({"error": why, "code": "target_isolated"}));
     }
     let filter = if body.filter.is_null() { json!({}) } else { body.filter.clone() };
     let (pattern, f2) = (body.pattern.trim().to_string(), filter.clone());
@@ -922,8 +944,23 @@ async fn update_subscription(
 ) -> Response {
     let caller = actor_of(&headers);
     let new_target = body.get("action_target").and_then(|v| v.as_str()).map(str::to_string);
-    if let Some(r) = worker_edit_refusal(&state, id, &caller, new_target).await {
+    if let Some(r) = worker_edit_refusal(&state, id, &caller, new_target.clone()).await {
         return r;
+    }
+    let new_action = body.get("action").and_then(|v| v.as_str()).map(str::to_string);
+    if new_action.is_some() || new_target.is_some() {
+        let current = state.store.read_async(move |conn| {
+            ensure_subscription_tables(conn)?;
+            Ok(conn.query_row("SELECT action, action_target FROM signal_subscriptions WHERE id = ?1", [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?)
+        }).await;
+        if let Ok(Some((action, target))) = current {
+            let action = new_action.unwrap_or(action);
+            let target = new_target.map(|t| t.trim().to_string()).unwrap_or(target);
+            if let Some(why) = undeliverable(&action, &target) {
+                return reply(StatusCode::UNPROCESSABLE_ENTITY, json!({"error": why, "code": "target_isolated"}));
+            }
+        }
     }
     let res = state
         .store
@@ -1518,22 +1555,22 @@ async fn act(state: &AppState, sub: &mut LiveSub, event_id: Option<i64>, event_t
         "board" => execute_board_action(state, &sub.action_target, event_type, &text).await,
         "schedule" => execute_schedule_action(state, &sub.action_target, ev).await,
         "shell" => execute_shell_action(&sub.action_target, &text).await,
-        "notify" => {
-            let (outcome, root) = super::event_subs::notify(state, &sub.name, sub.notify_post, &text, ev).await;
-            if root != sub.notify_post {
-                sub.notify_post = root;
-                let (sid, r) = (sub.id, root);
-                if let Err(e) = state.store.write_async(move |conn| {
-                    conn.execute("UPDATE signal_subscriptions SET notify_post = ?1 WHERE id = ?2", rusqlite::params![r, sid])?;
-                    Ok(WriteOutcome { applied: true, events: vec![] })
-                }).await {
-                    tracing::warn!(target: "amux::signals", subscription = %sub.name, error = %e, verdict = "subscription_thread_unsaved",
-                        "the notice thread was not saved; the next fire starts a new one");
-                }
-            }
-            outcome
-        }
+        "notify" => notify_owner(state, sub, &text, ev).await,
         _ => "unsupported_action".to_string(),
+    };
+    // A send the target refused reached nobody: the owner gets the event
+    // instead, and it is not counted as a fire (record_fire). It used to be
+    // logged and counted, so nobody knew (2026-12-23).
+    let outcome = if sub.action == "send" && outcome.starts_with("refused:") {
+        let why = outcome.trim_start_matches("refused:");
+        let notice = format!("**{}** could not reach {}: {why}\n\nThe event it was sending:\n\n{text}", sub.name, sub.action_target);
+        let told = notify_owner(state, sub, &notice, ev).await;
+        tracing::warn!(target: "amux::signals", subscription = %sub.name, session = %sub.action_target, reason = %why,
+            told = %told, measured = true, n_considered = 1, verdict = "subscription_send_refused_owner_told",
+            "a subscription's send was refused; the owner was sent the event instead");
+        format!("{outcome};owner_told:{told}")
+    } else {
+        outcome
     };
     sub.last_fired_at = Some(now);
     let (action, target) = (sub.action.clone(), sub.action_target.clone());
@@ -1543,6 +1580,30 @@ async fn act(state: &AppState, sub: &mut LiveSub, event_id: Option<i64>, event_t
         target = %target, outcome = %outcome, event_id = ?event_id,
         measured = true, n_considered = 1, verdict = "subscription_fired", "subscription fired");
     json!({"subscription": sub.name, "action": action, "target": target, "outcome": outcome})
+}
+
+/// Post `text` to the owner (Messages, with a push) in the subscription's own
+/// thread, saving the thread for the next one.
+async fn notify_owner(state: &AppState, sub: &mut LiveSub, text: &str, ev: &Value) -> String {
+    let (outcome, root) = super::event_subs::notify(state, &sub.name, sub.notify_post, text, ev).await;
+    if root != sub.notify_post {
+        sub.notify_post = root;
+        let (sid, r) = (sub.id, root);
+        if let Err(e) = state.store.write_async(move |conn| {
+            conn.execute("UPDATE signal_subscriptions SET notify_post = ?1 WHERE id = ?2", rusqlite::params![r, sid])?;
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).await {
+            tracing::warn!(target: "amux::signals", subscription = %sub.name, error = %e, verdict = "subscription_thread_unsaved",
+                "the notice thread was not saved; the next fire starts a new one");
+        }
+    }
+    outcome
+}
+
+/// Whether a fire counts in `fire_count`: a judge's no and a refused send
+/// delivered nothing.
+pub(crate) fn fire_counts(outcome: &str) -> bool {
+    !outcome.starts_with("judge_no") && !outcome.starts_with("refused:")
 }
 
 async fn judge(sub: &LiveSub, ev: &Value, now: i64) -> String {
@@ -1569,7 +1630,7 @@ async fn record_fire(state: &AppState, sub: &LiveSub, event_id: Option<i64>, eve
     now: i64, action: &str, outcome: &str, key: &str) {
     let (sub_id, et, data_s, action, target, outcome, key) = (sub.id, event_type.to_string(), data.to_string(),
         action.to_string(), sub.action_target.clone(), outcome.to_string(), key.to_string());
-    let counts = !outcome.starts_with("judge_no");
+    let counts = fire_counts(&outcome);
     let _ = state
         .store
         .write_async(move |conn| {
@@ -1853,6 +1914,21 @@ async fn execute_shell_action(command: &str, _text: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    // A subscription sending into an isolated worker said
+    // "Subscribed", then every fire was refused, logged and counted as a fire.
+    #[test]
+    fn a_send_into_an_isolated_worker_is_refused_at_creation_and_never_counted() {
+        let why = undeliverable_reason("send", "isolated-lane", true).expect("refused");
+        assert!(why.contains("isolated-lane is an isolated worker") && why.contains("action notify"), "{why}");
+        assert!(undeliverable_reason("send", "gtm", false).is_none(), "a worker that is not isolated still gets sends");
+        for action in ["notify", "board", "schedule", "shell"] {
+            assert!(undeliverable_reason(action, "isolated-lane", true).is_none(), "{action} does not type into the worker");
+        }
+        assert!(!fire_counts("refused:target is an isolated (raw-agent) worker"));
+        assert!(!fire_counts("judge_no"));
+        assert!(fire_counts("queued") && fire_counts("coalesced") && fire_counts("posted:12:push=1"));
+    }
 
     #[test]
     fn a_deploy_wake_is_not_sent_again_to_its_own_author() {
