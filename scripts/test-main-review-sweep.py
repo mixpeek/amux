@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 fails = 0
@@ -38,6 +39,8 @@ with tempfile.TemporaryDirectory(prefix="review-sweep.") as d:
 import json, os, re, sys
 open(%r, "a").write("call\\n")
 if os.path.exists(%r): sys.exit(1)
+if os.path.exists(%r):
+    import time; time.sleep(60)
 prompt, schema = sys.argv[sys.argv.index("-p") + 1], json.loads(sys.argv[sys.argv.index("--json-schema") + 1])
 if "findings" in schema["properties"]:
     out = {"findings": [{"file": "bad.py", "line": 1, "severity": "important", "title": "asks the owner to pick a colour",
@@ -45,8 +48,9 @@ if "findings" in schema["properties"]:
 else:
     out = {"votes": [{"id": i, "verdict": "real", "why": "yes"} for i in re.findall(r"^- id (\\S+):", prompt, re.M)]}
 print(json.dumps({"total_cost_usd": 0, "structured_output": out}))
-""" % (calls, os.path.join(d, "broken")))
-    send = script("send", "import sys\nopen(%r, 'a').write(sys.argv[1] + '|' + sys.stdin.read() + '\\n')\n" % sent)
+""" % (calls, os.path.join(d, "broken"), os.path.join(d, "slow")))
+    # The stub send refuses a lane called `gone`, as amux does.
+    send = script("send", "import sys\nif sys.argv[1] == 'gone': sys.exit(1)\nopen(%r, 'a').write(sys.argv[1] + '|' + sys.stdin.read() + '\\n')\n" % sent)
     env = dict(os.environ, AMUX_HOME=home, HOME=home, AMUX_LAND_REVIEW_CLAUDE=model, AMUX_REVIEW_SWEEP_SEND=send,
                GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
     env["AMUX_LAND_GATE_HOME"] = os.path.join(home, "land-gate")   # never the real receipts or state
@@ -113,6 +117,44 @@ print(json.dumps({"total_cost_usd": 0, "structured_output": out}))
     os.remove(os.path.join(d, "broken"))
     rc, out = sweep()
     check("and it is tried again", rc == 0 and "reviewed_now=1" in out, out)
+
+    # A review that is killed counts as a try, so it cannot hold the line.
+    def killed():
+        p = subprocess.Popen([sys.executable, os.path.join(HERE, "main-review-sweep.py"), "--repo", repo, "--ref", "main"],
+                             env=dict(env, AMUX_REVIEW_SWEEP_MAX="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        before, t = len(lines(calls)), time.time()
+        while len(lines(calls)) == before and time.time() - t < 60:
+            time.sleep(0.1)
+        busy = sweep()[1] if killed.first else ""
+        killed.first = False
+        try:
+            os.killpg(p.pid, 9)
+        except OSError:
+            pass   # it had already ended
+        p.wait()
+        return busy
+    killed.first = True
+    stuck = commit("big.py", "v = 1\n", "feat: a review that never ends\n\nAmux-Session: lane-a")
+    commit("next.py", "u = 1\n", "feat: behind it\n\nAmux-Session: lane-a")
+    open(os.path.join(d, "slow"), "w").close()
+    busy = [killed() for _ in range(3)][0]
+    check("a second sweep beside a running one stops and says so", "verdict=review_sweep_busy" in busy and "reviewed_now" not in busy, busy)
+    os.remove(os.path.join(d, "slow"))
+    rc, out = sweep(AMUX_REVIEW_SWEEP_MAX="1")
+    check("a review killed three times is given up, and the next commit gets its turn",
+          rc == 0 and "commit=%s verdict=review_sweep_gave_up tries=3" % stuck[:9] in out and "reviewed_now=1" in out and "gave_up=1" in out, out)
+
+    # A finding whose author has no worker name, or cannot be reached.
+    for i, who in enumerate(("(human)", "gone")):
+        del_before = len(lines(sent))
+        commit("bad.py", "BADLINE = %d\n" % (i + 2), "feat: by %s\n\nAmux-Session: %s" % (who, who))
+        rc, out = sweep(AMUX_REVIEW_SWEEP_FALLBACK="keeper")
+        new = "\n".join(lines(sent)[del_before:])
+        check("a finding for %s goes to the fallback" % who, new.startswith("keeper|") and "told=keeper" in out and "untold=0" in out, new or out)
+    commit("bad.py", "BADLINE = 9\n", "feat: nobody\n\nAmux-Session: (human)")
+    rc, out = sweep()
+    check("with no fallback it is counted as told to nobody", "told=nobody" in out and "untold=1" in out, out)
+
     rc, out = sweep("--ref", "no-such-ref")
     check("an unreadable main is unmeasured, never clean", rc == 1 and "measured=false" in out and "clean" not in out, out)
 

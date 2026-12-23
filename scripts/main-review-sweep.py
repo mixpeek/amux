@@ -15,16 +15,23 @@ finds those and runs the SAME review on each, so there is one rubric.
   rebase a land does.
 - A model runs only for a commit nobody reviewed. No such commit, no model call.
 - A blocking finding goes once to the worker that wrote the commit (its
-  Amux-Session trailer). Nothing is reverted and nothing goes to the owner.
+  Amux-Session trailer). A commit whose session gave no worker name, or a
+  worker that cannot be reached, goes to AMUX_REVIEW_SWEEP_FALLBACK when set.
+  Nothing is reverted and nothing goes to the owner.
 - At most AMUX_REVIEW_SWEEP_MAX (6) commits a run, oldest first; the rest are
   counted as `deferred` and taken by the next run. A review that could not run
-  is tried again, three times in all, then counted as `gave_up`.
+  is tried again, three times in all, then counted as `gave_up`. The try is
+  written down before the review starts, so one that is killed counts too: on
+  2026-12-22 a scheduler limit killed the same review each run, and the 15
+  commits behind it would have waited for good.
+- One sweep at a time: a second one says verdict=review_sweep_busy and stops.
 
 Prints and logs one line: verdict=review_sweep_clean | review_sweep_findings |
 review_sweep_unmeasured, with the counts it is over. Exit 1 only when it could
 not measure.
 """
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -101,14 +108,25 @@ def review(repo, sha):
         return {"verdict": "review_unmeasured", "errors": [(r.stderr or r.stdout)[-300:]]}
 
 
-def tell(lane, sha, subject, found):
-    text = ("Ask: fix these in a follow-up commit, or answer why they are fine. Your commit %s (%s) is on main and "
+def tell(lane, sha, subject, found, whose="Your commit"):
+    text = ("Ask: fix these in a follow-up commit, or answer why they are fine. %s %s (%s) is on main and "
             "no review had run on it, so the sweep reviewed it against REVIEW.md:\n\n%s"
-            % (sha[:9], subject, "\n\n".join("- %s:%s %s\n  %s" % (
+            % (whose, sha[:9], subject, "\n\n".join("- %s:%s %s\n  %s" % (
                 f.get("file"), f.get("line"), f.get("title"), f.get("failure_scenario")) for f in found)))
     cmd = (os.environ.get("AMUX_REVIEW_SWEEP_SEND") or "amux send").split()
     r = subprocess.run(cmd + [lane, "--stdin"], input=text, capture_output=True, text=True)
     return r.returncode == 0
+
+
+def deliver(lane, sha, subject, found):
+    """Where the finding went: the author's lane, the fallback lane, or ''."""
+    named = lane if re.fullmatch(r"[A-Za-z0-9][\w.-]*", lane) else ""
+    if named and tell(named, sha, subject, found):
+        return named
+    spare = os.environ.get("AMUX_REVIEW_SWEEP_FALLBACK", "").strip()
+    if spare and spare != named and tell(spare, sha, subject, found, "No worker could be told about this one. Commit"):
+        return spare
+    return ""
 
 
 def say(line):
@@ -126,6 +144,14 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     most = int(os.environ.get("AMUX_REVIEW_SWEEP_MAX", "6"))
+    os.makedirs(GATE, exist_ok=True)
+    lock = open(STATE + ".lock", "w")   # held until this process ends, however it ends
+    if not a.dry_run:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            say("verdict=review_sweep_busy measured=false why=\"another sweep is running\"")
+            return 0
     try:
         st = load_state()
         since = st.get("since") or int(time.time()) - FIRST_RUN_S
@@ -137,29 +163,38 @@ def main():
     except (OSError, ValueError, RuntimeError) as e:
         say("verdict=review_sweep_unmeasured measured=false why=%s" % json.dumps(str(e)[:300]))
         return 1
-    take = todo[:most]
     found = told = untold = unmeasured = gave_up = 0
+    if not a.dry_run:
+        for sha in [s for s in todo if tries.get(s, 0) >= TRIES]:   # killed on its last try
+            done[sha] = ["gave_up", int(time.time())]
+            gave_up += 1
+            say("commit=%s verdict=review_sweep_gave_up tries=%d" % (sha[:9], tries.pop(sha)))
+        todo = [s for s in todo if s not in done]
+    take = todo[:most]
     for sha in [] if a.dry_run else take:
+        tries[sha] = tries.get(sha, 0) + 1
+        save_state(st)
         out = review(a.repo, sha)
         subject = git(a.repo, "log", "-1", "--format=%s", sha).strip()
         if out.get("verdict") == "review_unmeasured":
-            tries[sha] = tries.get(sha, 0) + 1
             unmeasured += 1
+            say("commit=%s verdict=review_sweep_commit_unmeasured try=%d why=%s"
+                % (sha[:9], tries[sha], json.dumps(str(out.get("errors"))[:200])))
             if tries[sha] >= TRIES:
                 gave_up += 1
                 done[sha] = ["gave_up", int(time.time())]
-            say("commit=%s verdict=review_sweep_commit_unmeasured try=%d why=%s"
-                % (sha[:9], tries[sha], json.dumps(str(out.get("errors"))[:200])))
+                tries.pop(sha)
         else:
             hits = out.get("blocking") or []
             done[sha] = [out["verdict"], int(time.time())]
             tries.pop(sha, None)
             lane = (re.findall(r"^Amux-Session:\s*(\S+)", git(a.repo, "log", "-1", "--format=%B", sha), re.M) or [""])[-1]
+            to = "-"
             if hits:
                 found += 1
-                ok = bool(lane) and tell(lane, sha, subject, hits)
-                told, untold = told + ok, untold + (not ok)
-            say("commit=%s lane=%s verdict=%s blocking=%d" % (sha[:9], lane or "unknown", out["verdict"], len(hits)))
+                to = deliver(lane, sha, subject, hits)
+                told, untold = told + bool(to), untold + (not to)
+            say("commit=%s lane=%s verdict=%s blocking=%d told=%s" % (sha[:9], lane or "unknown", out["verdict"], len(hits), to or "nobody"))
         save_state(st)
     # The window closes only behind commits that are settled, so a deferred or
     # failed one is looked at again next time.
