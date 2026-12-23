@@ -36150,6 +36150,7 @@ const _dictStoreDown = () => Date.now() < _dictStoreDownUntil;
 // final chunk, so a take recovered a day later says how long it really was
 // (AF-1361: 6.6 KB clips recovered as 24.8 h long, each refused as corrupt).
 let _dictTake = 0;
+const _dictPageAt = Date.now();   // takes started after this are this page's own
 async function _dictLiveSave(chunk, take, first) {
   if (_dictStoreDown()) return;
   try {
@@ -36182,6 +36183,10 @@ async function _dictRecoverLive() {
   let live = null;
   try { live = await _idb.get('dict_live'); } catch(e) { return; }
   if (!live || !live.chunks || !live.chunks.length || _dictRecording) return;
+  // THIS PAGE'S OWN TAKE IS NOT A LOST ONE. This runs 3 s after the page loads,
+  // and a take that ended about then was still being filed by its own upload:
+  // both put it in the outbox, under two ids, so it was sent and kept twice.
+  if (live.started >= _dictPageAt) { _dictBeacon('dict_live_recover_skipped', { why: 'this_page', age_ms: Date.now() - live.started }); return; }
   const blob = new Blob(live.chunks, {type: live.mime || 'audio/webm'});
   if (blob.size < 1200) { await _dictLiveClear(); return; }
   // READ THE AUDIO BEFORE THE LIVE COPY IS CLEARED. On WebKit a Blob read from
@@ -36260,9 +36265,12 @@ function _dictUpdate(mutate) {
 // the server, after a storage write had failed); bytes are kept in the record.
 async function _dictOutboxAdd(blob, mime, ms) {
   const id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  // The take's start is what a recovery after a crash checks for (_dictRecoverLive):
+  // a page lost between this save and the live copy's clear is filed once.
+  const live_started = _dictStartedAt;
   try {
     const bytes = await blob.arrayBuffer();
-    await _dictUpdate(q => q.concat([{ id, bytes, mime, ms, ts: Date.now(), session: peekSession || '', take: _dictTakeId,
+    await _dictUpdate(q => q.concat([{ id, bytes, mime, ms, ts: Date.now(), session: peekSession || '', take: _dictTakeId, live_started,
       ctx: _dictCtx || null, state: 'pending', attempts: 0, last: 0, error: '', text: '' }]));
     return id;
   } catch (e) {
