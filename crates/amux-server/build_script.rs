@@ -12,8 +12,35 @@
 // - Outside a git checkout (the cloud image builds from a COPY without .git)
 //   this fails SOFT to "unknown": presence/absence of .git drives the
 //   difference, never a build flag (single-codebase rule).
+#[path = "src/db/migration_files.rs"]
+mod migration_files;
+
+// Checkouts share one build folder, and there cargo tells one checkout's build
+// script from another's only by file time: an older checkout's compiled script,
+// built later, ran for a newer one and never wrote the migrations (2026-12-23).
+// Naming the checkout here makes cargo compile this script again when a
+// different one builds (scripts/safe-cargo.sh sets it). The file is not called
+// build.rs so checkouts from before this never share its compiled copy.
+const _: Option<&str> = option_env!("AMUX_CARGO_CHECKOUT");
+
+/// Embed every timestamped migration, so adding one is adding its file
+/// (src/db/migration_files.rs). A misnamed one stops the build by name.
+fn migrations() {
+    let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("server manifest directory")).join("migrations");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let found = migration_files::timestamped(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let mut out = String::from("const TIMESTAMPED: &[Migration] = &[\n");
+    for (version, name, path) in &found {
+        out.push_str(&format!("    Migration {{ version: {version}, name: {name:?}, sql: include_str!({:?}) }},\n", path.display().to_string()));
+    }
+    out.push_str("];\n");
+    let to = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("timestamped_migrations.rs");
+    std::fs::write(&to, out).expect("write timestamped_migrations.rs");
+}
+
 fn main() {
     api_catalog();
+    migrations();
     let root = std::path::PathBuf::from(
         std::env::var("CARGO_MANIFEST_DIR").expect("server manifest directory"),
     )

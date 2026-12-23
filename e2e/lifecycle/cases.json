@@ -878,7 +878,7 @@
       "scripts/test-build-disk-clear.sh",
       "crates/amux-server/src/cargo_target_guard.rs",
       "scripts/test-cargo-worktree-provenance.py",
-      "crates/amux-server/build.rs"
+      "crates/amux-server/build_script.rs"
     ]
   },
   {

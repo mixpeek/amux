@@ -32,15 +32,10 @@ HEAD on becomes the fleet's live build — see Workflow above) can serve
 everyone's in-flight work at once for real testing, without that testing
 being mistaken for review or merged history anywhere.
 
-**Migration numbering WILL collide.** Two PRs rebased independently onto the
-same `main` baseline often each claim the same next-free migration `version:
-N` for their own new migration — neither is wrong on its own branch, but
-combined they're a duplicate. Symptom: a merge conflict in `db/migrate.rs`
-where both sides declare the same `version:`. Fix: renumber the LOSING side's
-migration to the next actually-free slot (`git mv` the `.sql` file to match,
-update its `name:` field too) — pick either side, but do it consistently and
-say so in the merge commit, since the same collision recurs every time this
-branch is refreshed until the PRs merge upstream in some order for real.
+**Migrations do not collide.** Each is named by time
+(`YYYYMMDDHHMMSS_what.sql`) and registers itself. An older branch may still add
+a numbered one (`0210_...`) with an entry in `db/migrate.rs`: rename the file by
+time and drop the entry.
 
 **Refreshing as PRs get new commits or upstream moves:** don't try to
 fast-forward a diverged integration branch — delete and rebuild it the same
