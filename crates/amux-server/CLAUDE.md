@@ -68,6 +68,14 @@ its task-like messages become cards, and its next start carries the board instru
 (`isolated_board_context`). The board is never a message: no card note is typed into an isolated
 worker, or out of one into another worker (`isolated_card_note_refusal`).
 
+In Messages an isolated worker may post to, and read, its own direct message with one person
+(`amux post p:<person>`, stored as `d:<worker>|<email>` and authored `worker:<name>`), so a lane
+told to ping someone can (`Who::IsolatedWorker`, verdict `conversation_isolated_direct`). Nothing
+else: no channel, group, People conversation, other worker's thread, direct message to a worker,
+or listing; those answer 403 naming what is allowed (`conversation_isolated_refused`). Its post is
+typed into no worker's terminal and mentions no worker. A person's
+reply there reaches it as owner words only, the way an @mention does.
+
 A chat speaks for the owner: a worker's Chat tab or a `chat`-type worker can read, send to,
 queue for and leave card notes that reach any worker, isolated included.
 

@@ -92,13 +92,22 @@ fn err(code: StatusCode, msg: impl Into<String>) -> Response {
 pub(crate) enum Who {
     Person { email: String, scope: MemberScope },
     Worker { name: String, groups: BTreeSet<String> },
+    /// An ISOLATED lane writing to (or reading) its own direct message with
+    /// one person, and nothing else (`identify_direct`). On sandbox.amux.io
+    /// (2026-12-22) black-spruce was told "ping Ethan to set up the live
+    /// stripe key", got 403 from `amux post p:ethan`, and fell back to email,
+    /// so the ask never reached Messages. Isolation means no amux routing
+    /// reaches the lane unasked; a lane speaking to a person it was told to
+    /// ping does not break that. No channel, group, People conversation,
+    /// another worker's thread, or worker-to-worker send.
+    IsolatedWorker { name: String },
 }
 
 impl Who {
     fn key(&self) -> String {
         match self {
             Who::Person { email, .. } => format!("person:{email}"),
-            Who::Worker { name, .. } => format!("worker:{name}"),
+            Who::Worker { name, .. } | Who::IsolatedWorker { name } => format!("worker:{name}"),
         }
     }
 }
@@ -163,10 +172,42 @@ fn identify(headers: &HeaderMap, lanes: &[Lane]) -> Result<Who, String> {
         tracing::warn!(claimed = %claimed, verdict = "conversation_unknown_worker_claim",
             "Messages refused a session that names no worker instead of treating it as the owner");
         return Err(format!(
-            "X-Amux-Session '{claimed}' names no worker with a Messages route here (isolated workers have none); refusing rather than acting as the owner"
+            "X-Amux-Session '{claimed}' names no worker with a Messages route here; refusing rather than acting as the owner \
+             (an isolated worker may only post to and read its own direct message with a person: amux post p:<email or name>)"
         ));
     }
     Ok(me)
+}
+
+/// `identify`, plus an ISOLATED lane naming itself, as `Who::IsolatedWorker`.
+/// Used only by posting and reading one conversation; `may_read` then lets
+/// that identity into its own direct message with a person and nowhere else.
+/// Every other route keeps `identify`'s refusal. A claim naming neither a
+/// lane nor an isolated lane is refused as before.
+fn identify_direct(headers: &HeaderMap, f: &Fleet) -> Result<Who, String> {
+    let refused = match identify(headers, f) {
+        Ok(me) => return Ok(me),
+        Err(m) => m,
+    };
+    let claimed = super::groups::hdr_worker(headers);
+    match f.iso.iter().find(|l| l.name == claimed) {
+        Some(l) => {
+            tracing::info!(worker = %l.name, measured = true, n_considered = f.iso.len(), verdict = "conversation_isolated_direct",
+                "an isolated worker was identified for its own direct message with a person");
+            Ok(Who::IsolatedWorker { name: l.name.clone() })
+        }
+        None => Err(refused),
+    }
+}
+
+/// The refusal an isolated worker gets for any conversation but its own
+/// direct message with a person, naming what it may do instead.
+fn isolated_refusal(name: &str, conv: &Conv, verb: &str) -> Response {
+    tracing::warn!(worker = %name, conv = %conv.key(), verb, measured = true, n_considered = 1,
+        verdict = "conversation_isolated_refused", "an isolated worker was refused a conversation that is not its own direct message");
+    err(StatusCode::FORBIDDEN, format!(
+        "{name} is an isolated worker: it may {verb} only its own direct message with a person \
+         (amux post p:<email or name>, or d:{name}|<email>); not {}", conv.key()))
 }
 
 // ---- the fleet and the people ---------------------------------------------
@@ -462,6 +503,9 @@ impl Channels {
 struct Fleet {
     lanes: Vec<Lane>,
     ch: Channels,
+    /// The isolated lanes: a person may read and post in their direct
+    /// message with one (`Who::IsolatedWorker` wrote it); nothing else.
+    iso: Vec<Lane>,
 }
 
 impl std::ops::Deref for Fleet {
@@ -474,13 +518,17 @@ impl std::ops::Deref for Fleet {
 impl Fleet {
     #[cfg(test)]
     fn of(lanes: Vec<Lane>) -> Fleet {
-        Fleet { lanes, ch: Channels::default() }
+        Fleet { lanes, ch: Channels::default(), iso: Vec::new() }
+    }
+    #[cfg(test)]
+    fn with_iso(lanes: Vec<Lane>, iso: Vec<Lane>) -> Fleet {
+        Fleet { lanes, ch: Channels::default(), iso }
     }
 }
 
 fn fleet(state: &AppState) -> Fleet {
     let ch = state.store.read().map(|c| Channels::load(&c)).unwrap_or_else(|_| Channels { unreadable: true, ..Default::default() });
-    Fleet { lanes: lanes(), ch }
+    Fleet { lanes: lanes(), ch, iso: isolated_lanes() }
 }
 
 /// A channel exists for #general, every group a worker carries, and every
@@ -642,9 +690,16 @@ fn may_read(who: &Who, conv: &Conv, lanes: &Fleet) -> bool {
         (Who::Person { email, .. }, Conv::People(a, b)) => email == a || email == b,
         // Only that person, and only while they can still reach the worker:
         // their posts here deliver to it under their own identity.
+        // An isolated worker's direct message with them counts too: the
+        // worker writes there (Who::IsolatedWorker) and they read it.
         (Who::Person { email, scope }, Conv::Direct(w, p)) => {
-            email == p && lanes.iter().any(|l| &l.name == w) && person_allows(scope, w, lanes)
+            email == p
+                && ((lanes.iter().any(|l| &l.name == w) && person_allows(scope, w, lanes))
+                    || (lanes.iso.iter().any(|l| &l.name == w) && person_allows(scope, w, &lanes.iso)))
         }
+        // An isolated worker: its own direct message with a person, nothing else.
+        (Who::IsolatedWorker { name }, Conv::Direct(w, _)) => name == w,
+        (Who::IsolatedWorker { .. }, _) => false,
         (Who::Worker { name, .. }, Conv::Direct(w, _)) => name == w,
         (Who::Worker { .. }, Conv::Group(g)) if g == GENERAL => true,
         (Who::Worker { groups, .. }, Conv::Group(g)) => groups.contains(g),
@@ -672,6 +727,7 @@ fn mentionable_workers(who: &Who, conv: &Conv, lanes: &[Lane]) -> Vec<String> {
             .filter(|l| match who {
                 Who::Person { scope, .. } => person_allows(scope, &l.name, lanes),
                 Who::Worker { groups, .. } => l.groups.iter().any(|x| groups.contains(x)),
+                Who::IsolatedWorker { .. } => false,
             })
             .map(|l| l.name.clone())
             .collect(),
@@ -690,6 +746,7 @@ fn mentionable_workers(who: &Who, conv: &Conv, lanes: &[Lane]) -> Vec<String> {
                 v
             }
             Who::Worker { .. } => lanes.iter().filter(|l| l.groups.contains(g)).map(|l| l.name.clone()).collect(),
+            Who::IsolatedWorker { .. } => Vec::new(),
         },
         Conv::Worker(w) | Conv::Direct(w, _) => vec![w.clone()],
         Conv::Outcome(_, w) => if w.is_empty() { Vec::new() } else { vec![w.clone()] },
@@ -701,7 +758,7 @@ fn mentionable_workers(who: &Who, conv: &Conv, lanes: &[Lane]) -> Vec<String> {
             Who::Person { scope, .. } => {
                 lanes.iter().filter(|l| person_allows(scope, &l.name, lanes)).map(|l| l.name.clone()).collect()
             }
-            Who::Worker { .. } => Vec::new(),
+            Who::Worker { .. } | Who::IsolatedWorker { .. } => Vec::new(),
         },
     }
 }
@@ -829,6 +886,7 @@ fn me_json(who: &Who, all: &[Person]) -> Value {
                    "scope_level": scope.level(), "scope_name": scope.name()})
         }
         Who::Worker { name, .. } => json!({"key": who.key(), "kind": "worker", "name": name}),
+        Who::IsolatedWorker { name } => json!({"key": who.key(), "kind": "worker", "name": name, "isolated": true}),
     }
 }
 
@@ -1173,11 +1231,16 @@ async fn posts(
     RawQuery(raw): RawQuery,
 ) -> Response {
     let lanes = fleet(&state);
-    let me = match identify(&headers, &lanes) {
+    let me = match identify_direct(&headers, &lanes) {
         Ok(w) => w,
         Err(m) => return err(StatusCode::FORBIDDEN, m),
     };
     let Some(conv) = Conv::parse(&conv) else { return err(StatusCode::BAD_REQUEST, "unknown conversation key") };
+    if let Who::IsolatedWorker { name } = &me {
+        if !may_read(&me, &conv, &lanes) {
+            return isolated_refusal(name, &conv, "read");
+        }
+    }
     let q = qs(&raw);
     let invited = |t: Option<i64>| match (&me, t) {
         (Who::Worker { name, .. }, Some(t)) => state.store.read().is_ok_and(|c| worker_invited(&c, &conv, t, name)),
@@ -1458,7 +1521,7 @@ fn send_headers(who: &Who, req: &HeaderMap) -> HeaderMap {
         Who::Person { email, scope } if email != "owner" => {
             org::stamp_member_headers(&mut h, email, scope);
         }
-        Who::Worker { name, .. } => {
+        Who::Worker { name, .. } | Who::IsolatedWorker { name } => {
             if let Ok(v) = HeaderValue::from_str(name) {
                 h.insert("x-amux-session", v);
             }
@@ -1593,7 +1656,7 @@ fn delivery_for(conv: &Conv, author: &str, body: &str, isolated: bool) -> (Strin
 /// Anything else is unchanged.
 fn route_worker_dm(me: &Who, conv: String) -> (String, Option<String>) {
     match (me, conv.strip_prefix("p:")) {
-        (Who::Worker { name, .. }, Some(rest)) if !rest.contains('|') && !rest.trim().is_empty() => {
+        (Who::Worker { name, .. } | Who::IsolatedWorker { name }, Some(rest)) if !rest.contains('|') && !rest.trim().is_empty() => {
             let to = rest.trim().trim_start_matches('@').to_ascii_lowercase();
             (format!("d:{name}|{to}"), Some(to))
         }
@@ -1625,7 +1688,7 @@ async fn create_post(
     bytes: Bytes,
 ) -> Response {
     let lanes = fleet(&state);
-    let me = match identify(&headers, &lanes) {
+    let me = match identify_direct(&headers, &lanes) {
         Ok(w) => w,
         Err(m) => return err(StatusCode::FORBIDDEN, m),
     };
@@ -1639,9 +1702,20 @@ async fn create_post(
     let conv = route_worker_pair(&me, conv);
     let Some(mut conv) = Conv::parse(&conv) else { return err(StatusCode::BAD_REQUEST, "unknown conversation key") };
     // `d:<self>|<handle>` written directly names the person the same way.
-    if let (Who::Worker { name, .. }, Conv::Direct(w, to), None) = (&me, &conv, &dm_to) {
+    if let (Who::Worker { name, .. } | Who::IsolatedWorker { name }, Conv::Direct(w, to), None) = (&me, &conv, &dm_to) {
         if w == name {
             dm_to = Some(to.clone());
+        }
+    }
+    // A9: an isolated worker writes to PEOPLE only. A direct message whose
+    // other end names a worker (a lane or another isolated lane) would be a
+    // worker-to-worker message, so it is refused before any person lookup.
+    if let (Who::IsolatedWorker { name }, Some(to)) = (&me, &dm_to) {
+        if lanes.iter().chain(lanes.iso.iter()).any(|l| l.name.eq_ignore_ascii_case(to)) {
+            tracing::warn!(worker = %name, to = %to, measured = true, n_considered = 1, verdict = "conversation_isolated_refused",
+                "an isolated worker was refused a direct message to another worker");
+            return err(StatusCode::FORBIDDEN, format!(
+                "{name} is an isolated worker: it may message people only (the owner or a member), never another worker ('{to}')"));
         }
     }
     if let (Conv::Direct(w, _), Some(to)) = (&conv, &dm_to) {
@@ -1660,6 +1734,9 @@ async fn create_post(
         _ => false,
     };
     if !may_read(&me, &conv, &lanes) && !invited {
+        if let Who::IsolatedWorker { name } = &me {
+            return isolated_refusal(name, &conv, "post in");
+        }
         if let (Who::Worker { .. }, Conv::People(..)) = (&me, &conv) {
             return err(StatusCode::FORBIDDEN, "a worker posts in two people's direct message only in a thread where a person \
                 @mentioned it (amux post 'p:a|b' --thread <id>); to write to one person use p:<email>, which goes in your direct message with them");
@@ -1690,7 +1767,7 @@ async fn create_post(
         let name = match &me {
             Who::Person { email, .. } => all.iter().find(|p| &p.email == email).map(|p| p.name.clone())
                 .unwrap_or_else(|| display_for(email, "")),
-            Who::Worker { name, .. } => name.clone(),
+            Who::Worker { name, .. } | Who::IsolatedWorker { name } => name.clone(),
         };
         (all, name)
     };
@@ -1759,6 +1836,9 @@ pub(crate) async fn post_inner(
     let all = state.store.read().map(|c| people(&c, true)).unwrap_or_default();
     let iso_lanes = isolated_lanes();
     let iso = mentionable_isolated(me, &conv, &iso_lanes);
+    // A person's reply in an isolated worker's direct message reaches it the
+    // way an @mention does: their words only, no injected instructions.
+    let iso_all: Vec<String> = iso_lanes.iter().map(|l| l.name.clone()).collect();
     let mut workers = mentionable_workers(me, &conv, &lanes);
     workers.extend(iso.iter().cloned());
     let thread_readers = readers(&conv, &all, &lanes);
@@ -1818,7 +1898,7 @@ pub(crate) async fn post_inner(
         let to: Vec<&String> = match me {
             Who::Worker { name, .. } => [a, b].into_iter().filter(|w| *w != name).collect(),
             Who::Person { .. } if targets.is_empty() => vec![a, b],
-            Who::Person { .. } => Vec::new(),
+            Who::Person { .. } | Who::IsolatedWorker { .. } => Vec::new(),
         };
         for w in to {
             if workers.contains(w) && !targets.contains(w) {
@@ -1850,6 +1930,12 @@ pub(crate) async fn post_inner(
                 targets.push(w);
             }
         }
+    }
+    // A9: an isolated worker's post reaches the person only. It is delivered
+    // into no worker's terminal (its own included), and mentions no worker.
+    if let Who::IsolatedWorker { .. } = me {
+        targets.clear();
+        mentions.retain(|m| !m.starts_with("worker:"));
     }
     if let Who::Worker { name, .. } = me {
         targets.retain(|t| t != name);
@@ -1932,7 +2018,7 @@ pub(crate) async fn post_inner(
         tokio::spawn(super::instruction_provenance::carry(async move {
             let mut outcomes = Vec::new();
             for w in targets {
-                let isolated = iso.contains(&w);
+                let isolated = iso_all.contains(&w);
                 let (mut text, reply) = delivery_for(&conv2, &author, &text_body, isolated);
                 // In a channel, the answer goes in a thread under the post that
                 // asked (Slack's way); a reply stays in its thread.
@@ -2094,7 +2180,7 @@ async fn typing(State(state): State<AppState>, Path(conv): Path<String>, headers
             .map(|c| people(&c, true))
             .and_then(|all| all.into_iter().find(|p| &p.email == email).map(|p| p.name))
             .unwrap_or_else(|| display_for(email, "")),
-        Who::Worker { name, .. } => name.clone(),
+        Who::Worker { name, .. } | Who::IsolatedWorker { name } => name.clone(),
     };
     seen(&me.key());
     if let Ok(mut m) = typing_map().lock() {
@@ -2300,7 +2386,7 @@ pub(crate) async fn seed_post(state: &AppState, from: &str, to: &SeedTo, body: &
         }
         let me = sender.clone().unwrap_or_else(|| owner.clone());
         let (author_key, name, hdrs) = match &me {
-            Who::Worker { name, .. } => {
+            Who::Worker { name, .. } | Who::IsolatedWorker { name } => {
                 let mut h = HeaderMap::new();
                 if let Ok(v) = HeaderValue::from_str(name) {
                     h.insert("x-amux-session", v);
@@ -2418,7 +2504,7 @@ pub(crate) fn resolve_self_chat(conn: &rusqlite::Connection, text: &str) -> Resu
     if first.starts_with('#') {
         // The channel check Messages itself uses: `#amux` is the amux
         // channel even where a worker is also called amux.
-        let f = Fleet { lanes: lanes(), ch: Channels::load(conn) };
+        let f = Fleet { lanes: lanes(), ch: Channels::load(conn), iso: Vec::new() };
         if !channel_exists(&name, &f) {
             return Err(format!("No channel named #{name}."));
         }
@@ -3015,7 +3101,7 @@ fn channel_admin(headers: &HeaderMap, lanes: &[Lane]) -> Result<String, String> 
                 Err(format!("{} is not the owner or an admin; only they change channel settings", me.key()))
             }
         }
-        Who::Worker { name, .. } => Err(format!("worker:{name} cannot change channel settings; ask the owner or an admin")),
+        Who::Worker { name, .. } | Who::IsolatedWorker { name } => Err(format!("worker:{name} cannot change channel settings; ask the owner or an admin")),
     }
 }
 
@@ -3047,7 +3133,7 @@ fn channel_json(g: &str, f: &Fleet, all: &[Person]) -> Value {
     let meta = f.ch.meta(g);
     // Readers as if it were open, so an archived channel still shows who it had.
     let open = Fleet { lanes: f.lanes.clone(), ch: Channels { meta: f.ch.meta.iter().map(|(k, m)| (k.clone(),
-        ChannelMeta { archived: false, ..m.clone() })).collect(), members: f.ch.members.clone(), unreadable: f.ch.unreadable } };
+        ChannelMeta { archived: false, ..m.clone() })).collect(), members: f.ch.members.clone(), unreadable: f.ch.unreadable }, iso: f.iso.clone() };
     json!({"conv": conv.key(), "name": g, "title": meta.title, "private": meta.private, "archived": meta.archived,
         "custom": meta.created && !f.lanes.iter().any(|l| l.groups.contains(g)), "general": g == GENERAL,
         "people": readers(&conv, all, &open).len(), "workers": workers_in(&conv, f)})
@@ -3796,6 +3882,103 @@ pub(crate) mod tests {
             auth_token: None,
             reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
+    }
+
+    /// An isolated lane reads and writes its own direct message with a person
+    /// and nothing else; a claim naming no lane at all is still refused, and
+    /// every route but posting and reading keeps refusing the isolated lane.
+    #[test]
+    fn an_isolated_worker_reaches_only_its_own_direct_message_with_a_person() {
+        let f = Fleet::with_iso(vec![lane("ed", &["contoso"])], vec![lane("black-spruce", &["contoso"])]);
+        let hdr = |v: &'static str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-amux-session", HeaderValue::from_static(v));
+            h
+        };
+        let me = identify_direct(&hdr("black-spruce"), &f).expect("an isolated lane names itself");
+        assert!(matches!(me, Who::IsolatedWorker { ref name } if name == "black-spruce"), "{me:?}");
+        assert_eq!(me.key(), "worker:black-spruce", "stamped as itself, never as the owner");
+        let other = identify(&hdr("black-spruce"), &f).expect_err("every other route still refuses an isolated lane");
+        assert!(other.contains("isolated worker may only post to and read its own direct message"), "{other}");
+        let unknown = identify_direct(&hdr("nobody"), &f).expect_err("a claim naming no lane is refused");
+        assert!(unknown.contains("nobody") && unknown.contains("refusing"), "{unknown}");
+        assert_eq!(route_worker_dm(&me, "p:Ethan".into()), ("d:black-spruce|ethan".into(), Some("ethan".into())));
+        let own = Conv::Direct("black-spruce".into(), "owner".into());
+        assert!(may_read(&me, &own, &f), "its own direct message with the owner");
+        assert!(may_read(&me, &Conv::Direct("black-spruce".into(), "doron@x.io".into()), &f), "and with a member");
+        assert!(may_read(&person("owner", MemberScope::Global), &own, &f), "the owner reads what it wrote to them");
+        assert!(!may_read(&person("mate@x.io", MemberScope::Global), &own, &f), "not another person");
+        assert!(!may_read(&me, &Conv::Group(GENERAL.into()), &f), "not #general");
+        assert!(!may_read(&me, &Conv::Group("contoso".into()), &f), "not a group, even its own");
+        assert!(!may_read(&me, &Conv::Direct("ed".into(), "owner".into()), &f), "not another worker's direct message");
+        assert!(!may_read(&me, &Conv::Worker("ed".into()), &f), "not another worker's thread");
+        assert!(!may_read(&me, &Conv::Worker("black-spruce".into()), &f), "not a worker thread at all");
+        assert!(!may_read(&me, &Conv::parse("p:a@x.io|owner").unwrap(), &f), "not two people's conversation");
+        assert!(!may_read(&me, &Conv::Pair("black-spruce".into(), "ed".into()), &f), "no worker-to-worker message");
+        assert!(mentionable_workers(&me, &Conv::Group(GENERAL.into()), &f).is_empty());
+    }
+
+    /// Through the handlers: `amux post p:owner` from an isolated lane lands in
+    /// its direct message as the worker and reads back; #general, a People
+    /// conversation and another worker's direct message are refused naming
+    /// what is allowed; an unknown name is refused as before.
+    #[tokio::test]
+    async fn an_isolated_worker_posts_to_and_reads_its_direct_message_with_the_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        std::fs::create_dir_all(dir.path().join("sessions")).unwrap();
+        std::fs::write(dir.path().join("sessions/iso-spruce.env"), "CC_ISOLATED=1\n").unwrap();
+        std::fs::write(dir.path().join("sessions/iso-ed.env"), "CC_TAGS=contoso\n").unwrap();
+        let state = test_state(dir.path());
+        let hdr = |v: &'static str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-amux-session", HeaderValue::from_static(v));
+            h
+        };
+        let body = || Bytes::from_static(b"please set up the live stripe key");
+        let r = create_post(State(state.clone()), Path("p:owner".into()), hdr("iso-spruce"), body()).await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(v["conv"], json!("d:iso-spruce|owner"), "{v}");
+        assert_eq!(v["author"], json!("worker:iso-spruce"), "{v}");
+        assert_eq!(v["mentions"], json!(["person:owner"]), "the owner is told, the worker is not sent its own post: {v}");
+        let r = posts(State(state.clone()), Path("d:iso-spruce|owner".into()), hdr("iso-spruce"), RawQuery(None)).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let read: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(read["posts"][0]["body"], json!("please set up the live stripe key"), "{read}");
+        let r = list(State(state.clone()), HeaderMap::new()).await;
+        let l: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(l["direct"][0]["conv"], json!("d:iso-spruce|owner"), "the owner's Messages lists it: {l}");
+        for conv in ["g:general", "g:contoso", "p:a@x.io|owner", "d:iso-ed|owner", "w:iso-ed"] {
+            let r = create_post(State(state.clone()), Path(conv.into()), hdr("iso-spruce"), body()).await;
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "{conv}");
+            let e: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert!(e["error"].as_str().unwrap().contains("only its own direct message with a person"), "{conv}: {e}");
+            let r = posts(State(state.clone()), Path(conv.into()), hdr("iso-spruce"), RawQuery(None)).await;
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "reading {conv}");
+        }
+        let r = list(State(state.clone()), hdr("iso-spruce")).await;
+        assert_eq!(r.status(), StatusCode::FORBIDDEN, "an isolated lane lists no conversations");
+        let r = create_post(State(state.clone()), Path("p:owner".into()), hdr("iso-nobody"), body()).await;
+        assert_eq!(r.status(), StatusCode::FORBIDDEN, "an unknown name is still refused");
+        // A9: never a worker at the other end, a lane or another isolated one.
+        for to in ["p:iso-ed", "p:iso-spruce", "d:iso-spruce|iso-ed"] {
+            let r = create_post(State(state.clone()), Path(to.into()), hdr("iso-spruce"), body()).await;
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "{to}");
+            let e: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert!(e["error"].as_str().unwrap().contains("people only"), "{to}: {e}");
+        }
+        // An @worker in its post to the owner reaches no worker's terminal.
+        let r = create_post(State(state.clone()), Path("p:owner".into()), hdr("iso-spruce"),
+            Bytes::from_static(b"@iso-ed and @iso-spruce please look")).await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(v["delivering_to"], json!(0), "{v}");
+        assert_eq!(v["mentions"], json!(["person:owner"]), "{v}");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let sent: i64 = state.store.read().unwrap()
+            .query_row("SELECT COUNT(*) FROM cmd_history WHERE session IN ('iso-ed','iso-spruce')", [], |r| r.get(0)).unwrap();
+        assert_eq!(sent, 0, "nothing was typed into any worker");
     }
 
     #[test]
