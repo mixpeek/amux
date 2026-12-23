@@ -335,7 +335,16 @@ case "${CARGO_TARGET_DIR:-}" in */land-gate-target|*/land-gate-target/) _is_gate
 # numbered ones, at the job count the builder chose. On a critical host the
 # other builds wait for it, as they wait for any other slot.
 _is_deploy=0
-[ "${AMUX_CARGO_DEPLOY_TURN:-0}" != 1 ] || _is_deploy=1
+# Only the build that makes a deploy: `build --profile deploy`. On 2026-12-22 a
+# lane set the variable for its test and clippy runs at 12 jobs. They passed the
+# line on a critical host, compiled the amux-server library beside its 12 GB
+# test crate (17.0 GB in one family) and held the turn a real deploy needs.
+if [ "${AMUX_CARGO_DEPLOY_TURN:-0}" = 1 ]; then
+  case " $* " in
+    " build "*"--profile deploy "*|" build "*"--profile=deploy "*) _is_deploy=1 ;;
+    *) echo "safe-cargo.sh: AMUX_CARGO_DEPLOY_TURN is for the deploy build (build --profile deploy); this '${1:-}' waits in line like any other (verdict=cargo_deploy_turn_refused)" >&2 ;;
+  esac
+fi
 _gate_marker=""
 _yielded_from=""; _yielded_s=0; _last_turn=""; _alternate_said=0
 _wait_from=$SECONDS
