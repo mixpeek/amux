@@ -79,8 +79,19 @@ async fn page_api_handler(
     method: axum::http::Method,
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
+    // The page's own check. This route sits outside the API's auth, and a call
+    // here counts as the owner's: with no check, anyone who could reach the
+    // port ran the app's SQL and woke its worker. Outside callers use /pub/<id>/api.
+    if state.auth_token.is_some()
+        && !super::static_files::owner_access(&state, &headers, &uri, peer.map(|axum::Extension(c)| c.0.ip()))
+    {
+        tracing::warn!(target: "amux::pages", page = %name, method = %method, measured = true, n_considered = 1,
+            verdict = "page_api_refused", "a call to an app's private API without owner access");
+        return bad(StatusCode::UNAUTHORIZED, "sign in to amux to call this; outside callers use the app's public address");
+    }
     let dir = match existing(&name) {
         Ok(d) => d,
         Err(r) => return *r,
@@ -954,6 +965,18 @@ mod tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert!(body.contains("Sign in to view this page"), "{body}");
         assert!(!body.contains("tok123") && !body.contains("AmuxPages.mount"), "nothing of the page or the token leaks: {body}");
+    }
+
+    #[tokio::test]
+    async fn a_remote_caller_without_owner_access_cannot_reach_an_apps_api() {
+        let peer = || Some(axum::Extension(axum::extract::ConnectInfo("100.64.0.9:5000".parse::<std::net::SocketAddr>().unwrap())));
+        for (name, value) in [("x-amux-session", "w"), ("x-real-ip", "127.0.0.1")] {
+            let mut h = HeaderMap::new();
+            h.insert(axum::http::HeaderName::from_static(name), value.parse().unwrap());
+            let r = page_api_handler(State(app_state(Some("tok123"))), axum::extract::Path(("locked".into(), "items".into())),
+                axum::http::Method::POST, h, "/pages/locked/api/items".parse().unwrap(), peer(), Default::default()).await;
+            assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "{name}");
+        }
     }
 
     #[tokio::test]
