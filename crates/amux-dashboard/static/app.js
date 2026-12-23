@@ -95431,7 +95431,7 @@ document.addEventListener('keydown', e => {
 // key). A recording takes it like any combination; otherwise the hotkey bound
 // to it runs. `info.mac_dictation` is true when macOS also starts its own
 // dictation on 🌐🌐, which the owner is told once.
-let _hkMacDictWarned = false, _hkWisprWarned = false, _hkGlobeStoppedAt = 0;
+let _hkMacDictWarned = false, _hkWisprWarned = false, _hkGlobeStoppedAt = 0, _hkGlobeStartedAt = 0;
 window._hkNativeKey = function (combo, info, relayed) {
   combo = String(combo || '');
   // While a take runs the app gives 🌐 to the page it thinks owns the take; an
@@ -95457,6 +95457,15 @@ window._hkNativeKey = function (combo, info, relayed) {
   // dictation"), a single tap included: only 🌐🌐 was bound, and a lone tap
   // went nowhere. The app sends a double tap as "Globe" then "Globe Globe",
   // so a "Globe Globe" right after a stop is the rest of that tap.
+  // With a lone 🌐 bound too, the first tap of 🌐🌐 starts the take and its
+  // "Globe Globe" tail stopped it 30 ms later, so 🌐🌐 never stayed open in
+  // amux (owner, 2026-12-23: "double click the globe ... keeps the dictation
+  // thing open"). The tail of a starting double tap keeps the take.
+  if (combo === 'Globe Globe' && _dictRecording && !_dictPtt && Date.now() - _hkGlobeStartedAt < 600) {
+    _hkGlobeStartedAt = 0;
+    _hkBeacon('hotkey_globe_double_kept_open', { trigger: combo });
+    return 'start_tap_tail';
+  }
   if ((combo === 'Globe' || combo === 'Globe Globe') && _dictRecording && !_dictPtt) {
     _dictStopRec(); _hkGlobeStoppedAt = Date.now();
     _hkBeacon('hotkey_globe_stopped_take', { trigger: combo });
@@ -95481,6 +95490,7 @@ window._hkNativeKey = function (combo, info, relayed) {
     showToast('macOS also starts its own dictation on 🌐🌐. To leave it to amux: System Settings → Keyboard → "Press 🌐 key to" → Do Nothing.');
     _hkBeacon('hotkey_globe_double_mac_dictation_on', { trigger: combo });
   }
+  if (combo === 'Globe') _hkGlobeStartedAt = Date.now();
   _hkRun(h, _hkTextField(document.activeElement) ? document.activeElement : null);
   return 'ran';
 };

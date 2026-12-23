@@ -172,6 +172,23 @@ test('🌐 again finishes a take, a single tap included, and does not start anot
   expect(await asked(page)).toEqual(['start', 'stop']);
 });
 
+// Owner, 2026-12-23: "double click the globe on Mac and it keeps the dictation
+// thing open". With a lone 🌐 bound to dictate as well, the first tap of 🌐🌐
+// started the take and its "Globe Globe" tail stopped it 30 ms later.
+test('🌐🌐 keeps the take open when a lone 🌐 is bound to dictate too', async ({ page }) => {
+  await settle(page);
+  await box(page, 'x', 1);
+  await page.evaluate(() => (globalThis as any).eval(
+    "_hkList.push({ id: 'hk-test-globe', action: 'dictate', type: 'keys', trigger: 'Globe', enabled: true, remove: true, indicator: false })"));
+  expect(await page.evaluate(() => (window as any)._hkNativeKey('Globe', {}))).toBe('ran');
+  expect(await page.evaluate(() => (window as any)._hkNativeKey('Globe Globe', {}))).toBe('start_tap_tail');
+  expect(await asked(page)).toEqual(['start']);
+  await expect(page.locator('#dict-popup')).toHaveClass(/open/);
+  await page.waitForTimeout(700);
+  expect(await page.evaluate(() => (window as any)._hkNativeKey('Globe', {}))).toBe('stopped');
+  expect(await asked(page)).toEqual(['start', 'stop']);
+});
+
 test('a start the app refuses as busy clears the pill and says why', async ({ page }) => {
   await settle(page);
   await box(page, '', 0);
