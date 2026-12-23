@@ -24,9 +24,9 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Best Self-Hosted AI Coding Tools 2026","item":"https://amux.io/guides/best-self-hosted-ai-coding-tools-2026/"}]}</script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Best Self-Hosted AI Coding Tools 2026 — Run Your AI Dev Team Locally","description":"The definitive guide to self-hosted AI coding tools in 2026. 25+ tools across 5 categories — local LLM servers, code completion, terminal agents, orchestration, and complete stack recipes.","url":"https://amux.io/guides/best-self-hosted-ai-coding-tools-2026/","datePublished":"2026-05-28","dateModified":"2026-11-02","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"ItemList","name":"Best Self-Hosted AI Coding Tools 2026","itemListElement":[{"@type":"ListItem","position":1,"name":"Ollama","url":"https://ollama.com"},{"@type":"ListItem","position":2,"name":"llama.cpp","url":"https://github.com/ggml-org/llama.cpp"},{"@type":"ListItem","position":3,"name":"vLLM","url":"https://github.com/vllm-project/vllm"},{"@type":"ListItem","position":4,"name":"LocalAI","url":"https://localai.io"},{"@type":"ListItem","position":5,"name":"LM Studio","url":"https://lmstudio.ai"},{"@type":"ListItem","position":6,"name":"Jan","url":"https://jan.ai"},{"@type":"ListItem","position":7,"name":"Tabby","url":"https://github.com/TabbyML/tabby"},{"@type":"ListItem","position":8,"name":"Continue","url":"https://www.continue.dev"},{"@type":"ListItem","position":9,"name":"Cline","url":"https://github.com/cline/cline"},{"@type":"ListItem","position":10,"name":"Aider","url":"https://aider.chat"},{"@type":"ListItem","position":11,"name":"OpenHands","url":"https://github.com/All-Hands-AI/OpenHands"},{"@type":"ListItem","position":12,"name":"Goose","url":"https://github.com/block/goose"},{"@type":"ListItem","position":13,"name":"amux","url":"https://github.com/mixpeek/amux"},{"@type":"ListItem","position":14,"name":"CrewAI","url":"https://github.com/crewAIInc/crewAI"},{"@type":"ListItem","position":15,"name":"LangGraph","url":"https://github.com/langchain-ai/langgraph"}]}</script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What does 'self-hosted AI coding' mean?","acceptedAnswer":{"@type":"Answer","text":"Self-hosted AI coding means running AI development tools on your own hardware — your laptop, your server, your cloud VM — rather than using a vendor's hosted service. The spectrum ranges from fully local (local LLM + local tools, no internet needed) to locally-run tools that call cloud APIs (like Claude Code or Aider with Anthropic's API). The key distinction: your code stays on your machine, you control the infrastructure, and you can operate without vendor lock-in."}},{"@type":"Question","name":"Can I run AI coding tools completely offline?","acceptedAnswer":{"@type":"Answer","text":"Yes. Pair a local LLM server (Ollama, llama.cpp, LM Studio, or LocalAI) with a compatible coding tool (Continue, Cline, Aider, or Tabby) and you have a fully air-gapped AI coding setup. No internet required after the initial model download. The tradeoff: local models (even the best open-source ones like Qwen 2.5 Coder 32B or DeepSeek Coder V3) are less capable than cloud models like Claude Opus or GPT-4o for complex reasoning tasks."}},{"@type":"Question","name":"How much does self-hosted AI coding cost compared to cloud?","acceptedAnswer":{"@type":"Answer","text":"For a solo developer, cloud APIs (Anthropic, OpenAI) typically cost $50-200/month for moderate usage. A Max subscription plan costs $100-200/month. Self-hosted with local models costs $0/month after hardware investment — but you need a GPU. A used NVIDIA RTX 3090 (24GB VRAM, runs most coding models) costs roughly $600-800. Breakeven vs cloud API: 3-6 months. For teams, the economics shift further toward self-hosting because you avoid per-seat licensing."}},{"@type":"Question","name":"What hardware do I need to run local AI models for coding?","acceptedAnswer":{"@type":"Answer","text":"Minimum: Apple Silicon Mac with 16GB unified memory (runs 7-14B parameter models well via Ollama) or a PC with an NVIDIA GPU with 8GB+ VRAM. Recommended: 32GB+ RAM Mac or NVIDIA RTX 3090/4090 (24GB VRAM) for 32-70B parameter models. For enterprise serving: NVIDIA A100/H100 GPUs with vLLM. CPU-only inference works via llama.cpp but is 5-20x slower than GPU."}},{"@type":"Question","name":"Which local model is best for coding in 2026?","acceptedAnswer":{"@type":"Answer","text":"For code completion: Qwen 2.5 Coder 32B is the consensus best open-source coding model — it matches GPT-4o on many benchmarks. For general coding tasks with reasoning: DeepSeek Coder V3 (236B MoE, runs on 2x RTX 4090) or Llama 3.3 70B. For fast inline completion on limited hardware: Qwen 2.5 Coder 7B or StarCoder2 3B. Run any of these through Ollama with one command."}},{"@type":"Question","name":"Can I use amux with local models instead of cloud APIs?","acceptedAnswer":{"@type":"Answer","text":"amux orchestrates AI coding agents — it manages sessions, monitors health, coordinates work, and tracks costs. The agents it manages (Claude Code, Aider, etc.) connect to whatever model backend you configure. Use Aider with Ollama for fully local operation, or Claude Code with the Anthropic API for maximum capability. amux itself runs entirely on your machine with zero cloud dependencies."}},{"@type":"Question","name":"Is self-hosted AI coding secure enough for enterprise use?","acceptedAnswer":{"@type":"Answer","text":"Self-hosted is more secure than cloud for sensitive codebases — your code never leaves your network. For enterprise compliance: deploy Tabby or Continue with vLLM behind your firewall, use OIDC/SAML auth, enable audit logging, and run models on air-gapped infrastructure. LocalAI supports full air-gap mode with OIDC auth. Tools like amux add session monitoring, permission controls, and cost governance on top."}},{"@type":"Question","name":"What is the easiest self-hosted AI coding setup?","acceptedAnswer":{"@type":"Answer","text":"Install Ollama (one command: curl -fsSL https://ollama.com/install.sh | sh), pull a model (ollama pull qwen2.5-coder:32b), then install Continue in VS Code and point it at localhost:11434. Total setup time: under 5 minutes. You now have AI code completion and chat running entirely on your machine. For a more powerful setup, add Aider for terminal-based pair programming and amux for parallel agent orchestration."}}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Best Self-Hosted AI Coding Tools 2026 — Run Your AI Dev Team Locally","description":"The definitive guide to self-hosted AI coding tools in 2026. 25+ tools across 5 categories — local LLM servers, code completion, terminal agents, orchestration, and complete stack recipes.","url":"https://amux.io/guides/best-self-hosted-ai-coding-tools-2026/","datePublished":"2026-05-28","dateModified":"2026-12-23","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"ItemList","name":"Best Self-Hosted AI Coding Tools 2026","itemListElement":[{"@type":"ListItem","position":1,"name":"Ollama","url":"https://ollama.com"},{"@type":"ListItem","position":2,"name":"llama.cpp","url":"https://github.com/ggml-org/llama.cpp"},{"@type":"ListItem","position":3,"name":"vLLM","url":"https://github.com/vllm-project/vllm"},{"@type":"ListItem","position":4,"name":"LocalAI","url":"https://localai.io"},{"@type":"ListItem","position":5,"name":"LM Studio","url":"https://lmstudio.ai"},{"@type":"ListItem","position":6,"name":"Jan","url":"https://jan.ai"},{"@type":"ListItem","position":7,"name":"Tabby (archived)","url":"https://github.com/TabbyML/tabby"},{"@type":"ListItem","position":8,"name":"Continue","url":"https://www.continue.dev"},{"@type":"ListItem","position":9,"name":"Cline","url":"https://github.com/cline/cline"},{"@type":"ListItem","position":10,"name":"Aider","url":"https://aider.chat"},{"@type":"ListItem","position":11,"name":"OpenHands","url":"https://github.com/OpenHands/OpenHands"},{"@type":"ListItem","position":12,"name":"Goose","url":"https://github.com/aaif-goose/goose"},{"@type":"ListItem","position":13,"name":"amux","url":"https://github.com/mixpeek/amux"},{"@type":"ListItem","position":14,"name":"CrewAI","url":"https://github.com/crewAIInc/crewAI"},{"@type":"ListItem","position":15,"name":"LangGraph","url":"https://github.com/langchain-ai/langgraph"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What does 'self-hosted AI coding' mean?","acceptedAnswer":{"@type":"Answer","text":"Self-hosted AI coding means running AI development tools on your own hardware: your laptop, your server, your cloud VM: rather than using a vendor's hosted service. The spectrum ranges from fully local (local LLM + local tools, no internet needed) to locally-run tools that call cloud APIs (like Claude Code or Aider with Anthropic's API). The key distinction: your code stays on your machine, you control the infrastructure, and you can operate without vendor lock-in."}},{"@type":"Question","name":"Can I run AI coding tools completely offline?","acceptedAnswer":{"@type":"Answer","text":"Yes. Pair a local LLM server (Ollama, llama.cpp, LM Studio, or LocalAI) with a compatible coding tool (Continue, Cline, OpenCode or Aider) and you have a fully air-gapped AI coding setup. No internet required after the initial model download. The tradeoff: local models (even the best open ones, like Qwen3-Coder, GLM-5.1 or DeepSeek V4) are less capable than frontier cloud models like Claude Opus or GPT-5 for complex reasoning tasks."}},{"@type":"Question","name":"How much does self-hosted AI coding cost compared to cloud?","acceptedAnswer":{"@type":"Answer","text":"For a solo developer, cloud APIs (Anthropic, OpenAI) typically cost $50-200/month for moderate usage. A Max subscription plan costs $100-200/month. Self-hosted with local models costs $0/month after hardware investment: but you need a GPU. A used NVIDIA RTX 3090 (24GB VRAM, runs most coding models) costs roughly $600-800. Breakeven vs cloud API: 3-6 months. For teams, the economics shift further toward self-hosting because you avoid per-seat licensing."}},{"@type":"Question","name":"What hardware do I need to run local AI models for coding?","acceptedAnswer":{"@type":"Answer","text":"Minimum: Apple Silicon Mac with 16GB unified memory (runs 7-14B parameter models well via Ollama) or a PC with an NVIDIA GPU with 8GB+ VRAM. Recommended: 32GB+ RAM Mac or NVIDIA RTX 3090/4090 (24GB VRAM) for 32-70B parameter models. For enterprise serving: NVIDIA A100/H100 GPUs with vLLM. CPU-only inference works via llama.cpp but is 5-20x slower than GPU."}},{"@type":"Question","name":"Which local model is best for coding in 2026?","acceptedAnswer":{"@type":"Answer","text":"There is no single winner, and benchmark scores depend on the test setup. Strong open coding models in December 2026: Qwen3-Coder (30B runs on one 24 GB GPU; Qwen3-Coder-Next is 80B with 3B active), GLM-5.1, Kimi K2.6, DeepSeek V4 and MiniMax M2.5. The larger ones need a multi-GPU server. For fast inline completion on limited hardware: Qwen 2.5 Coder 7B or StarCoder2 3B. Run any of these through Ollama with one command."}},{"@type":"Question","name":"Can I use amux with local models instead of cloud APIs?","acceptedAnswer":{"@type":"Answer","text":"amux orchestrates AI coding agents: it manages sessions, monitors health, coordinates work, and tracks costs. The agents it manages (Claude Code, Aider, etc.) connect to whatever model backend you configure. Use Aider with Ollama for fully local operation, or Claude Code with the Anthropic API for maximum capability. amux itself runs entirely on your machine with zero cloud dependencies."}},{"@type":"Question","name":"Is self-hosted AI coding secure enough for enterprise use?","acceptedAnswer":{"@type":"Answer","text":"Self-hosted is more secure than cloud for sensitive codebases: your code never leaves your network. For enterprise compliance: deploy Continue with vLLM behind your firewall, use OIDC/SAML auth, enable audit logging, and run models on air-gapped infrastructure. LocalAI supports full air-gap mode with OIDC auth. Tools like amux add session monitoring, permission controls, and cost governance on top."}},{"@type":"Question","name":"What is the easiest self-hosted AI coding setup?","acceptedAnswer":{"@type":"Answer","text":"Install Ollama (one command: curl -fsSL https://ollama.com/install.sh | sh), pull a model (ollama pull qwen2.5-coder:32b), then install Continue in VS Code and point it at localhost:11434. Total setup time: under 5 minutes. You now have AI code completion and chat running entirely on your machine. For a more powerful setup, add Aider for terminal-based pair programming and amux for parallel agent orchestration."}}]}</script>
   <style>
     .tool-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; padding: 1.2rem 1.4rem; margin-bottom: 1rem; }
     .tool-card h3 { margin-top: 0; padding-top: 0; border: none; }
@@ -133,14 +133,24 @@
       </ol>
     </nav>
 
-    <p style="font-family:var(--font-mono);font-size:11px;color:var(--fg-mute);margin:0 0 1.5rem">Updated November 2026</p>
+    <p style="font-family:var(--font-mono);font-size:11px;color:var(--fg-mute);margin:0 0 1.5rem">Updated December 2026</p>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1rem 1.3rem;margin:0 0 1.5rem;font-size:0.88rem;line-height:1.7;">
+      <strong>What changed since November 2026</strong> (each checked on the project&rsquo;s GitHub page on December 23):
+      <ul style="margin:0.5rem 0 0;padding-left:1.2rem;">
+        <li><a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a> is archived (last commit June 2026). Our air-gapped pick is now vLLM with Continue.</li>
+        <li><a href="https://github.com/microsoft/autogen" target="_blank" rel="noopener">AutoGen</a> is archived; Microsoft points to <a href="https://github.com/microsoft/agent-framework" target="_blank" rel="noopener">Agent Framework</a>.</li>
+        <li><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> now links the active project (235K stars); the old opencode-ai/opencode repo is archived and continues as Crush.</li>
+        <li>Aider has had no commits since May 2026. Goose moved to <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">aaif-goose/goose</a> and OpenHands to OpenHands/OpenHands.</li>
+        <li>Claude Code is listed as proprietary everywhere (one card called it MIT). Jan is Apache 2.0. Star counts and model picks (Qwen3-Coder, GLM-5.1, Kimi K2.6, DeepSeek V4) are current.</li>
+      </ul>
+    </div>
 
     <!-- ═══════════════ WHY SELF-HOSTED ═══════════════ -->
     <h2 id="why">Why Self-Hosted AI Coding Matters</h2>
 
     <p>Every major AI coding tool &mdash; <a href="https://www.cursor.com/" target="_blank" rel="noopener">Cursor</a>, <a href="https://github.com/features/copilot" target="_blank" rel="noopener">GitHub Copilot</a>, <a href="https://windsurf.com/" target="_blank" rel="noopener">Windsurf</a>, <a href="https://devin.ai/" target="_blank" rel="noopener">Devin</a> &mdash; sends your code to someone else&rsquo;s servers. For many teams, that&rsquo;s a dealbreaker. Healthcare companies bound by HIPAA. Defense contractors with ITAR restrictions. Financial firms with data residency requirements. Open-source maintainers who refuse to feed proprietary training pipelines. Or developers who simply believe their code is their business.</p>
 
-    <p>Self-hosted AI coding has matured dramatically in 2026. Open-source models like <a href="https://huggingface.co/Qwen" target="_blank" rel="noopener">Qwen 2.5 Coder</a> now match <a href="https://openai.com/" target="_blank" rel="noopener">GPT-4o</a> on coding benchmarks. <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> passed 170K GitHub stars and makes running local models trivial. Self-hosted code completion engines like <a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a> offer genuine <a href="https://github.com/features/copilot" target="_blank" rel="noopener">Copilot</a> alternatives with zero data exfiltration. And tools like <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> and <a href="https://github.com/cline/cline" target="_blank" rel="noopener">Cline</a> work with any model backend &mdash; cloud or local &mdash; so you can choose your privacy/capability tradeoff per task.</p>
+    <p>Self-hosted AI coding has matured dramatically in 2026. Open coding models such as <a href="https://huggingface.co/Qwen" target="_blank" rel="noopener">Qwen3-Coder</a>, GLM, Kimi K2 and DeepSeek V4 now run real agent loops, not just autocomplete. <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> passed 190K GitHub stars and makes running local models trivial. Editor extensions like <a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a> pointed at your own model server give you a <a href="https://github.com/features/copilot" target="_blank" rel="noopener">Copilot</a> alternative with zero data exfiltration. And tools like <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> and <a href="https://github.com/cline/cline" target="_blank" rel="noopener">Cline</a> work with any model backend &mdash; cloud or local &mdash; so you can choose your privacy/capability tradeoff per task.</p>
 
     <p>This guide covers every self-hosted AI coding tool worth using in 2026 &mdash; from local LLM servers that run models on your GPU, to code completion engines that replace Copilot, to terminal agents that write and ship code autonomously, to orchestration platforms that run fleets of agents on your own hardware. Each tool is ranked, reviewed, and linked to its source.</p>
 
@@ -154,15 +164,15 @@
     </div>
     <div class="quick-pick">
       <div class="pick-label">Most capable self-hosted agent</div>
-      <p><strong><a href="https://aider.chat" target="_blank" rel="noopener">Aider</a></strong> &mdash; Works with 100+ models including local ones via <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>. Battle-tested with 4M+ installs. Pair programming in your terminal that actually understands your codebase and commits to git.</p>
+      <p><strong><a href="https://aider.chat" target="_blank" rel="noopener">Aider</a></strong> &mdash; Works with 100+ models including local ones via <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>. Pair programming in your terminal that understands your codebase and commits to git. Note: Aider has had no commits since May 2026; it still works, but if you want an actively developed agent with local-model support, look at <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>.</p>
     </div>
     <div class="quick-pick">
       <div class="pick-label">Best enterprise / air-gapped deployment</div>
-      <p><strong><a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a> + <a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">vLLM</a></strong> &mdash; Self-hosted code completion with multi-user auth, IDE extensions, and production-grade model serving. Runs behind your firewall. No data leaves your network.</p>
+      <p><strong><a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">vLLM</a> + <a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a></strong>: production-grade model serving on your own GPUs, with IDE completion and chat pointed at it. Tabby, the old pick here, was archived in June 2026. Runs behind your firewall. No data leaves your network.</p>
     </div>
     <div class="quick-pick">
       <div class="pick-label">Best for parallel agent fleets</div>
-      <p><strong><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a></strong> &mdash; Self-hosted control plane for running an AI engineering team from your phone or browser. Orchestrate 10&ndash;50+ Claude Code, Codex, or Gemini CLI agents on your own machine: usage-limit resume, shared kanban board, cost tracking, and mobile PWA dashboard. 514 stars GitHub, MIT + Commons Clause, single Rust binary, zero external dependencies.</p>
+      <p><strong><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a></strong> &mdash; Self-hosted control plane for running an AI engineering team from your phone or browser. Orchestrate 10&ndash;50+ Claude Code, Codex, or Gemini CLI agents on your own machine: usage-limit resume, shared kanban board, cost tracking, and mobile PWA dashboard. 599 GitHub stars, MIT + Commons Clause, single Rust binary, zero external dependencies.</p>
     </div>
     <div class="quick-pick">
       <div class="pick-label">Best all-in-one platform (fully local)</div>
@@ -227,25 +237,25 @@
           </tr>
         </thead>
         <tbody>
-          <tr><td><a href="https://github.com/ollama/ollama" target="_blank" rel="noopener"><strong>Ollama</strong></a></td><td>LLM Server</td><td>172K+</td><td>MIT</td><td>Yes</td><td>No (CPU ok)</td><td>Simplest model runner</td></tr>
-          <tr><td><a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener"><strong>llama.cpp</strong></a></td><td>LLM Server</td><td>109K+</td><td>MIT</td><td>Yes</td><td>No (CPU ok)</td><td>Maximum performance</td></tr>
-          <tr><td><a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener"><strong>vLLM</strong></a></td><td>LLM Server</td><td>75K+</td><td>Apache 2.0</td><td>Yes</td><td>Yes</td><td>Production throughput</td></tr>
-          <tr><td><a href="https://github.com/mudler/LocalAI" target="_blank" rel="noopener"><strong>LocalAI</strong></a></td><td>LLM Server</td><td>46K+</td><td>MIT</td><td>Yes</td><td>No (CPU ok)</td><td>All-in-one platform</td></tr>
-          <tr><td><a href="https://github.com/janhq/jan" target="_blank" rel="noopener"><strong>Jan</strong></a></td><td>LLM Server</td><td>42K+</td><td>AGPL-3.0</td><td>Yes</td><td>No (CPU ok)</td><td>Best desktop GUI</td></tr>
+          <tr><td><a href="https://github.com/ollama/ollama" target="_blank" rel="noopener"><strong>Ollama</strong></a></td><td>LLM Server</td><td>191K+</td><td>MIT</td><td>Yes</td><td>No (CPU ok)</td><td>Simplest model runner</td></tr>
+          <tr><td><a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener"><strong>llama.cpp</strong></a></td><td>LLM Server</td><td>140K+</td><td>MIT</td><td>Yes</td><td>No (CPU ok)</td><td>Maximum performance</td></tr>
+          <tr><td><a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener"><strong>vLLM</strong></a></td><td>LLM Server</td><td>99K+</td><td>Apache 2.0</td><td>Yes</td><td>Yes</td><td>Production throughput</td></tr>
+          <tr><td><a href="https://github.com/mudler/LocalAI" target="_blank" rel="noopener"><strong>LocalAI</strong></a></td><td>LLM Server</td><td>51K+</td><td>MIT</td><td>Yes</td><td>No (CPU ok)</td><td>All-in-one platform</td></tr>
+          <tr><td><a href="https://github.com/janhq/jan" target="_blank" rel="noopener"><strong>Jan</strong></a></td><td>LLM Server</td><td>47K+</td><td>Apache 2.0</td><td>Yes</td><td>No (CPU ok)</td><td>Best desktop GUI</td></tr>
           <tr><td><a href="https://lmstudio.ai" target="_blank" rel="noopener"><strong>LM Studio</strong></a></td><td>LLM Server</td><td>&mdash;</td><td>Proprietary (free)</td><td>Yes</td><td>No (CPU ok)</td><td>Model discovery UX</td></tr>
-          <tr><td><a href="https://github.com/cline/cline" target="_blank" rel="noopener"><strong>Cline</strong></a></td><td>Completion</td><td>58K+</td><td>Apache 2.0</td><td>With local model</td><td>No</td><td>Autonomous agent in IDE</td></tr>
-          <tr><td><a href="https://github.com/continuedev/continue" target="_blank" rel="noopener"><strong>Continue</strong></a></td><td>Completion</td><td>33K+</td><td>Apache 2.0</td><td>With local model</td><td>No</td><td>Best open-source IDE ext</td></tr>
-          <tr><td><a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener"><strong>Tabby</strong></a></td><td>Completion</td><td>23K+</td><td>Apache 2.0</td><td>Yes</td><td>Recommended</td><td>Enterprise Copilot alt</td></tr>
-          <tr><td><a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener"><strong>Claude Code</strong></a></td><td>Agent</td><td>115K+</td><td>Proprietary</td><td>No (API)</td><td>No</td><td>Most capable agent</td></tr>
-          <tr><td><a href="https://github.com/All-Hands-AI/OpenHands" target="_blank" rel="noopener"><strong>OpenHands</strong></a></td><td>Agent</td><td>71K+</td><td>MIT</td><td>With local model</td><td>No</td><td>Full dev platform</td></tr>
-          <tr><td><a href="https://github.com/Aider-AI/aider" target="_blank" rel="noopener"><strong>Aider</strong></a></td><td>Agent</td><td>41K+</td><td>Apache 2.0</td><td>With local model</td><td>No</td><td>Best pair programmer</td></tr>
-          <tr><td><a href="https://github.com/block/goose" target="_blank" rel="noopener"><strong>Goose</strong></a></td><td>Agent</td><td>27K+</td><td>Apache 2.0</td><td>With local model</td><td>No</td><td>General-purpose agent</td></tr>
-          <tr><td><a href="https://github.com/SWE-agent/SWE-agent" target="_blank" rel="noopener"><strong>SWE-agent</strong></a></td><td>Agent</td><td>19K+</td><td>MIT</td><td>With local model</td><td>No</td><td>Issue-to-fix pipeline</td></tr>
-          <tr><td><a href="https://github.com/openai/codex" target="_blank" rel="noopener"><strong>Codex CLI</strong></a></td><td>Agent</td><td>85K+</td><td>Apache 2.0</td><td>No (API)</td><td>No</td><td>Sandboxed execution</td></tr>
-          <tr><td><a href="https://github.com/crewAIInc/crewAI" target="_blank" rel="noopener"><strong>CrewAI</strong></a></td><td>Orchestration</td><td>50K+</td><td>MIT</td><td>With local model</td><td>No</td><td>Multi-agent framework</td></tr>
-          <tr><td><a href="https://github.com/langchain-ai/langgraph" target="_blank" rel="noopener"><strong>LangGraph</strong></a></td><td>Orchestration</td><td>33K+</td><td>MIT</td><td>With local model</td><td>No</td><td>Stateful agent graphs</td></tr>
+          <tr><td><a href="https://github.com/cline/cline" target="_blank" rel="noopener"><strong>Cline</strong></a></td><td>Completion</td><td>72K+</td><td>Apache 2.0</td><td>With local model</td><td>No</td><td>Autonomous agent in IDE</td></tr>
+          <tr><td><a href="https://github.com/continuedev/continue" target="_blank" rel="noopener"><strong>Continue</strong></a></td><td>Completion</td><td>37K+</td><td>Apache 2.0</td><td>With local model</td><td>No</td><td>Best open-source IDE ext</td></tr>
+          <tr><td><a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener"><strong>Tabby</strong></a></td><td>Completion</td><td>34K</td><td>Apache 2.0</td><td>Yes</td><td>Recommended</td><td>Archived June 2026</td></tr>
+          <tr><td><a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener"><strong>Claude Code</strong></a></td><td>Agent</td><td>160K+</td><td>Proprietary</td><td>No (API)</td><td>No</td><td>Most capable agent</td></tr>
+          <tr><td><a href="https://github.com/OpenHands/OpenHands" target="_blank" rel="noopener"><strong>OpenHands</strong></a></td><td>Agent</td><td>96K+</td><td>MIT</td><td>With local model</td><td>No</td><td>Full dev platform</td></tr>
+          <tr><td><a href="https://github.com/Aider-AI/aider" target="_blank" rel="noopener"><strong>Aider</strong></a></td><td>Agent</td><td>50K+</td><td>Apache 2.0</td><td>With local model</td><td>No</td><td>Best pair programmer</td></tr>
+          <tr><td><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener"><strong>Goose</strong></a></td><td>Agent</td><td>58K+</td><td>Apache 2.0</td><td>With local model</td><td>No</td><td>General-purpose agent</td></tr>
+          <tr><td><a href="https://github.com/SWE-agent/SWE-agent" target="_blank" rel="noopener"><strong>SWE-agent</strong></a></td><td>Agent</td><td>21K+</td><td>MIT</td><td>With local model</td><td>No</td><td>Issue-to-fix pipeline</td></tr>
+          <tr><td><a href="https://github.com/openai/codex" target="_blank" rel="noopener"><strong>Codex CLI</strong></a></td><td>Agent</td><td>140K+</td><td>Apache 2.0</td><td>No (API)</td><td>No</td><td>Sandboxed execution</td></tr>
+          <tr><td><a href="https://github.com/crewAIInc/crewAI" target="_blank" rel="noopener"><strong>CrewAI</strong></a></td><td>Orchestration</td><td>62K+</td><td>MIT</td><td>With local model</td><td>No</td><td>Multi-agent framework</td></tr>
+          <tr><td><a href="https://github.com/langchain-ai/langgraph" target="_blank" rel="noopener"><strong>LangGraph</strong></a></td><td>Orchestration</td><td>46K+</td><td>MIT</td><td>With local model</td><td>No</td><td>Stateful agent graphs</td></tr>
           <tr><td><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener"><strong>amux</strong></a></td><td>Orchestration</td><td>&mdash;</td><td>MIT + Commons Clause</td><td>Yes</td><td>No</td><td>Agent fleet control plane</td></tr>
-          <tr><td><a href="https://github.com/microsoft/autogen" target="_blank" rel="noopener"><strong>AutoGen</strong></a></td><td>Orchestration</td><td>55K+</td><td>MIT</td><td>With local model</td><td>No</td><td>Enterprise multi-agent</td></tr>
+          <tr><td><a href="https://github.com/microsoft/autogen" target="_blank" rel="noopener"><strong>AutoGen</strong></a></td><td>Orchestration</td><td>62K</td><td>MIT</td><td>With local model</td><td>No</td><td>Archived; use Agent Framework</td></tr>
         </tbody>
       </table>
     </div>
@@ -260,7 +270,7 @@
       <h3><a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> <span class="privacy-badge privacy-full">Fully Local</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/ollama/ollama" target="_blank" rel="noopener">github.com/ollama/ollama</a>
-        <span>172K+ stars</span>
+        <span>191K+ stars</span>
         <span>MIT License</span>
       </div>
       <p>The default choice for local LLM serving. One-command install, one-command model download (<code>ollama pull qwen2.5-coder:32b</code>), OpenAI-compatible API at <code>localhost:11434</code>. Runs on macOS, Linux, and Windows. Supports GPU acceleration on Apple Silicon, NVIDIA, and AMD.</p>
@@ -275,7 +285,7 @@ ollama serve  # API on localhost:11434</code></pre>
       <h3><a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> <span class="privacy-badge privacy-full">Fully Local</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">github.com/ggml-org/llama.cpp</a>
-        <span>109K+ stars</span>
+        <span>140K+ stars</span>
         <span>MIT License</span>
       </div>
       <p>LLM inference in pure C/C++. The engine under the hood of <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>, <a href="https://lmstudio.ai" target="_blank" rel="noopener">LM Studio</a>, and dozens of other tools. Runs on CPU, Apple Silicon, CUDA, and more. GGUF quantized model format enables running large models on consumer hardware. Includes a built-in HTTP server.</p>
@@ -292,13 +302,13 @@ cmake -B build && cmake --build build --config Release
       <h3><a href="https://vllm.ai" target="_blank" rel="noopener">vLLM</a> <span class="privacy-badge privacy-full">Fully Local</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">github.com/vllm-project/vllm</a>
-        <span>75K+ stars</span>
+        <span>99K+ stars</span>
         <span>Apache 2.0</span>
       </div>
       <p>High-throughput, memory-efficient LLM serving engine built for production. Features PagedAttention and continuous batching to serve multiple concurrent users efficiently. OpenAI-compatible API. 2,000+ contributors.</p>
       <p><strong>Best for:</strong> Teams and enterprises that need to serve models to multiple developers simultaneously. If you have NVIDIA GPUs and need to run a shared model server for 5&ndash;50 developers, <a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">vLLM</a> is the production-grade choice. Overkill for solo developers &mdash; use <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> instead.</p>
       <pre><code>pip install vllm
-vllm serve Qwen/Qwen2.5-Coder-32B-Instruct --port 8000</code></pre>
+vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct --port 8000</code></pre>
     </div>
 
     <div class="tool-card">
@@ -306,10 +316,10 @@ vllm serve Qwen/Qwen2.5-Coder-32B-Instruct --port 8000</code></pre>
       <h3><a href="https://localai.io" target="_blank" rel="noopener">LocalAI</a> <span class="privacy-badge privacy-full">Fully Local</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/mudler/LocalAI" target="_blank" rel="noopener">github.com/mudler/LocalAI</a>
-        <span>46K+ stars</span>
+        <span>51K+ stars</span>
         <span>MIT License</span>
       </div>
-      <p>Drop-in OpenAI API replacement that runs any model on any hardware. Not just LLMs &mdash; supports image generation, audio transcription, text-to-speech, and video generation in one unified API. Docker-first deployment. As of v4.3.0: distributed cluster mode, multi-user platform with OIDC authentication, and full air-gap support.</p>
+      <p>Drop-in OpenAI API replacement that runs any model on any hardware. Not just LLMs &mdash; supports image generation, audio transcription, text-to-speech, and video generation in one unified API. Docker-first deployment. As of v5 (v5.3.0, December 2026): distributed cluster mode, multi-user platform with OIDC authentication, and full air-gap support.</p>
       <p><strong>Best for:</strong> Teams that need a single self-hosted platform replacing multiple AI services. Run <a href="https://github.com/mudler/LocalAI" target="_blank" rel="noopener">LocalAI</a> as your private AI cloud &mdash; code completion, image generation, voice interfaces, all behind your firewall. The Docker-first approach makes it easy to deploy and manage.</p>
       <pre><code>docker run -p 8080:8080 --name local-ai \
   -v ./models:/models localai/localai:latest</code></pre>
@@ -320,8 +330,8 @@ vllm serve Qwen/Qwen2.5-Coder-32B-Instruct --port 8000</code></pre>
       <h3><a href="https://jan.ai" target="_blank" rel="noopener">Jan</a> <span class="privacy-badge privacy-full">Fully Local</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/janhq/jan" target="_blank" rel="noopener">github.com/janhq/jan</a>
-        <span>42K+ stars</span>
-        <span>AGPL-3.0</span>
+        <span>47K+ stars</span>
+        <span>Apache 2.0</span>
       </div>
       <p>Open-source ChatGPT alternative that runs 100% offline. Desktop app with built-in model browser, OpenAI-compatible API at <code>localhost:1337</code>, <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> support, and <a href="https://huggingface.co/" target="_blank" rel="noopener">Hugging Face</a> model integration. 5.3M+ downloads. Zero telemetry.</p>
       <p><strong>Best for:</strong> Developers who want a polished desktop experience for chatting with local models. <a href="https://jan.ai" target="_blank" rel="noopener">Jan</a> can also connect to cloud APIs (<a href="https://www.anthropic.com/" target="_blank" rel="noopener">Anthropic</a>, <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a>) as a unified interface &mdash; useful for switching between local and cloud models without changing tools.</p>
@@ -352,7 +362,7 @@ vllm serve Qwen/Qwen2.5-Coder-32B-Instruct --port 8000</code></pre>
       <h3><a href="https://github.com/cline/cline" target="_blank" rel="noopener">Cline</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/cline/cline" target="_blank" rel="noopener">github.com/cline/cline</a>
-        <span>58K+ stars</span>
+        <span>72K+ stars</span>
         <span>Apache 2.0</span>
         <span>5M+ installs</span>
       </div>
@@ -365,7 +375,7 @@ vllm serve Qwen/Qwen2.5-Coder-32B-Instruct --port 8000</code></pre>
       <h3><a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/continuedev/continue" target="_blank" rel="noopener">github.com/continuedev/continue</a>
-        <span>33K+ stars</span>
+        <span>37K+ stars</span>
         <span>Apache 2.0</span>
         <span>800+ releases</span>
       </div>
@@ -374,27 +384,28 @@ vllm serve Qwen/Qwen2.5-Coder-32B-Instruct --port 8000</code></pre>
       <pre><code># In VS Code: install Continue extension, then config:
 {
   "models": [{
-    "title": "Qwen 2.5 Coder (local)",
+    "title": "Qwen3-Coder (local)",
     "provider": "ollama",
-    "model": "qwen2.5-coder:32b"
+    "model": "qwen3-coder:30b"
   }]
 }</code></pre>
     </div>
 
     <div class="tool-card">
       <span class="category-label cat-completion">Code Completion</span>
-      <h3><a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a> <span class="privacy-badge privacy-full">Fully Local</span></h3>
+      <h3><a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a> <span class="privacy-badge privacy-full">Fully Local</span> <span class="privacy-badge">Archived</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">github.com/TabbyML/tabby</a>
-        <span>23K+ stars</span>
+        <span>34K stars</span>
+        <span>Archived June 2026</span>
         <span>Apache 2.0</span>
       </div>
       <p>Purpose-built self-hosted AI coding assistant. Code completion, chat, and repository context indexing with Git integration. Supports open-source models (<a href="https://huggingface.co/Qwen" target="_blank" rel="noopener">Qwen</a>, <a href="https://huggingface.co/bigcode" target="_blank" rel="noopener">StarCoder</a>, <a href="https://huggingface.co/codellama" target="_blank" rel="noopener">CodeLlama</a>). Multi-user with authentication. IDE extensions for VS Code, JetBrains, and Vim. Docker, binary, and Homebrew deployment.</p>
-      <p><strong>Best for:</strong> Enterprise teams that need a proper self-hosted <a href="https://github.com/features/copilot" target="_blank" rel="noopener">Copilot</a> replacement with multi-user auth, usage tracking, and audit logging. <a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a> is the most production-ready self-hosted code completion server. No data leaves your infrastructure.</p>
+      <p><strong>Best for:</strong> Enterprise teams that need a proper self-hosted <a href="https://github.com/features/copilot" target="_blank" rel="noopener">Copilot</a> replacement with multi-user auth, usage tracking, and audit logging. <strong>Status (December 2026):</strong> the repository was archived on GitHub after its last commit in June 2026, so it gets no fixes or security updates. Existing installs keep running; for a new deployment, serve a model with vLLM and point <a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a> at it.</p>
       <pre><code># Quick start with Docker
 docker run -it --gpus all -p 8080:8080 \
   tabbyml/tabby serve --model Qwen/Qwen2.5-Coder-7B
-# Then install Tabby extension in your IDE</code></pre>
+# Archived project: pin the image version you test</code></pre>
     </div>
 
     <div class="verdict">
@@ -411,22 +422,22 @@ docker run -it --gpus all -p 8080:8080 \
       <h3><a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">Claude Code</a> <span class="privacy-badge privacy-partial">Local tool + Cloud API</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">github.com/anthropics/claude-code</a>
-        <span>115K+ stars</span>
-        <span>MIT License</span>
+        <span>160K+ stars</span>
+        <span>Proprietary</span>
         <span>by <a href="https://www.anthropic.com/" target="_blank" rel="noopener">Anthropic</a></span>
       </div>
-      <p>The most capable terminal coding agent. Understands entire codebases, executes multi-step tasks, manages git workflows, and integrates with GitHub/GitLab. Runs entirely in your terminal &mdash; no IDE required. Supports hooks, skills, <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> servers, and sub-agents. Open source.</p>
-      <p><strong>Self-hosting caveat:</strong> The tool runs locally but all inference goes through <a href="https://www.anthropic.com/" target="_blank" rel="noopener">Anthropic&rsquo;s</a> API. Your code is sent to Claude for processing. For many teams this is acceptable (Anthropic doesn&rsquo;t train on API data), but it doesn&rsquo;t satisfy air-gap requirements. The tool itself is open source and self-hostable &mdash; the model is not.</p>
+      <p>The most capable terminal coding agent. Understands entire codebases, executes multi-step tasks, manages git workflows, and integrates with GitHub/GitLab. Runs entirely in your terminal &mdash; no IDE required. Supports hooks, skills, <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> servers, and sub-agents. The repository is public, but the code is proprietary under Anthropic&rsquo;s commercial terms.</p>
+      <p><strong>Self-hosting caveat:</strong> The tool runs locally but all inference goes through <a href="https://www.anthropic.com/" target="_blank" rel="noopener">Anthropic&rsquo;s</a> API. Your code is sent to Claude for processing. For many teams this is acceptable (Anthropic doesn&rsquo;t train on API data), but it doesn&rsquo;t satisfy air-gap requirements. Neither the tool nor the model is open source.</p>
       <pre><code>npm install -g @anthropic-ai/claude-code
 cd ~/your-project && claude</code></pre>
     </div>
 
     <div class="tool-card">
       <span class="category-label cat-agent">Terminal Agent</span>
-      <h3><a href="https://github.com/All-Hands-AI/OpenHands" target="_blank" rel="noopener">OpenHands</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
+      <h3><a href="https://github.com/OpenHands/OpenHands" target="_blank" rel="noopener">OpenHands</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
       <div class="tool-meta">
-        <a href="https://github.com/All-Hands-AI/OpenHands" target="_blank" rel="noopener">github.com/All-Hands-AI/OpenHands</a>
-        <span>71K+ stars</span>
+        <a href="https://github.com/OpenHands/OpenHands" target="_blank" rel="noopener">github.com/OpenHands/OpenHands</a>
+        <span>96K+ stars</span>
         <span>MIT License</span>
       </div>
       <p>Full AI-powered development platform. Agents browse the web, write and execute code, manage files, and handle end-to-end development workflows. CLI, web GUI, and cloud version. Works with <a href="https://www.anthropic.com/" target="_blank" rel="noopener">Claude</a>, <a href="https://openai.com/" target="_blank" rel="noopener">GPT</a>, <a href="https://huggingface.co/Qwen" target="_blank" rel="noopener">Qwen</a>, or any local LLM. Kubernetes support. $18.8M Series A funded.</p>
@@ -440,30 +451,30 @@ docker run -p 3000:3000 ghcr.io/all-hands-ai/openhands</code></pre>
       <h3><a href="https://aider.chat" target="_blank" rel="noopener">Aider</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/Aider-AI/aider" target="_blank" rel="noopener">github.com/Aider-AI/aider</a>
-        <span>41K+ stars</span>
+        <span>50K+ stars</span>
         <span>Apache 2.0</span>
-        <span>4.1M+ installs</span>
+        <span>No commits since May 2026</span>
       </div>
       <p>AI pair programming in your terminal. Add files to a session, describe what you want, <a href="https://aider.chat" target="_blank" rel="noopener">Aider</a> edits code directly and auto-commits with descriptive git messages. Works with 100+ models: <a href="https://www.anthropic.com/" target="_blank" rel="noopener">Claude</a>, <a href="https://openai.com/" target="_blank" rel="noopener">GPT</a>, <a href="https://deepseek.com/" target="_blank" rel="noopener">DeepSeek</a>, and local models via <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>. Pioneered the &ldquo;AI pair programmer in the CLI&rdquo; pattern.</p>
-      <p><strong>Best for self-hosting:</strong> <a href="https://aider.chat" target="_blank" rel="noopener">Aider</a> has the most mature local model support of any terminal agent. Run <code>aider --model ollama/qwen2.5-coder:32b</code> and you have a fully local, privacy-preserving coding agent. The quality gap between local and cloud models is noticeable but shrinking.</p>
+      <p><strong>Best for self-hosting:</strong> <a href="https://aider.chat" target="_blank" rel="noopener">Aider</a> has long had strong local model support. Run <code>aider --model ollama/qwen3-coder:30b</code> and you have a fully local, privacy-preserving coding agent. The quality gap between local and cloud models is noticeable but shrinking.</p>
       <pre><code>pip install aider-chat
 # With local model:
-aider --model ollama/qwen2.5-coder:32b
+aider --model ollama/qwen3-coder:30b
 # With cloud API:
-aider --model claude-3-opus-20240229</code></pre>
+aider --model sonnet</code></pre>
     </div>
 
     <div class="tool-card">
       <span class="category-label cat-agent">Terminal Agent</span>
-      <h3><a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
+      <h3><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
       <div class="tool-meta">
-        <a href="https://github.com/block/goose" target="_blank" rel="noopener">github.com/block/goose</a>
-        <span>27K+ stars</span>
+        <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">github.com/aaif-goose/goose</a>
+        <span>58K+ stars</span>
         <span>Apache 2.0</span>
         <span>by <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a></span>
       </div>
       <p>General-purpose AI agent built in Rust. Not just for code &mdash; connects to 70+ extensions via <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a>. Native desktop app, CLI, and API. Works with 15+ providers including <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> for local models. Now part of the Agentic AI Foundation at the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Linux Foundation</a>.</p>
-      <p><strong>Best for:</strong> Developers who want a single agent for coding, DevOps, data analysis, and more. <a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a>&rsquo;s broad <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> integration makes it the most extensible self-hosted agent. The Rust implementation is fast and memory-efficient.</p>
+      <p><strong>Best for:</strong> Developers who want a single agent for coding, DevOps, data analysis, and more. <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a>&rsquo;s broad <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> integration makes it the most extensible self-hosted agent. The Rust implementation is fast and memory-efficient.</p>
     </div>
 
     <div class="tool-card">
@@ -471,7 +482,7 @@ aider --model claude-3-opus-20240229</code></pre>
       <h3><a href="https://github.com/SWE-agent/SWE-agent" target="_blank" rel="noopener">SWE-agent</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/SWE-agent/SWE-agent" target="_blank" rel="noopener">github.com/SWE-agent/SWE-agent</a>
-        <span>19K+ stars</span>
+        <span>21K+ stars</span>
         <span>MIT License</span>
       </div>
       <p>Takes a GitHub issue and automatically fixes it. Born from NeurIPS 2024 research (Princeton/Stanford). Achieved state-of-the-art on SWE-bench with <a href="https://www.anthropic.com/" target="_blank" rel="noopener">Claude</a>. Works with any LLM. Also ships <code>mini-SWE-agent</code> &mdash; the core in ~100 lines of code.</p>
@@ -483,7 +494,7 @@ aider --model claude-3-opus-20240229</code></pre>
       <h3><a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> <span class="privacy-badge privacy-partial">Local tool + Cloud API</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/openai/codex" target="_blank" rel="noopener">github.com/openai/codex</a>
-        <span>85K+ stars</span>
+        <span>140K+ stars</span>
         <span>Apache 2.0</span>
         <span>by <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a></span>
       </div>
@@ -493,17 +504,18 @@ aider --model claude-3-opus-20240229</code></pre>
 
     <div class="tool-card">
       <span class="category-label cat-agent">Terminal Agent</span>
-      <h3><a href="https://github.com/opencode-ai/opencode" target="_blank" rel="noopener">OpenCode</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
+      <h3><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
       <div class="tool-meta">
-        <a href="https://github.com/opencode-ai/opencode" target="_blank" rel="noopener">github.com/opencode-ai/opencode</a>
+        <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">github.com/anomalyco/opencode</a>
+        <span>235K+ stars</span>
         <span>MIT License</span>
       </div>
-      <p>Open-source terminal AI coding agent with a polished TUI (terminal user interface). Built in Go. Multi-provider (75+ models), LSP-aware for deep code understanding. Privacy-first &mdash; no code or context stored externally. Session management via SQLite.</p>
-      <p><strong>Best for:</strong> Developers who want a <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">Claude Code</a>-like experience with full model flexibility. The Go implementation is fast and produces a single binary &mdash; no runtime dependencies. Pair with <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> for fully local operation.</p>
+      <p>Open-source terminal AI coding agent with a polished TUI (terminal user interface), formerly sst/opencode. Multi-provider (75+ providers, including Ollama and any OpenAI-compatible server), LSP-aware for deep code understanding, with a client/server design so you can drive it from other front ends. The older Go project at opencode-ai/opencode was archived and continues as Charm&rsquo;s Crush.</p>
+      <p><strong>Best for:</strong> Developers who want a <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">Claude Code</a>-like experience with full model flexibility. It is the most-starred open-source terminal agent and ships often. Pair with <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> for fully local operation.</p>
     </div>
 
     <div class="verdict">
-      <strong>Our pick for terminal agents:</strong> <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">Claude Code</a> when capability matters more than privacy. <a href="https://aider.chat" target="_blank" rel="noopener">Aider</a> when you need a battle-tested agent that works equally well with local and cloud models. <a href="https://github.com/All-Hands-AI/OpenHands" target="_blank" rel="noopener">OpenHands</a> when you want a web GUI and full-platform approach.
+      <strong>Our pick for terminal agents:</strong> <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">Claude Code</a> when capability matters more than privacy. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> when you want an actively developed open-source agent that works equally well with local and cloud models. <a href="https://github.com/OpenHands/OpenHands" target="_blank" rel="noopener">OpenHands</a> when you want a web GUI and full-platform approach.
     </div>
 
     <!-- ═══════════════ ORCHESTRATION ═══════════════ -->
@@ -516,7 +528,7 @@ aider --model claude-3-opus-20240229</code></pre>
       <h3><a href="https://github.com/crewAIInc/crewAI" target="_blank" rel="noopener">CrewAI</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/crewAIInc/crewAI" target="_blank" rel="noopener">github.com/crewAIInc/crewAI</a>
-        <span>50K+ stars</span>
+        <span>62K+ stars</span>
         <span>MIT License</span>
       </div>
       <p>Framework for orchestrating autonomous multi-agent teams. Define agents with roles and tools, organize them into &ldquo;Crews&rdquo; (autonomous collaboration) or &ldquo;Flows&rdquo; (event-driven control). Hundreds of built-in tools. 100K+ certified developers.</p>
@@ -525,15 +537,15 @@ aider --model claude-3-opus-20240229</code></pre>
 
     <div class="tool-card">
       <span class="category-label cat-orch">Orchestration</span>
-      <h3><a href="https://github.com/microsoft/autogen" target="_blank" rel="noopener">AutoGen</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
+      <h3><a href="https://github.com/microsoft/autogen" target="_blank" rel="noopener">AutoGen</a> <span class="privacy-badge privacy-partial">Local with local model</span> <span class="privacy-badge">Archived</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/microsoft/autogen" target="_blank" rel="noopener">github.com/microsoft/autogen</a>
-        <span>55K+ stars</span>
-        <span>MIT License</span>
+        <span>62K stars</span>
+        <span>Archived</span>
         <span>by <a href="https://www.microsoft.com/" target="_blank" rel="noopener">Microsoft</a></span>
       </div>
-      <p>Enterprise-grade multi-agent orchestration framework. Supports Python and .NET. Multi-provider model support. A2A and <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> interoperability. <a href="https://www.microsoft.com/" target="_blank" rel="noopener">Microsoft</a> is consolidating <a href="https://github.com/microsoft/autogen" target="_blank" rel="noopener">AutoGen</a> with Semantic Kernel into a unified Agent Framework.</p>
-      <p><strong>Best for:</strong> Enterprise teams already in the <a href="https://www.microsoft.com/" target="_blank" rel="noopener">Microsoft</a> ecosystem. Works with <a href="https://azure.microsoft.com/en-us/products/ai-services/openai-service" target="_blank" rel="noopener">Azure OpenAI</a>, local models, and third-party APIs. The .NET support is unique among orchestration frameworks.</p>
+      <p>Enterprise-grade multi-agent orchestration framework. Supports Python and .NET. Multi-provider model support. A2A and <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> interoperability. <strong>Status (December 2026):</strong> the repository is archived and no longer maintained; Microsoft points new work to <a href="https://github.com/microsoft/agent-framework" target="_blank" rel="noopener">Microsoft Agent Framework</a>, which merges AutoGen and Semantic Kernel.</p>
+      <p><strong>Best for:</strong> Enterprise teams already in the <a href="https://www.microsoft.com/" target="_blank" rel="noopener">Microsoft</a> ecosystem. Works with <a href="https://azure.microsoft.com/en-us/products/ai-services/openai-service" target="_blank" rel="noopener">Azure OpenAI</a>, local models, and third-party APIs. For new projects, start on Agent Framework, which keeps the Python and .NET support.</p>
     </div>
 
     <div class="tool-card">
@@ -541,7 +553,7 @@ aider --model claude-3-opus-20240229</code></pre>
       <h3><a href="https://github.com/langchain-ai/langgraph" target="_blank" rel="noopener">LangGraph</a> <span class="privacy-badge privacy-partial">Local with local model</span></h3>
       <div class="tool-meta">
         <a href="https://github.com/langchain-ai/langgraph" target="_blank" rel="noopener">github.com/langchain-ai/langgraph</a>
-        <span>33K+ stars</span>
+        <span>46K+ stars</span>
         <span>MIT License</span>
         <span>by <a href="https://www.langchain.com/" target="_blank" rel="noopener">LangChain</a></span>
       </div>
@@ -583,7 +595,7 @@ amux serve  # Dashboard at https://localhost:8824</code></pre>
         <table class="data-table">
           <thead><tr><th>Layer</th><th>Tool</th><th>Role</th></tr></thead>
           <tbody>
-            <tr><td>Model Server</td><td><a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a></td><td>Runs Qwen 2.5 Coder 32B locally</td></tr>
+            <tr><td>Model Server</td><td><a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a></td><td>Runs Qwen3-Coder 30B locally</td></tr>
             <tr><td>IDE Integration</td><td><a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a></td><td>Inline completion + chat in VS Code</td></tr>
           </tbody>
         </table>
@@ -640,7 +652,7 @@ amux serve  # → https://localhost:8824
           <thead><tr><th>Layer</th><th>Tool</th><th>Role</th></tr></thead>
           <tbody>
             <tr><td>Model Serving</td><td><a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">vLLM</a></td><td>High-throughput model serving on GPU cluster</td></tr>
-            <tr><td>Code Completion</td><td><a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a></td><td>IDE integration with auth and usage tracking</td></tr>
+            <tr><td>Code Completion</td><td><a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a></td><td>IDE completion and chat pointed at the internal vLLM endpoint</td></tr>
             <tr><td>Terminal Agent</td><td><a href="https://aider.chat" target="_blank" rel="noopener">Aider</a></td><td>Pointed at internal vLLM endpoint</td></tr>
             <tr><td>Platform</td><td><a href="https://localai.io" target="_blank" rel="noopener">LocalAI</a></td><td>OpenAI-compatible API with OIDC auth</td></tr>
             <tr><td>Orchestration</td><td><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a></td><td>Fleet management for multiple developers</td></tr>
@@ -649,12 +661,11 @@ amux serve  # → https://localhost:8824
       </div>
       <pre><code># 1. Deploy vLLM on GPU server
 pip install vllm
-vllm serve Qwen/Qwen2.5-Coder-32B-Instruct \
+vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct \
   --host 0.0.0.0 --port 8000
 
-# 2. Deploy Tabby for IDE users
-docker run -it -p 8080:8080 tabbyml/tabby \
-  serve --model Qwen/Qwen2.5-Coder-7B
+# 2. Point Continue in each IDE at the same endpoint
+#    (provider: openai, apiBase: http://gpu-server:8000/v1)
 
 # 3. Configure Aider for internal endpoint
 export OPENAI_API_BASE=http://gpu-server:8000/v1
@@ -721,7 +732,7 @@ amux serve --host 0.0.0.0  # Accessible to team</code></pre>
       </table>
     </div>
 
-    <p><strong>The honest tradeoff:</strong> Self-hosted with local models saves money but sacrifices capability. Claude Opus and GPT-4o are still meaningfully better than the best open-source models for complex reasoning, large-scale refactoring, and architectural decisions. The sweet spot for many teams: use local models for routine tasks (code completion, tests, documentation) and cloud APIs for hard problems (architecture, debugging, security review). <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> makes this model-routing approach practical by managing sessions with different model backends.</p>
+    <p><strong>The honest tradeoff:</strong> Self-hosted with local models saves money but sacrifices capability. Frontier models such as Claude Opus and GPT-5 are still better than the best open models for complex reasoning, large-scale refactoring, and architectural decisions. The sweet spot for many teams: use local models for routine tasks (code completion, tests, documentation) and cloud APIs for hard problems (architecture, debugging, security review). <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> makes this model-routing approach practical by managing sessions with different model backends.</p>
 
     <!-- ═══════════════ HARDWARE ═══════════════ -->
     <h2 id="hardware">Hardware Requirements</h2>
@@ -802,12 +813,12 @@ amux serve --host 0.0.0.0  # Accessible to team</code></pre>
         <tbody>
           <tr><td>Fastest setup possible</td><td><a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> + <a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a></td><td>5 minutes to private AI coding</td></tr>
           <tr><td>Maximum coding capability</td><td><a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">Claude Code</a> + <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a></td><td>Best model + fleet orchestration</td></tr>
-          <tr><td>Full air-gap compliance</td><td><a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">vLLM</a> + <a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a> + <a href="https://aider.chat" target="_blank" rel="noopener">Aider</a></td><td>Zero external network calls</td></tr>
+          <tr><td>Full air-gap compliance</td><td><a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">vLLM</a> + <a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a> + <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a></td><td>Zero external network calls</td></tr>
           <tr><td>Best local pair programmer</td><td><a href="https://aider.chat" target="_blank" rel="noopener">Aider</a> + <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a></td><td>Most mature local model support</td></tr>
           <tr><td>IDE-first experience</td><td><a href="https://github.com/cline/cline" target="_blank" rel="noopener">Cline</a> or <a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a></td><td>Stays inside VS Code/JetBrains</td></tr>
           <tr><td>Multi-agent parallel fleets</td><td><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a></td><td>Built for managing 10&ndash;50+ sessions</td></tr>
           <tr><td>Custom agent workflows</td><td><a href="https://github.com/crewAIInc/crewAI" target="_blank" rel="noopener">CrewAI</a> or <a href="https://github.com/langchain-ai/langgraph" target="_blank" rel="noopener">LangGraph</a></td><td>Code-first frameworks for custom logic</td></tr>
-          <tr><td>Open-source Devin alternative</td><td><a href="https://github.com/All-Hands-AI/OpenHands" target="_blank" rel="noopener">OpenHands</a></td><td>Web GUI + Docker deployment</td></tr>
+          <tr><td>Open-source Devin alternative</td><td><a href="https://github.com/OpenHands/OpenHands" target="_blank" rel="noopener">OpenHands</a></td><td>Web GUI + Docker deployment</td></tr>
           <tr><td>All-in-one AI platform</td><td><a href="https://localai.io" target="_blank" rel="noopener">LocalAI</a></td><td>LLMs + images + audio + video</td></tr>
           <tr><td>Automated bug fixing</td><td><a href="https://github.com/SWE-agent/SWE-agent" target="_blank" rel="noopener">SWE-agent</a></td><td>Issue-to-patch pipeline</td></tr>
         </tbody>
@@ -824,7 +835,7 @@ amux serve --host 0.0.0.0  # Accessible to team</code></pre>
 
     <details class="faq-item">
       <summary>Can I run AI coding tools completely offline?</summary>
-      <p>Yes. Pair a local LLM server (<a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>, <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a>, <a href="https://lmstudio.ai" target="_blank" rel="noopener">LM Studio</a>, or <a href="https://localai.io" target="_blank" rel="noopener">LocalAI</a>) with a compatible coding tool (<a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a>, <a href="https://github.com/cline/cline" target="_blank" rel="noopener">Cline</a>, <a href="https://aider.chat" target="_blank" rel="noopener">Aider</a>, or <a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a>) and you have a fully air-gapped setup. No internet required after the initial model download. The tradeoff: local models (even the best open-source ones like Qwen 2.5 Coder 32B) are less capable than cloud models like Claude Opus or GPT-4o for complex reasoning tasks.</p>
+      <p>Yes. Pair a local LLM server (<a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>, <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a>, <a href="https://lmstudio.ai" target="_blank" rel="noopener">LM Studio</a>, or <a href="https://localai.io" target="_blank" rel="noopener">LocalAI</a>) with a compatible coding tool (<a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a>, <a href="https://github.com/cline/cline" target="_blank" rel="noopener">Cline</a>, <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> or <a href="https://aider.chat" target="_blank" rel="noopener">Aider</a>) and you have a fully air-gapped setup. No internet required after the initial model download. The tradeoff: local models (even the best open ones, like Qwen3-Coder, GLM-5.1 or DeepSeek V4) are less capable than frontier cloud models like Claude Opus or GPT-5 for complex reasoning tasks.</p>
     </details>
 
     <details class="faq-item">
@@ -839,7 +850,7 @@ amux serve --host 0.0.0.0  # Accessible to team</code></pre>
 
     <details class="faq-item">
       <summary>Which local model is best for coding in 2026?</summary>
-      <p>For code completion: <a href="https://huggingface.co/Qwen" target="_blank" rel="noopener">Qwen 2.5 Coder 32B</a> is the consensus best open-source coding model &mdash; it matches <a href="https://openai.com/" target="_blank" rel="noopener">GPT-4o</a> on many benchmarks. For general coding tasks with reasoning: DeepSeek Coder V3 (236B MoE, runs on 2x RTX 4090) or Llama 3.3 70B. For fast inline completion on limited hardware: Qwen 2.5 Coder 7B or StarCoder2 3B. Run any of these through <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> with one command.</p>
+      <p>There is no single winner, and benchmark scores depend on the test setup. Strong open coding models in December 2026: <a href="https://huggingface.co/Qwen" target="_blank" rel="noopener">Qwen3-Coder</a> (30B runs on one 24 GB GPU; Qwen3-Coder-Next is 80B with 3B active), GLM-5.1, Kimi K2.6, DeepSeek V4 and MiniMax M2.5. The larger ones need a multi-GPU server. For fast inline completion on limited hardware: Qwen 2.5 Coder 7B or StarCoder2 3B. Run any of these through <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> with one command.</p>
     </details>
 
     <details class="faq-item">
@@ -849,7 +860,7 @@ amux serve --host 0.0.0.0  # Accessible to team</code></pre>
 
     <details class="faq-item">
       <summary>Is self-hosted AI coding secure enough for enterprise use?</summary>
-      <p>Self-hosted is <em>more</em> secure than cloud for sensitive codebases &mdash; your code never leaves your network. For enterprise compliance: deploy <a href="https://github.com/TabbyML/tabby" target="_blank" rel="noopener">Tabby</a> or <a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a> with <a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">vLLM</a> behind your firewall, use OIDC/SAML auth, enable audit logging, and run models on air-gapped infrastructure. <a href="https://localai.io" target="_blank" rel="noopener">LocalAI</a> supports full air-gap mode with OIDC auth. Tools like <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> add session monitoring, permission controls, and cost governance on top.</p>
+      <p>Self-hosted is <em>more</em> secure than cloud for sensitive codebases &mdash; your code never leaves your network. For enterprise compliance: deploy <a href="https://www.continue.dev" target="_blank" rel="noopener">Continue</a> with <a href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener">vLLM</a> behind your firewall, use OIDC/SAML auth, enable audit logging, and run models on air-gapped infrastructure. <a href="https://localai.io" target="_blank" rel="noopener">LocalAI</a> supports full air-gap mode with OIDC auth. Tools like <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> add session monitoring, permission controls, and cost governance on top.</p>
     </details>
 
     <details class="faq-item">

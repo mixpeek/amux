@@ -1,5 +1,93 @@
 [
   {
+    "hash": "d2396bb616f0628ce969edd1ba5b565443758683",
+    "short": "d2396bb6",
+    "title": "Usage for every Claude login you run",
+    "date": "2026-12-23",
+    "type": "feat",
+    "tags": [
+      "usage",
+      "settings",
+      "claude"
+    ],
+    "description": "Settings > Account now shows one usage row per Claude login, including extra logins used through CLAUDE_CONFIG_DIR. Each row names the account, the folder and how many workers run under it, and you can rename or hide a row. You see every quota you are spending, not just the server's own."
+  },
+  {
+    "hash": "328130ba709ff0443baf2a6215d99a0d2eb27856",
+    "short": "328130ba",
+    "title": "Terminals start, wake and take messages about three times faster",
+    "date": "2026-12-22",
+    "type": "perf",
+    "tags": [
+      "workers",
+      "performance",
+      "home"
+    ],
+    "description": "Starting a worker now takes about a second where it took about four, and waking a sleeping terminal is just as quick. A message you send is confirmed in under a second. Home is also now one page at / on every device, with your Chats and Work side by side."
+  },
+  {
+    "hash": "c77136bd179a992a851669681f1ae46d50c7bf0a",
+    "short": "c77136bd",
+    "title": "The Email tab works like Gmail",
+    "date": "2026-12-22",
+    "type": "feat",
+    "tags": [
+      "email",
+      "dashboard"
+    ],
+    "description": "Email now uses Gmail's layout across your connected mailboxes: Compose, a folder rail with unread counts, your labels, and amux's own folders such as Priority and Approved beneath them. Calendar chips read like Google Calendar's. Everything a worker drafts still waits for your approval before it sends."
+  },
+  {
+    "hash": "e1d7a46dd4ac82c29fb99788895b5c5cdd7c5a1e",
+    "short": "e1d7a46d",
+    "title": "A calmer look, readable everywhere",
+    "date": "2026-12-22",
+    "type": "feat",
+    "tags": [
+      "design",
+      "accessibility",
+      "dashboard"
+    ],
+    "description": "The dashboard moves to Inter, one accent color and quieter cards, with fewer colors per status and label. Every page meets WCAG AA contrast in both light and dark themes. Worker cards show less, so the state you need stands out."
+  },
+  {
+    "hash": "fcb5ba5e3e8100704eb6d17b625e3b11812c3a51",
+    "short": "fcb5ba5e",
+    "title": "Published pages get a full-stack API",
+    "date": "2026-12-22",
+    "type": "feat",
+    "tags": [
+      "apps",
+      "pages",
+      "api"
+    ],
+    "description": "A page you publish can now declare its own API routes: SQL handlers against the page's own database, worker-backed endpoints that answer with AI, and built-in user sign-up and sign-in. API keys gate outside access and each page signs its own user tokens. Queries are templates, so callers only supply values."
+  },
+  {
+    "hash": "ae3b10cf152f386eef044115f3833125ae93d1bd",
+    "short": "ae3b10cf",
+    "title": "Dictation stats and voice snippets",
+    "date": "2026-12-22",
+    "type": "feat",
+    "tags": [
+      "dictation",
+      "voice"
+    ],
+    "description": "Dictation History now shows words, words per minute, speaking time and your streak. Snippets expand a spoken trigger phrase into saved text in every transcription mode, so a phrase like \"my address\" types the whole thing."
+  },
+  {
+    "hash": "c2ed7adf025dc9e228b6dbddea379b49c98e45b9",
+    "short": "c2ed7adf",
+    "title": "iPhone app: dragging down scrolls instead of reloading",
+    "date": "2026-12-22",
+    "type": "fix",
+    "tags": [
+      "ios",
+      "mobile"
+    ],
+    "description": "In the iPhone app, a downward drag near the top of a pane used to pull the whole page down and reload it, losing what was on screen. The dashboard now scrolls inside its panes and never reloads on a drag."
+  },
+  {
     "hash": "d30cc8ac273734388b59f3c1c385b44551ba1648",
     "short": "d30cc8ac",
     "title": "Word files open in the document editor",
