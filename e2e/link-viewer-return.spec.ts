@@ -185,6 +185,26 @@ test('dismissing the file a #path= link opened clears the address', async ({ pag
   expect(await page.evaluate('activeView')).toBe('sessions');
 });
 
+// The link was known only once its open had finished, which includes saving the file on
+// this device; closed before that, the folder's address stayed (ios-safari, 2026-12-23).
+test('dismissing a #path= link before its file has loaded clears the address too', async ({ page }) => {
+  await originBar(page, [{ id: 1, name: '', hash: '' }], 1);
+  let release: () => void = () => {};
+  const gate = new Promise<void>(r => { release = r; });
+  await page.route(/\/api\/file\?/, async r => { await gate; await r.continue().catch(() => {}); });
+  await page.goto('/#path=' + file);
+  await ready(page);
+  await expect(page.locator('#file-overlay')).toHaveClass(/active/, { timeout: 30_000 });
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
+  await expect.poll(() => page.evaluate(() => location.hash), { message: 'no #path= left behind' }).toBe('');
+  release();
+  await page.waitForTimeout(1200);   // the late answer must not put it back, or reopen the file
+  expect(await page.evaluate(() => location.hash)).toBe('');
+  expect(await page.evaluate('activeView')).toBe('sessions');
+  await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
+});
+
 test('Show in folder from a #path= link keeps the folder address', async ({ page }) => {
   await originBar(page, [{ id: 1, name: '', hash: '' }], 1);
   await page.goto('/#path=' + file);
