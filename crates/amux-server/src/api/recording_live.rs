@@ -1278,7 +1278,7 @@ mod tests {
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             p
         };
-        let ffmpeg = write("ff", format!("#!/bin/sh\nss=0; t=end\nwhile [ $# -gt 1 ]; do case $1 in -ss) ss=$2;; -t) t=$2;; esac; shift; done\necho \"$ss $t\" >> '{}'\n: > \"$1\"\n", log.display()));
+        let ffmpeg = write("ff", format!("#!/bin/sh\nss=0; t=end\nwhile [ $# -gt 1 ]; do case $1 in -ss) ss=$2;; -to) t=$(awk -v a=$2 -v b=$ss 'BEGIN{{printf \"%.3f\", a-b}}');; esac; shift; done\necho \"$ss $t\" >> '{}'\n: > \"$1\"\n", log.display()));
         let bin = write("wh", "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -of ] && of=$2; shift; done\necho '{\"transcription\":[{\"offsets\":{\"from\":0,\"to\":800},\"text\":\" server words\"}]}' > \"$of.json\"\n".into());
         (ClipEngine::Local { ffmpeg, tr: Transcriber { bin, model: d.join("ggml-small.bin"), threads: 1 } }, log)
     }
