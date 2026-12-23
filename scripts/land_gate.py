@@ -458,9 +458,23 @@ def rust_filter(files, pkgs, tree=None):
                 clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, prefix))
             else:
                 clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, "::".join(parts)))
+        elif tm and test_binary(rest):
+            edited.add(test_binary(rest))
+            clauses.add("(package(=%s) & binary(=%s))" % (pkg, test_binary(rest)))
         elif tm:
-            edited.add(tm.group(1))
-            clauses.add("(package(=%s) & binary(=%s))" % (pkg, tm.group(1)))
+            # Data or a shared module under tests/ (tests/fixtures/...,
+            # tests/common/mod.rs) is no binary. Naming it one made nextest
+            # refuse the whole filter ("no binary names matched this"), so the
+            # Rust leg read unmeasured after 27 minutes of building
+            # (2026-12-23, tests/fixtures/boundary/live_recorded.json). Run
+            # the binaries that name the file, or every one when none does.
+            users = test_file_users(tree, m.group(1), rest) if tree else None
+            if users:
+                edited.update(users)
+                for b in users:
+                    clauses.add("(package(=%s) & binary(=%s))" % (pkg, b))
+            else:
+                stems[pkg] = None
         elif rest.startswith("src/") and tree and (mods := includers(tree, m.group(1), rest)):
             # An asset compiled into the crate (include_str!/include_bytes!)
             # runs the tests of the modules that include it, not the crate's
@@ -534,6 +548,41 @@ def integration_binaries(tree, crate_dir, stems):
     log("verdict=rust_integration_scoped crate=%s modules=%s ran=%d of=%d left_to_ci=%d" % (
         crate_dir, ",".join(sorted(stems)), len(picked), total, total - len(picked)))
     return picked
+
+
+def test_binary(rest):
+    """The integration test binary a path under a crate's tests/ is, or None:
+    `tests/<name>.rs` or `tests/<name>/main.rs`."""
+    m = re.match(r"^tests/([^/.]+)\.rs$", rest) or re.match(r"^tests/([^/.]+)/main\.rs$", rest)
+    return m.group(1) if m else None
+
+
+def test_file_users(tree, crate_dir, rest):
+    """The integration binaries of this crate whose source names the file
+    `rest` (a path under tests/ that is no binary) by its file name, or by
+    its directory for a shared module (tests/common/mod.rs -> `common`)."""
+    tests = os.path.join(tree, "crates", crate_dir, "tests")
+    name = os.path.basename(rest)
+    if name == "mod.rs":
+        name = os.path.basename(os.path.dirname(rest))
+    stem = name.rsplit(".", 1)[0]
+    pat = re.compile(r"\b" + re.escape(stem) + r"\b")
+    users = []
+    try:
+        entries = sorted(os.listdir(tests))
+    except OSError:
+        return []
+    for fn in entries:
+        path = os.path.join(tests, fn, "main.rs") if os.path.isdir(os.path.join(tests, fn)) else os.path.join(tests, fn)
+        if not path.endswith(".rs") or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                if pat.search(f.read()):
+                    users.append(fn[:-3] if fn.endswith(".rs") else fn)
+        except OSError:
+            continue
+    return users
 
 
 def includers(tree, crate_dir, rest):
@@ -1222,7 +1271,11 @@ def checks_leg(tree, files, added, base_tree_fn):
 # composed tree's own hook, so the gate and the push read one definition, and
 # a failure the remote's tip shares stays inherited there as it does at push.
 PUSH_HOOK_GATES = ("_spa_gates", "_harness_guard_gate", "_script_tests_gate")
-PUSH_HOOKS_TIMEOUT_S = 900
+# The pre-push checks under the land gate. 900 s ran out on 2026-12-22 at 5.8
+# load per core, after the Rust and e2e legs had passed, and the land failed
+# as unmeasured. The push runs these again; this keeps a loaded Mac from
+# failing a green land on time alone.
+PUSH_HOOKS_TIMEOUT_S = int(os.environ.get("AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S", "1800"))
 _PUSH_HOOKS_RUNNER = r"""
 import importlib.machinery, importlib.util, json, sys
 hook, composed, main, files, names = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), sys.argv[5:]

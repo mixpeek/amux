@@ -376,6 +376,26 @@ def static_readers(tmp):
     check("a test that does not read it stays out", "unrelated" in expr or "api::other" in expr, False, expr)
     expr, _ = land_gate.rust_filter(["crates/dash/src/lib.rs"], pkgs, tree)
     check("a Rust change in that crate does not pull the readers in", "package(=srv)" in expr, False, expr)
+    # A data file under tests/ is no binary (2026-12-23: binary(=fixtures) made nextest
+    # refuse the filter and the Rust leg read unmeasured).
+    for rel, text in {"crates/srv/tests/golden.rs": 'include_str!("fixtures/boundary/live_recorded.json");\n',
+                      "crates/srv/tests/fixtures/boundary/live_recorded.json": "{}\n",
+                      "crates/srv/tests/common/mod.rs": "pub fn h() {}\n",
+                      "crates/srv/tests/uses_common.rs": "mod common;\n",
+                      "crates/srv/tests/suite/main.rs": "fn t() {}\n"}.items():
+        os.makedirs(os.path.dirname(os.path.join(tree, rel)), exist_ok=True)
+        open(os.path.join(tree, rel), "w").write(text)
+    expr, _ = land_gate.rust_filter(["crates/srv/tests/fixtures/boundary/live_recorded.json"], pkgs, tree)
+    check("a fixture names no binary of its own", "binary(=fixtures)" in expr, False, expr)
+    check("  and runs the binary that reads it", "(package(=srv) & binary(=golden))" in expr, True, expr)
+    expr, _ = land_gate.rust_filter(["crates/srv/tests/common/mod.rs"], pkgs, tree)
+    check("a shared test module runs the binaries that declare it",
+          "binary(=uses_common)" in expr and "binary(=common)" not in expr, True, expr)
+    expr, _ = land_gate.rust_filter(["crates/srv/tests/suite/main.rs"], pkgs, tree)
+    check("a tests/<dir>/main.rs is the binary <dir>", "(package(=srv) & binary(=suite))" in expr, True, expr)
+    expr, _ = land_gate.rust_filter(["crates/srv/tests/fixtures/orphan.txt"], pkgs, tree)
+    check("a file no test names runs the crate's integration tests",
+          "(package(=srv) & kind(test)" in expr and "binary(=fixtures)" not in expr, True, expr)
 
 
 FAKE_CLAUDE = r'''#!/usr/bin/env python3
