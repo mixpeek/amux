@@ -46,9 +46,20 @@ test('the owner releases a held email from the banner, recorded as the proven ow
     await page.evaluate(() => (window as any)._approvalsRefresh());
     const card = page.locator('#email-approvals-banner details', { hasText: lane });
     await expect(card).toBeVisible();
+    // A refresh already on its way when the date row opens (a release elsewhere, the 60 s
+    // poll) must not close it. Held here so it always lands after the click.
+    let release: () => void = () => {}, held = 0;
+    const gate = new Promise<void>(r => { release = r; });
+    await page.route('**/api/email/approvals', async r => { const res = await r.fetch(); held++; await gate; await r.fulfill({ response: res }); });
+    await page.evaluate(() => { (window as any).__refresh = (window as any)._approvalsRefresh(); });
+    await expect.poll(() => held).toBeGreaterThan(0);
     await card.locator('button.appr-schedule').click();
     const at = page.locator(`#appr-sched-at-${id}`);
     await expect(at).toBeVisible();
+    release();
+    await page.evaluate(() => (window as any).__refresh);
+    await page.unroute('**/api/email/approvals');
+    await expect(at, 'a late refresh left the date row open').toBeVisible();
     const pad = (n: number) => String(n).padStart(2, '0');
     const when = new Date(); when.setDate(when.getDate() + 30); when.setHours(10, 0, 0, 0);
     await at.fill(`${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T10:00`);
