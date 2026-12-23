@@ -92,6 +92,23 @@ fn place(theirs: &[Change], p: u32) -> (u32, bool) {
     ((i64::from(p) + shift) as u32, false)
 }
 
+/// `new` was written from `base`, and `ours` is what `base` has become since:
+/// `ours` with only what `new` changed. Text on either side alone is kept; a
+/// line both changed keeps both.
+pub(crate) fn merge3(base: &str, ours: &str, new: &str) -> String {
+    let theirs = line_edits(base, ours);
+    let mut u: Vec<u16> = ours.encode_utf16().collect();
+    for c in line_edits(base, new).iter().rev() {
+        let m = moved(&theirs, c);
+        // Every piece still there is at or after where the new text goes.
+        for (at, len) in m.del.iter().rev() {
+            u.drain(*at as usize..(*at + *len) as usize);
+        }
+        u.splice(m.at as usize..m.at as usize, m.ins.encode_utf16());
+    }
+    String::from_utf16_lossy(&u)
+}
+
 /// What an edit names: a range of the version it was made against, or a piece
 /// of text to find.
 #[derive(Debug, Clone, PartialEq)]
@@ -216,6 +233,21 @@ mod tests {
         // Both added a line at the end: both are there, theirs first.
         let e = Edit::Range { start: units(base), end: units(base), text: "worker\n".into() };
         assert_eq!(run(base, &format!("{base}person\n"), &[e]).unwrap(), format!("{base}person\nworker\n"));
+    }
+
+    #[test]
+    fn a_whole_text_written_from_an_older_one_changes_only_what_it_changed() {
+        let base = "a\nb\nc\nd\n";
+        assert_eq!(merge3(base, "a\nNEW\nb\nc\nd\n", "a\nb\nc\nD\n"), "a\nNEW\nb\nc\nD\n");
+        // Deleted on one side and untouched on the other: gone.
+        assert_eq!(merge3(base, "a\nc\nd\n", "a\nb\nc\nd\ne\n"), "a\nc\nd\ne\n");
+        assert_eq!(merge3(base, base, "x\n"), "x\n");
+        assert_eq!(merge3(base, "x\n", base), "x\n");
+        // The same change on both sides is made once.
+        assert_eq!(merge3(base, "a\nB2\nc\nd\n", "a\nB2\nc\nD\n"), "a\nB2\nc\nD\n");
+        // Text typed inside lines the other side deleted is kept.
+        let m = merge3(base, "a\nb\nTYPED\nc\nd\n", "a\nd\n");
+        assert_eq!(m, "a\nTYPED\nd\n");
     }
 
     #[test]

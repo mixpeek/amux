@@ -851,7 +851,9 @@ impl Hub {
                 "y_saves": g.stats.y_saves,
                 "y_save_failures": g.stats.y_save_failures,
                 "y_disk_readbacks": g.stats.y_disk_readbacks,
+                "y_stale_writes_merged": super::rt_y::STALE_MERGED.load(Ordering::Relaxed),
                 "y_docs": super::rt_y::docs().rooms.lock().map(|d| d.len()).unwrap_or(0),
+                "y_docs_kept_closed": super::rt_y::docs().rooms.lock().map(|d| d.values().filter(|x| x.kept).count()).unwrap_or(0),
                 "snapshots_relayed": g.stats.snapshots,
                 "resyncs": g.stats.resyncs,
                 "refused": g.stats.refused,
@@ -1030,7 +1032,12 @@ fn y_state_on_join(room: &str, fresh: bool) -> Option<Value> {
         ensure_y_saver();
         docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
     }
-    let d = docs.get(room)?;
+    let d = docs.get_mut(room)?;
+    if d.kept {
+        // Kept since its last page left: read the file again before showing it.
+        super::rt_y::save_room(d, Instant::now(), false);
+        d.kept = false;
+    }
     Some(json!({"type": "y_state", "room": room, "u": super::rt_y::b64(&d.state(None)), "sv": super::rt_y::b64(&d.state_vector()), "disk": d.disk_state()}))
 }
 
@@ -1040,7 +1047,9 @@ fn y_close(room: &str) {
     if let Some(mut d) = docs.remove(room) {
         if let super::rt_y::Saved::Failed(e) = super::rt_y::save_room(&mut d, Instant::now(), true) {
             tracing::warn!(room, error = %e, verdict = "rt_y_save_failed", "a Yjs doc could not be saved when its room emptied");
+            return;
         }
+        super::rt_y::keep_closed(&mut docs, room, d);
     }
 }
 
@@ -1090,7 +1099,7 @@ pub(crate) fn file_room(path: &Path) -> String {
 pub(crate) fn doc_text(path: &Path) -> Result<(String, bool), String> {
     let docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(d) = docs.get(&file_room(path)).filter(|d| d.is_markdown()) {
-        return Ok((d.text(super::rt_y::MD_TEXT), true));
+        return Ok((d.text(super::rt_y::MD_TEXT), !d.kept));
     }
     std::fs::read_to_string(path).map(|t| (t, false)).map_err(|e| e.to_string())
 }
@@ -1110,9 +1119,14 @@ pub(crate) fn edit_doc(path: &Path, version: Option<&str>, edits: &[super::doc_m
     let mut g = hub().inner.lock().unwrap_or_else(|p| p.into_inner());
     let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(d) = docs.get_mut(&room).filter(|d| d.is_markdown()) {
+        let open = !d.kept;
+        if d.kept {
+            // Its file may have changed since the last pass, with nobody to tell.
+            save_room(d, Instant::now(), false);
+        }
         let (changes, merged) = plan(&d.text(MD_TEXT))?;
         if changes.is_empty() {
-            return Ok(Edited { text: d.text(MD_TEXT), changes: 0, merged, open: true });
+            return Ok(Edited { text: d.text(MD_TEXT), changes: 0, merged, open });
         }
         let update = d.edit(&changes, &who.name);
         drop(docs);
@@ -1131,7 +1145,7 @@ pub(crate) fn edit_doc(path: &Path, version: Option<&str>, edits: &[super::doc_m
                 // The last page left, and closing the room saved it.
                 None => std::fs::read_to_string(path).map_err(|e| NotEdited::Failed(e.to_string()))?,
             };
-            return Ok(Edited { text, changes: changes.len(), merged, open: true });
+            return Ok(Edited { text, changes: changes.len(), merged, open });
         }
         return Err(NotEdited::Failed("the edit is in the open document but could not be saved to the file yet; it is retried".into()));
     }
@@ -1146,7 +1160,12 @@ pub(crate) fn edit_doc(path: &Path, version: Option<&str>, edits: &[super::doc_m
             return Err(NotEdited::Failed(e));
         }
     }
-    Ok(Edited { text: d.text(MD_TEXT), changes: changes.len(), merged, open: false })
+    let text = d.text(MD_TEXT);
+    if is_md_room(&room) && super::rt_y::keep_closed(&mut docs, &room, d) {
+        drop(docs);
+        ensure_y_saver();
+    }
+    Ok(Edited { text, changes: changes.len(), merged, open: false })
 }
 
 /// The `from` of a change the server makes for a caller, from what it proved.
@@ -1183,6 +1202,7 @@ pub(crate) fn y_save_pass() {
                 saved.push((room.clone(), disk));
             }
         }
+        super::rt_y::drop_kept(&mut docs);
     }
     if saves == 0 && failures == 0 && relay.is_empty() && gone.is_empty() && saved.is_empty() {
         return;

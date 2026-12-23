@@ -41,3 +41,25 @@ status line ("Live · gtm is editing").
 
 CLI: `amux doc read <file>`, `amux doc edit <file> --version V --find X --replace Y`, or
 `--edits-stdin` with JSON.
+
+## A whole file written from an older read
+
+A worker that writes the file directly (a script, a redirect) may be working from a read made
+before someone typed. The room used to take that file as the newest text and delete what was
+typed, from every page and from disk.
+
+Now each open document remembers what its file held for the last 30 minutes. A file found
+changed on disk is compared with those texts. When it shares more lines with one from before
+something was typed than with the newest, it was written from that older read, so only what the
+writer changed since is taken and the typed text stays. The log says
+`rt_y_stale_write_merged`, and `/api/debug/rt` counts them (`y_stale_writes_merged`).
+
+- A document someone typed in is watched for those 30 minutes after its last page closes.
+- A writer known to have had the newest text is taken at its word: a save that named its
+  version, a restore, an upload over the file, and a file tool that edits in place (the status
+  hook reports the bytes it started from).
+- A script that read the newest text and deleted a person's fresh line looks the same as one
+  that never saw it. The line stays. To delete it, use the edit call.
+- The memory is the server's: a restart forgets it, and a stale write after that is taken whole.
+  File versions still hold what it replaced.
+- `AMUX_DOC_STALE_GUARD_MINS` sets the 30 minutes; 0 turns this off.

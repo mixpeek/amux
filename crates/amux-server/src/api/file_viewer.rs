@@ -1027,6 +1027,10 @@ async fn put_file(req: Request) -> Response {
     }
     // Keep what is on disk before replacing it (docs/design/universal-versioning.md).
     super::versions::record_pre_image(&p);
+    if let (Some(_), Some(text)) = (body.get("expected_etag").and_then(Value::as_str), body.get("content").and_then(Value::as_str)) {
+        // Checked above: this save had the newest text, so what it leaves out it deleted.
+        super::rt_y::expect_write(&p, text.as_bytes());
+    }
     let written = match binary {
         Some(b64) => match base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
             Ok(bytes) => write_atomic(&p, &bytes),

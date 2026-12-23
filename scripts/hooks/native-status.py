@@ -348,6 +348,7 @@ def observe(data, root, worker, run, provider, occurred_at):
             payload['tool'] = {'name': str(data.get('tool_name') or '')[:80], 'paths': written}
         if pre:
             payload['pre_image'] = pre
+            payload['pre_image_tool'] = str(data.get('tool_name') or '')[:80]
         target = folder / ('%020d.json' % seq)
         if agent:
             payload['subagent'] = True

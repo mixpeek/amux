@@ -1720,6 +1720,7 @@ async fn upload(req: Request) -> Response {
         // cannot disagree about atomicity or collision names.
         let on_existing = if overwrite {
             super::versions::record_pre_image(&dest);
+            super::rt_y::expect_write(&dest, &part.data);
             super::upload::OnExisting::Replace
         } else {
             super::upload::OnExisting::Suffix
