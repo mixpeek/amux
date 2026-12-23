@@ -689,6 +689,16 @@ fn apply(
         }
     }
     let origin = message_origin(conn, message_id)?;
+    let mtype: String = conn
+        .query_row("SELECT COALESCE(type,'') FROM cmd_history WHERE id=?1", [message_id], |r| r.get(0))
+        .unwrap_or_default();
+    let redirected = if mtype == "schedule" { schedule_steps_onto_named_card(d, text, rows) } else { None };
+    if let Some((_, card)) = &redirected {
+        tracing::info!(message_id, session, card = %card, measured = true, n_considered = 1,
+            verdict = "intake_schedule_appended_to_named_card",
+            "a schedule prompt naming an open card appended to it instead of creating a card about it");
+    }
+    let d = redirected.as_ref().map(|(d, _)| d).unwrap_or(d);
     let now = chrono::Utc::now().timestamp();
     let stamp = chrono::Local::now().format("%H:%M").to_string();
     let mut events = vec![];
@@ -1005,6 +1015,48 @@ pub(crate) async fn capture(state: &AppState, id: i64, session: &str) -> bool {
     }
     true
 }
+/// A schedule's prompt that interpretation could not structure files no card.
+/// Its text already reached the worker, and the schedule fires again, so a
+/// "Structure request" card asked the worker to reconcile an "owner request"
+/// that was the harness's own wake. summon-project, 2026-12-23: SCHED-5226's
+/// idle-recovery prompt became SP-1329, and the next wake, naming SP-1329,
+/// became SP-1330 about claiming it. Owner and peer messages keep the card.
+async fn retire_uninterpreted_schedule(state: &AppState, id: i64, session: &str) -> anyhow::Result<()> {
+    let result = json!({"state": "not_carded", "reason": "schedule prompt not interpreted; delivered to the worker as is"}).to_string();
+    state
+        .store
+        .write_async(move |c| {
+            c.execute(
+                "UPDATE cmd_history SET capture_pending=0, intake_result=?2 WHERE id=?1 AND capture_pending!=0",
+                rusqlite::params![id, result],
+            )?;
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        })
+        .await?;
+    tracing::warn!(message_id = id, session, measured = true, n_considered = 1, verdict = "intake_schedule_not_carded",
+        "a schedule prompt interpretation could not structure was left uncarded; the worker already has its text");
+    Ok(())
+}
+
+/// A schedule's step that would create a card while its text names one of the
+/// lane's open cards appends to that card instead. A wake that says "claim
+/// SP-1329" is about SP-1329; a new card "Claim and execute SP-1329" is work
+/// about the wake (summon-project, 2026-12-23, SP-1330).
+fn schedule_steps_onto_named_card(d: &Decision, text: &str, rows: &[Candidate]) -> Option<(Decision, String)> {
+    let named = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .find_map(|w| rows.iter().find(|r| r.id.eq_ignore_ascii_case(w)))?;
+    if !d.tasks.iter().any(|t| t.existing_id.is_none() && t.action == "create") {
+        return None;
+    }
+    let mut out = d.clone();
+    for t in out.tasks.iter_mut().filter(|t| t.existing_id.is_none() && t.action == "create") {
+        t.existing_id = Some(named.id.clone());
+        t.action = "append".into();
+    }
+    Some((out, named.id.clone()))
+}
+
 /// Failed interpretation is a bounded intake investigation on the SAME board,
 /// not an immortal pending receipt or a fabricated implementation task. The
 /// normal dispatcher/lease/gates own recovery, so there is no second retry loop.
@@ -1201,7 +1253,9 @@ pub(crate) async fn capture_inner(
     }
     if attempts >= ATTEMPT_LIMIT {
         // Do not race a live second attempt; its lease lasts until retry.
-        if retry <= now {
+        if retry <= now && kind == "schedule" {
+            retire_uninterpreted_schedule(state, id, session).await?;
+        } else if retry <= now {
             hand_intake_to_worker(state, id, session, &text, saved.as_deref()).await?;
         }
         return Ok(());
@@ -2311,6 +2365,42 @@ mod tests {
             ),
             "{who} must keep every prior criterion and add new ones once"
         );
+    }
+
+/// summon-project, 2026-12-23: a scheduled wake naming SP-1329 was planned as
+    /// a new card "Claim and execute SP-1329" (SP-1330). A schedule naming an
+    /// open card appends to it; an owner message naming one still creates.
+    #[test]
+    fn a_scheduled_wake_naming_an_open_card_appends_to_it_instead_of_creating() {
+        let run = |mtype: &str| {
+            let c = crate::db::migrate::test_memdb();
+            let named = bs::create_issue(&c, &new_issue("fixture", "Idle recovery review", "the open card", "investigation"), 1).unwrap();
+            let text = format!("Summon idle recovery · claim · {}. Recheck ownership.", named.id);
+            c.execute(
+                "INSERT INTO cmd_history(id,session,text,type,ts,capture_pending,origin) VALUES (1,'fixture',?1,?2,1,1,'[SCHED-5226] wake')",
+                rusqlite::params![text, mtype],
+            )
+            .unwrap();
+            let (rows, _) = candidates(&c, "fixture", &text, 24).unwrap();
+            let mut d = plan();
+            d.tasks.truncate(1);
+            d.tasks[0].existing_id = None;
+            d.tasks[0].action = "create".into();
+            d.tasks[0].title = format!("Claim and execute {}", named.id);
+            apply(&c, 1, "fixture", &text, &d, &rows, &json!({})).unwrap();
+            let n: i64 = c.query_row("SELECT count(*) FROM issues", [], |r| r.get(0)).unwrap();
+            (n, bs::get_issue(&c, &named.id).unwrap().unwrap())
+        };
+        let (n, card) = run("schedule");
+        assert_eq!(n, 1, "a scheduled wake naming an open card creates no card about it");
+        assert!(card.desc.contains("Request MSG-1"), "it appends to the named card: {:?}", card.desc);
+        let (n, _) = run("user");
+        assert_eq!(n, 2, "an owner message keeps its planned card");
+        // And a schedule prompt interpretation gave up on files no
+        // "Structure request" card (SP-1329); owner and peer messages still do.
+        let src = include_str!("board_lifecycle.rs");
+        assert!(src.contains("if retry <= now && kind == \"schedule\" {\n            retire_uninterpreted_schedule("),
+            "the give-up path must route a schedule away from hand_intake_to_worker");
     }
 
     #[test]
