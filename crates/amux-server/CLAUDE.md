@@ -68,6 +68,11 @@ its task-like messages become cards, and its next start carries the board instru
 (`isolated_board_context`). The board is never a message: no card note is typed into an isolated
 worker, or out of one into another worker (`isolated_card_note_refusal`).
 
+Event subscriptions are not an exception: a `send` subscription into an isolated worker is
+refused when it is made or edited (422 `target_isolated`), and a send refused at fire time goes to
+the owner in Messages and does not count as a fire. Such a worker's events reach it through the
+owner: a `notify` subscription, or its own schedule (`amux wake`) that reads its inbox.
+
 A chat speaks for the owner: a worker's Chat tab or a `chat`-type worker can read, send to,
 queue for and leave card notes that reach any worker, isolated included.
 
