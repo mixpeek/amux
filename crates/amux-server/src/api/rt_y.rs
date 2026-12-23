@@ -271,6 +271,17 @@ pub(crate) fn backing_for(home: &Path, room: &str) -> Option<Backing> {
     (lower.ends_with(".md") || lower.ends_with(".markdown")).then(|| Backing::Markdown(PathBuf::from(path)))
 }
 
+/// Whether a markdown file can be a room's doc: small enough and text, or not
+/// there yet. One that cannot is not opened as an empty doc: its page showed
+/// nothing, and the first key typed replaced the file (2026-12-23).
+pub(crate) fn can_open(b: &Backing) -> bool {
+    let Backing::Markdown(p) = b else { return true };
+    match std::fs::metadata(p) {
+        Ok(m) => m.len() <= MAX_MD_BYTES && std::fs::read_to_string(p).is_ok(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 fn mtime(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }

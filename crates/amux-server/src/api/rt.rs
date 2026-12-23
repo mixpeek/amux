@@ -745,6 +745,11 @@ impl Hub {
                             return;
                         };
                         let ident = g.clients[&cid].ident.clone();
+                        let held = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&room);
+                        if !held && super::rt_y::backing_for(&crate::config::amux_home(), &room).is_some_and(|b| !super::rt_y::can_open(&b)) {
+                            g.error(cid, Some(&room), "not_live", "this file is too large or not text, so it has no live document");
+                            return;
+                        }
                         let applied = {
                             let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
                             let home = crate::config::amux_home();
@@ -1071,6 +1076,11 @@ fn y_state_on_join(room: &str, fresh: bool) -> Option<Value> {
     let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
     if !docs.contains_key(room) {
         let backing = super::rt_y::backing_for(&home, room)?;
+        if !super::rt_y::can_open(&backing) {
+            // No doc: the page keeps the text it loaded and saves as usual.
+            tracing::info!(room, verdict = "rt_y_file_not_live", measured = true, n_considered = 1, "a markdown file is too large or not text; its page saves it without a live document");
+            return None;
+        }
         docs.insert(room.to_string(), super::rt_y::YRoom::open(backing));
         drop(docs);
         ensure_y_saver();
@@ -1496,6 +1506,34 @@ mod tests {
         assert_eq!(of_type(&bm, "error")[0]["code"], "reload_needed");
         h.disconnect(b);
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "# Plan\n");
+    }
+
+    /// A markdown file past the room's limit and under the viewer's opened as
+    /// an empty doc: a blank page, and typing in it replaced the file.
+    #[test]
+    fn a_markdown_file_a_room_cannot_hold_is_never_opened_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = "a line of text\n".repeat(300_000);
+        assert!(big.len() as u64 > super::super::rt_y::MAX_MD_BYTES);
+        for (name, bytes) in [("big.md", big.into_bytes()), ("latin1.md", b"caf\xe9\n".to_vec())] {
+            let f = dir.path().join(name);
+            std::fs::write(&f, &bytes).unwrap();
+            let room = format!("file:{}", f.canonicalize().unwrap().display());
+            let h = Hub::default();
+            let (a, ao) = h.connect(owner(), "ws");
+            send(&h, a, json!({"t": "join", "room": room, "v": 2}));
+            assert!(of_type(&msgs(&ao), "y_state").is_empty(), "{name}: no empty doc is offered");
+            let typed = yrs::Doc::new();
+            let u = {
+                use yrs::{ReadTxn, Text, Transact};
+                typed.get_or_insert_text("content").insert(&mut typed.transact_mut(), 0, "x");
+                super::super::rt_y::b64(&typed.transact().encode_state_as_update_v1(&yrs::StateVector::default()))
+            };
+            send(&h, a, json!({"t": "y", "room": room, "v": 2, "u": u}));
+            assert_eq!(of_type(&msgs(&ao), "error")[0]["code"], "not_live", "{name}");
+            h.disconnect(a);
+            assert_eq!(std::fs::read(&f).unwrap(), bytes, "{name} is untouched");
+        }
     }
 
     #[test]

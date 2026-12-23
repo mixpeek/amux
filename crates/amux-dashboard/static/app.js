@@ -42103,6 +42103,15 @@ function _mdxHistReset(ta) {
   _mdx.undoAt = 0; _mdx.undoOpen = false; _mdx.undoLast = 0;
 }
 function _mdxHistRecord(ta, e) {
+  if (_mdxLiveOn()) {
+    // Live, undo is the shared document's own (_mdxHistStep); this only says
+    // whether the change that follows starts a new step.
+    const now = Date.now(), typing = !_mdx.undoTool && e && /^(insertText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || '');
+    if (!(typing && _mdx.undoOpen && now - _mdx.undoLast < _MDX_UNDO_GAP_MS)) _mdxLive.undo.stopCapturing();
+    _mdx.undoOpen = typing && !/\s$/.test((e && e.data) || '') && e.inputType !== 'insertLineBreak';
+    _mdx.undoLast = now; _mdx.undoTool = false;
+    return;
+  }
   if (!_mdx.undo) { _mdxHistReset(ta); return; }
   const top = _mdx.undo[_mdx.undoAt];
   if (top && top.v === ta.value) return;
@@ -42125,6 +42134,24 @@ function _mdxHistRecord(ta, e) {
 function _mdxHistStep(dir) {
   const ta = document.getElementById('file-edit-ta');
   if (!ta || ta.readOnly) return;
+  if (_mdxLiveOn()) {
+    // A saved copy of the whole text would take back what others wrote since,
+    // and was never sent, so the next key deleted it for everyone (2026-12-23).
+    // The document undoes this page's own edits and nobody else's.
+    const was = ta.value;
+    ta.focus();
+    if (!(dir < 0 ? _mdxLive.undo.undo() : _mdxLive.undo.redo())) { _mdxBeacon(dir < 0 ? 'undo_none' : 'redo_none', {}); return; }
+    const now = _mdxLive.h.doc.getText('content').toString();
+    let q = 0; while (q < now.length && q < was.length && now[now.length - 1 - q] === was[was.length - 1 - q]) q++;
+    let p = 0; while (p < now.length - q && p < was.length - q && now[p] === was[p]) p++;
+    ta.value = now;
+    ta.setSelectionRange(Math.max(p, now.length - q), Math.max(p, now.length - q));
+    _mdx.undoOpen = false;
+    _mdxLive.text = now; _mdxLiveSeen(now); _fileData.content = now;
+    _mdxChanged();
+    _mdxLevelSync();
+    return;
+  }
   if (!_mdx.undo) _mdxHistReset(ta);
   const to = _mdx.undoAt + dir;
   ta.focus();
@@ -98297,6 +98324,11 @@ async function rtJoinY(room, handlers) {
 const _mdxLive = { h: null, path: null, text: '', rel: null, saved: null, recent: [], retry: 0 };
 function _mdxLiveStop() {
   if (_mdxLive.h) { try { _mdxLive.h.leave(); } catch (e) { console.warn('[rt] leaving the markdown room failed', e); } }
+  if (_mdxLive.undo) {
+    _mdxLive.undo.destroy(); _mdxLive.undo = null;
+    // Undo starts again from the text as it is: it held other people's edits.
+    const ta = document.getElementById('file-edit-ta'); if (ta) _mdxHistReset(ta);
+  }
   _mdxPeersClear();
   _mdxLive.h = null; _mdxLive.path = null; _mdxLive.text = ''; _mdxLive.saved = null; _mdxLive.recent = []; _mdxLive.by = null;
   if (_fileData) delete _fileData.rtLive;
@@ -98342,7 +98374,7 @@ function _mdxLiveRetry() {
   _mdxLiveStart(_fileData);
 }
 setInterval(_mdxLiveRetry, 3000);
-function _mdxLiveOn() { return !!(_mdxLive.h && _mdxLive.h.isReady() && _fileData && _fileData.path === _mdxLive.path); }
+function _mdxLiveOn() { return !!(_mdxLive.h && _mdxLive.undo && _mdxLive.h.isReady() && _fileData && _fileData.path === _mdxLive.path); }
 // ── Who else is in the document, and where ──
 //
 // Every participant has a caret and selection in one colour, a name beside the
@@ -98533,6 +98565,8 @@ async function _mdxLiveStart(data) {
         // Until the server names a save, the file as this page opened it.
         _mdxLive.saved = { text: _fileData.content || '', etag: _fileData.etag || null };
         _mdxLiveSeen(server);
+        // Steps are split by hand (_mdxHistRecord), as they are for a file that is not live.
+        _mdxLive.undo = new h.Y.UndoManager(doc.getText('content'), { trackedOrigins: new Set(['local']), captureTimeout: 1e9 });
         _mdxLiveSaved(m && m.disk);
         if (ta && ta.value !== server) {
           if (ta.value === (_fileData.content || '')) { ta.value = server; _mdxHistReset(ta); }
