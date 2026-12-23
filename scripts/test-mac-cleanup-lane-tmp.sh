@@ -4,6 +4,9 @@
 # and no process works inside it (2026-10-04: 101 GB idle in lane TMPDIRs),
 # and never an entry a live schedule names or a small file (2026-10-06).
 set -uo pipefail
+# Never the live worktrees: each full run spent up to 120 s on them and could remove one.
+export AMUX_CLEANUP_WORKTREE_ROOTS=/nonexistent/amux-test@1 AMUX_CLEANUP_WORKTREE_REPOS=/nonexistent/amux-test AMUX_CLEANUP_WORKTREE_TASK_GLOB=""
+export AMUX_CLEANUP_WRITERS_BUDGET_S="${AMUX_CLEANUP_WRITERS_BUDGET_S:-1}"   # under a full disk each run hunted real files for 2 minutes
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/lt.XXXXXX")"; R="$T/root"
 mkdir -p "$R/lane1/oldidle/sub" "$R/lane1/fresh" "$R/lane1/oldtopfreshinside/deep" "$R/lane2/inuse" "$R/lane4/scheddir"

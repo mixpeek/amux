@@ -1029,9 +1029,12 @@ vm_reference_report() {
 # A disk under _disks/ with no ~/.colima/_lima/<name> instance directory cannot be
 # booted by any VM unless a profile of that exact name is recreated, so it reads
 # ORPHANED. A missing root says so instead of reading as clean.
+# A disk tiering has moved is a link to the cold drive: it holds none of this
+# disk, so it is counted apart. Counted here, 150G of three such disks sent a
+# disk RCA after VMs that had moved two days before (2026-12-23).
 lima_disks_report() { # <lima_root> [show_kb]
   local root=$1 show=${2:-10485760} d name kb reg state age running
-  local n=0 total=0 orph=0 runn=0 detail=""
+  local n=0 total=0 orph=0 runn=0 away=0 detail=""
   if [ ! -d "$root" ]; then
     echo "mac-cleanup: lima disks: no lima root at $root (not present)"; return 0
   fi
@@ -1041,6 +1044,7 @@ lima_disks_report() { # <lima_root> [show_kb]
     name=$(basename "$(dirname "$d")")
     kb=$(ls -lsk "$d" 2>/dev/null | awk '{print $1+0}')
     kb=${kb:-0}
+    if [ -L "$(dirname "$d")" ]; then away=$((away+kb)); continue; fi
     n=$((n+1)); total=$((total+kb))
     if printf '%s\n' "$running" | grep -qx -- "$name"; then state=running; runn=$((runn+kb))
     elif [ -d "$root/$name" ]; then state=stopped
@@ -1053,8 +1057,9 @@ lima_disks_report() { # <lima_root> [show_kb]
       detail="${detail}mac-cleanup:   $(fmt_kb "$kb") ${name} ${state} (last written ${age}d ago)"$'\n'
     fi
   done
-  if [ "$n" = 0 ]; then echo "mac-cleanup: lima disks: none under $root/_disks"; return 0; fi
-  echo "mac-cleanup: lima disks: ${n} ($(fmt_kb "$total") allocated, $(fmt_kb "$orph") ORPHANED with no registered VM, $(fmt_kb "$runn") in running VMs)"
+  local moved=""; [ "$away" = 0 ] || moved="; $(fmt_kb "$away") more moved to another drive by tiering, none of it on this disk"
+  if [ "$n" = 0 ]; then echo "mac-cleanup: lima disks: none under $root/_disks$moved"; return 0; fi
+  echo "mac-cleanup: lima disks: ${n} ($(fmt_kb "$total") allocated, $(fmt_kb "$orph") ORPHANED with no registered VM, $(fmt_kb "$runn") in running VMs)$moved"
   printf '%s' "$detail"
 }
 

@@ -4,6 +4,9 @@
 # VM restarted any way but `colima start` left lanes on "context not found":
 # gs12-tiering, 2026-10-03). Runs keep_docker_context against a stub docker.
 set -uo pipefail
+# Never the live worktrees: each full run spent up to 120 s on them and could remove one.
+export AMUX_CLEANUP_WORKTREE_ROOTS=/nonexistent/amux-test@1 AMUX_CLEANUP_WORKTREE_REPOS=/nonexistent/amux-test AMUX_CLEANUP_WORKTREE_TASK_GLOB=""
+export AMUX_CLEANUP_WRITERS_BUDGET_S="${AMUX_CLEANUP_WRITERS_BUDGET_S:-1}"   # under a full disk each run hunted real files for 2 minutes
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/kc.XXXXXX")"
 mkdir -p "$T/bin"

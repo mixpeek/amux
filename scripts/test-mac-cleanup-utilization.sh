@@ -8,6 +8,9 @@
 # worker's pane. Every input here is a fixture: the /api/resources payload, the
 # ps snapshot, and renice (which records instead of acting).
 set -euo pipefail
+# Never the live worktrees: each full run spent up to 120 s on them and could remove one.
+export AMUX_CLEANUP_WORKTREE_ROOTS=/nonexistent/amux-test@1 AMUX_CLEANUP_WORKTREE_REPOS=/nonexistent/amux-test AMUX_CLEANUP_WORKTREE_TASK_GLOB=""
+export AMUX_CLEANUP_WRITERS_BUDGET_S="${AMUX_CLEANUP_WRITERS_BUDGET_S:-1}"   # under a full disk each run hunted real files for 2 minutes
 HERE=$(cd "$(dirname "$0")" && pwd)
 TICK="$HERE/mac-cleanup-tick.sh"
 FIX=$(mktemp -d "${TMPDIR:-/tmp}/util.XXXXXX")
