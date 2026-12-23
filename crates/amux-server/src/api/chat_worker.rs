@@ -2347,7 +2347,7 @@ async fn reattach_turn(state: &AppState, name: &str, turn_id: &str, files: TurnF
 /// The in-flight message to send again after a restart, when there is one to
 /// send: recorded by this version (`chat_inflight_item`), for this turn, and
 /// not itself a re-send (one automatic retry, then the error).
-fn resend_item(meta: &Value, turn: &str) -> Option<Queued> {
+fn resend_item(meta: &serde_json::Map<String, Value>, turn: &str) -> Option<Queued> {
     if turn.is_empty() {
         return None;
     }
