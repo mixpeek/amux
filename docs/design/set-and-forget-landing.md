@@ -220,3 +220,56 @@ review field, and the wake path. Still open:
 3. `[owner]`-tier changes stay on the local gate, so one batch can need two
    executors. Proposal: the service splits an owner-tier entry into its own
    batch.
+
+## Stage 2 status (2026-12-23 evening)
+
+### Built
+
+- **One poller for CI waits** (`scripts/land_gate.py`, `ci_state`,
+  `ci_poll_all`). Gates register `land-ci/<id>` under `~/.amux/land-ci/out`.
+  Per 30 s interval one gate (whoever creates that interval's tick file) lists
+  the workflow's dispatched runs once for every registered ref and writes each
+  ref's run and jobs to `~/.amux/land-ci/state`. A gate with stale or missing
+  state polls itself, so a dead poller strands nobody. A run's deadline counts
+  from its start; time queued on GitHub has its own bound
+  (`AMUX_LAND_GATE_CI_QUEUE_MAX_S`, 6 h). Log: `verdict=land_ci_poll`. The same
+  poller is where the pool's `land.yml` runs plug in (match `land <id>`, read
+  the `land-verdict` artifact instead of jobs).
+- **Flaky quarantine** (`quarantine_update`). The list is a host file,
+  `~/.amux/land-gate/quarantine.json`, beside the gate receipts: it is machine
+  state about test behaviour, so it should not cost a commit to change. A test a
+  leg names as `flaky` or `inherited`, or that a pool verdict lists, is added
+  with one board card. It never blocked a land and still does not. Nothing is
+  skipped, so the suite keeps running and reporting it. It leaves after
+  `AMUX_LAND_GATE_QUARANTINE_CLEAN_N` (5) gates in a row ran its leg and did not
+  name it. Log: `verdict=land_quarantine_added` / `_released`.
+- **Pre-commit on a critical host** skips its workspace lint run for a Rust
+  commit and logs `verdict=precommit_rust_deferred_critical`.
+
+### queueGate for amux: not enabled, and why
+
+The owner's authority covered turning on `land_queue` batching and bisect plus
+`land_red` revert-on-red for amux, on condition of showing it end to end on a
+temp repo first. That condition was not met, and enabling it today would make
+landing slower. What breaks:
+
+1. `amux land` runs the full local land gate before it posts to the server
+   queue (the gate block precedes the contract-rule-5 block in `cmd_land`). With
+   `queueGate` declared every land is gated twice: locally, then by the queue.
+2. The queue's own gate leg (`land_queue.rs`, `land_gate_leg`) runs
+   `land_gate.py --pre-push` per span, which requires each commit's local
+   receipt. So the local gate cannot simply be dropped from the client path
+   without changing that leg to accept the queue's own verdict.
+3. `land_red` judges pushes by `amux.queueChecks` workflow runs on GitHub. A
+   temp local repo has none, so revert-on-red cannot be shown end to end there.
+   Its Rust tests (`a_confirmed_red_reverts_the_one_land_through_the_queue_exactly_once`,
+   `a_red_that_passes_its_rerun_is_flaky_and_reverts_nothing`, and the bisect
+   test `a_red_batch_is_bisected_so_only_the_red_commit_is_refused`) cover it
+   on temp repos with a stub, but no Rust build could start on this host in 30
+   minutes today, so they were not run.
+
+To make it work: with `queueGate` declared, `cmd_land` posts first and lets the
+queue run the gate (the pool or the CI line as executor); `land_gate_leg`
+accepts the gate verdict it just computed instead of a client receipt; and
+`amux.queueChecks = gate` with `amux.queueOnRed = revert`. Turning it off again
+is deleting `.amux/land.conf`, or `AMUX_LAND_QUEUE_DECLARED=0` in server.env.

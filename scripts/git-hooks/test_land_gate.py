@@ -312,9 +312,49 @@ def main():
     unbuilt_exclusions_are_pruned()
     e2e_serves_the_composed_tree(tmp)
     rust_leg_goes_to_ci(tmp)
+    flaky_tests_are_quarantined(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
+
+
+def flaky_tests_are_quarantined(tmp):
+    """Set-and-forget item 3: a flaky or inherited test goes on the quarantine
+    list with one card, stays while it recurs, and leaves after N clean runs of
+    its leg; the pool's [{leg, test}] lists feed the same list."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate as lg
+    saved = (lg.LOG, lg.QUARANTINE_CLEAN_N)
+    lg.LOG = os.path.join(tmp, "q-land-gate.log")
+    lg.QUARANTINE_CLEAN_N = 2
+    os.environ["AMUX_LAND_GATE_QUARANTINE"] = os.path.join(tmp, "q", "quarantine.json")
+    cards = []
+
+    def card(leg, test, why):
+        cards.append((leg, test, why))
+        return "AF-%d" % len(cards)
+    try:
+        legs = {"rust": {"verdict": "rust_pass", "flaky": ["srv::a::flaps"], "inherited": []},
+                "e2e": {"verdict": "e2e_pass", "inherited": ["[desktop] board.spec.ts > drags"]}}
+        added, _ = lg.quarantine_update(legs, card=card)
+        check("quarantine: a flaky and an inherited test are added, one card each",
+              (sorted(added), len(cards)), (["e2e::[desktop] board.spec.ts > drags", "rust::srv::a::flaps"], 2))
+        added, _ = lg.quarantine_update(legs, card=card)
+        check("quarantine: a test that recurs files no second card", (added, len(cards)), ([], 2))
+        calm = {"rust": {"verdict": "rust_pass"}, "e2e": {"verdict": "e2e_not_affected"}}
+        lg.quarantine_update(calm, card=card)
+        _, released = lg.quarantine_update(calm, card=card)
+        check("quarantine: N clean runs of its leg release it; a leg that did not run counts nothing",
+              released, ["rust::srv::a::flaps"])
+        q = json.load(open(os.environ["AMUX_LAND_GATE_QUARANTINE"]))
+        check("quarantine: the e2e test stays (its leg never ran)", sorted(q), ["e2e::[desktop] board.spec.ts > drags"])
+        added, _ = lg.quarantine_update({}, extra=[{"leg": "checks", "test": "site header", "why": "inherited"}], card=card)
+        check("quarantine: a pool verdict's list feeds it", added, ["checks::site header"])
+        check("quarantine: added and released are logged",
+              all(w in open(lg.LOG).read() for w in ("land_quarantine_added", "land_quarantine_released")), True)
+    finally:
+        lg.LOG, lg.QUARANTINE_CLEAN_N = saved
+        os.environ.pop("AMUX_LAND_GATE_QUARANTINE", None)
 
 
 def rust_leg_goes_to_ci(tmp):

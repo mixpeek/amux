@@ -1985,6 +1985,83 @@ def covered_commits():
 
 # ---------- the two entry points ----------
 
+# ---------- flaky quarantine ----------
+# (2026-12-23, docs/design/set-and-forget-landing.md, "Flaky quarantine".) A
+# test a leg names as flaky (failed, then passed on rerun) or inherited (fails
+# on main too) already does not block a land. It also goes on a quarantine
+# list, ~/.amux/land-gate/quarantine.json beside the receipts, with one board
+# card when it first arrives, so somebody fixes it rather than everybody
+# stepping around it. Nothing is skipped: the suite keeps running it and the
+# gate keeps reporting it. It leaves the list after AMUX_LAND_GATE_QUARANTINE_CLEAN_N
+# (5) gates in a row ran its leg and did not name it. The runner pool's
+# land-verdict.json `flaky` and `inherited` lists ([{leg, test}]) feed the same
+# function. Log: verdict=land_quarantine_added / _released.
+QUARANTINE_CLEAN_N = int(os.environ.get("AMUX_LAND_GATE_QUARANTINE_CLEAN_N", "5"))
+QUARANTINE_LEGS = ("rust", "e2e", "checks")
+
+
+def quarantine_path():
+    return os.environ.get("AMUX_LAND_GATE_QUARANTINE") or os.path.join(
+        os.environ.get("AMUX_HOME") or os.path.expanduser("~/.amux"), "land-gate", "quarantine.json")
+
+
+def quarantine_card(leg, test, why):
+    """One board card for a newly quarantined test; returns its id or ""."""
+    title = "land_flaky: %s %s (%s)" % (leg, test[:160], why)
+    try:
+        r = subprocess.run(["amux", "board", "add", "--stdin"], input=title, capture_output=True, text=True, timeout=60)
+        m = re.search(r"\b([A-Z]+-\d+)\b", r.stdout + r.stderr)
+        return m.group(1) if m else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def quarantine_update(legs, extra=(), card=quarantine_card, now=time.time):
+    """legs: the gate's legs; extra: [{leg, test, why}] from a pool verdict.
+    Returns (added, released) as lists of "leg::test"."""
+    path = quarantine_path()
+    try:
+        with open(path) as f:
+            q = json.load(f)
+    except (OSError, ValueError):
+        q = {}
+    named = {}
+    for leg in QUARANTINE_LEGS:
+        v = legs.get(leg) or {}
+        for why in ("flaky", "inherited"):
+            for t in v.get(why) or []:
+                named.setdefault("%s::%s" % (leg, t), (leg, t, why))
+    for e in extra:
+        if e.get("leg") and e.get("test"):
+            named.setdefault("%s::%s" % (e["leg"], e["test"]), (e["leg"], e["test"], e.get("why") or "flaky"))
+    added, released = [], []
+    for key, (leg, t, why) in named.items():
+        if key in q:
+            q[key]["clean"] = 0
+            continue
+        q[key] = {"leg": leg, "test": t, "why": why, "since": now(), "clean": 0, "card": card(leg, t, why)}
+        added.append(key)
+        log("verdict=land_quarantine_added leg=%s why=%s card=%s test=%s" % (leg, why, q[key]["card"] or "-", t[:200]))
+    for key, e in list(q.items()):
+        if key in named:
+            continue
+        v = legs.get(e["leg"]) or {}
+        # Only a leg that ran and judged counts as a clean run of its tests.
+        if v.get("verdict") in ("%s_pass" % e["leg"], "%s_fail" % e["leg"]) and e["test"] not in (v.get("failing") or []):
+            e["clean"] = e.get("clean", 0) + 1
+            if e["clean"] >= QUARANTINE_CLEAN_N:
+                del q[key]
+                released.append(key)
+                log("verdict=land_quarantine_released leg=%s clean=%d card=%s test=%s" % (
+                    e["leg"], e["clean"], e.get("card") or "-", e["test"][:200]))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".%d" % os.getpid()
+    with open(tmp, "w") as f:
+        json.dump(q, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+    return added, released
+
+
 def gate(a):
     repo = git(".", "rev-parse", "--show-toplevel").strip()
     sh(["git", "-C", repo, "fetch", "-q", "origin", "main"], timeout=300)
@@ -2091,6 +2168,10 @@ def gate(a):
            "main": main, "composed": composed, "files": files, "tier": tier, "lane": lane(),
            "at": time.time(), "secs": round(time.time() - t0), "legs": legs, "pass": not bad, "blocked_by": bad}
     path = write_receipt(rec)
+    try:
+        rec["quarantine"] = dict(zip(("added", "released"), quarantine_update(legs)))
+    except Exception as e:  # the list is a record, never the gate's crash
+        log("verdict=land_quarantine_unmeasured error=%s" % str(e)[:200])
     verdict = "land_gate_pass" if not bad else "land_gate_fail"
     log("verdict=%s head=%s patch_id=%s tier=%s blocked_by=%s %s secs=%d lane=%s" % (
         verdict, head[:12], whole[:12], tier, ",".join(bad) or "-",
