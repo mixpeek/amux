@@ -83,6 +83,10 @@ jobs:
               # Skip low-signal types unless manually enriched
               if commit_type in SKIP_TYPES and full_hash not in enrichments:
                   continue
+              # Marketing-site commits (feat(seo): a compare page, a guide) are
+              # not product changes; without this they show as empty entries.
+              if re.match(r'^\w+\((seo|site|experiments|changelog)\)', subject, re.I) and full_hash not in enrichments:
+                  continue
 
               entry = {"hash": full_hash, "short": short, "title": title, "date": date, "type": commit_type, "tags": [], "description": "", "video": None}
 
