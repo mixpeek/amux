@@ -97,6 +97,20 @@ async fn send(app: &axum::Router, to: &str, text: &str, worker: Option<&str>, ui
     let _ = call(app, b.body(Body::from(json!({"text": text, "record_history": true}).to_string())).unwrap()).await;
 }
 
+/// The composer's queued send (`/steer`), used while the worker is busy.
+async fn steer(app: &axum::Router, to: &str, text: &str, ui: bool) {
+    let mut b = Request::builder()
+        .method("POST")
+        .uri(format!("/api/sessions/{to}/steer"))
+        .header("Authorization", format!("Bearer {AUTH}"))
+        .header(header::CONTENT_TYPE, "application/json");
+    if ui {
+        b = b.header("X-Amux-UI-Token", ui_token());
+    }
+    let (s, v) = call(app, b.body(Body::from(json!({"text": text}).to_string())).unwrap()).await;
+    assert!(s.is_success(), "the steer was queued: {s} {v}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_owners_own_input_opens_a_one_way_grant() {
     let (app, _d) = app();
@@ -122,4 +136,14 @@ async fn only_the_owners_own_input_opens_a_one_way_grant() {
     let pairs: Vec<(String, String)> = grants.as_array().unwrap().iter()
         .map(|g| (g["from"].as_str().unwrap().into(), g["to"].as_str().unwrap().into())).collect();
     assert_eq!(pairs, vec![("mg-a".to_string(), "mg-b".to_string())], "exactly one grant was recorded");
+
+    // A message the owner types while the worker is busy goes to the steering
+    // queue, not /send. Its bare @mention opens the same grant (2026-12-23:
+    // "get @<worker> to create the doc" queued and granted nothing).
+    assert!(!reaches(&app, "mg-c", "mg-a").await, "different groups start refused");
+    steer(&app, "mg-c", "also get @mg-a to create the doc", false).await;
+    assert!(!reaches(&app, "mg-c", "mg-a").await, "a queued send with no UI token grants nothing");
+    steer(&app, "mg-c", "also get @mg-a to create the doc", true).await;
+    assert!(reaches(&app, "mg-c", "mg-a").await, "the owner's queued @ grants mg-c -> mg-a");
+    assert!(!reaches(&app, "mg-a", "mg-c").await, "one way");
 }

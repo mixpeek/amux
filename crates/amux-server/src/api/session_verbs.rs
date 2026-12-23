@@ -31438,6 +31438,56 @@ fn record_steer_removed(conn: &rusqlite::Connection, filter: &'static str, key: 
     Ok(())
 }
 
+/// OWNER @-MENTION GRANTS (api/mention_grants.rs). Only the owner's own
+/// dashboard input creates one: owner origin, no worker header, and the UI
+/// token. A worker's sends never pass. Called from BOTH owner input paths:
+/// `send_post`, and the steering queue's POST, which the composer uses while
+/// the worker is busy. Before 2026-12-23 only `send_post` called it, so an
+/// owner message that queued behind a running turn ("get @<worker> to create
+/// the doc") granted nothing and the worker's send was refused at the group
+/// boundary. A message that names a worker but grants nothing logs
+/// `owner_mention_grant_skipped` with the reason; a grant logs
+/// `owner_mention_grant_created` (mention_grants::record).
+pub(crate) fn owner_mention_grants(
+    state: &AppState,
+    name: &str,
+    headers: &HeaderMap,
+    body: &Value,
+    text: &str,
+    owner_origin: bool,
+    via: &'static str,
+) -> Vec<super::mention_grants::Grant> {
+    if !text.contains('@') {
+        return vec![];
+    }
+    let mentioned = super::mention_grants::mentioned_workers(text, name, |w| {
+        valid_session_name(w) && env_path(w).exists()
+    });
+    if mentioned.is_empty() {
+        return vec![];
+    }
+    let skip = if !owner_origin {
+        Some("not_owner_origin")
+    } else if !hdr_worker(headers).is_empty() {
+        Some("worker_header")
+    } else if !body_str(body, "source_session").is_empty() {
+        Some("source_session")
+    } else if is_chat_companion(name) {
+        Some("chat_companion")
+    } else if !owner_ui_proof(state, headers) {
+        Some("no_ui_proof")
+    } else {
+        None
+    };
+    if let Some(reason) = skip {
+        tracing::info!(session = name, via, reason, mentioned = ?mentioned, measured = true,
+            n_considered = mentioned.len(), verdict = "owner_mention_grant_skipped",
+            "a message named a worker with @, but it was not the owner's own input, so no grant was made");
+        return vec![];
+    }
+    super::mention_grants::record(&crate::config::amux_home(), name, &mentioned, now_f64() as i64)
+}
+
 pub(crate) async fn steer_mutate(
     state: &AppState,
     name: &str,
@@ -31674,6 +31724,13 @@ pub(crate) async fn steer_mutate(
         } else {
             hdr_worker(headers)
         };
+        // The owner's composer queues here while the worker is busy; its
+        // @-mentions open the same one-way grant a direct send does.
+        let made = owner_mention_grants(state, name, headers, body, &text,
+            sender.is_empty(), "steer");
+        if !made.is_empty() && !session_is_isolated(name) {
+            text.push_str(&super::mention_grants::delivery_note(&made));
+        }
         if sender.is_empty() {
             stamp_human_author(name, headers, &mut text);
         }
@@ -34149,22 +34206,12 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     if let (Some((id, lane, ts)), false) = (elsewhere.as_ref(), isolated || !plain_message) {
         text = format!("{}{text}", super::repeat_ask::note_elsewhere(*id, lane, *ts, now_i64() * 1000));
     }
-    // OWNER @-MENTION GRANTS (api/mention_grants.rs). Only the owner's own
-    // dashboard input creates one: no worker origin, no worker header, and the
-    // UI token. A worker's sends never reach this branch.
-    if matches!(send_origin, SendOrigin::Owner)
-        && hdr_worker(headers).is_empty()
-        && body_str(body, "source_session").is_empty()
-        && !is_chat_companion(name)
-        && owner_ui_proof(state, headers)
-    {
-        let mentioned = super::mention_grants::mentioned_workers(&orig_text, name, |w| {
-            valid_session_name(w) && env_path(w).exists()
-        });
-        let made = super::mention_grants::record(&crate::config::amux_home(), name, &mentioned, now_f64() as i64);
-        if !made.is_empty() && !isolated && plain_message {
-            text.push_str(&super::mention_grants::delivery_note(&made));
-        }
+    // OWNER @-MENTION GRANTS (api/mention_grants.rs), shared with the steering
+    // queue's POST (owner_mention_grants).
+    let made = owner_mention_grants(state, name, headers, body, &orig_text,
+        matches!(send_origin, SendOrigin::Owner), "send");
+    if !made.is_empty() && !isolated && plain_message {
+        text.push_str(&super::mention_grants::delivery_note(&made));
     }
     // A command is a durable request before it is execution. Sending its raw
     // text first raced the planner and invited a second, worker-created board.
