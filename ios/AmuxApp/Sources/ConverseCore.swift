@@ -351,7 +351,10 @@ final class ConverseCore {
             ]),
         ]
         if openCalls.isEmpty {
-            if responseActive { respondWhenDone = true } else { out.append(.send(["type": "response.create"])) }
+            // Sending it now settles any reply a result deferred earlier, so
+            // the next response.done must not ask again (land review F1: a
+            // stale flag sent a second, spurious response.create).
+            if responseActive { respondWhenDone = true } else { respondWhenDone = false; out.append(.send(["type": "response.create"])) }
         }
         out.append(.save)
         return out

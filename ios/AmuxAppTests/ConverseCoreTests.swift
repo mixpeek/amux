@@ -136,6 +136,22 @@ final class ConverseCoreTests: XCTestCase {
         XCTAssertEqual(done.map { $0["type"] as? String }, ["response.create"], "asked once, after the reply ended")
     }
 
+    /// A deferred reply that is later asked for directly is asked for once
+    /// (land review F1): the next reply's end must not ask again.
+    func testADeferredReplySentDirectlyIsNotAskedAgain() {
+        let c = ConverseCore()
+        _ = c.handle(["type": "response.created"])
+        _ = c.handle(["type": "response.function_call_arguments.done", "call_id": "f1", "name": "worker_status", "arguments": "{}"])
+        _ = c.toolResult(callId: "f1", name: "worker_status", output: "{}")          // deferred: the reply runs
+        _ = c.handle(["type": "response.function_call_arguments.done", "call_id": "f2", "name": "worker_status", "arguments": "{}"])
+        _ = c.handle(["type": "response.done", "response": ["output": []]])            // f2 still open: nothing asked
+        let direct = sends(c.toolResult(callId: "f2", name: "worker_status", output: "{}"))
+        XCTAssertEqual(direct.compactMap { $0["type"] as? String }.filter { $0 == "response.create" }.count, 1, "asked once, now")
+        _ = c.handle(["type": "response.created"])
+        let next = sends(c.handle(["type": "response.done", "response": ["output": []]]))
+        XCTAssertEqual(next.compactMap { $0["type"] as? String }.filter { $0 == "response.create" }.count, 0, "and not again when that reply ends")
+    }
+
     /// The saved record carries the audio that actually flowed, so the server's
     /// per-call log can tell a silent call from a working one.
     func testTheRecordCountsAudioBothWays() {
