@@ -11794,7 +11794,7 @@ body:not(.native-panes) #peek-split-toggle { display: none !important; }
    caret, selection, undo and the @ list are the browser's own. */
 .mdx-edit { flex: 1; min-height: 0; display: flex; }
 .mdx-edit #file-edit-wrap.mdx-editor { display: block !important; position: relative; flex: 1; min-height: 0; overflow: hidden; }
-.mdx-editor #mdx-hl, .mdx-editor .file-edit-ta {
+.mdx-editor #mdx-hl, .mdx-editor #mdx-peers, .mdx-editor .file-edit-ta {
   font-family: var(--font-mono); font-size: var(--fs-md); line-height: 1.65; tab-size: 2; letter-spacing: normal;
   padding: var(--space-3) var(--space-4) var(--space-8) calc(var(--space-12) + var(--space-1)); margin: 0; box-sizing: border-box;
   white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
@@ -11820,6 +11820,26 @@ body:not(.native-panes) #peek-split-toggle { display: none !important; }
 .mdx-status { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-1) var(--space-3); border-top: 1px solid var(--border);
   font-size: var(--fs-sm); color: var(--dim); flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; scrollbar-width: none; flex-shrink: 0; }
 .mdx-dirty.on { color: var(--orange); font-weight: 600; }
+/* Who else is in this document (app.js _mdxPeersPaint): a caret and selection
+   in their colour, their initial beside the line they are on, and their name
+   above the caret while it moves. Over the text, and never in the way of it. */
+.mdx-editor #mdx-peers { position: absolute; inset: 0 auto 0 0; height: 100%; border: 0; border-radius: 0; background: none; color: transparent;
+  overflow: hidden; pointer-events: none; z-index: 2; max-height: none; }
+.mdx-ps { background: color-mix(in srgb, var(--who) 24%, transparent); }
+/* Placed by where they stand in the text (no top or left), so they need no measuring. */
+.mdx-pc i, .mdx-pc b { position: absolute; font-style: normal; }
+.mdx-pc-bar { width: 2px; height: 1.4em; margin-left: -1px; background: var(--who); }
+.mdx-pc-tag { left: 0; width: 11px; height: 14px; margin-top: 3px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm);
+  background: var(--who); color: var(--on-solid); font: 600 var(--fs-3xs)/1 var(--font-ui); }
+.mdx-pc-tag svg { width: 9px; height: 9px; }
+.mdx-pc-name { transform: translateY(-100%); padding: 0 var(--space-1); border-radius: var(--radius-sm); background: var(--who); color: var(--on-solid);
+  font: 500 var(--fs-2xs)/1.4 var(--font-ui); white-space: nowrap; }
+.mdx-pc.idle .mdx-pc-name { opacity: 0; }
+.mdx-who { display: inline-flex; align-items: center; gap: var(--space-0-5); flex-shrink: 0; }
+.mdx-who[hidden] { display: none; }
+.mdx-who-i { display: inline-flex; border-radius: var(--radius-round); box-shadow: 0 0 0 2px var(--who); margin: 0 2px; pointer-events: none; }
+.mdx-who .cv-av { width: 16px; height: 16px; flex-basis: 16px; font-size: var(--fs-3xs); }
+@media (prefers-reduced-motion: no-preference) { .mdx-pc-name { transition: opacity 200ms ease-out; } }
 /* Two people changed the same lines (app.js _fileConflictBar): one row, the
    choices beside the sentence. */
 .file-conflict { display: flex; align-items: center; gap: var(--space-2); flex-wrap: nowrap; overflow-x: auto;
@@ -11889,13 +11909,18 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
   /* A phone: the note runs edge to edge, as the viewer's did. */
   .mdx-pane { border-radius: 0; border-left: 0; border-right: 0; }
   .mdx-out #file-body { padding: var(--space-3); }
-  .mdx-editor #mdx-hl, .mdx-editor .file-edit-ta { padding-left: calc(var(--space-10) + var(--space-1)); padding-right: var(--space-2); }
+  .mdx-editor #mdx-hl, .mdx-editor #mdx-peers, .mdx-editor .file-edit-ta { padding-left: calc(var(--space-10) + var(--space-1)); padding-right: var(--space-2); }
   #mdx-hl .ln::before { left: -40px; width: 30px; }
   /* A phone edits in the plain textarea (app.js _mdxPhone): one layer, text at 16px, which is
      also the size below which iOS zooms the page on focus. */
   .mdx-editor.mdx-phone #mdx-hl { display: none; }
-  .mdx-editor.mdx-phone .file-edit-ta { color: var(--text); font-family: var(--font-ui); font-size: var(--fs-2xl);
+  .mdx-editor.mdx-phone .file-edit-ta { color: var(--text); }
+  .mdx-editor.mdx-phone .file-edit-ta, .mdx-editor.mdx-phone #mdx-peers { font-family: var(--font-ui); font-size: var(--fs-2xl);
     line-height: 1.55; padding: var(--space-3) var(--space-3) var(--space-12); }
+  /* The name would cover the line above: here it is in the status line, and the
+     initial stays in the margin. */
+  .mdx-pc-name { display: none; }
+  .mdx-pc-tag { margin-top: 5px; }
   .mdx-tools button, .mdx-icon, .mdx-seg button { min-width: 44px; min-height: 44px; }
   .mdx-menu .mdx-menu-item { min-height: 44px; }
 }

@@ -211,6 +211,11 @@ async fn a_worker_edits_the_document_a_person_has_open() {
     assert_eq!(page.text(), want);
     assert_eq!((y["from"]["actor"].as_str(), y["from"]["label"].as_str(), y["from"]["on_behalf_of"].as_str()),
         (Some("worker:doc-lane"), Some("doc-lane"), Some("member:ann@x.com")));
+    let there = loop {
+        let m = page.until("presence").await;
+        if m["data"]["doing"] == "editing" { break m; }
+    };
+    assert_eq!((there["data"]["at"].as_u64(), there["from"]["is_worker"].as_bool()), (Some(want.len() as u64 - 1), Some(true)), "where it is: {there}");
     assert_eq!(s.read(As::Worker, &p).await["version"], r["version"], "the answer's version is the file's");
 }
 
