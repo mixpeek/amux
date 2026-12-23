@@ -7,7 +7,7 @@ set -uo pipefail
 AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE $(env | grep -oE '^AMUX_LAND_[A-Z_]+' || true)
 H="$(mktemp -d "${TMPDIR:-/tmp}/requeue.XXXXXX")"; trap 'rm -rf "$H"' EXIT
-export HOME="$H"
+export HOME="$H" AMUX_HOME="$H/.amux"
 fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
@@ -66,10 +66,13 @@ esac
 FAKE
 chmod +x "$H/fake-amux"; mkdir -p "$H/.amux/logs"
 AMUX_LAND_ME=lane-x AMUX_LAND_DLOG="$H/d.log" AMUX_LAND_SELF="$H/fake-amux" python3 -c "$(cat "$PY")"; rc=$?
-{ [ "$rc" = 0 ] && grep -q '^001796440684-[0-9]*$' "$H/adopted" && grep -q 'verdict=land_ticket_requeued' "$H/sent" \
-  && grep -q 'rc 7 without landing' "$H/sent" && grep -q 'land_receipt_held rc=0' "$H/.amux/logs/land.log"; } \
-  && ok "detached: the lane is told why, the land runs again adopting its ticket, and the landing is a receipt" \
-  || bad "detached rc=$rc adopted=$(cat "$H/adopted" 2>/dev/null) sent=$(cat "$H/sent" 2>/dev/null | head -3)"
+{ [ "$rc" = 0 ] && grep -q '^001796440684-[0-9]*$' "$H/adopted" && grep -q 'verdict=land_ticket_requeued' "$H/.amux/receipts/lane-x.jsonl" \
+  && grep -q 'rc 7 without landing' "$H/.amux/receipts/lane-x.jsonl" && grep -q 'land_receipt_held rc=0' "$H/.amux/logs/land.log"; } \
+  && ok "detached: the lane gets a receipt saying why, the land runs again adopting its ticket, and the landing is a receipt" \
+  || bad "detached rc=$rc adopted=$(cat "$H/adopted" 2>/dev/null) receipts=$(cat "$H/.amux/receipts/lane-x.jsonl" 2>/dev/null | head -3)"
+# Set and forget (2026-12-23): a requeue the land recovers from by itself wakes nobody.
+{ [ ! -s "$H/sent" ] && grep -q 'verdict=land_requeue_receipt_held rc=7' "$H/.amux/logs/land.log"; } \
+  && ok "detached: a requeue is a receipt, not a wake" || bad "a requeue woke the lane: $(cat "$H/sent" 2>/dev/null | head -3)"
 # The message does not hold the rerun: its ticket is at the head meanwhile.
 rm -f "$H/adopted"; t0=$(date +%s)
 FAKE_SEND_S=60 AMUX_LAND_ME=lane-x AMUX_LAND_DLOG="$H/d2.log" AMUX_LAND_SELF="$H/fake-amux" python3 -c "$(cat "$PY")" & w=$!

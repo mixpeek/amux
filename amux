@@ -16291,11 +16291,26 @@ for _round in range(rounds):
     note = (f"amux land (detached) ended with rc {rc} without landing:\n" + "\n".join(why)
             + f"\nIts ticket is back in the queue at its old place ({tname}) and this land runs again for it "
             + f"(verdict=land_ticket_requeued). Stop it with: amux land --cancel {os.getpid()}\nFull output: {dlog}")
-    if (os.environ.get("AMUX_LAND_NOTIFY") or "failures").strip().lower() != "0":
+    # A RECEIPT, NOT A WAKE (2026-12-23, set-and-forget-landing.md): the land
+    # runs again by itself, so the lane has nothing to do. It is woken once,
+    # by the outcome below. AMUX_LAND_NOTIFY=all still messages it.
+    _n = (os.environ.get("AMUX_LAND_NOTIFY") or "failures").strip().lower()
+    if _n in ("all", "1", "always"):
         # Not waited for: the ticket is at the head of the queue meanwhile.
         p = subprocess.Popen(["bash", amux, "send", me, "--stdin"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             p.stdin.write(note.encode()); p.stdin.close()
+        except OSError:
+            pass
+    elif _n != "0":
+        import json, time
+        try:
+            _h = os.environ.get("AMUX_HOME") or os.path.expanduser("~/.amux")
+            os.makedirs(os.path.join(_h, "receipts"), exist_ok=True)
+            with open(os.path.join(_h, "receipts", me + ".jsonl"), "a") as f:
+                f.write(json.dumps({"ts": time.time(), "from": "land", "text": note}) + "\n")
+            with open(os.path.expanduser("~/.amux/logs/land.log"), "a") as f:
+                f.write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + " " + me + f" verdict=land_requeue_receipt_held rc={rc} ticket={tname} (no wake; the land runs again)\n")
         except OSError:
             pass
     env = dict(os.environ, AMUX_LAND_ADOPT=tname)
@@ -16338,7 +16353,7 @@ p.communicate(msg.encode())
     mkdir -p "$HOME/.amux/locks/detached"
     printf '%s\n%s\n%s\n' "$me" "$dlog" "$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)" > "$HOME/.amux/locks/detached/$dpid"
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "detached land started (pid $dpid, log $dlog)" >> "$log"
-    echo "amux land: detached (pid $dpid). Output: $dlog. You get a message if it stops without landing; a clean land is a receipt that rides on your next wake (read it now with: amux receipts). Stop it with: amux land --cancel"
+    echo "amux land: detached (pid $dpid). Output: $dlog. Nothing to watch: end your turn. The harness gates and lands it (on a critical host its compiles run on CI) and wakes you once, only if it is refused; a clean land is a receipt on your next wake (amux receipts). Stop it with: amux land --cancel"
     return 0
   fi
   # Each line ends with the repository's lock key, so per-repository readings
