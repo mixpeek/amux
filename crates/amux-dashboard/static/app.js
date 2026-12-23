@@ -30757,6 +30757,10 @@ async function _approvalsRefresh() {
       const gr = await fetch(API + '/api/grants', { headers: _authHeaders() });
       if (gr.ok) { const gd = await gr.json(); grants = Array.isArray(gd.pending) ? gd.pending : []; }
     } catch (e) { /* the email queue still renders if grants are unreachable */ }
+    // A draft opened for editing or scheduling while these reads were on their
+    // way: painting now would throw away the box the owner is typing in, and
+    // leave the banner held as "being edited" for good.
+    if (_apprEditing.size) { _apprBeacon('paint-held', [..._apprEditing][0], 0); return; }
     if (!pending.length && !grants.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
     // DISMISSED WITH ITS X (owner, 2026-12-02: "Add an X ... saved in the client
     // so it stays hidden"). Saved per device as the ids it was showing, so it
