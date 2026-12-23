@@ -783,6 +783,13 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
             },
             None => Err(Failure::refused(StatusCode::NOT_IMPLEMENTED, format!("{} has no publisher", c.draft.platform))),
         };
+        // A post that went out proves the login, and clears a sign-out an
+        // earlier post recorded: a copied login is renewed on its own.
+        if result.is_ok() && super::social_accounts::ACCOUNT_PLATFORMS.contains(&c.draft.platform.as_str()) {
+            super::social_accounts::record_check(state, &c.draft.platform, &c.draft.account, &super::social_accounts::Check {
+                signed_in: Some(true), checked_at: social::now(), seen: String::new(), detail: "a post went out as this account".into(), source: format!("publish of queue post {}", c.id),
+            }).await;
+        }
         match result {
             Ok(p) => {
                 posted += 1;

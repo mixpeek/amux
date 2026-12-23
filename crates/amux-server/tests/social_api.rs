@@ -867,7 +867,22 @@ async fn an_added_account_posts_and_an_unknown_or_signed_out_one_is_refused_when
     assert!(v["error"].as_str().unwrap().contains("press Check"), "{v}");
     // Signed in as someone else is not signed in as this account.
     let (_, v) = call(&app, "POST", "/api/social/accounts/check", Some(check("instagram", "mixpeek"))).await;
+    assert_eq!((v["signin"]["state"].clone(), v["signin"]["seen"].clone()), (json!("signed_in"), json!("someone_else")), "no handle is set, so none is compared: {v}");
+    let (code, v) = call_owner(&app, "POST", "/api/social/accounts", Some(json!({"platform": "instagram", "account": "mixpeek", "handle": "mixpeek_ai", "connector": "instagram"}))).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    let (_, list) = call(&app, "GET", "/api/social/accounts", None).await;
+    assert_eq!(account(&list, "instagram", "mixpeek")["signin"]["state"], "unchecked", "a changed account's old check is dropped");
+    let (_, v) = call(&app, "POST", "/api/social/accounts/check", Some(check("instagram", "mixpeek"))).await;
     assert_eq!((v["signin"]["state"].clone(), v["signin"]["seen"].clone()), (json!("signed_out"), json!("someone_else")), "{v}");
+    // A post that goes out proves the login, so an old sign-out is cleared.
+    fake.lock().unwrap().token_refused = false;
+    force_due(&st).await;
+    sql(&st, "UPDATE social_queue SET scheduled_at = 1 WHERE platform = 'youtube'").await;
+    sql(&st, "UPDATE social_queue SET status = 'cancelled' WHERE platform != 'youtube'").await;
+    let pass = amux_server::api::social_publish::publish_pass(&ctx, &st).await;
+    assert_eq!(pass["posted"], 1, "{pass}");
+    let (_, list) = call(&app, "GET", "/api/social/accounts", None).await;
+    assert_eq!(account(&list, "youtube", "hello@amux.io")["signin"]["state"], "signed_in", "{list}");
 
     let (code, v) = call_owner(&app, "DELETE", "/api/social/accounts/threads/acme", None).await;
     assert_eq!(code, StatusCode::OK, "{v}");

@@ -486,6 +486,8 @@ pub async fn add_route(State(state): State<AppState>, Extension(ctx): Extension<
                  ON CONFLICT(platform, account) DO UPDATE SET handle = ?3, profile = ?4, connector = ?5, page = ?6, added_by = ?7, updated_at = ?8",
                 rusqlite::params![w.platform, w.account, w.handle, w.profile, w.connector, w.page, by2, at],
             )?;
+            // What was checked was the account's old setup.
+            conn.execute("DELETE FROM social_account_checks WHERE platform = ?1 AND account = ?2", rusqlite::params![w.platform, slug(&w.account)])?;
             Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
         })
         .await;
@@ -507,6 +509,9 @@ pub async fn remove_route(State(state): State<AppState>, headers: HeaderMap, Pat
         .store
         .write_async(move |conn| {
             let n = conn.execute("DELETE FROM social_accounts WHERE platform = ?1 AND account = ?2", rusqlite::params![p, a])?;
+            if n > 0 {
+                conn.execute("DELETE FROM social_account_checks WHERE platform = ?1 AND account = ?2", rusqlite::params![p, slug(&a)])?;
+            }
             Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
         })
         .await;
@@ -564,12 +569,29 @@ async fn http_json(req: reqwest::RequestBuilder) -> Result<(u16, Value), String>
 }
 
 /// A refused token is a sign-out; anything else that went wrong is unmeasured.
+/// A 403 is a missing scope or a spent quota, and calling that signed out
+/// would refuse the account's next posts.
 fn api_refused(platform: &str, status: u16, what: &str) -> Check {
-    if matches!(status, 401 | 403) {
+    if status == 401 {
         checked(Some(false), "", format!("{} refused the account's token for {what} (HTTP {status}): reconnect it", platform_label(platform)))
     } else {
         checked(None, "", format!("{} answered HTTP {status} to {what}; could not tell who is signed in", platform_label(platform)))
     }
+}
+
+/// Who an API token belongs to, against the account's handle. An account named
+/// only in server.env has a nickname and no handle ("amux" posts as @amux_io),
+/// so it is signed in as whoever the token says, and the check says that no
+/// handle was compared.
+fn token_owner(platform: &str, handle: &str, who: &str) -> Check {
+    if handle.is_empty() && !who.is_empty() {
+        let who = norm(who);
+        return checked(Some(true), &who, format!("signed in as @{who}; no handle is set to compare it with"));
+    }
+    if who.is_empty() {
+        return checked(None, "", format!("{} did not say who the token belongs to", platform_label(platform)));
+    }
+    compare(platform, handle, who)
 }
 
 /// See who an account is signed in as, the way its publisher would post.
@@ -578,13 +600,17 @@ async fn probe(ctx: &SocialCtx, state: &AppState, headers: HeaderMap, a: &Accoun
     let api = matches!(super::social_native::backend_for(ctx, &a.platform, &a.account), Some(super::social_native::Backend::Api));
     match a.platform.as_str() {
         "youtube" => match (ctx.read_token)(state.clone(), headers, a.account.clone()).await {
-            Err(e) => checked(Some(false), "", format!("no YouTube token for this account: {}", e["mint"]["detail"].as_str().or(e["mint"]["error"].as_str()).unwrap_or("the connector refused"))),
+            Err(e) => {
+                let why = e["mint"]["detail"].as_str().or(e["mint"]["error"].as_str()).unwrap_or("the connector refused");
+                let refused = matches!(e["http_status"].as_u64(), Some(400 | 401 | 403 | 404 | 409));
+                checked(refused.then_some(false), "", format!("no YouTube token for this account: {why}"))
+            }
             Ok(t) => match http_json(ctx.http.get(format!("{}/channels?part=snippet&mine=true", ctx.youtube_api)).bearer_auth(t)).await {
                 Err(e) => checked(None, "", format!("YouTube did not answer: {e}")),
                 Ok((200, v)) => match v["items"][0]["snippet"].as_object() {
                     Some(s) => {
                         let seen = s.get("customUrl").or(s.get("title")).and_then(Value::as_str).unwrap_or("");
-                        checked(Some(true), seen, format!("signed in to the channel {seen}"))
+                        token_owner("youtube", &a.handle, seen)
                     }
                     None => checked(Some(false), "", "the account's token has no YouTube channel"),
                 },
@@ -595,7 +621,7 @@ async fn probe(ctx: &SocialCtx, state: &AppState, headers: HeaderMap, a: &Accoun
             None => checked(Some(false), "", "no Instagram token for this account (connect it in the instagram connector)"),
             Some(t) => match http_json(ctx.http.get(format!("{}/me?fields=username", ctx.instagram_api)).bearer_auth(t)).await {
                 Err(e) => checked(None, "", format!("Instagram did not answer: {e}")),
-                Ok((200, v)) => compare("instagram", &want, v["username"].as_str().unwrap_or("")),
+                Ok((200, v)) => token_owner("instagram", &a.handle, v["username"].as_str().unwrap_or("")),
                 Ok((s, _)) => api_refused("instagram", s, "its profile"),
             },
         },
@@ -603,7 +629,7 @@ async fn probe(ctx: &SocialCtx, state: &AppState, headers: HeaderMap, a: &Accoun
             None => checked(Some(false), "", "no X token for this account"),
             Some(t) => match http_json(ctx.http.get(format!("{}/users/me", ctx.x_api)).bearer_auth(t)).await {
                 Err(e) => checked(None, "", format!("X did not answer: {e}")),
-                Ok((200, v)) => compare("x", &want, v["data"]["username"].as_str().unwrap_or("")),
+                Ok((200, v)) => token_owner("x", &a.handle, v["data"]["username"].as_str().unwrap_or("")),
                 Ok((s, _)) => api_refused("x", s, "users/me"),
             },
         },
@@ -613,7 +639,7 @@ async fn probe(ctx: &SocialCtx, state: &AppState, headers: HeaderMap, a: &Accoun
                 Err(e) => checked(None, "", format!("LinkedIn did not answer: {e}")),
                 Ok((200, v)) => {
                     let who = v["name"].as_str().unwrap_or("");
-                    checked(Some(true), who, format!("the token is signed in as {who}"))
+                    checked(Some(true), who, format!("the token is signed in as {who}; LinkedIn gives a name, so no handle was compared"))
                 }
                 Ok((s, _)) => api_refused("linkedin", s, "userinfo"),
             },
@@ -634,7 +660,7 @@ async fn probe(ctx: &SocialCtx, state: &AppState, headers: HeaderMap, a: &Accoun
         "tiktok" => match super::social_tiktok::browser_account(ctx, &a.account) {
             Err(f) => checked(Some(false), "", f.error),
             Ok((profile, user)) => browser_probe(state, "tiktok", &profile, &user, "https://www.tiktok.com/", "document.readyState==='complete'",
-                "fetch('/passport/web/account/info/?aid=1988',{credentials:'include'}).then(r=>r.json()).then(j=>((j&&j.data&&j.data.username)||'').toLowerCase()).catch(()=>'')".into(), false).await,
+                "fetch('/passport/web/account/info/?aid=1988',{credentials:'include'}).then(r=>r.json()).then(j=>((j&&j.data&&j.data.username)||'').toLowerCase())".into(), false).await,
         },
         "linkedin" => match sb::linkedin_probe(ctx, &a.account) {
             None => checked(Some(false), "", "not a LinkedIn page amux knows"),
@@ -853,6 +879,20 @@ mod tests {
         let a = Account { platform: "linkedin".into(), account: "acme".into(), page: "5|Acme".into(), ..Default::default() };
         assert_eq!(overlay_keys(&a), [("AMUX_SOCIAL_LINKEDIN_PAGE_ACME".to_string(), "5|Acme".to_string())]);
         assert_eq!(slug("@mixpeek-ai"), slug("MIXPEEK_AI"));
+    }
+
+    /// Only a measured sign-out refuses posts, so nothing else may read as one.
+    #[test]
+    fn a_nickname_a_quota_and_an_outage_are_not_sign_outs() {
+        let c = token_owner("instagram", "", "amux_io");
+        assert_eq!((c.signed_in, c.seen.as_str()), (Some(true), "amux_io"), "\"amux\" is a nickname: {}", c.detail);
+        assert_eq!(token_owner("instagram", "amux_io", "other").signed_in, Some(false));
+        assert_eq!(token_owner("youtube", "amuxhq", "@AmuxHQ").signed_in, Some(true));
+        assert_eq!(token_owner("x", "amuxhq", "").signed_in, None);
+        assert_eq!(api_refused("x", 401, "users/me").signed_in, Some(false));
+        for s in [403, 429, 500] {
+            assert_eq!(api_refused("x", s, "users/me").signed_in, None, "HTTP {s}");
+        }
     }
 
     /// The accounts queued posts named on 2026-12-21 stay accepted with the
