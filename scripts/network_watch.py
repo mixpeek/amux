@@ -49,9 +49,11 @@ accepted). To forget an accepted name, delete baseline.json and rebaseline.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import urllib.request
 import signal
 import sqlite3
 import subprocess
@@ -164,10 +166,49 @@ def per_destination(cmd: str) -> bool:
     return cmd in PER_DESTINATION or cmd.startswith("git-remot")
 
 
+# GitHub's front ends, judged per destination for git and the tools it runs
+# (see the block above). 140.82.112.0/20 is GitHub's own ASN. In 2026 GitHub
+# moved github.com onto Azure, so the git/web front ends also answer from Azure:
+# verified 12-22, github.com resolves into 40.121.125.0/24, the cert there is
+# CN=github.com, and api.github.com/meta lists /28s inside it under git/web.
+# codeload stays on 140.82.x. --rebaseline refreshes GITHUB_NETS from meta and
+# caches it in the baseline (github_nets); this static set is the offline
+# fallback and what an older baseline without that key uses, so the fix holds
+# even before a rebaseline runs.
+STATIC_GITHUB_NETS = ("140.82.112.0/20", "40.121.125.0/24")
+GITHUB_META_KEYS = ("git", "web", "api", "hooks", "packages")
+
+
+def _nets(cidrs) -> list:
+    out = []
+    for c in cidrs:
+        try:
+            out.append(ipaddress.ip_network(str(c), strict=False))
+        except ValueError:
+            pass
+    return out
+
+
+GITHUB_NETS = _nets(STATIC_GITHUB_NETS)  # replaced at runtime from the baseline
+
+
+def github_nets_from_meta() -> list[str]:
+    """GitHub's published IPv4 front-end CIDRs from api.github.com/meta, or []."""
+    try:
+        with urllib.request.urlopen("https://api.github.com/meta", timeout=10) as r:
+            d = json.load(r)
+    except Exception:
+        return []
+    cidrs = {c for k in GITHUB_META_KEYS for c in (d.get(k) or []) if ":" not in str(c)}
+    return sorted(cidrs)
+
+
 def is_github(addr: str) -> bool:
-    # 140.82.112.0/20, GitHub's git and API front ends (api.github.com/meta).
-    m = re.match(r"140\.82\.(\d+)\.\d+$", addr.strip("[]"))
-    return bool(m) and 112 <= int(m.group(1)) <= 127
+    try:
+        ip = ipaddress.ip_address(addr.strip("[]"))
+    except ValueError:
+        return False
+    return any(ip in n for n in GITHUB_NETS)
 
 
 def split_hostport(s: str) -> tuple[str, str]:
@@ -411,6 +452,7 @@ def baseline_of(snap: dict) -> dict:
         "peers": sorted(snap["peers"]),
         "egress": sorted(snap["egress"]),
         "firewall": snap["firewall"],
+        "github_nets": sorted(set(STATIC_GITHUB_NETS) | set(github_nets_from_meta())),
     }
 
 
@@ -423,6 +465,9 @@ def rebaselined(old: dict | None, snap: dict) -> dict:
         new["listeners"] = sorted({tuple(x) for x in old.get("listeners", [])}
                                   | set(new["listeners"]))
         new["egress"] = sorted(set(old.get("egress", [])) | set(new["egress"]))
+        # Keep any GitHub blocks already cached, so a rebaseline whose meta
+        # fetch failed does not drop them back to the static set.
+        new["github_nets"] = sorted(set(old.get("github_nets", [])) | set(new["github_nets"]))
     return new
 
 
@@ -460,6 +505,8 @@ def main() -> int:
     first = base is None or "--rebaseline" in sys.argv
     if first:
         base = rebaselined(base, snap)
+    global GITHUB_NETS
+    GITHUB_NETS = _nets(base.get("github_nets") or STATIC_GITHUB_NETS)
     rows = evaluate(snap, base, reqs)
     fresh = [r for r in rows if r["key"] not in seen]
     if do_fix and not dry:

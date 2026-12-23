@@ -23,6 +23,10 @@ spec = importlib.util.spec_from_file_location("nw", WATCH)
 nw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nw)
 
+# Keep the checks offline and fast: never let baseline_of reach out to
+# api.github.com/meta. is_github still works from the static GitHub nets.
+nw.github_nets_from_meta = lambda: []
+
 fails = 0
 count = 0
 
@@ -172,8 +176,16 @@ kept = nw.remember({"listener:node:3931": now - 3600, "old": now - 25 * 3600}, [
 check("a key gone for an hour stays quiet, one gone a day alerts again",
       "listener:node:3931" in kept and "old" not in kept and kept["new"] == now, str(kept))
 check("older list-shaped state still loads", set(nw.remember(["a"], [], now)) == {"a"})
-check("GitHub's range only", nw.is_github("140.82.114.4") and not nw.is_github("140.82.128.1")
-      and not nw.is_github("140.82.11.4"))
+check("GitHub's range, including github.com on Azure",
+      nw.is_github("140.82.114.4") and nw.is_github("40.121.125.192")
+      and nw.is_github("40.121.125.208") and not nw.is_github("140.82.128.1")
+      and not nw.is_github("140.82.11.4") and not nw.is_github("40.121.0.1")
+      and not nw.is_github("40.76.4.15") and not nw.is_github("not-an-ip"))
+check("a git fetch to github.com on Azure is quiet",
+      not any(r["kind"] == "NEW-EGRESS" for r in nw.evaluate(
+          {**snap, "egress": {"git-remote-https": {"40.121.125.192"}}}, base, reqs)))
+check("baseline caches GitHub nets, static Azure /24 included",
+      nw.baseline_of(snap)["github_nets"] == sorted(nw.STATIC_GITHUB_NETS))
 check("parse_lsof normalises claude's version name",
       nw.parse_lsof("p9\nc2.1.318\nn127.0.0.1:1\n")[0]["command"] == "claude")
 check("private ranges", all(nw.is_private(a) for a in ["10.0.0.1", "172.20.1.1", "100.100.1.1", "[fe80::1]"])
