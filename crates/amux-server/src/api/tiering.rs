@@ -730,21 +730,36 @@ fn copy_with_holes(src: &Path, dest: &Path) -> Result<(), String> {
     done
 }
 
-/// Make `to` an exact copy of `from`.
+/// SOCKETS AND PIPES STAY BEHIND. They hold no data, and a folder moves only
+/// when nothing is open in it, so their programs are gone. Copying one fails
+/// once the destination path is long ("mkstempsock: Invalid argument"): eleven
+/// tmux sockets left by a test run kept 26 GB, 63 days old, on a Mac disk under
+/// its floor, given up on after five tries (2026-12-23).
+const NO_SOCKETS: &str = "--no-specials";
+/// What rsync prints for each one it leaves; not a difference.
+const SKIPPED: &str = "skipping non-regular file";
+
+/// Make `to` an exact copy of `from`, its sockets and pipes aside.
 fn mirror(from: &Path, to: &Path) -> Result<(), String> {
     copy_large_files(from, to, false);
-    rsync(&["-aH", "--delete", &slash(from), &slash(to)]).map(|_| ())
+    let out = rsync(&["-aH", NO_SOCKETS, "--delete", &slash(from), &slash(to)])?;
+    let left = out.lines().filter(|l| l.starts_with(SKIPPED)).count();
+    if left > 0 {
+        tracing::info!(path = %from.display(), left, measured = true, n_considered = left, verdict = "tier_sockets_left",
+            "tiering: sockets or pipes with no program behind them were not copied");
+    }
+    Ok(())
 }
 
 /// Copy what `to` lacks, never deleting and never replacing a newer file.
 fn merge_newer(from: &Path, to: &Path) -> Result<(), String> {
     copy_large_files(from, to, true);
-    rsync(&["-aH", "--update", &slash(from), &slash(to)]).map(|_| ())
+    rsync(&["-aH", NO_SOCKETS, "--update", &slash(from), &slash(to)]).map(|_| ())
 }
 
 fn differs(from: &Path, to: &Path) -> Result<bool, String> {
-    let o = rsync(&["-aHn", "--delete", "--itemize-changes", &slash(from), &slash(to)])?;
-    Ok(o.lines().any(|l| !l.trim().is_empty()))
+    let o = rsync(&["-aHn", NO_SOCKETS, "--delete", "--itemize-changes", &slash(from), &slash(to)])?;
+    Ok(o.lines().any(|l| !l.trim().is_empty() && !l.starts_with(SKIPPED)))
 }
 
 fn copy_verified(from: &Path, to: &Path) -> Result<(), String> {
@@ -2411,6 +2426,23 @@ mod tests {
         std::fs::write(dest.join("vm/datadisk"), "newer").unwrap();
         assert_eq!(copy_large_files(&src, &dest, true), 0);
         assert_eq!(std::fs::read_to_string(dest.join("vm/datadisk")).unwrap(), "newer");
+    }
+
+    /// The 2026-12-23 folder: old tmux sockets, and a destination path too long
+    /// to make one at. Everything else must arrive and the check must agree.
+    #[test]
+    fn a_folder_with_dead_sockets_still_moves() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("s");
+        std::fs::create_dir_all(src.join("tmux")).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(src.join("tmux/default")).unwrap());
+        std::fs::write(src.join("tmux/kept"), "x").unwrap();
+        let dest = t.path().join("d".repeat(120));
+        copy_verified(&src, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("tmux/kept")).unwrap(), "x");
+        assert!(!dest.join("tmux/default").exists(), "a socket is not data");
+        std::fs::write(src.join("tmux/late"), "y").unwrap();
+        assert!(differs(&src, &dest).unwrap(), "a file it lacks is still a difference");
     }
 
     fn tree(root: &Path) {
