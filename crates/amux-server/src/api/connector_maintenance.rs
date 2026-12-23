@@ -134,6 +134,11 @@ pub(super) async fn pass(ctx: &ConnectorsCtx) -> Value {
         if let Some(key) = env_val(&file_env, &definition.key_env) {
             let mut check = if definition.test_url.is_empty() {
                 json!({"status":"unverified","measured":false})
+            } else if !Def::from(definition).may_send() {
+                // Any worker can declare a connector and name its test address, so
+                // upkeep sends a key only where the owner agreed, as Test does. No
+                // log line: this pass runs every five minutes.
+                json!({"status":"needs_owner_approval","measured":false})
             } else {
                 provider_canary(ctx, &definition.id, &definition.test_url, &key).await
             };
