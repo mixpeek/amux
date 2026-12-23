@@ -536,19 +536,6 @@ def rust_filter(files, pkgs, tree=None):
         elif not rest.endswith(".md") and not re.match(r"^tests/", rest):
             stems[pkg] = None
         tm = re.match(r"^tests/([^/.]+)", rest)
-        if tm and (tree and tm.group(1) not in test_targets(tree, m.group(1))
-                   or not tree and not re.match(r"^tests/[^/]+(\.rs$|/.*\.rs$)", rest)):
-            # A fixture or a helper under tests/ is no test binary, and a
-            # binary(=fixtures) clause made nextest refuse the whole filter,
-            # so no Rust test ran (GitHub #570). Run the tests that name it,
-            # or the crate's integration tests when none does.
-            found, names = path_readers(tree, pkgs, f) if tree else (set(), set())
-            clauses |= found
-            edited |= names
-            if not found:
-                stems[pkg] = None
-            log("verdict=rust_tests_dir_file file=%s readers=%d" % (f, len(found)))
-            continue
         if sm:
             parts = sm.group(1).split("/")
             if parts[:1] == ["bin"]:

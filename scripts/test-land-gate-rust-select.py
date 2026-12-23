@@ -64,8 +64,10 @@ s = sel(["crates/srv/tests/fixtures/orphan.bin"])
 check(not any("binary(=fixtures)" in c for c in s) and any("kind(test)" in c for c in s),
       "a fixture nothing names runs the crate's integration tests")
 s = sel(["crates/srv/tests/common/mod.rs"])
-check(not any("binary(=common)" in c for c in s) and any("kind(test)" in c for c in s),
-      "a test helper module is no binary either")
+# It runs the binaries that declare `mod common;` (test_file_users), or the
+# whole suite when none does; never a binary called common.
+check(not any("binary(=common)" in c for c in s) and any("binary(=" in c or "kind(test)" in c for c in s),
+      "a test helper module is no binary either: %s" % sorted(s))
 s = sel(["crates/srv/tests/suite/main.rs"])
 check("(package(=amux-server) & binary(=suite))" in s, "a tests/<dir>/main.rs binary still runs by name")
 s = sel(["crates/srv/tests/golden.rs"])
