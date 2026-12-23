@@ -39,6 +39,37 @@ def verdict_of(rec):
     return ("land_fail" if failed else "land_unmeasured"), failing, flaky, inherited
 
 
+def compile_errors(text):
+    """The compiler's first errors in `text`, each with its place, or []. The gate reports a tree
+    that does not compile as unmeasured with only an exit code (2026-12-23: main's tests had not
+    compiled for two hours and every Rust land read rust_unmeasured)."""
+    blocks = re.findall(r"^error(?:\[E\d+\])?: .*(?:\n(?!error|warning|\s*$).*){0,6}", text, re.M)
+    return [b.strip()[:700] for b in blocks if "could not compile" not in b.split("\n")[0]
+            and not b.startswith("error: aborting")][:5]
+
+
+def check_tree(tree, sha, env):
+    """compile_errors of every amux-server test target at `sha`; None when the check gave no answer."""
+    git(tree, "checkout", "-q", "--force", "--detach", sha)
+    r = subprocess.run(["bash", "scripts/safe-cargo.sh", "check", "-p", "amux-server", "--tests"], cwd=tree,
+                       env=dict(env, CARGO_TARGET_DIR=env["AMUX_LAND_GATE_TARGET"]), capture_output=True, text=True, timeout=1800)
+    errs = compile_errors(r.stdout + r.stderr)
+    return errs if errs or r.returncode == 0 else None
+
+
+def explain_unmeasured(tree, base, head, env, check=check_tree):
+    """(verdict, reasons) for a Rust leg that did not measure: whose compile error is it?"""
+    errs = check(tree, head, env)
+    if not errs:
+        return "land_unmeasured", []
+    theirs = check(tree, base, env)
+    if theirs:
+        return "land_unmeasured", ["base: %s does not compile, so no change on it can be measured: %s" % (base[:12], theirs[0])]
+    if theirs is None:
+        return "land_unmeasured", ["rust: does not compile, and base could not be checked: " + e for e in errs]
+    return "land_fail", ["rust: does not compile: " + e for e in errs]
+
+
 def git(cwd, *a, check=True):
     r = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, timeout=900)
     if check and r.returncode:
@@ -107,6 +138,9 @@ def main():
                    AMUX_LAND_GATE_CI_RUST="off", AMUX_LAND_GATE_LOAD_WAIT_S="0", AMUX_SESSION="land",
                    AMUX_REQUIRE_TMUX="1", CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
         env.pop("GITHUB_TOKEN", None)
+        # One check has the machine to itself, so a build may use most of it. safe-cargo.sh's own
+        # cap is sized for a host shared by many workers, and stopped a full test build here.
+        env.setdefault("AMUX_CARGO_MAX_RSS_MB", str(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * 85 // 100 // 2**20))
         p = subprocess.run([sys.executable, "scripts/land_gate.py", "--head", a.head,
                             "--no-review", "the caller reviewed it before the hand-off"],
                            cwd=src, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -116,6 +150,9 @@ def main():
             raise RuntimeError("the gate wrote no receipt (exit %d): %s" % (p.returncode, p.stdout.strip()[-600:]))
         rec = json.load(open(m.group(1)))
         v, failing, flaky, inherited = verdict_of(rec)
+        if v == "land_unmeasured" and "rust" in (rec.get("blocked_by") or []):
+            v, why = explain_unmeasured(os.path.expanduser("~/.amux/tmp/land-gate/land"), a.base, a.head, env)
+            failing = why + failing
         out.update(verdict=v, failing=failing, flaky=flaky, inherited=inherited, blocked_by=rec.get("blocked_by") or [], prep_secs=round(prep),
                    legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs")} for k, l in rec["legs"].items()})
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:

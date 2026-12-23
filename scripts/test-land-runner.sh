@@ -45,6 +45,15 @@ with tempfile.TemporaryDirectory() as d:
     assert "dispatched ref" in run.refuse(d, b, a)
     g("checkout", "-q", "--detach", a); g("commit", "-q", "--allow-empty", "-m", "c"); c = g("rev-parse", "HEAD")
     assert "not an ancestor" in run.refuse(d, b, c)
-print("ok: verdict mapping and request checks, 12 cases")
+log = "   Compiling x\nerror[E0063]: missing field `a` in initializer\n --> src/l.rs:1:2\n  |\n\nerror: could not compile `x` (lib test) due to 1 previous error\n"
+errs = run.compile_errors(log)
+assert len(errs) == 1 and "src/l.rs:1:2" in errs[0], errs
+assert run.compile_errors("warning: unused\nerror: could not compile `x`\n") == []
+say = lambda head, base: run.explain_unmeasured("t", "b" * 40, "h" * 40, {}, lambda t, sha, env: head if sha[0] == "h" else base)
+assert say(["e"], [])[0] == "land_fail"
+assert say(["e"], ["e"])[0] == "land_unmeasured" and "does not compile" in say(["e"], ["e"])[1][0]
+assert say(["e"], None)[0] == "land_unmeasured"
+assert say([], [])[0] == say(None, [])[0] == "land_unmeasured"
+print("ok: verdict mapping, request checks and compile errors, 18 cases")
 PY
 [ "$fail" = 0 ] && echo "PASS land runner: $n hook cases" || { echo "FAIL land runner"; exit 1; }
