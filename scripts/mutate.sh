@@ -76,6 +76,91 @@ usage() {
   exit 2
 }
 
+# ── LIMITS ON A RUN (2026-12-23) ─────────────────────────────────────────────
+#
+# A mutation often makes a loop that never ends. sleep(CI_RUST_POLL_S) ->
+# sleep(0) in land_gate.py did, under a test whose fake clock records every
+# call: the caller's shell died, and the test ran on for three hours to 43 GB on
+# a 96 GB Mac. So `run` stops a command past MUTATE_TIMEOUT_S, or with one
+# process past MUTATE_MAX_GB, and exits 125: NOT a verdict on the mutation.
+# (rustc has been seen at 8.3 GB here, so the default leaves it room.)
+#
+# The command runs in its own process group, and a signal to this script stops
+# that group at once and then reverts. Bash holds a trap until the foreground
+# command ends, so before this a killed `run` stayed mutated until a command
+# that might never end did.
+MUTATE_TIMEOUT_S="${MUTATE_TIMEOUT_S:-7200}"
+MUTATE_MAX_GB="${MUTATE_MAX_GB:-16}"
+MUTATE_LIMIT_LOG="${MUTATE_LIMIT_LOG:-${AMUX_HOME:-$HOME/.amux}/logs/mutate-limits.log}"
+IFS= read -r -d '' WATCH <<'PY' || true
+import os, signal, subprocess, sys, threading, time
+lines_file, limit_s, limit_gb, log = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+cmd = sys.argv[5:]
+try:
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+except OSError as e:
+    print(f"mutate run: {e}", file=sys.stderr); open(lines_file, "w").write("0"); sys.exit(127)
+lines = [0]
+def pump():
+    out = sys.stdout.buffer
+    for chunk in iter(lambda: p.stdout.read1(65536), b""):
+        lines[0] += chunk.count(b"\n")
+        try: out.write(chunk); out.flush()
+        except OSError: pass          # the caller is gone; keep draining
+t = threading.Thread(target=pump, daemon=True); t.start()
+
+def tree():
+    """(pid, GB) for the command, its group and everything under them."""
+    try: rows = subprocess.run(["ps", "-Ao", "pid=,ppid=,pgid=,rss="], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired): return []
+    rows = [tuple(map(int, r.split())) for r in rows.splitlines() if len(r.split()) == 4]
+    mine = {p.pid} | {pid for pid, _, g, _ in rows if g == p.pid}
+    while True:
+        more = {pid for pid, pp, _, _ in rows if pp in mine} - mine
+        if not more: break
+        mine |= more
+    return [(pid, rss / 1048576) for pid, _, _, rss in rows if pid in mine]
+
+def stop():
+    pids = [pid for pid, _ in tree()]
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try: os.killpg(p.pid, sig)
+        except OSError: pass
+        for pid in pids:
+            try: os.kill(pid, sig)
+            except OSError: pass
+        try: p.wait(5)
+        except subprocess.TimeoutExpired: continue
+        if sig == signal.SIGTERM: time.sleep(0.5)
+
+def finish(code):
+    t.join(5); open(lines_file, "w").write(str(lines[0])); sys.stdout.flush(); os._exit(code)
+def told(sig, _frame):
+    stop(); finish(128 + sig)
+for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP): signal.signal(s, told)
+
+start, every, why = time.time(), min(10.0, max(0.2, limit_s / 10)), ""
+while True:
+    try: rc = p.wait(every); break
+    except subprocess.TimeoutExpired: pass
+    ran = time.time() - start
+    if ran > limit_s: why = f"it ran past {limit_s:g} s (MUTATE_TIMEOUT_S)"
+    else:
+        big = max(tree(), key=lambda r: r[1], default=(0, 0))
+        if big[1] > limit_gb: why = f"process {big[0]} reached {big[1]:.1f} GB, over {limit_gb:g} (MUTATE_MAX_GB)"
+    if why:
+        stop()
+        print(f"mutate run: STOPPED the command: {why}. This is NOT a verdict on the mutation: "
+              f"it may loop forever, or the machine may be slow (verdict=mutate_run_limit)", file=sys.stderr)
+        try:
+            os.makedirs(os.path.dirname(log), exist_ok=True)
+            with open(log, "a") as f:
+                f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} verdict=mutate_run_limit ran_s={ran:.0f} cwd={os.getcwd()} why=\"{why}\" cmd={' '.join(cmd)[:300]!r}\n")
+        except OSError: pass
+        finish(125)
+finish(rc if rc >= 0 else 128 - rc)
+PY
+
 # ── `run`: APPLY, TEST, REVERT IN ONE PROCESS, WITH A TRAP (AF-284) ──────────
 #
 # `apply` and `revert` are two invocations, so the revert is conditional on the
@@ -207,7 +292,7 @@ PY
   echo "mutate seams: identical args, $n_nocall no qualifying call, $n_text comment or blank."
   [ -n "$build_cmd" ] || echo "mutate seams: no --build given, so HELD-BY-TYPES cannot be told from KILLED."
   echo ""
-  held=0; killed=0; survived=0
+  held=0; killed=0; survived=0; unmeasured=0
   while IFS=$'\t' read -r ln old new label; do
     [ -n "$ln" ] || continue
     verdict=""
@@ -217,11 +302,12 @@ PY
       fi
     fi
     if [ -z "$verdict" ]; then
-      if "$self" run "$file" "$old" "$new" -- "$@" >/dev/null 2>&1; then
-        verdict="SURVIVED"; survived=$((survived + 1))
-      else
-        verdict="killed"; killed=$((killed + 1))
-      fi
+      "$self" run "$file" "$old" "$new" -- "$@" >/dev/null 2>&1; one=$?
+      case $one in
+        0) verdict="SURVIVED"; survived=$((survived + 1)) ;;
+        125) verdict="not measured"; unmeasured=$((unmeasured + 1)) ;;
+        *) verdict="killed"; killed=$((killed + 1)) ;;
+      esac
     fi
     printf '  %-14s L%-5s %s\n' "$verdict" "$ln" "$label"
     now=$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$file")
@@ -233,6 +319,7 @@ PY
   done <<< "$body"
   echo ""
   echo "mutate seams: $held held-by-types, $killed killed, $survived SURVIVED."
+  [ "$unmeasured" = 0 ] || echo "mutate seams: $unmeasured NOT MEASURED: the command was stopped at its time or memory limit."
   if [ "$survived" -gt 0 ]; then
     echo "mutate seams: a SURVIVED swap compiled and passed every test. Two arguments that"
     echo "mutate seams: must mean different things, and nothing anywhere says so. Some are"
@@ -373,10 +460,14 @@ PY
   echo "mutate survey: applicable rule, $n_text comment or blank. Every scanned line is in exactly"
   echo "mutate survey: one bucket and the four are asserted to sum, so no exclusion is silent."
   echo ""
-  killed=0; survived=0; survivors=""
+  killed=0; survived=0; unmeasured=0; survivors=""
   while IFS=$'\t' read -r ln old new label; do
     [ -n "$ln" ] || continue
-    if "$self" run "$file" "$old" "$new" -- "$@" >/dev/null 2>&1; then
+    "$self" run "$file" "$old" "$new" -- "$@" >/dev/null 2>&1; one=$?
+    if [ "$one" = 125 ]; then
+      unmeasured=$((unmeasured + 1))
+      printf '  NOT MEASURED L%-5s %-14s stopped at its time or memory limit\n' "$ln" "$label"
+    elif [ "$one" = 0 ]; then
       survived=$((survived + 1))
       survivors="$survivors
   SURVIVED L$ln  ($label)  $(printf '%s' "$old" | sed 's/^[[:space:]]*//' | cut -c1-72)"
@@ -396,6 +487,7 @@ PY
   done <<< "$body"
   echo ""
   echo "mutate survey: $killed killed, $survived SURVIVED."
+  [ "$unmeasured" = 0 ] || echo "mutate survey: $unmeasured NOT MEASURED: the command was stopped at its time or memory limit."
   if [ "$survived" -gt 0 ]; then
     echo "mutate survey: a survivor is a line whose value the command's outcome does not"
     echo "mutate survey: depend on. Some are honest — log strings, error text, defensive"
@@ -428,7 +520,9 @@ if [[ "${1:-}" == "run" ]]; then
   # successful one. The file was fine both times; only the message lied. That is
   # the shape this repo keeps filing, so it does not ship in the tool that exists
   # to prevent it.
-  trap 'trap - EXIT INT TERM; "$self" revert "$file" "$old" "$new" >&2' EXIT INT TERM
+  watch_pid=""
+  trap 'st=$?; trap - EXIT INT TERM HUP; [ -z "$watch_pid" ] || { kill -TERM "$watch_pid" 2>/dev/null; wait "$watch_pid" 2>/dev/null; }; "$self" revert "$file" "$old" "$new" >&2; exit "$st"' EXIT
+  trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
   # THE STATUS OF A PIPELINE IS ITS LAST ELEMENT'S, AND THAT IS HOW THIS TOOL
   # GETS USED (AF-532). Raw `cargo test` output is enormous, so the natural
   # invocation is
@@ -442,17 +536,18 @@ if [[ "${1:-}" == "run" ]]; then
   # Cannot be fixed by inspecting "$@": the pipe lives inside a string this
   # script hands to bash. So report what IS knowable — whether the command
   # produced any output at all — beside the status, and refuse to let a silent
-  # exit 0 read as a survival. `tee` keeps the output streaming for long builds.
-  # A real pipe, not process substitution: `>(tee ..)` is not synchronised, so
-  # the line count could be read before tee flushed. PIPESTATUS[0] keeps THIS
-  # pipe from swallowing the command's status — it does NOT recover a status
+  # exit 0 read as a survival. The watcher streams the output as it comes, counts
+  # its lines and returns the command's own status — it does NOT recover a status
   # from a pipe INSIDE "$@" (there, `bash -c 'cargo | grep'` still exits as
   # grep, and nothing out here can see past it). That is precisely why the
   # no-output check below exists rather than a cleverer status check.
   out_log=$(mktemp -t mutate-run.XXXXXX)
-  "$@" 2>&1 | tee "$out_log"
-  rc=${PIPESTATUS[0]}
-  n_out=$(wc -l < "$out_log" | tr -d ' ')
+  # In the background and waited for, so a signal is handled now, not when the
+  # command ends. `<&0` keeps this script's stdin, which `&` would replace.
+  python3 -c "$WATCH" "$out_log" "$MUTATE_TIMEOUT_S" "$MUTATE_MAX_GB" "$MUTATE_LIMIT_LOG" "$@" <&0 &
+  watch_pid=$!
+  wait "$watch_pid"; rc=$?; watch_pid=""
+  n_out=$(cat "$out_log" 2>/dev/null); n_out=${n_out:-0}
   rm -f "$out_log"
   if [[ "$rc" -eq 0 && "$n_out" -eq 0 ]]; then
     echo "mutate run: command exited 0 having produced NO OUTPUT — this is NOT" >&2

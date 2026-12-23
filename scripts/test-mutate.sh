@@ -92,5 +92,38 @@ printf 'dup\ndup\n' > "$TMP/g.txt"; rm -f "$TMP/ran"
 [ ! -f "$TMP/ran" ] && ok "ambiguous target never runs the command" || bad "ran the command on an ambiguous target"
 [ "$(cat "$TMP/g.txt")" = "$(printf 'dup\ndup\n')" ] && ok "ambiguous target leaves the file untouched" || bad "half-mutated an ambiguous file"
 
+# 6. LIMITS (2026-12-23: a mutation that made a loop endless ran three hours to
+#    43 GB after its caller had gone). Each stops the whole tree, reverts, exits
+#    125, says it is no verdict, and leaves a line in the log.
+export MUTATE_LIMIT_LOG="$TMP/limits.log"
+gone() { for _ in $(seq 1 50); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.2; done; return 1; }
+limited() { # <what> <expected words> <command file>: with the MUTATE_* limits already exported
+  fresh; rm -f "$TMP/pid"; : > "$TMP/limits.log"
+  if "$MUT" run "$TMP/f.txt" beta BETA -- bash -c "python3 '$3' '$TMP/pid' | cat" >"$TMP/out" 2>&1; then rc=0; else rc=$?; fi
+  [ "$rc" -eq 125 ] && ok "$1: exits 125" || bad "$1: expected 125, got $rc: $(tail -2 "$TMP/out")"
+  [ "$(cat "$TMP/f.txt")" = "$before" ] && ok "$1: the file is restored" || bad "$1: residue"
+  if [ -s "$TMP/pid" ] && gone "$(cat "$TMP/pid")"; then ok "$1: the process inside the pipe is stopped"; else bad "$1: left running: $(cat "$TMP/pid" 2>/dev/null)"; fi
+  grep -q "$2" "$TMP/out" && grep -q 'NOT a verdict' "$TMP/out" && grep -q 'verdict=mutate_run_limit' "$TMP/limits.log" \
+    && ok "$1: says why, and logs it" || bad "$1: $(cat "$TMP/out" "$TMP/limits.log")"
+}
+printf 'import os,sys,time\nopen(sys.argv[1],"w").write(str(os.getpid()))\nwhile True: time.sleep(0.05)\n' > "$TMP/loop.py"
+printf 'import os,sys,time\nopen(sys.argv[1],"w").write(str(os.getpid()))\nb=bytearray(os.urandom(1<<20))*400\ntime.sleep(300)\n' > "$TMP/hog.py"
+MUTATE_TIMEOUT_S=3; export MUTATE_TIMEOUT_S; limited "endless loop" 'ran past 3 s' "$TMP/loop.py"
+MUTATE_TIMEOUT_S=100 MUTATE_MAX_GB=0.2; export MUTATE_TIMEOUT_S MUTATE_MAX_GB; limited "memory" 'GB, over 0.2' "$TMP/hog.py"
+unset MUTATE_TIMEOUT_S MUTATE_MAX_GB
+
+# 7. A signal to the tool stops the command at once, not when it would have ended.
+fresh; rm -f "$TMP/pid"
+"$MUT" run "$TMP/f.txt" beta BETA -- python3 "$TMP/loop.py" "$TMP/pid" >"$TMP/out" 2>&1 & mp=$!
+for _ in $(seq 1 150); do [ -s "$TMP/pid" ] && break; sleep 0.2; done
+kill -TERM "$mp"; if gone "$mp"; then ok "a signal ends the tool while its command loops"; else bad "still waiting for the command"; kill -9 "$mp" 2>/dev/null || true; fi
+gone "$(cat "$TMP/pid")" && ok "and stops the command" || { bad "command left running"; kill -9 "$(cat "$TMP/pid")" 2>/dev/null || true; }
+[ "$(cat "$TMP/f.txt")" = "$before" ] && ok "and the file is restored" || bad "residue after a signal"
+
+# 8. A survey does not count a stopped command as a killed mutation.
+printf 'if a == b:\n' > "$TMP/s.txt"
+MUTATE_TIMEOUT_S=2 "$MUT" survey "$TMP/s.txt" --stop-at '' -- python3 "$TMP/loop.py" "$TMP/pid" >"$TMP/out" 2>&1 || true
+grep -q '0 killed, 0 SURVIVED' "$TMP/out" && grep -q '1 NOT MEASURED' "$TMP/out" && ok "a survey reports it as not measured" || bad "survey: $(tail -3 "$TMP/out")"
+
 [ "$fail" -eq 0 ] && echo "PASS" || echo "FAIL"
 exit "$fail"
