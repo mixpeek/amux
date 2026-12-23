@@ -8817,6 +8817,9 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
                     Some(b) => {
                         branches.insert(d, b);
                     }
+                    // A folder in no repository has no branch, and git started
+                    // every time only to fail.
+                    None if matches!(super::sessions_git::checkout_of(&d), super::sessions_git::Checkout::Outside) => {}
                     None => dir_list.push(d),
                 }
             }
