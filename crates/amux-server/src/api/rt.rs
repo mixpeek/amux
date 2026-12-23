@@ -286,6 +286,8 @@ impl Outbox {
 #[derive(Debug, Clone)]
 pub(crate) struct Ident {
     pub actor: String,
+    /// The same caller, by what it proved, for the edit record.
+    pub who: super::doc_api::Who,
     /// A scoped invited member's grant; None for the owner, a worker lane, or
     /// any caller the auth layer already admitted as unscoped.
     pub scope: Option<MemberScope>,
@@ -293,7 +295,11 @@ pub(crate) struct Ident {
 
 impl Ident {
     pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
-        Self { actor: super::typing::actor(headers), scope: super::org::local_member_scope(headers) }
+        Self {
+            actor: super::typing::actor(headers),
+            who: super::doc_api::Who::from_headers(headers, "room"),
+            scope: super::org::local_member_scope(headers),
+        }
     }
 }
 
@@ -715,14 +721,14 @@ impl Hub {
                             g.error(cid, Some(&room), "bad_update", "y needs `u`, a base64 Yjs update");
                             return;
                         };
-                        let who = g.clients.get(&cid).map(|c| c.ident.actor.clone()).unwrap_or_default();
+                        let ident = g.clients[&cid].ident.clone();
                         let applied = {
                             let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
                             let home = crate::config::amux_home();
                             let d = docs.entry(room.clone()).or_insert_with(|| {
                                 super::rt_y::YRoom::open(super::rt_y::backing_for(&home, &room).unwrap_or(super::rt_y::Backing::Memory))
                             });
-                            d.apply_from(&bytes, &who)
+                            d.apply_from(&bytes, &ident.actor, &ident.who)
                         };
                         ensure_y_saver();
                         if let Err(e) = applied {
@@ -746,6 +752,21 @@ impl Hub {
                         g.send(cid, Item::state(Some(&room), Some("ack".into()), json!({"type": "ack", "room": room, "seq": seq, "id": id})));
                     }
                     "op" => {
+                        // `record` names the app's document kind and what this op
+                        // did, for the edit record. Never relayed, never read.
+                        if let Some(rec) = msg.get("record") {
+                            let kind = rec.get("kind").and_then(Value::as_str).unwrap_or("");
+                            let (Some(path), Some(op), true) = (room.strip_prefix("file:"), rec.get("op"), super::doc_edits::valid_doc_kind(kind)) else {
+                                g.error(cid, Some(&room), "bad_record", "record is {kind, op} on a file room; kind is a short lowercase word other than text");
+                                return;
+                            };
+                            if super::doc_edits::enabled() {
+                                let who = g.clients[&cid].ident.who.clone();
+                                super::doc_edits::record(vec![super::doc_edits::Job::Op(Box::new(super::doc_edits::Op {
+                                    path: path.into(), who, doc_kind: kind.to_string(), op: op.clone(),
+                                }))]);
+                            }
+                        }
                         let r = g.rooms.get_mut(&room).expect("joined room exists");
                         r.seq += 1;
                         r.ops += 1;
@@ -1049,6 +1070,7 @@ fn y_close(room: &str) {
             tracing::warn!(room, error = %e, verdict = "rt_y_save_failed", "a Yjs doc could not be saved when its room emptied");
             return;
         }
+        super::doc_edits::record(d.settled_edits(Instant::now(), true).into_iter().collect());
         super::rt_y::keep_closed(&mut docs, room, d);
     }
 }
@@ -1128,12 +1150,13 @@ pub(crate) fn edit_doc(path: &Path, version: Option<&str>, edits: &[super::doc_m
         if changes.is_empty() {
             return Ok(Edited { text: d.text(MD_TEXT), changes: 0, merged, open });
         }
-        let update = d.edit(&changes, &who.name);
+        let update = d.edit(&changes, who);
         drop(docs);
         g.stats.y_updates += 1;
-        g.relay_y(&room, from_who(who), &update);
+        let from = from_who(who);
+        g.relay_y(&room, from, &update);
         drop(g);
-        doc_presence(path, who, "editing");
+        doc_presence(path, who, json!({"doing": "editing"}));
         // On disk before the caller is answered: it may read the file next. A
         // change found on disk first takes a pass of its own.
         for _ in 0..3 {
@@ -1155,17 +1178,51 @@ pub(crate) fn edit_doc(path: &Path, version: Option<&str>, edits: &[super::doc_m
     let mut d = YRoom::open(Backing::Markdown(path.to_path_buf()));
     let (changes, merged) = plan(&d.text(MD_TEXT))?;
     if !changes.is_empty() {
-        d.edit(&changes, &who.name);
+        d.edit(&changes, who);
         if let Saved::Failed(e) = save_room(&mut d, Instant::now(), true) {
             return Err(NotEdited::Failed(e));
         }
     }
     let text = d.text(MD_TEXT);
+    super::doc_edits::record(d.settled_edits(Instant::now(), true).into_iter().collect());
     if is_md_room(&room) && super::rt_y::keep_closed(&mut docs, &room, d) {
         drop(docs);
         ensure_y_saver();
     }
     Ok(Edited { text, changes: changes.len(), merged, open: false })
+}
+
+/// How many of a document's edits are made and not recorded yet.
+pub(crate) fn doc_edits_pending(path: &Path) -> usize {
+    let docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+    docs.get(&file_room(path)).map_or(0, |d| d.pending_edits())
+}
+
+/// A worker's hook says it wrote `path`: put its name on that change in the
+/// file's room, whichever of the two comes first.
+pub(crate) fn wrote_by_hook(path: &Path, worker: &str, source: &str) {
+    let path = super::fs::resolve_nonstrict(path);
+    let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(d) = docs.get_mut(&file_room(&path)) else { return };
+    let who = super::doc_api::Who::from_hook(worker, source);
+    if !d.name_disk_change(&who) {
+        super::rt_y::expect_name(&path, who);
+    }
+}
+
+/// `who` saved the whole of `path` through amux. A room that holds the file
+/// finds the change on disk and records it there; otherwise it is recorded here.
+pub(crate) fn file_saved(path: &Path, was: Option<String>, now: Option<&str>, who: &super::doc_api::Who) {
+    let Some(now) = now.filter(|t| t.len() as u64 <= super::rt_y::MAX_MD_BYTES && super::doc_edits::enabled()) else { return };
+    let was = was.unwrap_or_default();
+    let path = super::fs::resolve_nonstrict(path);
+    if was == now || was.len() as u64 > super::rt_y::MAX_MD_BYTES
+        || super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&file_room(&path)) {
+        return;
+    }
+    let mut t = super::doc_edits::Tracker::new(&path, &was);
+    t.change(&super::rt_y::line_edits(&was, now), who, Instant::now());
+    super::doc_edits::record(t.settled(Instant::now(), true).into_iter().collect());
 }
 
 /// The `from` of a change the server makes for a caller, from what it proved.
@@ -1175,8 +1232,11 @@ fn from_who(who: &super::doc_api::Who) -> Value {
 }
 
 /// Tell the pages in a document's room that `who` is `doing` something in it.
-pub(crate) fn doc_presence(path: &Path, who: &super::doc_api::Who, doing: &str) -> usize {
-    presence_from(&file_room(path), from_who(who), &format!("p:{}", who.actor), json!({"doing": doing, "ttl_ms": 8000}))
+pub(crate) fn doc_presence(path: &Path, who: &super::doc_api::Who, mut data: Value) -> usize {
+    data["ttl_ms"] = json!(8000);
+    let room = file_room(path);
+    let from = from_who(who);
+    presence_from(&room, from, &format!("p:{}", who.actor), data)
 }
 
 pub(crate) fn y_save_pass() {
@@ -1185,6 +1245,7 @@ pub(crate) fn y_save_pass() {
     let mut gone: Vec<String> = Vec::new();
     let mut saved: Vec<(String, Value)> = Vec::new();
     let (mut saves, mut failures) = (0u64, 0u64);
+    let mut edits = Vec::new();
     {
         let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
         for (room, d) in docs.iter_mut() {
@@ -1201,9 +1262,11 @@ pub(crate) fn y_save_pass() {
             if let Some(disk) = d.newly_saved() {
                 saved.push((room.clone(), disk));
             }
+            edits.extend(d.settled_edits(now, false));
         }
         super::rt_y::drop_kept(&mut docs);
     }
+    super::doc_edits::record(edits);
     if saves == 0 && failures == 0 && relay.is_empty() && gone.is_empty() && saved.is_empty() {
         return;
     }
@@ -1289,8 +1352,11 @@ mod tests {
 
     use super::*;
 
+    fn named(actor: &str, scope: Option<MemberScope>) -> Ident {
+        Ident { actor: actor.into(), scope, ..Ident::from_headers(&HeaderMap::new()) }
+    }
     fn owner() -> Ident {
-        Ident { actor: "owner".into(), scope: None }
+        named("owner", None)
     }
 
     fn tmpfile(name: &str) -> (tempfile::TempDir, String) {
@@ -1364,7 +1430,7 @@ mod tests {
     fn the_server_stamps_the_actor_and_ignores_a_client_claim() {
         let h = Hub::default();
         let (_d, room) = tmpfile("c.excalidraw");
-        let (a, _ao) = h.connect(Ident { actor: "member:alice@x.com".into(), scope: None }, "ws");
+        let (a, _ao) = h.connect(named("member:alice@x.com", None), "ws");
         let (b, bo) = h.connect(owner(), "ws");
         send(&h, a, json!({"t": "join", "room": room}));
         send(&h, b, json!({"t": "join", "room": room}));
@@ -1424,7 +1490,7 @@ mod tests {
 
         // A scoped member outside any worker folder cannot even watch.
         let (_d, room) = tmpfile("d.excalidraw");
-        let (m, mo) = h.connect(Ident { actor: "member:e@x.com".into(), scope: Some(MemberScope::Worker("no-such-worker-zz".into())) }, "ws");
+        let (m, mo) = h.connect(named("member:e@x.com", Some(MemberScope::Worker("no-such-worker-zz".into()))), "ws");
         send(&h, m, json!({"t": "join", "room": room}));
         assert_eq!(of_type(&msgs(&mo), "error")[0]["code"], "forbidden");
 

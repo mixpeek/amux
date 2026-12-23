@@ -57,6 +57,7 @@ pub mod contract_fresh;
 pub mod prod_change;
 pub mod runner;
 pub mod doc_api;
+pub mod doc_edits;
 pub mod doc_merge;
 pub mod done_line;
 pub mod board_intake;
@@ -353,6 +354,7 @@ pub fn router_with_connector_transport(
     // `.with_state` before the outermost wrap.
     let store_for_reqlog = state.store.clone();
     capabilities::install_store(state.store.clone());
+    doc_edits::install_store(state.store.clone());
     approval_cards::install_store(state.store.clone());
     crm_email::install_store(state.store.clone());
     schedule_authority::install_store(state.store.clone());

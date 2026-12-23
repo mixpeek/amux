@@ -1639,6 +1639,7 @@ pub(crate) fn sanitize_upload_name(filename: &str) -> String {
 
 async fn upload(req: Request) -> Response {
     let who = super::versions::actor(req.headers());
+    let who_did = super::doc_api::Who::from_headers(req.headers(), "upload");
     if req.method() != Method::POST {
         return not_found().await;
     }
@@ -1720,7 +1721,7 @@ async fn upload(req: Request) -> Response {
         // cannot disagree about atomicity or collision names.
         let on_existing = if overwrite {
             super::versions::record_pre_image(&dest);
-            super::rt_y::expect_write(&dest, &part.data);
+            super::rt_y::expect_write(&dest, &part.data, &who_did, true);
             super::upload::OnExisting::Replace
         } else {
             super::upload::OnExisting::Suffix

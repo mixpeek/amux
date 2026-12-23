@@ -26,10 +26,14 @@ use base64::Engine as _;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use yrs::updates::decoder::Decode;
-use yrs::{Doc, GetString, OffsetKind, Options, ReadTxn, StateVector, Text, Transact, Update};
+use yrs::types::Delta;
+use yrs::{Any, Doc, GetString, Observable, OffsetKind, Options, Out, ReadTxn, StateVector, Text, Transact, Update};
+
+use super::doc_api::Who;
+use super::doc_edits::Tracker;
 
 /// The shared text of a markdown file room.
 pub(crate) const MD_TEXT: &str = "content";
@@ -77,6 +81,37 @@ pub(crate) struct YRoom {
     past: VecDeque<Step>,
     /// Nobody has the file open; the doc is kept for `past` alone.
     pub kept: bool,
+    /// Who wrote which part, and the edits being made (markdown).
+    tracker: Option<Tracker>,
+    /// What the shared text's observer saw change, one list per transaction.
+    seen: Arc<Mutex<Vec<Vec<super::doc_merge::Change>>>>,
+}
+
+/// A text event as changes against the text before it.
+fn changes_of(delta: &[Delta]) -> Vec<super::doc_merge::Change> {
+    let mut out: Vec<super::doc_merge::Change> = Vec::new();
+    let mut at = 0;
+    for d in delta {
+        match d {
+            Delta::Retain(n, _) => at += n,
+            Delta::Deleted(n) => {
+                out.push((at, *n, String::new()));
+                at += n;
+            }
+            Delta::Inserted(v, _) => {
+                // Anything but text takes one place in it.
+                let s = match v {
+                    Out::Any(Any::String(s)) => s.to_string(),
+                    _ => "\u{fffc}".to_string(),
+                };
+                match out.last_mut() {
+                    Some((o, n, ins)) if *o + *n == at => ins.push_str(&s),
+                    _ => out.push((at, 0, s)),
+                }
+            }
+        }
+    }
+    out
 }
 
 /// One change of the file's text, backwards.
@@ -107,9 +142,12 @@ pub(crate) static STALE_MERGED: AtomicU64 = AtomicU64::new(0);
 
 /// What is known about a write to a file before the room sees it on disk.
 enum Hint {
-    /// These exact bytes were written by someone who had the newest text: a
-    /// save that named its version, a restore, an upload over the file.
-    Current,
+    /// These exact bytes were written through amux by `who`. `current` when
+    /// they had the newest text: a save that named its version, a restore, an
+    /// upload over the file.
+    Wrote { who: Who, current: bool },
+    /// This worker's hook says it just wrote the file.
+    By(Who),
     /// A file tool is about to edit the file as it holds these bytes.
     ReadAt,
 }
@@ -131,10 +169,30 @@ fn hint(path: &Path, sha: String, h: Hint) {
     q.push_back((super::fs::resolve_nonstrict(path), sha, Instant::now(), h));
 }
 
-/// `bytes` are about to be written to `path` by someone who had its newest
+/// `who` is about to write `bytes` to `path`. `current`: they had its newest
 /// text, so what they leave out they meant to.
-pub(crate) fn expect_write(path: &Path, bytes: &[u8]) {
-    hint(path, super::ledger::sha256_hex(bytes), Hint::Current);
+pub(crate) fn expect_write(path: &Path, bytes: &[u8], who: &Who, current: bool) {
+    hint(path, super::ledger::sha256_hex(bytes), Hint::Wrote { who: who.clone(), current });
+}
+
+/// `who` just wrote `path`, and the room has not seen the change yet.
+pub(crate) fn expect_name(path: &Path, who: Who) {
+    hint(path, String::new(), Hint::By(who));
+}
+
+/// Who made the change found on disk, when anything said.
+fn who_wrote(path: &Path, now: &str) -> Who {
+    let (path, sha) = (super::fs::resolve_nonstrict(path), super::ledger::sha256_hex(now.as_bytes()));
+    let q = hints().lock().unwrap_or_else(|p| p.into_inner());
+    let mut named = None;
+    for (_, h, at, what) in q.iter().rev().filter(|x| x.0 == path) {
+        match what {
+            Hint::Wrote { who, .. } if *h == sha => return who.clone(),
+            Hint::By(who) if at.elapsed() < Duration::from_secs(5) => named = named.or_else(|| Some(who.clone())),
+            _ => {}
+        }
+    }
+    named.unwrap_or_else(Who::unknown_on_disk)
 }
 
 /// A file tool that edits in place is about to run on `path`, which holds the
@@ -209,7 +267,7 @@ impl YRoom {
     /// or nothing.
     pub(crate) fn open(backing: Backing) -> Self {
         let doc = new_doc();
-        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, told_saved: None, gone: None, editors: Vec::new(), save_soon: false, agreed: String::new(), past: VecDeque::new(), kept: false };
+        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, told_saved: None, gone: None, editors: Vec::new(), save_soon: false, agreed: String::new(), past: VecDeque::new(), kept: false, tracker: None, seen: Default::default() };
         match room.backing.clone() {
             Backing::Doc(path) => {
                 if let Ok(bytes) = std::fs::read(&path) {
@@ -231,6 +289,13 @@ impl YRoom {
                     let mut txn = room.doc.transact_mut();
                     t.insert(&mut txn, 0, &text);
                 }
+                if super::doc_edits::enabled() {
+                    let seen = room.seen.clone();
+                    room.doc.get_or_insert_text(MD_TEXT).observe("amux-doc-edits", move |txn, e| {
+                        seen.lock().unwrap_or_else(|p| p.into_inner()).push(changes_of(e.delta(txn)));
+                    });
+                    room.tracker = Some(Tracker::new(&path, &text));
+                }
                 room.agreed = text.clone();
                 room.disk_text = text;
                 room.disk_mtime = mtime(&path);
@@ -251,9 +316,10 @@ impl YRoom {
     }
 
     /// Apply a member's update and remember who made it, for the saved version.
-    pub(crate) fn apply_from(&mut self, bytes: &[u8], actor: &str) -> Result<(), String> {
+    pub(crate) fn apply_from(&mut self, bytes: &[u8], actor: &str, who: &Who) -> Result<(), String> {
         self.apply(bytes)?;
         self.changed_by(actor);
+        self.track(who);
         Ok(())
     }
 
@@ -331,12 +397,11 @@ impl YRoom {
         {
             let sha = super::ledger::sha256_hex(now.as_bytes());
             let q = hints().lock().unwrap_or_else(|p| p.into_inner());
-            for (p, h, at, what) in q.iter().filter(|x| x.0 == path) {
-                debug_assert_eq!(p, &path);
+            for (_, h, at, what) in q.iter().filter(|x| x.0 == path) {
                 match what {
-                    Hint::Current => current |= *h == sha,
+                    Hint::Wrote { current: c, .. } => current |= *c && *h == sha,
                     Hint::ReadAt if at.elapsed() < Duration::from_secs(120) => read_at = Some(h.clone()),
-                    Hint::ReadAt => {}
+                    Hint::ReadAt | Hint::By(_) => {}
                 }
             }
         }
@@ -374,7 +439,7 @@ impl YRoom {
 
     /// The file now reads `now` on disk. Returns the update that merges the
     /// change into the room, already applied here, for relaying.
-    fn merge_disk(&mut self, now: &str) -> Result<Option<Vec<u8>>, String> {
+    fn merge_disk(&mut self, now: &str, who: &Who) -> Result<Option<Vec<u8>>, String> {
         let Some(base) = &self.base else { return Ok(None) };
         let t = base.get_or_insert_text(MD_TEXT);
         let before = base.transact().state_vector();
@@ -393,6 +458,7 @@ impl YRoom {
         }
         let upd = base.transact().encode_state_as_update_v1(&before);
         self.apply(&upd)?;
+        self.track(who);
         Ok(Some(upd))
     }
 
@@ -407,7 +473,7 @@ impl YRoom {
 
     /// Make the server's own edits to the shared text for `who` (`changes` in
     /// order, against the text as it is now). Returns the update to relay.
-    pub(crate) fn edit(&mut self, changes: &[super::doc_merge::Change], who: &str) -> Vec<u8> {
+    pub(crate) fn edit(&mut self, changes: &[super::doc_merge::Change], who: &Who) -> Vec<u8> {
         let t = self.doc.get_or_insert_text(MD_TEXT);
         let before = self.doc.transact().state_vector();
         {
@@ -422,9 +488,43 @@ impl YRoom {
                 }
             }
         }
-        self.changed_by(who);
+        self.changed_by(&who.name);
+        self.track(who);
         self.save_soon = true;
         self.doc.transact().encode_state_as_update_v1(&before)
+    }
+
+    /// What just changed was made by `who`.
+    fn track(&mut self, who: &Who) {
+        let Some(t) = &mut self.tracker else { return };
+        let now = Instant::now();
+        for changes in std::mem::take(&mut *self.seen.lock().unwrap_or_else(|p| p.into_inner())) {
+            t.change(&changes, who, now);
+        }
+        let have = self.doc.get_or_insert_text(MD_TEXT).len(&self.doc.transact()) as usize;
+        if t.len() != have {
+            tracing::warn!(tracked = t.len(), have, actor = %who.actor, verdict = "doc_edits_out_of_step", measured = true, n_considered = 1,
+                "the edit record lost its place in a document; who wrote its text so far is unknown");
+            let text = self.text(MD_TEXT);
+            if let Backing::Markdown(path) = &self.backing {
+                self.tracker = Some(Tracker::new(path, &text));
+            }
+        }
+    }
+
+    /// Edits whose burst has ended, for the recorder.
+    pub(crate) fn settled_edits(&mut self, now: Instant, all: bool) -> Option<super::doc_edits::Job> {
+        self.tracker.as_mut()?.settled(now, all)
+    }
+
+    pub(crate) fn pending_edits(&self) -> usize {
+        self.tracker.as_ref().map_or(0, Tracker::pending)
+    }
+
+    /// A worker's hook says it wrote this file. True when that named a change
+    /// already found on disk.
+    pub(crate) fn name_disk_change(&mut self, who: &Who) -> bool {
+        self.tracker.as_mut().is_some_and(|t| t.name_disk_change(who, Instant::now()))
     }
 
     fn changed_by(&mut self, actor: &str) {
@@ -506,7 +606,7 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
                 };
                 if now_text != r.disk_text {
                     let kept = r.without_stale_deletes(&now_text);
-                    let merged = r.merge_disk(kept.as_deref().unwrap_or(&now_text));
+                    let merged = r.merge_disk(kept.as_deref().unwrap_or(&now_text), &who_wrote(&path, &now_text));
                     r.stepped(&now_text, false);
                     if let Some(k) = kept {
                         STALE_MERGED.fetch_add(1, Ordering::Relaxed);
@@ -693,6 +793,9 @@ mod tests {
     use super::*;
     use yrs::Text;
 
+    fn who(actor: &str) -> Who {
+        Who { actor: actor.into(), name: actor.into(), via: "room", ..Who::unknown_on_disk() }
+    }
     fn client() -> Doc {
         new_doc()
     }
@@ -805,9 +908,9 @@ mod tests {
         let mut r = YRoom::open(Backing::Markdown(dir.path().join("n.md")));
         let c = client();
         apply(&c, &r.state(None));
-        r.apply_from(&edit(&c, 0, "a"), "alice").unwrap();
-        r.apply_from(&edit(&c, 1, "b"), "bob").unwrap();
-        r.apply_from(&edit(&c, 2, "c"), "alice").unwrap();
+        r.apply_from(&edit(&c, 0, "a"), "alice", &who("alice")).unwrap();
+        r.apply_from(&edit(&c, 1, "b"), "bob", &who("bob")).unwrap();
+        r.apply_from(&edit(&c, 2, "c"), "alice", &who("alice")).unwrap();
         assert_eq!(r.take_editors(), "alice,bob", "each editor once, in order");
         assert_eq!(r.take_editors(), "editor", "nobody since the save: the fallback");
     }
@@ -911,7 +1014,7 @@ mod tests {
         let mut r = YRoom::open(Backing::Markdown(f.clone()));
         let c = client();
         apply(&c, &r.state(None));
-        r.apply_from(&edit(&c, 17, "typed by a person\n"), "owner").unwrap();
+        r.apply_from(&edit(&c, 17, "typed by a person\n"), "owner", &who("owner")).unwrap();
         assert_eq!(save_room(&mut r, Instant::now(), true), Saved::Wrote);
         std::fs::write(&f, read.replace("line two", "line two, by a worker")).unwrap();
         touch(&f, 10);
@@ -932,7 +1035,7 @@ mod tests {
         let mut r = YRoom::open(Backing::Markdown(f.to_path_buf()));
         let c = client();
         apply(&c, &r.state(None));
-        r.apply_from(&edit(&c, read.encode_utf16().count() as u32, line), "owner").unwrap();
+        r.apply_from(&edit(&c, read.encode_utf16().count() as u32, line), "owner", &who("owner")).unwrap();
         assert_eq!(save_room(&mut r, Instant::now(), true), Saved::Wrote);
         r
     }
@@ -951,7 +1054,7 @@ mod tests {
         // It kept the typed line, so it had read it.
         assert_eq!(written(&mut r, &f, "ONE\ntwo\ntyped\n", 10), "ONE\ntwo\ntyped\n");
         // A save that named the newest version deletes what it left out.
-        expect_write(&f, b"ONE\ntwo\n");
+        expect_write(&f, b"ONE\ntwo\n", &who("owner"), true);
         assert_eq!(written(&mut r, &f, "ONE\ntwo\n", 20), "ONE\ntwo\n");
         // So does an edit tool that ran on the file as it is.
         let mut r = typed(&f, "one\ntwo\n", "typed\n");
@@ -995,6 +1098,34 @@ mod tests {
         assert!(rooms.is_empty());
         // Opened and never typed in: nothing to guard.
         assert!(!keep_closed(&mut rooms, "file:a", YRoom::open(Backing::Markdown(f))));
+    }
+
+    /// The record follows the doc through typing, an edit call, a merge from
+    /// disk and text outside the first plane, and names each.
+    #[test]
+    fn every_way_into_a_document_reaches_its_record_with_its_author() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        std::fs::write(&f, "one 😀\ntwo\nthree\n").unwrap();
+        let mut r = YRoom::open(Backing::Markdown(f.clone()));
+        let c = client();
+        apply(&c, &r.state(None));
+        r.apply_from(&edit(&c, 6, " typed"), "owner", &who("owner")).unwrap();
+        r.edit(&[(17, 1, "T".into())], &Who { via: "doc_edit", ..who("worker:gtm") });
+        assert_eq!(save_room(&mut r, Instant::now(), true), Saved::Wrote);
+        assert_eq!(r.text(MD_TEXT), "one 😀 typed\ntwo\nThree\n");
+        std::fs::write(&f, r.text(MD_TEXT).replace("two", "2")).unwrap();
+        touch(&f, 10);
+        expect_name(&f, Who::from_hook("gtm", "edit_tool"));
+        assert!(matches!(save_room(&mut r, Instant::now(), false), Saved::ReadBack(_)));
+        assert_eq!(r.pending_edits(), 3, "one each");
+        assert_eq!(r.tracker.as_ref().unwrap().len(), r.text(MD_TEXT).encode_utf16().count());
+        let Some(super::super::doc_edits::Job::Text(edits, _)) = r.settled_edits(Instant::now(), true) else { panic!("no edits") };
+        let said = format!("{edits:?}");
+        for w in ["one 😀 typed", "worker_hook:edit_tool", "doc_edit", "\"owner\""] {
+            assert!(said.contains(w), "{w}: {said}");
+        }
+        assert_eq!(edits.len(), 3);
     }
 
     #[test]

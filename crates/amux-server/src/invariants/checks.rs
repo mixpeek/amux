@@ -1289,6 +1289,10 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     // off the migrations. 44 numeric timestamp columns; 5 are milliseconds and
     // they are the whole trap.
     ("_amux_invariant_incident", "resolved_at", false),
+    // 0211: document edits (api/doc_edits.rs), epoch seconds.
+    ("doc_edits", "started_at", false),
+    ("doc_edits", "ts", false),
+    ("doc_authorship", "ts", false),
     // 0204: one row per signed-in device (api/owner_sessions.rs), epoch seconds.
     ("owner_sessions", "created_at", false),
     ("owner_sessions", "expires_at", false),
