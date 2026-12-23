@@ -221,6 +221,24 @@ if [[ -n "${AMUX_SESSION:-}" && ! -f "$CC_HOME/sessions/$AMUX_SESSION.env" ]]; t
   fi
   unset _stale_tname _stale_true
 fi
+# The same correction for AMUX_WORKER, which the launch sets beside
+# AMUX_SESSION and a rename leaves just as stale. Sends put it in X-Amux-Worker,
+# which the server reads FIRST, so correcting AMUX_SESSION alone changed
+# nothing: tubescience-tenant (renamed from mxp-tubescience) sent as the old
+# name, a name with no groups, and every send to its own group was refused
+# (2026-12-23). Same narrowness: only a name with no session file, replaced by
+# the pane's own name when that one has a file.
+if [[ -n "${AMUX_WORKER:-}" && ! -f "$CC_HOME/sessions/$AMUX_WORKER.env" ]]; then
+  _stale_tname="$(_own_pane_session)"
+  if [[ "$_stale_tname" == amux-* ]]; then
+    _stale_true="${_stale_tname#amux-}"
+    if [[ "$_stale_true" != "$AMUX_WORKER" && -f "$CC_HOME/sessions/$_stale_true.env" ]]; then
+      export AMUX_WORKER_STALE="$AMUX_WORKER"
+      export AMUX_WORKER="$_stale_true"
+    fi
+  fi
+  unset _stale_tname _stale_true
+fi
 
 # ── Colors (disabled when not a tty or TERM is dumb) ────────────────────────
 if [[ -t 1 ]] && [[ "${TERM:-dumb}" != "dumb" ]]; then
@@ -9795,6 +9813,7 @@ cmd_whoami() {
     live_id="${live_id#amux-}"
   fi
   echo "env  AMUX_SESSION : ${env_id:-'(unset)'}"
+  echo "env  AMUX_WORKER  : ${AMUX_WORKER:-'(unset)'}${AMUX_WORKER_STALE:+ (corrected from $AMUX_WORKER_STALE, a renamed name)}"
   # An isolated worker is launched with AMUX_SESSION unset (it is the hooks'
   # routing key) and AMUX_ISOLATED_WORKER set to its name, as identity only.
   if [[ -n "${AMUX_ISOLATED_WORKER:-}" ]]; then

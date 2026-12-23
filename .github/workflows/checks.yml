@@ -738,6 +738,10 @@ jobs:
           set -uo pipefail
           command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; } || exit 1
           bash scripts/test-cli-start-after-stop.sh
+      # A renamed worker's stale AMUX_WORKER (read first by the server as
+      # X-Amux-Worker) is corrected from the pane name, like AMUX_SESSION.
+      - name: a renamed worker sends as its new name
+        run: bash scripts/test-cli-renamed-worker-identity.sh
       - name: start-all gets past a worker whose folder is gone
         run: |
           set -uo pipefail
