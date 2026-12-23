@@ -2960,7 +2960,7 @@ pub fn planning_tasks(
 /// EXACT in one direction specifically: missing a spelling here would silently
 /// drop rows the Rust filter would have kept, which is why every alias in the
 /// table has a cell.
-fn raw_spellings_for(wanted: &str) -> Vec<String> {
+pub(crate) fn raw_spellings_for(wanted: &str) -> Vec<String> {
     let want = wanted.trim().to_lowercase();
     let Some(target) = parse_status(&want) else {
         return vec![want];

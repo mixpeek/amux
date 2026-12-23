@@ -48,3 +48,28 @@ test('re-rendering keeps unchanged columns and replaces only the column that cha
   await page.evaluate(() => (0, eval)('renderBoard()'));
   await page.locator('#board-columns .board-col[data-col="verified"]').scrollIntoViewIfNeeded();
 });
+
+test('a drop that is called off puts the card back in its column', async ({page}) => {
+  const items = [card('N-1', 'needsyou'), card('N-2', 'needsyou'), card('T-1', 'todo')];
+  await page.route(/\/api\/board\?archived=0/, r => r.fulfill({json: items}));
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).renderBoard === 'function');
+  await page.locator('#tab-board').click();
+  const r = await page.evaluate(async its => {
+    const ev = (0, eval), col = (k: string) => document.querySelector(`#board-columns .board-col[data-col="${k}"]`)!;
+    const ids = (k: string) => [...col(k).querySelectorAll('[data-id]')].map(x => (x as HTMLElement).dataset.id).sort();
+    ev('boardViewMode = "status"; boardOwnerFilter = "all"; boardSearchQuery = ""');
+    ev('boardItems = ' + JSON.stringify(its));
+    ev('renderBoard()');
+    ev('_boardMoveMany = async () => 0');   // the person pressed Cancel on the check
+    // The drag library has moved the card's node, then says so.
+    const item = col('needsyou').querySelector('[data-id="N-1"]')!, from = item.parentElement!, to = col('todo').querySelector('[data-id="T-1"]')!.parentElement!;
+    const s = (window as any).Sortable && (window as any).Sortable.get(from);
+    to.appendChild(item);
+    if (s) s.options.onEnd({item, from, to});
+    await new Promise(ok => setTimeout(ok, 300));
+    return {drag: !!s, needs: ids('needsyou'), todo: ids('todo')};
+  }, items);
+  expect(r, 'the board has its drag layer, and every card is where it was').toEqual({drag: true, needs: ['N-1', 'N-2'], todo: ['T-1']});
+});

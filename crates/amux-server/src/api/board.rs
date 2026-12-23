@@ -1227,19 +1227,22 @@ async fn bulk_migrate(
                     .collect(),
                 _ => explicit,
             };
+            // The column the page draws holds every spelling of its status
+            // (`needs_you` sits in Needs you). Matching the one word moved "0 of
+            // 0" out of a column showing eight cards (owner, 2026-12-23).
+            let spellings = crate::db::board_store::raw_spellings_for(&f3);
+            let marks = vec!["?"; spellings.len()].join(",");
             let ids: Vec<String> = if had_explicit { explicit } else {
                 let (sql, params): (String, Vec<String>) = match &lane3 {
                     Some(l) => (
-                        "SELECT id FROM issues WHERE status=?1 AND session=?2 \
-                         AND deleted IS NULL AND COALESCE(archived,0)=0 ORDER BY id"
-                            .into(),
-                        vec![f3.clone(), l.clone()],
+                        format!("SELECT id FROM issues WHERE LOWER(TRIM(status)) IN ({marks}) AND session=? \
+                         AND deleted IS NULL AND COALESCE(archived,0)=0 ORDER BY id"),
+                        spellings.iter().cloned().chain([l.clone()]).collect(),
                     ),
                     None => (
-                        "SELECT id FROM issues WHERE status=?1 \
-                         AND deleted IS NULL AND COALESCE(archived,0)=0 ORDER BY id"
-                            .into(),
-                        vec![f3.clone()],
+                        format!("SELECT id FROM issues WHERE LOWER(TRIM(status)) IN ({marks}) \
+                         AND deleted IS NULL AND COALESCE(archived,0)=0 ORDER BY id"),
+                        spellings.clone(),
                     ),
                 };
                 let mut st = conn.prepare(&sql)?;
@@ -1261,8 +1264,11 @@ async fn bulk_migrate(
             // number its own transition is still contributing to.
             let scope = format!("{} cards considered", ids.len());
             for id in &ids {
+                // The card's own spelling, when it is one of this column's.
+                let raw = conn.query_row("SELECT status FROM issues WHERE id=?1", [id], |r| r.get::<_, String>(0)).ok()
+                    .filter(|s| spellings.contains(&s.trim().to_lowercase()));
                 let opts = crate::db::advance::AdvanceOpts {
-                    expected_from: Some(f3.clone()),
+                    expected_from: Some(raw.unwrap_or_else(|| f3.clone())),
                     log_line: Some(format!(
                         "bulk-migrated {f3} -> {t3} by {actor3} (column sweep, {scope})"
                     )),

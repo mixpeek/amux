@@ -65890,7 +65890,8 @@ async function _colMigrateAll(from, to, lane) {
     // echoes it back, and an anonymous one means this browser presented no
     // owner credential, so the cards it just discarded carry no author.
     const anon = d.actor === 'api-anonymous';
-    showToast('Moved ' + d.moved + ' of ' + d.considered + ' to "' + tl + '"'
+    if (!d.considered) console.warn('[bulk-migrate] verdict=column_count_mismatch the page showed ' + n + ' in "' + fl + '" and the server found none');
+    showToast('Moved ' + d.moved + ' of ' + (d.considered || n) + ' to "' + tl + '"'
       + (ref ? ', ' + ref + ' refused (see console)' : '')
       + (anon ? '. Recorded with NO actor.' : ''));
     if (anon) console.warn('[bulk-migrate] recorded as api-anonymous: this window holds no '
@@ -66797,6 +66798,10 @@ function _boardColSortableCreate(colEl, group, rerender) {
       const id = evt.item.dataset.id;
       const to = _boardFoldedAt(evt) || evt.to;
       const newStatus = to.dataset.col;
+      // The drop moved the card's own node, so neither column shows what it was drawn
+      // from any more: both are drawn again, or a drop that is called off leaves the
+      // card in the wrong column.
+      for (const el of [evt.from, evt.to, to]) { const col = el && el.closest('.board-col'); if (col) col._amuxSrc = ''; }
       if (!id || !newStatus) { rerender('settle'); return; }
       if (to !== evt.to) amuxTrack('board_drop_retargeted', { from: evt.to.dataset.col || '', to: newStatus, measured: true, n_considered: 1 });
       const folded = to.classList.contains('board-hidden-col');

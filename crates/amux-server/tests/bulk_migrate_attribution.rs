@@ -223,3 +223,21 @@ async fn with_no_owner_credential_configured_the_sweep_stays_anonymous() {
         "an anonymous sweep still has to say it was a sweep: {log}"
     );
 }
+
+/// THE COLUMN IS EVERY SPELLING OF ITS STATUS (owner, 2026-12-23: "Moved 0 of 0"
+/// over a Needs you column showing eight cards). The page groups `needs_you`
+/// under Needs you; the sweep matched the one word.
+#[tokio::test]
+async fn a_column_sweep_moves_cards_stored_under_an_older_spelling() {
+    let (app, dir) = app(None);
+    let ids = seed_backlog(&app, &[], 3).await;
+    let db = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "db")).expect("the test store is on disk");
+    let conn = rusqlite::Connection::open(db).unwrap();
+    for (id, st) in ids.iter().zip(["needs_you", "needsyou", "todo"]) {
+        assert_eq!(conn.execute("UPDATE issues SET status=?1 WHERE id=?2", [st, id.as_str()]).unwrap(), 1);
+    }
+    let (st, v) = send(&app, "POST", "/api/board/bulk-migrate", Some(json!({"from": "needsyou", "to": "discarded"})), &[]).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!((&v["considered"], &v["moved"]), (&json!(2), &json!(2)), "both spellings, and not the to-do: {v}");
+}
