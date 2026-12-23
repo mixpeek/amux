@@ -19646,6 +19646,12 @@ function setPeekTab(tab) {
     if (tab === 'computer') { cuP.classList.add('active'); _peekComputerStart(); }
     else { cuP.classList.remove('active'); _peekComputerStop(); }
   }
+  document.getElementById('peek-tab-browser')?.classList.toggle('active', tab === 'browser');
+  const brP = document.getElementById('peek-browser-panel');
+  if (brP) {
+    if (tab === 'browser') { brP.classList.add('active'); _peekBrowserStart(); }
+    else { brP.classList.remove('active'); _peekBrowserStop(); }
+  }
   document.getElementById('peek-tab-tasks')?.classList.toggle('active', tab === 'tasks');
   const tasksP = document.getElementById('peek-tasks-panel');
   if (tasksP) {
@@ -24298,6 +24304,207 @@ async function _peekComputerLoad() {
       + '<span class="pcu-app">' + esc(x.apps || '') + '</span>' + detail + ms + '<span class="pcu-verdict">' + esc(what) + '</span>' + allow + '</div>' + shot + '</li>';
   }).join('');
   list.querySelectorAll('.pcu-shot').forEach(b => { b.onclick = () => openFilePreview(b.dataset.path); });
+}
+
+// ── Browser tab: what a worker did in a browser, with the page after each
+// step (owner, 2026-12-22: "each worker should also have a browser tab with
+// full action list lineage and screenshots ... the full trace of the workers'
+// worker related to the browser its pages etc."). The rows come from
+// GET /api/browser/trace, which reads the browser.* rows every route verb,
+// navigation and CDP-proxy command already writes; a step that changed the
+// page carries `screenshot`. Polled every 3s while the tab is shown.
+let _peekBrowserTimer = null;
+let _peekBrowserSig = null;
+let _peekBrowserRows = [];        // newest first, as loaded (the poll's page plus any older pages)
+let _peekBrowserMore = false;     // the server has rows older than the last one loaded
+let _peekBrowserPage = '';        // a page chosen in the head: only its steps are listed
+const _PBT_LIMIT = 80;
+function _peekBrowserStart() {
+  _peekBrowserStop();
+  _peekBrowserSig = null;
+  _peekBrowserRows = [];
+  _peekBrowserMore = false;
+  _peekBrowserPage = '';
+  _peekBrowserLoad();
+  _peekBrowserTimer = setInterval(() => {
+    if (document.hidden || _peekTab !== 'browser') return;
+    _peekBrowserLoad();
+  }, 3000);
+}
+function _peekBrowserStop() {
+  if (_peekBrowserTimer) { clearInterval(_peekBrowserTimer); _peekBrowserTimer = null; }
+}
+async function _pbtFetch(w, before) {
+  const q = 'limit=' + _PBT_LIMIT + '&session=' + encodeURIComponent(w) + (before ? '&before=' + before : '');
+  try {
+    const r = await fetch(API + '/api/browser/trace?' + q, { headers: _authHeaders(), signal: AbortSignal.timeout(8000) });
+    return r.ok ? await r.json() : null;
+  } catch (e) { return null; }
+}
+async function _peekBrowserLoad() {
+  const list = document.getElementById('peek-browser-list');
+  const w = peekSession;
+  if (!list || !w) return;
+  const d = await _pbtFetch(w, 0);
+  if (w !== peekSession) return;
+  if (!d || !d.measured) {
+    if (!list.children.length) list.innerHTML = '<li class="pcu-empty">Could not read the browser trace.</li>';
+    return;
+  }
+  const fresh = d.rows || [];
+  // Keep older pages the owner loaded: add only rows newer than what is shown.
+  const top = _peekBrowserRows.length ? _peekBrowserRows[0].id : 0;
+  if (!_peekBrowserRows.length) { _peekBrowserRows = fresh; _peekBrowserMore = !!d.truncated; }
+  else _peekBrowserRows = fresh.filter(x => x.id > top).concat(_peekBrowserRows);
+  const sig = (_peekBrowserRows[0] ? _peekBrowserRows[0].id : 0) + ':' + _peekBrowserRows.length + ':' + _peekBrowserPage;
+  if (sig === _peekBrowserSig) return;
+  _peekBrowserSig = sig;
+  const badge = document.getElementById('peek-tab-browser-count');
+  if (badge) badge.textContent = d.n_considered ? String(d.n_considered) : '';
+  const count = document.getElementById('peek-browser-count');
+  if (count) count.textContent = d.n_considered ? d.n_considered + ' steps' : '';
+  _peekBrowserRender();
+}
+async function _peekBrowserOlder(btn) {
+  const w = peekSession;
+  const last = _peekBrowserRows[_peekBrowserRows.length - 1];
+  if (!w || !last) return;
+  if (btn) btn.disabled = true;
+  const d = await _pbtFetch(w, last.id);
+  if (w !== peekSession) return;
+  if (!d || !d.measured) { showToast('Could not read older steps'); if (btn) btn.disabled = false; return; }
+  _peekBrowserRows = _peekBrowserRows.concat(d.rows || []);
+  _peekBrowserMore = !!d.truncated;
+  _peekBrowserSig = null;
+  _peekBrowserRender();
+}
+function _pbtUrl(x) {
+  const v = x.data || {};
+  return v.url_after || v.url || (v.command && v.command.url) || v.target_url || v.requested_url || '';
+}
+function _pbtPageKey(u) {
+  try { const p = new URL(u); return p.host + p.pathname.replace(/\/$/, ''); } catch (e) { return ''; }
+}
+// One line per step: the verb, what it acted on, and how it went. Values a
+// worker typed are never recorded (sensitive_values_recorded: false), so a
+// step says how many characters, not which.
+function _pbtDescribe(x) {
+  const v = x.data || {};
+  const ev = String(x.event || '').replace(/^browser\./, '');
+  const n = (k, unit) => (v[k] != null ? v[k] + ' ' + unit : '');
+  let verb = ev, detail = '', bad = false, verdict = '';
+  if (ev === 'action') {
+    verb = v.action || 'action';
+    const t = v.target || {};
+    if (verb === 'click') detail = t.kind === 'selector' ? 'a selector' : t.kind === 'index' ? 'element ' + t.index : (t.x != null ? 'at ' + Math.round(t.x) + ',' + Math.round(t.y) : 'an element');
+    else if (verb === 'type' || verb === 'input') detail = n('typed_chars', 'characters');
+    else if (verb === 'key') detail = v.key || '';
+    else if (verb === 'scroll') detail = (v.dy || 0) + 'px';
+    else if (verb === 'eval') detail = n('script_chars', 'character script');
+    else if (verb === 'files') detail = n('file_count', 'file(s)');
+    else if (verb === 'viewport') detail = (v.width || '') + '×' + (v.height || '');
+    bad = v.http_success === false;
+    verdict = bad ? 'failed (' + (v.http_status || '?') + ')' : 'done';
+  } else if (ev === 'navigated') {
+    verb = 'navigate'; detail = v.requested_url && v.requested_url !== v.url ? 'asked ' + v.requested_url : '';
+    bad = !!v.nav_failed; verdict = bad ? 'failed' : (v.ready_state || 'done');
+  } else if (ev === 'observed') {
+    verb = 'read page'; detail = n('element_count', 'elements');
+  } else if (ev === 'screenshot') {
+    verb = 'screenshot';
+  } else if (ev === 'started' || ev === 'stopped') {
+    verb = ev === 'started' ? 'browser started' : 'browser stopped'; detail = v.profile ? 'profile ' + v.profile : '';
+  } else if (ev === 'blocked') {
+    verb = 'blocked'; detail = [v.reason, v.provider, v.title].filter(Boolean).join(' · '); bad = true; verdict = 'needs a person';
+  } else if (ev === 'cdp.granted') {
+    verb = 'CDP access'; detail = v.reason || v.why || (v.profile ? 'profile ' + v.profile : '');
+  } else if (ev === 'cdp.command') {
+    const c = v.command || {};
+    verb = c.method || 'CDP';
+    detail = c.typed_chars != null ? c.typed_chars + ' characters' : c.key ? c.key : c.x != null ? 'at ' + Math.round(c.x) + ',' + Math.round(c.y) : '';
+  } else if (ev === 'cdp.session') {
+    verb = 'CDP session';
+    const top = Object.entries(v.by_method || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([m, k]) => m + ' ×' + k).join(', ');
+    detail = (v.commands || 0) + ' commands' + (v.duration_ms ? ' in ' + (v.duration_ms / 1000).toFixed(1) + 's' : '') + (top ? ': ' + top : '');
+  } else if (ev === 'cdp.screenshot') {
+    verb = 'page after CDP steps';
+  } else if (ev.startsWith('route.')) {
+    verb = 'route ' + ev.slice(6) + (v.action ? ' ' + v.action : '');
+    detail = [v.backend, v.profile, v.title].filter(Boolean).join(' · ');
+    bad = v.ok === false; verdict = bad ? (v.error || 'failed') : 'done';
+  } else if (ev === 'profile_saved' || ev === 'profile_created') {
+    verb = ev.replace('_', ' '); detail = v.profile || v.name || '';
+  }
+  const ms = v.latency_ms || v.ms || 0;
+  return { verb, detail, bad, verdict, ms };
+}
+// Back-to-back reads of the same kind (a worker polling eval) are one line.
+function _pbtGroup(rows) {
+  const out = [];
+  for (const x of rows) {
+    const prev = out[out.length - 1];
+    const kind = x.event === 'browser.action' && x.data && x.data.action === 'eval' ? 'eval' : (x.event === 'browser.observed' ? 'observed' : '');
+    if (kind && prev && prev.kind === kind && !(x.data && x.data.screenshot) && _pbtUrl(prev.rows[0]) === _pbtUrl(x)) { prev.rows.push(x); continue; }
+    out.push({ kind, rows: [x] });
+  }
+  return out;
+}
+function _pbtShot(path, big) {
+  return '<button type="button" class="pcu-shot' + (big ? ' pcu-shot-big' : '') + '" data-path="' + esc(path) + '" title="Open this screenshot"><img ' + (big ? '' : 'loading="lazy" ')
+    + 'alt="The page after this step" src="' + esc(_authUrl(API + '/api/file/raw?path=' + encodeURIComponent(path))) + '"></button>';
+}
+function _peekBrowserPick(key) {
+  _peekBrowserPage = _peekBrowserPage === key ? '' : key;
+  _peekBrowserSig = null;
+  _peekBrowserRender();
+}
+function _peekBrowserRender() {
+  const list = document.getElementById('peek-browser-list');
+  const head = document.getElementById('peek-browser-head');
+  if (!list) return;
+  const all = _peekBrowserRows;
+  if (!all.length) {
+    if (head) head.innerHTML = '';
+    list.innerHTML = '<li class="pcu-empty">No browser steps yet. When this worker opens, reads or acts on a page (amux browser, the browser API or the CDP proxy), each step shows here with the page it left.</li>';
+    return;
+  }
+  // The pages this worker was on, most steps first: the trace's table of contents.
+  const pages = new Map();
+  for (const x of all) {
+    const u = _pbtUrl(x), k = _pbtPageKey(u);
+    if (!k) continue;
+    const p = pages.get(k) || { key: k, url: u, steps: 0, last: x.ts, shots: 0 };
+    p.steps++; if (x.data && x.data.screenshot) p.shots++;
+    pages.set(k, p);
+  }
+  const latest = all.find(x => x.data && x.data.screenshot);
+  const profiles = [...new Set(all.map(x => x.data && x.data.profile).filter(Boolean))];
+  if (head) {
+    head.innerHTML = (latest ? '<div class="pcu-now"><span class="pcu-now-label">Latest page · ' + esc(_pbtUrl(latest) || 'unknown page') + ' · ' + esc(timeAgo(latest.ts)) + '</span>' + _pbtShot(latest.data.screenshot, true) + '</div>' : '')
+      + (profiles.length ? '<div class="pcu-apps"><span class="pcu-apps-label">Profiles used:</span>' + profiles.map(p => '<span class="pcu-chip">' + esc(p) + '</span>').join('') + '</div>' : '')
+      + (pages.size ? '<div class="pcu-apps pbt-pages"><span class="pcu-apps-label">Pages (' + pages.size + '):</span>'
+        + [...pages.values()].sort((a, b) => b.steps - a.steps).slice(0, 30).map(p => '<button type="button" class="pcu-chip pbt-page' + (p.key === _peekBrowserPage ? ' active' : '') + '" aria-pressed="' + (p.key === _peekBrowserPage) + '" title="' + esc(p.url) + '" onclick="_peekBrowserPick(\'' + escJs(p.key) + '\')">'
+          + esc(p.key.length > 60 ? p.key.slice(0, 57) + '…' : p.key) + ' <span class="pcu-ms">' + p.steps + '</span></button>').join('')
+        + (_peekBrowserPage ? '<button type="button" class="btn" onclick="_peekBrowserPick(\'' + escJs(_peekBrowserPage) + '\')">Show every page</button>' : '') + '</div>' : '');
+  }
+  const shown = _peekBrowserPage ? all.filter(x => _pbtPageKey(_pbtUrl(x)) === _peekBrowserPage) : all;
+  list.innerHTML = _pbtGroup(shown).map(g => {
+    const x = g.rows[0];
+    const d = _pbtDescribe(x);
+    const t = new Date(x.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const times = g.rows.length > 1 ? ' <span class="pcu-ms">×' + g.rows.length + '</span>' : '';
+    const u = _pbtUrl(x);
+    const before = x.data && x.data.url_before && x.data.url_before !== u ? x.data.url_before : '';
+    const page = u ? '<span class="pcu-app pbt-url" title="' + esc(before ? 'from ' + before + ' to ' + u : u) + '">' + esc(u) + '</span>' : '';
+    const ms = d.ms ? '<span class="pcu-ms">' + (d.ms >= 1000 ? (d.ms / 1000).toFixed(1) + 's' : d.ms + 'ms') + '</span>' : '';
+    const shot = x.data && x.data.screenshot ? _pbtShot(x.data.screenshot, false) : '';
+    return '<li class="pcu-row' + (d.bad ? ' pcu-refused' : '') + '" data-event="' + esc(x.event || '') + '">'
+      + '<div class="pcu-line"><span class="pcu-time">' + esc(t) + '</span><code class="pcu-tool">' + esc(d.verb) + '</code>' + times
+      + (d.detail ? '<span class="pcu-detail">' + esc(d.detail) + '</span>' : '') + page + ms
+      + (d.verdict ? '<span class="pcu-verdict">' + esc(d.verdict) + '</span>' : '') + '</div>' + shot + '</li>';
+  }).join('') + (_peekBrowserMore ? '<li class="pcu-empty"><button type="button" class="btn" onclick="_peekBrowserOlder(this)">Load older steps</button></li>' : '');
+  const root = list.closest('.peek-computer-panel') || list;
+  root.querySelectorAll('.pcu-shot').forEach(b => { b.onclick = () => openFilePreview(b.dataset.path); });
 }
 
 function togglePeekSplit() {

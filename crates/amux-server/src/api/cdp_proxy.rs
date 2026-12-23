@@ -232,6 +232,11 @@ async fn relay(p: Proxy, rest: String, client: WebSocket) {
     let (mut up_tx, mut up_rx) = upstream.split();
     let (mut cl_tx, mut cl_rx) = client.split();
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    // Which page a flattened session drives, read from the browser's own
+    // Target.attachedToTarget events, so a step can be pictured.
+    let sessions: Mutex<HashMap<String, String>> = Mutex::new(HashMap::new());
+    let page_socket = rest.strip_prefix("page/").map(str::to_string);
+    let shots = spawn_shooter(p.clone());
     let to_browser = async {
         while let Some(Ok(msg)) = cl_rx.next().await {
             let out = match msg {
@@ -239,6 +244,19 @@ async fn relay(p: Proxy, rest: String, client: WebSocket) {
                     if let Some((method, ev)) = command_audit(t.as_str()) {
                         *counts.entry(method).or_default() += 1;
                         if let Some(ev) = ev {
+                            if changes_page(&ev) {
+                                let target = page_socket.clone().or_else(|| {
+                                    let sid = serde_json::from_str::<Value>(t.as_str()).ok()?.get("sessionId")?.as_str()?.to_string();
+                                    sessions.lock().ok()?.get(&sid).cloned()
+                                });
+                                if let Some(target) = target {
+                                    if shots.send(target).is_err() {
+                                        tracing::warn!(target: "amux::browser_audit",
+                                            verdict = "cdp_trace_shooter_gone",
+                                            "cdp proxy: the screenshot task has ended; this step gets no picture");
+                                    }
+                                }
+                            }
                             super::browser::record_browser_event(&p.state, Some(&p.session), &p.session, "cdp.command",
                                 json!({"profile": p.profile, "via": "cdp_proxy", "command": ev, "sensitive_values_recorded": false})).await;
                         }
@@ -258,7 +276,14 @@ async fn relay(p: Proxy, rest: String, client: WebSocket) {
     let to_client = async {
         while let Some(Ok(msg)) = up_rx.next().await {
             let out = match msg {
-                TMsg::Text(t) => AxMsg::Text(t.as_str().to_string().into()),
+                TMsg::Text(t) => {
+                    if let Some((sid, target)) = attached_page(t.as_str()) {
+                        if let Ok(mut m) = sessions.lock() {
+                            m.insert(sid, target);
+                        }
+                    }
+                    AxMsg::Text(t.as_str().to_string().into())
+                }
                 TMsg::Binary(b) => AxMsg::Binary(b.to_vec().into()),
                 TMsg::Ping(b) => AxMsg::Ping(b.to_vec().into()),
                 TMsg::Pong(b) => AxMsg::Pong(b.to_vec().into()),
@@ -278,6 +303,90 @@ async fn relay(p: Proxy, rest: String, client: WebSocket) {
     super::browser::record_browser_event(&p.state, Some(&p.session), &p.session, "cdp.session",
         json!({"profile": p.profile, "via": "cdp_proxy", "commands": total, "by_method": counts,
                "duration_ms": started.elapsed().as_millis() as u64, "sensitive_values_recorded": false})).await;
+}
+
+/// Proxy commands after which the page may look different.
+pub fn changes_page(ev: &Value) -> bool {
+    matches!(
+        ev.get("method").and_then(Value::as_str),
+        Some("Page.navigate" | "Page.reload" | "Input.insertText" | "Input.dispatchMouseEvent" | "Input.dispatchKeyEvent")
+    )
+}
+
+/// `(sessionId, targetId)` from a `Target.attachedToTarget` event for a page.
+/// Checked by substring first: most frames are large command results.
+pub fn attached_page(text: &str) -> Option<(String, String)> {
+    if !text.contains("Target.attachedToTarget") {
+        return None;
+    }
+    let v: Value = serde_json::from_str(text).ok()?;
+    if v.get("method")?.as_str()? != "Target.attachedToTarget" {
+        return None;
+    }
+    let p = v.get("params")?;
+    let info = p.get("targetInfo")?;
+    if info.get("type").and_then(Value::as_str) != Some("page") {
+        return None;
+    }
+    Some((p.get("sessionId")?.as_str()?.to_string(), info.get("targetId")?.as_str()?.to_string()))
+}
+
+/// Quiet time after a step before its picture is taken: a burst of key or
+/// mouse events is one step, pictured once.
+const SHOT_SETTLE: std::time::Duration = std::time::Duration::from_millis(800);
+/// A burst that never goes quiet is still pictured this often.
+const SHOT_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Pictures the page a proxied worker acted on, on its own short CDP
+/// connection, so the worker's socket never sees a command it did not send.
+/// Each picture is a `browser.cdp.screenshot` row in the worker's trace.
+fn spawn_shooter(p: Proxy) -> tokio::sync::mpsc::UnboundedSender<String> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        while let Some(mut target) = rx.recv().await {
+            let first = tokio::time::Instant::now();
+            let mut open = true;
+            while first.elapsed() < SHOT_MAX_WAIT {
+                match tokio::time::timeout(SHOT_SETTLE, rx.recv()).await {
+                    Ok(Some(t)) => target = t,
+                    Ok(None) => {
+                        open = false;
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+            shoot(&p, &target).await;
+            if !open {
+                break;
+            }
+        }
+    });
+    tx
+}
+
+async fn shoot(p: &Proxy, target: &str) {
+    if !target.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return;
+    }
+    let url = format!("ws://127.0.0.1:{}/devtools/page/{target}", p.upstream);
+    let mut c = match tokio::time::timeout(std::time::Duration::from_secs(3), crate::integrations::browser::CdpClient::connect(&url)).await {
+        Ok(Ok(c)) => c,
+        Ok(Err(e)) => {
+            tracing::warn!(target: "amux::browser_audit", session = %p.session, error = %e, verdict = "cdp_trace_shot_unreachable",
+                "the CDP proxy could not reach the page to picture it");
+            return;
+        }
+        Err(_) => {
+            tracing::warn!(target: "amux::browser_audit", session = %p.session, verdict = "cdp_trace_shot_unreachable",
+                "the CDP proxy timed out reaching the page to picture it");
+            return;
+        }
+    };
+    let page_url = c.eval("location.href", 2).await.ok().and_then(|v| v.as_str().map(super::browser::audit_url));
+    let Some(shot) = super::browser_trace::capture(&mut c, &p.session).await else { return };
+    super::browser::record_browser_event(&p.state, Some(&p.session), &p.session, "cdp.screenshot",
+        json!({"profile": p.profile, "via": "cdp_proxy", "url": page_url, "screenshot": shot})).await;
 }
 
 /// (method, Some(record)) for a command worth its own audit row, (method,
@@ -321,6 +430,19 @@ pub fn command_audit(text: &str) -> Option<(String, Option<Value>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_on_a_page_is_pictured_and_its_page_is_found() {
+        let (_, ev) = command_audit(r#"{"id":1,"method":"Input.insertText","params":{"text":"hi"},"sessionId":"S1"}"#).unwrap();
+        assert!(changes_page(&ev.unwrap()));
+        let (_, ev) = command_audit(r#"{"id":2,"method":"Runtime.evaluate","params":{"expression":"1"}}"#).unwrap();
+        assert!(!changes_page(&ev.unwrap()));
+        let att = r#"{"method":"Target.attachedToTarget","params":{"sessionId":"S1","targetInfo":{"targetId":"T9","type":"page","url":"https://x"},"waitingForDebugger":false}}"#;
+        assert_eq!(attached_page(att), Some(("S1".into(), "T9".into())));
+        let worker = att.replace("\"page\"", "\"service_worker\"");
+        assert_eq!(attached_page(&worker), None, "only pages are pictured");
+        assert_eq!(attached_page(r#"{"id":3,"result":{}}"#), None);
+    }
 
     #[test]
     fn page_acting_commands_are_recorded_without_their_values() {

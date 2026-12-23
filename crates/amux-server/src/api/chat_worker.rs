@@ -1080,7 +1080,12 @@ fn turn_args(provider: &str, flags: &str, cc_model: &str, conv: &str, fresh: boo
     // With only Bash(amux:*) a pipe through grep and any read of a log was
     // refused, so the companion could not look things up. Reading cannot
     // change anything, so Read, Grep and Glob are allowed as well.
-    a.extend(["--allowedTools".into(), "Read,Grep,Glob".into()]);
+    // THE WEB TOO (owner, 2026-12-22, a Chat tab chat asked "where do companies
+    // like exa get their data from?" answered "I couldn't run a web search
+    // (permission wasn't granted)"). Looking something up on the web changes
+    // nothing here either, and the read-only delegate already has both
+    // (chat_delegate.rs CLAUDE_READ_TOOLS).
+    a.extend(["--allowedTools".into(), "Read,Grep,Glob,WebSearch,WebFetch".into()]);
     a.extend(["--add-dir".into(), home().join("logs").to_string_lossy().into_owned()]);
     // Files the owner attaches in the Chat tab are saved under the amux
     // uploads folder, outside the worker's directory, so a headless turn was
@@ -3587,7 +3592,7 @@ mod tests {
             "the harness CLI must be usable from a headless turn"
         );
         assert!(
-            fresh.windows(2).any(|w| w == ["--allowedTools", "Read,Grep,Glob"]),
+            fresh.windows(2).any(|w| w == ["--allowedTools", "Read,Grep,Glob,WebSearch,WebFetch"]),
             "read-only tools let the companion look things up"
         );
         let uploads = home().join("uploads").to_string_lossy().into_owned();

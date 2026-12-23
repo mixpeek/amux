@@ -3838,6 +3838,10 @@
   .pcu-now { display: flex; flex-direction: column; gap: var(--space-1); }
   .pcu-now-label { color: var(--dim); font-size: var(--fs-sm); }
   .pcu-shot-big img { max-width: 100%; max-height: 420px; }
+  .pbt-page { cursor: pointer; background: none; color: inherit; padding-right: var(--space-2-5); min-height: 28px; }
+  .pbt-page.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .pbt-url { color: var(--dim); font-size: var(--fs-sm); max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 600px) { .pbt-page { min-height: 44px; } }
   @media (max-width: 600px) { .pcu-head .btn, .pcu-allow { min-height: 44px; } .pcu-chip-x { min-width: 44px; min-height: 44px; } }
   #peek-notes-panel.active { display: flex; padding: 0; gap: 0; }
   #peek-notes-panel .notes-sidebar { min-width: 160px; width: 220px; }

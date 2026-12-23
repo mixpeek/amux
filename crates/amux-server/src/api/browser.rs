@@ -119,6 +119,7 @@ pub fn routes() -> Router<AppState> {
         .route("/search", get(search))
         .route("/sessions", get(sessions))
         .route("/history", get(history))
+        .route("/trace", get(super::browser_trace::trace))
         .route("/pw-profiles", get(pw_profiles_list))
         .route("/save-profile", post(save_profile))
         .route("/agent", post(agent))
@@ -475,12 +476,26 @@ pub(crate) async fn record_browser_event(
 /// What a triage needs beside the action: the page it ended on (`url` is the
 /// page it started on) and how long it took. Bounded to two seconds so a
 /// wedged page cannot hold the response.
-async fn finish_action_audit(cdp: &mut chrome::CdpClient, audit: &mut Value, started: std::time::Instant) {
+///
+/// A step that can change the page also gets a picture of where it left the
+/// page (`screenshot`), for the worker's Browser tab (api/browser_trace.rs).
+/// `latency_ms` is measured before the capture, so it stays the action's own.
+async fn finish_action_audit(cdp: &mut chrome::CdpClient, audit: &mut Value, started: std::time::Instant, worker: &str) {
     let after = cdp.eval("location.href", 2).await.ok().and_then(|v| v.as_str().map(audit_url));
+    let latency = started.elapsed().as_millis() as u64;
+    let action = audit.get("action").and_then(Value::as_str).unwrap_or("").to_string();
+    let shot = if super::browser_trace::wants_shot(&action) {
+        super::browser_trace::capture(cdp, worker).await
+    } else {
+        None
+    };
     if let Some(o) = audit.as_object_mut() {
         o.insert("url_before".into(), o.get("url").cloned().unwrap_or(Value::Null));
         o.insert("url_after".into(), after.map(Value::from).unwrap_or(Value::Null));
-        o.insert("latency_ms".into(), json!(started.elapsed().as_millis() as u64));
+        o.insert("latency_ms".into(), json!(latency));
+        if let Some(p) = shot {
+            o.insert("screenshot".into(), json!(p));
+        }
     }
 }
 
@@ -3644,6 +3659,8 @@ async fn navigate(
                     );
                 }
             }
+            // Where the navigation landed, for the worker's Browser tab.
+            let shot = super::browser_trace::capture(&mut cdp, actor.as_deref().unwrap_or(&session)).await;
             record_browser_event(
                 &state,
                 actor.as_deref(),
@@ -3654,6 +3671,7 @@ async fn navigate(
                     "url": v.get("url").and_then(Value::as_str).map(audit_url),
                     "ready_state": v.get("ready_state"),
                     "nav_failed": v.get("nav_failed").and_then(Value::as_bool).unwrap_or(false),
+                    "screenshot": shot,
                 }),
             )
             .await;
@@ -3671,8 +3689,9 @@ struct ShotQuery {
     url: Option<String>,
 }
 
-async fn screenshot(headers: HeaderMap, Query(q): Query<ShotQuery>) -> Response {
+async fn screenshot(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<ShotQuery>) -> Response {
     let session = resolve_session(q.session.as_deref(), &headers);
+    let actor = explicit_session(q.session.as_deref(), &headers);
     let (page, mut cdp) = match connect_session(&session, None).await {
         Ok(x) => x,
         Err(r) => return r,
@@ -3696,6 +3715,21 @@ async fn screenshot(headers: HeaderMap, Query(q): Query<ShotQuery>) -> Response 
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_string))
                 .unwrap_or(page.url);
+            // A screenshot the worker took is a step it looked at: keep a copy
+            // in its trace (the file above is overwritten by the next one).
+            let worker = actor.clone().unwrap_or_else(|| session.clone());
+            let kept = match tokio::fs::read(&path).await {
+                Ok(bytes) => super::browser_trace::save(&super::browser_trace::shot_dir(), &worker, &bytes, "png").await,
+                Err(_) => None,
+            };
+            record_browser_event(
+                &state,
+                actor.as_deref(),
+                &session,
+                "screenshot",
+                json!({ "url": audit_url(&url), "screenshot": kept, "size": size }),
+            )
+            .await;
             Json(json!({
                 "ok": true,
                 // WHICH SESSION'S BINDING THIS IS (AMUX-3834, tailspin).
@@ -4341,7 +4375,7 @@ async fn action_inner(
         ($response:expr) => {{
             let response = $response;
             let status = response.status();
-            finish_action_audit(&mut cdp, &mut audit, action_started).await;
+            finish_action_audit(&mut cdp, &mut audit, action_started, actor.as_deref().unwrap_or(&session)).await;
             record_action_response(&state, actor.as_deref(), &session, audit.clone(), status).await;
             return response;
         }};
@@ -4771,7 +4805,7 @@ async fn action_inner(
         _ => unreachable!("validated above"),
     };
     let status = response.status();
-    finish_action_audit(&mut cdp, &mut audit, action_started).await;
+    finish_action_audit(&mut cdp, &mut audit, action_started, actor.as_deref().unwrap_or(&session)).await;
     record_action_response(&state, actor.as_deref(), &session, audit, status).await;
     response
 }

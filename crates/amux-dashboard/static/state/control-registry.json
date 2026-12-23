@@ -5838,6 +5838,36 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_peekBrowserLoad": {
+      "kind": "command._peekBrowserLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekBrowserOlder": {
+      "kind": "command._peekBrowserOlder",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekBrowserPick": {
+      "kind": "command._peekBrowserPick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekBrowserRender": {
+      "kind": "command._peekBrowserRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekBrowserStart": {
+      "kind": "command._peekBrowserStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_peekChatScope": {
       "kind": "command._peekChatScope",
       "feedback_required": true,
