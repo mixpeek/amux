@@ -27,6 +27,15 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   app's AXManualAccessibility) to `<config>-dictation-restore-<bundle id>.json` first, and the next
   launch puts back what a crash left. A test copy changes none of these on the Mac: files stand in
   (`AMUX_DESKTOP_TEST_AUDIO_OUT`, `AMUX_DESKTOP_TEST_FN_USAGE`; `dictbar-keys-e2e.py`).
+  At release the bar sends the words, with the target app's context (only the kinds Dictation
+  settings allow), to `POST /api/dictation/clean` and pastes the answer within 800 ms
+  (`AMUX_DICTATION_CLEAN_BUDGET_MS`), else the words as heard; the final pass and the language
+  come from the same settings. A test copy reads `AMUX_DESKTOP_TEST_CONTEXT`, never the owner's
+  apps (`dictbar-clean-e2e.py`, which needs a server with that route in `AMUX_E2E_SERVER_BIN`).
+  The words are then fitted to the text at the caret (`dictJoin`: space, first capital, full stop;
+  read on the Mac, never sent; terminals skipped). The clipboard hands them over on request, so the
+  log says whether the app took them (`global_dictation_paste_taken` / `_not_taken`), and the bar
+  offers to copy when it did not. "press enter" said last presses Return after that, off by default.
 - An agent's build is **Amux Dev** (`com.amux.desktop.dev`, no `amux://` handler, never a
   login item), a separate app from the owner's Amux. A test copy (`AMUX_DESKTOP_TEST=1`) is
   quiet: no Dock icon or menu bar, it never comes to the front or posts a notification, and

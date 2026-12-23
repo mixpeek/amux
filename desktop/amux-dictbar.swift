@@ -49,6 +49,7 @@ final class GlobalDictation {
     private var cancelAsked = false
     fileprivate var takeSerial = 0         // one more per take: a late restore knows a new take began
     private var limitWork: DispatchWorkItem?
+    private var limitWarn: DispatchWorkItem?
     private var escKey: EventHotKeyRef?
 
     /// The dictionary, as the server has it: applied to the words before they
@@ -62,6 +63,7 @@ final class GlobalDictation {
     /// is learned, so one added on the phone reaches the next take here.
     func refreshDictionary() {
         refreshServerEngine()
+        refreshServerSettings()
         (NSApp.delegate as? AppDelegate)?.api("/api/dictation/dict") { [weak self] obj in
             guard let self = self, let rows = obj as? [[String: Any]] else { dlog("verdict=global_dictation_dict_unread kept=\(self?.dictionary.count ?? 0)"); return }
             let now = rows.prefix(500).compactMap { d -> DictRow? in
@@ -152,7 +154,9 @@ final class GlobalDictation {
     func pasteLast() {
         if let who = fnOwner() { dlog("verdict=global_dictation_paste_last_left_to app=\(who.replacingOccurrences(of: " ", with: "_"))"); return }
         guard !running, !lastText.isEmpty else { bar?.say("No dictation to paste yet"); return }
-        let pasted = paste(lastText)
+        let said = lastText
+        let pasted = paste(joined(said, app: NSWorkspace.shared.frontmostApplication))
+        lastText = said
         dlog("verdict=global_dictation_paste_last pasted=\(pasted ? 1 : 0)")
     }
 
@@ -412,6 +416,15 @@ final class GlobalDictation {
             self.finish(tooLong: true)
         }
         limitWork?.cancel(); limitWork = lw
+        // Past the limit the words go to history, not into the app: say so while
+        // there is time to finish the sentence.
+        let warn = DispatchWorkItem { [weak self] in
+            guard let self = self, self.running else { return }
+            dlog("verdict=global_dictation_limit_near s=\(Int(limit))")
+            self.bar?.say("Dictation stops in 1 minute", seconds: 6)
+        }
+        limitWarn?.cancel(); limitWarn = warn
+        if limit > 120 { DispatchQueue.main.asyncAfter(deadline: .now() + limit - 60, execute: warn) }
         DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: lw)
         bar?.recording(true)
         chime("Tink")
@@ -435,7 +448,7 @@ final class GlobalDictation {
             } catch {
                 self.running = false
                 self.holdEscape(false)
-                self.limitWork?.cancel()
+                self.limitWork?.cancel(); self.limitWarn?.cancel()
                 self.stopMic()
                 self.releaseHolds(why: "start_failed", globeDelay: 0.6)
                 self.electronDone(why: "start_failed")
@@ -451,10 +464,12 @@ final class GlobalDictation {
         guard #available(macOS 26.0, *), running else { return }
         guard let t = take as? DictationTake else { stopAsked = true; return }
         let stopAt = Date(), cancelled = cancelAsked
-        limitWork?.cancel()
+        limitWork?.cancel(); limitWarn?.cancel()
         holdEscape(false)
         stopMic()
         releaseHolds(why: cancelled ? "cancel" : tooLong ? "time_limit" : "stop", globeDelay: 0.6)
+        // Where the words go, read while the field is still the one you were in.
+        let context = cancelled || tooLong ? [:] : captureContext()
         lock.lock(); take = nil; lock.unlock()
         bar?.recording(false)
         chime("Pop")
@@ -468,7 +483,8 @@ final class GlobalDictation {
                 // only when it does not answer in time.
                 if self.serverFirst, !cancelled, !tooLong, r.ms >= 300, (r.audio?.count ?? 0) > 2000 {
                     self.bar?.say("Writing\u{2026}", seconds: Self.serverWait(ms: ms) + 2)
-                    self.serverWords(r, ms: ms) { [weak self] heard, by in
+                    let into = self.target
+                    self.serverWords(r, ms: ms, app: into, extra: context.isEmpty ? [:] : ["context": context]) { [weak self] heard, by in
                         guard let self = self else { return }
                         let apple = dictApply(r.text, self.dictionary)
                         let server = heard ?? ""
@@ -482,8 +498,7 @@ final class GlobalDictation {
                             self.bar?.say("Heard nothing", seconds: 1.5)
                             return
                         }
-                        let pasted = self.paste(text)
-                        if pasted { self.watchEdits(of: text) } else { self.electronDone(why: "not_pasted") }
+                        self.insert(text, into: into)
                         self.refreshDictionary()
                     }
                     return
@@ -521,12 +536,7 @@ final class GlobalDictation {
                     self.save(r, ms: ms)
                     return
                 }
-                let pasted = self.paste(text)
-                if pasted { self.watchEdits(of: text) } else { self.electronDone(why: "not_pasted") }
-                self.lastStopToTextMs = Int(Date().timeIntervalSince(stopAt) * 1000)
-                dlog("verdict=global_dictation_done words=\(words) ms=\(ms) finish_ms=\(r.finishMs) stop_to_text_ms=\(self.lastStopToTextMs) pasted=\(pasted ? 1 : 0) dict_words=\(self.dictionary.count) dict_changed=\(text == r.text ? 0 : 1) app=\(self.target?.bundleIdentifier ?? "-")")
-                self.save(r, ms: ms)
-                self.refreshDictionary()
+                self.deliver(r, fallback: text, context: context, ms: ms, stopAt: stopAt)
             } catch {
                 self.running = false
                 self.prepare()
@@ -543,8 +553,14 @@ final class GlobalDictation {
     var lastText = ""
     private(set) var lastStopToTextMs = 0
 
-    private func paste(_ text: String) -> Bool {
+    private var pasteAsks = 0   // in the test state: a test copy never pastes, so it counts the asks
+    private var offer: ClipboardOffer?
+    /// How long an app has to take the words after ⌘V before the bar says it did not.
+    private static let pasteWait: TimeInterval = 3
+    /// `took` hears whether the app read the words from the clipboard.
+    private func paste(_ text: String, took: ((Bool) -> Void)? = nil) -> Bool {
         lastText = text
+        pasteAsks += 1
         // A test copy leaves the owner's clipboard and keys alone unless asked.
         if desktopTestMode && ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_PASTE"] != "1" { return false }
         let pb = NSPasteboard.general
@@ -555,12 +571,16 @@ final class GlobalDictation {
         }
         pb.clearContents()
         let item = NSPasteboardItem()
-        item.setString(text, forType: .string)
+        // Handed over only when asked for, which is how the bar knows the app
+        // took the words (Wispr Flow's way). Posting ⌘V says nothing by itself.
+        let trusted = AXIsProcessTrusted()
+        let give = ClipboardOffer(text)
+        if trusted { item.setDataProvider(give, forTypes: [.string]) } else { item.setString(text, forType: .string) }
         // Clipboard managers skip these (nspasteboard.org).
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType"))
         pb.writeObjects([item])
-        guard AXIsProcessTrusted() else {
+        guard trusted else {
             _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
             bar?.say("Copied. Allow amux in Accessibility to paste")
             dlog("verdict=global_dictation_paste_refused why=no_accessibility")
@@ -574,18 +594,109 @@ final class GlobalDictation {
         vUp?.flags = .maskCommand
         v?.post(tap: .cghidEventTap)
         vUp?.post(tap: .cghidEventTap)
-        // The app reads the clipboard when it handles ⌘V; then it is put back.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            guard pb.changeCount == ours, !saved.isEmpty else { return }
-            pb.clearContents()
-            let items: [NSPasteboardItem] = saved.map { d in
-                let it = NSPasteboardItem()
-                for (ty, v) in d { it.setData(v, forType: ty) }
-                return it
+        // Put back once the app has read it (it may read twice), or when it never does.
+        let postedAt = Date()
+        let settle: (Bool) -> Void = { [weak self] read in
+            if self?.offer === give { self?.offer = nil }
+            dlog("verdict=global_dictation_paste_\(read ? "taken" : "not_taken") ms=\(Int(Date().timeIntervalSince(postedAt) * 1000))")
+            if pb.changeCount == ours {
+                pb.clearContents()
+                pb.writeObjects(saved.map { d in
+                    let it = NSPasteboardItem()
+                    for (ty, v) in d { it.setData(v, forType: ty) }
+                    return it
+                })
             }
-            pb.writeObjects(items)
+            took?(read)
+            guard !read, let self = self, !self.running else { return }
+            self.bar?.say("Nothing took the words \u{00B7} click to copy", seconds: 8) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        }
+        offer = give
+        let late = DispatchWorkItem { settle(false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteWait, execute: late)
+        give.onRead = {
+            late.cancel()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settle(true) }
         }
         return true
+    }
+
+    /// A take's words, into the app it was said for. The server may take
+    /// seconds: words said for one app are never typed into another you have
+    /// moved to since, they wait on ⌃⌘V. The space and the capital are fitted to
+    /// the text at the caret (dictJoin), which is read here and never sent.
+    private var lastMoved = false
+    @discardableResult
+    private func insert(_ text: String, into: NSRunningApplication?) -> Bool {
+        let front = NSWorkspace.shared.frontmostApplication
+        let moved = desktopTestMode ? Self.testMoved : (into != nil && front?.processIdentifier != into?.processIdentifier)
+        lastMoved = moved
+        if moved {
+            lastText = text
+            dlog("verdict=global_dictation_moved from=\(into?.bundleIdentifier ?? "-")")
+            bar?.say("You moved to another app. \u{2303}\u{2318}V pastes it", seconds: 8)
+            electronDone(why: "moved")
+            return false
+        }
+        // "... press enter" at the end sends it, when that is switched on.
+        let (said, enter) = Self.prefs.pressEnterOn ? dictPressEnter(text) : (text, false)
+        if said.isEmpty { if enter { pressReturn(into) }; electronDone(why: "enter_only"); return enter }
+        let j = joined(said, app: into)
+        let pasted = paste(j) { [weak self] took in if took, enter { self?.pressReturn(into) } }
+        lastText = said   // ⌃⌘V fits it to wherever you paste it next
+        if pasted { watchEdits(of: j) } else { electronDone(why: "not_pasted") }
+        return pasted
+    }
+
+    /// Return, only while the app the words went into is still in front.
+    private func pressReturn(_ into: NSRunningApplication?) {
+        guard !desktopTestMode, AXIsProcessTrusted(), let app = into else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+                dlog("verdict=global_dictation_enter_skipped why=moved"); return
+            }
+            let src = CGEventSource(stateID: .combinedSessionState)
+            for down in [true, false] {
+                let k = CGEvent(keyboardEventSource: src, virtualKey: 36, keyDown: down)
+                k?.flags = []
+                k?.post(tap: .cghidEventTap)
+            }
+            dlog("verdict=global_dictation_enter_pressed app=\(app.bundleIdentifier ?? "-")")
+        }
+    }
+
+    /// `text` fitted to what is around the caret now; unchanged when that cannot be read.
+    private func joined(_ text: String, app: NSRunningApplication?) -> String {
+        guard !desktopTestMode, AXIsProcessTrusted(), !dictJoinSkips(app?.bundleIdentifier ?? ""),
+              let el = Self.focusedField(), let around = Self.caretText(el) else { return text }
+        let lang = Self.server.language.isEmpty || Self.server.language == "auto" ? Locale.current.identifier : Self.server.language
+        let out = dictJoin(text, before: around.before, after: around.after, language: lang)
+        dlog("verdict=global_dictation_joined changed=\(out == text ? 0 : 1) before=\(around.before.isEmpty ? 0 : 1) after=\(around.after.isEmpty ? 0 : 1)")
+        return out
+    }
+
+    /// A few characters each side of the caret. Asks for just that range, so a
+    /// long document is not copied; a field that cannot say so gives nothing.
+    private static func caretText(_ el: AXUIElement, keep: Int = 80) -> (before: String, after: String)? {
+        AXUIElementSetMessagingTimeout(el, 0.2)
+        var v: CFTypeRef?, sel = CFRange()
+        guard AXUIElementCopyAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, &v) == .success, let r = v,
+              CFGetTypeID(r) == AXValueGetTypeID(), AXValueGetValue(r as! AXValue, .cfRange, &sel), sel.location >= 0 else { return nil }
+        func text(_ from: Int, _ len: Int) -> String? {
+            guard len > 0 else { return "" }
+            var range = CFRange(location: from, length: len), out: CFTypeRef?
+            guard let ax = AXValueCreate(.cfRange, &range),
+                  AXUIElementCopyParameterizedAttributeValue(el, kAXStringForRangeParameterizedAttribute as CFString, ax, &out) == .success else { return nil }
+            return out as? String
+        }
+        let start = max(0, sel.location - keep), end = sel.location + sel.length
+        guard let before = text(start, sel.location - start) else { return nil }
+        var n: CFTypeRef?
+        let total = AXUIElementCopyAttributeValue(el, kAXNumberOfCharactersAttribute as CFString, &n) == .success ? (n as? Int) ?? end : end
+        return (before, text(end, min(keep, max(0, total - end))) ?? "")
     }
 
     /// Kept on the server like a page's take, so Dictation history has it.
@@ -609,11 +720,19 @@ final class GlobalDictation {
     private var sending = Set<String>()
     private var flushTimer: Timer?
 
-    private func save(_ r: DictationResult, ms: Int, answered: ((Any?) -> Void)? = nil) {
+    /// `pasted` with `cleaned`: the text /api/dictation/clean gave and the bar
+    /// pasted, stored as sent with what was heard as `raw`. Otherwise the server
+    /// cleans the words, and runs its final pass when its setting says so.
+    /// `extra` goes with the first send only (never written to disk), and
+    /// `done` hears the server's reply, or nil when it did not answer.
+    @discardableResult
+    private func save(_ r: DictationResult, ms: Int, app: NSRunningApplication? = nil, pasted: String? = nil, cleaned: Bool = false,
+                      extra: [String: Any] = [:], done: (([String: Any]?) -> Void)? = nil) -> String {
         var body: [String: Any] = ["mime": "audio/mp4", "dur_ms": ms,
-                                   "session": "", "source": "mac_global", "app": target?.localizedName ?? ""]
+                                   "session": "", "source": "mac_global", "app": (app ?? target)?.localizedName ?? ""]
         // No words from the Mac: the server transcribes the audio itself.
         if !r.text.isEmpty { body["text"] = r.text; body["engine"] = "apple" }
+        if cleaned, let p = pasted { body["text"] = p; body["raw"] = r.text; body["cleaned"] = true }
         if let a = r.audio { body["audio"] = a.base64EncodedString() }
         let clip = "m" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20)
         let dir = Self.outboxDir
@@ -623,13 +742,14 @@ final class GlobalDictation {
         } catch {
             // No disk: send it once from memory, as before.
             dlog("verdict=global_dictation_outbox_write_failed error=\(error.localizedDescription)")
-            (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body, timeout: Self.saveTimeout) { obj in
+            (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body.merging(extra) { a, _ in a }, timeout: Self.saveTimeout) { obj in
                 if obj == nil { dlog("verdict=global_dictation_save_failed queued=0") }
-                answered?(obj)
+                done?(obj as? [String: Any])
             }
-            return
+            return clip
         }
-        send(clip, answered: answered)
+        send(clip, extra: extra, done: done)
+        return clip
     }
 
     // ── The server's words (owner, 2026-12-22: GPT speech to text, "the
@@ -671,7 +791,7 @@ final class GlobalDictation {
     }
 
     /// The take's words as the server heard them, or nil when it did not answer in time.
-    private func serverWords(_ r: DictationResult, ms: Int, done: @escaping (String?, String) -> Void) {
+    private func serverWords(_ r: DictationResult, ms: Int, app: NSRunningApplication?, extra: [String: Any], done: @escaping (String?, String) -> Void) {
         var settled = false
         let wait = Self.serverWait(ms: ms)
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
@@ -679,27 +799,26 @@ final class GlobalDictation {
             settled = true
             done(nil, "timeout")
         }
-        save(r, ms: ms) { obj in
+        save(r, ms: ms, app: app, extra: extra) { o in
             guard !settled else { return }
             settled = true
-            let o = obj as? [String: Any]
-            done((o?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), o?["engine"] as? String ?? (obj == nil ? "unreachable" : "error"))
+            done((o?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), o?["engine"] as? String ?? (o == nil ? "unreachable" : "error"))
         }
     }
 
     /// Sends one queued take. Kept on any failure; dropped only when the
     /// server has it, or refused its audio as unreadable (a resend sends the
-    /// same bytes and is refused again). `answered` hears the server's reply.
-    private func send(_ clip: String, answered: ((Any?) -> Void)? = nil) {
-        guard !sending.contains(clip) else { return }
+    /// same bytes and is refused again). `done` hears the server's reply.
+    private func send(_ clip: String, extra: [String: Any] = [:], done: (([String: Any]?) -> Void)? = nil) {
+        guard !sending.contains(clip) else { done?(nil); return }
         let file = Self.outboxDir.appendingPathComponent(clip + ".json")
-        guard let data = try? Data(contentsOf: file), let body = try? JSONSerialization.jsonObject(with: data) else { answered?(nil); return }
+        guard let data = try? Data(contentsOf: file), let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { done?(nil); return }
         sending.insert(clip)
-        (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body, timeout: Self.saveTimeout) { [weak self] obj in
-            answered?(obj)
+        (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body.merging(extra) { a, _ in a }, timeout: Self.saveTimeout) { [weak self] obj in
+            let o = obj as? [String: Any]
+            done?(o)
             guard let self else { return }
             self.sending.remove(clip)
-            let o = obj as? [String: Any]
             if o?["text"] != nil || (o?["code"] as? String) == "audio_unreadable" {
                 try? FileManager.default.removeItem(at: file)
                 dlog("verdict=global_dictation_saved clip=\(clip) replayed=\((o?["replayed"] as? Bool) == true ? 1 : 0) refused=\(o?["text"] == nil ? 1 : 0)")
@@ -764,6 +883,23 @@ final class GlobalDictation {
         guard !desktopTestMode, let s = NSSound(named: name) else { return }
         s.volume = 0.3
         s.play()
+    }
+}
+
+/// A take's words on the clipboard, given when an app asks for them.
+private final class ClipboardOffer: NSObject, NSPasteboardItemDataProvider {
+    private let text: String
+    private var read = false
+    var onRead: (() -> Void)?
+    init(_ text: String) { self.text = text }
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        item.setString(text, forType: .string)
+        DispatchQueue.main.async { [self] in
+            guard !read else { return }
+            read = true
+            onRead?()
+            onRead = nil
+        }
     }
 }
 
@@ -1024,6 +1160,8 @@ final class DictationBar {
             guard let self = self, self.shows == .message else { return }
             self.messageAction = nil
             self.view.message = ""
+            // A word during a take (the time limit is near) gives way to the take again.
+            if self.ticker != nil { self.setShows(.recording); return }
             self.shows = self.view.mouseInside ? .hover : .idle
             self.layout(animated: true)
             if UserDefaults.standard.bool(forKey: "dictationBarHidden") { self.hide() }
@@ -1357,6 +1495,7 @@ extension GlobalDictation {
             // A flagsChanged from another app: keyCode and modifier flags as numbers.
             holdKeyEvent(keyCode: UInt16(v("code") ?? "") ?? 0, flags: UInt(v("flags") ?? "") ?? 0)
         case "toggle": toggleKey()
+        case "moved": Self.testMoved = v("on") != "0"
         case "picture": if let p = v("path") { bar?.picture(to: p) }
         case "hover": bar?.hover(v("on") != "0")
         case "dock": if let p = DictBarPlace(rawValue: v("place") ?? "") { bar?.dock(p) }
@@ -1373,7 +1512,7 @@ extension GlobalDictation {
         guard let path = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_STATE"], let b = bar else { return }
         let st: [String: Any] = ["shows": "\(b.shows)", "place": b.place.rawValue, "frame": NSStringFromRect(b.frame),
                                  "visible": b.visible, "running": running, "text": lastText,
-                                 "stop_to_text_ms": lastStopToTextMs, "label": b.label, "dictionary": dictionary.count,
+                                 "stop_to_text_ms": lastStopToTextMs, "paste_asks": pasteAsks, "label": b.label, "dictionary": dictionary.count,
                                  "hold_key": Self.prefs.holdKey, "toggle_key": Self.prefs.toggleChord, "chord_note": Self.chordNote,
                                  "mute_output": Self.prefs.muteOutput, "restore": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.restoreStore.value))) ?? [:]]
         if let d = try? JSONSerialization.data(withJSONObject: st) { try? d.write(to: URL(fileURLWithPath: path + ".dictbar")) }
@@ -1533,6 +1672,7 @@ extension GlobalDictation {
         return ["holdKey": p.holdKey, "holdKeys": DictHoldKey.allCases.map { ["id": $0.rawValue, "label": $0.label] },
                 "toggleChord": p.toggleChord, "toggleShown": DictChord(p.toggleChord)?.symbols ?? "",
                 "chordNote": Self.chordNote, "muteOutput": p.muteOutput, "fnOwner": fnOwnerName ?? "",
+                "pressEnter": p.pressEnterOn,
                 // The page's Hotkeys rule "Globe Globe" sets it (app.js _hkSyncMac).
                 "doubleTap": p.doubleTapOn,
                 // macOS's own 🌐 action is held off while double tap is on (syncStandingGlobe).
@@ -1549,6 +1689,7 @@ extension GlobalDictation {
             guard let k = DictHoldKey(rawValue: value as? String ?? "") else { return }
             p.holdKey = k.rawValue
         case "muteOutput": p.muteOutput = value as? Bool ?? false
+        case "pressEnter": p.pressEnter = value as? Bool ?? false
         case "doubleTap":
             guard let on = value as? Bool else { return }
             if p.doubleTap == on { return }   // every page load tells it; only a change is saved
@@ -1852,4 +1993,189 @@ struct FileOutput: DictOutput {
     func setMuted(_ uid: String, _ on: Bool) -> Bool { write("muted", on) }
     func volume(_ uid: String) -> Float? { uid == defaultUID ? (d["volume"] as? NSNumber)?.floatValue : nil }
     func setVolume(_ uid: String, _ v: Float) -> Bool { write("volume", v) }
+}
+
+// ── Cleanup before the paste, with where the words go (Athena research items
+// 1, 2 and 5, the Mac half; the server half is api/dictation_clean.rs) ──
+// At release the bar reads the target app's context through Accessibility,
+// only the kinds Dictation settings allow (context_kinds), and sends the words
+// with it to POST /api/dictation/clean, which applies the dictionary, the
+// formatting switches, the meta-task model and snippets within a budget. What
+// comes back is pasted; a slow, failed or unreachable server pastes the words
+// with the dictionary, as before. With the final pass on (always, or auto on a
+// take of 20 s or more) the take is saved first and the server's second
+// hearing is pasted when it comes in time. Captured text is never logged:
+// lengths and a hash. Logs: verdict=dictation_context_captured,
+// global_dictation_cleaned, global_dictation_done (cleaned=), dictation_server_settings.
+extension GlobalDictation {
+    private static var serverURL: URL {
+        configURL.deletingLastPathComponent().appendingPathComponent(configURL.deletingPathExtension().lastPathComponent + "-dictation-server.json")
+    }
+    /// The last Dictation settings read from the server.
+    static var server: DictServerSettings = (try? Data(contentsOf: serverURL)).flatMap { try? JSONDecoder().decode(DictServerSettings.self, from: $0) } ?? DictServerSettings() {
+        didSet {
+            try? JSONEncoder().encode(server).write(to: serverURL, options: .atomic)
+            if #available(macOS 26.0, *) { DictationTake.language = server.language }
+        }
+    }
+
+    /// Reads Dictation settings: at start and after each take, beside the dictionary.
+    func refreshServerSettings() {
+        if #available(macOS 26.0, *) { DictationTake.language = Self.server.language }
+        (NSApp.delegate as? AppDelegate)?.api("/api/dictation/settings") { [weak self] obj in
+            guard let o = obj as? [String: Any], let s = o["settings"] as? [String: Any], let now = DictServerSettings(server: s) else { return }
+            guard now != Self.server else { return }
+            let languageChanged = now.language != Self.server.language
+            Self.server = now
+            dlog("verdict=dictation_server_settings language=\(now.language.isEmpty ? "-" : now.language) final_pass=\(now.finalPass) context=\(now.kinds.filter { $0.value }.keys.sorted().joined(separator: ","))")
+            // The ready recognizer was made for the old language.
+            if languageChanged, let self = self, !self.running { self.warm = nil; self.prepare() }
+        }
+    }
+
+    /// The take's target, as /api/dictation/clean reads it: only the kinds allowed.
+    func captureContext() -> [String: String] {
+        let t0 = Date(), k = Self.server
+        var c: [String: String] = [:]
+        if desktopTestMode {
+            // A test copy never reads the owner's apps: a file stands in for the one in front.
+            guard let f = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_CONTEXT"],
+                  let d = (try? Data(contentsOf: URL(fileURLWithPath: f))).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: String] }) else { return [:] }
+            c = d
+        } else if let app = target, app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            c = readContext(app, k)
+        }
+        let kindOf = ["app": "app", "bundle_id": "app", "window_title": "window_title", "document": "document", "url": "url",
+                      "before": "surrounding", "after": "surrounding", "selection": "selection"]
+        c = c.filter { k.allows(kindOf[$0.key] ?? "-") && !$0.value.isEmpty }
+        let all = c.keys.sorted().map { c[$0]! }.joined(separator: "\u{1f}")
+        dlog("verdict=dictation_context_captured kinds=\(c.keys.sorted().joined(separator: ",").ifEmpty("-")) bytes=\(all.utf8.count) hash=\(dictHash(all)) ms=\(Int(Date().timeIntervalSince(t0) * 1000)) electron=\(Self.restoreStore.value.electron.isEmpty ? 0 : 1)")
+        return c
+    }
+
+    /// Accessibility reads of `app`, for the kinds allowed; nothing for a kind that is off.
+    private func readContext(_ app: NSRunningApplication, _ k: DictServerSettings) -> [String: String] {
+        var c: [String: String] = [:]
+        if k.allows("app") { c["app"] = app.localizedName ?? ""; c["bundle_id"] = app.bundleIdentifier ?? "" }
+        guard AXIsProcessTrusted() else { return c }
+        let el = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(el, 0.2)
+        func attr(_ e: AXUIElement, _ a: String) -> CFTypeRef? {
+            var v: CFTypeRef?
+            return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v : nil
+        }
+        func asURL(_ v: CFTypeRef?) -> String? { (v as? URL)?.absoluteString ?? (v as? String) }
+        if let w = attr(el, kAXFocusedWindowAttribute) {
+            let win = w as! AXUIElement
+            if k.allows("window_title"), let t = attr(win, kAXTitleAttribute) as? String { c["window_title"] = t }
+            if let d = asURL(attr(win, kAXDocumentAttribute)) {
+                if d.hasPrefix("file:"), k.allows("document") { c["document"] = URL(string: d)?.lastPathComponent ?? "" }
+                else if d.hasPrefix("http"), k.allows("url") { c["url"] = d }
+            }
+        }
+        guard let f = attr(el, kAXFocusedUIElementAttribute) else { return c }
+        let field = f as! AXUIElement
+        if (attr(field, kAXSubroleAttribute) as? String) == (kAXSecureTextFieldSubrole as String) { return c }
+        if k.allows("url"), c["url"] == nil {
+            // A browser's web area holds the page's address.
+            var e: AXUIElement? = field
+            for _ in 0..<12 {
+                guard let cur = e else { break }
+                if let u = asURL(attr(cur, "AXURL")), u.hasPrefix("http") { c["url"] = u; break }
+                e = attr(cur, kAXParentAttribute).map { $0 as! AXUIElement }
+            }
+        }
+        guard k.allows("surrounding") || k.allows("selection"), let value = attr(field, kAXValueAttribute) as? String else { return c }
+        var range = CFRange(location: value.utf16.count, length: 0)
+        if let r = attr(field, kAXSelectedTextRangeAttribute), CFGetTypeID(r) == AXValueGetTypeID() { AXValueGetValue(r as! AXValue, .cfRange, &range) }
+        let s = dictSurrounding(value, location: range.location, length: range.length)
+        if k.allows("surrounding") { c["before"] = s.before; c["after"] = s.after }
+        if k.allows("selection") { c["selection"] = s.selection }
+        return c
+    }
+
+    /// amux://test/dictbar?op=moved: a test copy's stand-in for switching apps mid-wait.
+    fileprivate static var testMoved = false
+
+    /// The cleanup budget: the server's model pass gets this long, the bar waits a little more.
+    private static var cleanBudgetMs: Int { Int(ProcessInfo.processInfo.environment["AMUX_DICTATION_CLEAN_BUDGET_MS"] ?? "") ?? 800 }
+    /// How long a take waits for the server's final pass before the device's words go in.
+    private static var finalPassWaitS: Double { Double(ProcessInfo.processInfo.environment["AMUX_DICTATION_FINAL_PASS_WAIT_S"] ?? "") ?? 10 }
+
+    /// After a take: cleaned (or heard again) by the server when it answers in
+    /// time, else the words with the dictionary; then pasted and saved.
+    fileprivate func deliver(_ r: DictationResult, fallback: String, context: [String: String], ms: Int, stopAt: Date) {
+        var landed = false
+        // This take's app: `target` is the next take's as soon as one starts.
+        let into = target
+        func land(_ text: String, how: String, extra: String) {
+            guard !landed else { return }
+            landed = true
+            let pasted = insert(text, into: into)
+            lastStopToTextMs = Int(Date().timeIntervalSince(stopAt) * 1000)
+            let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
+            dlog("verdict=global_dictation_done words=\(words) ms=\(ms) finish_ms=\(r.finishMs) stop_to_text_ms=\(lastStopToTextMs) pasted=\(pasted ? 1 : 0) dict_words=\(dictionary.count) dict_changed=\(fallback == r.text ? 0 : 1) cleaned=\(how) moved=\(lastMoved ? 1 : 0) \(extra)app=\(into?.bundleIdentifier ?? "-")")
+            refreshDictionary()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.writeTestState() }
+        }
+        let ctx: [String: Any] = context.isEmpty ? [:] : ["context": context]
+
+        // The final pass: the server hears the take again; its words go in if they come in time.
+        if Self.server.finalPassWanted(ms: r.ms), (r.audio?.count ?? 0) > 0 {
+            let wait = Self.finalPassWaitS
+            bar?.say("Hearing it again\u{2026}", seconds: wait)
+            let t0 = Date()
+            let late = DispatchWorkItem { [weak self] in
+                guard self != nil else { return }
+                land(fallback, how: "final_pass_late", extra: "wait_s=\(Int(wait)) ")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: late)
+            save(r, ms: ms, app: into, extra: ctx) { [weak self] stored in
+                DispatchQueue.main.async {
+                    guard self != nil, !landed else { return }
+                    late.cancel()
+                    self?.bar?.say("", seconds: 0)
+                    land((stored?["text"] as? String) ?? fallback, how: stored?["text"] == nil ? "final_pass_failed" : "final_pass", extra: "server_ms=\(Int(Date().timeIntervalSince(t0) * 1000)) ")
+                }
+            }
+            return
+        }
+
+        // Until the outbox has it, the take's audio waits where an interrupted
+        // take's does, so a crash during cleanup loses nothing (recoverInterrupted).
+        let held = DictationTakeFiles.newURL()
+        do { try r.audio?.write(to: held, options: .atomic) }
+        catch { dlog("verdict=dictation_take_not_held error=\(error.localizedDescription)") }
+        let drop = { _ = try? FileManager.default.removeItem(at: held) }
+
+        // Cleanup with the target's context, within a budget.
+        let budget = Self.cleanBudgetMs, t0 = Date()
+        var body: [String: Any] = ["text": r.text, "budget_ms": budget]
+        if !context.isEmpty { body["context"] = context }
+        let giveUp = DispatchWorkItem { [weak self] in
+            guard let self = self, !landed else { return }
+            land(fallback, how: "raw_late", extra: "budget_ms=\(budget) ")
+            self.save(r, ms: ms, app: into); drop()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(budget + 400) / 1000, execute: giveUp)
+        (NSApp.delegate as? AppDelegate)?.api("/api/dictation/clean", method: "POST", body: body, timeout: Double(budget + 400) / 1000) { [weak self] obj in
+            guard let self = self, !landed else { return }
+            giveUp.cancel()
+            let o = obj as? [String: Any]
+            guard let text = o?["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                // An older server, no connection, or a refusal: the words as heard, with the dictionary.
+                land(fallback, how: "raw", extra: "error=\((o?["error"] as? String ?? "no_answer").prefix(40).replacingOccurrences(of: " ", with: "_")) ")
+                self.save(r, ms: ms, app: into); drop()
+                return
+            }
+            let used = (o?["context_used"] as? [String])?.joined(separator: ",") ?? ""
+            dlog("verdict=global_dictation_cleaned model=\((o?["model"] as? Bool) == true ? 1 : 0) outcome=\(o?["verdict"] as? String ?? "-") changed=\((o?["changed"] as? Bool) == true ? 1 : 0) context_used=\(used.ifEmpty("-")) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+            land(text, how: (o?["model"] as? Bool) == true ? "model" : "rules", extra: "")
+            self.save(r, ms: ms, app: into, pasted: text, cleaned: true); drop()
+        }
+    }
+}
+
+private extension String {
+    func ifEmpty(_ s: String) -> String { isEmpty ? s : self }
 }

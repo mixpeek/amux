@@ -109,7 +109,9 @@ for _ in range(120):
 json.dump({"connections": [{"name": "localhost", "url": url}], "lastUrl": url, "cleanExit": True,
            "windows": [{"url": url + "/#view=board", "frame": "{{80, 80}, {1200, 800}}"}]}, open(CFG, "w"))
 APPENV = dict(os.environ, AMUX_DESKTOP_CONFIG=CFG, AMUX_DESKTOP_TEST="1", AMUX_DESKTOP_TEST_STATE=ST,
-              AMUX_DESKTOP_DICTATION_FILE=SPEECH, AMUX_DESKTOP_TEST_DICTBAR="1", AMUX_DICTATION_OUTBOX=OUTBOX)
+              AMUX_DESKTOP_DICTATION_FILE=SPEECH, AMUX_DESKTOP_TEST_DICTBAR="1", AMUX_DICTATION_OUTBOX=OUTBOX,
+              # The recognizer's speed is measured here; cleanup's model budget is dictbar-clean-e2e.py's.
+              AMUX_DICTATION_CLEAN_BUDGET_MS="0")
 p = subprocess.Popen([BIN], env=APPENV, stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
 
 

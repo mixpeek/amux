@@ -113,7 +113,7 @@ test('in the Mac app, the Dictation tab has the keys for dictating in any app, a
   try {
     await page.evaluate(() => (window as any)._macSettingsState({ dictation: {
       holdKey: 'fn', holdKeys: [{ id: 'fn', label: 'fn (🌐)' }, { id: 'right-option', label: 'Right Option (⌥)' }],
-      toggleChord: '', toggleShown: '', chordNote: '', muteOutput: false, fnOwner: '', doubleTap: true, macDictation: false } }));
+      toggleChord: '', toggleShown: '', chordNote: '', muteOutput: false, fnOwner: '', doubleTap: true, macDictation: false, pressEnter: false } }));
     await openSettings(page);
     await expect(page.locator('#dict-mac-hold')).toHaveValue('fn');
     await expect(page.locator('#dict-mac-double')).toBeChecked();
@@ -128,6 +128,9 @@ test('in the Mac app, the Dictation tab has the keys for dictating in any app, a
     const rule = await page.evaluate(async () => JSON.parse((await (await fetch('/api/prefs?key=hotkeys', { headers: (window as any)._authHeaders() })).json()).value)
       .find((h: any) => h.id === 'hk-dictate-globe'));
     expect(rule).toMatchObject({ trigger: 'Globe Globe', enabled: false });
+
+    await page.locator('#dict-mac-enter').check();
+    await expect.poll(() => page.evaluate(() => (window as any)._macSent.find((m: any) => m.name === 'pressEnter')?.value)).toBe(true);
 
     // Choosing the hold key here goes to the app, as in Settings > This Mac.
     await page.locator('#dict-mac-hold').selectOption('right-option');
