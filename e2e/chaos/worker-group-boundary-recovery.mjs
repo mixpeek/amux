@@ -105,7 +105,7 @@ try {
   check('old reply window and single-use grant cannot widen membership',retry.status===403&&retry.body.code==='worker_group_boundary'&&received('legacy-reply-grant-bypass')===0,retry.body);
   const wide=await amux.req('PUT','/api/config/cross-group',{allow:'*'});
   check('global UI configuration refuses obsolete widening',wide.status===403&&wide.body.code==='worker_group_boundary',wide.body);
-  const perWorker=await amux.req('PATCH',`/api/sessions/${peer}/config`,{send_allow:'*'});
+  const perWorker=await amux.req('PATCH',`/api/sessions/${peer}/config`,{send_allow:'*'},10000,{Authorization:'Bearer '+fs.readFileSync(path.join(amux.home,'auth_token'),'utf8').trim()});
   check('worker UI configuration refuses obsolete widening',perWorker.status===403&&perWorker.body.code==='worker_group_boundary',perWorker.body);
   await amux.down();await amux.up();
   check('owner review decision and quality budget survive another crash',db("select i.status,c.review_state,c.review_rounds,c.review_log from issues i join card_contracts c on c.card=i.id where i.id=?",[reviewId]).some(x=>x.status==='needsyou'&&x.review_state==='escalated'&&x.review_rounds===3&&x.review_log==='retained three failed reviews'));
