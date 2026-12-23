@@ -1,6 +1,7 @@
 // The browser's Converse ends a call on an OpenAI error no reconnect can fix
 // (2026-12-22: the account had no credits, and each reconnect re-minted a key
 // and hit the same refusal). Runs the shipped _vxFatalReason from app.js.
+// No credits no longer ends the call (_vxFallBack); a bad key still does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

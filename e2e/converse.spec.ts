@@ -1221,3 +1221,87 @@ test('Converse (OpenAI Realtime): the worker is heard from Start, and a voice th
     await cleanup();
   }
 });
+
+// Owner, 2026-12-23: "converse does not work at all on mobile". The phone app's
+// call reached OpenAI, which had no credits left, and the page went no further.
+test('Converse: with no OpenAI credits the call carries on with the free voice, on a device with no speech recognition', async ({ page, request }, testInfo) => {
+  test.setTimeout(90_000);
+  const { worker, cleanup } = await boot(page, request, testInfo, 'nocred');
+  // The iPhone app: its own call bridge, and no speech recognition in the page.
+  // Speech is a tone the test turns on and off.
+  const asApp = () => {
+    const w = window as any;
+    delete w.SpeechRecognition; delete w.webkitSpeechRecognition;
+    w.__native = [];
+    w.webkit = Object.assign(w.webkit || {}, { messageHandlers: Object.assign((w.webkit || {}).messageHandlers || {}, { amuxConverse: { postMessage: (m: any) => w.__native.push(m) } }) });
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext(), osc = ctx.createOscillator(), gain = ctx.createGain(), dest = ctx.createMediaStreamDestination();
+      osc.frequency.value = 220; gain.gain.value = 0; osc.connect(gain); gain.connect(dest); osc.start();
+      w.__talk = (on: boolean) => { gain.gain.value = on ? 0.4 : 0; };
+      return dest.stream;
+    };
+  };
+  await page.evaluate(asApp);
+  const chat = chatStub(page, worker, { reply: () => [REPLY_A, REPLY_B] });
+  await chat.install();
+  await page.route('**/api/converse/config**', async r => {
+    const d = await (await r.fetch()).json();
+    d.engines.find((e: any) => e.id === 'openai').available = true;
+    await r.fulfill({ json: d });
+  });
+  const clips: { bytes: Buffer; url: string }[] = [];
+  await page.route('**/api/dictate?**', async r => {
+    clips.push({ bytes: r.request().postDataBuffer()!, url: r.request().url() });
+    await r.fulfill({ json: { id: 900000 + clips.length, text: clips.length === 1 ? 'what are you working on' : 'and what is next' } });
+  });
+  const dropped: string[] = [];
+  await page.route('**/api/dictation/history/9*', async r => { dropped.push(r.request().method()); await r.fulfill({ json: { ok: true } }); });
+  const say = async () => {
+    await page.evaluate(() => (window as any).__talk(true)); await page.waitForTimeout(900);
+    await page.evaluate(() => (window as any).__talk(false));
+  };
+  try {
+    const panel = await openConverse(page, worker);
+    await page.evaluate(() => { const s = document.getElementById('vx-engine') as HTMLSelectElement; s.value = 'openai'; });
+    await page.locator('#vx-call').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__native.map((m: any) => m.op))).toEqual(['start']);
+    // What OpenAI answered on the owner's phone.
+    await page.evaluate(() => (window as any)._nativeConverseStatus({ active: true, state: 'Reconnecting', turns: [],
+      error: 'You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.' }));
+    await expect(panel).toContainText('this call uses the free voice');
+    await expect(page.locator('#vx-log'), 'the log says it once').not.toContainText('OpenAI is out of credits');
+    await expect.poll(() => page.evaluate(() => (window as any).__native.map((m: any) => m.op))).toEqual(['start', 'stop']);
+    await expect(page.locator('#vx-call-lbl'), 'the same call goes on').toHaveText('End');
+    await page.waitForFunction(() => typeof (window as any).__talk === 'function');
+    await page.waitForTimeout(500);
+
+    // Speak, stop, and the words reach the worker's chat; the answer is spoken.
+    await say();
+    await expect.poll(() => clips.length, { timeout: 10_000 }).toBe(1);
+    expect(clips[0].bytes.subarray(0, 4).toString()).toBe('RIFF');
+    const secs = (clips[0].bytes.length - 44) / 32000;
+    expect(secs, 'the clip holds what was said, with a little before it').toBeGreaterThan(0.9);
+    expect(secs).toBeLessThan(4);
+    await expect.poll(() => chat.state.sends.some(s => s.includes('what are you working on'))).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window as any).__spoken.join(' ')), { timeout: 15_000 }).toContain(REPLY_B.trim().slice(0, 20));
+    await expect.poll(() => dropped, 'the clip leaves no second row in Dictation history').toEqual(['DELETE']);
+    expect(chat.state.terminal, 'the worker is never interrupted').toBe(0);
+
+    // Silence sends nothing, and End lets go.
+    await page.waitForTimeout(1500);
+    expect(clips.length).toBe(1);
+    await page.locator('#vx-call').click();
+    await expect(page.locator('#vx-call-lbl')).toHaveText('Start');
+
+    // The next call does not go back to an account known to be empty.
+    await page.locator('#vx-call').click();
+    await page.waitForTimeout(800);
+    expect(await page.evaluate(() => (window as any).__native.map((m: any) => m.op)), 'no second try at OpenAI').toEqual(['start', 'stop']);
+    await say();
+    await expect.poll(() => clips.length, { timeout: 10_000 }).toBe(2);
+    await expect.poll(() => chat.state.sends.some(s => s.includes('and what is next'))).toBe(true);
+    await page.locator('#vx-call').click();
+  } finally {
+    await cleanup();
+  }
+});

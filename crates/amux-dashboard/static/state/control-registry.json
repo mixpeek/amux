@@ -8838,6 +8838,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxEarHear": {
+      "kind": "command._vxEarHear",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxEarStart": {
+      "kind": "command._vxEarStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxEarWrite": {
+      "kind": "command._vxEarWrite",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxEnd": {
       "kind": "command._vxEnd",
       "feedback_required": true,
@@ -8856,6 +8874,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxFallBack": {
+      "kind": "command._vxFallBack",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxFlushUtterance": {
       "kind": "command._vxFlushUtterance",
       "feedback_required": true,
@@ -8870,6 +8894,12 @@
     },
     "_vxLinkOpen": {
       "kind": "command._vxLinkOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxListen": {
+      "kind": "command._vxListen",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -8942,6 +8972,12 @@
     },
     "_vxOnPeekOpen": {
       "kind": "command._vxOnPeekOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxOpenMic": {
+      "kind": "command._vxOpenMic",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

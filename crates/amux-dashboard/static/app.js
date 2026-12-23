@@ -91994,7 +91994,7 @@ async function _vxLoadConfig(worker) {
   const line = document.getElementById('vx-retention-line');
   if (line) line.textContent = 'Conversations are stored for ' + days + ' day' + (days === 1 ? '' : 's') + ' and then automatically deleted.';
 }
-function _vxEngineChanged(v) { _vxSetPref('engine', v); _vxEngineNote(); _vxFillVoices(); }
+function _vxEngineChanged(v) { _vxSetPref('engine', v); _vxSetPref('provider_down', '0'); _vxEngineNote(); _vxFillVoices(); }
 
 // PER-WORKER SETTINGS (owner, 2026-12-13): voice, personality and the idle
 // auto end live on the server (GET/PUT /api/converse/<worker>/settings), so
@@ -92102,7 +92102,7 @@ function _vxEngineNote() {
   const lastErr = (sel ? sel.value : chosen) === 'openai' && _vxLastError('openai');
   if (lastErr) html += '<div class="vx-engine-err" role="alert">Last call: ' + esc(lastErr.text) + '</div>';
   if (chosen === 'openai' && oa && oa.available) html += '<div>' + esc(oa.reason || '') + '</div>';
-  if (chosen === 'browser' && !_vxRecognitionCtor()) html += '<div>This browser has no speech recognition, so speak-to-send is off. Type below instead, or use Chrome, Edge or Safari.</div>';
+  if (chosen === 'browser' && !_vxRecognitionCtor()) html += '<div>This device has no speech recognition of its own, so amux writes down what you say.</div>';
   note.innerHTML = html;
 }
 
@@ -92241,7 +92241,9 @@ async function _vxStart() {
   if (!worker || _vx.active) return;
   _vxPlayerStop();
   const id = 'vx-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-  const want = (document.getElementById('vx-engine') || {}).value || 'browser';
+  const picked = (document.getElementById('vx-engine') || {}).value || 'browser';
+  const want = picked === 'openai' && _vxProviderDown() ? 'browser' : picked;
+  _vxPrimeSpeech();
   _vx = { active: true, worker, id, startedAt: Date.now(), turns: [], muted: false, speaking: false, speakingText: '',
           interim: '', consumed: 0, resultsLen: 0, chunks: [], saved: false, queue: [], qBusy: false,
           state: 'Starting...', engine: want, workerVoiceRecorded: false, rtCalls: new Set(), rtOpen: new Set(), rtCallEv: {}, rtTurns: {}, rtUserT: {}, events: [],
@@ -92251,6 +92253,7 @@ async function _vxStart() {
   _vxPaintLog();
   _vx.idleMs = _vxIdleMinutes() * 60000;
   _vx.lastActiveAt = Date.now();
+  if (want !== picked) _vxNote(_VX_FREE_VOICE);
   if (!(want === 'openai' && _vxNativeAvail())) _vxUnlockAudio(_vx);
   if (want === 'openai' && _vxNativeAvail() && _vxNativeStart(id)) {
     _vx.timer = setInterval(() => {
@@ -92261,6 +92264,25 @@ async function _vxStart() {
     _vxMediaSession(true);
     return;
   }
+  await _vxOpenMic(id);
+  if (_vx.id !== id) return;
+  // The chat companion is the only way either engine reaches the worker.
+  _vxLinkOpen();
+  let engine = 'browser';
+  if (want === 'openai') engine = (await _vxRtStart(id)) ? 'openai' : 'browser';
+  if (_vx.id !== id || _vx.fellBack) return;
+  _vx.engine = engine;
+  if (engine === 'openai') _vxCtxStart(_vx);
+  _vxEvent('note', _vx.idleMs ? 'Ends by itself after ' + _vxIdleLabel(_vx.idleMs / 60000) + ' with no one talking' : 'Auto end is off for this worker');
+  if (engine === 'browser') _vxListen();
+  _vxSetState('Listening...');
+  _vxPaintLive();
+  _vxEngineNote();
+  _vxDrawWave();
+  _vxMediaSession(true);
+}
+// The page's microphone, its audio graph, the recording of the call and the clock.
+async function _vxOpenMic(id) {
   const device = _vxPref('device', '');
   const constraints = { audio: Object.assign({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }, device ? { deviceId: { exact: device } } : {}) };
   try {
@@ -92302,23 +92324,148 @@ async function _vxStart() {
     if (el && _vx.active) el.textContent = _vxClock(_vxT());
     _vxIdleCheck();
   }, 500);
-  // The chat companion is the only way either engine reaches the worker.
-  _vxLinkOpen();
-  let engine = 'browser';
-  if (want === 'openai') engine = (await _vxRtStart(id)) ? 'openai' : 'browser';
-  if (_vx.id !== id) return;
-  _vx.engine = engine;
-  if (engine === 'openai') _vxCtxStart(_vx);
-  _vxEvent('note', _vx.idleMs ? 'Ends by itself after ' + _vxIdleLabel(_vx.idleMs / 60000) + ' with no one talking' : 'Auto end is off for this worker');
-  if (engine === 'browser') {
-    if (_vxRecognitionCtor()) _vxRecStart();
-    else _vxNote('No speech recognition in this browser; type below.');
-  }
+}
+
+// ── when OpenAI has no credits ─────────────────────────────────────────────
+// Owner, 2026-12-23: "converse does not work at all on mobile". OpenAI
+// answered "You have no credits remaining", the call ended, and every retry met
+// the same refusal. The call now carries on with the free voice (the browser
+// engine), and for half an hour a new call starts there at once. Choosing
+// OpenAI again in the voice settings tries it again.
+const _VX_PROVIDER_RETRY_MS = 30 * 60000;
+const _VX_FREE_VOICE = 'OpenAI has no credits left, so this call uses the free voice. Add credits at platform.openai.com/settings/organization/billing to get the OpenAI voice back.';
+function _vxOutOfCredits(why) { return /no credits|insufficient_quota|credit_balance|billing_hard_limit|exceeded your current quota/i.test(String(why || '')); }
+function _vxProviderDown() { return Date.now() - Number(_vxPref('provider_down', '0')) < _VX_PROVIDER_RETRY_MS; }
+// iOS lets a page speak only after something was spoken inside a tap.
+function _vxPrimeSpeech() {
+  if (!_vxNativeAvail() && _vxRecognitionCtor()) return;
+  try { if (window.speechSynthesis && window.SpeechSynthesisUtterance) speechSynthesis.speak(new SpeechSynthesisUtterance('')); }
+  catch (e) { console.debug('[converse] speech not primed', e && e.message); }
+}
+async function _vxFallBack(from) {
+  const c = _vx;
+  if (!c.active || c.fellBack) return;
+  c.fellBack = true;
+  _vxSetPref('provider_down', String(Date.now()));
+  _vxTrack('converse_fell_back', { from });
+  if (!_vxLastError('openai')) _vxRememberError('openai', 'no credits');
+  _vxNote(_VX_FREE_VOICE);
+  clearInterval(c.ctxTimer);
+  const native = c.engine === 'openai-native';
+  c.engine = 'browser';
+  if (native) {
+    // The app lets go of the microphone before the page asks for it.
+    clearInterval(c.timer);
+    _vxNativePost({ op: 'stop' });
+    await new Promise(r => setTimeout(r, 700));
+    if (_vx !== c || !c.active) return;
+    await _vxOpenMic(c.id);
+    if (_vx !== c || !c.active) return;
+    _vxLinkOpen();
+  } else _vxRtClose(c);
+  _vxListen();
   _vxSetState('Listening...');
   _vxPaintLive();
   _vxEngineNote();
   _vxDrawWave();
-  _vxMediaSession(true);
+}
+
+// ── the browser engine's ear ───────────────────────────────────────────────
+// The browser's own speech recognition where there is one. Firefox and every
+// iPhone app have none, and there the page listens itself: it notices speech,
+// cuts the clip when the person stops, and has amux write it down (/api/dictate,
+// the engine chosen in Settings > Connect > Transcription).
+function _vxListen() {
+  if (!_vx.active || _vx.muted) return;
+  if (_vxRecognitionCtor() && !_vx.recBlocked) { _vxRecStart(); return; }
+  if (!_vxEarStart()) _vxNote('This device gives no microphone here; type below to talk.');
+}
+const _VX_EAR = { rate: 16000, startMs: 120, endMs: 900, lead: 400, minMs: 250, maxMs: 60000 };
+function _vxEarStart() {
+  const c = _vx;
+  if (!c.ctx || !c.src || !c.ctx.createScriptProcessor) return false;
+  if (c.ear) return true;
+  const ear = c.ear = { floor: 0.004, hot: 0, quiet: 0, on: false, voiced: 0, ms: 0, clip: [], lead: [], leadMs: 0 };
+  ear.node = c.ctx.createScriptProcessor(2048, 1, 1);
+  ear.node.onaudioprocess = e => {
+    if (_vx !== c || !c.active || c.muted) return;
+    const x = new Float32Array(e.inputBuffer.getChannelData(0)), ms = x.length / c.ctx.sampleRate * 1000;
+    let sum = 0;
+    for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
+    _vxEarHear(c, ear, x, ms, Math.sqrt(sum / x.length));
+  };
+  c.src.connect(ear.node);
+  ear.node.connect(c.ctx.destination);   // it runs only when connected; it writes silence
+  // A phone may hold the page's audio until a tap; the next one lets it run.
+  if (c.ctx.state !== 'running') document.addEventListener('pointerdown', () => { if (c.active && c.ctx) c.ctx.resume().catch(e => console.warn('[converse] ear still held', e)); }, { once: true, capture: true });
+  _vxTrack('converse_ear_started', { rate: c.ctx.sampleRate });
+  return true;
+}
+// One block of sound. Speech is louder than the room by a margin; while the
+// worker talks the margin is wider, since a phone's echo canceller leaves some.
+function _vxEarHear(c, ear, x, ms, level) {
+  const loud = level > Math.max(0.008, ear.floor * 3) * (c.speaking ? 2.5 : 1);
+  if (!ear.on) {
+    ear.floor = loud ? ear.floor : ear.floor * 0.95 + level * 0.05;
+    ear.lead.push(x); ear.leadMs += ms;
+    while (ear.leadMs - ms > _VX_EAR.lead) { ear.lead.shift(); ear.leadMs -= ms; }
+    ear.hot = loud ? ear.hot + ms : 0;
+    if (ear.hot < _VX_EAR.startMs * (c.speaking ? 2 : 1)) return;
+    if (c.speaking) _vxInterrupt();
+    Object.assign(ear, { on: true, clip: ear.lead, ms: ear.leadMs, voiced: ear.hot, quiet: 0, lead: [], leadMs: 0, hot: 0 });
+    c.lastActiveAt = Date.now();
+    _vxSetState('Hearing you...');
+    return;
+  }
+  ear.clip.push(x); ear.ms += ms;
+  if (loud) { ear.voiced += ms; ear.quiet = 0; } else ear.quiet += ms;
+  if (ear.quiet < _VX_EAR.endMs && ear.ms < _VX_EAR.maxMs) return;
+  const clip = ear.clip, dur = ear.ms, voiced = ear.voiced;
+  Object.assign(ear, { on: false, clip: [], ms: 0, voiced: 0, quiet: 0 });
+  if (voiced < _VX_EAR.minMs) { _vxSetState('Listening...'); return; }
+  // One at a time, in the order they were said.
+  c.earWork = (c.earWork || Promise.resolve()).then(() => _vxEarWrite(c, _vxWav(clip, c.ctx.sampleRate), Math.round(dur), Date.now()));
+}
+async function _vxEarWrite(c, wav, ms, endedAt) {
+  if (_vx !== c || !c.active) return;
+  _vxSetState('Writing it down...');
+  let d = {};
+  try {
+    const r = await fetch(API + '/api/dictate?source=converse&session=' + encodeURIComponent(c.worker) + '&mime=audio%2Fwav&dur_ms=' + ms, {
+      method: 'POST', headers: _authHeaders({ 'Content-Type': 'audio/wav' }), body: wav, _skipOutbox: true, signal: AbortSignal.timeout(30000) });
+    d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+  } catch (e) {
+    _vxTrack('converse_ear_failed', { error: String(e && e.message || e).slice(0, 200), ms });
+    if (_vx === c && c.active) { _vxNote('That was not written down: ' + (e && e.message || e)); _vxSetState('Listening...'); }
+    return;
+  }
+  // The call keeps its own words in Dictation history; this clip's row would be a second copy.
+  if (d.id) fetch(API + '/api/dictation/history/' + encodeURIComponent(d.id), { method: 'DELETE', headers: _authHeaders(), _skipOutbox: true })
+    .catch(e => console.debug('[converse] clip row kept', e && e.message));
+  const text = String(d.text || '').trim();
+  _vxTrack('converse_ear_heard', { ms, words: text ? text.split(/\s+/).length : 0, took_ms: Date.now() - endedAt });
+  if (_vx !== c || !c.active) return;
+  if (!text || _vxIsEcho(text)) { _vxSetState(c.speaking ? 'Speaking...' : 'Listening...'); return; }
+  _vxSendUtterance(text, endedAt);
+}
+// Mono 16-bit WAV at 16 kHz: every transcriber reads it, and no browser has to encode.
+function _vxWav(blocks, rate) {
+  const n = blocks.reduce((a, b) => a + b.length, 0), all = new Float32Array(n);
+  let at = 0;
+  for (const b of blocks) { all.set(b, at); at += b.length; }
+  const step = rate / _VX_EAR.rate, len = Math.floor(n / step), v = new DataView(new ArrayBuffer(44 + len * 2));
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, _VX_EAR.rate, true); v.setUint32(28, _VX_EAR.rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, len * 2, true);
+  for (let i = 0; i < len; i++) {
+    // The mean of the samples each output sample covers, so high sound does not fold back as noise.
+    const a = Math.floor(i * step), b = Math.max(a + 1, Math.floor((i + 1) * step));
+    let t = 0;
+    for (let k = a; k < b; k++) t += all[k];
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, t / (b - a))) * 32767, true);
+  }
+  return new Blob([v], { type: 'audio/wav' });
 }
 // THE LOG IS NOT THE TRANSCRIPT (owner, 2026-12-10: the transcript shows only
 // what was said; the log shows what happened). Tool calls with their
@@ -92566,7 +92713,7 @@ function _vxRecStart() {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
       _vx.recBlocked = true;
       _vxTrack('converse_recognition_blocked', { error: e.error });
-      _vxNote('Speech recognition was refused (' + e.error + '). Type below instead.');
+      if (!_vxEarStart()) _vxNote('Speech recognition was refused (' + e.error + '). Type below instead.');
     } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
       _vxTrack('converse_recognition_error', { error: e.error });
     }
@@ -93194,9 +93341,10 @@ window._nativeConverseStatus = function(st) {
   if (st.error && st.error !== _vx.nativeError) {
     _vxTrack('converse_native_error', { error: String(st.error).slice(0, 300) });
     const why = _vxRememberError('openai', st.error);
-    if (_vx.active) _vxEvent('error', why.text);
+    if (_vx.active && !_vxOutOfCredits(st.error)) _vxEvent('error', why.text);
     _vxEngineNote();
   }
+  if (_vxOutOfCredits(st.error) || _vxOutOfCredits(st.reconnect_why)) { _vxFallBack('app'); return; }
   _vx.muted = !!st.muted;
   if (Array.isArray(st.caps)) _vx.nativeCaps = st.caps;
   if (st.error) _vx.nativeError = st.error;
@@ -93399,6 +93547,7 @@ function _vxRtEvent(m) {
     }
     case 'error':
       _vxTrack('converse_realtime_error', { error: String((m.error && (m.error.message || m.error.code)) || 'error'), code: String((m.error && m.error.code) || '') });
+      if (_vxOutOfCredits([m.error && m.error.type, m.error && m.error.code, m.error && m.error.message].join(' '))) { _vxFallBack('realtime'); return; }
       if (_vxFatalReason(m.error)) {
         // No reconnect fixes this: end the call and say what to do.
         _vxTrack('converse_realtime_fatal', { code: String(m.error.code || m.error.type || '') });
@@ -93604,7 +93753,7 @@ function _vxToggleMute() {
     _vx.rec = null;
     _vxSetState('Muted');
   } else {
-    _vxRecStart();
+    _vxListen();
     _vxSetState('Listening...');
   }
   _vxPaintLive();
