@@ -28,6 +28,15 @@ tip while its CI runs. Deploy settings (`AMUX_CI_REQUIRED_WORKFLOWS`, default `c
 `AMUX_ACTIVATION_HEALTH_S`) are read from `~/.amux/server.env`. Log:
 `~/.amux/logs/rust-auto-build.log`.
 
+The launcher fetches its activation ref itself (`git fetch` of that one remote-tracking ref,
+fast-forward only, no HEAD, index or file touched), at most every
+`AMUX_AUTHORITY_FETCH_INTERVAL_S` (300) under `AMUX_AUTHORITY_FETCH_TIMEOUT_S` (60), so an
+install where nobody lands work still follows main. A failed fetch logs
+`verdict=authority_fetch_failed` and the pass decides from the ref it has.
+`AMUX_AUTHORITY_FETCH=0` turns it off. `install.sh` records `AMUX_REPO_DIR` in server.env
+(never over an existing value); the server accepts only a checkout holding
+`crates/amux-server/Cargo.toml` there (`verdict=repo_dir_not_amux` when it passes one over).
+
 ## Hooks
 
 Claude Code tool-event hooks need a `matcher` (regex): `"*"` is invalid, use `".*"`. Verify a

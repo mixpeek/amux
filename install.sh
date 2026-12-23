@@ -17,6 +17,8 @@
 #
 # IDEMPOTENT: re-running rebuilds and upgrades the binaries + agents in
 # place. It NEVER writes into existing ~/.amux data (DB, sessions, tokens).
+# The one setting it adds is AMUX_REPO_DIR in ~/.amux/server.env, and only
+# when server.env does not already set it.
 # It also merges amux's five Claude lifecycle hooks into ~/.claude/settings.json,
 # preserving unrelated settings and hooks, so status reporting is actually
 # connected rather than merely copied to disk.
@@ -247,6 +249,28 @@ esac
 # Existing files are DATA and are never touched by an upgrade.
 mkdir -p "$AMUX_HOME/logs"
 say "data dir: $AMUX_HOME (existing data untouched)"
+
+# THE SERVER MUST KNOW WHICH CHECKOUT IT CAME FROM. The binary lives in
+# ~/.local/bin, outside the checkout, and launchd gives it no useful working
+# directory, so without AMUX_REPO_DIR the Pull button, the deploy status in
+# Settings and the "is the server current" invariant all found no checkout
+# (cloud/desktop/bootstrap.sh already set it; this installer did not). The
+# server loads server.env at startup. An existing value is the owner's and is
+# left alone, even when it names a different checkout.
+record_repo_dir() { # <server.env> <checkout>
+  local f="$1" dir="$2"
+  if [[ -f "$f" ]] && grep -qE '^[[:space:]]*(export[[:space:]]+)?AMUX_REPO_DIR=' "$f"; then
+    say "AMUX_REPO_DIR already set in $f (left as is)"
+    return 0
+  fi
+  mkdir -p "$(dirname "$f")"
+  # server.env holds credentials: a new file is private to this user.
+  [[ -e "$f" ]] || ( umask 077; : > "$f" )
+  if [[ -s "$f" && -n "$(tail -c 1 "$f")" ]]; then printf '\n' >> "$f"; fi
+  printf 'AMUX_REPO_DIR=%s\n' "$dir" >> "$f"
+  say "recorded AMUX_REPO_DIR=$dir in $f (the checkout Pull from remote and the deploy status read)"
+}
+record_repo_dir "$AMUX_HOME/server.env" "$SCRIPT_DIR"
 
 # Worker templates are CODE, not data: they ship with the checkout and an
 # upgrade should carry new ones. They used to be found beside the installed

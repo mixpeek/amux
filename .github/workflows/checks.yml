@@ -785,6 +785,10 @@ jobs:
         run: |
           set -uo pipefail
           bash scripts/test-install-linger.sh
+      - name: installers keep a self-hosted install updatable (AMUX_REPO_DIR, no silent pull)
+        run: |
+          set -uo pipefail
+          bash scripts/test-self-hosted-updates.sh
       - name: a large read is routed to the delegate, an image never is
         run: |
           set -uo pipefail

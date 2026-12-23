@@ -18,6 +18,8 @@ Then open **https://localhost:8824**. It clones amux to `~/Dev/amux`, asks befor
 
 You need tmux 3.2+ and at least one agent CLI (Claude Code, Codex or Gemini CLI). Runs on macOS and Linux. To reach it from your phone or another computer without opening a port, see [Remote access](docs/remote-access/README.md): [Tailscale](docs/remote-access/tailscale.md) (recommended; the iPhone, iPad and Mac apps connect to your tailnet address) or a public address behind [Cloudflare Tunnel and Access](docs/remote-access/cloudflare.md), where your Cloudflare sign-in signs you in to amux. Prefer to read first? `git clone https://github.com/mixpeek/amux && cd amux && ./install.sh` does the same thing.
 
+Updates are automatic: the builder checks GitHub every few minutes and deploys the newest main commit that passed CI (`AMUX_AUTHORITY_FETCH=0` in `~/.amux/server.env` turns that off). It never pulls into your checkout. To update the checkout itself, run `git -C ~/Dev/amux pull --ff-only`; re-running the one-line installer tells you how far behind it is and leaves your local work alone.
+
 ## amux Cloud
 
 Your own always-on amux server at `yourname.amux.io`, so agents keep working when your laptop sleeps and you steer them from your phone. Same product, we run the box. Bring your Claude, ChatGPT or Gemini account, or an API key.
