@@ -1438,7 +1438,6 @@ check_cpu_hogs() { # <dry:0|1>
   now=$($HOG_CLOCK_CMD 2>/dev/null || true)
   while read -r pid ppid puid pcpu et comm; do
     [ -n "$comm" ] || continue
-    awk -v c="$pcpu" -v t="$CPU_HOG_PCT" 'BEGIN{exit !(c+0 >= t+0)}' || continue
     name=$(basename "$comm")
     printf '%s %s\n' "$pid" "$name" >> "$cur"; n=$((n+1))
     secs=$(hog_cpu_secs "$pid" || true); [ -n "$secs" ] && [ -n "$now" ] && printf '%s %s %s\n' "$pid" "$secs" "$now" >> "$curt"
@@ -1481,7 +1480,7 @@ check_cpu_hogs() { # <dry:0|1>
         HEALTH_VERDICTS=$(printf '%s\nhog %s pid %s at %s%% CPU on two ticks in a row (over %s%%)%s\n' "$HEALTH_VERDICTS" "$name" "$pid" "$pcpu" "$CPU_HOG_ESCALATE_PCT" "$guest")
       fi
     fi
-  done < <($HEALTH_PS_CMD 2>/dev/null)
+  done < <($HEALTH_PS_CMD 2>/dev/null | awk -v t="$CPU_HOG_PCT" '$4+0 >= t+0')   # one awk for the list: one per process was 1,979 of a tick's 2,914 programs (2026-12-23)
   if [ "$DRY" != 1 ]; then mkdir -p "$STATE_DIR" && mv -f "$cur" "$prev" && mv -f "$curt" "$prevt"; else rm -f -- "${cur:?}" "${curt:?}"; fi
   CPU_RESTARTED=$cpu_restart
   echo "mac-cleanup: cpu hogs: ${n} at or over ${CPU_HOG_PCT}% now, ${sus} also last tick, restarted ${cpu_restart}"
@@ -3843,6 +3842,18 @@ reap_lane_tmp() { # <dry:0|1>
     local cursor; cursor=$(cat "$cursor_file")
     for ((j=0; j<nall; j++)); do if ! [[ "${ents[$j]}" < "$cursor" ]]; then start=$j; break; fi; done
   fi
+  # ASKED ONCE FOR ALL ENTRIES: which are links tiering left, and which were
+  # written lately themselves. Each entry used to start a find, a grep and a
+  # readlink of its own to learn it is kept; 3,060 were such links on
+  # 2026-12-23, when this tick was the largest starter of processes on a Mac
+  # where each start took 180 ms. A find that fails leaves the list empty and
+  # the entry is asked on its own below, as before.
+  local nl=$'\n' cold_links="" fresh=""
+  if [ "$nall" -gt 0 ]; then
+    [ -z "$cold_root" ] || cold_links=$nl$(perl -e 'alarm shift; exec @ARGV' "$(_lt_setup_s)" find "$root" -mindepth 2 -maxdepth 2 -type l -lname "$cold_root/*" 2>/dev/null)$nl
+    fresh=$nl$(perl -e 'alarm shift; exec @ARGV' "$(_lt_setup_s)" find "$root" -mindepth 2 -maxdepth 2 -mmin -"$LANE_TMP_IDLE_MIN" 2>/dev/null)$nl
+  fi
+  named=$nl$named$nl
   # Each step of an entry waits what the budget has left, and once it is spent,
   # what is left of ONE step floor from when the entry started: the floor used
   # to apply to every step, so an entry begun near the end could take four or
@@ -3875,14 +3886,19 @@ reap_lane_tmp() { # <dry:0|1>
     # five 20s steps on one entry ran the arm to 196s of an 81s share (Mac self
     # RCA 20261127-095953). A step cut short keeps the entry, as a timeout does.
     # LANE_TMP_STEP_MIN_S is the floor, so a pass near its end still judges.
-    _lt_wl
-    rc=0; out=$(perl -e 'alarm shift; exec @ARGV' "$wl" find "$e" -mmin -"$LANE_TMP_IDLE_MIN" -print -quit 2>/dev/null) || rc=$?
+    if [ -L "$e" ]; then case "$cold_links" in *"$nl$e$nl"*) n_cold=$((n_cold+1)); continue ;; esac; fi
+    rc=0
+    case "$fresh" in
+      *"$nl$e$nl"*) out=$e ;;
+      *) _lt_wl
+         out=$(perl -e 'alarm shift; exec @ARGV' "$wl" find "$e" -mmin -"$LANE_TMP_IDLE_MIN" -print -quit 2>/dev/null) || rc=$? ;;
+    esac
     if [ "$rc" = 142 ]; then n_unk=$((n_unk+1)); continue; fi
     if [ -n "$out" ]; then
       [ -n "$notice_file" ] && [ -s "$notice_file" ] && awk -F'\t' -v r="${e#"$root"/}" '$1!=r' "$notice_file" > "$notice_file.new" && mv "$notice_file.new" "$notice_file"
       continue
     fi
-    if printf '%s\n' "$named" | grep -qxF "${e#"$root"/}"; then n_named=$((n_named+1)); continue; fi
+    case "$named" in *"$nl${e#"$root"/}$nl"*) n_named=$((n_named+1)); continue ;; esac
     # A link tiering left for a folder it moved to the cold drive is that
     # folder, not idle junk. It never changes, so it always read as idle, and
     # every keep below tests a real directory. Removing it drops the folder:

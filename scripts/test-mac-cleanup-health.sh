@@ -44,6 +44,13 @@ HEALTH_PS_CMD="cat $FIX/ps.cpu"; HEALTH_VERDICTS=""
 out=$(check_cpu_hogs 0)
 check "one tick over the line restarts nothing"       alive "$(alive "$RC")"
 check "and says so"                                   yes   "$(has "$out" '3 at or over 80% now, 0 also last tick, restarted 0')"
+# 500 quiet processes cost no program each: the count of awk runs is the same without them.
+mkdir -p "$FIX/awkstub"; printf '#!/bin/sh\necho x >> "%s/awks"\nexec %s "$@"\n' "$FIX" "$(command -v awk)" > "$FIX/awkstub/awk"; chmod +x "$FIX/awkstub/awk"
+awks() { : > "$FIX/awks"; (PATH="$FIX/awkstub:$PATH"; STATE_DIR="$FIX/awkstate"; HEALTH_PS_CMD="cat $1"; check_cpu_hogs 1 > "$FIX/awk.out"); wc -l < "$FIX/awks" | tr -d ' '; }
+{ cat "$FIX/ps.cpu"; for i in $(seq 1 500); do echo "$((900000+i)) 1 $ME 3.1 10:00 /bin/quiet"; done; } > "$FIX/ps.many"
+few=$(awks "$FIX/ps.cpu"); many=$(awks "$FIX/ps.many")
+check "quiet processes start no program of their own" "$few" "$many"
+check "and the count can see one"                     yes   "$([ "$few" -gt 0 ] && has "$(cat "$FIX/awk.out")" '3 at or over 80% now')"
 HEALTH_VERDICTS=""; check_cpu_hogs 0 > "$FIX/cpu.out"; out=$(cat "$FIX/cpu.out")
 check "the listed helper is restarted on the second tick" gone "$(alive "$RC")"
 check "the restart is ledgered"                       yes   "$(grep -q "restarted	$RC	ReportCrash" "$STATE_DIR/cpu-restarts.log" 2>/dev/null && echo yes || echo no)"

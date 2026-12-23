@@ -303,6 +303,26 @@ find "$R14" -exec touch -t 202609300000 {} +
 o14="$(LANE_TMP_ROOT="$R14" LANE_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_lane_tmp 0")"
 [ -f "$R14/wt-x/node_modules/pkg/big" ] && [ ! -e "$R14/lane/junk" ] && [ "$(printf '%s\n' "$o14" | grep -c 'verdict=lane_tmp_checkout_left_whole')" = 1 ] \
   && echo "ok   a checkout sitting in the root is left whole and named once; a lane's junk still goes" || { echo "FAIL checkout taken apart: $o14"; fail=1; }
+# 2026-12-23: 3,060 links to folders on the cold drive each cost a find, a grep
+# and a readlink, every hour, to be kept. More of them, or of entries somebody
+# is writing, must not start more programs. Counted at perl and grep, the two an
+# entry used to go through.
+CSTUB="$T/countstub"; mkdir -p "$CSTUB"
+for p in perl grep; do printf '#!/bin/sh\necho x >> "%s/calls"\nexec %s "$@"\n' "$T" "$(command -v $p)" > "$CSTUB/$p"; chmod +x "$CSTUB/$p"; warm "$CSTUB/$p"; done
+calls15() { # <cold links> <entries just written>: programs started
+  local r="$T/root15.$1" i; mkdir -p "$r/lane"
+  for ((i=0; i<$1; i++)); do ln -s "$T/cold/tier/ro" "$r/lane/cold$i"; done
+  touch -h -t 202609300000 "$r"/lane/cold*
+  for ((i=0; i<$2; i++)); do mkdir "$r/lane/new$i"; done
+  mkdir "$r/lane/junk"; head -c 2000000 /dev/zero > "$r/lane/junk/big"; touch -t 202609300000 "$r/lane/junk/big" "$r/lane/junk"
+  : > "$T/calls"
+  PATH="$CSTUB:$PATH" LSOF_BIN="$T/fast-lsof" LANE_TMP_ROOT="$r" LANE_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_lane_tmp 0" > "$T/o15" 2>&1
+  wc -l < "$T/calls" | tr -d ' '
+}
+few=$(calls15 1 1); many=$(calls15 40 40)
+[ "$few" -gt 0 ] && [ "$many" -le $((few + 2)) ] && grep -q '40 moved to the cold drive (verdict=lane_tmp_cold_link_kept)' "$T/o15" \
+  && [ -L "$T/root15.40/lane/cold39" ] && [ -d "$T/root15.40/lane/new39" ] && [ ! -e "$T/root15.40/lane/junk" ] \
+  && echo "ok   78 more kept entries start $((many - few)) more programs, and junk among them still goes" || { echo "FAIL per-entry programs: $few then $many; $(tail -1 "$T/o15" | cut -c1-300)"; fail=1; }
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$F"; rm -rf -- "${T:?}"
 exit $fail
