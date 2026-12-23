@@ -46549,7 +46549,16 @@ function _gmLabelName(id) {
   return l ? l.name : id;
 }
 
+function _gmFit() {
+  const view = document.getElementById('email-view'); if (!view) return;
+  requestAnimationFrame(() => {
+    window.scrollTo(0, 0);
+    view.style.setProperty('--mv-top', Math.max(0, view.getBoundingClientRect().top) + 'px');
+  });
+}
+window.addEventListener('resize', () => { if (activeView === 'email') _gmFit(); });
 async function _emailLoad() {
+  _gmFit();
   const host = document.getElementById('email-list');
   if (!host) return;
   // Accounts come from the SAME place the Connectors tab reads, so a mailbox

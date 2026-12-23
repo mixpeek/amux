@@ -13659,6 +13659,11 @@ body .leaflet-container .leaflet-control-attribution a { color: var(--accent); }
    conversation, compose floating bottom right. On a phone the rail is a
    drawer behind the menu button, so the page keeps one row above the list. */
 #email-view.gm { position: relative; }
+/* The mailbox fills the screen below the tab bar and its panes scroll, the
+   list and an open conversation alike; the page itself never does. Without a
+   bound the whole document scrolled and took the rail and the thread toolbar
+   off the top (2026-12-22). _gmFit measures the top, as Messages does. */
+#email-view.gm { height: calc(100dvh - var(--mv-top, 120px)); overflow: hidden; }
 .gm-top { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); flex-wrap: nowrap; min-width: 0; }
 .gm-rail-btn { display: none; }
 .gm-acct { flex: 0 0 auto; }
@@ -13729,6 +13734,9 @@ body .leaflet-container .leaflet-control-attribution a { color: var(--accent); }
 .gm-msg-head { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) 0; cursor: pointer; }
 .gm-avatar { flex: 0 0 40px; height: 40px; border-radius: var(--radius-round); background: color-mix(in srgb, var(--accent) 70%, var(--card)); color: var(--on-accent); display: flex; align-items: center; justify-content: center; font-weight: 600; }
 .gm-msg-who { flex: 1 1 auto; min-width: 0; }
+/* A long sender cuts with an ellipsis; it printed under the date on a phone. */
+.gm-msg-who { overflow: hidden; }
+.gm-msg-who > b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gm-dim { color: var(--dim); font-size: var(--fs-sm); }
 .gm-msg-to { display: none; }
 .gm-msg.open .gm-msg-to { display: block; }
