@@ -996,8 +996,9 @@ pub(crate) fn schedule_refusal(path: &str, used: &Result<ScheduleUse, String>) -
 /// Whether the workers can read `dir`, asked where they run: a job of the
 /// fleet's tmux server. macOS gives a removable drive to an app, and tmux has
 /// that access through whatever started it, while this server has its own. On
-/// 2026-12-23 iTerm closed, every worker was refused the drive, and this server,
-/// which still could read it, went on moving their folders there. None when the
+/// 2026-12-23 every worker was refused the drive for at least an hour (cause not
+/// known), and this server, which still could read it, went on moving their
+/// folders there. None when the
 /// question could not be asked: no tmux server means no worker to cut off.
 pub(crate) fn workers_can_read(tmux: &[&str], dir: &Path) -> Option<bool> {
     let answer = tempfile::Builder::new().prefix("amux-tier-probe").tempdir().ok()?;
