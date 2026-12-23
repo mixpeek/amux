@@ -498,6 +498,54 @@ fn handle_auth_request(
 
 // ── SQL direct handler ──
 
+/// Params a request may never set: they come from the user's JWT or not at all.
+const IDENTITY_PARAMS: [&str; 3] = ["user_id", "user_email", "user_role"];
+
+/// The named params a SQL route binds, lowest precedence first: query string,
+/// then body, then path params, then the JWT claims. The identity params
+/// (`IDENTITY_PARAMS`) are dropped from the query and body, so a caller cannot
+/// act as another user or role; the second value names any that were tried.
+fn sql_params(
+    body_val: &Value,
+    query_string: &str,
+    path_params: &HashMap<String, String>,
+    user_claims: Option<&JwtClaims>,
+) -> (HashMap<String, String>, Vec<String>) {
+    let mut params: HashMap<String, String> = HashMap::new();
+    let mut refused: Vec<String> = Vec::new();
+    let mut take = |params: &mut HashMap<String, String>, k: &str, v: String| {
+        if IDENTITY_PARAMS.contains(&k) {
+            if !refused.iter().any(|r| r == k) { refused.push(k.to_string()); }
+        } else {
+            params.insert(k.to_string(), v);
+        }
+    };
+    for pair in query_string.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            take(&mut params, k, v.to_string());
+        }
+    }
+    if let Value::Object(map) = body_val {
+        for (k, v) in map {
+            let val = match v {
+                Value::String(s) => s.clone(),
+                Value::Null => continue,
+                other => other.to_string(),
+            };
+            take(&mut params, k, val);
+        }
+    }
+    for (k, v) in path_params {
+        params.insert(k.clone(), v.clone());
+    }
+    if let Some(claims) = user_claims {
+        params.insert("user_id".into(), claims.sub.clone());
+        params.insert("user_email".into(), claims.email.clone());
+        params.insert("user_role".into(), claims.role.clone());
+    }
+    (params, refused)
+}
+
 fn handle_sql_request(
     dir: &Path,
     route: &RouteSpec,
@@ -513,30 +561,14 @@ fn handle_sql_request(
 
     let body_val: Value = serde_json::from_str(body).unwrap_or(Value::Null);
 
-    // Collect params: JWT claims, path params, body, query string
-    let mut params: HashMap<String, String> = HashMap::new();
-    if let Some(claims) = user_claims {
-        params.insert("user_id".into(), claims.sub.clone());
-        params.insert("user_email".into(), claims.email.clone());
-        params.insert("user_role".into(), claims.role.clone());
-    }
-    for (k, v) in path_params {
-        params.insert(k.clone(), v.clone());
-    }
-    if let Value::Object(map) = &body_val {
-        for (k, v) in map {
-            let val = match v {
-                Value::String(s) => s.clone(),
-                Value::Null => continue,
-                other => other.to_string(),
-            };
-            params.insert(k.clone(), val);
-        }
-    }
-    for pair in query_string.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            params.entry(k.to_string()).or_insert_with(|| v.to_string());
-        }
+    let (params, refused) = sql_params(&body_val, query_string, path_params, user_claims);
+    if !refused.is_empty() {
+        tracing::warn!(
+            verdict = "page_sql_identity_param_refused",
+            route = %route.path,
+            keys = ?refused,
+            "a request tried to set the signed-in user's identity; the JWT's values were bound"
+        );
     }
 
     let conn = match open_page_db(dir) {
@@ -1735,7 +1767,10 @@ pub(crate) fn api_contract_section(_name: &str, routes: &[RouteSpec]) -> String 
         ### SQL routes\n\n\
         Routes with `handler: \"sql\"` execute their `sql_template` directly against page.db.\n\
         Named params (`:user_id`, `:title`, etc.) bind from JWT claims, path params,\n\
-        request body and query string. No worker delivery needed.\n\n\
+        request body and query string, in that order of precedence: a path param beats\n\
+        the body, the body beats the query. `:user_id`, `:user_email` and `:user_role`\n\
+        come only from the signed-in user's JWT; the body or query cannot set them.\n\
+        No worker delivery needed.\n\n\
         ### Auth routes\n\n\
         Built-in user management. Users table created automatically.\n\
         - POST /auth/signup: { email, password, name } -> { token, user }\n\
@@ -1893,3 +1928,46 @@ async fn api_management_ui() -> Response {
 }
 
 const API_MANAGEMENT_HTML: &str = include_str!("page_api_ui.html");
+
+#[cfg(test)]
+mod sql_param_tests {
+    use super::*;
+
+    fn claims() -> JwtClaims {
+        JwtClaims { sub: "user-a".into(), email: "a@x.test".into(), page: "p".into(), role: "user".into(), exp: 0 }
+    }
+
+    #[test]
+    fn body_and_query_cannot_set_the_signed_in_identity() {
+        let body = json!({"user_id": "user-b", "user_role": "admin", "user_email": "b@x.test", "title": "t"});
+        let c = claims();
+        let (p, refused) = sql_params(&body, "user_id=user-c&user_role=admin", &HashMap::new(), Some(&c));
+        assert_eq!(p["user_id"], "user-a");
+        assert_eq!(p["user_email"], "a@x.test");
+        assert_eq!(p["user_role"], "user");
+        assert_eq!(p["title"], "t");
+        let mut refused = refused;
+        refused.sort();
+        assert_eq!(refused, ["user_email", "user_id", "user_role"]);
+    }
+
+    #[test]
+    fn without_a_jwt_the_identity_params_stay_unset() {
+        let body = json!({"user_id": "user-b"});
+        let (p, refused) = sql_params(&body, "user_role=admin", &HashMap::new(), None);
+        assert!(!p.contains_key("user_id"));
+        assert!(!p.contains_key("user_role"));
+        assert_eq!(refused.len(), 2);
+    }
+
+    #[test]
+    fn a_path_param_beats_the_body_and_the_body_beats_the_query() {
+        let path: HashMap<String, String> = [("id".to_string(), "7".to_string())].into();
+        let body = json!({"id": 99, "title": "from-body"});
+        let (p, refused) = sql_params(&body, "id=5&title=from-query&limit=3", &path, None);
+        assert_eq!(p["id"], "7");
+        assert_eq!(p["title"], "from-body");
+        assert_eq!(p["limit"], "3");
+        assert!(refused.is_empty());
+    }
+}
