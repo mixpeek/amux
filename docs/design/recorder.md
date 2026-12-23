@@ -87,6 +87,32 @@ is written. A chunk leaves IndexedDB only after the server acknowledged its sha.
 Each window holds a lease (a heartbeat in IndexedDB); recovery adopts only a
 recording whose lease went stale.
 
+### Two buttons, one Stop (2026-12-23, MSG-164011)
+
+- **Record screen** takes the picture, the microphone and the computer's sound as
+  one recording, with live words, notes and questions like any other. In the Mac
+  app it is the native recorder started with a `video` target; a portion of the
+  screen is chosen before anything starts, so Esc records nothing. A Mac app from
+  before the `video` track uses its older screen recorder. A browser mixes the
+  shared screen's sound and the microphone.
+- **Record mic** takes the microphone and, in the Mac app, the Mac's sound, with no
+  picture, and goes on with the window closed. The Mac's sound is on until it is
+  turned off in Settings; the hotkey, the menu bar and the call bar follow the same
+  setting. "Add screen" puts a picture in while it runs.
+- While anything records, the start buttons give way to the clock, the levels,
+  Pause and one Stop.
+
+### Who talked, chapters and topics (`api/recording_insights.rs`)
+
+`insights` on `GET /api/recordings/{id}` counts each side's talk time, share, pace,
+longest turn, questions and filler words from the transcript's lines when it is
+opened. No model, nothing stored. The notes call also returns `chapters` (each at a
+transcript line, with up to four short `points`; one whose line does not exist is dropped) and `topics`. `Them` is shown as a name
+when the other side is one person: the calendar event's only other guest (`meeting.with`), or the
+name typed over it (`them`). `format` picks the shape of the notes (`FORMATS`); empty lets the helper
+choose and `notes.format` says which it took. The study
+behind these is `research/fireflies-vs-amux-2026-12-23.md`.
+
 ### Native Mac recorder (`desktop/amux-recorder.swift`)
 
 Owned by the app delegate, not a window, so closing, hiding or reloading windows
@@ -113,6 +139,48 @@ does not touch it.
 - The Record tab uses it through the `amuxRecorder` script message handler when the
   page runs in the app, and its own `MediaRecorder` everywhere else.
 
+### The picture of a meeting (MSG-160399, `desktop/amux-recorder-video.swift`)
+
+A third track, `video`, that can be there from the start, added, moved to
+another window or dropped while a recording runs. The sound never waits for it.
+
+- One H.264 MP4, 15 frames a second, at most 1920x1080, on a canvas fixed by
+  the first target (another window is letterboxed into it). It is cut every
+  10 s: piece 0 is the header, each later piece starts on a key frame, and the
+  pieces joined in order are the file. A crash loses at most the open piece.
+- A frame is placed by when it was captured, in wall time, as the sound is.
+  The file starts at 0 on its first frame; the first piece's `start_ms` says
+  where that is in the recording.
+- ScreenCaptureKit sends nothing while the screen is still, so the last frame
+  is repeated once a second. Pause, sleep, no picture, a minimized or closed
+  window and low disk hold the last frame and leave a gap that says why.
+- Under 5 GB free the picture stops and the sound goes on.
+- Its own upload lane. A server from before video is known by its answer when
+  the session is opened again with `video`: the sound is filed there, and the
+  picture stays on the Mac for 7 days as `kept-<id>.mp4` in the spool folder.
+- `screenPlan` (`amux-screenrec-core.swift`) decides filter and size for this
+  and for the screen recorder. Starting a screen recording during a recording
+  adds the picture to it.
+
+`desktop/test/recorder-video-e2e.py` runs all of it with a drawn clock and
+beeps on the same clock, so the filed file says how far they are apart.
+
+### Calls (`desktop/amux-meeting-core.swift`, `desktop/amux-meeting-pill.swift`)
+
+The rules are one struct without windows or audio, tested with made-up calls
+(`desktop/test/meeting-core-test.swift`). The pill is a small bar above other
+apps that never takes the keyboard and is left out of screen shares.
+
+- Asks 3 s into a call in a calling app, 10 s in a browser or Slack. The
+  question stays 30 s; "Not now" holds for 10 minutes; "Never for this app" is
+  kept, with a way back in Record settings.
+- With video: the sound starts at once, then the call's window is filmed if
+  one is plainly the call, else the pill asks which.
+- Stops by itself only where macOS names the apps on the microphone (14.2) and
+  an app that was on it in the recording's first 10 s has left for 15 s. Then
+  8 s are counted down, and Keep recording holds until the app is back.
+  Silence is a guess: after 15 minutes it asks, and never stops.
+
 ### Transcription
 
 Long audio is split into 10-minute pieces for Gemini, with timestamps offset back.
@@ -132,6 +200,48 @@ transcript is those pieces plus only the untranscribed tail: progressive, never
 all at the end. Two tracks are labelled You (microphone) and Them (the
 computer's sound). Verdicts: `recording_live_transcribed`, `recording_live_failed`,
 `recording_live_unavailable`, `recording_transcript_from_live`.
+
+#### Words as they are said (2026-12-21, macOS 26)
+
+In the Mac app each sound track is also heard by Apple's on-device recognizer
+(`desktop/amux-livescribe-core.swift`), fed the same audio the recorder has just
+written. Measured by `desktop/test/livescribe-latency.py` on an 8-minute
+two-voice call: a word shows 0.73 s after it is said (p50; 1.09 s p95) and
+settles after about 2.5 s, for 1.1% of a core.
+
+- A line has an id (`<track>-<epoch>-<n>`) and a `rev`; the highest `rev` wins
+  and an unsettled line is replaced in place. The page gets it from the app at
+  once, and everybody else through `POST /api/recordings/sessions/{id}/live`
+  and the `recording_live` event on `/api/events`. `GET .../live` carries the
+  same lines, unsettled ones included, for a page that is polling.
+- Settled lines are in `live.json`; unsettled ones are in memory only.
+- `covered` says which stretches the app has heard. The windows above skip them
+  and wait 30 s for the rest while the app is still sending. What nobody heard
+  is transcribed when the recording is filed; the silence in a pause is not.
+- The recorder never waits for the scribe. One that falls 30 s behind stops,
+  and the server takes over. `desktop/test/livescribe-e2e.py` proves the audio
+  is the same length with it, without it, and when it is stopped.
+- A microphone line that repeats the call's own sound (speakers, no headphones)
+  is marked `echo`: at least 4 words, 70% of them in order in what the call said
+  from 0.5 s before to 2.5 s after. It is kept, hidden on the page behind "Show
+  repeats", and left out of `transcript.md` and the notes.
+- Verdicts: `recording_live_stream_started`, `recording_live_stream_stalled`;
+  in the app's log `livescribe_started`, `_stopped`, `_shipped`, `_behind`,
+  `_stalled`, `_failed`, `_unavailable`.
+
+### Questions about a meeting (`api/recording_ask.rs`)
+
+`POST /api/recordings/{id}/ask {"mode":"missed|ask|actions|explain","question","since_ms"}`,
+while it runs and after. One helper call per press; under 30 words said, none.
+Each answer names the transcript lines it comes from, and one whose lines do not
+exist is dropped. Answers are kept as `asks` on the recording.
+
+### Notes that know who wrote them (`api/recording_blocks.rs`)
+
+Notes are `blocks`. A typed line is in them once, word for word, `by: "you"`;
+the helper's own lines are `by: "model"` with the transcript lines they come
+from. Editing a block (`PATCH /api/recordings/{id}/edit {"block":{"id","text"}}`)
+makes it yours, and writing the notes again keeps it.
 
 ### Notes, filing, sending to workers, the calendar
 
@@ -243,4 +353,3 @@ timeline in exact milliseconds. At most two segments ever waited for upload.
   launch waits on disk until a window opens.
 - iOS: the app compiles with the shared core and the `audio` background mode;
   a run on a device is still owed.
-- Meeting detection (offer to record when a call starts) is not built yet.

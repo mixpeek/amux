@@ -176,6 +176,9 @@ final class TrackWriter {
     var onSegment: ((RecSegment) -> Void)?
     var onGap: ((RecGap) -> Void)?
     var onError: ((String) -> Void)?
+    /// The audio just written and when it started, for the live words
+    /// (amux-livescribe-core.swift). It must return at once.
+    var onPCM: ((AVAudioPCMBuffer, Int64) -> Void)?
     let startedAt: Int64
 
     init(track: String, dir: URL, startedAt: Int64, firstSeq: Int) {
@@ -291,6 +294,7 @@ final class TrackWriter {
         segFrames += AVAudioFramePosition(pcm.frameLength)
         lastEndExactMs = (startExactMs ?? Double(startMs)) + durExactMs
         lastEndMs = Int64(lastEndExactMs.rounded())
+        onPCM?(pcm, lastEndMs - durMs)
         if Double(segFrames) >= recorderSegmentSeconds * recorderSampleRate { closeSegment() }
     }
 
@@ -645,6 +649,11 @@ final class NativeRecorder {
     var picture: RecPicture?
     var shipTimer: Timer?
     var sleepObservers: [NSObjectProtocol] = []
+    /// The words of the recording in progress, and of one just stopped whose
+    /// last words are still settling (amux-livescribe-core.swift).
+    var live: LiveTranscript?
+    var lastLive: LiveTranscript?
+    var onLive: (([String: Any]) -> Void)?
 
     var isActive: Bool { state == "recording" || state == "paused" }
 
@@ -728,6 +737,10 @@ final class NativeRecorder {
             case "tone", "tone2", "beep", "beep2":
                 let t = name.hasSuffix("2") ? "system" : "mic"
                 let w = makeWriter(t, d, started); made.append(ToneSource(track: t, writer: w, beeps: name.hasPrefix("beep"))); tracks.append(t)
+            case "speech", "speech2":
+                let t = name == "speech" ? "mic" : "system"
+                let w = makeWriter(t, d, started)
+                if let s = SpeechFileSource(track: t, writer: w) { made.append(s); tracks.append(t) }
             case "system":
                 #if canImport(ScreenCaptureKit) && os(macOS)
                 if #available(macOS 13.0, *) {
@@ -748,6 +761,7 @@ final class NativeRecorder {
                                device: recorderDeviceName(), tracks: tracks, state: "recording",
                                segments: [], gaps: [], ended_at: nil, recovered: false, session_open: false, error: nil)
         saveManifest()
+        startLive(id, started, d)
         var started_ok: [RecSource] = []
         for s in made {
             do { try s.start(); started_ok.append(s) } catch {
@@ -757,7 +771,7 @@ final class NativeRecorder {
         }
         guard !started_ok.isEmpty else {
             try? FileManager.default.removeItem(at: d)
-            manifest = nil; dir = nil; writers = [:]
+            manifest = nil; dir = nil; writers = [:]; live = nil
             return lastError ?? "no source started"
         }
         sources = started_ok
@@ -773,6 +787,7 @@ final class NativeRecorder {
         watchSleep()
         NSLog("amux-recorder: verdict=recorder_started id=%@ tracks=%@ asked=%@", id, live.joined(separator: ","), tracks.joined(separator: ","))
         changed()
+        ship()   // opens the session now, so the first words have somewhere to go
         return nil
     }
 
@@ -823,6 +838,7 @@ final class NativeRecorder {
         sources.forEach { $0.stop() }   // releases the microphone while paused
         writers.values.forEach { $0.expectGap("paused"); $0.flush() }
         picture?.hold("paused")
+        live?.settle()
         pausedAt = nowMs()
         state = "paused"
         manifest?.state = "paused"
@@ -862,6 +878,7 @@ final class NativeRecorder {
         state = "idle"
         manifestQueue.sync { manifest = nil; dir = nil }
         writers = [:]
+        stopLive()
         unwatchSleep()
         changed()
         ship()
@@ -991,7 +1008,7 @@ final class NativeRecorder {
         }
     }
 
-    private func request(_ server: URL, _ path: String, method: String, token: String?, json: Any? = nil, body: Data? = nil,
+    func request(_ server: URL, _ path: String, method: String, token: String?, json: Any? = nil, body: Data? = nil,
                          contentType: String = "application/json", timeout: Double = 60) -> (Int, [String: Any]?) {
         let base = server.absoluteString.hasSuffix("/") ? String(server.absoluteString.dropLast()) : server.absoluteString
         guard let url = URL(string: base + path) else { return (0, nil) }
@@ -1044,6 +1061,7 @@ final class NativeRecorder {
         let picture = m.has(recorderVideoTrack) && m.video_open != false
         // The picture's own lane is still sending, and calls back when done.
         if m.has(recorderVideoTrack), m.video_error == nil, m.segments.contains(where: { !$0.uploaded }) { return }
+        guard shipLive(id, d, server: server, token: token) else { return }
         if let next = m.next_finish_at, nowMs() < next { return }
         finish(m, d, picture: picture, server: server, token: token)
     }

@@ -131,7 +131,7 @@ test.describe('the page recorder', () => {
     const n0 = await bars(page); await page.waitForTimeout(400);
     expect(await page.evaluate(() => (window as any).eval('_recWave.levels.length'))).toBeLessThanOrEqual(Math.min(56, n0 + 8));
     await page.screenshot({ path: test.info().outputPath('recorder-wave-page.png') });
-    await page.locator('#recorder-btn').click();
+    await page.locator('#rec-stop').click();
     await expect(page.locator('#recorder-btn')).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(() => bars(page)).toBe(0);
     expect(seen.some(b => b.verdict === 'started')).toBe(true);

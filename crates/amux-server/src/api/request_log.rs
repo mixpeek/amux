@@ -5018,7 +5018,7 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/recordings/sessions/{id}/live",
-        methods: &["GET"],
+        methods: &["GET", "POST"],
     },
     RouteEntry {
         path: "/api/recordings/sessions/{id}/notes",
@@ -5031,6 +5031,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry {
         path: "/api/recordings/sessions/{id}/send-to",
         methods: &["PUT"],
+    },
+    RouteEntry {
+        path: "/api/recordings/{id}/ask",
+        methods: &["POST"],
     },
     RouteEntry {
         path: "/api/recordings/{id}/send",

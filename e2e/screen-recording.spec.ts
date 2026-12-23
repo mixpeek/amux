@@ -100,8 +100,12 @@ test('the browser records the screen with its sound and the mic, and the video l
   const asked = await page.evaluate(() => (window as any).__screenAsked);
   expect(asked.audio).toBeTruthy();
   expect(asked.selfBrowserSurface).toBe('exclude');
+  // One Stop, and nothing else to press.
+  await expect(btn).toBeHidden();
+  await expect(page.locator('#recorder-btn')).toBeHidden();
   await page.waitForTimeout(4000);
-  await btn.click();
+  await expect(page.locator('#recorder-elapsed')).not.toHaveText('0:00');
+  await page.locator('#rec-stop').click();
   await expect(page.locator('#rec-screen-help')).toContainText('Saved ', { timeout: 30_000 });
   await expect(btn).toHaveAttribute('aria-pressed', 'false');
 
@@ -156,6 +160,7 @@ test('at 375px the screen controls are one row', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await useTempFolder(page);
   await openRecord(page);
+  await expect(page.locator('#recorder-btn')).toHaveText('Record mic');
   const row = page.locator('#rec-screen .rec-screen-row');
   const box = (await row.boundingBox())!;
   expect(box.height).toBeLessThanOrEqual(56);
@@ -200,9 +205,9 @@ test('in the Mac app the tab offers screen, window and region, and sends the cho
   await page.locator('#rec-screen-btn').click();
   const start = await page.evaluate(() => (window as any).__sent.find((m: any) => m.op === 'screen_start'));
   expect(start).toMatchObject({ mode: 'window', window: 42, mic: true, system: true, include_amux: false });
-  await expect(page.locator('#rec-screen-btn')).toHaveText('Stop');
+  await expect(page.locator('#rec-stop')).toBeVisible();
   await expect(page.locator('#rec-screen-mode')).toBeDisabled();
-  await page.locator('#rec-screen-btn').click();
+  await page.locator('#rec-stop').click();
   await expect(page.locator('#rec-screen-btn')).toHaveText('Record screen');
 });
 

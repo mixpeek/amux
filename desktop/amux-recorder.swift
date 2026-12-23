@@ -9,10 +9,6 @@ import UserNotifications
 
 var recorderStatusItem: NSStatusItem?
 var meetingTimer: Timer?
-var meetingSince: Date?
-var meetingNotified = false
-var meetingAutoStarted = false
-var meetingEndedAt: Date?
 var recorderPushTimer: Timer?
 var recordHotKeyHandler: (() -> Void)?
 
@@ -21,28 +17,33 @@ extension AppDelegate {
         let r = NativeRecorder.shared
         r.recoverInterrupted()
         r.onChange = { [weak self] in self?.recorderChanged() }
+        LiveTranscript.hints = { GlobalDictation.shared.expected }
+        r.onLive = { [weak self] in self?.pushRecorderLive($0) }
         r.startShipping(host: self)
         recordHotKeyHandler = { [weak self] in self?.toggleRecording(nil) }
-        meetingTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.checkMeeting() }
+        meetingTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.checkMeeting() }
+        meetingTimer?.tolerance = 0.2
         setUpScreenRecorder()
     }
 
-    // ── Meeting detection (opt-in) ──
-    // Off by default. "ask": a notification when a call starts, recording only
-    // if it is clicked. "auto": recording starts, and stops once the call has
-    // been over for a minute. A call is another app using the microphone while
-    // a conferencing app or a browser runs. Never records without the setting.
+    // ── Calls ──
+    // "ask" (the default): the meeting pill asks when a call starts. "auto":
+    // recording starts by itself. "off": neither. Never records without a
+    // press or the setting. A call is a calling app or a browser using the
+    // microphone. The rules are in amux-meeting-core.swift, the pill and what
+    // it does in amux-meeting-pill.swift.
     static let meetingApps: Set<String> = ["us.zoom.xos", "com.microsoft.teams", "com.microsoft.teams2", "com.apple.FaceTime",
         "com.tinyspeck.slackmacgap", "com.cisco.webexmeetingsapp", "com.cisco.webex.meetings", "com.google.Chrome",
-        "com.apple.Safari", "company.thebrowser.Browser", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser"]
+        "com.apple.Safari", "company.thebrowser.Browser", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser", "com.hnc.Discord"]
 
     var meetingMode: String {
-        get { UserDefaults.standard.string(forKey: "amuxRecorderMeeting") ?? "off" }
-        set { UserDefaults.standard.set(newValue, forKey: "amuxRecorderMeeting") }
+        get { meetingDefaults.string(forKey: "amuxRecorderMeeting") ?? "ask" }
+        set { meetingDefaults.set(newValue, forKey: "amuxRecorderMeeting") }
     }
     var meetingSystemAudio: Bool {
-        get { UserDefaults.standard.bool(forKey: "amuxRecorderSystem") }
-        set { UserDefaults.standard.set(newValue, forKey: "amuxRecorderSystem") }
+        // On until it is turned off: a call has two sides.
+        get { meetingDefaults.object(forKey: "amuxRecorderSystem") as? Bool ?? true }
+        set { meetingDefaults.set(newValue, forKey: "amuxRecorderSystem") }
     }
 
     /// The apps capturing audio right now, other than this one, by bundle id
@@ -77,17 +78,6 @@ extension AppDelegate {
         return out
     }
 
-    static func isMeetingApp(_ bundleId: String) -> Bool {
-        let id = bundleId.lowercased()
-        return AppDelegate.meetingApps.contains { id == $0.lowercased() || id.hasPrefix($0.lowercased() + ".") } || id == "com.apple.webkit.gpu"
-    }
-
-    /// The meeting app capturing audio now, if any: the call this recorder listens to.
-    func meetingAppOnMic() -> String?? {
-        guard let apps = appsCapturingAudio() else { return nil }
-        return .some(apps.first(where: AppDelegate.isMeetingApp))
-    }
-
     func micInUseElsewhere() -> Bool {
         var dev = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
@@ -101,63 +91,6 @@ extension AppDelegate {
         return running != 0
     }
 
-    func checkMeeting() {
-        let r = NativeRecorder.shared
-        let mode = meetingMode
-        guard mode != "off" else { meetingSince = nil; return }
-        if r.isActive {
-            // Auto-started and the call ended a minute ago: stop. Where macOS
-            // names the apps on the microphone, the call is over when no
-            // meeting app is on it. Before, "a conferencing app is running"
-            // stood in: a Meet recording stopped a minute into the call where
-            // no such app ran, and never stopped where Zoom or Slack sat open
-            // (2026-11-08).
-            let callGoing: Bool
-            if case .some(let app) = meetingAppOnMic() { callGoing = app != nil } else { callGoing = micInUseElsewhereIgnoringSelf() }
-            if meetingAutoStarted, !callGoing {
-                meetingEndedAt = meetingEndedAt ?? Date()
-                if Date().timeIntervalSince(meetingEndedAt!) > 60 {
-                    NSLog("amux-desktop: verdict=recorder_meeting_ended_stop")
-                    meetingAutoStarted = false; meetingEndedAt = nil
-                    r.stop(); recorderChanged()
-                }
-            } else { meetingEndedAt = nil }
-            return
-        }
-        // A call: a meeting app capturing audio (macOS 14.2+, whichever
-        // microphone it uses), else the default microphone busy while one runs.
-        let onMic = meetingAppOnMic()
-        let inCall: Bool
-        if case .some(let app) = onMic { inCall = app != nil } else {
-            let apps = NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier }
-            inCall = micInUseElsewhere() && apps.contains(where: { AppDelegate.meetingApps.contains($0) })
-        }
-        if !inCall { meetingSince = nil; meetingNotified = false; return }
-        meetingSince = meetingSince ?? Date()
-        // Ten seconds of a live microphone, so a short voice memo is not a meeting.
-        guard Date().timeIntervalSince(meetingSince!) >= 10, !meetingNotified else { return }
-        meetingNotified = true
-        let via: String
-        if case .some(.some(let app)) = onMic { via = app } else { via = onMic == nil ? "default_input_busy" : "-" }
-        NSLog("amux-desktop: verdict=recorder_meeting_detected mode=%@ app=%@", mode, via)
-        if mode == "auto" {
-            if r.start(sources: meetingSystemAudio ? ["mic", "system"] : ["mic"]) == nil { meetingAutoStarted = true }
-            recorderChanged()
-            postMeetingNotice("Recording this call", "amux started recording because a call began. Stop it from the menu bar.")
-        } else {
-            postMeetingNotice("A call started", "Click to record it with amux.")
-        }
-    }
-
-    /// While our own recorder holds the microphone the device reads busy, so
-    /// the end of a call is the end of every OTHER use: approximated by the
-    /// conferencing apps no longer running, or the device going idle.
-    func micInUseElsewhereIgnoringSelf() -> Bool {
-        let apps = NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier }
-        return apps.contains(where: { AppDelegate.meetingApps.contains($0) && !["com.google.Chrome", "com.apple.Safari",
-            "company.thebrowser.Browser", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser"].contains($0) })
-    }
-
     func postMeetingNotice(_ title: String, _ body: String) {
         let c = UNMutableNotificationContent()
         c.title = title
@@ -166,12 +99,37 @@ extension AppDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "recorder-meeting", content: c, trigger: nil))
     }
 
+    /// The notice stands in for the pill: a click records, or keeps recording.
     func meetingNotificationClicked() {
-        let r = NativeRecorder.shared
-        guard !r.isActive else { return }
-        if let e = r.start(sources: meetingSystemAudio ? ["mic", "system"] : ["mic"]) { r.lastError = e }
-        NSLog("amux-desktop: verdict=recorder_meeting_record_clicked")
-        recorderChanged()
+        NSLog("amux-desktop: verdict=recorder_meeting_record_clicked active=%d", NativeRecorder.shared.isActive ? 1 : 0)
+        if !NativeRecorder.shared.isActive { startMeeting(video: false) } else if meetingWatch.countingFrom != nil { keepRecording() }
+    }
+
+    /// What a recording started outside the page hears: the hotkey, the menu
+    /// bar and the meeting pill.
+    var recorderSources: [String] {
+        let s = meetingSystemAudio && NativeRecorder.systemAudioAvailable ? ["mic", "system"] : ["mic"]
+        return desktopTestMode ? s.map { $0 == "mic" ? "tone" : "tone2" } : s
+    }
+
+    /// "Record screen" (MSG-164011): picture, microphone and the Mac's sound in
+    /// one recording. A region is chosen first, so Esc records nothing at all.
+    func startWithPicture(_ d: [String: Any], sources: [String]) {
+        guard #available(macOS 13.0, *) else { NativeRecorder.shared.lastError = "recording the screen needs macOS 13"; recorderChanged(); return }
+        var d = d
+        let go: () -> Void = {
+            let r = NativeRecorder.shared
+            if let e = r.start(sources: sources) { r.lastError = e; NSLog("amux-desktop: verdict=recorder_start_refused error=%@", e) }
+            else { self.addPicture(d) }
+            self.recorderChanged()
+        }
+        guard d["mode"] as? String == "region", d["rect"] == nil, !desktopTestMode else { go(); return }
+        pickRegion { picked in
+            guard let (display, rect) = picked else { NSLog("amux-screenrec: verdict=screen_region_cancelled"); self.recorderChanged(); return }
+            d["display"] = NSNumber(value: display)
+            d["rect"] = ["x": Double(rect.minX), "y": Double(rect.minY), "w": Double(rect.width), "h": Double(rect.height)]
+            go()
+        }
     }
 
     /// `window.webkit.messageHandlers.amuxRecorder.postMessage({op})` from the
@@ -184,19 +142,23 @@ extension AppDelegate {
             var wanted = (d["sources"] as? [String]) ?? ["mic"]
             // Tests only: the page's own button, without a permission prompt.
             if desktopTestMode, ProcessInfo.processInfo.environment["AMUX_RECORDER_FAKE_MIC"] == "1" {
-                wanted = wanted.map { $0 == "mic" ? "tone" : $0 == "system" ? "tone2" : $0 }
+                let speech = ProcessInfo.processInfo.environment["AMUX_RECORDER_SPEECH"] != nil
+                wanted = wanted.map { $0 == "mic" ? (speech ? "speech" : "tone") : $0 == "system" ? (speech ? "speech2" : "tone2") : $0 }
             }
-            if let e = r.start(sources: wanted) { r.lastError = e; NSLog("amux-desktop: verdict=recorder_start_refused error=%@", e) }
-            else if let v = d["video"] as? [String: Any] { addPicture(v) }
+            if let v = d["video"] as? [String: Any], !r.isActive { startWithPicture(v, sources: wanted) }
+            else if let e = r.start(sources: wanted) { r.lastError = e; NSLog("amux-desktop: verdict=recorder_start_refused error=%@", e) }
         // The picture of the recording that is running: on, off, or elsewhere.
         case "video_add", "video_switch": addPicture(d)
         case "video_drop": if #available(macOS 13.0, *) { r.dropVideo() }
-        case "stop": r.stop(); meetingAutoStarted = false
+        case "stop": stopRecording(why: "page")
         case "pause": r.pause()
         case "resume": r.resume()
         case "settings":
             if let m = d["meeting"] as? String, ["off", "ask", "auto"].contains(m) { meetingMode = m }
             if let sys = d["system"] as? Bool { meetingSystemAudio = sys }
+            if let on = d["pill"] as? Bool { meetingPillOn = on }
+            if let on = d["auto_stop"] as? Bool { meetingAutoStop = on }
+            if let app = d["unmute"] as? String { meetingMuted = meetingMuted.filter { $0 != app } }
             // The microphone to record from; "" is the system default.
             if let inp = d["input"] as? String { UserDefaults.standard.set(inp, forKey: "recorderInputDevice") }
         default: break
@@ -207,7 +169,7 @@ extension AppDelegate {
 
     @objc func toggleRecording(_ sender: Any?) {
         let r = NativeRecorder.shared
-        if r.isActive { r.stop() } else if let e = r.start(sources: ["mic"]) { r.lastError = e }
+        if r.isActive { stopRecording(why: "hotkey_or_menu"); return } else if let e = r.start(sources: recorderSources) { r.lastError = e }
         recorderChanged()
     }
     @objc func pauseOrResumeRecording(_ sender: Any?) {
@@ -222,6 +184,9 @@ extension AppDelegate {
     func pushRecorderStatus(to cs: [DashboardWindowController]) {
         var st = NativeRecorder.shared.status()
         st["meeting"] = meetingMode
+        st["pill"] = meetingPillOn
+        st["auto_stop"] = meetingAutoStop
+        st["muted"] = meetingMuted.map { ["id": $0, "name": AppDelegate.meetingName($0)] }
         if #available(macOS 13.0, *) { st["video_available"] = true }
         guard let data = try? JSONSerialization.data(withJSONObject: st),
               let json = String(data: data, encoding: .utf8) else { return }
@@ -230,9 +195,20 @@ extension AppDelegate {
         }
     }
 
+    /// Words as they are heard, straight to every open page (no network in between).
+    func pushRecorderLive(_ body: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: body), let json = String(data: data, encoding: .utf8) else { return }
+        for c in controllers where c.window?.isVisible == true && (c.webView.url.map(isServerURL) ?? false) {
+            c.webView.evaluateJavaScript("window._nativeRecorderLive && window._nativeRecorderLive(\(json)); 0", completionHandler: nil)
+        }
+    }
+
     func recorderChanged() {
         let r = NativeRecorder.shared
+        if #available(macOS 13.0, *), CameraBubble.shared.live, !ScreenRecorder.shared.isActive,
+           !r.isActive || r.picture == nil { CameraBubble.shared.close(why: "stopped") }
         pushRecorderStatus(to: controllers)
+        syncMeetingPill()
         if r.isActive {
             if recorderStatusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -306,11 +282,18 @@ extension AppDelegate {
         case "video_add": addPicture(["mode": v("mode")])
         case "video_drop": if #available(macOS 13.0, *) { r.dropVideo() }
         case "ship": r.ship()
+        // Calls: which apps "are on the microphone", a pill button, the settings.
+        case "mic_apps": testMicApps = Set(v("apps").split(separator: ",").compactMap { MeetingWatch.app(String($0), AppDelegate.meetingApps) })
+        case "press": MeetingPill.shared.press(v("button"))
+        case "meeting": meetingMode = v("mode"); meetingPillOn = v("pill") != "0"; meetingAutoStop = v("auto_stop") != "0"; meetingMuted = []; meetingSystemAudio = v("system") == "1"
         default: break
         }
         recorderChanged()
         if let path = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_STATE"] {
             var st = r.status()
+            st["pill"] = MeetingPill.shared.shown
+            st["muted"] = meetingMuted
+            if let d = MeetingPill.shared.png() { try? d.write(to: URL(fileURLWithPath: path + ".pill.png")) }
             st["status_item"] = recorderStatusItem != nil
             st["spool"] = recorderSpoolRoot().path
             if let data = try? JSONSerialization.data(withJSONObject: st, options: [.sortedKeys]) {

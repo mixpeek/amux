@@ -143,13 +143,13 @@ const sent = (page: Page, op: string) => page.evaluate(op => (window as any).__s
 
 test('in the Mac app the screen joins the recording that is running, moves and leaves', async ({ page }) => {
   await macApp(page);
-  const btn = page.locator('#rec-screen-btn'), status = page.locator('#recorder-status'), sw = page.locator('#rec-video');
-  await expect(sw).toBeVisible();
-  await expect(sw).not.toBeChecked();
+  const btn = page.locator('#rec-screen-btn'), status = page.locator('#recorder-status');
   await page.locator('#recorder-btn').click();
-  expect((await sent(page, 'start'))[0].video).toBeUndefined();
-  await expect(btn).toHaveText('Add screen to this recording');
-  await expect(sw).toBeHidden();
+  // Record mic: both sides of a call, no picture (MSG-164011).
+  const first = (await sent(page, 'start'))[0];
+  expect(first.sources).toEqual(['mic', 'system']);
+  expect(first.video).toBeUndefined();
+  await expect(btn).toHaveText('Add screen');
   await btn.click();
   expect((await sent(page, 'video_add'))[0]).toMatchObject({ mode: 'display', include_amux: false });
   expect(await sent(page, 'screen_start')).toEqual([]);
@@ -168,11 +168,11 @@ test('in the Mac app the screen joins the recording that is running, moves and l
     await expect(page.locator('#rec-screen-state')).toHaveText(words);
   }
   await expect(status).toContainText('The recorded window closed.');
-  await expect(btn).toHaveText('Add screen to this recording');
+  await expect(btn).toHaveText('Add screen');
   await page.evaluate(() => (window as any).__st({ video: { state: 'live' } }));
   await btn.click();
   expect(await sent(page, 'video_drop')).toHaveLength(1);
-  await expect(btn).toHaveText('Add screen to this recording');
+  await expect(btn).toHaveText('Add screen');
   if (phone(page)) {
     const row = (await page.locator('.rec-screen-row').boundingBox())!;
     expect(row.height).toBeLessThanOrEqual(56);
@@ -182,19 +182,51 @@ test('in the Mac app the screen joins the recording that is running, moves and l
   await expect(btn).toHaveText('Record screen');
 });
 
-test('Record video films from the start, and an app without it shows no switch', async ({ page }) => {
+test('Record screen is one press: picture, microphone and the Mac\'s sound', async ({ page }) => {
   await macApp(page);
-  await page.locator('#rec-video').check();
+  const screen = page.locator('#rec-screen-btn'), mic = page.locator('#recorder-btn'), stop = page.locator('#rec-stop');
+  await expect(screen).toHaveText('Record screen');
+  await expect(mic).toHaveText('Record mic');
+  await expect(stop).toBeHidden();
+  await page.screenshot({ path: test.info().outputPath('idle.png') });
+  await screen.click();
+  expect(await sent(page, 'start')).toMatchObject([{ sources: ['mic', 'system'], video: { mode: 'display', camera: false } }]);
+  expect(await sent(page, 'screen_start')).toEqual([]);
+  await expect(mic).toBeHidden();
+  await expect(stop).toBeVisible();
+  await expect(screen).toHaveText('Stop filming');
+  await page.screenshot({ path: test.info().outputPath('recording.png') });
+  await stop.click();
+  expect(await sent(page, 'stop')).toHaveLength(1);
+  await expect(mic).toBeVisible();
+  // A window has to be chosen first, and nothing starts until it is.
+  await page.evaluate(() => { (window as any).eval("_scr.mode = 'window'; _scr.sources = {windows: []}; _scrRender()"); });
+  await screen.click();
+  await expect(page.locator('#rec-screen-help')).toContainText('Choose a window first.');
+  expect(await sent(page, 'start')).toHaveLength(1);
+});
+
+test('the call settings say what the app has, and turning the Mac\'s sound off sticks', async ({ page }) => {
+  await macApp(page);
+  await page.locator('.recorder-settings summary').click();
+  await expect(page.locator('#recorder-auto-stop')).toBeChecked();
+  await page.locator('#recorder-pill').uncheck();
+  expect((await sent(page, 'settings')).pop()).toEqual({ op: 'settings', pill: false });
+  await page.locator('#recorder-muted button').click();
+  expect((await sent(page, 'settings')).pop()).toEqual({ op: 'settings', unmute: 'us.zoom.xos' });
+  await expect(page.locator('#recorder-muted button')).toHaveCount(0);
+  await page.locator('#recorder-system').uncheck();
   await page.locator('#recorder-btn').click();
-  expect((await sent(page, 'start'))[0].video).toMatchObject({ mode: 'display' });
-  await page.evaluate(() => { (window as any).__st({ state: 'idle', video_available: undefined }); });
-  await expect(page.locator('#rec-video')).toBeHidden();
+  expect((await sent(page, 'start'))[0].sources).toEqual(['mic']);
 });
 
 test('an older Mac app records as before', async ({ page }) => {
   await macApp(page, false);
-  await page.evaluate(() => localStorage.setItem('amux_screen_video', '1'));
   await page.locator('#recorder-btn').click();
   expect((await sent(page, 'start'))[0].video).toBeUndefined();
-  await expect(page.locator('#rec-screen-btn')).toHaveText('Record screen');
+  // It cannot add a picture to running sound, so it does not offer to.
+  await expect(page.locator('#rec-screen-btn')).toBeHidden();
+  await page.locator('#rec-stop').click();
+  await page.locator('#rec-screen-btn').click();
+  expect((await sent(page, 'screen_start'))[0]).toMatchObject({ mode: 'display', mic: true, system: true });
 });

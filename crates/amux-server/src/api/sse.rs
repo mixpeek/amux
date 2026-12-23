@@ -96,6 +96,9 @@ pub async fn events(
     // Live-view keys (api/live.rs): which dashboard views a committed write or
     // a held-email file changed. Keys only, so scoped members get them too.
     let mut live_rx = super::live::channel().subscribe();
+    // A meeting's words as they are said (api/recording_stream.rs): the
+    // unsettled ones are never stored, so they have their own channel too.
+    let mut words_rx = super::recording_stream::channel().subscribe();
     let viewer = super::typing::actor(&headers);
     let current = state.store.current_rev().map(|r| r.0).unwrap_or(0);
     let scoped_member =
@@ -118,6 +121,19 @@ pub async fn events(
                             if yielder.send(Event::default().data(payload)).await.is_err() {
                                 break;
                             }
+                        }
+                        continue;
+                    }
+                    w = words_rx.recv() => {
+                        let payload = match w {
+                            Ok(p) => p,
+                            // Missed some: the page reads the transcript again.
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => super::recording_stream::missed_payload(),
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => continue,
+                        };
+                        // Recordings are the owner's: a scoped member gets none of it.
+                        if !scoped_member && yielder.send(Event::default().data(payload)).await.is_err() {
+                            break;
                         }
                         continue;
                     }

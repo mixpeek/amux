@@ -29,7 +29,7 @@ try {
   await page.locator('#recorder-notes').fill('Browser leg notes: pelican check. Send to @recorder-lead please.');
   const t0 = Date.now();
   while (Date.now() - t0 < Number(secs) * 1000) {
-    const lines = await page.locator('#recorder-live-text .recorder-live-line').allTextContents();
+    const lines = await page.locator('#recorder-live-text .rec-line').allTextContents();
     if (lines.length && out.first_line_s === null) out.first_line_s = Math.round((Date.now() - t0) / 100) / 10;
     out.lines = lines;
     await page.waitForTimeout(1000);

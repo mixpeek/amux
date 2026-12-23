@@ -1281,39 +1281,35 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <input id="rec-search" class="input rec-search" type="search" placeholder="Search recordings" aria-label="Search recordings" oninput="_recSetQuery(this.value)">
       <button id="rec-hotkey-chip" class="btn rec-hotkey" type="button" onclick="_recorderToggle()" title="Start or stop recording (change it in the Hotkeys tab)"><span id="rec-hotkey-combo">Alt+Shift+R</span> Start/Stop</button>
     </div>
-    <div class="recorder-hero rec-strip">
-      <button id="recorder-btn" class="recorder-btn" type="button" onclick="_recorderToggle()" aria-pressed="false" aria-label="Start recording">
-        <span class="recorder-btn-dot" aria-hidden="true"></span>
-      </button>
-      <div class="recorder-readout">
-        <div id="recorder-elapsed" class="recorder-elapsed">0:00</div>
-        <canvas id="recorder-wave" class="recorder-wave" aria-hidden="true"></canvas>
-        <div id="recorder-status" class="recorder-status" role="status" aria-live="polite">Tap to record. Each second is saved on this device as it records.</div>
-      </div>
-      <div id="rec-meters" class="rec-meters" aria-hidden="true"></div>
-      <div class="rec-strip-acts">
-        <button id="recorder-pause" class="btn" type="button" onclick="_recorderPauseToggle()" hidden>Pause</button>
-        <button id="rec-stop" class="btn danger" type="button" onclick="_recorderToggle()" hidden>Stop</button>
-        <label class="recorder-check rec-with-video" id="rec-video-row" hidden><input id="rec-video" type="checkbox" onchange="_scrSetPref('video', this.checked)"> Record video</label>
-      </div>
-    </div>
-    <!-- Screen recording (owner, 2026-12-10): the Mac app, the iOS app or the
-         browser records the screen; the video lands in the recordings folder. -->
-    <div class="rec-screen" id="rec-screen">
-      <div class="rec-screen-row" role="group" aria-label="Screen recording">
-        <select id="rec-screen-mode" class="input rec-screen-mode" aria-label="What to record" onchange="_scrSetMode(this.value)" hidden>
+    <!-- One strip (owner, 2026-12-23, MSG-164011). Record screen takes the
+         picture, the microphone and the computer's sound as one recording;
+         Record mic listens in the background. While either runs the same place
+         says what is being taken and holds the one Stop. -->
+    <div class="recorder-hero rec-strip" id="rec-screen">
+      <div class="rec-screen-row" role="group" aria-label="Start a recording">
+        <button id="rec-screen-btn" class="btn primary rec-start-btn" type="button" onclick="_scrToggle()" aria-pressed="false">Record screen</button>
+        <button id="recorder-btn" class="btn rec-start-btn" type="button" onclick="_recorderToggle()" aria-pressed="false">Record mic</button>
+        <select id="rec-screen-mode" class="input rec-screen-mode" aria-label="What part of the screen" onchange="_scrSetMode(this.value)" hidden>
           <option value="display">Entire screen</option>
           <option value="window">A window</option>
           <option value="region">Selected portion</option>
         </select>
         <select id="rec-screen-window" class="input rec-screen-window" aria-label="Window to record" onchange="_scrRetarget()" hidden></select>
-        <button id="rec-screen-btn" class="btn primary rec-screen-btn" type="button" onclick="_scrToggle()" aria-pressed="false">Record screen</button>
         <span id="rec-screen-state" class="rec-screen-state" role="status" aria-live="polite"></span>
         <span id="rec-screen-acts" class="rec-screen-acts" hidden>
           <button class="btn" type="button" onclick="_scrRetry()">Retry</button>
           <button class="btn" type="button" onclick="_scrDownload()">Download</button>
         </span>
       </div>
+      <div class="rec-now" id="rec-now" hidden>
+        <span class="rec-now-dot" aria-hidden="true"></span>
+        <span id="recorder-elapsed" class="recorder-elapsed">0:00</span>
+        <canvas id="recorder-wave" class="recorder-wave" aria-hidden="true"></canvas>
+        <div id="rec-meters" class="rec-meters" aria-hidden="true"></div>
+        <button id="recorder-pause" class="btn" type="button" onclick="_recorderPauseToggle()" hidden>Pause</button>
+        <button id="rec-stop" class="btn danger" type="button" onclick="_recStop()" hidden>Stop</button>
+      </div>
+      <div id="recorder-status" class="recorder-status" role="status" aria-live="polite"></div>
       <div id="rec-screen-help" class="ui-help rec-screen-help"></div>
       <div class="ui-help rec-screen-consent">Recording a call may require everyone's consent where they are.</div>
     </div>
@@ -1346,10 +1342,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <button type="button" class="rec-tab" data-t="details" onclick="_recSetTab('details')">Details</button>
         </div>
         <div id="recorder-live" class="recorder-live" hidden>
+          <div class="recorder-live-label">Live transcript <span id="recorder-live-state" class="ui-help"></span></div>
+          <div id="recorder-live-words" class="rec-words"></div>
           <label for="recorder-notes" class="recorder-live-label">Your notes</label>
           <textarea id="recorder-notes" class="input recorder-notes" rows="3" placeholder="Jot what matters. Type @worker to send it the recording." oninput="_recorderNotesInput(this.value)"></textarea>
-          <div class="recorder-live-label">Live transcript <span id="recorder-live-state" class="ui-help"></span></div>
-          <div id="recorder-live-text" class="recorder-live-text" aria-live="polite"></div>
         </div>
         <div id="rec-detail-body" class="rec-detail-body"></div>
         <div class="rec-addnote">
@@ -1360,6 +1356,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="rec-side-pane" id="rec-side">
         <div class="rec-tabs" role="tablist">
           <button type="button" class="rec-tab active" data-s="summary" onclick="_recSetSide('summary')">Summary</button>
+          <button type="button" class="rec-tab" data-s="ask" onclick="_recSetSide('ask')">Ask</button>
           <button type="button" class="rec-tab" data-s="actions" onclick="_recSetSide('actions')">Actions</button>
           <button type="button" class="rec-tab" data-s="workers" onclick="_recSetSide('workers')">Workers</button>
           <button type="button" class="rec-tab" data-s="meeting" onclick="_recSetSide('meeting')">Meeting</button>
@@ -1382,15 +1379,18 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <label for="recorder-meeting">When a call starts on this Mac</label>
         <select id="recorder-meeting" class="input" onchange="_recorderSetMeeting(this.value)">
           <option value="off">Do nothing</option>
-          <option value="ask">Ask me with a notification</option>
-          <option value="auto">Record it, and stop when the call ends</option>
+          <option value="ask">Ask me whether to record it</option>
+          <option value="auto">Record it</option>
         </select>
+        <label class="recorder-check"><input id="recorder-auto-stop" type="checkbox" onchange="_recorderSetCall('auto_stop', this.checked)"> Stop when the call ends, after a countdown you can cancel</label>
+        <label class="recorder-check"><input id="recorder-pill" type="checkbox" onchange="_recorderSetCall('pill', this.checked)"> Show a small bar over other apps during a call</label>
+        <div id="recorder-muted" class="rec-muted"></div>
       </div>
       <div class="ui-field" id="recorder-input-row" hidden>
         <label for="recorder-input">Microphone</label>
         <select id="recorder-input" class="input" onchange="_recorderSetInput(this.value)"></select>
       </div>
-      <label class="recorder-check" id="recorder-system-row" hidden><input id="recorder-system" type="checkbox" onchange="_recorderSetSystem(this.checked)"> Also record the Mac's sound (calls and meetings). macOS asks for Screen Recording permission the first time.</label>
+      <label class="recorder-check" id="recorder-system-row" hidden><input id="recorder-system" type="checkbox" onchange="_recorderSetSystem(this.checked)"> Record mic also hears the Mac's sound, so both sides of a call are there. macOS asks for Screen Recording permission the first time.</label>
       <label class="recorder-check"><input id="rec-screen-mic" type="checkbox" onchange="_scrSetPref('mic', this.checked)"> Include my microphone in screen recordings</label>
       <label class="recorder-check" id="rec-screen-amux-row"><input id="rec-screen-amux" type="checkbox" onchange="_scrSetPref('include_amux', this.checked)"> Show amux's own windows in screen recordings (Mac app; left out by default)</label>
       <label class="recorder-check" id="rec-screen-camera-row"><input id="rec-screen-camera" type="checkbox" onchange="_scrSetPref('camera', this.checked)"> Show my camera in a bubble while recording the screen (Mac app; the camera is on only while a recording runs)</label>
