@@ -11,7 +11,6 @@ test('LC-GATE-REVISION: edit criteria on a verified task, inspect stale evidence
     await page.goto('/#issue='+card.id);
     await expect(page.locator('#board-detail-overlay')).toHaveClass(/active/);
     await page.locator('#bd-status-select').selectOption('verified');
-    await page.locator('#bd-status-row').getByRole('button',{name:'Move',exact:true}).click();
     await expect(page.locator('#_gate-list')).toContainText(first[0]);
     for(const box of await page.locator('#_gate-list input').all())await box.check();
     const moved=page.waitForResponse(r=>r.url().endsWith(url)&&r.request().method()==='PATCH');

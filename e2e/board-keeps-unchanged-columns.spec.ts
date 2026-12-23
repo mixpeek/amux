@@ -15,7 +15,7 @@ test('re-rendering keeps unchanged columns and replaces only the column that cha
   // "Element is not attached to the DOM"). Serve the same cards, so a poll is
   // the unchanged re-render this test is about.
   await page.route(/\/api\/board\?archived=0/, r => r.fulfill({json: items}));
-  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_board_tab', 'all'); });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).renderBoard === 'function');
   await page.locator('#tab-board').click();

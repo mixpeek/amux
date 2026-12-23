@@ -37,10 +37,10 @@ test('active cards stand out, Needs you is a named column beside In Progress, an
   }, [doing, ask]);
   await page.evaluate(() => (window as any).renderBoard && (window as any).renderBoard());
 
-  // An In progress card carries its status as a class, and with it an edge.
+  // An In progress card carries its status as a class and as its glyph.
   const card = page.locator('#board-view .board-card[data-id="' + doing + '"]');
   await expect(card).toHaveClass(/board-card--doing/);
-  expect(await card.evaluate(e => getComputedStyle(e).borderLeftWidth)).toBe('3px');
+  await expect(card.locator('.bc-status')).toHaveAccessibleName('Status: In Progress. Change');
 
   // Needs you is a named column, right after In Progress, with no stray flag.
   const labels = await page.locator('#board-view .board-col-label').allTextContents();

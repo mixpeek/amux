@@ -222,6 +222,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bdComment": {
+      "kind": "command._bdComment",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bdConfigureGo": {
       "kind": "command._bdConfigureGo",
       "feedback_required": true,
@@ -264,6 +270,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bdPickDue": {
+      "kind": "command._bdPickDue",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bdPickStatus": {
+      "kind": "command._bdPickStatus",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bdPropSaved": {
+      "kind": "command._bdPropSaved",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bdReadSnapshot": {
       "kind": "command._bdReadSnapshot",
       "feedback_required": true,
@@ -290,6 +314,12 @@
     },
     "_bdSkip": {
       "kind": "command._bdSkip",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bdStep": {
+      "kind": "command._bdStep",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -372,6 +402,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boardCardClick": {
+      "kind": "command._boardCardClick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boardColSet": {
+      "kind": "command._boardColSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_boardColSortableCreate": {
       "kind": "command._boardColSortableCreate",
       "feedback_required": true,
@@ -380,12 +422,6 @@
     },
     "_boardCtxMenu": {
       "kind": "command._boardCtxMenu",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_boardCtxMove": {
-      "kind": "command._boardCtxMove",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -414,20 +450,26 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boardMoveMany": {
+      "kind": "command._boardMoveMany",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_boardOneSet": {
       "kind": "command._boardOneSet",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_boardPhoneOpenFirst": {
-      "kind": "command._boardPhoneOpenFirst",
+    "_boardPick": {
+      "kind": "command._boardPick",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_boardQuick": {
-      "kind": "command._boardQuick",
+    "_boardPickApply": {
+      "kind": "command._boardPickApply",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -438,8 +480,26 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boardRepaint": {
+      "kind": "command._boardRepaint",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_boardSaveCurrentView": {
       "kind": "command._boardSaveCurrentView",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boardSetOrder": {
+      "kind": "command._boardSetOrder",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boardSetTab": {
+      "kind": "command._boardSetTab",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -452,6 +512,12 @@
     },
     "_boardShowMore": {
       "kind": "command._boardShowMore",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boardTabsPaint": {
+      "kind": "command._boardTabsPaint",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -5106,8 +5172,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_niDecide": {
+      "kind": "command._niDecide",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_niEmail": {
       "kind": "command._niEmail",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_niLearn": {
+      "kind": "command._niLearn",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -9000,12 +9078,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "boardColDrop": {
-      "kind": "command.boardColDrop",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "boardDetailDelete": {
       "kind": "command.boardDetailDelete",
       "feedback_required": true,
@@ -10256,12 +10328,6 @@
     },
     "toggleChipEdit": {
       "kind": "command.toggleChipEdit",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "toggleColCollapse": {
-      "kind": "command.toggleColCollapse",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

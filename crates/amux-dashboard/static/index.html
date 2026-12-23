@@ -973,46 +973,53 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="board-view" style="display:none;">
   <div class="board-page-heading"><div><h1>Board</h1></div><button class="btn primary" onclick="openBoardAdd('todo')" aria-label="Create board task">+</button></div>
   <div class="board-control-row" aria-label="Board controls">
-    <div class="board-quick-filters" aria-label="Quick board filters"><button onclick="_boardQuick('')">All</button><button onclick="_boardQuick('owner:human is:open')">My tasks</button><button onclick="_boardQuick('status:doing')">In progress</button><button onclick="_boardQuick('is:needsyou')">Needs you</button><button onclick="_boardQuick('status:review')">Review</button></div>
+    <div class="board-quick-filters" aria-label="Quick board filters"><button data-tab="active" onclick="_boardSetTab('active')">Active</button><button data-tab="needsyou" onclick="_boardSetTab('needsyou')">Needs you <span id="board-needs-n" class="col-count"></span></button><button data-tab="mine" onclick="_boardSetTab('mine')">My tasks</button><button data-tab="backlog" onclick="_boardSetTab('backlog')">Backlog</button><button data-tab="all" onclick="_boardSetTab('all')">All</button></div>
+    <div class="board-filters" id="board-filters"></div>
     <div class="board-toolbar">
-    <div id="bf-chips" style="display:none;flex-basis:100%;order:3;flex-wrap:wrap;gap:var(--space-1-5);padding-top:var(--space-1-5);"></div>
-    <!-- #bf-add is the FIRST flex child of the wrap (AMUX-2569): as a later
-         sibling of a block-layout input it stacked underneath, burning a whole
-         toolbar row at every width. The wrap is a flex row now, so the pair
-         shares one line; the absolute search-clear stays anchored over the
-         input's right edge because the input is the last child. -->
+    <div id="bf-chips" style="display:none;flex-wrap:wrap;gap:var(--space-1-5);"></div>
     <div class="board-search-wrap" style="flex:1;">
       <button class="btn" id="bf-add" onclick="_bfOpenMenu(event)" title="Add a filter" style="flex:0 0 auto;">+ Filter</button>
       <input id="board-search" class="search-input" type="text" placeholder="Search or filter: is:rotting, status:doing, -worker:none" autocapitalize="off" autocorrect="off" spellcheck="false" oninput="boardSearchQuery=this.value;_boardActiveView='';_bfSyncHash();renderBoard()">
       <button class="search-clear" onclick="document.getElementById('board-search').value='';boardSearchQuery='';_boardActiveView='';_bfSyncHash();renderBoard()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
+    <button class="btn" id="board-display-btn" data-repeatable aria-haspopup="true" aria-expanded="false" aria-controls="board-display" onclick="_boardDisplayToggle(this,'board-display')" title="Layout, order, saved views and export"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg> <span id="board-layout-name">Board</span></button>
     <button class="btn primary board-new-btn" onclick="openBoardAdd('todo')"><span class="board-new-label">+ New issue</span><span class="board-new-icon">+</span></button>
-    <div class="board-owner-toggle">
-      <button id="bo-human" class="bv-btn" onclick="setBoardOwner('human')" title="Human issues">Human</button>
-      <button id="bo-agent" class="bv-btn" onclick="setBoardOwner('agent')" title="Worker issues">Workers</button>
     </div>
+  </div>
+  <!-- Everything that sets up the view, in one place, so the row above holds only
+       what you use while working. Fixed below the row: the row scrolls sideways,
+       and a popover inside it would be clipped. -->
+  <div class="board-display" id="board-display" hidden>
+    <div class="board-display-row"><span>Layout</span>
     <div class="board-view-toggle">
-      <button id="bv-list" class="bv-btn" onclick="setBoardView('list')" title="Dense list grouped by status"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></button>
-        <button id="bv-session" class="bv-btn" onclick="setBoardView('worker')" title="Group by worker"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/></svg></button>
-      <button id="bv-status" class="bv-btn" onclick="setBoardView('status')" title="Group by status"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></button>
-      <button id="bv-smart" class="bv-btn" onclick="setBoardView('smart')" title="Smart board: derived status from durable facts"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg></button>
-    </div>
-    <!-- Export the CURRENT view. Reuses .board-view-toggle so it inherits the
-         group styling and the 44px mobile touch targets already tuned for it,
-         rather than introducing a second control shape in the same toolbar. -->
+      <button id="bv-status" class="bv-btn" onclick="setBoardView('status')" title="Columns by status">Board</button>
+      <button id="bv-list" class="bv-btn" onclick="setBoardView('list')" title="One line a card, grouped by status">List</button>
+      <button id="bv-session" class="bv-btn" onclick="setBoardView('worker')" title="Group by worker">Worker</button>
+      <button id="bv-smart" class="bv-btn" onclick="setBoardView('smart')" title="Smart board: derived status from durable facts">Smart</button>
+    </div></div>
+    <div class="board-display-row"><span>Show</span>
+    <div class="board-owner-toggle">
+      <button id="bo-all" class="bv-btn" onclick="setBoardOwner('all')" title="Everyone's cards">Everyone</button>
+      <button id="bo-human" class="bv-btn" onclick="setBoardOwner('human')" title="Human issues">People</button>
+      <button id="bo-agent" class="bv-btn" onclick="setBoardOwner('agent')" title="Worker issues">Workers</button>
+    </div></div>
+    <label class="board-display-row"><span>Order</span>
+      <select id="board-order" class="input input-sm" onchange="_boardSetOrder(this.value)"><option value="manual">Manual (drag to order)</option><option value="updated">Last changed</option><option value="created">Newest</option></select>
+    </label>
+    <div class="board-display-h">Saved views</div>
+    <div class="board-views" id="board-views"></div>
+    <div class="board-display-h">Groups</div>
+    <div class="board-filters" id="board-groups"></div>
+    <div id="board-stats-mount"></div>
+    <div class="board-display-row"><span>Export this view</span>
     <div class="board-view-toggle" id="board-export">
       <button class="bv-btn" onclick="exportBoard('md')" title="Export the issues currently shown (filters applied) as Markdown">MD</button>
       <button class="bv-btn" onclick="exportBoard('json')" title="Export the issues currently shown (filters applied) as JSON">JSON</button>
-    </div>
-    <!-- Nudges toggle — sets CC_STANDING_ORDERS at global/group/worker scope -->
-    <div class="board-view-toggle" style="position:relative;">
-      <button class="bv-btn" id="nudges-btn" onclick="_nudgesTogglePanel(event)" title="Enable or disable board nudges fleet-wide or per scope">Nudges</button>
-      <div id="nudges-panel" style="display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:200;background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:var(--space-3) var(--space-3-5);min-width:220px;box-shadow:var(--shadow-md);font-size:var(--fs-base);"></div>
-    </div>
-    </div>
-    <div class="board-views" id="board-views"></div>
-    <div class="board-filters" id="board-filters"></div>
-    <div id="board-stats-mount"></div>
+    </div></div>
+    <!-- Sets CC_STANDING_ORDERS at global/group/worker scope -->
+    <div class="board-display-row"><span>Board nudges</span>
+      <button class="btn btn-sm" id="nudges-btn" onclick="_nudgesTogglePanel(event)" title="Enable or disable board nudges fleet-wide or per scope">Nudges</button></div>
+    <div id="nudges-panel" style="display:none;"></div>
   </div>
   <div class="board-columns" id="board-columns"></div>
 </div>
@@ -3482,18 +3489,21 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="btn" onclick="closeBoardDetail()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Back</button>
       <span id="bd-key" class="board-detail-key" onclick="_bdCopyLink()" title="Copy link to this card"></span>
     </div>
+    <div class="bd-steps"><span id="bd-pos" class="bd-pos"></span>
+      <button class="btn" id="bd-prev" data-repeatable onclick="_bdStep(-1)" aria-label="Previous card" title="Previous card (K)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg></button>
+      <button class="btn" id="bd-next" data-repeatable onclick="_bdStep(1)" aria-label="Next card" title="Next card (J)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
     <div style="display:flex;align-items:center;gap:var(--space-2);flex:none;">
       <button id="bd-delete" class="btn danger" onclick="boardDetailDelete()" style="display:none;">Delete</button>
       <button id="bd-history" class="btn vh-more" aria-label="More: history" title="More" onclick="this.dataset.asset='task:'+boardDetailId;this.dataset.title=boardDetailId;_vhMenu(event,this)">⋯</button>
     </div>
   </div>
   <div class="board-detail-body">
-    <div class="board-detail-status-row" id="bd-status-row"></div>
-    <textarea id="bd-title" class="board-detail-title-input" placeholder="Untitled" autocomplete="off" autocorrect="on" spellcheck="true" rows="1" oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'"></textarea>
+   <div class="bd-head">
+    <textarea id="bd-title" class="board-detail-title-input" placeholder="Untitled" autocomplete="off" autocorrect="on" spellcheck="true" rows="1" ondblclick="if(this.readOnly){boardDetailTab('edit');this.focus()}" title="Double-click to edit" oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'"></textarea>
     <section id="bd-answer" class="bd-answer" hidden aria-label="Answer this card">
       <div class="bd-answer-head"><span>Waiting on you</span><span id="bd-answer-left" class="bd-answer-left" aria-live="polite"></span><button type="button" class="bd-answer-skip" id="bd-answer-skip" onclick="_bdSkip()" title="The next card waiting on you, answering nothing">Skip &#x2192;</button><button type="button" class="bd-answer-x" id="bd-answer-cancel" aria-label="Dismiss this ask for good" title="Dismiss this ask for good. Asks you to confirm, then the card stops waiting on you. Nothing is sent to the worker." onclick="_bdAnswerCancel()"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
       <div id="bd-answer-ask" class="bd-answer-ask"></div>
-      <textarea id="bd-answer-text" class="input bd-answer-text" rows="3" placeholder="Your answer…" aria-label="Your answer"></textarea>
+      <textarea id="bd-answer-text" class="input bd-answer-text" rows="3" placeholder="Your answer, or why you approve or decline…" aria-label="Your answer"></textarea>
       <div class="bd-answer-actions">
         <button type="button" class="btn primary" id="bd-answer-send" onclick="_bdAnswer('reply')">Send answer</button>
         <button type="button" class="btn" id="bd-answer-approve" onclick="_bdAnswer('approve')">Approve</button>
@@ -3501,7 +3511,12 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       </div>
       <div id="bd-answer-to" class="bd-answer-to"></div>
     </section>
+   </div>
+   <aside class="bd-side" aria-label="Properties">
+    <div class="board-detail-status-row" id="bd-status-row"></div>
     <div id="bd-record-summary"></div>
+   </aside>
+   <div class="bd-main">
     <div class="board-detail-tabs">
       <button class="board-detail-tab active" id="bd-tab-preview" onclick="boardDetailTab('preview')">Details</button>
       <button class="board-detail-tab" id="bd-tab-subtasks" onclick="boardDetailTab('subtasks')">Subtasks <span id="bd-count-subtasks">0</span></button>
@@ -3546,6 +3561,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <textarea id="bd-desc" class="board-detail-desc-input" placeholder="Add notes, description, or context... (supports Markdown)"></textarea>
     <div id="bd-log" class="board-detail-log" style="display:none"></div>
+    <div class="bd-comment" id="bd-comment">
+      <textarea id="bd-comment-text" class="input" rows="2" placeholder="Leave a comment…" aria-label="Comment on this card" onkeydown="if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();document.getElementById('bd-comment-send').click()}"></textarea>
+      <div class="bd-comment-foot"><span id="bd-comment-to" class="ui-help"></span><button class="btn" id="bd-comment-send" onclick="return _bdComment()">Comment</button></div>
+    </div>
+   </div>
   </div>
   <div id="bd-edit-footer" class="board-detail-footer" style="display:none;">
     <span id="bd-save-status" style="font-size:var(--fs-base);color:var(--dim);"></span>
@@ -4036,25 +4056,12 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <button id="piv-kanban" class="bv-btn" onclick="setPeekIssuesView('kanban')" title="Board view"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/></svg></button>
       </div>
       <button id="piv-scope" class="btn btn-sm" style="flex:0 0 auto;" onclick="togglePeekIssuesAll()" title="Toggle between this worker's issues and all workers'">This worker</button>
-      <!-- Always scoped to THIS worker (peekSession), regardless of the
-           This worker/All workers VIEW toggle above — clearing the global
-           board is not what a per-worker button should ever do. -->
-      <button id="piv-clear-board" class="btn danger btn-sm" style="flex:0 0 auto;" onclick="clearPeekBoard()" title="Move every card on this worker's board to Discarded">Clear board</button>
       <span id="peek-issues-count" style="flex:0 0 auto;font-size:var(--fs-base);color:var(--dim);align-self:center;white-space:nowrap;"></span>
       <!-- This worker's Board switch, in the row (owner, 2026-10-23: one control
            row per tab). Its description and any isolation note open from the
            info button beside it. -->
       <span id="peek-board-config" class="peek-board-config" style="display:none;flex:0 0 auto;"></span>
-      <!-- Export THIS worker's board, FULL descriptions, straight from the
-           server (AMUX-3868). Not the main Board tab's client-side export:
-           that one can only carry desc_head, because GET /api/board never
-           sends desc. Honours the "This worker / All workers" toggle above.
-           flex:0 0 auto like every other control here, so it wraps below 600px
-           rather than squeezing the search input. -->
-      <div class="board-view-toggle" id="peek-board-export" style="flex:0 0 auto;">
-        <button class="bv-btn" onclick="exportPeekBoard('md')" title="Export this worker's board as Markdown, with complete descriptions">MD</button>
-        <button class="bv-btn" onclick="exportPeekBoard('json')" title="Export this worker's board as JSON, with complete descriptions">JSON</button>
-      </div>
+      <button class="btn btn-sm" id="peek-board-more-btn" data-repeatable aria-haspopup="true" aria-expanded="false" aria-controls="peek-board-more" aria-label="More board actions" title="Export or clear this board" style="flex:0 0 auto;" onclick="_boardDisplayToggle(this,'peek-board-more')">&#x22EF;</button>
       <button id="piv-filter" class="btn pbt-compact btn-sm" onclick="_bfOpenMenu(event,'peek')" title="Add a filter" style="flex:0 0 auto;"><span class="pbt-text">+ Filter</span><span class="pbt-ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg></span></button>
       <span class="board-search-wrap" style="flex:1 1 160px;min-width:0;display:flex;position:relative;">
         <input id="peek-issues-search" class="search-input" type="text" style="width:100%;min-width:0;"
@@ -4072,6 +4079,26 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
          chips wrap to arbitrary height, so folding them into the toolbar would
          reintroduce the second row it just lost, only unpredictably. -->
     <div id="bf-chips-peek" style="display:none;flex-wrap:wrap;gap:var(--space-1-5);padding:0 var(--space-2-5) var(--space-1-5);"></div>
+    <div class="board-display" id="peek-board-more" hidden>
+      <div class="board-display-row"><span>Export</span>
+      <!-- Export THIS worker's board, FULL descriptions, straight from the
+           server (AMUX-3868). Not the main Board tab's client-side export:
+           that one can only carry desc_head, because GET /api/board never
+           sends desc. Honours the "This worker / All workers" toggle above.
+           flex:0 0 auto like every other control here, so it wraps below 600px
+           rather than squeezing the search input. -->
+      <div class="board-view-toggle" id="peek-board-export" style="flex:0 0 auto;">
+        <button class="bv-btn" onclick="exportPeekBoard('md')" title="Export this worker's board as Markdown, with complete descriptions">MD</button>
+        <button class="bv-btn" onclick="exportPeekBoard('json')" title="Export this worker's board as JSON, with complete descriptions">JSON</button>
+      </div>
+      </div>
+      <div class="board-display-row"><span>Discard every card</span>
+      <!-- Always scoped to THIS worker (peekSession), regardless of the
+           This worker/All workers VIEW toggle above — clearing the global
+           board is not what a per-worker button should ever do. -->
+      <button id="piv-clear-board" class="btn danger btn-sm" style="flex:0 0 auto;" onclick="clearPeekBoard()" title="Move every card on this worker's board to Discarded">Clear board</button>
+      </div>
+    </div>
     <div class="peek-tasks-list" id="peek-issues-list"></div>
   </div>
 

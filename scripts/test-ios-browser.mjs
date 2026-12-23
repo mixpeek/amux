@@ -208,7 +208,7 @@ try {
     }
     try {
       await api('start',{udid,url:origin+'/#view=sessions'});await until('!!window.__amuxState && !document.querySelector("#peek-overlay").classList.contains("active")',v=>v);
-      await api('action',{action:'click',selector:'#tab-board'});await api('action',{action:'click',selector:'.board-new-btn'});
+      await api('action',{action:'click',selector:'#tab-board'});await api('action',{action:'click',selector:'.board-page-heading .btn'});
       const title='iOS lifecycle '+Date.now()+' — preserve this complete title across creation, reload and search';
       await api('action',{action:'input',selector:'#be-title',text:title});
       await api('action',{action:'input',selector:'#be-desc',text:'Acceptance: keep this exact simulator lifecycle note.'});

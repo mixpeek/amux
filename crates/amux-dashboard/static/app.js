@@ -9092,7 +9092,32 @@ function _niDone(it) {
 // ui modal"). Owner message to the asking worker (deduped by msg_id) plus a
 // marked note on the card that moves it out of needsyou, read back. Returns what
 // was done and what was refused; the caller owns busy state and the toast.
-async function _niApply(it, action, typed, rule, surface = 'needs-input triage') {
+// WORDS GIVEN WITH A DECISION ARE KEPT (owner, 2026-12-23: "if I approve/deny
+// with words it should go to the worker to learn"). The message reaches the
+// worker's running turn and is gone at its next launch, so the words also go
+// into that worker's memory, which every launch loads. Owner-only on the
+// server, versioned, and editable in the worker's Memory tab.
+async function _niLearn(it, action, typed) {
+  if (!typed || !it.worker || !['approve', 'approve_always', 'decline'].includes(action)) return '';
+  const one = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const line = '- Owner decision, ' + new Date().toISOString().slice(0, 10) + (it.card ? ' (' + it.card + ')' : '') + ': '
+    + (action === 'decline' ? 'DECLINED' : 'APPROVED') + ' "' + _niClip(it.question || it.title, 160) + '". The owner said: "' + one(typed) + '". Apply this to similar work.';
+  let why = '';
+  try {
+    const r = await fetch(API + '/api/workers/' + encodeURIComponent(it.worker) + '/memory', { method: 'POST',
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ append: line }), _skipOutbox: true });
+    const d = await _niJson(r);
+    if (!r.ok || !d.appended) why = _niErr(d, r);
+  } catch (e) { why = String(e && e.message || e); }
+  try { amuxTrack('owner_words_learned', { ok: !why, action, measured: true, n_considered: 1 }); } catch (e) { console.warn('[board] learning beacon not sent', e); }
+  return why ? 'NOT saved to ' + it.worker + '’s memory (' + why + ')' : 'saved to ' + it.worker + '’s memory';
+}
+async function _niApply(it, action, typed, rule, surface) {
+  const res = await _niDecide(it, action, typed, rule, surface);
+  if (!res.errs.length) { const kept = await _niLearn(it, action, typed); if (kept) res.done.push(kept); }
+  return res;
+}
+async function _niDecide(it, action, typed, rule, surface = 'needs-input triage') {
   const q = _niClip(it.question || it.title, 300);
   const ref = it.card ? ' (' + it.card + ')' : '';
   const stamp = new Date().toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -9160,7 +9185,7 @@ async function _niApply(it, action, typed, rule, surface = 'needs-input triage')
       if (it.card && !landed && !(it.land_patch_id && errs.length)) {
         const verb = action === 'approve' && _niOwnerMustAct(it) ? 'Provided'
           : { approve: 'Approved', approve_always: 'Approved (standing rule)', decline: 'Declined', reply: 'Owner reply', dismiss: 'Dismissed without an answer' }[action];
-        const note = '[' + stamp + '] ' + verb + ' by owner in ' + surface + (action === 'reply' || (action === 'decline' && typed) ? ': ' + typed
+        const note = '[' + stamp + '] ' + verb + ' by owner in ' + surface + (typed && action !== 'dismiss' ? ': ' + typed
           : action === 'dismiss' ? ' (nothing sent to the worker).' : '.');
         const marker = '#triage-' + _niHash(it.key + '|' + action + '|' + typed);
         // A dismissed card leaves needsyou for backlog, not todo: todo is
@@ -10302,7 +10327,7 @@ function _renderBoardActivity(host, workerName, insideHost = true) {
       + '<div class="board-activity-copy"><strong>' + esc(a.name) + '</strong> <span>' + state + '</span>'
       + (id ? '<button class="board-activity-task" onclick="openBoardDetail(\'' + escJs(id) + '\')">' + esc(label) + '</button>' : '')
       + (!a.linked && !a.cardless ? '<div class="board-activity-note">No current board task is confirmed. Open the terminal to see the running work.</div>' : '') + '</div>'
-      + '<button class="btn btn-sm" onclick="openPeek(\'' + escJs(a.name) + '\')">Open terminal</button></div>';
+      + '<button class="btn btn-sm" onclick="openPeek(\'' + escJs(a.name) + '\')" title="Open ' + esc(a.name) + '">' + (insideHost ? 'Open terminal' : 'Open') + '</button></div>';
   }).join('');
 }
 
@@ -21051,8 +21076,8 @@ function _renderPeekIssuesBody() {
 
   // Shared renderer with the global List view (AMUX-2152/parity).
   list.dataset.component = 'board-list';
-  list.innerHTML = items.map(item => _issueRowHTML(item,
-    { showOwner: allScope && item.session && item.session !== peekSession })).join('');
+  list.innerHTML = _boardListHTML(items, 'worker', _peekIssuesQuery, () => ({ showOwner: allScope }));
+  _boardSelPaint();
 }
 
 function _renderPeekIssuesKanban(items, list) {
@@ -53890,7 +53915,7 @@ let _boardDragId = null;
 // Stored 'session' values are migrated to the view the user actually chose.
 let boardViewMode = localStorage.getItem('amux_board_view') || 'status';
 if (boardViewMode === 'session') boardViewMode = 'worker';
-let boardOwnerFilter = localStorage.getItem('amux_board_owner') || 'human';
+let boardOwnerFilter = localStorage.getItem('amux_board_owner') || 'all';
 // Smart Board: derived display-status data, fetched from /api/board/derived.
 let _smartBoardData = null;
 let _smartBoardFetching = false;
@@ -53908,28 +53933,16 @@ const _isPlainObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
 let _sessionGroupCollapsed = _savedJson('amux_board_collapsed', {}, _isPlainObject);
 let _boardWorkerDensityBeaconSent = false;
 let _tagGroupCollapsed = _savedJson('amux_status_collapsed', {}, _isPlainObject);
-// First visit collapses the archive columns. backlog + todo are 1082 of 1553
-// items — they are the reason the ~64 in-flight cards are invisible. Collapsed
-// still shows the count and expands in one tap, and the seed is written
-// immediately so any later toggle is the user's and is never re-seeded.
-let _collapsedCols;
-{
-  const _cc = localStorage.getItem('amux_col_collapsed');
-  if (_cc === null) {
-    _collapsedCols = new Set(['backlog', 'todo']);
-    try { localStorage.setItem('amux_col_collapsed', JSON.stringify([..._collapsedCols])); } catch(e) {}
-  } else {
-    _collapsedCols = new Set(_savedJson('amux_col_collapsed', [], Array.isArray));
-  }
-}
 let _boardColPages = {};  // tracks how many cards to show per column (lazy load)
 
 function _boardShowMore(colId, pageSize) {
   _boardColPages[colId] = (_boardColPages[colId] || pageSize) + pageSize;
-  renderBoard();
+  _boardRepaint();
 }
 
 const _BUILT_IN_STATUS_STYLE = {
+  'needsyou':  {bg:'color-mix(in srgb, var(--orange) 10%, transparent)',color:'var(--orange)',border:'color-mix(in srgb, var(--orange) 40%, transparent)',dot:'var(--orange)'},
+  'blocked':   {bg:'color-mix(in srgb, var(--red) 10%, transparent)',color:'var(--red)',border:'color-mix(in srgb, var(--red) 40%, transparent)',dot:'var(--red)'},
   'backlog':   {bg:'color-mix(in srgb, var(--accent) 12%, transparent)',color:'var(--accent)',border:'color-mix(in srgb, var(--accent) 30%, transparent)',dot:'var(--accent)'},
   'todo':      {bg:'color-mix(in srgb, var(--dim) 12%, transparent)',color:'var(--dim)',border:'color-mix(in srgb, var(--dim) 30%, transparent)',dot:'var(--dim)'},
   'doing':     {bg:'color-mix(in srgb, var(--yellow) 10%, transparent)',color:'var(--yellow)',border:'color-mix(in srgb, var(--yellow) 40%, transparent)',dot:'var(--yellow)'},
@@ -63114,7 +63127,7 @@ function _bqHideArchived(items, q) {
 // cards should not bury the few live ones). Hidden by default, revealed by
 // `status:discarded` — the same token the "+ Filter" menu's Status group
 // already appends (_bfOpenMenu), so no new query syntax exists to learn.
-// Deliberately NOT the `_collapsedCols` kanban-column collapse: that is
+// Deliberately NOT a tab's hidden kanban column (`_boardColHidden`): that is
 // CSS-only `display:none` with no search integration, so a query matching a
 // card inside a collapsed column still finds nothing — exactly what "still
 // searchable" rules out. Filtering the underlying array instead means a
@@ -63724,20 +63737,22 @@ function renderBoardFilters() {
   // backlog, never picked up automatically (amux board triage / accept).
   const nTriage = tagCount.triage || 0;
   if (nTriage) html += "<button class='board-filter-chip' id='board-triage-chip' title='Captured, waiting for you to accept; nothing picks these up automatically' onclick='_bfTarget=\"board\";_bfAppend(\"tag:triage\")'>Triage <span style='color:var(--dim)'>" + nTriage + "</span></button>";
+  el.innerHTML = html;
+  const groupsEl = document.getElementById('board-groups');
+  html = '';
   if (topTags.length) {
-    html += '<span class="board-filter-label">Group:</span>';
     topTags.forEach(([t, n]) => {
       html += "<button class='board-filter-chip' onclick='_bfTarget=\"board\";_bfAppend(" + JSON.stringify('group:' + t) + ")'>" + esc(t) + " <span style='color:var(--dim)'>" + n + "</span></button>";
     });
   }
-  el.innerHTML = html;
+  if (groupsEl) groupsEl.innerHTML = html || '<span class="ui-help">No groups on open cards</span>';
 }
 
 // RIGHT-CLICK ACTIONS ON A BOARD ITEM (owner, 2026-09-02: "allow me to right
 // click board items and get a dropdown of actions").
 //
 // Every mutation here goes through `_gateConfirm` + `moveBoardItem`, which is
-// the SAME pair `boardColDrop` uses for a drag. That is the point rather than a
+// the SAME pair a drag uses (`_boardMoveMany`). That is the point rather than a
 // convenience: the board's gates (evidence on done, WIP, next-action on doing)
 // live in `_gateConfirm`, so a menu that PATCHed the status directly would be a
 // second, ungated way to move a card and would quietly undo AF-321. If a move
@@ -63757,6 +63772,7 @@ function renderBoardFilters() {
 // are still LISTED, disabled, with the reason — leaving them out entirely would
 // read as a missing feature rather than a deliberate refusal, and the server
 // enforces the same rule anyway (409, not a silent no-op).
+function _boardIsMain(e) { return !!(e.target && e.target.closest && e.target.closest('#board-columns')); }
 function _colMenuClose() {
   const m = document.getElementById('board-col-menu');
   if (m) m.remove();
@@ -63775,7 +63791,18 @@ function _colMenu(e, st, lane) {
     + esc((from && from.label) || st) + ' &middot; ' + n + ' card' + (n === 1 ? '' : 's')
     + (lane ? ' in ' + esc(lane) : ' (all workers)')
     + '</div><div class="card-menu-sep"></div>';
-  boardStatuses.forEach(t => {
+  const key = lane || !_boardIsMain(e) ? 'worker' : _boardTab;
+  h += '<div class="card-menu-item" onclick="_boardColSet(\'' + key + '\',\'' + escJs(st) + '\',false)"><span class="mi">' + _icon('x') + '</span> Hide column</div>';
+  if (from && !(key === 'worker' && !lane)) {
+    const rules = lane ? ((sessionGates[lane] || {})[st] || []) : (from.gate || []);
+    h += '<div class="card-menu-item" onclick="_colMenuClose();' + (lane ? 'editSessionGate(\'' + escJs(lane) + '\',\'' : 'editStatusGate(\'') + escJs(st) + '\')"><span class="mi">' + _icon('square-check')
+      + '</span> Entry checklist' + (rules.length ? ' (' + rules.length + ')' : '') + '</div>';
+    if (!lane && !['backlog','todo','doing','review','done','verified','discarded'].includes(st))
+      h += '<div class="card-menu-item danger" onclick="_colMenuClose();deleteBoardStatus(\'' + escJs(st) + '\')"><span class="mi">' + _icon('trash-2') + '</span> Delete column</div>';
+  }
+  if (!from) h += '<div class="board-pick-none">Not a configured column: it goes when its last card leaves.</div>';
+  else h += '<div class="card-menu-sep"></div>';
+  if (from) boardStatuses.forEach(t => {
     if (t.id === st) return;
     const gated = Array.isArray(t.gate) && t.gate.length;
     if (gated) {
@@ -63907,25 +63934,24 @@ function _boardCtxMenu(e, id) {
   const item = (boardItems || []).find(i => i.id === id);
   if (!item) return false;
   _boardCtxId = id;
-  const cur = item.status || 'todo';
-  let h = '<div class="card-menu-item" onclick="event.stopPropagation();_boardCtxClose();openBoardDetail(\''
-    + escJs(id) + '\')"><span class="mi">' + _icon('external-link') + '</span> Open ' + esc(id) + '</div>';
-  h += '<div class="card-menu-sep"></div>';
-  (typeof boardStatuses !== 'undefined' ? boardStatuses : []).forEach(st => {
-    if (st.id === cur) return;
-    const sty = statusStyle(st.id);
-    h += '<div class="card-menu-item" onclick="event.stopPropagation();_boardCtxMove(\''
-      + escJs(id) + '\',\'' + escJs(st.id) + '\')">'
-      + '<span class="mi"><span class="board-status-dot" style="background:' + sty.dot + '"></span></span> '
-      + esc(st.label) + '</div>';
-  });
-  h += '<div class="card-menu-sep"></div>';
+  // On a selected card the menu acts on the whole selection.
+  const many = _boardSel.has(id) && _boardSel.size > 1;
+  const row = (icon, label, js, key, attrs) => '<div class="card-menu-item"' + (attrs || '') + ' onclick="event.stopPropagation();' + js + '"><span class="mi">' + icon + '</span><span class="board-pick-l">' + label + '</span>' + (key ? '<kbd>' + key + '</kbd>' : '') + '</div>';
+  const at = '[...document.querySelectorAll(_BOARD_ITEM)].find(x=>x.dataset.id===\'' + escJs(id) + '\')';
+  const ids = many ? '[..._boardSel]' : '\'' + escJs(id) + '\'';
   const triaged = _boardInTriage(item);
-  h += '<div class="card-menu-item" id="board-ctx-triage" onclick="event.stopPropagation();_boardCtxClose();_boardSetTriage(\''
-    + escJs(id) + '\',' + (!triaged) + ')"><span class="mi">' + (triaged ? (_icon('check')) : _icon('pause')) + '</span> '
-    + (triaged ? 'Accept from triage' : 'Put in triage') + '</div>';
-  h += '<div class="card-menu-item" onclick="event.stopPropagation();_boardCtxCopy(\''
-    + escJs(id) + '\')"><span class="mi">' + _icon('copy') + '</span> Copy ID</div>';
+  let h = many ? '<div class="board-pick-none">' + _boardSel.size + ' cards</div>' : '';
+  h += row(_boardGlyph(_statusCanon(item.status || 'todo')), 'Status…', '_boardPick(\'status\',' + ids + ',' + at + ')', 'S')
+    + row(_icon('bot'), 'Worker…', '_boardPick(\'worker\',' + ids + ',' + at + ')', 'A');
+  if (!many) {
+    h += row(_icon('square-check'), 'Select', '_boardCtxClose();_boardSelToggle(\'' + escJs(id) + '\')', 'X')
+      + '<div class="card-menu-sep"></div>'
+      + row(_icon('pin'), item.pinned ? 'Unpin' : 'Pin to top', '_boardCtxClose();_togglePin(\'' + escJs(id) + '\')')
+      + row(triaged ? _icon('check') : _icon('pause'), triaged ? 'Accept from triage' : 'Put in triage', '_boardCtxClose();_boardSetTriage(\'' + escJs(id) + '\',' + (!triaged) + ')', '', ' id="board-ctx-triage"')
+      + '<div class="card-menu-sep"></div>'
+      + row(_icon('external-link'), 'Open', '_boardCtxClose();openBoardDetail(\'' + escJs(id) + '\')', '↵')
+      + row(_icon('copy'), 'Copy ID', '_boardCtxCopy(\'' + escJs(id) + '\')');
+  }
   const m = document.createElement('div');
   m.className = 'card-menu open';
   m.id = 'board-ctx-menu';
@@ -63933,15 +63959,6 @@ function _boardCtxMenu(e, id) {
   document.body.appendChild(m);
   _placeMenuAtPointer(m, e);
   return false;
-}
-function _boardCtxMove(id, st) {
-  _boardCtxClose();
-  const item = (boardItems || []).find(i => i.id === id);
-  if (!item || (item.status || 'todo') === st) return;
-  _gateConfirm(item, st).then(ok => {
-    if (ok) moveBoardItem(id, st, undefined, ok);
-    else renderBoard();
-  });
 }
 function _boardCtxCopy(id) {
   _boardCtxClose();
@@ -63958,47 +63975,6 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && _boardCt
 document.addEventListener('contextmenu', (e) => {
   if (_boardCtxId && !e.target.closest('.board-card, .peek-issue-item')) _boardCtxClose();
 });
-
-function boardDragStart(e, id) {
-  _boardDragId = id;
-  e.dataTransfer.effectAllowed = 'move';
-  e.dataTransfer.setData('text/plain', id);
-  setTimeout(() => {
-    const el = document.querySelector('.board-card[data-id="' + id + '"]');
-    if (el) el.classList.add('dragging');
-  }, 0);
-}
-
-function boardDragEnd() {
-  document.querySelectorAll('.board-card.dragging').forEach(el => el.classList.remove('dragging'));
-  document.querySelectorAll('.board-col.drag-over').forEach(el => el.classList.remove('drag-over'));
-}
-
-function boardColDragOver(e, col) {
-  e.preventDefault();
-  e.dataTransfer.dropEffect = 'move';
-  document.querySelectorAll('.board-col').forEach(el => el.classList.remove('drag-over'));
-  e.currentTarget.classList.add('drag-over');
-}
-
-function boardColDragLeave(e) {
-  if (!e.currentTarget.contains(e.relatedTarget)) {
-    e.currentTarget.classList.remove('drag-over');
-  }
-}
-
-function boardColDrop(e, col) {
-  e.preventDefault();
-  e.currentTarget.classList.remove('drag-over');
-  if (_boardDragId) {
-    const dragId = _boardDragId;
-    const item = boardItems.find(i => i.id === dragId);
-    if (item && item.status !== col) {
-      _gateConfirm(item, col).then(ok => { if (ok) moveBoardItem(dragId, col, undefined, ok); else renderBoard(); });
-    }
-    _boardDragId = null;
-  }
-}
 
 let _prevCardRects = {};
 
@@ -64114,6 +64090,368 @@ function _boardWorkerGroupCollapsed(name, items) {
   });
 }
 
+// ── Linear-style board ──────────────────────────────────────────────────────
+// Owner, 2026-12-23: "the current amux board is overwhelming so that should be
+// fixed with linear ux". One vocabulary for the global board and a worker's:
+// tabs choose what you look at, everything that configures the view sits behind
+// Display, a column you are not using is one row in "Hidden columns" that still
+// takes a drop, and status and worker are changed with one picker everywhere (a
+// card's glyph, right-click, S and A, the selection bar, the open card).
+const _BOARD_CLOSED_COLS = ['done', 'verified', 'discarded'];
+const _BOARD_TABS = {
+  active: { hide: ['backlog', ..._BOARD_CLOSED_COLS], keep: ['todo', 'doing'], owner: 'all', q: '' },
+  needsyou: { hide: _BOARD_CLOSED_COLS, keep: ['needsyou'], owner: 'all', q: 'status:needsyou' },
+  mine: { hide: _BOARD_CLOSED_COLS, keep: ['todo', 'doing'], owner: 'human', q: '' },
+  backlog: { hide: ['doing', 'needsyou', 'blocked', 'review', 'armed', 'quarantined', ..._BOARD_CLOSED_COLS], keep: ['backlog', 'todo'], owner: 'all', q: '' },
+  all: { hide: [], keep: ['todo', 'doing'], owner: 'all', q: '' },
+  // A worker's own board: its open work, backlog included.
+  worker: { hide: _BOARD_CLOSED_COLS, keep: ['todo', 'doing'], owner: 'all', q: '' },
+};
+let _boardTab = localStorage.getItem('amux_board_tab') || 'active';
+if (!_BOARD_TABS[_boardTab] || _boardTab === 'worker') _boardTab = 'active';
+// {tab: {status: 1 shown | 0 hidden}}: only what a person chose, over the tab's own rule.
+let _boardCols = _savedJson('amux_board_cols', {}, _isPlainObject);
+let _boardOrder = localStorage.getItem('amux_board_order') || 'manual';
+
+function _boardSetTab(tab) {
+  const t = _BOARD_TABS[tab];
+  if (!t) return;
+  _boardTab = tab;
+  try { localStorage.setItem('amux_board_tab', tab); } catch (e) { console.warn('[board] tab not remembered', e); }
+  _boardSelClear();
+  boardOwnerFilter = t.owner;
+  boardSearchQuery = t.q; _boardActiveView = '';
+  document.getElementById('board-search').value = t.q;
+  _bfSyncHash(); renderBoard();
+  const host = document.getElementById('board-columns');
+  if (host) host.scrollLeft = 0;
+  amuxTrack('board_tab', { tab, measured: true, n_considered: _boardLastVisible.length });
+}
+function _boardTabsPaint() {
+  const q = (boardSearchQuery || '').trim();
+  document.querySelectorAll('.board-quick-filters button[data-tab]').forEach(b => {
+    const t = _BOARD_TABS[b.dataset.tab];
+    b.setAttribute('aria-pressed', String(b.dataset.tab === _boardTab && q === t.q));
+  });
+  const n = document.getElementById('board-needs-n');
+  if (n) { const c = _boardViewCount('status:needsyou'); n.textContent = c || ''; }
+  const v = document.getElementById('board-layout-name');
+  if (v) v.textContent = { status: 'Board', list: 'List', worker: 'By worker', smart: 'Smart' }[boardViewMode] || 'Board';
+  const o = document.getElementById('board-order');
+  if (o && o.value !== _boardOrder) o.value = _boardOrder;
+  const all = document.getElementById('bo-all');
+  if (all) all.classList.toggle('active', boardOwnerFilter === 'all');
+}
+function _boardSetOrder(v) {
+  _boardOrder = v;
+  try { localStorage.setItem('amux_board_order', v); } catch (e) { console.warn('[board] order not remembered', e); }
+  _boardRepaint();
+}
+// A typed search shows every column with a hit, so a tab can never hide a match.
+function _boardColHidden(key, st, n, query) {
+  const t = _BOARD_TABS[key] || _BOARD_TABS.active;
+  if ((query || '').trim() && (query || '').trim() !== t.q) return !n;
+  const own = (_boardCols[key] || {})[st];
+  if (own === 1) return false;
+  if (own === 0) return true;
+  if (t.hide.includes(st)) return true;
+  return !n && !t.keep.includes(st);
+}
+function _boardColSet(key, st, on) {
+  _boardCols[key] = Object.assign({}, _boardCols[key], { [st]: on ? 1 : 0 });
+  try { localStorage.setItem('amux_board_cols', JSON.stringify(_boardCols)); } catch (e) { console.warn('[board] columns not remembered', e); }
+  _colMenuClose();
+  _boardRepaint();
+}
+function _boardRepaint() {
+  const pane = document.getElementById('peek-issues-panel');
+  if (pane && pane.classList.contains('active')) renderPeekIssues();
+  if (activeView === 'board') renderBoard();
+}
+function _boardDisplayToggle(btn, id) {
+  const el = document.getElementById(id);
+  const open = el.hidden;
+  document.querySelectorAll('.board-display').forEach(x => { x.hidden = true; });
+  el.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  const close = e => {
+    if (e.type === 'keydown' ? e.key !== 'Escape' : (el.contains(e.target) || btn.contains(e.target))) return;
+    if (e.type === 'keydown') { e.stopPropagation(); btn.focus(); }
+    el.hidden = true; btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('click', close, true); document.removeEventListener('keydown', close, true);
+  };
+  document.addEventListener('click', close, true); document.addEventListener('keydown', close, true);
+}
+
+// A status is a shape as well as a color: empty, part full, full, crossed.
+function _boardGlyph(st) {
+  const ring = '<circle cx="7" cy="7" r="5.5"/>', fill = d => '<path d="' + d + '" fill="currentColor" stroke="none"/>';
+  const solid = '<circle cx="7" cy="7" r="6.25" fill="currentColor" stroke="none"/>';
+  const cut = d => '<path d="' + d + '" stroke="var(--bg)" stroke-width="1.6"/>';
+  const art = {
+    backlog: '<circle cx="7" cy="7" r="5.5" stroke-dasharray="1.6 1.86"/>',
+    todo: ring,
+    doing: ring + fill('M7 3.8a3.2 3.2 0 0 1 0 6.4z'),
+    review: ring + fill('M7 3.8A3.2 3.2 0 1 1 3.8 7H7z'),
+    needsyou: solid + cut('M7 3.8v3.8M7 9.9v.2'),
+    blocked: solid + cut('M4.2 7h5.6'),
+    done: solid + cut('m4.3 7.2 1.9 1.9 3.6-4'),
+    verified: solid + cut('m2.9 7.3 1.7 1.7 3-3.4M7.4 9l3.1-3.4'),
+    discarded: solid + cut('m4.9 4.9 4.2 4.2m0-4.2L4.9 9.1'),
+  }[st] || ring + '<circle cx="7" cy="7" r="1.8" fill="currentColor" stroke="none"/>';
+  return '<svg class="bc-glyph" style="color:' + statusStyle(st).dot + '" viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + art + '</svg>';
+}
+function _boardGlyphBtn(item) {
+  const label = _boardStatusLabel(item.status || 'todo');
+  return '<button type="button" class="btn bc-status" data-repeatable aria-label="Status: ' + esc(label) + '. Change" title="' + esc(label)
+    + '" onclick="event.stopPropagation();_boardPick(\'status\',\'' + escJs(item.id) + '\',this)">' + _boardGlyph(_statusCanon(item.status || 'todo')) + '</button>';
+}
+// Who holds a card: the worker it is on, else a person.
+function _boardWho(name, person) {
+  return person ? _cvAvatar(name || 'You', false, 'person:owner') : _cvAvatar(name, true, 'worker:' + name);
+}
+function _boardIsWorker(name) { return (sessions || []).some(s => s.name === name); }
+
+// ── Selecting ──
+const _boardSel = new Set();
+let _boardSelFrom = '', _boardCur = '';
+function _boardRoot() {
+  const peek = document.getElementById('peek-overlay');
+  if (peek && peek.classList.contains('active')) return _peekTab === 'issues' ? document.getElementById('peek-issues-list') : null;
+  return activeView === 'board' ? document.getElementById('board-columns') : null;
+}
+const _BOARD_ITEM = '.board-card[data-id], .peek-issue-item[data-id]';
+function _boardShown(root) { return [...((root || _boardRoot())?.querySelectorAll(_BOARD_ITEM) || [])]; }
+function _boardCardClick(e, id) {
+  if (e && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    if (e.shiftKey && _boardSelFrom) {
+      const ids = _boardShown().map(x => x.dataset.id), a = ids.indexOf(_boardSelFrom), b = ids.indexOf(id);
+      if (a >= 0 && b >= 0) ids.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => _boardSel.add(x));
+      try { getSelection().removeAllRanges(); } catch (e) { console.warn('[board] text selection not cleared', e); }
+      _boardSelPaint();
+    } else _boardSelToggle(id);
+    return;
+  }
+  openBoardDetail(id);
+}
+function _boardSelToggle(id) {
+  if (_boardSel.has(id)) _boardSel.delete(id); else _boardSel.add(id);
+  _boardSelFrom = id;
+  _boardSelPaint();
+}
+function _boardSelClear() { _boardSel.clear(); _boardSelFrom = ''; _boardSelPaint(); }
+function _boardSelPaint() {
+  const root = _boardRoot();
+  // A card that left the board (moved away, archived) is not still selected.
+  [..._boardSel].forEach(id => { if (!(boardItems || []).some(i => i.id === id)) _boardSel.delete(id); });
+  _boardShown(root).forEach(el => {
+    const on = _boardSel.has(el.dataset.id);
+    el.classList.toggle('board-selected', on);
+    if (on) el.setAttribute('aria-selected', 'true'); else el.removeAttribute('aria-selected');
+    el.classList.toggle('board-cur', el.dataset.id === _boardCur);
+  });
+  let bar = document.getElementById('board-sel-bar');
+  if (!_boardSel.size || !root) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'board-sel-bar'; bar.className = 'board-sel-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selected cards');
+    bar.innerHTML = '<span id="board-sel-n" aria-live="polite"></span>'
+      + '<button class="btn" data-repeatable onclick="_boardPick(\'status\',[..._boardSel],this)">Status <kbd>S</kbd></button>'
+      + '<button class="btn" data-repeatable onclick="_boardPick(\'worker\',[..._boardSel],this)">Worker <kbd>A</kbd></button>'
+      + '<button class="btn" data-repeatable aria-label="Clear selection" title="Clear selection (Esc)" onclick="_boardSelClear()">' + _icon('x') + '</button>';
+    document.body.appendChild(bar);
+  }
+  document.getElementById('board-sel-n').textContent = _boardSel.size + ' selected';
+}
+
+// ── The one picker: status or worker, for one card or many ──
+let _boardPickState = null;
+function _boardPickClose() {
+  const m = document.getElementById('board-pick');
+  if (m) m.remove();
+  _boardPickState = null;
+  document.removeEventListener('pointerdown', _boardPickOutside, true);
+}
+function _boardPickOutside(e) { const m = document.getElementById('board-pick'); if (m && !m.contains(e.target)) _boardPickClose(); }
+function _boardPick(kind, ids, anchor) {
+  ids = (Array.isArray(ids) ? ids : [ids]).filter(id => (boardItems || []).some(i => i.id === id));
+  _boardPickClose(); _boardCtxClose();
+  if (!ids.length) return;
+  const first = boardItems.find(i => i.id === ids[0]);
+  const same = k => ids.every(id => (boardItems.find(i => i.id === id)[k] || '') === (first[k] || ''));
+  const opts = kind === 'status'
+    ? boardStatuses.map(s => ({ v: s.id, label: s.label, art: _boardGlyph(s.id), on: same('status') && first.status === s.id }))
+    : _boardPickWorkers(first.session).map(n => ({ v: n, label: n, art: _boardWho(n), on: same('session') && first.session === n }))
+        .concat([{ v: '', label: 'No worker', art: _icon('x'), on: same('session') && !first.session }]);
+  _boardPickState = { kind, ids, opts, at: 0 };
+  const m = document.createElement('div');
+  m.className = 'card-menu open board-pick'; m.id = 'board-pick'; m.setAttribute('role', 'dialog');
+  m.setAttribute('aria-label', kind === 'status' ? 'Change status' : 'Assign to a worker');
+  m.innerHTML = '<input class="input" id="board-pick-q" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="'
+    + (kind === 'status' ? 'Change status of ' : 'Assign ') + (ids.length > 1 ? ids.length + ' cards' : esc(ids[0])) + (kind === 'status' ? '…' : ' to…') + '"><div id="board-pick-list" role="listbox"></div>';
+  document.body.appendChild(m);
+  const q = document.getElementById('board-pick-q');
+  q.oninput = () => { _boardPickState.at = 0; _boardPickPaint(); };
+  q.onkeydown = e => {
+    e.stopPropagation();
+    const shown = _boardPickShown();
+    if (e.key === 'Escape') { e.preventDefault(); _boardPickClose(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      _boardPickState.at = (_boardPickState.at + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % (shown.length || 1);
+      _boardPickPaint();
+    } else if (e.key === 'Enter') { e.preventDefault(); if (shown[_boardPickState.at]) _boardPickApply(shown[_boardPickState.at].v); }
+    else if (kind === 'status' && !q.value && /^[1-9]$/.test(e.key) && shown[e.key - 1]) { e.preventDefault(); _boardPickApply(shown[e.key - 1].v); }
+  };
+  _boardPickPaint();
+  const z = _uiZoomFactor(), r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: innerWidth / 2 - 120, top: innerHeight / 3, bottom: innerHeight / 3 };
+  const box = _cssRect(m), vw = innerWidth / z, vh = innerHeight / z;
+  const below = r.bottom / z + 4;
+  m.style.left = Math.max(6, Math.min(r.left / z, vw - box.width - 6)) + 'px';
+  m.style.top = Math.max(6, below + box.height <= vh - 6 ? below : r.top / z - box.height - 4) + 'px';
+  document.addEventListener('pointerdown', _boardPickOutside, true);
+  q.focus({ preventScroll: true });
+}
+// The worker it is on, then the ones holding the most open cards. "No worker" is
+// last, so Enter on an untouched picker never unassigns.
+function _boardPickWorkers(current) {
+  const open = {};
+  (boardItems || []).forEach(i => { if (i.session && !i.archived && !_isClosedStatus(i.status)) open[i.session] = (open[i.session] || 0) + 1; });
+  return [...new Set((sessions || []).map(s => s.name))].sort((a, b) => (b === current) - (a === current) || (open[b] || 0) - (open[a] || 0) || a.localeCompare(b));
+}
+function _boardPickShown() {
+  const q = (document.getElementById('board-pick-q').value || '').trim().toLowerCase();
+  return _boardPickState.opts.filter(o => !q || o.label.toLowerCase().includes(q));
+}
+function _boardPickPaint() {
+  const s = _boardPickState, shown = _boardPickShown();
+  const list = document.getElementById('board-pick-list');
+  list.innerHTML = shown.map((o, i) => '<div class="card-menu-item' + (i === s.at ? ' board-pick-at' : '') + '" role="option" aria-selected="' + o.on + '" data-v="' + esc(o.v)
+    + '" onclick="_boardPickApply(this.dataset.v)"><span class="mi">' + o.art + '</span><span class="board-pick-l">' + esc(o.label) + '</span>'
+    + (o.on ? _icon('check') : s.kind === 'status' && i < 9 ? '<kbd>' + (i + 1) + '</kbd>' : '') + '</div>').join('') || '<div class="board-pick-none">No match</div>';
+  list.querySelector('.board-pick-at')?.scrollIntoView({ block: 'nearest' });
+}
+async function _boardPickApply(v) {
+  const s = _boardPickState;
+  if (!s) return;
+  _boardPickClose();
+  if (s.kind === 'status') {
+    if (s.ids.length === 1 && s.ids[0] === boardDetailId) { await _bdPickStatus(v); return; }
+    await _boardMoveMany(s.ids, v);
+    return;
+  }
+  const done = [], no = [];
+  for (const id of s.ids) {
+    const item = boardItems.find(i => i.id === id);
+    if (!item) continue;
+    if ((item.session || '') === v) { done.push(id); continue; }
+    const saved = await updateBoardItem(id, { session: v });
+    (saved ? done : no).push(id);
+    if (saved && boardDetailId === id) _bdPropSaved(saved);
+  }
+  if (done.length) showToast((done.length > 1 ? done.length + ' cards' : done[0]) + (v ? ' assigned to ' + v : ' unassigned') + (no.length ? '. Not changed: ' + no.join(', ') : ''));
+  _boardSelPaint();
+}
+// Every status change that is not a single drag goes through here: each card
+// answers its own gate, and Cancel on one stops the rest.
+async function _boardMoveMany(ids, st, pos) {
+  let moved = 0;
+  for (const id of ids) {
+    const item = boardItems.find(i => i.id === id);
+    if (!item) continue;
+    const at = typeof pos === 'number' ? pos + moved * 0.01 : undefined;
+    if ((item.status || 'todo') !== st) {
+      const ok = await _gateConfirm(item, st);
+      if (!ok) break;
+      moveBoardItem(id, st, at, ok);
+    } else if (at !== undefined && item.pos !== at) moveBoardItem(id, st, at);
+    moved++;
+  }
+  if (ids.length > 1) {
+    showToast(moved + ' of ' + ids.length + ' cards moved to ' + _boardStatusLabel(st));
+    amuxTrack('board_bulk_move', { to: st, moved, measured: true, n_considered: ids.length });
+  }
+  _boardRepaint();
+  return moved;
+}
+
+// ── Keys: the pointer or the arrows choose a card, a letter acts on it ──
+document.addEventListener('mouseover', e => {
+  const el = e.target.closest && e.target.closest(_BOARD_ITEM);
+  if (!el || el.dataset.id === _boardCur) return;
+  _boardCur = el.dataset.id;
+  document.querySelectorAll('.board-cur').forEach(x => x.classList.remove('board-cur'));
+});
+function _boardStep(root, key) {
+  const all = _boardShown(root);
+  const cur = all.find(x => x.dataset.id === _boardCur);
+  let next = all[0];
+  if (cur) {
+    const col = cur.closest('.board-col');
+    if (key === 'left' || key === 'right') {
+      if (!col) return;
+      const cols = [...root.querySelectorAll('.board-col')].filter(c => c === col || c.querySelector(_BOARD_ITEM));
+      const to = cols[cols.indexOf(col) + (key === 'right' ? 1 : -1)];
+      if (!to) return;
+      const cards = [...to.querySelectorAll(_BOARD_ITEM)];
+      next = cards[Math.min(cards.length - 1, [...col.querySelectorAll(_BOARD_ITEM)].indexOf(cur))];
+    } else {
+      const lane = col ? [...col.querySelectorAll(_BOARD_ITEM)] : all;
+      next = lane[lane.indexOf(cur) + (key === 'down' ? 1 : -1)];
+    }
+  }
+  if (!next) return;
+  _boardCur = next.dataset.id;
+  _boardSelPaint();
+  next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || document.getElementById('board-pick')) return;
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  if (document.querySelector('.amux-dialog-backdrop')) return;
+  const detail = document.getElementById('board-detail-overlay').classList.contains('active');
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const take = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+  if (detail) {
+    if (k === 'j' || k === 'k') { take(); _bdStep(k === 'j' ? 1 : -1); }
+    else if (k === 's') { take(); _boardPick('status', boardDetailId, document.getElementById('bd-status-select')); }
+    else if (k === 'a') { take(); _boardPick('worker', boardDetailId, document.getElementById('bd-worker-pick')); }
+    return;
+  }
+  const root = _boardRoot();
+  if (!root) return;
+  // Anything drawn over the board (a dialog, the palette) owns the keys.
+  const over = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('[class*="overlay"],[class*="modal"],[class*="dialog"]');
+  if (over && over.id !== 'peek-overlay' && !over.contains(root)) return;
+  const move = { j: 'down', ArrowDown: 'down', k: 'up', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' }[k];
+  if (move) { take(); _boardStep(root, move); return; }
+  if (k === 'Escape' && _boardSel.size) { take(); _boardSelClear(); return; }
+  const el = _boardShown(root).find(x => x.dataset.id === _boardCur);
+  if (!el && !_boardSel.size) return;
+  const ids = _boardSel.size ? [..._boardSel] : [_boardCur];
+  if (k === 'x' && el) { take(); _boardSelToggle(_boardCur); }
+  else if (k === 's') { take(); _boardPick('status', ids, el || document.getElementById('board-sel-bar')); }
+  else if (k === 'a') { take(); _boardPick('worker', ids, el || document.getElementById('board-sel-bar')); }
+  else if ((k === 'Enter' || k === ' ') && el && !(t && t.closest && t.closest('button,a,[role="button"]'))) { take(); openBoardDetail(_boardCur); }
+}, true);
+
+// The list: one line a card, grouped by status, closed groups folded.
+function _boardListHTML(items, key, query, opts) {
+  const order = ['doing', 'needsyou', 'review', 'todo', 'backlog', 'done', 'verified', 'discarded'];
+  const groups = {};
+  items.forEach(i => { const st = _statusCanon(i.status || 'todo'); (groups[st] = groups[st] || []).push(i); });
+  return order.concat(Object.keys(groups).filter(k => !order.includes(k))).filter(st => groups[st]).map(st => {
+    const g = groups[st].sort(_boardCardSort), shut = _boardColHidden(key, st, g.length, query), page = _boardColPages['list:' + st] || 50;
+    return '<button type="button" class="btn board-list-group-head" data-repeatable data-col="' + esc(st) + '" aria-expanded="' + !shut + '" onclick="_boardColSet(\'' + key + '\',\'' + escJs(st) + '\',' + shut + ')">'
+      + _boardGlyph(st) + '<span>' + esc(_boardStatusLabel(st)) + '</span><span class="col-count">' + g.length + '</span></button>'
+      + (shut ? '' : g.slice(0, page).map(i => _issueRowHTML(i, opts(i))).join('')
+        + (g.length > page ? '<button class="board-add-btn" onclick="_boardShowMore(\'list:' + escJs(st) + '\',50)">Show ' + Math.min(50, g.length - page) + ' more of ' + (g.length - page) + '</button>' : ''));
+  }).join('');
+}
+
 // Shared Linear-dense issue row (AMUX-2152): status dot · id · one-line
 // title · owner chip · due · status badge, 44px tap target. ONE renderer for
 // the global List view and the peek Board tab, so the two surfaces cannot
@@ -64130,105 +64468,76 @@ function _boardStatusLabel(id) {
 function _issueRowHTML(item, opts) {
   opts = opts || {};
   const activity = _boardActivityForCard(item);
-  const sty = statusStyle(item.status || 'todo');
-  const due = item.due ? '<span class="peek-issue-due">' + esc(item.due) + '</span>' : '';
-  const owner = (opts.showOwner && item.session)
-    ? '<span class="peek-issue-owner" style="font-size:var(--fs-2xs);color:var(--accent);background:color-mix(in srgb, var(--accent) 12%, transparent);border-radius:var(--radius-lg);padding:1px var(--space-1-5);margin-right:var(--space-1);">' + esc(item.session) + '</span>'
-    : '';
-  const badge = '<span class="status-badge" style="background:' + sty.bg + ';color:' + sty.color + ';border:1px solid ' + sty.border + ';font-size:var(--fs-xs);padding:1px var(--space-1-5);border-radius:var(--radius-xl);">' + esc(_boardStatusLabel(item.status || 'todo')) + '</span>';
-  const dot = '<span class="board-status-dot" style="background:' + sty.dot + ';flex:0 0 auto;"></span>';
+  // The query of the surface being drawn: the worker panel's own search box when
+  // it is open, else the board's.
   const _rq = (typeof _peekIssuesQuery !== 'undefined' && _peekIssuesQuery)
     ? _peekIssuesQuery
     : (typeof boardSearchQuery !== 'undefined' ? boardSearchQuery : '');
-  return '<div class="peek-issue-item' + (activity ? (activity.linked ? ' board-card-live' : ' board-card-observed') : '') + '" data-id="' + esc(item.id) + '" style="min-height:44px;" onclick="openBoardDetail(\'' + escJs(item.id) + '\')" oncontextmenu="return _boardCtxMenu(event,\'' + escJs(item.id) + '\')">' +
-    dot +
-    '<span class="peek-issue-key">' + _hlSearch(esc(item.id), _rq) + '</span>' +
-    // The PEEK query, not the global board query. This read boardSearchQuery,
-    // so typing in a session's Board tab highlighted nothing — the search
-    // filtered correctly and looked broken, which is the failure the owner
-    // reported for messages, sitting one tab over.
-    '<span class="peek-issue-title">' + owner + _hlSearch(esc(item.title), _rq) + '</span>' +
-    '<span class="peek-issue-meta">' + (activity ? '<span class="board-card-live-label">' + (activity.linked ? 'Working now' : 'Last linked') + '</span>' : '') + badge + due + '</span>' +
-    '</div>';
+  const who = opts.showOwner && (item.session || item.owner_type === 'human')
+    ? '<span class="peek-issue-owner">' + _boardWho(item.session, !item.session) + '<span>' + (item.session ? _hlSearch(esc(item.session), _rq) : 'You') + '</span></span>' : '';
+  return '<div class="peek-issue-item' + (activity ? (activity.linked ? ' board-card-live' : ' board-card-observed') : '') + '" data-id="' + esc(item.id) + '" onclick="_boardCardClick(event,\'' + escJs(item.id) + '\')" oncontextmenu="return _boardCtxMenu(event,\'' + escJs(item.id) + '\')">'
+    + '<span class="peek-issue-key">' + _hlSearch(esc(item.id), _rq) + '</span>'
+    + _boardGlyphBtn(item)
+    + '<span class="peek-issue-title">' + _hlSearch(esc(item.title), _rq) + '</span>'
+    + '<span class="peek-issue-meta">'
+    + (activity ? '<span class="board-card-live-label">' + (activity.linked ? '<span class="board-live-dot"></span>Working now' : 'Last linked') + '</span>' : '')
+    + _boardSignals(item) + who
+    + '<span class="board-card-time">' + timeAgo(item.updated || item.created) + '</span></span></div>';
+}
+// What is wrong with a card or due on it, and nothing else: a healthy card has
+// no chips. The full sentence stays in each chip's title and in the open card.
+function _boardSignals(item) {
+  let h = '';
+  if (item.pinned) h += '<span class="board-card-time" title="Pinned">' + _icon('pin', '', 'Pinned') + '</span>';
+  if (item.doing_rot) h += '<div class="board-card-rot" title="Rotting: ' + item.doing_rot_days + 'd in doing with no board update and no commit/PR evidence. Evidence it forward or demote it.">' + _icon('triangle-alert', 'ic-warn') + ' ' + Math.round(item.doing_rot_days) + 'd no evidence</div>';
+  // In doing with nobody executing it: watching a card is not owning it.
+  if (item.no_executor) h += '<div class="board-card-noexec" title="In doing, but nobody is executing it: ' + esc(item.no_executor) + '. Shepherding is not ownership.">' + _icon('siren') + ' no executor</div>';
+  // The server's own sentence (AMUX-3728): peers cannot route work to an isolated owner.
+  if (item.owner_isolated) h += '<div class="board-card-isolated" title="' + esc(item.owner_reach || 'The owning session is an isolated raw agent.') + '">' + _icon('lock') + ' isolated owner</div>';
+  // Archived with a live status (AF-460): every closing verb refuses it until it
+  // is unarchived. A card archived as done, verified or discarded is correct.
+  if (item.archived && !_isClosedStatus(item.status)) {
+    h += '<div class="board-card-archived-live" title="Archived, but still shows status \'' + esc(item.status || '') + '\'. Every closing verb refuses with archived_task_immutable until you unarchive it first (amux board unarchive ' + esc(item.id) + ', then done/discard as usual).">' + _icon('package') + ' archived, cannot close</div>';
+  }
+  // A live hold by the card's own worker is what the worker line already says.
+  const lease = item.lease || {};
+  if (lease.holder !== item.session || Number(lease.attempt || 0) > 1 || Number(lease.expires_at || 0) < Date.now() / 1000) h += _leaseChip(item);
+  h += _blockedByChip(item);
+  if (item.due) { const today = new Date().toISOString().slice(0, 10); h += '<span class="board-card-time' + (item.due < today && !_isClosedStatus(item.status) ? ' board-card-late' : '') + '" title="Due">' + _icon('calendar') + ' ' + esc(item.due) + '</span>'; }
+  return h;
 }
 
-function _renderBoardCard(item) {
-  const groups = item.tags || [];
-  // desc_head is the same first-line derivation, computed server-side, and it
-  // is ALL slim ships of the description. Without this the card preview goes
-  // blank for every card the moment the poll flips — the exact regression
-  // list_body's own doc records from the last slimming attempt.
-  const firstLine = _descPreviewLine(item.desc !== undefined ? item.desc : item.desc_head).slice(0, 80);
-  const pinned = item.pinned ? 1 : 0;
+// A card is its id, who holds it, its status and its title. `hideWho` is a
+// worker's own board, where every card is that worker's.
+function _renderBoardCard(item, hideWho) {
   // The server's exact runtime link drives live emphasis. A stale observed
   // claim is shown separately in amber, including cards outside Doing.
   const _activity = _boardActivityForCard(item);
   const _liveNow = !!(_activity && _activity.linked);
   const _observedNow = !!(_activity && !_activity.linked);
-  // item.session, not the pre-rename item.worker — the dead field rendered
-  // 'undefined is working on this right now' in the LIVE tooltip.
-  // The card's status is a class, so the active ones stand out wherever the
-  // card is drawn (owner, 2026-12-13: "make the active issues emphasized").
   const _stCls = String(item.status || '').replace(/[^a-z0-9_-]/gi, '');
-  let h = '<div class="board-card' + (_stCls ? ' board-card--' + _stCls : '') + (pinned ? ' board-card-pinned' : '') + (_liveNow ? ' board-card-live' : _observedNow ? ' board-card-observed' : '') + '" data-id="' + item.id + '"' + (_liveNow ? ' title="' + esc(item.session) + ' is working on this right now"' : '') + ' onclick="openBoardDetail(\'' + item.id + '\')" oncontextmenu="return _boardCtxMenu(event,\'' + escJs(item.id) + '\')">';
-  h += '<div class="board-drag-handle" onclick="event.stopPropagation()" title="Drag to move"><svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><circle cx="3.5" cy="2.5" r="1.25"/><circle cx="8.5" cy="2.5" r="1.25"/><circle cx="3.5" cy="6" r="1.25"/><circle cx="8.5" cy="6" r="1.25"/><circle cx="3.5" cy="9.5" r="1.25"/><circle cx="8.5" cy="9.5" r="1.25"/></svg></div>';
-  h += '<button class="board-pin-btn' + (pinned ? ' active' : '') + '" onclick="event.stopPropagation();_togglePin(\'' + item.id + '\')" title="' + (pinned ? 'Unpin' : 'Pin to top') + ('">' + _icon('pin') + '</button>');
   const _bq = typeof boardSearchQuery !== 'undefined' ? boardSearchQuery : '';
-  h += '<div class="board-card-key">' + _hlSearch(esc(item.id), _bq)
-    + (_liveNow ? '<span class="board-card-live-label"><span class="board-live-dot"></span>Working now</span>' + (() => { const _ws = (sessions || []).find(_x => _x.name === item.session); const _to = _ws && _ws.task_override; return _to ? '<span class="board-card-llm-task" title="LLM-reported task">' + esc(_to) + '</span>' : ''; })() : '')
+  let h = '<div class="board-card' + (_stCls ? ' board-card--' + _stCls : '') + (item.pinned ? ' board-card-pinned' : '') + (_liveNow ? ' board-card-live' : _observedNow ? ' board-card-observed' : '') + '" data-id="' + esc(item.id) + '"' + (_liveNow ? ' title="' + esc(item.session) + ' is working on this right now"' : '') + ' onclick="_boardCardClick(event,\'' + escJs(item.id) + '\')" oncontextmenu="return _boardCtxMenu(event,\'' + escJs(item.id) + '\')">';
+  h += '<div class="bc-top"><span class="board-card-key">' + _hlSearch(esc(item.id), _bq) + '</span>'
+    + (_liveNow ? '<span class="board-card-live-label"><span class="board-live-dot"></span>Working now</span>' : '')
     + (_observedNow ? '<span class="board-card-live-label">Last linked · out of date</span>' : '')
     + '</div>';
-  if (item.doing_rot) h += '<div class="board-card-rot" title="Rotting: ' + item.doing_rot_days + ('d in doing with no board update and no commit/PR evidence. Evidence it forward or demote it.">' + _icon('triangle-alert', 'ic-warn') + ' ') + Math.round(item.doing_rot_days) + 'd no evidence</div>';
-  if (item.no_executor) h += '<div class="board-card-noexec" title="In doing, but nobody is executing it: ' + esc(item.no_executor) + ('. Shepherding is not ownership.">' + _icon('siren') + ' no executor</div>');
-  // ISOLATED OWNER (AMUX-3728). The server computes owner_isolated and a
-  // written-out owner_reach for every card whose owning session is a raw agent,
-  // precisely so consumers do not each re-derive what isolation implies — and
-  // nothing rendered it, on any surface, since the day it shipped.
-  //
-  // It belongs HERE, beside `no executor`, because it is the same class of fact:
-  // the standard advice on half the cards on this board is "route it to its
-  // session", and for these cards that advice is unfollowable — the owner is not
-  // in the peer fleet list and peer sends to it are refused. The server's own
-  // sentence is used verbatim rather than paraphrased; that is what the field is
-  // for and re-wording it here would be the second spelling the comment warns
-  // against.
-  if (item.owner_isolated) h += '<div class="board-card-isolated" title="' + esc(item.owner_reach || 'The owning session is an isolated raw agent.') + ('">' + _icon('lock') + ' isolated owner</div>');
-  // ARCHIVED WITH A LIVE STATUS (AF-460/AF-461). `archived` is a boolean flag,
-  // not a status, so a card can be archived AND still show `backlog`/`doing`/
-  // `needsyou` with no visible difference from an ordinary actionable card —
-  // until you try to close it and every closing verb refuses with
-  // `archived_task_immutable`. AF-461 marked this in `amux board ls`; it never
-  // reached the dashboard's own kanban card, which is the surface GE-564 and
-  // AF-224 actually hit it on. Same class as `owner_isolated` above: the
-  // standard advice this card would otherwise imply ("drain it") is
-  // unfollowable, and the card should say so where it is listed.
-  //
-  // Only the PATHOLOGICAL subset, matching `amux board ls`'s own distinction
-  // (amux:4345): an archived card already at done/verified/discarded is
-  // archived correctly and nobody wants to close it — flagging those too
-  // would put the marker on every archived row instead of the ~15% that are
-  // actually stuck, which reads as decoration (ethos rule 5).
-  if (item.archived && !_isClosedStatus(item.status)) {
-    h += '<div class="board-card-archived-live" title="Archived, but still shows status \'' + esc(item.status || '') + '\'. Every closing verb refuses with archived_task_immutable until you unarchive it first (amux board unarchive ' + esc(item.id) + (', then done/discard as usual).">' + _icon('package') + ' archived, cannot close</div>');
+  h += '<div class="bc-main">' + _boardGlyphBtn(item) + '<div class="board-card-title">' + _hlSearch(esc(item.title), _bq) + '</div></div>';
+  // A search also matches the description, so a card found by it shows the line that matched.
+  if (_bq.trim() && _bqParse(_bq).text.length) {
+    const line = _descPreviewLine(item.desc !== undefined ? item.desc : item.desc_head).slice(0, 80);
+    if (line) h += '<div class="board-card-desc">' + _hlSearch(esc(line), _bq) + '</div>';
   }
-  h += _leaseChip(item);
-  h += _blockedByChip(item);
-  h += '<div class="board-card-title">';
-  if (boardViewMode === 'worker') { const _st = item.status || 'todo'; h += '<span class="board-status-dot" style="background:' + statusStyle(_st).dot + '"></span>'; }
-  h += _hlSearch(esc(item.title), typeof boardSearchQuery !== 'undefined' ? boardSearchQuery : '') + '</div>';
-  // The board query matches DESC as well as title, so a desc-only hit showed a
-  // card with nothing highlighted and no visible reason for being in the
-  // results. Same class as the peek-board wrong-query bug: the filter was
-  // right and the feedback was missing.
-  if (firstLine) h += '<div class="board-card-desc">' + _hlSearch(esc(firstLine), typeof boardSearchQuery !== 'undefined' ? boardSearchQuery : '') + (((item.desc !== undefined ? item.desc.length : (item.desc_len || 0)) > 80) ? '\u2026' : '') + '</div>';
-  h += '<div class="board-card-footer">';
-  if (boardViewMode !== 'worker' && item.session) h += '<span class="board-card-session" data-session="' + esc(item.session) + '">' + (_liveNow ? '<span class="board-live-dot"></span>' : '') + _hlSearch(esc(item.session), _bq) + '</span>';
-  if (item.shepherd) h += '<span class="board-card-shepherd" data-session="' + esc(item.shepherd) + ('" title="Shepherd: watching this for the owner. NOT accountable for executing it.">' + _icon('eye') + ' watched by ') + _hlSearch(esc(item.shepherd), _bq) + '</span>';
-  groups.forEach(function(t) { h += '<span class="board-card-tag" data-tag="' + esc(t) + '">' + _hlSearch(esc(t), _bq) + '</span>'; });
-  if (item.due) { const today = new Date().toISOString().slice(0,10); const overdue = item.due < today && item.status !== 'done'; h += '<span class="board-card-time" style="' + (overdue ? 'color:var(--red)' : 'color:var(--accent)') + ('">' + _icon('calendar') + ' ') + item.due + '</span>'; }
-  h += '<span class="board-card-time">' + timeAgo(item.updated || item.created) + '</span>';
-  if (item.creator) h += '<span class="board-card-time">' + _hlSearch(esc(item.creator), _bq) + '</span>';
-  h += '</div>';
+  const sig = _boardSignals(item)
+    // Tags a person wrote; machine ones (needs:you, capability:x) are in the open card.
+    + (item.tags || []).filter(t => !/[:@]/.test(t) && !/^(approval|capability)$/.test(t)).slice(0, 2).map(t => '<span class="board-card-tag" data-tag="' + esc(t) + '">' + _hlSearch(esc(t), _bq) + '</span>').join('')
+    + (item.shepherd ? '<span class="board-card-shepherd" data-session="' + esc(item.shepherd) + '" title="Shepherd: watching this for the owner. NOT accountable for executing it.">' + _icon('eye') + ' watched by ' + _hlSearch(esc(item.shepherd), _bq) + '</span>' : '');
+  if (sig) h += '<div class="bc-chips">' + sig + '</div>';
+  h += '<div class="board-card-footer">'
+    + (hideWho || (boardViewMode === 'worker' && activeView === 'board') ? '' : item.session
+      ? '<span class="board-card-session" data-session="' + esc(item.session) + '" title="' + esc(item.session) + '. Click to show only this worker">' + _boardWho(item.session) + '<span>' + _hlSearch(esc(item.session), _bq) + '</span></span>'
+      : '<span class="board-card-session" title="' + (item.owner_type === 'human' ? 'Yours' : 'No worker') + '">' + (item.owner_type === 'human' ? _boardWho('You', true) + '<span>You</span>' : '<span>No worker</span>') + '</span>')
+    + '<span class="board-card-time" title="Last changed">' + timeAgo(item.updated || item.created) + '</span></div>';
   // Only an authoritative detail carries the complete child set. A capped
   // board list cannot supply a truthful progress denominator.
   const children = Array.isArray(item.children) ? item.children : [];
@@ -64236,9 +64545,7 @@ function _renderBoardCard(item) {
     const complete = children.filter(child => ['done', 'verified'].includes(child.status)).length;
     h += '<div class="board-card-progress" aria-label="' + complete + ' of ' + children.length + ' linked tasks complete"><progress max="' + children.length + '" value="' + complete + '"></progress><span>' + complete + '/' + children.length + '</span></div>';
   }
-  if (item.epic) h += '<div class="board-card-epic">' + _icon('external-link') + ' Epic ' + esc(item.epic) + '</div>';
-  h += '</div>';
-  return h;
+  return h + '</div>';
 }
 
 // RR-0052 / AMUX-4529. The lease has been on every board row since 4970f038
@@ -64351,6 +64658,8 @@ function _boardCardSort(a, b) {
     const sc = (b._bm25 || 0) - (a._bm25 || 0);
     if (sc !== 0) return sc;
   }
+  if (_boardOrder === 'updated') return (b.updated || 0) - (a.updated || 0);
+  if (_boardOrder === 'created') return (b.created || 0) - (a.created || 0);
   const ap = a.pos || 0, bp = b.pos || 0;
   // Items without a pos (=0) sort to the bottom, ordered by recency
   if (ap === 0 && bp === 0) return (b.updated || 0) - (a.updated || 0);
@@ -64417,41 +64726,57 @@ function _boardDropPos(evtTo, id) {
 // is the scope's own repaint: 'cancel' after a vetoed gate (revert the visual
 // move by re-rendering from the unchanged boardItems), 'settle' after a
 // completed or no-op drop.
+// The whole card is the handle: a mouse drags at once, a finger after a
+// press, so a swipe still scrolls. Dragging one of several selected cards
+// moves them all, in the order they are shown.
+// A folded column is a thin row, and Sortable keeps the last list it inserted
+// into, so a quick drop on one could land in the column crossed on the way.
+// The row under the pointer is where the person let go.
+function _boardFoldedAt(evt) {
+  const o = evt.originalEvent, p = o && o.changedTouches && o.changedTouches[0] || o;
+  if (!p || !(p.clientX || p.clientY)) return null;
+  const el = document.elementFromPoint(p.clientX, p.clientY);
+  return el && el.closest('.board-hidden-col');
+}
 function _boardColSortableCreate(colEl, group, rerender) {
+  const many = id => _boardSel.has(id) && _boardSel.size > 1;
   return Sortable.create(colEl, {
     group: group,
     animation: 120,
     easing: 'cubic-bezier(0.2, 0, 0, 1)',
-    handle: '.board-drag-handle',
+    draggable: '.board-card',
     ghostClass: 'board-sortable-ghost',
     chosenClass: 'board-sortable-chosen',
     dragClass: 'board-sortable-drag',
-    filter: '.board-col-header, .board-add-btn, .board-empty',
+    filter: 'button, a, input',
     preventOnFilter: false,
-    delay: 120,
+    delay: 260,
     delayOnTouchOnly: true,
-    touchStartThreshold: 3,
+    touchStartThreshold: 4,
     swapThreshold: 0.6,
-    onStart: function() { document.body.classList.add('board-dragging'); },
+    sort: _boardOrder === 'manual',
+    onChoose: function(evt) { if (many(evt.item.dataset.id)) evt.item.dataset.many = _boardSel.size; },
+    onUnchoose: function(evt) { delete evt.item.dataset.many; },
+    onStart: function(evt) {
+      document.body.classList.add('board-dragging');
+      if (many(evt.item.dataset.id)) _boardShown().forEach(x => x.classList.toggle('board-sel-moving', x !== evt.item && _boardSel.has(x.dataset.id)));
+    },
     onEnd: function(evt) {
       document.body.classList.remove('board-dragging');
       const id = evt.item.dataset.id;
-      const newStatus = evt.to.dataset.col;
+      const to = _boardFoldedAt(evt) || evt.to;
+      const newStatus = to.dataset.col;
       if (!id || !newStatus) { rerender('settle'); return; }
-      const newPos = _boardDropPos(evt.to, id);
-      const item = boardItems.find(i => i.id === id);
-      if (item && item.status !== newStatus) {
-        // Gate: confirm before committing a status change; on cancel, revert
-        // the visual move by re-rendering from the (unchanged) boardItems.
-        _gateConfirm(item, newStatus).then(ok => {
-          if (!ok) { rerender('cancel'); return; }
-          moveBoardItem(id, newStatus, newPos, ok);
-          rerender('settle');
-        });
-        return;
-      }
-      if (!item || item.pos !== newPos) moveBoardItem(id, newStatus, newPos);
-      rerender('settle');
+      if (to !== evt.to) amuxTrack('board_drop_retargeted', { from: evt.to.dataset.col || '', to: newStatus, measured: true, n_considered: 1 });
+      const folded = to.classList.contains('board-hidden-col');
+      const pos = _boardOrder === 'manual' && !folded ? _boardDropPos(to, id) : undefined;
+      const ids = many(id) ? [id].concat(_boardShown().map(x => x.dataset.id).filter(x => x !== id && _boardSel.has(x))) : [id];
+      _boardMoveMany(ids, newStatus, pos).then(n => {
+        if (!n) { rerender('cancel'); return; }
+        // Dropped out of sight: say where it went.
+        if (folded && ids.length === 1) showToast(id + ' moved to ' + _boardStatusLabel(newStatus));
+        rerender('settle');
+      });
     }
   });
 }
@@ -64507,138 +64832,55 @@ function _boardMorphColumns(host, html) {
 function _renderBoardColumnsInto(host, items, scope) {
   const isGlobal = scope.kind === 'global';
   const bucket = _boardBucketByStatus(items);
-  const builtIn = new Set(['backlog','todo','doing','review','done','verified','discarded']);
-  let html = '';
+  const key = isGlobal ? _boardTab : 'worker';
+  const query = isGlobal ? boardSearchQuery : _peekIssuesQuery;
+  let html = '', folded = '';
   bucket.renderCols.forEach(stObj => {
     const st = stObj.id;
     const stCol = bucket.cols[st] || [];
-    const sty = statusStyle(st);
-    const collapsed = isGlobal && _collapsedCols.has(st);
-    html += '<div class="board-col' + (collapsed ? ' col-collapsed' : '') + '" data-col="' + st + '">';
+    if (_boardColHidden(key, st, stCol.length, query)) {
+      // Not on screen, still a place to drop a card and one press from opening.
+      folded += '<div class="board-hidden-col" data-col="' + esc(st) + '"><button class="btn" onclick="_boardColSet(\'' + key + '\',\'' + escJs(st) + '\',true)" title="Show ' + esc(stObj.label) + '">'
+        + _boardGlyph(st) + '<span>' + esc(stObj.label) + '</span><span class="col-count">' + (stCol.length || '') + '</span></button></div>';
+      return;
+    }
+    html += '<div class="board-col" data-col="' + esc(st) + '">';
     html += '<div class="board-col-header"' + (isGlobal ? '' : ' style="cursor:default;"') + '>';
-    html += '<span class="board-col-identity" style="display:flex;align-items:center;gap:var(--space-1);">';
-    if (isGlobal) {
-      html += '<button class="board-col-collapse" onclick="toggleColCollapse(\'' + st + '\')" title="' + (collapsed ? 'Expand' : 'Collapse') + '">' + (collapsed ? _icon('chevron-right') : _icon('chevron-down')) + '</button>';
-    }
-    html += '<span class="board-col-label">' + esc(stObj.label) + '</span>';
-    if (stObj.terminal) {
-      html += '<span class="col-terminal-chip" title="Terminal state — cards here are finished">terminal</span>';
-    }
+    html += '<span class="board-col-identity" title="' + esc(_COL_PURPOSE[st] || '') + '">' + _boardGlyph(st) + '<span class="board-col-label">' + esc(stObj.label) + '</span>'
+      + '<span class="col-count" data-col="' + esc(st) + '">' + stCol.length + '</span>';
     if (stObj.stray) {
       html += '<span class="col-stray-flag" title="Cards carry the status &quot;' + esc(st)
         + '&quot; but the board has no column for it. They used to display as To Do. '
-        + 'Add it as a real status, or move these cards to one — the column disappears '
+        + 'Add it as a real status, or move these cards to one. The column disappears '
         + 'when the last card leaves.">unconfigured</span>';
     }
-    html += '</span>';
-    html += '<span style="display:flex;align-items:center;gap:var(--space-1-5);">';
-    html += '<span class="col-count" data-col="' + st + '">' + stCol.length + '</span>';
-    // A stray column has no stored gate and no delete: editStatusGate would
-    // write a gate for a status that is not in the list, and deleteBoardStatus
-    // would try to remove a column that was never configured. Offering either
-    // would be a control that cannot do what it says.
-    if (isGlobal && !stObj.stray && !stObj.server) {
-      const _hasGate = Array.isArray(stObj.gate) && stObj.gate.length;
-      html += '<button class="col-gate-btn' + (_hasGate ? ' has-gate' : '') + '" onclick="event.stopPropagation();editStatusGate(\'' + st + ('\')" title="Edit gate checklist for this column">' + _icon('square-check') + '&#xFE0E; Gate</button>');
-      if (!builtIn.has(st)) {
-        // TRASH, NOT ✕ (AMUX-2491): the delete affordance must not look like
-        // the app's 43 consequence-free dismiss ✕s — the glyph carries the
-        // semantics, the confirm dialog is only the last line.
-        html += '<button class="col-del-btn" onclick="event.stopPropagation();deleteBoardStatus(\'' + st + '\')" title="Delete the ' + esc(stObj.label) + (' column">' + _icon('trash-2') + '</button>');
-      }
-    }
-    if (!isGlobal && scope.session && !stObj.stray) {
-      const _sgHas = sessionGates[scope.session] && Array.isArray(sessionGates[scope.session][st]) && sessionGates[scope.session][st].length;
-      html += '<button class="col-gate-btn' + (_sgHas ? ' has-gate' : '') + '" onclick="event.stopPropagation();editSessionGate(\'' + escJs(scope.session) + '\',\'' + st + '\')" title="Edit this worker&#39;s gate for ' + esc(stObj.label) + ('">' + _icon('square-check') + '&#xFE0E; Gate</button>');
-    }
-    // MIGRATE-ALL, on BOTH boards (owner: "the board elipse needs to be on the
-    // worker board page"). It sits beside Gate because it is the same class of
-    // control: it acts on the COLUMN, not on a card (AMUX-4044).
-    //
-    // The lane is passed through on a worker board, so "migrate all" there
-    // means THAT WORKER'S cards in the column and not the fleet's. Getting this
-    // wrong would be the worst possible bug in this feature: a click on one
-    // worker's board silently moving 489 cards belonging to 46 other lanes.
-    if (!stObj.stray) {
-      const _mLane = (!isGlobal && scope.session) ? scope.session : '';
-      html += '<button class="col-more-btn" onclick="event.stopPropagation();_colMenu(event,\''
-        + st + '\',\'' + escJs(_mLane) + '\')" title="Column actions">&#x22EF;</button>';
-    }
-    html += '</span></div>';
-    if (isGlobal) {
-      // WHAT THE COLUMN MEANS, not just what it is called (AMUX-2507). The gate
-      // criteria below say what a card must SATISFY; this says what the column
-      // IS FOR — `done` means "meets the gate to close", `verified` means
-      // "confirmed to still hold", the distinction the whole ledger rests on.
-      // Derived from the status id rather than stored per-board, so a custom
-      // column renders without an empty slot instead of demanding someone fill
-      // one in.
-      const _colPurpose = _COL_PURPOSE[st] || '';
-      if (_colPurpose) {
-        html += '<div class="board-col-purpose">' + esc(_colPurpose) + '</div>';
-      }
-      // ENTRY CRITERIA, visible on the board (AMUX-2313): a gate is an ENTRY
-      // condition for the column, not a property of cards already in it. This
-      // renders the GLOBAL column default and LABELS it as that, rather than
-      // claiming to be the effective gate: the type layer is per-card and
-      // cannot be known from a column. Re-deriving full precedence in the
-      // client is exactly what produced AMUX-2330, so it is not done here —
-      // the move dialog asks the server (GET /api/board/gate) for the real,
-      // per-card answer.
-      if (!collapsed) {
-        const _g = Array.isArray(stObj.gate) ? stObj.gate : [];
-        const _explicit = (stObj.mode || 'implicit') === 'explicit';
-        if (_g.length || _explicit) {
-          // FOLDED ON A PHONE (owner, 2026-12-12: "fix the ux of board view").
-          // Open, the box took 130px at the top of every column and pushed the
-          // first card ~590px down a 812px screen. A phone shows the one-line
-          // summary and opens it on a tap; a wider screen keeps it open.
-          const _critOpen = !(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
-          html += '<details class="col-gate-crit"' + (_critOpen ? ' open' : '') + '>';
-          html += '<summary class="col-gate-crit-h">To move a card <b>into ' + esc(stObj.label) + '</b>'
-               + (_critOpen ? ':' : ' (' + (_g.length || 'no') + ' rule' + (_g.length === 1 ? '' : 's') + ')') + '</summary>';
-          if (_g.length) {
-            html += '<ul class="col-gate-crit-l">'
-                  + _g.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>';
-          } else {
-            html += '<div class="col-gate-crit-n">No criteria set for this column.</div>';
-          }
-          html += '<div class="col-gate-crit-f">column default'
-               + (_explicit ? ' &middot; <span class="col-gate-optin">opt-in only</span>' : '')
-               + ' &middot; a card&rsquo;s type may require different criteria</div>';
-          html += '</details>';
-        }
-      }
-    }
-    if (stCol.length === 0) {
-      html += '<div class="board-empty">Nothing here</div>';
-    }
+    // Column actions carry the lane, so "Migrate all" on a worker's board can
+    // only ever mean that worker's cards (AMUX-4044).
+    const _mLane = (!isGlobal && scope.session) ? scope.session : '';
+    html += '</span><button class="col-more-btn" onclick="event.stopPropagation();_colMenu(event,\''
+      + escJs(st) + '\',\'' + escJs(_mLane) + '\')" aria-label="' + esc(stObj.label) + ' column actions" title="Column actions">&#x22EF;</button>'
+      + '<button class="col-more-btn" onclick="event.stopPropagation();openBoardAdd(\'' + escJs(st) + '\')" aria-label="Add a card to ' + esc(stObj.label) + '" title="Add a card">+</button></div>';
     stCol.sort(_boardCardSort);
-    if (isGlobal) {
-      const PAGE_SIZE = 20;
-      const showCount = _boardColPages[st] || PAGE_SIZE;
-      const remaining = stCol.length - showCount;
-      stCol.slice(0, showCount).forEach(item => { html += _renderBoardCard(item); });
-      if (remaining > 0) {
-        html += '<button class="board-add-btn" style="color:var(--accent);border-color:var(--accent);opacity:0.8;" onclick="event.stopPropagation();_boardShowMore(\'' + st + '\',' + PAGE_SIZE + ')">Show ' + Math.min(remaining, PAGE_SIZE) + ' more (' + remaining + ' remaining)</button>';
-      }
-      if (st === 'done' && stCol.length > 0) {
-        html += '<button class="board-add-btn" style="color:var(--red);border-color:color-mix(in srgb, var(--red) 20%, transparent);" onclick="clearDone()">Clear done</button>';
-      }
-    } else {
-      stCol.forEach(item => { html += _renderBoardCard(item); });
+    const PAGE_SIZE = 20;
+    const showCount = _boardColPages[st] || PAGE_SIZE;
+    const remaining = stCol.length - showCount;
+    stCol.slice(0, showCount).forEach(item => { html += _renderBoardCard(item, !!_mLane); });
+    if (remaining > 0) {
+      html += '<button class="board-add-btn" onclick="event.stopPropagation();_boardShowMore(\'' + escJs(st) + '\',' + PAGE_SIZE + ')">Show ' + Math.min(remaining, PAGE_SIZE) + ' more of ' + remaining + '</button>';
     }
-    html += '<button class="board-add-btn" onclick="openBoardAdd(\'' + st + '\')">+ Add</button>';
+    if (isGlobal && st === 'done' && stCol.length > 0) html += '<button class="board-add-btn" onclick="clearDone()">Clear done</button>';
     html += '</div>';
   });
+  if (folded) html += '<div class="board-hidden"><div class="board-hidden-h">Hidden columns</div>' + folded + '</div>';
   if (isGlobal) html += '<button class="board-add-col-btn" onclick="addBoardStatus()">+ Add column</button>';
   host.dataset.component = 'board-columns';
   _boardMorphColumns(host, html);
   if (typeof Sortable !== 'undefined') {
-    host.querySelectorAll('.board-col').forEach(colEl => {
+    host.querySelectorAll('.board-col, .board-hidden-col').forEach(colEl => {
       scope.sortables.push(_boardColSortableCreate(colEl, scope.sortGroup, scope.rerender));
     });
   }
+  _boardSelPaint();
   return bucket;
 }
 
@@ -64959,36 +65201,6 @@ function exportBoard(fmt) {
   showToast(`Exported ${items.length} issue(s) as ${ext.toUpperCase()}${q.trim() ? ' (filtered)' : ''}`);
 }
 
-// ON A PHONE THE BOARD OPENS ON AN OPEN COLUMN (owner, 2026-12-06: "maximize
-// usable screen real estate"). The collapsed Backlog and To Do stubs lead the
-// column order and took 305 of 358px on an iPhone 13, so the first screen was
-// two labels and a 21px sliver of the first open column. Until the person
-// scrolls the row themselves, it starts at the first open column; the stubs
-// stay one swipe to the left, in order. Beaconed once per page so a sweep can
-// see it ran (verdict=board_phone_open_first).
-let _boardColsTouched = false, _boardOpenFirstBeaconed = false;
-function _boardPhoneOpenFirst(container) {
-  if (_boardColsTouched || !container || window.innerWidth > 600) return;
-  if (!container.dataset.touchWatch) {
-    container.dataset.touchWatch = '1';
-    const mark = () => { _boardColsTouched = true; };
-    ['touchstart', 'wheel', 'pointerdown', 'keydown'].forEach(ev => container.addEventListener(ev, mark, { passive: true }));
-  }
-  if (container.scrollLeft > 0) return;
-  const lead = container.querySelector(':scope > .board-col');
-  const first = container.querySelector(':scope > .board-col:not(.col-collapsed)');
-  if (!lead || !first || first === lead) return;
-  const pad = parseFloat(getComputedStyle(container).scrollPaddingLeft) || 0;
-  const x = first.getBoundingClientRect().left - container.getBoundingClientRect().left + container.scrollLeft - pad;
-  if (x <= 0) return;
-  container.scrollLeft = x;
-  if (!_boardOpenFirstBeaconed) {
-    _boardOpenFirstBeaconed = true;
-    try { fetch(API + '/api/client-debug', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: 'board-layout', verdict: 'board_phone_open_first', scrolled_px: Math.round(x), first_col: first.dataset.col || '', ver: APP_VER }) })
-      .catch(e => console.warn('amux: board layout beacon not sent', e)); } catch (e) { console.warn('amux: board layout beacon not sent', e); }
-  }
-}
 function renderBoard() {
   _boardEnsureFull();
   // Skip re-render while a drag is in progress — queue it for when drag ends
@@ -64998,6 +65210,7 @@ function renderBoard() {
   if (_boardTouchDefer()) return;
   if (_deferForSortableDrag(renderBoard, 'board')) return;
   renderBoardFilters();
+  _boardTabsPaint();
   const container = document.getElementById('board-columns');
   // Global columns scroll horizontally. Keep activity above them, outside the
   // host whose contents every board view replaces. Worker detail instead keeps
@@ -65045,25 +65258,14 @@ function renderBoard() {
     // shared row renderer with the peek Board tab.
     container.classList.remove('board-columns');
     container.classList.add('board-list-mode');
-    const order = ['doing', 'needsyou', 'review', 'todo', 'backlog', 'done', 'verified', 'discarded'];
-    const groups = {};
-    visible.forEach(i => { const st = _statusCanon(i.status || 'todo'); (groups[st] = groups[st] || []).push(i); });
-    let html = '';
-    order.concat(Object.keys(groups).filter(k => !order.includes(k))).forEach(st => {
-      const g = groups[st];
-      if (!g || !g.length) return;
-      const sty = statusStyle(st);
-      html += '<div class="board-list-group-head" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2-5) var(--space-1-5) var(--space-1);font-size:var(--fs-sm);font-weight:600;color:' + sty.color + ';text-transform:uppercase;letter-spacing:0.05em;">'
-        + '<span class="board-status-dot" style="background:' + sty.dot + '"></span>' + esc(_boardStatusLabel(st))
-        + '<span style="color:var(--dim);font-weight:400;">' + g.length + '</span></div>';
-      html += g.map(i => _issueRowHTML(i, { showOwner: true })).join('');
-    });
+    const html = _boardListHTML(visible, _boardTab, boardSearchQuery, () => ({ showOwner: true }));
     const _sEl2 = document.getElementById('board-stats-mount');
     if (_sEl2) _sEl2.innerHTML = _boardStatsHTML(visible);
     // Same stamp the peek Board tab's list mode carries: both are the shared
     // _issueRowHTML row component (AMUX-2152/2590).
     container.dataset.component = 'board-list';
     container.innerHTML = html || '<div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-6);text-align:center;">Nothing matches.</div>';
+    _boardSelPaint();
     return;
   }
 
@@ -65123,9 +65325,8 @@ function renderBoard() {
     sortGroup: 'board',
     sortables: _boardSortables,
     rerender: function(reason) {
-      if (reason === 'cancel') { renderBoard(); return; }
-      // Flush any renderBoard() calls that were deferred during the drag
-      if (_boardRenderPending) { _boardRenderPending = false; renderBoard(); }
+      _boardRenderPending = false;
+      renderBoard();
     },
   });
   const cols = bucket.cols;
@@ -65157,7 +65358,11 @@ function renderBoard() {
       onEnd: function(evt) {
         document.body.classList.remove('board-dragging');
         // Read new order from DOM
-        const order = [...container.querySelectorAll('.board-col')].map(el => el.dataset.col);
+        // A hidden column keeps its place: only the shown ones trade places.
+        const known = boardStatuses.map(s => s.id);
+        const shown = [...container.querySelectorAll('.board-col')].map(el => el.dataset.col).filter(id => known.includes(id));
+        const queue = shown.slice();
+        const order = known.map(id => shown.includes(id) ? queue.shift() : id);
         // Update boardStatuses to match new order
         const statusMap = {};
         boardStatuses.forEach(s => { statusMap[s.id] = s; });
@@ -65215,7 +65420,6 @@ function renderBoard() {
   // remembered too, or its counter re-fires the bump animation on every single
   // render because `prev` is permanently 0.
   bucket.renderCols.forEach(stObj => { _prevCardRects[stObj.id] = (cols[stObj.id] || []).length; });
-  _boardPhoneOpenFirst(container);
   // An open peek Board tab reads the same boardItems this render just consumed,
   // but nothing re-rendered IT when data arrived through the normal path
   // (fetchBoard/SSE both end here) — so a peek opened before the board loaded
@@ -65903,6 +66107,7 @@ async function saveBoardEdit() {
   closeBoardEdit();
   const ownerType = worker ? 'agent' : 'human';
   await addBoardItem(title, desc, status, worker, groups, due, ownerType, dueTime, gate);
+  if (activeView === 'board' && boardViewMode === 'status' && _boardColHidden(_boardTab, status, 1, boardSearchQuery)) showToast('Added to ' + _boardStatusLabel(status) + ', which is folded on this tab');
   if (_peekTab === 'issues') renderPeekIssues();
 }
 
@@ -66009,6 +66214,10 @@ document.addEventListener('change', e => {
 // known to have one — see the guard in the save handler (AMUX-2840).
 let _bdHydrated = false;
 let _bdLoadedIdentity = null;
+// The description the open form was last filled with. The cached card can move
+// on (a comment, a poll) while the form still shows the old text; comparing the
+// form with the cache then read as an edit and kept a stale draft.
+let _bdDescShown = '';
 
 function _bdConfigureGo(item) {
   const goBtn = document.getElementById('bd-goto-session');
@@ -66038,7 +66247,7 @@ function _bdAudit(kind, detail) {
   let touch = null;
   document.addEventListener('touchstart', e => {
     const card = e.target.closest('.board-card[data-id]');
-    touch = card && e.touches.length === 1 && !e.target.closest('button,a,input,.board-drag-handle')
+    touch = card && e.touches.length === 1 && !e.target.closest('button,a,input')
       ? { id: card.dataset.id, x: e.touches[0].clientX, y: e.touches[0].clientY, clicked: false } : null;
   }, { passive: true });
   document.addEventListener('touchmove', e => {
@@ -66136,10 +66345,6 @@ function _bdRenderMeta(item) {
   const meta = document.getElementById('bd-meta');
   if (!meta || !item) return;
   const parts = [];
-  if (item.type) parts.push('Type ' + esc(item.type));
-  if (item.creator) parts.push('From ' + esc(item.creator));
-  if (item.created) parts.push('Created ' + timeAgo(item.created));
-  if (item.updated && item.updated !== item.created) parts.push('Updated ' + timeAgo(item.updated));
   if (item.reviewer) parts.push('Reviewer ' + esc(item.reviewer));
   if (item.source_ref) {
     const lv = item.last_verified_at;
@@ -66395,8 +66600,9 @@ async function _bdHydrate(id) {
     }
     const d = document.getElementById('bd-desc');
     // Only fill if the user has not started typing into it.
-    if (d && d.value === (cached.desc || '')) {
+    if (d && (d.value === (cached.desc || '') || d.value === _bdDescShown)) {
       d.value = full.desc || '';
+      _bdDescShown = d.value;
       // The board list is intentionally slim, so Details first opens without
       // `desc`. Hydration must repaint the VISIBLE rendered copy as well as the
       // hidden edit textarea; otherwise the task context stays blank until the
@@ -66476,6 +66682,7 @@ async function openBoardDetail(id) {
   titleEl.style.height = 'auto';
   titleEl.style.height = titleEl.scrollHeight + 'px';
   document.getElementById('bd-desc').value = _bdDraftField(draft, 'desc', item.desc || '');
+  _bdDescShown = item.desc || '';
   // History is now a TAB (below); the inline strip is retired.
   const logEl = document.getElementById('bd-log');
   if (logEl) { logEl.style.display = 'none'; }
@@ -66503,6 +66710,8 @@ async function openBoardDetail(id) {
   document.getElementById('bd-save-status').textContent = '';
   _bdShowAnswer(item, false);
   _bdSimple(item);
+  document.getElementById('bd-comment-text').value = '';
+  _bdPosition();
   document.getElementById('board-detail-overlay').classList.add('active');
 }
 
@@ -66579,7 +66788,7 @@ function _bdShowAnswer(item, force) {
   if (!_bdAnswerCtx) _bdAnswerCtx = { card: item.id, worker: item.session || '' };
   const it = _bdAnswerItem(item.id);
   document.getElementById('bd-answer-ask').textContent = _niClip(it.question || item.title || '', 400);
-  document.getElementById('bd-answer-to').textContent = it.worker ? 'Goes to ' + it.worker + ' and is noted on ' + item.id : 'Noted on ' + item.id;
+  document.getElementById('bd-answer-to').textContent = it.worker ? 'Goes to ' + it.worker + ' and is noted on ' + item.id + '. Words you add to Approve or Decline are also kept in its memory.' : 'Noted on ' + item.id;
   const left = document.getElementById('bd-answer-left');
   if (left) { const n = _bdWaitingQueue().length; left.textContent = n > 1 ? n + ' waiting on you' : ''; }
   const ta = document.getElementById('bd-answer-text');
@@ -66640,11 +66849,13 @@ function _bdWaiting(id) {
   const it = (boardItems || []).find(i => i.id === id);
   return !!it && it.status === 'needsyou' && !_bdQueueDone.has(id);
 }
-function _bdWaitingQueue(current) { return _bdBoardOrder(current || boardDetailId).filter(_bdWaiting); }
+// The board draws a page of each column, so the rest of the queue follows what is on screen.
+function _bdWaitingOrder(from) { return [...new Set(_bdBoardOrder(from).concat((_boardLastVisible || []).map(i => i.id)))]; }
+function _bdWaitingQueue(current) { return _bdWaitingOrder(current || boardDetailId).filter(_bdWaiting); }
 // The next card waiting on you AFTER `from` in board order (wrapping), so the
 // queue moves forward past an answered card as well as a skipped one.
 function _bdNextAfter(from) {
-  const order = _bdBoardOrder(from);
+  const order = _bdWaitingOrder(from);
   const i = order.indexOf(from);
   const ring = i < 0 ? order : order.slice(i + 1).concat(order.slice(0, i));
   return ring.find(id => id !== from && _bdWaiting(id)) || null;
@@ -66717,6 +66928,12 @@ const _BD_KIND_ICON = { status:(_icon('map-pin')), transition:'\u2192', commit:'
   request:(_icon('message-square')), decision:(_icon('check')), warn:(_icon('triangle-alert', 'ic-warn')), note:'\u00B7' };
 const _BD_KIND_COL = { status:'var(--accent)', transition:'var(--text)', commit:'var(--green)',
   claim:'var(--yellow)', request:'var(--accent)', decision:'var(--green)', warn:'var(--red)', note:'var(--dim)' };
+// An action that names its worker shows that worker; the rest keep their icon.
+function _bdHistMark(e) {
+  const m = String(e.body || '').match(/^(?:claimed by |STATUS \()?([\w.-]+)[:)\s]/i);
+  if (m && _boardIsWorker(m[1])) return '<span class="bd-hist-ic" title="' + esc(m[1]) + '">' + _boardWho(m[1]) + '</span>';
+  return '<span class="bd-hist-ic" style="color:' + (_BD_KIND_COL[e.kind] || 'var(--dim)') + '">' + (_BD_KIND_ICON[e.kind] || '\u00B7') + '</span>';
+}
 function _bdRenderHistory(item) {
   const el = document.getElementById('bd-log');
   const nb = document.getElementById('bd-hist-n');
@@ -66726,7 +66943,7 @@ function _bdRenderHistory(item) {
   el.innerHTML = evs.length
     ? '<div class="bd-hist">' + evs.slice().reverse().map(e =>
         '<div class="bd-hist-row bd-hist-' + e.kind + '">'
-        + '<span class="bd-hist-ic" style="color:' + (_BD_KIND_COL[e.kind] || 'var(--dim)') + '">' + (_BD_KIND_ICON[e.kind] || '\u00B7') + '</span>'
+        + _bdHistMark(e)
         + '<div class="bd-hist-b"><span class="bd-hist-txt">' + _linkifyUrls(_linkifyCardIds(esc(e.body))) + '</span>'
         + (e.ts ? '<span class="bd-hist-ts">' + esc(e.ts) + '</span>' : '') + '</div></div>').join('')
       + '</div>'
@@ -66772,6 +66989,7 @@ function _bdCopyLink() {
 
 function boardDetailTab(tab) {
   _bdRecordTab = tab;
+  document.getElementById('bd-comment').hidden = !['preview', 'history'].includes(tab);
   const recordTab = ['subtasks', 'files', 'related'].includes(tab);
   const descriptionCard = document.getElementById('bd-description-card');
   if (descriptionCard) descriptionCard.style.display = tab === 'preview' ? '' : 'none';
@@ -66823,14 +67041,13 @@ function boardDetailTab(tab) {
 }
 
 function _renderDetailStatusBtns() {
-  const sty = statusStyle(boardDetailStatus);
-  document.getElementById('bd-status-row').innerHTML = '<label class="bd-status-control">Status <select id="bd-status-select" aria-label="Task status" style="background:' + sty.bg + ';color:' + sty.color + '" onchange="boardDetailSetStatus(this.value)">'
+  document.getElementById('bd-status-row').innerHTML = '<label class="bd-prop"><span>Status</span><span class="bd-prop-v">' + _boardGlyph(_statusCanon(boardDetailStatus)) + '<select id="bd-status-select" class="input input-sm" aria-label="Task status" onchange="_bdPickStatus(this.value)">'
     // The card's own status is always an option: a needsyou card used to show
     // the first column (Backlog), and Move then sent it there.
     + (boardStatuses.some(s => s.id === boardDetailStatus) || !boardDetailStatus ? ''
       : '<option value="' + esc(boardDetailStatus) + '" selected>' + esc(_boardStatusLabel(boardDetailStatus)) + '</option>')
     + boardStatuses.map(s => '<option value="' + esc(s.id) + '"' + (boardDetailStatus === s.id ? ' selected' : '') + '>' + esc(s.label) + '</option>').join('')
-    + '</select></label><button type="button" class="btn" onclick="boardDetailSave()">Move</button>'
+    + '</select></span></label>'
     + (() => {
       const it = (boardItems || []).find(i => i.id === boardDetailId);
       if (!it) return '';
@@ -66838,6 +67055,99 @@ function _renderDetailStatusBtns() {
       return '<button type="button" class="btn" id="bd-triage-btn" title="' + (on ? 'Release it to the backlog, where workers pick it up' : 'Keep it in backlog; nothing picks it up until you accept it')
         + '" onclick="_boardSetTriage(boardDetailId,' + (!on) + ')">' + (on ? 'Accept' : 'Triage') + '</button>';
     })();
+}
+// A property saves when you set it. While the Edit form is open it joins that
+// form instead, and Save sends both.
+async function _bdPickStatus(st) {
+  const id = boardDetailId, item = (boardItems || []).find(i => i.id === id);
+  if (!id || !item) return;
+  if (document.getElementById('bd-tab-edit').classList.contains('active')) { boardDetailSetStatus(st); return; }
+  if ((item.status || 'todo') === st) return;
+  const ack = await _gateConfirm(item, st);
+  if (!ack || id !== boardDetailId) { if (id === boardDetailId) _renderDetailStatusBtns(); return; }
+  const changes = { status: st };
+  if (ack) { changes.gate_ack = true; if (Array.isArray(ack)) changes.gate_checked = ack; }
+  const saved = await updateBoardItem(id, changes);
+  if (id !== boardDetailId) return;
+  if (saved) _bdPropSaved(saved);
+  else { boardDetailStatus = ((boardItems || []).find(i => i.id === id) || item).status; _renderDetailStatusBtns(); }
+}
+// The open card follows a property saved outside its Edit form, form fields
+// included, so closing it does not keep the old value as a draft.
+function _bdPropSaved(saved) {
+  if (saved.id !== boardDetailId) return;
+  boardDetailStatus = saved.status || 'todo';
+  if (_bdLoadedIdentity) _bdLoadedIdentity.rev = saved.rev;
+  _populateSessionSelect('bd-session', saved.session || '');
+  const due = document.getElementById('bd-due');
+  if (due) { due.value = saved.due || ''; try { _dpSyncLabel(due); } catch (e) { console.warn('[board] due label not refreshed', e); } }
+  _bdConfigureGo(saved);
+  _renderDetailStatusBtns();
+  _bdRenderSide(saved);
+  _bdShowAnswer(saved, false);
+}
+async function _bdPickDue(v) {
+  const id = boardDetailId;
+  const saved = await updateBoardItem(id, { due: v });
+  if (saved) _bdPropSaved(saved);
+  else if (id === boardDetailId) _bdRenderSide(boardItems.find(i => i.id === id) || {});
+}
+function _bdStep(by) {
+  const order = _bdBoardOrder(boardDetailId), at = order.indexOf(boardDetailId), next = order[at + by];
+  if (at >= 0 && next) openBoardDetail(next);
+}
+function _bdPosition() {
+  const el = document.getElementById('bd-pos');
+  if (!el) return;
+  const order = _bdBoardOrder(boardDetailId), at = order.indexOf(boardDetailId);
+  el.textContent = at < 0 ? '' : (at + 1) + ' / ' + order.length;
+  document.getElementById('bd-prev').disabled = at <= 0;
+  document.getElementById('bd-next').disabled = at < 0 || at >= order.length - 1;
+}
+// Who did what: the worker on it, who filed it, who asked for it, who reviews it.
+function _bdPerson(name) {
+  const worker = _boardIsWorker(name);
+  const person = !worker && (/@/.test(name) || /^(owner|you|human)$/i.test(name));
+  return '<span class="bd-who">' + (worker || person ? _boardWho(name, person) : '<span class="cv-av">' + _icon('cpu') + '</span>') + (worker
+    ? '<button class="bd-owner-link" onclick="closeBoardDetail();openPeek(\'' + escJs(name) + '\')" title="Open ' + esc(name) + '">' + esc(name) + '</button>' : '<span>' + esc(name) + '</span>') + '</span>';
+}
+function _bdRenderSide(item) {
+  const el = document.getElementById('bd-record-summary');
+  if (!el || !item) return;
+  const row = (label, html, cls) => '<div class="bd-prop' + (cls || '') + '"><span>' + label + '</span><span class="bd-prop-v">' + html + '</span></div>';
+  const when = t => '<span title="' + esc(new Date(t * 1000).toLocaleString()) + '">' + timeAgo(t) + '</span>';
+  el.innerHTML = row(item.session ? 'Worker' : 'Owner', '<button class="btn" id="bd-worker-pick" data-repeatable title="Assign to a worker (A)" onclick="_boardPick(\'worker\',boardDetailId,this)">'
+      + (item.session ? _boardWho(item.session) + esc(item.session) : item.owner_type === 'human' ? _boardWho('You', true) + 'You' : 'Assign') + '</button>'
+      + (item.session ? '<button class="btn bd-side-open" onclick="closeBoardDetail();openPeek(\'' + escJs(item.session) + '\',{query:\'' + escJs(item.id) + '\'})" aria-label="Open ' + esc(item.session) + '" title="Open this worker, searched to this card">' + _icon('external-link') + '</button>' : ''))
+    + row('Due', '<input type="date" class="input input-sm" aria-label="Due date" value="' + esc(item.due || '') + '" onchange="_bdPickDue(this.value)">', item.due ? '' : ' bd-prop-more')
+    + ((item.tags || []).length ? row('Groups', (item.tags || []).map(t => '<span class="board-card-tag">' + esc(t) + '</span>').join('')) : '')
+    + (item.epic ? row('Epic', _bdTaskLink(item.epic, '')) : '')
+    + (item.creator ? row('Filed by', _bdPerson(item.creator)) : '')
+    + (item.requested_by ? row('Asked by', _bdPerson(item.requested_by)) : '')
+    + (item.reviewer ? row('Reviewer', _bdPerson(item.reviewer)) : '')
+    + (item.type ? row('Type', '<span>' + esc(item.type) + '</span>', ' bd-prop-more') : '')
+    + (item.created ? row('Created', when(item.created), ' bd-prop-more') : '')
+    + (item.updated ? row('Updated', when(item.updated), ' bd-prop-more') : '');
+  const to = document.getElementById('bd-comment-to');
+  if (to) to.textContent = item.session ? 'Goes to ' + item.session + ' and stays on the card' : 'Stays on the card';
+}
+// A comment reaches the worker and stays on the card, through the same send
+// and note as an answer. It never moves the card.
+async function _bdComment() {
+  const id = boardDetailId, ta = document.getElementById('bd-comment-text');
+  const text = ta.value.trim(), item = (boardItems || []).find(i => i.id === id);
+  if (!text || !item) { ta.focus(); return; }
+  const key = 'comment:' + id + ':' + Math.floor(Date.now() / 60000), errs = [];
+  if (item.session) {
+    const s = await _niSend(item.session, 'Comment on ' + id + ' (' + _niClip(item.title, 120) + '): ' + text, key, 'comment');
+    if (!s.ok) errs.push('send to ' + item.session + ': ' + s.error);
+  }
+  const stamp = new Date().toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const c = await _niCard(id, '\n[' + stamp + '] Owner comment: ' + text, '#comment-' + _niHash(key + text), false);
+  if (!c.ok) errs.push(c.error);
+  if (errs.length) { showToast('Not all of it was saved: ' + errs.join(' | ')); return; }
+  if (boardDetailId === id) { ta.value = ''; _bdHydrate(id); }
+  showToast(item.session ? 'Sent to ' + item.session + ' and noted on ' + id : 'Noted on ' + id);
 }
 
 // TRIAGE (owner, 2026-10-31): a card in triage stays in backlog and nothing
@@ -66892,7 +67202,8 @@ function closeBoardDetail() {
     const item = boardItems.find(i => i.id === boardDetailId);
     if (item) {
       const t = (document.getElementById('bd-title').value || '').trim();
-      const d = (document.getElementById('bd-desc').value || '').trim();
+      const typed = (document.getElementById('bd-desc').value || '').trim();
+      const d = typed === _bdDescShown.trim() ? (item.desc || '') : typed;
       const sel = document.getElementById('bd-session');
       const s = sel ? sel.value : (item.session || '');
       const st = boardDetailStatus;
@@ -67538,13 +67849,6 @@ async function saveNewBoardStatus() {
 function cancelNewBoardStatus() {
   const el = document.querySelector('.board-col-new');
   if (el) el.remove();
-}
-
-function toggleColCollapse(st) {
-  if (_collapsedCols.has(st)) _collapsedCols.delete(st);
-  else _collapsedCols.add(st);
-  localStorage.setItem('amux_col_collapsed', JSON.stringify([..._collapsedCols]));
-  renderBoard();
 }
 
 async function deleteBoardStatus(id) {
@@ -85326,13 +85630,6 @@ else document.addEventListener('DOMContentLoaded', _dpInit);
 // Linked work record: projections of existing board/message/artifact primitives.
 let _bdRecordTab = 'preview';
 const _bdSectionOpen = new Map();
-function _boardQuick(query) {
-  boardOwnerFilter = query.includes('owner:human') ? 'human' : 'all';
-  boardSearchQuery = query; _boardActiveView = '';
-  document.getElementById('board-search').value = query;
-  _bfSyncHash(); renderBoard();
-  amuxTrack('board_quick_filter', {query, owner:boardOwnerFilter, measured:true, n_considered:_boardLastVisible.length});
-}
 function _bdTaskLink(id, label) {
   return '<button type="button" class="bd-related-link" onclick="_openIssue(\'' + escJs(id) + '\')">'
     + '<span class="task-id-chip">' + esc(id) + '</span><span>' + esc(label || '') + '</span><span aria-hidden="true">›</span></button>';
@@ -85356,16 +85653,7 @@ function _bdFilterSections(tab) {
 }
 function _bdEnhanceRecord(item) {
   const meta = document.getElementById('bd-meta');
-  const summary = document.getElementById('bd-record-summary');
-  const owner = item.session || (item.owner_type === 'human' ? 'You' : 'Unassigned');
-  if (summary) summary.innerHTML = '<div class="bd-record-tags">'
-    + (item.type ? '<span class="bd-type-chip">' + esc(item.type) + '</span>' : '')
-    + (item.tags || []).map(tag => '<span class="board-card-tag">' + esc(tag) + '</span>').join('') + '</div>'
-    + '<div class="bd-record-properties"><div><span>Owner</span>'
-    + (item.session ? '<button class="bd-owner-link" onclick="closeBoardDetail();openPeek(\'' + escJs(item.session) + '\')"><span class="bd-avatar">'
-      + esc(owner.slice(0, 2).toUpperCase()) + '</span>' + esc(owner) + '</button>' : '<b>' + esc(owner) + '</b>')
-    + '</div><div><span>Due date</span><b>' + esc(item.due || 'No due date') + '</b></div><div><span>Epic</span>'
-    + (item.epic ? _bdTaskLink(item.epic, '') : '<b>No epic linked</b>') + '</div></div>';
+  _bdRenderSide(item);
   if (!meta) return;
   const evidence = String(item.evidence || '').trim();
   let ac = item.acceptance_criteria || [];
