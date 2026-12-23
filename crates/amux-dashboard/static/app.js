@@ -19804,6 +19804,12 @@ function setPeekTab(tab) {
     if (tab === 'outbound') { obP.classList.add('active'); if (_ob.peek.sess === peekSession) _obRender('peek'); _obLoad(false, 'peek'); }
     else obP.classList.remove('active');
   }
+  document.getElementById('peek-tab-calls')?.classList.toggle('active', tab === 'calls');
+  const caP = document.getElementById('peek-calls-panel');
+  if (caP) {
+    caP.classList.toggle('active', tab === 'calls');
+    if (tab === 'calls') _callsLoad('peek');
+  }
   document.getElementById('peek-tab-sidecars')?.classList.toggle('active', tab === 'sidecars');
   const scP = document.getElementById('peek-sidecars-panel');
   if (scP) {
@@ -23708,7 +23714,7 @@ function openPeek(name, opts) {
   // Reset tab badges; will be repopulated by _peekUpdateTabCounts
   _dictCount = 0;   // stale count from the previous session must not linger
   ['peek-tab-steering-count','peek-tab-issues-count','peek-tab-schedules-count',
-   'peek-tab-dictation-count','peek-tab-outbound-count','peek-tab-boxes-count'].forEach(id => {
+   'peek-tab-dictation-count','peek-tab-outbound-count','peek-tab-calls-count','peek-tab-boxes-count'].forEach(id => {
     const el = document.getElementById(id);
     if (el) { el.textContent = ''; el.classList.remove('has-count', 'has-pending', 'sched-on', 'sched-off'); }
   });
@@ -55012,7 +55018,7 @@ let _chromeBootAdopted = '';
 // the reason for this load, so it beats the tab's remembered address. Taking the remembered one
 // replaced #land-approve= before its handler read it, and the second visit to an approval link
 // did nothing (2026-12-15; land-approve.spec.ts failed whenever the timing allowed).
-const _CHROME_ACTION_LINKS = ['#land-approve=', '#bridge-approve=', '#digest-veto=', '#task=', '#issue=', '#messages=', '#menu='];
+const _CHROME_ACTION_LINKS = ['#call=', '#land-approve=', '#bridge-approve=', '#digest-veto=', '#task=', '#issue=', '#messages=', '#menu='];
 (function _chromePageAdoptView() {
   if (_isInTab || _embedPage || _nativeTabs || _linkViewer || _chromeLinkBootFrom) return;
   const opened = location.hash || '';
@@ -56023,19 +56029,40 @@ async function _chatxPush() {
     if (kind === 'new' && typeof fetchSessions === 'function') fetchSessions();
   } catch (e) { showToast('Not sent: ' + e.message, 'error'); }
 }
-// ── Calls tab (api/calls.rs, docs/design/phone-calls.md) ─────────────────────
-// Every call a worker asked for, newest first. A held call waits for the
-// owner's Approve here; a row opens a drawer with the goal and transcript.
-// Filters are client-side over one fetch: one row of chips that scrolls
-// sideways on a phone (css-mobile rule: one control row per view).
-let _callsData = null;
-let _callsWorker = '';
-let _callsStatus = '';
+// ── Calls tab (api/calls.rs, api/calls_live.rs, docs/design/phone-calls.md) ──
+// Every call belongs to a worker: it is briefed from that worker's context, can
+// ask it questions mid-call, and reports back to it. `main` is the Calls tab
+// across every worker, `peek` a worker's own Calls tab in its page: one renderer
+// and one fetch each. A row opens a drawer: live transcript, what the call is
+// asking, and the controls while somebody is on the line.
+const _calls = {
+  main: { data: null, worker: '', status: '' },
+  peek: { data: null, worker: '', status: '', sess: '' },
+};
 let _callsOpenId = '';
+let _callsOpenRow = null;
 const _CALLS_PILL = {
   completed: 'cx-ok', held: 'cx-warn', requested: 'cx-warn', approved: 'cx-warn', dialing: 'cx-warn',
-  in_progress: 'cx-warn', no_answer: 'cx-bad', busy: 'cx-bad', failed: 'cx-bad', canceled: 'cx-idle', declined: 'cx-idle',
+  in_progress: 'cx-ok', no_answer: 'cx-bad', busy: 'cx-bad', failed: 'cx-bad', canceled: 'cx-idle', declined: 'cx-idle',
 };
+// `approved` lasts while the worker writes the brief and the line comes up.
+const _CALLS_LABEL = { approved: 'preparing', in_progress: 'on the line', no_answer: 'no answer' };
+const _callsLabel = s => _CALLS_LABEL[s] || String(s || '').replace('_', ' ');
+const _callsLive = c => c.status === 'dialing' || c.status === 'in_progress';
+const _callsPill = c => '<span class="cx-pill ' + (_CALLS_PILL[c.status] || 'cx-idle') + '">' + esc(_callsLabel(c.status)) + '</span>';
+const _callsEl = (where, leaf) => document.getElementById((where === 'peek' ? 'callsp-' : 'calls-') + leaf);
+const _callsShown = () => !!peekSession && _peekTab === 'calls';
+
+function _callsShell(where) {
+  const root = _callsEl(where, 'view');
+  if (!root || root.firstElementChild) return;
+  const id = leaf => ' id="' + (where === 'peek' ? 'callsp-' : 'calls-') + leaf + '"';
+  root.innerHTML = '<div' + id('bar') + ' class="calls-bar" role="toolbar" aria-label="Calls">'
+    + '<button class="btn primary calls-new" onclick="_callsNew(\'' + where + '\')">' + _icon('phone') + ' New call</button>'
+    + '<div' + id('filters') + ' class="calls-filters"></div>'
+    + '<button class="btn calls-refresh" onclick="_callsLoad(\'' + where + '\')" aria-label="Refresh calls">' + _icon('refresh-cw') + '</button></div>'
+    + '<div' + id('note') + ' class="calls-note calls-hidden"></div><div' + id('list') + ' class="calls-list"></div>';
+}
 
 // The page body is not a flex column, so flex:1 alone left the Calls view only as
 // tall as its rows (314px of a 667px phone). Like Messages (_cvFit), it is sized
@@ -56046,63 +56073,72 @@ function _callsFit() {
   requestAnimationFrame(() => { window.scrollTo(0, 0); view.style.setProperty('--calls-top', Math.max(0, view.getBoundingClientRect().top) + 'px'); });
 }
 window.addEventListener('resize', _callsFit);
-async function _callsLoad() {
-  _callsFit();
+async function _callsLoad(where = 'main') {
+  const cx = _calls[where], sess = where === 'peek' ? peekSession : '';
+  _callsShell(where);
+  if (where === 'main') _callsFit();
+  else if (cx.sess !== sess) { cx.sess = sess; cx.data = null; cx.status = ''; _callsRender(where); }
+  let data;
   try {
-    const r = await fetch(API + '/api/calls?limit=500', { headers: _authHeaders() });
+    const r = await fetch(API + '/api/calls?limit=500' + (sess ? '&worker=' + encodeURIComponent(sess) : ''), { headers: _authHeaders() });
     const d = await r.json().catch(() => ({}));
-    _callsData = r.ok ? d : { calls: [], error: d.error || ('HTTP ' + r.status) };
+    data = r.ok ? d : { calls: [], error: d.error || ('HTTP ' + r.status) };
   } catch (e) {
-    _callsData = { calls: [], error: e.message };
+    data = { calls: [], error: e.message };
   }
-  _callsRender();
+  if (where === 'peek' && cx.sess !== peekSession) return;
+  cx.data = data;
+  _callsRender(where);
   if (_callsOpenId) _callsDrawerRender();
 }
 
 function _callsWho(c) { return c.contact_name || c.to_number || ''; }
 
-function _callsFilterSet(kind, v) {
-  if (kind === 'all') { _callsWorker = ''; _callsStatus = ''; }
-  else if (kind === 'worker') _callsWorker = _callsWorker === v ? '' : v;
-  else _callsStatus = _callsStatus === v ? '' : v;
-  _callsRender();
+function _callsFilterSet(kind, v, where = 'main') {
+  const cx = _calls[where];
+  if (kind === 'all') { cx.worker = ''; cx.status = ''; }
+  else cx[kind] = cx[kind] === v ? '' : v;
+  _callsRender(where);
 }
 
-function _callsRender() {
-  const list = document.getElementById('calls-list');
-  const fl = document.getElementById('calls-filters');
-  const note = document.getElementById('calls-note');
+function _callsRender(where = 'main') {
+  const cx = _calls[where];
+  const list = _callsEl(where, 'list'), fl = _callsEl(where, 'filters'), note = _callsEl(where, 'note');
   if (!list || !fl || !note) return;
-  const d = _callsData || { calls: [] };
-  const all = d.calls || [];
-  const workers = [...new Set(all.map(c => c.worker || 'owner'))].sort();
+  if (!cx.data) { fl.innerHTML = ''; note.classList.add('calls-hidden'); list.innerHTML = '<div class="calls-empty">Loading calls…</div>'; return; }
+  const d = cx.data, all = d.calls || [];
+  const workers = where === 'peek' ? [] : [...new Set(all.map(c => c.worker || 'owner'))].sort();
   const statuses = [...new Set(all.map(c => c.status))].sort();
   const chip = (kind, v, label, on) => '<button class="cx-filter calls-chip' + (on ? ' on' : '') + '" data-kind="' + kind
-    + '" data-v="' + esc(v) + '" onclick="_callsFilterSet(this.dataset.kind,this.dataset.v)">' + esc(label) + '</button>';
-  fl.innerHTML = chip('all', '', 'All', !_callsWorker && !_callsStatus)
-    + statuses.map(s => chip('status', s, s.replace('_', ' '), _callsStatus === s)).join('')
-    + '<span class="calls-sep" aria-hidden="true"></span>'
-    + workers.map(w => chip('worker', w, w, _callsWorker === w)).join('');
-  const rows = all.filter(c => (!_callsWorker || (c.worker || 'owner') === _callsWorker) && (!_callsStatus || c.status === _callsStatus));
-  const notes = [];
-  if (d.error) notes.push('Could not load calls: ' + d.error);
-  else if (d.bridge_configured === false) notes.push('No call bridge is configured (AMUX_CALL_BRIDGE_URL under Connectors, Phone calls), so an approved call fails.');
-  note.textContent = notes.join(' ');
-  note.classList.toggle('calls-hidden', !notes.length);
+    + '" data-v="' + esc(v) + '" onclick="_callsFilterSet(this.dataset.kind,this.dataset.v,\'' + where + '\')">' + esc(label) + '</button>';
+  fl.innerHTML = !all.length ? '' : chip('all', '', 'All', !cx.worker && !cx.status)
+    + statuses.map(s => chip('status', s, _callsLabel(s), cx.status === s)).join('')
+    + (workers.length ? '<span class="calls-sep" aria-hidden="true"></span>' : '')
+    + workers.map(w => chip('worker', w, w, cx.worker === w)).join('');
+  const rows = all.filter(c => (!cx.worker || (c.worker || 'owner') === cx.worker) && (!cx.status || c.status === cx.status));
+  let msg = '';
+  if (d.error) msg = 'Could not load calls: ' + esc(d.error);
+  else if (d.bridge_configured === false) msg = 'Calls cannot be placed yet. Still needed: ' + esc((d.missing || []).join(', ')) + '. <button class="btn" onclick="switchView(\'connectors\')">Open Connectors</button>';
+  note.innerHTML = msg;
+  note.classList.toggle('calls-hidden', !msg);
+  if (where === 'peek') {
+    const n = all.filter(c => c.status === 'held' || _callsLive(c)).length, el = document.getElementById('peek-tab-calls-count');
+    if (el) { el.textContent = n ? String(n) : ''; el.classList.toggle('has-count', n > 0); }
+  }
   if (!rows.length) {
-    list.innerHTML = '<div class="calls-empty">' + (all.length ? 'No calls match this filter.' : 'No calls yet. A worker places one with <code>amux call &lt;number&gt; --stdin</code>.') + '</div>';
+    list.innerHTML = '<div class="calls-empty">' + (all.length ? 'No calls match this filter.'
+      : 'No calls yet. Press New call, or ask ' + (where === 'peek' ? 'this worker' : 'a worker') + ' to phone someone.') + '</div>';
     return;
   }
   list.innerHTML = rows.map(c => {
-    const held = c.status === 'held';
+    const held = c.status === 'held', asks = c.question && c.question.to !== 'worker';
     const dur = c.duration_s != null ? fmtDuration(c.duration_s) : '';
-    return '<div class="calls-row' + (held ? ' calls-held' : '') + '" role="button" tabindex="0" data-id="' + esc(c.id) + '"'
+    return '<div class="calls-row' + (held || asks ? ' calls-held' : '') + '" role="button" tabindex="0" data-id="' + esc(c.id) + '"'
       + ' onclick="_callsOpen(this.dataset.id)" onkeydown="if(event.key===\'Enter\')_callsOpen(this.dataset.id)">'
       + '<div class="calls-main">'
-      + '<div class="calls-line"><span class="calls-who">' + esc(_callsWho(c)) + '</span>'
-      + '<span class="cx-pill ' + (_CALLS_PILL[c.status] || 'cx-idle') + '">' + esc(c.status.replace('_', ' ')) + '</span></div>'
-      + '<div class="calls-goal">' + esc(c.goal || '') + '</div>'
-      + '<div class="calls-meta">' + esc(timeAgo(c.requested_at)) + ' · ' + esc(c.worker || 'owner')
+      + '<div class="calls-line"><span class="calls-who">' + esc(_callsWho(c)) + '</span>' + _callsPill(c) + '</div>'
+      + '<div class="calls-goal">' + esc(asks ? 'Asking you: ' + c.question.text : (c.goal || '')) + '</div>'
+      + '<div class="calls-meta">' + esc(timeAgo(c.requested_at)) + (where === 'peek' ? '' : ' · ' + esc(c.worker || 'owner'))
       + (dur ? ' · ' + esc(dur) : '') + (c.outcome ? ' · ' + esc(c.outcome) : (c.error ? ' · ' + esc(c.error) : '')) + '</div>'
       + '</div>'
       + (held ? '<div class="calls-actions">'
@@ -56111,6 +56147,39 @@ function _callsRender() {
         + '</div>' : '')
       + '</div>';
   }).join('');
+}
+
+function _callsReload() { _callsLoad('main'); if (_callsShown()) _callsLoad('peek'); }
+
+// A new call: who, what for, and whose. In a worker's page the worker is that one.
+async function _callsNew(where = 'main', draft = {}) {
+  const mine = where === 'peek' ? peekSession : '';
+  const names = (typeof sessions !== 'undefined' ? sessions : []).filter(s => !s.archived).map(s => s.name).sort();
+  const field = (label, html) => '<label class="outcome-field">' + label + html + '</label>';
+  const shown = showFormModal(mine ? 'New call for ' + mine : 'New call',
+    (mine ? '' : field('Worker', '<input id="calls-new-worker" class="input" list="calls-new-workers" autocomplete="off" placeholder="Whose call is this?" value="' + esc(draft.worker || _calls.main.worker || '') + '">')
+      + '<datalist id="calls-new-workers">' + names.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>')
+    + field('Phone number', '<input id="calls-new-to" class="input" type="tel" autocomplete="off" placeholder="+1 212 555 0100" value="' + esc(draft.to || '') + '">')
+    + field('What should the call achieve?', '<textarea id="calls-new-goal" class="input" rows="3" placeholder="Book a table for two on Friday around 7">' + esc(draft.goal || '') + '</textarea>')
+    + field('What it should know (optional)', '<textarea id="calls-new-context" class="input" rows="3" placeholder="Leave empty and the worker writes this from what it knows">' + esc(draft.context || '') + '</textarea>')
+    + '<p class="ui-help">The voice says it is an AI assistant calling for you. It cannot agree to a payment, and it asks you when it needs a decision.</p>', 'Call');
+  setTimeout(() => document.getElementById(mine || draft.worker ? 'calls-new-to' : 'calls-new-worker')?.focus(), 30);
+  if (!await shown) return;
+  const v = leaf => (document.getElementById('calls-new-' + leaf)?.value || '').trim();
+  const body = { worker: mine || v('worker'), to: v('to'), goal: v('goal'), context: v('context') };
+  let d = {}, ok = false;
+  try {
+    const r = await fetch(API + '/api/calls', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+    d = await r.json().catch(() => ({}));
+    ok = r.ok;
+    if (!ok && !d.error) d.error = 'HTTP ' + r.status;
+  } catch (e) { d = { error: e.message }; }
+  if (!ok) {
+    showToast('Not called: ' + d.error, 'error');
+    // Nothing was stored: give the words back.
+    if (!d.id) return _callsNew(where, body);
+  } else if (d.id) _callsOpen(d.id);
+  _callsReload();
 }
 
 async function _callsDecide(id, verb) {
@@ -56125,15 +56194,55 @@ async function _callsDecide(id, verb) {
   } else {
     showToast(verb === 'approve' ? 'Call approved' : 'Call declined');
   }
-  await _callsLoad();
+  _callsReload();
 }
 
-function _callsOpen(id) { _callsOpenId = id; _callsDrawerRender(); }
+// Act on a live call. What was typed stays in its box unless it was taken.
+async function _callsControl(action, btn) {
+  const id = _callsOpenId, box = document.getElementById('calls-say');
+  const needs = action === 'answer' || action === 'context';
+  const text = needs && box ? box.value.trim() : '';
+  if (needs && !text) { box?.focus(); return; }
+  if (btn) btn.disabled = true;
+  let d = {}, ok = false;
+  try {
+    const r = await fetch(API + '/api/calls/' + encodeURIComponent(id) + '/control', { method: 'POST',
+      headers: _authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ action, text, qid: action === 'answer' ? (_callsOpenRow?.question?.id || '') : undefined }) });
+    d = await r.json().catch(() => ({}));
+    ok = r.ok;
+    if (!ok && !d.error) d.error = 'HTTP ' + r.status;
+  } catch (e) { d = { error: e.message }; }
+  if (btn) btn.disabled = false;
+  if (!ok) { showToast(d.error, 'error'); return; }
+  if (needs && box && box.isConnected) box.value = '';
+  showToast({ hangup: 'Hanging up', answer: 'Sent to the call', context: 'Sent to the call', transfer: 'Ringing your phone' }[action]);
+  _callsReload();
+}
+
+function _callsOpen(id) { _callsOpenId = id; _callsOpenRow = null; _callsDrawerRender(); }
 
 function _callsClose() {
   _callsOpenId = '';
+  _callsOpenRow = null;
   const el = document.getElementById('calls-drawer');
   if (el) el.remove();
+}
+
+const _CALLS_ACT = {
+  pressed: t => ['layout-grid', 'Pressed ' + t.text],
+  asked: t => ['circle-help', (t.to === 'worker' ? 'Asked the worker: ' : 'Asked you: ') + t.text],
+  replied: t => t.result === 'expired' ? ['clock', 'No answer in time'] : ['check', 'Answer: ' + t.text],
+  shared: t => ['send', 'You told it: ' + t.text],
+  transfer: t => ['phone', { ringing: 'Ringing your phone', connected: 'Transferred to you', failed: 'Could not reach you, back on the call' }[t.result] || 'Transfer'],
+};
+function _callsTurn(t) {
+  if (t.action) {
+    const [ic, text] = (_CALLS_ACT[t.action] || (x => ['circle', x.action + ' ' + (x.text || '')]))(t);
+    return '<div class="calls-act" data-action="' + esc(t.action) + '">' + _icon(ic) + '<span>' + esc(text) + '</span></div>';
+  }
+  return '<div class="calls-turn calls-turn-' + (t.who === 'agent' ? 'agent' : 'callee') + '"><span class="calls-turn-who">' + esc(t.who || '?') + '</span>'
+    + '<span class="calls-turn-text">' + esc(t.text || '') + '</span></div>';
 }
 
 async function _callsDrawerRender() {
@@ -56145,7 +56254,7 @@ async function _callsDrawerRender() {
     el.id = 'calls-drawer';
     el.className = 'cx-drawer-wrap';
     el.onclick = (e) => { if (e.target === el) _callsClose(); };
-    el.onkeydown = (e) => { if (e.key === 'Escape') _callsClose(); };
+    el.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); _callsClose(); } };
     el.tabIndex = -1;
     document.body.appendChild(el);
     el.focus();
@@ -56158,24 +56267,62 @@ async function _callsDrawerRender() {
     console.warn('[calls] drawer fetch failed', e);
   }
   if (_callsOpenId !== id) return;
-  if (!c) { el.innerHTML = '<div class="cx-drawer" role="dialog" aria-label="Call"><div class="cx-dbody">This call could not be loaded.</div></div>'; return; }
+  if (!c) {
+    if (_callsOpenRow) return;   // a live call stays on screen through one failed read
+    el.innerHTML = '<div class="cx-drawer" role="dialog" aria-label="Call"><div class="cx-dbody">This call could not be loaded.</div></div>'; return;
+  }
+  _callsOpenRow = c;
+  const live = _callsLive(c), on = c.status === 'in_progress', q = c.question;
   const sec = (title, body) => body ? '<div class="cx-sec">' + title + '</div><div class="calls-text">' + esc(body) + '</div>' : '';
-  const turns = (c.transcript || []).map(t => '<div class="calls-turn"><span class="calls-turn-who">' + esc(t.who || '?') + '</span>'
-    + '<span class="calls-turn-text">' + esc(t.text || '') + '</span></div>').join('');
-  let h = '<div class="cx-drawer" role="dialog" aria-label="Call ' + esc(c.id) + '">';
-  h += '<div class="cx-dhead calls-dhead"><span class="calls-who">' + esc(_callsWho(c)) + '</span>'
-    + '<span class="cx-pill ' + (_CALLS_PILL[c.status] || 'cx-idle') + '">' + esc(c.status.replace('_', ' ')) + '</span>'
-    + ('<button class="cx-x" aria-label="Close" onclick="_callsClose()">' + _icon('x') + '</button></div>');
-  h += '<div class="cx-dbody">';
+  const turns = (c.transcript || []).map(_callsTurn).join('');
+  const wait = c.status === 'approved' ? esc(c.worker || 'amux') + ' is getting the call ready.' : c.status === 'dialing' ? 'Waiting for them to pick up.' : on ? 'Connected.' : 'No transcript.';
+  const about = sec('Goal', c.goal) + sec('What it knows', c.context);
+  let h = '<div class="cx-drawer calls-drawer-in" role="dialog" aria-label="Call ' + esc(c.id) + '">';
+  h += '<div class="cx-dhead calls-dhead"><span class="calls-who">' + esc(_callsWho(c)) + '</span>' + _callsPill(c)
+    + '<button class="cx-x" aria-label="Close" onclick="_callsClose()">' + _icon('x') + '</button></div>';
+  h += '<div class="cx-dbody" id="calls-dbody">';
   h += '<div class="calls-meta">' + esc(c.to_number) + ' · ' + esc(c.worker || 'owner') + ' · ' + esc(timeAgo(c.requested_at))
     + (c.duration_s != null ? ' · ' + esc(fmtDuration(c.duration_s)) : '') + '</div>';
-  if (c.worker) h += '<div class="calls-links"><button class="btn" data-w="' + esc(c.worker) + '" onclick="_callsClose();openPeek(this.dataset.w)">Open worker</button></div>';
-  h += sec('Goal', c.goal) + sec('Outcome', c.outcome) + sec('Summary', c.summary) + sec('Error', c.error) + sec('Context', c.context);
-  h += '<div class="cx-sec">Transcript</div><div class="calls-transcript">' + (turns || '<div class="calls-empty">No transcript yet.</div>') + '</div>';
+  if (c.worker && c.worker !== peekSession) h += '<div class="calls-links"><button class="btn" data-w="' + esc(c.worker) + '" onclick="_callsClose();openPeek(this.dataset.w)">Open worker</button></div>';
+  h += live ? '<details class="calls-about"><summary>' + esc(c.goal) + '</summary>' + sec('What it knows', c.context) + '</details>'
+    : sec('Outcome', c.outcome) + sec('Summary', c.summary) + sec('Error', c.error) + about;
+  h += '<div class="cx-sec">Transcript</div><div class="calls-transcript" aria-live="polite">' + (turns || '<div class="calls-empty">' + wait + '</div>') + '</div>';
   if (c.transcript_path) h += '<div class="calls-meta">Saved to ' + esc(c.transcript_path) + '</div>';
-  h += '</div></div>';
+  h += '</div>';
+  if (live || c.status === 'approved') {
+    const mine = q && q.to !== 'worker';
+    h += '<div class="calls-live">';
+    if (q) h += '<div class="calls-ask">' + (mine ? '<b>The call is waiting on you:</b> ' : 'Checking with ' + esc(c.worker) + ': ') + esc(q.text) + '</div>';
+    if (on) h += '<form class="calls-say-row" onsubmit="event.preventDefault();_callsControl(\'' + (mine ? 'answer' : 'context') + '\',this.querySelector(\'button\'))">'
+      + '<input id="calls-say" class="input" autocomplete="off" aria-label="' + (mine ? 'Your answer' : 'Tell the call something') + '" placeholder="' + (mine ? 'Your answer' : 'Tell the call something') + '">'
+      + '<button class="btn primary" type="submit">' + (mine ? 'Answer' : 'Tell it') + '</button></form>';
+    h += '<div class="calls-live-btns">' + (on ? '<button class="btn" id="calls-transfer" onclick="_callsControl(\'transfer\',this)">Transfer to me</button>' : '')
+      + '<button class="btn danger" id="calls-hangup" onclick="_callsControl(\'hangup\',this)">' + _icon('phone-off') + ' ' + (on ? 'Hang up' : 'Cancel call') + '</button></div></div>';
+  }
+  h += '</div>';
+  // A live call redraws under the reader: keep the half-typed answer, the open
+  // section and the place they were reading; follow the tail when they were at it.
+  const old = document.getElementById('calls-say'), body = document.getElementById('calls-dbody');
+  const typed = old && old.value, focused = old && document.activeElement === old, at = old && old.selectionStart;
+  const top = body ? body.scrollTop : 0, tail = !body ? live : body.scrollHeight - body.scrollTop - body.clientHeight < 60;
+  const open = !!el.querySelector('.calls-about')?.open;
   el.innerHTML = h;
+  const say = document.getElementById('calls-say'), now = document.getElementById('calls-dbody');
+  if (say && typed) say.value = typed;
+  if (say && focused) { say.focus(); say.setSelectionRange(at, at); }
+  const det = el.querySelector('.calls-about');
+  if (det) det.open = open;
+  now.scrollTop = live && tail ? now.scrollHeight : top;
 }
+
+// #call=<id>: the push a call sends when it asks something.
+async function _callsFromHash() {
+  const m = /^#call=(CALL-[A-Z0-9]+)$/.exec(location.hash);
+  if (!m) return;
+  switchView('calls');
+  _callsOpen(m[1]);
+}
+window.addEventListener('hashchange', _callsFromHash);
 
 // ── CRM tab ──────────────────────────────────────────────────────────────────
 // docs/design/crm.md (owner, 2026-11-23): one place for every relationship,
@@ -71107,6 +71254,8 @@ _liveView('peek-outbound', { keys: ['outbound'], root: 'obp-view', active: () =>
   load: () => _obLoad(true, 'peek') });
 _liveView('social', { keys: ['social'], load: () => _liveViewKeepScroll(['sq-list'], () => _sqLoad()) });
 _liveView('calls', { keys: ['calls'], load: () => _liveViewKeepScroll(['calls-list'], () => _callsLoad()) });
+_liveView('peek-calls', { keys: ['calls'], root: 'callsp-view', active: _callsShown,
+  load: () => _liveViewKeepScroll(['callsp-list'], () => _callsLoad('peek')) });
 _liveView('scheduler', { keys: ['schedules'], minGapMs: 3000,
   load: () => Promise.all([fetchSchedules(), fetchSchedulerRuns(), fetchSchedulerAudit()]).then(() => { renderScheduler(); renderSchedulerAudit(); }) });
 _liveView('calendar', { keys: ['calendar'], load: () => fetchCalEvents() });
@@ -75757,6 +75906,7 @@ async function _handleDeeplink(hash) {
     } catch (e) { showToast('Could not reach the reply: ' + e.message); }
     return;
   }
+  if (hash && hash.startsWith('#call=')) { _callsFromHash(); return; }
   // #digest-veto=<card> - the owner stops a card's digest default, from the
   // link in the daily decision digest. Final; the POST carries the owner bearer.
   if (hash && hash.startsWith('#digest-veto=')) {

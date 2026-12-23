@@ -4,64 +4,118 @@ Owner request (owner, 2026-11-12): "real-time outbound calling on my behalf", bu
 end to end from existing amux primitives, with calling as a first-class surface: "a tab
 for workers (or global) ... which captures the capability, call logs, etc."
 
+Owner, 2026-12-23: "reverse engineer the Grokbot application in order to build the Amux
+calls functionality that allows me to make outbound calls", and "the calling should go into
+a worker and use a workers context (calls are associated with workers)".
+
 ## What a call is
 
-A worker asks amux to phone a number with a goal and the context it needs. A voice
-model holds the conversation. When the call ends, amux stores the transcript and the
-outcome, logs the call against the contact, and wakes the worker with an event so it
-carries on.
+**A call belongs to a worker.** The owner places one from that worker's Calls tab (or the
+global one, naming the worker), or the worker asks for one. A voice model holds the
+conversation. It starts from what the worker knows, can ask the worker a question mid-call,
+and when it ends the worker is told the outcome and carries on.
 
 ```
-worker ── amux call ──▶ amux (calls table, approval) ──▶ call bridge ──▶ Twilio ──▶ phone
-                                                            │  ▲
-                                                            ▼  │ audio (WebSocket)
-                                                         xAI realtime voice
-worker ◀── call.completed event ◀── amux ◀── result webhook (transcript, outcome)
+owner or worker ──▶ amux ──▶ call bridge ──▶ Twilio ──▶ phone
+                     │  ▲        │  ▲
+     worker's sidecar┘  └ live   ▼  │ audio (WebSocket)
+     (brief, lookups)   state   xAI realtime voice
 ```
+
+## The worker's context
+
+It reaches the voice two ways, both through the worker's Converse sidecar
+(`<worker>@converse`), which has the worker's directory, memory and history:
+
+1. **The brief.** When the owner gives only a goal, the sidecar writes the facts the call
+   needs before it is dialed. They become the call's context, shown in the drawer. A worker
+   placing its own call writes the context itself.
+2. **`ask_worker`**, a tool the voice has. The question goes to the sidecar, and its answer
+   goes back into the call, within 75 seconds.
+
+The voice is never handed the worker's terminal, board or messages. Whoever answers the
+phone can say anything to it, so it holds only what the call needs. The sidecar is told each
+time that an outsider may hear the answer, and its words pass the secret mask.
 
 ## Pieces, mapped to primitives
 
 | Need | Primitive | Where |
 |---|---|---|
-| Keys (Twilio SID, token, from-number; xAI key) | vault + connectors | a `phone` connector; values in the vault |
-| Start a call | worker + CLI | `amux call <number> --stdin` (goal and context) |
-| Approval for numbers outside the company | the email gate's approval path | a held call shows in the Calls tab; the owner approves it |
-| When | scheduler | `once` for "call at 3pm"; a no-answer retry is a once schedule |
-| Results | filesystem + CRM + events | transcript file, CRM interaction `call`, `call.completed` event |
-| Wake the worker | event subscriptions | the caller is subscribed to its own call's completion |
-| See and review | dashboard | the Calls tab (global, filterable by worker) |
+| Keys (Twilio SID, token, from-number; xAI key) | connectors | the `phone` connector |
+| Start a call | dashboard, CLI | New call; `amux call <number> --stdin` |
+| Approval for a worker's call outside the company | the email gate's rule | a held call shows in the Calls tab |
+| Results | filesystem, CRM, events | transcript file, CRM interaction `call`, `call.completed` |
+| See, steer and review | dashboard | the Calls tab and each worker's own Calls tab |
 
-No ninth primitive: a call is a row in a `calls` table with a status, like a held email.
+## The call bridge
 
-## The call bridge runs in the cloud
+`crates/amux-server/src/api/calls_bridge.py`, embedded in the server. Twilio streams call
+audio over a WebSocket to a public address, and the bridge relays it to xAI
+(`wss://api.x.ai/v1/realtime`, `grok-voice-latest`).
 
-Twilio streams call audio over a WebSocket to a public address, and the bridge relays
-it to xAI's realtime API (`wss://api.x.ai/v1/realtime`). Neither half can run on this
-Mac: the amux tunnel is HTTP long-poll and carries no WebSocket, and live audio must not
-ride the shared Wi-Fi. The bridge is a small service on the amux cloud host, beside the
-gateway (`cloud/call-bridge/`), adapted from xAI's phone-agent cookbook example.
+**amux starts it on this machine when a call is about to be dialed** (`calls_bridge.rs`).
+Tailscale Funnel makes it public only while it runs, and it exits after 30 minutes without a
+call. It is its own process group, so a call survives an amux restart, which every deploy is.
+Setting `AMUX_CALL_BRIDGE_URL` uses one on a server instead (`cloud/call-bridge/`).
 
-Its contract with amux is three HTTP calls, so the bridge can be swapped (Twilio plus
-xAI today; xAI SIP or another voice model later) without touching amux:
+Cloudflare's account-free quick tunnel was tried first. On 2026-12-23 none of the names it
+gave out got a public DNS record (two were watched for 70 seconds each).
 
-1. `POST <bridge>/calls` from amux: `{call_id, to, from, instructions, voice,
-   max_minutes, result_url, result_token}`. The bridge places the call through Twilio's
-   REST API with a `<Connect><Stream>` to itself and answers `{provider_sid}`.
-2. `POST <amux>/api/calls/<id>/events` from the bridge, bearer `result_token`:
-   `ringing`, `answered`, `ended` (status only, for the live view).
-3. `POST <amux>/api/calls/<id>/result` from the bridge, bearer `result_token`:
-   `{status, outcome, summary, transcript: [{who, text, t}], duration_s, recording_url?}`.
+**amux asks; the bridge never has to reach amux.** The first design had the bridge post
+events and results to amux's public address. On the owner's Mac that address did not exist
+(the tunnel was unregistered) and amux's auth refuses a request from outside that carries
+only a call token, so no result would have arrived. Now:
 
-`result_token` is minted per call and stored hashed; a result for one call cannot be
-written with another call's token.
+1. `POST <bridge>/calls`: `{call_id, to, from, instructions, voice, max_minutes, worker,
+   transfer_to}`, answers `{provider_sid}`.
+2. `GET <bridge>/calls/<id>?rev=N&wait=20`: the call as it stands, held until it is newer
+   than `rev`: `{rev, phase, transcript, question, transfer, result}`.
+3. `POST <bridge>/calls/<id>/control`: `{action: hangup | context | answer | transfer, text,
+   qid}`.
+
+A bridge on a server is still given `result_url` and a per-call token when amux has a public
+address, and may push `/events` and `/result` as before. A result is taken once.
+
+## In the call
+
+The voice has five tools. A transcript line is either speech or one of these actions.
+
+| Tool | What happens |
+|---|---|
+| `press_keys` | keypad tones, for phone menus and extensions |
+| `ask_worker` | a fact, from the worker's sidecar |
+| `ask_owner` | a decision: a push to the owner's phone, answered in the Calls tab within 90 s |
+| `transfer_to_owner` | rings `AMUX_CALL_TRANSFER_TO`, else `AMUX_OWNER_PHONE`; if nobody picks up the voice comes back and carries on |
+| `end_call` | hangs up once the goodbye has been heard, with the outcome |
+
+From amux, while somebody is on the line: hang up, tell the call something, answer its
+question, transfer to me. The owner may do all of it. The call's own worker may do all but
+answer a question put to the owner. No other worker may touch it.
+
+## What Grok Bot does, and what we took
+
+Read from Grok Bot 1.13.1's own app bundle on 2026-12-23. No code was copied. The dialing
+and the voice run on its servers, so only its surface can be seen from the app:
+
+| Grok Bot | amux |
+|---|---|
+| Tools `PhoneCall`, `HangUpPhoneCall`, `SharePhoneCallContext`, `PresentCallQuestion` | `POST /api/calls`, and `/control` with `hangup`, `context`, `answer` |
+| Server calls to check a number, hang up, transfer, retry a recording | premium-rate numbers refused, hang up, transfer |
+| Transcript actions `pressed`, `shared`, `asked`, `replied`, `transfer` | the same five |
+| "Your call is asking you", answered in chat or by text while the call waits | `ask_owner`: a push and the Calls tab |
+| An approval card for each call, and one for sharing context | a worker's call is held; the owner's own is not |
+| Recording with a waveform | not built, see below |
+
+It has nothing like `ask_worker`: a Grok Bot call is briefed by the bot that places it.
 
 ## States
 
 `requested` → `held` (needs the owner) → `approved` → `dialing` → `in_progress` →
 `completed` | `no_answer` | `busy` | `failed` | `canceled`.
 
-A call to a number on the owner's allowlist (his own numbers, company numbers) skips
-`held`. Every other number is held until the owner approves that exact call (number,
+A call the owner places skips `held`, and so does one to a number on the allowlist (their
+own numbers, company numbers). `approved` shows as "preparing": the brief is being written
+and the bridge is coming up. Every other number is held until the owner approves that exact call (number,
 goal, worker), the same rule as an external email. A standing approval can cover a
 recurring kind of call. A worker can never approve.
 
@@ -82,27 +136,30 @@ A global tab, one row per call, newest first: when, worker, who (contact name fr
 CRM, else the number), goal, status chip, duration, outcome. Filter chips: worker,
 status. A held call has Approve / Decline inline. A row opens a drawer with the goal,
 the transcript (speaker turns), the outcome and summary, and links to the worker and
-the CRM contact. The worker's own view gets the same list filtered to it. On a phone it
+the CRM contact. While the call is live the drawer follows it and carries the controls. The worker's own view gets the same list filtered to it. On a phone it
 keeps the one-row rule: filters scroll sideways in the top bar.
 
 ## Events
 
-`call.requested`, `call.held`, `call.started`, `call.completed` (with `status`,
+`call.requested`, `call.held`, `call.started`, `call.question`, `call.completed` (with `status`,
 `outcome`, `worker`, `to`, `contact`). Documented in the event catalog, so
 `amux subscribe "a call to a customer ends without a booking"` compiles.
 
 ## Testing
 
-- A fake bridge (`tests/` and an e2e fixture) implements the three-call contract and
-  replays a scripted conversation, so the whole amux side (request, hold, approve,
-  dial, result, transcript file, CRM log, event, worker wake, tab) runs in CI.
-- The real proof is one call to the owner's own phone through the deployed bridge,
-  with the transcript checked against what was said.
+- `cloud/call-bridge/test_controls.py`: the bridge against a scripted voice model and phone
+  line, no keys: menus, questions, transfer, hang-up, and a voice that drops.
+- `crates/amux-server/tests/calls.rs`, `calls_live.rs`: the amux side against stand-in
+  bridges, one that pushes and one that is asked.
+- `e2e/calls-tab.spec.ts`: the tab, a worker's own tab, and a live call's drawer.
+- `cloud/call-bridge/test_bridge.py`, `test_amux_e2e.py`: real xAI voices on both ends. Need
+  `XAI_API_KEY`.
+- The real proof is one call to the owner's own phone.
 
 ## Needs the owner
 
-- A Twilio account and number (about $1-2 a month plus per-minute charges) and an xAI
-  API key with realtime voice. Both are money.
-- Legal: the AI disclosure is built in; recording consent rules differ by state, and
-  automated calls to cell phones fall under the TCPA. The bridge records the transcript
-  only, not audio, unless the owner turns recording on.
+- A Twilio account and number, and an xAI API key. Both are money.
+- Legal: the AI disclosure is built in. Automated calls to people who did not agree to them
+  fall under the TCPA in the US.
+- Recording is not built. Some states need everyone's consent, so it needs a spoken notice
+  and the owner's decision. The transcript is kept either way.

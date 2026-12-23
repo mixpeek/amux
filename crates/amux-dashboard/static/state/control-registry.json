@@ -960,8 +960,26 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_callsControl": {
+      "kind": "command._callsControl",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_callsDecide": {
       "kind": "command._callsDecide",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_callsFromHash": {
+      "kind": "command._callsFromHash",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_callsNew": {
+      "kind": "command._callsNew",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

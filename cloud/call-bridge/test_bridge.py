@@ -26,6 +26,7 @@ import aiohttp
 from aiohttp import web
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+BRIDGE = os.path.join(HERE, "..", "..", "crates", "amux-server", "src", "api", "calls_bridge.py")
 FRAME = 160                      # 20 ms of μ-law at 8 kHz
 SILENCE = b"\xff" * FRAME
 HOST_PERSONA = ("You answer the phone at Lucia's, a small Italian restaurant in the West Village, New York. "
@@ -96,6 +97,10 @@ async def phone(bridge, media_path, limit_s):
                     to_callee.extend(base64.b64decode(e["media"]["payload"]))
                 elif e.get("event") == "clear":
                     stats["clears"] += 1; to_callee.clear()
+                elif e.get("event") == "mark":
+                    while to_callee:          # Twilio echoes a mark once the audio before it has played
+                        await asyncio.sleep(0.05)
+                    await line.send_json({"event": "mark", "streamSid": "MZtest", "mark": e["mark"]})
             done.set()
 
         async def clock():
@@ -143,7 +148,7 @@ async def main():
     bridge = f"http://127.0.0.1:{bport}"
     env = dict(os.environ, BRIDGE_PORT=str(bport), BRIDGE_SECRET="s3cret", BRIDGE_PUBLIC_URL=bridge, BRIDGE_FAKE_DIAL="1")
     blog = open(os.path.join(os.environ.get("TMPDIR", "/tmp"), f"call-bridge-test-{bport}.log"), "w")
-    proc = subprocess.Popen([sys.executable, os.path.join(HERE, "bridge.py")], env=env, stdout=blog, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen([sys.executable, BRIDGE], env=env, stdout=blog, stderr=subprocess.STDOUT)
     got = {"events": [], "result": None}
     runner = await stand_in_amux(aport, got)
     fails = []

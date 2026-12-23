@@ -961,6 +961,7 @@ async fn async_main() {
     let reaper_store = state.store.clone();
     // Read once at boot for the retired-Proxies note (MSG-95893).
     let proxies_store = state.store.clone();
+    let calls_state = state.clone();
     api::board_intake::initialize();
     api::history_ask::initialize();
     api::bluetooth::init_file();
@@ -1371,6 +1372,9 @@ async fn async_main() {
     // when the claude-process count exceeds the ceiling. Neither the browser
     // reaper nor disk_watch covers these.
     drop(runtime_jobs::mac_health::spawn());
+
+    // Phone calls under way when the last process stopped (every deploy).
+    tokio::spawn(crate::api::calls_live::resume(calls_state));
 
     // AUTO-START THE CHATGPT APP RELAY when the owner published the connector
     // (AMUX-5396). `maybe_boot_start` owns that decision and returns what it

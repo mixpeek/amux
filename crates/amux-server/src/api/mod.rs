@@ -25,6 +25,8 @@ pub(crate) mod board_groom;
 pub mod prompt_block;
 pub mod land_approvals;
 pub mod calls;
+pub mod calls_bridge;
+pub mod calls_live;
 pub mod land_queue;
 pub mod land_red;
 pub mod worker_control;

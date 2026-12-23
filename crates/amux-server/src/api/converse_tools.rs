@@ -821,14 +821,19 @@ pub(crate) fn read_tool_log(dir: &Path, conversation_id: &str) -> Vec<Value> {
 /// `ask_worker` server-side: send to the chat companion as the owner, then
 /// wait for the assistant message of that turn.
 async fn ask_companion(state: &AppState, ident: &[(String, String)], key: &str, request: &str, conversation: Option<&str>) -> (bool, u16, Value) {
+    let text = format!("{request}\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)");
+    ask_lane(state, ident, key, &text, conversation, ASK_WAIT).await
+}
+
+/// Send `text` to a companion lane and wait for the reply to that message.
+pub(crate) async fn ask_lane(state: &AppState, ident: &[(String, String)], key: &str, text: &str, conversation: Option<&str>, wait: Duration) -> (bool, u16, Value) {
     let key = key.to_string();
     let msg_id = format!("cv-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
-    let text = format!("{request}\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)");
     let (code, body) = super::discover::local(ident, "POST", &format!("/api/sessions/{key}/send"), Some(json!({"text": text, "msg_id": msg_id, "conversation_id": conversation}))).await;
     if !(200..300).contains(&code) {
         return (false, code, json!({"error": "the chat companion did not take the question", "status": code, "body": body}));
     }
-    let deadline = Instant::now() + ASK_WAIT;
+    let deadline = Instant::now() + wait;
     let mut turn: Option<String> = None;
     while Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(800)).await;
@@ -847,7 +852,7 @@ async fn ask_companion(state: &AppState, ident: &[(String, String)], key: &str, 
             }
         }
     }
-    (false, code, json!({"error": format!("no answer within {} seconds; the chat is still working and its answer will be in the Chat tab", ASK_WAIT.as_secs()), "msg_id": msg_id}))
+    (false, code, json!({"error": format!("no answer within {} seconds; the chat is still working and its answer will be in the Chat tab", wait.as_secs()), "msg_id": msg_id}))
 }
 
 /// Who a Converse call acts for, captured once when the call starts: the

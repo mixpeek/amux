@@ -3826,6 +3826,7 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry { path: "/api/calls", methods: &["GET", "POST"] },
     RouteEntry { path: "/api/calls/{id}", methods: &["GET"] },
     RouteEntry { path: "/api/calls/{id}/approve", methods: &["POST"] },
+    RouteEntry { path: "/api/calls/{id}/control", methods: &["POST"] },
     RouteEntry { path: "/api/calls/{id}/decline", methods: &["POST"] },
     RouteEntry { path: "/api/calls/{id}/events", methods: &["POST"] },
     RouteEntry { path: "/api/calls/{id}/result", methods: &["POST"] },

@@ -5,14 +5,22 @@
 //! sentence. A number on `AMUX_CALL_ALLOWLIST` is dialed at once; any other
 //! number is `held` until the owner approves that exact call in the Calls tab,
 //! the same rule as a worker's external email. amux hands the call to a bridge
-//! (`AMUX_CALL_BRIDGE_URL`) that places it and talks to the voice model, and the
-//! bridge reports back with a per-call token amux stores only as a sha256.
+//! (`calls_bridge.rs`: one it runs itself, or `AMUX_CALL_BRIDGE_URL`) that places
+//! it and talks to the voice model, and follows it from there (`calls_live.rs`).
 //!
-//! - `POST /api/calls`: request a call (`to`, `goal`, `context`, `max_minutes`).
+//! EVERY CALL BELONGS TO A WORKER (owner, 2026-12-23: "the calling should go into
+//! a worker and use a workers context"). The owner picks one when placing a call;
+//! that worker's records brief the voice, answer its questions mid-call, and
+//! that worker is told how it went.
+//!
+//! - `POST /api/calls`: request a call (`to`, `goal`, `context`, `max_minutes`;
+//!   the owner also names the `worker`).
 //! - `GET  /api/calls[?worker=&status=&limit=]`, `GET /api/calls/{id}`.
 //! - `POST /api/calls/{id}/approve`, `/decline`: the owner only
 //!   (`land_approvals::owner_only`, the vault's predicate). A worker can never
 //!   approve, its own call or another's.
+//! - `POST /api/calls/{id}/control`: a live call (`hangup`, `context`, `transfer`,
+//!   `answer`), by the owner or the call's own worker (`calls_live.rs`).
 //! - `POST /api/calls/{id}/events`, `/result`: the bridge, bearer result_token.
 //!
 //! A finished call (any terminal status) writes `~/.amux/calls/<id>.md`, logs a
@@ -45,6 +53,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/calls/{id}", get(get_route))
         .route("/api/calls/{id}/approve", post(approve_route))
         .route("/api/calls/{id}/decline", post(decline_route))
+        .route("/api/calls/{id}/control", post(super::calls_live::control_route))
         .route("/api/calls/{id}/events", post(events_route))
         .route("/api/calls/{id}/result", post(result_route))
 }
@@ -58,11 +67,11 @@ const RESULT_STATUSES: &[&str] = &["completed", "no_answer", "busy", "failed", "
 const DEFAULT_MAX_MINUTES: i64 = 10;
 const MAX_MAX_MINUTES: i64 = 60;
 
-fn bad(code: StatusCode, error: &str) -> Response {
+pub(super) fn bad(code: StatusCode, error: &str) -> Response {
     (code, Json(json!({"ok": false, "error": error}))).into_response()
 }
 
-fn env(home: &FsPath, key: &str) -> Option<String> {
+pub(super) fn env(home: &FsPath, key: &str) -> Option<String> {
     crate::api::settings::effective_env(home, key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
@@ -101,6 +110,13 @@ pub fn normalize_e164(raw: &str) -> Result<String, String> {
     Ok(format!("+{e164}"))
 }
 
+/// Premium-rate North American numbers bill the caller by the minute, and a
+/// goal is no reason to dial one.
+pub fn refused_number(e164: &str) -> Option<&'static str> {
+    let n = e164.strip_prefix("+1").filter(|n| n.len() == 10)?;
+    (n.starts_with("900") || &n[3..6] == "976").then_some("this is a premium-rate number, which bills by the minute; amux does not dial those")
+}
+
 /// Numbers that skip the owner's approval, from `AMUX_CALL_ALLOWLIST`.
 pub fn allowlist(home: &FsPath) -> Vec<String> {
     env(home, "AMUX_CALL_ALLOWLIST")
@@ -110,7 +126,7 @@ pub fn allowlist(home: &FsPath) -> Vec<String> {
         .collect()
 }
 
-fn owner_name(home: &FsPath) -> String {
+pub(super) fn owner_name(home: &FsPath) -> String {
     env(home, "AMUX_OWNER_NAME").unwrap_or_else(|| "the account owner".to_string())
 }
 
@@ -181,7 +197,7 @@ pub fn transcript_path(home: &FsPath, id: &str) -> PathBuf {
     home.join("calls").join(format!("{id}.md"))
 }
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     id.starts_with("CALL-") && id.len() <= 40 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
@@ -209,7 +225,7 @@ pub fn transcript_markdown(call: &Value, transcript: &[Value], recording_url: Op
         out.push_str("(no turns reported)\n");
     }
     for turn in transcript {
-        let who = turn.get("who").and_then(Value::as_str).unwrap_or("?");
+        let who = turn.get("action").or_else(|| turn.get("who")).and_then(Value::as_str).unwrap_or("?");
         let text = turn.get("text").and_then(Value::as_str).unwrap_or("");
         let t = turn.get("t").and_then(Value::as_f64).map(|t| format!(" [{t:.0}s]")).unwrap_or_default();
         out.push_str(&format!("**{who}**{t}: {text}\n\n"));
@@ -224,7 +240,7 @@ const SELECT: &str = "SELECT c.id, c.worker, c.to_number, c.contact, COALESCE(p.
      c.requested_at, c.approved_at, c.started_at, c.ended_at, c.error \
      FROM calls c LEFT JOIN crm_contacts p ON p.id = c.contact AND p.deleted IS NULL";
 
-async fn exec(state: &AppState, sql: &'static str, params: Vec<SqlValue>) -> anyhow::Result<usize> {
+pub(super) async fn exec(state: &AppState, sql: &'static str, params: Vec<SqlValue>) -> anyhow::Result<usize> {
     let slot = Arc::new(Mutex::new(0usize));
     let w = slot.clone();
     state
@@ -239,7 +255,7 @@ async fn exec(state: &AppState, sql: &'static str, params: Vec<SqlValue>) -> any
     Ok(n)
 }
 
-async fn load(state: &AppState, id: &str, with_transcript: bool) -> Option<Value> {
+pub(super) async fn load(state: &AppState, id: &str, with_transcript: bool) -> Option<Value> {
     let id = id.to_string();
     state
         .store
@@ -250,6 +266,7 @@ async fn load(state: &AppState, id: &str, with_transcript: bool) -> Option<Value
             if with_transcript {
                 let raw: String = conn.query_row("SELECT transcript FROM calls WHERE id = ?1", [&id], |r| r.get(0))?;
                 let t: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!([]));
+                row["question"] = super::calls_live::open_question(&row, &t);
                 row["transcript"] = t;
                 let instr: String = conn.query_row("SELECT instructions FROM calls WHERE id = ?1", [&id], |r| r.get(0))?;
                 row["instructions"] = json!(instr);
@@ -277,7 +294,7 @@ async fn contact_for(state: &AppState, number: &str) -> Option<String> {
         .flatten()
 }
 
-async fn emit(state: &AppState, call: &Value, etype: &str) {
+pub(super) async fn emit(state: &AppState, call: &Value, etype: &str) {
     let s = |k: &str| call.get(k).cloned().unwrap_or(Value::Null);
     let id = call["id"].as_str().unwrap_or("");
     let worker = call["worker"].as_str().filter(|w| !w.is_empty()).unwrap_or("owner");
@@ -306,6 +323,9 @@ struct RequestBody {
     goal: String,
     context: String,
     max_minutes: Option<i64>,
+    /// Whose call this is, when the owner places it. A worker's own request is
+    /// always its own, whatever it writes here.
+    worker: String,
 }
 
 async fn request_route(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Json(body): Json<RequestBody>) -> Response {
@@ -314,6 +334,9 @@ async fn request_route(State(state): State<AppState>, headers: HeaderMap, uri: U
         Ok(n) => n,
         Err(e) => return bad(StatusCode::BAD_REQUEST, &e),
     };
+    if let Some(why) = refused_number(&to) {
+        return bad(StatusCode::BAD_REQUEST, why);
+    }
     if body.goal.trim().is_empty() {
         return bad(StatusCode::BAD_REQUEST, "a call needs a goal: what should the call achieve?");
     }
@@ -324,7 +347,20 @@ async fn request_route(State(state): State<AppState>, headers: HeaderMap, uri: U
     // and is held like any worker's call.
     let by_owner = worker.is_none()
         && super::land_approvals::owner_only(&state, &headers, &uri, "call_request_unproven_owner", "place a call without approval").is_ok();
-    let worker = worker.unwrap_or_default();
+    let worker = match worker {
+        Some(w) => w,
+        None if by_owner => {
+            let w = body.worker.trim();
+            if w.is_empty() {
+                return bad(StatusCode::BAD_REQUEST, "which worker is this call for? Its context briefs the call, and it hears how it went");
+            }
+            if !super::session_verbs::valid_session_name(w) || !super::session_verbs::env_path(w).exists() {
+                return bad(StatusCode::NOT_FOUND, &format!("no worker named '{w}'"));
+            }
+            w.to_string()
+        }
+        None => String::new(),
+    };
     let max_minutes = body.max_minutes.unwrap_or(DEFAULT_MAX_MINUTES).clamp(1, MAX_MAX_MINUTES);
     let allowlisted = allowlist(&home).contains(&to);
     let contact = contact_for(&state, &to).await;
@@ -384,7 +420,9 @@ async fn request_route(State(state): State<AppState>, headers: HeaderMap, uri: U
     }
     tracing::info!(target: "amux::calls", call = %id, approved_by, verdict = "call_approved", measured = true,
         n_considered = 1, "a call was approved without a hold");
-    dial(&state, &id).await;
+    // The owner's own call with nothing but a goal is briefed by its worker first.
+    let brief = by_owner && body.context.trim().is_empty();
+    super::calls_live::prepare_and_dial(&state, &id, brief).await;
     let call = load(&state, &id, false).await.unwrap_or(call);
     let code = if call["status"] == "failed" { StatusCode::BAD_GATEWAY } else { StatusCode::CREATED };
     (code, Json(json!({"ok": code.is_success(), "id": id, "status": call["status"], "error": call["error"], "call": call})))
@@ -413,6 +451,11 @@ async fn list_route(State(state): State<AppState>, Query(q): Query<HashMap<Strin
             sql.push_str(&format!(" ORDER BY c.requested_at DESC LIMIT ?{}", params.len()));
             let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
             let rows = query_rows_json(conn, &sql, &refs)?;
+            let mut rows = rows;
+            for row in rows.iter_mut().filter(|r| r["status"] == "in_progress") {
+                let t: String = conn.query_row("SELECT transcript FROM calls WHERE id = ?1", [row["id"].as_str().unwrap_or("")], |r| r.get(0))?;
+                row["question"] = super::calls_live::open_question(row, &serde_json::from_str(&t).unwrap_or(Value::Null));
+            }
             let total: i64 = conn.query_row("SELECT COUNT(*) FROM calls", [], |r| r.get(0))?;
             Ok((rows, total))
         })
@@ -420,7 +463,8 @@ async fn list_route(State(state): State<AppState>, Query(q): Query<HashMap<Strin
     match rows {
         Ok((rows, total)) => Json(json!({
             "calls": rows, "count": rows.len(), "measured": true, "n_considered": total,
-            "bridge_configured": env(&home, "AMUX_CALL_BRIDGE_URL").is_some(),
+            "bridge_configured": super::calls_bridge::missing(&home).is_empty(),
+            "missing": super::calls_bridge::missing(&home),
             "allowlist_count": allowlist(&home).len(),
         }))
         .into_response(),
@@ -471,7 +515,7 @@ async fn approve_route(State(state): State<AppState>, headers: HeaderMap, uri: U
     }
     tracing::info!(target: "amux::calls", call = %id, verdict = "call_approved", measured = true, n_considered = 1,
         "the owner approved a held call");
-    dial(&state, &id).await;
+    super::calls_live::prepare_and_dial(&state, &id, false).await;
     let call = load(&state, &id, false).await.unwrap_or(Value::Null);
     Json(json!({"ok": call["status"] != "failed", "call": call})).into_response()
 }
@@ -506,7 +550,7 @@ async fn decline_route(State(state): State<AppState>, headers: HeaderMap, uri: U
 /// Hand an approved call to the bridge. Claims it (`approved` -> `dialing`)
 /// before the request, so a result that arrives before the bridge answers is
 /// never overwritten, and a second dial of the same call does nothing.
-async fn dial(state: &AppState, id: &str) {
+pub(super) async fn dial(state: &AppState, id: &str) {
     let home = crate::config::amux_home();
     let fail = |why: String| async move {
         let n = exec(
@@ -522,15 +566,13 @@ async fn dial(state: &AppState, id: &str) {
             finish(state, id, &[], None).await;
         }
     };
-    let Some(bridge) = env(&home, "AMUX_CALL_BRIDGE_URL") else {
-        return fail("no call bridge configured (AMUX_CALL_BRIDGE_URL)".to_string()).await;
+    let bridge = match super::calls_bridge::ensure(&home).await {
+        Ok(b) => b,
+        Err(e) => return fail(e).await,
     };
-    let Some(base) = result_base(&home, &bridge) else {
-        return fail("this amux's public address is unknown, so the bridge could not report back \
-                     (set AMUX_CALL_RESULT_BASE or AMUX_PUBLIC_URL)"
-            .to_string())
-        .await;
-    };
+    // amux follows the call by asking the bridge (calls_live.rs). A bridge on a
+    // server is also given an address to push to, when this amux has one.
+    let base = super::calls_bridge::configured(&home).and_then(|b| result_base(&home, &b));
     let token = match mint_token() {
         Ok(t) => t,
         Err(e) => return fail(e).await,
@@ -546,7 +588,7 @@ async fn dial(state: &AppState, id: &str) {
         return;
     }
     let Some(call) = load(state, id, true).await else { return };
-    let base = base.trim_end_matches('/');
+    let push = |leaf: &str| base.as_deref().map(|b| format!("{}/api/calls/{id}/{leaf}", b.trim_end_matches('/')));
     let payload = json!({
         "call_id": id,
         "to": call["to_number"],
@@ -554,8 +596,10 @@ async fn dial(state: &AppState, id: &str) {
         "instructions": call["instructions"],
         "voice": env(&home, "AMUX_CALL_VOICE").unwrap_or_else(|| "Ara".to_string()),
         "max_minutes": call["max_minutes"],
-        "result_url": format!("{base}/api/calls/{id}/result"),
-        "events_url": format!("{base}/api/calls/{id}/events"),
+        "result_url": push("result"),
+        "events_url": push("events"),
+        "worker": call["worker"],
+        "transfer_to": super::calls_live::transfer_number(&home, call["to_number"].as_str().unwrap_or("")),
         "result_token": token,
     });
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build();
@@ -589,6 +633,7 @@ async fn dial(state: &AppState, id: &str) {
     if let Some(c) = load(state, id, false).await {
         emit(state, &c, "call.started").await;
     }
+    super::calls_live::follow(state, id, bridge, false);
 }
 
 /// The bridge's token, checked against this call's stored hash. It rides as
@@ -627,17 +672,7 @@ async fn events_route(State(state): State<AppState>, headers: HeaderMap, Path(id
     }
     let event = body.get("event").or_else(|| body.get("status")).and_then(Value::as_str).unwrap_or("").to_string();
     match event.as_str() {
-        "answered" => {
-            let n = exec(
-                &state,
-                "UPDATE calls SET status = 'in_progress', started_at = COALESCE(started_at, ?2) WHERE id = ?1 AND status = 'dialing'",
-                vec![SqlValue::Text(id.clone()), SqlValue::Real(now_f64())],
-            )
-            .await
-            .unwrap_or(0);
-            tracing::info!(target: "amux::calls", call = %id, applied = n > 0, verdict = "call_answered", measured = true,
-                n_considered = 1, "the callee answered");
-        }
+        "answered" => answered(&state, &id).await,
         "ringing" | "ended" => {
             tracing::info!(target: "amux::calls", call = %id, event = %event, verdict = "call_event", measured = true,
                 n_considered = 1, "the call bridge reported a call event");
@@ -647,6 +682,21 @@ async fn events_route(State(state): State<AppState>, headers: HeaderMap, Path(id
     Json(json!({"ok": true})).into_response()
 }
 
+/// The callee picked up. Pushed by the bridge or read from it, whichever is first.
+pub(super) async fn answered(state: &AppState, id: &str) {
+    let n = exec(
+        state,
+        "UPDATE calls SET status = 'in_progress', started_at = COALESCE(started_at, ?2) WHERE id = ?1 AND status = 'dialing'",
+        vec![SqlValue::Text(id.to_string()), SqlValue::Real(now_f64())],
+    )
+    .await
+    .unwrap_or(0);
+    if n > 0 {
+        tracing::info!(target: "amux::calls", call = %id, verdict = "call_answered", measured = true, n_considered = 1,
+            "the callee answered");
+    }
+}
+
 async fn result_route(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
     if !valid_id(&id) {
         return bad(StatusCode::NOT_FOUND, "no such call");
@@ -654,20 +704,28 @@ async fn result_route(State(state): State<AppState>, headers: HeaderMap, Path(id
     if let Err(r) = authorize_bridge(&state, &headers, &id).await {
         return r;
     }
+    match take_result(&state, &id, &body).await {
+        Ok(path) => Json(json!({"ok": true, "transcript_path": path})).into_response(),
+        Err((code, why)) => bad(code, &why),
+    }
+}
+
+/// How a call ended, taken once: from the bridge's push or from asking it.
+pub(super) async fn take_result(state: &AppState, id: &str, body: &Value) -> Result<Option<String>, (StatusCode, String)> {
     let status = body.get("status").and_then(Value::as_str).unwrap_or("completed");
     if !RESULT_STATUSES.contains(&status) {
-        return bad(StatusCode::BAD_REQUEST, &format!("status must be one of {}", RESULT_STATUSES.join(", ")));
+        return Err((StatusCode::BAD_REQUEST, format!("status must be one of {}", RESULT_STATUSES.join(", "))));
     }
     let transcript: Vec<Value> = body.get("transcript").and_then(Value::as_array).cloned().unwrap_or_default();
     let text = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
     let duration = body.get("duration_s").and_then(Value::as_f64).map(|d| d.round() as i64);
     let n = exec(
-        &state,
+        state,
         "UPDATE calls SET status = ?2, outcome = ?3, summary = ?4, transcript = ?5, duration_s = ?6, ended_at = ?7, \
          error = CASE WHEN ?2 = 'failed' THEN ?8 ELSE error END \
          WHERE id = ?1 AND status IN ('dialing', 'in_progress')",
         vec![
-            SqlValue::Text(id.clone()),
+            SqlValue::Text(id.to_string()),
             SqlValue::Text(status.to_string()),
             SqlValue::Text(text("outcome")),
             SqlValue::Text(text("summary")),
@@ -680,12 +738,11 @@ async fn result_route(State(state): State<AppState>, headers: HeaderMap, Path(id
     .await
     .unwrap_or(0);
     if n == 0 {
-        let now = load(&state, &id, false).await.map(|c| c["status"].as_str().unwrap_or("").to_string()).unwrap_or_default();
-        return bad(StatusCode::CONFLICT, &format!("this call is {now}; a result is only taken once, while it is in flight"));
+        let now = load(state, id, false).await.map(|c| c["status"].as_str().unwrap_or("").to_string()).unwrap_or_default();
+        return Err((StatusCode::CONFLICT, format!("this call is {now}; a result is only taken once, while it is in flight")));
     }
     let recording = body.get("recording_url").and_then(Value::as_str).map(str::to_string);
-    let path = finish(&state, &id, &transcript, recording.as_deref()).await;
-    Json(json!({"ok": true, "transcript_path": path})).into_response()
+    Ok(finish(state, id, &transcript, recording.as_deref()).await)
 }
 
 /// Everything a call that has ended owes: the transcript file, the CRM
@@ -769,6 +826,15 @@ mod tests {
         assert_eq!(normalize_e164("+44 20 7946 0958").unwrap(), "+442079460958");
         for bad in ["", "12345", "call me", "+1+5551234567", "0044207946", "+0123456789"] {
             assert!(normalize_e164(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn premium_rate_numbers_are_refused() {
+        assert!(refused_number("+19005551234").is_some());
+        assert!(refused_number("+12129765550").is_some());
+        for ok in ["+12125551234", "+449005551234", "+18005551234"] {
+            assert!(refused_number(ok).is_none(), "{ok}");
         }
     }
 

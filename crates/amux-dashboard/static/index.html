@@ -861,7 +861,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-artifacts" title="Outputs: the decks, PDFs, pages and images your workers made" onclick="switchView('artifacts')"><span class="tab-ico" data-ic="file-text"></span><span class="tab-lbl">Outputs</span></button>
   <button id="tab-photos" onclick="switchView('photos')"><span class="tab-ico" data-ic="image"></span><span class="tab-lbl">Photos</span></button>
   <button id="tab-email" onclick="switchView('email')"><span class="tab-ico" data-ic="inbox"></span><span class="tab-lbl">Email</span></button>
-  <button id="tab-calls" title="Calls: phone calls workers placed, held calls to approve, transcripts" onclick="switchView('calls')"><span class="tab-ico" data-ic="phone"></span><span class="tab-lbl">Calls</span></button>
+  <button id="tab-calls" title="Calls: phone someone for a worker, follow calls live, approve held ones, read transcripts" onclick="switchView('calls')"><span class="tab-ico" data-ic="phone"></span><span class="tab-lbl">Calls</span></button>
   <button id="tab-connectors" onclick="switchView('connectors')"><span class="tab-ico" data-ic="link"></span><span class="tab-lbl">Connectors</span></button>
   <button id="tab-policies" title="Policies: what workers, groups and apps may do, and what waits for you" onclick="switchView('policies')"><span class="tab-ico" data-ic="lock"></span><span class="tab-lbl">Policies</span></button>
   <button id="tab-boxes" title="Boxes: cloud machines for one goal each, which end on their own" onclick="switchView('boxes')"><span class="tab-ico" data-ic="box"></span><span class="tab-lbl">Boxes</span></button>
@@ -1825,14 +1825,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Chat tab (app.js _chatx*, api/chat_threads.rs): a list of chats and one
      conversation, drawn by the worker Chat tab's renderer. On a phone the
      list and the conversation are two screens. -->
-<div id="calls-view" class="calls-view">
-  <div id="calls-bar" class="calls-bar" role="toolbar" aria-label="Filter calls">
-    <div id="calls-filters" class="calls-filters"></div>
-    <button class="btn calls-refresh" onclick="_callsLoad()" aria-label="Refresh calls"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
-  </div>
-  <div id="calls-note" class="calls-note"></div>
-  <div id="calls-list" class="calls-list"></div>
-</div>
+<!-- Filled by _callsShell('main') (app.js), the same markup a worker's own Calls tab is built from. -->
+<div id="calls-view" class="calls-view"></div>
 <div id="social-view" class="sq-view">
   <!-- The Social scheduler (app.js _sqRender): sections and channels on the
        left, a calendar of post cards by day on the right. On a phone the side
@@ -3862,6 +3856,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="peek-tab" id="peek-tab-cli" onclick="setPeekTab('cli')" title="This chat worker's own conversation in its terminal CLI. While it is open, messages go to it." style="display:none;"><span class="tab-ico" data-ic="terminal"></span><span class="tab-lbl">Terminal</span></button>
     <button class="peek-tab" id="peek-tab-files" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-tab')" title="Open this worker's directory in Files (the same as clicking its path)"><span class="tab-ico" data-ic="folder-open"></span><span class="tab-lbl">Files</span></button>
     <button class="peek-tab" id="peek-tab-outbound" onclick="setPeekTab('outbound')" title="Every message this worker wants to send outside, to approve, edit or discard: the Outbound tab, for this worker"><span class="tab-ico" data-ic="send"></span><span class="tab-lbl">Outbound</span><span class="peek-tab-count" id="peek-tab-outbound-count"></span></button>
+    <button class="peek-tab" id="peek-tab-calls" onclick="setPeekTab('calls')" title="Phone calls made for this worker. A call starts from what the worker knows, can ask it mid-call, and reports back to it"><span class="tab-ico" data-ic="phone"></span><span class="tab-lbl">Calls</span><span class="peek-tab-count" id="peek-tab-calls-count"></span></button>
     <button class="peek-tab" id="peek-tab-sidecars" onclick="setPeekTab('sidecars')" title="Named terminals beside this worker: its CLI and folder, each with its own history; nothing is delivered to them"><span class="tab-ico" data-ic="columns-2"></span><span class="tab-lbl">Sidecars</span><span class="peek-tab-count" id="peek-tab-sidecars-count"></span></button>
     <button class="peek-tab" id="peek-tab-artifacts" onclick="setPeekTab('artifacts')" title="The decks, PDFs, pages and images this worker made"><span class="tab-ico" data-ic="file-text"></span><span class="tab-lbl">Artifacts</span></button>
     <button class="peek-tab" id="peek-tab-apps" onclick="setPeekTab('apps')" title="The apps aligned to this worker: its HTML apps, apps inside amux and public apps and files. Assign one in Apps"><span class="tab-ico" data-ic="app-window"></span><span class="tab-lbl">Apps</span><span class="peek-tab-count" id="peek-tab-apps-count"></span></button>
@@ -4264,6 +4259,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- A worker's own Outbound tab: the Outbound tab's renderer with where='peek' (app.js _ob*). -->
   <div id="peek-outbound-panel" class="peek-tasks-panel" style="padding:0;gap:0;flex-direction:column;">
     <div id="obp-view" class="ob-view-root ob-in-peek" data-where="peek"></div>
+  </div>
+  <!-- A worker's own Calls tab: the Calls tab's renderer with where='peek' (app.js _calls*). -->
+  <div id="peek-calls-panel" class="peek-tasks-panel" style="padding:0;gap:0;flex-direction:column;">
+    <div id="callsp-view" class="calls-view calls-in-peek"></div>
   </div>
   <div id="peek-sidecars-panel" class="peek-tasks-panel sc-panel">
     <div class="sc-head" id="sc-head">

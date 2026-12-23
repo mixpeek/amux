@@ -7317,7 +7317,7 @@ import json, sys, time
 d = json.load(sys.stdin)
 rows = d.get("calls") or []
 if not d.get("bridge_configured"):
-    print("note: no call bridge configured (AMUX_CALL_BRIDGE_URL); approved calls will fail", file=sys.stderr)
+    print("note: calls are not set up yet, missing: " + ", ".join(d.get("missing") or ["?"]), file=sys.stderr)
 for c in rows:
     when = time.strftime("%m-%d %H:%M", time.localtime(c.get("requested_at") or 0))
     who = c.get("contact_name") or c.get("to_number")
@@ -7346,11 +7346,35 @@ turns = c.get("transcript") or []
 if turns:
     print("\ntranscript:")
     for t in turns:
-        print("  %s: %s" % (t.get("who", "?"), t.get("text", "")))'
+        print("  %s: %s" % (t.get("action") or t.get("who", "?"), t.get("text", "")))'
+      ;;
+    tell|answer|transfer|hangup)
+      # A call under way. The words come on stdin, like `amux call`, so quotes
+      # and $(...) arrive as written.
+      local id="${1:-}" text=""
+      [ -n "$id" ] || die "Usage: amux calls $sub <id>"
+      case "$sub" in tell|answer)
+        [ "${2:-}" = "--stdin" ] || die "Usage: amux calls $sub <id> --stdin <<'EOF' ... EOF"
+        text=$(cat) ;;
+      esac
+      printf '%s' "$text" | python3 -c '
+import json, sys
+print(json.dumps({"action": {"tell": "context"}.get(sys.argv[1], sys.argv[1]), "text": sys.stdin.read()}))' "$sub" \
+        | _curl -sk -m 30 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+          --data-binary @- "$AMUX_API/api/calls/$id/control" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit("amux server not responding")
+if not d.get("ok"):
+    sys.exit("not done: " + str(d.get("error") or d))
+print("done")'
       ;;
     -h|--help|help)
-      echo "Usage: amux calls [ls [worker]] | amux calls show <id>" ;;
-    *) die "Usage: amux calls [ls [worker]] | amux calls show <id>" ;;
+      echo "Usage: amux calls [ls [worker]] | show <id> | tell <id> --stdin | answer <id> --stdin | transfer <id> | hangup <id>"
+      echo "tell gives a call under way something to use. answer is the owner's: it settles a question the call asked them." ;;
+    *) die "Usage: amux calls [ls [worker]] | show <id> | tell|answer <id> --stdin | transfer|hangup <id>" ;;
   esac
 }
 

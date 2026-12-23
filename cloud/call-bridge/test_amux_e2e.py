@@ -22,7 +22,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_bridge import phone, free_port  # noqa: E402
+from test_bridge import BRIDGE, phone, free_port  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.local/bin/amux-server-rs")
@@ -48,7 +48,7 @@ def main():
         f.write(f"AMUX_CALL_BRIDGE_URL={bridge}/s3cret\nAMUX_OWNER_NAME=Alex Owner\n")
     benv = dict(os.environ, BRIDGE_PORT=str(bport), BRIDGE_SECRET="s3cret", BRIDGE_PUBLIC_URL=bridge, BRIDGE_FAKE_DIAL="1")
     blog = open(os.path.join(TMP, "bridge.log"), "w")
-    bproc = subprocess.Popen([sys.executable, os.path.join(HERE, "bridge.py")], env=benv, stdout=blog, stderr=subprocess.STDOUT)
+    bproc = subprocess.Popen([sys.executable, BRIDGE], env=benv, stdout=blog, stderr=subprocess.STDOUT)
     aenv = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "AMUX_SESSION", "AMUX_URL")}
     aenv.update(AMUX_HOME=HOME, AMUX_RS_PORT=str(aport), AMUX_NO_SELF_ADOPT="1", TMUX_TMPDIR=os.path.join(HOME, "tmux"))
     alog = open(os.path.join(TMP, "server.log"), "w")

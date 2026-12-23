@@ -306,7 +306,8 @@ async fn a_held_call_is_approved_dialed_and_reported_back() {
     assert_eq!(r.status().as_u16(), 502);
     let failed: Value = r.json().await.unwrap();
     assert_eq!(failed["status"], "failed");
-    assert_eq!(failed["error"], "no call bridge configured (AMUX_CALL_BRIDGE_URL)");
+    let why = failed["error"].as_str().unwrap_or("");
+    assert!(why.contains("not set up") && why.contains("XAI_API_KEY"), "the missing settings are named: {why}");
     let fid = failed["id"].as_str().unwrap();
     assert!(home.join("calls").join(format!("{fid}.md")).exists(), "a failed call still leaves its record");
     assert_eq!(get("/api/calls".into()).await["bridge_configured"], false);

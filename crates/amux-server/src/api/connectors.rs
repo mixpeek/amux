@@ -413,9 +413,9 @@ const REGISTRY: &[Provider] = &[
         label: "Phone calls",
         category: "Voice",
         auth: Auth::ApiKeys {
-            keys: &["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM", "XAI_API_KEY", "AMUX_CALL_BRIDGE_URL"],
+            keys: super::calls_bridge::KEYS,
         },
-        setup_note: "A Twilio account SID, auth token and the number calls come from (E.164, e.g. +15551234567), an xAI API key with realtime voice, and the URL of the call bridge on the amux cloud host. A worker places a call with `amux call <number> --stdin`; numbers outside AMUX_CALL_ALLOWLIST wait for your approval in the Calls tab.",
+        setup_note: "A Twilio account SID, auth token and the number calls come from (E.164, e.g. +15551234567), and an xAI API key. amux runs the call itself and is reached through Tailscale Funnel while one is under way. Call from the Calls tab, or a worker asks with `amux call <number> --stdin`, which waits for your approval unless the number is in AMUX_CALL_ALLOWLIST.",
         docs: "https://www.twilio.com/docs/voice/media-streams",
         test_url: "",
     },
@@ -1895,6 +1895,10 @@ async fn set_credentials(headers: HeaderMap, Path(id): Path<String>, Json(body):
     // needs (api/social_oauth.rs); the token stays the connector's own key.
     if let Some(spec) = social_oauth::spec(&id).filter(|_| d.builtin) {
         allowed.extend(social_oauth::client_envs(spec));
+    }
+    // Optional: a call bridge on a server, instead of the one amux runs here.
+    if d.builtin && id == "phone" {
+        allowed.push("AMUX_CALL_BRIDGE_URL");
     }
     let Some(obj) = body.as_object() else {
         return (
