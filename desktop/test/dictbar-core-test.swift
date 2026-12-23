@@ -63,9 +63,31 @@ func check(_ label: String, _ ok: Bool, _ detail: @autoclosure () -> String = ""
         check("a rewritten sentence teaches nothing", taught("ship the pricing page today", "I think we should wait on that") == [])
 
         keysAndRestores()
+        doubleTapAndPrefs()
         print(fails == 0 ? "PASS: \(ran) checks" : "\(fails) of \(ran) FAILED")
         exit(fails == 0 ? 0 : 1)
     }
+}
+
+/// 🌐🌐 starts a hands-free take in any app; the prefs file from before it still reads.
+func doubleTapAndPrefs() {
+    var d = DictDoubleTap()
+    check("one tap is not a double tap", !d.tap(pressed: 0, released: 0.1))
+    check("a second tap soon after is", d.tap(pressed: 0.3, released: 0.38))
+    check("and the count starts again after it", !d.tap(pressed: 0.5, released: 0.55))
+    d.reset()
+    _ = d.tap(pressed: 10, released: 10.1)
+    check("a second tap too late is a first tap", !d.tap(pressed: 10.7, released: 10.75) && d.tap(pressed: 10.9, released: 10.95))
+    d.reset()
+    _ = d.tap(pressed: 20, released: 20.1)
+    check("a long press between breaks the pair", !d.tap(pressed: 20.2, released: 20.9) && !d.tap(pressed: 21.0, released: 21.05))
+
+    let old = #"{"holdKey":"fn","toggleChord":"","muteOutput":true}"#.data(using: .utf8)!
+    let p = try? JSONDecoder().decode(DictMacPrefs.self, from: old)
+    check("a prefs file from before double tap still reads, and double tap is on", p?.muteOutput == true && p?.doubleTapOn == true, "\(String(describing: p))")
+    var off = p ?? DictMacPrefs(); off.doubleTap = false
+    let back = (try? JSONEncoder().encode(off)).flatMap { try? JSONDecoder().decode(DictMacPrefs.self, from: $0) }
+    check("off is kept", back?.doubleTapOn == false)
 }
 
 /// The hold key, the toggle shortcut, and what a take changes and puts back.

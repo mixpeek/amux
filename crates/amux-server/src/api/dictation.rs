@@ -430,6 +430,83 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
             .unwrap_or_default()
     };
     let language = super::dictation_clean::engine_language(&settings.language);
+    // The shared transcription setting (Settings > Connect > Transcription)
+    // decides which engines may run; Recordings follow the same one.
+    let pref = {
+        let store = state.store.clone();
+        tokio::task::spawn_blocking(move || store.read().map(|c| super::transcription::pref(&c)))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(super::transcription::Pref::Auto)
+    };
+    // OPENAI FIRST when it is the chosen engine (owner, 2026-12-22: "set up
+    // GPT latest speech to text model for dictation"). Every take with audio
+    // goes to it, a take the Mac or phone already heard on device included,
+    // because its words are the better ones. When it fails, or hears nothing
+    // where the device heard words, the take goes on exactly as before: the
+    // device's words, then the local engine, then Gemini. A take the client
+    // already cleaned and showed (`cleaned`) is kept as shown.
+    if pref == super::transcription::Pref::OpenAI && pre_cleaned.is_none() {
+        let key = super::transcription::openai_key();
+        match (key, keep_audio.as_ref()) {
+            (Some(key), Some(audio)) => {
+                let store = state.store.clone();
+                let sess = session.clone();
+                let (prompt, keywords) = tokio::task::spawn_blocking(move || store.read().map(|c| openai_vocab(&c, &sess)))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
+                let started = std::time::Instant::now();
+                let heard = super::transcription::openai_transcribe(
+                    &key, &mime, audio, &prompt, &keywords, language.as_deref(), openai_timeout_s(dur_ms),
+                )
+                .await;
+                let ms = started.elapsed().as_millis() as u64;
+                let device_words = device_text.as_ref().map(|(t, _)| t.split_whitespace().count()).unwrap_or(0);
+                match heard {
+                    Ok(t) if t.is_empty() && device_words > 0 => {
+                        tracing::warn!(ms, dur_ms, device_words, model = %super::transcription::openai_model(),
+                            measured = true, n_considered = 1, verdict = "dictation_openai_empty_kept_device",
+                            "[dictation] OpenAI heard nothing where the device heard words; the device's words are kept");
+                    }
+                    Ok(t) => {
+                        tracing::info!(ms, dur_ms, words = t.split_whitespace().count(), device_words,
+                            keywords = keywords.len(), model = %super::transcription::openai_model(),
+                            measured = true, n_considered = 1, verdict = "dictation_openai_heard",
+                            "[dictation] OpenAI transcribed the take");
+                        let store = state.store.clone();
+                        let raw = t.clone();
+                        let fixed = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+                            let conn = store.read()?;
+                            let t = correct_words(&raw, &dict_rows(&conn), &dn_targets(&conn));
+                            Ok(expand_snippets(&t, &snippet_rows(&conn)))
+                        })
+                        .await;
+                        text = match fixed {
+                            Ok(Ok(t)) => t,
+                            Ok(Err(e)) => return internal(e),
+                            Err(e) => return internal(e),
+                        };
+                        raw_text = Some(t);
+                        engine = "openai";
+                        device_text = None;
+                    }
+                    Err(e) => {
+                        tracing::warn!(ms, dur_ms, error = %e, device_words, measured = true, n_considered = 1,
+                            verdict = "dictation_openai_failed",
+                            "[dictation] OpenAI could not transcribe the take; falling back");
+                    }
+                }
+            }
+            (None, _) => {
+                tracing::warn!(measured = true, n_considered = 1, verdict = "dictation_openai_no_key",
+                    "[dictation] the engine is OpenAI but OPENAI_API_KEY is not set; falling back");
+            }
+            (Some(_), None) => {}
+        }
+    }
     let device_engine: String;
     let mut final_pass_used = false;
     if let Some((t, e)) = device_text {
@@ -438,6 +515,19 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
         // stay when it is off, fails, hears nothing or runs out of time.
         let audio_len = keep_audio.as_ref().map(|a| a.len()).unwrap_or(0);
         let want = final_pass_wanted(&settings.final_pass, final_ask, dur_ms, audio_len, pre_cleaned.is_some());
+        // Gemini chosen by name hears every take, as OpenAI does above (owner,
+        // 2026-12-22: "we should be able to select dictation between local
+        // model GPT and Gemini"). Automatic keeps the device's words unless
+        // the final-pass setting asks; Local keeps on-device words, which are
+        // local already.
+        let want = match want {
+            None if pref == super::transcription::Pref::Gemini && audio_len > 0 && pre_cleaned.is_none() && final_ask != Some(false) => {
+                tracing::info!(dur_ms, measured = true, n_considered = 1, verdict = "dictation_gemini_chosen_hears_take",
+                    "[dictation] Gemini is the chosen engine; it hears this device take");
+                Some(true)
+            }
+            w => w,
+        };
         let mut better: Option<(String, &'static str)> = None;
         if let (Some(allow_gemini), Some(audio)) = (want, keep_audio.clone()) {
             better = final_pass(&state, audio, &mime, allow_gemini, language.clone(), &t, dur_ms).await;
@@ -473,16 +563,6 @@ async fn dictate_take(state: AppState, q: DictateQuery, req: Request) -> Respons
         }
         engine = device_engine.as_str();
     }
-    // The shared transcription setting (Settings > Connect > Transcription)
-    // decides which engines may run; Recordings follow the same one.
-    let pref = {
-        let store = state.store.clone();
-        tokio::task::spawn_blocking(move || store.read().map(|c| super::transcription::pref(&c)))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or(super::transcription::Pref::Auto)
-    };
     let use_local = pref != super::transcription::Pref::Gemini;
     let use_gemini = pref != super::transcription::Pref::Local;
     // LOCAL FIRST (py:72108-72119). Whisper's raw output mangles every
@@ -905,6 +985,21 @@ pub(crate) async fn transcribe_clip(state: &AppState, raw: &[u8], mime: &str) ->
             .and_then(Result::ok)
             .unwrap_or(super::transcription::Pref::Auto)
     };
+    if pref == super::transcription::Pref::OpenAI && raw.len() <= DICTATION_MAX_BYTES {
+        if let Some(key) = super::transcription::openai_key() {
+            let store = state.store.clone();
+            let (prompt, keywords) = tokio::task::spawn_blocking(move || store.read().map(|c| openai_vocab(&c, "")))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            match super::transcription::openai_transcribe(&key, mime, raw, &prompt, &keywords, Some("en"), 180).await {
+                Ok(t) => return Ok((t, "openai")),
+                Err(e) => tracing::warn!(error = %e, measured = true, n_considered = 1, verdict = "transcribe_clip_openai_failed",
+                    "[dictation] OpenAI could not transcribe the clip; falling back"),
+            }
+        }
+    }
     let mut why = String::new();
     if pref != super::transcription::Pref::Gemini && whisper_available().await {
         let store = state.store.clone();
@@ -2056,6 +2151,46 @@ fn dictation_prompt(conn: &rusqlite::Connection, session: &str) -> String {
         parts.push(vocab);
     }
     parts.join("\n")
+}
+
+/// What OpenAI's `gpt-transcribe` is told: `prompt` is unstructured context
+/// about the speaker (Dictation settings > About you) and the box the words
+/// go to; `keywords` are the exact spellings it should prefer: the
+/// dictionary's written forms, worker names and, when switched on, contacts.
+/// Same sources the Gemini prompt reads, in the shape OpenAI documents.
+pub(crate) fn openai_vocab(conn: &rusqlite::Connection, session: &str) -> (String, Vec<String>) {
+    let settings = read_settings(conn);
+    let mut prompt: Vec<String> = vec!["Voice dictation for amux, a terminal session manager for AI coding agents.".into()];
+    if !session.is_empty() {
+        prompt.push(format!("Dictating to the worker \"{session}\"."));
+    }
+    if !settings.context.trim().is_empty() {
+        prompt.push(settings.context.trim().to_string());
+    }
+    // The newest words first: the ones you are teaching it now.
+    let mut words: Vec<String> = conn
+        .prepare("SELECT word, correct FROM dictation_dict ORDER BY created DESC, id DESC LIMIT 60")
+        .and_then(|mut s| {
+            s.query_map([], |r| {
+                let (w, c): (String, String) = (r.get(0)?, r.get(1)?);
+                Ok(if c.trim().is_empty() { w } else { c })
+            })
+            .map(|it| it.flatten().collect())
+        })
+        .unwrap_or_default();
+    if settings.workers {
+        words.extend(session_env_stems().into_iter().take(30));
+    }
+    if settings.contacts {
+        words.extend(contact_names(conn).into_iter().take(10));
+    }
+    (truncate_chars(&prompt.join(" "), 1500), words)
+}
+
+fn openai_timeout_s(dur_ms: i64) -> u64 {
+    // Long takes take longer; a 15-minute take must not be cut at a short-take limit.
+    let base = std::env::var("AMUX_DICTATION_OPENAI_TIMEOUT_S").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(20u64);
+    base + (dur_ms.max(0) as u64) / 10_000
 }
 
 /// Python `base64.b64decode` default mode discards non-alphabet characters
@@ -3944,6 +4079,100 @@ pub(crate) mod tests {
         assert_eq!(row, Some(("keep this one".into(), "mac_global".into(), "Notes".into())));
         let (_, v) = send(&app, "GET", "/api/dictation/history", None).await;
         assert_eq!((v["items"][0]["source"].as_str(), v["items"][0]["app"].as_str()), (Some("mac_global"), Some("Notes")), "{v}");
+    }
+
+    /// Transcription = OpenAI: a take with audio goes to gpt-transcribe first,
+    /// the Mac's on-device words included, in the documented request shape;
+    /// a failure keeps the device's words; silence is not escalated.
+    #[tokio::test]
+    async fn openai_hears_the_take_first_and_never_costs_the_take() {
+        let _guard = ENGINE_LOCK.lock().await;
+        set_overrides(Some(false), Some(""), None); // no local engine, no Gemini
+        let set_openai = |base: String| *crate::api::transcription::OPENAI_OVERRIDE.lock().unwrap() = Some(("sk-test".into(), base));
+        let (app, dir) = app();
+        let conn = rusqlite::Connection::open(dir.path().join("dictation-api-test.db")).unwrap();
+        conn.execute("INSERT INTO prefs (key, value) VALUES ('transcription_engine', 'openai')", []).unwrap();
+        conn.execute("INSERT INTO dictation_dict (word, correct, created) VALUES ('mixed peak', 'Mixpeek', 1)", []).unwrap();
+        let audio = { use base64::Engine as _; base64::engine::general_purpose::STANDARD.encode(b"FAKE-M4A-BYTES") };
+        let take = |clip: &str, text: Option<&str>| {
+            let mut b = json!({"audio": audio, "mime": "audio/mp4", "source": "mac_global", "dur_ms": 1800});
+            if let Some(t) = text { b["text"] = json!(t); b["engine"] = json!("apple"); }
+            (format!("/api/dictate?clip={clip}"), b)
+        };
+
+        // 1. OpenAI's words replace the device's.
+        let (base, log) = fake_upstream(StatusCode::OK, r#"{"text": "ship mixed peak", "languages": [{"code": "en"}]}"#).await;
+        set_openai(base);
+        let (path, body) = take("oa1", Some("ship mix peek"));
+        let (st, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!((v["engine"].as_str(), v["text"].as_str()), (Some("openai"), Some("ship Mixpeek")), "the dictionary still applies: {v}");
+        let seen = log.lock().unwrap().first().cloned().expect("the take reached OpenAI");
+        assert_eq!((seen.method.as_str(), seen.path_and_query.as_str()), ("POST", "/audio/transcriptions"));
+        assert!(seen.headers.iter().any(|(k, v)| k == "authorization" && v == "Bearer sk-test"));
+        let sent = String::from_utf8_lossy(&seen.body).to_string();
+        for want in ["name=\"model\"\r\n\r\ngpt-transcribe\r\n", "name=\"keywords[]\"\r\n\r\nMixpeek\r\n",
+                     "name=\"languages[]\"\r\n\r\nen\r\n", "filename=\"take.m4a\"", "FAKE-M4A-BYTES"] {
+            assert!(sent.contains(want), "missing {want:?} in {sent}");
+        }
+
+        // 2. OpenAI fails: the device's words are kept, nothing is lost.
+        let (base, _) = fake_upstream(StatusCode::INTERNAL_SERVER_ERROR, r#"{"error": {"message": "boom sk-abc123"}}"#).await;
+        set_openai(base);
+        let (path, body) = take("oa2", Some("keep these words"));
+        let (st, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!((st, v["engine"].as_str(), v["text"].as_str()), (StatusCode::OK, Some("apple"), Some("keep these words")), "{v}");
+
+        // 3. OpenAI hears nothing where the device heard words: device kept.
+        let (base, _) = fake_upstream(StatusCode::OK, r#"{"text": ""}"#).await;
+        set_openai(base);
+        let (path, body) = take("oa3", Some("still mine"));
+        let (_, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!((v["engine"].as_str(), v["text"].as_str()), (Some("apple"), Some("still mine")), "{v}");
+
+        // 4. A browser take with no speech is an empty answer, not a 503 from
+        //    escalating silence to an engine this server does not have.
+        let (path, body) = take("oa4", None);
+        let (st, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!((st, v["engine"].as_str(), v["text"].as_str()), (StatusCode::OK, Some("openai"), Some("")), "{v}");
+
+        *crate::api::transcription::OPENAI_OVERRIDE.lock().unwrap() = None;
+        set_overrides(None, None, None);
+    }
+
+    /// Gemini chosen in the Dictation tab hears the Mac's and phone's takes
+    /// too (owner, 2026-12-22: "select dictation between local model GPT and
+    /// Gemini"); Automatic with the final pass off keeps the device's words.
+    #[tokio::test]
+    async fn gemini_chosen_hears_a_device_take_and_automatic_does_not() {
+        let _guard = ENGINE_LOCK.lock().await;
+        let (base, log) = fake_upstream(StatusCode::OK, r#"{"candidates": [{"content": {"parts": [{"text": "ship the pricing page"}]}}]}"#).await;
+        set_overrides(Some(false), Some("test-key"), Some(base));
+        let (app, dir) = app();
+        let conn = rusqlite::Connection::open(dir.path().join("dictation-api-test.db")).unwrap();
+        let audio = { use base64::Engine as _; base64::engine::general_purpose::STANDARD.encode(b"FAKE-M4A-BYTES") };
+        let take = |clip: &str| (format!("/api/dictate?clip={clip}"),
+            json!({"audio": audio, "mime": "audio/mp4", "source": "mac_global", "dur_ms": 1800, "text": "ship the prizing page", "engine": "apple"}));
+
+        let (path, body) = take("gm-auto");
+        let (st, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!((st, v["engine"].as_str(), v["text"].as_str()), (StatusCode::OK, Some("apple"), Some("ship the prizing page")), "{v}");
+        assert_eq!(log.lock().unwrap().len(), 0, "Automatic kept the device's words without asking Gemini");
+
+        conn.execute("INSERT INTO prefs (key, value) VALUES ('transcription_engine', 'gemini')", []).unwrap();
+        let (path, body) = take("gm-chosen");
+        let (st, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!((st, v["engine"].as_str(), v["text"].as_str()), (StatusCode::OK, Some("gemini"), Some("ship the pricing page")), "{v}");
+        assert_eq!(log.lock().unwrap().len(), 1, "the take reached Gemini");
+
+        // A take the client already cleaned and showed is kept as shown.
+        let (path, mut body) = take("gm-cleaned");
+        body["cleaned"] = json!(true);
+        body["raw"] = json!("ship the prizing page");
+        let (_, v) = send(&app, "POST", &path, Some(body)).await;
+        assert_eq!(v["engine"].as_str(), Some("apple"), "{v}");
+        assert_eq!(log.lock().unwrap().len(), 1, "no second Gemini call");
+        set_overrides(None, None, None);
     }
 
     #[test]

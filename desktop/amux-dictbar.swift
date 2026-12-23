@@ -61,6 +61,7 @@ final class GlobalDictation {
     /// Reads the dictionary again: at start, after each take and after a word
     /// is learned, so one added on the phone reaches the next take here.
     func refreshDictionary() {
+        refreshServerEngine()
         (NSApp.delegate as? AppDelegate)?.api("/api/dictation/dict") { [weak self] obj in
             guard let self = self, let rows = obj as? [[String: Any]] else { dlog("verdict=global_dictation_dict_unread kept=\(self?.dictionary.count ?? 0)"); return }
             let now = rows.prefix(500).compactMap { d -> DictRow? in
@@ -111,14 +112,16 @@ final class GlobalDictation {
         if let m = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { [weak self] e in
             guard let self = self else { return e }
             if e.type == .flagsChanged, self.held, Self.prefs.hold.isDown(keyCode: e.keyCode, flags: e.modifierFlags.rawValue) == false {
-                self.globeChanged(down: false)
+                self.globeChanged(down: false, at: e.timestamp)
             } else if !desktopTestMode {
                 self.amuxFrontKey(keyCode: e.type == .flagsChanged ? e.keyCode : nil, flags: e.modifierFlags.rawValue)
             }
             return e
         }) { monitors.append(m) }
         adoptLeftovers()
+        syncStandingGlobe()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.standingGlobe = false
             self?.releaseHolds(why: "quit", globeDelay: 0)
         }
         if let why = applyChord() { dlog("verdict=global_dictation_toggle_key_refused why=\(why.replacingOccurrences(of: " ", with: "_"))") }
@@ -168,18 +171,22 @@ final class GlobalDictation {
     private func fnOwner() -> String? { Self.prefs.hold == .fn ? fnOwnerName : nil }
 
     private func globalEvent(_ e: NSEvent) {
-        if e.type == .flagsChanged { holdKeyEvent(keyCode: e.keyCode, flags: e.modifierFlags.rawValue); return }
+        if e.type == .flagsChanged { holdKeyEvent(keyCode: e.keyCode, flags: e.modifierFlags.rawValue, at: e.timestamp); return }
         // A key with 🌐 (fn+arrow is Home or End) is not dictation.
         if down && !held { used = true; cancelPrelisten() }
     }
 
-    private func globeChanged(down isDown: Bool) {
+    /// `at` is when the key moved (NSEvent.timestamp, seconds since boot), so
+    /// a busy main thread cannot stretch a tap into a hold: at a load of 150 a
+    /// 0.25 s tap read 0.4 s by the time it was handled, and 🌐🌐 missed.
+    private func globeChanged(down isDown: Bool, at: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if isDown {
             guard !down else { return }
             down = true; used = false
             if running { return }   // a take started by a click: 🌐 ends it on release
             if let who = fnOwner() { dlog("verdict=global_dictation_fn_left_to app=\(who.replacingOccurrences(of: " ", with: "_"))"); used = true; return }
             pressedAt = Date()
+            pressedUp = at
             target = NSWorkspace.shared.frontmostApplication
             startMic()   // listening already, in case this is a hold
             holdWork?.cancel()
@@ -189,15 +196,74 @@ final class GlobalDictation {
                 self.begin(how: Self.prefs.hold.rawValue)
             }
             holdWork = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: w)
+            // With double tap on, a press is a hold only once it outlasts a
+            // tap: a 0.25 s second tap became a hold, and its release ended
+            // the take it should have kept open (owner, 2026-12-22: "double
+            // click the globe ... it keeps the dictation thing open"). The
+            // microphone is already listening, so the wait loses no words.
+            let holdAfter = Self.prefs.doubleTapOn ? doubleTap.maxPress + 0.02 : 0.2
+            DispatchQueue.main.asyncAfter(deadline: .now() + holdAfter, execute: w)
         } else {
             guard down else { return }
             down = false
             holdWork?.cancel()
-            if held { held = false; finish() }
-            else if running { finish() }       // 🌐 tapped during a clicked take
-            else { cancelPrelisten() }
+            let pressMs = Int((at - pressedUp) * 1000)
+            if held {
+                held = false
+                // The hold timer can run before a late release is handled; by
+                // the key's own times this was the second tap of a pair, so
+                // the take it started stays open.
+                if !used, Self.prefs.doubleTapOn, doubleTap.tap(pressed: pressedUp, released: at) {
+                    dlog("verdict=global_dictation_double_tap app=\(target?.bundleIdentifier ?? "-") press_ms=\(pressMs) from=hold stays_open=1")
+                } else { doubleTap.reset(); finish() }
+            }
+            else if running { finish() }       // 🌐 tapped during a clicked or double-tapped take
+            else if !used, Self.prefs.doubleTapOn, doubleTap.tap(pressed: pressedUp, released: at) {
+                // 🌐🌐 in any app: hands-free until the next tap (owner,
+                // 2026-12-22: "The double click globe thing should work and be
+                // configurable in hotkeys"). The microphone this press opened
+                // is still listening, so nothing said after the tap is lost.
+                dlog("verdict=global_dictation_double_tap app=\(target?.bundleIdentifier ?? "-") press_ms=\(pressMs) stays_open=1")
+                begin(how: "double_tap")
+            }
+            else {
+                if !used, Self.prefs.doubleTapOn {
+                    // A tap that did not make a pair says why, so a missed 🌐🌐 is in the log.
+                    dlog("verdict=global_dictation_tap press_ms=\(pressMs) max_press_ms=\(Int(doubleTap.maxPress * 1000)) paired=0")
+                }
+                cancelPrelisten()
+            }
         }
+    }
+    private var pressedUp: TimeInterval = 0
+    private var doubleTap = DictDoubleTap()
+
+    /// 🌐🌐 and macOS's own Globe action cannot share the key: with "Show
+    /// Emoji" or "Start Dictation (press twice)" the same two taps open the
+    /// picker or Apple's dictation beside amux's take. While double tap is on
+    /// with 🌐 as the hold key, the action is held off (written to the restore
+    /// file first, as a take does) and comes back when double tap is turned
+    /// off, the key changes, or amux quits; a crash is put back at next launch.
+    fileprivate var standingGlobe = false
+    func syncStandingGlobe() {
+        let want = Self.prefs.hold == .fn && Self.prefs.doubleTapOn && fnOwnerName == nil
+        guard want != standingGlobe, let g = Self.globeAction else { return }
+        standingGlobe = want
+        dlog("verdict=dictation_globe_action op=\(want ? "hold" : "release") how=double_tap_standing \(want ? g.hold() : (running ? "result=kept_for_take" : g.release()))")
+    }
+
+    /// A page in amux is dictating, and its own pill shows the take, so the bar
+    /// steps aside until the last page take ends: two dictation controls showed
+    /// at once (owner, 2026-12-22: "note how theres 2 dictations").
+    private var hiddenForPage = false
+    func pageTake(_ on: Bool) {
+        guard let b = bar, !running else { return }
+        if on, b.visible { b.hide(); hiddenForPage = true }
+        else if !on, hiddenForPage {
+            hiddenForPage = false
+            if !UserDefaults.standard.bool(forKey: "dictationBarHidden") { b.show() }
+        } else { return }
+        dlog("verdict=global_dictation_bar_page_take on=\(on ? 1 : 0)")
     }
 
     private func clicked() {
@@ -244,6 +310,31 @@ final class GlobalDictation {
         }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
         let e = AVAudioEngine()
+        pending = []
+        do {
+            try openMic(e)
+            engine = e
+            listening = true
+            micAt = Date()
+            // A device change under the take (AirPods connecting, the default
+            // input moving) stops the engine and leaves digital silence; the
+            // take reopens the microphone (amux-dictation-core.swift reopenMic).
+            configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in
+                guard let self = self, let e = self.engine else { return }
+                e.inputNode.removeTap(onBus: 0)
+                e.stop()
+                do { try self.openMic(e); dlog("verdict=global_dictation_mic_reopened running=\(self.running ? 1 : 0)") }
+                catch { dlog("verdict=global_dictation_mic_reopen_failed error=\(error.localizedDescription)") }
+            }
+        } catch {
+            e.inputNode.removeTap(onBus: 0)
+            dlog("verdict=global_dictation_mic_failed error=\(error.localizedDescription)")
+        }
+    }
+    private var configObserver: NSObjectProtocol?
+
+    /// Points `e` at the chosen microphone (or the default), taps it and starts it.
+    private func openMic(_ e: AVAudioEngine) throws {
         let node = e.inputNode
         let name = input
         if !name.isEmpty, let dev = recorderInputDevices().first(where: { $0.name == name }), let unit = node.audioUnit {
@@ -253,19 +344,13 @@ final class GlobalDictation {
             if st != noErr { dlog("verdict=global_dictation_input_switch_failed status=\(st)") }
         }
         let fmt = node.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { dlog("verdict=global_dictation_no_input"); return }
-        pending = []
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+            dlog("verdict=global_dictation_no_input")
+            throw DictationError.unavailable("no microphone input is available")
+        }
         node.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.heard(buf) }
         e.prepare()
-        do {
-            try e.start()
-            engine = e
-            listening = true
-            micAt = Date()
-        } catch {
-            node.removeTap(onBus: 0)
-            dlog("verdict=global_dictation_mic_failed error=\(error.localizedDescription)")
-        }
+        try e.start()
     }
 
     /// Audio before the recognizer is ready waits in `pending`, then goes in first.
@@ -281,6 +366,7 @@ final class GlobalDictation {
     }
 
     private func stopMic() {
+        if let o = configObserver { NotificationCenter.default.removeObserver(o); configObserver = nil }
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
@@ -378,6 +464,30 @@ final class GlobalDictation {
                 self.running = false
                 self.prepare()
                 let ms = Int(stopAt.timeIntervalSince(self.pressedAt) * 1000)
+                // The server's engine is OpenAI: its words are typed, Apple's
+                // only when it does not answer in time.
+                if self.serverFirst, !cancelled, !tooLong, r.ms >= 300, (r.audio?.count ?? 0) > 2000 {
+                    self.bar?.say("Writing\u{2026}", seconds: Self.serverWait(ms: ms) + 2)
+                    self.serverWords(r, ms: ms) { [weak self] heard, by in
+                        guard let self = self else { return }
+                        let apple = dictApply(r.text, self.dictionary)
+                        let server = heard ?? ""
+                        let text = server.isEmpty ? apple : server
+                        self.bar?.unsay()
+                        self.lastStopToTextMs = Int(Date().timeIntervalSince(stopAt) * 1000)
+                        let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
+                        dlog("verdict=global_dictation_done words=\(words) ms=\(ms) stop_to_text_ms=\(self.lastStopToTextMs) by=\(server.isEmpty ? "apple" : "server") server_engine=\(by) apple_words=\(apple.split(separator: " ").count) app=\(self.target?.bundleIdentifier ?? "-")")
+                        guard !text.isEmpty else {
+                            self.electronDone(why: "empty")
+                            self.bar?.say("Heard nothing", seconds: 1.5)
+                            return
+                        }
+                        let pasted = self.paste(text)
+                        if pasted { self.watchEdits(of: text) } else { self.electronDone(why: "not_pasted") }
+                        self.refreshDictionary()
+                    }
+                    return
+                }
                 guard !r.text.isEmpty else {
                     // The Mac heard no words, but a take with sound goes to the
                     // server, which transcribes it into Dictation history.
@@ -499,7 +609,7 @@ final class GlobalDictation {
     private var sending = Set<String>()
     private var flushTimer: Timer?
 
-    private func save(_ r: DictationResult, ms: Int) {
+    private func save(_ r: DictationResult, ms: Int, answered: ((Any?) -> Void)? = nil) {
         var body: [String: Any] = ["mime": "audio/mp4", "dur_ms": ms,
                                    "session": "", "source": "mac_global", "app": target?.localizedName ?? ""]
         // No words from the Mac: the server transcribes the audio itself.
@@ -515,21 +625,78 @@ final class GlobalDictation {
             dlog("verdict=global_dictation_outbox_write_failed error=\(error.localizedDescription)")
             (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body, timeout: Self.saveTimeout) { obj in
                 if obj == nil { dlog("verdict=global_dictation_save_failed queued=0") }
+                answered?(obj)
             }
             return
         }
-        send(clip)
+        send(clip, answered: answered)
+    }
+
+    // ── The server's words (owner, 2026-12-22: GPT speech to text, "the
+    // dictation should work anywhere on my Mac") ──
+    // When the server's engine is OpenAI, a take's audio goes up as its
+    // history save always did, and what comes back is typed: OpenAI's words with
+    // the dictionary, snippets and formatting applied. One request, one clip id,
+    // so it is never a second row. No answer in time (offline, slow): Apple's
+    // words are typed, and the take stays queued and is saved later.
+
+    /// The engine the server dictates with, as it last said (GET /api/transcription).
+    private var serverEngine: String {
+        get { UserDefaults.standard.string(forKey: "globalDictationServerEngine") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "globalDictationServerEngine") }
+    }
+    /// GPT or Gemini chosen by name in the Dictation tab, and able to answer:
+    /// the bar types that engine's words. Automatic and Local type Apple's.
+    var serverFirst: Bool { serverEngine == "openai" || serverEngine == "gemini" }
+
+    func refreshServerEngine() {
+        (NSApp.delegate as? AppDelegate)?.api("/api/transcription") { [weak self] obj in
+            guard let self = self, let o = obj as? [String: Any] else { return }
+            // The choice (`engine`) counts only when it is what takes use: an
+            // OpenAI choice with no key falls back, and Automatic may use
+            // Gemini without anyone having chosen it.
+            let chosen = o["engine"] as? String ?? ""
+            let uses = ((o["dictate"] as? [String: Any])?["uses"] as? [String: Any])?["engine"] as? String ?? ""
+            let e = chosen == uses ? chosen : (uses.isEmpty ? "" : "auto:" + uses)
+            guard e != self.serverEngine else { return }
+            self.serverEngine = e
+            dlog("verdict=global_dictation_server_engine engine=\(e.isEmpty ? "-" : e) server_first=\(self.serverFirst ? 1 : 0)")
+        }
+    }
+
+    /// How long a take waits for the server's words before Apple's are typed.
+    static func serverWait(ms: Int) -> TimeInterval {
+        let base = Double(ProcessInfo.processInfo.environment["AMUX_DICTATION_SERVER_WAIT_S"] ?? "") ?? 6
+        return base + Double(max(0, ms)) / 1000 / 15
+    }
+
+    /// The take's words as the server heard them, or nil when it did not answer in time.
+    private func serverWords(_ r: DictationResult, ms: Int, done: @escaping (String?, String) -> Void) {
+        var settled = false
+        let wait = Self.serverWait(ms: ms)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard !settled else { return }
+            settled = true
+            done(nil, "timeout")
+        }
+        save(r, ms: ms) { obj in
+            guard !settled else { return }
+            settled = true
+            let o = obj as? [String: Any]
+            done((o?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), o?["engine"] as? String ?? (obj == nil ? "unreachable" : "error"))
+        }
     }
 
     /// Sends one queued take. Kept on any failure; dropped only when the
     /// server has it, or refused its audio as unreadable (a resend sends the
-    /// same bytes and is refused again).
-    private func send(_ clip: String) {
+    /// same bytes and is refused again). `answered` hears the server's reply.
+    private func send(_ clip: String, answered: ((Any?) -> Void)? = nil) {
         guard !sending.contains(clip) else { return }
         let file = Self.outboxDir.appendingPathComponent(clip + ".json")
-        guard let data = try? Data(contentsOf: file), let body = try? JSONSerialization.jsonObject(with: data) else { return }
+        guard let data = try? Data(contentsOf: file), let body = try? JSONSerialization.jsonObject(with: data) else { answered?(nil); return }
         sending.insert(clip)
         (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body, timeout: Self.saveTimeout) { [weak self] obj in
+            answered?(obj)
             guard let self else { return }
             self.sending.remove(clip)
             let o = obj as? [String: Any]
@@ -833,6 +1000,17 @@ final class DictationBar {
         view.levels.removeFirst()
         view.levels.append(CGFloat(v))
         view.needsDisplay = true
+    }
+
+    /// Takes a message down now (one that was waiting on an answer that came).
+    func unsay() {
+        guard shows == .message else { return }
+        messageWork?.cancel()
+        messageAction = nil
+        view.message = ""
+        shows = view.mouseInside ? .hover : .idle
+        layout(animated: true)
+        if UserDefaults.standard.bool(forKey: "dictationBarHidden") { hide() }
     }
 
     func say(_ text: String, seconds: Double = 3, action: (() -> Void)? = nil) {
@@ -1150,6 +1328,21 @@ extension GlobalDictation {
         case "down": globeChanged(down: true)
         case "up": globeChanged(down: false)
         case "tap": globeChanged(down: true); globeChanged(down: false)
+        case "double":
+            // 🌐🌐 as a hand presses it: two presses of `ms` each (a slow
+            // second tap is the case that used to end the take), `gap` apart.
+            // Each carries the time the key moved, as an NSEvent does, so a
+            // busy test copy measures the presses, not its own lag.
+            let ms = (Double(v("ms") ?? "") ?? 80) / 1000, gap = (Double(v("gap") ?? "") ?? 150) / 1000
+            let t0 = ProcessInfo.processInfo.systemUptime
+            globeChanged(down: true, at: t0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + ms) { [weak self] in
+                self?.globeChanged(down: false, at: t0 + ms)
+                DispatchQueue.main.asyncAfter(deadline: .now() + gap) {
+                    self?.globeChanged(down: true, at: t0 + ms + gap)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + ms) { self?.globeChanged(down: false, at: t0 + 2 * ms + gap) }
+                }
+            }
         case "fix":
             // The correction rules on (dictated, before, after): what would be learned.
             let c = dictCorrections(dictated: v("d") ?? "", before: v("b") ?? "", after: v("a") ?? "")
@@ -1339,7 +1532,13 @@ extension GlobalDictation {
         let p = Self.prefs
         return ["holdKey": p.holdKey, "holdKeys": DictHoldKey.allCases.map { ["id": $0.rawValue, "label": $0.label] },
                 "toggleChord": p.toggleChord, "toggleShown": DictChord(p.toggleChord)?.symbols ?? "",
-                "chordNote": Self.chordNote, "muteOutput": p.muteOutput, "fnOwner": fnOwnerName ?? ""]
+                "chordNote": Self.chordNote, "muteOutput": p.muteOutput, "fnOwner": fnOwnerName ?? "",
+                // The page's Hotkeys rule "Globe Globe" sets it (app.js _hkSyncMac).
+                "doubleTap": p.doubleTapOn,
+                // macOS's own 🌐 action is held off while double tap is on (syncStandingGlobe).
+                "globeHeld": standingGlobe,
+                // macOS starts its own dictation on 🌐🌐 when Keyboard > "Press 🌐 key to" is Start Dictation.
+                "macDictation": p.hold == .fn && UserDefaults(suiteName: "com.apple.HIToolbox")?.integer(forKey: "AppleFnUsageType") == 3]
     }
 
     /// One change from Settings (amux-settings.swift settingsAction "dictation").
@@ -1350,6 +1549,10 @@ extension GlobalDictation {
             guard let k = DictHoldKey(rawValue: value as? String ?? "") else { return }
             p.holdKey = k.rawValue
         case "muteOutput": p.muteOutput = value as? Bool ?? false
+        case "doubleTap":
+            guard let on = value as? Bool else { return }
+            if p.doubleTap == on { return }   // every page load tells it; only a change is saved
+            p.doubleTap = on
         case "toggleChord":
             let text = (value as? String ?? "").trimmingCharacters(in: .whitespaces)
             if text.isEmpty { p.toggleChord = ""; Self.chordNote = "" }
@@ -1370,7 +1573,8 @@ extension GlobalDictation {
         Self.prefs = p
         if name == "toggleChord" { _ = applyChord() }
         if name == "holdKey" { bar?.layout(animated: false) }
-        dlog("verdict=global_dictation_setting name=\(name) hold_key=\(p.holdKey) toggle_key=\(p.toggleChord.isEmpty ? "-" : p.toggleChord) mute_output=\(p.muteOutput ? 1 : 0)")
+        if name == "holdKey" || name == "doubleTap" { syncStandingGlobe() }
+        dlog("verdict=global_dictation_setting name=\(name) hold_key=\(p.holdKey) toggle_key=\(p.toggleChord.isEmpty ? "-" : p.toggleChord) mute_output=\(p.muteOutput ? 1 : 0) double_tap=\(p.doubleTapOn ? 1 : 0)")
     }
 
     /// Why `c` cannot be the shortcut: amux's own keys, then macOS's.
@@ -1435,8 +1639,8 @@ extension GlobalDictation {
 
     /// A flagsChanged from another app: the hold key going down or up, or any
     /// other modifier (which makes a held key a chord, not dictation).
-    func holdKeyEvent(keyCode: UInt16, flags: UInt) {
-        if let d = Self.prefs.hold.isDown(keyCode: keyCode, flags: flags) { globeChanged(down: d) }
+    func holdKeyEvent(keyCode: UInt16, flags: UInt, at: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        if let d = Self.prefs.hold.isDown(keyCode: keyCode, flags: flags) { globeChanged(down: d, at: at) }
         else if down { used = true; cancelPrelisten() }
     }
 
@@ -1552,7 +1756,7 @@ extension GlobalDictation {
     /// 🌐 is let go, so that release is not the one that opens it.
     fileprivate func releaseHolds(why: String, globeDelay: Double) {
         if Self.restoreStore.value.mute != nil, let m = Self.outputMute { dlog("verdict=dictation_output_mute op=release why=\(why) \(m.release())") }
-        guard Self.restoreStore.value.fnUsage != nil, let g = Self.globeAction else { return }
+        guard !standingGlobe, Self.restoreStore.value.fnUsage != nil, let g = Self.globeAction else { return }
         if globeDelay <= 0 { dlog("verdict=dictation_globe_action op=release why=\(why) \(g.release())"); return }
         let serial = takeSerial
         DispatchQueue.main.asyncAfter(deadline: .now() + globeDelay) { [weak self] in

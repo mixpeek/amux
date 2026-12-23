@@ -76,6 +76,7 @@ final class NativeDictation {
     private func end(_ s: Session) {
         if sessions[s.tag] === s { sessions[s.tag] = nil }
         if newest == s.tag { newest = sessions.keys.first ?? "" }
+        if sessions.isEmpty { GlobalDictation.shared.pageTake(false) }
     }
 
     private func send(_ ev: [String: Any], to c: DashboardWindowController?, tag: String) {
@@ -119,6 +120,7 @@ final class NativeDictation {
         let s = Session(page: c, tag: key)
         sessions[key] = s
         newest = key
+        GlobalDictation.shared.pageTake(true)
         let t0 = Date()
         Task { @MainActor in
             do {

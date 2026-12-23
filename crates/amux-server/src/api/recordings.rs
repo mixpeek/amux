@@ -2616,7 +2616,7 @@ mod tests {
             let (_, v) = find_sidecar(dir.path(), "rLoc01").unwrap();
             assert_eq!(v["transcript"]["status"], "unavailable");
             let why = v["transcript"]["error"].as_str().unwrap();
-            assert!(why.contains(super::super::transcription::SETTING) && why.contains("Local only"), "{why}");
+            assert!(why.contains(super::super::transcription::SETTING) && why.contains("Local model"), "{why}");
             assert_eq!(why.contains("brew "), cfg!(target_os = "macos"), "{why}");
         } else {
             eprintln!("SKIPPED the Local only half: this host has whisper.cpp");

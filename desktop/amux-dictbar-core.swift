@@ -236,7 +236,31 @@ struct DictMacPrefs: Codable, Equatable {
     var holdKey = DictHoldKey.fn.rawValue
     var toggleChord = ""          // DictChord.text, "" for none
     var muteOutput = false        // mute other sound while a take runs
+    /// A double tap of the hold key starts a hands-free take; a tap ends it.
+    /// Optional so a prefs file written before it still decodes (a missing key
+    /// fails the whole decode and would reset every setting). nil reads as on,
+    /// the Hotkeys default ("Globe Globe", hk-dictate-globe).
+    var doubleTap: Bool? = nil
     var hold: DictHoldKey { DictHoldKey(rawValue: holdKey) ?? .fn }
+    var doubleTapOn: Bool { doubleTap ?? true }
+}
+
+/// Two quick taps of the hold key: the second tap says so. A tap is a press
+/// of at most `maxPress` s; the second must start within `within` s of the
+/// first ending (the page's "Globe Globe" uses 0.45 s too). A long press, or a
+/// third tap, starts the count again.
+struct DictDoubleTap {
+    var within: TimeInterval = 0.45
+    var maxPress: TimeInterval = 0.35
+    private var lastTapEnd: TimeInterval?
+    init(within: TimeInterval = 0.45, maxPress: TimeInterval = 0.35) { self.within = within; self.maxPress = maxPress }
+    mutating func tap(pressed: TimeInterval, released: TimeInterval) -> Bool {
+        guard released - pressed <= maxPress else { lastTapEnd = nil; return false }
+        if let last = lastTapEnd, pressed - last <= within { lastTapEnd = nil; return true }
+        lastTapEnd = released
+        return false
+    }
+    mutating func reset() { lastTapEnd = nil }
 }
 
 /// A shortcut such as "ctrl+opt+Space": modifiers, then a key named as the

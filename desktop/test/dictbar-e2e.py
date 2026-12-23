@@ -267,6 +267,23 @@ try:
     before = log().count("verdict=global_dictation_started")
     st = bar("tap", 0.8)
     check("a quick 🌐 tap dictates nothing", not st.get("running") and log().count("verdict=global_dictation_started") == before, st)
+    # 🌐🌐 keeps the take open until the next tap (owner, 2026-12-22: "double
+    # click the globe on Mac and it keeps the dictation thing open"), with
+    # quick taps and with a slow 0.25 s second tap, which used to become a
+    # hold whose release ended the take.
+    for ms in (80, 250):
+        time.sleep(1.0)   # apart from the tap above, so it is not a pair with it
+        bar("double", 0, ms=str(ms), gap="150")
+        time.sleep(ms * 2 / 1000 + 0.15 + 0.5)
+        st = bar("state", 0)
+        check(f"🌐🌐 ({ms} ms taps) starts a take", st.get("running") and st.get("shows") == "recording", st)
+        time.sleep(3.0)
+        st = bar("state", 0)
+        check(f"and it is still open 3 s later, hands-free ({ms} ms taps)", st.get("running"), st)
+        bar("tap", 0)
+        st = wait_text(None)
+        check(f"one tap ends it and types the words ({ms} ms taps)", not st.get("running") and len(words(st.get("text", ""))) >= 3, st)
+    check("each double tap is logged as staying open", log().count("verdict=global_dictation_double_tap") >= 2 and "stays_open=1" in log(), "")
     # Click to start, click to stop.
     st = bar("click", 1.0)
     check("a click starts a take", st.get("running") and st.get("shows") == "recording", st)

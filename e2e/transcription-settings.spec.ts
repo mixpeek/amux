@@ -80,7 +80,7 @@ test('Settings > Connect > Transcription is the one engine setting', async ({ pa
   await sel.selectOption('gemini');
   await expect(page.getByText('Transcription engine saved')).toBeVisible();
   // No key on this test server: the status says why, in the setting's own words.
-  await expect(page.locator('#transcription-status')).toContainText('Gemini only');
+  await expect(page.locator('#transcription-status')).toContainText('set to Gemini, and');
   expect((await api(page, tok, 'GET', '/api/transcription')).engine).toBe('gemini');
   // The Recordings tab reads the same setting and links to it.
   const cfg = await api(page, tok, 'GET', '/api/recordings/config');

@@ -656,12 +656,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div class="settings-sep"></div>
         <section class="settings-section" id="settings-transcription-section">
           <div class="settings-section-label">Transcription</div>
-          <p class="connection-help ui-help">One setting for Dictate and Recordings: which engine turns speech into text on this server. Automatic uses a local engine when this server has one, else Gemini. Local only sends nothing off this server.</p>
+          <p class="connection-help ui-help">One setting for Dictate and Recordings: which engine turns speech into text on this server. Automatic uses a local engine when this server has one, else Gemini. Local only sends nothing off this server. OpenAI uses gpt-transcribe with this server's OPENAI_API_KEY and falls back as Automatic does.</p>
           <label class="ui-field">Engine
             <select id="transcription-engine" class="input" onchange="_transcriptionSave(this.value)">
               <option value="auto">Automatic</option>
-              <option value="local">Local only</option>
-              <option value="gemini">Gemini only</option>
+              <option value="local">Local model</option>
+              <option value="gemini">Gemini</option>
+              <option value="openai">GPT (OpenAI)</option>
             </select>
           </label>
           <div id="transcription-status" class="ui-help" aria-live="polite">Loading…</div>

@@ -35420,8 +35420,21 @@ window._dictNativeEvent = function (ev, relayed) {
 // A microphone was plugged in or unplugged (the Mac app tells the page you are in:
 // MicWatch in desktop/amux-dictation.swift). The toast says whether dictation uses it:
 // the one chosen in Dictation settings when it is connected, else the system default.
+// CoreAudio's private aggregates (CADefaultDeviceAggregate-<pid>-<n>, and the
+// voice-processing one) come and go every time an audio engine starts with its
+// input and output on different devices, such as AirPods out and a USB mic in.
+// They are no microphone anyone plugged in (owner, 2026-12-22: "keep getting
+// errors CADefaultDeviceAggregate-89111-3 connected"). The app drops them too
+// (recorderInputDevices); this covers an app built before it.
+function _dictMicInternal(name) { return /^(CADefaultDeviceAggregate|VPAUAggregateAudioDevice)/i.test(String(name || '')); }
 window._dictMicsChanged = function (ev) {
   if (!ev) return;
+  const internal = [...(ev.added || []), ...(ev.removed || [])].filter(_dictMicInternal);
+  if (internal.length) {
+    ev = Object.assign({}, ev, { added: (ev.added || []).filter(m => !_dictMicInternal(m)),
+      removed: (ev.removed || []).filter(m => !_dictMicInternal(m)), inputs: (ev.inputs || []).filter(m => !_dictMicInternal(m)) });
+    _dictBeacon('dict_mic_internal_ignored', { n: internal.length, names: internal.slice(0, 4) });
+  }
   // A silent microphone plugged in again is used again, so the mark goes
   // BEFORE the note works out which microphone dictation uses; cleared after,
   // the note said "keeps using the default" while the next take used the
@@ -36788,27 +36801,72 @@ function _dictEngineLabel(engine, model) {
   if (engine === 'mlx-whisper') return 'Whisper ' + m.replace(/^whisper-/, '') + ' on this Mac (MLX, GPU)';
   if (engine === 'whisper') return 'Whisper ' + m + ' on this Mac (CPU)';
   if (engine === 'gemini') return 'Gemini (' + (_dictTx?.gemini?.model || 'cloud') + ')';
+  if (engine === 'openai') return 'OpenAI ' + (_dictTx?.openai?.model || 'gpt-transcribe');
   return '';
+}
+// The engine is chosen here as well as in Settings > Connect > Transcription
+// (owner, 2026-12-22: "This should all be configurable in the dictation tab"):
+// one server value (POST /api/transcription), so both always agree.
+const _DICT_ENGINES = [['gemini', 'Gemini'], ['openai', 'GPT (OpenAI)'], ['local', 'Local model'], ['auto', 'Automatic']];
+async function _dictEngineSet(engine) {
+  try {
+    const r = await fetch(API + '/api/transcription', { method: 'POST',
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ engine }) });
+    const d = await r.json().catch(() => ({ error: 'HTTP ' + r.status }));
+    if (!r.ok || d.error) { showToast('Engine not saved: ' + (d.error || ('HTTP ' + r.status))); return; }
+    _dictTx = d;
+    _dictRenderSettings();
+    _dictBeacon('dict_engine_set', { engine, uses: (d.dictate && d.dictate.uses && d.dictate.uses.engine) || '' });
+    showToast(engine === 'openai' && !(d.openai && d.openai.configured)
+      ? 'OpenAI chosen, but OPENAI_API_KEY is not set on this server; dictation uses the fallback until it is'
+      : 'Dictation engine saved');
+  } catch (e) { showToast('Engine not saved: amux is unreachable'); }
 }
 function _dictEngineRows() {
   const tx = _dictTx;
   if (!tx || !tx.dictate) return '<div class="dict-set-row"><b>Engine</b><span>Could not read the engine status</span></div>';
-  const uses = tx.dictate.uses || {}, local = tx.dictate.local || {}, gem = tx.gemini || {};
+  const uses = tx.dictate.uses || {}, local = tx.dictate.local || {}, gem = tx.gemini || {}, oa = tx.openai || {};
   const keyFrom = gem.source === 'byo' ? 'your own key' : gem.source === 'server' ? "this server's key" : '';
-  const now = uses.available
-    ? (uses.engine === 'gemini' ? 'Gemini (' + esc(gem.model || '') + ', ' + keyFrom + ')' : esc(_dictEngineLabel(uses.engine, local.model)))
-    : 'Nothing can transcribe: ' + esc(uses.why_unavailable || 'no engine');
+  const label = u => u.engine === 'gemini' ? 'Gemini (' + esc(gem.model || '') + ', ' + keyFrom + ')' : esc(_dictEngineLabel(u.engine, local.model));
+  const now = uses.available ? label(uses) : 'Nothing can transcribe: ' + esc(uses.why_unavailable || 'no engine');
   let fallback = '';
-  if (uses.engine !== 'gemini' && uses.available) {
+  if (uses.engine === 'openai') {
+    const fb = uses.fallback || {};
+    fallback = (fb.available ? label(fb) : 'nothing') + ' when OpenAI cannot answer';
+  } else if (tx.engine === 'openai' && !oa.configured) {
+    fallback = 'OpenAI is chosen but OPENAI_API_KEY is not set on this server, so this is used instead';
+  } else if (uses.engine !== 'gemini' && uses.available) {
     fallback = tx.engine === 'local' ? 'None: the setting is Local only'
       : gem.configured ? 'Gemini (' + esc(gem.model || '') + ', ' + keyFrom + ') when the local engine cannot answer'
       : 'None: no Gemini key is set';
   } else if (!local.available && local.why) {
     fallback = 'Local engine unavailable: ' + esc(local.why);
   }
-  return '<div class="dict-set-row dict-set-gap"><b>Browser and phone</b><span id="dict-engine-now">' + now + '</span></div>'
+  const pick = '<div class="dict-set-row dict-set-gap"><b>Engine</b><select id="dict-engine" class="input" onchange="_dictEngineSet(this.value)">'
+    + _DICT_ENGINES.map(o => '<option value="' + o[0] + '"' + (o[0] === (tx.engine || 'auto') ? ' selected' : '') + '>' + o[1] + '</option>').join('')
+    + '</select></div>';
+  // OpenAI's last answer: a key out of credits or refused reads as that, not
+  // as takes that quietly fell back.
+  const last = oa.last || {};
+  const oaNote = tx.engine === 'openai' && last.measured && !last.ok
+    ? '<div class="dict-set-row"><b>OpenAI</b><span id="dict-engine-openai-error" data-refused="1">Last take fell back: ' + esc(last.error || 'no answer') + '</span></div>' : '';
+  const mac = uses.engine === 'openai'
+    ? 'Heard on the Mac as you speak, then OpenAI hears the take and its words are typed; Apple\'s if OpenAI is slow or offline'
+    : 'Apple on-device speech, then the same name and dictionary pass';
+  return pick
+    + '<div class="dict-set-row"><b>Browser and phone</b><span id="dict-engine-now">' + now + '</span></div>'
     + (fallback ? '<div class="dict-set-row"><b>' + (uses.engine === 'gemini' ? 'Local' : 'Fallback') + '</b><span id="dict-engine-fallback">' + fallback + '</span></div>' : '')
-    + '<div class="dict-set-row"><b>Mac app</b><span>Apple on-device speech, then the same name and dictionary pass</span></div>';
+    + oaNote
+    + '<div class="dict-set-row"><b>Mac app</b><span id="dict-engine-mac">' + mac + '</span></div>';
+}
+// This Mac's keys for dictation in any app, in the Dictation tab too: the same
+// rows Settings > This Mac draws (_macDictationSection), from the same state.
+function _dictMacRows() {
+  if (!_macSettingsBridge()) return '';
+  const d = _macSettings && _macSettings.dictation;
+  const head = '<div class="dict-set-row dict-set-gap"><b>Dictation in any app on this Mac</b><span></span></div>';
+  if (!d) { _macSettingsSend('state'); return '<div id="dict-mac-keys">' + head + '<div class="dict-sethint">Reading this Mac\'s settings…</div></div>'; }
+  return '<div id="dict-mac-keys">' + head + _macDictationSection(d, (t, h) => h, 'dict-mac') + '</div>';
 }
 function _dictRenderSettings() {
   const body = document.getElementById('dict-set-body');
@@ -36838,8 +36896,9 @@ function _dictRenderSettings() {
     + '<div class="dict-set-actions"><button class="btn primary" id="dict-context-save" onclick="_dictSettingsSave({context:(document.getElementById(\'dict-context\')||{}).value||\'\'})">Save context</button></div>'
     + _dictCleanupRows(ds)
     + _dictEngineRows()
-    + '<div class="dict-sethint">Which engine Dictate and Recordings use is one setting: '
+    + '<div class="dict-sethint">One setting for Dictate and Recordings, also in '
     + '<button type="button" class="btn" onclick="_transcriptionOpenSettings()">Transcription settings</button></div>'
+    + _dictMacRows()
     + '<div class="dict-sethint">Bring your own Gemini API key for the Gemini engine (optional). If set, amux uses it instead of the '
     + 'server\'s key. It is stored on the amux server and is <b>never sent back to any browser</b>. '
     + 'Get one at <span style="color:var(--accent)">aistudio.google.com/apikey</span>.</div>'
@@ -72786,6 +72845,10 @@ function _macSettingsOpen() {
 function _macSettingsState(s) {
   _macSettings = s || null;
   _macSettingsRender();
+  // The Dictation tab draws the same rows; only its block is redrawn, so
+  // context or snippets typed and not saved yet stay as typed.
+  const keys = document.getElementById('dict-mac-keys');
+  if (keys) keys.outerHTML = _dictMacRows();
 }
 function _macToggleRow(key, label, hint) {
   const on = !!(_macSettings.toggles || {})[key];
@@ -72860,20 +72923,35 @@ function _macSettingsRender() {
 // the key you hold, a shortcut that starts and stops a take, and muting other
 // sound while one runs. The shortcut is recorded as typed (KeyboardEvent.code);
 // the app refuses one that macOS or amux already uses and says why in chordNote.
-function _macDictationSection(d, sec) {
+// `pre` prefixes the ids: Settings > This Mac draws these rows as mac-dict-*,
+// and the Dictation tab draws the same rows as dict-mac-* beside them.
+function _macDictationSection(d, sec, pre) {
   if (!d) return '';
+  const p = pre || 'mac-dict';
   const keys = (d.holdKeys || []).map(k => '<option value="' + esc(k.id) + '"' + (k.id === d.holdKey ? ' selected' : '') + '>' + esc(k.label) + '</option>').join('');
   const fnNote = d.fnOwner && d.holdKey === 'fn' ? ' ' + d.fnOwner + ' also dictates on fn, so fn is left to it; choose Right Option or Right Command to dictate with amux.' : '';
   const mute = !!d.muteOutput;
+  // Double tap: the Hotkeys rule "Globe Globe" (hk-dictate-globe), which is
+  // also how the app learns it (_hkSyncMac). An app built before it reports
+  // no doubleTap, and then the row says it works inside amux only.
+  const holdShort = ((d.holdKeys || []).find(k => k.id === d.holdKey) || {}).label || 'fn (🌐)';
+  const dtOn = _hkDoubleTapOn();
+  const dtHelp = d.doubleTap === undefined
+    ? 'Tap it twice to start, once to stop. Works inside amux; update the Mac app to use it in every app.'
+    : 'Tap ' + holdShort + ' twice to start talking hands-free in any app; tap it once to stop. Also in Hotkeys as "Globe Globe".'
+      + (d.globeHeld ? ' While it is on, macOS\'s own 🌐 action (emoji, Apple dictation) is off so the two taps are only amux\'s; it comes back when you turn this off.' : '')
+      + (d.macDictation && !d.globeHeld ? ' macOS also dictates on 🌐🌐 (Keyboard settings, "Press 🌐 key to"); set that to Do Nothing so only amux listens.' : '');
   return sec('Dictation in any app',
-    '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-dict-hold"><b>Hold to dictate</b><span class="ui-help">Hold it in any app, talk, and let go to type the words.' + esc(fnNote) + '</span></label>'
-      + '<select class="input" id="mac-dict-hold" onchange="_macSettingsSend(\'dictation\',\'holdKey\',this.value)">' + keys + '</select></div>'
-    + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-dict-chord"><b>Start and stop with a shortcut</b><span class="ui-help" id="mac-dict-chord-note"'
+    '<div class="settings-row mac-set-row"><label class="mac-set-label" for="' + p + '-hold"><b>Hold to dictate</b><span class="ui-help">Hold it in any app, talk, and let go to type the words.' + esc(fnNote) + '</span></label>'
+      + '<select class="input" id="' + p + '-hold" onchange="_macSettingsSend(\'dictation\',\'holdKey\',this.value)">' + keys + '</select></div>'
+    + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="' + p + '-double"><b>Double-tap to dictate</b><span class="ui-help" id="' + p + '-double-note">' + esc(dtHelp) + '</span></label>'
+      + '<label class="theme-toggle"><input type="checkbox" id="' + p + '-double"' + (dtOn ? ' checked' : '') + ' onchange="_dictDoubleTapSet(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></div>'
+    + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="' + p + '-chord"><b>Start and stop with a shortcut</b><span class="ui-help" id="' + p + '-chord-note"'
       + (d.chordNote ? ' data-refused="1"' : '') + '>' + esc(d.chordNote || 'Click the box and press the keys, for example ⌃⌥D. Press it again to stop.') + '</span></label>'
-      + '<span class="mac-set-actions"><input class="input" id="mac-dict-chord" readonly placeholder="None" value="' + esc(d.toggleShown || '') + '" onkeydown="_macDictChordKey(event)">'
-      + (d.toggleChord ? '<button class="btn" id="mac-dict-chord-clear" onclick="_macSettingsSend(\'dictation\',\'toggleChord\',\'\')">Clear</button>' : '') + '</span></div>'
-    + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-dict-mute"><b>Mute other sound while dictating</b><span class="ui-help">Music and calls go quiet while you talk and come back as they were when you stop.</span></label>'
-      + '<label class="theme-toggle"><input type="checkbox" id="mac-dict-mute"' + (mute ? ' checked' : '') + ' onchange="_macSettingsSend(\'dictation\',\'muteOutput\',this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></div>');
+      + '<span class="mac-set-actions"><input class="input" id="' + p + '-chord" readonly placeholder="None" value="' + esc(d.toggleShown || '') + '" onkeydown="_macDictChordKey(event)">'
+      + (d.toggleChord ? '<button class="btn" id="' + p + '-chord-clear" onclick="_macSettingsSend(\'dictation\',\'toggleChord\',\'\')">Clear</button>' : '') + '</span></div>'
+    + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="' + p + '-mute"><b>Mute other sound while dictating</b><span class="ui-help">Music and calls go quiet while you talk and come back as they were when you stop.</span></label>'
+      + '<label class="theme-toggle"><input type="checkbox" id="' + p + '-mute"' + (mute ? ' checked' : '') + ' onchange="_macSettingsSend(\'dictation\',\'muteOutput\',this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></div>');
 }
 function _macDictChordKey(e) {
   if (e.key === 'Tab') return;
@@ -95133,8 +95211,36 @@ async function _hkLoad() {
     const saved = d && d.value ? JSON.parse(d.value) : null;
     if (Array.isArray(saved)) _hkList = _hkMerge(saved);
     _hkLoaded = true;
+    _hkSyncMac();
   } catch (e) { _hkLoaded = false; }
   return _hkList;
+}
+// Double tap of the hold key (🌐 unless changed) starts dictation in ANY app on
+// the Mac, not only in amux (owner, 2026-12-22: "The double click globe thing
+// should work and be configurable in hotkeys"). The Hotkeys rule "Globe Globe"
+// is the one switch: the app is told whether it is on, here, on every load and
+// save, so the Hotkeys tab, Settings > This Mac and the Dictation tab agree.
+function _hkDoubleTapOn() {
+  const r = _hkList.find(h => h.id === 'hk-dictate-globe');
+  return !!(r && r.enabled && !r.deleted && r.trigger === 'Globe Globe');
+}
+function _hkSyncMac() {
+  if (!_macSettingsBridge()) return;
+  const on = _hkDoubleTapOn();
+  if (_macSettings && _macSettings.dictation && _macSettings.dictation.doubleTap === on) return;
+  _macSettingsSend('dictation', 'doubleTap', on);
+}
+async function _dictDoubleTapSet(on) {
+  if (!_hkLoaded) await _hkLoad();
+  let r = _hkList.find(h => h.id === 'hk-dictate-globe');
+  if (!r) { r = Object.assign({}, _HK_DEFAULTS.find(h => h.id === 'hk-dictate-globe')); _hkList.push(r); }
+  r.enabled = !!on; r.deleted = false; r.trigger = 'Globe Globe';
+  const ok = await _hkSave();
+  if (!ok) { showToast('Double-tap not saved'); return; }
+  showToast(on ? 'Double-tap to dictate is on' : 'Double-tap to dictate is off');
+  _hkRender();
+  const keys = document.getElementById('dict-mac-keys');
+  if (keys) keys.outerHTML = _dictMacRows();
 }
 // Saved rows win; a built-in default the user never touched (a new default
 // shipped later) is added, so a new default reaches everyone.
@@ -95147,6 +95253,7 @@ function _hkMerge(saved) {
 async function _hkSave() {
   const r = await apiCall(API + '/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ key: 'hotkeys', value: JSON.stringify(_hkList) }) });
+  if (r) _hkSyncMac();
   return !!r;
 }
 

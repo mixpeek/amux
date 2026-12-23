@@ -131,6 +131,43 @@ final class DictationTake {
     @discardableResult
     func startMic(input name: String = "") throws -> String? {
         let e = AVAudioEngine()
+        let note = try open(e, input: name)
+        engine = e
+        micName = name
+        // THE DEVICE GRAPH CAN CHANGE UNDER A TAKE: AirPods connecting or
+        // switching to their microphone, the default input moving, or the
+        // private aggregate CoreAudio builds when input and output are different
+        // devices being rebuilt. AVAudioEngine then stops, and the tap gives
+        // nothing or digital silence for the rest of the take: the owner's
+        // ATR2500x read "sending no sound" and takes on the default microphone
+        // came back peak 0 over 18 frames (2026-12-22, dict_native_empty). The
+        // take reopens the microphone on the same file and recognizer.
+        configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in
+            self?.reopenMic()
+        }
+        return note
+    }
+
+    private var micName = ""
+    private var configObserver: NSObjectProtocol?
+    /// Times this take's microphone was reopened after the device graph changed.
+    private(set) var reopens = 0
+
+    private func reopenMic() {
+        guard let e = engine else { return }
+        reopens += 1
+        e.inputNode.removeTap(onBus: 0)
+        e.stop()
+        do {
+            _ = try open(e, input: micName)
+            NSLog("amux-desktop: verdict=dictation_mic_reopened n=%d buffers=%d device=%@", reopens, buffersSeen, micName.isEmpty ? "default" : micName)
+        } catch {
+            NSLog("amux-desktop: verdict=dictation_mic_reopen_failed n=%d error=%@", reopens, error.localizedDescription)
+        }
+    }
+
+    /// Points `e`'s input at the chosen microphone (or the default), taps it and starts it.
+    private func open(_ e: AVAudioEngine, input name: String) throws -> String? {
         let input = e.inputNode
         var note: String?
         #if os(macOS)
@@ -154,7 +191,6 @@ final class DictationTake {
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.ingest(buf) }
         e.prepare()
         try e.start()
-        engine = e
         return note
     }
 
@@ -205,6 +241,7 @@ final class DictationTake {
     }
 
     private func stopSource() {
+        if let o = configObserver { NotificationCenter.default.removeObserver(o); configObserver = nil }
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil

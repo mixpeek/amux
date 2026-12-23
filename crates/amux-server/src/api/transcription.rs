@@ -14,6 +14,12 @@
 //! - `local`: only a local engine; nothing leaves the server.
 //! - `gemini`: only Gemini, with the same key Dictate uses (your own key from
 //!   Settings, else the server's GOOGLE_API_KEY).
+//! - `openai`: OpenAI's speech to text (`gpt-transcribe`, its recommended
+//!   model; owner 2026-12-22: "set up GPT latest speech to text model for
+//!   dictation") with the server's OPENAI_API_KEY, the key Converse uses.
+//!   Dictate asks it first for every take with audio, the Mac app's included,
+//!   and falls back as Automatic does when it fails, so a dead key or an
+//!   outage costs accuracy, never the take. Recordings follow Automatic.
 //!
 //! The local engines differ by caller (Dictate keeps a warm openai-whisper
 //! worker for short clips; Recordings run whisper.cpp over long files), so
@@ -38,6 +44,7 @@ pub(crate) enum Pref {
     Auto,
     Local,
     Gemini,
+    OpenAI,
 }
 
 impl Pref {
@@ -46,6 +53,7 @@ impl Pref {
             "auto" | "" => Some(Pref::Auto),
             "local" => Some(Pref::Local),
             "gemini" => Some(Pref::Gemini),
+            "openai" | "gpt" => Some(Pref::OpenAI),
             _ => None,
         }
     }
@@ -54,6 +62,7 @@ impl Pref {
             Pref::Auto => "auto",
             Pref::Local => "local",
             Pref::Gemini => "gemini",
+            Pref::OpenAI => "openai",
         }
     }
 }
@@ -78,19 +87,212 @@ pub(crate) enum Engine {
 /// caller's local engine is usable (and why not), and whether a Gemini key is
 /// configured.
 pub(crate) fn choose(pref: Pref, local: Result<(), &str>, gemini: bool) -> Engine {
+    // OpenAI is asked before this rule runs (Dictate); what it falls back to,
+    // and what Recordings use, is Automatic's answer.
+    let pref = if pref == Pref::OpenAI { Pref::Auto } else { pref };
     match (pref, local, gemini) {
         (Pref::Gemini, _, true) | (Pref::Auto, Err(_), true) => Engine::Gemini,
         (Pref::Local | Pref::Auto, Ok(()), _) => Engine::Local,
         (Pref::Gemini, _, false) => Engine::Unavailable(format!(
-            "{SETTING} is set to Gemini only, and no Gemini key is set. Add one there, or set GOOGLE_API_KEY in server.env."
+            "{SETTING} is set to Gemini, and no Gemini key is set. Add one there, or set GOOGLE_API_KEY in server.env."
         )),
         (Pref::Local, Err(why), _) => Engine::Unavailable(format!(
-            "{SETTING} is set to Local only, and this server has no local engine ({why}). Choose Automatic or Gemini there, or install one."
+            "{SETTING} is set to Local model, and this server has no local engine ({why}). Choose Automatic or Gemini there, or install one."
         )),
         (Pref::Auto, Err(why), false) => Engine::Unavailable(format!(
             "No transcriber: this server has no local engine ({why}) and no Gemini key. Add a Gemini key in {SETTING} (or GOOGLE_API_KEY in server.env), or install a local engine."
         )),
+        (Pref::OpenAI, ..) => unreachable!("mapped to Auto above"),
     }
+}
+
+// ---- OpenAI speech to text ------------------------------------------------
+
+pub(crate) const OPENAI_KEY: &str = "OPENAI_API_KEY";
+/// OpenAI's recommended model for recorded speech
+/// (developers.openai.com/api/docs/guides/speech-to-text, read 2026-12-22;
+/// whisper-1 and gpt-4o-*-transcribe shut down 2027-02-26).
+/// `AMUX_DICTATION_OPENAI_MODEL` names another.
+pub(crate) const OPENAI_MODEL_DEFAULT: &str = "gpt-transcribe";
+
+/// Tests point OpenAI at a stand-in: `(key, base)`. Process env is not
+/// hermetic under parallel tests; holders take dictation's ENGINE_LOCK.
+#[cfg(test)]
+pub(crate) static OPENAI_OVERRIDE: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+/// The server's OpenAI key (server.env, else the process env). Never returned.
+pub(crate) fn openai_key() -> Option<String> {
+    #[cfg(test)]
+    if let Some((k, _)) = OPENAI_OVERRIDE.lock().expect("openai override").clone() {
+        return Some(k).filter(|k| !k.is_empty());
+    }
+    super::settings::effective_env(&crate::config::amux_home(), OPENAI_KEY)
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+}
+
+pub(crate) fn openai_model() -> String {
+    super::settings::effective_env(&crate::config::amux_home(), "AMUX_DICTATION_OPENAI_MODEL")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| OPENAI_MODEL_DEFAULT.to_string())
+}
+
+/// `AMUX_OPENAI_BASE` points a test at a stand-in for api.openai.com.
+fn openai_base() -> String {
+    #[cfg(test)]
+    if let Some((_, b)) = OPENAI_OVERRIDE.lock().expect("openai override").clone() {
+        return b;
+    }
+    std::env::var("AMUX_OPENAI_BASE")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "https://api.openai.com/v1".into())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// A filename OpenAI reads the container from: it goes by the extension.
+fn openai_filename(mime: &str) -> &'static str {
+    let m = mime.to_ascii_lowercase();
+    if m.contains("webm") {
+        "take.webm"
+    } else if m.contains("ogg") || m.contains("opus") {
+        "take.ogg"
+    } else if m.contains("wav") || m.contains("wave") {
+        "take.wav"
+    } else if m.contains("mpeg") || m.contains("mp3") {
+        "take.mp3"
+    } else if m.contains("flac") {
+        "take.flac"
+    } else if m.contains("aac") || m.contains("m4a") || m.contains("mp4") {
+        "take.m4a"
+    } else {
+        "take.webm"
+    }
+}
+
+/// A keyword OpenAI accepts: one line with no angle brackets. One that breaks
+/// the rule refuses the whole request, so it is cleaned rather than sent.
+fn clean_keyword(k: &str) -> Option<String> {
+    let k: String = k.chars().filter(|c| !matches!(c, '<' | '>' | '\r' | '\n')).collect();
+    let k = k.trim();
+    (!k.is_empty() && k.chars().count() <= 80).then(|| k.to_string())
+}
+
+/// The multipart body of POST /v1/audio/transcriptions, built by hand: the
+/// workspace's reqwest has no multipart feature.
+pub(crate) fn openai_form(
+    boundary: &str,
+    model: &str,
+    audio: &[u8],
+    mime: &str,
+    prompt: &str,
+    keywords: &[String],
+    language: Option<&str>,
+) -> Vec<u8> {
+    let mut b: Vec<u8> = Vec::with_capacity(audio.len() + 4096);
+    let field = |b: &mut Vec<u8>, name: &str, value: &str| {
+        b.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
+    };
+    field(&mut b, "model", model);
+    field(&mut b, "response_format", "json");
+    if !prompt.trim().is_empty() {
+        field(&mut b, "prompt", prompt.trim());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for k in keywords.iter().filter_map(|k| clean_keyword(k)).filter(|k| seen.insert(k.to_lowercase())).take(100) {
+        field(&mut b, "keywords[]", &k);
+    }
+    if let Some(l) = language.map(str::trim).filter(|l| !l.is_empty() && *l != "auto") {
+        field(&mut b, "languages[]", l);
+    }
+    let ctype = if mime.trim().is_empty() { "application/octet-stream" } else { mime.trim() };
+    b.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\nContent-Type: {ctype}\r\n\r\n",
+            openai_filename(mime)
+        )
+        .as_bytes(),
+    );
+    b.extend_from_slice(audio);
+    b.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    b
+}
+
+/// The last answer OpenAI gave: (unix ms, ok, why not). The Dictation tab says
+/// it beside the engine, so an account out of credits reads as that, not as
+/// takes that quietly fell back (2026-12-22: the server's key answered 429
+/// insufficient_quota on its first take).
+static OPENAI_LAST: std::sync::Mutex<Option<(i64, bool, String)>> = std::sync::Mutex::new(None);
+
+fn openai_note(ok: bool, why: &str) {
+    if let Ok(mut l) = OPENAI_LAST.lock() {
+        *l = Some((chrono::Utc::now().timestamp_millis(), ok, why.to_string()));
+    }
+}
+
+/// OpenAI's error in words a person can act on.
+fn openai_why(status: u16, code: &str, msg: &str) -> String {
+    match (status, code) {
+        (429, "insufficient_quota" | "credit_balance_exhausted") => "the OpenAI account is out of credits".into(),
+        (401, _) => "OPENAI_API_KEY was refused".into(),
+        (429, _) => "OpenAI is rate limiting this key".into(),
+        _ => format!("openai {status}: {msg}"),
+    }
+}
+
+/// One take through OpenAI. `Ok("")` is a take with no speech in it.
+pub(crate) async fn openai_transcribe(
+    key: &str,
+    mime: &str,
+    audio: &[u8],
+    prompt: &str,
+    keywords: &[String],
+    language: Option<&str>,
+    timeout_s: u64,
+) -> Result<String, String> {
+    if audio.is_empty() {
+        return Err("no audio".into());
+    }
+    let boundary = format!("amux{:016x}", rand_u64());
+    let body = openai_form(&boundary, &openai_model(), audio, mime, prompt, keywords, language);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(timeout_s))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let r = client
+        .post(format!("{}/audio/transcriptions", openai_base()))
+        .bearer_auth(key)
+        .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| {
+            let why = format!("openai: {}", if e.is_timeout() { "timed out".to_string() } else { e.to_string() });
+            openai_note(false, &why);
+            why
+        })?;
+    let status = r.status();
+    let v: Value = r.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        // A 401 echoes a masked key; nothing key-shaped goes into a log line.
+        let msg: String = v["error"]["message"].as_str().unwrap_or("").chars().take(200).collect();
+        let msg = msg.split_whitespace().filter(|w| !w.starts_with("sk-")).collect::<Vec<_>>().join(" ");
+        let code = v["error"]["code"].as_str().or(v["error"]["type"].as_str()).unwrap_or("");
+        let why = openai_why(status.as_u16(), code, &msg);
+        openai_note(false, &why);
+        return Err(why);
+    }
+    openai_note(true, "");
+    Ok(v["text"].as_str().unwrap_or("").trim().to_string())
+}
+
+fn rand_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    h.finish()
 }
 
 /// The Gemini key Dictate and Recordings share: the owner's own key saved in
@@ -153,9 +355,19 @@ async fn status(state: &AppState) -> anyhow::Result<Value> {
     Ok(json!({
         "engine": p.as_str(),
         "setting": SETTING,
-        "choices": ["auto", "local", "gemini"],
+        "choices": ["auto", "local", "gemini", "openai"],
+        "openai": {"configured": openai_key().is_some(), "model": openai_model(),
+            // measured=false: no take has reached OpenAI since the server started.
+            "last": match OPENAI_LAST.lock().ok().and_then(|l| l.clone()) {
+                Some((at, ok, why)) => json!({"measured": true, "at": at, "ok": ok, "error": why}),
+                None => json!({"measured": false}),
+            }},
         "gemini": {"configured": gemini, "source": if gemini { src } else { "none" }, "model": super::dictation::dictation_model()},
-        "dictate": {"uses": engine_name(&d, super::dictation::local_engine_name().await), "local": match &dictate_local { Ok(m) => json!({"available": true, "model": m}), Err(w) => json!({"available": false, "why": w}) }},
+        // OpenAI answers Dictate first when it is chosen and has a key; the
+        // rule's answer is then only its fallback.
+        "dictate": {"uses": if p == Pref::OpenAI && openai_key().is_some() {
+                json!({"engine": "openai", "available": true, "model": openai_model(), "fallback": engine_name(&d, super::dictation::local_engine_name().await)})
+            } else { engine_name(&d, super::dictation::local_engine_name().await) }, "local": match &dictate_local { Ok(m) => json!({"available": true, "model": m}), Err(w) => json!({"available": false, "why": w}) }},
         "recordings": {"uses": engine_name(&r, "whisper.cpp"), "local": match &rec_local { Ok(m) => json!({"available": true, "model": m}), Err(w) => json!({"available": false, "why": w}) }},
     }))
 }
@@ -170,7 +382,7 @@ async fn get_config(State(state): State<AppState>) -> Response {
 async fn post_config(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
     let v: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let Some(p) = v["engine"].as_str().and_then(Pref::parse) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "engine must be auto, local or gemini"}))).into_response();
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "engine must be auto, local, gemini or openai"}))).into_response();
     };
     let write = state
         .store
@@ -213,10 +425,10 @@ mod tests {
         assert!(matches!(choose(Pref::Auto, none, false), Engine::Unavailable(w) if w.contains(SETTING) && w.contains("GOOGLE_API_KEY") && w.contains("whisper-cli is not installed")));
         // Local only never reaches Gemini.
         assert_eq!(choose(Pref::Local, Ok(()), true), Engine::Local);
-        assert!(matches!(choose(Pref::Local, none, true), Engine::Unavailable(w) if w.contains("Local only") && w.contains(SETTING)));
+        assert!(matches!(choose(Pref::Local, none, true), Engine::Unavailable(w) if w.contains("Local model") && w.contains(SETTING)));
         // Gemini only never runs the local engine.
         assert_eq!(choose(Pref::Gemini, Ok(()), true), Engine::Gemini);
-        assert!(matches!(choose(Pref::Gemini, Ok(()), false), Engine::Unavailable(w) if w.contains("Gemini only") && w.contains("GOOGLE_API_KEY")));
+        assert!(matches!(choose(Pref::Gemini, Ok(()), false), Engine::Unavailable(w) if w.contains("set to Gemini, and") && w.contains("GOOGLE_API_KEY")));
     }
 
     #[test]
@@ -225,6 +437,8 @@ mod tests {
         assert_eq!(Pref::parse(" local "), Some(Pref::Local));
         assert_eq!(Pref::parse(""), Some(Pref::Auto));
         assert_eq!(Pref::parse("whisper"), None);
+        assert_eq!(Pref::parse("OpenAI"), Some(Pref::OpenAI));
+        assert_eq!(Pref::OpenAI.as_str(), "openai");
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute("CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT)", []).unwrap();
         assert_eq!(pref(&conn), Pref::Auto, "unset");
@@ -232,6 +446,41 @@ mod tests {
         assert_eq!(pref(&conn), Pref::Gemini);
         conn.execute("UPDATE prefs SET value='nonsense' WHERE key=?1", [PREF]).unwrap();
         assert_eq!(pref(&conn), Pref::Auto, "garbage reads as automatic");
+    }
+
+    #[test]
+    fn openai_falls_back_as_automatic_does() {
+        let none: Result<(), &str> = Err("no whisper");
+        assert_eq!(choose(Pref::OpenAI, Ok(()), true), Engine::Local);
+        assert_eq!(choose(Pref::OpenAI, none, true), Engine::Gemini);
+        assert!(matches!(choose(Pref::OpenAI, none, false), Engine::Unavailable(_)));
+    }
+
+    #[test]
+    fn an_openai_refusal_says_what_to_do() {
+        assert_eq!(openai_why(429, "insufficient_quota", "You have no credits remaining."), "the OpenAI account is out of credits");
+        assert_eq!(openai_why(429, "credit_balance_exhausted", ""), "the OpenAI account is out of credits");
+        assert_eq!(openai_why(429, "rate_limit_exceeded", ""), "OpenAI is rate limiting this key");
+        assert_eq!(openai_why(401, "invalid_api_key", ""), "OPENAI_API_KEY was refused");
+        assert_eq!(openai_why(500, "", "boom"), "openai 500: boom");
+    }
+
+    #[test]
+    fn the_openai_form_is_what_the_api_documents() {
+        let kw: Vec<String> = ["amux", "bad<word>", "two\nlines", " ", "AMUX"].iter().map(|s| s.to_string()).collect();
+        let b = openai_form("BB", "gpt-transcribe", b"AUDIO", "audio/webm;codecs=opus", "context here", &kw, Some("en"));
+        let s = String::from_utf8_lossy(&b).to_string();
+        assert!(s.starts_with("--BB\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngpt-transcribe\r\n"));
+        assert!(s.contains("name=\"prompt\"\r\n\r\ncontext here\r\n"));
+        assert!(s.contains("name=\"keywords[]\"\r\n\r\namux\r\n"));
+        assert!(s.contains("name=\"keywords[]\"\r\n\r\nbadword\r\n"), "angle brackets dropped, not the request");
+        assert!(s.contains("name=\"keywords[]\"\r\n\r\ntwolines\r\n"));
+        assert_eq!(s.matches("keywords[]").count(), 3, "an empty keyword and a case duplicate are not sent");
+        assert!(s.contains("name=\"languages[]\"\r\n\r\nen\r\n"));
+        assert!(!s.contains("name=\"language\""), "the singular field is never sent with languages[]");
+        assert!(s.ends_with("filename=\"take.webm\"\r\nContent-Type: audio/webm;codecs=opus\r\n\r\nAUDIO\r\n--BB--\r\n"));
+        let auto = String::from_utf8_lossy(&openai_form("BB", "m", b"A", "audio/mp4", "", &[], Some("auto"))).to_string();
+        assert!(!auto.contains("languages[]") && !auto.contains("name=\"prompt\"") && auto.contains("take.m4a"));
     }
 
     #[test]

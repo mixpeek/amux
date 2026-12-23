@@ -2004,6 +2004,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictDoubleTapSet": {
+      "kind": "command._dictDoubleTapSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictEditSnippet": {
       "kind": "command._dictEditSnippet",
       "feedback_required": true,
@@ -2012,6 +2018,12 @@
     },
     "_dictEditWord": {
       "kind": "command._dictEditWord",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictEngineSet": {
+      "kind": "command._dictEngineSet",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

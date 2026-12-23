@@ -301,8 +301,18 @@ protocol RecSource: AnyObject {
     func stop()
 }
 
+/// CoreAudio's private aggregate devices: an audio engine whose input and
+/// output are different devices (AirPods out, a USB mic in) gets one built for
+/// it, named CADefaultDeviceAggregate-<pid>-<n> (VPAUAggregateAudioDevice for
+/// voice processing), and it goes away when the engine stops. They are nobody's
+/// microphone: listed, every take announced "...Aggregate connected" and a take
+/// could be pointed at one (owner, 2026-12-22).
+func audioDeviceIsInternal(_ name: String) -> Bool {
+    name.hasPrefix("CADefaultDeviceAggregate") || name.hasPrefix("VPAUAggregateAudioDevice")
+}
+
 #if os(macOS)
-/// Every audio input on this Mac, by name, with its CoreAudio id.
+/// Every audio input on this Mac a person could choose, by name, with its CoreAudio id.
 func recorderInputDevices() -> [(name: String, id: AudioDeviceID)] {
     var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal,
                                           mElement: kAudioObjectPropertyElementMain)
@@ -320,7 +330,8 @@ func recorderInputDevices() -> [(name: String, id: AudioDeviceID)] {
         var name: Unmanaged<CFString>?
         var ns = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(id, &nameAddr, 0, nil, &ns, &name) == noErr, let cf = name?.takeRetainedValue() else { return nil }
-        return (cf as String, id)
+        let s = cf as String
+        return audioDeviceIsInternal(s) ? nil : (s, id)
     }
 }
 

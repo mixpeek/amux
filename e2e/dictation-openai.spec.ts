@@ -1,0 +1,123 @@
+// GPT speech to text for dictation, configured in the Dictation tab (owner,
+// 2026-12-22: "set up GPT latest speech to text model for dictation", "This
+// should all be configurable in the dictation tab", "The double click globe
+// thing should work and be configurable in hotkeys", and the
+// "CADefaultDeviceAggregate-89111-3 connected" toasts).
+//
+// The engine choice is one server value (POST /api/transcription), so writing
+// it runs on desktop only; the layout and the Mac rows read stand-ins and run
+// on every project.
+import { test, expect } from './fixtures';
+import type { Page } from '@playwright/test';
+import { cleanup } from './teardown';
+
+async function settle(page: Page, mac = false): Promise<void> {
+  await page.addInitScript((mac) => {
+    localStorage.setItem('amux_walkthrough_done', '1');
+    (window as any)._macSent = [];
+    if (mac) {
+      // The Mac app's bridges: dictation and This Mac's settings.
+      (window as any).webkit = { messageHandlers: {
+        amuxDictation: { postMessage: () => {} },
+        amuxSettings: { postMessage: (m: any) => (window as any)._macSent.push(m) },
+      } };
+    }
+  }, mac);
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).openPeek === 'function' && typeof (window as any)._dictEngineSet === 'function');
+  await page.addLocatorHandler(page.locator('#sw-fail-bar'), async (bar) => { await bar.locator('button').last().click(); });
+}
+
+async function openSettings(page: Page) {
+  await page.evaluate(() => { (window as any).openPeek('dict-worker'); (window as any).setPeekTab('dictation'); });
+  await page.locator('#dict-open-settings').click();
+  await expect(page.locator('#dictation-view')).toBeVisible();
+  await expect(page.locator('#dict-engine')).toBeVisible();
+}
+
+const OPENAI_FAILING = {
+  engine: 'openai', choices: ['auto', 'local', 'gemini', 'openai'],
+  gemini: { configured: true, source: 'server', model: 'gemini-2.5-flash' },
+  openai: { configured: true, model: 'gpt-transcribe', last: { measured: true, ok: false, at: 1, error: 'the OpenAI account is out of credits' } },
+  dictate: { uses: { engine: 'openai', available: true, model: 'gpt-transcribe', fallback: { engine: 'gemini', available: true } }, local: { available: false, why: 'no whisper' } },
+  recordings: { uses: { engine: 'gemini', available: true }, local: { available: false } },
+};
+
+test('the engine is chosen in the Dictation tab, and OpenAI is one of them', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'server-wide setting; covered by desktop');
+  await settle(page);
+  await openSettings(page);
+  const sel = page.locator('#dict-engine');
+  await expect(sel.locator('option')).toHaveText(['Gemini', 'GPT (OpenAI)', 'Local model', 'Automatic']);
+  try {
+    await sel.selectOption('openai');
+    await expect.poll(async () => page.evaluate(async () =>
+      (await (await fetch('/api/transcription', { headers: (window as any)._authHeaders() })).json()).engine)).toBe('openai');
+    await expect(page.locator('#dict-engine')).toHaveValue('openai');
+    // Settings > Connect > Transcription offers the same choice.
+    await expect(page.locator('#transcription-engine option[value="openai"]')).toHaveCount(1);
+  } finally {
+    await cleanup('put the engine back to Automatic', () => page.evaluate(async () => fetch('/api/transcription', { method: 'POST',
+      headers: (window as any)._authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ engine: 'auto' }) })), info);
+  }
+});
+
+test('a failing OpenAI key says why beside the engine, and the Mac line says OpenAI', async ({ page }) => {
+  await page.route('**/api/transcription', (r) => r.request().method() === 'GET'
+    ? r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(OPENAI_FAILING) }) : r.continue());
+  await settle(page);
+  await openSettings(page);
+  await expect(page.locator('#dict-engine')).toHaveValue('openai');
+  await expect(page.locator('#dict-engine-openai-error')).toHaveText('Last take fell back: the OpenAI account is out of credits');
+  await expect(page.locator('#dict-engine-fallback')).toContainText('when OpenAI cannot answer');
+  await expect(page.locator('#dict-engine-mac')).toContainText('OpenAI hears the take');
+  // Fits the screen it is on: the picker never runs past the right edge.
+  const vw = page.viewportSize()!.width;
+  const box = (await page.locator('#dict-engine').boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(vw);
+});
+
+test('CoreAudio aggregate devices never make a microphone toast', async ({ page }) => {
+  await settle(page, true);
+  await page.evaluate(() => (window as any)._dictMicsChanged({
+    added: ['CADefaultDeviceAggregate-89111-3'], removed: ['CADefaultDeviceAggregate-89111-1'],
+    inputs: ['MacBook Pro Microphone', 'CADefaultDeviceAggregate-89111-3'], default: 'MacBook Pro Microphone' }));
+  await page.waitForTimeout(300);
+  await expect(page.locator('#toast')).not.toContainText('Aggregate');
+  // A real microphone among them is still announced, without the aggregate.
+  await page.evaluate(() => (window as any)._dictMicsChanged({
+    added: ['CADefaultDeviceAggregate-89111-4', 'Shure MV7'], removed: [],
+    inputs: ['MacBook Pro Microphone', 'Shure MV7'], default: 'MacBook Pro Microphone' }));
+  await expect(page.locator('#toast')).toContainText('Shure MV7 connected');
+  await expect(page.locator('#toast')).not.toContainText('Aggregate');
+});
+
+test('in the Mac app, the Dictation tab has the keys for dictating in any app, and double tap is the Hotkeys rule', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'writes the server-wide hotkeys pref; covered by desktop');
+  await settle(page, true);
+  const saved = await page.evaluate(async () => (await (await fetch('/api/prefs?key=hotkeys', { headers: (window as any)._authHeaders() })).json()).value || null);
+  try {
+    await page.evaluate(() => (window as any)._macSettingsState({ dictation: {
+      holdKey: 'fn', holdKeys: [{ id: 'fn', label: 'fn (🌐)' }, { id: 'right-option', label: 'Right Option (⌥)' }],
+      toggleChord: '', toggleShown: '', chordNote: '', muteOutput: false, fnOwner: '', doubleTap: true, macDictation: false } }));
+    await openSettings(page);
+    await expect(page.locator('#dict-mac-hold')).toHaveValue('fn');
+    await expect(page.locator('#dict-mac-double')).toBeChecked();
+    // The page told the app what the Hotkeys rule says at load.
+    await expect.poll(() => page.evaluate(() => (window as any)._macSent.some((m: any) => m.action === 'dictation' && m.name === 'doubleTap'))).toBe(true);
+
+    await page.evaluate(() => { (window as any)._macSent.length = 0; });
+    await page.locator('#dict-mac-double').uncheck();
+    await expect.poll(() => page.evaluate(() => (window as any)._macSent.find((m: any) => m.name === 'doubleTap')?.value)).toBe(false);
+    const rule = await page.evaluate(async () => JSON.parse((await (await fetch('/api/prefs?key=hotkeys', { headers: (window as any)._authHeaders() })).json()).value)
+      .find((h: any) => h.id === 'hk-dictate-globe'));
+    expect(rule).toMatchObject({ trigger: 'Globe Globe', enabled: false });
+
+    // Choosing the hold key here goes to the app, as in Settings > This Mac.
+    await page.locator('#dict-mac-hold').selectOption('right-option');
+    await expect.poll(() => page.evaluate(() => (window as any)._macSent.some((m: any) => m.name === 'holdKey' && m.value === 'right-option'))).toBe(true);
+  } finally {
+    await cleanup('put the hotkeys back', () => page.evaluate(async (v) => fetch('/api/prefs', { method: 'POST', headers: (window as any)._authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ key: 'hotkeys', value: v || '[]' }) }), saved), info);
+  }
+});
