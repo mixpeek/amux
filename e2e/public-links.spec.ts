@@ -207,6 +207,13 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
       }).toBe('fits');
     }
 
+    // A refresh that changes nothing leaves the cards alone. Drawn again between a press
+    // and its release, a tap on ⋮ opened no menu (ios-safari, 2026-12-23).
+    await page.evaluate(() => (window as any)._pubList());
+    await inside.evaluate(e => { (e as any).__same = true; });
+    await page.evaluate(() => (window as any)._pubList());
+    expect(await inside.evaluate(e => (e as any).__same === true), 'the card is the same element').toBe(true);
+
     // Turned off from the card's menu (where it lives on a phone), gone for everyone.
     const viaMenu = async (row: typeof pub, item: string) => {
       await row.locator('.pub-more').click();
