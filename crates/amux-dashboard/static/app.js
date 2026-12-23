@@ -86020,6 +86020,7 @@ async function _recorderStart() {
     location: null, state: 'recording', seq: 0, bytes: 0, last_chunk_at: now, owner: _RECORDER_TAB,
     attempts: 0, net_failures: 0, last_attempt: 0, error: '', path: '', file: '', upload_sha256: '', recovered: false,
   };
+  _recorderMine.add(meta.id);
   try { await _recorderTx(['recs'], tx => { tx.objectStore('recs').put(meta); }); }
   catch (e) {
     release(); _recorderStarting = false;
@@ -86258,11 +86259,15 @@ const _RECORDER_TAB = (() => {
     return t;
   } catch (e) { return 'tab-' + Math.random().toString(36).slice(2, 10); }
 })();
+// Recordings this page started. A sync running as one starts reads it from
+// storage before _recorderLive names it; it was then "adopted" as left over
+// from a crash and marked empty while it was still recording.
+const _recorderMine = new Set();
 async function _recorderRecover() {
   _recorderRecovered = true;
   const liveId = _recorderLive && _recorderLive.id;
   for (const m of await _recorderList()) {
-    if (m.id === liveId) continue;
+    if (m.id === liveId || (m.state === 'recording' && _recorderMine.has(m.id))) continue;
     if (m.state === 'recording' && m.owner && m.owner !== _RECORDER_TAB
         && Date.now() - (m.last_chunk_at || m.started_at || 0) < _RECORDER_LEASE_MS) continue;
     if (m.state === 'recording') {

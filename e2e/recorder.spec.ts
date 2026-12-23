@@ -197,6 +197,21 @@ test('a second the device lost is filed as a declared gap, never closed up silen
   expect(sc.session.gaps.map((g: any) => g.why)).toContain('lost_chunk');
 });
 
+test('a sync that runs as a recording starts leaves it recording', async ({ page }) => {
+  await useTempFolder(page);
+  await openRecord(page);
+  await page.locator('#recorder-btn').click();
+  await expect.poll(() => liveChunks(page), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+  // The moment between the recording being stored and the page naming it live.
+  const state = await page.evaluate(async () => {
+    const live = _recorderLive!;
+    (0, eval)('_recorderLive = null');
+    try { await (0, eval)('_recorderRecover()'); } finally { (window as any).__live = live; (0, eval)('_recorderLive = window.__live'); }
+    return (await _recorderGet(live.id))!.state;
+  });
+  expect(state).toBe('recording');
+});
+
 test('a second window never takes over a recording another window is still making', async ({ page, context }) => {
   // The poll below waits up to 45 s for the lease to lapse; the default 30 s
   // test budget cut it short whenever a run was slow (23 s typical, 30.2 s seen).
