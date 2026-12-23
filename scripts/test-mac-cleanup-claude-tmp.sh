@@ -197,6 +197,46 @@ check "the last dir in order is reached, not starved" yes "$(printf '%s' "$reach
 check "the live dirs are kept" abcd "$(ls "$R/rot" 2>/dev/null | tr -d '\n')"
 check "a pass that stops early says where the next one starts" yes "$(grep -q 'the next tick starts at' "$FIX/rot.out" && echo yes || echo no)"
 
+echo "12. a session over quota is judged though the session pass never reached it"
+build
+rm -rf -- "${R:?}/proj"
+for n in a b; do mb "$R/late/$n/scratchpad/x" 1; done
+mb "$R/late/zbig/scratchpad/old-big" 4; mb "$R/late/zbig/scratchpad/now" 1
+age "$R/late/zbig/scratchpad/old-big"
+CLAUDE_TMP_QUOTA_KB=2048
+saved_b=$CLAUDE_TMP_BUDGET_S saved_q=$CLAUDE_TMP_QUOTA_BUDGET_S
+CLAUDE_TMP_BUDGET_S=31; CLAUDE_TMP_QUOTA_BUDGET_S=30
+eval "real_$(declare -f any_recent)"
+any_recent() { if [ "$1" = 48 ]; then sleep 2; fi; real_any_recent "$@"; }   # the first session alone spends the session pass's second
+out=$(reap_claude_tmp "$R" 48 0)
+eval "$(declare -f real_any_recent | sed 's/^real_any_recent/any_recent/')"
+CLAUDE_TMP_BUDGET_S=$saved_b; CLAUDE_TMP_QUOTA_BUDGET_S=$saved_q
+check "the session pass did not reach it"            yes  "$(printf '%s' "$out" | grep -q 'the next tick starts at .*/late/b' && echo yes || echo no)"
+check "its idle entry is removed all the same"       gone "$(has "$R/late/zbig/scratchpad/old-big")"
+check "the file in use stays"                        present "$(has "$R/late/zbig/scratchpad/now")"
+check "the line counts what it sized and names the largest" yes "$(printf '%s' "$out" | grep -q 'sized 3 of 3 .*zbig .*verdict=claude_tmp_quota_sized measured=true n_considered=3' && echo yes || echo no)"
+
+echo "13. the largest known session is sized first, and one sized small lately is not sized again"
+build
+rm -rf -- "${R:?}/proj"
+for n in a b c d; do mb "$R/ord/$n/scratchpad/x" 1; done
+mb "$R/ord/zbig/scratchpad/x" 4
+CLAUDE_TMP_QUOTA_KB=3072
+reap_claude_tmp "$R" 48 0 > /dev/null          # learns every size
+eval "real_$(declare -f du_kb)"
+asked="$FIX/asked"; : > "$asked"
+du_kb() { echo "${1#"$R/ord/"}" >> "$asked"; real_du_kb "$@"; }
+mb "$R/ord/new/scratchpad/x" 1
+out=$(reap_claude_tmp "$R" 48 0)
+check "the big one comes first, then the new one, and no small one" "zbig new" "$(grep -v / "$asked" | tr '\n' ' ' | sed 's/ $//')"
+: > "$asked"
+CLAUDE_TMP_SIZE_TTL_S=0 reap_claude_tmp "$R" 48 0 > /dev/null
+check "a small one is sized again once its size is old" 6 "$(grep -vc / "$asked")"
+rm -rf -- "${R:?}/ord/a"
+CLAUDE_TMP_SIZE_TTL_S=0 reap_claude_tmp "$R" 48 0 > /dev/null
+check "a session that is gone is forgotten"           0 "$(grep -c '/ord/a$' "$STATE_DIR/claude-tmp.sizes" || true)"
+eval "$(declare -f real_du_kb | sed 's/^real_du_kb/du_kb/')"
+
 echo
 if [ "$fails" -eq 0 ]; then echo "PASS: mac-cleanup-claude-tmp — all checks passed"; exit 0; fi
 echo "mac-cleanup-claude-tmp: $fails check(s) FAILED"; exit 1

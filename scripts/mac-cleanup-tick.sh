@@ -633,6 +633,10 @@ TICK_ARM_SHARE=0     # the running arm's cap, for an arm that sizes its own phas
 #  2. A LIVE session over CLAUDE_TMP_QUOTA_GB loses its biggest top-level scratchpad
 #     entries that are idle for CLAUDE_TMP_ENTRY_IDLE_H and not open, until it is
 #     under quota. A git worktree entry is never removed by this rule.
+#     Rule 2 covers every session dir, not only those rule 1 had time to reach, the
+#     largest known first ($STATE_DIR/claude-tmp.sizes). On 2026-12-22 rule 1 reached
+#     262 of 670 dirs in its 20s share, a 22.5G session was not among them, and the
+#     line said "over quota 0" while the disk fell from 72G to 12G.
 # Every removal is appended to $STATE_DIR/claude-tmp-reaps.log. CLAUDE_TMP_QUOTA_GB=0
 # turns rule 2 off; CLAUDE_TMP_IDLE_H=0 turns rule 1 off.
 CLAUDE_TMP_ROOT=${AMUX_CLEANUP_CLAUDE_TMP_ROOT:-/private/tmp/claude-$(id -u)}
@@ -3038,6 +3042,22 @@ quota_try_remove() { # <kb> <path> <dry>
   return 0
 }
 
+# The order rule 2 takes sessions in, one path a line: over quota when last sized
+# (largest first), then never sized, then the rest, longest unsized first. One that
+# was under half the quota within CLAUDE_TMP_SIZE_TTL_S is left out. A session costs up to
+# CLAUDE_TMP_PROBE_S to size, so in folder order hundreds of small ones spend the budget.
+CLAUDE_TMP_SIZE_TTL_S=${AMUX_CLEANUP_CLAUDE_TMP_SIZE_TTL_S:-21600}
+claude_tmp_quota_order() { # <sessions file> <quota kb> <now>
+  touch "$STATE_DIR/claude-tmp.sizes" 2>/dev/null || true
+  awk -F'\t' -v q="$2" -v now="$3" -v ttl="$CLAUDE_TMP_SIZE_TTL_S" '
+    FILENAME == ARGV[1] { kb[$3] = $1; at[$3] = $2; next }
+    !($1 in kb)                              { print "1\t0\t" $1; next }
+    kb[$1] > q                               { print "0\t" (-kb[$1]) "\t" $1; next }
+    kb[$1] * 2 < q && now - at[$1] < ttl     { next }
+                                             { print "2\t" at[$1] "\t" $1 }' \
+    "$STATE_DIR/claude-tmp.sizes" "$1" 2>/dev/null | sort -t "$(printf '\t')" -k1,1n -k2,2n | cut -f3-
+}
+
 # Sets CLAUDE_TMP_REAPED / CLAUDE_TMP_REAPED_KB. Fails closed like the arms above:
 # no lsof snapshot means nothing is removed, and a walk that runs out of time keeps.
 reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
@@ -3072,7 +3092,7 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
     [ -d "$sess" ] || continue
     n_sess=$((n_sess+1))
     uuid=${sess##*/}; proj=${sess%/*}; proj=${proj##*/}
-    if [ $(( $(date +%s) - t0 )) -ge "$sess_budget" ]; then n_over=$((n_over+1)); [ -n "$stopped" ] || stopped=$sess; continue; fi
+    if [ $(( $(date +%s) - t0 )) -ge "$sess_budget" ]; then n_over=$((n_over+1)); [ -n "$stopped" ] || stopped=$sess; printf '%s\n' "$sess" >> "$live"; continue; fi
     if [ "$idle_h" -le 0 ]; then printf '%s\n' "$sess" >> "$live"; n_live=$((n_live+1)); continue; fi
     rc=0; any_recent "$idle_h" "$CLAUDE_TMP_WALK_S" "$CLAUDE_PROJECTS/$proj/$uuid.jsonl" "$CLAUDE_PROJECTS/$proj/$uuid" "$sess" || rc=$?
     if [ "$rc" = 0 ]; then printf '%s\n' "$sess" >> "$live"; n_live=$((n_live+1)); continue; fi
@@ -3095,14 +3115,23 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
   # Rule 2: the quota on live sessions, biggest idle entries first.
   if [ "$quota_kb" -gt 0 ]; then
     qt0=$(date +%s)
+    local order sized n_all n_sized=0 n_unsized=0 top_kb=0 top_sess="" skb
+    mkdir -p "$STATE_DIR" 2>/dev/null
+    order=$(mktemp "${TMPDIR:-/tmp}/ctmp-order.XXXXXX"); sized=$(mktemp "${TMPDIR:-/tmp}/ctmp-sized.XXXXXX")
+    claude_tmp_quota_order "$live" "$quota_kb" "$qt0" > "$order"
+    n_all=$(wc -l < "$live" | tr -d ' ')
     while IFS= read -r sess; do
       [ -d "$sess" ] || continue
-      if [ $(( $(date +%s) - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
+      if [ $(( $(date +%s) - qt0 )) -ge "$CLAUDE_TMP_QUOTA_BUDGET_S" ]; then n_unsized=$((n_unsized+1)); continue; fi
       # A session too big to sum inside the walk budget is measured by its entries
       # instead: skipping it would exempt exactly the sessions the quota is for
       # (gs12-cicd's 45.8G did not finish a 15s walk on 2026-10-02).
       local total ents ekb e sum=0
       kb=$(du_kb "$sess" "$CLAUDE_TMP_PROBE_S")
+      # Too big to size in time is remembered as just over quota, so it is early next time.
+      skb=${kb:-$((quota_kb + 1))}; n_sized=$((n_sized+1))
+      printf '%s\t%s\t%s\n' "$skb" "$(date +%s)" "$sess" >> "$sized"
+      if [ "$skb" -gt "$top_kb" ]; then top_kb=$skb; top_sess=$sess; fi
       if [ -n "$kb" ] && [ "$kb" -le "$quota_kb" ]; then continue; fi
       # A session too big to size has no known total, so the entries cannot say
       # when it is under quota: every eligible idle entry goes, judged as soon as
@@ -3161,7 +3190,15 @@ reap_claude_tmp() { # <root> <idle_hours> <dry:0|1>
           echo "mac-cleanup:   OVER QUOTA $(fmt_kb "$total") $sess (quota ${CLAUDE_TMP_QUOTA_GB}G): the rest is recent, open or a checkout with local work, so it stays"
         fi
       fi
-    done < "$live"
+    done < "$order"
+    # Keep the newest size of each session that still exists.
+    if [ "$dry" != 1 ] && [ -s "$sized" ]; then
+      awk -F'\t' '{ kb[$3]=$1; at[$3]=$2 } END { for (s in kb) print kb[s] "\t" at[s] "\t" s }' "$STATE_DIR/claude-tmp.sizes" "$sized" \
+        | while IFS=$'\t' read -r skb e sess; do [ ! -d "$sess" ] || printf '%s\t%s\t%s\n' "$skb" "$e" "$sess"; done > "$order" \
+        && cp "$order" "$STATE_DIR/claude-tmp.sizes.new" && mv -f "$STATE_DIR/claude-tmp.sizes.new" "$STATE_DIR/claude-tmp.sizes"
+    fi
+    echo "mac-cleanup:   claude tmp quota: sized ${n_sized} of ${n_all} session dir(s), ${n_unsized} left for the next tick, the rest small and sized lately; largest seen $(fmt_kb "$top_kb") ${top_sess:-none} (verdict=claude_tmp_quota_sized measured=$([ "$n_sized" -gt 0 ] || [ "$n_unsized" = 0 ] && echo true || echo false) n_considered=${n_sized})"
+    rm -f -- "${order:?}" "${sized:?}"
   fi
   echo "mac-cleanup: claude tmp: ${n_sess} session dir(s) under $root, removed ${CLAUDE_TMP_REAPED} ($(fmt_kb "$CLAUDE_TMP_REAPED_KB")), idle >= ${idle_h}h, quota ${CLAUDE_TMP_QUOTA_GB}G; kept: live ${n_live}, open ${n_open}, dirty worktree ${n_dirty}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; over quota ${n_quota} (entries kept ${n_qkept})"
   rm -f -- "${lsofsnap:?}" "${live:?}"
