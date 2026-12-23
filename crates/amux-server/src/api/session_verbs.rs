@@ -1781,14 +1781,35 @@ async fn pane_look(name: &str) -> Option<PaneLook> {
     Some(look)
 }
 
+/// Run `f` with one look shared by every read of the screen in it, or with the
+/// caller's when it already holds one. Without it `is_running` alone started
+/// three tmux processes: 2026-12-23, about 8 a second across 48 workers.
+async fn sharing_look<T>(f: impl std::future::Future<Output = T>) -> T {
+    if LOOK.try_with(|_| ()).is_ok() {
+        return f.await;
+    }
+    LOOK.scope(std::cell::RefCell::new(None), Box::pin(f)).await
+}
+
+/// The live frame of a worker that is running, both read from one look.
+async fn live_frame_if_running(name: &str) -> Option<String> {
+    sharing_look(async {
+        if !is_running(name).await {
+            return None;
+        }
+        Some(tmux_capture_live_frame(name).await)
+    })
+    .await
+}
+
 fn forget_look() {
     keep_look(None);
 }
 
-/// Only a send holds a look. Anywhere else there is nothing to keep or drop.
+/// Only a send or [`sharing_look`] holds a look. Anywhere else there is nothing to keep or drop.
 fn keep_look(look: Option<PaneLook>) {
     if LOOK.try_with(|l| *l.borrow_mut() = look).is_err() {
-        tracing::trace!(verdict = "pane_look_outside_send", "no send is running, so no screen is held");
+        tracing::trace!(verdict = "pane_look_outside_send", "nothing here shares a look, so no screen is held");
     }
 }
 
@@ -12486,6 +12507,10 @@ pub(crate) async fn is_running(name: &str) -> bool {
 /// because starting a live worker kills it (2026-11-02, a stall under host
 /// pressure read `mem` as stopped, and the send that followed killed it).
 async fn running_measured(name: &str) -> Option<bool> {
+    sharing_look(running_measured_body(name)).await
+}
+
+async fn running_measured_body(name: &str) -> Option<bool> {
     if let crate::api::worker_exec::Dispatch::Handled(r) =
         crate::api::worker_exec::adapter_for_session(name).running(name)
     {
@@ -28923,13 +28948,13 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         if env_flag_on(cfg.get("CC_ISOLATED")) {
             continue;
         }
-        if !is_running(name).await {
+        let Some(mut pane) = live_frame_if_running(name).await else {
             continue;
-        }
+        };
         if lifecycle_reconcile.contains(name) {
             let _ = reconcile_terminal_subagents(state, name).await;
+            pane = tmux_capture_live_frame(name).await;
         }
-        let pane = tmux_capture_live_frame(name).await;
 
         // RESUME-MODE SELECTOR: amux's to answer (D2; policy set once by the owner
         // 2026-08-19 — "resume from summary", fleet-wide, model-agnostic). The
@@ -65602,6 +65627,35 @@ mod fast_start_and_send_tests {
         let short = PaneLook::parse("w", "7 1 2 1\nold\na\nb\n").unwrap();
         assert_eq!((short.dead, short.lines(15)), (true, "old\na\nb".to_string()));
         assert!(PaneLook::parse("w", "can't find pane").is_none());
+    }
+
+    /// No tmux session has this name, so a check that asked tmux again would
+    /// read the worker as stopped.
+    #[tokio::test]
+    async fn a_running_check_and_its_screen_come_from_one_look() {
+        let name = "one-look-no-such-session";
+        // The pane's shell, with one live child.
+        let mut shell = std::process::Command::new("sh").args(["-c", "sleep 20 & wait"]).spawn().unwrap();
+        let raw = format!("{} 0 2 1\nold line\nworking on it\nstill here\n", shell.id());
+        let mut seen = None;
+        // The shell needs a moment to start its child, and a held look is good
+        // for 250 ms, which a stalled test host can miss.
+        for _ in 0..100 {
+            seen = sharing_look(async {
+                keep_look(PaneLook::parse(name, &raw));
+                live_frame_if_running(name).await
+            })
+            .await;
+            if seen.is_some() {
+                break;
+            }
+            sleep_ms(50).await;
+        }
+        let _ = shell.kill();
+        let _ = shell.wait();
+        assert_eq!(seen.as_deref(), Some("old line\nworking on it\nstill here"));
+        assert!(LOOK.try_with(|_| ()).is_err(), "nothing holds a look after the check");
+        assert_eq!(live_frame_if_running(name).await, None, "asked of tmux, there is no such worker");
     }
 }
 
