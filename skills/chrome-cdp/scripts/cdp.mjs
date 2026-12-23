@@ -14,7 +14,7 @@
 // CDP_NO_RELAY=1 connects directly. amux saved profiles (AMUX_PROFILE/CDP_PORT)
 // never show the modal and never use the relay.
 
-import { readFileSync, writeFileSync, unlinkSync, existsSync, mkdirSync, openSync, realpathSync } from 'fs';
+import { readFileSync, writeFileSync, appendFileSync, unlinkSync, existsSync, mkdirSync, openSync, realpathSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { homedir } from 'os';
 import { resolve } from 'path';
@@ -743,6 +743,30 @@ async function evalRawStr(cdp, sid, method, paramsJson) {
 // Per-tab daemon
 // ---------------------------------------------------------------------------
 
+// FOCUS EMULATION (2026-12-23). A worker's tab sits in a minimized window of
+// the owner's Chrome (see `open`), and Chrome throttles a page that is not
+// focused: a Google sign-in hung, a page rendered blank and buttons did
+// nothing until `Emulation.setFocusEmulationEnabled {enabled:true}` was sent
+// by hand. Every tab daemon now sends it right after it attaches, so every
+// command on that tab runs as if the page had focus. CDP_FOCUS_EMULATION=0
+// turns it off. Each attach writes its verdict (cdp_focus_emulation_on, _off
+// or _failed) to ~/.amux/logs/cdp-helper.log.
+export async function emulateFocus(cdp, sid, env = process.env) {
+  if (env.CDP_FOCUS_EMULATION === '0') return { verdict: 'cdp_focus_emulation_off' };
+  try {
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sid);
+    return { verdict: 'cdp_focus_emulation_on' };
+  } catch (e) {
+    return { verdict: 'cdp_focus_emulation_failed', error: String(e && e.message || e) };
+  }
+}
+
+function helperLog(obj) {
+  const dir = resolve(homedir(), '.amux', 'logs');
+  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch {}
+  try { appendFileSync(resolve(dir, 'cdp-helper.log'), JSON.stringify({ at: new Date().toISOString(), ...obj }) + '\n'); } catch {}
+}
+
 async function runDaemon(targetId) {
   const sp = sockPath(targetId);
 
@@ -763,6 +787,7 @@ async function runDaemon(targetId) {
     cdp.close();
     process.exit(1);
   }
+  helperLog({ ...(await emulateFocus(cdp, sessionId)), target: targetId, session: process.env.AMUX_SESSION || '' });
 
   // SAVE LOGINS TO AN AMUX PROFILE (owner, 2026-09-28). When a worker drives
   // a site in the real Chrome, carry that site's logins into an amux saved
@@ -1097,6 +1122,9 @@ Usage: cdp <command> [args]
   close-mine                        Close every tab this worker (AMUX_SESSION) opened
                                     Note: each new tab triggers a fresh "Allow debugging?" prompt
   stop  [target]                    Stop daemon(s)
+
+Every tab this helper attaches to runs with focus emulation on, so a page in a
+minimized window is not throttled; CDP_FOCUS_EMULATION=0 turns it off.
 
 <target> is a unique targetId prefix from "cdp list". If a prefix is ambiguous,
 use more characters.
