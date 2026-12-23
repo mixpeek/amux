@@ -7638,6 +7638,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_sqDecide": {
+      "kind": "command._sqDecide",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqNew": {
+      "kind": "command._sqNew",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_sqPost": {
       "kind": "command._sqPost",
       "feedback_required": true,

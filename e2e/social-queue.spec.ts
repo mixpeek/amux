@@ -1,20 +1,28 @@
-// The Social tab's post queue (api/social_publish.rs, api/social_slots.rs):
-// queued, held and published rows render grouped by day with their status and
-// the published post's URL, the per-account 30-day summary shows, Cancel calls
-// the cancel endpoint after a confirmation, and on a phone the controls stay ONE
-// row above the list (css-mobile rule) with the extra actions behind the ⋯.
-// The API is mocked so the rows are fixed; the Rust tests in
-// tests/social_api.rs cover the endpoints themselves.
+// The Social scheduler (app.js _sqRender; api/social_publish.rs,
+// api/social_slots.rs). Owner, 2026-12-23: a calendar of post cards by day,
+// with sections (Schedule, Needs review, History, Analytics) and channels on
+// the side. These pin: cards land in their day's column with network, account,
+// caption, time and the worker that queued them; a held post is decided from
+// its card; the card's ⋯ cancels after a confirmation; channels and sections
+// filter; New post always queues (never publishes straight out); and on a
+// phone the controls stay ONE row above a week strip, with touch targets.
+// The API is mocked so the rows are fixed; tests/social_api.rs covers the
+// endpoints themselves.
 import { test, expect, Page } from './fixtures';
 
-const now = Math.floor(Date.now() / 1000);
+const at = (dayOffset: number, h: number, m = 0) => {
+  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + dayOffset); d.setHours(h, m, 0, 0);
+  return Math.floor(d.getTime() / 1000);
+};
 const QUEUE = [
   { id: 101, group_id: 'g1', platform: 'x', account: 'amux', caption: 'Eight agents fixed 23 bugs overnight', title: null,
-    scheduled_at: now + 3600, status: 'queued', attempts: 0, url: '', post_id: '', error: null, session: 'amux-gtm' },
-  { id: 102, group_id: 'g1', platform: 'linkedin', account: 'amux', caption: 'A worker wants to post this', title: null,
-    scheduled_at: now + 86400 + 600, status: 'held', attempts: 0, url: '', post_id: '', error: null, session: 'amux-gtm' },
+    scheduled_at: at(0, 23, 30), status: 'queued', attempts: 0, url: '', post_id: '', error: null, session: 'amux-gtm', file: '' },
+  { id: 102, group_id: 'g1', platform: 'linkedin', account: 'mixpeek', caption: 'A worker wants to post this', title: null,
+    scheduled_at: at(1, 10), status: 'held', attempts: 0, url: '', post_id: '', error: null, session: 'social-media', file: '' },
   { id: 103, group_id: 'g0', platform: 'x', account: 'amux', caption: 'Yesterday we shipped slots', title: null,
-    scheduled_at: now - 86400, status: 'posted', attempts: 1, url: 'https://x.com/amux/status/42', post_id: '42', error: null, session: '' },
+    scheduled_at: at(-1, 12), status: 'posted', attempts: 1, url: 'https://x.com/amux/status/42', post_id: '42', error: null, session: '', file: '' },
+  { id: 104, group_id: 'g2', platform: 'instagram', account: 'amux', caption: 'A reel for Friday', title: null,
+    scheduled_at: at(1, 9), status: 'queued', attempts: 0, url: '', post_id: '', error: null, session: 'short-form-videos', file: '' },
 ];
 const ANALYTICS = {
   measured: true, n_considered: 1, days: 30,
@@ -22,77 +30,134 @@ const ANALYTICS = {
     totals: { impressions: 1200, likes: 31, comments: 4, shares: 6, saves: null } }],
   posts: [],
 };
-const SLOTS = { measured: true, n_considered: 1, slots: [{ platform: 'x', account: 'amux', times: ['mon 09:00', 'tue 09:00'], tz: '', next_free: now + 7200, next_free_local: 'Tue 09:00' }] };
+const SLOTS = { measured: true, n_considered: 1, slots: [{ platform: 'x', account: 'amux', times: ['mon 09:00', 'tue 09:00'], tz: '', next_free: at(1, 9), next_free_local: 'Tue 09:00' }] };
+const PLATFORMS = { platforms: ['x', 'linkedin', 'instagram', 'youtube'].map((p) => ({ platform: p, status: 'built', account: '' })) };
 
-// `cancelled` is passed only by the test that cancels, so every stub a test
-// registers is one it hits (fixtures.ts fails an unhit stub).
-async function openQueue(page: Page, cancelled?: number[]) {
+type Hooks = { cancelled?: number[]; approved?: number[]; created?: unknown[] };
+
+// A stub is registered only for the test that hits it (fixtures.ts fails an
+// unhit stub).
+async function openSocial(page: Page, hooks: Hooks = {}) {
   const queue = structuredClone(QUEUE);
-  if (cancelled) {
+  if (hooks.cancelled) {
     await page.route(/\/api\/social\/queue\/\d+\/cancel$/, async (route) => {
       const id = Number(route.request().url().match(/queue\/(\d+)\/cancel/)![1]);
-      cancelled.push(id);
+      hooks.cancelled!.push(id);
       const row = queue.find((r) => r.id === id)!;
       row.status = 'cancelled';
       await route.fulfill({ json: { ok: true, row } });
     });
   }
+  if (hooks.approved) {
+    await page.route(/\/api\/social\/queue\/\d+\/approve$/, async (route) => {
+      const id = Number(route.request().url().match(/queue\/(\d+)\/approve/)![1]);
+      hooks.approved!.push(id);
+      queue.find((r) => r.id === id)!.status = 'queued';
+      await route.fulfill({ json: { ok: true } });
+    });
+  }
+  if (hooks.created) {
+    await page.route(/\/api\/social\/posts$/, async (route) => {
+      hooks.created!.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ok: true, queued: [] } });
+    });
+  }
   await page.route(/\/api\/social\/queue\?/, (route) => route.fulfill({ json: { measured: true, n_considered: queue.length, queue } }));
   await page.route(/\/api\/social\/analytics\?/, (route) => route.fulfill({ json: ANALYTICS }));
   await page.route(/\/api\/social\/slots$/, (route) => route.fulfill({ json: SLOTS }));
+  await page.route(/\/api\/social$/, (route) => route.fulfill({ json: PLATFORMS }));
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   await page.goto('/');
   await page.waitForFunction("typeof switchView === 'function' && typeof _sqLoad === 'function'");
   await page.evaluate("switchView('social')");
-  await expect(page.locator('#sq-list .sq-row').first()).toBeVisible();
+  await expect(page.locator('#sq-list .sq-card').first()).toBeVisible();
 }
 
-const row = (page: Page, id: number) => page.locator(`#sq-list .sq-row[data-id="${id}"]`);
+const card = (page: Page, id: number) => page.locator(`#sq-list .sq-card[data-id="${id}"]`);
+const desktop = (page: Page) => page.viewportSize()!.width > 700;
 
-test('Social queue: rows by day with status and URL, account summary, Cancel calls the endpoint', async ({ page }) => {
-  const cancelled: number[] = [];
-  await openQueue(page, cancelled);
-  await expect(page.locator('#sq-list .sq-row')).toHaveCount(3);
-  await expect(row(page, 101).locator('.cx-pill')).toHaveText('queued');
-  await expect(row(page, 102).locator('.cx-pill')).toHaveText('awaiting approval');
-  await expect(row(page, 103).locator('.cx-pill')).toHaveText('published');
-  await expect(row(page, 103).locator('a')).toHaveAttribute('href', 'https://x.com/amux/status/42');
-  await expect(row(page, 101)).toContainText('Eight agents fixed 23 bugs overnight');
-  await expect(row(page, 101)).toContainText('X · amux');
-  // Grouped by day: upcoming in time order, then recent.
-  const days = await page.locator('#sq-list .sq-day').allTextContents();
-  expect(days.length).toBeGreaterThanOrEqual(2);
-  const ids = await page.locator('#sq-list .sq-row').evaluateAll((els) => els.map((e) => Number((e as HTMLElement).dataset.id)));
-  expect(ids).toEqual([101, 102, 103]);
-  // A published row has nothing to cancel; a held one can be cancelled but not moved.
-  await expect(row(page, 103).locator('button')).toHaveCount(0);
-  await expect(row(page, 102).locator('.sq-reschedule')).toHaveCount(0);
-  await expect(row(page, 102).locator('.sq-cancel')).toHaveCount(1);
-  // The 30-day summary per account, with its slots.
-  const card = page.locator('#sq-summary .sq-acct[data-platform="x"][data-account="amux"]');
-  await expect(card).toContainText('1,200');
-  await expect(card).toContainText('Slots: 2');
-  // Filters are client-side.
-  await page.locator('#sq-filters .sq-chip[data-v="held"]').click();
-  await expect(page.locator('#sq-list .sq-row')).toHaveCount(1);
-  await page.locator('#sq-filters .sq-chip[data-v="all"]').click();
+test('Social scheduler: cards by day, held posts decided on the card, ⋯ cancels, sections and channels filter', async ({ page }) => {
+  test.skip(!desktop(page), 'desktop layout');
+  const cancelled: number[] = [], approved: number[] = [];
+  await openSocial(page, { cancelled, approved });
+  // Day columns, today first; each card sits in its own day.
+  const cols = page.locator('#sq-list .sq-cal .sq-col');
+  expect(await cols.count()).toBeGreaterThanOrEqual(2);
+  await expect(cols.nth(0)).toHaveClass(/today/);
+  await expect(cols.nth(0).locator('.sq-card[data-id="101"]')).toHaveCount(1);
+  await expect(cols.nth(1).locator('.sq-card')).toHaveCount(2);
+  // Within a day, by time: 104 (9:00) before 102 (10:00).
+  expect(await cols.nth(1).locator('.sq-card').evaluateAll((els) => els.map((e) => Number((e as HTMLElement).dataset.id)))).toEqual([104, 102]);
+  // A published post from yesterday is not on a calendar that starts today.
+  await expect(card(page, 103)).toHaveCount(0);
+  await expect(card(page, 101)).toContainText('Eight agents fixed 23 bugs overnight');
+  await expect(card(page, 101).locator('.sq-acct-n')).toHaveText('amux');
+  await expect(card(page, 101).locator('.sq-logo')).toHaveCount(1);
+  await expect(card(page, 101).locator('.sq-by')).toHaveAttribute('title', 'Queued by amux-gtm');
+  await expect(card(page, 102).locator('.cx-pill')).toHaveText('awaiting approval');
 
-  // Cancel asks first, then calls the endpoint and repaints the row.
-  await row(page, 101).locator('.sq-cancel').click();
+  // Needs review shows the count and only held posts; approving asks first.
+  await expect(page.locator('#sq-sections .sq-nav[data-v="review"] .sq-badge')).toHaveText('1');
+  await page.locator('#sq-sections .sq-nav[data-v="review"]').click();
+  await expect(page.locator('#sq-list .sq-card')).toHaveCount(1);
+  await card(page, 102).locator('.sq-approve').click();
+  await page.locator('#modal-btns .btn.primary').click();
+  await expect.poll(() => approved).toEqual([102]);
+  await expect(page.locator('#sq-list .sq-empty')).toContainText('Nothing waits for your approval');
+
+  // History holds the published post with its link.
+  await page.locator('#sq-sections .sq-nav[data-v="history"]').click();
+  await expect(card(page, 103).locator('a.sq-open')).toHaveAttribute('href', 'https://x.com/amux/status/42');
+  await expect(card(page, 101)).toHaveCount(0);
+
+  // Analytics: 30 days per account, with its slots.
+  await page.locator('#sq-sections .sq-nav[data-v="analytics"]').click();
+  const acct = page.locator('#sq-summary .sq-acct[data-platform="x"][data-account="amux"]');
+  await expect(acct).toContainText('1,200');
+  await expect(acct).toContainText('Slots: 2');
+
+  // A channel narrows the calendar.
+  await page.locator('#sq-sections .sq-nav[data-v="schedule"]').click();
+  await page.locator('#sq-channels .sq-nav[data-v="instagram"]').click();
+  await expect(page.locator('#sq-list .sq-card')).toHaveCount(1);
+  await expect(card(page, 104)).toHaveCount(1);
+  await page.locator('#sq-channels .sq-nav[data-v="all"]').click();
+
+  // The ⋯ on a card: Cancel asks, then calls the endpoint and the card leaves the calendar.
+  await card(page, 101).locator('.sq-card-more').click();
+  await page.locator('#sq-menu .btn', { hasText: 'Cancel post' }).click();
   await expect(page.locator('#modal-backdrop.open')).toBeVisible();
   await page.locator('#modal-btns .btn.danger').click();
   await expect.poll(() => cancelled).toEqual([101]);
-  await expect(row(page, 101).locator('.cx-pill')).toHaveText('cancelled');
-  await expect(row(page, 101).locator('.sq-cancel')).toHaveCount(0);
+  await expect(card(page, 101)).toHaveCount(0);
 });
 
-test('Social queue on a phone: one row of controls above the list, extras behind the ⋯', async ({ page }) => {
+test('Social scheduler: New post queues for the chosen time on the chosen networks', async ({ page }) => {
+  const created: any[] = [];
+  await openSocial(page, { created });
+  if (desktop(page)) await page.locator('#sq-list .sq-col').nth(1).locator('.sq-add').click();
+  else await page.locator('#sq-new-btn').click();
+  await expect(page.locator('#modal-backdrop.open')).toBeVisible();
+  await page.locator('.sq-net', { hasText: 'LinkedIn' }).click();
+  await page.locator('.sq-net', { hasText: 'X' }).first().click();
+  await page.locator('#sq-new-cap').fill('Agents shipped a scheduler');
+  const w = new Date(at(2, 14) * 1000), p2 = (n: number) => String(n).padStart(2, '0');
+  await page.locator('#sq-new-when').fill(`${w.getFullYear()}-${p2(w.getMonth() + 1)}-${p2(w.getDate())}T14:00`);
+  await page.locator('#modal-btns .btn.primary').click();
+  await expect.poll(() => created.length).toBe(1);
+  expect(created[0].platforms.sort()).toEqual(['linkedin', 'x']);
+  expect(created[0].caption).toBe('Agents shipped a scheduler');
+  // Always through the queue: a time, never "publish now".
+  expect(created[0].scheduled_at).toBe(at(2, 14));
+});
+
+test('Social scheduler on a phone: one row of controls, a week strip, extras behind the ⋯', async ({ page }) => {
   const vp = page.viewportSize()!;
-  test.skip(vp.width > 600, 'phone layout');
-  await openQueue(page);
+  test.skip(vp.width > 700, 'phone layout');
+  await openSocial(page);
   const bar = (await page.locator('.sq-top').boundingBox())!;
   expect(bar.height, 'the control bar is one row').toBeLessThanOrEqual(64);
-  for (const sel of ['#sq-filters .sq-chip', '#sq-refresh', '#sq-more-btn']) {
+  for (const sel of ['#sq-sec-pick', '#sq-ch-pick', '#sq-refresh', '#sq-more-btn', '#sq-new-btn']) {
     for (const el of await page.locator(sel).all()) {
       const b = await el.boundingBox();
       if (!b) continue;
@@ -103,23 +168,63 @@ test('Social queue on a phone: one row of controls above the list, extras behind
     }
   }
   expect(await page.locator('#sq-bar').evaluate((e) => getComputedStyle(e).flexWrap)).toBe('nowrap');
+  // Every control in the row is on screen, none scrolled or clipped off the right.
+  for (const sel of ['#sq-sec-pick', '#sq-ch-pick', '#sq-more-btn', '#sq-new-btn']) {
+    const b = (await page.locator(sel).boundingBox())!;
+    expect(b.x + b.width, sel + ' is on screen').toBeLessThanOrEqual(vp.width);
+  }
+  await expect(page.locator('.sq-side')).toBeHidden();
+  // The selects are wide enough to read.
+  // Each select's chosen label fits inside it, arrow included.
+  for (const sel of ['#sq-sec-pick', '#sq-ch-pick']) {
+    const fit = await page.locator(sel).evaluate((e) => {
+      const el = e as HTMLSelectElement, cs = getComputedStyle(el);
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      const text = ctx.measureText(el.options[el.selectedIndex].text).width;
+      return { text, room: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) };
+    });
+    expect(fit.text, sel + ' label fits').toBeLessThanOrEqual(fit.room);
+  }
+  for (const el of await page.locator('.sq-dayhead .sq-ic, .sq-dayhead .sq-add').all()) expect((await el.boundingBox())!.height, 'day header buttons are touch targets').toBeGreaterThanOrEqual(44);
+  // The week strip: today is picked and shows today's post; tomorrow shows its two.
+  await expect(page.locator('#sq-week .sq-wday')).toHaveCount(7);
+  await expect(page.locator('#sq-week .sq-wday.on')).toHaveClass(/today/);
+  await expect(page.locator('#sq-list .sq-card')).toHaveCount(1);
+  const t1 = new Date(); t1.setHours(0, 0, 0, 0); t1.setDate(t1.getDate() + 1);
+  const tomorrow = page.locator(`#sq-week .sq-wday[data-t="${t1.getTime()}"]`);
+  // Today is the week's last day: tomorrow is in next week's strip.
+  if (!(await tomorrow.count())) await page.locator('.sq-dayhead .btn[aria-label="Later days"]').click();
+  await tomorrow.click();
+  await expect(page.locator('#sq-list .sq-card')).toHaveCount(2);
+  // The section select reaches review.
+  await page.locator('#sq-sec-pick').selectOption('review');
+  await expect(page.locator('#sq-list .sq-card')).toHaveCount(1);
+  expect((await card(page, 102).locator('.sq-approve').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.locator('#sq-sec-pick').selectOption('schedule');
   // Posting slots is behind the ⋯ until it opens.
   await expect(page.locator('#sq-slots-btn')).toBeHidden();
   await page.locator('#sq-more-btn').click();
   await expect(page.locator('#sq-slots-btn')).toBeVisible();
-  expect((await page.locator('#sq-slots-btn').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.locator('#sq-more-btn').click();
   await expect(page.locator('#sq-slots-btn')).toBeHidden();
-  // The list gets most of the screen, and row buttons are touch targets.
   const list = (await page.locator('#sq-list').boundingBox())!;
   expect(list.height, 'the list is not squeezed').toBeGreaterThan(vp.height * 0.5);
-  expect((await row(page, 101).locator('.sq-cancel').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   if (process.env.SQ_SHOT) await page.screenshot({ path: process.env.SQ_SHOT });
 });
 
-test('Social queue on desktop: Posting slots sits in the bar', async ({ page }) => {
-  test.skip(page.viewportSize()!.width <= 600, 'desktop layout');
-  await openQueue(page);
+test('Social scheduler on desktop: sections and channels on the side, Posting slots in the bar', async ({ page }) => {
+  test.skip(!desktop(page), 'desktop layout');
+  await openSocial(page);
+  await expect(page.locator('.sq-side')).toBeVisible();
   await expect(page.locator('#sq-slots-btn')).toBeVisible();
   await expect(page.locator('#sq-more-btn')).toBeHidden();
+  await expect(page.locator('#sq-range')).not.toBeEmpty();
+  // Next moves the calendar forward by a page of days.
+  const first = await page.locator('#sq-list .sq-col').first().getAttribute('data-day');
+  await page.locator('#sq-datenav .btn[aria-label="Later days"]').click();
+  await expect(page.locator('#sq-list .sq-col').first()).not.toHaveAttribute('data-day', first!);
+  await page.locator('.sq-today').click();
+  await expect(page.locator('#sq-list .sq-col').first()).toHaveAttribute('data-day', first!);
+  if (process.env.SQ_SHOT) await page.screenshot({ path: process.env.SQ_SHOT.replace('.png', '-desk.png') });
 });

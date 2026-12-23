@@ -95023,30 +95023,52 @@ async function _hkDelete() {
 }
 _hkLoad();
 
-// ── Social tab: the post queue (api/social_publish.rs, api/social_slots.rs) ──
-// Upcoming and recent queued posts grouped by day, with Reschedule and Cancel
-// on the rows that allow them, the last 30 days of results per account
-// (GET /api/social/analytics), and each account's posting slots. One row of
-// controls above the list; on a phone the extra actions fold behind the ⋯.
-let _sqData = null;          // {queue, analytics, slots, platforms, error}
-let _sqFilter = 'all';       // all | upcoming | recent | held | failed
+// ── Social tab: the posting calendar (api/social_publish.rs, api/social_slots.rs) ──
+// Owner, 2026-12-23 ("Improve the social scheduler ux", with a design to
+// follow): a calendar of post cards by day, each with its network, account,
+// media, caption, time and the worker that queued it. Sections: Schedule (the
+// calendar, or a list), Needs review (held posts, with Approve and Reject:
+// the server lets only a person decide), History (published, failed and
+// cancelled) and Analytics (30 days per account). Channels filter every
+// section. On a phone the calendar is a week strip and one day's posts.
+let _sqData = null;          // {queue, analytics, slots, platforms, error, since}
+let _sqSection = 'schedule'; // schedule | review | history | analytics
+let _sqChannel = 'all';      // all | a platform
+let _sqMode = 'calendar';    // calendar | list (Schedule only)
+let _sqStart = null;         // first day shown (local midnight, ms)
+let _sqDay = null;           // the phone's selected day (local midnight, ms)
 const _SQ_RECENT_DAYS = 14;
-const _SQ_FILTERS = [['all', 'All'], ['upcoming', 'Upcoming'], ['recent', 'Recent'], ['held', 'Awaiting approval'], ['failed', 'Failed']];
+const _SQ_SECTIONS = [['schedule', 'Schedule', 'calendar'], ['review', 'Needs review', 'inbox'], ['history', 'History', 'clock-3'], ['analytics', 'Analytics', 'chart-column']];
 const _SQ_STATUS = {
   queued: ['cx-idle', 'queued'], held: ['cx-warn', 'awaiting approval'], publishing: ['cx-warn', 'publishing'],
   posted: ['cx-ok', 'published'], failed: ['cx-bad', 'failed'], uncertain: ['cx-bad', 'uncertain'], cancelled: ['cx-idle', 'cancelled'],
 };
 const _SQ_LIVE = new Set(['queued', 'held', 'publishing']);
-const _SQ_PLATFORM = { x: 'X', linkedin: 'LinkedIn', instagram: 'Instagram', youtube: 'YouTube', devto: 'DEV' };
+const _SQ_PLATFORM = { x: 'X', linkedin: 'LinkedIn', instagram: 'Instagram', youtube: 'YouTube', tiktok: 'TikTok', threads: 'Threads', devto: 'DEV' };
+const _SQ_ORDER = ['instagram', 'linkedin', 'x', 'youtube', 'threads', 'tiktok', 'devto'];
+const _SQ_LOGO = {
+  instagram: '<rect x="1" y="1" width="22" height="22" rx="6.2" fill="#e1306c"/><g fill="none" stroke="#fff" stroke-width="1.9"><rect x="5" y="5" width="14" height="14" rx="4.3"/><circle cx="12" cy="12" r="3.25"/></g><circle cx="16.38" cy="7.65" r="1.01" fill="#fff"/>',
+  linkedin: '<rect x="1" y="1" width="22" height="22" rx="3.3" fill="#0a70c9"/><path fill="#fff" d="M4.63 9.45h3.22v10H4.63zm1.61-5.02a1.85 1.85 0 1 1 0 3.7 1.85 1.85 0 0 1 0-3.7zM9.86 9.45h3.07v1.4h.04c.43-.83 1.5-1.68 3.02-1.68 3.23 0 3.82 2.08 3.82 4.8v5.48h-3.2v-4.86c0-1.16-.02-2.63-1.62-2.63-1.67 0-1.93 1.25-1.93 2.54v4.95h-3.2Z"/>',
+  x: '<path fill="currentColor" d="M18.86 2h3.28l-7.4 8.46L23.46 22h-6.84l-5.36-7.01L5.12 22H1.84l7.91-9.04L1.37 2h7l4.84 6.4Zm-1.15 18h1.82L7.38 3.89H5.42Z"/>',
+  youtube: '<path fill="#ff0020" d="M23.05 6.7a3 3 0 0 0-2.13-2.12C19 4.05 12 4.05 12 4.05s-7 0-8.92.53A3 3 0 0 0 .95 6.7C.48 8.55.48 12 .48 12s0 3.45.47 5.3a3 3 0 0 0 2.13 2.12c1.92.53 8.92.53 8.92.53s7 0 8.92-.53a3 3 0 0 0 2.13-2.12c.47-1.85.47-5.3.47-5.3s0-3.45-.47-5.3Z"/><path fill="#fff" d="M9.89 8.61v6.78l5.93-3.39Z"/>',
+  threads: '<path stroke-width="2.05" stroke-linejoin="round" stroke-linecap="round" stroke="currentColor" fill="none" d="M20.5 8c-1-4.2-4.07-6.41-8.34-6.41C5.97 1.59 3.3 5.87 3.3 12s2.7 10.41 8.9 10.41c4.75 0 8.15-2.42 8.15-6.06 0-3.15-3.02-5.09-7.52-5.09-3.52 0-5.04 1.51-5.04 3.36 0 1.84 1.65 3.15 3.79 3.15 3.19 0 4.15-2.79 4.15-6.020 0-3.63-1.13-5.48-4.1-5.48-1.51 0-2.68.64-3.4 1.7"/>',
+  tiktok: ['#25ece7', '#fd2148', 'currentColor'].map((c, i) => '<path transform="translate(' + [-0.8, 0.9, 0][i] + ' ' + [-0.8, 0.8, 0][i] + ')" fill="' + c + '" d="M13.2 2h3.46c.21 2.74 1.82 4.63 4.58 4.95v3.52a9.76 9.76 0 0 1-4.61-1.51v6.18a6.42 6.42 0 1 1-6.55-6.42h.83v3.65a2.88 2.88 0 1 0 2.29 2.81Z"/>').join(''),
+};
 function _sqPlat(p) { return _SQ_PLATFORM[p] || (p ? p.charAt(0).toUpperCase() + p.slice(1) : 'Other'); }
 function _sqAcctKey(p, a) { return p + '/' + (a || ''); }
+function _sqLogo(p, size) {
+  const s = size || 20, body = _SQ_LOGO[p];
+  if (!body) return '<span class="sq-logo sq-logo-txt" aria-hidden="true">' + esc(_sqPlat(p).slice(0, 1)) + '</span>';
+  return '<svg class="sq-logo" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">' + body + '</svg>';
+}
 
 function _sqFit() {
   const view = document.getElementById('social-view');
   if (!view || view.style.display === 'none') return;
   requestAnimationFrame(() => { window.scrollTo(0, 0); view.style.setProperty('--sq-top', Math.max(0, view.getBoundingClientRect().top) + 'px'); });
 }
-window.addEventListener('resize', _sqFit);
+let _sqCols = 0;
+window.addEventListener('resize', () => { _sqFit(); if (_sqData && _sqColumns() !== _sqCols) _sqRender(); });
 
 async function _sqGet(path) {
   const r = await fetch(API + path, { headers: _authHeaders() });
@@ -95055,9 +95077,17 @@ async function _sqGet(path) {
   return d;
 }
 
+function _sqMidnight(t) { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+function _sqAddDays(t, n) { const d = new Date(t); d.setDate(d.getDate() + n); return _sqMidnight(d.getTime()); }
+
 async function _sqLoad() {
   _sqFit();
-  const since = Math.floor(Date.now() / 1000) - _SQ_RECENT_DAYS * 86400;
+  const today = _sqMidnight(Date.now());
+  if (_sqStart == null) _sqStart = today;
+  if (_sqDay == null) _sqDay = today;
+  // Enough history for what is on screen: the last two weeks, or further back
+  // when the calendar was moved there.
+  const since = Math.floor(Math.min(Date.now() - _SQ_RECENT_DAYS * 86400000, _sqStart, _sqDay) / 1000);
   const [q, a, s, p] = await Promise.allSettled([
     _sqGet('/api/social/queue?status=all&limit=1000&since=' + since),
     _sqGet('/api/social/analytics?days=30'),
@@ -95071,11 +95101,10 @@ async function _sqLoad() {
     slots: s.status === 'fulfilled' ? (s.value.slots || []) : [],
     platforms: p.status === 'fulfilled' ? (p.value.platforms || []) : [],
     error: errs.join('; '),
+    since,
   };
   _sqRender();
 }
-
-function _sqFilterSet(v) { _sqFilter = v; _sqRender(); }
 
 function _sqMoreToggle(e) {
   if (e) e.stopPropagation();
@@ -95097,6 +95126,7 @@ function _sqMoreClose() {
   const btn = document.getElementById('sq-more-btn');
   if (btn) btn.setAttribute('aria-expanded', 'false');
   document.removeEventListener('pointerdown', _sqMoreOutside, true);
+  _sqCardMenuClose();
 }
 
 function _sqDayLabel(t) {
@@ -95110,7 +95140,7 @@ function _sqDayLabel(t) {
   if (diff === -1) return 'Yesterday';
   return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
-function _sqTime(t) { return new Date(t * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+function _sqTime(t) { return new Date(t * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
 
 // Every account the tab knows: from slots, the queue, analytics and each
 // platform's default account.
@@ -95128,8 +95158,8 @@ function _sqSlotsFor(p, a) { return ((_sqData || {}).slots || []).find(s => s.pl
 
 function _sqSummaryHtml() {
   const an = (_sqData || {}).analytics;
-  const accts = _sqAccounts();
-  if (!accts.length) return '';
+  const accts = _sqAccounts().filter(a => _sqChannel === 'all' || a.platform === _sqChannel);
+  if (!accts.length) return '<div class="sq-empty">No accounts yet.</div>';
   const byKey = new Map(((an || {}).accounts || []).map(x => [_sqAcctKey(x.platform, x.account), x]));
   const fmt = n => n == null ? '–' : Number(n).toLocaleString();
   const cards = accts.map(({ platform, account }) => {
@@ -95140,7 +95170,7 @@ function _sqSummaryHtml() {
       ? 'Slots: ' + sl.times.length + (sl.next_free_local ? ', next free ' + sl.next_free_local : '')
       : 'No posting slots';
     return '<div class="sq-acct" data-platform="' + esc(platform) + '" data-account="' + esc(account) + '">'
-      + '<div class="sq-acct-head"><span class="sq-acct-name">' + esc(_sqPlat(platform)) + (account ? ' · ' + esc(account) : '') + '</span>'
+      + '<div class="sq-acct-head">' + _sqLogo(platform, 18) + '<span class="sq-acct-name">' + esc(account || _sqPlat(platform)) + '</span>'
       + '<button class="btn sq-slots-one" data-platform="' + esc(platform) + '" data-account="' + esc(account) + '"'
       + ' aria-label="Posting slots for ' + esc(_sqPlat(platform) + ' ' + account) + '" onclick="_sqSlotsEditOne(this.dataset.platform,this.dataset.account)">Slots</button></div>'
       + '<div class="sq-acct-nums">'
@@ -95158,69 +95188,235 @@ function _sqSummaryHtml() {
   return '<div class="sq-sec">Last 30 days' + esc(unmeasured) + '</div><div class="sq-sum" id="sq-summary">' + cards + '</div>';
 }
 
-function _sqRowHtml(r) {
+// The post's media as a thumbnail: an image as is; a video's first frame,
+// fetched only once its card scrolls into view (a 5-day week is ~30 videos).
+function _sqMediaHtml(r) {
+  const f = r.file || '';
+  const ext = (f.split('.').pop() || '').toLowerCase();
+  if (!f) return '';
+  const src = API + '/api/file/raw?path=' + encodeURIComponent(f);
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext))
+    return '<div class="sq-media"><img src="' + esc(src) + '" alt="" loading="lazy" decoding="async"></div>';
+  if (['mp4', 'mov', 'm4v', 'webm'].includes(ext))
+    return '<div class="sq-media sq-vid" data-src="' + esc(src) + '#t=0.5"><span class="sq-play" aria-hidden="true">' + _icon('play') + '</span></div>';
+  return '';
+}
+let _sqVidObs = null;
+function _sqWatchMedia(root) {
+  const vids = root.querySelectorAll('.sq-vid[data-src]:not([data-on])');
+  const load = el => {
+    el.dataset.on = '1';
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'metadata'; v.setAttribute('aria-hidden', 'true');
+    v.src = el.dataset.src;
+    el.prepend(v);
+  };
+  if (!('IntersectionObserver' in window)) { vids.forEach(load); return; }
+  if (!_sqVidObs) _sqVidObs = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) { _sqVidObs.unobserve(e.target); load(e.target); }
+  }), { rootMargin: '300px' });
+  vids.forEach(el => _sqVidObs.observe(el));
+}
+
+function _sqCardHtml(r, opts) {
+  const o = opts || {};
   const [pill, label] = _SQ_STATUS[r.status] || ['cx-idle', r.status];
-  const head = (r.caption || r.title || '').replace(/\s+/g, ' ').trim();
-  const canCancel = ['queued', 'held', 'failed', 'uncertain'].includes(r.status);
-  const canMove = ['queued', 'failed'].includes(r.status);
-  const meta = [];
-  if (r.url) meta.push('<a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.url) + '</a>');
-  if (r.error) meta.push(esc(r.error));
-  if (r.session) meta.push(esc(r.session));
-  return '<div class="sq-row' + (r.status === 'held' ? ' sq-held' : '') + '" data-id="' + esc(String(r.id)) + '" data-status="' + esc(r.status) + '">'
-    + '<div class="sq-main">'
-    + '<div class="sq-line"><span class="sq-when">' + esc(_sqTime(r.scheduled_at)) + '</span>'
-    + '<span class="sq-who">' + esc(_sqPlat(r.platform)) + (r.account ? ' · ' + esc(r.account) : '') + '</span>'
-    + '<span class="cx-pill ' + pill + '">' + esc(label) + '</span></div>'
-    + '<div class="sq-cap">' + esc(head.slice(0, 160) || '(no caption)') + '</div>'
-    + (meta.length ? '<div class="sq-meta">' + meta.join(' · ') + '</div>' : '')
-    + '</div>'
-    + (canCancel || canMove ? '<div class="sq-row-actions">'
-      + (canMove ? '<button class="btn sq-reschedule" data-id="' + esc(String(r.id)) + '" onclick="_sqReschedule(this.dataset.id)">Reschedule</button>' : '')
-      + (canCancel ? '<button class="btn danger sq-cancel" data-id="' + esc(String(r.id)) + '" onclick="_sqCancel(this.dataset.id)">Cancel</button>' : '')
-      + '</div>' : '')
-    + '</div>';
+  const text = [r.title && r.platform === 'youtube' ? r.title : '', r.caption || (r.platform !== 'youtube' ? r.title : '') || '']
+    .filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim();
+  const who = r.account || _sqPlat(r.platform);
+  const when = o.withDay ? _sqDayLabel(r.scheduled_at) + ', ' + _sqTime(r.scheduled_at) : _sqTime(r.scheduled_at);
+  const actions = r.status === 'held'
+    ? '<div class="sq-decide"><button class="btn primary sq-approve" data-id="' + esc(String(r.id)) + '" onclick="_sqDecide(this.dataset.id,true)">Approve</button>'
+      + '<button class="btn sq-reject" data-id="' + esc(String(r.id)) + '" onclick="_sqDecide(this.dataset.id,false)">Reject</button></div>'
+    : '';
+  return '<article class="sq-card' + (o.row ? ' sq-card-row' : '') + (r.status === 'held' ? ' sq-held' : '') + (r.status === 'cancelled' ? ' sq-off' : '')
+    + '" data-id="' + esc(String(r.id)) + '" data-status="' + esc(r.status) + '" data-platform="' + esc(r.platform) + '">'
+    + '<header class="sq-card-h">' + _sqLogo(r.platform, 20) + '<span class="sq-acct-n" title="' + esc(_sqPlat(r.platform) + (r.account ? ' · ' + r.account : '')) + '">' + esc(who) + '</span>'
+    + '<button class="sq-card-more" data-id="' + esc(String(r.id)) + '" aria-label="More options for this ' + esc(_sqPlat(r.platform)) + ' post" aria-haspopup="menu" onclick="_sqCardMenu(event,this.dataset.id)">' + _icon('ellipsis') + '</button></header>'
+    + _sqMediaHtml(r)
+    + '<div class="sq-cap">' + esc(text || '(no caption)') + '</div>'
+    + (r.error && !_SQ_LIVE.has(r.status) ? '<div class="sq-err">' + esc(r.error) + '</div>' : '')
+    + actions
+    + '<footer class="sq-card-f"><span class="sq-when">' + _icon('clock-3') + esc(when) + '</span>'
+    + (r.status !== 'queued' ? '<span class="cx-pill ' + pill + '">' + esc(label) + '</span>' : '')
+    + (r.url ? '<a class="sq-open" href="' + esc(r.url) + '" target="_blank" rel="noopener" aria-label="Open the published post">' + _icon('external-link') + '</a>' : '')
+    + (r.session ? '<span class="sq-by" title="Queued by ' + esc(r.session) + '">' + _icon('bot') + '<span>' + esc(r.session) + '</span></span>' : '')
+    + '</footer></article>';
+}
+
+// What the ⋯ on a card offers, by status.
+function _sqCardMenu(e, id) {
+  e.stopPropagation();
+  const r = ((_sqData || {}).queue || []).find(x => String(x.id) === String(id));
+  if (!r) return;
+  _sqCardMenuClose();
+  const items = [];
+  if (['queued', 'failed'].includes(r.status)) items.push(['Reschedule', '_sqReschedule', '']);
+  if (r.url) items.push(['Open post', '_sqOpenUrl', '']);
+  if (['queued', 'held', 'failed', 'uncertain'].includes(r.status)) items.push(['Cancel post', '_sqCancel', ' danger']);
+  if (!items.length) items.push(['Nothing to change', '', '']);
+  const m = document.createElement('div');
+  m.id = 'sq-menu'; m.className = 'sq-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = items.map(([t, fn, cls]) => '<button role="menuitem" class="btn' + cls + '"' + (fn ? ' onclick="_sqCardMenuClose();' + fn + '(\'' + esc(String(r.id)) + '\')"' : ' disabled') + '>' + esc(t) + '</button>').join('');
+  document.body.appendChild(m);
+  const b = e.currentTarget.getBoundingClientRect();
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, b.right - w)) + 'px';
+  m.style.top = (b.bottom + h + 8 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4) + 'px';
+  setTimeout(() => document.addEventListener('pointerdown', _sqMenuOutside, true), 0);
+  const first = m.querySelector('button:not([disabled])'); if (first) first.focus();
+}
+function _sqMenuOutside(e) { if (!(e.target.closest && e.target.closest('#sq-menu'))) _sqCardMenuClose(); }
+function _sqCardMenuClose() {
+  const m = document.getElementById('sq-menu'); if (m) m.remove();
+  document.removeEventListener('pointerdown', _sqMenuOutside, true);
+}
+function _sqOpenUrl(id) {
+  const r = ((_sqData || {}).queue || []).find(x => String(x.id) === String(id));
+  if (r && r.url) window.open(r.url, '_blank', 'noopener');
+}
+
+// How many day columns fit: 5 on a wide screen, down to one on a phone, where
+// the week strip picks the day.
+function _sqColumns() {
+  const el = document.getElementById('sq-list');
+  const w = el && el.clientWidth ? el.clientWidth : window.innerWidth;
+  if (window.innerWidth <= 700) return 1;
+  return Math.max(2, Math.min(5, Math.floor(w / 250)));
+}
+function _sqInChannel(r) { return _sqChannel === 'all' || r.platform === _sqChannel; }
+
+function _sqRangeLabel(start, n) {
+  const a = new Date(start), b = new Date(_sqAddDays(start, n - 1));
+  const mo = d => d.toLocaleDateString(undefined, { month: 'short' });
+  if (n === 1) return a.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  return mo(a) + ' ' + a.getDate() + ' – ' + (a.getMonth() === b.getMonth() ? '' : mo(b) + ' ') + b.getDate() + ', ' + b.getFullYear();
+}
+
+function _sqNav(step) {
+  const n = _sqColumns();
+  if (n === 1) {
+    _sqDay = step === 0 ? _sqMidnight(Date.now()) : _sqAddDays(_sqDay, step * 7);
+    _sqStart = _sqWeekStart(_sqDay);
+  } else _sqStart = step === 0 ? _sqMidnight(Date.now()) : _sqAddDays(_sqStart, step * n);
+  const first = Math.min(_sqStart, _sqDay);
+  if (_sqData && first / 1000 < _sqData.since) { _sqLoad(); return; }
+  _sqRender();
+}
+function _sqWeekStart(t) { return _sqAddDays(t, -((new Date(t).getDay() + 6) % 7)); }
+function _sqPickDay(t) { _sqDay = +t; _sqRender(); }
+function _sqSectionSet(v) { _sqSection = v; _sqRender(); const l = document.getElementById('sq-list'); if (l) l.scrollTop = 0; }
+function _sqChannelSet(v) { _sqChannel = v; _sqRender(); }
+function _sqModeSet(v) { _sqMode = v; _sqRender(); }
+
+function _sqSideHtml(rows) {
+  const held = rows.filter(r => r.status === 'held' && _sqInChannel(r)).length;
+  const sec = _SQ_SECTIONS.map(([v, label, ic]) => '<button class="sq-nav' + (_sqSection === v ? ' on' : '') + '" data-v="' + v + '" aria-pressed="' + (_sqSection === v) + '" onclick="_sqSectionSet(this.dataset.v)">'
+    + _icon(ic) + '<span>' + esc(label) + '</span>' + (v === 'review' && held ? '<b class="sq-badge">' + held + '</b>' : '') + '</button>').join('');
+  const live = rows.filter(r => r.status !== 'cancelled');
+  const counts = {};
+  live.forEach(r => { counts[r.platform] = (counts[r.platform] || 0) + 1; });
+  const plats = [...new Set([..._SQ_ORDER.filter(p => counts[p]), ...Object.keys(counts)])];
+  const ch = ['all', ...plats].map(p => '<button class="sq-nav sq-ch' + (_sqChannel === p ? ' on' : '') + '" data-v="' + esc(p) + '" aria-pressed="' + (_sqChannel === p) + '" onclick="_sqChannelSet(this.dataset.v)">'
+    + (p === 'all' ? _icon('layers') : _sqLogo(p, 18)) + '<span>' + esc(p === 'all' ? 'All channels' : _sqPlat(p)) + '</span><span class="sq-n">' + (p === 'all' ? live.length : counts[p]) + '</span></button>').join('');
+  return { sec, ch, held, plats };
+}
+
+function _sqRender() {
+  const list = document.getElementById('sq-list');
+  const note = document.getElementById('sq-note');
+  if (!list || !note) return;
+  const d = _sqData || { queue: [] };
+  const all = d.queue || [];
+  const side = _sqSideHtml(all);
+  const set = (id, h) => { const el = document.getElementById(id); if (el) el.innerHTML = h; };
+  set('sq-sections', side.sec);
+  set('sq-channels', side.ch);
+  // The phone's one row: the section and channel as two compact selects.
+  set('sq-filters', '<select class="input sq-pick" id="sq-sec-pick" aria-label="Section" onchange="_sqSectionSet(this.value)">'
+    + _SQ_SECTIONS.map(([v, l]) => '<option value="' + v + '"' + (_sqSection === v ? ' selected' : '') + '>' + esc(l + (v === 'review' && side.held ? ' (' + side.held + ')' : '')) + '</option>').join('') + '</select>'
+    + '<select class="input sq-pick" id="sq-ch-pick" aria-label="Channel" onchange="_sqChannelSet(this.value)">'
+    + ['all', ...side.plats].map(p => '<option value="' + esc(p) + '"' + (_sqChannel === p ? ' selected' : '') + '>' + esc(p === 'all' ? 'All' : _sqPlat(p)) + '</option>').join('') + '</select>');
+  note.textContent = d.error ? 'Could not load ' + d.error : '';
+  note.classList.toggle('sq-hidden', !d.error);
+  const view = document.getElementById('social-view');
+  if (view) { view.dataset.section = _sqSection; view.dataset.mode = _sqMode; }
+  const n = _sqColumns(); _sqCols = n;
+  const nav = document.getElementById('sq-datenav');
+  if (nav) nav.hidden = _sqSection !== 'schedule';
+  const rows = all.filter(_sqInChannel);
+  let h = '';
+  if (_sqSection === 'analytics') h = _sqSummaryHtml();
+  else if (_sqSection === 'review') {
+    const held = rows.filter(r => r.status === 'held').sort((a, b) => a.scheduled_at - b.scheduled_at || a.id - b.id);
+    h = held.length ? '<div class="sq-rows">' + held.map(r => _sqCardHtml(r, { row: true, withDay: true })).join('') + '</div>'
+      : '<div class="sq-empty">Nothing waits for your approval.</div>';
+  } else if (_sqSection === 'history') {
+    const now = Date.now() / 1000;
+    const past = rows.filter(r => !_SQ_LIVE.has(r.status) && (r.scheduled_at < now || r.status !== 'queued'))
+      .sort((a, b) => b.scheduled_at - a.scheduled_at || b.id - a.id);
+    h = past.length ? _sqGroupHtml(past) : '<div class="sq-empty">No published, failed or cancelled posts in the last ' + _SQ_RECENT_DAYS + ' days.</div>';
+  } else h = _sqScheduleHtml(rows, n);
+  if (!all.length && _sqSection !== 'analytics')
+    h += '<div class="sq-empty">Nothing queued in the last ' + _SQ_RECENT_DAYS + ' days. Use New post, or a worker queues one with <code>POST /api/social/posts</code>.</div>';
+  list.innerHTML = h;
+  const label = document.getElementById('sq-range');
+  if (label) label.textContent = n === 1 ? _sqRangeLabel(_sqDay, 1) : _sqRangeLabel(_sqStart, n);
+  const cal = list.querySelector('.sq-cal');
+  if (cal) cal.style.setProperty('--sq-cols', cal.dataset.cols);
+  _sqWatchMedia(list);
 }
 
 function _sqGroupHtml(rows) {
   let h = '', last = '';
   for (const r of rows) {
     const day = _sqDayLabel(r.scheduled_at);
-    if (day !== last) { h += '<div class="sq-day">' + esc(day) + '</div>'; last = day; }
-    h += _sqRowHtml(r);
+    if (day !== last) { h += (last ? '</div>' : '') + '<div class="sq-day">' + esc(day) + '</div><div class="sq-rows">'; last = day; }
+    h += _sqCardHtml(r, { row: true });
   }
-  return h;
+  return h + (last ? '</div>' : '');
 }
 
-function _sqRender() {
-  const list = document.getElementById('sq-list');
-  const fl = document.getElementById('sq-filters');
-  const note = document.getElementById('sq-note');
-  if (!list || !fl || !note) return;
-  const d = _sqData || { queue: [] };
-  fl.innerHTML = _SQ_FILTERS.map(([v, label]) => '<button class="cx-filter sq-chip' + (_sqFilter === v ? ' on' : '') + '" data-v="' + v
-    + '" onclick="_sqFilterSet(this.dataset.v)">' + esc(label) + '</button>').join('');
-  note.textContent = d.error ? 'Could not load ' + d.error : '';
-  note.classList.toggle('sq-hidden', !d.error);
-  const now = Date.now() / 1000;
-  const all = d.queue || [];
-  const isUpcoming = r => _SQ_LIVE.has(r.status) || r.scheduled_at >= now;
-  const pick = {
-    all: () => true, upcoming: isUpcoming, recent: r => !isUpcoming(r),
-    held: r => r.status === 'held', failed: r => r.status === 'failed' || r.status === 'uncertain',
-  }[_sqFilter] || (() => true);
-  const rows = all.filter(pick);
-  const up = rows.filter(isUpcoming).sort((a, b) => a.scheduled_at - b.scheduled_at || a.id - b.id);
-  const past = rows.filter(r => !isUpcoming(r)).sort((a, b) => b.scheduled_at - a.scheduled_at || b.id - a.id);
-  let h = _sqSummaryHtml();
-  if (!rows.length) {
-    h += '<div class="sq-empty">' + (all.length ? 'No posts match this filter.'
-      : 'Nothing queued in the last ' + _SQ_RECENT_DAYS + ' days. Queue a post with <code>POST /api/social/posts</code> and <code>scheduled_at</code> (a time, or <code>"next"</code> for the next free slot).') + '</div>';
-  } else {
-    if (up.length) h += '<div class="sq-sec">Upcoming</div>' + _sqGroupHtml(up);
-    if (past.length) h += '<div class="sq-sec">Recent</div>' + _sqGroupHtml(past);
+function _sqScheduleHtml(rows, n) {
+  const shown = rows.filter(r => r.status !== 'cancelled');
+  const byDay = new Map();
+  shown.forEach(r => { const k = _sqMidnight(r.scheduled_at * 1000); (byDay.get(k) || byDay.set(k, []).get(k)).push(r); });
+  byDay.forEach(v => v.sort((a, b) => a.scheduled_at - b.scheduled_at || a.id - b.id));
+  const today = _sqMidnight(Date.now());
+  const dayHead = (t, cnt) => {
+    const dt = new Date(t);
+    return '<span class="sq-dow">' + esc(dt.toLocaleDateString(undefined, { weekday: 'short' })) + '</span><span class="sq-dnum' + (t === today ? ' today' : '') + '">' + dt.getDate() + '</span>'
+      + (cnt ? '<span class="sq-n">' + cnt + '</span>' : '');
+  };
+  const newBtn = t => '<button class="sq-add" data-t="' + t + '" aria-label="New post on ' + esc(new Date(t).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + '" onclick="_sqNew(+this.dataset.t)">' + _icon('plus') + '</button>';
+  if (_sqMode === 'list' && n > 1) {
+    const end = _sqAddDays(_sqStart, n);
+    const inRange = shown.filter(r => r.scheduled_at * 1000 >= _sqStart && r.scheduled_at * 1000 < end).sort((a, b) => a.scheduled_at - b.scheduled_at || a.id - b.id);
+    return inRange.length ? _sqGroupHtml(inRange) : '<div class="sq-empty">No posts in these days.</div>';
   }
-  list.innerHTML = h;
+  if (n === 1) {
+    const ws = _sqWeekStart(_sqDay);
+    const strip = Array.from({ length: 7 }, (_, i) => {
+      const t = _sqAddDays(ws, i), dt = new Date(t), cnt = (byDay.get(t) || []).length;
+      return '<button class="sq-wday' + (t === _sqDay ? ' on' : '') + (t === today ? ' today' : '') + '" data-t="' + t + '" aria-pressed="' + (t === _sqDay) + '" aria-label="'
+        + esc(dt.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) + ', ' + cnt + ' post' + (cnt === 1 ? '' : 's')) + '" onclick="_sqPickDay(this.dataset.t)">'
+        + '<span>' + esc(dt.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2)) + '</span><b>' + dt.getDate() + '</b><i' + (cnt ? '' : ' hidden') + '></i></button>';
+    }).join('');
+    const posts = byDay.get(_sqDay) || [];
+    return '<div class="sq-week" id="sq-week">' + strip + '</div>'
+      + '<div class="sq-dayhead"><span>' + esc(new Date(_sqDay).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })) + '</span>'
+      + '<span class="sq-n">' + posts.length + ' post' + (posts.length === 1 ? '' : 's') + '</span>'
+      + '<span class="sq-weeknav"><button class="btn sq-ic" onclick="_sqNav(-1)" aria-label="Earlier days">' + _icon('chevron-left') + '</button>'
+      + '<button class="btn sq-ic" onclick="_sqNav(1)" aria-label="Later days">' + _icon('chevron-right') + '</button></span>' + newBtn(_sqDay) + '</div>'
+      + (posts.length ? '<div class="sq-daylist">' + posts.map(r => _sqCardHtml(r)).join('') + '</div>' : '<div class="sq-empty">No posts this day.</div>');
+  }
+  const cols = Array.from({ length: n }, (_, i) => {
+    const t = _sqAddDays(_sqStart, i), posts = byDay.get(t) || [];
+    return '<section class="sq-col' + (t === today ? ' today' : '') + (t < today ? ' past' : '') + '" data-day="' + t + '" aria-label="' + esc(new Date(t).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + '">'
+      + '<div class="sq-col-h">' + dayHead(t, posts.length) + (t >= today ? newBtn(t) : '') + '</div>'
+      + '<div class="sq-col-b">' + posts.map(r => _sqCardHtml(r)).join('') + '</div></section>';
+  }).join('');
+  return '<div class="sq-cal" data-cols="' + n + '">' + cols + '</div>';
 }
 
 // "YYYY-MM-DD HH:MM" in this browser's zone, as epoch seconds; anything else
@@ -95240,6 +95436,75 @@ async function _sqPost(path, body) {
   const r = await fetch(API + path, { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) });
   const d = await r.json().catch(() => ({}));
   return { ok: r.ok, status: r.status, d };
+}
+
+// A held post is the owner's to decide; the server refuses a worker (403).
+async function _sqDecide(id, approve) {
+  const row = ((_sqData || {}).queue || []).find(r => String(r.id) === String(id));
+  const what = row ? _sqPlat(row.platform) + (row.account ? ' · ' + row.account : '') + ' post for ' + _sqDayLabel(row.scheduled_at) + ' ' + _sqTime(row.scheduled_at) : 'this post';
+  const ok = await showConfirm(approve ? 'Approve the ' + what + '? It publishes at that time.' : 'Reject the ' + what + '? It will not be published.',
+    approve ? 'Approve' : 'Reject', !approve);
+  if (!ok) return;
+  const res = await _sqPost('/api/social/queue/' + encodeURIComponent(id) + (approve ? '/approve' : '/reject'), {});
+  showToast(res.ok ? (approve ? 'Approved' : 'Rejected') : 'Not ' + (approve ? 'approved' : 'rejected') + ': ' + (res.d.error || ('HTTP ' + res.status)));
+  await _sqLoad();
+}
+
+// New post: networks, account, caption, media and a time. It always goes
+// through the queue (a time, or each account's next free slot), never
+// straight out, so it shows on the calendar and can be cancelled until then.
+async function _sqNew(dayMs) {
+  _sqMoreClose();
+  const built = ((_sqData || {}).platforms || []).filter(p => p.status === 'built').map(p => p.platform);
+  const plats = (built.length ? built : _SQ_ORDER).filter(p => p !== 'devto' || built.includes('devto'));
+  const pre = _sqChannel !== 'all' && plats.includes(_sqChannel) ? [_sqChannel] : [];
+  const day = dayMs || _sqMidnight(Date.now());
+  const at = new Date(day); at.setHours(9, 0, 0, 0);
+  if (at.getTime() < Date.now() + 10 * 60000) { const n = new Date(Date.now() + 60 * 60000); n.setMinutes(0, 0, 0); at.setTime(n.getTime()); }
+  const p2 = n => String(n).padStart(2, '0');
+  const local = at.getFullYear() + '-' + p2(at.getMonth() + 1) + '-' + p2(at.getDate()) + 'T' + p2(at.getHours()) + ':' + p2(at.getMinutes());
+  const html = '<div class="sq-form">'
+    + '<fieldset class="sq-nets"><legend>Networks</legend>' + plats.map(p => '<label class="sq-net"><input type="checkbox" name="sq-net" value="' + esc(p) + '"' + (pre.includes(p) ? ' checked' : '') + '>'
+      + _sqLogo(p, 18) + '<span>' + esc(_sqPlat(p)) + '</span></label>').join('') + '</fieldset>'
+    + '<label for="sq-new-acct">Account <span class="sq-hint">(blank: each network\'s default)</span></label><input id="sq-new-acct" class="input" autocomplete="off">'
+    + '<label for="sq-new-cap">Caption</label><textarea id="sq-new-cap" class="input" rows="5"></textarea>'
+    + '<label for="sq-new-title">Title <span class="sq-hint">(YouTube)</span></label><input id="sq-new-title" class="input">'
+    + '<label for="sq-new-file">Media</label><input id="sq-new-file" type="file" accept="image/*,video/*" class="input">'
+    + '<input id="sq-new-path" class="input" placeholder="or a file path on this Mac" aria-label="Media file path">'
+    + '<label for="sq-new-when">When</label><input id="sq-new-when" type="datetime-local" class="input" value="' + local + '">'
+    + '<label class="sq-net sq-slot-pick"><input type="checkbox" id="sq-new-slot"><span>Next free posting slot instead</span></label>'
+    + '</div>';
+  if (!(await showFormModal('New post', html, 'Schedule'))) return;
+  const g = id => document.getElementById(id);
+  const nets = [...document.querySelectorAll('input[name="sq-net"]:checked')].map(i => i.value);
+  const caption = (g('sq-new-cap') || {}).value || '';
+  const title = ((g('sq-new-title') || {}).value || '').trim();
+  const account = ((g('sq-new-acct') || {}).value || '').trim();
+  const fileIn = g('sq-new-file'), file = fileIn && fileIn.files && fileIn.files[0];
+  let path = ((g('sq-new-path') || {}).value || '').trim();
+  const slot = !!(g('sq-new-slot') || {}).checked;
+  const whenStr = ((g('sq-new-when') || {}).value || '').trim();
+  if (!nets.length) { showToast('Not scheduled: pick a network'); return; }
+  if (!caption.trim() && !file && !path) { showToast('Not scheduled: add a caption or media'); return; }
+  let scheduled_at = 'next';
+  if (!slot) {
+    const t = whenStr ? new Date(whenStr).getTime() : NaN;
+    if (isNaN(t)) { showToast('Not scheduled: pick a time'); return; }
+    scheduled_at = Math.floor(t / 1000);
+  }
+  if (file) {
+    showToast('Uploading ' + file.name + '…');
+    path = await _cvUploadVoice(file);
+    if (!path) { showToast('Not scheduled: the media could not be uploaded'); return; }
+  }
+  const body = { platforms: nets, caption, scheduled_at };
+  if (account) body.account = account;
+  if (title) body.title = title;
+  if (path) body.file = path;
+  const res = await _sqPost('/api/social/posts', body);
+  showToast(res.ok ? 'Scheduled on ' + nets.map(_sqPlat).join(', ') : 'Not scheduled: ' + (res.d.error || ('HTTP ' + res.status)));
+  if (res.ok && scheduled_at !== 'next') { _sqDay = _sqMidnight(scheduled_at * 1000); if (_sqDay < _sqStart || _sqDay >= _sqAddDays(_sqStart, _sqColumns())) _sqStart = _sqDay; }
+  await _sqLoad();
 }
 
 async function _sqReschedule(id) {
