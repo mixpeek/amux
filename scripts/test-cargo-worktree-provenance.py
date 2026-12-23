@@ -25,7 +25,14 @@ class CargoWorktreeProvenance(unittest.TestCase):
         than the other's last build got the other's compiled script and output."""
         with tempfile.TemporaryDirectory(prefix='amux-provenance-test-') as temp:
             root = Path(temp).resolve()
-            env = dict(os.environ, CARGO_BUILD_JOBS='2', CARGO_TARGET_DIR=str(root / 'target'))
+            # Its own home, so its four tiny builds stand in no line: in the shared
+            # one they waited behind real builds until the test's time ran out.
+            real = Path.home()
+            (root / 'home').mkdir()
+            env = dict(os.environ, HOME=str(root / 'home'), AMUX_CARGO_LOAD_PER_CORE='1.0', AMUX_CARGO_MAX_CONCURRENT='1',
+                       CARGO_HOME=os.environ.get('CARGO_HOME') or str(real / '.cargo'),
+                       RUSTUP_HOME=os.environ.get('RUSTUP_HOME') or str(real / '.rustup'),
+                       CARGO_BUILD_JOBS='2', CARGO_TARGET_DIR=str(root / 'target'))
             sides = {}
             for name in ('a', 'b'):
                 crate = root / name / 'crates/probe'
