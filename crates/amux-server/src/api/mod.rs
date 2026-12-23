@@ -2011,3 +2011,7 @@ mod public_write_tests {
         assert_ne!(st, StatusCode::UNAUTHORIZED, "GET /api/system-jobs stays public");
     }
 }
+
+#[cfg(test)]
+#[path = "config_indep_sec1223b.rs"]
+mod indep_sec1223b;

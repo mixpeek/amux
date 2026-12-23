@@ -487,16 +487,19 @@ pub async fn import(
     };
     let worker_name = worker.as_ref().and_then(|w| w["name"].as_str()).map(String::from);
     let dry_run = !matches!(q.dry_run.as_deref(), Some("0" | "false" | "no"));
+    // One worker's bundle too: it writes that worker's env file, and a name in a
+    // header does not prove who is asking.
     if !dry_run {
-        let refusal = match &worker_name {
-            Some(name) => worker_write_refusal(&headers, name),
-            None => super::config_iac::agent_write_refusal(&headers, "import a move bundle"),
-        };
-        if let Some(e) = refusal {
-            tracing::warn!(verdict = "move_import_refused", reason = "agent_session",
+        if let Some(e) = super::config_iac::owner_write_refusal(&headers, "move_import", "import a move bundle") {
+            tracing::warn!(verdict = "move_import_refused", reason = "not_owner",
                 worker = worker_name.as_deref().unwrap_or(""), "move import refused");
             return err(StatusCode::FORBIDDEN, e);
         }
+    }
+    // Before any row is written.
+    if let Some(e) = bundle.get("config").and_then(|c| super::config_iac::check_workers(c).err()) {
+        tracing::warn!(verdict = "move_import_refused", reason = %e, "move import refused");
+        return err(StatusCode::BAD_REQUEST, e);
     }
     let (target_schema, plans) = {
         let conn = match state.store.read() {
@@ -807,19 +810,6 @@ fn worker_rows_ok(tables: &Map<String, Value>, name: &str) -> Result<(), String>
         }
     }
     Ok(())
-}
-
-/// Who may apply a worker bundle: the human, the worker itself (a lane moving
-/// its own layer), or any session when AMUX_SCOPE_WRITE_AGENTS=1. The same
-/// policy `/api/scope` applies to a worker's layer.
-fn worker_write_refusal(headers: &HeaderMap, name: &str) -> Option<String> {
-    let actor = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).unwrap_or("");
-    let open = std::env::var("AMUX_SCOPE_WRITE_AGENTS")
-        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"));
-    (!actor.is_empty() && actor != name && !open).then(|| {
-        format!("session '{actor}' may not import worker '{name}': a session moving a peer is a \
-                 human's call. Run it from the owner's terminal, or as '{name}' itself.")
-    })
 }
 
 /// Append `source` to `target` once. `None` means nothing to change.
@@ -1206,12 +1196,6 @@ mod tests {
         let t = json!({"crm_contacts": []});
         assert!(worker_rows_ok(t.as_object().unwrap(), "w").unwrap_err().contains("crm_contacts"));
 
-        let mut h = HeaderMap::new();
-        assert!(worker_write_refusal(&h, "w").is_none(), "the owner");
-        h.insert("x-amux-session", "w".parse().unwrap());
-        assert!(worker_write_refusal(&h, "w").is_none(), "the worker itself");
-        h.insert("x-amux-session", "peer".parse().unwrap());
-        assert!(worker_write_refusal(&h, "w").is_some(), "a peer");
         assert!(worker_of(&json!({"worker": {"name": "../x"}})).is_err());
     }
 }

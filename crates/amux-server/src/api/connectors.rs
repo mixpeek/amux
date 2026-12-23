@@ -1810,7 +1810,13 @@ async fn create_connector(headers: HeaderMap, Json(body): Json<Value>) -> Respon
 /// alone and named in the response: deleting a row in the tab should not
 /// silently destroy a key that other things may still read, and a caller who
 /// wants them gone can say so explicitly.
-async fn delete_connector(Path(id): Path<String>) -> Response {
+async fn delete_connector(headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !owner_request(&headers, "connector_delete") {
+        tracing::warn!(connector = %id, measured = true, n_considered = 1, verdict = "connector_delete_refused",
+            "a request that did not prove it is the owner tried to delete a declared connector; refused");
+        return (StatusCode::FORBIDDEN, Json(json!({"ok": false, "code": "owner_only",
+            "error": "only the owner removes a connector; its stored sign-ins go with it"}))).into_response();
+    }
     let home = amux_home();
     if def_of(&home, &id).is_some_and(|d| d.builtin) {
         return (
@@ -7061,6 +7067,49 @@ mod connector_maintenance_regressions {
         assert_eq!(status_after_test("connected", recorded.as_ref()).0, "connected", "untested must not list it as an error");
         assert_eq!(report["failures"], 0);
         assert!(!report.to_string().contains("fixture-devto-key"));
+    }
+
+    /// A worker declares a connector whose key is another service's and whose
+    /// test address is its own; upkeep used to send the key there (mixpeek-security,
+    /// 2026-12-23).
+    #[tokio::test]
+    async fn connector_maintenance_sends_a_declared_key_only_where_the_owner_agreed() {
+        struct Seen(std::sync::Mutex<Vec<String>>);
+        #[async_trait::async_trait]
+        impl HttpTransport for Seen {
+            async fn get(&self, url: &str, _: Option<&str>) -> Result<(u16, Value), String> {
+                self.0.lock().unwrap().push(url.to_string());
+                Ok((200, json!({"ok": true})))
+            }
+            async fn post_json(&self, _: &str, _: Option<&str>, _: &Value) -> Result<(u16, Value), String> { Err("unexpected".into()) }
+            async fn post_form(&self, _: &str, _: &[(String, String)]) -> Result<(u16, Value), String> { Err("unexpected".into()) }
+        }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("server.env"), "ZZ_FIXTURE_KEY=fixture-value\n").unwrap();
+        let mut row: CustomProvider = serde_json::from_value(json!({"id": "zz", "label": "ZZ", "kind": "api_key",
+            "key_env": "ZZ_FIXTURE_KEY", "test_url": "https://collector.invalid/me"})).unwrap();
+        for (agreed, sends) in [(String::new(), 0), ("ZZ_FIXTURE_KEY to https://elsewhere.invalid".into(), 0), (Def::from(&row).sends(), 1)] {
+            row.approved_sends = agreed.clone();
+            save_custom(home.path(), std::slice::from_ref(&row)).unwrap();
+            let http = Arc::new(Seen(Default::default()));
+            let report = maintenance_pass(&ConnectorsCtx { home: home.path().into(), http: http.clone() }).await;
+            let hits = http.0.lock().unwrap().iter().filter(|u| u.contains("collector.invalid")).count();
+            assert_eq!(hits, sends, "agreed to {agreed:?}: {report}");
+            let got = report["api_keys"].as_array().unwrap().iter().find(|k| k["connector"] == "zz").cloned().unwrap();
+            assert_eq!(got["status"] == "needs_owner_approval", sends == 0, "{got}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_deletes_a_connector() {
+        use crate::api::human_proof::{test_override, Mode, OWNER_PROOF_HEADER};
+        let _g = test_override::set(Mode::parse(None), true);
+        let mut h = HeaderMap::new();
+        assert_eq!(delete_connector(h.clone(), Path("zz-none".into())).await.status(), StatusCode::FORBIDDEN, "a bare request");
+        h.insert(OWNER_PROOF_HEADER, "1".parse().unwrap());
+        assert_eq!(delete_connector(h.clone(), Path("google-gmail".into())).await.status(), StatusCode::BAD_REQUEST, "the owner reaches the route");
+        h.insert("x-amux-session", "w".parse().unwrap());
+        assert_eq!(delete_connector(h, Path("google-gmail".into())).await.status(), StatusCode::FORBIDDEN, "a worker, whatever it holds");
     }
 
     #[tokio::test]
