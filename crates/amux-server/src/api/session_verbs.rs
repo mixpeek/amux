@@ -32303,9 +32303,39 @@ pub(crate) fn paired_reply_path(origin: &str, name: &str, paired_and_isolated: b
     ))
 }
 
+/// The name a lane's env file is under. A renamed worker keeps sending as its
+/// old name until it restarts (its `$AMUX_SESSION` is the old one), and the
+/// env file moved with the rename, so a lookup by the old name read no groups
+/// and no peers: mxp-tubescience, renamed tubescience-tenant, was refused
+/// `[{}] -> mixpeek-security [{"admin","ops"}]` while both were in `admin`
+/// (2026-12-23). A name with no env file resolves through the rename journal,
+/// the lookup that already lets the old name peek and report
+/// (`renamed_target`, `reports_as_its_old_name`).
+pub(crate) fn canonical_lane(lane: &str) -> String {
+    if lane.is_empty() || env_path(lane).exists() {
+        return lane.to_string();
+    }
+    canonical_lane_with(lane, || {
+        let conn = rusqlite::Connection::open_with_flags(store_db_path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        rename_successors(&conn, &|n: &str| env_path(n).exists()).remove(lane)
+    })
+}
+
+/// [`canonical_lane`] for a name with no env file, given the alias lookup.
+fn canonical_lane_with(lane: &str, resolve: impl FnOnce() -> Option<String>) -> String {
+    match resolve() {
+        Some(name) if !name.is_empty() && name != lane => {
+            tracing::info!(alias = lane, name = %name, verdict = "lane_alias_resolved", measured = true, n_considered = 1,
+                "a renamed worker's old name was read as its current one for groups and peers");
+            name
+        }
+        _ => lane.to_string(),
+    }
+}
+
 /// A lane's groups, from `CC_TAGS` in its env file.
 pub(crate) fn lane_groups(lane: &str) -> std::collections::BTreeSet<String> {
-    parse_env(lane)
+    parse_env(&canonical_lane(lane))
         .get("CC_TAGS")
         .map(|v| {
             v.split(',')
@@ -32318,7 +32348,7 @@ pub(crate) fn lane_groups(lane: &str) -> std::collections::BTreeSet<String> {
 
 /// A lane's explicit peers from `CC_PEERS` in its env file.
 pub(crate) fn lane_peers(lane: &str) -> std::collections::BTreeSet<String> {
-    parse_env(lane)
+    parse_env(&canonical_lane(lane))
         .get("CC_PEERS")
         .map(|v| {
             v.split(',')
@@ -32332,11 +32362,12 @@ pub(crate) fn lane_peers(lane: &str) -> std::collections::BTreeSet<String> {
 /// True if both lanes name each other in `CC_PEERS` (bilateral).
 /// Neither side can unilaterally open a channel to the other.
 pub(crate) fn bilateral_peers(a: &str, b: &str) -> bool {
-    let ap = lane_peers(a);
+    let (a, b) = (canonical_lane(a), canonical_lane(b));
+    let ap = lane_peers(&a);
     if !ap.contains(&b.to_lowercase()) {
         return false;
     }
-    let bp = lane_peers(b);
+    let bp = lane_peers(&b);
     bp.contains(&a.to_lowercase())
 }
 
@@ -53263,6 +53294,32 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         let src = include_str!("session_verbs.rs");
         assert!(src.contains("no_reply_path_stamp(&send_origin, origin_isolated && !paired)"), "the refusal must yield to a pairing");
         assert!(src.contains("if let Some(line) = paired_reply_path(&send_origin, name,"), "a paired message must carry its reply path");
+    }
+
+    /// mxp-tubescience (renamed tubescience-tenant, still sending as the old
+    /// name) read no groups and no peers and was refused a send to a worker it
+    /// shares `admin` with and names in CC_PEERS (2026-12-23).
+    #[test]
+    fn a_renamed_workers_old_name_reads_its_current_groups_and_peers() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/tubescience-tenant.env"),
+            "CC_TAGS=\"customers,admin\"\nCC_PEERS=\"mixpeek-security\"\n").unwrap();
+        std::fs::write(home.path().join("sessions/mixpeek-security.env"),
+            "CC_TAGS=\"ops,admin\"\nCC_PEERS=\"tubescience-tenant\"\n").unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        assert_eq!(canonical_lane_with("mxp-tubescience", || Some("tubescience-tenant".into())), "tubescience-tenant",
+            "an old name resolves to the worker's current one");
+        assert_eq!(canonical_lane_with("ghost", || None), "ghost", "an unknown name stays as given");
+        assert_eq!(canonical_lane("mixpeek-security"), "mixpeek-security", "a name with an env file is used as is");
+        let groups = parse_env(&canonical_lane_with("mxp-tubescience", || Some("tubescience-tenant".into())))
+            .get("CC_TAGS").map(String::from).unwrap_or_default();
+        assert!(groups.contains("admin"), "the current name's groups: {groups}");
+        assert!(bilateral_peers("tubescience-tenant", "mixpeek-security"));
+        // The live path resolves before it reads the env file.
+        let src = include_str!("session_verbs.rs");
+        assert!(src.contains("    parse_env(&canonical_lane(lane))\n        .get(\"CC_TAGS\")"), "lane_groups resolves the name");
+        assert!(src.contains("    parse_env(&canonical_lane(lane))\n        .get(\"CC_PEERS\")"), "lane_peers resolves the name");
     }
 
     #[tokio::test]
