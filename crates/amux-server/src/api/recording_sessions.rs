@@ -511,6 +511,10 @@ pub(crate) fn mark_finishing(dir: &Path, id: &str, body: &Value, abandoned: bool
     let ended = body["ended_at"].as_i64().unwrap_or_else(|| m["updated_at"].as_i64().unwrap_or_else(now_ms));
     m["state"] = json!("finishing");
     m["finish"] = json!({"ended_at": ended, "lost": lost_all, "abandoned": abandoned, "at": now_ms()});
+    // The app gave the picture up: its reason is shown with the recording.
+    if let Some(why) = body["video_error"].as_str().filter(|w| !w.is_empty()) {
+        m["finish"]["video_error"] = json!(why.chars().take(600).collect::<String>());
+    }
     if let Some(g) = body["gaps"].as_array() {
         let mut gaps = m["gaps"].as_array().cloned().unwrap_or_default();
         gaps.extend(g.iter().take(10_000).cloned());
@@ -750,13 +754,17 @@ pub(crate) fn assemble(dir: &Path, id: &str, ff: Option<&Path>) -> Result<Value,
         Some(out)
     };
     // The picture last, on top of sound that is already whole.
-    let mut video = Value::Null;
+    let given_up = m["finish"]["video_error"].as_str();
+    let mut video = given_up.map_or(Value::Null, |e| json!({"error": e}));
     let mut joined = None;
     if has_video {
         let have = seqs(&m, VIDEO);
         let bytes: u64 = m["chunks"][VIDEO].as_object().map(|o| o.values().filter_map(|c| c["bytes"].as_u64()).sum()).unwrap_or(0);
         let lost_v = m["finish"]["lost"][VIDEO].as_array().map(Vec::len).unwrap_or(0);
         video = json!({"chunks": have.len(), "bytes": bytes, "lost_chunks": lost_v});
+        if let Some(e) = given_up {
+            video["error"] = json!(e);
+        }
         match join_video(&sdir, &m, sound.as_deref(), ff) {
             Ok((p, start_ms)) => {
                 video["start_ms"] = json!(start_ms);
@@ -1090,6 +1098,23 @@ mod tests {
             let parts = PathBuf::from(sc["session"]["video"]["parts"].as_str().unwrap());
             assert!(parts.join("00000000.chunk").is_file(), "the pieces are kept");
         }
+    }
+
+    #[test]
+    fn a_picture_the_app_gave_up_on_says_why_with_the_recording() {
+        let Some(ff) = crate::api::file_viewer::find_bin("ffmpeg") else {
+            eprintln!("SKIPPED a_picture_the_app_gave_up_on_says_why_with_the_recording: no ffmpeg on this host");
+            return;
+        };
+        let d = tempfile::tempdir().unwrap();
+        let t0 = 1_793_000_000_000;
+        open(d.path(), "sess-gone", "segment", &["mic"], t0);
+        let p = d.path().join("t.aac");
+        tone(&ff, &p, 2);
+        put(d.path(), "sess-gone", "mic", 0, &std::fs::read(&p).unwrap(), t0, 2000).unwrap();
+        mark_finishing(d.path(), "sess-gone", &json!({"last_seq": {"mic": 0}, "ended_at": t0 + 2000, "video_error": "It could not be sent."}), false).unwrap();
+        let sc = assemble(d.path(), "sess-gone", Some(&ff)).unwrap();
+        assert_eq!((sc["media"].clone(), sc["session"]["video"]["error"].clone()), (json!("audio"), json!("It could not be sent.")), "{sc}");
     }
 
     #[test]
