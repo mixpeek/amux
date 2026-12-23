@@ -167,6 +167,14 @@ def _consent_message(msg_id, expect_origin, sha):
 # (2026-12-22): the script tests raised twice, and the deploy fix they were
 # checking was refused with nothing measured. A bound for a hang, not a budget.
 _COPY_TIMEOUT_S = 600
+# spa-lint and the SPA node suites, each. A fixed 180 s timed spa-lint out on a
+# loaded Mac after 949e95aa2 gave the land gate's push-hook leg 1800 s, so 9
+# gates in 24 h ended push_hooks_unmeasured with the outer budget unspent
+# (AF-1922). The inner limit is that same budget, read from the same variable
+# with the same default, so raising one raises both. AMUX_SPA_GATE_TIMEOUT_S
+# sets it alone.
+_SPA_GATE_TIMEOUT_S = int(os.environ.get("AMUX_SPA_GATE_TIMEOUT_S")
+                          or os.environ.get("AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S") or "1800")
 
 
 def _patch_ids(argv, timeout=25):
@@ -324,8 +332,17 @@ def _spa_failures(sha, node_modules):
         # spa-gates' first step. It regenerates and checks the SPA's generated
         # files, then runs eslint; a failure counts as one named test.
         if os.path.exists(os.path.join(tmp, "scripts", "spa-lint.sh")):
-            lint = subprocess.run(["bash", "scripts/spa-lint.sh"], cwd=tmp, capture_output=True,
-                                  text=True, timeout=180)
+            try:
+                lint = subprocess.run(["bash", "scripts/spa-lint.sh"], cwd=tmp, capture_output=True,
+                                      text=True, timeout=_SPA_GATE_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                # Its own verdict naming the limit, then the same outcome as
+                # before: a check that did not finish is not a pass.
+                sys.stderr.write("amux pre-push: scripts/spa-lint.sh did not finish in %ds (the SPA check "
+                                 "limit, AMUX_SPA_GATE_TIMEOUT_S or AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S) "
+                                 "verdict=spa_lint_timeout\n" % _SPA_GATE_TIMEOUT_S)
+                _audit("spa_gates", "verdict=spa_lint_timeout sha=%s cap_s=%d" % (sha[:9], _SPA_GATE_TIMEOUT_S))
+                raise
             tests += 1
             if lint.returncode != 0:
                 said = [l.strip() for l in (lint.stdout + lint.stderr).splitlines()
@@ -337,7 +354,7 @@ def _spa_failures(sha, node_modules):
             # stdout is a terminal. On 2026-10-31 CI read this as "could not be
             # read" from 09:38Z on and every SPA gate went unmeasured.
             r = subprocess.run(["node", "--test", "--test-reporter=tap"] + suites, cwd=tmp,
-                               capture_output=True, text=True, timeout=180)
+                               capture_output=True, text=True, timeout=_SPA_GATE_TIMEOUT_S)
             m = re.search(r"^# tests (\d+)$", r.stdout, re.M)
             if not m:
                 tail = (r.stdout + r.stderr).strip().splitlines()[-2:]

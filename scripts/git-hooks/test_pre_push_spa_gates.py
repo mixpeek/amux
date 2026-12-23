@@ -40,6 +40,7 @@ test('the readme is not red', () => {
 SPA_LINT = """#!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if grep -q SLEEPY crates/amux-dashboard/static/app.js; then sleep 4; fi
 if grep -q LINTBAD crates/amux-dashboard/static/app.js; then
   echo "docs/ux/button-feedback-audit.md is stale: run node scripts/button-audit.mjs" >&2; exit 1
 fi
@@ -68,7 +69,8 @@ def check(label, got, want):
 
 def git(work, *args, env=None):
     e = {k: v for k, v in os.environ.items()
-         if k not in ("AMUX_SESSION", "AMUX_SKIP_SPA_GATES", "AMUX_SPA_GATE_NODE_MODULES")}
+         if k not in ("AMUX_SESSION", "AMUX_SKIP_SPA_GATES", "AMUX_SPA_GATE_NODE_MODULES",
+                      "AMUX_SPA_GATE_TIMEOUT_S", "AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S")}
     e.update({"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "HOME": work})
     if env:
@@ -189,8 +191,40 @@ def main():
         commit(work, "dashboard: fixes the lint", "crates")
         check("fixing it lets the push through",
               git(work, "push", "origin", "main").returncode, 0)
+
+        # AF-1922: spa-lint's limit is the push-hook budget, not a fixed 180 s.
+        # The fixture lint sleeps 4 s; a 2 s budget must stop it and say so by
+        # name, and a 180 s cap would have let it pass.
+        write(work, "crates/amux-dashboard/static/app.js", "// GOOD SLEEPY\n")
+        commit(work, "dashboard: a slow lint", "crates")
+        r = git(work, "push", "origin", "main", env={"AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S": "2"})
+        check("a spa-lint past the push-hook budget gets its own verdict",
+              "verdict=spa_lint_timeout" in r.stderr, True)
+        check("  naming the limit it ran out of", "did not finish in 2s" in r.stderr, True)
+        check("  and is never read as a pass", "verdict=spa_gates_pass" in r.stderr, False)
+        write(work, "crates/amux-dashboard/static/app.js", "// GOOD SLEEPY again\n")
+        commit(work, "dashboard: a slow lint, again", "crates")
+        r = git(work, "push", "origin", "main", env={"AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S": "2",
+                                                     "AMUX_SPA_GATE_TIMEOUT_S": "60"})
+        check("AMUX_SPA_GATE_TIMEOUT_S sets the SPA limit alone",
+              (r.returncode, "verdict=spa_gates_pass" in r.stderr), (0, True))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    # The default is the land gate's push-hook default, and follows its variable.
+    probe = ("import importlib.machinery as m, sys; "
+             "h = m.SourceFileLoader('_pp', sys.argv[1]).load_module(); print(h._SPA_GATE_TIMEOUT_S)")
+    for outer, want in ((None, "1800"), ("2400", "2400")):
+        e = {k: v for k, v in os.environ.items()
+             if k not in ("AMUX_SPA_GATE_TIMEOUT_S", "AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S")}
+        if outer:
+            e["AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S"] = outer
+        r = subprocess.run([sys.executable, "-c", probe, HOOK], capture_output=True, text=True, env=e)
+        check("the SPA limit is %s s with AMUX_LAND_GATE_PUSH_HOOKS_TIMEOUT_S=%s" % (want, outer),
+              r.stdout.strip(), want)
+    with open(HOOK) as f:
+        src = f.read()
+    check("spa-lint and the node suites both use that limit", src.count("timeout=_SPA_GATE_TIMEOUT_S"), 2)
 
     print("\npre-push SPA gates: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
