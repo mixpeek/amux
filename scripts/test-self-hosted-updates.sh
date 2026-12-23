@@ -32,7 +32,7 @@ run_fn() { ( say() { echo "$*"; }; . "$T/fn.sh"; record_repo_dir "$1" "$2" ); }
 run_fn "$T/a/server.env" /src/amux >/dev/null
 check "a new server.env gets AMUX_REPO_DIR" grep -qx 'AMUX_REPO_DIR=/src/amux' "$T/a/server.env"
 check "a new server.env is private (600)" \
-  test "$(stat -f %Lp "$T/a/server.env" 2>/dev/null || stat -c %a "$T/a/server.env")" = 600
+  test "$(stat -c %a "$T/a/server.env" 2>/dev/null || stat -f %Lp "$T/a/server.env")" = 600
 
 # Existing file without the key and without a trailing newline: appended on its own line.
 mkdir -p "$T/b"; printf 'OTHER=1' > "$T/b/server.env"

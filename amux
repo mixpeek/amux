@@ -11971,7 +11971,7 @@ _land_pending_live() {
   local pid; pid="$(sed -n 4p "$1" 2>/dev/null)"; pid="${pid##*-}"
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || return 1
-  ps -o command= -p "$pid" 2>/dev/null | grep -qiE 'amux|land'
+  ps -o command= -p "$pid" 2>/dev/null | _grep_all -iE 'amux|land'
 }
 
 # _land_pending_forget <lane> [checkout] [waiter pid]: a cancel drops that

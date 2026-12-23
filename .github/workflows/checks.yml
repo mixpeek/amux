@@ -37,12 +37,13 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      # 14, not more: the plan runs 20 jobs at once for the whole organisation, so a
+      # 13, not more: the plan runs 20 jobs at once for the whole organisation, so a
       # shard past what the longest check needs only makes other runs queue. Measured
-      # 2026-12-23: 30 shards took 640 s because one check was 619 s.
+      # 2026-12-23: 13 shards and 18 both finish in 247 s, the length of the longest
+      # check (a land through the merge queue 2/2). Split that before adding shards.
       # `scripts/ci-checks.py plan N` prints each shard's estimate for any N.
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     steps:
       # Full history, blobs on demand: the client-version guard below diffs
       # against the push's base, which a shallow clone cannot reach.
@@ -87,8 +88,9 @@ jobs:
       - name: Every catalogue check ran exactly once and passed
         run: |
           python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
-          python3 scripts/ci-checks.py verify "$RUNNER_TEMP/checks-results"
+          # Timings first, so a red run still has them.
           python3 scripts/ci-checks.py durations "$RUNNER_TEMP/checks-results" > "$RUNNER_TEMP/ci-checks-durations.json"
+          python3 scripts/ci-checks.py verify "$RUNNER_TEMP/checks-results"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
