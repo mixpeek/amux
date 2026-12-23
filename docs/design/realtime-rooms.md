@@ -179,6 +179,36 @@ cheaper. It shares the transport, presence and saver with every other room.
   with the new contents. Other tabs skip their own saves and polls and show
   "Live: <saver> saves this file".
 
+## An app that records its edits
+
+What an app with its own editor (a sheet, a deck, a canvas) sends and gets to edit with others
+in `file:<path>`. No such app is connected yet. Markdown does all of this through Yjs.
+
+**The app sends**, after `join`:
+- `op` per change: `data` is the operation in the app's own terms, for the other copies to
+  apply. Make it replayable, ordered by something it carries, and small. Set `ck` only when it
+  is the whole state of one thing. For the edit record add
+  `record: {kind, op}`: `kind` is the document kind (`sheet`, `slides`; not `text`), and `op` is
+  what a reader of the record should see (up to 32 KB). Send `record` once per act of the
+  person, not per animation frame.
+- Undo as another `op` that reverses the app's **own** last operation. Never a saved copy of the
+  whole document: that deletes what others did since.
+- `presence` with `data.cursor`: the app's own place, such as `{cells: "B2:C4"}` or
+  `{shape: "id"}`; `data.away: true` when the document is not in view.
+- `snapshot` when asked for one, if the app has no Yjs doc on the server.
+
+**The app gets** `members` (who is here; the saver writes the file), each `op` and `presence`
+with `from` = `{cid, actor, label, color}`, `snapshot` for a late join, and `gap`. A name and
+colour come from `from` or `members`, never from `data`. Drop a cursor when its `cid` leaves
+`members`.
+
+**amux keeps** `kind` and `op` as they came, unread, with secrets masked and content withheld
+for credential files (`doc_edits.rs`; `GET /api/doc/edits`). It cannot say whose cell an
+operation replaced: the app puts the old value in `op` if that matters.
+
+**Who and access** are the server's: identity is what the connection proved, and access is the
+file routes' own rules. A member whose access is one worker or group can watch and not send `op`.
+
 ## Adopting a room in a new feature
 
 ```js
