@@ -459,7 +459,7 @@ pub(crate) fn metadata_args(meta: &RecordingMeta, input: &Path, output: &Path) -
             "title",
             format!(
                 "{} {}",
-                if meta.is_video() { "Screen recording" } else { "Recording" },
+                if meta.is_video() && meta.source.is_some() { "Screen recording" } else { "Recording" },
                 local.format("%Y-%m-%d %H:%M")
             ),
         ),
