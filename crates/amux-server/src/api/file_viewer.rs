@@ -939,6 +939,12 @@ fn existing_is_text(p: &std::path::Path) -> bool {
     }
 }
 
+/// Whether the file at `p` may be edited as text: not a format that is bytes,
+/// and not a file whose bytes are not text.
+pub(crate) fn editable_as_text(p: &std::path::Path) -> bool {
+    !TEXT_UNWRITABLE_EXTS.contains(&py_suffix(p).as_str()) && existing_is_text(p)
+}
+
 async fn put_file(req: Request) -> Response {
     let who = super::versions::actor(req.headers());
     let bytes = match axum::body::to_bytes(req.into_body(), usize::MAX).await {
@@ -971,7 +977,7 @@ async fn put_file(req: Request) -> Response {
                 json!({"error": format!("binary content not writable for: {ext}")}),
             );
         }
-    } else if TEXT_UNWRITABLE_EXTS.contains(&ext.as_str()) || !existing_is_text(&p) {
+    } else if !editable_as_text(&p) {
         tracing::info!(path = %p.display(), ext = %ext, verdict = "file_text_write_refused_binary",
             measured = true, n_considered = 1, "text save refused: the file is binary");
         return j(

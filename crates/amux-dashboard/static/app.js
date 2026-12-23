@@ -41901,7 +41901,9 @@ function _mdxStatus() {
   const dirty = _fileEditDirty();
   if (!dirty) _mdx.base = ta.value;
   const live = _mdxLiveOn() ? _mdxLive.h.peers().length : -1;
-  d.textContent = ta.readOnly ? 'Read-only' : dirty ? 'Unsaved' : live > 0 ? 'Live · ' + (live + 1) + ' here' : live === 0 ? (_mdxLive.saved && _mdxLive.saved.text === v ? 'Live · saved' : 'Live · saving…') : 'Saved';
+  // A worker (or another caller) reading or editing through /api/doc right now.
+  const by = live >= 0 && _mdxLive.by && _mdxLive.by.until > Date.now() ? _mdxLive.by : null;
+  d.textContent = ta.readOnly ? 'Read-only' : dirty ? 'Unsaved' : by ? 'Live · ' + by.text : live > 0 ? 'Live · ' + (live + 1) + ' here' : live === 0 ? (_mdxLive.saved && _mdxLive.saved.text === v ? 'Live · saved' : 'Live · saving…') : 'Saved';
   d.classList.toggle('on', dirty);
   const save = document.getElementById('file-save-btn');
   // Edits save themselves (_mdxAutosave), so Save shows only while something is unsaved.
@@ -98035,7 +98037,7 @@ async function rtJoinY(room, handlers) {
 const _mdxLive = { h: null, path: null, text: '', rel: null, saved: null, recent: [], retry: 0 };
 function _mdxLiveStop() {
   if (_mdxLive.h) { try { _mdxLive.h.leave(); } catch (e) { console.warn('[rt] leaving the markdown room failed', e); } }
-  _mdxLive.h = null; _mdxLive.path = null; _mdxLive.text = ''; _mdxLive.saved = null; _mdxLive.recent = [];
+  _mdxLive.h = null; _mdxLive.path = null; _mdxLive.text = ''; _mdxLive.saved = null; _mdxLive.recent = []; _mdxLive.by = null;
   if (_fileData) delete _fileData.rtLive;
 }
 // The server's fingerprint of a text (rt_y.rs text_hash): FNV-1a over UTF-16.
@@ -98167,6 +98169,14 @@ async function _mdxLiveStart(data) {
         clearTimeout(_mdx.timer); _mdx.timer = setTimeout(_mdxRenderPreview, 150);
       },
       onMembers: () => _mdxStatus(),
+      onPresence: m => {
+        const doing = m.data && m.data.doing, ttl = Math.min(Number(m.data && m.data.ttl_ms) || 0, 30000);
+        if (_mdxLive.h !== h || !doing || !ttl) return;
+        _mdxLive.by = { text: String(m.from && m.from.label || 'someone').slice(0, 24) + ' is ' + (doing === 'editing' ? 'editing' : 'reading'), until: Date.now() + ttl };
+        clearTimeout(_mdxLive.byTimer);
+        _mdxLive.byTimer = setTimeout(_mdxStatus, ttl + 50);
+        _mdxStatus();
+      },
       // The file was deleted or moved: leave the room, and the follow check
       // reads it once and says so.
       onYGone: () => { if (_mdxLive.h !== h) return; _mdxLiveStop(); _mdxFollow(); },

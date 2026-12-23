@@ -225,6 +225,19 @@ fn read_blob(sha: &str) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The text of the version of `p` with this content hash, when it was kept.
+pub(crate) fn text_by_sha(p: &Path, sha: &str) -> Option<String> {
+    let kept: Option<i64> = open()
+        .and_then(|c| {
+            c.query_row("SELECT id FROM versions WHERE asset=?1 AND sha256=?2 AND stored=1 LIMIT 1",
+                params![file_asset(p), sha], |r| r.get(0)).optional()
+        })
+        .ok()
+        .flatten();
+    kept?;
+    String::from_utf8(read_blob(sha).ok()?).ok()
+}
+
 fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

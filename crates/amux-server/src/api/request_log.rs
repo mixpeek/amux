@@ -3403,6 +3403,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: ANY,
     },
     RouteEntry {
+        path: "/api/doc",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/doc/edit",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/record-versions",
         methods: &["GET"],
     },
