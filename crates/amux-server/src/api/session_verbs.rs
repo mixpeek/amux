@@ -64816,6 +64816,7 @@ mod session_limit_banner_tests {
             api_window_start: 0,
             api_count: 0,
             agents_over_at: 0,
+            limit_lift_at: 0,
         };
         assert!(matches!(auto_resume_decision(&inputs), AutoResume::Send { reason: "usage_reset", .. }));
     }
