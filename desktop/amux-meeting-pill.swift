@@ -29,6 +29,11 @@ extension AppDelegate {
         get { AppDelegate.pillSetting("amuxMeetingAutoStop") }
         set { meetingDefaults.set(newValue, forKey: "amuxMeetingAutoStop") }
     }
+    /// A call amux starts recording by itself is filmed too, as "With video" does.
+    var meetingFilms: Bool {
+        get { AppDelegate.pillSetting("amuxMeetingFilm") }
+        set { meetingDefaults.set(newValue, forKey: "amuxMeetingFilm") }
+    }
     var meetingMuted: [String] {
         get { meetingDefaults.stringArray(forKey: "amuxMeetingMuted") ?? [] }
         set { meetingDefaults.set(newValue, forKey: "amuxMeetingMuted") }
@@ -333,8 +338,9 @@ extension AppDelegate {
             if case .ask = pill.face { pill.rest() }
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["recorder-meeting"])
         case .start(let app):
-            NSLog("amux-desktop: verdict=recorder_meeting_detected mode=auto app=%@", app)
-            startMeeting(video: false)
+            NSLog("amux-desktop: verdict=recorder_meeting_detected mode=auto app=%@ film=%d", app, meetingFilms ? 1 : 0)
+            meetingAskedApp = app       // whose window to film, before the recording has heard its call
+            startMeeting(video: meetingFilms)
             if !meetingPillOn { postMeetingNotice("Recording this call", "amux started recording because a call began. Stop it from the menu bar.") }
         case .countdown(let s):
             if s == Int(MeetingRules.countdown) {

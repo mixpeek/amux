@@ -108,6 +108,28 @@ try:
     st = wait(a, lambda s: s.get("state") == "idle", 40)
     check("it stops with the call too", st.get("state") == "idle" and log().count("verdict=meeting_auto_stopped") == 2, st)
 
+    print("recorded by itself")
+    for film in ("1", "0"):
+        a.rec("op=meeting&mode=off")
+        zoom(a, False)
+        time.sleep(2)
+        a.rec("op=meeting&mode=auto&system=1&film=" + film)
+        zoom(a, True)
+        st = wait(a, lambda s: s.get("state") == "recording", 15)
+        check(f"film={film}: the call is recorded with no question", st.get("state") == "recording" and face(st) != "ask", st)
+        if film == "1":
+            st = wait(a, lambda s: (s.get("video") or {}).get("state") == "live")
+            check("and Zoom's window is filmed", (st.get("video") or {}).get("state") == "live", st.get("video"))
+        else:
+            time.sleep(4)
+            st = a.rec("op=state")
+            check("and only its sound, once filming is turned off", (st.get("video") or {}).get("state", "off") == "off", st.get("video"))
+        a.rec("op=stop")
+        wait(a, lambda s: s.get("state") == "idle", 20)
+    a.rec("op=meeting&mode=off&system=1&film=1")
+    zoom(a, False)
+    time.sleep(2)
+
     print("no call: never stopped")
     a.rec("op=start&sources=tone")
     zoom(a, True)      # nothing: a call inside the first seconds is this recording's call

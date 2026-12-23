@@ -158,6 +158,7 @@ extension AppDelegate {
             if let sys = d["system"] as? Bool { meetingSystemAudio = sys }
             if let on = d["pill"] as? Bool { meetingPillOn = on }
             if let on = d["auto_stop"] as? Bool { meetingAutoStop = on }
+            if let on = d["film"] as? Bool { meetingFilms = on }
             if let app = d["unmute"] as? String { meetingMuted = meetingMuted.filter { $0 != app } }
             // The microphone to record from; "" is the system default.
             if let inp = d["input"] as? String { UserDefaults.standard.set(inp, forKey: "recorderInputDevice") }
@@ -186,6 +187,7 @@ extension AppDelegate {
         st["meeting"] = meetingMode
         st["pill"] = meetingPillOn
         st["auto_stop"] = meetingAutoStop
+        st["film"] = meetingFilms
         st["muted"] = meetingMuted.map { ["id": $0, "name": AppDelegate.meetingName($0)] }
         if #available(macOS 13.0, *) { st["video_available"] = true }
         guard let data = try? JSONSerialization.data(withJSONObject: st),
@@ -285,7 +287,7 @@ extension AppDelegate {
         // Calls: which apps "are on the microphone", a pill button, the settings.
         case "mic_apps": testMicApps = Set(v("apps").split(separator: ",").compactMap { MeetingWatch.app(String($0), AppDelegate.meetingApps) })
         case "press": MeetingPill.shared.press(v("button"))
-        case "meeting": meetingMode = v("mode"); meetingPillOn = v("pill") != "0"; meetingAutoStop = v("auto_stop") != "0"; meetingMuted = []; meetingSystemAudio = v("system") == "1"
+        case "meeting": meetingMode = v("mode"); meetingPillOn = v("pill") != "0"; meetingAutoStop = v("auto_stop") != "0"; meetingFilms = v("film") != "0"; meetingMuted = []; meetingSystemAudio = v("system") == "1"
         default: break
         }
         recorderChanged()

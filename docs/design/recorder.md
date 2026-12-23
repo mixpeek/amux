@@ -175,7 +175,8 @@ apps that never takes the keyboard and is left out of screen shares.
   question stays 30 s; "Not now" holds for 10 minutes; "Never for this app" is
   kept, with a way back in Record settings.
 - With video: the sound starts at once, then the call's window is filmed if
-  one is plainly the call, else the pill asks which.
+  one is plainly the call, else the pill asks which. A call that "Record it"
+  starts by itself is filmed the same way, unless that is turned off in Settings.
 - Stops by itself only where macOS names the apps on the microphone (14.2) and
   an app that was on it in the recording's first 10 s has left for 15 s. Then
   8 s are counted down, and Keep recording holds until the app is back.

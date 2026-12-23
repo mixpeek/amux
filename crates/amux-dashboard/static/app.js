@@ -86180,6 +86180,7 @@ function _nativeRecorderPaint() {
   const meet = document.getElementById('recorder-meeting');
   if (meet && st.meeting && document.activeElement !== meet) meet.value = st.meeting;
   const check = (id, k) => { const e = document.getElementById(id); if (e) { e.closest('label').hidden = !(k in st); e.checked = !!st[k]; } };
+  check('recorder-film', 'film');
   check('recorder-auto-stop', 'auto_stop');
   check('recorder-pill', 'pill');
   const muted = document.getElementById('recorder-muted'), sig = JSON.stringify(st.muted || []);

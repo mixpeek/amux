@@ -1383,6 +1383,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <option value="ask">Ask me whether to record it</option>
           <option value="auto">Record it</option>
         </select>
+        <label class="recorder-check"><input id="recorder-film" type="checkbox" onchange="_recorderSetCall('film', this.checked)"> When it records a call by itself, film the call's window too</label>
         <label class="recorder-check"><input id="recorder-auto-stop" type="checkbox" onchange="_recorderSetCall('auto_stop', this.checked)"> Stop when the call ends, after a countdown you can cancel</label>
         <label class="recorder-check"><input id="recorder-pill" type="checkbox" onchange="_recorderSetCall('pill', this.checked)"> Show a small bar over other apps during a call</label>
         <div id="recorder-muted" class="rec-muted"></div>

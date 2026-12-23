@@ -120,7 +120,7 @@ test('a filmed meeting plays above its transcript, and the two follow each other
 async function macApp(page: Page, video = true) {
   await page.addInitScript((video) => {
     const w = window as any, sent: any[] = (w.__sent = []);
-    let st: any = { state: 'idle', system_audio_available: true, meeting: 'ask', pill: true, auto_stop: true, muted: [{ id: 'us.zoom.xos', name: 'Zoom' }], ...(video ? { video_available: true } : {}) };
+    let st: any = { state: 'idle', system_audio_available: true, meeting: 'ask', pill: true, film: true, auto_stop: true, muted: [{ id: 'us.zoom.xos', name: 'Zoom' }], ...(video ? { video_available: true } : {}) };
     const push = () => setTimeout(() => w._nativeRecorderStatus?.(st), 0);
     w.__st = (p: any) => { st = { ...st, ...p }; push(); };
     w.webkit = { messageHandlers: { amuxRecorder: { postMessage: (m: any) => {
@@ -131,7 +131,7 @@ async function macApp(page: Page, video = true) {
       if (m.op === 'stop') st = { ...st, state: 'idle', video: { state: 'off' } };
       if (m.op === 'video_add' || m.op === 'video_switch') st = { ...st, video: { state: 'live', target: m.mode === 'window' ? 'zoom.us: Zoom Meeting' : 'display 1' } };
       if (m.op === 'video_drop') st = { ...st, video: { state: 'off' } };
-      if (m.op === 'settings') { if ('pill' in m) st.pill = m.pill; if ('auto_stop' in m) st.auto_stop = m.auto_stop; if (m.unmute) st.muted = []; }
+      if (m.op === 'settings') { if ('pill' in m) st.pill = m.pill; if ('film' in m) st.film = m.film; if ('auto_stop' in m) st.auto_stop = m.auto_stop; if (m.unmute) st.muted = []; }
       push();
     } } } };
     localStorage.setItem('amux_walkthrough_done', '1');
@@ -212,6 +212,9 @@ test('the call settings say what the app has, and turning the Mac\'s sound off s
   await macApp(page);
   await page.locator('.recorder-settings summary').click();
   await expect(page.locator('#recorder-auto-stop')).toBeChecked();
+  await expect(page.locator('#recorder-film')).toBeChecked();
+  await page.locator('#recorder-film').uncheck();
+  expect((await sent(page, 'settings')).pop()).toMatchObject({ film: false });
   await page.locator('#recorder-pill').uncheck();
   expect((await sent(page, 'settings')).pop()).toEqual({ op: 'settings', pill: false });
   await page.locator('#recorder-muted button').click();
