@@ -9990,12 +9990,9 @@ function updatePeekStatus() {
   if (_niWaiting) badge = badge.replace(_needsInputBadge(s), '<span class="status-badge waiting">needs input</span>');
   // ONE STATUS, NOT THREE (owner, 2026-12-23, screenshot: "Working", "agents"
   // and "Cardless tu…" crowded the name and pushed the model chip to "c…").
-  // The header keeps the status; background agents shrink to the gear alone,
-  // and "cardless turn", board bookkeeping, stays on the worker card and the
-  // board's activity list ("Working · conversation").
+  // The header keeps the status; background agents shrink to the gear alone.
   if (s.agents_working) badge = badge.replace('working · agents</span>', 'working</span>'
     + '<span class="status-badge active card-more agents-compact" style="margin-left:var(--space-1);" title="Background agents are actively writing their transcripts" aria-label="background agents working">' + _icon('settings') + '</span>');
-  if (runtimeBoard.cardless) badge = badge.replace(_runtimeBoardCardlessBadge(), '');
   if (s.running && s.status === 'idle') badge += _stalledChip(s);
   if (s.running && s.rate_limited_until) {
     const _lbl = s.rate_limit_weekly ? 'Weekly limit until' : 'Rate-limited until';
