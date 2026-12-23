@@ -92,13 +92,13 @@ test('a filed meeting opens into its transcript, notes, summary, action items, w
   await page.locator('#modal-prompt-input').fill('Sarah');
   await page.locator('#modal-prompt-input').press('Enter');
   await expect(page.locator('.rec-talk')).toContainText('Sarah37%');
-  await expect(page.locator('.rec-line.them .rec-line-who').first()).toHaveText('Sarah');
   await expect(page.getByLabel('Notes format')).toHaveValue('');
   await expect(page.getByLabel('Notes format').locator('option')).toHaveCount(8);
   await page.screenshot({ path: test.info().outputPath('talk.png') });
   await expect(page.locator('.rec-chapter .rec-ch-points li')).toHaveText(['Two workers share one queue']);
   await page.locator('.rec-chapter .rec-src').click();
   await expect(page.locator('#rec-lines .rec-line.at')).toContainText('worker integration');
+  await expect(page.locator('.rec-line.them .rec-line-who').first()).toHaveText('Sarah');
   await page.locator('.rec-topics button', { hasText: 'recovery' }).click();
   await expect(page.locator('#rec-lines .rec-line:visible')).toHaveCount(1);
   await page.locator('#rec-side .rec-tab[data-s="actions"]').click();

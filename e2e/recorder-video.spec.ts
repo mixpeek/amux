@@ -14,6 +14,8 @@ import * as path from 'path';
 
 declare function switchView(view: string): void;
 test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'] } });
+// WebKit refuses to launch with the autoplay flag, as in recorder-waveform.spec.ts.
+test.skip(({ browserName }) => browserName !== 'chromium', 'the autoplay flag is Chromium only');
 
 const phone = (page: Page) => (page.viewportSize()?.width || 1000) <= 600;
 const SECS = 40;
