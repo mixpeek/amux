@@ -194,3 +194,36 @@ test('a late save still teaches the names the server corrected', async ({ page }
   await page.evaluate(() => (window as any)._dictNativeDone({ text: 'ping mix peak research today', audio: '', ms: 900 }, { take: 'tlate1' }));
   await expect.poll(() => posted.some((p: any) => p && p.word === 'mix peak research' && p.correct === 'mixpeek-research'), { timeout: 8000 }).toBe(true);
 });
+
+// Owner, 2026-12-22: no word learned in ten days. A tapped Send empties the box
+// from code, so the fix was compared with an empty box, called a rewrite and
+// dropped. The words the person left are what teaches.
+test('a fix made before a tapped Send is learned, though Send empties the box', async ({ page }) => {
+  const posted = await setup(page);
+  await page.evaluate(() => {
+    const t = document.createElement('textarea');
+    t.id = 'dict-fix-box';
+    t.style.cssText = 'position:fixed;top:120px;left:40px;width:300px;height:80px;z-index:99999';
+    document.body.appendChild(t);
+    t.focus();
+    t.value = 'ping mix peak about pricing'; (window as any)._dictWatchField(t, 'ping mix peak about pricing', '');
+  });
+  await page.locator('#dict-fix-box').fill('ping Mixpeek about pricing');
+  // As doSend does: no input event, then the box may or may not lose focus.
+  await page.locator('#dict-fix-box').evaluate((t: HTMLTextAreaElement) => { t.value = ''; });
+  await expect(learned(page)).toContainText('Learned Mixpeek', { timeout: 3000 });
+  expect(posted).toEqual([{ word: 'mix peak', correct: 'Mixpeek', learned: true }]);
+});
+
+test("another worker's draft put in the box teaches nothing of its own", async ({ page }) => {
+  const posted = await setup(page);
+  await page.evaluate(() => {
+    const t = document.createElement('textarea');
+    t.id = 'dict-fix-box';
+    document.body.appendChild(t);
+    t.value = 'ping mix peak about pricing'; (window as any)._dictWatchField(t, 'ping mix peak about pricing', '');
+    t.value = 'ping Mixtape about pricing';   // a draft restored from code, nothing typed
+  });
+  await page.waitForTimeout(1200);
+  expect(posted).toEqual([]);
+});

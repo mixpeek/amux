@@ -36383,8 +36383,10 @@ function _dictInsert(text) {
 // "<heard> -> <typed>" for the dictionary, through the shared confirm. A fix you
 // decline is not offered again; a fix already in the dictionary is not offered.
 const _dictWatched = new WeakMap();
-// 60 s, as Wispr Flow follows a paste (v1.6, owner's notes 2026-12-12).
-const _DICT_WATCH_MS = 60 * 1000;
+// Ten minutes from the last edit. Wispr Flow follows a paste for 60 s because it
+// reads another app; this is amux's own box, and a long take is still being
+// corrected after a minute.
+const _DICT_WATCH_MS = 10 * 60 * 1000;
 // Wispr Flow's rewrite guard: once the text has moved this far from what was
 // there (normalized edit distance), it is a rewrite, not a fix, and the watch ends.
 function _dictRewritten(before, now) {
@@ -36403,8 +36405,9 @@ function _dictWatchField(el, dictated, before) {
     if (fix) _dictAskFix(fix, el);
   }
   const w = { base: el.value, dictated: (live ? prev.dictated + ' ' : '') + String(dictated),
-    until: Date.now() + _DICT_WATCH_MS };
+    until: Date.now() + _DICT_WATCH_MS, last: el.value, typed: false };
   _dictWatched.set(el, w);
+  _dictWatchTaken(el, w);
   if (el._dictWatchBound) return;
   el._dictWatchBound = true;
   // Learned when the text SETTLES: Return, Tab, leaving the field, or the
@@ -36415,20 +36418,37 @@ function _dictWatchField(el, dictated, before) {
   el.addEventListener('keydown', e => {
     if ((e.key !== 'Enter' && e.key !== 'Tab') || e.isComposing) return;
     const cur = _dictWatched.get(el);
-    if (!cur || cur.base === el.value) return;
-    _dictOfferCorrection(el);
+    if (!cur || cur.base === _dictWatchText(el, cur)) return;
+    _dictOfferCorrection(el, 'key');
     if (e.key === 'Enter') _dictWatched.delete(el);
   }, true);
   el.addEventListener('input', () => {
     const cur = _dictWatched.get(el);
     if (!cur) return;
-    if (Date.now() > cur.until || !el.value.trim()) _dictWatched.delete(el);
+    if (Date.now() > cur.until || !el.value.trim()) { _dictWatched.delete(el); return; }
+    cur.last = el.value; cur.typed = true; cur.until = Date.now() + _DICT_WATCH_MS;
   });
   el.addEventListener('blur', () => {
     const cur = _dictWatched.get(el);
-    if (!cur || cur.base === el.value) return;
-    _dictOfferCorrection(el);
+    if (!cur || cur.base === _dictWatchText(el, cur)) return;
+    _dictOfferCorrection(el, 'blur');
   });
+}
+// The text the person left. Send empties the box from code, with no input
+// event, so the box itself reads '' by the time anything looks: every fix made
+// before a tapped Send was compared with nothing, called a rewrite and dropped
+// (12-16 to 12-23: 28 takes, no word learned). The last typed text is what counts.
+function _dictWatchText(el, cur) { return cur.typed ? cur.last : el.value; }
+// Send, or another worker's draft put in the box: the text went away without
+// the person typing, which settles it as Return does.
+function _dictWatchTaken(el, w) {
+  const t = setInterval(() => {
+    if (_dictWatched.get(el) !== w || !document.contains(el) || Date.now() > w.until) { clearInterval(t); return; }
+    if (el.value === w.last) return;
+    clearInterval(t);
+    if (w.typed && w.last !== w.base) _dictOfferCorrection(el, 'taken');
+    if (_dictWatched.get(el) === w) _dictWatched.delete(el);
+  }, 400);
 }
 function _dictWordKey(w) { return String(w || '').replace(/^[\s"'(\[{]+|[\s"'.,;:!?)\]}]+$/g, ''); }
 // The words an edit REPLACED in dictated text: one region, 1 to 3 words each
@@ -36488,17 +36508,17 @@ function _dictCorrectionOne(dictated, before, after) {
   const f = from.join(' '), t = to.join(' ');
   return f === t ? [] : [{ from: f, to: t }];
 }
-async function _dictOfferCorrection(el) {
+async function _dictOfferCorrection(el, why) {
   const w = _dictWatched.get(el);
   if (!w || !document.contains(el)) return;
-  const now = el.value;
+  const now = _dictWatchText(el, w);
   // A big edit used to drop the take here. Its small swaps are still
   // mishearings worth learning; _dictAskFix keeps only the ones that sound
   // like what was heard, so a rewritten sentence teaches nothing.
   const rewritten = _dictRewritten(w.base, now);
   const fixes = rewritten ? _dictRegions(w.dictated, w.base, now) : _dictCorrections(w.dictated, w.base, now);
-  if (rewritten) { _dictWatched.delete(el); _dictBeacon('dict_watch_rewrite', { regions: fixes.length }); }
-  else w.base = now;
+  if (rewritten) { _dictWatched.delete(el); _dictBeacon('dict_watch_rewrite', { regions: fixes.length, why: why || '' }); }
+  else { w.base = now; _dictBeacon('dict_watch_settled', { regions: fixes.length, why: why || '' }); }
   for (const fix of fixes.slice(0, 3)) await _dictAskFix(fix, el);
 }
 // A correction is learned the way Wispr Flow and Athena do it (owner,

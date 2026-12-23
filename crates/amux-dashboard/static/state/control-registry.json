@@ -2352,6 +2352,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictWatchTaken": {
+      "kind": "command._dictWatchTaken",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dismissQueuedOp": {
       "kind": "command._dismissQueuedOp",
       "feedback_required": true,
