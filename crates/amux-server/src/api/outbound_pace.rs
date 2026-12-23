@@ -192,14 +192,19 @@ impl Pace {
 /// This account's `kind` messages on `channel` in the last day, from
 /// `outbound_requests`, as (id, state, time): sent or sending (time sent), and
 /// approved ones (time decided) that may be typed now or later. `except`
-/// leaves out the request being judged.
+/// leaves out the request being judged. An approved request whose typing
+/// window has closed can no longer be sent, so it takes no slot: OUT-44
+/// (window closed at 04:20Z, never sent) kept a slot at "now" and pushed
+/// OUT-46 two minutes past every check, so OUT-46 could never go
+/// (mxp-presales, 2026-12-23). A server-sent request has no window and counts.
 pub fn outbound_rows(conn: &Connection, channel: &str, kind: &str, account: &str, at: i64, except: i64) -> rusqlite::Result<Vec<(i64, String, i64)>> {
     let mut st = conn.prepare(
         "SELECT id, channel, action, state, COALESCE(done_at, decided_at, created_at) FROM outbound_requests
           WHERE state IN ('approved', 'sending', 'sent') AND COALESCE(account, '') = ?1 AND id != ?2
-            AND COALESCE(done_at, decided_at, created_at) > ?3",
+            AND COALESCE(done_at, decided_at, created_at) > ?3
+            AND NOT (state = 'approved' AND window_until IS NOT NULL AND window_until <= ?4)",
     )?;
-    let rows = st.query_map(rusqlite::params![account, except, at - 86_400], |r| {
+    let rows = st.query_map(rusqlite::params![account, except, at - 86_400, at], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?))
     })?;
     let mut out: Vec<(i64, String, i64)> = rows
@@ -320,13 +325,21 @@ mod tests {
              INSERT INTO outbound_requests VALUES (4,'x',       'connect','',  'sent',    0, 970, 980);
              INSERT INTO outbound_requests VALUES (5,'linkedin','connect','b', 'sent',    0, 970, 980);
              INSERT INTO outbound_requests VALUES (6,'linkedin','connect','',  'held',    0, NULL, NULL);
-             INSERT INTO outbound_requests VALUES (7,'linkedin','connect','',  'rejected',0, 990, NULL);",
+             INSERT INTO outbound_requests VALUES (7,'linkedin','connect','',  'rejected',0, 990, NULL);
+             ALTER TABLE outbound_requests ADD COLUMN window_until INTEGER;",
         )
         .unwrap();
         let rows = outbound_rows(&c, "linkedin", "connect", "", 1_000, 0).unwrap();
         assert_eq!(rows, vec![(1, "sent".to_string(), 950), (2, "approved".to_string(), 960)],
             "sent and approved count; held, rejected, other kinds, channels and accounts do not");
         assert_eq!(outbound_rows(&c, "linkedin", "connect", "", 1_000, 2).unwrap().len(), 1, "the request being judged is left out");
+        // OUT-44: approved, its window closed, never sent. It takes no slot, so
+        // the next approved request is not pushed past every check.
+        c.execute("UPDATE outbound_requests SET window_until = 999 WHERE id = 2", []).unwrap();
+        assert_eq!(outbound_rows(&c, "linkedin", "connect", "", 1_000, 0).unwrap(), vec![(1, "sent".to_string(), 950)],
+            "an approval whose window closed takes no slot");
+        c.execute("UPDATE outbound_requests SET window_until = 1_500 WHERE id = 2", []).unwrap();
+        assert_eq!(outbound_rows(&c, "linkedin", "connect", "", 1_000, 0).unwrap().len(), 2, "an open window still counts");
     }
 
     #[test]
