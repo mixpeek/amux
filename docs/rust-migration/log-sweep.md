@@ -6,7 +6,8 @@ board cards. Substrate: `_amux_request_log` (migration 0010), written by
 `api/request_log.rs` for every `/api/*` request (exclusions: `/api/events`,
 `/api/debug/*`, non-API static paths). `worker` is path-derived
 (`/api/sessions/{name}/*`, `/api/workers/{id}/*`), so worker logs are a filter,
-never a second log. Retention: `AMUX_REQLOG_RETAIN_DAYS` (default 14).
+never a second log. Retention: `AMUX_REQLOG_RETAIN_DAYS` (default 14);
+quick successful reads that name no worker go after `AMUX_REQLOG_ROUTINE_DAYS` (default 8).
 
 All queries are GET against the rust origin. `SINCE=$(( $(date +%s) - 86400 ))`.
 `total_matched` is the pre-limit count — use it for volumes; never infer volume

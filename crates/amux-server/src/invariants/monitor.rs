@@ -203,9 +203,11 @@ const ROUTE_SAVE_SECS: f64 = 600.0;
 const ROUTE_SAVE_VERSION: u32 = 1;
 static ROUTE_WINDOW: std::sync::Mutex<Option<RouteWindow>> = std::sync::Mutex::new(None);
 
-/// One day short of the request log's retention (at most 14 days).
+/// One day short of how long the request log keeps routine reads (at most 14
+/// days): past that a route's failures are still there and its successes are not.
 fn route_window_secs() -> f64 {
-    (crate::api::request_log::retain_days_config().min(14.0) - 1.0).max(1.0) * 86400.0
+    use crate::api::request_log::{retain_days_config, routine_days_config};
+    (retain_days_config().min(routine_days_config()).min(14.0) - 1.0).max(1.0) * 86400.0
 }
 
 /// Fold `(method, raw path)` aggregates for the rows `where_sql` selects into
