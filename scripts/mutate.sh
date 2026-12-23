@@ -297,9 +297,12 @@ PY
     [ -n "$ln" ] || continue
     verdict=""
     if [ -n "$build_cmd" ]; then
-      if ! "$self" run "$file" "$old" "$new" -- bash -c "$build_cmd" >/dev/null 2>&1; then
-        verdict="held-by-types"; held=$((held + 1))
-      fi
+      "$self" run "$file" "$old" "$new" -- bash -c "$build_cmd" >/dev/null 2>&1; one=$?
+      case $one in
+        0) ;;
+        125) verdict="not measured"; unmeasured=$((unmeasured + 1)) ;;
+        *) verdict="held-by-types"; held=$((held + 1)) ;;
+      esac
     fi
     if [ -z "$verdict" ]; then
       "$self" run "$file" "$old" "$new" -- "$@" >/dev/null 2>&1; one=$?

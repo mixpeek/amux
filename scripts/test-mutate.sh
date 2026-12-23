@@ -125,5 +125,10 @@ printf 'if a == b:\n' > "$TMP/s.txt"
 MUTATE_TIMEOUT_S=2 "$MUT" survey "$TMP/s.txt" --stop-at '' -- python3 "$TMP/loop.py" "$TMP/pid" >"$TMP/out" 2>&1 || true
 grep -q '0 killed, 0 SURVIVED' "$TMP/out" && grep -q '1 NOT MEASURED' "$TMP/out" && ok "a survey reports it as not measured" || bad "survey: $(tail -3 "$TMP/out")"
 
+# 9. A build stopped at its limit is not a type error (land review, 2026-12-23).
+printf 'go(alpha, beta)\n' > "$TMP/c.txt"
+MUTATE_TIMEOUT_S=2 "$MUT" seams "$TMP/c.txt" --build "python3 $TMP/loop.py $TMP/pid" -- true >"$TMP/out" 2>&1 || true
+grep -q '0 held-by-types, 0 killed, 0 SURVIVED' "$TMP/out" && grep -q '1 NOT MEASURED' "$TMP/out" && ok "a stopped build is not held-by-types" || bad "seams: $(tail -4 "$TMP/out")"
+
 [ "$fail" -eq 0 ] && echo "PASS" || echo "FAIL"
 exit "$fail"
