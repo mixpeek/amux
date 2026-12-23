@@ -1475,6 +1475,12 @@ pub(crate) fn own_turn_stop(events: &[(f64, String, String)], asked_at: f64, nex
     (*stop > asked_at && *stop < next).then(|| (began, *stop, sid.clone()))
 }
 
+/// Whether a transcript not found this long ago is still taken as absent. Short,
+/// because a session that has just started writes its file moments later.
+fn absence_holds(age: Option<std::time::Duration>) -> bool {
+    age.is_some_and(|a| a < std::time::Duration::from_secs(300))
+}
+
 /// Find a Claude Code transcript by its session id under ~/.claude/projects.
 pub(crate) fn transcript_for(session_id: &str) -> Option<std::path::PathBuf> {
     if session_id.is_empty() || session_id.contains('/') {
@@ -1487,10 +1493,25 @@ pub(crate) fn transcript_for(session_id: &str) -> Option<std::path::PathBuf> {
     if let Some(p) = FOUND.lock().ok().and_then(|m| m.get(session_id).cloned()).filter(|p| p.is_file()) {
         return Some(p);
     }
+    // A transcript that is not there costs the full walk (9,341 folders on
+    // 2026-12-22, two thirds of the server's stat calls in a profile), and the
+    // worker cards ask again on every refresh, so an absence is kept a while.
+    static ABSENT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
+        std::sync::LazyLock::new(Default::default);
+    if ABSENT.lock().is_ok_and(|m| absence_holds(m.get(session_id).map(|t| t.elapsed()))) {
+        return None;
+    }
     let root = std::path::PathBuf::from(std::env::var("HOME").ok()?).join(".claude").join("projects");
-    let found = std::fs::read_dir(root).ok()?.flatten()
+    let Some(found) = std::fs::read_dir(root).ok()?.flatten()
         .map(|d| d.path().join(format!("{session_id}.jsonl")))
-        .find(|p| p.is_file())?;
+        .find(|p| p.is_file())
+    else {
+        if let Ok(mut m) = ABSENT.lock() {
+            m.retain(|_, t| absence_holds(Some(t.elapsed())));
+            m.insert(session_id.to_string(), std::time::Instant::now());
+        }
+        return None;
+    };
     if let Ok(mut m) = FOUND.lock() {
         m.insert(session_id.to_string(), found.clone());
     }
