@@ -545,6 +545,9 @@ echo $$ > "$_throttle_slot.pid" 2>/dev/null || true
 if [ "$_is_deploy" = 0 ]; then if [ "$_is_gate" = 1 ]; then echo gate; else echo lane; fi > "$_throttle_dir/last-turn" 2>/dev/null || true; fi
 [ "$_is_deploy" = 0 ] || echo "safe-cargo.sh: the deploy build runs in its own turn, ahead of every waiting build (verdict=cargo_deploy_turn waited_s=$(( SECONDS - _wait_from )))" >&2
 [ -z "$_gate_marker" ] || rm -f "$_gate_marker" 2>/dev/null || true
+# A caller with a time limit on the build itself counts from here
+# (land_gate.py sh_from_turn). Not passed on: what the build starts has no turn.
+if [ -n "${AMUX_CARGO_TURN_FILE:-}" ]; then : > "$AMUX_CARGO_TURN_FILE" 2>/dev/null || true; unset AMUX_CARGO_TURN_FILE; fi
 _waited_s=$(( SECONDS - _wait_from ))
 if [ "$_waited_s" -ge 30 ]; then
   echo "safe-cargo.sh: waited ${_waited_s}s for a build turn (verdict=cargo_turn_waited waited_s=${_waited_s} gate=${_is_gate} deploy=${_is_deploy} polls=${_polls} load_reads=${_load_reads} quiet_wait=${_nap_fd} measured=true)" >&2

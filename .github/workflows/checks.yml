@@ -960,6 +960,8 @@ jobs:
         run: bash scripts/test-land-gate-fold.sh
       - name: "land: test-land-app-credential"
         run: bash scripts/test-land-app-credential.sh
+      - name: "land: test-land-gate-turn-clock"
+        run: python3 scripts/test-land-gate-turn-clock.py
       - name: a land through the merge queue (1/2)
         run: |
           set -uo pipefail

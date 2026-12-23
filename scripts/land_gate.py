@@ -51,12 +51,61 @@ MAX_LOCAL_SPECS = int(os.environ.get("AMUX_LAND_GATE_MAX_SPECS", "12"))
 # host while it was strained, so 2400 read rust_unmeasured on changes that
 # would have passed. A leg that finishes sooner is unaffected.
 RUST_TIMEOUT_S = int(os.environ.get("AMUX_LAND_GATE_RUST_TIMEOUT_S", "5400"))
+# How long a build may stand in the machine's build line before its leg gives up.
+TURN_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_TURN_WAIT_S", "7200"))
+TURN_ENV = "AMUX_CARGO_TURN_FILE"
 E2E_TIMEOUT_S = int(os.environ.get("AMUX_LAND_GATE_E2E_TIMEOUT_S", "2400"))
 MIGRATIONS = "crates/amux-server/migrations/"
 SMOKE_FALLBACK = ["worker-toolbar-boot.spec.ts", "settings-layout.spec.ts"]
 
 
+def sh_from_turn(cmd, cwd, env, timeout):
+    """`sh` for a safe-cargo build: `timeout` counts from when the build gets its
+    turn, and the wait for one has its own limit.
+
+    On 2026-12-23 a gate's own e2e server build held the target folder for 4805 s,
+    so its Rust run had 18 of its 90 minutes, read rust_unmeasured, and threw away
+    a five-hour place in line. 6 of the 89 Rust legs in the three days before
+    ended at the time limit."""
+    turn = env[TURN_ENV]
+    if os.path.exists(turn):
+        os.unlink(turn)
+    t0 = time.time()
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    began = None
+    while True:
+        try:
+            out, err = p.communicate(timeout=min(5, timeout))
+            break
+        except subprocess.TimeoutExpired:
+            now = time.time()
+            if began is None and os.path.exists(turn):
+                began = os.path.getmtime(turn)
+            if (now - t0 <= TURN_WAIT_S) if began is None else (now - began <= timeout):
+                continue
+            p.kill()
+            p.wait()
+            e = subprocess.TimeoutExpired(cmd, timeout)
+            e.waited_s, e.got_turn = round((began or now) - t0), began is not None
+            log("verdict=%s waited_s=%d limit_s=%d" % (
+                "gate_build_ran_out" if e.got_turn else "gate_build_no_turn", e.waited_s,
+                timeout if e.got_turn else TURN_WAIT_S))
+            raise e
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def ran_out(e, timeout, note=""):
+    """What a Rust run that hit a limit says: its own time, or the build line's."""
+    if getattr(e, "got_turn", None) is False:
+        return "nextest got no build turn in %ds%s" % (e.waited_s, note)
+    waited = getattr(e, "waited_s", 0)
+    return "nextest did not finish in %ds%s%s" % (
+        timeout, " of its own turn, after waiting %ds for it" % waited if waited >= 30 else "", note)
+
+
 def sh(cmd, cwd=None, env=None, timeout=600, check=False):
+    if (env or {}).get(TURN_ENV):
+        return sh_from_turn(cmd, cwd, env, timeout)
     r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
     if check and r.returncode != 0:
         raise RuntimeError("%s: %s" % (" ".join(cmd[:4]), (r.stderr or r.stdout).strip()[-400:]))
@@ -986,6 +1035,9 @@ def prebuild_lib_harnesses(cargo, tree, env, expr, timeout):
 def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     env = dict(os.environ, CARGO_TARGET_DIR=target_dir())
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
+    turns = tempfile.TemporaryDirectory(prefix="land-gate-turn.")   # removed with this call
+    if cargo == [SAFE_CARGO]:
+        env[TURN_ENV] = os.path.join(turns.name, "turn")
     # t0 starts BEFORE the prebuild: the leg's secs used to start after it, so a
     # land whose lib-harness prebuild took 20 minutes reported a 5-minute rust leg
     # while the gate's wall clock said 70 (2026-12-13, docs/design/cicd-two-minutes.md).
@@ -1002,10 +1054,11 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
         log("verdict=rust_filter_pruned dropped exclusions of binaries this scope does not build")
         expr = pruned
     cmd = [*cargo, "nextest", "run", *scope, "--no-fail-fast", "--no-tests=pass", "-E", expr, *extra]
+    t_run = time.time()
     try:
         r = sh(cmd, cwd=tree, env=env, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return None, "nextest did not finish in %ds" % timeout, time.time() - t0
+    except subprocess.TimeoutExpired as e:
+        return None, ran_out(e, timeout), time.time() - t0
     text = r.stdout + r.stderr
     # cargo-budget stops a run whose process group passes its RSS cap. The gate's
     # 12 build jobs and 8 test threads took an amux-server run past the cap
@@ -1018,11 +1071,13 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
         sys.stderr.write("land gate: the Rust run passed the cargo memory cap; retrying once with %d build jobs "
                          "and %d test threads (verdict=rust_memory_stop_retry_halved)\n" % (jobs, threads))
         env.update(CARGO_BUILD_JOBS=str(jobs), NEXTEST_TEST_THREADS=str(threads))
-        left = max(60, timeout - (time.time() - t0))
+        turn = env.get(TURN_ENV)
+        began = os.path.getmtime(turn) if turn and os.path.exists(turn) else t_run
+        left = max(60, timeout - (time.time() - began))
         try:
             r = sh(cmd, cwd=tree, env=env, timeout=left)
-        except subprocess.TimeoutExpired:
-            return None, "nextest did not finish in %ds after the halved retry" % timeout, time.time() - t0
+        except subprocess.TimeoutExpired as e:
+            return None, ran_out(e, round(left), " after the halved retry"), time.time() - t0
         text = r.stdout + r.stderr
     fails = sorted({"%s %s" % m for m in NEXTEST_FAIL.findall(text)})
     summary = re.findall(r"^\s+Summary \[.*$", text, re.M)
