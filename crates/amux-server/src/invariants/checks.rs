@@ -1398,6 +1398,8 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("conversation_scheduled", "send_at", true),
     ("conversation_scheduled", "created_at", true),
     ("conversation_status", "updated_at", true),
+    ("conversation_status", "until", true),
+    ("conversation_status", "dnd_until", true),
     ("conversation_usergroups", "updated_at", true),
     ("conversation_reaction_log", "ts", true),
     ("group_config", "channel_created_at", false),
