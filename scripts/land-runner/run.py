@@ -19,12 +19,13 @@ MIN_FREE_GB = 40
 
 
 def verdict_of(rec):
-    """(verdict, failing, flaky) from a land gate receipt. A real failure outranks a leg that
+    """(verdict, failing, flaky, inherited) from a land gate receipt. A real failure outranks a leg that
     could not measure; a blocked leg that is neither is unmeasured, never a pass."""
-    failing, flaky, failed = [], [], False
+    failing, flaky, inherited, failed = [], [], [], False
     for name, leg in (rec.get("legs") or {}).items():
         v = str(leg.get("verdict") or "")
-        flaky += [str(x) for x in leg.get("flaky") or []]
+        flaky += [{"leg": name, "test": str(x)} for x in leg.get("flaky") or []]
+        inherited += [{"leg": name, "test": str(x)} for x in leg.get("inherited") or []]
         if name not in (rec.get("blocked_by") or []):
             continue
         if v.endswith("_fail") or v == "revert_missing":
@@ -34,8 +35,8 @@ def verdict_of(rec):
         else:
             failing.append("%s: %s %s" % (name, v, str(leg.get("why_unmeasured") or leg.get("detail") or "")[-600:]))
     if rec.get("pass") is True and not rec.get("blocked_by"):
-        return "land_pass", [], flaky
-    return ("land_fail" if failed else "land_unmeasured"), failing, flaky
+        return "land_pass", [], flaky, inherited
+    return ("land_fail" if failed else "land_unmeasured"), failing, flaky, inherited
 
 
 def git(cwd, *a, check=True):
@@ -87,7 +88,7 @@ def main():
     a = ap.parse_args()
     t0, work, state = time.time(), os.getcwd(), os.path.expanduser("~/land-state")
     out = {"id": a.id, "base": a.base, "head": a.head, "verdict": "land_unmeasured", "blocked_by": [],
-           "failing": [], "flaky": [], "run_url": os.environ.get("LAND_RUN_URL", "")}
+           "failing": [], "flaky": [], "inherited": [], "run_url": os.environ.get("LAND_RUN_URL", "")}
     try:
         if not ID.match(a.id):
             raise RuntimeError("id must match %s" % ID.pattern)
@@ -114,8 +115,8 @@ def main():
         if not m:
             raise RuntimeError("the gate wrote no receipt (exit %d): %s" % (p.returncode, p.stdout.strip()[-600:]))
         rec = json.load(open(m.group(1)))
-        v, failing, flaky = verdict_of(rec)
-        out.update(verdict=v, failing=failing, flaky=flaky, blocked_by=rec.get("blocked_by") or [], prep_secs=round(prep),
+        v, failing, flaky, inherited = verdict_of(rec)
+        out.update(verdict=v, failing=failing, flaky=flaky, inherited=inherited, blocked_by=rec.get("blocked_by") or [], prep_secs=round(prep),
                    legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs")} for k, l in rec["legs"].items()})
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
         out["failing"] = [str(e)[-800:]]

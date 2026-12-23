@@ -74,7 +74,9 @@ deletes it and stops the bill. `up` and `down` need the owner's go (`--approved 
 2. It dispatches `land.yml` on that ref with `id`, `base` (the main commit it composed on) and
    `head` (the composed commit).
 3. The run is named `land <id>` and uploads the artifact `land-verdict` holding `land-verdict.json`:
-   `{id, base, head, verdict, blocked_by, failing, flaky, legs, run_url, secs}`.
+   `{id, base, head, verdict, blocked_by, failing, flaky, inherited, legs, run_url, secs}`.
+   `flaky` (failed, then passed on rerun) and `inherited` (also fails on `base`) are lists of
+   `{leg, test}` and never block.
 4. `verdict` is `land_pass`, `land_fail` or `land_unmeasured` (no answer, never a pass; submit again).
    A run that ends with no artifact is `land_unmeasured` too.
 5. On `land_pass` the caller pushes to main. If main moved, it composes again.

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # The land runner refuses every job but a dispatched land.yml, and its verdict never reads a
 # missing or unmeasured answer as a pass.
-set -uo pipefail
+set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 fail=0 n=0
 hook() { # want-exit event repo workflow_ref
-  n=$((n+1)); GITHUB_EVENT_NAME=$2 GITHUB_REPOSITORY=$3 GITHUB_WORKFLOW_REF=$4 bash scripts/land-runner/job-started.sh >/dev/null 2>&1
-  local got=$?; [ "$got" = "$1" ] || { echo "FAIL hook event=$2 repo=$3 ref=$4: exit $got, want $1"; fail=1; }
+  local got=0; n=$((n+1))
+  GITHUB_EVENT_NAME=$2 GITHUB_REPOSITORY=$3 GITHUB_WORKFLOW_REF=$4 bash scripts/land-runner/job-started.sh >/dev/null 2>&1 || got=$?
+  [ "$got" = "$1" ] || { echo "FAIL hook event=$2 repo=$3 ref=$4: exit $got, want $1"; fail=1; }
 }
 L=mixpeek/amux/.github/workflows
 hook 0 workflow_dispatch mixpeek/amux "$L/land.yml@refs/heads/land-ci/abc-1"
@@ -26,8 +27,8 @@ import run
 def v(blocked, passed=False, **legs):
     return run.verdict_of({"pass": passed, "blocked_by": blocked, "legs": legs})
 assert v([], True, rust={"verdict": "rust_pass"})[0] == "land_pass"
-f = v(["rust"], rust={"verdict": "rust_fail", "failing": ["amux-server a::b"]}, e2e={"verdict": "e2e_pass", "flaky": ["x"]})
-assert f == ("land_fail", ["rust: amux-server a::b"], ["x"]), f
+f = v(["rust"], rust={"verdict": "rust_fail", "failing": ["amux-server a::b"]}, e2e={"verdict": "e2e_pass", "flaky": ["x"], "inherited": ["y"]})
+assert f == ("land_fail", ["rust: amux-server a::b"], [{"leg": "e2e", "test": "x"}], [{"leg": "e2e", "test": "y"}]), f
 assert v(["rust"], rust={"verdict": "rust_unmeasured"})[0] == "land_unmeasured"
 assert v(["rust", "e2e"], rust={"verdict": "rust_unmeasured"}, e2e={"verdict": "e2e_fail", "failing": ["s"]})[0] == "land_fail"
 assert v(["owner"], owner={"verdict": "owner_unmeasured"})[0] == "land_unmeasured"
