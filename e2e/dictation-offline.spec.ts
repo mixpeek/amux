@@ -80,6 +80,18 @@ test('a take with no network waits on the device and is sent once when the netwo
   expect(calls[0].clip, 'the upload names its clip').toMatch(/^d[a-z0-9]+$/);
 });
 
+// The page looks for a take lost to a reload 3 s after it loads. A take ending about then
+// was filed by its own upload and again as a lost one, so it was sent and kept twice.
+test('a take that ends as the page looks for a lost one is filed once', async ({ page, browserName }) => {
+  webkitGap(browserName);
+  const { calls } = await boot(page);
+  await page.evaluate(() => (window as any)._dictStartRec());
+  await expect.poll(() => page.evaluate(async () => ((await (globalThis as any).eval('_idb').get('dict_live')) || { chunks: [] }).chunks.length), { timeout: 15000 }).toBeGreaterThanOrEqual(2);
+  await page.evaluate(async () => { const w = window as any; w._dictStopRec(); await w._dictRecoverLive(); });
+  await expect.poll(async () => (await outbox(page)).map(x => x.state), { timeout: 20000 }).toEqual(['done']);
+  expect(calls.map(c => c.n), 'one take, sent once').toEqual([1]);
+});
+
 test('a connection lost mid-take keeps the whole take and sends it once', async ({ page, context, browserName }) => {
   webkitGap(browserName);
   const { calls } = await boot(page);
