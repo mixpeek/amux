@@ -9008,6 +9008,10 @@ select.input { height:var(--control-height); }
 .status-badge.needs-input:hover, .status-badge.needs-input:active { background:color-mix(in srgb, var(--orange) 26%, transparent); }
 body.light .status-badge.needs-input { color:var(--orange); border-color:color-mix(in srgb, var(--orange) 50%, transparent); background:color-mix(in srgb, var(--orange) 10%, transparent); }
 #peek-session-status .status-badge.needs-input { max-width:min(46vw, 280px); }
+/* The container's gap spaces the chips; their own inline margins doubled it
+   (owner, 2026-12-23: "fix this crowding"). */
+#peek-session-status .status-badge { margin-left: 0 !important; }
+#peek-session-status .status-badge.agents-compact { padding-left: var(--space-1-5); padding-right: var(--space-1-5); }
 .header-row .btn-needs-input { color:var(--yellow); border:1px solid var(--border); background:var(--bg); }
 .header-row .btn-needs-input:hover, .header-row .btn-needs-input:active { background:var(--bg-inset); }
 

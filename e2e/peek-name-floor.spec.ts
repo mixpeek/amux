@@ -57,3 +57,25 @@ test.describe('peek header name', () => {
     });
   }
 });
+
+// The owner, 2026-12-23 (screenshot, "Fix this crowding"): a working worker
+// with background agents on a cardless turn showed "Working", "agents" and
+// "Cardless tu..." beside its name, and the model chip shrank to "c...".
+test('a working worker with agents on a cardless turn shows one status and a gear, and the model fits', async ({ page }) => {
+  const NAME2 = 'tubescience-decomp-app';
+  const busy = { ...worker, name: NAME2, status: 'active', waiting_reason: null, owner_block: null, agents_working: true,
+    runtime_board: { measured: true, status: 'cardless-allowed' }, task_name: 'Review specialty extractor scoring methodology' };
+  await page.route('**/api/sessions', r => r.fulfill({ json: [busy] }));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).openPeek === 'function');
+  await page.evaluate((n) => (window as any).openPeek(n), NAME2);
+  const st = page.locator('#peek-session-status');
+  await expect(st).toContainText(/working/i);
+  await expect(st, 'cardless turn stays on the worker card, not the header').not.toContainText(/cardless/i);
+  await expect(st.locator('.agents-compact'), 'agents shrink to the gear').toHaveCount(1);
+  await expect(st, 'no "agents" word in the header').not.toContainText(/agents/i);
+  const model = page.locator('#peek-model-badge');
+  await expect(model).not.toBeEmpty();
+  const m = await model.evaluate(e => ({ w: e.clientWidth, full: e.scrollWidth }));
+  if (page.viewportSize()!.width > 600) expect(m.w, 'the model chip is not cut: ' + JSON.stringify(m)).toBeGreaterThanOrEqual(m.full);
+});
