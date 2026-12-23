@@ -80204,7 +80204,7 @@ function _pubAddr(l) {
 // One status word per card: waiting on you, running, stopped, public.
 function _pubStatus(l) {
   if (l.pending) return '<span class="pub-status pub-status-wait">Waiting on you</span>';
-  if (l.file) return '';
+  if (l.file && l.kind !== 'page') return '';
   if (l.running === false) return '<span class="pub-status pub-status-off">Stopped</span>';
   return l.kind === 'internal' ? '<span class="pub-status pub-status-on">Running</span>' : '<span class="pub-status pub-status-pub">Public</span>';
 }
@@ -80216,8 +80216,8 @@ function _pubCard(l) {
   const internal = l.kind === 'internal';
   const link = _pubAddr(l), shown = l.short_path || link;
   const linkHtml = internal ? esc(shown) : '<a class="pub-url" href="' + esc(link) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(shown) + '</a>';
-  // An app names its port; a file inside amux names its path.
-  const where = l.file ? esc(l.file) : 'port ' + esc(String(l.port));
+  // An app names its port; a file inside amux names its path; a shared HTML app its name.
+  const where = l.kind === 'page' ? 'HTML app ' + esc(l.file || '') : l.file ? esc(l.file) : 'port ' + esc(String(l.port));
   const meta = linkHtml + ' &middot; ' + where + by;
   const state = l.pending ? 'wait' : l.running === false ? 'stopped' : 'running';
   const audience = internal ? _icon('lock') + ' Only you' : _icon('globe') + ' Anyone with the link';
@@ -80420,7 +80420,7 @@ async function _peekAppsLoad() {
       + 'To align another app, open <a href="#" onclick="event.preventDefault();closePeek();switchView(\'pages\')">Apps</a> and pick Assign worker from its &#x22EE; menu.</div>';
     return;
   }
-  const kindOf = l => l.kind === 'internal' ? 'Inside amux' : l.kind === 'file' ? 'Public file' : l.kind === 'endpoint' ? 'API endpoint' : 'Public app';
+  const kindOf = l => l.kind === 'internal' ? 'Inside amux' : l.kind === 'file' ? 'Public file' : l.kind === 'endpoint' ? 'API endpoint' : l.kind === 'page' ? 'Public HTML app' : 'Public app';
   const row = (name, kind, meta, open, extra) => `<div class="wapp-row"><div class="wapp-main"><b>${name}</b>`
     + `<span class="ui-help">${kind}${meta ? ' &middot; ' + meta : ''}</span></div>${extra || ''}${open}</div>`;
   const html = pages.map(p => row(esc(p.title || p.name), 'HTML app', esc(p.url || ''),
@@ -80440,7 +80440,7 @@ async function _peekAppsLoad() {
 }
 async function _pubApprove(id) {
   const l = _pubLinks.find(x => x.id === id);
-  const what = l && l.file ? 'the file or folder ' + l.file : 'the app on port ' + (l ? l.port : '');
+  const what = l && l.kind === 'page' ? 'the HTML app ' + l.file : l && l.file ? 'the file or folder ' + l.file : 'the app on port ' + (l ? l.port : '');
   const ep = l && l.kind === 'endpoint' ? (l.endpoint || {}) : null;
   const ask = ep
     ? 'Turn on this API endpoint for ' + (ep.worker || '?') + ' (' + (ep.caps || []).join(' and ') + ')? Whoever holds its key can '
@@ -80486,8 +80486,9 @@ async function _pubList() {
   for (const [kind, id] of Object.entries(ids)) {
     const el = document.getElementById(id);
     if (!el) continue;
-    // Endpoints (an API bound to one worker, endpoint_links.rs) list with the public apps.
-    const rows = _pubLinks.filter(l => l.kind === kind || (kind === 'app' && l.kind === 'endpoint')).sort((a, b) => (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
+    // Endpoints (an API bound to one worker, endpoint_links.rs) and HTML apps shared by a
+    // public link (kind "page", public_links.rs) list with the public apps.
+    const rows = _pubLinks.filter(l => l.kind === kind || (kind === 'app' && (l.kind === 'endpoint' || l.kind === 'page'))).sort((a, b) => (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
     const draw = l => l.kind === 'endpoint' ? _pubEndpointRow(l) : kind === 'file' ? _pubFileRow(l) : _pubCard(l);
     el.innerHTML = (kind !== 'internal' && rows.length ? unknown : '')
       + (rows.length ? rows.map(draw).join('') : _PUB_EMPTY[kind]);
@@ -80597,7 +80598,13 @@ async function _pubHandoff(id) {
 async function _pubOpenInternal(id, at) {
   const l = _pubLinks.find(x => x.id === id);
   if (!l) return;
-  if (l.pending) { showToast('Approve it first: it does not open until you do.'); return; }
+  if (l.pending) {
+    // A link waiting on you opens on its card, where Approve is.
+    const c = document.querySelector('#pages-list-wrap .pub-pending[data-pub="' + CSS.escape(id) + '"]');
+    if (c) { c.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.classList.add('pub-flash'); setTimeout(() => c.classList.remove('pub-flash'), 1200); }
+    showToast('Approve it first: it does not open until you do.');
+    return;
+  }
   let url;
   try { url = _appUrlAt(await _pubHandoff(id), at); } catch (e) { showToast('Could not open: ' + e.message); return; }
   if (_pagesMounted) { _pagesMounted.destroy(); _pagesMounted = null; }
