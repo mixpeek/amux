@@ -1099,7 +1099,118 @@ CI_RUST_JOB = os.environ.get("AMUX_LAND_GATE_CI_RUST_JOB", "test")
 CI_RUST_WAIT_S = int(os.environ.get("AMUX_LAND_GATE_CI_RUST_WAIT_S", "3600"))
 # One runs-list call (and one jobs call once the run exists) per poll, with a
 # freshly minted App token: at 120 s that is at most ~60 calls an hour per gate.
-CI_RUST_POLL_S = int(os.environ.get("AMUX_LAND_GATE_CI_RUST_POLL_S", "120"))
+CI_RUST_POLL_S = int(os.environ.get("AMUX_LAND_GATE_CI_RUST_POLL_S", "30"))
+# A run still queued on GitHub is not late: the deadline above runs from the
+# run's start (amux-cloud, 2026-12-23: one fixed runner, extra checks queue).
+# Queue time has its own, longer bound.
+CI_QUEUE_MAX_S = int(os.environ.get("AMUX_LAND_GATE_CI_QUEUE_MAX_S", str(6 * 3600)))
+CI_QUEUED = ("queued", "waiting", "pending", "requested")
+
+
+# ONE POLLER FOR EVERY GATE WAITING ON CI (2026-12-23, set-and-forget-landing.md,
+# "Wake on events"). Each gate polled GitHub on its own, one runs-list and one
+# jobs call per gate per interval. Now a gate registers its ref under
+# ~/.amux/land-ci/out, and per interval one gate (whoever creates that
+# interval's tick file) lists the workflow's runs once for every registered ref
+# and writes each one's run and jobs to ~/.amux/land-ci/state. The others read.
+# A gate whose state is missing or older than two intervals polls itself, so a
+# poller that died holds nobody. Log: verdict=land_ci_poll outstanding= calls=.
+def ci_poll_dir():
+    return os.environ.get("AMUX_LAND_CI_DIR") or os.path.join(
+        os.environ.get("AMUX_HOME") or os.path.expanduser("~/.amux"), "land-ci")
+
+
+def _ci_key(ref):
+    return ref.replace("/", "_")
+
+
+def ci_register(ref, slug, sha):
+    d = ci_poll_dir()
+    for sub in ("out", "state", "tick"):
+        os.makedirs(os.path.join(d, sub), exist_ok=True)
+    try:
+        os.remove(os.path.join(d, "state", _ci_key(ref) + ".json"))
+    except OSError:
+        pass
+    with open(os.path.join(d, "out", _ci_key(ref) + ".json"), "w") as f:
+        json.dump({"ref": ref, "slug": slug, "sha": sha}, f)
+
+
+def ci_unregister(ref):
+    d = ci_poll_dir()
+    for sub in ("out", "state"):
+        try:
+            os.remove(os.path.join(d, sub, _ci_key(ref) + ".json"))
+        except OSError:
+            pass
+
+
+def _ci_read(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def ci_poll_all(clock=time.time):
+    """One runs-list call per repository for every registered ref, then one
+    jobs call per matched run; each ref's state is written for its gate."""
+    d = ci_poll_dir()
+    outs = [x for x in (_ci_read(os.path.join(d, "out", n)) for n in sorted(os.listdir(os.path.join(d, "out")))) if x]
+    calls = 0
+    for slug in sorted({o["slug"] for o in outs}):
+        rc, body, _ = ci_gh(["api", "repos/%s/actions/workflows/%s/runs?event=workflow_dispatch&per_page=100" % (
+            slug, CI_RUST_WORKFLOW)])
+        calls += 1
+        try:
+            runs = json.loads(body).get("workflow_runs") or [] if rc == 0 else []
+        except ValueError:
+            runs = []
+        for o in (o for o in outs if o["slug"] == slug):
+            # The exact sha the gate pushed: the run's tree is the composed tree.
+            run = next((r for r in sorted(runs, key=lambda r: r.get("id") or 0, reverse=True)
+                        if r.get("head_sha") == o["sha"]), None)
+            jobs_list = []
+            if run is not None and run.get("status") not in CI_QUEUED:
+                rc, body, _ = ci_gh(["api", "repos/%s/actions/runs/%s/jobs?per_page=100" % (slug, run.get("id"))])
+                calls += 1
+                try:
+                    jobs_list = json.loads(body).get("jobs") or [] if rc == 0 else []
+                except ValueError:
+                    jobs_list = []
+            tmp = os.path.join(d, "state", ".%s.%d" % (_ci_key(o["ref"]), os.getpid()))
+            with open(tmp, "w") as f:
+                json.dump({"run": run, "jobs": jobs_list, "at": clock()}, f)
+            os.replace(tmp, os.path.join(d, "state", _ci_key(o["ref"]) + ".json"))
+    log("verdict=land_ci_poll outstanding=%d calls=%d lane=%s" % (len(outs), calls, lane() or "human"))
+
+
+def ci_state(ref, clock=time.time):
+    """This ref's latest (run, jobs), polling for everyone when this gate holds
+    the interval's tick or its state has gone stale."""
+    d = ci_poll_dir()
+    now = clock()
+    path = os.path.join(d, "state", _ci_key(ref) + ".json")
+    st = _ci_read(path)
+    claimed = False
+    try:
+        fd = os.open(os.path.join(d, "tick", str(int(now // max(CI_RUST_POLL_S, 1)))), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+        claimed = True
+    except OSError:
+        pass
+    if claimed or st is None or now - (st.get("at") or 0) > 2 * CI_RUST_POLL_S:
+        ci_poll_all(clock)
+        st = _ci_read(path)
+        for n in os.listdir(os.path.join(d, "tick")):
+            if n.isdigit() and int(n) < int(now // max(CI_RUST_POLL_S, 1)) - 10:
+                try:
+                    os.remove(os.path.join(d, "tick", n))
+                except OSError:
+                    pass
+    st = st or {}
+    return st.get("run"), st.get("jobs") or []
 
 
 def ci_gh(args):
@@ -1193,31 +1304,21 @@ def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time, jobs=Non
     if not ok:
         return done("rust_unmeasured", "push_failed", why_unmeasured="could not push %s for CI: %s" % (ref, err))
     run = None
+    started = None   # when the run left GitHub's queue: the deadline counts from here
     try:
         rc, _, err = ci_gh(["workflow", "run", CI_RUST_WORKFLOW, "--repo", slug, "--ref", ref])
         if rc != 0:
             return done("rust_unmeasured", "dispatch_failed",
                         why_unmeasured="could not dispatch %s on %s: %s" % (CI_RUST_WORKFLOW, ref, err.strip()[-300:]))
-        runs_api = "repos/%s/actions/workflows/%s/runs?branch=%s&event=workflow_dispatch&per_page=10" % (
-            slug, CI_RUST_WORKFLOW, ref)
+        ci_register(ref, slug, composed)
         while True:
-            if run is None:
-                rc, body, _ = ci_gh(["api", runs_api])
-                try:
-                    runs = json.loads(body).get("workflow_runs") or [] if rc == 0 else []
-                except ValueError:
-                    runs = []
-                # The exact sha the gate pushed: the run's tree is the composed tree.
-                run = next((r for r in sorted(runs, key=lambda r: r.get("id") or 0, reverse=True)
-                            if r.get("head_sha") == composed), None)
-                if run:
-                    out.update(ci_run_id=run.get("id"), ci_run_url=run.get("html_url") or "")
+            seen, jobs_list = ci_state(ref, clock)
+            if seen is not None:
+                run = seen
+                out.update(ci_run_id=run.get("id"), ci_run_url=run.get("html_url") or "")
+                if started is None and run.get("status") not in CI_QUEUED:
+                    started = clock()
             if run is not None:
-                rc, body, _ = ci_gh(["api", "repos/%s/actions/runs/%s/jobs?per_page=100" % (slug, run.get("id"))])
-                try:
-                    jobs_list = json.loads(body).get("jobs") or [] if rc == 0 else []
-                except ValueError:
-                    jobs_list = []
                 for name in jobs:
                     job = next((j for j in jobs_list if j.get("name") == name), None)
                     if job and job.get("status") == "completed" and name not in out["ci_jobs"]:
@@ -1233,7 +1334,13 @@ def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time, jobs=Non
                                     why_unmeasured="CI's %s job went red first, so %s was not waited for" % (
                                         ",".join(n for n, v in out["ci_jobs"].items() if v["conclusion"] == "failure"), CI_RUST_JOB))
                     return rust_from(rj)
-            if clock() - t0 >= CI_RUST_WAIT_S:
+            if run is not None and started is None:
+                if clock() - t0 >= CI_QUEUE_MAX_S:
+                    return done("rust_unmeasured", "queued",
+                                why_unmeasured="CI's run of %s was still queued after %ds" % (composed[:12], CI_QUEUE_MAX_S))
+                sleep(CI_RUST_POLL_S)
+                continue
+            if clock() - (started if started is not None else t0) >= CI_RUST_WAIT_S:
                 if CI_RUST_JOB in out["ci_jobs"]:   # Rust concluded; another job asked for did not
                     out["why_unmeasured"] = "CI's %s job did not finish in %ds" % (
                         ",".join(n for n in jobs if n not in out["ci_jobs"]), CI_RUST_WAIT_S)
@@ -1246,6 +1353,7 @@ def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time, jobs=Non
                             why_unmeasured="CI's %s job did not finish in %ds" % (CI_RUST_JOB, CI_RUST_WAIT_S))
             sleep(CI_RUST_POLL_S)
     finally:
+        ci_unregister(ref)
         if run is not None and run.get("id"):
             ci_gh(["run", "cancel", str(run["id"]), "--repo", slug])
         dropped, _ = ci_push(repo, ":refs/heads/%s" % ref)

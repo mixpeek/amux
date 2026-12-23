@@ -335,6 +335,7 @@ def rust_leg_goes_to_ci(tmp):
     saved = {k: getattr(lg, k) for k in ("ci_gh", "ci_push", "rust_leg", "rust_filter", "crate_pkgs", "LOG",
                                          "CI_RUST_MODE", "CI_RUST_WAIT_S", "CI_RUST_POLL_S")}
     lg.LOG = os.path.join(tmp, "ci-land-gate.log")
+    os.environ["AMUX_LAND_CI_DIR"] = os.path.join(tmp, "land-ci")
     lg.CI_RUST_WAIT_S, lg.CI_RUST_POLL_S = 600, 120
     lg.rust_filter = lambda files, pkgs, tree=None: ("package(=amux-server)", [])
     lg.crate_pkgs = lambda tree: {}
@@ -350,11 +351,14 @@ def rust_leg_goes_to_ci(tmp):
             return state["dispatch_rc"], "", "HTTP 403: Resource not accessible" if state["dispatch_rc"] else ""
         if args[0] == "api" and "/workflows/" in args[1]:
             state["polls"] += 1
+            mine = {"id": 9, "head_sha": sha, "html_url": "https://github.com/o/r/actions/runs/9"}
+            if state.get("queued_polls", 0) >= state["polls"]:
+                mine["status"] = "queued"
             runs = [] if state["polls"] <= state["run_after"] else [
-                {"id": 11, "head_sha": "0" * 40, "html_url": "u/other"},
-                {"id": 9, "head_sha": sha, "html_url": "https://github.com/o/r/actions/runs/9"}]
+                {"id": 11, "head_sha": "0" * 40, "html_url": "u/other"}, mine]
             return 0, json.dumps({"workflow_runs": runs}), ""
         if args[0] == "api" and "/runs/9/jobs" in args[1]:
+            state["jobs_calls"] = state.get("jobs_calls", 0) + 1
             j = state["job"]
             jobs = [{"name": "check", "status": "completed", "conclusion": "failure"}]
             if j:
@@ -416,7 +420,9 @@ def rust_leg_goes_to_ci(tmp):
         v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
         check("ci: a job that does not finish in the wait is unmeasured", v["verdict"], "rust_unmeasured")
         check("ci: and says why", v.get("why_unmeasured"), "CI's test job did not finish in 600s")
-        check("ci: the wait is bounded (polls at 120 s over 600 s)", state["polls"] <= 3 and state["clock"] == 600, True,
+        # The run appears on the third tick (240 s); the 600 s wait counts from its start.
+        check("ci: the wait is bounded, from the run's start (one list call per 120 s tick)",
+              state["clock"] == 240 + 600 and state["polls"] == state["clock"] // 120 + 1, True,
               str(state))
 
         reset(job=("completed", "success"), run_after=99)
@@ -466,6 +472,41 @@ def rust_leg_goes_to_ci(tmp):
         lg.rust_filter = lambda files, pkgs, tree=None: ("package(=amux-server)", [])
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
 
+        # One poller (set-and-forget item 4) and deadlines from the run's start.
+        reset(job=("completed", "success"))
+        state["queued_polls"], state["jobs_calls"] = 50, 0   # queued 50 polls x 120 s, past the 600 s wait
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("poll: time queued on GitHub is not counted against the wait", v["verdict"], "rust_pass")
+        check("poll: no jobs call while the run is queued", state.get("jobs_calls"), 1)
+        reset(job=("in_progress", None))
+        state["queued_polls"] = 50
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("poll: once started, the wait still ends unmeasured",
+              (v["verdict"], state["clock"] >= 50 * 120 + 600), ("rust_unmeasured", True))
+        saved_queue = lg.CI_QUEUE_MAX_S
+        lg.CI_QUEUE_MAX_S = 1200
+        reset(job=("completed", "success"))
+        state["queued_polls"] = 10 ** 6
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
+        check("poll: a run queued past its own bound is unmeasured and says queued",
+              (v["verdict"], "still queued" in v.get("why_unmeasured", "")), ("rust_unmeasured", True))
+        lg.CI_QUEUE_MAX_S = saved_queue
+        reset(job=("completed", "success"))
+        lg.ci_register("land-ci/a-1", "o/r", sha)
+        lg.ci_register("land-ci/b-2", "o/r", sha)
+        lg.ci_poll_all(lambda: 0.0)
+        check("poll: one runs-list call serves every waiting gate",
+              len([c for c in state["calls"] if c[0] == "api" and "/workflows/" in c[1]]), 1)
+        check("poll: each gate's state is written",
+              sorted(os.listdir(os.path.join(tmp, "land-ci", "state"))), ["land-ci_a-1.json", "land-ci_b-2.json"])
+        before = len(state["calls"])
+        st = lg.ci_state("land-ci/a-1", lambda: 0.0)   # tick 0 is taken by now; state is fresh
+        check("poll: a gate whose state is fresh and whose tick is taken does not poll",
+              (len(state["calls"]) - before, (st[0] or {}).get("id")), (0, 9))
+        lg.ci_unregister("land-ci/a-1")
+        lg.ci_unregister("land-ci/b-2")
+        check("poll: an ended gate leaves nothing registered", os.listdir(os.path.join(tmp, "land-ci", "out")), [])
+
         lg.CI_RUST_MODE = "off"
         reset(job=("completed", "success"))
         v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
@@ -475,6 +516,7 @@ def rust_leg_goes_to_ci(tmp):
         check("ci line: AMUX_LAND_GATE_CI_RUST=off turns the CI line off", lg.ci_line(), False)
     finally:
         os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
+        os.environ.pop("AMUX_LAND_CI_DIR", None)
         lg.ci_rust_leg = real_ci
         for k, val in saved.items():
             setattr(lg, k, val)
