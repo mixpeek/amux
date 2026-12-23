@@ -388,6 +388,7 @@ def static_readers(tmp):
     expr, _ = land_gate.rust_filter(["crates/srv/tests/fixtures/boundary/live_recorded.json"], pkgs, tree)
     check("a fixture names no binary of its own", "binary(=fixtures)" in expr, False, expr)
     check("  and runs the binary that reads it", "(package(=srv) & binary(=golden))" in expr, True, expr)
+    check("  and not the whole integration suite (land review F1)", "kind(test)" in expr, False, expr)
     expr, _ = land_gate.rust_filter(["crates/srv/tests/common/mod.rs"], pkgs, tree)
     check("a shared test module runs the binaries that declare it",
           "binary(=uses_common)" in expr and "binary(=common)" not in expr, True, expr)

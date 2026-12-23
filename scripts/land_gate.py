@@ -429,6 +429,9 @@ def rust_filter(files, pkgs, tree=None):
     templates) also runs the tests in other crates that read that directory,
     found by scanning `tree`. Returns (filterset, skipped binary names)."""
     clauses, crates, edited = set(), set(), set()
+    # Crates whose tests/ changes were mapped to named binaries: with no src
+    # change they run those and the contract binaries, not the whole suite.
+    tests_scoped = set()
     # Per crate, the module names its changed src files declare, or None when
     # a change reaches the whole crate (a root, Cargo, a build script, an
     # asset nothing includes): then every integration binary runs, as before.
@@ -460,6 +463,7 @@ def rust_filter(files, pkgs, tree=None):
                 clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, "::".join(parts)))
         elif tm and test_binary(rest):
             edited.add(test_binary(rest))
+            tests_scoped.add(pkg)
             clauses.add("(package(=%s) & binary(=%s))" % (pkg, test_binary(rest)))
         elif tm:
             # Data or a shared module under tests/ (tests/fixtures/...,
@@ -471,6 +475,7 @@ def rust_filter(files, pkgs, tree=None):
             users = test_file_users(tree, m.group(1), rest) if tree else None
             if users:
                 edited.update(users)
+                tests_scoped.add(pkg)
                 for b in users:
                     clauses.add("(package(=%s) & binary(=%s))" % (pkg, b))
             else:
@@ -489,7 +494,8 @@ def rust_filter(files, pkgs, tree=None):
     not_slow = "".join(" & !binary(=%s)" % b for b in skipped)
     dirs = {v: k for k, v in pkgs.items()}
     for pkg in crates:
-        picked = integration_binaries(tree, dirs.get(pkg), stems.get(pkg)) if tree and stems.get(pkg) else None
+        scope = stems.get(pkg, set() if pkg in tests_scoped else None)
+        picked = integration_binaries(tree, dirs.get(pkg), scope) if tree and scope is not None and (scope or pkg in tests_scoped) else None
         if picked is None:
             clauses.add("(package(=%s) & kind(test)%s)" % (pkg, not_slow))
             continue
