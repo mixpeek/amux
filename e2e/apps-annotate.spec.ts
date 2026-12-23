@@ -15,6 +15,10 @@ test('the owner pins two notes on an app, a reload keeps the draft, one send del
   const tag = `ann ${testInfo.project.name} ${Date.now()}`;
   const modalBtn = (name: string) => page.locator('#modal-btns').getByRole('button', { name });
   const sent: { worker: string; body: any }[] = [];
+  // The live connection, which says who this person is, answers only after the first note.
+  let connect: () => void = () => {};
+  const connected = new Promise<void>(r => { connect = r; });
+  await page.routeWebSocket(/\/api\/rt(\?|$)/, async ws => { await connected; ws.connectToServer(); });
   try {
     await page.goto('/');
     await page.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN, { timeout: 20000 });
@@ -50,6 +54,8 @@ test('the owner pins two notes on an app, a reload keeps the draft, one send del
     await page.mouse.click(h1.x + 10, h1.y + h1.height / 2);
     await page.locator('#ann-list textarea').nth(0).fill('Make the headline bigger');
     await expect(page.locator('#ann-list .ann-where').nth(0)).toContainText('h1 · "pricing page"');
+    connect();
+    await expect.poll(() => page.evaluate(() => (0, eval)('!!(_ann && _ann.h && _ann.h.isReady())')), { timeout: 15000 }).toBe(true);
     // Drag to mark an area.
     await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
     await page.mouse.down();
@@ -92,6 +98,8 @@ test('the owner pins two notes on an app, a reload keeps the draft, one send del
     const text: string = sent[0].body.text;
     expect(text).toContain(`Notes on the app "${tag}"`);
     expect(text).toMatch(/\/i\/[0-9a-f]{32}/);
+    // One person wrote both, so neither note names a writer.
+    expect(text).not.toContain('(from ');
     expect(text).toMatch(/1\. Make the headline bigger\n {3}\(on h1 "pricing page" \(\d+×\d+\), page \/, [\d.]+% across and [\d.]+% down a \d+x\d+ view\)/);
     expect(text).toMatch(/2\. Add a monthly\/yearly toggle here\n {3}\(.*page \/, an area (29|30|31)(\.\d)?% wide/);
     expect(text).toContain('For the whole page: Use our brand blue');
