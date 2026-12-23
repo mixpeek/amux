@@ -6618,6 +6618,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_readAloudVoiceSave": {
+      "kind": "command._readAloudVoiceSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_readLatestMessage": {
       "kind": "command._readLatestMessage",
       "feedback_required": true,

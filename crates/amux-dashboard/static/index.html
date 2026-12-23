@@ -666,6 +666,17 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           </label>
           <div id="transcription-status" class="ui-help" aria-live="polite">Loading…</div>
         </section>
+        <div class="settings-sep"></div>
+        <section class="settings-section" id="settings-readaloud-section">
+          <div class="settings-section-label">Read aloud</div>
+          <p class="connection-help ui-help">The voice every Read aloud uses, on every device. A voice picked in the Text to Speech dialog still applies to that one clip.</p>
+          <label class="ui-field">Default voice
+            <select id="readaloud-voice" class="input" onchange="_readAloudVoiceSave(this.value)">
+              <option value="">Server default</option>
+            </select>
+          </label>
+          <div id="readaloud-status" class="ui-help" aria-live="polite"></div>
+        </section>
         </div>
         <!-- Moved out of Settings > Connect (owner, 2026-10-14: "remove vault and secrets (this will be in a
              separate vault tab) remove chatgpt connector, api keys"). Kept hidden, not deleted: their scripts

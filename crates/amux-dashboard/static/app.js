@@ -32188,7 +32188,7 @@ async function _ttsSpeak(text, btn) {
     const r = await fetch(API + '/api/tts', {
       method: 'POST',
       headers: _authHeaders({'Content-Type': 'application/json'}),
-      body: JSON.stringify({ text }),
+      body: JSON.stringify(Object.assign({ text }, (await _readAloudVoiceGet()) ? { voice_id: _readAloudVoice } : {})),
       signal: _ttsAbort.signal,
     });
     // A non-JSON failure (proxy 502, HTML error page) used to surface as a
@@ -32410,7 +32410,8 @@ function _ttsRenderVoices(sel) {
   Object.keys(groups).sort().forEach(cat => {
     html += '<optgroup label="' + esc(cat) + '">';
     groups[cat].forEach(v => {
-      const selected = (_ttsSelectedVoice === v.voice_id || (!_ttsSelectedVoice && v.voice_id === 'JBFqnCBsd6RMkjVDRZzb')) ? ' selected' : '';
+      const want = _ttsSelectedVoice || _readAloudVoice || 'JBFqnCBsd6RMkjVDRZzb';
+      const selected = want === v.voice_id ? ' selected' : '';
       html += '<option value="' + v.voice_id + '"' + selected + '>' + esc(v.name) + '</option>';
     });
     html += '</optgroup>';
@@ -72874,7 +72875,7 @@ function _settingsTab(name) {
   }
   try { localStorage.setItem('amux_settings_tab', name); } catch (e) {}
   menu.scrollTop = 0;
-  if(name==='integrations') { _connectionSessionControls(); _connectionSecurityLoad(); _transcriptionLoad(); }
+  if(name==='integrations') { _connectionSessionControls(); _connectionSecurityLoad(); _transcriptionLoad(); _readAloudVoiceLoad(); }
 }
 
 // Settings > Connect > Transcription: the one engine setting Dictate and Recordings share
@@ -72911,6 +72912,54 @@ async function _transcriptionSave(engine) {
     _transcriptionRender(d);
     showToast('Transcription engine saved');
   } catch (e) { showToast('Transcription not saved: amux is unreachable'); }
+}
+// DEFAULT READ-ALOUD VOICE (owner, 2026-12-23: "allow me to configure the
+// default voice in settings"). One server pref, `tts_voice`, so every device
+// reads in the same voice. Read aloud sends it; an empty pref leaves the choice
+// to the server (AMUX_TTS_ELEVENLABS_VOICE, else its built-in voice).
+let _readAloudVoice = null;   // null until the pref is read
+async function _readAloudVoiceGet() {
+  if (_readAloudVoice !== null) return _readAloudVoice;
+  try {
+    const r = await fetch(API + '/api/prefs?key=tts_voice', { cache: 'no-store', headers: _authHeaders() });
+    const d = r.ok ? await r.json() : null;
+    _readAloudVoice = String((d && d.value) || '');
+  } catch (e) { return ''; }
+  return _readAloudVoice;
+}
+async function _readAloudVoiceLoad() {
+  const sel = document.getElementById('readaloud-voice'), st = document.getElementById('readaloud-status');
+  if (!sel) return;
+  const cur = await _readAloudVoiceGet();
+  let voices = _ttsVoices;
+  if (!voices) {
+    try {
+      const r = await fetch(API + '/api/tts/voices', { headers: _authHeaders() });
+      const d = await r.json();
+      if (d.error) { if (st) st.textContent = String(d.error); voices = []; } else { voices = _ttsVoices = d.voices || []; }
+    } catch (e) { if (st) st.textContent = 'Could not load the voices'; voices = []; }
+  }
+  sel.innerHTML = '<option value="">Server default</option>' + voices.map(v =>
+    '<option value="' + esc(v.voice_id) + '"' + (v.voice_id === cur ? ' selected' : '') + '>'
+    + esc(v.name || v.voice_id) + (v.category ? ' (' + esc(v.category) + ')' : '') + '</option>').join('');
+  if (cur && !voices.some(v => v.voice_id === cur)) {
+    sel.insertAdjacentHTML('beforeend', '<option value="' + esc(cur) + '" selected>' + esc(cur) + '</option>');
+  }
+}
+async function _readAloudVoiceSave(voice) {
+  const st = document.getElementById('readaloud-status');
+  try {
+    const r = await fetch(API + '/api/prefs', { method: 'POST',
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ key: 'tts_voice', value: voice || '' }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    _readAloudVoice = voice || '';
+    _ttsSelectedVoice = _readAloudVoice;
+    if (st) st.textContent = '';
+    showToast(voice ? 'Read aloud voice saved' : 'Read aloud uses the server default voice');
+  } catch (e) {
+    if (st) st.textContent = 'Not saved: ' + e.message;
+    showToast('Read aloud voice not saved', 'error');
+  }
 }
 function _transcriptionOpenSettings() {
   const menu = document.getElementById('settings-menu');
