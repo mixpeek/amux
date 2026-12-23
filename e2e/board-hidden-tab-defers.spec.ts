@@ -64,12 +64,19 @@ test('a hidden tab reads no board changes until it is shown, then catches up', a
   expect(reads).toEqual([]);
   expect(await page.evaluate(() => (window as any).__sessReads)).toBe(0);
 
-  await page.evaluate(() => { (window as any).__hidden = false; document.dispatchEvent(new Event('visibilitychange')); });
+  // How many worker changes waited: this test's one, plus any the server announced
+  // meanwhile (specs beside this one share its server and start workers).
+  const waited = await page.evaluate(() => {
+    const n = (globalThis as any).eval('_sessionChangesWhileHidden') as number;
+    (window as any).__hidden = false; document.dispatchEvent(new Event('visibilitychange'));
+    return n;
+  });
+  expect(waited, 'the worker change waited').toBeGreaterThanOrEqual(1);
   await expect(page.locator(`.board-card[data-id="${id}"]`).first()).toContainText('hidden tab renamed 2', { timeout: 30_000 });
   expect(reads.filter(u => u.startsWith('/api/board')).length).toBeGreaterThanOrEqual(1);
   expect(await page.evaluate(() => (window as any).__sessReads)).toBeGreaterThanOrEqual(1);
   await expect.poll(() => beacons.length).toBe(1);
   expect(beacons[0].verdict).toBe('reads_deferred_while_hidden');
   expect(beacons[0].board_changes).toBeGreaterThan(0);
-  expect(beacons[0].session_changes).toBe(1);
+  expect(beacons[0].session_changes, 'every one is reported').toBe(waited);
 });

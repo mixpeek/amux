@@ -69,15 +69,16 @@ test('phone: the 🔍 sits in the one top row and opens a full-screen sheet, sea
   await expect(page.locator('#cmdk-list .cmdk-section').first()).toHaveText(/Recent/i);
   await expect(page.locator('#cmdk-list .cmdk-row', { hasText: 'Seeded recent card' })).toBeVisible();
   const rows = page.locator('#cmdk-list .cmdk-row');
-  const n = Math.min(await rows.count(), 6);
-  expect(n).toBeGreaterThan(1);
-  for (let i = 0; i < n; i++) {
-    expect((await rows.nth(i).boundingBox())!.height, 'row ' + i + ' is a 44px target').toBeGreaterThanOrEqual(44);
-    await expect(rows.nth(i).locator('.cmdk-kind')).toHaveCount(1);
-  }
+  // Read in one go: the list is drawn again as each source loads, and a row looked up
+  // on its own can be replaced before its box is read.
+  const drawn = await rows.evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { h: r.height, bottom: r.bottom, kinds: e.querySelectorAll('.cmdk-kind').length }; }));
+  expect(drawn.length).toBeGreaterThan(1);
+  drawn.forEach((r, i) => {
+    expect(r.h, 'row ' + i + ' is a 44px target').toBeGreaterThanOrEqual(44);
+    expect(r.kinds, 'row ' + i + ' names its kind once').toBe(1);
+  });
   // The rows stack up from the box: the last row ends just above it.
-  const last = (await rows.last().boundingBox())!;
-  expect(input.y - (last.y + last.height), 'results stack up from the search box').toBeLessThan(80);
+  expect(input.y - drawn[drawn.length - 1].bottom, 'results stack up from the search box').toBeLessThan(80);
 
   await swipe(page, '.cmdk-grab', 140);
   await expect(open(page)).toHaveCount(0);

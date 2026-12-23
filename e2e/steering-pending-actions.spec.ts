@@ -15,7 +15,14 @@ async function open(page: Page) {
   await page.waitForFunction((w) => typeof (window as any).openPeek === 'function' && typeof (window as any)._mutateQueue === 'function'
     && (globalThis as any).eval('sessions').some((s: any) => s.name === w), W);
   // Hold the outbox: this is about the rows, not background delivery.
-  await page.evaluate(() => { (window as any).eval('online = false; _syncFlight = new Promise(() => {}); runSyncBanner = async () => {}; setOnline = () => {}'); });
+  // The page's own first delivery pass may still be running: it ends before the hold, or it
+  // would send the rows below (its "not accepted" is what WebKit showed here, 2026-12-23).
+  await page.evaluate(async () => {
+    const g = window as any;
+    g.eval('runSyncBanner = async () => {}; setOnline = () => {}');
+    await g.eval('_syncFlight');
+    g.eval('online = false; _syncFlight = new Promise(() => {})');
+  });
   await page.evaluate(async (w) => {
     const g = window as any;
     await g._mutateQueue((rows: any[]) => {

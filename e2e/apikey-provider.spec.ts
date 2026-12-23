@@ -7,6 +7,7 @@
 // short of a real key's length, so the secret scanner does not take them for real ones.
 import { test, expect, Page } from './fixtures';
 import { cleanup } from './teardown';
+import { E2E_ANTHROPIC_KEY } from './test-env';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -52,6 +53,10 @@ test('a pasted API key is saved under its own provider, and an unknown one is re
     await expect(page.locator('#apikey-setup-err')).toHaveText(/Anthropic \(sk-ant-…\), OpenAI \(sk-…\) or Gemini \(AIza…\)/);
     await expect(page.locator('#apikey-setup-modal')).toBeVisible();
   } finally {
-    await cleanup('clear the fake keys', () => request.patch('/api/settings/env', { headers, data: clear }), info);
+    // The project's server starts with a stand-in Anthropic key, and every later spec counts
+    // on it: left cleared, the MDAI runs looked for a `claude` CLI the runner does not have
+    // (nightly 51272568569).
+    await cleanup('put the keys back as the suite starts', () => request.patch('/api/settings/env', { headers,
+      data: { ...clear, ANTHROPIC_API_KEY: E2E_ANTHROPIC_KEY } }), info);
   }
 });

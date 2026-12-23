@@ -165,9 +165,14 @@ test('on the phone nothing covers the image and double-tap still zooms', async (
     const wrap = page.locator('#file-body .img-zoom-wrap');
     await expect(wrap.locator('button')).toHaveCount(0);
     await expect(wrap.locator('.img-zoom-level')).not.toHaveClass(/show/);
-    // Double-tap: two touchstarts inside 300ms on the image.
-    await page.locator('#file-body img').tap();
-    await page.locator('#file-body img').tap();
+    // Double-tap: two real touches inside 300ms on the image. Both are sent at once: a
+    // locator's tap checks the element first, which on a loaded host put the second
+    // touch past the 300ms (ios-safari CI, 2026-12-23).
+    const img = wrap.locator('img');
+    await expect.poll(() => img.evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(1600);
+    const b = (await img.boundingBox())!;
+    const at = [b.x + b.width / 2, b.y + b.height / 2] as const;
+    await Promise.all([page.touchscreen.tap(...at), page.touchscreen.tap(...at)]);
     await expect.poll(() => scale(wrap)).toBeGreaterThan(2);
   } finally {
     await cleanup('remove the fixture folder', () => rm(dir, { recursive: true, force: true }));
