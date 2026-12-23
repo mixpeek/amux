@@ -377,7 +377,7 @@ HARNESS = os.environ.get("AMUX_RECVID_HARNESS") or os.path.join(TMP, "harness")
 if not os.environ.get("AMUX_RECVID_HARNESS"):
     arch = "arm64" if subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True).stdout.strip() == "1" else "x86_64"
     r = subprocess.run(["xcrun", "swiftc", "-O", "-parse-as-library", "-target", f"{arch}-apple-macos13.0",
-                        *[os.path.join(DESK, f"amux-{n}.swift") for n in ("recorder-core", "recorder-video", "screenrec-core", "webcookies")],
+                        *[os.path.join(DESK, f"amux-{n}.swift") for n in ("recorder-core", "recorder-video", "livescribe-core", "screenrec-core", "webcookies")],
                         os.path.join(HERE, "recorder-video-harness.swift"), "-o", HARNESS], capture_output=True, text=True)
     if r.returncode:
         sys.exit("the harness did not compile:\n" + r.stderr[-3000:])
