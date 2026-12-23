@@ -2426,11 +2426,16 @@ pub async fn recover(state: &AppState, name: &str) -> (usize, usize) {
             TurnFiles::from_stem(&stem).remove();
         }
         let reason = if stem.is_empty() { "no_turn_files_recorded" } else { "turn_output_missing" };
+        // Idempotent: a crash between this queue write and clear_inflight
+        // leaves the item in meta, and the next boot must not queue it again.
         let mut q = load_queue(name);
-        q.insert(0, item);
-        persist_queue(name, &q.into_iter().collect::<VecDeque<_>>());
+        let queued = q.iter().any(|x| x.resent_turn.as_deref() == Some(turn.as_str()));
+        if !queued {
+            q.insert(0, item);
+            persist_queue(name, &q.into_iter().collect::<VecDeque<_>>());
+        }
         clear_inflight(name);
-        tracing::warn!(session = %name, turn = %turn, reason, measured = true, n_considered = 1,
+        tracing::warn!(session = %name, turn = %turn, reason, already_queued = queued, measured = true, n_considered = 1,
             verdict = "chat_turn_resent",
             "a restart cut off a chat turn before its provider started; sending the message again");
     } else if !turn.is_empty() {

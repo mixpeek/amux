@@ -83,9 +83,12 @@ async fn a_turn_cut_off_before_its_provider_started_is_sent_again_once() {
         .to_string(),
     )
     .unwrap();
+    // A crash during an earlier recovery already queued the re-send (the
+    // queue was written, meta not yet cleared): it must not be queued twice.
     std::fs::write(
         home.join("chat-state/chatty.queue.json"),
-        json!([{"text": "queued behind it", "origin": "owner"}]).to_string(),
+        json!([{"text": "whats the status?", "origin": "owner", "msg_id": "m-1", "resent_turn": "TURN-PREP"},
+               {"text": "queued behind it", "origin": "owner"}]).to_string(),
     )
     .unwrap();
 
@@ -116,7 +119,7 @@ async fn a_turn_cut_off_before_its_provider_started_is_sent_again_once() {
         msgs.iter().any(|m| m["role"] == "assistant" && m["text"] == "echo: queued behind it"),
         "the queued message still runs, after the re-sent one: {msgs:?}"
     );
-    assert_eq!(std::fs::read_to_string(&args_log).unwrap().lines().count(), 2, "one provider run each");
+    assert_eq!(std::fs::read_to_string(&args_log).unwrap().lines().count(), 2, "one provider run each: the re-send was not queued twice");
 
     // Lost a second time (its re-send was cut off too): reported, never looped.
     std::fs::write(
