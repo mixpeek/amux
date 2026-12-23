@@ -80921,6 +80921,15 @@ function _annNotes() {
   m.forEach((v, id) => out.push(Object.assign({ id }, v.toJSON())));
   return out.sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
 }
+// Who this person is: their name once the live connection has said it.
+function _annMyName() { return (_rt.me && _rt.me.label) || 'you'; }
+// A note pinned before the connection answered says "you", and the next one says
+// the name, so one person's two notes went out as two people's ("from you",
+// "from owner"). A draft on this device is always this person's own.
+function _annNameDraft(notes) {
+  notes.forEach(n => { if (!n.by || n.by === 'you') n.by = _annMyName(); });
+  return notes;
+}
 function _annAdd(n) {
   n.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   n.at = Date.now();
@@ -80955,7 +80964,7 @@ function _annMount(l, page) {
       // A draft made while offline joins the shared notes once, then is gone.
       if (me.notes.length) {
         const m = doc.getMap('notes');
-        doc.transact(() => me.notes.forEach(n => { const y = new h.Y.Map(); for (const [k, v] of Object.entries(n)) if (k !== 'id') y.set(k, v); m.set(n.id, y); }), 'local');
+        doc.transact(() => _annNameDraft(me.notes).forEach(n => { const y = new h.Y.Map(); for (const [k, v] of Object.entries(n)) if (k !== 'id') y.set(k, v); m.set(n.id, y); }), 'local');
         me.notes = []; _annSave();
       }
       if (me.pageNote) {
@@ -81039,7 +81048,7 @@ function _annToggle(on) {
     if (box) { box.remove(); box = null; }
     const x0 = Math.min(start.x, e.clientX) - r.left, y0 = Math.min(start.y, e.clientY) - r.top;
     const n = { x: pct(area ? x0 : e.clientX - r.left, r.width), y: pct(area ? y0 : e.clientY - r.top, r.height), text: '', page: _ann.page(),
-      w: Math.round(r.width), h: Math.round(r.height), by: (_rt.me && _rt.me.label) || 'you' };
+      w: Math.round(r.width), h: Math.round(r.height), by: _annMyName() };
     if (area) { n.aw = pct(Math.abs(e.clientX - start.x), r.width); n.ah = pct(Math.abs(e.clientY - start.y), r.height); }
     _annAdd(n);
     // Ask the app which element is there (its centre, for an area).
@@ -81223,6 +81232,7 @@ function _annText(l, notes, pageNote) {
 }
 async function _annSend() {
   if (!_ann) return;
+  if (!_annDoc()) _annNameDraft(_ann.notes);
   const notes = _annNotes().filter(n => (n.text || '').trim());
   const pageNote = _annPageNote().trim();
   if (!notes.length && !pageNote) return;
@@ -81251,7 +81261,7 @@ async function _annSend() {
   }
   const count = notes.length + (pageNote ? 1 : 0);
   showToast((r.queued ? 'Queued for ' : 'Sent to ') + worker + ': ' + count + ' note' + (count === 1 ? '' : 's'));
-  _annRecordSent(me, { at: Date.now(), n: count, worker, state: r.queued ? 'queued' : 'delivered', by: (_rt.me && _rt.me.label) || 'you' });
+  _annRecordSent(me, { at: Date.now(), n: count, worker, state: r.queued ? 'queued' : 'delivered', by: _annMyName() });
   if (_ann === me) { const pn = document.getElementById('ann-page-note'); if (pn) pn.value = ''; _annToggle(false); }
 }
 // What was sent, shared with everyone who has the app open (newest first,
