@@ -51,7 +51,7 @@ if [ -r "$ENV_FILE" ]; then
   read_keys=""
   while IFS='=' read -r k v; do
     case "$k" in
-      AMUX_CI_REQUIRED_WORKFLOWS|AMUX_DEPLOY_CI_GATE|AMUX_DEPLOY_PREBUILD|AMUX_ACTIVATION_ROLLBACK|AMUX_ACTIVATION_HEALTH_S|AMUX_DEPLOY_TARGET_DIR|AMUX_DEPLOY_NICE|AMUX_RS_BUILD_COOLDOWN|AMUX_DEPLOY_PREBUILT_DIR) ;;
+      AMUX_CI_REQUIRED_WORKFLOWS|AMUX_DEPLOY_CI_GATE|AMUX_DEPLOY_PREBUILD|AMUX_ACTIVATION_ROLLBACK|AMUX_ACTIVATION_HEALTH_S|AMUX_DEPLOY_TARGET_DIR|AMUX_DEPLOY_NICE|AMUX_RS_BUILD_COOLDOWN|AMUX_DEPLOY_PREBUILT_DIR|AMUX_AUTHORITY_FETCH|AMUX_AUTHORITY_FETCH_INTERVAL_S|AMUX_AUTHORITY_FETCH_TIMEOUT_S) ;;
       *) continue ;;
     esac
     [ -z "${!k+x}" ] || continue
@@ -64,6 +64,76 @@ if [ -r "$ENV_FILE" ]; then
 fi
 
 [ -n "$REPO" ] || refuse "AMUX_AUTHORITY_REPO is unset; no checkout may choose the live image"
+# `timeout` is GNU coreutils: macOS has none on launchd's PATH, and the first
+# local gate on the Mac failed with "timeout: command not found" (2026-11-12).
+# Perl's alarm is on every macOS and Linux this runs on.
+bounded() { # <seconds> <cmd...>
+  local s="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$s" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$s" "$@"
+  else perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; fi
+}
+
+# THE UPDATER FETCHES ITS OWN REF (2026-12-23). Until now nothing here fetched:
+# the ref moved only when someone on this machine landed amux work or ran
+# `git fetch`. A self-hosted install where nobody does either never updated,
+# and the gate below kept reporting "current" against a ref that had stopped.
+# This fetches ONLY the activation ref's remote-tracking ref, at most once per
+# AMUX_AUTHORITY_FETCH_INTERVAL_S (default 300; the timer runs every 5 s), under
+# AMUX_AUTHORITY_FETCH_TIMEOUT_S (default 60). A fetch moves no HEAD, index or
+# worktree file, so a shared checkout's uncommitted work is never touched. It is
+# fast-forward only (no `+` in the refspec): a rewritten remote main is refused
+# and logged instead of adopted. Everything after it is unchanged: the CI gate
+# still elects the commit and the no-rollback check still holds. A failed fetch
+# is logged and the pass carries on with the ref it already has, so the live
+# image stays. AMUX_AUTHORITY_FETCH=0 turns it off. A ref that is not
+# <remote>/<branch> (a sha, refs/amux/trial) is never fetched.
+FETCH_STAMP="${AMUX_AUTHORITY_FETCH_STAMP:-$HOME/.amux/activation-fetch.stamp}"
+fetch_activation_ref() {
+  local remote branch interval last now before after url https out rc=0
+  [ "${AMUX_AUTHORITY_FETCH:-1}" = 1 ] || return 0
+  case "$REF" in
+    refs/remotes/*/*) remote="${REF#refs/remotes/}" ;;
+    */*) remote="$REF" ;;
+    *) return 0 ;;
+  esac
+  branch="${remote#*/}"; remote="${remote%%/*}"
+  case "$remote" in refs|"") return 0 ;; esac
+  [ -n "$branch" ] && git -C "$REPO" remote 2>/dev/null | grep -qxF "$remote" || return 0
+  interval="${AMUX_AUTHORITY_FETCH_INTERVAL_S:-300}"
+  now=$(date +%s)
+  last=$(cat "$FETCH_STAMP" 2>/dev/null || echo 0)
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  [ $((now - last)) -ge "$interval" ] || return 0
+  mkdir -p "$(dirname "$FETCH_STAMP")" 2>/dev/null || true
+  echo "$now" > "$FETCH_STAMP" 2>/dev/null || true
+  before=$(git -C "$REPO" rev-parse -q --verify "refs/remotes/$remote/$branch" 2>/dev/null || true)
+  local spec="refs/heads/$branch:refs/remotes/$remote/$branch"
+  out=$(GIT_TERMINAL_PROMPT=0 bounded "${AMUX_AUTHORITY_FETCH_TIMEOUT_S:-60}" \
+        git -C "$REPO" fetch --quiet --no-tags --no-recurse-submodules -- "$remote" "$spec" 2>&1) || rc=$?
+  if [ "$rc" != 0 ]; then
+    # amux is public: under launchd there is often no SSH agent, so retry an
+    # ssh remote over anonymous https, as the Pull button does.
+    url=$(git -C "$REPO" remote get-url "$remote" 2>/dev/null || true)
+    case "$url" in
+      git@*:*) https="${url#git@}"; https="https://${https%%:*}/${https#*:}" ;;
+      ssh://git@*) https="https://${url#ssh://git@}" ;;
+      *) https="" ;;
+    esac
+    if [ -n "$https" ]; then
+      rc=0
+      out=$(GIT_TERMINAL_PROMPT=0 bounded "${AMUX_AUTHORITY_FETCH_TIMEOUT_S:-60}" \
+            git -C "$REPO" -c credential.helper= fetch --quiet --no-tags --no-recurse-submodules -- "${https%.git}" "$spec" 2>&1) || rc=$?
+    fi
+  fi
+  if [ "$rc" != 0 ]; then
+    say "FETCH of $REF failed (exit $rc: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)); deciding from the ref already here, live image kept verdict=authority_fetch_failed"
+    return 0
+  fi
+  after=$(git -C "$REPO" rev-parse -q --verify "refs/remotes/$remote/$branch" 2>/dev/null || true)
+  [ "$before" = "$after" ] || say "FETCHED $REF ${before:0:9} -> ${after:0:9}; the CI gate below decides what goes live verdict=authority_fetch_moved"
+}
+fetch_activation_ref
 tip=$(git -C "$REPO" rev-parse --verify -q "${REF}^{commit}" 2>/dev/null) \
   || refuse "cannot resolve $REF in $REPO; refusing an unmeasured activation"
 
@@ -216,15 +286,6 @@ if r: print(int(min(dt.datetime.fromisoformat(x["created_at"].replace("Z","+00:0
 # commit, in a scratch worktree. A pass is the gate's verdict; a failure or an
 # error says nothing, and the walk waits for GitHub as before. Once per sha.
 # AMUX_DEPLOY_LOCAL_GATE=0 turns it off.
-# `timeout` is GNU coreutils: macOS has none on launchd's PATH, and the first
-# local gate on the Mac failed with "timeout: command not found" (2026-11-12).
-# Perl's alarm is on every macOS and Linux this runs on.
-bounded() { # <seconds> <cmd...>
-  local s="$1"; shift
-  if command -v timeout >/dev/null 2>&1; then timeout "$s" "$@"
-  elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$s" "$@"
-  else perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; fi
-}
 # Start rust-prebuild.sh on <sha> in the background when its Rust inputs differ from
 # the last prebuilt commit, so the deploy compile overlaps the local gate. Same guards
 # as the prebuild below (off switch, once per sha, a failed one rests 10 minutes).

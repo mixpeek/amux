@@ -35,6 +35,9 @@ export TRACE
 # Self-heal rewrites the launcher that is running; only the cells below that
 # point it at a scratch copy may turn it on.
 export AMUX_AUTHORITY_SELF_HEAL=0
+# The launcher fetches its ref on a timer; the cells below move the ref by hand,
+# so only the fetch cells at the end turn it on (with a stamp under $TMP).
+export AMUX_AUTHORITY_FETCH=0
 # CI verdicts come from a file, one "sha verdict" per line; unlisted = green.
 VERDICTS="$TMP/verdicts"; : > "$VERDICTS"
 # Every cell writes its gate verdict here, never to the live ~/.amux copy.
@@ -387,6 +390,58 @@ echo green > "$TMP/ci-cache/checks/$LO_TIP"; : > "$TRACE"; : > "$TMP/asked"
 lo_run
 expect grep -q "repo=$WORK sha=$LO_TIP" "$TRACE"
 expect test "$(grep -c -x "$LO_TIP" "$TMP/asked")" = 0
+
+# THE UPDATER FETCHES ITS OWN REF (2026-12-23). A self-hosted install where
+# nobody lands amux work never moved origin/main, so it never updated. Main
+# moves on the remote ONLY (no hand fetch); the launcher must fetch it, build
+# it, and leave the configured checkout's HEAD, index and files alone.
+echo "{\"commit_full\":\"$ELECTED\"}" > "$TMP/health.json"
+git -C "$STALE" checkout -q stale/local
+FETCH_BASE=$(git -C "$STALE" rev-parse origin/main)
+F1=$(cd "$AUTH" && echo f1 > f1.txt && git add -A && git -c user.name=test -c user.email=test@example.com commit -qm f1 && git rev-parse HEAD)
+echo "uncommitted" > "$STALE/dirty.txt"; git -C "$STALE" add dirty.txt
+fetch_run() { AMUX_AUTHORITY_FETCH="${FETCH_ON:-1}" AMUX_AUTHORITY_FETCH_STAMP="$TMP/fetch.stamp" \
+  AMUX_AUTHORITY_FETCH_INTERVAL_S="${FETCH_INTERVAL:-300}" run_launcher; }
+# Off switch first: nothing fetched, the old ref is built.
+: > "$LOG"; : > "$TRACE"; rm -f "$TMP/fetch.stamp"
+FETCH_ON=0 fetch_run
+expect test "$(git -C "$STALE" rev-parse origin/main)" = "$FETCH_BASE"
+expect test "$(grep -c "sha=$F1" "$TRACE")" = 0
+expect test ! -e "$TMP/fetch.stamp"
+# On: fetched, logged, and the new commit is what the gate elects.
+: > "$LOG"; : > "$TRACE"
+fetch_run
+expect test "$(git -C "$STALE" rev-parse origin/main)" = "$F1"
+expect grep -q "repo=$WORK sha=$F1" "$TRACE"
+expect grep -q "FETCHED origin/main .*verdict=authority_fetch_moved" "$LOG"
+# Fetch only: the checkout's branch, staged file and worktree are untouched.
+expect test "$(git -C "$STALE" rev-parse HEAD)" = "$STALE_SHA"
+expect test "$(git -C "$STALE" diff --cached --name-only)" = dirty.txt
+expect test ! -e "$STALE/f1.txt"
+# Bounded: within the interval the next pass does not fetch again.
+F2=$(cd "$AUTH" && echo f2 > f2.txt && git add -A && git -c user.name=test -c user.email=test@example.com commit -qm f2 && git rev-parse HEAD)
+: > "$LOG"
+fetch_run
+expect test "$(git -C "$STALE" rev-parse origin/main)" = "$F1"
+# Past the interval it does.
+FETCH_INTERVAL=0 fetch_run
+expect test "$(git -C "$STALE" rev-parse origin/main)" = "$F2"
+# A failed fetch is logged and the pass goes on with the ref it has.
+git -C "$STALE" remote set-url origin "$TMP/no-such-remote"
+: > "$LOG"; : > "$TRACE"
+FETCH_INTERVAL=0 fetch_run
+expect grep -q "FETCH of origin/main failed.*verdict=authority_fetch_failed" "$LOG"
+expect grep -q "repo=$WORK sha=$F2" "$TRACE"
+# Fast-forward only: a rewritten remote main is refused, never adopted.
+git -C "$STALE" remote set-url origin "$AUTH"
+REWRITE=$(cd "$AUTH" && git checkout -q --detach "$F1" && echo rw > rw.txt && git add -A \
+  && git -c user.name=test -c user.email=test@example.com commit -qm rewrite && git rev-parse HEAD)
+git -C "$AUTH" update-ref refs/heads/main "$REWRITE"; git -C "$AUTH" checkout -q main
+: > "$LOG"
+FETCH_INTERVAL=0 fetch_run
+expect test "$(git -C "$STALE" rev-parse origin/main)" = "$F2"
+expect grep -q "verdict=authority_fetch_failed" "$LOG"
+git -C "$STALE" reset -q dirty.txt; rm -f "$STALE/dirty.txt"
 
 echo "test-build-activation-launcher: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -779,9 +779,12 @@ fi
 # to be on main, but it is no longer an activation decision. ATE-93 showed why:
 # a valid-looking local stamp and an off-main live image can coexist after a
 # foreign builder runs. The exact `ACTIVATION_REF` gate above is the sole normal
-# activation authority. It deliberately does not fetch on the timer; freshness
-# is a human/CI action, while a stale remote-tracking ref fails closed instead
-# of silently adopting a checkout-local commit.
+# activation authority. This script does not fetch. The launcher in front of it
+# (rust-auto-build-authority.sh) fetches only the activation ref's
+# remote-tracking ref, at a bounded interval and fast-forward only, so a
+# self-hosted install with nobody landing work still sees main move; a fetch
+# that fails leaves the ref where it was and the gate fails closed on it,
+# never adopting a checkout-local commit.
 on_main=no
 if git -C "$REPO" merge-base --is-ancestor HEAD main 2>/dev/null \
    || git -C "$REPO" merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
