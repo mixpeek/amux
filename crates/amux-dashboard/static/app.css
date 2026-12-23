@@ -2810,6 +2810,10 @@
   .usage-unavailable { color: var(--dim); font-size: var(--fs-2xs); line-height: 1.35; padding-top: var(--space-1); }
   .usage-connect { margin-top: var(--space-2); min-height: 36px; font-size: var(--fs-base); }
   @media (max-width: 600px) { .usage-connect { min-height: 44px; width: 100%; justify-content: center; } }
+  .usage-profile-actions { display: flex; gap: var(--space-1); margin-top: var(--space-2); }
+  .usage-profile-actions .btn, .usage-profile-show { min-height: 32px; font-size: var(--fs-2xs); }
+  .usage-profile-hidden { display: inline-flex; align-items: center; gap: var(--space-1); margin-right: var(--space-2); }
+  @media (max-width: 600px) { .usage-profile-actions .btn, .usage-profile-show { min-height: 44px; } }
   .usage-provider-meta { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1-5); }
   .usage-provider-meta > span {
     color: var(--dim); background: var(--card); border: 1px solid var(--border);

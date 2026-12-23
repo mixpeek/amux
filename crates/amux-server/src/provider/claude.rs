@@ -369,10 +369,14 @@ fn parse_credentials_json(raw: &str) -> Option<OauthToken> {
 /// the spawn fails and we fall through to the file — same presence/absence
 /// logic as the Python probe, no platform branch.
 async fn keychain_token() -> Option<OauthToken> {
+    keychain_token_at(KEYCHAIN_SERVICE).await
+}
+
+async fn keychain_token_at(service: &str) -> Option<OauthToken> {
     let out = tokio::time::timeout(
         PROBE_TIMEOUT,
         tokio::process::Command::new("security")
-            .args(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"])
+            .args(["find-generic-password", "-s", service, "-w"])
             .output(),
     )
     .await
@@ -397,6 +401,69 @@ async fn oauth_token() -> Option<OauthToken> {
         return Some(t);
     }
     file_token().or_else(|| env_token(crate::api::settings::effective_env(&crate::config::amux_home(), "CLAUDE_CODE_OAUTH_TOKEN")))
+}
+
+// ---------------------------------------------------------------------------
+// Claude profiles: one login per CLAUDE_CONFIG_DIR
+// ---------------------------------------------------------------------------
+
+/// The keychain service Claude Code stores a config folder's login under.
+/// With `CLAUDE_CONFIG_DIR` unset it is [`KEYCHAIN_SERVICE`]; with it set,
+/// Claude Code appends the first 8 hex digits of the SHA-256 of the folder
+/// string exactly as the variable held it (measured 2026-12-18:
+/// `~/.claude-team` → `Claude Code-credentials-440743c1`, which is
+/// `sha256("/Users/javan/.claude-team")[..8]`). A wrapper that routes repos to
+/// a second account this way (owner's Teams login under ~/Repos/watrfall)
+/// leaves the default entry untouched, so the usage probe above never saw it.
+pub fn keychain_service_for(config_dir: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let dir = config_dir.trim();
+    if dir.is_empty() {
+        return KEYCHAIN_SERVICE.to_string();
+    }
+    let hex = format!("{:x}", Sha256::digest(dir.as_bytes()));
+    format!("{KEYCHAIN_SERVICE}-{}", &hex[..8])
+}
+
+/// One read-only usage probe for the login of a non-default config folder:
+/// its own keychain entry, else `<dir>/.credentials.json` (Linux). Each folder
+/// keeps its own credential-scoped cache, in memory and on disk, so probing a
+/// second profile never evicts the default one's reading or backoff.
+pub async fn probe_usage_for_config_dir(config_dir: &str) -> UsageProbe {
+    use sha2::{Digest, Sha256};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    type Slot = Arc<tokio::sync::Mutex<Option<usage_cache::UsageCache>>>;
+    static SLOTS: std::sync::Mutex<Option<HashMap<String, Slot>>> = std::sync::Mutex::new(None);
+    let service = keychain_service_for(config_dir);
+    let slot = {
+        let mut slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+        slots.get_or_insert_with(HashMap::new).entry(service.clone()).or_default().clone()
+    };
+    // Held through the request, as the default probe does: concurrent readers
+    // of one profile share one in-flight result.
+    let mut guard = slot.lock().await;
+    let token = match keychain_token_at(&service).await {
+        Some(t) => Some(t),
+        None => std::fs::read_to_string(PathBuf::from(config_dir.trim()).join(".credentials.json"))
+            .ok()
+            .and_then(|raw| parse_credentials_json(&raw)),
+    };
+    let Some(token) = token else {
+        return UsageProbe::NoToken;
+    };
+    if token.expires_at_ms > 0 && chrono::Utc::now().timestamp_millis() > token.expires_at_ms {
+        return UsageProbe::Expired;
+    }
+    let credential = format!("{:x}", Sha256::digest(token.access_token.as_bytes()));
+    let now = chrono::Utc::now().timestamp();
+    let suffix = service.rsplit('-').next().unwrap_or("profile");
+    let path = crate::config::amux_home().join(format!("cache/claude-usage-{suffix}.json"));
+    if guard.as_ref().is_some_and(|c| !c.credential_matches(&credential)) {
+        *guard = None;
+    }
+    let cache = guard.get_or_insert_with(|| usage_cache::UsageCache::load(&path, &credential, now));
+    cache.refresh(&path, now, || fetch_usage(&token)).await
 }
 
 /// The subscription token the dashboard's "Sign in with Claude" saves
@@ -503,6 +570,16 @@ fn window_from_percent(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The suffix Claude Code itself wrote on this Mac for `~/.claude-team`
+    /// (keychain entry `Claude Code-credentials-440743c1`, 2026-12-18). A
+    /// different hash or length finds no credential and reads "no token".
+    #[test]
+    fn a_config_folder_login_is_read_from_its_own_keychain_entry() {
+        assert_eq!(keychain_service_for("/Users/javan/.claude-team"), "Claude Code-credentials-440743c1");
+        assert_eq!(keychain_service_for(""), "Claude Code-credentials");
+        assert_eq!(keychain_service_for("  "), "Claude Code-credentials");
+    }
 
     #[test]
     fn a_saved_subscription_token_is_a_usage_credential() {

@@ -286,6 +286,7 @@ pub(crate) mod turn_end;
 pub mod upload;
 pub mod usage;
 pub mod usage_accounts;
+pub(crate) mod usage_profiles;
 pub mod verify;
 pub mod why;
 pub mod worker_create;
