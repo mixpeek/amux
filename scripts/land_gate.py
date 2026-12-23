@@ -1896,6 +1896,32 @@ def playwright(tree, specs, timeout=E2E_TIMEOUT_S, server_env=None):
     return out
 
 
+def pin_node(tree, env):
+    """Run the browser specs on the Node CI runs them on, when it is installed.
+    22.24.0 drops fresh localhost connections, more often the busier the host is:
+    `request.post` fails with "socket hang up" before anything reaches the server
+    (e2e/playwright.config.ts). It refused two script-only lands on 2026-12-23
+    and read as load. The pin is CI's own, from rust.yml."""
+    try:
+        pin = re.search(r"node-version: '(\d+\.\d+\.\d+)'", open(os.path.join(tree, ".github/workflows/rust.yml")).read())
+    except OSError:
+        pin = None
+    if not pin:
+        log("verdict=e2e_node_unpinned why=no_pin_in_rust_yml")
+        return env
+    want = pin.group(1)
+    now = sh(["node", "--version"], env=env, timeout=30).stdout.strip().lstrip("v")
+    if now == want:
+        return env
+    nvm = env.get("NVM_DIR") or os.path.join(env.get("HOME", os.path.expanduser("~")), ".nvm")
+    bin_dir = os.path.join(nvm, "versions", "node", "v" + want, "bin")
+    if not os.access(os.path.join(bin_dir, "node"), os.X_OK):
+        log("verdict=e2e_node_unpinned have=%s want=%s why=not_installed" % (now, want))
+        return env
+    log("verdict=e2e_node_pinned was=%s now=%s" % (now, want))
+    return dict(env, PATH=bin_dir + os.pathsep + env.get("PATH", ""))
+
+
 def playwright_once(tree, specs, timeout, server_env):
     nm = os.path.join(tree, "node_modules")
     if not os.path.isdir(nm):
@@ -1915,6 +1941,7 @@ def playwright_once(tree, specs, timeout, server_env):
         log("verdict=e2e_dashboard_dir_dropped inherited=%s served=composed_tree" % leaked)
     # The gate's own choice (e2e_server): the composed tree's dashboard, never an inherited one.
     env.update(server_env or {})
+    env = pin_node(tree, env)
     t0 = time.time()
     outdir = e2e_output_dir()
     try:

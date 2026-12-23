@@ -311,6 +311,7 @@ def main():
     deleted_scratch_checkout(tmp)
     unbuilt_exclusions_are_pruned()
     e2e_serves_the_composed_tree(tmp)
+    e2e_runs_on_cis_node(tmp)
     rust_leg_goes_to_ci(tmp)
     flaky_tests_are_quarantined(tmp)
     pool_decides_the_ci_line(tmp)
@@ -590,6 +591,42 @@ def e2e_serves_the_composed_tree(tmp):
     check("the e2e server gets no inherited AMUX_DASHBOARD_DIR", "AMUX_DASHBOARD_DIR" in seen, False)
     check("the e2e server still gets its specs", "AMUX_E2E_SPECS" in seen, True)
     check("dropping it is logged", any("e2e_dashboard_dir_dropped" in l for l in logged), True)
+
+
+def e2e_runs_on_cis_node(tmp):
+    """The browser specs run on the Node rust.yml pins: 22.24.0 drops good
+    localhost connections, which refused two script-only lands on 2026-12-23."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate as lg
+
+    def node(path, version):
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "node"), "w") as f:
+            f.write("#!/bin/sh\necho v%s\n" % version)
+        os.chmod(os.path.join(path, "node"), 0o755)
+
+    tree, nvm, shell = (os.path.join(tmp, d) for d in ("node-tree", "node-nvm", "node-shell"))
+    os.makedirs(os.path.join(tree, ".github/workflows"))
+    with open(os.path.join(tree, ".github/workflows/rust.yml"), "w") as f:
+        f.write("        with: { node-version: '22.23.5' }\n")
+    node(shell, "22.24.0")
+    env = {"PATH": shell + os.pathsep + os.environ["PATH"], "NVM_DIR": nvm, "HOME": tmp}
+    real_log, logged = lg.log, []
+    lg.log = logged.append
+    try:
+        check("the pin not installed: the shell's Node, and the log says so",
+              (lg.pin_node(tree, env)["PATH"] == env["PATH"], any("e2e_node_unpinned have=22.24.0 want=22.23.5" in l for l in logged)), (True, True))
+        node(os.path.join(nvm, "versions/node/v22.23.5/bin"), "22.23.5")
+        got = lg.pin_node(tree, env)
+        check("the pin installed: the specs get it, and the log names both",
+              (lg.sh(["node", "--version"], env=got).stdout.strip(), any("e2e_node_pinned was=22.24.0 now=22.23.5" in l for l in logged)), ("v22.23.5", True))
+        check("already on the pin: nothing changes", lg.pin_node(tree, got) is got, True)
+        # The repository's own workflow still carries a pin this can read.
+        del logged[:]
+        lg.pin_node(ROOT, env)
+        check("rust.yml still names its Node", any("no_pin_in_rust_yml" in l for l in logged), False)
+    finally:
+        lg.log = real_log
 
 
 def static_readers(tmp):
