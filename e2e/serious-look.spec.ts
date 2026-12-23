@@ -52,6 +52,9 @@ for (const theme of ['light', 'dark'] as const) {
       const out: string[] = [];
       for (const t of ['text', 'dim', 'accent', 'green', 'red', 'yellow', 'cyan', 'orange', 'purple', 'pink']) for (const s of ['bg', 'bg-inset', 'card']) if (c(t, s) < 4.5) out.push(`${t} on ${s} ${c(t, s).toFixed(2)}`);
       if (c('on-accent', 'accent') < 4.5) out.push('on-accent on accent');
+      // Two statuses never share a colour: waiting (yellow) and needs you (orange) did in Light.
+      const status = ['green', 'red', 'yellow', 'cyan', 'orange'];
+      for (const [i, x] of status.entries()) for (const y of status.slice(i + 1)) if (g(x) === g(y)) out.push(`${x} is ${y}`);
       return out;
     });
     expect(bad).toEqual([]);

@@ -542,7 +542,7 @@ const _AMUX_DARK = { bg: '#1e2125', bgInset: '#15171a', card: '#282b30', border:
   accent: '#93b4ff', onAccent: '#10203f', onSolid: '#1e2125', green: '#4fd1a1', red: '#f7a3a3', yellow: '#ebb75f',
   cyan: '#8ccfee', orange: '#f0ab76', purple: '#c4bdf2', pink: '#ecb0cc', ..._TERM_AMUX, shade: '#000000' };
 const _AMUX_LIGHT = { bg: '#ffffff', bgInset: '#e6ebf2', card: '#f1f4f8', border: '#b9c4d2', text: '#0b1220', dim: '#414d61',
-  accent: '#1d4ed8', onAccent: '#ffffff', onSolid: '#ffffff', green: '#046a4e', red: '#b01818', yellow: '#8a3f06',
+  accent: '#1d4ed8', onAccent: '#ffffff', onSolid: '#ffffff', green: '#046a4e', red: '#b01818', yellow: '#6b4e00',
   cyan: '#075985', orange: '#8a3f06', purple: '#4c3f94', pink: '#8a2f5c', ..._TERM_AMUX, shade: '#000000' };
 const _th = (id, name, base, colors) => ({ schema: THEME_SCHEMA, version: THEME_VERSION, id, name, base, builtin: true, colors });
 // amux Dark and amux Light are the brand's own palettes (amux.io/brand). The
