@@ -4359,8 +4359,14 @@ function _dialogReachCheck(root) {
       // was zoomed (iOS zooms in on a small input it focuses, and the branch
       // below skips zoomed updates): 2026-10-04 a file preview opened from
       // Files filled only the top half, with the list showing beneath.
-      document.documentElement.style.setProperty('--dialog-viewport-height', innerHeight + 'px');
-      document.documentElement.style.setProperty('--dialog-viewport-top', '0px');
+      // The property is REMOVED, not set to innerHeight, so every rule falls
+      // back to 100dvh, which is in the same units as the layout. The Mac app
+      // at 125% reports innerHeight 1181 for a frame laid out 1476 tall
+      // (peek-inset-report, 2026-12-23), so innerHeight left a file preview
+      // in Home 80% tall with the dimmed composer showing below it (owner,
+      // 2026-12-23: "Fix this spacing on the bottom").
+      document.documentElement.style.removeProperty('--dialog-viewport-height');
+      document.documentElement.style.removeProperty('--dialog-viewport-top');
     } else if (!vv || vv.scale <= 1.02) {
       // Pinch zoom is a reading action, not a keyboard layout change.
       document.documentElement.style.setProperty('--dialog-viewport-height', (vv?.height || innerHeight) + 'px');
