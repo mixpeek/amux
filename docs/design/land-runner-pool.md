@@ -23,20 +23,24 @@ change. Warm target directories are what make the pool fast.
 
 ## The machine and its cost
 
-Google Cloud list prices for us-east1, read from the billing catalog on 2026-12-23, at 730 hours.
+One Hetzner `ccx33` in Helsinki, `amux-land-1`: 8 dedicated vCPU, 32 GB, 240 GB, **$138 a month**
+before tax. It runs one check at a time.
 
-| option | machine | per month |
-|---|---|---|
-| **Recommended** | one `c3d-standard-30` spot (30 vCPU, 120 GB) + 300 GB disk | about $270 |
-| No interruptions | the same machine, on demand | about $1,025 |
-| Cap | two spot machines | about $540 |
+**The cost is fixed** (owner, 2026-12-23: "the cost should be fixed not unbound"). Hetzner bills by
+the hour up to that monthly price, nothing scales by itself, and the pool is capped at one machine
+(`MAX_MACHINES` in `scripts/land-runner/provision.py`). When lands outnumber the slot, they wait.
+GitHub charges nothing for these runs.
 
-- Start with one machine and four land slots. The second is added only if lands queue, and the
-  pool never grows past two without a new yes from the owner.
-- Memory sets the slot count: one `rustc` on `amux-server` peaks at 6.8 GB, a job can run two.
-- Google can take a spot machine back at any time. The run then ends with no verdict, which is
-  never a pass, and the caller submits it again.
-- Prices exclude tax and network egress.
+- **Bigger needs a limit raise.** Hetzner refused a `ccx43` (16 dedicated vCPU, 64 GB, $276) and a
+  `cpx62` (16 shared vCPU, $130): the account is at its core limits. Shared cores are left alone
+  because amux cloud's customer servers use them.
+- **Why not Google Cloud.** The owner's rule of 2026-11-18 allows one Google machine outside
+  Mixpeek's plane files, and the deny policy `one-box-vm-create` enforces it.
+- **Memory sets the slot count.** One `rustc` on `amux-server` peaks at 6.8 GB and a check can run
+  two, so allow about 16 GB a slot.
+
+`provision.py up` creates or updates the machine, `status` shows its price and runners, `down`
+deletes it and stops the bill. `up` and `down` need the owner's go (`--approved MSG-N`).
 
 ## Security: the repository is public
 
@@ -45,8 +49,8 @@ Google Cloud list prices for us-east1, read from the billing catalog on 2026-12-
 - That guard reads the workflows on main. A fork's pull request runs the fork's own workflow files,
   and one of those could name our label, so the runner refuses for itself: `job-started.sh` runs
   before every job and ends any that is not a dispatched `land.yml`.
-- The machine accepts no inbound connection, has no route to Mixpeek's network, and holds no cloud
-  service account.
+- The machine takes SSH from the amux Mac's address only, has no route to Mixpeek's network, and
+  holds no cloud credential.
 - The pool answers and never pushes. Its token is read-only. The merge service pushes, which also
   starts `gate.yml`; a push made with a workflow's own token would not, and nothing would deploy.
 - The gate and its driver are read from the base commit, so a change cannot edit its own judge.
@@ -79,5 +83,5 @@ Google Cloud list prices for us-east1, read from the billing catalog on 2026-12-
 To check a commit already on main, use the last good main commit as `base` and that commit as
 `head`. `base` equal to `head` is refused, since there is no change to pick tests from.
 
-Files: `.github/workflows/land.yml`, `scripts/land-runner/` (`setup.sh` is the machine's startup
-script, `job-started.sh` the refusal, `run.py` the driver), `scripts/test-land-runner.sh`.
+Files: `.github/workflows/land.yml`, `scripts/land-runner/` (`provision.py` makes the machine,
+`setup.sh` sets it up, `job-started.sh` is the refusal, `run.py` the driver), `scripts/test-land-runner.sh`.

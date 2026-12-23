@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
-# Turns a fresh Ubuntu 24.04 machine into the amux-land runner pool. It is the machine's
-# startup-script, so it runs at every boot and every step is safe to repeat. The machine accepts
-# no inbound connection; read its progress from the serial console. Recreate or change it with
-# docs/design/land-runner-pool.md.
+# Turns a fresh Ubuntu 24.04 machine into an amux-land runner pool. Run it as root; every step is
+# safe to repeat, so rerun it to change the slots or the hook. scripts/land-runner/provision.py
+# creates the machine and runs this over SSH (docs/design/land-runner-pool.md).
 #
-# Metadata: land-slots (runners, default 4), land-hook (job-started.sh), land-reg-token (a
-# one-hour registration token, needed only while a slot is unregistered; remove it afterwards).
+#   setup.sh SLOTS HOOK_FILE     a one-hour runner registration token on stdin, or empty stdin
+#                                when every slot is already registered
 set -euo pipefail
 say() { echo "land-runner: $*"; }
-meta() { curl -sf -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1" || true; }
 trap 'say "verdict=land_runner_setup_failed line=$LINENO"' ERR
 export DEBIAN_FRONTEND=noninteractive
 REPO_URL=https://github.com/mixpeek/amux
 RUNNER_V=2.339.1
 RUNNER_SHA=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
-SLOTS=$(meta land-slots); SLOTS=${SLOTS:-4}
+SLOTS=$1 HOOK=$2
+read -r token || true
 
 if [ ! -e /var/lib/land-runner.packages ]; then
   apt-get update -q
@@ -27,10 +26,11 @@ fi
 if ! swapon --show | grep -q /swapfile; then
   [ -e /swapfile ] || { fallocate -l 32G /swapfile; chmod 600 /swapfile; mkswap /swapfile >/dev/null; }
   swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
 install -d -m 755 /opt/land-runner
-meta land-hook > /opt/land-runner/job-started.new
+cp "$HOOK" /opt/land-runner/job-started.new
 # No hook, no runner: the hook is what keeps a stranger's workflow off this machine.
 bash -n /opt/land-runner/job-started.new && grep -q land_runner_job_refused /opt/land-runner/job-started.new
 install -m 755 /opt/land-runner/job-started.new /opt/land-runner/job-started.sh
@@ -46,6 +46,9 @@ for n in $(seq 1 "$SLOTS"); do
   # Each slot is its own user with no sudo: its own target directory, tmux server and home.
   id "$u" >/dev/null 2>&1 || useradd -m -s /bin/bash "$u"
   chmod 700 "$h"
+  # scripts/safe-cargo.sh caps a build's memory with `systemd-run --user`, which needs a user
+  # session that exists without a login.
+  loginctl enable-linger "$u"
   if [ ! -x "$h/.cargo/bin/cargo-nextest" ]; then
     sudo -u "$u" -H bash -c 'set -e; cd ~
       curl --proto "=https" -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal
@@ -58,12 +61,12 @@ for n in $(seq 1 "$SLOTS"); do
     "$h/runner/bin/installdependencies.sh" >/dev/null
   fi
   if [ ! -e "$h/runner/.runner" ]; then
-    token=$(meta land-reg-token)
     [ -n "$token" ] || { say "verdict=land_runner_needs_token slot=$n"; continue; }
     (cd "$h/runner" && sudo -u "$u" -H ./config.sh --unattended --replace --url "$REPO_URL" --token "$token" \
       --name "$(hostname)-$n" --labels amux-land --no-default-labels)
   fi
-  cat > "/etc/systemd/system/land-runner-$n.service" <<UNIT
+  unit=/etc/systemd/system/land-runner-$n.service
+  cat > "$unit.new" <<UNIT
 [Unit]
 Description=amux land check runner, slot $n
 After=network-online.target
@@ -73,8 +76,9 @@ User=$u
 WorkingDirectory=$h/runner
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/land-runner/job-started.sh
 Environment=PATH=$h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
-Environment=CARGO_BUILD_JOBS=12
-Environment=NEXTEST_TEST_THREADS=12
+Environment=XDG_RUNTIME_DIR=/run/user/$(id -u "$u")
+Environment=CARGO_BUILD_JOBS=8
+Environment=NEXTEST_TEST_THREADS=8
 ExecStart=$h/runner/run.sh
 Restart=always
 RestartSec=5
@@ -84,8 +88,11 @@ LimitNOFILE=65536
 [Install]
 WantedBy=multi-user.target
 UNIT
+  # Restarted only when its unit changed: a restart ends the check the slot is running.
+  if cmp -s "$unit.new" "$unit"; then rm "$unit.new"; else mv "$unit.new" "$unit"; changed="${changed:-} land-runner-$n"; fi
 done
 systemctl daemon-reload
+for c in ${changed:-}; do systemctl try-restart "$c"; done
 for n in $(seq 1 "$SLOTS"); do
   if [ -e "/etc/systemd/system/land-runner-$n.service" ]; then systemctl enable -q --now "land-runner-$n"; fi
 done
