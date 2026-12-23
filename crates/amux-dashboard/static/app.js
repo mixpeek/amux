@@ -46960,7 +46960,11 @@ async function _gmAct(act, idxs) {
   const items = idxs.map(i => _gm.threads[i]).filter(Boolean);
   if (!items.length) return;
   const ids = items.map(t => t.id);
-  const before = _gm.threads.slice();
+  // Copies of the rows, not the same objects: the branch below edits a row's
+  // labels, unread and starred in place, and a rollback (or an undo) that put
+  // back those same objects kept the edit the server refused (review of
+  // c77136bd1).
+  const before = _gm.threads.map(t => ({ ...t, labels: (t.labels || []).slice() }));
   const leaves = spec.leaves && spec.leaves(_emailFolder) && !_gm.q;
   if (leaves) {
     _gm.threads = _gm.threads.filter(t => !ids.includes(t.id));
@@ -46988,6 +46992,10 @@ async function _gmAct(act, idxs) {
     _gm.threads = before;
     _gmRenderThreads(); _gmToolbar();
     showToast('Gmail refused: ' + String(e.message || e));
+    // Two writes in flight on one row (a double click) each hold a snapshot,
+    // and the later one's snapshot already carries the earlier edit. Gmail's
+    // own state settles it: the page is read again.
+    _gmLoadThreads();
   }
 }
 

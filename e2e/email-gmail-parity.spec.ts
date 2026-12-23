@@ -153,3 +153,26 @@ test('the Email tab reads, files, answers and composes mail the way Gmail does',
   await expect.poll(() => lists.at(-1)).toContain('q=from%3Aann+has%3Aattachment');
   expect(lists.at(-1)).not.toContain('label=');
 });
+
+// A refused write puts the row back as it was. The rollback once restored the
+// same row objects the optimistic update had already edited, so a star Gmail
+// refused stayed filled (review of c77136bd1). A 403 is used because the
+// dashboard's outbox queues a 5xx for retry and answers 202, so that path
+// never reaches the rollback.
+test('a star Gmail refuses is taken back off the row', async ({ page }) => {
+  await page.route(/\/api\/gmail\/accounts(?:\?.*)?$/, r => r.fulfill({ json: { accounts: [ACCT], health: {} } }));
+  await page.route(/\/api\/gmail\/counts(?:\?.*)?$/, r => r.fulfill({ json: { labels: [], counts: {} } }));
+  await page.route(/\/api\/gmail\/threads\?/, r => r.fulfill({ json: { threads: threads(), next_page_token: '', result_size_estimate: 3, failed: 0 } }));
+  await page.route(/\/api\/gmail\/threads\/modify$/, r => r.fulfill({ status: 403, json: { error: 'Gmail refused the label change', code: 'owner_mailbox' } }));
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function', null, { timeout: 30_000 });
+  await page.evaluate(() => (window as any).switchView('email'));
+  const star = page.locator('#email-view .gm-row', { hasText: 'Travel plans' }).locator('.gm-star');
+  await expect(star).toBeVisible({ timeout: 20_000 });
+  await expect(star).not.toHaveClass(/on/);
+  const refused = page.waitForResponse(r => /\/api\/gmail\/threads\/modify$/.test(r.url()));
+  await star.click();
+  await refused;
+  await expect(star).not.toHaveClass(/on/);
+});
