@@ -3012,6 +3012,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/browser/trace",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/browser/screenshot/file",
         methods: &["GET"],
     },
