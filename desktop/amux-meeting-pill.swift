@@ -62,6 +62,8 @@ final class MeetingPill: NSObject {
     private let meters = PillMeters()
     private let detail = NSTextField(labelWithString: "")
     private var noteTimer: Timer?
+    /// The recording that ran when the note went up; "" for none.
+    private(set) var noteAbout = ""
 
     override init() {
         super.init()
@@ -92,6 +94,7 @@ final class MeetingPill: NSObject {
         noteTimer?.invalidate(); noteTimer = nil
         face = f
         if case .note = f {
+            noteAbout = NativeRecorder.shared.status()["id"] as? String ?? ""
             noteTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in self?.rest() }
         }
         build()
@@ -458,7 +461,10 @@ extension AppDelegate {
         case .none, .ask: if on { pill.show(.recording) }
         case .recording: if on { pill.show(.recording) } else { pill.show(.none) }
         case .choose, .ending, .quiet: if !on { pill.show(.none) }
-        case .note: break
+        case .note:
+            // "The call ended, saved" is about the last recording: a new one shows
+            // that it is recording at once. A note about this one stays up.
+            if on, (NativeRecorder.shared.status()["id"] as? String ?? "") != pill.noteAbout { pill.show(.recording) }
         }
     }
 }
