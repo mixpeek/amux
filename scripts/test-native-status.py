@@ -368,6 +368,7 @@ class NativeStatus(unittest.TestCase):
             edge=json.loads(sorted((root/'status-events/worker/abc').glob('0*.json'))[-1].read_text())
             sha=hashlib.sha256(b'before the edit\n').hexdigest()
             self.assertEqual(edge['pre_image'],[{'path':str(doc),'sha256':sha,'size':16}])
+            self.assertTrue(edge['pre_image_tool'])
             blob=root/'objects'/sha[:2]/(sha+'.gz')
             self.assertEqual(gzip.decompress(blob.read_bytes()),b'before the edit\n')
             self.assertNotIn('before the edit',json.dumps(edge))

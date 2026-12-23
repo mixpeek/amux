@@ -1164,6 +1164,8 @@ async fn restore(req: Request) -> Response {
     }
     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let tmp = p.with_file_name(format!(".{name}.amux-restore-{}", std::process::id()));
+    // Going back is the point: nothing newer is merged into it (rt_y.rs).
+    super::rt_y::expect_write(&p, &data);
     let written = std::fs::write(&tmp, &data).and_then(|_| std::fs::rename(&tmp, &p));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);

@@ -170,6 +170,19 @@ fn seed(name: &str, text: &str) -> PathBuf {
     p
 }
 
+/// Wait for the file to hold what `ok` wants; the text it held when it did.
+async fn on_disk(p: &std::path::Path, ok: impl Fn(&str) -> bool) -> String {
+    let mut t = String::new();
+    for _ in 0..200 {
+        t = std::fs::read_to_string(p).unwrap_or_default();
+        if ok(&t) {
+            return t;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the file never got there: {t:?}");
+}
+
 /// The owner has the file open and types; a worker edits it from a version
 /// it read before that. Both changes are in the page and the file, and the
 /// page hears it was the worker, for the person it is working for.
@@ -247,4 +260,23 @@ async fn identity_is_proven_and_the_file_rules_hold() {
     assert_eq!(s.call(As::Owner, "POST", "/api/doc/edit", Some(edit(&bin))).await.0, 415);
     assert_eq!(std::fs::read(&bin).unwrap(), [b'a', 0xff, 0xfe]);
     assert_eq!(s.call(As::Owner, "POST", "/api/doc/edit", Some(json!({"path": p, "edits": []}))).await.0, 400);
+}
+
+/// The person typed, the room saved it and they closed the file. A worker then
+/// writes the whole file from what it read before that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stale_whole_file_write_after_the_page_closed_keeps_the_typing() {
+    let s = serve().await;
+    let read = "# Plan\n\nline one\nline two\n";
+    let p = seed("closed-typing.md", read);
+    let mut page = s.page().await;
+    page.open(&p).await;
+    page.change("line one\n", "line one\ntyped by the owner\n").await;
+    on_disk(&p, |t| t.contains("typed by the owner")).await;
+    let room = page.room.clone();
+    page.say(json!({"t": "leave", "room": room})).await;
+    page.until("left").await;
+    std::fs::write(&p, read.replace("line two", "line two, by a worker")).unwrap();
+    let t = on_disk(&p, |t| t.contains("typed by the owner") && t.contains("by a worker")).await;
+    assert_eq!(t, "# Plan\n\nline one\ntyped by the owner\nline two, by a worker\n");
 }

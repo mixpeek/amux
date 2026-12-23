@@ -430,6 +430,7 @@ fn apply(
         // `record_pre_images`), not the fleet-wide report.
         map.remove("tool");
         map.remove("pre_image");
+        map.remove("pre_image_tool");
     }
     report["ts"] = event["event_ts"].clone();
     report["received_at"] = json!(now);
@@ -604,6 +605,12 @@ fn record_pre_images(worker: &str, event: &Value) {
             continue;
         };
         let size = item["size"].as_u64().unwrap_or(0);
+        // A tool that writes a whole file may be working from an older read;
+        // Claude's Write is refused by its harness then, and an edit in place
+        // always starts from the file as it is.
+        if event["pre_image_tool"].as_str().is_some_and(|t| !t.is_empty() && !t.ends_with("write_file")) {
+            super::rt_y::expect_tool_edit(std::path::Path::new(path), sha);
+        }
         match super::versions::adopt_pre_image(std::path::Path::new(path), sha, size, worker, at) {
             Ok("recorded" | "already_newest") => {}
             Ok(why) => *skipped.entry(why).or_default() += 1,

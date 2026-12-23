@@ -23,10 +23,11 @@
 //! thing on both sides.
 
 use base64::Engine as _;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, GetString, OffsetKind, Options, ReadTxn, StateVector, Text, Transact, Update};
 
@@ -69,6 +70,104 @@ pub(crate) struct YRoom {
     /// The next save pass writes this doc without waiting out the debounce:
     /// an API caller reads the file as soon as it is answered.
     save_soon: bool,
+    /// The text of `base`: what the file was last agreed to hold (markdown).
+    agreed: String,
+    /// How to walk back from `agreed` through what the file held before it,
+    /// newest last, so a whole file written from an older read is recognised.
+    past: VecDeque<Step>,
+    /// Nobody has the file open; the doc is kept for `past` alone.
+    pub kept: bool,
+}
+
+/// One change of the file's text, backwards.
+struct Step {
+    at: Instant,
+    back: Vec<super::doc_merge::Change>,
+    /// Made in the document (typed, or through the edit call), not on disk.
+    live: bool,
+}
+
+/// Steps kept per file; a file saved every 700 ms fills this in 45 minutes.
+const PAST_STEPS: usize = 4096;
+/// Text compared per disk write before older steps are left out.
+const PAST_COMPARE_BYTES: usize = 256 * 1024 * 1024;
+/// Past texts measured exactly per disk write.
+const PAST_MEASURED: usize = 512;
+/// Docs kept after their last page left: how many, and how much text.
+const KEPT_MAX: usize = 200;
+const KEPT_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// How long text typed in a document is protected from a whole file written
+/// from before it (`AMUX_DOC_STALE_GUARD_MINS`, default 30; 0 turns it off).
+fn stale_guard() -> Duration {
+    let mins = std::env::var("AMUX_DOC_STALE_GUARD_MINS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(30);
+    Duration::from_secs(mins.saturating_mul(60))
+}
+
+/// Whole-file writes found to be from an older read and merged, since start.
+pub(crate) static STALE_MERGED: AtomicU64 = AtomicU64::new(0);
+
+/// What is known about a write to a file before the room sees it on disk.
+enum Hint {
+    /// These exact bytes were written by someone who had the newest text: a
+    /// save that named its version, a restore, an upload over the file.
+    Current,
+    /// A file tool is about to edit the file as it holds these bytes.
+    ReadAt,
+}
+
+/// (file, sha256 of the text, when, what), newest last.
+type Hints = VecDeque<(PathBuf, String, Instant, Hint)>;
+
+fn hints() -> &'static Mutex<Hints> {
+    static H: OnceLock<Mutex<Hints>> = OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+fn hint(path: &Path, sha: String, h: Hint) {
+    let mut q = hints().lock().unwrap_or_else(|p| p.into_inner());
+    q.retain(|(_, _, at, _)| at.elapsed() < Duration::from_secs(120));
+    if q.len() >= 1024 {
+        q.pop_front();
+    }
+    q.push_back((super::fs::resolve_nonstrict(path), sha, Instant::now(), h));
+}
+
+/// `bytes` are about to be written to `path` by someone who had its newest
+/// text, so what they leave out they meant to.
+pub(crate) fn expect_write(path: &Path, bytes: &[u8]) {
+    hint(path, super::ledger::sha256_hex(bytes), Hint::Current);
+}
+
+/// A file tool that edits in place is about to run on `path`, which holds the
+/// text with this hash (`native_status` pre-images).
+pub(crate) fn expect_tool_edit(path: &Path, sha: &str) {
+    hint(path, sha.to_string(), Hint::ReadAt);
+}
+
+/// Bytes `a` and `b` do not share, compared line by line, whatever the order.
+fn unshared(a: &HashMap<&str, usize>, a_len: usize, b: &str) -> usize {
+    let mut used: HashMap<&str, usize> = HashMap::new();
+    let mut common = 0;
+    for l in b.split_inclusive('\n') {
+        let n = used.entry(l).or_default();
+        *n += 1;
+        if a.get(l).is_some_and(|have| *have >= *n) {
+            common += l.len();
+        }
+    }
+    a_len + b.len() - 2 * common
+}
+
+/// How much has to be deleted and inserted to make `b` of `a`.
+fn change_size(a: &str, b: &str) -> u32 {
+    line_edits(a, b).iter().map(|(_, del, ins)| del + super::doc_merge::units(ins)).sum()
+}
+
+/// Whether whoever wrote `now` had read past `text`: it holds a line, or part
+/// of one, that was added between `text` and `newest`.
+fn read_past(text: &str, newest: &str, now: &str) -> bool {
+    line_edits(text, newest).iter().flat_map(|(_, _, ins)| ins.lines()).map(str::trim).any(|l| l.len() >= 8 && now.contains(l) && !text.contains(l))
 }
 
 /// A file replaced by unlink and create is missing for a moment; only one
@@ -123,7 +222,7 @@ impl YRoom {
     /// or nothing.
     pub(crate) fn open(backing: Backing) -> Self {
         let doc = new_doc();
-        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, told_saved: None, gone: None, editors: Vec::new(), save_soon: false };
+        let mut room = YRoom { doc, backing, dirty: None, disk_mtime: None, disk_text: String::new(), base: None, told_saved: None, gone: None, editors: Vec::new(), save_soon: false, agreed: String::new(), past: VecDeque::new(), kept: false };
         match room.backing.clone() {
             Backing::Doc(path) => {
                 if let Ok(bytes) = std::fs::read(&path) {
@@ -145,6 +244,7 @@ impl YRoom {
                     let mut txn = room.doc.transact_mut();
                     t.insert(&mut txn, 0, &text);
                 }
+                room.agreed = text.clone();
                 room.disk_text = text;
                 room.disk_mtime = mtime(&path);
                 room.base = Some(new_doc());
@@ -202,6 +302,96 @@ impl YRoom {
         }
         self.told_saved = Some(self.disk_text.clone());
         self.disk_state()
+    }
+
+    /// The file went from `agreed` to `next`.
+    fn stepped(&mut self, next: &str, live: bool) {
+        let back = line_edits(next, &self.agreed);
+        if back.is_empty() {
+            return;
+        }
+        self.past.push_back(Step { at: Instant::now(), back, live });
+        self.agreed = next.to_string();
+        let keep = stale_guard();
+        while self.past.len() > PAST_STEPS || self.past.front().is_some_and(|s| s.at.elapsed() >= keep) {
+            self.past.pop_front();
+        }
+    }
+
+    /// Text typed here recently enough that a stale write could still delete it.
+    fn guarding(&self) -> bool {
+        let keep = stale_guard();
+        self.past.iter().any(|s| s.live && s.at.elapsed() < keep)
+    }
+
+    /// The file on disk now reads `now`. When that was written from an older
+    /// read, the text it should read instead: only what the writer changed,
+    /// with everything typed here since kept.
+    ///
+    /// The older read is the past text `now` is the smallest change from, unless
+    /// the newest text is as close, by whole lines or by characters. A past text
+    /// is ruled out when `now` holds something added after it: the writer had
+    /// read that. Only texts from before something typed here count, so a
+    /// worker can still undo its own writes. A writer that read
+    /// the newest text and meant to delete a person's line looks the same as
+    /// one that never saw it; the line stays, which is the safe mistake, and
+    /// the edit call (`doc_api.rs`) can delete it.
+    fn without_stale_deletes(&self, now: &str) -> Option<String> {
+        if !self.past.iter().any(|s| s.live) || stale_guard().is_zero() {
+            return None;
+        }
+        let Backing::Markdown(path) = &self.backing else { return None };
+        let path = super::fs::resolve_nonstrict(path);
+        let (mut current, mut read_at) = (false, None);
+        {
+            let sha = super::ledger::sha256_hex(now.as_bytes());
+            let q = hints().lock().unwrap_or_else(|p| p.into_inner());
+            for (p, h, at, what) in q.iter().filter(|x| x.0 == path) {
+                debug_assert_eq!(p, &path);
+                match what {
+                    Hint::Current => current |= *h == sha,
+                    Hint::ReadAt if at.elapsed() < Duration::from_secs(120) => read_at = Some(h.clone()),
+                    Hint::ReadAt => {}
+                }
+            }
+        }
+        let is_read = |t: &str| read_at.as_ref().is_some_and(|h| *h == super::ledger::sha256_hex(t.as_bytes()));
+        if current || is_read(&self.agreed) {
+            return None;
+        }
+        let mut lines: HashMap<&str, usize> = HashMap::new();
+        for l in now.split_inclusive('\n') {
+            *lines.entry(l).or_default() += 1;
+        }
+        let newest = unshared(&lines, now.len(), &self.agreed);
+        let mut best = (change_size(&self.agreed, now), None);
+        let (mut text, mut unseen_typing, mut compared, mut measured) = (self.agreed.clone(), false, 0, 0);
+        let keep = stale_guard();
+        for s in self.past.iter().rev() {
+            if s.at.elapsed() >= keep || compared > PAST_COMPARE_BYTES || measured >= PAST_MEASURED {
+                break;
+            }
+            text = super::doc_merge::apply(&text, &s.back);
+            compared += text.len();
+            unseen_typing |= s.live;
+            if is_read(&text) {
+                best = (0, unseen_typing.then(|| text.clone()));
+                break;
+            }
+            // Lines first: cheap, and it leaves few texts to measure exactly.
+            let coarse = unshared(&lines, now.len(), &text);
+            if coarse >= newest {
+                continue;
+            }
+            measured += 1;
+            let d = change_size(&text, now);
+            if d < best.0 && !read_past(&text, &self.agreed, now) {
+                best = (d, unseen_typing.then(|| text.clone()));
+            }
+        }
+        let read = best.1?;
+        let merged = super::doc_merge::merge3(&read, &self.agreed, now);
+        (merged != now).then_some(merged)
     }
 
     /// The file now reads `now` on disk. Returns the update that merges the
@@ -337,7 +527,16 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
                     Err(e) => return Saved::Failed(format!("the file changed on disk and could not be read: {e}")),
                 };
                 if now_text != r.disk_text {
-                    let merged = r.merge_disk(&now_text);
+                    let kept = r.without_stale_deletes(&now_text);
+                    let merged = r.merge_disk(kept.as_deref().unwrap_or(&now_text));
+                    r.stepped(&now_text, false);
+                    if let Some(k) = kept {
+                        STALE_MERGED.fetch_add(1, Ordering::Relaxed);
+                        tracing::warn!(path = %path.display(), kept_bytes = k.len().saturating_sub(now_text.len()), verdict = "rt_y_stale_write_merged",
+                            measured = true, n_considered = r.past.len(),
+                            "a whole file was written from an older read; what was typed since was kept and only the writer's own changes were taken");
+                        r.stepped(&k, true);
+                    }
                     r.disk_mtime = on_disk;
                     r.disk_text = now_text;
                     return match merged {
@@ -371,6 +570,7 @@ pub(crate) fn save_room(r: &mut YRoom, now: Instant, force: bool) -> Saved {
                 Ok(()) => {
                     let who = r.take_editors();
                     super::versions::record_file_coalesced(&path, &who, "editor", 300.0);
+                    r.stepped(&text, true);
                     r.disk_text = text;
                     r.disk_mtime = mtime(&path);
                     r.dirty = None;
@@ -472,6 +672,29 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         }
         e.to_string()
     })
+}
+
+/// Keep a closed document's doc a while when text was typed in it recently: a
+/// worker may still write the whole file from what it read before that.
+pub(crate) fn keep_closed(rooms: &mut HashMap<String, YRoom>, room: &str, mut d: YRoom) -> bool {
+    if !d.is_markdown() || !d.guarding() || d.dirty.is_some() || d.disk_mtime.is_none() {
+        return false;
+    }
+    let (n, bytes) = rooms.values().filter(|x| x.kept).fold((0, d.agreed.len()), |(n, b), x| (n + 1, b + x.agreed.len()));
+    if n >= KEPT_MAX || bytes > KEPT_MAX_BYTES {
+        tracing::warn!(room, kept = n, bytes, verdict = "rt_y_not_kept", measured = true, n_considered = n,
+            "too many recently edited documents are kept; a stale write to this one will not be recognised");
+        return false;
+    }
+    d.kept = true;
+    d.told_saved = Some(d.disk_text.clone());
+    rooms.insert(room.to_string(), d);
+    true
+}
+
+/// Let go of kept docs whose typing is old enough, or whose file is gone.
+pub(crate) fn drop_kept(rooms: &mut HashMap<String, YRoom>) {
+    rooms.retain(|_, d| !d.kept || (d.dirty.is_some() || d.guarding()) && !matches!(d.gone, Some((_, true))));
 }
 
 /// Every room's doc, by room key. A separate lock from the hub's, taken
@@ -691,6 +914,111 @@ mod tests {
         save_room(&mut r, Instant::now(), true);
         let end = std::fs::read_to_string(&f).unwrap();
         assert!(end.contains("AGAIN") && end.contains("line 3\n"), "{end}");
+    }
+
+    fn touch(f: &Path, secs: u64) {
+        let at = std::time::SystemTime::now() + std::time::Duration::from_secs(secs);
+        std::fs::File::options().write(true).open(f).unwrap().set_modified(at).unwrap();
+    }
+
+    /// Owner's goal, 2026-12-23: a worker reads the file, a person types and
+    /// the room saves it, and the worker writes the whole file back from what
+    /// it read. The person's line was deleted, from every page and the file.
+    #[test]
+    fn a_stale_whole_file_write_keeps_text_the_room_already_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        let read = "# Plan\n\nline one\nline two\n";
+        std::fs::write(&f, read).unwrap();
+        let mut r = YRoom::open(Backing::Markdown(f.clone()));
+        let c = client();
+        apply(&c, &r.state(None));
+        r.apply_from(&edit(&c, 17, "typed by a person\n"), "owner").unwrap();
+        assert_eq!(save_room(&mut r, Instant::now(), true), Saved::Wrote);
+        std::fs::write(&f, read.replace("line two", "line two, by a worker")).unwrap();
+        touch(&f, 10);
+        match save_room(&mut r, Instant::now(), false) {
+            Saved::ReadBack(u) => apply(&c, &u),
+            other => panic!("expected a read-back, got {other:?}"),
+        }
+        let want = "# Plan\n\nline one\ntyped by a person\nline two, by a worker\n";
+        assert_eq!(r.text(MD_TEXT), want);
+        assert_eq!(text(&c), want, "every page has both");
+        assert_eq!(save_room(&mut r, Instant::now(), true), Saved::Wrote);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), want, "and so does the file");
+    }
+
+    /// A room whose file was read, then typed in and saved.
+    fn typed(f: &Path, read: &str, line: &str) -> YRoom {
+        std::fs::write(f, read).unwrap();
+        let mut r = YRoom::open(Backing::Markdown(f.to_path_buf()));
+        let c = client();
+        apply(&c, &r.state(None));
+        r.apply_from(&edit(&c, read.encode_utf16().count() as u32, line), "owner").unwrap();
+        assert_eq!(save_room(&mut r, Instant::now(), true), Saved::Wrote);
+        r
+    }
+    fn written(r: &mut YRoom, f: &Path, text: &str, secs: u64) -> String {
+        std::fs::write(f, text).unwrap();
+        touch(f, secs);
+        save_room(r, Instant::now(), true);
+        std::fs::read_to_string(f).unwrap()
+    }
+
+    #[test]
+    fn a_writer_that_had_the_newest_text_may_change_and_delete_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        let mut r = typed(&f, "one\ntwo\n", "typed\n");
+        // It kept the typed line, so it had read it.
+        assert_eq!(written(&mut r, &f, "ONE\ntwo\ntyped\n", 10), "ONE\ntwo\ntyped\n");
+        // It reworded the typed line, and put one of its own above it.
+        assert_eq!(written(&mut r, &f, "ONE\ntwo\nnew\ntyped, reworded\n", 15), "ONE\ntwo\nnew\ntyped, reworded\n");
+        // A save that named the newest version deletes what it left out.
+        expect_write(&f, b"ONE\ntwo\n");
+        assert_eq!(written(&mut r, &f, "ONE\ntwo\n", 20), "ONE\ntwo\n");
+        // So does an edit tool that ran on the file as it is.
+        let mut r = typed(&f, "one\ntwo\n", "typed\n");
+        expect_tool_edit(&f, &crate::api::ledger::sha256_hex(b"one\ntwo\ntyped\n"));
+        assert_eq!(written(&mut r, &f, "one\ntwo\nrewritten\n", 30), "one\ntwo\nrewritten\n");
+    }
+
+    #[test]
+    fn a_stale_writer_writing_again_still_deletes_nothing_and_can_undo_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        let mut r = typed(&f, "one\ntwo\n", "typed\n");
+        assert_eq!(written(&mut r, &f, "one\n2\n", 10), "one\n2\ntyped\n");
+        // Again, from its own last text, which never had the typed line.
+        assert_eq!(written(&mut r, &f, "one\n2\nthree\n", 20), "one\n2\ntyped\nthree\n");
+        // Two writes on disk with nothing typed between: the second is taken whole.
+        let g = dir.path().join("own.md");
+        std::fs::write(&g, "a\n").unwrap();
+        let mut r = YRoom::open(Backing::Markdown(g.clone()));
+        assert_eq!(written(&mut r, &g, "a\nb\n", 10), "a\nb\n");
+        assert_eq!(written(&mut r, &g, "a\n", 20), "a\n");
+    }
+
+    #[test]
+    fn a_closed_document_is_kept_only_while_it_guards_typed_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("plan.md");
+        let mut rooms = HashMap::new();
+        assert!(keep_closed(&mut rooms, "file:a", typed(&f, "one\n", "typed\n")));
+        std::fs::write(&f, "ONE\n").unwrap();
+        touch(&f, 10);
+        let d = rooms.get_mut("file:a").unwrap();
+        assert!(matches!(save_room(d, Instant::now(), false), Saved::ReadBack(_)));
+        assert_eq!(d.text(MD_TEXT), "ONE\ntyped\n");
+        drop_kept(&mut rooms);
+        assert_eq!(rooms.len(), 1, "not dropped before the merge is saved");
+        save_room(rooms.get_mut("file:a").unwrap(), Instant::now(), true);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "ONE\ntyped\n");
+        rooms.get_mut("file:a").unwrap().past.clear();
+        drop_kept(&mut rooms);
+        assert!(rooms.is_empty());
+        // Opened and never typed in: nothing to guard.
+        assert!(!keep_closed(&mut rooms, "file:a", YRoom::open(Backing::Markdown(f))));
     }
 
     #[test]
