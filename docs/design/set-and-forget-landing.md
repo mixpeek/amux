@@ -160,10 +160,13 @@ The worker then ends its turn. Nothing else is asked of it.
    A red review refuses the entry before anything is dispatched.
 3. Executor, chosen by `AMUX_LAND_EXECUTOR` (`local` today, `ci`, `pool`):
    `local` runs `land_gate.py --no-review` here; `ci` and `pool` push
-   `refs/heads/land-ci/<id>` and dispatch `land.yml` with `id, base, head,
-   push=false` and read `land-verdict.json`. The service, never the executor,
-   moves main: on `land_pass` it fast-forwards main to `head` if main is still
-   `base`, otherwise it recomposes (`land_stale` from either side).
+   `refs/heads/land-ci/<id>` at `head` and dispatch `land.yml` with `id, base,
+   head`, then read `land-verdict.json` (`verdict` land_pass, land_fail or
+   land_unmeasured). The executor answers and never pushes. On `land_pass`
+   the service fast-forwards main to `head` if main is still `base`; if main
+   moved it recomposes and runs again (staleness is the service's to detect).
+   Until the pool has passed a real check, `pool` falls back to `ci` (hosted
+   runners) or `local`.
 4. Red batch: bisect with `push=false` probes on prefixes (exists for the
    local executor).
 5. After the push: land_red watches `amux.queueChecks`; red twice on a green
@@ -192,27 +195,28 @@ refusing a land. Not built yet.
 
 ### Wake on events
 
-The verdict's arrival is the event. A workflow cannot call this Mac's server
-(no public address), and GitHub's `workflow_run` webhook has nowhere to land
-for the same reason, so the service reads verdicts with one bounded poll per
-tick for all in-flight runs (one runs-list call, filtered by the `land <id>`
-run names), instead of one poll loop per gate as 39aba0e93 does. The worker
-never polls: it is woken by the service's one message. A card parked on a land
-is woken by the same delivery (`card` above).
+The verdict's arrival is the event. The runner has no network path or
+credential to this server, so the server makes one poll for all outstanding
+runs together: `GET actions/workflows/land.yml/runs?event=workflow_dispatch`
+every 30 s, only while at least one run is outstanding, matching run names
+`land <id>`, then downloads each finished run's `land-verdict` artifact. That
+replaces the one poll loop per gate that 39aba0e93 runs today. The worker
+never polls: the service wakes it once (or appends to its parked card).
+
+Post-land check (revert-on-red): `base` is the last good main sha, `head` the
+landed sha; `base == head` is refused as land_unmeasured. land_fail there is a
+revert at priority through land_red's caps.
 
 ### Where the pool contract does not fit (for amux-cloud)
 
-1. `push=true` (the pool lands on green) puts two writers on main: the service
-   and the pool. Parallel runs then race and most end `land_stale` on a busy
-   main. Proposal: the service always dispatches `push=false` and moves main
-   itself as a fast-forward of the exact `head` the pool tested.
-2. Step 5 ("the caller sends its review verdict before dispatch") has no field
-   in the inputs. With item 1 it is unneeded: the service dispatches only
-   after its own review passed.
-3. `flaky` needs a shape for quarantine: `[{test, file, first: fail, rerun:
+Settled by the 2026-12-23 revision (the pool never pushes, the service
+detects staleness, one server-side poll): two writers on main, the missing
+review field, and the wake path. Still open:
+
+1. `flaky` needs a shape for quarantine: `[{test, file, first: fail, rerun:
    pass, also_red_on_main: bool}]`.
-4. `land_unmeasured` from a spot preemption needs a resubmit cap on one side;
-   proposal: the service retries twice.
-5. The service needs the run's id without listing runs: a `run-name` of
-   `land <id>` works with one filtered list call per tick; a `repository
-   dispatch` that returns the run id would remove even that.
+2. `land_unmeasured` from a spot preemption needs a resubmit cap on one side;
+   proposal: the service retries twice, then refuses as unmeasured.
+3. `[owner]`-tier changes stay on the local gate, so one batch can need two
+   executors. Proposal: the service splits an owner-tier entry into its own
+   batch.
