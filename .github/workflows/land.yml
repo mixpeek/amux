@@ -1,0 +1,39 @@
+name: land
+run-name: land ${{ inputs.id }}
+# One land check on the amux-land runner pool (docs/design/land-runner-pool.md).
+# It answers; it never pushes. workflow_dispatch ONLY: the runners are self-hosted and the
+# repository is public (scripts/ci-self-hosted-guard.py, scripts/land-runner/job-started.sh).
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: 'The caller''s id for this check', required: true, type: string }
+      base: { description: 'The main commit the change is composed on', required: true, type: string }
+      head: { description: 'The composed commit; the dispatched ref must be at it', required: true, type: string }
+permissions:
+  contents: read
+jobs:
+  land:
+    runs-on: [amux-land]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run the land gate on base..head
+        env:
+          LAND_ID: ${{ inputs.id }}
+          LAND_BASE: ${{ inputs.base }}
+          LAND_HEAD: ${{ inputs.head }}
+          LAND_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # The base commit's driver and gate, so a change cannot edit the script that judges it.
+        run: |
+          git show "$LAND_BASE:scripts/land-runner/run.py" > "$RUNNER_TEMP/run.py"
+          python3 "$RUNNER_TEMP/run.py" --id "$LAND_ID" --base "$LAND_BASE" --head "$LAND_HEAD" --out "$RUNNER_TEMP/land-verdict.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: land-verdict
+          path: ${{ runner.temp }}/land-verdict.json
+          if-no-files-found: error
+          retention-days: 7

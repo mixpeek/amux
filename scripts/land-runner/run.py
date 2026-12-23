@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""One land check on an amux-land runner: run the land gate on a commit, write land-verdict.json.
+
+    run.py --id ID --base SHA --head SHA --out land-verdict.json      (cwd: a full checkout)
+
+The gate script is the BASE commit's, so a change cannot weaken the gate that judges it. It runs
+in a clone whose `origin` is a local mirror with main set to BASE. The answer is therefore about
+exactly base..head, whatever main has done since, and a commit already on main can be checked too
+(base = the last good main commit, head = the main commit).
+
+Verdicts: land_pass, land_fail, land_unmeasured (no answer; never a pass). The review is the
+caller's. Changes to [owner] paths are unmeasured here: their approval lives on the owner's server.
+"""
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, time
+
+SHA = re.compile(r"^[0-9a-f]{40}$")
+ID = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+MIN_FREE_GB = 40
+
+
+def verdict_of(rec):
+    """(verdict, failing, flaky) from a land gate receipt. A real failure outranks a leg that
+    could not measure; a blocked leg that is neither is unmeasured, never a pass."""
+    failing, flaky, failed = [], [], False
+    for name, leg in (rec.get("legs") or {}).items():
+        v = str(leg.get("verdict") or "")
+        flaky += [str(x) for x in leg.get("flaky") or []]
+        if name not in (rec.get("blocked_by") or []):
+            continue
+        if v.endswith("_fail") or v == "revert_missing":
+            failed = True
+            failing += ["%s: %s" % (name, x if isinstance(x, str) else json.dumps(x))
+                        for x in (leg.get("failing") or leg.get("missing") or [v])]
+        else:
+            failing.append("%s: %s %s" % (name, v, str(leg.get("why_unmeasured") or leg.get("detail") or "")[-600:]))
+    if rec.get("pass") is True and not rec.get("blocked_by"):
+        return "land_pass", [], flaky
+    return ("land_fail" if failed else "land_unmeasured"), failing, flaky
+
+
+def git(cwd, *a, check=True):
+    r = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, timeout=900)
+    if check and r.returncode:
+        raise RuntimeError("git %s: %s" % (" ".join(a[:3]), (r.stderr or r.stdout).strip()[-400:]))
+    return r.stdout.strip()
+
+
+def refuse(work, base, head):
+    """Why this request cannot be measured, or ""."""
+    if not (SHA.match(base) and SHA.match(head)):
+        return "base and head must be full commit shas"
+    if base == head:
+        return "base equals head, so there is no change to check; pass the last good main commit as base"
+    if git(work, "rev-parse", "HEAD") != head:
+        return "the dispatched ref is at %s, not head %s" % (git(work, "rev-parse", "HEAD")[:12], head[:12])
+    r = subprocess.run(["git", "-C", work, "merge-base", "--is-ancestor", base, head], capture_output=True)
+    if r.returncode:
+        return "base %s is not an ancestor of head %s; compose on it first" % (base[:12], head[:12])
+    return ""
+
+
+def prepare(work, base, head, state):
+    """The gate's clone, checked out at base, with node_modules for head's lockfile."""
+    mirror, src = os.path.join(state, "mirror.git"), os.path.join(state, "src")
+    if not os.path.isdir(mirror):
+        subprocess.run(["git", "init", "-q", "--bare", mirror], check=True)
+    git(work, "push", "-q", "--no-verify", "--force", mirror, "%s:refs/heads/main" % base, "%s:refs/heads/change" % head)
+    if not os.path.isdir(os.path.join(src, ".git")):
+        subprocess.run(["git", "clone", "-q", mirror, src], check=True)
+    git(src, "fetch", "-q", "--force", "origin", "+refs/heads/*:refs/remotes/origin/*")
+    git(src, "checkout", "-q", "--force", "--detach", head)
+    lock = hashlib.sha256(open(os.path.join(src, "package-lock.json"), "rb").read()).hexdigest()
+    stamp = os.path.join(state, "npm-lock")
+    if not os.path.isdir(os.path.join(src, "node_modules")) or not os.path.exists(stamp) or open(stamp).read() != lock:
+        subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=src, check=True, timeout=900)
+        subprocess.run(["npx", "playwright", "install", "chromium"], cwd=src, check=True, timeout=900)
+        with open(stamp, "w") as f:
+            f.write(lock)
+    git(src, "checkout", "-q", "--force", "--detach", base)
+    return src
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    for k in ("id", "base", "head", "out"):
+        ap.add_argument("--" + k, required=True)
+    a = ap.parse_args()
+    t0, work, state = time.time(), os.getcwd(), os.path.expanduser("~/land-state")
+    out = {"id": a.id, "base": a.base, "head": a.head, "verdict": "land_unmeasured", "blocked_by": [],
+           "failing": [], "flaky": [], "run_url": os.environ.get("LAND_RUN_URL", "")}
+    try:
+        if not ID.match(a.id):
+            raise RuntimeError("id must match %s" % ID.pattern)
+        why = refuse(work, a.base, a.head)
+        if why:
+            raise RuntimeError(why)
+        os.makedirs(state, exist_ok=True)
+        target = os.path.join(state, "target")
+        free = shutil.disk_usage(state).free // 2**30
+        if free < MIN_FREE_GB:
+            print("verdict=land_runner_target_dropped free_gb=%d" % free, flush=True)
+            shutil.rmtree(target, ignore_errors=True)
+        src = prepare(work, a.base, a.head, state)
+        prep = time.time() - t0
+        env = dict(os.environ, AMUX_LAND_GATE_TARGET=target, AMUX_LAND_GATE_HOME=os.path.join(state, "gate"),
+                   AMUX_LAND_GATE_CI_RUST="off", AMUX_LAND_GATE_LOAD_WAIT_S="0", AMUX_SESSION="land",
+                   AMUX_REQUIRE_TMUX="1", CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
+        env.pop("GITHUB_TOKEN", None)
+        p = subprocess.run([sys.executable, "scripts/land_gate.py", "--head", a.head,
+                            "--no-review", "the caller reviewed it before the hand-off"],
+                           cwd=src, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(p.stdout, flush=True)
+        m = re.search(r"^receipt: (.+)$", p.stdout, re.M)
+        if not m:
+            raise RuntimeError("the gate wrote no receipt (exit %d): %s" % (p.returncode, p.stdout.strip()[-600:]))
+        rec = json.load(open(m.group(1)))
+        v, failing, flaky = verdict_of(rec)
+        out.update(verdict=v, failing=failing, flaky=flaky, blocked_by=rec.get("blocked_by") or [], prep_secs=round(prep),
+                   legs={k: {"verdict": l.get("verdict"), "secs": l.get("secs")} for k, l in rec["legs"].items()})
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
+        out["failing"] = [str(e)[-800:]]
+    out["secs"] = round(time.time() - t0)
+    with open(a.out, "w") as f:
+        json.dump(out, f, indent=1)
+    print(json.dumps(out, indent=1))
+    print("verdict=%s id=%s secs=%d" % (out["verdict"], a.id, out["secs"]))
+    return 0 if out["verdict"] == "land_pass" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

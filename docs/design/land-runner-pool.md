@@ -1,8 +1,8 @@
 # A runner pool for land checks
 
 Owner, 2026-12-23 (MSG-164549): set up a dedicated CI runner pool so `amux land` stops running
-its tests on the Mac. Status: designed. **The machine is not provisioned; it waits for the owner's
-yes on the monthly cost below.** `amux-cloud` owns the pool and its workflow. `amux-frustrations`
+its tests on the Mac. The owner approved the spend
+the same day (MSG-164564). `amux-cloud` owns the pool and its workflow. `amux-frustrations`
 owns the land side: hand-off, batching, bisecting, revert on red, waking the worker.
 
 ## Measured (7 days to 2026-12-23, `~/.amux/land-gate/receipts`)
@@ -40,43 +40,44 @@ Google Cloud list prices for us-east1, read from the billing catalog on 2026-12-
 
 ## Security: the repository is public
 
-- `land.yml` is triggered by `workflow_dispatch` alone. `scripts/ci-self-hosted-guard.py` already
-  fails CI if a pull request can reach a self-hosted job.
-- The machine gets its own network and no Google service account, so code under test cannot reach
-  Mixpeek's cluster or data.
-- The test job has a read-only token. A separate job on a GitHub-hosted runner holds the write
-  token and pushes; it runs no code from the change.
-- Runners register once with a one-hour registration token. The amux GitHub App cannot manage
-  runners today (403), and giving it repository administration would give that to every worker.
+- `land.yml` is triggered by `workflow_dispatch` alone, which takes write access to the repository.
+  `scripts/ci-self-hosted-guard.py` fails CI if a pull request can reach a self-hosted job.
+- That guard reads the workflows on main. A fork's pull request runs the fork's own workflow files,
+  and one of those could name our label, so the runner refuses for itself: `job-started.sh` runs
+  before every job and ends any that is not a dispatched `land.yml`.
+- The machine accepts no inbound connection, has no route to Mixpeek's network, and holds no cloud
+  service account.
+- The pool answers and never pushes. Its token is read-only. The merge service pushes, which also
+  starts `gate.yml`; a push made with a workflow's own token would not, and nothing would deploy.
+- The gate and its driver are read from the base commit, so a change cannot edit its own judge.
+- Each slot is its own Linux user with no sudo. A slot is reused between checks to stay warm, so a
+  change a worker lands could leave something behind in that slot. That is the price of a warm build.
+- Runners register once with a one-hour registration token, removed from the machine afterwards.
 
 ## What runs where
 
 | check | where |
 |---|---|
-| Rust, e2e, script checks, push hooks | the pool, by `land_gate.py --no-review` on the composed tree |
-| Review | stays with the caller on the Mac: model calls, light on CPU, and it needs a Claude login that must not sit on a runner |
+| Rust, e2e, script checks, push hooks | the pool, by `land_gate.py --no-review` |
+| Review | the caller, on the Mac: model calls, light on CPU, and it needs a Claude login that must not sit on a runner |
 | Recorder and other Mac app tests | a GitHub-hosted Mac runner |
-| Changes to `[owner]` paths | not accepted by the pool; the approval check needs the owner's server |
+| Changes to `[owner]` paths | the caller's local gate; the approval lives on the owner's server |
 
 ## The hand-off
 
-1. The caller composes the change on `origin/main` and pushes it to `refs/heads/land-ci/<id>`.
-2. It dispatches `land.yml` on that ref with `id`, `base` (the main commit it composed on), `head`
-   (the composed commit) and `push` (`true` to land on green, `false` for a bisect probe).
-3. The run is named `land <id>`, so the caller finds it without listing every run.
-4. The run uploads `land-verdict.json`:
-   `{id, base, head, verdict, blocked_by, failing, flaky, landed_sha, run_url, secs}`.
-   `verdict` is `land_pass`, `land_fail`, `land_stale` (main moved and the push was refused) or
-   `land_unmeasured` (no answer, never a pass).
-5. With `push: true` the caller sends its review verdict before dispatch, so nothing lands
-   unreviewed.
+1. The caller composes the change on `origin/main`, reviews it, and pushes it to
+   `refs/heads/land-ci/<id>`.
+2. It dispatches `land.yml` on that ref with `id`, `base` (the main commit it composed on) and
+   `head` (the composed commit).
+3. The run is named `land <id>` and uploads the artifact `land-verdict` holding `land-verdict.json`:
+   `{id, base, head, verdict, blocked_by, failing, flaky, legs, run_url, secs}`.
+4. `verdict` is `land_pass`, `land_fail` or `land_unmeasured` (no answer, never a pass; submit again).
+   A run that ends with no artifact is `land_unmeasured` too.
+5. On `land_pass` the caller pushes to main. If main moved, it composes again.
 6. The caller deletes the ref after it reads the verdict.
 
-Batching, bisecting, reverts and wakes use only this contract.
+To check a commit already on main, use the last good main commit as `base` and that commit as
+`head`. `base` equal to `head` is refused, since there is no change to pick tests from.
 
-## Order
-
-1. Owner approves the cost.
-2. Machine, runners labelled `amux-land`, warm target directory and Playwright browsers.
-3. `land.yml`, proved by one good change that lands and one broken change that is refused.
-4. `amux land` switches over behind a setting, with the Mac gate as the fallback.
+Files: `.github/workflows/land.yml`, `scripts/land-runner/` (`setup.sh` is the machine's startup
+script, `job-started.sh` the refusal, `run.py` the driver), `scripts/test-land-runner.sh`.

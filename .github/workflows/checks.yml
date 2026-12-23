@@ -117,6 +117,8 @@ jobs:
       # runner (docs/design/cicd-two-minutes.md, Z9).
       - name: no self-hosted job is reachable from a pull request
         run: python3 scripts/ci-self-hosted-guard.py --self-test && python3 scripts/ci-self-hosted-guard.py
+      - name: the land runner refuses every job but a dispatched land.yml
+        run: bash scripts/test-land-runner.sh
       # A tag is a pointer its owner can move; a workflow holding a real secret
       # pins third-party actions to a commit sha (red-team run 7, class g).
       - name: a secret-bearing workflow pins third-party actions to a sha
