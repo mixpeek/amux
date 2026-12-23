@@ -24056,8 +24056,7 @@ async function _peekComputerHeadLoad() {
   if (w !== peekSession) return;
   _peekComputerStatus = d;
   _peekComputerHeadRender();
-  // Refused rows offer Allow only while the app is still not allowed.
-  _peekComputerSig = null;
+  // Refused rows offer Allow only while the app is still not allowed (mayAllow).
   _peekComputerLoad();
 }
 function _pcuApps() {
@@ -24201,7 +24200,11 @@ async function _peekComputerLoad() {
     return;
   }
   const rows = d.rows || [];
-  const sig = rows.map(x => x.ts + x.verdict).join('|') + '#' + _pcuApps().join(',') + (_peekComputerStatus ? '' : '?');
+  // Which rows offer Allow, the only part of the list the worker's own settings change.
+  const mayAllow = x => x.code === 'app_not_allowed' && !!x.apps && !!_peekComputerStatus && !_pcuAllowed(x.apps);
+  // Only what is drawn: the list was also redrawn when those settings arrived, which
+  // replaced each screenshot under a finger already on it.
+  const sig = rows.map(x => x.ts + x.verdict + (mayAllow(x) ? '+' : '')).join('|');
   if (sig === _peekComputerSig) return;
   _peekComputerSig = sig;
   count.textContent = rows.length ? rows.length + (rows.length >= 40 ? '+' : '') + ' steps' : '';
@@ -24224,7 +24227,7 @@ async function _peekComputerLoad() {
     const t = new Date(x.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const ok = x.verdict === 'called';
     const what = ok ? 'done' : (x.code || x.verdict || 'refused').replace(/_/g, ' ');
-    const allow = x.code === 'app_not_allowed' && x.apps && _peekComputerStatus && !_pcuAllowed(x.apps)
+    const allow = mayAllow(x)
       ? '<button type="button" class="btn primary pcu-allow" onclick="_pcuAllowApp(\'' + escJs(x.apps) + '\')">Allow ' + esc(_pcuAppName(x.apps)) + '</button>' : '';
     const detail = x.detail ? '<span class="pcu-detail">' + esc(x.detail) + '</span>' : '';
     const ms = ok && x.ms ? '<span class="pcu-ms">' + (x.ms >= 1000 ? (x.ms / 1000).toFixed(1) + 's' : x.ms + 'ms') + '</span>' : '';
@@ -80712,7 +80715,7 @@ async function _pubList() {
   const ids = { internal: 'pub-internal', app: 'pub-apps', file: 'pub-files' };
   let d;
   try { d = await _pubFetch(''); } catch (e) {
-    for (const id of Object.values(ids)) { const el = document.getElementById(id); if (el) el.innerHTML = '<div class="ui-error">Could not be loaded: ' + esc(e.message) + '</div>'; }
+    for (const id of Object.values(ids)) { const el = document.getElementById(id); if (el) { el._pubDrawn = null; el.innerHTML = '<div class="ui-error">Could not be loaded: ' + esc(e.message) + '</div>'; } }
     return;
   }
   _pubLinks = d.links || [];
@@ -80724,8 +80727,14 @@ async function _pubList() {
     // public link (kind "page", public_links.rs) list with the public apps.
     const rows = _pubLinks.filter(l => l.kind === kind || (kind === 'app' && (l.kind === 'endpoint' || l.kind === 'page'))).sort((a, b) => (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
     const draw = l => l.kind === 'endpoint' ? _pubEndpointRow(l) : kind === 'file' ? _pubFileRow(l) : _pubCard(l);
-    el.innerHTML = (kind !== 'internal' && rows.length ? unknown : '')
+    const html = (kind !== 'internal' && rows.length ? unknown : '')
       + (rows.length ? rows.map(draw).join('') : _PUB_EMPTY[kind]);
+    // A list that says the same is left alone. It refreshes on its own while an upload
+    // lands, and drawing it again between a press and its release lost the tap on a
+    // phone (the ⋮ menu never opened) and loaded every preview from the start.
+    if (el._pubDrawn === html) continue;
+    el._pubDrawn = html;
+    el.innerHTML = html;
   }
   _pubWaiting();
   const nf = _pubLinks.filter(l => l.kind === 'file').length;

@@ -122,6 +122,12 @@ test('on a phone the tab keeps one row of controls and the steps get the room', 
   expect(m.barH).toBeLessThanOrEqual(56);
   expect(m.overflowX).toBe(false);
   const shot = page.locator('#peek-computer-list .pcu-shot').first();
+  // The worker's settings arriving (and re-read every 16 s) must leave the list alone:
+  // it was drawn again, and the screenshot under a finger went with it.
+  await shot.evaluate(e => { (e as any).__same = true; });
+  await page.evaluate(() => (window as any)._peekComputerHeadLoad());
+  await page.evaluate(() => (window as any)._peekComputerLoad());
+  expect(await shot.evaluate(e => (e as any).__same === true), 'the screenshot is the same element').toBe(true);
   const box = await shot.boundingBox();
   expect(box && box.height >= 44 ? 'ok' : JSON.stringify(box)).toBe('ok');
 });
