@@ -1789,6 +1789,13 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
         "address": f["address"], "city": f["city"], "state": f["state"],
         "zip": f["zip"], "country": f["country"], "email": f["email"],
     });
+    // Link's "Confirm it's you" step hides the card form; step past it first.
+    let link_gate = pass_link_gate(&mut cdp, &payment_frame_hosts()).await;
+    if link_gate["gate"] == true {
+        tracing::info!(session = %session, clicked = %link_gate["clicked"], cleared = %link_gate["cleared"],
+            place = %link_gate["where"], measured = true, n_considered = link_gate["documents"].as_u64().unwrap_or(0),
+            verdict = "order_link_gate", "the checkout showed Link's confirm step; clicked Pay without Link where found");
+    }
     let fill_result = fill_with_frames(&mut cdp, &values, &payment_frame_hosts())
         .await
         .map_err(|e| e.to_string());
@@ -1937,11 +1944,19 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                     filled = %o.filled, not_found = %o.not_found, mismatched = %o.mismatched,
                     auto_submit, approval_restored, measured = true, n_considered = 1, verdict = "order_fill_incomplete",
                     "order form NOT filled by the harness; nothing was submitted (values not logged)");
-                return err(StatusCode::UNPROCESSABLE_ENTITY, json!({"ok": false, "error": o.why,
+                let mut body = json!({"ok": false, "error": o.why,
                     "filled": o.filled, "not_found": o.not_found, "mismatched": o.mismatched,
                     "payment_iframes": r.get("payment_iframes"), "frames": r.get("frames"),
                     "frames_skipped": r.get("frames_skipped"), "page": r.get("url"),
-                    "submitted": false, "approval_restored": approval_restored}));
+                    "submitted": false, "approval_restored": approval_restored});
+                if link_gate["gate"] == true {
+                    tracing::warn!(session = %session, clicked = %link_gate["clicked"], measured = true, n_considered = 1,
+                        verdict = "order_link_gate_blocked", "Link's confirm step kept the card form hidden; manual steps returned");
+                    body["link_gate"] = link_gate.clone();
+                    body["error"] = json!(format!("the checkout is showing Link's \"Confirm it's you\" step, which hides the card form ({})", o.why));
+                    body["manual_steps"] = json!(LINK_GATE_STEPS);
+                }
+                return err(StatusCode::UNPROCESSABLE_ENTITY, body);
             }
             tracing::info!(item = %id, session = %session, amount, merchant = %merchant,
                 measured = true, n_considered = 1, verdict = "order_completed",
@@ -1969,6 +1984,69 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
             err(StatusCode::BAD_GATEWAY, json!({"ok": false, "error": e}))
         }
     }
+}
+
+/// Stripe Checkout with Link and a prefilled email shows "Confirm it's you"
+/// (a code sent to the customer) and hides the card form behind it, so every
+/// card field read not_found (12-23). The page offers "Pay without Link", a
+/// plain button that reveals the form; it carries no card data and charges
+/// nothing, so it is clicked. Only a visible button, link or button-role
+/// element whose WHOLE text is "Pay without Link" is clicked; "Pay with Link"
+/// and the code inputs are never touched. The fill script then chooses Card
+/// (AF-1617).
+pub(crate) const LINK_GATE_JS: &str = r#"(async () => {
+  const txt = e => (e.innerText || e.textContent || '').trim();
+  const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const CONFIRM = /confirm it(['\u2019]s| is) you/i;
+  const page = () => (document.body && document.body.innerText) || '';
+  if (!CONFIRM.test(page()) && !/pay without link/i.test(page())) return { gate: false };
+  const skip = [...document.querySelectorAll('button, a, [role="button"]')]
+    .find(b => shown(b) && /^\s*pay without link\s*$/i.test(txt(b)));
+  if (!skip) return { gate: true, clicked: false, cleared: false, reason: 'no "Pay without Link" button in this document' };
+  skip.click();
+  for (let i = 0; i < 30 && CONFIRM.test(page()); i++) await new Promise(r => setTimeout(r, 100));
+  return { gate: true, clicked: true, cleared: !CONFIRM.test(page()) };
+})()"#;
+
+/// What a caller does by hand when the Link step could not be passed.
+pub(crate) const LINK_GATE_STEPS: [&str; 4] = [
+    "open the same checkout in your own amux browser: amux browser start <profile> <checkout url>",
+    "click \"Pay without Link\" under the \"Confirm it's you\" prompt",
+    "choose Card as the payment method",
+    "run amux order again WITHOUT --url, so it fills the page your browser is on",
+];
+
+/// Step past Link's confirm prompt on the page, then in the payment frames.
+/// Returns what it saw: `gate` (the prompt showed), `clicked`, `cleared`,
+/// `where`, and `documents` (how many it read).
+async fn pass_link_gate(cdp: &mut crate::integrations::browser::CdpClient, allowed: &[String]) -> Value {
+    let mut seen = json!({"gate": false, "documents": 0});
+    let mut docs = 0u64;
+    if let Ok(v) = cdp.eval(LINK_GATE_JS, 10).await {
+        docs += 1;
+        if v["gate"] == true {
+            seen = v;
+            seen["where"] = json!("page");
+            if seen["clicked"] == true {
+                seen["documents"] = json!(docs);
+                return seen;
+            }
+        }
+    }
+    if let Ok(frames) = cdp.attach_frames(std::time::Duration::from_millis(600)).await {
+        for (sid, url) in &frames {
+            let Some(host) = payment_frame_host(url, allowed) else { continue };
+            let Ok(mut v) = cdp.eval_in(sid, LINK_GATE_JS, 10).await else { continue };
+            docs += 1;
+            if v["gate"] == true && (seen["gate"] != true || v["clicked"] == true) {
+                v["where"] = json!(host);
+                seen = v;
+                if seen["clicked"] == true { break; }
+            }
+        }
+    }
+    seen["documents"] = json!(docs);
+    seen
 }
 
 fn order_item_usable(i: &Value) -> bool {
@@ -2338,6 +2416,81 @@ setInterval(()=>{if(n.value&&!n.dataset.t)n.value=''},0);n.addEventListener('bef
             if url.contains("[::1]") { assert_eq!(n, "", "a non-payment frame got a card number"); seen += 1; }
         }
         assert_eq!(seen, 2, "both frames read back");
+        let _ = child.kill().await;
+    }
+
+    /// 12-23: Link's "Confirm it's you" step hides the card form. The gate
+    /// script clicks "Pay without Link" and nothing else: a page with only a
+    /// "Pay with Link" button is left alone. A fake page in real Chromium;
+    /// passes with a note when no headless Chromium exists, as above.
+    #[tokio::test]
+    async fn the_link_confirm_step_is_passed_by_pay_without_link_only() {
+        let Some(chrome) = test_chrome() else {
+            eprintln!("SKIPPED the_link_confirm_step_is_passed_by_pay_without_link_only: no headless Chromium (set AMUX_TEST_CHROME)");
+            return;
+        };
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = l.local_addr().unwrap().port();
+        let gated = r#"<div id="g"><h2>Confirm it's you</h2><input id="otp" aria-label="code">
+<button id="wl" onclick="window.__withLink=1">Pay with Link</button>
+<button id="skip" onclick="document.getElementById('g').remove();document.getElementById('f').style.display='block'">Pay without Link</button></div>
+<div id="f" style="display:none"><input autocomplete="cc-number" id="n"></div>"#;
+        let plain = r#"<button id="wl" onclick="window.__withLink=1">Pay with Link</button><input autocomplete="cc-number" id="n">"#;
+        let routes = vec![("/gated", gated.to_string()), ("/plain", plain.to_string())];
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut c in l.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.split_whitespace().nth(1).unwrap_or("/");
+                let body = routes.iter().find(|(p, _)| *p == path).map(|(_, b)| b.clone()).unwrap_or_default();
+                let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = tokio::process::Command::new(&chrome)
+            .args(["--headless", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check"])
+            .arg(format!("--user-data-dir={}", dir.path().display()))
+            .arg("about:blank")
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let port = {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+            let mut port = 0u16;
+            while let Ok(Ok(Some(l))) = tokio::time::timeout(std::time::Duration::from_secs(20), lines.next_line()).await {
+                if let Some(rest) = l.split("ws://127.0.0.1:").nth(1) {
+                    port = rest.split('/').next().unwrap().parse().unwrap();
+                    break;
+                }
+            }
+            port
+        };
+        assert!(port > 0, "chrome did not report its DevTools port");
+        let tab = crate::integrations::browser::cdp_new_tab(port, "about:blank").await.unwrap();
+        let mut cdp = crate::integrations::browser::CdpClient::connect(tab["webSocketDebuggerUrl"].as_str().unwrap()).await.unwrap();
+        let open = |path: &'static str| format!("http://127.0.0.1:{p}{path}");
+        for (path, want_gate) in [("/gated", true), ("/plain", false)] {
+            cdp.call("Page.navigate", json!({"url": open(path)}), std::time::Duration::from_secs(10)).await.unwrap();
+            for _ in 0..50 {
+                if cdp.eval("!!document.getElementById('n')", 5).await.ok() == Some(json!(true)) { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            let r = pass_link_gate(&mut cdp, &[]).await;
+            assert_eq!(r["gate"], json!(want_gate), "{path}: {r}");
+            let with_link = cdp.eval("!!window.__withLink", 5).await.unwrap();
+            assert_eq!(with_link, json!(false), "{path}: Pay with Link must never be clicked");
+            if want_gate {
+                assert_eq!(r["clicked"], true, "{r}");
+                assert_eq!(r["cleared"], true, "{r}");
+                assert_eq!(r["where"], "page", "{r}");
+                let card_shown = cdp.eval("document.getElementById('n').getBoundingClientRect().width > 0", 5).await.unwrap();
+                assert_eq!(card_shown, json!(true), "the card form shows after Pay without Link");
+            }
+        }
         let _ = child.kill().await;
     }
 

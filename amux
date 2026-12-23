@@ -9189,6 +9189,9 @@ for m in d.get("mismatched") or []:
   print("  did not take: %s (field %s, %s)" % (m.get("key"), m.get("field"),
     "no option selected" if m.get("selected_index") == -1 else "wanted %s chars, holds %s" % (m.get("expected_len"), m.get("actual_len"))))
 if d.get("submitted") is False: print("  nothing was submitted")
+steps=d.get("manual_steps") or []
+if steps: print("  do this by hand, then retry (verdict=order_link_gate_blocked):")
+for n, st in enumerate(steps, 1): print("    %d. %s" % (n, st))
 for i in d.get("available") or []: print("  active item: %s  %s" % (i.get("id") or "?", i.get("name") or ""))
 if d.get("approval_restored"): print("  the owner'"'"'s one-shot approval was given back (the card reached no field); retry once the page is right (verdict=vault_approval_restored)")' 2>/dev/null || echo "$result")
     echo "amux order: $emsg" >&2
