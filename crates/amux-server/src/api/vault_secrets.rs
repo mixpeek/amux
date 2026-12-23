@@ -143,8 +143,81 @@ impl Scope {
     }
 }
 
+/// Names the server itself sets in a worker's environment at launch (the
+/// worker identity, the API it calls, the status channel). Most also appear in
+/// the CLI; listed here so the refusal does not depend on that.
+const HARNESS_SET_ENV: &[&str] = &[
+    "AMUX_API", "AMUX_HOME", "AMUX_ISOLATED_WORKER", "AMUX_SESSION", "AMUX_STATUS_HOME",
+    "AMUX_STATUS_RUN_ID", "AMUX_STATUS_URL", "AMUX_STATUS_WORKER", "AMUX_URL", "AMUX_WORKER",
+    "AMUX_WORKER_TOKEN",
+];
+
+type NameSets = (std::collections::BTreeSet<String>, Vec<String>);
+
+/// Every `AMUX_` name the worker-side CLI (`amux`, the script every worker
+/// runs) reads or sets, scanned once from the copy compiled into this binary.
+/// A token ending in `_` (`AMUX_CLI_VERSION__`) is a family and refuses every
+/// name that starts with it; the bare `AMUX_` is not a family.
+fn cli_env_names() -> &'static NameSets {
+    static NAMES: std::sync::OnceLock<NameSets> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| scan_amux_names(include_str!("../../../../amux")))
+}
+
+fn scan_amux_names(text: &str) -> NameSets {
+    let mut exact = std::collections::BTreeSet::new();
+    let mut prefixes = Vec::new();
+    let b = text.as_bytes();
+    let mut i = 0;
+    while let Some(off) = text[i..].find("AMUX_") {
+        let start = i + off;
+        let before_ok = start == 0 || !(b[start - 1].is_ascii_alphanumeric() || b[start - 1] == b'_');
+        let mut end = start + 5;
+        while end < b.len() && (b[end].is_ascii_uppercase() || b[end].is_ascii_digit() || b[end] == b'_') {
+            end += 1;
+        }
+        let after_ok = end >= b.len() || !b[end].is_ascii_lowercase();
+        if before_ok && after_ok && end > start + 5 {
+            let name = &text[start..end];
+            if name.ends_with('_') {
+                prefixes.push(name.to_string());
+            } else {
+                exact.insert(name.to_string());
+            }
+        }
+        i = end;
+    }
+    (exact, prefixes)
+}
+
+/// Why `k` is a name amux itself uses, or None. `AMUX_` alone does not make a
+/// name amux's: `AMUX_IO_<X>_PASSWORD` names a credential for a domain that
+/// happens to start with AMUX. Refused: the harness-set names, every key the
+/// environment registry resolves (the Scope tab's switches), every name the
+/// worker CLI reads, and the vault's own staging prefix.
+pub(crate) fn reserved_amux_name(k: &str) -> Option<&'static str> {
+    if !k.starts_with("AMUX_") {
+        return None;
+    }
+    if k.starts_with("AMUX_VAULT_") {
+        return Some("vault_internal");
+    }
+    if HARNESS_SET_ENV.contains(&k) {
+        return Some("harness_set");
+    }
+    if crate::environment::spec(k).is_some() {
+        return Some("env_registry");
+    }
+    let (exact, prefixes) = cli_env_names();
+    if exact.contains(k) || prefixes.iter().any(|p| k.starts_with(p.as_str())) {
+        return Some("worker_cli");
+    }
+    None
+}
+
 /// A key a worker's environment can carry. Harness variables are refused: a
 /// vault value named CC_DIR or AMUX_URL would silently re-route the worker.
+/// An `AMUX_` key is refused only when amux itself uses that name
+/// ([`reserved_amux_name`]); any other `AMUX_` key is a plain credential name.
 pub(crate) fn valid_key(k: &str) -> Result<(), String> {
     let ok = !k.is_empty()
         && k.len() <= 128
@@ -153,8 +226,18 @@ pub(crate) fn valid_key(k: &str) -> Result<(), String> {
     if !ok {
         return Err("key must be an environment variable name: A-Z, 0-9 and _, not starting with a digit".into());
     }
-    if k.starts_with("CC_") || k.starts_with("AMUX_") || ["PATH", "HOME", "SHELL", "USER", "TMPDIR"].contains(&k) {
+    let reserved = reserved_amux_name(k);
+    if k.starts_with("CC_") || reserved.is_some() || ["PATH", "HOME", "SHELL", "USER", "TMPDIR"].contains(&k) {
+        if let Some(why) = reserved {
+            tracing::info!(key = k, why, measured = true, n_considered = 1,
+                verdict = "vault_key_amux_reserved", "vault: refused a key amux itself uses");
+        }
         return Err(format!("{k} is a harness or shell variable; a vault value there would change how the worker runs, not what it can reach"));
+    }
+    if k.starts_with("AMUX_") {
+        tracing::info!(key = k, measured = true, n_considered = 1,
+            verdict = "vault_key_amux_prefix_allowed",
+            "vault: an AMUX_ key amux does not use is accepted as a plain credential name");
     }
     Ok(())
 }
@@ -466,7 +549,11 @@ fn item_kind(item: &Value) -> &str {
 fn body_kind(body: &Value) -> Option<Result<&'static str, String>> {
     let k = body.get("kind")?.as_str().unwrap_or("").trim();
     Some(SECRET_KINDS.iter().find(|x| **x == k).copied()
-        .ok_or_else(|| format!("kind must be one of {SECRET_KINDS:?}")))
+        .ok_or_else(|| {
+            tracing::info!(kind = k, measured = true, n_considered = SECRET_KINDS.len(),
+                verdict = "vault_kind_refused", "vault: a kind outside SECRET_KINDS was asked for");
+            format!("kind must be one of {SECRET_KINDS:?}; a password is a secret (the default kind)")
+        }))
 }
 
 /// One writer at a time for the store and the delivery ledger. The temp file
@@ -1930,6 +2017,36 @@ mod tests {
         for bad in ["", "1X", "lower", "A-B", "A B", "CC_DIR", "AMUX_URL", "PATH", "HOME", "AMUX_VAULT_STAGE_X"] {
             assert!(valid_key(bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// An AMUX_-prefixed credential for a domain (AMUX_IO_...) is a plain key;
+    /// names amux itself sets, resolves or reads in the worker CLI stay refused.
+    #[test]
+    fn an_amux_prefixed_domain_key_is_accepted_and_harness_names_stay_refused() {
+        assert!(valid_key("AMUX_IO_CONSOLE_PASSWORD").is_ok());
+        assert_eq!(reserved_amux_name("AMUX_IO_CONSOLE_PASSWORD"), None);
+        assert_eq!(reserved_amux_name("AMUX_WORKER_TOKEN"), Some("harness_set"));
+        assert_eq!(reserved_amux_name("AMUX_PUSH_STRATEGY"), Some("env_registry"));
+        assert_eq!(reserved_amux_name("AMUX_VAULT_STAGE_GH_TOKEN"), Some("vault_internal"));
+        // A name only the worker CLI reads: pins the CLI scan, not the lists.
+        assert_eq!(reserved_amux_name("AMUX_LAND_PRECHECK_TIMEOUT_S"), Some("worker_cli"));
+        let (exact, prefixes) = scan_amux_names("x=$AMUX_FOO_BAR y=AMUX_FAM_ z=XAMUX_NO w=AMUX_lower");
+        assert!(exact.contains("AMUX_FOO_BAR") && exact.len() == 1, "{exact:?}");
+        assert_eq!(prefixes, vec!["AMUX_FAM_".to_string()]);
+        for bad in ["AMUX_URL", "AMUX_SESSION", "AMUX_WORKSPACE_ISOLATION", "AMUX_LAND_ADOPT"] {
+            assert!(valid_key(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// The CLI's usage line offers exactly the kinds the server accepts.
+    #[test]
+    fn cli_add_usage_names_the_server_kinds() {
+        const CLI: &str = include_str!("../../../../amux");
+        let line = CLI.lines().find(|l| l.contains("Usage: amux vault add")).expect("usage line");
+        let kinds = line.split("--kind ").nth(1).expect("--kind in usage").split(']').next().unwrap();
+        assert_eq!(kinds.split('|').collect::<Vec<_>>(), SECRET_KINDS.to_vec(), "{line}");
+        let e = body_kind(&json!({"kind": "password"})).unwrap().unwrap_err();
+        assert!(e.contains("password is a secret"), "{e}");
     }
 
     #[test]

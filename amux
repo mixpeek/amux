@@ -8934,7 +8934,7 @@ PY
 # it, and never sends a value back. The worker receives it at its next start.
 cmd_vault() {
   local sub="${1:-help}"; shift || true
-  local usage="Usage: amux vault add <KEY> [--file PATH] [--note TEXT] [--replace] [--kind secret|password]   (value on stdin)
+  local usage="Usage: amux vault add <KEY> [--file PATH] [--note TEXT] [--replace] [--kind secret|api_key]   (value on stdin)
        amux vault ls"
   case "$sub" in
     add|set)

@@ -72455,7 +72455,10 @@ function _vaultKeyInput(el) {
   if (v !== el.value) { el.value = v; try { el.setSelectionRange(at, at); } catch (e) {} }
   const err = document.getElementById('vault-e-key-err');
   const bad = v && !/^[A-Z_][A-Z0-9_]*$/.test(v) ? 'Only A-Z, 0-9 and _, not starting with a digit.'
-    : (/^(CC_|AMUX_)/.test(v) || ['PATH', 'HOME', 'SHELL', 'USER', 'TMPDIR'].includes(v)) ? v + ' is a harness or shell variable and cannot be a secret.' : '';
+    // Only the obvious names are caught here. Other AMUX_ names are allowed
+    // (AMUX_IO_X_PASSWORD names a domain); the server refuses any AMUX_ name
+    // amux itself uses (reserved_amux_name) and says so on save.
+    : (/^(CC_|AMUX_VAULT_)/.test(v) || ['PATH', 'HOME', 'SHELL', 'USER', 'TMPDIR', 'AMUX_URL', 'AMUX_API', 'AMUX_SESSION', 'AMUX_WORKER', 'AMUX_HOME', 'AMUX_WORKER_TOKEN'].includes(v)) ? v + ' is a harness or shell variable and cannot be a secret.' : '';
   err.textContent = bad; el.setAttribute('aria-invalid', String(!!bad));
   _vaultEditScope();
 }
