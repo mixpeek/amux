@@ -60,7 +60,12 @@ git -C "$FIX/toplevel" push -q origin main
 backdate() {
   find "$1" -exec touch -t 202001010000 {} + 2>/dev/null
   local g; g=$(sed -n 's/^gitdir: //p' "$1/.git" 2>/dev/null)
-  [ -z "$g" ] || [ ! -d "$g" ] || find "$g" -exec touch -t 202001010000 {} + 2>/dev/null
+  [ -z "$g" ] || [ ! -d "$g" ] || { relog "$g" 1577836800; find "$g" -exec touch -t 202001010000 {} + 2>/dev/null; }
+}
+# Rewrites the times written in a checkout's reflog. The arm reads those, since
+# git's housekeeping gives every reflog file a new mtime at once.
+relog() { # <gitdir> <epoch>
+  T="$2" perl -i -pe 's/> \d+ ([-+]\d{4})/> $ENV{T} $1/' "$1/logs/HEAD"
 }
 
 echo "1. discovery: a worktree's .git FILE qualifies; a real clone's .git DIRECTORY does not"
@@ -171,7 +176,9 @@ rw=$(git -C "$FIX/root8a/rewritten" rev-parse HEAD)
 backdate "$FIX/root8a/rewritten"; backdate "$FIX/root8a/rewritten-today"
 gdt=$(sed -n 's/^gitdir: //p' "$FIX/root8a/rewritten-today/.git")
 touch -t "$(date -v-5H +%Y%m%d%H%M 2>/dev/null || date -d '5 hours ago' +%Y%m%d%H%M)" "$gdt/HEAD" "$gdt/logs/HEAD"
+relog "$gdt" "$(( $(date +%s) - 5 * 3600 ))"
 touch -t "$(date -v-30H +%Y%m%d%H%M 2>/dev/null || date -d '30 hours ago' +%Y%m%d%H%M)" "$(sed -n 's/^gitdir: //p' "$FIX/root8a/rewritten/.git")"/{HEAD,logs/HEAD}
+relog "$(sed -n 's/^gitdir: //p' "$FIX/root8a/rewritten/.git")" "$(( $(date +%s) - 30 * 3600 ))"
 reap_idle_worktrees "$FIX/root8a" 2 0 > "$FIX/out8a.txt"
 check "the rewritten one is reaped"          "no"  "$(yn [ -d "$FIX/root8a/rewritten" ])"
 check "and says how it landed"               "yes" "$(yn grep -q 'reaped worktree .*/rewritten (idle >= 2h, landed rewritten, clean)' "$FIX/out8a.txt")"
@@ -253,7 +260,16 @@ check "the registry finds it at depth 3 under a depth-1 root" "yes" "$(yn grep -
 check "and the summary says where it came from" "yes" "$(yn grep -q "(1 from git's worktree registry)" "$FIX/out12.txt")"
 WORKTREE_REPOS="" reap_idle_worktrees "$FIX/root12@1" 2 1 > "$FIX/out12b.txt"
 check "without the registry the walk alone misses it" "0" "$WORKTREES_FOUND"
-touch "$FIX/toplevel/.git/worktrees/co/logs/HEAD"
+co="$FIX/toplevel/.git/worktrees/co"
+# git gc rewrites every reflog in one go: 175 of amux's 214 checkouts got one
+# mtime on 2026-12-22, and none could be reaped (all read active).
+touch "$co/logs/HEAD"
+WORKTREE_REPOS="$FIX/toplevel" reap_idle_worktrees "$FIX/root12@1" 2 1 > "$FIX/out12c.txt"
+check "a reflog only git's housekeeping rewrote is still idle" "1" "$WORKTREES_ELIGIBLE"
+cp "$co/logs/HEAD" "$FIX/log.keep"; echo "not a reflog line" >> "$co/logs/HEAD"
+WORKTREE_REPOS="$FIX/toplevel" reap_idle_worktrees "$FIX/root12@1" 2 1 > "$FIX/out12c.txt"
+check "a reflog that cannot be read keeps its checkout" "0" "$WORKTREES_ELIGIBLE"
+cp "$FIX/log.keep" "$co/logs/HEAD"; relog "$co" "$(date +%s)"; touch -t 202001010000 "$co/logs/HEAD"
 WORKTREE_REPOS="$FIX/toplevel" reap_idle_worktrees "$FIX/root12@1" 2 1 > "$FIX/out12c.txt"
 check "a fresh reflog (a lane's commit or checkout) reads active, with no tree walk" "0" "$WORKTREES_ELIGIBLE"
 
