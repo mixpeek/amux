@@ -428,3 +428,42 @@ e2e leg's server build uses the same directory.
 The after is not measured: no Rust land has run since this change. The next audit's `rust` p50 and
 the log's `rust_prebuild_secs` give it. Cost to watch: two target directories hold about 46 GB each
 once they diverge, against 147 GB free.
+
+## GitHub queue, 2026-12-23
+
+Owner request MSG-164523: apply a list of CI speed practices where they pay off here. Measured
+over the last 12 `checks` runs, 12 `rust` runs and 30 `gate` runs before the change.
+
+| finding | measured |
+|---|---|
+| `checks` had no concurrency group | 29 runs queued, 569 jobs waiting, on a plan that runs 20 |
+| the 20 s `gate` job waited behind them | queue p50 15 s, p95 785 s; one waited 46 min |
+| one `checks` step chained 20 scripts | 619 s, the floor of the whole workflow at any shard count |
+| shard timings were from November | the plan believed 1,176 s of work; it was 3,150 s |
+| a red shellcheck step skipped the six smoke tests after it | 12 of 12 runs |
+| doctests on every Rust push | 255 to 357 s to run 0 tests |
+| the selector's own test ran in no workflow | 3 of its 23 tests were red |
+
+Cancelling the 17 superseded runs that had not started cleared 14 of 15 waiting `gate` runs in
+about four minutes, which is the effect the concurrency group makes permanent.
+
+| `checks` | before | after (runs 51433935245, 51441616176) |
+|---|---|---|
+| jobs per run | 31 | 14 |
+| longest job | 639 s | 327 s |
+| runner time per run | 63 min | 58 min |
+
+The after runs were on a branch, before landing. Both still queued 11 to 16 minutes behind the
+old backlog, so the queue time after landing is not in this table.
+
+**Next, by size:**
+
+1. The pre-commit hook runs a workspace-wide cargo check on the author's machine, through the
+   machine's build queue. On 2026-12-23 at load 115 one commit waited over 80 minutes and
+   another almost four hours. The land gate and CI compile the same change again.
+2. "a land through the merge queue (2/2)" is 247 s and is now the longest check. Splitting it lowers
+   the floor; adding shards does not.
+3. `test-build` is 1,374 s at p50 when the Rust inputs changed, then each test shard downloads the
+   archive for 180 to 220 s.
+
+After adding or splitting a check, run `python3 scripts/ci-checks.py refresh` once main is green.
