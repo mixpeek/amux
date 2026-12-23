@@ -1110,8 +1110,11 @@ final class NativeRecorder {
                 if !l.isEmpty { lost[t] = l }
             }
             let gaps = m.gaps.map { ["track": $0.track, "at_ms": $0.at_ms, "dur_ms": $0.dur_ms, "why": $0.why] as [String: Any] }
-            (st, obj) = request(server, "/api/recordings/sessions/\(id)/finish", method: "POST", token: token, json: [
-                "ended_at": m.ended_at ?? nowMs(), "last_seq": last, "lost": lost, "gaps": gaps, "recovered": m.recovered])
+            var body: [String: Any] = ["ended_at": m.ended_at ?? nowMs(), "last_seq": last, "lost": lost, "gaps": gaps, "recovered": m.recovered]
+            // Why the picture is missing goes with the recording: it can be given
+            // up after you stopped, when nothing on this Mac is showing it.
+            if let why = m.video_error { body["video_error"] = why + (keptPicture(m).map { " The video is on that Mac for 7 days: " + $0.path } ?? "") }
+            (st, obj) = request(server, "/api/recordings/sessions/\(id)/finish", method: "POST", token: token, json: body)
         }
         let state = (obj?["state"] as? String) ?? ""
         if (200..<300).contains(st), state == "finished" {
@@ -1199,13 +1202,19 @@ final class NativeRecorder {
         }
     }
 
+    /// Where a picture the server never took is kept, or nil when there is none to keep.
+    private func keptPicture(_ m: RecManifest) -> URL? {
+        let seqs = m.segments.filter { $0.track == recorderVideoTrack }.map { $0.seq }
+        guard m.video_error != nil, seqs.min() == 0, seqs.count > 1 else { return nil }
+        return recorderSpoolRoot().appendingPathComponent("kept-\(m.id).mp4")
+    }
+
     /// The recording is filed. A picture the server never took stays on this
     /// device for a week, as one file that plays.
     private func clearSpool(_ m: RecManifest, _ d: URL) {
         let fm = FileManager.default
         let pieces = m.segments.filter { $0.track == recorderVideoTrack }.sorted { $0.seq < $1.seq }
-        guard m.video_error != nil, pieces.first?.seq == 0, pieces.count > 1 else { try? fm.removeItem(at: d); return }
-        let kept = recorderSpoolRoot().appendingPathComponent("kept-\(m.id).mp4")
+        guard let kept = keptPicture(m) else { try? fm.removeItem(at: d); return }
         fm.createFile(atPath: kept.path, contents: nil)
         if let h = try? FileHandle(forWritingTo: kept) {
             for p in pieces { autoreleasepool { if let data = try? Data(contentsOf: d.appendingPathComponent(p.file)) { h.write(data) } } }
