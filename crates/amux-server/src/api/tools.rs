@@ -42,6 +42,32 @@ fn read_registry() -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
+/// The formats this build knows each app opens. The installer's own copy of the
+/// registry is only as new as its last sync, so a format added here would wait
+/// for one; the two are joined instead.
+static SHIPPED: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../tools/registry.json")).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, verdict = "tools_registry_unreadable", measured = true, n_considered = 1,
+            "the registry built into this server does not parse");
+        Value::Null
+    })
+});
+
+/// An app's `native` or `also` extensions: the installer's record, then any the
+/// shipped registry adds.
+fn exts(id: &str, installed: &Value, key: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for list in [installed.get(key), SHIPPED["tools"][id].get(key)].into_iter().flatten() {
+        for e in list.as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let e = e.to_ascii_lowercase();
+            if !out.contains(&e) {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
 /// Where an app's files live, shared by the owner (the Craft tab) and workers
 /// (the craft MCP proxy grants it): `$AMUX_CRAFT_DIR/<id>`; else ~/Craft/<id>
 /// for the real amux home (~/.amux), and `<AMUX_HOME>/craft/<id>` for any
@@ -104,8 +130,8 @@ async fn list() -> Response {
                 "folder": craft_dir(id).to_string_lossy(),
                 "label": t.get("label"),
                 "group": t.get("group"),
-                "native": t.get("native").cloned().unwrap_or(json!([])),
-                "also": t.get("also").cloned().unwrap_or(json!([])),
+                "native": exts(id, t, "native"),
+                "also": exts(id, t, "also"),
                 "bridge": t.get("bridge"),
                 "web": web_live,
                 "web_url": if web_live { json!(format!("/tools/{id}/")) } else { Value::Null },
@@ -147,11 +173,7 @@ pub fn writable_exts() -> Vec<String> {
             continue;
         }
         for key in ["native", "also"] {
-            for e in t.get(key).and_then(Value::as_array).into_iter().flatten() {
-                if let Some(e) = e.as_str() {
-                    out.push(e.to_ascii_lowercase());
-                }
-            }
+            out.extend(exts(id, t, key));
         }
     }
     out

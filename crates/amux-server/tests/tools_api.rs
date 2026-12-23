@@ -54,6 +54,14 @@ async fn installed_apps_are_listed_served_confined_and_savable() {
         "figcraft": {"label": "FigCraft", "native": [".figcraft"], "also": [".fig"], "web": {"tag": "v1", "sha": "abc"}},
         "deckcraft": {"label": "DeckCraft", "native": [".deckcraft"]}}}).to_string()).unwrap();
 
+    // The installer's record is older than this build: the formats the shipped
+    // registry adds are listed and savable without waiting for a sync.
+    let (_, _, body) = get(&app, "/api/tools").await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let also = v["tools"].as_array().unwrap().iter().find(|t| t["id"] == "figcraft").unwrap()["also"].clone();
+    assert!(also.as_array().unwrap().contains(&json!(".sketch")), "shipped formats join the record: {also}");
+    assert_eq!(also.as_array().unwrap().iter().filter(|e| **e == ".fig").count(), 1, "no duplicates: {also}");
+
     let (_, _, body) = get(&app, "/api/tools").await;
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["measured"], true);
