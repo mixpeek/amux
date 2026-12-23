@@ -167,7 +167,8 @@ pub(crate) fn parse_qs(query: &str) -> Vec<(String, String)> {
         let mut i = 0;
         while i < bytes.len() {
             if bytes[i] == b'%' && i + 2 < bytes.len() {
-                if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                // `get`: the two bytes may cut a character in half ("%a\u{e9}").
+                if let Some(b) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
                     out.push(b);
                     i += 3;
                     continue;

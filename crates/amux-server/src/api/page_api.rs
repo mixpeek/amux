@@ -520,10 +520,9 @@ fn sql_params(
             params.insert(k.to_string(), v);
         }
     };
-    for pair in query_string.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            take(&mut params, k, v.to_string());
-        }
+    // Decoded before the identity check, so `user%5Fid` is refused like `user_id`.
+    for (k, v) in super::fs::parse_qs(query_string) {
+        take(&mut params, &k, v);
     }
     if let Value::Object(map) = body_val {
         for (k, v) in map {
@@ -812,16 +811,19 @@ struct ApiResponse {
     body: String,
 }
 
-/// Poll for the worker's response to an API call.
+/// The worker's response to an API call, once it has one. `error` is an answer
+/// too: read as none, the caller waited out the timeout and got a 504 in place
+/// of the worker's own status and message.
 fn read_response(dir: &Path, call_id: i64) -> rusqlite::Result<Option<ApiResponse>> {
     let conn = open_page_db(dir)?;
     conn.query_row(
-        "SELECT response_status, response_headers, response_body FROM api_calls
-         WHERE id = ?1 AND status = 'done'",
+        "SELECT response_status, response_headers, response_body, status FROM api_calls
+         WHERE id = ?1 AND status IN ('done', 'error')",
         [call_id],
         |r| {
+            let failed = r.get::<_, String>(3).is_ok_and(|s| s == "error");
             Ok(ApiResponse {
-                status: r.get::<_, i64>(0).unwrap_or(200) as u16,
+                status: r.get::<_, i64>(0).ok().and_then(|s| u16::try_from(s).ok()).unwrap_or(if failed { 500 } else { 200 }),
                 headers: r
                     .get::<_, String>(1)
                     .ok()
@@ -1087,7 +1089,8 @@ pub(crate) async fn handle_api_request(
             .await
             .unwrap_or_else(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("task error: {e}")));
             let elapsed_ms = started.elapsed().as_millis() as u64;
-            log_central(&state.store, page_name, method.as_str(), api_path, None, caller, api_key_id, "builtin:auth", &body_str, "", elapsed_ms);
+            // Never the body: it is an email and a password.
+            log_central(&state.store, page_name, method.as_str(), api_path, None, caller, api_key_id, "builtin:auth", "", "", elapsed_ms);
             return resp;
         }
         "sql" => {
@@ -1952,6 +1955,14 @@ mod sql_param_tests {
     }
 
     #[test]
+    fn an_encoded_identity_key_is_refused_too() {
+        let (p, refused) = sql_params(&Value::Null, "user%5Fid=user-b&q=a%20b", &HashMap::new(), Some(&claims()));
+        assert_eq!(p["user_id"], "user-a");
+        assert_eq!(p["q"], "a b");
+        assert_eq!(refused, ["user_id"]);
+    }
+
+    #[test]
     fn without_a_jwt_the_identity_params_stay_unset() {
         let body = json!({"user_id": "user-b"});
         let (p, refused) = sql_params(&body, "user_role=admin", &HashMap::new(), None);
@@ -1969,5 +1980,73 @@ mod sql_param_tests {
         assert_eq!(p["title"], "from-body");
         assert_eq!(p["limit"], "3");
         assert!(refused.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(sql: &str) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        ensure_api_tables(d.path()).unwrap();
+        open_page_db(d.path()).unwrap().execute_batch(sql).unwrap();
+        d
+    }
+
+    fn sql_route(template: &str) -> RouteSpec {
+        serde_json::from_value(json!({"method": "GET", "path": "/x", "handler": "sql", "sql_template": template})).unwrap()
+    }
+
+    async fn answer(r: Response) -> Value {
+        serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_workers_error_is_its_answer() {
+        let d = page("INSERT INTO api_calls (id, method, path, status, response_status, response_body) VALUES \
+            (1,'GET','/x','error',400,'{\"error\":\"bad input\"}'), (2,'GET','/x','pending',NULL,NULL), (3,'GET','/x','error',NULL,NULL);");
+        let r = read_response(d.path(), 1).unwrap().expect("an error is an answer");
+        assert_eq!((r.status, r.body.as_str()), (400, r#"{"error":"bad input"}"#));
+        assert!(read_response(d.path(), 2).unwrap().is_none(), "a pending call has none yet");
+        assert_eq!(read_response(d.path(), 3).unwrap().unwrap().status, 500, "an error that names no status is not a 200");
+    }
+
+    #[tokio::test]
+    async fn a_query_value_is_decoded_before_the_sql() {
+        let d = page("");
+        let v = answer(handle_sql_request(d.path(), &sql_route("SELECT :q AS q"), "", "q=caf%C3%A9+au%20lait%26", &HashMap::new(), None)).await;
+        assert_eq!(v["data"][0]["q"], "caf\u{e9} au lait&", "{v}");
+    }
+
+    #[tokio::test]
+    async fn what_a_caller_sends_never_replaces_who_they_signed_in_as() {
+        let d = page("CREATE TABLE t (user_id TEXT, title TEXT); INSERT INTO t VALUES ('me','mine'), ('victim','theirs');");
+        let me = JwtClaims { sub: "me".into(), email: "me@x.io".into(), page: "p".into(), role: "user".into(), exp: 0 };
+        let route = sql_route("SELECT title FROM t WHERE user_id = :user_id");
+        let path = HashMap::from([("user_id".to_string(), "victim".to_string())]);
+        for (body, query, path) in [(r#"{"user_id":"victim"}"#, "", HashMap::new()), ("", "user_id=victim", HashMap::new()), ("", "", path)] {
+            let v = answer(handle_sql_request(d.path(), &route, body, query, &path, Some(&me))).await;
+            assert_eq!(v["data"], json!([{"title": "mine"}]), "body {body} query {query}: {v}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_is_logged_without_its_password() {
+        let d = page("");
+        std::fs::write(d.path().join("routes.json"),
+            r#"{"routes":[{"method":"POST","path":"/auth/signup","handler":"auth","auth_required":false}]}"#).unwrap();
+        let state = super::super::conversations::tests::test_state(d.path());
+        let r = handle_api_request(&state, "p", d.path(), &Method::POST, "auth/signup", "", &HeaderMap::new(),
+            br#"{"email":"me@x.io","password":"hunter2-long","name":"Me"}"#, "owner", "").await;
+        assert!(r.status().is_success(), "{}", r.status());
+        let mut logged = None;
+        for _ in 0..100 {
+            logged = state.store.read().unwrap()
+                .query_row("SELECT request_body FROM page_api_calls WHERE path='auth/signup'", [], |r| r.get::<_, String>(0)).optional().unwrap();
+            if logged.is_some() { break; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(logged.as_deref(), Some(""), "the call is logged and its body is not");
     }
 }
