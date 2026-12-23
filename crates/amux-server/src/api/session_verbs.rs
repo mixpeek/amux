@@ -33541,7 +33541,9 @@ async fn lifecycle_peer_gate(
 fn refused_send_seen(origin: &str, target: &str, since: i64, text: &str, now: i64) -> Option<(i64, u64)> {
     use std::hash::{Hash, Hasher};
     const MAX: usize = 4096;
-    static SEEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(String, String, i64, u64), (i64, u64)>>> =
+    // (origin, target, since, text hash) -> (first refused at, repeats)
+    type Seen = std::collections::HashMap<(String, String, i64, u64), (i64, u64)>;
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<Seen>> =
         std::sync::LazyLock::new(Default::default);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.trim().hash(&mut h);

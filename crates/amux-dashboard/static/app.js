@@ -89480,6 +89480,9 @@ function _cvRenderPosts(scroll) {
     .sort((a, b) => a.ts - b.ts)
     .concat(_cv.pending.filter(q => q.conv === _cv.sel).map(q => ({ ...q, id: 'q' + q.ts, pending: true,
       author_key: _cvMeKey(), author_name: (_cv.list && _cv.list.me && _cv.list.me.name) || 'you', mentions: [], deliveries: [] })));
+  // Nothing yet because the page is still on its way (the reminder list came
+  // first): drawing "empty" now spent the saved place and the New line.
+  if (!all.length && !_cv.info) return;
   if (!all.length) {
     _cv.restoreScroll = false;
     const sel = _cv.sel || '';
