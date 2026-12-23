@@ -90329,6 +90329,19 @@ function _vxResumeText() {
   for (let i = lines.length - 1; i >= 0; i--) { if (out.length + lines[i].length > 3800) break; out = lines[i] + '\n' + out; }
   return out.trim();
 }
+// OpenAI errors a reconnect cannot fix (the same list as the iOS app's
+// ConverseCore.fatalCodes). They arrive right after connecting, and retrying
+// them only re-mints keys (2026-12-22: the account ran out of credits).
+const _VX_FATAL = ['insufficient_quota', 'credit_balance_exhausted', 'billing_hard_limit_reached',
+  'invalid_api_key', 'invalid_client_secret', 'model_not_found', 'account_deactivated'];
+function _vxFatalReason(e) {
+  if (!e) return '';
+  const type = String(e.type || ''), code = String(e.code || '');
+  if (!_VX_FATAL.includes(type) && !_VX_FATAL.includes(code)) return '';
+  if (type === 'insufficient_quota' || ['insufficient_quota', 'credit_balance_exhausted', 'billing_hard_limit_reached'].includes(code))
+    return 'The OpenAI account amux uses has no credits left. Add credits at platform.openai.com/settings/organization/billing, then start the call again.';
+  return 'OpenAI refused the call (' + (code || type) + '): ' + (e.message || '');
+}
 async function _vxRtReconnect(reason) {
   if (!_vx.active || _vx.engine !== 'openai' || _vx.rtReconnecting) return;
   const id = _vx.id;
@@ -90409,6 +90422,12 @@ window._nativeConverseStatus = function(st) {
     if (Array.isArray(st.events)) _vx.events = st.events;
     _vxPaintLog();
   }
+  // Each native reconnect, with OpenAI's reason, reaches the server log: the
+  // app alone kept it in the phone's own log, so a call that never connected
+  // read as zero audio with no cause (2026-12-22).
+  if ((st.reconnect_tries || 0) > (_vx.nativeTries || 0)) _vxTrack('converse_native_reconnect', { tries: st.reconnect_tries, why: String(st.reconnect_why || '').slice(0, 300) });
+  _vx.nativeTries = st.reconnect_tries || 0;
+  if (st.error && st.error !== _vx.nativeError) _vxTrack('converse_native_error', { error: String(st.error).slice(0, 300) });
   _vx.muted = !!st.muted;
   if (Array.isArray(st.caps)) _vx.nativeCaps = st.caps;
   if (st.error) _vx.nativeError = st.error;
@@ -90429,6 +90448,7 @@ window._nativeConverseStatus = function(st) {
 };
 function _vxNativeStart(id) {
   _vx.engine = 'openai-native';
+  _vx.nativeTries = 0; _vx.nativeError = '';
   if (!_vxNativePost({ op: 'start', worker: _vx.worker, conversation_id: id })) return false;
   _vxSetState('Connecting...');
   _vxPaintLive();
@@ -90609,7 +90629,14 @@ function _vxRtEvent(m) {
       break;
     }
     case 'error':
-      _vxTrack('converse_realtime_error', { error: String((m.error && (m.error.message || m.error.code)) || 'error') });
+      _vxTrack('converse_realtime_error', { error: String((m.error && (m.error.message || m.error.code)) || 'error'), code: String((m.error && m.error.code) || '') });
+      if (_vxFatalReason(m.error)) {
+        // No reconnect fixes this: end the call and say what to do.
+        _vxTrack('converse_realtime_fatal', { code: String(m.error.code || m.error.type || '') });
+        _vxNote(_vxFatalReason(m.error));
+        _vxEnd();
+        return;
+      }
       _vxNote('OpenAI: ' + ((m.error && m.error.message) || 'error'));
       break;
   }

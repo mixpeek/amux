@@ -21,6 +21,31 @@ final class ConverseCoreTests: XCTestCase {
         XCTAssertEqual((input?["format"] as? [String: AnyHashable])?["rate"] as? Int, 24000)
     }
 
+    /// The event OpenAI sends right after the socket opens when the account has
+    /// no credits (captured 2026-12-22). It must end the call with a reason the
+    /// owner can act on; before, the app reconnected forever and showed nothing.
+    func testNoCreditsEndsTheCallWithAReason() {
+        let c = ConverseCore()
+        _ = c.opened()
+        let out = c.handle(["type": "error", "error": ["type": "insufficient_quota", "code": "credit_balance_exhausted",
+            "message": "You have no credits remaining."] as [String: Any]])
+        let fatal = out.compactMap { if case .fatal(let m) = $0 { return m } else { return nil } }
+        XCTAssertEqual(fatal.count, 1)
+        XCTAssertTrue(fatal.first?.contains("no credits left") ?? false)
+        XCTAssertTrue(c.turns.contains { $0.role == "system" && $0.text.contains("no credits left") })
+    }
+
+    /// A passing error (a truncate race, a rate limit) stays a shown error and
+    /// does not end the call.
+    func testOrdinaryErrorDoesNotEndTheCall() {
+        let c = ConverseCore()
+        _ = c.opened()
+        let out = c.handle(["type": "error", "error": ["type": "invalid_request_error", "code": "rate_limit_exceeded",
+            "message": "slow down"] as [String: Any]])
+        XCTAssertTrue(out.contains(.error("slow down")))
+        XCTAssertFalse(out.contains { if case .fatal = $0 { return true } else { return false } })
+    }
+
     func testBargeInStopsPlaybackAndTruncatesToWhatWasHeard() {
         let c = ConverseCore()
         _ = c.opened()
@@ -94,6 +119,37 @@ final class ConverseCoreTests: XCTestCase {
         let last = sends(c.toolResult(callId: "p1", name: "ask_worker", output: "{}"))
         XCTAssertEqual(last.map { $0["type"] as? String }, ["conversation.item.create", "response.create"])
         XCTAssertTrue(c.openCalls.isEmpty)
+    }
+
+    /// A fast tool answers while the reply that called it is still streaming.
+    /// OpenAI refuses response.create while a response is active, so the app
+    /// holds it until that response.done (the browser already did, review 12-22).
+    func testAResultDuringAnActiveReplyWaitsForItsDone() {
+        let c = ConverseCore()
+        _ = c.handle(["type": "response.created"])
+        _ = c.handle(["type": "response.function_call_arguments.done", "call_id": "f1", "name": "worker_status", "arguments": "{}"])
+        let early = sends(c.toolResult(callId: "f1", name: "worker_status", output: "{}"))
+        XCTAssertEqual(early.map { $0["type"] as? String }, ["conversation.item.create"], "the reply is still running")
+        let done = sends(c.handle(["type": "response.done", "response": ["output": [
+            ["type": "function_call", "call_id": "f1", "name": "worker_status", "arguments": "{}"],
+        ]]]))
+        XCTAssertEqual(done.map { $0["type"] as? String }, ["response.create"], "asked once, after the reply ended")
+    }
+
+    /// The saved record carries the audio that actually flowed, so the server's
+    /// per-call log can tell a silent call from a working one.
+    func testTheRecordCountsAudioBothWays() {
+        let c = ConverseCore()
+        _ = c.opened()
+        _ = c.audioChunk(Data(count: 4800))   // 100 ms of mic
+        _ = c.handle(["type": "response.output_audio.delta", "item_id": "a", "delta": pcm(4800)])   // 200 ms of reply
+        _ = c.handle(["type": "response.done", "response": ["usage": [
+            "input_token_details": ["audio_tokens": 7], "output_token_details": ["audio_tokens": 11]]]])
+        let u = c.record(id: "vx-1", rev: 1, ended: nil)["usage"] as? [String: Any]
+        XCTAssertEqual(u?["audio_in_ms"] as? Int, 100)
+        XCTAssertEqual(u?["audio_out_ms"] as? Int, 200)
+        XCTAssertEqual(u?["input_audio_tokens"] as? Int, 7)
+        XCTAssertEqual(u?["output_audio_tokens"] as? Int, 11)
     }
 
     func testTranscriptsBecomeOrderedTurns() {

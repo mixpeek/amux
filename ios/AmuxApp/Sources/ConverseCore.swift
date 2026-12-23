@@ -31,6 +31,9 @@ enum ConverseAction: Equatable {
     case state(String)
     /// A server error worth showing.
     case error(String)
+    /// An error no reconnect can fix (no credits, a bad key, no such model):
+    /// end the call and show why, instead of re-minting in a loop.
+    case fatal(String)
 }
 
 struct ConverseTurn: Equatable {
@@ -74,6 +77,28 @@ final class ConverseCore {
         "response.function_call_arguments.done", "response.done",
     ]
 
+    /// OpenAI error types and codes that a reconnect cannot fix. Each one
+    /// arrives as an error event right after the socket opens, then the socket
+    /// closes; retrying re-mints a key every few seconds and never connects
+    /// (owner's iPhone, 2026-12-22: the account had no credits, every call
+    /// read zero audio and showed nothing).
+    static let fatalCodes: Set<String> = [
+        "insufficient_quota", "credit_balance_exhausted", "billing_hard_limit_reached",
+        "invalid_api_key", "invalid_client_secret", "model_not_found", "account_deactivated",
+    ]
+
+    /// The owner-facing reason for a fatal error event, or nil when a retry may help.
+    static func fatalReason(_ e: [String: Any]?) -> String? {
+        let type = e?["type"] as? String ?? "", code = e?["code"] as? String ?? ""
+        guard fatalCodes.contains(type) || fatalCodes.contains(code) else { return nil }
+        if ["insufficient_quota", "credit_balance_exhausted", "billing_hard_limit_reached"].contains(code)
+            || type == "insufficient_quota" {
+            return "The OpenAI account amux uses has no credits left. Add credits at platform.openai.com/settings/organization/billing, then start the call again."
+        }
+        let msg = (e?["message"] as? String) ?? code
+        return "OpenAI refused the call (\(code.isEmpty ? type : code)): \(msg)"
+    }
+
     /// Resume context handed to a re-mint after a reconnect, bounded.
     static let resumeMaxChars = 4000
 
@@ -92,6 +117,19 @@ final class ConverseCore {
     /// and the model is asked to go on once, after the last one.
     private(set) var openCalls = Set<String>()
     private var responseActive = false
+    /// Every tool answered while the reply that called them was still running:
+    /// ask for the next reply on its response.done. OpenAI refuses a
+    /// response.create while one is active, so the answer was never spoken.
+    private var respondWhenDone = false
+    /// Milliseconds of mic audio sent and of reply audio received (pcm16 24 kHz
+    /// mono: 48 bytes a millisecond). The server logs these per call; without
+    /// them every native call read audio_in_ms=0 whether or not audio flowed.
+    private(set) var audioInMs = 0
+    private(set) var audioOutMs = 0
+    private var audioInBytes = 0
+    private var audioOutBytes = 0
+    private(set) var inputAudioTokens = 0
+    private(set) var outputAudioTokens = 0
     /// The assistant audio item currently being heard, and whether audio is
     /// still queued or playing for it.
     private(set) var playingItem: String?
@@ -230,6 +268,8 @@ final class ConverseCore {
                let pcm = Data(base64Encoded: b64), !pcm.isEmpty {
                 playingItem = item
                 playing = true
+                audioOutBytes += pcm.count
+                audioOutMs = audioOutBytes / 48
                 out.append(.play(itemId: item, pcm: pcm))
                 setState(muted ? "Muted" : "Speaking")
             }
@@ -246,15 +286,26 @@ final class ConverseCore {
             responseActive = false
             responses += 1
             let r = ev["response"] as? [String: Any] ?? [:]
+            if let u = r["usage"] as? [String: Any] {
+                inputAudioTokens += (u["input_token_details"] as? [String: Any])?["audio_tokens"] as? Int ?? 0
+                outputAudioTokens += (u["output_token_details"] as? [String: Any])?["audio_tokens"] as? Int ?? 0
+            }
             for o in r["output"] as? [[String: Any]] ?? [] where (o["type"] as? String) == "function_call" {
                 out.append(contentsOf: toolCall(o["call_id"] as? String, o["name"] as? String, o["arguments"] as? String, at: t))
+            }
+            if respondWhenDone && openCalls.isEmpty {
+                respondWhenDone = false
+                out.append(.send(["type": "response.create"]))
             }
             if !playing { setState(muted ? "Muted" : "Listening") }
         case "error":
             let e = ev["error"] as? [String: Any]
             let msg = (e?["message"] as? String) ?? (e?["code"] as? String) ?? "error"
+            if let why = Self.fatalReason(e) {
+                note("Error: " + why)
+                out.append(.fatal(why))
             // Truncating an item the server already dropped is harmless noise.
-            if !msg.contains("truncate") { out.append(.error(msg)) }
+            } else if !msg.contains("truncate") { out.append(.error(msg)) }
         default:
             break
         }
@@ -299,7 +350,9 @@ final class ConverseCore {
                 ] as [String: AnyHashable],
             ]),
         ]
-        if openCalls.isEmpty { out.append(.send(["type": "response.create"])) }
+        if openCalls.isEmpty {
+            if responseActive { respondWhenDone = true } else { out.append(.send(["type": "response.create"])) }
+        }
         out.append(.save)
         return out
     }
@@ -307,6 +360,8 @@ final class ConverseCore {
     /// A mic chunk to send, or nothing while muted.
     func audioChunk(_ pcm16: Data) -> [String: AnyHashable]? {
         guard !muted, !pcm16.isEmpty else { return nil }
+        audioInBytes += pcm16.count
+        audioInMs = audioInBytes / 48
         return ["type": "input_audio_buffer.append", "audio": pcm16.base64EncodedString()]
     }
 
@@ -339,7 +394,9 @@ final class ConverseCore {
             "engine": "openai-native",
             "started_at": Int(startedAt.timeIntervalSince1970 * 1000),
             "turns": turns.map(\.json),
-            "usage": ["tool_calls": toolCalls, "responses": responses],
+            "usage": ["tool_calls": toolCalls, "responses": responses,
+                      "audio_in_ms": audioInMs, "audio_out_ms": audioOutMs,
+                      "input_audio_tokens": inputAudioTokens, "output_audio_tokens": outputAudioTokens],
             "rev": rev,
         ]
         if let ended { r["ended_at"] = Int(ended.timeIntervalSince1970 * 1000) }

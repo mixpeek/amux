@@ -246,6 +246,11 @@ then "what did the review say".
 Status: built 2026-12-18. Open item: the native iOS call asks for its next
 reply in its own code, so the reply-order fix there needs an iOS build.
 
+Status: 2026-12-22. The iOS app now holds a tool result's `response.create`
+until the running reply's `response.done`, as the page does
+(`ConverseCoreTests.testAResultDuringAnActiveReplyWaitsForItsDone`). It reaches
+the phone in the next TestFlight build.
+
 ## 12. GPT-Live is the voice, and it can be shown things
 
 Set by the owner, 2026-12-19: "integrate gpt-live-1.2 the new voice model (this
@@ -363,3 +368,34 @@ be attached to: its tools run through the app, and its log is written from its
 saves (`converse_log.rs`), as are typed lines. Open: the `<worker>@converse`
 lane is no longer used by OpenAI calls; its code and the page's `ask_worker`
 handler can be removed.
+
+## 15. A call that cannot connect says why
+
+Found 2026-12-22 (the owner's 6:15 PM screenshot: a call on primis-live that
+showed "Nothing has happened yet"). The OpenAI account amux uses ran out of
+credits. OpenAI still mints the session key, then sends `insufficient_quota` /
+`credit_balance_exhausted` on the socket and closes it with code 1013. The
+iPhone app treated the close as a network drop, reset its retry count before
+the socket had proven itself, and re-minted a key every few seconds with no
+audio and nothing on screen.
+
+- An error no reconnect can fix (no credits, a bad key, no such model) ends
+  the call and says what to do, in the app (`ConverseCore.fatalCodes`) and on
+  the page (`_VX_FATAL`).
+- The app counts a connection only after OpenAI's first event, and a network
+  change no longer resets the retry count, so a refused socket stops after 5
+  tries.
+- Each native reconnect and error reaches the server log as a
+  `converse_native_reconnect` / `converse_native_error` beacon, with OpenAI's
+  reason.
+- The app's saved record carries `audio_in_ms`, `audio_out_ms` and audio
+  tokens. Before, every native call logged zero audio whether or not audio
+  flowed.
+- The app's user agent is `AmuxApp/<build>`, so a report names the build.
+
+How to verify: `ConverseCoreTests` (no-credits, ordinary-error and audio-count
+cases) and `e2e/converse-fatal.test.mjs`. On a live call with no credits, the
+call ends with "The OpenAI account amux uses has no credits left".
+
+Status: built 2026-12-22. Converse itself works again once the account has
+credits.

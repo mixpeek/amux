@@ -49,6 +49,12 @@ final class ConverseBridge: NSObject {
     private var saveScheduled = false
     private var reconnectTries = 0
     private var reconnecting = false
+    /// Why the last reconnect happened, pushed to the page so it reaches the
+    /// call's log and the server (the reason used to live only in os_log).
+    private var reconnectWhy = ""
+    /// True once the open socket has delivered its first server event. Only
+    /// then is the connection proven and the retry count reset.
+    private var socketProven = false
     private var pathMonitor: NWPathMonitor?
     private var lastPathKey = ""
     private var pushTimer: Timer?   // main thread
@@ -182,7 +188,7 @@ final class ConverseBridge: NSObject {
         }
         worker = w; conversationId = id; server = s; token = t
         core = ConverseCore()
-        active = true; rev = 0; reconnectTries = 0; lastError = ""
+        active = true; rev = 0; reconnectTries = 0; lastError = ""; reconnectWhy = ""
         cvLog.info("converse_native verdict=start worker=\(w, privacy: .public) id=\(id, privacy: .public)")
         do {
             let session = AVAudioSession.sharedInstance()
@@ -294,9 +300,14 @@ final class ConverseBridge: NSObject {
         // URLSessionWebSocketTask has no open callback; the first send is
         // queued until the handshake completes.
         apply(core?.opened() ?? [])
-        reconnecting = false
-        reconnectTries = 0
-        cvLog.info("converse_native verdict=connected worker=\(self.worker, privacy: .public)")
+        // NOT CONNECTED YET. URLSessionWebSocketTask has no open callback, so a
+        // socket whose handshake OpenAI refuses fails on its first receive.
+        // Resetting the retry count here made that loop forever: a fresh key
+        // minted every few seconds, no audio, and no error (owner's iPhone,
+        // 2026-12-22, every call audio_in_ms=0). The count resets on the first
+        // server event instead (receive).
+        socketProven = false
+        cvLog.info("converse_native verdict=socket_opened worker=\(self.worker, privacy: .public) try=\(self.reconnectTries)")
     }
 
     private func receive(_ task: URLSessionWebSocketTask, gen: Int) {
@@ -314,6 +325,13 @@ final class ConverseBridge: NSObject {
                     case .data(let d): data = d
                     @unknown default: data = nil
                     }
+                    if !self.socketProven {
+                        self.socketProven = true
+                        self.reconnecting = false
+                        self.reconnectTries = 0
+                        cvLog.info("converse_native verdict=connected worker=\(self.worker, privacy: .public)")
+                        self.push()
+                    }
                     if let data, let ev = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let core = self.core {
                         self.apply(core.handle(ev, playedMs: self.playedFrames / 24))
                     }
@@ -329,7 +347,9 @@ final class ConverseBridge: NSObject {
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         reconnectTries += 1
+        reconnectWhy = why
         cvLog.warning("converse_native verdict=reconnect try=\(self.reconnectTries) worker=\(self.worker, privacy: .public) why=\(why, privacy: .public)")
+        core?.note("Reconnecting (try \(reconnectTries) of 5): " + why)
         if reconnectTries > 5 { fail(why); return }
         reconnecting = true
         push(state: "Reconnecting")
@@ -350,6 +370,7 @@ final class ConverseBridge: NSObject {
 
     private func apply(_ actions: [ConverseAction]) {
         var stateChanged = false
+        var fatal: String?
         for a in actions {
             switch a {
             case .send(let ev): send(ev)
@@ -362,7 +383,14 @@ final class ConverseBridge: NSObject {
                 lastError = m
                 cvLog.error("converse_native verdict=realtime_error error=\(m, privacy: .public)")
                 stateChanged = true
+            case .fatal(let m):
+                fatal = m
             }
+        }
+        if let fatal {
+            cvLog.error("converse_native verdict=realtime_fatal worker=\(self.worker, privacy: .public) error=\(fatal, privacy: .public)")
+            fail(fatal)
+            return
         }
         if stateChanged { updateNowPlaying(); push() }
     }
@@ -572,15 +600,19 @@ final class ConverseBridge: NSObject {
         let m = NWPathMonitor()
         lastPathKey = ""
         m.pathUpdateHandler = { [weak self] path in
-            let key = "\(path.status)|" + path.availableInterfaces.map(\.name).joined(separator: ",")
+            // Status and Wi-Fi vs cellular only. Keying on every interface name
+            // made a VPN tunnel coming and going, or a reordered list, count as
+            // a network change and open a new socket each time.
+            let key = "\(path.status)|wifi=\(path.usesInterfaceType(.wifi))|cell=\(path.usesInterfaceType(.cellular))"
             self?.q.async {
                 guard let self, self.active else { return }
                 let changed = !self.lastPathKey.isEmpty && key != self.lastPathKey
                 self.lastPathKey = key
                 // Wi-Fi to cellular (or back) kills the socket silently; open a
                 // new one now rather than waiting for a send to fail.
+                // The retry count is not reset here: a socket OpenAI refuses
+                // would otherwise retry forever across network blips.
                 if changed, path.status == .satisfied, !self.reconnecting {
-                    self.reconnectTries = 0
                     self.retryOrFail("network changed")
                 }
             }
@@ -707,6 +739,8 @@ final class ConverseBridge: NSObject {
             "conversation_id": conversationId,
             "turns": Array(turns),
             "error": lastError,
+            "reconnect_tries": reconnectTries,
+            "reconnect_why": reconnectWhy,
             // What this build does itself, so the page does not do it twice.
             "caps": ["context", "idle", "say"],
         ]

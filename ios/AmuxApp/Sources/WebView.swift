@@ -42,7 +42,12 @@ struct WebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
-        webView.customUserAgent = (webView.value(forKey: "userAgent") as? String ?? "") + " AmuxApp"
+        // "AmuxApp/<build>": every page request and beacon then says which app
+        // build sent it. A native bug report could not tell an old TestFlight
+        // build from current code (2026-12-22). Readers match the "AmuxApp"
+        // substring, and location.rs already parses "AmuxApp/<n>".
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        webView.customUserAgent = (webView.value(forKey: "userAgent") as? String ?? "") + " AmuxApp/" + build
         // .never, NOT .automatic. The dashboard ships `viewport-fit=cover` and
         // 39 `env(safe-area-inset-*)` rules, so it already carves the notch and
         // the home indicator itself. `.automatic` makes UIKit inset the scroll

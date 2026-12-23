@@ -540,8 +540,8 @@ pub(crate) fn tools_text(worker: &str) -> String {
            amux_session says whether a worker is working or waiting, amux_ask asks a worker in reach and \
            waits, amux_troubleshoot says what is wrong. You may act on other workers {worker} may message \
            (the context names them); a call outside that reach is refused with the reason. To message one, \
-           call amux_call POST /api/sessions/<name>/send with the text. Match a spoken name to the closest \
-           name in the context; ask only when two fit."
+           use message_worker. amux_ask waits about twenty seconds; a slower reply comes later as a live \
+           update. Match a spoken name to the closest name in the context; ask only when two fit."
     )
 }
 
@@ -581,10 +581,13 @@ pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) 
          - Never guess at progress, files or results. If the context and worker_status do not say, find out \
            with a tool.\n\n\
          # Tools\n\
-         Before a tool, say one short preamble such as \"Checking.\" or \"One moment, asking its chat.\" \
+         Before a tool, say one short preamble such as \"Checking.\" or \"One moment, asking it.\" \
          Call several tools in the same turn when a request needs more than one.\n\
          {tools}\n\n\
          # Confirmation\n{confirmation}\n\n\
+         # Length and language\n\
+         Answer in one or two short sentences; give more only when the owner asks. Speak English unless \
+         the owner speaks to you in another language.\n\n\
          # Unclear audio\n\
          If you did not catch what the owner said, or it was background noise, ask them to repeat it in a \
          few words. Do not act on a guess.\n\n\
@@ -610,7 +613,7 @@ pub(crate) fn with_resume(base: String, resume: &str) -> String {
     }
     let n = r.chars().count();
     let tail: String = r.chars().skip(n.saturating_sub(RESUME_MAX_CHARS)).collect();
-    format!("{base}\n\nThis conversation was interrupted by a network change and has resumed. \
+    format!("{base}\n\nThis conversation was interrupted (a dropped connection or the session's time limit) and has resumed. \
              Do not greet the owner again; continue from here. The conversation so far:\n{tail}")
 }
 

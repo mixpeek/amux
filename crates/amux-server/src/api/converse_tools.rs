@@ -653,10 +653,22 @@ pub(crate) fn plan_with(registry: &[toml::Table], worker: &str, name: &str, raw_
                     return Plan::Refuse { code: "owner_only_refused", why: format!("{why}; the owner does this in the dashboard") };
                 }
             }
+            let mut args = args;
+            if tool == "ask" {
+                // A voice turn cannot hold the owner for minutes: amux_ask waits
+                // up to 600 s for a reply, past the app's 200 s tool timeout, so
+                // the call reported an error while the ask still ran. Wait a voice
+                // turn; a later reply arrives as a live update (tell_worker's path).
+                let asked = args.get("wait_s").and_then(Value::as_f64).filter(|w| w.is_finite()).unwrap_or(VOICE_ASK_WAIT_S);
+                if let Value::Object(m) = &mut args { m.insert("wait_s".into(), json!(asked.min(VOICE_ASK_WAIT_S))); }
+            }
             Plan::Mcp { tool: tool.to_string(), args }
         }
     }
 }
+
+/// The longest amux_ask waits inside a voice call, in seconds.
+pub(crate) const VOICE_ASK_WAIT_S: f64 = 20.0;
 
 /// The hop identity of a call made AS the worker: its session header, a run
 /// token when the lane is covered by worker identity, and the Converse via.
@@ -1332,6 +1344,11 @@ mod tests {
         assert!(matches!(files(json!({"action": "search"})), Plan::Refuse { .. }));
         assert!(matches!(files(json!({"action": "write"})), Plan::Refuse { .. }), "read only");
         // A name with no worker behind it is refused, never passed on unchecked.
+        // A voice turn waits at most VOICE_ASK_WAIT_S for amux_ask, whatever the model asked for.
+        let long = plan_with(&registry(), "w1", "amux_ask", &json!({"worker": "peer-in-group", "text": "hi", "wait_s": 600}), &reach);
+        assert!(matches!(&long, Plan::Mcp { args, .. } if args["wait_s"] == json!(VOICE_ASK_WAIT_S)), "{long:?}");
+        let short = plan_with(&registry(), "w1", "amux_ask", &json!({"worker": "peer-in-group", "text": "hi", "wait_s": 8}), &reach);
+        assert!(matches!(&short, Plan::Mcp { args, .. } if args["wait_s"] == json!(8.0)), "{short:?}");
         for tool in ["amux_ask", "amux_session"] {
             let p = plan_with(&registry(), "w1", tool, &json!({"worker": "deleted-or-misspelled", "text": "hi"}), &|_: &str| None);
             assert_eq!(p, Plan::Refuse { code: "converse_tool_bad_args", why: "no worker named deleted-or-misspelled".into() }, "{tool}");
