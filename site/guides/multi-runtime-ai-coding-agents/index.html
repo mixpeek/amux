@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Claude Code vs Codex vs Gemini CLI: Running a Multi-Runtime AI Agent Fleet — amux</title>
+  <title>Run Claude Code, Codex and Gemini CLI Together (2026): One Board, One Phone | amux</title>
   <meta name="description" content="How to run Claude Code, OpenAI Codex, and Gemini CLI agents together in one fleet. Strengths of each runtime, when to mix them, and how amux orchestrates all three from one dashboard.">
   <link rel="canonical" href="https://amux.io/guides/multi-runtime-ai-coding-agents/">
   <link rel="stylesheet" href="/style.css?v=20261212">
@@ -16,11 +16,11 @@
   {
     "@context": "https://schema.org",
     "@type": "Article",
-    "headline": "Claude Code vs Codex vs Gemini CLI: Running a Multi-Runtime AI Agent Fleet",
+    "headline": "Run Claude Code, Codex and Gemini CLI Together: One Board, One Phone",
     "description": "How to run Claude Code, OpenAI Codex, and Gemini CLI agents together in one fleet. Strengths of each runtime, when to mix them, and how amux orchestrates all three from one dashboard.",
     "url": "https://amux.io/guides/multi-runtime-ai-coding-agents/",
     "datePublished": "2026-09-07",
-    "dateModified": "2026-09-07",
+    "dateModified": "2026-12-23",
     "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"},
     "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"},
     "image": "https://amux.io/og/guides-multi-runtime-ai-coding-agents.jpg",
@@ -35,8 +35,13 @@
     "mainEntity": [
       {
         "@type": "Question",
+        "name": "How do I run Claude Code, Codex and Gemini CLI together?",
+        "acceptedAnswer": {"@type": "Answer", "text": "To run Claude Code, Codex and Gemini CLI together, start each one as its own worker in its own terminal and git worktree, give them one shared task board so two agents never take the same job, and watch them from one dashboard. With amux that is three commands: amux exec api --provider claude, amux exec data --provider codex, amux exec docs --provider gemini. Each worker claims cards from the same kanban board, resumes after a usage limit, and shows up on the amux iPhone app."}
+      },
+      {
+        "@type": "Question",
         "name": "What is the difference between Claude Code, Codex, and Gemini CLI?",
-        "acceptedAnswer": {"@type": "Answer", "text": "Claude Code is Anthropic's terminal-based agent, strongest at complex refactoring and system-level reasoning. OpenAI Codex CLI is MIT-licensed, fast, and excels at Python and data work. Gemini CLI targets long-context tasks and has a generous free tier. All three run as terminal agents that can write, edit, and test code autonomously."}
+        "acceptedAnswer": {"@type": "Answer", "text": "Claude Code is Anthropic's terminal-based agent, strongest at complex refactoring and system-level reasoning. OpenAI Codex CLI is MIT-licensed, fast, and excels at Python and data work. Gemini CLI targets long-context tasks; since June 18, 2026 it serves Google's enterprise plans, and free and individual accounts use Antigravity CLI instead. All three run as terminal agents that can write, edit, and test code autonomously."}
       },
       {
         "@type": "Question",
@@ -56,7 +61,7 @@
       {
         "@type": "Question",
         "name": "How does cost compare between Claude Code, Codex, and Gemini CLI?",
-        "acceptedAnswer": {"@type": "Answer", "text": "Codex CLI is MIT-licensed and free to self-host; API costs depend on your OpenAI tier. Gemini CLI has a free tier (1,500 requests/day on the standard model). Claude Code uses Anthropic API pricing — Sonnet is the recommended daily-driver for cost-quality balance. In a mixed fleet, use cheaper runtimes for high-volume mechanical tasks and Claude Code for complex reasoning."}
+        "acceptedAnswer": {"@type": "Answer", "text": "Codex CLI is MIT-licensed and free to self-host; API costs depend on your OpenAI tier. Gemini CLI comes with Google's enterprise plans; its free individual tier ended on June 18, 2026. Claude Code uses a Claude plan or Anthropic API pricing; Sonnet is the recommended daily-driver for cost-quality balance. In a mixed fleet, use cheaper runtimes for high-volume mechanical tasks and Claude Code for complex reasoning."}
       },
       {
         "@type": "Question",
@@ -69,17 +74,17 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/nav.css?v=20261220">
   <meta property="og:image" content="https://amux.io/og/guides-multi-runtime-ai-coding-agents.jpg">
-  <meta property="og:image:alt" content="Claude Code vs Codex vs Gemini CLI: Running a Multi-Runtime AI Agent Fleet">
+  <meta property="og:image:alt" content="Run Claude Code, Codex and Gemini CLI Together: One Board, One Phone">
   <meta property="og:image:height" content="630">
   <meta property="og:image:width" content="1200">
-  <meta property="og:title" content="Claude Code vs Codex vs Gemini CLI: Running a Multi-Runtime AI Agent Fleet — amux">
+  <meta property="og:title" content="Run Claude Code, Codex and Gemini CLI Together (2026): One Board, One Phone">
   <meta property="og:description" content="How to run Claude Code, OpenAI Codex, and Gemini CLI agents together in one fleet. Strengths of each runtime, when to mix them, and how amux orchestrates all three from one dashboard.">
   <meta property="og:url" content="https://amux.io/guides/multi-runtime-ai-coding-agents/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://amux.io/og/guides-multi-runtime-ai-coding-agents.jpg">
-  <meta name="twitter:title" content="Claude Code vs Codex vs Gemini CLI: Running a Multi-Runtime AI Agent Fleet — amux">
+  <meta name="twitter:title" content="Run Claude Code, Codex and Gemini CLI Together (2026): One Board, One Phone">
   <meta name="twitter:description" content="How to run Claude Code, OpenAI Codex, and Gemini CLI agents together in one fleet. Strengths of each runtime, when to mix them, and how amux orchestrates all three from one dashboard.">
   <script src="/site.js?v=20261220"></script>
 </head>
@@ -121,19 +126,25 @@
   <main>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/guides/">Guides</a> <span class="sep">›</span> <span>Multi-Runtime AI Coding Agents</span></div>
 
-    <h1>Claude Code vs Codex vs Gemini CLI: Running a Multi-Runtime AI Agent Fleet</h1>
-    <p class="subtitle"><span class="updated-badge">September 2026</span> — orchestrating Claude Code, OpenAI Codex, and Gemini CLI agents from one dashboard</p>
+    <h1>Run Claude Code, Codex and Gemini CLI Together: One Board, One Phone</h1>
+    <p class="subtitle"><span class="updated-badge">Updated December 2026</span> How to run Claude Code, OpenAI Codex CLI and Gemini CLI side by side, on one task board, and steer them from your phone</p>
 
-    <!-- EXP-081 rides on running-10-plus-agents; this page gets no separate experiment yet -->
-    <div style="background:var(--green,#2e7d32);color:var(--bg);border-radius:8px;padding:0.85rem 1.25rem;margin:1.25rem 0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem">
-      <span style="font-weight:600">amux runs Claude Code, Codex, and Gemini CLI agents from one dashboard — open source, 394+ stars.</span>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="background:#000;color:#fff;padding:0.45rem 1rem;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;font-size:0.9rem" onclick="posthog&&posthog.capture('multi_runtime_guide_github_cta_click')">View amux on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;font-size:0.92rem;line-height:1.7;">
+      <strong>Short answer:</strong> to run Claude Code, Codex and Gemini CLI together, start each one as its own worker in its own terminal and git worktree, give them one shared task board so two agents never take the same job, and watch them from one dashboard. With amux that is three commands (<code>amux exec api --provider claude</code>, <code>amux exec data --provider codex</code>, <code>amux exec docs --provider gemini</code>). Each worker claims cards from the same kanban board, resumes after a usage limit, and shows up on the amux iPhone app.
+    </div>
+
+    <div class="cta-box" data-cta-loc="cloud-inline-top">
+      <p style="margin:0;"><strong>amux Cloud:</strong> your agents keep running when your laptop sleeps, on your own server at <code>yourname.amux.io</code>, and you steer them from your phone. Bring the Claude, ChatGPT and Google plans you already pay for. From $39/mo, or self-host free.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=multi-runtime-ai-coding-agents">Start amux Cloud</a>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">View on GitHub</a>
+      </div>
     </div>
 
     <p>You don't have to pick one AI coding runtime. Claude Code, OpenAI Codex CLI, and Gemini CLI each have different strengths — and a mature agent workflow uses all three in parallel, each assigned to the tasks it handles best. amux is the control plane that makes this work: one dashboard, one kanban board, one phone view, regardless of which runtime each agent uses.</p>
 
     <div style="background:var(--surface-2);border-left:3px solid var(--accent,var(--accent));padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
-      <strong>Quick answer:</strong> Use Claude Code for complex reasoning and refactoring, Codex for Python scripts and data pipelines, Gemini CLI for long-context tasks and free-tier work. Run all three in amux — they share the same kanban board, you monitor all from your phone, and usage-limit resume and stall alerts cover all sessions.
+      <strong>Quick answer:</strong> Use Claude Code for complex reasoning and refactoring, Codex for Python scripts and data pipelines, Gemini CLI for long-context analysis where your Google plan still includes it. Run all three in amux — they share the same kanban board, you monitor all from your phone, and usage-limit resume and stall alerts cover all sessions.
     </div>
 
     <h2>How Claude Code, Codex, and Gemini CLI differ</h2>
@@ -168,9 +179,9 @@
         </tr>
         <tr style="border-bottom:1px solid var(--border,var(--rule))">
           <td style="padding:0.6rem 0.75rem"><strong>Gemini CLI</strong></td>
-          <td style="padding:0.6rem 0.75rem">Gemini 2.0 Flash / Pro</td>
+          <td style="padding:0.6rem 0.75rem">Gemini models</td>
           <td style="padding:0.6rem 0.75rem">Long-context analysis, documentation, codebase Q&amp;A</td>
-          <td style="padding:0.6rem 0.75rem">Free tier (1,500 req/day); Workspace for heavy use</td>
+          <td style="padding:0.6rem 0.75rem">Enterprise plans; free and individual accounts moved to Antigravity CLI on June 18, 2026</td>
           <td style="padding:0.6rem 0.75rem">1M tokens</td>
           <td style="padding:0.6rem 0.75rem">Apache 2.0</td>
         </tr>
@@ -182,7 +193,7 @@
     <ul>
       <li><strong>Cost tiering:</strong> put Claude Opus on the highest-complexity implementation tasks; use Codex on the high-volume mechanical work (migrations, test generation, linting fixes). You get Opus-quality output where it matters and Codex-speed output where it doesn't.</li>
       <li><strong>Context size:</strong> Gemini's 1M-token context handles the "understand this whole codebase" prompt that would overflow a Claude session. Use Gemini for the analysis pass, Claude Code for the implementation.</li>
-      <li><strong>Free tier cadence:</strong> Gemini's 1,500 requests/day free tier covers low-priority tasks like documentation refreshes and README updates at zero API cost. Save your Anthropic credits for work that needs Claude's reasoning.</li>
+      <li><strong>Use the seats you already pay for:</strong> if your team has a ChatGPT plan, Codex CLI is included; if your company has Gemini CLI through an enterprise Google plan, it can take the analysis and documentation work. Save your Anthropic usage for the work that needs Claude's reasoning. Gemini CLI's free individual tier ended on June 18, 2026, when Google moved those users to <a href="/guides/gemini-cli-to-antigravity-cli/">Antigravity CLI</a>.</li>
       <li><strong>Specialization by language:</strong> Codex trained heavily on Python-heavy GitHub data and performs especially well on data science, scripting, and ML tasks. Claude Code excels at system-level work (Rust, Go, multi-service architectures).</li>
     </ul>
 
@@ -195,11 +206,11 @@ amux register auth-agent --dir ~/Dev/myproject --yolo
 amux start auth-agent              # launches Claude Code
 
 # Codex session (same project, different task)
-amux register data-pipeline --dir ~/Dev/myproject --yolo --runtime codex
+amux register data-pipeline --dir ~/Dev/myproject --yolo --provider codex
 amux start data-pipeline           # launches Codex CLI
 
 # Gemini CLI session (long-context analysis)
-amux register codebase-qa --dir ~/Dev/myproject --yolo --runtime gemini
+amux register codebase-qa --dir ~/Dev/myproject --yolo --provider gemini
 amux start codebase-qa             # launches Gemini CLI</code></pre>
 
     <p>All three sessions appear on the same dashboard. The board shows which session owns which task, regardless of runtime.</p>
@@ -207,13 +218,12 @@ amux start codebase-qa             # launches Gemini CLI</code></pre>
     <h3>Shared kanban board across runtimes</h3>
     <p>The amux kanban board is runtime-agnostic. Tasks are plain text with a status field. Any session — Claude Code, Codex, or Gemini — can claim, work, and close a task. Your CLAUDE.md (or equivalent per-runtime config) tells each agent how to interact with the board API.</p>
 
-    <pre><code># For Codex and Gemini sessions, add to their system prompt:
-# Board API: GET $AMUX_URL/api/board → claim tasks via POST /api/board/TASK_ID/claim
-# When done: PATCH /api/board/TASK_ID {"status":"done","desc":"Result: ..."}
-
-# Auto-drain (September 2026): sessions self-assign their next task when idle
-amux board drain on auth-agent      # Claude Code agent auto-drains
-amux board drain on data-pipeline   # Codex agent auto-drains</code></pre>
+    <pre><code># Every worker, whatever its runtime, uses the same board verbs:
+amux board add "Migrate the billing tables"   # a card any worker can take
+amux board claim AMUX-123                     # atomic: a second claim is refused
+amux board lease                              # the card you hold, or the next one to take
+# Idle workers take the next backlog card themselves when the scope switch
+# AMUX_DISPATCH_BACKLOG_WHEN_IDLE=1 is set for them (Scope tab)</code></pre>
 
     <h3>Phone monitoring across all runtimes</h3>
     <p>The amux iOS app and PWA show all sessions in one list, regardless of runtime. Peek output, send a steering message, restart a crashed session — all from your phone, all runtimes unified.</p>
@@ -231,8 +241,8 @@ amux board drain on data-pipeline   # Codex agent auto-drains</code></pre>
       <tbody>
         <tr style="border-bottom:1px solid var(--border,var(--rule))">
           <td style="padding:0.6rem 0.75rem">Solo developer (1–3 agents)</td>
-          <td style="padding:0.6rem 0.75rem">2x Claude Code + 1x Gemini CLI</td>
-          <td style="padding:0.6rem 0.75rem">Claude Code for impl, Gemini for doc/analysis at free tier</td>
+          <td style="padding:0.6rem 0.75rem">2x Claude Code + 1x Codex</td>
+          <td style="padding:0.6rem 0.75rem">Claude Code for implementation, Codex to review and for scripts on a ChatGPT plan</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border,var(--rule))">
           <td style="padding:0.6rem 0.75rem">Small team (4–10 agents)</td>
@@ -255,9 +265,9 @@ amux board drain on data-pipeline   # Codex agent auto-drains</code></pre>
     <pre><code># Gemini session: analyze and queue tasks
 amux send codebase-qa "Read the full codebase in packages/api/, identify the 10 highest-priority tech-debt items, and add each as a board task: amux board add 'Fix: [item]'"
 
-# Claude Code sessions: pick up and implement those tasks automatically
-amux board drain on auth-agent
-amux board drain on payments-agent</code></pre>
+# Claude Code sessions: each claims the next card when it is free
+# (set AMUX_DISPATCH_BACKLOG_WHEN_IDLE=1 for them in the Scope tab)
+amux send auth-agent "Take the next card from the board with amux board lease"</code></pre>
 
     <h3>Cost-optimized test generation</h3>
     <p>Test generation is high-volume but mechanical. Assign Codex sessions to generate tests in parallel — Codex is fast and handles the pattern-matching work well. Reserve Claude Code sessions for the business logic that needs deeper reasoning.</p>
@@ -275,9 +285,9 @@ amux board drain on payments-agent</code></pre>
     <ol>
       <li><strong>Install amux:</strong> <code>curl -fsSL https://amux.io/install.sh | bash</code></li>
       <li><strong>Install each runtime</strong> you plan to use: <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">Claude Code</a>, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>, <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a></li>
-      <li><strong>Register sessions by runtime:</strong> <code>amux register &lt;name&gt; --runtime &lt;claude|codex|gemini&gt;</code></li>
+      <li><strong>Register sessions by runtime:</strong> <code>amux register &lt;name&gt; --provider &lt;claude|codex|gemini&gt;</code></li>
       <li><strong>Write a shared CLAUDE.md</strong> with the board API calls and task-claiming workflow — reference <a href="/guides/claude-md-templates/">CLAUDE.md templates</a></li>
-      <li><strong>Enable auto-drain</strong> so idle sessions self-assign: <code>amux board drain on &lt;session&gt;</code></li>
+      <li><strong>Let idle workers take the next card</strong>: set <code>AMUX_DISPATCH_BACKLOG_WHEN_IDLE=1</code> for them in the Scope tab</li>
       <li><strong>Monitor from your phone</strong> — all runtimes in one dashboard view</li>
     </ol>
 
@@ -293,8 +303,11 @@ amux board drain on payments-agent</code></pre>
 
     <h2>Frequently asked questions</h2>
 
+    <h3>How do I run Claude Code, Codex and Gemini CLI together?</h3>
+    <p>To run Claude Code, Codex and Gemini CLI together, start each one as its own worker in its own terminal and git worktree, give them one shared task board so two agents never take the same job, and watch them from one dashboard. With amux that is three commands: <code>amux exec api --provider claude</code>, <code>amux exec data --provider codex</code>, <code>amux exec docs --provider gemini</code>. Each worker claims cards from the same kanban board, resumes after a usage limit, and shows up on the <a href="/features/mobile-pwa/">amux iPhone app</a>.</p>
+
     <h3>What is the difference between Claude Code, Codex, and Gemini CLI?</h3>
-    <p>Claude Code is Anthropic's terminal-based agent, strongest at complex refactoring and system-level reasoning. OpenAI Codex CLI is MIT-licensed, fast, and excels at Python and data work. Gemini CLI targets long-context tasks (1M-token window) and has a generous free tier. All three run as terminal agents that can write, edit, and test code autonomously.</p>
+    <p>Claude Code is Anthropic's terminal-based agent, strongest at complex refactoring and system-level reasoning. OpenAI Codex CLI is MIT-licensed, fast, and excels at Python and data work. Gemini CLI targets long-context tasks (1M-token window); since June 18, 2026 it serves Google's enterprise plans, and free and individual accounts use Antigravity CLI instead. All three run as terminal agents that can write, edit, and test code autonomously.</p>
 
     <h3>Can I run Claude Code and Codex agents in the same project?</h3>
     <p>Yes. With amux, each agent is an independent session. You can assign Claude Code sessions to architecture and refactoring tasks, Codex sessions to Python scripts and data pipelines, and Gemini CLI sessions to documentation and long-context analysis — all monitored from one dashboard.</p>
@@ -303,13 +316,15 @@ amux board drain on payments-agent</code></pre>
     <p>Claude Code has the most mature recovery story when paired with amux. Claude Code compacts its own context at a threshold amux lets you set, usage limits resume at the provider's reset, and on macOS workers return after a reboot. Codex and Gemini CLI work well for bounded tasks where the session is likely to complete within a few hours.</p>
 
     <h3>How does cost compare between the three runtimes?</h3>
-    <p>Codex CLI is MIT-licensed (free); you pay for OpenAI API usage. Gemini CLI has a free tier (1,500 requests/day on Gemini 2.0 Flash). Claude Code bills through Anthropic API pricing — Sonnet is the recommended daily driver for cost-quality balance. In a mixed fleet, route high-volume mechanical work to Codex or Gemini and reserve Claude for tasks requiring deep reasoning.</p>
+    <p>Codex CLI is MIT-licensed (free); you pay for OpenAI API usage. Gemini CLI comes with Google's enterprise plans; its free individual tier ended on June 18, 2026. Claude Code bills through a Claude plan or Anthropic API pricing; Sonnet is the recommended daily driver for cost-quality balance. In a mixed fleet, route high-volume mechanical work to Codex or Gemini and reserve Claude for tasks requiring deep reasoning.</p>
 
     <h3>Does amux support Gemini CLI agents?</h3>
     <p>Yes. amux registers any terminal process. Start Gemini CLI in a tmux window, register it, and it appears on the dashboard alongside Claude Code and Codex sessions with the same peek, steer, usage-limit resume, and stall alerts.</p>
 
     <h2>Related guides</h2>
     <ul>
+      <li><a href="/guides/claude-code-vs-codex-vs-gemini-cli/">Claude Code vs Codex vs Gemini CLI: which runtime is best at what</a></li>
+      <li><a href="/guides/multi-runtime-agent-setup/">Multi-runtime agent setup, step by step</a></li>
       <li><a href="/guides/running-10-plus-agents/">Running 10+ AI coding agents in parallel</a></li>
       <li><a href="/guides/claude-md-templates/">CLAUDE.md templates for agent fleets</a></li>
       <li><a href="/guides/agentic-engineering/">Agentic engineering — building an AI engineering team</a></li>
