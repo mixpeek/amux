@@ -156,21 +156,51 @@ pub(crate) fn export_doc(state: &AppState) -> Result<Value, String> {
     }))
 }
 
-/// Who may write instance configuration: the human. A request that names a
-/// session is an agent, refused unless AMUX_SCOPE_WRITE_AGENTS=1 (same policy
-/// as /api/scope). Returns the refusal text, or None when allowed.
-pub(crate) fn agent_write_refusal(headers: &HeaderMap, what: &str) -> Option<String> {
-    let actor = headers
-        .get("x-amux-session")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    (!actor.is_empty() && std::env::var("AMUX_SCOPE_WRITE_AGENTS").ok().as_deref() != Some("1"))
-        .then(|| {
-            format!(
-                "session '{actor}' may not {what}: global and group layers belong to the \
-                 human (same policy as /api/scope). Set AMUX_SCOPE_WRITE_AGENTS=1 to allow it."
-            )
-        })
+/// Who may write instance configuration: the owner, proven. It writes worker env
+/// files, so it can make a worker an admin. Until 2026-12-23 only a request that
+/// named a session was refused, so a worker passed by leaving its name off
+/// (mixpeek-security, S1). A member is refused too. Returns the refusal text.
+pub(crate) fn owner_write_refusal(headers: &HeaderMap, gate: &'static str, what: &str) -> Option<String> {
+    let member = super::org::local_member_actor(headers).is_some();
+    if !member && super::connectors::owner_request(headers, gate) {
+        return None;
+    }
+    tracing::warn!(target: "amux::config", gate, member, measured = true, n_considered = 1, verdict = "config_write_refused",
+        "a request that did not prove it is the owner tried to write instance configuration; refused");
+    Some(format!("only the owner may {what}, and this request did not prove it is the owner. Use the dashboard, or the \
+                  amux CLI in the owner's own terminal; a worker cannot, whatever name it sends."))
+}
+
+/// The worker declarations a document may carry. A name becomes a file name
+/// and each value one line of that file, so a name with a path in it, or a value
+/// with a line break, would write somewhere or something else.
+pub(crate) fn check_workers(doc: &Value) -> Result<(), String> {
+    for w in doc.get("workers").and_then(Value::as_array).into_iter().flatten() {
+        let Some(name) = w.get("name").and_then(Value::as_str) else { continue }; // reported by apply_doc
+        let ok = name.len() <= 64
+            && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !ok {
+            return Err(format!("{name:?} is not a worker name: use letters, digits, - and _, up to 64, starting with a letter or digit"));
+        }
+        for (key, _) in WORKER_KEYS {
+            if w.get(*key).is_some_and(|v| env_value(v).contains(['\n', '\r', '\0'])) {
+                return Err(format!("worker {name}: {key} holds a line break or a NUL, and each setting is one line"));
+            }
+        }
+    }
+    Ok(())
+}
+
+const WORKER_KEYS: &[(&str, &str)] = &[("dir", "CC_DIR"), ("tags", "CC_TAGS"), ("flags", "CC_FLAGS"), ("creator", "CC_CREATOR")];
+
+/// A declared value as the env file holds it.
+fn env_value(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(","),
+        other => other.to_string(),
+    }
 }
 
 /// Apply a config document. Reports per-item `changed` vs `unchanged` so a
@@ -180,10 +210,11 @@ pub async fn apply(
     headers: HeaderMap,
     Json(doc): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
-    // Writing global/group configuration is the human's, matching
-    // /api/scope's own policy: a session may not reshape the whole instance.
-    if let Some(error) = agent_write_refusal(&headers, "apply instance config") {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": error })));
+    if let Some(error) = owner_write_refusal(&headers, "config_apply", "apply instance config") {
+        return (StatusCode::FORBIDDEN, Json(json!({ "code": "owner_only", "error": error })));
+    }
+    if let Err(error) = check_workers(&doc) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": error })));
     }
     let (ok, report) = apply_doc(&state, &doc, false).await;
     let status = if ok {
@@ -198,6 +229,12 @@ pub async fn apply(
 /// `changed` lists what apply WOULD change and nothing is written. The move
 /// bundle's import uses both modes. Returns (no errors, report).
 pub(crate) async fn apply_doc(state: &AppState, doc: &Value, dry_run: bool) -> (bool, Value) {
+    // Checked by each caller before it writes anything; again here so a new
+    // caller cannot skip it.
+    if let Err(e) = check_workers(doc) {
+        return (false, json!({"ok": false, "dry_run": dry_run, "changed": [], "unchanged": [],
+            "errors": [{"item": "workers", "error": e}], "summary": "nothing written"}));
+    }
     let mut changed: Vec<String> = Vec::new();
     let mut unchanged: Vec<String> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
@@ -342,23 +379,9 @@ pub(crate) async fn apply_doc(state: &AppState, doc: &Value, dry_run: bool) -> (
             let f = home.join("sessions").join(format!("{name}.env"));
             let mut env = crate::config::parse_env_file(&f);
             let before = env.clone();
-            for (yaml_key, env_key) in [
-                ("dir", "CC_DIR"),
-                ("tags", "CC_TAGS"),
-                ("flags", "CC_FLAGS"),
-                ("creator", "CC_CREATOR"),
-            ] {
-                if let Some(v) = w.get(yaml_key) {
-                    let s = match v {
-                        Value::String(s) => s.clone(),
-                        Value::Array(a) => a
-                            .iter()
-                            .filter_map(|x| x.as_str())
-                            .collect::<Vec<_>>()
-                            .join(","),
-                        other => other.to_string(),
-                    };
-                    env.insert(env_key.to_string(), s);
+            for (yaml_key, env_key) in WORKER_KEYS {
+                if let Some(v) = w.get(*yaml_key) {
+                    env.insert(env_key.to_string(), env_value(v));
                 }
             }
             let tag = format!("worker:{name}");
@@ -395,4 +418,72 @@ pub(crate) async fn apply_doc(state: &AppState, doc: &Value, dry_run: bool) -> (
             "summary": format!("{} {verb}, {} already matched", changed.len(), unchanged.len()),
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::human_proof::{test_override, Mode, OWNER_PROOF_HEADER};
+    use axum::http::HeaderValue;
+
+    fn state() -> AppState {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("config-test.db")).unwrap();
+        crate::test_tempdirs::keep(dir);
+        AppState {
+            store: std::sync::Arc::new(store),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        }
+    }
+
+    fn hdr(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        pairs.iter().map(|(k, v)| (axum::http::HeaderName::from_static(k), HeaderValue::from_static(v))).collect()
+    }
+
+    /// Nothing here reaches the file system: every write is refused first, and
+    /// the owner's document declares no worker.
+    #[tokio::test]
+    async fn only_the_proven_owner_applies_configuration() {
+        let st = state();
+        let doc = json!({"skins": {"global": {"mark": "x"}}});
+        let skin = || st.store.read().unwrap().query_row("SELECT COUNT(*) FROM prefs WHERE key='skin:global'", [], |r| r.get::<_, i64>(0)).unwrap();
+        for mode in [Mode::parse(None), Mode::Off] {
+            let _g = test_override::set(mode, true);
+            for h in [hdr(&[]), hdr(&[("x-amux-session", "w")]), hdr(&[("x-amux-worker", "w")]),
+                hdr(&[("x-amux-session", "w"), (OWNER_PROOF_HEADER, "1")]), hdr(&[("authorization", "Bearer guess")])] {
+                let (code, Json(v)) = apply(State(st.clone()), h.clone(), Json(doc.clone())).await;
+                assert_eq!(code, StatusCode::FORBIDDEN, "{h:?}: {v}");
+            }
+            assert_eq!(skin(), 0, "a refused apply writes nothing");
+        }
+        let _g = test_override::set(Mode::parse(None), true);
+        let (code, Json(v)) = apply(State(st.clone()), hdr(&[(OWNER_PROOF_HEADER, "1")]), Json(doc)).await;
+        assert_eq!((code, skin()), (StatusCode::OK, 1), "{v}");
+    }
+
+    #[tokio::test]
+    async fn a_name_with_a_path_or_a_value_with_a_line_break_writes_nothing() {
+        let st = state();
+        let _g = test_override::set(Mode::parse(None), true);
+        let bad = [
+            json!({"name": "../server", "dir": "/x"}), json!({"name": "/etc/x"}), json!({"name": "a/b"}), json!({"name": ".."}),
+            json!({"name": ""}), json!({"name": "-x"}), json!({"name": "a.b"}), json!({"name": "a\n"}), json!({"name": "a".repeat(65)}),
+            json!({"name": "w", "dir": "x\nAMUX_SCOPE_WRITE_AGENTS=1"}), json!({"name": "w", "tags": ["ops", "a\rb"]}),
+            json!({"name": "w", "flags": "a\u{0}b"}), json!({"name": "w", "creator": {"k": "v"}, "dir": "\n"}),
+        ];
+        for w in bad {
+            let doc = json!({"skins": {"global": {"mark": "x"}}, "workers": [w.clone()]});
+            assert!(check_workers(&doc).is_err(), "{w}");
+            let (code, Json(v)) = apply(State(st.clone()), hdr(&[(OWNER_PROOF_HEADER, "1")]), Json(doc.clone())).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{w}: {v}");
+            assert!(!apply_doc(&st, &doc, false).await.0, "a caller that skipped the check is refused too: {w}");
+        }
+        let n: i64 = st.store.read().unwrap().query_row("SELECT COUNT(*) FROM prefs WHERE key LIKE 'skin:%'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "the rest of the document was not applied either");
+        assert!(check_workers(&json!({"workers": [{"name": "gs12-data_2", "tags": ["ops", "gtm"], "dir": "/a b"}]})).is_ok());
+        assert!(check_workers(&json!({"workers": [{"name": "a".repeat(64)}]})).is_ok());
+    }
 }

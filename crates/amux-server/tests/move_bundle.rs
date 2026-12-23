@@ -376,28 +376,33 @@ async fn a_worker_bundle_merges_one_worker_and_nothing_else() {
         &[("x-amux-session", "peer")]).await;
     assert_eq!(st, StatusCode::FORBIDDEN, "a peer may not move another worker: {v}");
 
-    let (st, _, applied) = send(&b, "POST", "/api/move/import?dry_run=0", Some(body.clone()),
+    let (st, _, v) = send(&b, "POST", "/api/move/import?dry_run=0", Some(body.clone()),
         &[("x-amux-session", "mover")]).await;
-    assert_eq!(st, StatusCode::OK, "the worker may move itself: {applied}");
+    assert_eq!(st, StatusCode::FORBIDDEN, "nor itself: a name in a header is not proof (2026-12-23): {v}");
+    assert_eq!(std::fs::read_to_string(memory.join("mover.md")).unwrap(), "mac memory line\n", "a refused import writes nothing");
+
+    let (st, _, applied) = send(&b, "POST", "/api/move/import?dry_run=0", Some(body.clone()), &[]).await;
+    assert_eq!(st, StatusCode::OK, "{applied}");
     assert_eq!(total(&applied, "new"), 1, "{applied}");
     let mem = std::fs::read_to_string(memory.join("mover.md")).unwrap();
     assert!(mem.starts_with("mac memory line\n") && mem.contains("devbox memory line"), "{mem}");
     let env = std::fs::read_to_string(sessions.join("mover.env")).unwrap();
     assert!(env.starts_with("CC_TAGS=mac\n"), "target's value kept: {env}");
-    // A worker moving itself carries only the keys it may set on itself
-    // (f9c02218a): where it works comes along, an arbitrary key and the
-    // owner's CC_TAGS stay behind, and the report names both.
-    assert!(env.contains("CC_DIR=") && !env.contains("MOVER_FLAG") && !env.contains("GH_TOKEN"), "{env}");
-    let skipped: Vec<&str> = applied["worker"]["env"]["skipped"].as_array().unwrap().iter()
-        .map(|s| s["key"].as_str().unwrap()).collect();
-    assert!(skipped.contains(&"MOVER_FLAG") && skipped.contains(&"CC_TAGS"), "{applied}");
+    assert!(env.contains("CC_DIR=") && env.contains("MOVER_FLAG=on") && !env.contains("GH_TOKEN"), "{env}");
 
-    let (st, _, again) = send(&b, "POST", "/api/move/import?dry_run=0", Some(body),
-        &[("x-amux-session", "mover")]).await;
+    let (st, _, again) = send(&b, "POST", "/api/move/import?dry_run=0", Some(body), &[]).await;
     assert_eq!(st, StatusCode::OK, "{again}");
     assert_eq!(total(&again, "new"), 0);
     assert_eq!(std::fs::read_to_string(memory.join("mover.md")).unwrap(), mem, "second import changes nothing");
     assert_eq!(std::fs::read_to_string(sessions.join("mover.env")).unwrap(), env);
+
+    // A bundle whose config names a path is refused whole.
+    let mut path = bundle.clone();
+    path.as_object_mut().unwrap().remove("worker");
+    path["tables"] = json!({});
+    path["config"] = json!({"workers": [{"name": "../server", "dir": "/x"}]});
+    let (st, _, v) = send(&b, "POST", "/api/move/import?dry_run=0", Some(path.to_string()), &[]).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
 
     // A "worker" bundle cannot smuggle another worker's card.
     let mut forged = bundle.clone();
