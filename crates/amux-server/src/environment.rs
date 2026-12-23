@@ -431,12 +431,25 @@ pub fn scope_files_in(home: &Path, lane: &str, key: &str) -> Option<Resolved> {
     r
 }
 
+/// Whether this key is newly resolved from this layer for this lane. Repeats are
+/// silent: the same few answers were 37,907 lines in 53 minutes, 45% of the
+/// server's log (2026-12-22), and every one cost a format and a write.
+fn first_note(key: &str, lane: &str, layer: &str) -> bool {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(String, String), String>>> =
+        std::sync::OnceLock::new();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    seen.insert((key.to_string(), lane.to_string()), layer.to_string()).as_deref() != Some(layer)
+}
+
 fn note_layer(key: &str, lane: &str, r: &Resolved) {
     if r.layer.is_lane_layer() {
         let layer = match &r.layer {
             Layer::Group(g) => format!("group:{g}"),
             _ => "worker".to_string(),
         };
+        if !first_note(key, lane, &layer) {
+            return;
+        }
         tracing::debug!(
             key,
             lane,

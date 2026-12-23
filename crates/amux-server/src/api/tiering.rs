@@ -92,7 +92,7 @@ use serde_json::{json, Value};
 use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -161,6 +161,18 @@ const LINK: &str = ".amux-tier-link";
 
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 static TICKING: AtomicBool = AtomicBool::new(false);
+/// Whole-file writes of tiering.json, and their bytes, since the server started.
+static STATE_WRITES: AtomicU64 = AtomicU64::new(0);
+static STATE_BYTES: AtomicU64 = AtomicU64::new(0);
+/// A tick holds folder results in memory this long before saving them. The file
+/// is one JSON document, so a save costs its whole size whatever changed.
+///
+/// Resource pass 2026-12-22: with 4,902 watched folders the file was 4.5 MB, and
+/// each refusal saved it. About 10,000 refusals an hour wrote roughly 50 GB an
+/// hour, close to everything the server process wrote (1,533 GB in 33 h).
+const SAVE_EVERY: Duration = Duration::from_secs(15);
+/// More saves than this in one tick is that bug again.
+const SAVES_PER_TICK_WARN: u64 = 200;
 /// Set when a click arrives while a tick runs, so its request is served as soon
 /// as that tick ends instead of at the next interval.
 static RERUN: AtomicBool = AtomicBool::new(false);
@@ -371,6 +383,85 @@ pub(crate) struct TickReport {
     /// Stale folders left for the next tick because the walking budget ran out.
     #[serde(default)]
     pub deferred: u32,
+    /// Folders not checked again because their last refusal still holds.
+    #[serde(default)]
+    pub held: u32,
+    /// Times this tick saved the state file.
+    #[serde(default)]
+    pub saves: u64,
+}
+
+/// How long an automatic refusal is trusted before the folder is checked again.
+/// A check starts git and lsof, and 838 refused folders were each checked every
+/// tick to move one (2026-12-22). What a folder IS changes rarely; whether it is
+/// busy changes within the hour; anything else (a full drive, a probe that did
+/// not answer) is asked again next tick, because it can clear at any moment.
+fn refusal_hold_s(class: &str) -> i64 {
+    match class {
+        reclaim_owner::CLASS_GIT_TRACKED | "git_visible" | "protected" | "inside_cold_root" => 6 * 3600,
+        reclaim_owner::CLASS_WT_LIVE | reclaim_owner::CLASS_LIVE_SCRATCH | reclaim_owner::CLASS_TMP_ROOT | "live_scratch_recent" | "in_use" => 1800,
+        _ => 0,
+    }
+}
+
+/// Whether this tick can leave `f` alone. Never for a person asking (`forced`, a
+/// queued click), nor for a folder on the cold drive, whose reads are counted.
+/// A clock that went backwards holds nothing.
+fn refusal_holds(f: &Folder, forced: bool, now: i64) -> bool {
+    !forced
+        && f.op.is_none()
+        && f.dest.is_none()
+        && f.last_refusal.as_ref().is_some_and(|n| (0..refusal_hold_s(&n.class)).contains(&(now - n.at)))
+}
+
+/// Folder results a tick has not saved yet.
+#[derive(Default)]
+struct Pending {
+    folders: std::collections::HashMap<String, PendingFolder>,
+    since: Option<Instant>,
+}
+
+#[derive(Default)]
+struct PendingFolder {
+    stats: Option<(Stats, Vec<i64>)>,
+    refusal: Option<Note>,
+}
+
+impl Pending {
+    fn entry(&mut self, path: &str) -> &mut PendingFolder {
+        self.since.get_or_insert_with(Instant::now);
+        self.folders.entry(path.to_string()).or_default()
+    }
+    fn due(&self) -> bool {
+        self.since.is_some_and(|t| t.elapsed() >= SAVE_EVERY)
+    }
+    /// Save everything held in one write. `op` is never touched, so a click made
+    /// while results were held survives. A failed save is logged and dropped:
+    /// the next tick measures and checks those folders again.
+    fn flush(&mut self, file: &Path) {
+        let folders = std::mem::take(&mut self.folders);
+        self.since = None;
+        if folders.is_empty() {
+            return;
+        }
+        let n = folders.len();
+        let mut folders = folders;
+        let r = update_at(file, |c| {
+            for x in c.folders.iter_mut() {
+                let Some(p) = folders.remove(&x.path) else { continue };
+                if let Some((stats, read_days)) = p.stats {
+                    x.stats = Some(stats);
+                    x.read_days = read_days;
+                }
+                if p.refusal.is_some() {
+                    x.last_refusal = p.refusal;
+                }
+            }
+        });
+        if let Err(e) = r {
+            tracing::warn!(folders = n, error = %e, verdict = "tier_state_write_failed", "tiering: could not save folder state");
+        }
+    }
 }
 
 /// Whether a stale folder is re-measured in this tick. A person asking (a click,
@@ -398,26 +489,39 @@ fn config_path() -> PathBuf {
 /// A missing file is a fresh config. An unreadable one is an error, so a save
 /// never clobbers a config somebody can still repair.
 pub(crate) fn load() -> Result<Config, String> {
-    match std::fs::read_to_string(config_path()) {
-        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("tiering.json is not valid: {e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+    load_at(&config_path()).map(|(c, _)| c)
+}
+
+/// The config and the exact text it was read from (`None`: no file yet).
+fn load_at(p: &Path) -> Result<(Config, Option<String>), String> {
+    match std::fs::read_to_string(p) {
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(c) => Ok((c, Some(s))),
+            Err(e) => Err(format!("tiering.json is not valid: {e}")),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Config::default(), None)),
         Err(e) => Err(format!("cannot read tiering.json: {e}")),
     }
 }
 
-fn save(c: &Config) -> Result<(), String> {
-    let p = config_path();
-    let tmp = p.with_extension(format!("json.tmp.{}", std::process::id()));
-    let body = serde_json::to_string_pretty(c).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, body).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &p).map_err(|e| format!("rename {}: {e}", p.display()))
+fn update<R>(f: impl FnOnce(&mut Config) -> R) -> Result<R, String> {
+    update_at(&config_path(), f)
 }
 
-fn update<R>(f: impl FnOnce(&mut Config) -> R) -> Result<R, String> {
+/// Read, change, save. A change that leaves the text as it was writes nothing.
+fn update_at<R>(p: &Path, f: impl FnOnce(&mut Config) -> R) -> Result<R, String> {
     let _g = FILE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut c = load()?;
+    let (mut c, was) = load_at(p)?;
     let r = f(&mut c);
-    save(&c)?;
+    let body = serde_json::to_string_pretty(&c).map_err(|e| e.to_string())?;
+    if was.as_deref() == Some(body.as_str()) {
+        return Ok(r);
+    }
+    let tmp = p.with_extension(format!("json.tmp.{}", std::process::id()));
+    std::fs::write(&tmp, &body).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, p).map_err(|e| format!("rename {}: {e}", p.display()))?;
+    STATE_WRITES.fetch_add(1, Ordering::Relaxed);
+    STATE_BYTES.fetch_add(body.len() as u64, Ordering::Relaxed);
     Ok(r)
 }
 
@@ -1645,6 +1749,7 @@ pub(crate) async fn tick(trigger: &'static str) -> Option<TickReport> {
 }
 
 async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
+    let (saves_before, bytes_before) = (STATE_WRITES.load(Ordering::Relaxed), STATE_BYTES.load(Ordering::Relaxed));
     let scratch = crate::config::amux_home().join("tmp");
     match update(|c| discover_scratch(c, &scratch)) {
         Ok(n) if n > 0 => tracing::info!(added = n, scratch = %scratch.display(), verdict = "tier_scratch_watched", "tiering: watching new worker scratch"),
@@ -1735,7 +1840,15 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
     let mut readable: Option<Option<bool>> = None;
     let mut walked = Duration::ZERO;
     let walk_budget = tick_walk_budget(STARTED.get_or_init(Instant::now).elapsed());
+    // A person asking ("Check now", a folder just added) re-measures and
+    // re-checks everything.
+    let forced = matches!(trigger, "manual" | "added");
+    let file = config_path();
+    let mut held = Pending::default();
     for f in folders {
+        if held.due() {
+            held.flush(&file);
+        }
         if f.each_subfolder {
             continue; // a root never moves; its subfolders are entries of their own
         }
@@ -1745,15 +1858,21 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         // 1. Finish whatever was started. Gates already passed for it.
         if let Some(op) = f.op.clone().filter(|o| o.phase != Phase::Queued) {
             rep.resumed += 1;
+            held.flush(&file);
             run_and_record(&path, op, &mut rep).await;
             continue;
         }
 
-        // 2. Keep the measurement fresh enough to decide on.
-        // A person asking ("Check now", a folder just added) re-measures
-        // everything; the interval honours the TTL so it is not walking large
-        // folders on a spinning disk every five minutes.
-        let forced = matches!(trigger, "manual" | "added");
+        // A folder refused a moment ago for a reason that lasts stays where it
+        // is, so neither its size nor its gates are worth reading again yet.
+        if refusal_holds(&f, forced, now_secs()) {
+            rep.held += 1;
+            continue;
+        }
+
+        // 2. Keep the measurement fresh enough to decide on. The interval
+        // honours the TTL so it is not walking large folders on a spinning
+        // disk every five minutes.
         let stale = forced || f.stats.as_ref().map(|s| now_secs() - s.measured_at > STATS_TTL_S).unwrap_or(true);
         if (stale || f.op.is_some()) && !measure_this_tick(forced, f.op.is_some(), walked, walk_budget) {
             // Left for the next tick, policy included: deciding on numbers
@@ -1775,11 +1894,7 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
                         }
                     }
                 }
-                let days = f.read_days.clone();
-                update_folder(&path, |x| {
-                    x.stats = Some(st.clone());
-                    x.read_days = days;
-                });
+                held.entry(&path).stats = Some((st.clone(), f.read_days.clone()));
                 f.stats = Some(st);
             }
             walked += started.elapsed();
@@ -1831,10 +1946,16 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
                 tracing::debug!(path = %path, class = %class, verdict = "tier_refused_again", "tiering: move still refused");
             }
             let n = note(&class, why);
-            update_folder(&path, |x| {
-                x.last_refusal = Some(n);
-                x.op = None;
-            });
+            if manual {
+                // The click is answered now, and its queued op cleared.
+                held.flush(&file);
+                update_folder(&path, |x| {
+                    x.last_refusal = Some(n);
+                    x.op = None;
+                });
+            } else {
+                held.entry(&path).refusal = Some(n);
+            }
             continue;
         }
         let dest = match kind {
@@ -1843,6 +1964,7 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         };
         let op = Op { kind, phase: Phase::Copy, dest, manual, requested_by: by, started_at: now_secs(), attempts: 0, rsync_pid: None };
         let saved = op.clone();
+        held.flush(&file);
         update_folder(&path, |x| {
             x.op = Some(saved);
             x.last_refusal = None;
@@ -1856,7 +1978,14 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
             }
         }
     }
+    held.flush(&file);
     rep.measured_ms = walked.as_millis() as u64;
+    rep.saves = STATE_WRITES.load(Ordering::Relaxed) - saves_before;
+    let saved_bytes = STATE_BYTES.load(Ordering::Relaxed) - bytes_before;
+    if rep.saves > SAVES_PER_TICK_WARN {
+        tracing::warn!(trigger, saves = rep.saves, saved_bytes, moved = rep.moved, measured = true, n_considered = rep.considered,
+            verdict = "tier_state_write_storm", "tiering: one tick saved its whole state file far too often");
+    }
     if rep.deferred > 0 {
         tracing::info!(trigger, measured_ms = rep.measured_ms, deferred = rep.deferred, measured = true, n_considered = rep.considered,
             verdict = "tier_measure_deferred", "tiering: walking budget spent; stale folders wait for the next tick");
@@ -1866,7 +1995,7 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: could not save tick report");
     }
     if out.moved + out.refused + out.resumed > 0 {
-        tracing::info!(trigger, considered = out.considered, moved = out.moved, refused = out.refused, resumed = out.resumed, measured_ms = out.measured_ms, verdict = "tier_tick", "tiering: tick");
+        tracing::info!(trigger, considered = out.considered, moved = out.moved, refused = out.refused, held = out.held, resumed = out.resumed, measured_ms = out.measured_ms, saves = out.saves, saved_bytes, verdict = "tier_tick", "tiering: tick");
     }
     Some(out)
 }
@@ -2983,6 +3112,72 @@ mod tests {
         assert!(!refusal_is_new(Some(&prev), "live_scratch_recent", false), "same reason again is quiet");
         assert!(refusal_is_new(Some(&prev), "in_use", false), "a new reason warns");
         assert!(refusal_is_new(Some(&prev), "live_scratch_recent", true), "a person asking always hears why");
+    }
+
+    #[test]
+    fn a_lasting_refusal_is_not_checked_again_until_its_hold_ends() {
+        let now = 1_000_000;
+        let refused = |class: &str, ago: i64| {
+            let mut f = folder(Path::new("/w/a"), None);
+            f.last_refusal = Some(Note { at: now - ago, class: class.into(), text: String::new() });
+            f
+        };
+        let mut f = refused("git_tracked", 3600);
+        assert!(refusal_holds(&f, false, now), "tracked files an hour ago are tracked files now");
+        assert!(!refusal_holds(&f, true, now), "a person asking always gets a real check");
+        f.op = Some(op(Kind::ToHdd, Phase::Queued, Path::new("/c/a")));
+        assert!(!refusal_holds(&f, false, now), "so does a queued click");
+        f.op = None;
+        f.dest = Some("/c/a".into());
+        assert!(!refusal_holds(&f, false, now), "a cold folder's reads are still counted");
+        assert!(!refusal_holds(&refused("git_tracked", 6 * 3600), false, now), "the hold ends");
+        assert!(refusal_holds(&refused("in_use", 1799), false, now));
+        assert!(!refusal_holds(&refused("in_use", 1800), false, now), "busy is asked again within the hour");
+        for class in ["no_space", "unmeasured", "drive_unavailable", "copy_abandoned", "scheduled", "never_heard_of"] {
+            assert!(!refusal_holds(&refused(class, 1), false, now), "{class} can clear at any moment");
+        }
+        assert!(!refusal_holds(&refused("git_tracked", -60), false, now), "a clock that went back holds nothing");
+        assert!(!refusal_holds(&folder(Path::new("/w/a"), None), false, now), "never refused");
+    }
+
+    #[test]
+    fn a_ticks_results_are_saved_in_one_write_and_an_unchanged_state_in_none() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("tiering.json");
+        update_at(&file, |c| {
+            for i in 0..300 {
+                c.folders.push(folder(Path::new(&format!("/w/{i}")), None));
+            }
+        })
+        .unwrap();
+        // Every save renames a new file into place, so the inode counts them
+        // for THIS file; the process-wide counter is shared with other tests.
+        let inode = || fs::metadata(&file).unwrap().ino();
+        let first = inode();
+        update_at(&file, |_| ()).unwrap();
+        assert_eq!(inode(), first, "no change, no write");
+
+        let mut held = Pending::default();
+        for i in 0..300 {
+            held.entry(&format!("/w/{i}")).refusal = Some(note("git_tracked", "tracked"));
+        }
+        held.entry("/w/7").stats = Some((stats(9, 5, 5), vec![3]));
+        held.entry("/w/deleted-meanwhile").refusal = Some(note("in_use", "gone"));
+        assert_eq!(inode(), first, "nothing is written while results are held");
+        // A click that lands while they are held.
+        update_at(&file, |c| c.folders[7].op = Some(op(Kind::ToHdd, Phase::Queued, Path::new("/c/7")))).unwrap();
+        let clicked = inode();
+        held.flush(&file);
+        assert_ne!(inode(), clicked);
+        let (c, _) = load_at(&file).unwrap();
+        assert_eq!(c.folders.len(), 300);
+        assert!(c.folders.iter().all(|f| f.last_refusal.as_ref().is_some_and(|n| n.class == "git_tracked")), "every result was saved");
+        assert_eq!(c.folders[7].stats.as_ref().unwrap().last_used, 5);
+        assert_eq!(c.folders[7].read_days, vec![3]);
+        assert!(c.folders[7].op.is_some(), "the click survived the save");
+        let done = inode();
+        held.flush(&file);
+        assert_eq!(inode(), done, "a second flush has nothing to write");
     }
 
     #[test]

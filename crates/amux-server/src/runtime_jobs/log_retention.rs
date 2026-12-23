@@ -154,10 +154,16 @@ fn warn_on_thin_headroom(used: usize, max: u64) -> bool {
     true
 }
 
+/// How long the open-file probe may take. It was 5 s, and on a busy host lsof
+/// needs more: 8.2 s for 3.6 MB on 2026-12-22 (load 125 on 28 cores), so
+/// evidence, audits and run logs were deferred every hour with "deadline has
+/// elapsed" and nothing was ever removed. An hourly background job can wait.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+
 async fn open_paths() -> anyhow::Result<Vec<PathBuf>> {
     probe_open_paths(
         &mut open_file_command(),
-        Duration::from_secs(5),
+        PROBE_TIMEOUT,
         PROBE_MAX_BYTES,
     )
     .await
