@@ -142,13 +142,16 @@ test('board: create shows the card; Clear done visibly removes it', async ({ pag
 
   await page.click('#tab-board');
   await expect(page.locator('#board-view')).toBeVisible();
-  await page.click('.board-new-btn');
+  await page.click('.board-new-btn:visible, .board-page-heading .btn:visible');
   await expect(page.locator('#board-edit-overlay')).toHaveClass(/active/);
   await page.fill('#be-title', title);
   await page.selectOption('#be-status', 'done');
   await page.click('.be-save');
   await expect(page.locator('#board-edit-overlay')).not.toHaveClass(/active/);
-  // Visible response 1: the card appears in the board DOM.
+  // Visible response 1: Done is folded on the Active tab, so the board says
+  // where the card went, and the All tab shows it.
+  await expect(page.locator('#toast')).toContainText('Added to Done');
+  await page.locator('.board-quick-filters button[data-tab="all"]').click();
   await expect(page.locator('#board-view')).toContainText(title, { timeout: 5_000 });
 
   // Visible response 2: Clear done removes it from the DOM optimistically.
@@ -175,6 +178,7 @@ test('board: a delayed pre-clear poll cannot resurrect an archived card after re
   expect(response.status()).toBe(201);
   const id = (await response.json()).id;
   await page.click('#tab-board');
+  await page.locator('.board-quick-filters button[data-tab="all"]').click();
   await page.evaluate(async () => { await (window as any).fetchBoard(); });
   await expect(page.locator('#board-view')).toContainText(title);
   let release!: () => void;

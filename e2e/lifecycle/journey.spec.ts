@@ -9,7 +9,7 @@ test('LC-BOARD: create through UI, inspect, reload, search and export exact new 
   const headers = await auth(page);
   const title = `lifecycle-${info.project.name}-${Date.now()} — preserve this complete task title when switching between desktop and phone layouts`;
   await page.locator('#tab-board').click();
-  await page.locator('.board-new-btn').click();
+  await page.locator('.board-new-btn:visible, .board-page-heading .btn:visible').click();
   await page.locator('#be-title').fill(title);
   await page.locator('#be-desc').fill('Acceptance: preserve this exact note across reload and export.');
   await checkpoint(page, info, '01-new-task-form');
@@ -45,6 +45,7 @@ test('LC-BOARD: create through UI, inspect, reload, search and export exact new 
   await page.locator('#board-search').fill(title);
   await expect(page.locator('#board-columns')).toContainText(title);
   await checkpoint(page, info, '03-search-result');
+  await page.locator('#board-display-btn').click();
   const download = page.waitForEvent('download');
   await page.locator('#board-export').getByRole('button', { name: 'JSON', exact: true }).click();
   const file = await download;

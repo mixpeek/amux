@@ -87,10 +87,10 @@ try{
  await until(`document.querySelector('#board-view').style.display!=='none' && boardItems.length>=36`,v=>v);
  await record('board initial visibility and viewport',async()=>{await shot('board-initial');const g=await geom();assert(g.sw<=g.w,JSON.stringify(g));assert.deepEqual(await evaluate('_headerLayoutCheck()'),[]);return g;});
  await record('list view native vertical scroll and exact card tap',async()=>{
-  await tap('#bv-list');await scroll(350);await scroll(350);const g=await geom();assert(g.y>200,JSON.stringify(g));
+  await tap('#board-display-btn');await tap('#bv-list');await tap('#board-display-btn');await scroll(350);await scroll(350);const g=await geom();assert(g.y>200,JSON.stringify(g));
   const row=await evaluate(`(()=>{const e=[...document.querySelectorAll('#board-columns .peek-issue-item')].find(e=>{const r=e.getBoundingClientRect();return r.top>100&&r.bottom<visualViewport.height-50});if(!e)return null;return {onclick:e.getAttribute('onclick'),text:e.innerText}})()`);assert(row,'visible row');
   const selector='#board-columns .peek-issue-item[onclick='+JSON.stringify(row.onclick)+']';await shot('board-list-scrolled');await tap(selector);
-  const id=row.onclick.match(/openBoardDetail\('([^']+)'\)/)[1];await until('document.querySelector("#bd-key").textContent',v=>v===id);return {g,id,row};
+  const id=row.onclick.match(/_boardCardClick\(event,'([^']+)'\)/)[1];await until('document.querySelector("#bd-key").textContent',v=>v===id);return {g,id,row};
  });
  await record('detail scroll, tabs, and Back retain list position',async()=>{
   assert((await geom()).overlay);const under=await evaluate('scrollY');await shot('board-detail');await scroll(330);const detail=await geom();assert(detail.detail>100,JSON.stringify(detail));await shot('board-detail-scrolled');
@@ -102,8 +102,8 @@ try{
   await until('_boardLastVisible.length',v=>v===1);await tap('#board-columns .peek-issue-item');assert((await evaluate('document.querySelector("#bd-title").value'))==='MobileBoardQA 00');await close();await tap('.board-search-wrap .search-clear');await until('_boardLastVisible.length',v=>v>=36);return {count:await evaluate('_boardLastVisible.length')};
  });
  await record('status columns native horizontal and vertical scrolling',async()=>{
-  await close();await tap('#bv-status');await shot('board-columns-initial');
-  await tap('#board-columns [data-col="backlog"] .board-col-collapse');
+  await close();await tap('#board-display-btn');await tap('#bv-status');await tap('#board-display-btn');await shot('board-columns-initial');
+  await tap('.board-quick-filters button[data-tab="all"]');
   await scroll(300);const start=await geom();await scroll(0,330,550,260);const horizontal=await geom();assert(horizontal.colsX>start.colsX+80,JSON.stringify({start,horizontal}));
   await scroll(0,70,550,-260);await scroll(350);const vertical=await geom();assert(vertical.y>horizontal.y+50,JSON.stringify({horizontal,vertical}));await shot('board-columns-scrolled');
   const card=await evaluate(`(()=>{const e=[...document.querySelectorAll('#board-columns .board-card')].find(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>80&&r.bottom<visualViewport.height-30});return e?.dataset.id})()`);assert(card,'visible card after scrolling');
@@ -116,8 +116,8 @@ try{
   await evaluate('renderBoard();true');const refreshed=await geom();assert(Math.abs(refreshed.y-returned.y)<3);assert(Math.abs(refreshed.colsX-returned.colsX)<3);
   return {start,horizontal,vertical,card,position,returned,refreshed};
  });
- await record('quick filter Review displays only matching tasks',async()=>{
-  await close();await tap('.board-quick-filters button:nth-child(5)');await until('boardSearchQuery',v=>v==='status:review');assert(await evaluate('_boardLastVisible.every(i=>i.status==="review")'));await shot('board-review-filter');await tap('.board-quick-filters button:first-child');return {cleared:await evaluate('boardSearchQuery')};
+ await record('Needs you tab displays only matching tasks',async()=>{
+  await close();await tap('.board-quick-filters button[data-tab="needsyou"]');await until('boardSearchQuery',v=>v==='status:needsyou');assert(await evaluate('_boardLastVisible.every(i=>i.status==="needsyou")'));await shot('board-needsyou-tab');await tap('.board-quick-filters button:first-child');return {cleared:await evaluate('boardSearchQuery')};
  });
  const after=JSON.parse((await request(new URL('/health',base))).bytes);assert.equal(before.build,after.build);
  await fs.writeFile(path.join(output,'mobile-board-results.json'),JSON.stringify({measured:true,n_considered:results.length,build:before.build,appVersion:await evaluate('APP_VER'),staticSource:staticRoot.pathname,beacons,simulator:target,userAgent:await evaluate('navigator.userAgent'),results},null,2));

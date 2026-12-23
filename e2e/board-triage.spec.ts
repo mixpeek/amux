@@ -12,7 +12,7 @@ async function card(page: Page, id: string): Promise<any> {
 test('a card goes into triage from the board and is accepted from its detail', async ({ page }) => {
   const vp = page.viewportSize()!;
   // Backlog and To Do start collapsed for a new browser; open them, as a person would once.
-  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_col_collapsed', '[]'); });
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amux_board_tab', 'all'); });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).switchView === 'function' && typeof (window as any)._boardSetTriage === 'function');
   const created = await page.evaluate(() => fetch('/api/board', {

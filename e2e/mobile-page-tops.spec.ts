@@ -50,13 +50,12 @@ test('phone width folds explanations and shortens labels; desktop keeps them', a
 test('phone Board: no second title, the + in reach, an open column on the first screen', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('amux_walkthrough_done', '1');
-    localStorage.setItem('amux_col_collapsed', JSON.stringify(['backlog', 'todo']));
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).switchView === 'function');
   await page.evaluate(() => (window as any).switchView('board'));
-  await expect(page.locator('#board-columns > .board-col.col-collapsed').first()).toBeAttached();
+  await expect(page.locator('#board-columns .board-hidden-col[data-col="backlog"]')).toBeAttached();
   await expect(page.locator('#board-view .board-page-heading h1'), 'no second "Board" title').toBeHidden();
   const plus = page.locator('#board-view .board-page-heading > button');
   await expect(plus).toBeVisible();
@@ -65,15 +64,13 @@ test('phone Board: no second title, the + in reach, an open column on the first 
   expect(pb.x + pb.width, 'the + is on screen').toBeLessThanOrEqual(390);
   const row = (await page.locator('#board-view .board-control-row').boundingBox())!;
   expect(pb.y, 'the + shares the control row').toBeLessThan(row.y + row.height);
-  // The first open column starts at the left edge, not behind the stubs.
+  // The first column on screen is one in use; Backlog waits in Hidden columns at the end.
   await expect.poll(() => page.evaluate(() => {
     const c = document.getElementById('board-columns')!;
-    const f = c.querySelector(':scope > .board-col:not(.col-collapsed)') as HTMLElement;
+    const f = c.querySelector(':scope > .board-col') as HTMLElement;
     return Math.round(f.getBoundingClientRect().left - c.getBoundingClientRect().left);
   })).toBeLessThanOrEqual(24);
-  // The stubs are still one swipe left, in order.
-  await page.evaluate(() => { document.getElementById('board-columns')!.scrollLeft = 0; });
-  await expect(page.locator('#board-columns > .board-col').first()).toHaveAttribute('data-col', 'backlog');
+  await expect(page.locator('#board-columns > .board-col').first()).toHaveAttribute('data-col', 'todo');
 
   await page.setViewportSize({ width: 1400, height: 900 });
   await expect(page.locator('#page-title'), 'a wide window names the page in its top bar').toHaveText('Board');
