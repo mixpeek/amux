@@ -75,12 +75,10 @@ test('Edit and Raw show the tag as text, and Edit offers workers after @', async
   await expect(list).toContainText(W);
   await page.keyboard.press('Enter');
   await expect(ta).toHaveValue(new RegExp('Then @' + W + ' $'));
-  // Back in Preview the new tag is a link too.
-  await page.evaluate(() => {
-    const w = window as any;
-    w.eval('_fileData').content = (document.getElementById('file-edit-ta') as HTMLTextAreaElement).value;
-    w.setFileViewMode('preview');
-  });
+  // Back in Preview the new tag is a link too. Preview draws what is typed. This once
+  // also set the page's copy of the saved file to the typed text, which told the file's
+  // live room, when it answered late, that nothing was typed: it put the file's text back.
+  await page.evaluate(() => (window as any).setFileViewMode('preview'));
   await expect(page.locator('#file-body .md-worker-link')).toHaveCount(2);
 });
 
