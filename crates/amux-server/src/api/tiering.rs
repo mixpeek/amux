@@ -993,6 +993,41 @@ pub(crate) fn schedule_refusal(path: &str, used: &Result<ScheduleUse, String>) -
 }
 
 /// `None` when the folder may move to the cold drive; otherwise (class, why).
+/// Whether the workers can read `dir`, asked where they run: a job of the
+/// fleet's tmux server. macOS gives a removable drive to an app, and tmux has
+/// that access through whatever started it, while this server has its own. On
+/// 2026-12-23 iTerm closed, every worker was refused the drive, and this server,
+/// which still could read it, went on moving their folders there. None when the
+/// question could not be asked: no tmux server means no worker to cut off.
+pub(crate) fn workers_can_read(tmux: &[&str], dir: &Path) -> Option<bool> {
+    let answer = tempfile::Builder::new().prefix("amux-tier-probe").tempdir().ok()?;
+    let file = answer.path().join("rc");
+    let q = |p: &Path| super::session_verbs::sh_quote(&p.to_string_lossy());
+    // Nothing on stdout: tmux would show it over the pane somebody is reading.
+    let job = format!("ls {} >/dev/null 2>&1; echo $? > {}", q(dir), q(&file));
+    let mut child = Command::new("tmux").args(tmux).args(["run-shell", &job])
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        .spawn().ok()?;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(20) {
+        if child.try_wait().ok()?.is_some() {
+            return std::fs::read_to_string(&file).ok()?.trim().parse::<i32>().ok().map(|rc| rc == 0);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
+/// Why nothing goes to the drive while the workers are refused it, a move a
+/// person asks for included.
+fn cut_off_refusal(readable: Option<bool>) -> Option<(String, String)> {
+    (readable == Some(false)).then(|| ("workers_cannot_read".into(),
+        "macOS refuses the workers this drive, so a folder moved there is lost to them; give tmux Full Disk Access in \
+         System Settings, Privacy & Security".into()))
+}
+
 async fn gate_to_hdd(f: &Folder, cold_root: &Path, owners: &reclaim_owner::Owners) -> Option<(String, String)> {
     let src = PathBuf::from(&f.path);
     if rsync_bin().is_none() {
@@ -1622,6 +1657,8 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
     rep.pressure = pressure;
     let mut folders = cfg.folders.clone();
     folders.sort_by_key(|f| f.stats.as_ref().map(|s| s.last_used).unwrap_or(0));
+    // Asked once, by the first folder that would move.
+    let mut readable: Option<Option<bool>> = None;
     let mut walked = Duration::ZERO;
     let walk_budget = tick_walk_budget(STARTED.get_or_init(Instant::now).elapsed());
     for f in folders {
@@ -1688,7 +1725,21 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
         let refusal = match kind {
             Kind::ToHdd => match schedule_refusal(&path, &scheduled) {
                 Some(r) => Some(r),
-                None => gate_to_hdd(&f, &cold_root, &owners).await,
+                None => match gate_to_hdd(&f, &cold_root, &owners).await {
+                    Some(r) => Some(r),
+                    None => {
+                        if readable.is_none() {
+                            let dir = cold_root.clone();
+                            let r = tokio::task::spawn_blocking(move || workers_can_read(&[], &dir)).await.ok().flatten();
+                            if r == Some(false) {
+                                tracing::warn!(dir = %cold_root.display(), measured = true, n_considered = 1, verdict = "tier_workers_cut_off",
+                                    "tiering: the workers cannot read the cold drive; nothing moves there");
+                            }
+                            readable = Some(r);
+                        }
+                        cut_off_refusal(readable.flatten())
+                    }
+                },
             },
             Kind::ToMac => match (pressure && !manual).then(|| recall_refusal(&f, mac_free)).flatten() {
                 Some(r) => Some(r),
@@ -2684,6 +2735,28 @@ mod tests {
         assert_eq!(policy(&f, &ctx(now)), None, "came back an hour ago");
         f.promoted_at = Some(now - 25 * 3600);
         assert_eq!(policy(&f, &ctx(now)), Some(Kind::ToHdd));
+    }
+
+    /// Asked through a real tmux server of the test's own.
+    #[test]
+    fn a_drive_the_workers_cannot_read_is_told_from_one_they_can() {
+        if Command::new("tmux").arg("-V").output().is_err() {
+            eprintln!("tmux is not installed; nothing was checked");
+            return;
+        }
+        // A socket path has about 100 bytes.
+        let t = tempfile::Builder::new().prefix("tp").tempdir_in("/tmp").unwrap();
+        let sock = t.path().join("s").to_string_lossy().to_string();
+        let at = ["-S", sock.as_str(), "-f", "/dev/null"];
+        assert_eq!(workers_can_read(&at, t.path()), None, "no server to ask");
+        assert!(Command::new("tmux").env_remove("TMUX").args(at).args(["new-session", "-d", "sleep 60"]).status().unwrap().success());
+        let open = t.path().join("it's open");
+        std::fs::create_dir(&open).unwrap();
+        let (yes, no) = (workers_can_read(&at, &open), workers_can_read(&at, &t.path().join("refused")));
+        let _ = Command::new("tmux").args(at).arg("kill-server").status();
+        assert_eq!((yes, no), (Some(true), Some(false)));
+        assert!(cut_off_refusal(no).is_some_and(|(c, _)| c == "workers_cannot_read"));
+        assert!(cut_off_refusal(yes).is_none() && cut_off_refusal(None).is_none());
     }
 
     #[test]
