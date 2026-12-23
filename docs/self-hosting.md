@@ -207,6 +207,7 @@ Server configuration lives in `~/.amux/server.env` (plain `KEY=value`; process e
 | `AMUX_DB` | SQLite path (default `$AMUX_HOME/amux.db`) |
 | `AMUX_HERDR_SESSION` | herdr session hosting amux workspaces (enables the herdr backend) |
 | `AMUX_REQLOG_RETAIN_DAYS` | request-log retention (default 14) |
+| `AMUX_REQLOG_ROUTINE_DAYS` | days the request log keeps quick successful reads that name no worker (default 8) |
 | `AMUX_SCOPE_WRITE_AGENTS` | `1` lets agent sessions write group/global scope layers (default: only their own worker layer) |
 
 [`server.env.example`](../server.env.example) documents the full set. Never commit your real `server.env` — several values are secrets.

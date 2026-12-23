@@ -31,7 +31,9 @@
 //! server.env > default) are deleted opportunistically — every
 //! [`SWEEP_EVERY`] inserted rows — and the delete COUNT is logged, so a
 //! sweep that fires is visible and one that never fires is absent from the
-//! log (ethos rule 4).
+//! log (ethos rule 4). Routine reads (a GET that succeeded in under a second
+//! and names no worker) go after `AMUX_REQLOG_ROUTINE_DAYS` (default 8): see
+//! [`sweep_routine_reads`].
 
 use super::AppState;
 use crate::db::{SharedStore, WriteOutcome};
@@ -115,6 +117,12 @@ const BATCH_MAX: usize = 512;
 /// Retention sweep cadence: once per this many inserted rows.
 const SWEEP_EVERY: u64 = 1000;
 const DEFAULT_RETAIN_DAYS: f64 = 14.0;
+/// The longest window a rate, percentile or usage count is taken over is the
+/// health sweep's 192 h norm; inside it every row is kept, so none of them skews.
+const DEFAULT_ROUTINE_DAYS: f64 = 8.0;
+const ROUTINE_CURSOR_KEY: &str = "request_log_routine_cursor";
+/// Rows one sweep looks at. More than SWEEP_EVERY, so a backlog drains.
+const ROUTINE_SCAN_ROWS: i64 = 8_000;
 
 // ---------------------------------------------------------------------------
 // Row + logger (the substrate)
@@ -283,6 +291,10 @@ impl RequestLogger {
                             }
                         }
                         if sweep {
+                            if let Err(e) = sweep_routine_reads(conn, unix_now(), routine_days_config(), retain_days, ROUTINE_SCAN_ROWS) {
+                                tracing::warn!(verdict = "request_log_routine_retention_failed", error = %e, measured = false, n_considered = 0,
+                                    "routine reads could not be swept; rows kept");
+                            }
                             let cutoff = unix_now() - retain_days * 86400.0;
                             conn.execute("DELETE FROM _amux_interaction_effects WHERE interaction_id IN
                                 (SELECT id FROM _amux_interactions WHERE updated_at < ?1)", [(cutoff * 1000.0) as i64])?;
@@ -372,16 +384,69 @@ impl RequestLogger {
 /// `AMUX_REQLOG_RETAIN_DAYS`: process env wins, then server.env, then 14 —
 /// the same precedence config.rs gives every other knob.
 pub(crate) fn retain_days_config() -> f64 {
-    if let Some(d) = std::env::var("AMUX_REQLOG_RETAIN_DAYS")
-        .ok()
-        .and_then(|v| v.parse::<f64>().ok())
-    {
+    days_setting("AMUX_REQLOG_RETAIN_DAYS", DEFAULT_RETAIN_DAYS)
+}
+
+/// `AMUX_REQLOG_ROUTINE_DAYS`: days a routine read is kept. At or above
+/// `AMUX_REQLOG_RETAIN_DAYS` it changes nothing. A check that needs successful
+/// reads must not look back further than this.
+pub(crate) fn routine_days_config() -> f64 {
+    days_setting("AMUX_REQLOG_ROUTINE_DAYS", DEFAULT_ROUTINE_DAYS)
+}
+
+fn days_setting(key: &str, default: f64) -> f64 {
+    if let Some(d) = std::env::var(key).ok().and_then(|v| v.parse::<f64>().ok()) {
         return d;
     }
     crate::config::parse_env_file(&super::settings::amux_home().join("server.env"))
-        .get("AMUX_REQLOG_RETAIN_DAYS")
+        .get(key)
         .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(DEFAULT_RETAIN_DAYS)
+        .unwrap_or(default)
+}
+
+/// Delete the routine reads in the next `scan` rows, once all of those rows are
+/// older than `routine_days`, and remember where it stopped.
+///
+/// Measured 2026-12-23: 83% of 14.4M rows were a GET that succeeded in under a
+/// second and named no worker, mostly the dashboard's own polling. Writes,
+/// failures, slow requests and anything a worker asked for keep the full window.
+/// It walks ids, so no index is needed and a sweep's cost has a ceiling; the
+/// position is saved because a restart would otherwise start over.
+fn sweep_routine_reads(conn: &rusqlite::Connection, now: f64, routine_days: f64, retain_days: f64, scan: i64) -> rusqlite::Result<usize> {
+    use rusqlite::OptionalExtension;
+    if !routine_days.is_finite() || routine_days < 0.0 || routine_days >= retain_days {
+        return Ok(0);
+    }
+    let saved: i64 = conn
+        .query_row("SELECT value FROM prefs WHERE key = ?1", [ROUTINE_CURSOR_KEY], |r| r.get::<_, String>(0))
+        .optional()?
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    // A replaced database starts its ids over.
+    let last: i64 = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM _amux_request_log", [], |r| r.get(0))?;
+    let from = if saved > last { 0 } else { saved };
+    let (end, newest, scanned): (Option<i64>, Option<f64>, i64) = conn.query_row(
+        "SELECT MAX(id), MAX(ts), COUNT(*) FROM (SELECT id, ts FROM _amux_request_log WHERE id > ?1 ORDER BY id LIMIT ?2)",
+        [from, scan],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let (Some(end), Some(newest)) = (end, newest) else { return Ok(0) };
+    if newest >= now - routine_days * 86400.0 {
+        return Ok(0);
+    }
+    let deleted = conn.execute(
+        "DELETE FROM _amux_request_log WHERE id > ?1 AND id <= ?2 AND method = 'GET' \
+           AND (status BETWEEN 200 AND 299 OR status = 304) AND latency_ms < 1000 \
+           AND COALESCE(amux_session, '') = ''",
+        [from, end],
+    )?;
+    conn.execute(
+        "INSERT INTO prefs (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![ROUTINE_CURSOR_KEY, end.to_string()],
+    )?;
+    tracing::info!(verdict = "request_log_routine_retention", deleted, routine_days, through_id = end,
+        measured = true, n_considered = scanned, "routine reads past their window removed");
+    Ok(deleted)
 }
 
 // ---------------------------------------------------------------------------
@@ -7237,6 +7302,9 @@ async fn stats(
         "sampled": sampled,
         "sample_stride": stride,
         "window_rows": window_rows,
+        // Past this many days only writes, failures, slow requests and workers'
+        // own requests are left, so a longer window is not a traffic norm.
+        "routine_reads_kept_days": routine_days_config().min(retain_days_config()),
         "sampling_note": if sampled {
             "counts below are SAMPLED (1 in `sample_stride`); multiply by              `sample_stride` for volume, or read `window_rows` for the window total.              Percentiles are unbiased under uniform sampling; a family whose sampled              count is small is not a reliable percentile — the contract's n<20 rule              applies to the SAMPLED count."
         } else { "" },
@@ -8248,6 +8316,53 @@ mod tests {
             .query_row("SELECT path FROM _amux_request_log", [], |r| r.get(0))
             .unwrap();
         assert_eq!(path, "/api/board");
+    }
+
+    #[test]
+    fn routine_reads_go_early_and_everything_else_keeps_the_full_window() {
+        let (store, _dir) = store();
+        let now = unix_now();
+        store
+            .write(move |conn| {
+                let put = |days: f64, method: &str, path: &str, status: i64, ms: f64, who: Option<&str>| {
+                    conn.execute(
+                        "INSERT INTO _amux_request_log (ts, method, path, family, status, latency_ms, amux_session, answered_by) \
+                         VALUES (?1, ?2, ?3, '/x', ?4, ?5, ?6, 'native')",
+                        rusqlite::params![now - days * 86400.0, method, path, status, ms, who],
+                    )
+                    .unwrap();
+                };
+                let paths = |c: &rusqlite::Connection| -> Vec<String> {
+                    c.prepare("SELECT path FROM _amux_request_log ORDER BY id").unwrap()
+                        .query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+                };
+                put(10.0, "GET", "poll", 200, 5.0, None);
+                put(10.0, "GET", "unchanged", 304, 5.0, Some(""));
+                put(10.0, "GET", "worker", 200, 5.0, Some("lane"));
+                put(10.0, "GET", "slow", 200, 1000.0, None);
+                put(10.0, "GET", "missing", 404, 5.0, None);
+                put(10.0, "GET", "moved", 302, 5.0, None);
+                put(10.0, "POST", "write", 200, 5.0, None);
+                put(9.0, "GET", "poll-9", 200, 5.0, None);
+                put(7.0, "GET", "poll-7", 200, 5.0, None);
+                let sweep = |days: f64, scan: i64| sweep_routine_reads(conn, now, days, 14.0, scan).unwrap();
+                assert_eq!(sweep(14.0, 7), 0, "a window as long as the log's removes nothing");
+                assert_eq!(sweep(8.0, 7), 2);
+                assert_eq!(paths(conn), ["worker", "slow", "missing", "moved", "write", "poll-9", "poll-7"]);
+                // poll-7 is inside the window, so the step holding it waits whole.
+                assert_eq!(sweep(8.0, 7), 0);
+                assert!(paths(conn).contains(&"poll-9".to_string()));
+                // It goes on from where it stopped rather than from the first row.
+                assert_eq!(sweep(8.0, 1), 1);
+                assert_eq!(paths(conn), ["worker", "slow", "missing", "moved", "write", "poll-7"]);
+                // A database that started its ids over is walked from its start.
+                conn.execute("UPDATE prefs SET value = '999999' WHERE key = ?1", [ROUTINE_CURSOR_KEY]).unwrap();
+                conn.execute("DELETE FROM _amux_request_log", []).unwrap();
+                put(10.0, "GET", "again", 200, 5.0, None);
+                assert_eq!(sweep(8.0, 7), 1);
+                Ok(WriteOutcome { applied: false, events: vec![] })
+            })
+            .unwrap();
     }
 
     #[tokio::test]
