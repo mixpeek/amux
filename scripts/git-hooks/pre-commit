@@ -536,6 +536,25 @@ if [ "${AMUX_SKIP_RUST_GATE:-}" = "1" ] && echo "$STAGED" | grep -qE '^(crates/.
   echo "      Every other gate still ran. Use this only when lint-blame attributed the" >&2
   echo "      failure to another session's in-flight work; if your own staged files are" >&2
   echo "      in the offender list, this is a false green you are giving yourself." >&2
+# ON A CRITICAL HOST THE COMMIT DOES NOT WAIT FOR A WORKSPACE CLIPPY (2026-12-23,
+# docs/design/set-and-forget-landing.md). That day one commit of three Rust
+# files sat 45 min in this hook: safe-cargo yielded its clippy to land gates at
+# load 88 to 130. The land gate and CI's rust.yml run the same lints and block
+# the land on them, so the commit records the deferral and goes through.
+# AMUX_PRECOMMIT_RUST_AT_CRITICAL=run keeps the local run; AMUX_PRECOMMIT_PRESSURE
+# pins the reading (tests). An unreadable pressure runs the check as before.
+elif echo "$STAGED" | grep -qE '^(crates/.*\.rs|Cargo\.(toml|lock))$' \
+     && [ "${AMUX_PRECOMMIT_RUST_AT_CRITICAL:-defer}" != run ] \
+     && [ "${AMUX_PRECOMMIT_PRESSURE:-$(python3 -c 'import json,subprocess
+try:
+    r = subprocess.run(["amux", "resources", "--json"], capture_output=True, text=True, timeout=20)
+    p = json.loads(r.stdout).get("pressure") or {}
+    print(p.get("level", "") if p.get("measured") else "")
+except Exception:
+    print("")' 2>/dev/null)}" = critical ]; then
+  echo "amux: the host is critical, so this commit's cargo clippy is left to the land gate and CI, which block the land on it (verdict=precommit_rust_deferred_critical). AMUX_PRECOMMIT_RUST_AT_CRITICAL=run runs it here." >&2
+  mkdir -p "$HOME/.amux/logs" 2>/dev/null && printf '%s verdict=precommit_rust_deferred_critical session=%s files=%s\n' \
+    "$(date -u +%FT%TZ)" "${AMUX_SESSION:-?}" "$(echo "$STAGED" | grep -cE '^(crates/.*\.rs|Cargo\.(toml|lock))$')" >> "$HOME/.amux/logs/precommit.log" 2>/dev/null || true
 elif echo "$STAGED" | grep -qE '^(crates/.*\.rs|Cargo\.(toml|lock))$'; then
   # ONE SHARED TARGET DIR — and until now this hook was the single biggest
   # violator of the rule CLAUDE.md states for everyone else.
