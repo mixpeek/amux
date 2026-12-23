@@ -172,9 +172,25 @@ wait "$h1" "$h2"
 grep -q 'end h1' "$H/runs" && grep -q 'end h2' "$H/runs" && ok "and run once it is free" || bad "never ran: $(cat "$H/runs")"
 unset AMUX_LAND_GATE_SLOTS
 
+# 6b. A ci gate compiles nothing here: it does not wait behind the compile
+# slots, and AMUX_LAND_GATE_CI_SLOTS bounds its own line.
+: > "$H/runs"; rm -rf "$H/.amux/locks"; mkdir -p "$H/.amux/locks/land-gate/slot-1"
+sleep 600 & holder=$!
+echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
+export AMUX_LAND_GATE_SLOTS=1
+AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'gate c1' 2> "$H/c1.err" & c1=$!
+sleep 0.5
+AMUX_LAND_GATE_WEIGHT=ci AMUX_LAND_GATE_CI_SLOTS=1 land_gate_run bash -c 'gate c2' 2> "$H/c2.err" & c2=$!
+wait "$c1" "$c2"
+c1_end=$(awk '$1=="end" && $2=="c1"{print $3}' "$H/runs"); c2_start=$(awk '$1=="start" && $2=="c2"{print $3}' "$H/runs")
+{ [ -n "$c1_end" ] && kill -0 "$holder" && grep -q 'verdict=land_gate_ci_line' "$H/c1.err"; } && ok "a ci gate runs while a build holds the only compile slot" || bad "ci gate waited: $(cat "$H/runs" "$H/c1.err")"
+{ [ -n "$c2_start" ] && [ "$c2_start" -ge "$c1_end" ] && grep -q '0 of 1 ci land gate slots' "$H/c2.err"; } && ok "AMUX_LAND_GATE_CI_SLOTS bounds the ci line" || bad "ci overlap: $(cat "$H/runs" "$H/c2.err")"
+kill "$holder"; wait "$holder" 2>/dev/null || true
+unset AMUX_LAND_GATE_SLOTS
+
 # 7. What counts as light, judged by the gate's own rules.
 WT="$(cd "$(dirname "$AM")" && pwd)"
-w() { (cd "$WT" && AMUX_LAND_GATE_PREBUILT_SERVER="${SRV:-/bin/sh}" python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
+w() { (cd "$WT" && AMUX_LAND_GATE_PRESSURE="${PRESSURE:-ok}" AMUX_LAND_GATE_PREBUILT_SERVER="${SRV:-/bin/sh}" python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
 for f in e2e/a.spec.ts docs/x.md amux scripts/x.sh frustrations.md .github/workflows/checks.yml; do
   [ "$(w "$f")" = light ] && ok "light: $f" || bad "$f reads $(w "$f")"
 done
@@ -183,10 +199,16 @@ for f in crates/amux-server/src/api/board.rs crates/amux-dashboard/static/app.js
 done
 [ "$(w)" = build ] && ok "build: no files to judge" || bad "no files read light"
 [ "$(SRV=/nonexistent w docs/x.md)" = build ] && ok "build: no built server to borrow" || bad "light with no server"
+# 7b. The CI line (docs/design/set-and-forget-landing.md): at critical load a
+# gate that would compile compiles nothing here, and a light one stays light.
+[ "$(PRESSURE=critical w crates/amux-server/src/api/board.rs)" = ci ] && ok "ci: a crate change on a critical host" || bad "critical crate reads $(PRESSURE=critical w crates/amux-server/src/api/board.rs)"
+[ "$(PRESSURE=critical w e2e/a.spec.ts)" = light ] && ok "ci: a light change stays light on a critical host" || bad "critical light reads $(PRESSURE=critical w e2e/a.spec.ts)"
+[ "$(PRESSURE=strained w crates/amux-server/src/api/board.rs)" = build ] && ok "ci: strained is not critical" || bad "strained reads $(PRESSURE=strained w crates/amux-server/src/api/board.rs)"
+[ "$(PRESSURE=critical AMUX_LAND_GATE_CI_RUST=off w crates/amux-server/src/api/board.rs)" = build ] && ok "ci: AMUX_LAND_GATE_CI_RUST=off keeps it a build" || bad "ci off reads ci"
 # Outside a git checkout too: the push hook runs this test in a `git archive` copy.
 mkdir -p "$H/arch/scripts" "$H/arch/crates/amux-server"
 cp "$WT/scripts/land_gate.py" "$WT/scripts/land_gate_weight.py" "$H/arch/scripts/"; cp "$WT/crates/amux-server/Cargo.toml" "$H/arch/crates/amux-server/"
-a() { (cd "$H/arch" && GIT_CEILING_DIRECTORIES="$H" AMUX_LAND_GATE_PREBUILT_SERVER=/bin/sh python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
+a() { (cd "$H/arch" && GIT_CEILING_DIRECTORIES="$H" AMUX_LAND_GATE_PRESSURE=ok AMUX_LAND_GATE_PREBUILT_SERVER=/bin/sh python3 scripts/land_gate_weight.py --files "$@" 2>/dev/null); }
 [ "$(a e2e/a.spec.ts)" = light ] && ok "outside git: a test reads light" || bad "outside git: $(a e2e/a.spec.ts)"
 [ "$(a crates/amux-server/src/api/board.rs)" = build ] && ok "outside git: a crate change reads build" || bad "outside git crate: $(a crates/amux-server/src/api/board.rs)"
 rm -f "$H/arch/crates/amux-server/Cargo.toml"

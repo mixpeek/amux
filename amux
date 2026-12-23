@@ -14619,6 +14619,12 @@ land_gate_run() {
   if [ "${AMUX_LAND_GATE_WEIGHT:-}" = light ] && [ "$slots" -gt 0 ] 2>/dev/null && [ "${AMUX_LAND_GATE_LIGHT_SLOTS:-1}" -gt 0 ] 2>/dev/null; then
     slots=${AMUX_LAND_GATE_LIGHT_SLOTS:-1} dir="$dir-light" kind=light
     echo "amux land: this change compiles nothing, so its gate waits only for other light gates (verdict=land_gate_light)" >&2
+  # THE CI LINE (2026-12-23, docs/design/set-and-forget-landing.md): on a
+  # critical host a gate that would compile sends its Rust and e2e server tests
+  # to CI, so it holds none of the compile slots: 27 gates stood behind two.
+  elif [ "${AMUX_LAND_GATE_WEIGHT:-}" = ci ] && [ "$slots" -gt 0 ] 2>/dev/null && [ "${AMUX_LAND_GATE_CI_SLOTS:-6}" -gt 0 ] 2>/dev/null; then
+    slots=${AMUX_LAND_GATE_CI_SLOTS:-6} dir="$dir-ci" kind=ci
+    echo "amux land: the host is critical, so this gate's compiles run on CI and it waits only for other ci gates (verdict=land_gate_ci_line)" >&2
   fi
   (
     slot="" me="" fold_ident=""

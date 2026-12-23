@@ -340,8 +340,8 @@ def rust_leg_goes_to_ci(tmp):
     lg.crate_pkgs = lambda tree: {}
     state = {}
 
-    def reset(job=None, run_after=0, dispatch_rc=0, push_ok=True, local="rust_unmeasured"):
-        state.update(calls=[], pushes=[], job=job, run_after=run_after, polls=0, dispatch_rc=dispatch_rc,
+    def reset(job=None, run_after=0, dispatch_rc=0, push_ok=True, local="rust_unmeasured", e2e=None):
+        state.update(calls=[], pushes=[], job=job, e2e=e2e, run_after=run_after, polls=0, dispatch_rc=dispatch_rc,
                      push_ok=push_ok, local_calls=0, local=local, clock=0.0)
 
     def fake_gh(args):
@@ -359,6 +359,8 @@ def rust_leg_goes_to_ci(tmp):
             jobs = [{"name": "check", "status": "completed", "conclusion": "failure"}]
             if j:
                 jobs.append({"name": "test", "status": j[0], "conclusion": j[1], "html_url": "https://github.com/o/r/job/1"})
+            if state.get("e2e"):
+                jobs.append({"name": "e2e", "status": state["e2e"][0], "conclusion": state["e2e"][1], "html_url": "https://github.com/o/r/job/2"})
             return 0, json.dumps({"jobs": jobs}), ""
         return 0, "", ""
 
@@ -375,7 +377,7 @@ def rust_leg_goes_to_ci(tmp):
 
     lg.ci_gh, lg.ci_push, lg.rust_leg = fake_gh, fake_push, fake_local
     real_ci = lg.ci_rust_leg
-    lg.ci_rust_leg = lambda repo_, composed, why: real_ci(repo_, composed, why, sleep=sleep, clock=lambda: state["clock"])
+    lg.ci_rust_leg = lambda repo_, composed, why, **kw: real_ci(repo_, composed, why, sleep=sleep, clock=lambda: state["clock"], **kw)
     calm, critical = {"pressure": "ok"}, {"pressure": "critical"}
     try:
         lg.CI_RUST_MODE = "auto"
@@ -434,12 +436,45 @@ def rust_leg_goes_to_ci(tmp):
         check("ci: a refused push never dispatches", (v["verdict"], [c for c in state["calls"] if c[0] == "workflow"]),
               ("rust_unmeasured", []))
 
+        # The CI line (set-and-forget-landing.md): queued as weight=ci, the
+        # Rust leg goes to CI even once the host is calm, and one run's test
+        # and e2e jobs decide both legs.
+        os.environ["AMUX_LAND_GATE_WEIGHT"] = "ci"
+        reset(job=("completed", "success"), e2e=("completed", "success"))
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, calm, e2e_ci=True)
+        check("ci line: a calm host still sends the Rust leg to CI", (v["verdict"], v.get("ci_reason"), state["local_calls"]),
+              ("rust_pass", "ci_line", 0))
+        e = lg.ci_e2e_verdict(v, {"verdict": "e2e_via_ci"})
+        check("ci line: the same run's e2e job decides the e2e leg", (e["verdict"], e.get("ci_run_url")),
+              ("e2e_pass", "https://github.com/o/r/actions/runs/9"))
+        check("ci line: one dispatch serves both legs", len([c for c in state["calls"] if c[:2] == ["workflow", "run"]]), 1)
+        reset(job=("completed", "success"), e2e=("in_progress", None))
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, calm, e2e_ci=True)
+        check("ci line: a pending e2e job is waited for, bounded, then unmeasured; Rust keeps its own pass",
+              (v["verdict"], lg.ci_e2e_verdict(v, {"verdict": "e2e_via_ci"})["verdict"]), ("rust_pass", "e2e_unmeasured"))
+        reset(job=("completed", "success"), e2e=("completed", "failure"))
+        v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, calm, e2e_ci=True)
+        e = lg.ci_e2e_verdict(v, {"verdict": "e2e_via_ci"})
+        check("ci line: a red e2e job fails the e2e leg and names the job", (e["verdict"], "job/2" in (e.get("failing") or [""])[0]),
+              ("e2e_fail", True))
+        reset(e2e=("completed", "success"))
+        lg.rust_filter = lambda files, pkgs, tree=None: ("", [])
+        v = lg.rust_verdict(repo, repo, ["crates/x.html"], None, sha, calm, e2e_ci=True)
+        check("ci line: no Rust test affected still asks CI for the e2e job, and Rust reads not affected",
+              (v["verdict"], lg.ci_e2e_verdict(v, {"verdict": "e2e_via_ci"})["verdict"]), ("rust_not_affected", "e2e_pass"))
+        check("ci line: the leg verdict is blocking until CI replaces it", "e2e_via_ci" in lg.BLOCKING, True)
+        lg.rust_filter = lambda files, pkgs, tree=None: ("package(=amux-server)", [])
+        os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
+
         lg.CI_RUST_MODE = "off"
         reset(job=("completed", "success"))
         v = lg.rust_verdict(repo, repo, ["crates/x.rs"], None, sha, critical)
         check("ci: AMUX_LAND_GATE_CI_RUST=off keeps the local verdict", (v["verdict"], state["calls"]),
               ("rust_unmeasured", []))
+        os.environ["AMUX_LAND_GATE_WEIGHT"] = "ci"
+        check("ci line: AMUX_LAND_GATE_CI_RUST=off turns the CI line off", lg.ci_line(), False)
     finally:
+        os.environ.pop("AMUX_LAND_GATE_WEIGHT", None)
         lg.ci_rust_leg = real_ci
         for k, val in saved.items():
             setattr(lg, k, val)

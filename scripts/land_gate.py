@@ -1150,32 +1150,55 @@ def ci_slug(repo):
     return m.group(1) if m else ""
 
 
+def ci_line():
+    """Was this gate queued in the CI line (land_gate_weight.py printed `ci`)?
+    Then it compiles nothing here, whatever the load reads by the time it runs:
+    it was let past the compile slots on that promise."""
+    return os.environ.get("AMUX_LAND_GATE_WEIGHT") == "ci" and CI_RUST_MODE not in ("off", "0", "false", "no")
+
+
 def ci_rust_reason(load, local):
     """Why the Rust verdict goes to CI, or "" to keep the local one."""
     if CI_RUST_MODE in ("off", "0", "false", "no"):
         return ""
     if CI_RUST_MODE == "always":
         return "always"
+    if local is None and ci_line():
+        return "ci_line"
     if local is None:
         return "host_critical" if (load or {}).get("pressure") == "critical" else ""
     return "local_unmeasured" if local.get("verdict") == "rust_unmeasured" else ""
 
 
-def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time):
+def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time, jobs=None):
     """The Rust verdict from CI's run on the composed commit. Bounded by
-    CI_RUST_WAIT_S; every way it ends is logged with verdict=rust_leg_ci_offload."""
+    CI_RUST_WAIT_S; every way it ends is logged with verdict=rust_leg_ci_offload.
+    `jobs` names every job of that one run to wait for (the CI line also takes
+    `e2e`); each one's conclusion is in out["ci_jobs"]. The verdict is the
+    Rust job's, or, when it is not asked for, rust_not_affected."""
+    jobs = tuple(jobs or (CI_RUST_JOB,))
     t0 = clock()
     tree = git(repo, "rev-parse", composed + "^{tree}", check=False).strip()
     slug = ci_slug(repo)
     ref = "land-ci/%s-%d" % (composed[:12], os.getpid())
     out = {"via": "ci", "ci_reason": why, "ci_workflow": CI_RUST_WORKFLOW, "ci_job": CI_RUST_JOB,
-           "ci_commit": composed, "ci_tree": tree, "ci_ref": ref}
+           "ci_commit": composed, "ci_tree": tree, "ci_ref": ref, "ci_jobs": {}}
 
     def done(verdict, result, **kw):
         out.update(kw, verdict=verdict, secs=round(clock() - t0))
         log("verdict=rust_leg_ci_offload result=%s reason=%s commit=%s tree=%s run=%s secs=%d lane=%s" % (
             result, why, composed[:12], tree[:12], out.get("ci_run_url", "-"), out["secs"], lane() or "human"))
         return out
+
+    def rust_from(rj):
+        co = rj["conclusion"]
+        out["ci_job_url"] = rj["url"]
+        if co == "success":
+            return done("rust_pass", "pass", summary="CI %s job passed on the composed tree" % CI_RUST_JOB)
+        if co == "failure":
+            return done("rust_fail", "fail", failing=["CI %s job failed: %s" % (
+                CI_RUST_JOB, out["ci_job_url"] or out.get("ci_run_url", ""))])
+        return done("rust_unmeasured", "job_" + co, why_unmeasured="CI %s job ended %s" % (CI_RUST_JOB, co))
 
     if not slug:
         return done("rust_unmeasured", "no_repo", why_unmeasured="origin is not a GitHub repository; CI cannot be asked")
@@ -1205,21 +1228,29 @@ def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time):
             if run is not None:
                 rc, body, _ = ci_gh(["api", "repos/%s/actions/runs/%s/jobs?per_page=100" % (slug, run.get("id"))])
                 try:
-                    jobs = json.loads(body).get("jobs") or [] if rc == 0 else []
+                    jobs_list = json.loads(body).get("jobs") or [] if rc == 0 else []
                 except ValueError:
-                    jobs = []
-                job = next((j for j in jobs if j.get("name") == CI_RUST_JOB), None)
-                if job and job.get("status") == "completed":
-                    co = job.get("conclusion") or "-"
-                    out["ci_job_url"] = job.get("html_url") or ""
-                    if co == "success":
-                        return done("rust_pass", "pass", summary="CI %s job passed on the composed tree" % CI_RUST_JOB)
-                    if co == "failure":
-                        return done("rust_fail", "fail", failing=["CI %s job failed: %s" % (
-                            CI_RUST_JOB, out["ci_job_url"] or out.get("ci_run_url", ""))])
-                    return done("rust_unmeasured", "job_" + co,
-                                why_unmeasured="CI %s job ended %s" % (CI_RUST_JOB, co))
+                    jobs_list = []
+                for name in jobs:
+                    job = next((j for j in jobs_list if j.get("name") == name), None)
+                    if job and job.get("status") == "completed" and name not in out["ci_jobs"]:
+                        out["ci_jobs"][name] = {"conclusion": job.get("conclusion") or "-", "url": job.get("html_url") or ""}
+                finished = all(n in out["ci_jobs"] for n in jobs)
+                red = any(v["conclusion"] == "failure" for v in out["ci_jobs"].values())
+                if finished or red:
+                    if CI_RUST_JOB not in jobs:
+                        return done("rust_not_affected", "jobs_" + ("red" if red else "done"))
+                    rj = out["ci_jobs"].get(CI_RUST_JOB)
+                    if rj is None:   # another job went red first; the Rust job was not waited for
+                        return done("rust_unmeasured", "not_waited",
+                                    why_unmeasured="CI's %s job went red first, so %s was not waited for" % (
+                                        ",".join(n for n, v in out["ci_jobs"].items() if v["conclusion"] == "failure"), CI_RUST_JOB))
+                    return rust_from(rj)
             if clock() - t0 >= CI_RUST_WAIT_S:
+                if CI_RUST_JOB in out["ci_jobs"]:   # Rust concluded; another job asked for did not
+                    out["why_unmeasured"] = "CI's %s job did not finish in %ds" % (
+                        ",".join(n for n in jobs if n not in out["ci_jobs"]), CI_RUST_WAIT_S)
+                    return rust_from(out["ci_jobs"][CI_RUST_JOB])
                 if run is None:
                     return done("rust_unmeasured", "no_run",
                                 why_unmeasured="CI had no %s run for commit %s (tree %s) after %ds" % (
@@ -1235,15 +1266,21 @@ def ci_rust_leg(repo, composed, why, sleep=time.sleep, clock=time.time):
             log("verdict=rust_leg_ci_ref_drop_failed ref=%s" % ref)
 
 
-def rust_verdict(repo, tree, files, base_tree_fn, composed, load):
+def rust_verdict(repo, tree, files, base_tree_fn, composed, load, e2e_ci=False):
     """The Rust leg: local, unless the host is critical or the local run ends
-    unmeasured, when CI's run on the composed commit decides (see above)."""
+    unmeasured, when CI's run on the composed commit decides (see above).
+    e2e_ci: the e2e leg is decided by the same run's e2e job (the CI line), so
+    the run is asked for even when no Rust test is affected."""
     why = ci_rust_reason(load, None)
     if why:
         expr, _ = rust_filter(files, crate_pkgs(tree), tree)
-        if not expr:
+        if not expr and not e2e_ci:
             return {"verdict": "rust_not_affected"}
-        return ci_rust_leg(repo, composed, why)
+        jobs = ((CI_RUST_JOB,) if expr else ()) + ((CI_E2E_JOB,) if e2e_ci else ())
+        out = ci_rust_leg(repo, composed, why, jobs=jobs)
+        if not expr:   # asked for the e2e job alone: no Rust test is affected, however the run ended
+            out["verdict"] = "rust_not_affected"
+        return out
     local = rust_leg(repo, tree, files, base_tree_fn)
     why = ci_rust_reason(load, local)
     if not why:
@@ -1254,6 +1291,39 @@ def rust_verdict(repo, tree, files, base_tree_fn, composed, load):
 
 
 # ---------- e2e ----------
+
+# THE CI LINE'S E2E (2026-12-23, docs/design/set-and-forget-landing.md). A gate
+# in the CI line builds no server: the e2e of a change that would need one is
+# the `e2e` job of the same rust.yml run the Rust leg dispatched (one gate's
+# local server prebuild took 7904 s that day). Red or missing blocks.
+CI_E2E_JOB = os.environ.get("AMUX_LAND_GATE_CI_E2E_JOB", "e2e")
+
+
+def server_compiles(tree, base):
+    """Would the e2e leg build a server for this change? The e2e_server rule."""
+    changed = [f for f in git(tree, "diff", "--name-only", base, "HEAD").splitlines() if f]
+    return any(SERVER_INPUT.match(f) and not f.endswith(".md") for f in changed) or not os.access(PREBUILT_SERVER, os.X_OK)
+
+
+def ci_e2e_verdict(ci, pending):
+    """The e2e leg from the CI run's e2e job (ci: the Rust leg's output)."""
+    j = (ci or {}).get("ci_jobs", {}).get(CI_E2E_JOB)
+    out = dict(pending, via="ci", ci_run_url=(ci or {}).get("ci_run_url", ""), ci_commit=(ci or {}).get("ci_commit", ""))
+    if j is None:
+        v, result = "e2e_unmeasured", "no_conclusion"
+        out["detail"] = "CI's %s job gave no conclusion: %s" % (CI_E2E_JOB, (ci or {}).get("why_unmeasured") or "not waited for")
+    elif j["conclusion"] == "success":
+        v, result = "e2e_pass", "pass"
+    elif j["conclusion"] == "failure":
+        v, result = "e2e_fail", "fail"
+        out["failing"] = ["CI %s job failed: %s" % (CI_E2E_JOB, j["url"] or out["ci_run_url"])]
+    else:
+        v, result = "e2e_unmeasured", "job_" + j["conclusion"]
+        out["detail"] = "CI %s job ended %s" % (CI_E2E_JOB, j["conclusion"])
+    log("verdict=e2e_leg_ci_offload result=%s commit=%s run=%s lane=%s" % (
+        result, out["ci_commit"][:12] or "-", out["ci_run_url"] or "-", lane() or "human"))
+    return dict(out, verdict=v)
+
 
 def affected(tree, base):
     r = sh(["node", "scripts/ci-affected.mjs", "--event", "pull_request", "--base", base, "--head", "HEAD"],
@@ -1499,6 +1569,8 @@ def e2e_leg(repo, tree, base, base_tree_fn):
     e = sel.get("e2e") or {}
     if not e.get("run"):
         return {"verdict": "e2e_not_affected"}
+    if ci_line() and server_compiles(tree, base):
+        return {"verdict": "e2e_via_ci", "detail": "the CI line builds no server here; CI's %s job decides" % CI_E2E_JOB}
     specs = list(e.get("specs") or [])
     note = ""
     changed = [sp for sp, why in (e.get("selected") or {}).items() if why == "changed spec"]
@@ -1680,7 +1752,7 @@ if errs:
 # Leg verdicts that stop a land. Every leg's "unmeasured" is here: a check that did not run is
 # not a pass (review F1, 2026-12-14: push_hooks_unmeasured was missing).
 BLOCKING = frozenset({"owner_pending", "owner_unmeasured", "revert_missing", "rust_fail", "rust_unmeasured",
-                      "e2e_fail", "e2e_unmeasured", "checks_fail", "checks_unmeasured", "push_hooks_fail",
+                      "e2e_fail", "e2e_unmeasured", "e2e_via_ci", "checks_fail", "checks_unmeasured", "push_hooks_fail",
                       "push_hooks_unmeasured", "review_blocking", "review_unmeasured"})
 
 
@@ -1862,7 +1934,11 @@ def gate(a):
                 base_cache["t"] = bt
             return base_cache["t"]
 
-    legs["load"] = {"verdict": "load_skipped", "why": skip} if skip else wait_for_load()
+    # The CI line compiles nothing here, so it does not wait for the host.
+    legs["load"] = ({"verdict": "load_skipped", "why": skip} if skip
+                    else {"verdict": "load_ci_line", "pressure": "critical"} if ci_line() else wait_for_load())
+    # Decided before the legs start, so the Rust leg asks CI for the e2e job too.
+    e2e_ci = bool(not skip and not a.no_e2e and ci_line() and server_compiles(tree, main))
     review_out = {}
 
     def do_review():
@@ -1899,9 +1975,13 @@ def gate(a):
     ts = threading.Thread(target=do_side)
     ts.start()
     legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_verdict(
-        repo, tree, files, base_tree, composed, legs["load"])
+        repo, tree, files, base_tree, composed, legs["load"], e2e_ci=e2e_ci)
     ts.join()
     legs["e2e"] = side.get("e2e") or {"verdict": "e2e_unmeasured"}
+    if legs["e2e"].get("verdict") == "e2e_via_ci":
+        ci = legs["rust"] if legs["rust"].get("via") == "ci" else (
+            ci_rust_leg(repo, composed, "ci_line", jobs=(CI_E2E_JOB,)) if e2e_ci or ci_line() else None)
+        legs["e2e"] = ci_e2e_verdict(ci, legs["e2e"])
     legs["checks"] = side.get("checks") or {"verdict": "checks_unmeasured"}
     legs["push_hooks"] = side.get("push_hooks") or {"verdict": "push_hooks_unmeasured"}
     th.join()
