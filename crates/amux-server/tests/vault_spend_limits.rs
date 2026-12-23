@@ -190,6 +190,19 @@ async fn spending_limits_are_enforced_at_every_window_boundary() {
     assert_eq!(s, 403, "{raw}");
     assert_eq!(b["requires_approval"], true, "{raw}");
 
+    // 12-23: a charge whose card never reached a page (here: no browser)
+    // gives the owner's one-shot approval back, so the same charge passes the
+    // gate again instead of asking the owner a second time. The allowance is
+    // what approving the grant writes; this is a fake test home.
+    let gid = b["grant_id"].as_str().expect("a grant id").to_string();
+    let target = format!("vault_{}_500_testmerchant", ids["approval card"]);
+    amux_server::api::grants::write_allowance(&home, "w1", &target, &gid);
+    let (s, _, raw) = call(&app, "POST", "/api/browser/complete-order", Some(order("approval card", 5.0)), Some("w1")).await;
+    assert_eq!(s, 502, "the approval opens the gate, then there is no browser: {raw}");
+    let (s, b, raw) = call(&app, "POST", "/api/browser/complete-order", Some(order("approval card", 5.0)), Some("w1")).await;
+    assert_eq!(s, 502, "the approval came back, so the retry passes the gate again: {raw}");
+    assert!(b.get("requires_approval").is_none(), "{raw}");
+
     // The owner raises a limit; a worker cannot.
     let (s, _, _) = call(&app, "PATCH", &format!("/api/vault/{}", ids["daily card"]),
         Some(json!({"rules": {"spend_limits_usd": {"daily": 1000}}})), Some("w1")).await;
@@ -215,6 +228,7 @@ async fn spending_limits_are_enforced_at_every_window_boundary() {
     // Canary sweep: no card value in the log, the audit file or the ledger.
     let log = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
     assert!(log.contains("vault_spend_limit_exceeded"), "the refusal verdict must be in the log, or the sweep proves nothing");
+    assert!(log.contains("vault_approval_restored"), "a given-back approval must say so in the log");
     let audit = std::fs::read_to_string(home.join("logs/vault-audit.jsonl")).unwrap();
     assert!(audit.contains("refused_spend_limit"), "{audit}");
     let ledger = std::fs::read_to_string(home.join("vault/spend-ledger.jsonl")).unwrap();

@@ -57,5 +57,10 @@ reply='{"ok":true,"filled":["number"],"submit":{"submitted":true,"where":"js.str
 cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?
 ok "a click the form refused returns 1 and quotes the form" '[ "$rc" = 1 ] && grep -q "payment form shows: Your address is incomplete. (verdict=order_submit_rejected)" "$TMP/e" && ! grep -q "^order submitted$" "$TMP/o"'
 
+# 12-23: an empty fill that gave the approval back says so.
+reply='{"ok":false,"error":"the checkout is showing Link'"'"'s \"Confirm it'"'"'s you\" step","filled":[],"not_found":["number"],"submitted":false,"approval_restored":true}'
+cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?
+ok "and says the approval was given back" 'grep -q "verdict=vault_approval_restored" "$TMP/e"'
+
 echo "VERDICT: $([[ $fail -eq 0 ]] && echo PASS || echo FAIL) ($pass passed, $fail failed)"
 [[ $fail -eq 0 ]]

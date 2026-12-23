@@ -300,6 +300,24 @@ pub fn write_allowance(home: &Path, origin: &str, target: &str, grant_id: &str) 
 /// Take the allowance for this pair, if one is live. SINGLE USE — the file is
 /// removed as it is read, so one yes opens one send and not a channel.
 pub fn take_allowance(home: &Path, origin: &str, target: &str) -> Option<String> {
+    take_allowance_record(home, origin, target).map(|doc| {
+        doc.get("grant").and_then(Value::as_str).unwrap_or_default().to_string()
+    })
+}
+
+/// Put back an allowance [`take_allowance_record`] took, exactly as it was
+/// (its original `created`, so its expiry does not move). Only for a use that
+/// provably did nothing: the vault calls it when a card never reached any
+/// field (12-23: an owner approved one charge twice because a fill that
+/// typed nothing had spent the approval).
+pub fn restore_allowance(home: &Path, origin: &str, target: &str, doc: &Value) {
+    let _ = std::fs::create_dir_all(grants_dir(home));
+    let _ = std::fs::write(allowance_path(home, origin, target), serde_json::to_vec_pretty(doc).unwrap_or_default());
+}
+
+/// [`take_allowance`], returning the whole record so a use that provably did
+/// nothing can [`restore_allowance`] it.
+pub fn take_allowance_record(home: &Path, origin: &str, target: &str) -> Option<Value> {
     let p = allowance_path(home, origin, target);
     let raw = std::fs::read_to_string(&p).ok()?;
     let doc: Value = serde_json::from_str(&raw).ok()?;
@@ -321,7 +339,7 @@ pub fn take_allowance(home: &Path, origin: &str, target: &str) -> Option<String>
         origin = %origin, target = %target, grant = %gid,
         "[grant] cross-group send proceeding on a single-use owner approval"
     );
-    Some(gid)
+    Some(doc)
 }
 
 // ---------------------------------------------------------------------------

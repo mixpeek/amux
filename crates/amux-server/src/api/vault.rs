@@ -1280,7 +1280,8 @@ pub(crate) fn fill_outcome(r: &Value) -> FillOutcome {
 /// audited and logged.
 #[allow(clippy::too_many_arguments)]
 fn gate_charge(home: &Path, id: &str, item: &Value, session: &str, amount: f64, currency: &str,
-    merchant: &str, purpose: &str, path: &str, base_audit: &Value) -> Result<String, Box<Response>> {
+    merchant: &str, purpose: &str, path: &str, base_audit: &Value) -> Result<Reserved, Box<Response>> {
+    let (mut approval, mut approval_target): (Option<Value>, String) = (None, String::new());
     let refuse_limit = |b: &super::vault_spend::Breach| {
         let mut a = base_audit.clone();
         a["decision"] = json!("refused_spend_limit");
@@ -1313,7 +1314,11 @@ fn gate_charge(home: &Path, id: &str, item: &Value, session: &str, amount: f64, 
         // the amount the owner approved, answers it without a grant
         // (governance PR 12). The spending limits above still applied.
         // take_allowance CONSUMES a one-shot approval: call it exactly once.
-        let allowed_once = super::grants::take_allowance(home, session, &target).is_some();
+        // The record is kept so a charge whose card provably reached no field
+        // can give it back (give_back_approval).
+        approval = super::grants::take_allowance_record(home, session, &target);
+        approval_target = target.clone();
+        let allowed_once = approval.is_some();
         let remembered = (!allowed_once).then(|| {
             super::approval_cards::standing_use_sync("grant", session, &super::approval_cards::grant_key(merchant),
                 Some(amount), &format!("grant:standing:{merchant}"), &format!("{currency} {amount:.2} at {merchant}: {purpose}"))
@@ -1363,10 +1368,16 @@ fn gate_charge(home: &Path, id: &str, item: &Value, session: &str, amount: f64, 
         }
     }
     let charge = super::vault_spend::Charge { amount_usd: amount, merchant, purpose, session, path };
+    let reserved = |spend: String| Reserved { spend, approval: approval.clone(), target: approval_target.clone() };
+    let unused = reserved(String::new());
     match super::vault_spend::reserve(home, item, &charge) {
-        Ok(spend) => Ok(spend),
-        Err(super::vault_spend::ReserveError::Limit(b)) => Err(Box::new(refuse_limit(&b))),
+        Ok(spend) => Ok(reserved(spend)),
+        Err(super::vault_spend::ReserveError::Limit(b)) => {
+            give_back_approval(home, session, &unused, "the spend was refused before any page was touched", &mut json!({}));
+            Err(Box::new(refuse_limit(&b)))
+        }
         Err(super::vault_spend::ReserveError::Io(e)) => {
+            give_back_approval(home, session, &unused, "the spend ledger could not be written", &mut json!({}));
             let mut a = base_audit.clone();
             a["decision"] = json!("refused_ledger_unwritable");
             a["why"] = json!(e);
@@ -1407,10 +1418,11 @@ async fn fill(headers: HeaderMap, AxPath(id): AxPath<String>, Json(body): Json<V
     if let Some(r) = refuse_if_held(&home, &merchant, &session, &base_audit) {
         return r;
     }
-    let spend = match gate_charge(&home, &id, &item, &session, amount, &currency, &merchant, &purpose, "fill", &base_audit) {
+    let reserved = match gate_charge(&home, &id, &item, &session, amount, &currency, &merchant, &purpose, "fill", &base_audit) {
         Ok(s) => s,
         Err(r) => return *r,
     };
+    let spend = reserved.spend.clone();
     // Fill the worker's own amux browser page.
     let f = &item["fields"];
     let yy: String = f["exp_year"].as_str().unwrap_or("").chars().rev().take(2).collect::<Vec<_>>().into_iter().rev().collect();
@@ -1434,6 +1446,7 @@ async fn fill(headers: HeaderMap, AxPath(id): AxPath<String>, Json(body): Json<V
         Ok(r) => {
             let o = fill_outcome(&r);
             release_if_nothing_typed(&home, &spend, &o, &mut a);
+            restore_approval_if_no_field(&home, &session, &reserved, &o, &mut a);
             a["decision"] = json!(if o.complete { "filled" } else { "fill_incomplete" });
             a["filled"] = o.filled.clone();
             a["not_found"] = o.not_found.clone();
@@ -1465,6 +1478,7 @@ async fn fill(headers: HeaderMap, AxPath(id): AxPath<String>, Json(body): Json<V
             if !reached_page {
                 super::vault_spend::release(&home, &spend, "no browser page: the card never reached a page");
                 a["spend_released"] = json!(true);
+                give_back_approval(&home, &session, &reserved, "no browser page: the card never reached a page", &mut a);
             }
             audit(&home, a);
             err(StatusCode::BAD_GATEWAY, json!({"ok": false, "error": e}))
@@ -1479,6 +1493,43 @@ fn release_if_nothing_typed(home: &Path, spend: &str, o: &FillOutcome, a: &mut V
     if o.filled.as_array().is_none_or(Vec::is_empty) {
         super::vault_spend::release(home, spend, "the fill typed no field");
         a["spend_released"] = json!(true);
+    }
+}
+
+/// What the money gate handed out: the spend ledger id, and the owner's
+/// one-shot approval it used, if it used one.
+pub(crate) struct Reserved {
+    pub spend: String,
+    pub approval: Option<Value>,
+    pub target: String,
+}
+
+/// True only when the card provably reached no field: nothing kept a value
+/// and nothing was written that failed to keep one. A payment frame whose
+/// script ran but found no field holds no card in any field.
+pub(crate) fn card_reached_no_field(o: &FillOutcome) -> bool {
+    o.filled.as_array().is_none_or(Vec::is_empty) && o.mismatched.as_array().is_none_or(Vec::is_empty)
+}
+
+/// Give the owner's one-shot approval back after a charge that cannot have
+/// moved money (12-23: a fill on a checkout whose card form Link had hidden
+/// filled nothing, read "not found: number, exp, cvc", and still spent the
+/// approval, so the owner approved the same charge twice). Called only when
+/// the card never reached a page or a field. The record goes back as it was,
+/// so the approval's expiry does not move.
+fn give_back_approval(home: &Path, session: &str, r: &Reserved, why: &str, a: &mut Value) {
+    let Some(doc) = &r.approval else { return };
+    super::grants::restore_allowance(home, session, &r.target, doc);
+    a["approval_restored"] = json!(true);
+    tracing::info!(session = %session, target = %r.target, grant = %doc["grant"], why = %why,
+        measured = true, n_considered = 1, verdict = "vault_approval_restored",
+        "the owner's one-shot approval was given back: the card reached no field");
+}
+
+/// After a fill: give the approval back when the card reached no field.
+fn restore_approval_if_no_field(home: &Path, session: &str, r: &Reserved, o: &FillOutcome, a: &mut Value) {
+    if card_reached_no_field(o) {
+        give_back_approval(home, session, r, "the fill put the card in no field", a);
     }
 }
 
@@ -1678,10 +1729,11 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
     if let Some(r) = refuse_if_held(&home, &merchant, &session, &base_audit) {
         return r;
     }
-    let spend = match gate_charge(&home, &id, &item, &session, amount, &currency, &merchant, &purpose, "complete_order", &base_audit) {
+    let reserved = match gate_charge(&home, &id, &item, &session, amount, &currency, &merchant, &purpose, "complete_order", &base_audit) {
         Ok(s) => s,
         Err(r) => return *r,
     };
+    let spend = reserved.spend.clone();
 
     // If a URL is provided, drive the full checkout flow server-side
     let cdp_result = if !url.is_empty() {
@@ -1716,6 +1768,7 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
             a["spend"] = json!(spend);
             a["spend_released"] = json!(true);
             super::vault_spend::release(&home, &spend, "no browser page: the card never reached a page");
+            give_back_approval(&home, &session, &reserved, "no browser page: the card never reached a page", &mut a);
             audit(&home, a);
             return err(StatusCode::BAD_GATEWAY, json!({"ok": false, "error": e}));
         }
@@ -1872,6 +1925,7 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
             if wiped.is_none() {
                 release_if_nothing_typed(&home, &spend, &o, &mut a);
             }
+            restore_approval_if_no_field(&home, &session, &reserved, &o, &mut a);
             a["decision"] = json!(if o.complete { "filled" } else { "fill_incomplete" });
             a["filled"] = o.filled.clone();
             a["not_found"] = o.not_found.clone();
@@ -1880,17 +1934,18 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
             if let Some(ref sr) = submit_result {
                 a["submit"] = sr.clone();
             }
+            let approval_restored = a["approval_restored"].as_bool() == Some(true);
             audit(&home, a);
             if !o.complete {
                 tracing::warn!(item = %id, session = %session, amount, merchant = %merchant,
                     filled = %o.filled, not_found = %o.not_found, mismatched = %o.mismatched,
-                    auto_submit, measured = true, n_considered = 1, verdict = "order_fill_incomplete",
+                    auto_submit, approval_restored, measured = true, n_considered = 1, verdict = "order_fill_incomplete",
                     "order form NOT filled by the harness; nothing was submitted (values not logged)");
                 return err(StatusCode::UNPROCESSABLE_ENTITY, json!({"ok": false, "error": o.why,
                     "filled": o.filled, "not_found": o.not_found, "mismatched": o.mismatched,
                     "payment_iframes": r.get("payment_iframes"), "frames": r.get("frames"),
                     "frames_skipped": r.get("frames_skipped"), "page": r.get("url"),
-                    "submitted": false}));
+                    "submitted": false, "approval_restored": approval_restored}));
             }
             tracing::info!(item = %id, session = %session, amount, merchant = %merchant,
                 measured = true, n_considered = 1, verdict = "order_completed",
@@ -2075,6 +2130,18 @@ mod tests {
             "Your card has insufficient funds."]);
         assert_eq!(r.len(), 6, "{r:?}");
         assert!(n.is_empty());
+    }
+
+    /// An approval comes back only when no field holds or held the card: a
+    /// field written that did not keep its value counts as reached.
+    #[test]
+    fn an_approval_comes_back_only_when_the_card_reached_no_field() {
+        let none = fill_outcome(&json!({"filled": [], "not_found": ["number", "exp", "cvc"], "mismatched": []}));
+        assert!(card_reached_no_field(&none));
+        let typed = fill_outcome(&json!({"filled": ["number"], "not_found": [], "mismatched": []}));
+        assert!(!card_reached_no_field(&typed));
+        let written = fill_outcome(&json!({"filled": [], "not_found": [], "mismatched": [{"key": "number"}]}));
+        assert!(!card_reached_no_field(&written));
     }
 
     /// An uncertain submit holds every retry at that merchant (any card, any
