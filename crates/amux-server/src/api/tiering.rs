@@ -26,6 +26,10 @@
 //!   indexers and `grep -r`) and does not count at all.
 //! - **Writes recall at once.** A write means active work, and a spinning disk
 //!   is slow for it.
+//! - **A recall never fills the Mac.** Below `pressure_free_pct` free, a folder
+//!   over a twentieth of the free space stays on the drive unless a person asks
+//!   for it back; its path works there. One model downloaded into an 80 GB cache
+//!   recalled all of it and took the disk from 189 GB to 102 GB (2026-12-23).
 //! - **Hysteresis.** A folder that just came back stays at least
 //!   `residency_hours` before it may move out again, so nothing ping-pongs.
 //! - **Capacity watermarks.** Below `pressure_free_pct` free on the Mac, the
@@ -1686,7 +1690,10 @@ async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
                 Some(r) => Some(r),
                 None => gate_to_hdd(&f, &cold_root, &owners).await,
             },
-            Kind::ToMac => gate_to_mac(&f).await,
+            Kind::ToMac => match (pressure && !manual).then(|| recall_refusal(&f, mac_free)).flatten() {
+                Some(r) => Some(r),
+                None => gate_to_mac(&f).await,
+            },
         };
         if let Some((class, why)) = refusal {
             rep.refused += 1;
@@ -1764,6 +1771,16 @@ pub(crate) fn observe_reads(f: &mut Folder, st: &Stats, now: i64) -> Option<&'st
     }
     f.read_days.retain(|d| *d > day - 30);
     Some("read")
+}
+
+/// Why a folder is not brought back by itself while the Mac is short of space:
+/// it would take more than a twentieth of what is free.
+pub(crate) fn recall_refusal(f: &Folder, mac_free: u64) -> Option<(String, String)> {
+    let bytes = f.stats.as_ref()?.bytes;
+    (bytes > mac_free / 20).then(|| {
+        let gb = |b: u64| b as f64 / 1e9;
+        ("low_disk".into(), format!("it is {:.1} GB and this Mac has {:.0} GB free; it is used from the cold drive until there is room, or until you move it back", gb(bytes), gb(mac_free)))
+    })
 }
 
 /// What the policy wants for a folder with no op, or nothing.
@@ -2667,6 +2684,21 @@ mod tests {
         assert_eq!(policy(&f, &ctx(now)), None, "came back an hour ago");
         f.promoted_at = Some(now - 25 * 3600);
         assert_eq!(policy(&f, &ctx(now)), Some(Kind::ToHdd));
+    }
+
+    #[test]
+    fn a_large_folder_is_not_recalled_onto_a_short_disk() {
+        let mut f = folder(Path::new("/x"), None);
+        f.stats = None;
+        assert_eq!(recall_refusal(&f, 0), None, "an unmeasured folder is the gate's to judge");
+        let mut st = stats(0, 0, 0);
+        st.bytes = 84 << 30;
+        f.stats = Some(st.clone());
+        let (class, why) = recall_refusal(&f, 189 << 30).expect("84 GB onto 189 GB free");
+        assert!(class == "low_disk" && why.contains("GB free"), "{why}");
+        st.bytes = 2 << 30;
+        f.stats = Some(st);
+        assert_eq!(recall_refusal(&f, 189 << 30), None, "a small one still comes back");
     }
 
     #[test]
