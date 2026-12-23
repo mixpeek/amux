@@ -243,6 +243,10 @@ struct DictMacPrefs: Codable, Equatable {
     var doubleTap: Bool? = nil
     var hold: DictHoldKey { DictHoldKey(rawValue: holdKey) ?? .fn }
     var doubleTapOn: Bool { doubleTap ?? true }
+    /// "press enter" said last presses Return after the words are in. Off until
+    /// asked for: Return sends a message. Optional for the reason above.
+    var pressEnter: Bool? = nil
+    var pressEnterOn: Bool { pressEnter ?? false }
 }
 
 /// Two quick taps of the hold key: the second tap says so. A tap is a press
@@ -510,4 +514,139 @@ struct DictElectronText {
 func dictIsElectron(_ bundle: URL?) -> Bool {
     guard let b = bundle else { return false }
     return FileManager.default.fileExists(atPath: b.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+}
+
+// ── What the server's Dictation settings say to the Mac (GET /api/dictation/settings) ──
+// Language, the final pass and which kinds of target context cleanup may see
+// (api/dictation_clean.rs). Kept on disk too, so a take with no connection
+// still honours the last settings read.
+
+struct DictServerSettings: Codable, Equatable {
+    var language = ""             // "" or "auto": this Mac's own language
+    var finalPass = "off"         // off | auto | always
+    var kinds: [String: Bool] = ["app": true, "window_title": true]   // the server's defaults
+
+    init() {}
+    /// From the server's `settings` object; nil when it is not one.
+    init?(server s: [String: Any]) {
+        language = s["language"] as? String ?? ""
+        finalPass = s["final_pass"] as? String ?? "off"
+        if let k = s["context_kinds"] as? [String: Any] {
+            kinds = [:]
+            for (n, v) in k { kinds[n] = (v as? Bool) ?? false }
+        } else if s["language"] == nil {
+            return nil
+        }
+    }
+    func allows(_ kind: String) -> Bool { kinds[kind] == true }
+
+    /// Whether this take waits for the server to hear it again before it is
+    /// pasted: the server's rule (dictation.rs final_pass_wanted), "auto" at 20 s.
+    func finalPassWanted(ms: Int) -> Bool { finalPass == "always" || (finalPass == "auto" && ms >= 20_000) }
+}
+
+/// The locale the recognizer is asked for: nil for this Mac's own. A setting
+/// naming the Mac's own language with no region ("en" on an en_GB Mac) keeps
+/// the Mac's region, as it was before the setting existed.
+func dictLocaleChoice(setting: String, current: String) -> String? {
+    let s = setting.trimmingCharacters(in: .whitespaces)
+    if s.isEmpty || s.lowercased() == "auto" { return nil }
+    let lang = { (x: String) in x.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { $0.lowercased() } ?? "" }
+    let hasRegion = s.contains("-") || s.contains("_")
+    if !hasRegion && lang(s) == lang(current) { return nil }
+    return s.replacingOccurrences(of: "-", with: "_")
+}
+
+/// The text around the caret, from a field's value and its selected range
+/// (UTF-16 offsets, as Accessibility gives them). `before` keeps its end and
+/// `after` its start, so the words next to the caret survive the cut.
+func dictSurrounding(_ value: String, location: Int, length: Int, keep: Int = 2000)
+    -> (before: String, selection: String, after: String) {
+    let u = Array(value.utf16)
+    let a = max(0, min(location, u.count)), b = max(a, min(a + max(0, length), u.count))
+    func str(_ s: ArraySlice<UInt16>) -> String { String(decoding: s, as: UTF16.self) }
+    let before = str(u[max(0, a - keep * 2)..<a]), after = str(u[b..<min(u.count, b + keep)])
+    return (String(before.suffix(keep)), str(u[a..<b]), String(after.prefix(keep / 2)))
+}
+
+/// A short hash for logs: what was captured is never logged, only its size and this.
+func dictHash(_ s: String) -> String {
+    var h: UInt64 = 0xcbf29ce484222325
+    for b in s.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
+    return String(h & 0xffffffff, radix: 16)
+}
+
+// ── Fitting a take to the text at the caret ──
+// A take dictated into the middle of a sentence used to land as "...and sendThe
+// draft." (Athena's joinDictation does the same job.) The space, the first
+// capital and a closing full stop follow what is already there. Runs on the
+// Mac; the text around the caret is never sent for it.
+
+/// Words that start a sentence and are never a name, so a capital on one came
+/// only from being first. A word not listed keeps its capital: "Sarah", "Will"
+/// and "March" must never be lowered, and a missed one costs a capital.
+private let dictSentenceStarters: Set<String> = Set("""
+    a about after again all also although always an and another any anyway are as ask at back be because been before both \
+    but by call can check could did do does don't each either even every everything find first for from get give go had has \
+    have he her here his how however if in instead into is isn't it it's its just keep last let let's like look make many \
+    maybe me more most move much my need never next no not now of okay on once one only open or other our out over please \
+    probably put read really remove run same send she should show since so some something still take tell than that that's \
+    the their them then there there's these they they're this those to today tomorrow too try until up update use using very \
+    want was we we'll we're we've well were what what's when where whether which while who why with without would write yes \
+    yesterday yet you you'll you're you've your
+    """.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init))
+
+/// Terminals: the caret there is not a place in prose, and their text reads as one long value.
+func dictJoinSkips(_ bundle: String) -> Bool {
+    ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
+     "org.alacritty", "com.github.wez.wezterm"].contains(bundle)
+}
+
+/// `text` as it should go in between `before` and `after` (the characters each
+/// side of the caret; "" is the start or end of the field).
+func dictJoin(_ text: String, before: String, after: String, language: String) -> String {
+    guard let first = text.first else { return text }
+    var out = text
+    let line = before.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+    let prev = before.last, solid = line.last { !$0.isWhitespace }
+    // Chinese, Japanese, Thai and the like put no space between words.
+    let unspaced = { (c: Character) in c.unicodeScalars.contains { (0x0E00...0x0EFF).contains($0.value) || (0x2E80...0x9FFF).contains($0.value)
+        || (0xF900...0xFAFF).contains($0.value) || (0xFF00...0xFFEF).contains($0.value) || (0x20000...0x3FFFF).contains($0.value) } }
+
+    // The sentence goes on when the last mark before the caret does not end one.
+    let goesOn = solid.map { $0.isLetter || $0.isNumber || ",;&)".contains($0) } ?? false
+    if goesOn, first.isUppercase, language.lowercased().hasPrefix("en") {
+        let word = text.prefix { $0.isLetter || $0 == "'" || $0 == "\u{2019}" }.replacingOccurrences(of: "\u{2019}", with: "'")
+        if word.dropFirst().allSatisfy({ !$0.isUppercase }), dictSentenceStarters.contains(word.lowercased()) {
+            out = first.lowercased() + out.dropFirst()
+        }
+    }
+    // Text goes on after the caret too: the take's own full stop would cut the sentence.
+    let next = after.first { !$0.isWhitespace || $0 == "\n" }
+    if let n = next, n.isLowercase || ",;.?!".contains(n), out.hasSuffix("."), !out.hasSuffix("..") { out.removeLast() }
+
+    if let p = prev, !p.isWhitespace, !"([{<\"'\u{2018}\u{201C}/\\@#$-_=`~".contains(p), !unspaced(p), !unspaced(first),
+       first.isLetter || first.isNumber || "([\"\u{201C}$#@".contains(first) { out = " " + out }
+    if let a = after.first, a.isLetter || a.isNumber, !unspaced(a), let l = out.last, !l.isWhitespace, !unspaced(l) { out += " " }
+    return out
+}
+
+/// A take that ends in "press enter" (or "hit enter" / "press return"): the
+/// words without it, and that Return is wanted. Only at the very end, and only
+/// as its own phrase, so "tell them to press enter" with nothing before it to
+/// split on still reads as said.
+func dictPressEnter(_ text: String) -> (text: String, enter: Bool) {
+    let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!;"))
+    let t = text.trimmingCharacters(in: trim)
+    for phrase in ["press enter", "hit enter", "press return"] where t.lowercased().hasSuffix(phrase) {
+        let head = String(t.dropLast(phrase.count))
+        let kept = head.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kept.isEmpty { return ("", true) }
+        // A pause before it (a mark), or the recognizer's capital, makes it a command.
+        let marked = kept.last.map { ".,!?;:".contains($0) } ?? false
+        let capital = t.dropFirst(head.count).first?.isUppercase ?? false
+        guard marked || capital else { return (text, false) }
+        return (kept.hasSuffix(",") || kept.hasSuffix(";") ? String(kept.dropLast()) : kept, true)
+    }
+    return (text, false)
 }

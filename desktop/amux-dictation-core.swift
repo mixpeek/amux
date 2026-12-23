@@ -96,9 +96,29 @@ final class DictationTake {
         }
     }
 
+    /// Dictation settings' language (DictSettings.language on the server):
+    /// "" or "auto" is this Mac's own. Set by GlobalDictation when it reads them.
+    static var language = ""
+    private static var saidLocale = ""
+
     static func locale() async -> Locale? {
-        if let l = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) { return l }
-        return await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US"))
+        if let id = dictLocaleChoice(setting: language, current: Locale.current.identifier) {
+            if let l = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: id)) { note(l, why: "setting"); return l }
+            // A language the on-device recognizer does not have: the Mac's own, and the log says so.
+            note(nil, why: "unsupported_\(id)")
+        }
+        if let l = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) { note(l, why: "mac"); return l }
+        let l = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US"))
+        note(l, why: "fallback")
+        return l
+    }
+
+    /// One verdict line per change of locale, never one per take.
+    private static func note(_ l: Locale?, why: String) {
+        let key = (l?.identifier ?? "-") + why + language
+        guard key != saidLocale else { return }
+        saidLocale = key
+        NSLog("amux-dictation: verdict=dictation_language locale=%@ setting=%@ why=%@", l?.identifier ?? "-", language.isEmpty ? "-" : language, why)
     }
 
     /// `hints` are words the recognizer should expect: worker names and the

@@ -64,6 +64,9 @@ func check(_ label: String, _ ok: Bool, _ detail: @autoclosure () -> String = ""
 
         keysAndRestores()
         doubleTapAndPrefs()
+        cleanupInputs()
+        joins()
+        pressEnter()
         print(fails == 0 ? "PASS: \(ran) checks" : "\(fails) of \(ran) FAILED")
         exit(fails == 0 ? 0 : 1)
     }
@@ -172,4 +175,61 @@ func keysAndRestores() {
     _ = e.expose(pid: 1, bundle: "a"); attrs = [:]; _ = e.expose(pid: 2, bundle: "b")
     check("the next take's app is kept when the others are put back", e.restore(keep: 2, alive: { _, _ in true }) == 1 && store.value.electron.map(\.pid) == [2])
     try? FileManager.default.removeItem(at: dir)
+}
+
+/// What the bar sends for cleanup: the server's settings, the language, the text around the caret.
+func cleanupInputs() {
+    let d = DictServerSettings()
+    check("before the server is read, only app and window title may be sent", d.allows("app") && d.allows("window_title") && !d.allows("surrounding") && !d.allows("url"))
+    let s = DictServerSettings(server: ["language": "pt-BR", "final_pass": "auto",
+                                        "context_kinds": ["app": true, "window_title": false, "surrounding": true, "url": false]])
+    check("the server's switches are read", s?.language == "pt-BR" && s?.allows("surrounding") == true && s?.allows("window_title") == false && s?.allows("selection") == false)
+    check("auto waits for the final pass on a long take only", s?.finalPassWanted(ms: 25_000) == true && s?.finalPassWanted(ms: 5_000) == false)
+    check("off never waits", DictServerSettings().finalPassWanted(ms: 600_000) == false)
+    check("not a settings object", DictServerSettings(server: ["error": "x"]) == nil)
+    check("auto and empty keep the Mac's language", dictLocaleChoice(setting: "auto", current: "en_GB") == nil && dictLocaleChoice(setting: "", current: "en_GB") == nil)
+    check("the default en keeps an en_GB Mac's region", dictLocaleChoice(setting: "en", current: "en_GB") == nil)
+    check("another language is asked for", dictLocaleChoice(setting: "pt-BR", current: "en_US") == "pt_BR" && dictLocaleChoice(setting: "fr", current: "en_US") == "fr")
+    let v = "Status update: the pricing page 😀 is live. Thanks"
+    let at = Array("Status update: the pricing page 😀 ".utf16).count
+    let r = dictSurrounding(v, location: at, length: Array("is live".utf16).count)
+    check("around the caret, by UTF-16 offsets", r.before == "Status update: the pricing page 😀 " && r.selection == "is live" && r.after == ". Thanks", "\(r)")
+    let long = String(repeating: "a", count: 5000) + "|" + String(repeating: "b", count: 5000)
+    let c = dictSurrounding(long, location: 5000, length: 0)
+    check("before keeps its end, after its start", c.before.count == 2000 && c.after.count == 1000 && c.before.hasSuffix("a") && c.after.hasPrefix("|"))
+    check("a caret past the end is the end", dictSurrounding("abc", location: 99, length: 5) == ("abc", "", ""))
+    check("the log hash is stable and short", dictHash("x") == dictHash("x") && dictHash("x") != dictHash("y") && dictHash("x").count <= 8)
+}
+
+/// The space, the capital and the full stop follow the text at the caret.
+func joins() {
+    func j(_ t: String, _ b: String, _ a: String = "", _ l: String = "en_US") -> String { dictJoin(t, before: b, after: a, language: l) }
+    check("an empty field takes the words as they are", j("The draft is ready.", "") == "The draft is ready.")
+    check("mid-sentence: a space and no capital", j("The draft today.", "Please send") == " the draft today.", j("The draft today.", "Please send"))
+    check("a space already there is not doubled", j("The draft.", "Please send ") == "the draft.")
+    check("after a full stop the capital stays", j("The draft is ready.", "Hi Sam.") == " The draft is ready.")
+    check("a new line starts a sentence", j("The draft is ready.", "Hi Sam,\n") == "The draft is ready.")
+    check("after a colon the capital stays", j("The draft.", "Status:") == " The draft.")
+    check("a name keeps its capital", j("Sarah agreed.", "and then") == " Sarah agreed." && j("Will is out.", "today") == " Will is out.")
+    check("I and acronyms keep theirs", j("I agree.", "yes,") == " I agree." && j("API keys.", "the") == " API keys.")
+    check("a curly apostrophe is the same word", j("It\u{2019}s fine.", "I think ") == "it\u{2019}s fine.")
+    check("no space after an opening mark", j("The plan", "(") == "The plan" && j("sam", "@") == "sam")
+    check("between two words: spaced both sides, no full stop", j("Really.", "it is ", "good") == "really good".replacingOccurrences(of: "good", with: ""), j("Really.", "it is ", "good"))
+    check("before a comma the full stop goes", j("The draft.", "send ", ", then call") == "the draft")
+    check("before a new sentence the full stop stays", j("The draft.", "send ", " Then call") == "the draft.")
+    check("German nouns are left alone", j("Die Karte.", "und ", "", "de") == "Die Karte.")
+    check("Japanese takes no space", j("\u{4ECA}\u{65E5}", "\u{660E}\u{65E5}", "", "ja") == "\u{4ECA}\u{65E5}")
+    check("a terminal is skipped", dictJoinSkips("com.apple.Terminal") && !dictJoinSkips("com.apple.Notes"))
+}
+
+/// "press enter" at the end is a command; inside a sentence it is words.
+func pressEnter() {
+    func p(_ t: String) -> String { let r = dictPressEnter(t); return (r.enter ? "ENTER " : "") + r.text }
+    check("said after a full stop", p("Ship it today. Press enter.") == "ENTER Ship it today.", p("Ship it today. Press enter."))
+    check("said after a comma", p("Ship it today, press enter") == "ENTER Ship it today", p("Ship it today, press enter"))
+    check("said alone", p("Press enter.") == "ENTER ")
+    check("part of a sentence stays words", p("Tell them to press enter.") == "Tell them to press enter.")
+    check("in the middle stays words", p("Press enter. Then wait.") == "Press enter. Then wait.")
+    check("off until asked for, and an older file still reads", !DictMacPrefs().pressEnterOn
+          && (try? JSONDecoder().decode(DictMacPrefs.self, from: Data(#"{"holdKey":"fn","toggleChord":"","muteOutput":true}"#.utf8)))?.muteOutput == true)
 }

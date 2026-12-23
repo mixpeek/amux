@@ -73193,7 +73193,10 @@ function _macDictationSection(d, sec, pre) {
       + '<span class="mac-set-actions"><input class="input" id="' + p + '-chord" readonly placeholder="None" value="' + esc(d.toggleShown || '') + '" onkeydown="_macDictChordKey(event)">'
       + (d.toggleChord ? '<button class="btn" id="' + p + '-chord-clear" onclick="_macSettingsSend(\'dictation\',\'toggleChord\',\'\')">Clear</button>' : '') + '</span></div>'
     + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="' + p + '-mute"><b>Mute other sound while dictating</b><span class="ui-help">Music and calls go quiet while you talk and come back as they were when you stop.</span></label>'
-      + '<label class="theme-toggle"><input type="checkbox" id="' + p + '-mute"' + (mute ? ' checked' : '') + ' onchange="_macSettingsSend(\'dictation\',\'muteOutput\',this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></div>');
+      + '<label class="theme-toggle"><input type="checkbox" id="' + p + '-mute"' + (mute ? ' checked' : '') + ' onchange="_macSettingsSend(\'dictation\',\'muteOutput\',this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></div>'
+    // An app built before it reports no pressEnter: no row it cannot honour.
+    + (d.pressEnter === undefined ? '' : '<div class="settings-row mac-set-row"><label class="mac-set-label" for="' + p + '-enter"><b>Say "press enter" to send</b><span class="ui-help">End with "press enter" and amux presses Return once the words are in.</span></label>'
+      + '<label class="theme-toggle"><input type="checkbox" id="' + p + '-enter"' + (d.pressEnter ? ' checked' : '') + ' onchange="_macSettingsSend(\'dictation\',\'pressEnter\',this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></div>'));
 }
 function _macDictChordKey(e) {
   if (e.key === 'Tab') return;

@@ -487,6 +487,25 @@ pub(crate) fn strip_fillers(text: &str) -> String {
     tidy(&out)
 }
 
+/// "scratch that" (or "strike that") said as its own phrase takes back the
+/// sentence before it. A mark or the start must come before it and a mark or
+/// the end after it, so "scratch that itch" stays words. A take it would empty
+/// is left as heard: nothing pasted reads as a take that was lost.
+pub(crate) fn scratch_that(text: &str) -> String {
+    static RE: Rx = Rx::new();
+    let Some(re) = rx(&RE, "scratch", r"(?i)(?:^|[.!?,;\n])[ \t]*(?:scratch|strike) that[ \t]*(?:[.!?,;]+[ \t]*|$)") else { return text.to_string() };
+    let mut out = text.to_string();
+    while let Some(m) = re.find(&out) {
+        let (at, end) = (m.start(), m.end());
+        let from = out[..at].rfind(['.', '!', '?', '\n']).map_or(0, |i| i + 1);
+        let rest = cap_first(&out[end..]);
+        let head = out[..from].trim_end_matches([' ', '\t']);
+        let gap = if head.is_empty() || head.ends_with('\n') || rest.is_empty() { "" } else { " " };
+        out = format!("{head}{gap}{rest}");
+    }
+    if out.trim().is_empty() { text.to_string() } else { out }
+}
+
 /// Spoken punctuation as the mark it names.
 pub(crate) fn spoken_punctuation(text: &str) -> String {
     static RE: Rx = Rx::new();
@@ -727,10 +746,10 @@ pub(crate) struct Cleaned {
     pub snippets: usize,
 }
 
-/// The deterministic passes that run before the model: spoken lists, filler
+/// The deterministic passes that run before the model: "scratch that", spoken lists, filler
 /// words and spoken punctuation.
 pub(crate) fn before_model(text: &str, f: &Formatting) -> String {
-    let mut t = super::dictation::format_spoken_list(text);
+    let mut t = super::dictation::format_spoken_list(&scratch_that(text));
     if f.filler_words {
         t = strip_fillers(&t);
     }
@@ -1131,6 +1150,16 @@ mod tests {
         assert_eq!(strip_fillers("I said um."), "I said.");
         // Words that only contain the letters stay.
         assert_eq!(strip_fillers("Umbrella and hummus, err no."), "Umbrella and hummus, err no.");
+    }
+
+    #[test]
+    fn scratch_that_takes_back_one_sentence() {
+        assert_eq!(scratch_that("Hi Sam. Send it Tuesday. Scratch that. Send it Wednesday."), "Hi Sam. Send it Wednesday.");
+        assert_eq!(scratch_that("Send it Tuesday, scratch that, send it Wednesday."), "Send it Wednesday.");
+        assert_eq!(scratch_that("One. Two. Strike that. Three. Scratch that."), "One.");
+        // Words, not a command; and a take is never emptied.
+        assert_eq!(scratch_that("Please scratch that itch."), "Please scratch that itch.");
+        assert_eq!(scratch_that("Never mind. Scratch that."), "Never mind. Scratch that.");
     }
 
     #[test]
