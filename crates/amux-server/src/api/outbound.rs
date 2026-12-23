@@ -91,10 +91,24 @@ pub fn host_of(url: &str) -> Option<String> {
 }
 
 /// The outbound site `url` is on, if any (`twitter.com` reads as `x.com`).
+/// A Slack workspace host (`mixpeek.slack.com`, what a permalink names) reads
+/// as `app.slack.com`, the client that posts: they are one surface. Before this
+/// an approval filed with a permalink was keyed `mixpeek.slack.com`, typing in
+/// the signed-in client asked for `app.slack.com`, and OUT-44 (approved) could
+/// not be posted (mxp-presales, 2026-12-23). Typing on the workspace host was
+/// not gated at all.
 pub fn outbound_host(url: &str) -> Option<&'static str> {
     let h = host_of(url)?;
     let h = if h == "twitter.com" || h.ends_with(".twitter.com") { "x.com".to_string() } else { h };
+    let h = if slack_workspace_host(&h) { "app.slack.com".to_string() } else { h };
     HOSTS.iter().copied().find(|s| h == *s || h.ends_with(&format!(".{s}")))
+}
+
+/// `<workspace>.slack.com` (one label before `slack.com`), not Slack's own
+/// marketing, docs or status sites.
+fn slack_workspace_host(h: &str) -> bool {
+    h.strip_suffix(".slack.com")
+        .is_some_and(|ws| !ws.is_empty() && !ws.contains('.') && !matches!(ws, "api" | "status" | "docs" | "slackhq" | "get"))
 }
 
 /// The window key for a channel addressed by recipient rather than URL (a
@@ -249,7 +263,10 @@ pub fn get_in(conn: &Connection, id: i64) -> rusqlite::Result<Option<Value>> {
 pub fn window_in(conn: &Connection, worker: &str, host: &str, at: i64) -> Option<String> {
     let out = conn
         .query_row(
-            "SELECT id FROM outbound_requests WHERE worker = ?1 AND host = ?2 AND state = 'approved'
+            // An approval stored before Slack workspace hosts read as
+            // app.slack.com keeps its raw host (OUT-44: mixpeek.slack.com).
+            "SELECT id FROM outbound_requests WHERE worker = ?1 AND state = 'approved'
+               AND (host = ?2 OR (?2 = 'app.slack.com' AND host LIKE '%.slack.com'))
                AND COALESCE(window_until, 0) > ?3 ORDER BY id DESC LIMIT 1",
             rusqlite::params![worker, host, at],
             |r| r.get::<_, i64>(0),
@@ -1270,6 +1287,10 @@ mod tests {
         assert_eq!(outbound_host("https://mixpeek.com/demo"), None);
         assert_eq!(outbound_host("https://notx.com/"), None, "a host that only ends in the name is not the site");
         assert_eq!(outbound_host("https://slack.com/pricing"), None, "only Slack's app sends messages");
+        assert_eq!(outbound_host("https://mixpeek.slack.com/archives/C08/p1797933203256889"), Some("app.slack.com"),
+            "a workspace permalink is the same surface as the client");
+        assert_eq!(outbound_host("https://api.slack.com/methods"), None, "Slack's docs are not a workspace");
+        assert_eq!(outbound_host("https://a.b.slack.com/"), None, "a workspace is one label");
     }
 
     #[test]
@@ -1349,6 +1370,10 @@ mod tests {
         assert_eq!(window_in(&c, "w", "x.com", 1000), Some(open));
         assert_eq!(window_in(&c, "other", "x.com", 1000), None, "another worker's approval is not this one's");
         assert_eq!(window_in(&c, "w", "linkedin.com", 1000), None, "an approval for X does not open LinkedIn");
+        // OUT-44 was stored under its permalink's host before workspace hosts read as app.slack.com.
+        let slack = ins("w", "mixpeek.slack.com", "approved", 2000);
+        assert_eq!(window_in(&c, "w", "app.slack.com", 1000), Some(slack), "a permalink approval opens the Slack client");
+        assert_eq!(window_in(&c, "w", "discord.com", 1000), None, "and nothing else");
     }
 
     #[test]
