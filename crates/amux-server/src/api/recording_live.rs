@@ -224,8 +224,9 @@ pub(crate) fn transcribe_clip(eng: &ClipEngine, input: &Path, from_s: f64, for_s
         a.push(format!("{from_s:.3}"));
     }
     if let Some(t) = for_s {
-        a.push("-t".into());
-        a.push(format!("{t:.3}"));
+        // With -ss after -i, -to is a time in the input, so the clip is `t` long.
+        a.push("-to".into());
+        a.push(format!("{:.3}", from_s + t));
     }
     match eng {
         ClipEngine::Local { tr, .. } => {
