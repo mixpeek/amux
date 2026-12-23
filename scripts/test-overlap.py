@@ -127,6 +127,33 @@ with tempfile.TemporaryDirectory(prefix="amux-overlap-") as d:
     assert subjects == ["registry: the one unlanded"], subjects
     print("PASS a clone behind main is judged by what this checkout knows has landed")
 
+    # Worktrees share one object store, so more of them must not cost more git processes:
+    # five apiece over 226 checkouts ran the budget out and read none (2026-12-23).
+    shim = root / "shim"
+    shim.mkdir()
+    real = subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
+    (shim / "git").write_text(f'#!/bin/bash\necho x >> "{root}/calls"\nexec "{real}" "$@"\n')
+    (shim / "git").chmod(0o755)
+
+    def calls(*args):
+        (root / "calls").write_text("")
+        env["PATH"], was = f"{shim}:{env['PATH']}", env["PATH"]
+        try:
+            said = overlap(*args)
+        finally:
+            env["PATH"] = was
+        return said, (root / "calls").read_text().count("x")
+
+    few = calls("other/nobody.py")[1]
+    for i in range(12):
+        w = root / f"many{i}"
+        git(mine, "worktree", "add", "-q", "--detach", str(w), "origin/main")
+    change(root / "many7", "other/nobody.py", "x\n", "other: from a worktree", "seven")
+    said, many = calls("other/nobody.py")
+    assert "seven: " in said and "other: from a worktree" in said and "many7" in said, said
+    assert many <= few + 2, f"12 more worktrees took {many} git processes, up from {few}"
+    print(f"PASS 12 more worktrees cost {many - few} more git process(es), and a commit in one is found")
+
     (clone / ".git" / "HEAD").write_text("garbage\n")
     (clone / ".git" / "index").touch()
     said = json.loads(overlap("--json", "registry"))

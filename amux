@@ -12290,9 +12290,16 @@ _directive_call() { # <method> <url> <sender> <json>; a refusal exits non-zero w
 # keep under ~/.amux/tmp), its commits not on origin/main, and its uncommitted edits.
 # It informs and never refuses. The last line says how many checkouts it could read: an
 # empty answer over none of them is no answer.
+#
+# IT ASKS GIT ONCE FOR ALL WORKTREES. They share one object store, so one `git log` over
+# every HEAD lists all their unlanded commits. It used to start five git processes per
+# checkout: on 2026-12-23, with 226 checkouts and a load of 2.5 per core, the budget ran
+# out first and it answered "0 of 226 checkouts read" to every lane that asked. A
+# per-checkout git runs only where a named file was written in the window, and the
+# checkouts used most recently go first, so a short budget reads the ones that matter.
 cmd_overlap() {
   python3 - "$@" <<'PY'
-import argparse, glob, json, os, subprocess, sys, time
+import argparse, glob, json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 ap = argparse.ArgumentParser(prog="amux overlap", description="Who else has unlanded work on these files.")
@@ -12324,11 +12331,17 @@ except Exception:
     sys.exit("amux overlap: this checkout has no origin/main; fetch it first")
 def common(where):
     return os.path.realpath(os.path.join(where, git(where, "rev-parse", "--git-common-dir").strip()))
-def origin(where, *file):
+def origin(gitdir):
+    """Where a clone came from, read out of its config file: no git process per clone."""
     try:
-        url = git(where, "config", *file, "--get", "remote.origin.url").strip()
-    except Exception:
+        text = open(os.path.join(gitdir, "config"), errors="replace").read()
+    except OSError:
         return ""
+    block = re.search(r'^\[remote "origin"\](.*?)(?=^\[|\Z)', text, re.M | re.S)
+    url = re.search(r"^\s*url\s*=\s*(.+?)\s*$", block.group(1), re.M) if block else None
+    if not url:
+        return ""
+    url = url.group(1).strip('"')
     if url.startswith(("/", "file:///", ".")):  # a clone of a checkout on this machine
         return os.path.realpath(url.removeprefix("file://"))
     return url.split("@")[-1].split("://")[-1].replace(":", "/").removesuffix(".git").lower()
@@ -12355,15 +12368,23 @@ def edits(where, paths):
 def unlanded(where, paths):
     """[(sha, age, lane, subject, files)] of commits here that origin/main lacks."""
     return log(where, "HEAD", paths)
-def log(where, head, paths):
-    out = git(where, "log", "--no-merges", "--name-only", "-n", "60", "--since=%d.seconds.ago" % (a.days * 86400),
-              "--format=%x1e%H%x1f%ct%x1f%(trailers:key=Amux-Session,valueonly,separator=%x2C)%x1f%an%x1f%s",
-              head, "--not", *mains(where), "--", *paths)
+def log(where, heads, paths, most=60):
+    """The same with the HEAD each commit was reached from, sixth, for one HEAD or many."""
+    heads = [heads] if isinstance(heads, str) else heads
+    def ask(landed):
+        return git(where, "log", "--ignore-missing", "--no-merges", "--name-only", "--source", "-n", str(most),
+                   "--since=%d.seconds.ago" % (a.days * 86400),
+                   "--format=%x1e%H%x1f%ct%x1f%(trailers:key=Amux-Session,valueonly,separator=%x2C)%x1f%an%x1f%S%x1f%s",
+                   *heads, "--not", *landed, "--", *paths, wait=20)
+    try:
+        out = ask([MAIN, tip])  # a clone that lacks the newer of the two ignores it
+    except RuntimeError:
+        out = ask(mains(where))
     found = []
     for rec in out.split("\x1e")[1:]:
         head, _, files = rec.partition("\n")
-        sha, at, lane, author, subject = head.split("\x1f", 4)
-        found.append((sha, int(at), lane.split(",")[0].strip() or author, subject, [f for f in files.splitlines() if f]))
+        sha, at, lane, author, source, subject = head.split("\x1f", 5)
+        found.append((sha, int(at), lane.split(",")[0].strip() or author, subject, [f for f in files.splitlines() if f], source))
     return found
 
 paths = a.paths
@@ -12379,52 +12400,87 @@ else:
     pre = os.path.relpath(os.getcwd(), top)
     paths = [os.path.normpath(p if pre == "." or os.path.exists(os.path.join(top, p)) else os.path.join(pre, p)) for p in paths]
 
-me, mine_url = common(top), origin(top)
+me = common(top)
+mine_url = origin(me)
 home = os.environ.get("AMUX_HOME") or os.path.expanduser("~/.amux")
-seen, places = {os.path.realpath(top)}, []
-for line in git(top, "worktree", "list", "--porcelain").splitlines():
-    if line.startswith("worktree "):
-        w = line[9:]
-        if os.path.realpath(w) not in seen and os.path.isdir(w):
-            seen.add(os.path.realpath(w)); places.append(w)
-clones = [d[:-5] for n in (2, 3) for d in glob.glob(os.path.join(home, "tmp", *["*"] * n, ".git")) if os.path.isdir(d)]
+seen, trees = {os.path.realpath(top)}, {}  # worktree -> its HEAD
+unread = []  # (where, why)
+try:
+    listed = git(top, "worktree", "list", "--porcelain", wait=20)
+except Exception as e:
+    listed = ""; unread.append(("this repository's worktrees", type(e).__name__))
+for block in listed.split("\n\n"):
+    row = dict((x.split(" ", 1) + [""])[:2] for x in block.splitlines())
+    w = row.get("worktree", "")
+    if w and "bare" not in row and os.path.realpath(w) not in seen and os.path.isdir(w):
+        seen.add(os.path.realpath(w)); trees[w] = row.get("HEAD", "")
+def folders(d):
+    try:
+        with os.scandir(d) as it:
+            return [e.path for e in it if e.is_dir(follow_symlinks=False) and e.name not in ("target", "node_modules", ".git")]
+    except OSError:
+        return []
+def clones(lane):
+    """Clones two or three levels under ~/.amux/tmp. That folder holds tens of thousands
+    of others, so they are listed without a stat each, and only until the time is up."""
+    found = []
+    for d in folders(lane):
+        if time.monotonic() > end:
+            return found, False
+        if os.path.isdir(os.path.join(d, ".git")):
+            found.append(d)
+        else:
+            found += [x for x in folders(d) if os.path.isdir(os.path.join(x, ".git"))]
+    return found, True
 def ours(d):
+    # A clone too broken for git to open is still ours, and is then named as unread
+    # rather than left out of the count.
+    url = origin(os.path.join(d, ".git"))
+    return os.path.realpath(d) not in seen and bool(url) and url in (mine_url, os.path.dirname(me), me)
+def used(w):
+    """When anything last moved in this checkout; now, when that cannot be read."""
+    gd = os.path.join(w, ".git")
     try:
-        # From its config file: a clone too broken for git to open is still ours, and is
-        # then named as unread rather than left out of the count.
-        url = origin(top, "--file", os.path.join(d, ".git", "config"))
-        return os.path.realpath(d) not in seen and bool(url) and url in (mine_url, os.path.dirname(me), me)
-    except Exception:
-        return False
-def recent(w):
-    """Whether anything moved here in the window: a checkout nobody touched has no new work."""
-    try:
-        gd = git(w, "rev-parse", "--absolute-git-dir").strip()
-        return max(os.path.getmtime(os.path.join(gd, f)) for f in ("HEAD", "index", "logs/HEAD") if os.path.exists(os.path.join(gd, f))) > time.time() - a.days * 86400
-    except TimeoutError:
-        raise
-    except Exception:
-        return True
+        if os.path.isfile(gd):
+            gd = os.path.join(w, open(gd).read().strip().removeprefix("gitdir: "))
+        return max(os.path.getmtime(os.path.join(gd, f)) for f in ("HEAD", "index", "logs/HEAD") if os.path.exists(os.path.join(gd, f)))
+    except (OSError, ValueError):
+        return time.time()
+since = time.time() - a.days * 86400
+def written(w):
+    """The named paths that may hold a recent edit: a folder always may; a file, if written in the window."""
+    out = []
+    for p in paths:
+        try:
+            st = os.stat(os.path.join(w, p))
+        except OSError:
+            continue
+        if os.path.isdir(os.path.join(w, p)) or st.st_mtime > since:
+            out.append(p)
+    return out
 
 held = set()
 try:
-    held = {c[0] for c in unlanded(top, paths)}
-    held |= {c[3] for c in unlanded(top, paths)}
+    held = {x for c in unlanded(top, paths) for x in (c[0], c[3])}
 except Exception:
     pass
-unread = []
+def row(c, where):
+    return dict(kind="commit", lane=c[2], at=c[1], sha=c[0][:11], subject=c[3], files=c[4], where=where)
+def fresh(c):
+    return c[0] not in held and c[3] not in held
 def look(w):
     try:
-        if not recent(w):
+        if last[w] <= since:
             return []
         lane = ""
         if os.path.realpath(w).startswith(os.path.realpath(os.path.join(home, "tmp")) + os.sep):
             lane = os.path.relpath(os.path.realpath(w), os.path.realpath(os.path.join(home, "tmp"))).split(os.sep)[0]
-        out = [dict(kind="commit", lane=c[2], at=c[1], sha=c[0][:11], subject=c[3], files=c[4], where=w) for c in unlanded(w, paths) if c[0] not in held and c[3] not in held]
-        dirty = edits(w, paths)
+        out = [] if w in trees else [row(c, w) for c in unlanded(w, paths) if fresh(c)]
+        maybe = written(w)
+        dirty = edits(w, maybe) if maybe else []
         if dirty:
             newest = max([os.path.getmtime(os.path.join(w, f)) for f in dirty if os.path.exists(os.path.join(w, f))] or [0])
-            if newest > time.time() - a.days * 86400:
+            if newest > since:
                 out.append(dict(kind="edit", lane=lane or "unknown", at=int(newest), sha="", subject="uncommitted edits", files=dirty, where=w))
         return out
     except Exception as e:
@@ -12444,9 +12500,31 @@ def queued():
         except (OSError, ValueError, RuntimeError):
             continue
     return out
-with ThreadPoolExecutor(12) as ex:
-    places += [d for d, y in zip(clones, ex.map(ours, clones)) if y]
-    rows = [r for got in ex.map(look, places) for r in got]
+last = {w: used(w) for w in trees}
+heads = {}  # a HEAD -> the checkout on it that was used last
+for w in sorted(trees, key=last.get):
+    if last[w] > since and trees[w]:
+        heads[trees[w]] = w
+rows, places = [], sorted(trees, key=lambda w: -last[w])
+with ThreadPoolExecutor(16) as ex:
+    # The clone search is the slow half on a busy disk, so it runs beside the rest.
+    hunt = [ex.submit(clones, d) for d in folders(os.path.join(home, "tmp"))]
+    try:
+        if heads:
+            rows = [row(c, heads.get(c[5], c[5])) for c in log(top, list(heads), paths, 2000) if fresh(c)]
+    except Exception as e:
+        unread += [(w, type(e).__name__) for w in heads.values()]
+    looks = [ex.submit(look, w) for w in places]
+    short = 0
+    for h in hunt:
+        found, whole = h.result()
+        short += not whole
+        for d in found:
+            if ours(d):
+                last[d] = used(d); places.append(d); looks.append(ex.submit(look, d))
+    if short:
+        unread.append(("clones in %d folders under ~/.amux/tmp" % short, "TimeoutError"))
+    rows += [r for x in looks for r in x.result()]
 try:
     rows += queued()
 except TimeoutError:
@@ -12461,10 +12539,12 @@ try:  # a copy of what main already took under another sha
 except Exception:
     on_main = set()
 rows = sorted((r for r in best.values() if r["subject"] not in on_main), key=lambda r: -r["at"])
-n, bad = len(places), len(unread)
+bad = {w for w, _ in unread}
+apart = sorted(bad - set(places))  # not a checkout: a list or a search that ran out of time
+n, bad = len(places), len(bad & set(places))
 if a.json:
     print(json.dumps(dict(paths=paths, overlaps=rows, checkouts=n, unread=[dict(where=w, why=y) for w, y in unread]), indent=1)); sys.exit(0)
-if a.quiet and not rows and not bad:
+if a.quiet and not rows and not bad and not apart:
     sys.exit(0)
 def ago(t):
     m = (time.time() - t) / 60
@@ -12478,7 +12558,7 @@ if rows:
     print("Read their change before you go on. If it is the same work, ask its lane in one line who finishes it.")
 print("%s: %d of %d checkouts read, unlanded work of the last %g days%s." % (
     "No overlap" if not rows else "%d overlap%s" % (len(rows), "" if len(rows) == 1 else "s"), n - bad, n, a.days,
-    "; %d NOT read (verdict=overlap_partial), so more may exist" % bad if bad else ""))
+    "; %s NOT read (verdict=overlap_partial), so more may exist" % " and ".join(([str(bad)] if bad else []) + apart) if bad or apart else ""))
 PY
 }
 
