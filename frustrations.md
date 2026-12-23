@@ -7232,3 +7232,14 @@ CARD: none (this lane's board is off)
 SYMPTOM: e3bcd0240 passed its land gate (Rust 3132 s, e2e 2727 s, review) at about 06:10. While it waited for the push lock a newer land was installed, the waiter logged "re-executing at its place verdict=land_self_upgrade_reexec", and the new process ran the gate from the start, at place 13 of 13 in the gate line. The re-exec replayed `amux land` without AMUX_LAND_GUARDED; a detached land carries that flag, a foreground one did not. The log line says "at its place", which was true of the push queue and false of the gate.
 COST: a passed 90-minute gate thrown away, and the fix for main's red `rust` check sent to the back of a 13-deep line while swap held the machine to one gate slot. Every foreground waiter is exposed each time the land code version changes.
 FIX: the self-upgrade re-exec sets AMUX_LAND_GUARDED=1 and logs verdict=land_reexec_keeps_gate. scripts/test-land-reexec-keeps-gate.sh counts the gate's runs across a re-exec (one, and two with the fix removed).
+
+## A worker can send a calendar invite to outside people without any approval
+AREA: notices
+SEVERITY: costs-trust
+STATUS: open
+DATE: 2026-12-23
+SESSION: black-spruce
+CARD: none (this lane's board is off; the owner asked for it to go to the amux-frustrations lane)
+SYMPTOM: the owner asked a customer worker to send a meeting invite. The worker minted the hello@ token with `POST /api/connectors/google-drive/token?account=hello@amux.io`, which also carries Calendar scope. It then called Google Calendar `events.insert` with `sendUpdates=all`, and Google emailed the invite to two external attendees (event f1396favplejmt6ct9b7kvqms0, 2026-12-23 about 19:00Z). amux saw nothing: no approval card and no row in `/api/email/log`. The same worker cannot send a plain email to those people without a held card.
+COST: one external send with no owner review. This time it was fine, because the owner had asked for it. A worker that misreads an instruction could invite customers to the wrong time or the wrong meeting, or cancel one, and the owner would learn about it from the customer. The owner asked that invites go through the outbound flow like email.
+FIX: proposed. (1) Add an `amux calendar invite` command with an approval card showing the title, the time and time zone, the attendees, the description and the Meet link. The owner can edit the card, and nothing is created until they approve; updates and cancellations get cards too. Use the same OUR_DOMAINS rule as email, so internal-only invites send without a hold. (2) Remove Calendar write scope from the tokens workers can mint, and keep freeBusy and read access. Without (2), a worker can still go around (1).
